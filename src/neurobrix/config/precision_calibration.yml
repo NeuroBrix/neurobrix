@@ -1,5 +1,5 @@
 # ============================================================================
-# PRECISION CALIBRATION POLICY — the DtypeEngine fp32-island detector
+# PRECISION CALIBRATION POLICY - the DtypeEngine fp32-island detector
 # ============================================================================
 #
 # Read by core/dtype/calibration.py through core.config.loader.
@@ -8,11 +8,11 @@
 # MEASUREMENT recorded per artifact (`neurobrix calibrate`, engine store
 # ~/.neurobrix/calibration/): the largest finite magnitude every op produced
 # on the conservative reference path over a whole request.
-# The engine derives the islands from that record and this policy — no model
+# The engine derives the islands from that record and this policy - no model
 # name, no module name, no hand-written list anywhere.
 #
 #   headroom_bits : an op is islanded in fp32 when its calibrated magnitude
-#                   exceeds finfo(compute_dtype).max / 2^headroom_bits — the
+#                   exceeds finfo(compute_dtype).max / 2^headroom_bits - the
 #                   margin that absorbs inputs the calibration did not see.
 #                   2 = a quarter of the range (16376 on fp16). On bf16 / fp32
 #                   compute the bound is beyond any activation: no island.

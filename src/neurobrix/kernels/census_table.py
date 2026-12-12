@@ -1,4 +1,4 @@
-"""THE census table — one per vendor profile and memory class, committed, the single source of truth.
+"""THE census table - one per vendor profile and memory class, committed, the single source of truth.
 
 The owner's method (2026-09-28 20:06): the census extracts from every container every kernel key its
 runs will form, the certifier certifies exactly that list, and a confirmation run is served from the
@@ -9,7 +9,7 @@ certified directory alone. This module is the one reader and writer of the list:
 one JSON object per line, one line per (model, mode, kernel, key), sorted, with these columns:
 
     model      the container's name
-    container  the sha the census computed over the container's graph.json files — a rebuild changes
+    container  the sha the census computed over the container's graph.json files - a rebuild changes
                it, and the model's rows are replaced, never added to
     mode       the served mode that formed the key (triton, triton-sequential)
     rungs_mb   the memory budgets the shadow planned under when it formed the key, ascending (a key
@@ -20,7 +20,7 @@ one JSON object per line, one line per (model, mode, kernel, key), sorted, with 
                shadow recorded ops. One row per key with the LIST, never one row per (op, key): a
                transformer forms one key in every layer, and a row per op made a class table ~15 MB
     kernel     the kernel's qualified name
-    key        the key tuple as the certifier reads it (`key_repr`) — the bucketed shape class
+    key        the key tuple as the certifier reads it (`key_repr`) - the bucketed shape class
     dtype      the dtypes the key names, in order
     tool       the census tool's tree revision
 
@@ -48,7 +48,7 @@ def table_path(vendor: str, profile: str, memory_class: int, root: Optional[Path
 
 
 def key_line(kernel_qual: str, key_repr_text: str) -> str:
-    """The key as one line — the form the certifier reads and the census records."""
+    """The key as one line - the form the certifier reads and the census records."""
     return f"{kernel_qual}::{key_repr_text}"
 
 
@@ -63,10 +63,10 @@ def dtypes_of(key_repr_text: str) -> str:
 
 
 def _required(path: Path) -> Path:
-    """`path`, or FileNotFoundError naming it — never read as an empty table (0.6.10 shipped without its tables and
+    """`path`, or FileNotFoundError naming it - never read as an empty table (0.6.10 shipped without its tables and
     Prism planned as if no model had a chunk record, in silence)."""
     if not path.exists():
-        raise FileNotFoundError(f"census file missing: {path} — the package carries every census table of the "
+        raise FileNotFoundError(f"census file missing: {path} - the package carries every census table of the "
                                  f"hardware it names; a missing one is a broken install (reinstall neurobrix) or a "
                                  f"census not taken yet (python tools/derived_census.py table)")
     return path
@@ -76,8 +76,8 @@ def census_declared(vendor: str, profile: str) -> bool:
     """Whether this hardware has a census at all, read from what the package ships whatever its census files: a
     certified directory (`config/autotune/<vendor>/<profile>/`) is certified FROM a census, so its hardware has one.
     A profile without one is a fact, said by the caller; a declared one with a census file missing is a broken install
-    (FileNotFoundError). Read from the census directory itself, 0.6.10's wheel — shipped without its census files,
-    hence without that directory — would again have read as "no census for this hardware"."""
+    (FileNotFoundError). Read from the census directory itself, 0.6.10's wheel - shipped without its census files,
+    hence without that directory - would again have read as "no census for this hardware"."""
     return (ROOT.parent / "autotune" / vendor / profile).is_dir()
 
 
@@ -93,7 +93,7 @@ def read(path: Path) -> List[Dict]:
         except json.JSONDecodeError as exc:
             raise ValueError(f"{path}:{n}: not a table row ({exc})") from exc
         if "op" in row and "ops" not in row:
-            raise ValueError(f"{path}:{n}: a row of the one-row-per-op schema — convert the table once with "
+            raise ValueError(f"{path}:{n}: a row of the one-row-per-op schema - convert the table once with "
                              f"`python tools/census_table.py migrate {path}`")
         missing = [c for c in COLUMNS if c not in row]
         if missing:
@@ -112,8 +112,8 @@ def _ops(ops: Iterable[Optional[str]]) -> List[Optional[str]]:
 
 
 def write(path: Path, rows: Iterable[Dict]) -> int:
-    """Write the table, sorted, one row per (model, mode, kernel, key) — the ops and the rungs of
-    duplicate rows merged into one list each — atomically, readable by all. Returns the row count."""
+    """Write the table, sorted, one row per (model, mode, kernel, key) - the ops and the rungs of
+    duplicate rows merged into one list each - atomically, readable by all. Returns the row count."""
     merged: Dict[Tuple, Dict] = {}
     for r in rows:
         row = {c: r.get(c) for c in COLUMNS}
@@ -152,7 +152,7 @@ def write(path: Path, rows: Iterable[Dict]) -> int:
 @contextlib.contextmanager
 def locked(path: Path):
     """The table's exclusive lock, taken on the table's DIRECTORY (an flock on its descriptor): every
-    read-modify-write of a table holds it — `replace_model` and every whole-table rewrite (consolidate,
+    read-modify-write of a table holds it - `replace_model` and every whole-table rewrite (consolidate,
     migrate). No file is created for it: a sidecar `<table>.lock` was left in the package directory by every
     write and shipped empty (the packaging test, 2026-11-08). Readers need none: `write` replaces the file
     atomically."""
@@ -186,9 +186,9 @@ def replace_model(path: Path, model: str, rows: Iterable[Dict], keyless_ops: int
         raise ValueError(f"replace_model({model!r}) was handed rows of another model")
     if not rows and keyless_ops <= 0:
         # A door, not a census: a census that formed no key (no mode asked, an empty key record, a
-        # shadow that ran nothing) is not the knowledge that the model forms none — replacing its
+        # shadow that ran nothing) is not the knowledge that the model forms none - replacing its
         # rows by nothing unserved it silently (the tools audit, 2026-09-29).
-        raise EmptyCensus(f"replace_model({model!r}): no rows — a census that formed no key is not the "
+        raise EmptyCensus(f"replace_model({model!r}): no rows - a census that formed no key is not the "
                           f"knowledge that the model forms none (no keyless op placed); its rows in {path.name} "
                           f"are kept")
     with locked(path):
@@ -200,14 +200,14 @@ def replace_model(path: Path, model: str, rows: Iterable[Dict], keyless_ops: int
 
 def inputs_path(path: Path) -> Path:
     """The table's input record beside it (`<cls>g.inputs.jsonl`): one line per model, what its rows were
-    derived FROM — the plan of every derivation, the code the derivation executed and the files it read, each
+    derived FROM - the plan of every derivation, the code the derivation executed and the files it read, each
     with its hash (tools/derived_census.py `table --only-moved` re-derives a model only where one moved)."""
     return path.with_name(path.name[:-len(".jsonl")] + ".inputs.jsonl")
 
 
 def container_sha(cache_dir: Path) -> str:
     """The census's container hash (its `container` column): sha256 over every component's graph.json, the file name
-    then its bytes, in sorted path order, 16 hex digits — a rebuild changes it. One function: the derived census
+    then its bytes, in sorted path order, 16 hex digits - a rebuild changes it. One function: the derived census
     writes it, Prism reads a model's chunk record against it."""
     import hashlib
     h = hashlib.sha256()
@@ -219,8 +219,8 @@ def container_sha(cache_dir: Path) -> str:
 
 def chunks_path(path: Path) -> Path:
     """The table's prefill-chunk record beside it (`<cls>g.chunks.jsonl`): one line per (model, mode), the keys one
-    session prefill chunk forms at every candidate size (`core/state/price.prefill_chunk_candidates`) — its graph at
-    the chunk's rows and its attention over the cache at every whole-page key length — each with the certified file
+    session prefill chunk forms at every candidate size (`core/state/price.prefill_chunk_candidates`) - its graph at
+    the chunk's rows and its attention over the cache at every whole-page key length - each with the certified file
     dtype it is served from and its op count. Derived by tools/derived_census.py; Prism prices the candidates from it
     (`pytorch/prism/prefill_chunk.py`)."""
     return path.with_name(path.name[:-len(".jsonl")] + ".chunks.jsonl")
@@ -287,7 +287,7 @@ _INDEX: Dict[Path, Tuple[float, Dict[str, List[Dict]]]] = {}
 
 def rows_for(kernel_qual: str, key_repr_text: str, vendor: str, profile: str, memory_class: int,
              root: Optional[Path] = None) -> Tuple[Path, List[Dict]]:
-    """(the table's path, its rows holding this key) — read once per file version."""
+    """(the table's path, its rows holding this key) - read once per file version."""
     path = table_path(vendor, profile, memory_class, root)
     mtime = path.stat().st_mtime if path.exists() else -1.0
     cached = _INDEX.get(path)

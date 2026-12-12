@@ -8,10 +8,10 @@ pipeline prepares, OUTSIDE the built graph:
   * a channel-concat cond   cond    [B, num_tokens, (C+1)*p^2]  (all zeros for T2V)
 None are produced by any built component, so NeuroBrix synthesizes them at
 runtime. ``img_ids`` is the FLUX positional grid that EmbedND turns into the
-rotary cos/sin — it MUST bit-match compiled or the (correct) half-split rotary
+rotary cos/sin - it MUST bit-match compiled or the (correct) half-split rotary
 rotates by the wrong positions.
 
-R34: the positional ids are deterministic index generation, not neural compute —
+R34: the positional ids are deterministic index generation, not neural compute -
 built with numpy CPU glue (the same allowance used by ``i2v_conditioning.py``),
 then materialized as Tensor on the packed-state device. Zero torch, zero
 vendor import.
@@ -59,13 +59,13 @@ def prepare(ctx: Any, packed_state: Tensor, packing_info: dict) -> None:
     t = int(packing_info["frames"])
     txt = _resolve_txt(ctx)
     txt_seq = int(txt.shape[1]) if txt is not None else 0
-    # patch side from the packing (C*p^2 = packed_dim -> p = sqrt(packed_dim/C)) — the one shape rule
+    # patch side from the packing (C*p^2 = packed_dim -> p = sqrt(packed_dim/C)) - the one shape rule
     shp = conditioning_shapes(b, num_tokens, packed_dim, c, t, int(packing_info["height"]),
                               int(packing_info["width"]), txt_seq)
     p, lh, lw = shp["p"], shp["lh"], shp["lw"]
 
     # img_ids: FLUX 3-axis grid (frame, row, col) over (t, lh, lw). Built in
-    # float32 then cast to the packed dtype — bit-mirror of the compiled path.
+    # float32 then cast to the packed dtype - bit-mirror of the compiled path.
     ids = np.zeros((t, lh, lw, 3), dtype=np.float32)
     ids[..., 0] = np.arange(t, dtype=np.float32)[:, None, None]
     ids[..., 1] = np.arange(lh, dtype=np.float32)[None, :, None]
@@ -74,10 +74,10 @@ def prepare(ctx: Any, packed_state: Tensor, packing_info: dict) -> None:
     ids = np.broadcast_to(ids, (b, t * lh * lw, 3))
     img_ids = Tensor.from_numpy(ids, device=dev_idx).to(dtype)
 
-    # txt_ids: zeros [B, txt_seq, 3] — txt_seq from the T5 embedding.
+    # txt_ids: zeros [B, txt_seq, 3] - txt_seq from the T5 embedding.
     txt_ids = nbxtensor.zeros(tuple(shp["txt_ids"]), dtype=dtype, device=dev_idx)
 
-    # cond: zeros [B, num_tokens, (C+1)*p^2] — T2V mask + masked-ref both empty.
+    # cond: zeros [B, num_tokens, (C+1)*p^2] - T2V mask + masked-ref both empty.
     cond = nbxtensor.zeros(tuple(shp["cond"]), dtype=dtype, device=dev_idx)
 
     vr = ctx.variable_resolver

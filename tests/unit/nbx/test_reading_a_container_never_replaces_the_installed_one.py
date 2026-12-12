@@ -1,7 +1,7 @@
 """Reading a `.nbx` must not overwrite the container already installed in the cache.
 
 `NBXContainer.load()`, `NBXLoader` and `core/runtime/factory` all reach `ensure_extracted()`.
-They are READ paths — none of them means "replace the canonical copy of this model". But
+They are READ paths - none of them means "replace the canonical copy of this model". But
 `extract()` re-unpacks whenever the `.nbx` is newer than the cache, so handing any of them a
 freshly built container silently replaced the installed one.
 
@@ -13,14 +13,14 @@ A call made to GATE a new build's symbolic dims printed
     [Cache] Done: 43 files, 41.05GB extracted
 
 and replaced the canonical mochi-1-preview. Both states survived as files, so nothing was
-lost — but nothing about the call said "replace a container", and nothing refused.
+lost - but nothing about the call said "replace a container", and nothing refused.
 
 WHY THE EXISTING DOOR COULD NOT SEE IT
 --------------------------------------
 The repository's blocking hook refuses a SHELL COMMAND that names the cache path. This write
 came from inside a library that resolved the destination itself, from a path in
 `nbx/builds/`. No argument on the command line named the cache. A door that watches the
-command line cannot see a library that computes where it writes — so the door belongs at the
+command line cannot see a library that computes where it writes - so the door belongs at the
 library seam, which is where it now is.
 
 THE HARMFUL STATE, not the outcome
@@ -29,7 +29,7 @@ THE HARMFUL STATE, not the outcome
 allowed; re-extracting the SAME recorded source is the ordinary update path and is allowed;
 anything else must be declared. Only 2 of the 59 containers in this cache carry
 `.cache_meta.json` at all, so an ABSENT record is the common case and the least intended
-place to overwrite — it refuses rather than assumes.
+place to overwrite - it refuses rather than assumes.
 """
 from __future__ import annotations
 
@@ -143,7 +143,7 @@ def test_the_opening_is_exact_not_truthy(tmp_path, monkeypatch):
 def test_an_already_extracted_directory_never_reaches_the_door(tmp_path):
     """`neurobrix run <model>` passes the extracted DIRECTORY (`cli/utils.find_model`), and
     `ensure_extracted` returns it without calling `extract()` at all. The door guards the
-    transport path, not the runtime path — 57 of this cache's 59 containers carry no
+    transport path, not the runtime path - 57 of this cache's 59 containers carry no
     `.cache_meta.json`, so a door that fired on the runtime path would refuse nearly every
     run on this machine. Measured after the fix: all 59 load, 0 refused."""
     from neurobrix.nbx.cache import ensure_extracted
@@ -166,7 +166,7 @@ def test_a_directory_without_a_manifest_is_still_refused(tmp_path):
 def test_the_door_fires_ABOVE_the_cached_short_circuit(tmp_path):
     """Both directions are harmful and only one is a replacement. When the cache is NEWER
     than the requested .nbx, `is_cached()` is True and the old code returned the cached
-    tree — a DIFFERENT container under the requested name, with nothing printed. The slot is
+    tree - a DIFFERENT container under the requested name, with nothing printed. The slot is
     keyed on the .nbx's parent directory NAME, so two builds of one model always collide."""
     c = _cache(tmp_path)
     src_old = _nbx(tmp_path, "models/video/m/model.nbx")

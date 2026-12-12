@@ -29,7 +29,7 @@ PRISM_DEFAULTS = {
     # before any strategy parked the whole model on one device; see the READ TODAY note below for
     # where it applies now. Empirical derivation (P-PRISM-NEVER-REFUSE v2 B.4, 2026-05-12):
     # ~13 GiB of live NBX tensors produced a 16.6 GiB runtime peak on a
-    # 32 GiB V100 — CUDA context + cuDNN/cuBLAS workspaces + Triton kernel
+    # 32 GiB V100 - CUDA context + cuDNN/cuBLAS workspaces + Triton kernel
     # cache + caching-allocator fragmentation ≈ 3 GiB that no activation
     # estimator term covers. READ TODAY (2026-09-24) by the single-GPU KV-cache budget and the
     # stated plan margin only: the acceptance gates hold plans against the rung since the
@@ -39,7 +39,7 @@ PRISM_DEFAULTS = {
     # the per-component overhead the estimator does not see. Read by `PrismSolver._usable_mb`,
     # which both `_place_component` (the whole-component placement under lazy_sequential and
     # friends) and `_try_layer_streaming` (what gets streamed, and the budget segments are cut
-    # against) consult — one figure, so no component can fit neither.
+    # against) consult - one figure, so no component can fit neither.
     #
     # PROVENANCE: unrecorded. It entered as a literal `capacity_mb * 0.92` in `_place_component`
     # with v0.1.0-alpha (efe605b2) and was kept by 57b46db3; no measurement of 0.92 is in the
@@ -58,7 +58,7 @@ PRISM_DEFAULTS = {
     "default_patch_size": 2,  # Standard DiT/Sana patch size
 }
 
-# Numerical Stability — precision control
+# Numerical Stability - precision control
 PRECISION_DEFAULTS: Dict[str, Any] = {}
 
 

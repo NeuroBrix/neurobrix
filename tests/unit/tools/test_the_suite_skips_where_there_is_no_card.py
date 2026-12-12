@@ -1,7 +1,7 @@
 """The suite-wide hook turns "there is no card" into a skip, and turns nothing else.
 
 Measured 2026-09-16: the unit suite under the workshop's device door
-(`CUDA_VISIBLE_DEVICES=`) returned 50 failures, **42 of them one thing** — a test
+(`CUDA_VISIBLE_DEVICES=`) returned 50 failures, **42 of them one thing** - a test
 allocating on a device that is not there, raising `OutOfDeviceMemory: GPU malloc failed
 (error 100)`, error 100 being `cudaErrorNoDevice`. A suite that answers fifty reds
 meaning "no card here" is a suite nobody runs beside a campaign, which is the only
@@ -11,7 +11,7 @@ place the door exists for.
 `tests/_no_device.py` (the library suite registers the same ones from its own copy). This file is what
 keeps the conversion from becoming a swallow, and it pins both directions:
 
-* a failure whose text carries a no-device mark becomes a skip — **only** when an
+* a failure whose text carries a no-device mark becomes a skip - **only** when an
   executing probe says this process can see no device;
 * every other failure stays a failure, at the same moment, in the same run;
 * on a machine that HAS a device the hook is disarmed entirely, so a real allocation
@@ -81,7 +81,7 @@ def _devices_visible_under(visible: str) -> int:
 def test_with_no_card_visible_only_the_no_card_failure_becomes_a_skip(tmp_path):
     if _devices_visible_under("") > 0:
         # The door is CUDA's: an empty CUDA_VISIBLE_DEVICES hides nothing from a Metal host, the
-        # hook stays disarmed (correctly — the other test below shows it) and both inner tests
+        # hook stays disarmed (correctly - the other test below shows it) and both inner tests
         # fail. The closed door cannot be shown from here (the Mac, 2026-09-28: "2 failed").
         pytest.skip("a device stays visible under CUDA_VISIBLE_DEVICES='' on this host (not a CUDA "
                     "backend): the no-card door cannot be closed from here")
@@ -102,11 +102,11 @@ def test_with_a_card_visible_the_hook_is_disarmed(tmp_path):
          % str(ROOT / "src")],
         capture_output=True, text=True, timeout=180, env=env2)
     if have.returncode != 0 or int(have.stdout.strip() or 0) == 0:
-        pytest.skip("no GPU visible to this host — the disarmed half cannot be shown from here")
+        pytest.skip("no GPU visible to this host - the disarmed half cannot be shown from here")
     out = _run(tmp_path, None)
     tail = out.stdout.strip().splitlines()[-1]
     assert "2 failed" in tail, (
-        f"with a device visible BOTH failures must stand — the hook must not convert "
+        f"with a device visible BOTH failures must stand - the hook must not convert "
         f"anything on a real machine; got: {tail}")
 
 

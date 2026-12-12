@@ -4,7 +4,7 @@ The audit of 2026-09-29 read the harness against what a gate needs and found it 
 
 1. It counted no miss. A row carried `rc` and `first_error(log)`, and a `KeyNotCertified` line
    matched none of the error patterns, so a confirmation run's missing key and its census row were
-   never recorded — the one thing a certified-only cell exists to report.
+   never recorded - the one thing a certified-only cell exists to report.
 2. It accepted an empty request. `--models ""` gave an empty to-do list and exit 0; an empty cache
    gave an empty matrix that empty gate lists "covered"; nothing checked at the end that every cell
    asked for had a row.
@@ -38,7 +38,7 @@ with the_workshop_configuration():
 
 KERNEL = "kernels.ops.mm._mm_kernel"
 REFUSED_MISS = (f"CERTIFIED-ONLY: no certified setting for _mm_kernel fp16 (M=64 N=128 K=256 fp16,fp16,fp16) "
-                f"on nvidia/v100-sxm2. ABSENT from the census table census/nvidia/v100-sxm2.16.jsonl — a CENSUS "
+                f"on nvidia/v100-sxm2. ABSENT from the census table census/nvidia/v100-sxm2.16.jsonl - a CENSUS "
                 f"defect: fix the census tool so the shadow forms it, certify it, re-run the cell. A "
                 f"confirmation run never sweeps.")
 LOOKUP_MISS = f"CERTIFIED-ONLY: the certified lookup failed for {KERNEL} at (64, 128, 'torch.float8'): 'float8'"
@@ -46,7 +46,7 @@ LOOKUP_MISS = f"CERTIFIED-ONLY: the certified lookup failed for {KERNEL} at (64,
 
 def _log(message, inner=None):
     """A certified-only cell's log as the CLI leaves it: its own ERROR line (no class name), then the
-    traceback — whose frames print the source comment `# raises KeyNotCertified: never a sweep` —
+    traceback - whose frames print the source comment `# raises KeyNotCertified: never a sweep` -
     and the exception line; a chained inner error first when the miss is raised `from` one."""
     chained = (f"Traceback (most recent call last):\n  File \"autotune_certified.py\", line 900, in apply\n"
                f"{inner}\n\nThe above exception was the direct cause of the following exception:\n\n") if inner else ""
@@ -108,7 +108,7 @@ def _matrix(tmp_path, monkeypatch, names=("a",), engine="abc1234", here_dirty=Fa
 # 1. a miss is counted and its key named
 # ------------------------------------------------------------------------------------------------
 def test_a_miss_is_counted_once_and_its_key_named(tmp_path, monkeypatch):
-    """Injection: KEY_NOT_CERTIFIED = r"(KeyNotCertified[^\\n]*)" (the bare class name) — the source
+    """Injection: KEY_NOT_CERTIFIED = r"(KeyNotCertified[^\\n]*)" (the bare class name) - the source
     comment of _configs.py in the traceback is counted as a second miss: red on `misses == 1`."""
     _stub_cell(monkeypatch, _log(REFUSED_MISS))
     row = R._run_cell("M", "triton", "0", tmp_path, 60, tmp_path / "src")
@@ -118,7 +118,7 @@ def test_a_miss_is_counted_once_and_its_key_named(tmp_path, monkeypatch):
 
 
 def test_a_lookup_failed_miss_names_itself_over_its_inner_error(tmp_path, monkeypatch):
-    """Injection: the KeyNotCertified pattern removed from `first_error` — the chained inner
+    """Injection: the KeyNotCertified pattern removed from `first_error` - the chained inner
     `KeyError: 'float8'` names the cell: red on the error assertion."""
     _stub_cell(monkeypatch, _log(LOOKUP_MISS, inner="KeyError: 'float8'"))
     row = R._run_cell("M", "triton", "0", tmp_path, 60, tmp_path / "src")
@@ -128,7 +128,7 @@ def test_a_lookup_failed_miss_names_itself_over_its_inner_error(tmp_path, monkey
 
 
 def test_a_cell_without_a_miss_records_zero(tmp_path, monkeypatch):
-    """Injection: the `misses` / `first_missing_key` fields dropped from the row — red on KeyError.
+    """Injection: the `misses` / `first_missing_key` fields dropped from the row - red on KeyError.
     (Every row carries them, so a table can tell 'no miss' from 'not counted'.)"""
     _stub_cell(monkeypatch, "[progress] done\n", rc=0)
     row = R._run_cell("M", "native", "0", tmp_path, 60, tmp_path / "src")
@@ -139,7 +139,7 @@ def test_a_cell_without_a_miss_records_zero(tmp_path, monkeypatch):
 # 2. an empty or absent request is refused by name, and every asked cell has a row at the end
 # ------------------------------------------------------------------------------------------------
 def test_an_empty_model_list_is_refused_before_any_cell(tmp_path, monkeypatch, capsys):
-    """Injection: the old filter `models = [m.strip() for m in a.models.split(",") if m.strip()]` —
+    """Injection: the old filter `models = [m.strip() for m in a.models.split(",") if m.strip()]` -
     the empty list becomes an empty run that exits 0: red on `rc == 2`."""
     ran = _matrix(tmp_path, monkeypatch)
     for models in ("", " ", "a,,a"):
@@ -149,7 +149,7 @@ def test_an_empty_model_list_is_refused_before_any_cell(tmp_path, monkeypatch, c
 
 
 def test_a_model_absent_from_the_cache_is_refused_by_name(tmp_path, monkeypatch, capsys):
-    """Injection: `absent = []` — the cell of a model the cache does not hold is launched: red on
+    """Injection: `absent = []` - the cell of a model the cache does not hold is launched: red on
     `rc == 2` and on `ran == []`."""
     ran = _matrix(tmp_path, monkeypatch)
     assert R.cmd_run(_args(tmp_path, models="a,ghost")) == 2
@@ -158,7 +158,7 @@ def test_a_model_absent_from_the_cache_is_refused_by_name(tmp_path, monkeypatch,
 
 
 def test_an_empty_or_unknown_mode_list_is_refused_by_name(tmp_path, monkeypatch, capsys):
-    """Injection: the old filter `modes = [m.strip() for m in a.modes.split(",") if m.strip()]` —
+    """Injection: the old filter `modes = [m.strip() for m in a.modes.split(",") if m.strip()]` -
     `--modes ""` becomes an empty run that exits 0: red on `rc == 2`."""
     ran = _matrix(tmp_path, monkeypatch)
     assert R.cmd_run(_args(tmp_path, modes="")) == 2
@@ -169,7 +169,7 @@ def test_an_empty_or_unknown_mode_list_is_refused_by_name(tmp_path, monkeypatch,
 
 
 def test_a_gate_over_an_empty_cache_is_refused(tmp_path):
-    """Injection: the `if not full:` refusal removed — empty lists 'cover' the empty matrix and the
+    """Injection: the `if not full:` refusal removed - empty lists 'cover' the empty matrix and the
     gate starts: red on `pytest.raises`."""
     cache = _cache(tmp_path, [])
     (tmp_path / "l").write_text("")
@@ -178,7 +178,7 @@ def test_a_gate_over_an_empty_cache_is_refused(tmp_path):
 
 
 def test_a_cell_asked_for_with_no_row_is_an_error_naming_it(tmp_path, monkeypatch, capsys):
-    """Injection: `lost = []` (no end check) — a run whose triton cell left no row exits 0: red on
+    """Injection: `lost = []` (no end check) - a run whose triton cell left no row exits 0: red on
     `rc != 0`. The stub writes every cell's row under mode 'native', so only a check that reads the
     rows back from the files sees the hole."""
     _matrix(tmp_path, monkeypatch)
@@ -203,7 +203,7 @@ def _earlier(tmp_path, rows):
 
 def test_an_earlier_row_of_another_engine_or_a_dirty_tree_runs_again(tmp_path, monkeypatch, capsys):
     """Injection: `done.add(cell); continue` before the engine/tree checks (the old rule: any earlier
-    row is done) — the cells of another engine, a dirty tree and an unrecorded tree are skipped: red
+    row is done) - the cells of another engine, a dirty tree and an unrecorded tree are skipped: red
     on `ran`."""
     ran = _matrix(tmp_path, monkeypatch, names=("same", "other", "dirty", "unrecorded"))
     _earlier(tmp_path, [
@@ -221,7 +221,7 @@ def test_an_earlier_row_of_another_engine_or_a_dirty_tree_runs_again(tmp_path, m
 
 
 def test_no_earlier_row_is_reused_when_this_tree_is_dirty(tmp_path, monkeypatch, capsys):
-    """Injection: `done.add(cell); continue` before the checks — the row of this very engine is
+    """Injection: `done.add(cell); continue` before the checks - the row of this very engine is
     reused although this tree's certified reference differs from its HEAD: red on `ran`."""
     ran = _matrix(tmp_path, monkeypatch, here_dirty=True)
     _earlier(tmp_path, [{"model": "a", "engine": "abc1234", "tree_dirty": False}])
@@ -251,7 +251,7 @@ def _repo(tmp_path):
 
 
 def test_only_the_certified_reference_makes_a_tree_dirty(tmp_path):
-    """Injection: the pathspec limit dropped from `reference_state`'s `git status` — an edit to
+    """Injection: the pathspec limit dropped from `reference_state`'s `git status` - an edit to
     core/x.py makes the tree 'dirty': red on the first `tree_dirty is False`."""
     repo = _repo(tmp_path)
     src = repo / "src"
@@ -267,7 +267,7 @@ def test_only_the_certified_reference_makes_a_tree_dirty(tmp_path):
 
 
 def test_the_row_records_the_reference_it_compared_against(tmp_path, monkeypatch):
-    """Injection: `**reference_state(src)` and `certified_dir_override` removed from the row —
+    """Injection: `**reference_state(src)` and `certified_dir_override` removed from the row -
     red on KeyError."""
     repo = _repo(tmp_path)
     (repo / "src/neurobrix/config/autotune/nvidia/v100/mm.fp16.json").write_text('{"x": 1}\n')
@@ -280,7 +280,7 @@ def test_the_row_records_the_reference_it_compared_against(tmp_path, monkeypatch
 
 
 def test_a_run_under_a_certified_dir_override_is_refused_unless_allowed(tmp_path, monkeypatch, capsys):
-    """Injection: the override refusal removed (`if False and override ...`) — the cells run against
+    """Injection: the override refusal removed (`if False and override ...`) - the cells run against
     the relocated directory: red on `rc == 2` and on `ran == []`."""
     ran = _matrix(tmp_path, monkeypatch)
     monkeypatch.setenv(R.CERTIFIED_DIR_ENV, str(tmp_path / "draft"))
@@ -299,7 +299,7 @@ _ROW = {"model": "a", "mode": "native", "gpu": "1", "rc": 0, "date": "2026-09-28
 
 
 def test_a_cut_last_line_is_skipped_and_said(tmp_path, capsys):
-    """Injection: `tail = ""` in `read_jsonl` (the cut line read as a row) — the reader refuses the
+    """Injection: `tail = ""` in `read_jsonl` (the cut line read as a row) - the reader refuses the
     whole file: red on the SystemExit."""
     (tmp_path / "rows_card1.jsonl").write_text(json.dumps(_ROW) + "\n" + '{"model": "b", "mo')
     rows = R.load_rows(tmp_path)
@@ -308,7 +308,7 @@ def test_a_cut_last_line_is_skipped_and_said(tmp_path, capsys):
 
 
 def test_a_malformed_line_that_is_not_last_is_refused_by_name(tmp_path):
-    """Injection: `except ValueError: continue` in `read_jsonl` (a bad row silently dropped) — the
+    """Injection: `except ValueError: continue` in `read_jsonl` (a bad row silently dropped) - the
     file is read without it: red on `pytest.raises`."""
     f = tmp_path / "rows_card1.jsonl"
     f.write_text(json.dumps(_ROW) + "\n" + "{not json\n" + json.dumps({**_ROW, "model": "b"}) + "\n")
@@ -317,7 +317,7 @@ def test_a_malformed_line_that_is_not_last_is_refused_by_name(tmp_path):
 
 
 def test_an_append_after_a_cut_line_keeps_the_file_readable(tmp_path, monkeypatch):
-    """Injection: the cut-tail repair in `append_jsonl` disabled (`if False:`) — the new row glues
+    """Injection: the cut-tail repair in `append_jsonl` disabled (`if False:`) - the new row glues
     onto the fragment, a malformed line no longer last: red on the refusal."""
     _matrix(tmp_path, monkeypatch, names=("a", "b"))
     out = tmp_path / "o"
@@ -330,7 +330,7 @@ def test_an_append_after_a_cut_line_keeps_the_file_readable(tmp_path, monkeypatc
 
 
 def test_every_appended_row_is_fsynced(tmp_path, monkeypatch):
-    """Injection: the `os.fsync` after the row's write removed from `append_jsonl` — red on the count."""
+    """Injection: the `os.fsync` after the row's write removed from `append_jsonl` - red on the count."""
     _matrix(tmp_path, monkeypatch, names=("a", "b"))
     synced = []
     real = R.os.fsync
@@ -340,7 +340,7 @@ def test_every_appended_row_is_fsynced(tmp_path, monkeypatch):
 
 
 def test_a_kill_before_the_table_is_committed_leaves_the_old_one_whole(tmp_path, monkeypatch):
-    """Injection: `write_atomic` writes the destination in place (`path.write_text(text)`) — the
+    """Injection: `write_atomic` writes the destination in place (`path.write_text(text)`) - the
     table is already rewritten when the kill lands: red on the byte comparison. The kill is injected
     at `os.replace`, the last instant before the atomic write's commit point."""
     (tmp_path / "rows_card1.jsonl").write_text(json.dumps({**_ROW, "family": "llm"}) + "\n")

@@ -1,6 +1,6 @@
 """One margin on a unified host, not two (the Mac, 2026-10-03 23:59).
 
-Prism on unified memory plans at the highest rung whose whole host side fits the free reading — the
+Prism on unified memory plans at the highest rung whose whole host side fits the free reading - the
 ladder's rounding is the margin (the owner's rule). The harness then admitted a cell only when the
 available memory covered the plan's host figure AND 1/16 of the host (1.5 GB on a 24 GB Mac): Janus,
 Voxtral and orpheus planned to within 0.1-0.7 GB of the free memory and were never admitted. A cell
@@ -12,7 +12,7 @@ memory, so `run_cell` no longer calls `reserve_host` and the cell-level tests co
 from a mocked reservation (KeyError 'headroom'; the discrete/estimate test had turned vacuous, reading None
 from a mock never called). What still holds: the LEDGER keeps one margin for a unified plan and the host's
 share otherwise (first test here, and test_the_host_headroom_is_a_share_of_the_host), `plan_host_need` says
-which kind of plan it priced (last test), and the cell's ROW carries the plan's figure as the plan stated it —
+which kind of plan it priced (last test), and the cell's ROW carries the plan's figure as the plan stated it -
 a unified plan's figure is not given a second headroom by the harness, a discrete plan's and the estimate's
 are written as they are, each with its source. The two cell tests now check that, with the ledger a trap: a
 run_cell admitting again is RED (seen: c8ddcfd36's run_cell hunk reverted); a harness adding a margin to the

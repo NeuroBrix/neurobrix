@@ -8,8 +8,8 @@ fit is refused, a declared stretch is the declared PIL filter (lanczos | bicubic
 The oracle is torch's own `F.interpolate` on the vendor's crop (the vendor oracle environment; skipped by name
 elsewhere). What this test would do if the code were wrong: the image stretched instead of cropped, the crop off
 centre or rounded otherwise, the resample without its antialias at a downscale or with the other corner convention,
-the [-1, 1] normalisation moved — red at the comparison; a declaration the engine does not reproduce accepted
-silently — red at the refusal."""
+the [-1, 1] normalisation moved - red at the comparison; a declaration the engine does not reproduce accepted
+silently - red at the refusal."""
 from __future__ import annotations
 
 import numpy as np

@@ -1,5 +1,5 @@
 """token_bytes(id), one rule per tokenizer class (constrained decoding's vocabulary, reste_apres_064 point 9a; the Dell
-2026-11-09 21:35): the bytes a token stands for INSIDE a text — what a grammar engine walks — or None for a token no
+2026-11-09 21:35): the bytes a token stands for INSIDE a text - what a grammar engine walks - or None for a token no
 grammar may emit (special, control, unknown). Card-less: a small tokenizer of each class built here. Checked on the real
 catalogue tokenizers too (campagnes/2026_11_09_constrained_decoding/token_bytes: Qwen3, TinyLlama, Voxtral, PixArt T5)."""
 from neurobrix.core.module.tokenizer.json_bpe import PyTokenizer, _BYTE_ENCODER

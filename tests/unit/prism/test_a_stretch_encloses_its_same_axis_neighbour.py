@@ -1,5 +1,5 @@
 """A new stretch on an axis is not walled by an existing stretch on the SAME axis: a seam may enclose it whole, and
-the two run as one slicing — what passed between them never exists whole (HAT-L at 2048 px on 16 GB: the stretch
+the two run as one slicing - what passed between them never exists whole (HAT-L at 2048 px on 16 GB: the stretch
 making the overlapping-window attention's unfolded K and V stopped at the attention's own stretch and handed them out
 whole, 15 840 MB, 2026-10-22). A seam inside an existing stretch is never taken.
 

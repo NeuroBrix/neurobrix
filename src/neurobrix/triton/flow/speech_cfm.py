@@ -1,8 +1,8 @@
-"""Generative-speech leg, CFM class (P-OMNI-GEN model 3/3) — triton
+"""Generative-speech leg, CFM class (P-OMNI-GEN model 3/3) - triton
 engines (R33-pure).
 
 Mirror of core/flow/speech_cfm.py over the SAME flow.speech contract and
-the SAME component graphs — Tensor end-to-end, zero torch (R33). The
+the SAME component graphs - Tensor end-to-end, zero torch (R33). The
 engines share BOTH seeded frontiers (nbxtensor/random/seeded_draw.py): the codec
 draws (draw_chattts) and the CFM initial noise (seeded_gaussian) come
 from one CPU fp64/np source, so codes and latents are byte-coupled
@@ -12,9 +12,9 @@ cross-engine byte equality).
 
 Structure is the compiled leg's, section for section:
 
-  1. tts span over full_ids (python ints — engine-agnostic)
+  1. tts span over full_ids (python ints - engine-agnostic)
   2. condition: additive merge emb_text(ids) + L2norm(projector(hidden))
-     — wrappers + Tensor operators, no torch
+     - wrappers + Tensor operators, no torch
   3. codec AR, full-context re-run per step (the validated omni brick:
      component forwards hold no KV session between calls)
   4. token2wav: per-speaker constants (package safetensors, numpy
@@ -23,7 +23,7 @@ Structure is the compiled leg's, section for section:
   5. waveform to resolved["global.output_audio"] (NBX fp32; the
      tts_llm/omni triton store idiom)
 
-Every quantity comes from topology.flow.speech / pkg.defaults — no
+Every quantity comes from topology.flow.speech / pkg.defaults - no
 model names, no literals (ZERO FALLBACK on missing contract keys).
 """
 
@@ -83,7 +83,7 @@ class SpeechCFMLeg(FlowLeg):
         if not asset.exists():
             raise RuntimeError(
                 "ZERO FALLBACK: runtime/speech_constants.safetensors absent"
-                " — rebuild with the speech contract (speaker constants).")
+                " - rebuild with the speech contract (speaker constants).")
         out: Dict[str, np.ndarray] = {}
         with safe_open(str(asset), framework="np") as f:
             for k in f.keys():
@@ -131,7 +131,7 @@ class SpeechCFMLeg(FlowLeg):
             _seed_v = self.ctx.pkg.defaults.get("seed")
         if _seed_v is None:
             raise RuntimeError(
-                "ZERO FALLBACK: no RNG seed — the build must emit "
+                "ZERO FALLBACK: no RNG seed - the build must emit "
                 "generation.seed into defaults.json.")
         seed = int(_seed_v)
 
@@ -139,7 +139,7 @@ class SpeechCFMLeg(FlowLeg):
         _bos_pos = [i for i, t in enumerate(full_ids) if t == tts_bos]
         if not _bos_pos:
             raise RuntimeError(
-                "ZERO FALLBACK: no tts-bos marker in the sequence — the "
+                "ZERO FALLBACK: no tts-bos marker in the sequence - the "
                 "audio-mode prompt assembly must append it (contract "
                 "tts_bos_token_id).")
         lo = _bos_pos[-1] + 1
@@ -154,16 +154,16 @@ class SpeechCFMLeg(FlowLeg):
                 hi -= 1
         if hi <= lo:
             raise RuntimeError(
-                "ZERO FALLBACK: empty tts span — the LM generated no "
+                "ZERO FALLBACK: empty tts span - the LM generated no "
                 "speakable text between the tts markers.")
         if int(lm_hidden.shape[1]) < hi:
             raise RuntimeError(
                 f"ZERO FALLBACK: the final decode forward covers "
                 f"{int(lm_hidden.shape[1])} positions but the tts span "
-                f"ends at {hi} — hidden rows unavailable.")
+                f"ends at {hi} - hidden rows unavailable.")
         span_ids = full_ids[lo:hi]
         span_hidden = lm_hidden[0, lo:hi].contiguous()      # [T, H_llm]
-        _log.debug(f"   [speech_cfm:triton] tts span [{lo}:{hi}) — "
+        _log.debug(f"   [speech_cfm:triton] tts span [{lo}:{hi}) - "
                    f"{len(span_ids)} tokens, seed={seed}")
 
         # ── 2. condition: additive merge + prefix ────────────────────
@@ -189,7 +189,7 @@ class SpeechCFMLeg(FlowLeg):
             [merged.to(dtype), fix_emb.to(dtype)], dim=1)
 
         # ── 3. codec AR loop (shared seeded frontier) ────────────────
-        # Full-context re-run per step — the validated omni-leg brick
+        # Full-context re-run per step - the validated omni-leg brick
         # (component forwards hold no KV session between calls).
         stream = SeededDrawStream(seed)
         _temp = float(_require(samp, "temperature", "sampling"))
@@ -242,7 +242,7 @@ class SpeechCFMLeg(FlowLeg):
                            if k.startswith(f"{spk_prefix}.")})
         if req_spk not in declared:
             raise RuntimeError(
-                f"ZERO FALLBACK: unknown speaker '{req_spk}' — declared "
+                f"ZERO FALLBACK: unknown speaker '{req_spk}' - declared "
                 f"speakers: {declared}.")
         _kb = f"{spk_prefix}.{req_spk}"
         xvec = Tensor.from_numpy(
@@ -264,7 +264,7 @@ class SpeechCFMLeg(FlowLeg):
             h, spk_p = _fe_out[0], _fe_out[1]
         else:
             raise RuntimeError(
-                "ZERO FALLBACK: flow_encoder must return (h, spk) — "
+                "ZERO FALLBACK: flow_encoder must return (h, spk) - "
                 "rebuild the container's flow_encoder component.")
         h = h.to(DType.float32)                          # [1, Tm, 80]
         mel_len1 = int(pmel_np.shape[0])
@@ -273,7 +273,7 @@ class SpeechCFMLeg(FlowLeg):
             raise RuntimeError(
                 f"ZERO FALLBACK: encoder mel extent {int(h.shape[1])} "
                 f"does not exceed the prompt mel {mel_len1}.")
-        # conds assembly is host-constant work (prompt mel + zeros) —
+        # conds assembly is host-constant work (prompt mel + zeros) -
         # numpy boundary, uploaded once (the Ming constants idiom).
         _Tm = int(h.shape[1])
         conds_np = np.zeros((1, _Tm, int(h.shape[2])), dtype=np.float32)
@@ -328,7 +328,7 @@ class SpeechCFMLeg(FlowLeg):
         if isinstance(wav, (tuple, list)):
             wav = wav[0]
         waveform = wav.reshape((-1,)).to(DType.float32)
-        # §8 diagnostic (default-off): NBX_SPEECH_DUMP=<dir> — the same
+        # §8 diagnostic (default-off): NBX_SPEECH_DUMP=<dir> - the same
         # bisection dump as the compiled leg (vendor-replay adjudication).
         import os as _os_sd
         _dump_dir = _os_sd.environ.get("NBX_SPEECH_DUMP")

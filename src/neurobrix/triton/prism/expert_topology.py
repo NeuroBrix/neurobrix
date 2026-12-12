@@ -11,7 +11,7 @@ strategy: the figure is stated beside the plan's other figures. Placement reads 
 (the solver's `_expert_store_floor`: an expert store's dense part and its widest top_k experts), never
 this stated working set, which is priced on the profile's standard rung.
 
-Where the topology comes from — the container, nothing else:
+Where the topology comes from - the container, nothing else:
 
 * the graph, as the runtime executes it: the declared-MoE fusion (`moe_fusion.detect_and_fuse_moe`,
   the recogniser both engines run) turns each router -> topk -> indexed-experts pattern into one
@@ -20,13 +20,13 @@ Where the topology comes from — the container, nothing else:
   experts the engines will read;
 * the bytes: each expert weight's size from `weights_index.json` (else its graph shape and dtype),
   scaled by the component's dtype factor, the same reading `_consumed_weight_bytes` sizes the
-  component with — the routed bytes are a part of the figure the plan already states;
+  component with - the routed bytes are a part of the figure the plan already states;
 * the shared experts: the parameters of the same block whose NeuroTax key carries the shared-expert
   token. Their count is the package's declaration (`lm_config.num_shared_experts`) when the package
   declares this component; their bytes are always read from the graph;
 * the cross-check: for the component the package's `lm_config` declares, the graph's `num_experts`
   and `top_k` must equal `lm_config.num_experts` / `num_experts_per_tok`. A disagreement is refused
-  by name — one of the two is a defect, and a plan does not pick one silently.
+  by name - one of the two is a defect, and a plan does not pick one silently.
 """
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ from neurobrix.triton.prism.zero3_window import expert_store_takes
 
 MB = 1024 * 1024
 
-#: The fused op the runtime's MoE recogniser emits — the topology is read from it.
+#: The fused op the runtime's MoE recogniser emits - the topology is read from it.
 FUSED_OP = "custom::moe_fused"
 
 # The key tokens, as the one NeuroTax parser names them.
@@ -60,11 +60,11 @@ class RoutedLayer:
     expert_bytes: int          # one routed expert's weights, at the component's runtime dtype
     shared_bytes: int          # the layer's shared-expert weights (0 when it has none)
     stacked: bool = False      # the experts are one [E, ...] slab per projection, not per-expert matrices
-    #: the routed experts' weight names (the graph's `weight_name`, the weights index's keys) — what an
+    #: the routed experts' weight names (the graph's `weight_name`, the weights index's keys) - what an
     #: expert store reads from the container's files per miss; empty for a stacked slab
     expert_weight_names: Tuple[str, ...] = ()
     #: the layer's key as every engine's dispatch names it (`expert_residency.routed_layers`: the first expert's gate
-    #: weight id) — what the routing record counts per layer; empty for a stacked slab
+    #: weight id) - what the routing record counts per layer; empty for a stacked slab
     key: str = ""
 
 
@@ -85,7 +85,7 @@ class ExpertTopology:
 
     @property
     def routed_bytes(self) -> int:
-        """Every routed expert of every layer — what a dense plan streams per token."""
+        """Every routed expert of every layer - what a dense plan streams per token."""
         return sum(l.n_experts * l.expert_bytes for l in self.layers)
 
     @property
@@ -122,7 +122,7 @@ def _tensor_bytes(tid: str, tensors: Dict[str, Any], sizes: Optional[Dict[str, A
     for d in t.get("shape") or []:
         if not isinstance(d, int) or d < 0:
             raise RuntimeError(f"ZERO FALLBACK: expert weight {tid!r} has a symbolic shape {t.get('shape')} "
-                               "and no weights_index entry — its bytes cannot be read")
+                               "and no weights_index entry - its bytes cannot be read")
         n *= d
     import nbxtensor.dtype.itemsize as _itemsize   # the one table (nbxtensor/dtype/dtypes.yml)
     try:
@@ -216,14 +216,14 @@ def read_expert_topology(component: str, graph: Dict[str, Any], weights_index: O
 
 def price_working_set(topologies: Dict[str, ExpertTopology], weight_bytes: Dict[str, int],
                       rung_mb: int, reserved_bytes: int, rung_source: str) -> Optional[Dict[str, Any]]:
-    """The routed working set, stated — never used to place (yet).
+    """The routed working set, stated - never used to place (yet).
 
     * dense: every weight of the plan's components less the routed experts (attention, norms,
       embeddings, routers, shared experts, every dense component);
     * minimum: dense + the `top_k` experts each routed layer reads for one token;
     * expert cache: what the profile's standard rung leaves after the minimum and the plan's
       non-weight reservations (`reserved_bytes`: activations and the KV cache), capped at the idle
-      experts — the room an expert store would hold recently routed experts in;
+      experts - the room an expert store would hold recently routed experts in;
     * working set: minimum + expert cache.
     """
     if not topologies:
@@ -255,7 +255,7 @@ def price_working_set(topologies: Dict[str, ExpertTopology], weight_bytes: Dict[
 
 
 def routing_reuse(cache_path, component: str) -> Optional[List[Tuple[float, float]]]:
-    """The routing's reuse curve of a routed component — {slots per layer: hit rate}, the share of a store layer's routed
+    """The routing's reuse curve of a routed component - {slots per layer: hit rate}, the share of a store layer's routed
     experts an LRU cache of that many slots per layer finds, recorded from a decode (the reference GPU host, Qwen3-30B-A3B,
     2026-10-28: 8 -> 0.30, 16 -> 0.53, 32 -> 0.74, 64 -> 0.93, 96 -> 0.96). Read as the calibration record is
     (`precision_contract.load_calibration`): the ARTIFACT's own section first (components/<component>/profile.json

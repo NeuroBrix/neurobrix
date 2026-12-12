@@ -38,8 +38,8 @@ class InputConfig:
     `width = 1024`, `dtype = "float16"` and `vae_scale = 8` stood here and every
     one of them is a claim about a request nobody made: a config built without
     them planned a 1024x1024 float16 batch of two for an upscaler handed a
-    448x448 image. Values come from `core.runtime_values.resolve` — the request,
-    then the container's runtime/defaults.json, then the family config — and the
+    448x448 image. Values come from `core.runtime_values.resolve` - the request,
+    then the container's runtime/defaults.json, then the family config - and the
     engine refuses by name when none of them provides one.
 
     `None` here means ABSENT, and absent is legitimate only for a dimension the
@@ -57,7 +57,7 @@ class InputConfig:
     max_context: Optional[int] = None
     # The tokens the request decodes at most (`--max-tokens` as given), whatever the flow and its inputs: what Prism's
     # time estimate counts generated tokens by (`max_tokens` above prices a cache floor and is None for a request with
-    # an image, video or audio input — granite-speech's 32 tokens were estimated as the package's 448, 2026-11-03).
+    # an image, video or audio input - granite-speech's 32 tokens were estimated as the package's 448, 2026-11-03).
     # None: not stated, the package's max_tokens.
     decode_tokens: Optional[int] = None
     # The request's denoising steps (`--steps`, else the container's `num_inference_steps`): how many times a flow's
@@ -65,22 +65,22 @@ class InputConfig:
     steps: Optional[int] = None
     dtype: Optional[str] = None
     vae_scale: Optional[int] = None
-    # Video (5D) runtime dims — None for image/LLM models. latent_T is
+    # Video (5D) runtime dims - None for image/LLM models. latent_T is
     # derived as (num_frames - 1) // temporal_compression + 1 (causal video
     # VAE convention); temporal_compression comes from the model's
     # defaults.json (`temporal_compression_ratio`), data-driven.
     num_frames: Optional[int] = None
     # One chunk of a temporal stream (`pytorch/prism/temporal_stream.py`): the time extent, in the component's own input
-    # frames, of the chunk a stream graph is priced at — its time symbol binds to it, whatever the request's frames.
+    # frames, of the chunk a stream graph is priced at - its time symbol binds to it, whatever the request's frames.
     # None: the component runs its clip whole.
     chunk_frames: Optional[int] = None
     # One tile of a VENDOR tiling (`pytorch/prism/temporal_stream.vendor_tile_extent`): {symbol name ("time", "height",
-    # "width"): the tile's extent in the component's own input units} — each named symbol binds to it, whatever the
+    # "width"): the tile's extent in the component's own input units} - each named symbol binds to it, whatever the
     # request. None: the component runs at the request's extents.
     cut_extents: Optional[Dict[str, int]] = None
     temporal_compression: Optional[int] = None
     # The request's flow (`pytorch.prism.flow_bindings.FlowBindings`, set by `run.request_input_config`):
-    # the per-component bindings no symbol name carries — the CFG batch of the loop denoiser, a
+    # the per-component bindings no symbol name carries - the CFG batch of the loop denoiser, a
     # diffusion encoder's tokenized length, the denoiser's finalized text axis, a FLUX denoiser's
     # packed inputs. None: the name-driven map alone.
     flow: Optional[Any] = None
@@ -99,18 +99,18 @@ class InputConfig:
     guidance_passes: Optional[int] = None
     # The request's output mode (`output_dispatch.resolve_mode`: "text", "audio", ...), which decides
     # the legs a flow runs (`core.flow.base.unloaded_by_request`: a VLM's speech components load only
-    # for a speech request). None: not known — every leg the flow declares is priced.
+    # for a speech request). None: not known - every leg the flow declares is priced.
     mode: Optional[str] = None
     # The input modalities the request carries beside its prompt ("image", "video", "audio"; `run.request_input_config`
     # reads them from the request), which decide the modality towers a flow runs (`core.flow.base.unloaded_by_request`:
-    # a VLM's vision tower loads only for a request with an image or a video). None: not known — every tower is priced.
+    # a VLM's vision tower loads only for a request with an image or a video). None: not known - every tower is priced.
     inputs: Optional[frozenset] = None
 
     def positional_symbol_map(self) -> Dict[str, int]:
         """The POSITIONAL base, which GUESSES what each symbol id means.
 
-        It assumes the image legacy — `s0` batch, `s1` latent height, `s2`
-        latent width — and that assumption is wrong for every graph that says
+        It assumes the image legacy - `s0` batch, `s1` latent height, `s2`
+        latent width - and that assumption is wrong for every graph that says
         otherwise. A video graph declares `s1: time`; bound positionally, the
         time axis takes a spatial extent and every activation is mis-sized.
 
@@ -151,12 +151,12 @@ class InputConfig:
 
 
 # ---------------------------------------------------------------------------
-# D2-ENCODER — linear-downscale graph classifier (shared Prism machinery)
+# D2-ENCODER - linear-downscale graph classifier (shared Prism machinery)
 #
 # A VAE *encoder* consumes PIXEL-space video and produces LATENT-space
 # output (output extents = input extents / compression). Its symbols are
 # named time/height/width exactly like a decoder's, but they live in the
-# OPPOSITE space — so the name-driven latent binding in build_symbol_map
+# OPPOSITE space - so the name-driven latent binding in build_symbol_map
 # under-sizes every encoder activation by the compression volume (Allegro
 # encoder at 88f 720x1280: 0.62 GiB bound latent-side vs 156 GiB real).
 #
@@ -164,7 +164,7 @@ class InputConfig:
 # from the graph symbolics alone (data-driven, no model/family names):
 #   - temporal_downscale_ratio: LINEAR-DOWN class (t_out = t_in / r exactly
 #     on the r-lattice, no first-frame offset) vs the causal/affine class
-#     ((t-1)/r + 1: first frame encodes alone) which is DECLINED — the
+#     ((t-1)/r + 1: first frame encodes alone) which is DECLINED - the
 #     identical doctrine to the decode-side `_temporal_affine_map` gate
 #     (LINEAR tiles, AFFINE/CAUSAL declines).
 #   - is_linear_downscale_graph: the conjunction used to gate pixel-space
@@ -186,7 +186,7 @@ def _eval_symbolic_expr(node, sym_id: str, value: int) -> Optional[int]:
     """Evaluate a symbolic dim expression tree at `sym_id = value`.
 
     Returns None when the tree references any OTHER symbol, a node outside the vocabulary, a
-    division by zero or a real (a dim is an integer) — multi-symbol / exotic trees are declined,
+    division by zero or a real (a dim is an integer) - multi-symbol / exotic trees are declined,
     mirroring the decode-side `_affine` reader's conservatism. The arithmetic is the ONE
     evaluator every resolver uses (core/runtime/symexpr.py).
     """
@@ -208,15 +208,15 @@ def temporal_downscale_ratio(dag: Dict) -> Optional[tuple]:
     downscale: f(k*r) == k AND f(k*r + 1) == k over a probe set, with
     r = trace_t_in / trace_t_out an exact integer > 1.
 
-    The second probe rejects the causal/affine class ((t-1)//r + 1 —
+    The second probe rejects the causal/affine class ((t-1)//r + 1 -
     CogVideoX/Wan/Mochi encoders): it agrees with linear at exact multiples
     of r but jumps to k+1 at k*r + 1 (the first frame encodes alone).
     A mid-clip tile under that class would re-apply the clip-start
-    semantics — identical doctrine to the decode-side b != 0 decline.
+    semantics - identical doctrine to the decode-side b != 0 decline.
 
-    Returns (ratio, out_t_axis) — out_t_axis is the OUTPUT dim index that
+    Returns (ratio, out_t_axis) - out_t_axis is the OUTPUT dim index that
     carries the temporal expression (encoders may permute the latent layout,
-    e.g. [B, T, C, H, W]) — or None when the graph is not in the class.
+    e.g. [B, T, C, H, W]) - or None when the graph is not in the class.
     """
     tensors = dag.get("tensors", {})
     t_symbol = None
@@ -246,7 +246,7 @@ def temporal_downscale_ratio(dag: Dict) -> Optional[tuple]:
                     or t_out_build >= t_in_build:
                 continue  # not a downscale along this axis
             if t_in_build % t_out_build != 0:
-                return None  # non-integral build ratio — declined
+                return None  # non-integral build ratio - declined
             ratio = t_in_build // t_out_build
             if ratio <= 1:
                 return None
@@ -258,7 +258,7 @@ def temporal_downscale_ratio(dag: Dict) -> Optional[tuple]:
                 for k in (3, 11, 25))
             if linear and no_lead_frame:
                 return (ratio, axis)
-            return None  # causal / other class — declined
+            return None  # causal / other class - declined
     return None
 
 
@@ -266,8 +266,8 @@ def temporal_causal_downscale_ratio(dag: Dict) -> Optional[tuple]:
     """CAUSAL temporal map classifier for downsampler (encoder) graphs: t_out = 1 + (t_in - 1) // r.
 
     The class `temporal_downscale_ratio` declines on purpose (Wan / CogVideoX / Mochi encoders:
-    the first frame encodes alone). A TEMPORAL tile cannot be taken mid-clip in this class — it
-    would re-apply the clip-start semantics — but a SPATIAL tile carrying the whole clip can: the
+    the first frame encodes alone). A TEMPORAL tile cannot be taken mid-clip in this class - it
+    would re-apply the clip-start semantics - but a SPATIAL tile carrying the whole clip can: the
     vendor's own tiled encode for these VAEs (diffusers `AutoencoderKLWan.tiled_encode`) tiles
     height and width and runs the full causal time pass in every tile.
 
@@ -310,7 +310,7 @@ def _symbols_of(node, out: Optional[set] = None) -> set:
     return out
 
 
-#: Ops whose result at one position reads EVERY position of the axes they reduce — (op name, index
+#: Ops whose result at one position reads EVERY position of the axes they reduce - (op name, index
 #: of the dim argument in `attributes.args`, or None for "every axis past the channel one").
 _REDUCING_OPS = {
     "mean": 1, "sum": 1, "amax": 1, "amin": 1, "var": 1, "std": 1, "logsumexp": 1, "var_mean": 1,
@@ -327,14 +327,14 @@ def spatial_coupling(dag: Dict) -> Optional[tuple]:
     A spatial tile (`TilingEngine`) runs the component on a window of the input's height and width:
     exact only where every op is local in space (a convolution's window, a per-position op). An
     attention whose keys span the spatial extent, a softmax, a reduction or a group norm over it,
-    a matmul contracting it, computes something else on a tile — every position of the tile then
+    a matmul contracting it, computes something else on a tile - every position of the tile then
     reads the tile instead of the whole extent (diffusers says the same of its own tiled encode:
     "The end result of tiled encoding is different from non-tiled encoding because each tile uses
     a different encoder", AutoencoderKL.tiled_encode). Read from the graph's symbolic shapes: the
     spatial symbols are those of the rank-4/5 input's last two dims, and an axis couples space when
     its extent's expression references one of them.
 
-    Returns (op_uid, reason) — the op and what it reduces — or, when the input's spatial dims are not
+    Returns (op_uid, reason) - the op and what it reduces - or, when the input's spatial dims are not
     symbols (coupling cannot be read), ("", reason). None: no op couples the spatial extent."""
     tensors = dag.get("tensors", {})
     spatial = None
@@ -394,7 +394,7 @@ def spatial_coupling(dag: Dict) -> Optional[tuple]:
 
 
 def render_symbolic_expr(node) -> str:
-    """A symbolic dim expression tree as text — `((s1+1)//2)` — for a refusal that must name it."""
+    """A symbolic dim expression tree as text - `((s1+1)//2)` - for a refusal that must name it."""
     if isinstance(node, dict):
         if node.get("type") == "symbol":
             return str(node.get("id"))
@@ -406,8 +406,8 @@ def render_symbolic_expr(node) -> str:
 
 
 def temporal_map_unread(dag: Dict) -> str:
-    """Why neither temporal class reads this encoder graph — its time symbol and its rank-5 output's
-    dims, rendered — so a decline names what it could not read rather than saying "no tiling fits".
+    """Why neither temporal class reads this encoder graph - its time symbol and its rank-5 output's
+    dims, rendered - so a decline names what it could not read rather than saying "no tiling fits".
     Called only after both `temporal_downscale_ratio` and `temporal_causal_downscale_ratio` gave
     None."""
     tensors = dag.get("tensors", {})
@@ -428,10 +428,10 @@ def temporal_map_unread(dag: Dict) -> str:
 
 def is_linear_downscale_graph(dag: Dict) -> bool:
     """True iff the graph is a rank-5 spatial DOWNSAMPLER (output spatial
-    build extent < input's — a VAE encoder) whose temporal map is in the
+    build extent < input's - a VAE encoder) whose temporal map is in the
     LINEAR-DOWN class. This is the gate for pixel-space symbol binding
     (build_symbol_map) and for encoder component-tiling (Prism solver).
-    Anything else — upsamplers, causal encoders, 4D graphs — is untouched.
+    Anything else - upsamplers, causal encoders, 4D graphs - is untouched.
     """
     tensors = dag.get("tensors", {})
     in_spatial = None
@@ -468,7 +468,7 @@ def is_downscale_graph(dag: Dict) -> bool:
     s_in = next((s for s in shapes_in if isinstance(s, list) and len(s) == 5), None)
     s_out = next((s for s in shapes_out if isinstance(s, list) and len(s) == 5), None)
     # A rank-5 graph whose output is spatially smaller than its input reads PIXELS, whatever its
-    # temporal map — this docstring's own rule. Requiring a temporal class here left an encoder
+    # temporal map - this docstring's own rule. Requiring a temporal class here left an encoder
     # whose time axis is a concrete 1 (CogVideoX-5b-I2V's image encoder: [1, 3, 1, 112, 176]) and
     # encoders whose time map neither class recognises (Allegro-TI2V, Wan2.1-I2V) bound
     # latent-side: priced 8 x 8 too small per frame, and derived at the latent grid (the census
@@ -512,11 +512,11 @@ class ActivationProfile:
     #: `aten.t` and `aten.view` as allocations and reports hundreds of GB on a
     #: graph that allocates none of it.
     live_before_op: Optional[Dict[str, int]] = None
-    #: Elements of the graph's output tensors at this binding — what the component hands on; the host
+    #: Elements of the graph's output tensors at this binding - what the component hands on; the host
     #: estimate prices the run's output boundary from the largest of them.
     output_elements: int = 0
     #: What the device allocator holds at its peak for this walk (`estimate_peak_memory(pool=)`: the walk's
-    #: allocations replayed through its pool's rules) — the live set and the free blocks
+    #: allocations replayed through its pool's rules) - the live set and the free blocks
     #: its segments keep pinned; None when no pool was given (the compiled engine)
     held_peak_bytes: Optional[int] = None
     #: the same walk with every dead tensor freed at once: what the pool alone holds over the live set (the deferred
@@ -548,9 +548,9 @@ ZERO_ALLOC_OP_TYPES = ("aten::expand", "aten::broadcast_to")
 
 #: ATen ops whose output is a VIEW of their first input (https://docs.pytorch.org/docs/2.14/tensor_view.html),
 #: in both engines for the contiguous tensors a graph hands them: the op allocates nothing WHILE it
-#: runs. ONE rule for every walk of a graph's activations — the placement estimate
+#: runs. ONE rule for every walk of a graph's activations - the placement estimate
 #: (`ActivationProfiler.estimate_peak_memory`: its peak and its overflow scan) and the layer
-#: partitioner's reserve (`LayerPartitioner.op_peak_curve`) — so a graph has one figure. The
+#: partitioner's reserve (`LayerPartitioner.op_peak_curve`) - so a graph has one figure. The
 #: output is still counted once the op has run (both walks): a consumer that cannot read the
 #: strided view copies it, and that copy is not in the graph. Not `reshape` or `contiguous` (they
 #: copy a strided input), and not `expand` (allocation-free for its whole life, above).
@@ -564,8 +564,8 @@ VIEW_OP_TYPES = frozenset({
 WEIGHT_TENSOR_PREFIXES = ("param::", "buffer::")
 
 #: The contractions whose TRITON wrapper reads a transposed weight in place, by its strides:
-#: the Triton `mm` wrapper ("The weight is walked by its own strides ... a pre-transposed weight —
-#: the (K, N) stride view of a (N, K) row-major buffer — is read in place") and `addmm` ("A
+#: the Triton `mm` wrapper ("The weight is walked by its own strides ... a pre-transposed weight -
+#: the (K, N) stride view of a (N, K) row-major buffer - is read in place") and `addmm` ("A
 #: pre-transposed weight is walked by its strides (as mm)"). Every other consumer is held to copy it:
 #: `matmul`'s batched route expands the weight and `bmm` materialises it.
 IN_PLACE_WEIGHT_READERS = ("aten::mm", "aten::addmm")
@@ -576,19 +576,19 @@ def weight_transposes_read_in_place(dag: Dict[str, Any]) -> set:
     a WEIGHT (its input is a parameter or a buffer) that every consumer reads in place
     (`IN_PLACE_WEIGHT_READERS`), and that the graph does not return.
 
-    The Triton sequence removes such an op when it binds the weights — the weight is transposed
+    The Triton sequence removes such an op when it binds the weights - the weight is transposed
     once, a stride view of its own buffer (triton/sequence.py `_eliminate_weight_transpose_ops`);
     triton_sequential runs it as the same view (`NBXTensor.t`). Counted as an allocation, a linear's
     weight was priced twice while its contraction ran: orpheus-3b's `lm_head` (156 940 x 3 072,
     920 MB in bf16) planned 927 MB of "activations" for 7 MB of logits, and Apple silicon's 24 GB machine
     streamed a model whose 7 241 MB of weights it holds whole (196 s for 16 tokens, 2026-10-04). The
-    arena's own record agrees: Qwen3-Coder-30B's lm_head held 593.5 MB — its weight, once — at the
+    arena's own record agrees: Qwen3-Coder-30B's lm_head held 593.5 MB - its weight, once - at the
     failure measured 2026-09-22.
 
     NOT applied to the compiled engine, by measurement owed and not by symmetry: there the view is
     free too, but on fp16 hardware a contraction outside an fp16-safe contract runs under
     `DtypeEngine._make_fp32_wrapper` (pytorch/core/dtype/engine.py), which copies EVERY float operand to
-    fp32 — the weight included, twice its fp16 bytes, per call. The transpose's bytes were the only
+    fp32 - the weight included, twice its fp16 bytes, per call. The transpose's bytes were the only
     price near that copy, so the compiled estimate keeps them until the copy is measured and priced
     as what it is.
     """
@@ -614,7 +614,7 @@ def weight_transposes_read_in_place(dag: Dict[str, Any]) -> set:
 
 def dag_last_uses(dag: Dict[str, Any]) -> Dict[str, str]:
     """
-    Build map: tensor_id -> last_op_uid that uses it — THE liveness rule of a graph.
+    Build map: tensor_id -> last_op_uid that uses it - THE liveness rule of a graph.
 
     Liveness Analysis: Tensor can be freed after its last use.
 
@@ -674,7 +674,7 @@ class ActivationProfiler:
         # Build liveness analysis
         self.last_uses = self._compute_last_uses()
         # The invariant state this graph's component keeps through a run (state engine step 4): (frontier tids, the
-        # input tids it keeps a copy of), or None — derived once, by the engines' own rule (plan_for_dag).
+        # input tids it keeps a copy of), or None - derived once, by the engines' own rule (plan_for_dag).
         from neurobrix.core.optim.passes.invariant import DAG_KEY, plan_for_dag
         _plan = plan_for_dag(dag) if dag.get(DAG_KEY) else None
         self.invariant_held = ((tuple(_plan["frontier_slots"]), tuple(_plan["input_slots"]))
@@ -727,7 +727,7 @@ class ActivationProfiler:
                          placement_floor: bool = False, flow: bool = True) -> Dict[str, int]:
         """Symbol map for THIS graph: positional base + name-driven overrides.
 
-        `placement_floor=True` (PLACEMENT estimates only — never the
+        `placement_floor=True` (PLACEMENT estimates only - never the
         per-request paths): no symbol whose binding is a guess binds BELOW its
         build value; the request's own extents (time, height, width) bind as
         asked.
@@ -735,12 +735,12 @@ class ActivationProfiler:
         extents >= build. Root case (2026-08-10, D7 scoping note):
         Qwen3-Omni thinker.audio_tower's mel-frame axis is NAMED
         `seq_len`, so it bound to the global text seq config (~128)
-        instead of >= its 441-frame build — the activation estimate
+        instead of >= its 441-frame build - the activation estimate
         collapsed and block_scatter packed a 16G card to 15.77 GiB with
         zero forward headroom. Per-request estimation legitimately binds
         BELOW build (Kokoro seq 14 < build 23), hence the flag, not a
-        default. The complete fix — declared per-input runtime maxima in
-        the container defaults (registry-driven) — is a build-toolchain
+        default. The complete fix - declared per-input runtime maxima in
+        the container defaults (registry-driven) - is a build-toolchain
         contract evolution, filed separately; the floor removes the
         under-build class without inventing data.
 
@@ -748,7 +748,7 @@ class ActivationProfiler:
         s2=latent_w) is the image legacy. Graphs that carry a
         `symbolic_context.symbols` table with NAMED symbols (video: s1=time,
         s2=height, s3=width; image: height/width; LLM: seq_len) get each
-        symbol id bound by NAME from the runtime input config — the only
+        symbol id bound by NAME from the runtime input config - the only
         correct mapping for video, where the positional guess binds the time
         axis to latent_h and mis-sizes every activation. Unnamed/legacy
         graphs keep the positional map untouched (R23); for image graphs the
@@ -768,7 +768,7 @@ class ActivationProfiler:
         #
         # Measured on `real-esrgan-x8` at 1024x1024 (Apple silicon found it, 2026-09-18):
         # ActivationProfiler reported 128 MB where the solver's own estimator
-        # reported A=16384 MB — 128x apart, because 128 MB is the answer at the
+        # reported A=16384 MB - 128x apart, because 128 MB is the answer at the
         # build extent s1=112 and 16384 MB is the answer at 1024. The largest
         # tensor resolves to 8192 MiB there, and 8192 MiB is 8 589 934 592 bytes,
         # which is the exact allocation in the failure this whole design opens
@@ -779,7 +779,7 @@ class ActivationProfiler:
         # The discriminator is in the container, not in a model list: these
         # symbols declare `source=input::pixel_values::dim_2/3`, while a latent
         # graph's declare `input::hidden_states::dim_*` or `input::z::dim_*`
-        # (Sana, CogVideoX — checked before this line was written). Absent a
+        # (Sana, CogVideoX - checked before this line was written). Absent a
         # vae_scale there is nothing to divide by, and dividing by nothing is
         # not the same as having no answer.
         latent_h = (input_config.height // vae_scale
@@ -797,7 +797,7 @@ class ActivationProfiler:
                     "engine will not assume one.")
             latent_t = (input_config.num_frames - 1) // tc + 1
         # D2-ENCODER: a linear-downscale graph (VAE encoder class) consumes
-        # PIXEL-space video — its time/height/width symbols must bind to the
+        # PIXEL-space video - its time/height/width symbols must bind to the
         # runtime pixel extents, not the latent ones (which under-size every
         # activation by the compression volume and hide the encoder's real
         # overflow from the placement cascade). Strictly additive: False for
@@ -855,8 +855,8 @@ class ActivationProfiler:
             # The floor is for a binding that is a GUESS (a `seq_len` axis taking the global text
             # length, the 2026-08-10 case), never for an extent the request states: frames, height
             # and width are the request's own, exactly as the pixel-space branch above binds them
-            # unfloored. Floored one axis at a time, Wan2.1-VACE at 832x480 — the vendor's portrait
-            # size, built at 480x832 — priced its width at the build's 104 latent columns where it
+            # unfloored. Floored one axis at a time, Wan2.1-VACE at 832x480 - the vendor's portrait
+            # size, built at 480x832 - priced its width at the build's 104 latent columns where it
             # asked for 60: a 104x104 grid, the transformer 18.04 GiB instead of 10.41, and the plan
             # fell from lazy_sequential to cpu_streaming (2026-09-29).
             if (placement_floor and isinstance(built, int)
@@ -867,7 +867,7 @@ class ActivationProfiler:
                     and symbol_map[sid] < built):
                 symbol_map[sid] = built
         # The request's FLOW binds what no name says (`flow_bindings.FlowBindings.overrides`): the
-        # CFG batch, the VACE pair, an encoder's length, a denoiser's text axis — each the extent
+        # CFG batch, the VACE pair, an encoder's length, a denoiser's text axis - each the extent
         # the flow runs, never a guess, so never floored. Floored, Wan2.2-I2V's transformer (built
         # at batch 3, a collision-free stimulus) was priced at 3 for a CFG batch of 2 (2026-09-29).
         # `flow=False` is the rules' own recursion (a rule binding another component by name alone).
@@ -926,7 +926,7 @@ class ActivationProfiler:
         v = self._resolve_shape(self.tensors.get(ins[2], {}), symbol_map) if len(ins) >= 3 else []
         if len(q) < 3 or len(v) < 3:
             raise ValueError(f"ZERO FALLBACK: attention op {op.get('op_uid') or op.get('op_type')} has no query and value "
-                             f"shapes at the request (inputs {list(ins)[:3]}: query {q}, value {v}) — its scores cannot "
+                             f"shapes at the request (inputs {list(ins)[:3]}: query {q}, value {v}) - its scores cannot "
                              f"be priced")
         heads = int(q[-3]) if len(q) >= 4 else 1          # [B, H, T, D], or [B, T, D]: one head
         batch = 1
@@ -968,7 +968,7 @@ class ActivationProfiler:
     def weight_transposes_free(mode: str, input_config, comp_name: str) -> bool:
         """True when the engine that will run `comp_name` reads a transposed weight in place, so its `aten::t` is no
         buffer (`weight_transposes_read_in_place`): every component on the Triton engines; on the compiled engine the
-        one its flow runs with AMP off — the text generation head (`FlowBindings.head_runs_without_amp`; measured on
+        one its flow runs with AMP off - the text generation head (`FlowBindings.head_runs_without_amp`; measured on
         a V100, 2026-11-10: torch.mm(x, W.t()) holds 8.4 MB above a 594 MB weight)."""
         from neurobrix.pytorch.prism.host_footprint import engine_of
         flow = getattr(input_config, "flow", None)
@@ -1000,21 +1000,21 @@ class ActivationProfiler:
         """
         Simulate execution to find peak activation memory.
 
-        `pool`: the device allocator's rules the plan's engine runs under — the pool's (its
+        `pool`: the device allocator's rules the plan's engine runs under - the pool's (its
         simulation's keywords) and the hot loop's deferred queue (`drain_cliff` bytes, `drain_count`
-        tensors: a dead graph tensor is freed only when the queue reaches either, after the op that killed it) — or
+        tensors: a dead graph tensor is freed only when the queue reaches either, after the op that killed it) - or
         None where it has none (the compiled engine): the walk's allocations and frees are replayed through them, and
-        `held_peak_bytes` is what the allocator holds at its peak — the live set, the queued dead, and the free blocks
+        `held_peak_bytes` is what the allocator holds at its peak - the live set, the queued dead, and the free blocks
         its segments keep pinned. An op's own transients are freed when it returns, never queued.
 
-        `tiled_convs`: {conv uid: band factor} — the 2-D convolutions the plan runs band by band (op-level tiling,
+        `tiled_convs`: {conv uid: band factor} - the 2-D convolutions the plan runs band by band (op-level tiling,
         `PrismSolver._standalone_conv_tiles`): while such a conv runs it holds, beside its input and its whole output,
         its largest band's input rows copied into one buffer and the band's output (`tiling_sizes.
         tiled_conv2d_band_bytes`, both engines), added to its in-op figure.
 
         `conv3d_workspace(x_shape, w_shape, attrs, x_width, out_width) -> bytes`: what the engine's 3-D convolution
-        holds BESIDE its input and its output while it runs — cuDNN's workspace as the vendor file states it
-        (pytorch/prism/op_workspace.py), or the Triton engines' own folds (`tiling_sizes.conv3d_one_shot_peak`) — asked
+        holds BESIDE its input and its output while it runs - cuDNN's workspace as the vendor file states it
+        (pytorch/prism/op_workspace.py), or the Triton engines' own folds (`tiling_sizes.conv3d_one_shot_peak`) - asked
         at every 5-D convolution; None: none priced.
 
         `handed_inputs`: the graph's `input::` tensors are its run's (`GraphExecutor._consumed_input_tids`), live
@@ -1025,9 +1025,9 @@ class ActivationProfiler:
         `temporal_stream_runner.park_state`): on the card while that op runs, gone after it.
 
         `attention_scratch(batch, heads, Tq, Tk) -> bytes`: the scores an attention op writes WHILE it runs on a device
-        whose compiled attention writes them (pytorch/prism/attention_scratch.py; None elsewhere — the memory-efficient
+        whose compiled attention writes them (pytorch/prism/attention_scratch.py; None elsewhere - the memory-efficient
         kernels write none), added to that op's in-op figure. `cached_keys`: the keys this graph's attention reads beside
-        its own rows — a serving session's prefill chunk over the cache's reach, on the flow's decoder only
+        its own rows - a serving session's prefill chunk over the cache's reach, on the flow's decoder only
         (`_attention_scratch_of`); None: a pass attends its own rows.
 
         Args:
@@ -1038,14 +1038,14 @@ class ActivationProfiler:
                 figure the op-level tiling detector uses.
             widths: {tensor_id: bytes per element} the runtime EXECUTES each tensor at
                 (`pytorch.prism.runtime_widths.runtime_widths`). When given, every op output
-                the simulation allocates is sized at its runtime width — a tensor the
+                the simulation allocates is sized at its runtime width - a tensor the
                 engine keeps in fp32 under a half compute dtype is priced at 4 bytes, not
-                at the compute dtype's 2 — and an in-place add whose reused input is
+                at the compute dtype's 2 - and an in-place add whose reused input is
                 NARROWER than its output is a fresh allocation (the in-place path falls
                 back to a plain add: wrappers.py add_inplace_nbx, tiling_engine.py
                 `_inplace_add`), so it is not aliased. None: the built dtype of each
                 tensor (the per-request and detector callers). The overflow scan below
-                keeps sizing at the built dtype either way — the op-level tiling
+                keeps sizing at the built dtype either way - the op-level tiling
                 detector (`PrismSolver._detect_op_level_tiling_pairs`) derives the same
                 set from the same scan, and the two must agree on which ops overflow.
             source_holding_uids: zero-alloc op_uids whose output is a proxy or view
@@ -1058,7 +1058,7 @@ class ActivationProfiler:
                 sentinel proxy (`FusionUpsampleProxy`, `BroadcastClonePyroxy`)
                 or a stride-0 view sharing data with the input. When provided,
                 the simulation substitutes their output size with 0 to mirror
-                the runtime exactly — turns worst-case full-materialization
+                the runtime exactly - turns worst-case full-materialization
                 into tiling-aware estimation. Used by `PrismSolver._compute_memory`'s
                 two-pass flow. Members typically include: upsample uids in
                 upsample→conv fusion pairs; expand/clone/view uids in F2a
@@ -1088,7 +1088,7 @@ class ActivationProfiler:
             symbol_map = self.sample_symbol_map()
         else:
             # Build symbol map for shape resolution (positional base + this
-            # graph's name-driven symbol overrides — video time/height/width).
+            # graph's name-driven symbol overrides - video time/height/width).
             symbol_map = self.build_symbol_map(
                 input_config, placement_floor=placement_floor)
 
@@ -1099,7 +1099,7 @@ class ActivationProfiler:
         peak_tensor_count = 0
         current_bytes = 0
         live_tensors: Dict[str, int] = {}  # tensor_id -> size_bytes
-        # the allocation sequence of this walk, for the pool's replay (`pool`): (alloc | free, key, bytes) — `events`
+        # the allocation sequence of this walk, for the pool's replay (`pool`): (alloc | free, key, bytes) - `events`
         # through the hot loop's deferred queue, `events_now` with every dead tensor freed at once (the pool alone)
         events: Optional[List[tuple]] = [] if pool is not None else None
         events_now: Optional[List[tuple]] = [] if pool is not None else None
@@ -1146,7 +1146,7 @@ class ActivationProfiler:
                     continue
                 kept.append(entry)
             inplace_adds = kept
-        # ALIASES — outputs that are not buffers of their own, each bound to the
+        # ALIASES - outputs that are not buffers of their own, each bound to the
         # buffer it lives in (resolved transitively to the root), built in
         # execution order:
         #   * an in-place add's output IS its reused input's buffer;
@@ -1230,8 +1230,8 @@ class ActivationProfiler:
         # none of it. The overflow scan below needs the number, so it is recorded
         # here rather than recomputed there.
         live_before_op: Dict[str, int] = {}
-        # the engine's operand copies come with its widths (`ExecutedWidths`); a plain {tid: width} — a levelled
-        # figure a caller builds — states none
+        # the engine's operand copies come with its widths (`ExecutedWidths`); a plain {tid: width} - a levelled
+        # figure a caller builds - states none
         from neurobrix.pytorch.prism.runtime_widths import ExecutedWidths
         op_casts = widths.casts if isinstance(widths, ExecutedWidths) else {}
 
@@ -1264,7 +1264,7 @@ class ActivationProfiler:
             peak_bytes = current_bytes
 
         # The invariant state (state engine step 4, core/state/invariant.py): a run that reuses it holds the whole
-        # frontier from its first op, and the state keeps a copy of its invariant inputs — both live through the run,
+        # frontier from its first op, and the state keeps a copy of its invariant inputs - both live through the run,
         # never freed by it; a run that evaluates it holds no more. Priced at the run's own extents.
         held_tids: set = set()
         if self.invariant_held is not None:
@@ -1295,8 +1295,8 @@ class ActivationProfiler:
                     events_now.append(("alloc", ("copy", tid), _held_size(tid)))
             peak_bytes = max(peak_bytes, current_bytes)
 
-        # Diagnostic (default off): NBX_PRISM_CURVE_DUMP=<dir> writes this walk op by op — the in-op figure and the
-        # live set after the op — for comparison with an engine's measured live bytes (NBX_NATIVE_LIVE_DUMP_EVERY /
+        # Diagnostic (default off): NBX_PRISM_CURVE_DUMP=<dir> writes this walk op by op - the in-op figure and the
+        # live set after the op - for comparison with an engine's measured live bytes (NBX_NATIVE_LIVE_DUMP_EVERY /
         # NBX_LIVE_DUMP_EVERY), one file per call.
         _curve_dir = os.environ.get("NBX_PRISM_CURVE_DUMP")
         _curve_dump: Optional[List] = [] if _curve_dir else None
@@ -1326,7 +1326,7 @@ class ActivationProfiler:
 
             # 1. ALLOCATE: Add output tensors
             output_tids = op.get("output_tensor_ids", [])
-            # aten::expand / broadcast_to return STRIDE-0 broadcast VIEWS — they
+            # aten::expand / broadcast_to return STRIDE-0 broadcast VIEWS - they
             # allocate NOTHING at runtime. A consumer that needs a dense copy
             # emits its own op (contiguous / the compute kernel), counted
             # separately; the broadcast view itself is free. Counting it as a
@@ -1354,7 +1354,7 @@ class ActivationProfiler:
 
                 # Zero-alloc op: output is a sentinel proxy / stride-0 view
                 # at runtime, not a real allocation. Liveness still tracks
-                # the entry (so del live_tensors[tid] works downstream) —
+                # the entry (so del live_tensors[tid] works downstream) -
                 # size=0 makes current_bytes -= 0 a no-op when freed.
                 if op_is_zero_alloc:
                     size = 0
@@ -1587,7 +1587,7 @@ class ActivationProfiler:
         # store the TINY build values in `shape` and the real symbolic dims as
         # expression trees in `symbolic_shape.dims` ({symbol,mul,add,floordiv,
         # ...} nodes). Estimating from the concrete build shape made every
-        # video activation look like a few MB — the 23 GiB Wan f81 VAE
+        # video activation look like a few MB - the 23 GiB Wan f81 VAE
         # upsample never reached overflow_ops and op-level tiling never
         # fired. Per-dim fallback to the concrete value keeps non-symbolic
         # graphs byte-identical (R23).
@@ -1604,7 +1604,7 @@ class ActivationProfiler:
                     # annotation reproduces the concrete build dim. Some image
                     # graphs carry mis-associated product expressions (e.g. a
                     # Sana _unsafe_view dim whose expr build is 8.4e14 against
-                    # a concrete dim of 1) — evaluating those exploded peak
+                    # a concrete dim of 1) - evaluating those exploded peak
                     # estimates to absurdity. Self-consistency at build is the
                     # discriminator: valid exprs (video frugal-build graphs)
                     # evaluate at runtime dims; invalid or unannotated ones
@@ -1619,7 +1619,7 @@ class ActivationProfiler:
                         # that differs from the witnessed build dim is a
                         # corrupted annotation (2026-09-06: 98 component
                         # graphs of the zoo carry another tensor's extent
-                        # in an output slot — Kokoro's decoder conv put its
+                        # in an output slot - Kokoro's decoder conv put its
                         # input length, 15361, in the batch slot and was
                         # sized at 19.2 GB, sending an 82M model to the host
                         # on every 16 GB card). The build value is the truth.
@@ -1660,7 +1660,7 @@ class ActivationProfiler:
         runtime resolver uses (core/runtime/symexpr.py), in the shape slot (a real refuses).
 
         A symbol absent from `symbol_map` answers its recorded build value, and a node outside
-        the vocabulary its own build value — profiling estimation only, as before.
+        the vocabulary its own build value - profiling estimation only, as before.
         """
         def symbol(sid, n):
             if sid in symbol_map:
@@ -1723,7 +1723,7 @@ class ActivationProfiler:
         tensor_meta: Dict[str, Any],
     ) -> int:
         """
-        Compute tensor size in bytes at the tensor's BUILT dtype — every graph tensor carries one (805 445 tensors of
+        Compute tensor size in bytes at the tensor's BUILT dtype - every graph tensor carries one (805 445 tensors of
         the 49 containers, none without, 2026-10-30); a meta without it is refused by name, never priced at a default
         width.
 
@@ -1731,7 +1731,7 @@ class ActivationProfiler:
         `pytorch.prism.runtime_widths` and passed to `estimate_peak_memory` as
         `widths`. A flag that levelled every float to the compute dtype stood
         here (`force_compute_dtype_for_fp`); it priced the fp32 tensors the
-        engines keep under a half compute dtype at half their size — Sana
+        engines keep under a half compute dtype at half their size - Sana
         4Kpx's VAE planned 6 144 MB at 3072x4096 and ran out of memory holding
         15 360 MB (2026-09-28).
         """

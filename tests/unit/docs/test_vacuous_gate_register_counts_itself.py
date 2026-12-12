@@ -3,7 +3,7 @@
 The register exists because two machines were each counting this class in their
 head and each reached "the ninth instance" within an hour of the other. A count
 written in prose beside a list is exactly the kind of claim the register itself
-is about — so it is pinned here rather than trusted.
+is about - so it is pinned here rather than trusted.
 
 Two things are checked, and both are drift, not style:
 
@@ -41,8 +41,8 @@ ALLOCATION_BLOCKS = [(1, "the rack"), (500, "the Mac")]
 def _entry_numbers() -> list[int]:
     """Every numbered entry, including the ones grouped as a range.
 
-    The heading may carry a parenthetical between the number and the em-dash —
-    `### 500 (was 88 — renumbered, see note) — ...` — which is how a renumbered
+    The heading may carry a parenthetical between the number and the em-dash -
+    `### 500 (was 88 - renumbered, see note) - ...` - which is how a renumbered
     entry keeps its old citation readable. The first version of this pattern
     demanded the dash immediately after the number, so those two entries matched
     NOTHING: they were invisible to both cells, the stated count stayed at 93
@@ -52,14 +52,14 @@ def _entry_numbers() -> list[int]:
     """
     found: list[int] = []
     for line in REGISTER.read_text().splitlines():
-        m = re.match(r"^### (\d+)(?:[-–](\d+))?\s*(?:\(([^)]*)\))?\s*[—-]", line)
+        m = re.match(r"^### (\d+)(?:[-–](\d+))?\s*(?:\(([^)]*)\))?\s*[-]", line)
         if not m:
             continue
         first = int(m.group(1))
         last = int(m.group(2)) if m.group(2) else first
         note = (m.group(3) or "").lower()
-        # An ADDENDUM deliberately re-uses its entry's number — it continues that
-        # entry rather than adding one — so it is not counted again. Anything else
+        # An ADDENDUM deliberately re-uses its entry's number - it continues that
+        # entry rather than adding one - so it is not counted again. Anything else
         # repeating a number is an accident and must be caught, which is why this
         # reads the register's own word instead of silently de-duplicating.
         if "addendum" in note:
@@ -117,10 +117,10 @@ def test_the_stated_count_matches_the_entries_present():
     entries = len(_entry_numbers())
     m = re.search(r"^([A-Za-z]+|\d+) entries,", text, re.M)
     assert m, ("the register no longer states its own count. That sentence is "
-               "what makes this a count rather than an impression — restore it.")
+               "what makes this a count rather than an impression - restore it.")
     token = m.group(1).lower()
     stated = _WORDS.get(token, int(token) if token.isdigit() else None)
     assert stated == entries, (
         f"the register says {m.group(1)!r} entries and holds {entries}. "
-        "Someone appended without updating the closing count — which is the "
+        "Someone appended without updating the closing count - which is the "
         "very defect this file catalogues, committed against the catalogue.")

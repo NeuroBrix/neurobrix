@@ -1,6 +1,6 @@
 """The Triton sampler computes in fp32 from end to end (the owner, 2026-10-26 19:21, as vLLM): the generator widens the
 logits once, whatever the head stored. What this test would do if the code were wrong: a half logits row reaches the
-sampler in half — RED."""
+sampler in half - RED."""
 import os
 import numpy as np
 import pytest
@@ -32,7 +32,7 @@ def test_the_sampler_receives_fp32_logits(dt):
 def test_the_flow_samplers_draw_in_fp32(dt, helper):
     """The flows' samplers (the decode sampler every text, vlm and audio_llm decode draws with, and the
     encoder-decoder's own): a half row whose largest logit divided by the temperature is past the half range
-    (70 / 1e-3 = 70 000 > 65 504) — in half it becomes inf, the softmax NaN and the draw garbage; in fp32 the draw is
+    (70 / 1e-3 = 70 000 > 65 504) - in half it becomes inf, the softmax NaN and the draw garbage; in fp32 the draw is
     the argmax, token 7."""
     import importlib
     logits = Tensor.from_numpy((np.arange(8, dtype=np.float32) * 10).reshape(1, 8)).to("cuda").to(dt)

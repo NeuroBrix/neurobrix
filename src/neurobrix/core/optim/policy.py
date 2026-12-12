@@ -1,4 +1,4 @@
-"""Optimization policy — the doctrine piece of the OptimizationEngine.
+"""Optimization policy - the doctrine piece of the OptimizationEngine.
 
 Every pass class declares, before any transformation exists:
 - its gate class: EXACT passes are byte-preserving by construction and
@@ -7,13 +7,13 @@ Every pass class declares, before any transformation exists:
 - its provenance: the module where the pass lives (or will live), so
   every reported finding and every applied transformation traces back
   to one owning file;
-- its version: bumped on any behavior change — part of the
+- its version: bumped on any behavior change - part of the
   optimization-cache invalidation key (graph fingerprint + pass
   versions), so a stale cached plan can never survive a pass upgrade.
 
 The registry is the single source of truth consumed by the analyzer
-(to label findings), the report (to print gate columns), and — from
-Phase 2 on — the pass driver (to decide what runs at each level).
+(to label findings), the report (to print gate columns), and - from
+Phase 2 on - the pass driver (to decide what runs at each level).
 """
 
 from __future__ import annotations
@@ -72,7 +72,7 @@ PASS_REGISTRY: dict[str, PassPolicy] = {
             version=1,
             default_on=False,
             summary=(
-                "Cancelling motifs on floating-point values — "
+                "Cancelling motifs on floating-point values - "
                 "mathematically exact, numerically reassociating; "
                 "separated from `algebraic` because the gate differs."
             ),
@@ -85,13 +85,13 @@ PASS_REGISTRY: dict[str, PassPolicy] = {
             # default_on states ELIGIBILITY for the "exact" level once
             # the full-zoo byte gate passes. Until then the runtime
             # hook is env-opt-in (NBX_OPTIM_CONST_FOLD=1,
-            # graph_executor._init_from_dag) — the gate window's single
+            # graph_executor._init_from_dag) - the gate window's single
             # source of truth is the hook, not this flag.
             default_on=True,
             summary=(
                 "Values known in advance: ops whose inputs are all "
                 "parameters/constants folded once at bind instead of "
-                "every forward (transpose class excluded — view-owned "
+                "every forward (transpose class excluded - view-owned "
                 "by the per-engine pretranspose passes)."
             ),
         ),
@@ -144,7 +144,7 @@ PASS_REGISTRY: dict[str, PassPolicy] = {
             # EXACT and required to earn it; the full-zoo gate refused.
             # omni_audio_compiled changed DETERMINISTICALLY (pass1 ==
             # pass2, both != the OFF baseline) while 61 of 65 artifacts
-            # matched — the fused GEMM's wider N made the kernel choose
+            # matched - the fused GEMM's wider N made the kernel choose
             # a different accumulation order over K, exactly the risk
             # the module documented before the gate ran. The contract
             # said reclassify rather than widen a tolerance, so it is
@@ -168,7 +168,7 @@ PASS_REGISTRY: dict[str, PassPolicy] = {
             version=1,
             default_on=False,  # lands with its measured benchmark delta
             summary=(
-                "Frozen execution plan per shape bucket — kills the "
+                "Frozen execution plan per shape bucket - kills the "
                 "per-op launch tax; CUDA-Graph capture evaluated on the "
                 "compiled branch."
             ),
@@ -178,10 +178,10 @@ PASS_REGISTRY: dict[str, PassPolicy] = {
 
 
 # --optim levels (engraved in the Phase 0 scoping doc):
-#   off    — the optimizer never touches the load path.
-#   report — analysis only, artifact written, zero transformation.
-#   exact  — every EXACT pass with default_on=True.
-#   full   — "exact" + explicitly opted-in FLOATING passes (each named
+#   off    - the optimizer never touches the load path.
+#   report - analysis only, artifact written, zero transformation.
+#   exact  - every EXACT pass with default_on=True.
+#   full   - "exact" + explicitly opted-in FLOATING passes (each named
 #            on the CLI; the level alone never enables them).
 OPTIM_LEVELS: dict[str, tuple[str, ...]] = {
     "off": (),

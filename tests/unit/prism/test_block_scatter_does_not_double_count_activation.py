@@ -97,7 +97,7 @@ def test_block_scatter_fits_near_capacity_4gpu_without_double_counting_activatio
 def test_block_scatter_regular_component_respects_block_card_reserve(branch):
     """When block-holding cards (cuda:0, cuda:1) have only ~235 MB above
     act_reserve_mb (4,000 MB), a regular component (lm_head, 1,000 MB) must
-    NOT eat their reserve — it must be placed on cuda:2 where the reserve
+    NOT eat their reserve - it must be placed on cuda:2 where the reserve
     survives on every block-holding card.
     """
     mod, solver = _make_solver(
@@ -126,7 +126,7 @@ def test_block_scatter_regular_component_respects_block_card_reserve(branch):
     }
     # At fgp_utilization_target=0.85, each 2,000 MB block costs ~2,352.9 MB.
     # cuda:0 & cuda:1 (16,000 MB each) take 5 blocks (~11,764.7 MB), leaving ~4,235.3 MB
-    # (~235 MB above the 4,000 MB reserve) — too tight for 1,000 MB lm_head.
+    # (~235 MB above the 4,000 MB reserve) - too tight for 1,000 MB lm_head.
     # cuda:2 (5,000 MB) holds 0 blocks (reserve=0) and comfortably hosts lm_head.
     devices = [
         _make_device(mod.DeviceState, "cuda:0", 16000.0),

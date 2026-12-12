@@ -1,4 +1,4 @@
-"""The graph as the branch's sequence will actually run it — for anyone who must plan on it.
+"""The graph as the branch's sequence will actually run it - for anyone who must plan on it.
 
 Prism partitions the RAW container graph. Each sequence then transforms that graph IN PLACE
 before the executor runs it. So a `layer_streaming` segment boundary names an op id that the
@@ -10,7 +10,7 @@ fusions have already rewritten away, and the strategy refuses at execution:
 Measured 2026-09-22 on this rack, under Apple silicon's own unified profile (the census shadow
 reads the PROFILE, not the card, so another machine's plan is reproducible here):
 `_fuse_swiglu_ops` alone takes DeepSeek-Coder-V2-Lite from 11 722 ops to 10 745 in the
-execution order, folding 977 silu+mul pairs into `custom.swiglu_fused` — and both
+execution order, folding 977 silu+mul pairs into `custom.swiglu_fused` - and both
 `aten.silu::843` and `aten.silu::890`, the two boundary ids Apple silicon measured at two different
 rungs, are among what it removes.
 
@@ -21,13 +21,13 @@ same ops.
 
 WHAT IS AND IS NOT APPLIED HERE
 -------------------------------
-Only the rewrites that are **pure over the graph** — they take `(tensors, ops, order)` and
+Only the rewrites that are **pure over the graph** - they take `(tensors, ops, order)` and
 touch nothing else. Verified by reading them: `_eliminate_dead_causal_mask_ops`,
 `_fuse_swiglu_ops` and `_fuse_rope_ops` carry no `self.*` reference at all.
 
 The others are deliberately NOT applied, and the reason is not tidiness:
 
-* `_eliminate_weight_transpose_ops` calls `_pretranspose_weights` — it MUTATES WEIGHTS. At
+* `_eliminate_weight_transpose_ops` calls `_pretranspose_weights` - it MUTATES WEIGHTS. At
   plan time there are no weights (a census shadow never loads any), so running it here would
   either fail or, worse, quietly plan against a graph the executor cannot reproduce.
 * `_eliminate_detach_ops`, `_extract_const_fold_partition`, `_apply_cse_plan` and
@@ -36,24 +36,24 @@ The others are deliberately NOT applied, and the reason is not tidiness:
 
 WHICH GRAPH THE STRATEGY CUTS (2026-09-24). The header above assumed the executor's graph is
 rewritten before `layer_streaming` reads it. A streamed component's base executor holds no
-weights and never compiles, so its graph is the one loaded — and Apple silicon's 26 "boundaries not in
+weights and never compiles, so its graph is the one loaded - and Apple silicon's 26 "boundaries not in
 the graph" refusals were exactly the boundaries the partition had put ON a fused op
 (`custom.swiglu_fused::15` and `::31` of granite-speech at 4 096 MB: 2 of 16, both absent, the
 base graph holding no fused op at all). So the strategy now cuts `normalize_for_branch(base
-graph)` — this function, both sides — and each piece's own sequence compiles what it receives.
+graph)` - this function, both sides - and each piece's own sequence compiles what it receives.
 
 ONLY `triton` REWRITES. The rewrites below are performed by `TritonSequence.compile`, which only
-mode `triton` builds. `triton_sequential` executes the graph as loaded, op by op — the kernel
-oracle — so its plan must cut that graph, not a fused one it never runs.
+mode `triton` builds. `triton_sequential` executes the graph as loaded, op by op - the kernel
+oracle - so its plan must cut that graph, not a fused one it never runs.
 
 Two OPT-IN load-time passes rewrite the execution order and are NOT mirrored here:
 `NBX_OPTIM_DEAD_CODE` and `NBX_OPTIM_FUSION_HORIZONTAL` (`GraphExecutor`). With either on, the
 graph the strategy cuts differs from the one planned and `layer_streaming` refuses at its
-fingerprint check — a refusal, not a wrong cut.
+fingerprint check - a refusal, not a wrong cut.
 
 That is a real limit and it is stated rather than hidden: a boundary removed by one of those
 would still go absent. The measured cases all fall to the swiglu fusion, and the gate asserts
-the INVARIANT — every boundary present in the graph that will run — so if one of the others
+the INVARIANT - every boundary present in the graph that will run - so if one of the others
 ever takes a boundary, the gate says so instead of passing.
 
 The env gates of the three rewrites below are honoured exactly as the sequence honours them: a fusion the run will not
@@ -75,8 +75,8 @@ _PLAIN_SCALARS = (str, int, float, bool, type(None))
 
 
 def graph_copy(graph: Dict[str, Any]) -> Dict[str, Any]:
-    """An exact deep copy of a graph — plain data read from graph.json (dicts, lists, tuples, strings, numbers,
-    booleans, None), shared containers kept shared, immutable values returned as they are — copy.deepcopy's result
+    """An exact deep copy of a graph - plain data read from graph.json (dicts, lists, tuples, strings, numbers,
+    booleans, None), shared containers kept shared, immutable values returned as they are - copy.deepcopy's result
     without its per-object dispatch: 0.81 s against 1.21 s on DeepSeek-Coder-V2-Lite's 11 722 ops, 7.1 s against
     13.0 s on Qwen3-30B-A3B's 115 419 (2026-10-30, a copy the plan makes once per MoE graph). marshal was faster on
     Qwen3 and twice as slow on DeepSeek. A graph holding anything but plain data is refused by name."""
@@ -108,8 +108,8 @@ def boundaries_present(graph: Dict[str, Any], bounds) -> list:
     """The boundary op ids in `bounds` that the graph's execution order does NOT contain.
 
     The invariant a gate should assert. Deliberately NOT a check for one op id: the boundary
-    MOVES with the memory rung — Apple silicon measured `aten.silu::890` at its profile budget and
-    `aten.silu::843` at 12 288 MB for the same model — so a cell pinned to an id would pass at
+    MOVES with the memory rung - Apple silicon measured `aten.silu::890` at its profile budget and
+    `aten.silu::843` at 12 288 MB for the same model - so a cell pinned to an id would pass at
     another rung and prove nothing.
     """
     order = set(graph.get("execution_order") or [])
@@ -119,7 +119,7 @@ def boundaries_present(graph: Dict[str, Any], bounds) -> list:
 def graph_fingerprint(graph: Dict[str, Any]) -> str:
     """The identity of the graph a plan was cut on: its op count and a sha256 of its execution
     order. Prism records it for every streamed component and `layer_streaming` refuses to cut a
-    graph whose fingerprint differs — the door behind which a boundary check cannot pass by the
+    graph whose fingerprint differs - the door behind which a boundary check cannot pass by the
     luck of where the cut fell (register 106: a MoE fusion the plan did not make left the few
     boundaries of a 2-piece plan on untouched ops, and the presence check passed)."""
     order = list(graph.get("execution_order") or [])

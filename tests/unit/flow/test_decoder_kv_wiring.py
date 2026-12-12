@@ -1,5 +1,5 @@
 """The encoder-decoder flow registers the KV brick on the decoder's
-self-attentions and positional arange only — never on a cross-attention —
+self-attentions and positional arange only - never on a cross-attention -
 and honours the recompute oracle switch."""
 import types
 
@@ -82,7 +82,7 @@ def test_a_positional_table_slice_is_registered_like_the_arange(monkeypatch):
 
 def test_a_decoder_with_no_positional_mechanism_refuses_the_cache(monkeypatch, engine_log):
     """Neither an arange nor a positional-table slice: one token per step
-    would sit at position 0 every step (whisper-large, 2026-09-05) — the
+    would sit at position 0 every step (whisper-large, 2026-09-05) - the
     cache is refused loudly and the recompute path keeps the transcript right."""
     monkeypatch.delenv("NBX_KV_RECOMPUTE", raising=False)
     ex = _Executor()

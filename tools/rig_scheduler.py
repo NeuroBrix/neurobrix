@@ -2,24 +2,24 @@
 """The rig's scheduler: one rule, read from the job, not decided again each time.
 
 Three of four cards sat idle for hours while five campaigns queued behind one, because every
-campaign inherited the same waiting rule — and that rule only ever belonged to a fraction of
+campaign inherited the same waiting rule - and that rule only ever belonged to a fraction of
 them. A measurement of TIME needs the machine to itself; a check of BYTES does not.
 
-  TIMED — benchmark rows, lever A/B, throughput, TTFT, anything whose output is a duration.
+  TIMED - benchmark rows, lever A/B, throughput, TTFT, anything whose output is a duration.
           The machine is exclusive, the clock is locked, one card at a time, the rest at rest.
           Nothing else runs, because a second job on a second card moves the number.
 
-  UNTIMED — byte gates, rebuilds, builds, downloads, audits, correctness gates, byte-identity
+  UNTIMED - byte gates, rebuilds, builds, downloads, audits, correctness gates, byte-identity
           checks, certifications of correctness. Their output is an equality, and an equality
           does not care what the neighbouring card is doing. They run in PARALLEL on the free
           cards, one card per job, the card chosen from the profile's capacity and the job's
-          declared weight — never guessed.
+          declared weight - never guessed.
 
 Two limits are the rack's, not the scheduler's taste, and they are written here so nobody has to
 remember them: the cabinet has already tripped its breaker under load with the air conditioning
 running, so no more than `--max-heavy` heavy jobs run at once and a card is left with margin; and
 an untimed job YIELDS the moment a timed campaign is ready, because a falsified measurement costs
-more than the work thrown away — it is stopped and put back at the head of its queue.
+more than the work thrown away - it is stopped and put back at the head of its queue.
 
     python3 tools/rig_scheduler.py run   --queue queue.json
     python3 tools/rig_scheduler.py status
@@ -32,7 +32,7 @@ The queue is a list of jobs:
 
 `done_when` says the verdict is already KNOWN, `impossible_when` that it is
 already IMPOSSIBLE. A job consults both before spending any of its time: the
-certified campaign once spent 8 h on a second arm whose gate — `all(arms)` — was
+certified campaign once spent 8 h on a second arm whose gate - `all(arms)` - was
 already False, and the lesson is not about byte gates.
 
 `family` is mandatory and has no default: a job that does not say whether its output is a time is
@@ -84,7 +84,7 @@ class Job:
     heavy: bool = True
     done_when: Optional[str] = None
     # a path whose existence means this job's verdict can no longer
-    # change — the precondition of its own gate, consulted before
+    # change - the precondition of its own gate, consulted before
     # any of its time is spent
     impossible_when: Optional[str] = None
     gpus: Optional[List[int]] = None
@@ -160,7 +160,7 @@ def cmd_run(args) -> int:
 
         # THE PRECONDITION RULE. Every job consults the precondition of its own
         # VERDICT before it starts, and a job whose verdict is already known or
-        # already impossible does not start — with its reason written.
+        # already impossible does not start - with its reason written.
         #
         # It was learned on the byte gate: the certified campaign spent 8 h on a
         # second arm that could not change anything, because `ran = all(arms)`
@@ -192,7 +192,7 @@ def cmd_run(args) -> int:
         head_timed = next((j for j in pending if j.family == "timed"), None)
         # A timed job takes the floor only when it could actually USE it. While a job this
         # scheduler does not own holds a card, the timed campaign cannot start whatever anyone
-        # yields — so letting it block the untimed queue would idle the free cards for nothing,
+        # yields - so letting it block the untimed queue would idle the free cards for nothing,
         # which is the exact behaviour this scheduler was written to end.
         ours = {j.proc.pid for j in running if j.proc is not None}
         foreign = [p for p in _compute_pids() if p not in ours]
@@ -277,11 +277,11 @@ def cmd_status(args) -> int:
     for g in _gpus():
         print(f"{g['index']:4d} {g['total_gb']:6.0f} {g['used_gb']:6.1f} {g['util']:5d}%")
     print(f"\njobs that COMPUTE: {len(pids)}"
-          + (f" (pids {pids})" if pids else " — the rig is idle"))
+          + (f" (pids {pids})" if pids else " - the rig is idle"))
     waiting = subprocess.run(["bash", "-c",
                               "ps -eo pid,etime,cmd | grep -E 'tail -n 0 -F|sleep 60' "
                               "| grep -v grep | wc -l"], capture_output=True, text=True)
-    print(f"shells that WAIT:   {waiting.stdout.strip()} — not counted as work")
+    print(f"shells that WAIT:   {waiting.stdout.strip()} - not counted as work")
     return 0
 
 

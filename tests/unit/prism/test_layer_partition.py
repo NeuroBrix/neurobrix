@@ -1,7 +1,7 @@
 """The layer partitioner: boundaries from dataflow, and a budget it keeps.
 
 The cascade's last rung streams one COMPONENT at a time, which is not fine
-enough for a model that is one large component — measured 2026-09-09,
+enough for a model that is one large component - measured 2026-09-09,
 DeepSeek-Coder-V2-Lite is a single `model` component of 17777 MB of live
 weights. This module supplies the missing grain.
 
@@ -9,7 +9,7 @@ What is tested here is what the rest will rely on:
 
   * cuts are found from the ORDER and the dataflow, never from a module name
   * every segment fits, and the PEAK RESIDENT it announces is under the
-    budget — including the activations, which the first version added on top
+    budget - including the activations, which the first version added on top
     of a full budget and so promised 521.5 MB against 500
   * genuine impossibility refuses with its arithmetic instead of returning a
     partition that cannot be executed

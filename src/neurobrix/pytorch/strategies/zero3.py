@@ -1,5 +1,5 @@
 """
-Zero3 Strategy — CPU Offload with GPU Compute + Block-Wise Pipelining
+Zero3 Strategy - CPU Offload with GPU Compute + Block-Wise Pipelining
 
 Last-resort Prism cascade when no other strategy fits the model in
 aggregate VRAM. Weights live on CPU (pinned for fast DMA); compute
@@ -8,7 +8,7 @@ args (weights included) on the GPU execution device.
 
 Execution model: **block-wise ratchet pipelining** (no longer a
 per-op slow-path). At any time at most two transformer blocks have
-a GPU copy resident in the arena — the one currently executing
+a GPU copy resident in the arena - the one currently executing
 (block N) and the one being prefetched (N+1). Block N-1 is evicted
 immediately after compute on block N begins, reclaiming its VRAM
 before the next expand.
@@ -32,7 +32,7 @@ Eviction flow per block:
            aten::t views at compile time, so on clean graphs this is
            a cheap no-op (0 slots materialized).
     2. rebind_partial({tid: cpu_original for tid in block_N-1})
-       + recompute_op_devices_for_slots — arena slots point at CPU
+       + recompute_op_devices_for_slots - arena slots point at CPU
        tensors again so subsequent pure-CPU ops from the block stay
        correct.
     3. Drop Python refs in gpu_cache[N-1] → the torch allocator
@@ -42,7 +42,7 @@ Priming (one-shot, first tick):
     * mark_cpu_weighted_ops_for_transfer(exec_dev): every weighted op
       whose weight is still CPU (never promoted) gets
       needs_transfer=True. Used only for weights outside any
-      block — embeddings, final norm, lm_head. All block-weighted
+      block - embeddings, final norm, lm_head. All block-weighted
       ops are handled by the ratchet, which rebinds them to GPU
       tensors before they execute.
     * override_weightless_op_devices(exec_dev): creation ops (arange,
@@ -86,7 +86,7 @@ logger = logging.getLogger(__name__)
 
 
 # Device-string prefixes that name a GPU zero3 can ratchet on. One tuple, used
-# both to RESOLVE the execution device and to decide whether to install on it —
+# both to RESOLVE the execution device and to decide whether to install on it -
 # they disagreed before, and the disagreement was the bug.
 _ZERO3_GPU_PREFIXES = ("cuda", "hip", "xpu", "mps")
 
@@ -136,7 +136,7 @@ class Zero3Strategy(ExecutionStrategy):
         iterate looking for any non-cpu entry; Prism encodes the target
         as "zero3:cuda:N" in zero3 allocations, so we strip that prefix.
         Failing that, fall back to the runtime's best available
-        accelerator. CPU-only is returned as last resort — the strategy
+        accelerator. CPU-only is returned as last resort - the strategy
         is useless there but we don't crash early.
         """
         for alloc_info in self.context.allocations.values():
@@ -260,7 +260,7 @@ class Zero3Strategy(ExecutionStrategy):
         # `startswith("cuda")` this contradicted the resolution twelve lines
         # up: the class picked `mps:0` correctly and then declined to install
         # on it, so on Apple and AMD the weights were pinned and NOTHING
-        # managed GPU residency — zero3 was selected by Prism (a 31 GB
+        # managed GPU residency - zero3 was selected by Prism (a 31 GB
         # component was assigned it on mps:0) and then did nothing at all.
         #
         # A device where a primitive does NOT work raises from that
@@ -273,8 +273,8 @@ class Zero3Strategy(ExecutionStrategy):
         self._prepare_expert_store(component_name, executor)
 
     def _prepare_expert_store(self, component_name: str, executor: Any) -> None:
-        """An expert store's setup — the sequence the engine runs compiled, the store built, the blocks other cards
-        hold copied there, the dense part primed — is the component becoming ready: done HERE, inside the weight
+        """An expert store's setup - the sequence the engine runs compiled, the store built, the blocks other cards
+        hold copied there, the dense part primed - is the component becoming ready: done HERE, inside the weight
         load (`RuntimeExecutor._ensure_weights_loaded`, a load span), never at the first op of the first request.
         Qwen3-30B-A3B triton on 4 V100 (2026-10-28): 7.7 s of copies onto the cards and 3.4 s of compile sat in the
         19 s time to first token. A sequence that does not exist before its first pass (triton-sequential's per-pass
@@ -309,7 +309,7 @@ class Zero3Strategy(ExecutionStrategy):
         """Map tensor_id → current CPU torch.Tensor.
 
         Captured once before the ratchet starts. These refs are what
-        rebind_partial restores to when a block is evicted — without
+        rebind_partial restores to when a block is evicted - without
         them the arena would have stale pointers to freed GPU memory.
         """
         weights = getattr(executor, '_weights', {}) or {}
@@ -425,7 +425,7 @@ class Zero3Strategy(ExecutionStrategy):
 
         Order matters:
           1. Materialize any arena slot that aliases a block-bidx
-             weight (rare — should be 0 on clean graphs, see
+             weight (rare - should be 0 on clean graphs, see
              moe_fusion.py Pass 2 comment).
           2. Rebind arena slots to the CPU originals. Subsequent
              fast-path reads on those slots see CPU tensors which
@@ -463,7 +463,7 @@ class Zero3Strategy(ExecutionStrategy):
         device_sync(self.exec_device)
 
     def _reset_ratchet(self, component_name: str) -> None:
-        """Drop every GPU-cached STREAMED block — the resident ones
+        """Drop every GPU-cached STREAMED block - the resident ones
         (`state['resident']`, the plan's `resident_weight_mb`) stay for
         the next pass. Fired by _post_run_hook so multi-pass decode
         stays flat-VRAM."""
@@ -474,7 +474,7 @@ class Zero3Strategy(ExecutionStrategy):
         _refuse_the_other_branch(is_triton, "reset")
         # Peak VRAM observation (criterion C diagnostics). Log once per
         # pass end when NBX_ZERO3_VRAM_LOG is set, read from
-        # torch.cuda.max_memory_allocated (device-wide — includes
+        # torch.cuda.max_memory_allocated (device-wide - includes
         # any torch-cached allocations).
         if os.environ.get("NBX_ZERO3_VRAM_LOG"):
             dev_idx = state['exec_dev_idx']
@@ -500,9 +500,9 @@ class Zero3Strategy(ExecutionStrategy):
     ) -> Optional[Dict[str, Any]]:
         """Construct per-component ratchet state. Returns None only while
         the executor has no compiled sequence yet (retried at the next op).
-        A component with nothing to pipeline — no block structure (Janus
+        A component with nothing to pipeline - no block structure (Janus
         gen_head: four weights, all block -1) or no block weight on the
-        host — gets a PRIME-ONLY state: no blocks, but the priming sweep
+        host - gets a PRIME-ONLY state: no blocks, but the priming sweep
         still runs, because its host weights reach the GPU ops through
         that sweep and nothing else. Returning None there left them on the
         host and the first op died on "mat1 is on cuda:0 ... cpu"
@@ -526,19 +526,19 @@ class Zero3Strategy(ExecutionStrategy):
                 f"falling back to unpipelined slow path"
             )
             return self._prime_only_state(component_name, seq, is_triton, executor)
-        # Filter out block -1 (embeddings / final norm / lm_head) — those
+        # Filter out block -1 (embeddings / final norm / lm_head) - those
         # weights are small and stay resident across the whole pass.
         real_blocks = {bidx: entry for bidx, entry in blocks.items() if bidx >= 0}
         if not real_blocks:
-            # No transformer blocks — nothing to pipeline, everything to prime.
+            # No transformer blocks - nothing to pipeline, everything to prime.
             if _z3d:
                 logger.debug(f"[Z3DIAG] build_state({component_name}): NO REAL "
-                             f"BLOCKS ({len(blocks)} raw) — prime only")
+                             f"BLOCKS ({len(blocks)} raw) - prime only")
             return self._prime_only_state(component_name, seq, is_triton, executor)
 
         op_to_block = self._build_op_to_block(real_blocks)
         cpu_originals = self._snapshot_cpu_originals(executor, real_blocks)
-        # If no block weight is CPU, there's nothing to promote — e.g.
+        # If no block weight is CPU, there's nothing to promote - e.g.
         # Prism chose single_gpu but zero3 is still selected as strategy
         # for some reason. Skip pipelining; fall back to priming only.
         has_cpu_block_weights = any(
@@ -548,7 +548,7 @@ class Zero3Strategy(ExecutionStrategy):
         if not has_cpu_block_weights:
             if _z3d:
                 logger.debug(f"[Z3DIAG] build_state({component_name}): NO CPU "
-                             f"BLOCK WEIGHTS ({len(cpu_originals)} originals) — prime only")
+                             f"BLOCK WEIGHTS ({len(cpu_originals)} originals) - prime only")
             return self._prime_only_state(component_name, seq, is_triton, executor)
 
         # Stream setup. Transfer stream carries the async H2D; the
@@ -558,15 +558,15 @@ class Zero3Strategy(ExecutionStrategy):
         transfer_stream_torch = None
         import torch
         # The torch path's machinery IS CUDA: streams, events,
-        # set_device, memory stats — none of it exists for mps and the
+        # set_device, memory stats - none of it exists for mps and the
         # first prefetch dies at torch.cuda.set_device (Sana 4Kpx
         # compiled, 2026-09-21). The solver no longer selects zero3 on
         # a unified device (Strategy 3 consults _device_is_unified),
         # so reaching this on a non-CUDA torch device means a stale
-        # plan or a forced strategy — refuse by name rather than
+        # plan or a forced strategy - refuse by name rather than
         # AttributeError three calls later.
         # The one non-CUDA form: a unified expert store (`expert_files`), whose dense part is
-        # already on the device and whose store copies on the device's one queue — no stream.
+        # already on the device and whose store copies on the device's one queue - no stream.
         from .expert_store import holds_expert_files
         unified_store = holds_expert_files(self.context.allocations, component_name)
         if not self.exec_device.startswith("cuda") and not unified_store:
@@ -575,7 +575,7 @@ class Zero3Strategy(ExecutionStrategy):
                 f"(streams/events/set_device) and cannot run on "
                 f"{self.exec_device!r}. On a unified device zero3 frees "
                 f"nothing (measured 2026-09-09) and the solver refuses "
-                f"to select it — re-plan rather than forcing it.")
+                f"to select it - re-plan rather than forcing it.")
         if self.exec_device.startswith("cuda"):
             try:
                 transfer_stream_torch = torch.cuda.Stream(device=dev_idx)
@@ -623,7 +623,7 @@ class Zero3Strategy(ExecutionStrategy):
             self._wait_for_block(state, -1, is_triton)
             self._install_block_on_arena(state, -1)
         n_res = len([b for b in resident if b >= 0])
-        logger.debug(f"[Zero3] {component_name}: ratchet built — {len(real_blocks)} blocks, "
+        logger.debug(f"[Zero3] {component_name}: ratchet built - {len(real_blocks)} blocks, "
             f"{n_res} resident + {'non-block weights + ' if -1 in resident else ''}"
             f"{resident_bytes / 2**20:.0f} MB kept on the card (plan: "
             f"{self._resident_budget_mb(component_name):.0f} MB), "
@@ -644,13 +644,13 @@ class Zero3Strategy(ExecutionStrategy):
                          cpu_originals: Dict[str, Any], budget: int) -> Tuple[Set[int], int]:
         """The blocks the plan keeps RESIDENT across passes (`resident_weight_mb`, the room its plan leaves on
         the card beside everything it holds with this component), and the bytes they spend: the non-block
-        weights first — every pass reads them, op by op — then the blocks in execution order, each whole,
+        weights first - every pass reads them, op by op - then the blocks in execution order, each whole,
         while its bytes fit. Only the rest streams through the window.
 
         Non-block weights the loader already placed on the card (the Triton loader keeps them there,
         `triton/weight_loader.py`) spend the grant all the same: the plan priced every weight of the
         component against it. Before, the grant went to blocks alone and the non-block weights sat beside
-        it unpriced — Qwen2.5-Coder-14B --triton on one V100-16GB: 9 blocks resident on top of them, out of
+        it unpriced - Qwen2.5-Coder-14B --triton on one V100-16GB: 9 blocks resident on top of them, out of
         memory at the second pass, short by 38 MB (2026-11-12 23:08)."""
         spent = cls._host_bytes(nonblock, cpu_originals, on_card=True) if nonblock is not None else 0
         resident: Set[int] = set()
@@ -704,7 +704,7 @@ class Zero3Strategy(ExecutionStrategy):
         """One-shot priming sweep over the compiled op list.
 
         Flips CPU-weighted ops to slow-path transfer (for weights that
-        NEVER get pipelined — block -1 weights) and forces weightless
+        NEVER get pipelined - block -1 weights) and forces weightless
         op devices to the exec GPU so creation ops allocate on the
         right device.
         """
@@ -746,7 +746,7 @@ class Zero3Strategy(ExecutionStrategy):
         bidx = state['op_to_block'].get(op_idx)
         if bidx is None:
             # Op belongs to a non-block weight group (embed, head, norm).
-            # Those weights are handled by the priming sweep — no action.
+            # Those weights are handled by the priming sweep - no action.
             return
         if bidx == state['current_block']:
             return
@@ -764,7 +764,7 @@ class Zero3Strategy(ExecutionStrategy):
         # Bind arena to this block's GPU copy.
         self._install_block_on_arena(state, bidx)
 
-        # Step 2: evict the block we just left (current_block), if any — never a resident one.
+        # Step 2: evict the block we just left (current_block), if any - never a resident one.
         prev = state['current_block']
         resident = state['resident']
         if (prev >= 0 and prev != bidx and prev in state['gpu_cache']
@@ -782,7 +782,7 @@ class Zero3Strategy(ExecutionStrategy):
     def _install(self, component_name: str, executor: Any) -> None:
         """Attach ratchet + priming callbacks to the executor."""
         strategy = self
-        # Diag gate captured ONCE at install — the callback is the
+        # Diag gate captured ONCE at install - the callback is the
         # per-op hot loop (house 5.8 rule: hoisted gates, zero cost
         # off; gardien 2026-08-18).
         import os as _os_i
@@ -797,7 +797,7 @@ class Zero3Strategy(ExecutionStrategy):
             if state is None:
                 state = strategy._build_ratchet_state(component_name, executor)
                 if state is None:
-                    # Executor not ready or no block structure — nothing
+                    # Executor not ready or no block structure - nothing
                     # to pipeline. Return and try again next op.
                     return
             if not state['primed']:
@@ -815,12 +815,12 @@ class Zero3Strategy(ExecutionStrategy):
 
     def uninstall_for_executor(self, component_name: str,
                                executor: Any = None) -> None:
-        """Public uninstall chokepoint — the lifecycle mirror of
+        """Public uninstall chokepoint - the lifecycle mirror of
         install_for_executor. RuntimeExecutor._unload_component_weights
         calls this BEFORE executor.unload_weights(): the ratchet/pin
         state tracks the exact tensors being dropped, and a stale
         `_installed` entry makes the NEXT load skip re-install and run
-        the hot loop against replaced (CPU, unpinned) weights — the
+        the hot loop against replaced (CPU, unpinned) weights - the
         warm-daemon request-2 device-mismatch class
         (custom.rms_norm::0 "cuda:0 and cpu", pinned qwen3vl row,
         2026-08-08/17). Idempotent; no-op for never-installed
@@ -906,7 +906,7 @@ class Zero3Strategy(ExecutionStrategy):
         device_empty_cache(self.exec_device)
 
     def cleanup(self) -> None:
-        """Release all zero3 resources — called when the strategy exits."""
+        """Release all zero3 resources - called when the strategy exits."""
         for name in list(self._installed.keys()):
             self._uninstall(name)
         self._loaded_components.clear()

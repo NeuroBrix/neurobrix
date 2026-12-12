@@ -9,7 +9,7 @@ the comments written above each key (a value's source is part of the value), eve
 
 - a top-level key the list names WITHOUT naming any of its children moves whole (a section a reader takes whole);
 - a section whose children the list names moves those children (a child named through a deeper path moves whole);
-  the section's header is written in both files — unless every child moves, and then the section moves whole;
+  the section's header is written in both files - unless every child moves, and then the section moves whole;
 - everything else stays in the engine's file.
 
 The proof is the tool's own: each file is written only when the two halves, loaded, merge back to EXACTLY the
@@ -144,7 +144,7 @@ def main(argv=None) -> int:
             back = _merge(yaml.safe_load(lib) or {}, yaml.safe_load(eng) or {})
             if back != whole:
                 raise ValueError("the halves do not merge back to the original")
-        except Exception as e:  # noqa: BLE001 — a file that cannot be proven is named and nothing is written
+        except Exception as e:  # noqa: BLE001 - a file that cannot be proven is named and nothing is written
             bad.append(f"{f}: {e}")
             continue
         plans.append((f, lib, eng, moved))

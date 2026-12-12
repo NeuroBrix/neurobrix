@@ -1,10 +1,10 @@
-"""The per-token stop seam — read by both engines' decode loops (Studio request 3).
+"""The per-token stop seam - read by both engines' decode loops (Studio request 3).
 
 A consumer that runs one generation on a thread (the serving daemon's worker)
 binds a plain ``threading.Event`` to that thread for the duration of the
-request. Every autoregressive decode loop — the compiled generator, the triton
+request. Every autoregressive decode loop - the compiled generator, the triton
 generator, the vlm, audio_llm, encoder_decoder and tts_llm loops of both
-engines — asks ``requested()`` once per token, after the token of the step is
+engines - asks ``requested()`` once per token, after the token of the step is
 sampled and recorded (where a loop emits ``decode_progress``, at that site). When the event is set, the loop ends
 as if its length bound were reached: the flow finishes, its outputs carry the
 tokens produced so far, and nothing is aborted mid-step (a step is the unit).

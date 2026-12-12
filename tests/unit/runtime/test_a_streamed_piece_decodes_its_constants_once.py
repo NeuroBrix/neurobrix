@@ -1,5 +1,5 @@
 """A streamed piece's graph constants are decoded once, at its first load, and placed from that host form at every later
-load — both engines' constant loaders (`GraphExecutor._load_constant_triton`, `_load_constant_native`), no card.
+load - both engines' constant loaders (`GraphExecutor._load_constant_triton`, `_load_constant_native`), no card.
 
 A streamed piece loads at every run of its component (every token of a streamed language model): before, each load
 base64-decoded, unpacked and dtype-converted the same constants again. Its decoded form now stays with the piece

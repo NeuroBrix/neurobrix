@@ -1,7 +1,7 @@
 """A key whose extent is zero names a launch that cannot exist: no tensor has a side of zero,
 no certifier can synthesise one, and no request forms it. The shadow reaches them anyway at
-the bottom of a value-derived extent — a four-token speech through chatterbox's vocoder emits
-convolution keys with in_width 0 — and one is already in the SERVED directory
+the bottom of a value-derived extent - a four-token speech through chatterbox's vocoder emits
+convolution keys with in_width 0 - and one is already in the SERVED directory
 (`conv2d_forward_kernel.fp32` carries a key whose batch_dim is 0), so a census recorded them
 before anyone read one (2026-09-22). The census refuses them the way it already refuses a
 negative extent, on the positions that are extents and not the ones that may legitimately

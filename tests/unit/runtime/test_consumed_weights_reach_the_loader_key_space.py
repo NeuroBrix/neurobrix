@@ -11,8 +11,8 @@ Same day, the full suite on the fixed tree: ten triton cells (four VLMs, two
 audio-LLMs, a TTS backbone, two int4 builds, one warm serve) failed with
 "requires embed_tokens weight" or a None weight at `aten.mm::0`. The graph is
 not the only reader of the weight dict. A language model whose graph takes
-`inputs_embeds` never consumes its token embedding — the FLOW handler reads it
-by name to build the context and the tied logits — and an int4 build stores a
+`inputs_embeds` never consumes its token embedding - the FLOW handler reads it
+by name to build the context and the tied logits - and an int4 build stores a
 consumed `X.weight` as three keys the graph never names, each of which the
 index says it `encodes`. Register entry 50.
 
@@ -75,7 +75,7 @@ def test_an_encoded_weight_is_wanted_through_the_name_the_index_says_it_encodes(
 def test_exact_names_are_the_identity_binding():
     # The common container: every index key IS a graph name. The reconcile
     # leaves the dict alone (bind returns None) and the filter must read
-    # that as the identity — seen failing 2026-09-13 on the first run of
+    # that as the identity - seen failing 2026-09-13 on the first run of
     # the regression cells: `'NoneType' object has no attribute 'get'`.
     graph_params = {"block.0.attn.key.weight", "block.1.attn.key.weight", "token_embed.weight"}
     consumed = {"block.0.attn.key.weight"}
@@ -86,9 +86,9 @@ def test_exact_names_are_the_identity_binding():
 def test_one_loader_key_can_fill_two_graph_names():
     # Pass 0: the same loader key is the exact match of one graph name and
     # the unique prefix-strip match of another. The result is keyed by NAME
-    # so neither vanishes — a key-keyed result kept one (review, 2026-09-13).
+    # so neither vanishes - a key-keyed result kept one (review, 2026-09-13).
     # (With every index key already a graph name the fast path leaves the
-    # dict alone — old and new — so the index carries one foreign key here.)
+    # dict alone - old and new - so the index carries one foreign key here.)
     graph_params = {"x.y.weight", "y.weight"}
     b = bind(graph_params, ["x.y.weight", "extra"])
     assert b == {"x.y.weight": "x.y.weight", "y.weight": "x.y.weight"}, b
@@ -111,7 +111,7 @@ def test_the_filter_and_the_reconcile_use_one_function():
 
 def test_every_consumed_name_binds_after_the_filtered_load():
     # The property that matters: what the filter keeps, the reconcile over
-    # that subset binds to every consumed name — on the three index shapes
+    # that subset binds to every consumed name - on the three index shapes
     # above (prefix-different, exact, encoded). Not a proof for every shape.
     cases = [
         ({"encoder.token_embed.weight", "encoder.block.0.attn.key.weight"},
@@ -178,9 +178,9 @@ def test_an_unreadable_index_loads_everything(tmp_path):
 #
 # The flow reads its component's BASE executor by name; under `layer_streaming` the base holds
 # every non-block weight resident (`load_flow_read_weights`) and a piece loads only what its own
-# ops consume. Before, every piece loaded every non-block key with every run — granite-speech's
+# ops consume. Before, every piece loaded every non-block key with every run - granite-speech's
 # 8 pieces loaded 48-53 weights each for ~46 they read, the embedding among them, in no plan's
-# budget — while the base the flow reads held none (the Mac's 30 "requires embed_tokens weight").
+# budget - while the base the flow reads held none (the Mac's 30 "requires embed_tokens weight").
 
 def test_a_piece_loads_only_what_its_ops_consume():
     # A piece holding block 0 and the final norm; the embedding and the head are elsewhere.
@@ -210,7 +210,7 @@ def test_an_encoded_weight_is_held_and_borrowed_as_the_tensor_it_was_assembled_i
     """An int4 build stores `head.weight` as `head.qweight`/`.scales`/`.qmins`, and the loader
     assembles them into ONE tensor under `head.weight` (`assemble_quantized`). A base that holds
     it must count the triplet as held (else every call reloads it, and the joined arenas grow),
-    and a piece that consumes it must take the assembled tensor, not load a second copy — the
+    and a piece that consumes it must take the assembled tensor, not load a second copy - the
     guardian's review of 2026-09-25."""
     assembled = object()
     lender = {"head.weight": assembled, "norm.weight": object()}

@@ -6,16 +6,16 @@ WHAT THIS COST, 2026-09-12
 Four jobs were started against one NFS export at the same time: a 21.5 GB
 container upload reading from it, a 118 GB snapshot download writing to it, a GPU
 run loading weights from it, and builds reading from it. The export stopped
-serving bulk I/O — a 100 MB read timed out at 60 s while `ls` still answered in
-milliseconds — and it stayed down for eleven minutes after every one of those
+serving bulk I/O - a 100 MB read timed out at 60 s while `ls` still answered in
+milliseconds - and it stayed down for eleven minutes after every one of those
 processes had been killed.
 
 Nothing was lost, because the upload protocol had a read timeout, aborted its own
 multipart and rolled back its partial key. The cost was an hour of upload and
 104 GB of download that must be done again.
 
-The project's memory already carried the rule — *"NFS build staging OFF the
-export: a 45 GB build staging stalled the server twice"* — and a rule in a memory
+The project's memory already carried the rule - *"NFS build staging OFF the
+export: a 45 GB build staging stalled the server twice"* - and a rule in a memory
 is read by whoever is already careful. This is that rule as a refusal.
 
 WHAT IT MEASURES, AND WHY NOT `df` OR THE LOAD AVERAGE
@@ -26,7 +26,7 @@ high for ten minutes after the cause is gone and is therefore a lagging indicato
 of a condition you need to know NOW.
 
 So it reads bytes. A real file on the export, a real timed read, and a refusal
-under a floor — which is the only question a job about to move tens of gigabytes
+under a floor - which is the only question a job about to move tens of gigabytes
 is actually asking.
 """
 from __future__ import annotations
@@ -94,7 +94,7 @@ def throughput_mb_s(path: Path, megabytes: int = PROBE_MB,
 
     TWO WAYS THE CLIENT CAN ANSWER FOR THE SERVER, and both were live risks.
 
-    O_DIRECT bypasses the page cache, which is the whole point — but an export
+    O_DIRECT bypasses the page cache, which is the whole point - but an export
     may refuse it, and a check that silently falls back then measures the
     client's memory. The measured symptom: 601 MB/s over NFS, which is not a
     number this link produces for a cold read.
@@ -130,7 +130,7 @@ def throughput_mb_s(path: Path, megabytes: int = PROBE_MB,
         return 0.0, "buffered at offset (timed out)"
     elapsed = time.time() - t0
     return ((megabytes / elapsed) if elapsed > 0 else 0.0), \
-        f"buffered at offset {skip} MiB — cached-read possible"
+        f"buffered at offset {skip} MiB - cached-read possible"
 
 
 def refuse_busy_export(root, floor: float = FLOOR_MB_S,

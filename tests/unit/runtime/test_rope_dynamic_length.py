@@ -6,7 +6,7 @@ arange(seq_len) -> mul(inv_freq) -> cat -> cos/sin -> slice ->
 index(position_ids) had their arange/chain-shapes/slice-end
 un-promoted to the STATIC build value. The table then never grew past
 trace_seq_len rows, so the first forward whose absolute position
-reached trace_seq_len read out of bounds — garbage rotations,
+reached trace_seq_len read out of bounds - garbage rotations,
 degenerate logits (observed: same 11 tokens as the compiled oracle,
 then "!" to the budget, wall exactly at position 23 = trace_seq_len).
 
@@ -17,7 +17,7 @@ Policy under test:
     input::position_ids, +1 offset at refs = runtime TOTAL length),
     and the symbol is registered in the dag's symbolic_context;
   - case (a) pre-loaded table (TinyLlama pattern): slice end stays
-    pinned to the STATIC full source dim — unchanged behaviour;
+    pinned to the STATIC full source dim - unchanged behaviour;
   - SymbolResolver binds the val_-1 source and resolves ref+offset
     to last_position + 1.
 
@@ -222,7 +222,7 @@ def test_resolver_binds_last_position_plus_one():
 
 def test_an_unbound_ref_refuses_by_name():
     """An unbound rope-length symbol used to answer its build length plus the offset;
-    the build value is a witnessed extent, not a value (2026-09-21) — it refuses."""
+    the build value is a witnessed extent, not a value (2026-09-21) - it refuses."""
     import pytest
     from neurobrix.triton.symbols import UnboundSymbolError
     r = SymbolResolver({"symbols": {}})
@@ -234,7 +234,7 @@ def test_an_unbound_ref_refuses_by_name():
 
 def test_compiled_binder_parses_negative_val_index():
     """Mirror contract: the compiled binder (SymbolicShapeResolver)
-    must parse the same value-source vocabulary as the triton binder —
+    must parse the same value-source vocabulary as the triton binder -
     including the negative index form "val_-1" introduced by
     nbx_rope_len. Before the regex widening (val_(-?\\d+)) it silently
     fell through, leaving the symbol unbound on one engine only."""

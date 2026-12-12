@@ -4,8 +4,8 @@
 The audio timeline of 2026-09-03 had to retract its headline: it reported
 triton as 92x slower than compiled, and that number was the INSTRUMENT. nsys
 charges roughly 230 us per launch; the triton path issues ~2 M launches, so
-the profiler's own overhead was the 460 s it reported. The count survived —
-1,985,476 against compiled's 9,856 — because a count is not distorted by the
+the profiler's own overhead was the 460 s it reported. The count survived -
+1,985,476 against compiled's 9,856 - because a count is not distorted by the
 cost of counting.
 
 So this tool measures the thing that survived, and nothing else. A dict
@@ -14,7 +14,7 @@ magnitude cheaper, which is what makes the wall-clock still meaningful while
 it runs.
 
 Attribution is sampled, deliberately. Walking the Python stack costs ~10 us,
-which at two million launches would be 20 s of pure instrument — the exact
+which at two million launches would be 20 s of pure instrument - the exact
 mistake being corrected. So the COUNT is exact for every kernel and the CALL
 SITE is captured only for the first few occurrences of each kernel. You get
 an exact census plus a truthful witness of where each kernel comes from.
@@ -28,7 +28,7 @@ That distinction is the open question left by the timeline: the report showed
 879,317 `cudaLaunchKernel` calls into an ATen elementwise kernel inside a
 `--triton` run, while a dispatcher-level provenance audit of the same path
 intercepted ZERO torch operations. Both cannot be true of the same execution
-unless the two runs differed — and they did, in whether the autotune cache was
+unless the two runs differed - and they did, in whether the autotune cache was
 warm. `--cold-autotune` reproduces the difference on purpose.
 
     python3 tools/launch_census.py --model whisper-large-v3-turbo \\
@@ -99,7 +99,7 @@ class Census:
         """Wrap the two launch entry points and the ATen dispatcher.
 
         `JITFunction.run` is where every Triton launch lands, including the
-        autotuner's own benchmark launches — which is exactly why it is the
+        autotuner's own benchmark launches - which is exactly why it is the
         right hook: a census that could not see them would attribute the
         autotuner's work to the model.
         """
@@ -118,7 +118,7 @@ class Census:
                     census.by_autotuner[name] += 1
                 if "copy" in name:
                     # the copied tensor's shape, strides and dtype, read from the NBXTensor
-                    # frame that issued the copy, keyed by the SITE — the per-site table needs
+                    # frame that issued the copy, keyed by the SITE - the per-site table needs
                     # the shapes (the Mac's table of 2026-09-07 named the weights by theirs)
                     f = sys._getframe(1)
                     while f is not None:
@@ -133,7 +133,7 @@ class Census:
 
         # Since the R33 third peel (2026-09-05) every house kernel launches through the
         # NeuroBrix launcher, not Triton's `kernel[grid]`: its two entry points are the
-        # chokepoints — the module-level `launch(kernel, grid, …)` (looked up as a module
+        # chokepoints - the module-level `launch(kernel, grid, …)` (looked up as a module
         # global at call time, so the wrap is seen by every caller) and a compiled kernel's
         # own `.launch(grid, args)`. Older trees still go through JITFunction.run; both are
         # wrapped, and a launch is counted once (the launcher does not call JITFunction.run).
@@ -240,7 +240,7 @@ def main() -> int:
     total = sum(census.counts.values())
     torch_total = sum(census.torch_ops.values())
     print("\n" + "=" * 78)
-    print(f"LAUNCH CENSUS — {args.model}  engine={args.engine}"
+    print(f"LAUNCH CENSUS - {args.model}  engine={args.engine}"
           f"{'  COLD autotune' if args.cold_autotune else '  warm autotune'}")
     print("=" * 78)
     print(f"wall (instrumented, no profiler) : {wall:8.2f} s")

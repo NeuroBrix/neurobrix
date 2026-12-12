@@ -1,5 +1,5 @@
-"""A reload probe that runs out of memory comes back as `ProbeOutOfMemory` — the device's bound now, which the measure
-answers with a smaller component — never as a plain error that refuses the launch. Before: the reload child was not
+"""A reload probe that runs out of memory comes back as `ProbeOutOfMemory` - the device's bound now, which the measure
+answers with a smaller component - never as a plain error that refuses the launch. Before: the reload child was not
 wrapped, died on torch's "CUDA out of memory" (or nbxtensor's "GPU malloc failed") without saying anything, and the
 parent raised a RuntimeError carrying the last 400 characters of its stderr, which had already lost the refusal's
 first words; the busy re-plan was refused.

@@ -1,8 +1,8 @@
-"""F1 step cache — delayed-signal whole-output reuse (drift tier).
+"""F1 step cache - delayed-signal whole-output reuse (drift tier).
 
 R30 mirror of core/flow/step_cache.py for the triton engine, consumed
 by every NBXTensor step loop that denoises iteratively
-(iterative_process driver loop, image_gen leg). R33: no torch — the
+(iterative_process driver loop, image_gen leg). R33: no torch - the
 signal is computed at the numpy flow boundary (latent-sized D2H once
 per executed step, same boundary class as the driver's own syncs).
 
@@ -42,9 +42,9 @@ class StepCache(_SharedStepCache):
 
     def observe(self, model_output) -> None:
         """Relative-L1 signal between consecutive EXECUTED predictions
-        (numpy at the flow boundary — latents are small; one D2H per
+        (numpy at the flow boundary - latents are small; one D2H per
         executed step). The prediction is an NBXTensor by the R33 flow
-        contract — anything else is a flow bug, crash loudly (ZERO
+        contract - anything else is a flow bug, crash loudly (ZERO
         FALLBACK; a silent None here would freeze the skip budget)."""
         cur = model_output.float().numpy()
         prev = self.prev_np

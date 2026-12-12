@@ -32,7 +32,7 @@ def _load(path):
         first = f.read(2)
         f.seek(0)
         if first == "{\n" or first == "{ ":
-            # JSON object — try parsing the whole file.
+            # JSON object - try parsing the whole file.
             try:
                 d = json.load(f)
                 for r in d.get("records", []):
@@ -54,7 +54,7 @@ def _load(path):
             if r is None:
                 continue
             key = (r["op_uid"], tuple(r["shape"]))
-            # Dedupe — keep the LATEST entry for a given (op_uid, shape).
+            # Dedupe - keep the LATEST entry for a given (op_uid, shape).
             out[key] = r
     return out
 

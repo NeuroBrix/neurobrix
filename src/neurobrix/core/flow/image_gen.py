@@ -1,4 +1,4 @@
-"""Generative-image leg (P-OMNI-GEN model 2/3) — compiled engine.
+"""Generative-image leg (P-OMNI-GEN model 2/3) - compiled engine.
 
 Runs INSTEAD of the vlm text decode when the request asks --mode image
 and the container declares topology.flow.image_gen (the registry-
@@ -9,7 +9,7 @@ mirrors the vendor pipeline op-for-op:
   [start, patch x s^2, end] (scales from the contract; gen_mask marks
   patch positions)
     -> words embeds + QUERY-TOKEN CONSTANTS spliced at the gen
-       positions (runtime/image_gen_constants.safetensors — static
+       positions (runtime/image_gen_constants.safetensors - static
        learned tensors, an .nbx constant per the conds.pt precedent)
     -> LM ENCODER pass (no AR decode; M-RoPE positions; principal
        hidden out)
@@ -23,7 +23,7 @@ mirrors the vendor pipeline op-for-op:
     -> image_vae decode leg -> resolved["global.output_image"]
        (the CLI writes the PNG; the flow never writes files)
 
-Every quantity is read from topology.flow.image_gen / pkg.defaults —
+Every quantity is read from topology.flow.image_gen / pkg.defaults -
 no model names, no literals (ZERO FALLBACK on missing contract keys).
 The RNG is the generation.seed chain (CLI global.seed override >
 defaults.seed > raise), driving latent init deterministically.

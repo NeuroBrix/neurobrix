@@ -12,11 +12,11 @@ index 0 IS card 2. Writing the index straight back discards the pin, so a job th
 scheduler declared on one card runs on another. Two consequences, and the second
 is the one that corrupts measurements rather than merely misplacing them:
 
-  * the work lands on a card nobody chose — on 2026-09-09 a 30 GB row declared on
+  * the work lands on a card nobody chose - on 2026-09-09 a 30 GB row declared on
     a 32 GB card ran on a 16 GB one and its arm was recorded FAILED;
   * the scheduler's own accounting goes wrong. It believes the declared card is
     busy and the real one free, so it can start an untimed job right beside a
-    timed measurement while reporting the machine exclusive — the exact
+    timed measurement while reporting the machine exclusive - the exact
     falsification `7759b3f` was written to end.
 
 `nvidia-smi -i N` always speaks REAL indices, whatever the pin, so a harness that
@@ -49,7 +49,7 @@ def visible_card(gpu) -> str:
         return cards[idx]
     if str(gpu) in cards:
         # The positional reading is impossible and the value names one of the
-        # pinned cards verbatim — a command written for an unpinned launch
+        # pinned cards verbatim - a command written for an unpinned launch
         # (`--gpu 3`) now running pinned to that same card. Unambiguous, so it
         # resolves rather than refusing, and says which reading it took.
         print(f"[rig] --gpu {gpu} read as the physical card it names: it is not a "

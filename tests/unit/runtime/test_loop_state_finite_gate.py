@@ -1,9 +1,9 @@
-"""P-ZERO-FALLBACK-SWEEP — always-on diffusion loop-state NaN/Inf gate.
+"""P-ZERO-FALLBACK-SWEEP - always-on diffusion loop-state NaN/Inf gate.
 
 Pins the MED finding of engine audit #2 (2026-07-05): the only NaN/Inf
 check on the diffusion loop state was DEBUG-gated and never raised
 (print-and-continue). The fix is an always-on `isfinite` gate at the
-step boundary — one scan per step on the state tensor, never per-op —
+step boundary - one scan per step on the state tensor, never per-op -
 that RAISES with op/step context, mirrored separately in both engines
 (R30; the triton mirror is Tensor + Triton kernels only, R33).
 

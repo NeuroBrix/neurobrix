@@ -7,14 +7,14 @@ the bytes of the same turns prefilled together. C is chosen here, never written:
 - the candidates are `core/state/price.prefill_chunk_candidates` (whole pages, at most the prefill rows the plan
   prices a session's activations at);
 - each candidate's keys are the derived census's (`<cls>g.chunks.jsonl`, `kernels/census_table.read_chunks`): the
-  graph at C rows and the attention over the cache at every whole-page key length up to the session's reach — derived
+  graph at C rows and the attention over the cache at every whole-page key length up to the session's reach - derived
   from the graphs, never executed;
 - a candidate is ELIGIBLE only when the certified directory serves every one of its keys on this memory class
   (`nbxtensor.tuning.certified().served_certification`): an uncertified key would be tuned, or refused, at run time;
 - its COST is the certified time of one turn of the priced prefill rows run in chunks of C from an empty cache,
   padding included: ceil(T / C) chunks of the graph's keys (each key's certified best time x its op count), plus the
   attention of chunk j at its key length (j + 1) x C;
-- the cheapest eligible candidate is C, the smaller on a tie. None — one chunk of the turn's own rows — when no
+- the cheapest eligible candidate is C, the smaller on a tie. None - one chunk of the turn's own rows - when no
   candidate is eligible, with the reason stated (the first candidate's first uncertified key).
 
 Torch-free (both engines' planner)."""
@@ -92,7 +92,7 @@ def certified_times(vendor: str, profile: str, memory_gb: Optional[int]) -> Serv
 
 def chunk_record(cache_dir: Path, vendor: str, profile: str, memory_gb: int, mode: str) -> Optional[Dict]:
     """This container's chunk record of the census table of (vendor, profile, memory class) for `mode` (the census's
-    spelling, `triton` / `triton-sequential`), or None — no census for this hardware, none written for this model, or
+    spelling, `triton` / `triton-sequential`), or None - no census for this hardware, none written for this model, or
     written for another graph (a rebuild). A census of this hardware without its chunk file is a broken install,
     refused by name (FileNotFoundError), never planned as if no model had a record."""
     from neurobrix.kernels import census_table as T
@@ -100,7 +100,7 @@ def chunk_record(cache_dir: Path, vendor: str, profile: str, memory_gb: int, mod
     if not T.chunks_path(table).exists():
         if T.census_declared(vendor, profile) and not any(table.parent.glob("*g.jsonl")):
             raise FileNotFoundError(f"no census file at all in {table.parent} for the certified hardware "
-                                    f"{vendor}/{profile} — a broken install (reinstall neurobrix)")
+                                    f"{vendor}/{profile} - a broken install (reinstall neurobrix)")
         return None                                      # no chunk record for this hardware / class: said by the plan
     rec = T.read_chunks(T.table_path(vendor, profile, memory_gb)).get((Path(cache_dir).name, mode))
     if rec is None or rec.get("container") != T.container_sha(cache_dir):

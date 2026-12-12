@@ -8,14 +8,14 @@ The Mac counted 30 streamed runs of VLM and audio-LLM stages refused before thei
 
 A flow reads the token embedding BY NAME from its LM's executor, outside the graph (the graph
 takes `inputs_embeds`); a whole executor holds it because the loader keeps every non-block key for
-exactly that reader. Under `layer_streaming` the base executor held nothing — and every PIECE
+exactly that reader. Under `layer_streaming` the base executor held nothing - and every PIECE
 loaded every non-block key with every run instead, the embedding into pieces that never read it,
 in no plan's budget (granite-speech: 8 pieces of 48-53 weights for ~46 they read). Every earlier
 streaming gate ran the component, never the flow that reads it by name, so none could see it.
 
 This runs the real flow through the CLI, twice per cell on one card: WHOLE (the plan this card
-gets) and STREAMED (`layer_streaming` forced — on a discrete card `lazy_sequential` outscores it;
-the Mac, where lazy is not viable, gets it by elimination — at the Mac's 8 192 MB rung), greedy,
+gets) and STREAMED (`layer_streaming` forced - on a discrete card `lazy_sequential` outscores it;
+the Mac, where lazy is not viable, gets it by elimination - at the Mac's 8 192 MB rung), greedy,
 a bounded decode, and requires the decoded token ids identical (`NBX_DECODE_PROGRESS`).
 
 Seen failing on main (96288dfc, card 3): the streamed run refused with the Mac's exact

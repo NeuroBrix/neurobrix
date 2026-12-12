@@ -1,4 +1,4 @@
-"""Triton DtypeEngine — AMP rules for triton mode. Zero torch dependency.
+"""Triton DtypeEngine - AMP rules for triton mode. Zero torch dependency.
 
 Same AMP logic as pytorch/core/dtype/engine.py but uses DType instead of torch.dtype.
 Wraps op functions with input casting for numerical stability.
@@ -14,7 +14,7 @@ from typing import Callable, FrozenSet, Optional
 
 from nbxtensor import DType, Tensor
 import nbxtensor.dtype.itemsize as _itemsize
-from nbxtensor.dtype import (  # noqa: F401 — re-exported for runtime_widths and dtype callers
+from nbxtensor.dtype import (  # noqa: F401 - re-exported for runtime_widths and dtype callers
     amp_fp32_output_dtype,
     attention_operand_alignment,
     built_output_dtype_name,
@@ -30,7 +30,7 @@ from nbxtensor.dtype import (  # noqa: F401 — re-exported for runtime_widths a
 
 
 # ============================================================================
-# AMP OP SETS — identical to pytorch/core/dtype/engine.py
+# AMP OP SETS - identical to pytorch/core/dtype/engine.py
 # ============================================================================
 
 AMP_FP32_OPS: FrozenSet[str] = frozenset({
@@ -39,7 +39,7 @@ AMP_FP32_OPS: FrozenSet[str] = frozenset({
     "sinh", "tan", "pow", "softplus",
     "layer_norm", "native_layer_norm", "group_norm", "native_group_norm",
     "batch_norm", "native_batch_norm", "cudnn_batch_norm", "instance_norm",
-    # Phase 2 — rms_norm is a NeuroBrix custom reduction op (not in
+    # Phase 2 - rms_norm is a NeuroBrix custom reduction op (not in
     # PyTorch's AT_FORALL_FP32 because PyTorch has no rms_norm). Its
     # internal pow→mean→rsqrt chain is overflow-prone in fp16 (squared
     # values overflow fp16 max above ~256), so it MUST run fp32-internal.
@@ -50,13 +50,13 @@ AMP_FP32_OPS: FrozenSet[str] = frozenset({
     "frobenius_norm", "nuclear_norm", "cosine_similarity",
     "poisson_nll_loss", "cosine_embedding_loss", "nll_loss",
     "mse_loss", "smooth_l1_loss", "huber_loss",
-    # FALLBACK only — the primary protection is `built_output_is_complex`
+    # FALLBACK only - the primary protection is `built_output_is_complex`
     # (container output_dtypes). See the note in pytorch/core/dtype/engine.py: do not
     # try to complete this pair, and note this set LEVELS to fp32 while the
     # complex rule is a FLOOR that preserves float64.
     "polar", "view_as_complex",
     "renorm", "logsumexp",
-    # Phase 1 — Removed nearest variants from AMP_FP32_OPS (mirror PyTorch
+    # Phase 1 - Removed nearest variants from AMP_FP32_OPS (mirror PyTorch
     # convention was gratuitous: pure index lookup, dtype passthrough, no
     # compute = no precision risk). Kept linear/bilinear/bicubic which do
     # interpolate in float and may benefit from fp32 precision.
@@ -68,12 +68,12 @@ AMP_FP32_OPS: FrozenSet[str] = frozenset({
 
 # UNIFORM cast-back doctrine: every AMP_FP32_OPS goes through the
 # fp32-internal-compute-then-cast-back wrap, and ONE rule decides its output
-# dtype — `amp_fp32_output_dtype` (the library's, nbxtensor/dtype/outputs.py; the
+# dtype - `amp_fp32_output_dtype` (the library's, nbxtensor/dtype/outputs.py; the
 # compiled DtypeEngine imports the same one):
 #   * compute dtype bf16 on a bf16 GRAPH (the container's `torch_dtype`): the
 #     output is cast back to bf16, always. The op still computes in fp32; its
 #     fp32 result always fits bf16's range (bf16 has fp32's exponent), so the
-#     fp16 overflow reason for keeping it fp32 does not apply — and the
+#     fp16 overflow reason for keeping it fp32 does not apply - and the
 #     vendor's graph returns x.dtype, bf16 there (Sana's DC-AE RMSNorm computes
 #     fp32 inside and returns x.dtype). Keeping it fp32 spread fp32 through the
 #     residual stream: twice the activation memory and not the vendor's
@@ -83,11 +83,11 @@ AMP_FP32_OPS: FrozenSet[str] = frozenset({
 #     the vendor's forward, so the output stays fp32 (Kokoro moved farther from
 #     its fp32 reference with the cast-back, Apple gate 2026-09-28).
 #   * compute dtype fp16: the output is cast back only under the precision
-#     contract — the per-component `activations_fp16_safe` flag (the
+#     contract - the per-component `activations_fp16_safe` flag (the
 #     component's calibration record, resolved by
 #     core/runtime/precision_contract.resolve, read at call time via
 #     nbxtensor.dtype.policy.compute().activations_fp16_safe) or the op's membership of the record's
-#     narrow set. Otherwise (default, conservative — no record, or a record
+#     narrow set. Otherwise (default, conservative - no record, or a record
 #     whose islands this engine cannot pin per op) the output stays fp32.
 # A contract island (`_wrap_fp32`) is decided BEFORE this rule and keeps its
 # fp32 output; under bf16 there is no contract, hence no island.
@@ -118,7 +118,7 @@ AMP_PROMOTE_OPS: FrozenSet[str] = frozenset({
     "dot", "vdot", "grid_sampler", "grid_sampler_2d", "grid_sampler_3d", "index_put",
     # grid_sampler_2d/3d: the ATen names the build carries (the autocast
     # table lists the composite `grid_sampler`); input and grid must agree
-    # on the widest float type — under the contract the sampled features
+    # on the widest float type - under the contract the sampled features
     # arrive fp16 and the grid fp32 (GLM-4.1V visual, 2026-09-05).
     "scatter_add", "tensordot", "linalg_cross",
 })
@@ -126,7 +126,7 @@ AMP_PROMOTE_OPS: FrozenSet[str] = frozenset({
 _FLOATING = frozenset({DType.float16, DType.bfloat16, DType.float32, DType.float64})
 
 # ---------------------------------------------------------------------------
-# Saturating narrowing of scalars and one-element constants — the R30 mirror of
+# Saturating narrowing of scalars and one-element constants - the R30 mirror of
 # pytorch/core/dtype/engine.py's AMP_SCALAR_FILL_OPS / AMP_CREATION_FILL_OPS clamp
 # (duplicated, not imported: that module imports torch, R33), extended to the
 # one-element operand of `where`.
@@ -146,7 +146,7 @@ AMP_SCALAR_FILL_OPS: FrozenSet[str] = frozenset({
 })
 AMP_CREATION_FILL_OPS: FrozenSet[str] = frozenset({"full", "new_full", "full_like"})
 def _is_half(dtype) -> bool:
-    """A half floating dtype (the dtype table: floating, two bytes) — what `saturate_scalar` clamps to."""
+    """A half floating dtype (the dtype table: floating, two bytes) - what `saturate_scalar` clamps to."""
     if dtype is None:
         return False
     name = _itemsize.canonical_name(dtype)
@@ -185,7 +185,7 @@ def _triton_fp64_keys(vendor: str, architecture: str, keys) -> bool:
 
 
 def triton_has_fp64(vendor: str, architecture: str) -> bool:
-    """Whether the NeuroBrix Triton kernels COMPUTE float64 / complex128 elements on this hardware —
+    """Whether the NeuroBrix Triton kernels COMPUTE float64 / complex128 elements on this hardware -
     a capability: the device's (`precision.supports_fp64`) AND the kernels' there
     (`precision.kernels_carry_fp64.triton`), both from the vendor profile, a missing key refused.
     Bound into nbx_tensor's backend by `kernels.wrappers.set_hardware_profile`
@@ -226,7 +226,7 @@ def declare_hardware_profile(profile) -> None:
     """Hand the hardware profile a run plans for to nbxtensor's wrappers (`set_hardware_profile`), then declare the
     float64 capability of its kernels as the profile's vendor files state it (`precision.kernels_carry_fp64.triton`,
     `profile_triton_has_fp64`) and each device's memory (`device_facts.declare_device_memory`) through the library's
-    setters — the library's own default is its backend's fact, and a
+    setters - the library's own default is its backend's fact, and a
     NeuroBrix profile is the engine's to read (rule 1: the profile is the machine's identity card)."""
     if profile is None:
         return
@@ -235,14 +235,14 @@ def declare_hardware_profile(profile) -> None:
     set_compute(hardware_profile=profile, native_bf16=bool(getattr(profile, "has_native_bf16", True)))
     set_fp64_support(profile_triton_has_fp64(profile))
     # the library's CPU pool (host work: conversions, pre-processing, the parallel loop) is sized by the profile's
-    # compute threads — the performance cores of a hybrid CPU, else the physical ones (Hocine Benkelaya 2026-10-29 18:11, rule 1)
+    # compute threads - the performance cores of a hybrid CPU, else the physical ones (Hocine Benkelaya 2026-10-29 18:11, rule 1)
     cpu = getattr(profile, "cpu", None)
     if cpu is None:
-        raise ValueError("declare_hardware_profile: the hardware profile declares no cpu: section — the library's CPU "
+        raise ValueError("declare_hardware_profile: the hardware profile declares no cpu: section - the library's CPU "
                          "pool is sized by the profile's compute threads (rule 1), never by a count read off the machine")
     from nbxtensor.device import set_cpu_threads
     set_cpu_threads(int(cpu.compute_threads))
-    # each device's memory as the profile states it: the size the library's certified store serves entries for —
+    # each device's memory as the profile states it: the size the library's certified store serves entries for -
     # a census shadow sees no card, and a plan made for a profile is keyed by ITS cards
     declare_device_memory = device_facts().declare_device_memory
     for device in getattr(profile, "devices", None) or []:
@@ -256,7 +256,7 @@ def profile_triton_stores_fp64(profile) -> bool:
     return _profile_fp64(profile, triton_stores_fp64)
 
 
-from neurobrix.core.dtype.config import (  # noqa: E402,F401 — engine-neutral helpers, one definition
+from neurobrix.core.dtype.config import (  # noqa: E402,F401 - engine-neutral helpers, one definition
     compiled_constant_dtype,
     graph_dtype_name,
     profile_attention_operand_alignment as _profile_attention_operand_alignment,
@@ -294,8 +294,8 @@ def with_declared_weight_dtype(func: Callable, op_record: Optional[dict]) -> Cal
 
 
 def _cast_floats_to(result, dtype: DType):
-    """Every floating tensor of an op's result — one tensor, or the tuple/list a
-    `native_*_norm` returns (out, mean, rstd) — in `dtype`; everything else as is. The
+    """Every floating tensor of an op's result - one tensor, or the tuple/list a
+    `native_*_norm` returns (out, mean, rstd) - in `dtype`; everything else as is. The
     Triton twin of the compiled engine's `DtypeEngine._to_compute_dtype`."""
     if _is_float_tensor(result):
         return result.to(dtype) if _get_nbx_dtype(result) != dtype else result
@@ -333,7 +333,7 @@ from neurobrix.core.flow.base import resolve_compute_dtype  # noqa: E402,F401  (
 # matmul family, and the conv/upsample doctrines operate on dtype tags
 # only (no hardware gate). The Phase 1 cleanup removed the
 # `not self.has_native_bf16` gate that previously restricted self-
-# management to pre-Ampere only — the policy is hardware-universal by
+# management to pre-Ampere only - the policy is hardware-universal by
 # construction.
 _SELF_MANAGED_OPS: FrozenSet[str] = frozenset({
     "mm", "bmm", "addmm",
@@ -349,7 +349,7 @@ _SELF_MANAGED_OPS: FrozenSet[str] = frozenset({
 
 
 def fp32_constant_names(dag: dict, narrow_op_uids=(), fp32_op_uids=()) -> set:
-    """The graph's params and buffers whose every consumer computes in fp32 —
+    """The graph's params and buffers whose every consumer computes in fp32 -
     an AMP_FP32 op the engine wraps fp32-internal, or an op the precision
     contract islands: the wrap cast each of them to fp32 at EVERY call
     (whisper-large-v3-turbo: the fp32 wrap's per-call cast of layer_norm's
@@ -398,7 +398,7 @@ class TritonDtypeEngine:
         # Whether this branch computes and stores float64 / complex128 on its device
         # (`triton_has_fp64`, from the vendor profile); False holds them in float32 / complex64.
         self.stores_fp64 = bool(stores_fp64)
-        # The component's GRAPH dtype — the container's built `torch_dtype` — read by
+        # The component's GRAPH dtype - the container's built `torch_dtype` - read by
         # the AMP_FP32 cast-back rule under bf16 (`amp_fp32_output_dtype`).
         self.graph_dtype: Optional[str] = graph_dtype_name(graph_dtype)
         # On pre-Ampere (no native bf16) the weight loader upcasts fp16
@@ -447,7 +447,7 @@ class TritonDtypeEngine:
 
         A floating graph input built at or below the compute dtype's width → compute_dtype (Prism);
         one built WIDER enters at its built width, as this branch stores it (`storage_dtype`:
-        float64 → float32 where the branch holds no fp64) — its first consumer casts it as that op's
+        float64 → float32 where the branch holds no fp64) - its first consumer casts it as that op's
         class dictates, exactly as for any wide tensor inside the graph. Narrowing every float
         input to the compute dtype rounded a value the graph needs whole: a timestep built float64
         fed to a bf16 component on Metal entered as bf16, which holds integers exactly only to 256
@@ -459,7 +459,7 @@ class TritonDtypeEngine:
         meta = graph_tensors.get(tid) or {}
         # A SEAM tensor (a streamed piece's input, `layer_partition.build_segment_graph`) is not a
         # component input: it is an intermediate the previous piece produced, in the dtype its
-        # producing op gave it — an fp32 island stays fp32. Cast to the compute dtype, it lost the
+        # producing op gave it - an fp32 island stays fp32. Cast to the compute dtype, it lost the
         # precision the whole graph keeps: PixArt-XL-1024's T5 in 8 pieces, each fed the whole
         # run's own seam values, diverged 0.15-0.25 % from the same ops run whole, and the first
         # op to differ read an fp32 seam tensor the piece had narrowed to bf16. It enters as it
@@ -488,7 +488,7 @@ class TritonDtypeEngine:
 
     def storage_dtype(self, dtype: DType) -> DType:
         """`dtype` as this branch holds it: float64 -> float32 and complex128 -> complex64 where it
-        carries no fp64, unchanged otherwise — `DtypeEngine.storage_dtype`'s mirror, through the
+        carries no fp64, unchanged otherwise - `DtypeEngine.storage_dtype`'s mirror, through the
         library's `itemsize.storage_dtype` (the one narrowing, at this branch's fp64 fact)."""
         # The MEMBER goes to the table, never its `.name`: `DType.bool_` is Python's keyword escape,
         # which only `canonical_name` maps to the table's `bool` (mq24 Allegro triton, 2026-10-11).
@@ -515,7 +515,7 @@ class TritonDtypeEngine:
 
     def accumulation_dtype(self, dtype: DType) -> DType:
         """The dtype the partials of a contraction split over its reduced axis are summed in
-        (`contraction_accumulator_dtype`), for a partial of `dtype` — the stitch of a stretch run
+        (`contraction_accumulator_dtype`), for a partial of `dtype` - the stitch of a stretch run
         in slices (`triton/strategies/chunked_piece`) asks the engine, never the pass dtype. The
         twin of `DtypeEngine.accumulation_dtype` (R30). `dtype` is what the partial hands: an
         Tensor's `.dtype` is its triton.language dtype, parsed as the module parses any dtype."""
@@ -523,8 +523,8 @@ class TritonDtypeEngine:
 
     def set_precision_contract(self, safe: bool, fp32_op_uids=(), narrow_op_uids=()) -> None:
         """The component's precision contract (core/runtime/precision_contract):
-        `fp32_op_uids` are the calibration record's islands — ops whose finite
-        magnitude exceeds the half-precision bound — computed in fp32 with
+        `fp32_op_uids` are the calibration record's islands - ops whose finite
+        magnitude exceeds the half-precision bound - computed in fp32 with
         an fp32 output whatever their class; `narrow_op_uids` are the fp32-
         class ops the record lets narrow back to the compute dtype. The
         same sets the compiled DtypeEngine honours (R30; closes
@@ -545,10 +545,10 @@ class TritonDtypeEngine:
         Args:
             op_name: bare op name (e.g., "mm", "pow", "add")
             func: the raw kernel wrapper function
-            op_uid: the op's uid in the graph — the precision contract's
+            op_uid: the op's uid in the graph - the precision contract's
                 per-op islands are keyed on it
             op_record: the op's graph entry (`op_data`). Only one key is read,
-                `output_dtypes`, and it sits at the record's TOP level — NOT
+                `output_dtypes`, and it sits at the record's TOP level - NOT
                 inside `op_data["attributes"]`. Handing the attributes dict
                 instead reads as "not complex" and loses the floor silently,
                 which is why the parameter is not called `attrs`.
@@ -559,17 +559,17 @@ class TritonDtypeEngine:
         # rms_norm is told its weight's declared dtype (the container's `input_dtypes[1]`), whatever wrap follows
         if op_name == "rms_norm":
             func = with_declared_weight_dtype(func, op_record)
-        # A complex-producing op never receives a half input — mirror of the
+        # A complex-producing op never receives a half input - mirror of the
         # ATen branch's first rule, ahead of the islands for the same reason:
         # an island is a precision choice among REAL dtypes and cannot retype
         # a built complex128 to complex64 by levelling its float64 input.
         if built_output_is_complex(op_record):
             return self._wrap_complex_output(func)
-        # The op's built output dtype — the vendor's dtype for this op (the cast-back floor).
+        # The op's built output dtype - the vendor's dtype for this op (the cast-back floor).
         built = built_output_dtype_name(op_record)
 
         # The calibration record's islands come FIRST: a pinned op computes
-        # in fp32 and keeps its fp32 output whatever its AMP class — a
+        # in fp32 and keeps its fp32 output whatever its AMP class - a
         # self-managed conv included (its wrapper follows the fp32 inputs).
         if op_uid is not None and self.compute_dtype in (DType.float16, DType.bfloat16):
             if op_uid in getattr(self, "_fp32_op_uids", ()):
@@ -577,7 +577,7 @@ class TritonDtypeEngine:
             if op_uid in getattr(self, "_narrow_op_uids", ()) and op_name in AMP_FP32_OPS:
                 return self._wrap_fp32_internal_compute_dtype_output(func, force_cast_back=True,
                                                                      built=built)
-        # Self-managed wrappers are NEVER wrapped — universal hardware
+        # Self-managed wrappers are NEVER wrapped - universal hardware
         # (mm/bmm/addmm self-gate on the library's Compute.native_bf16;
         # conv2d/upsample_nearest are dtype-tag-driven). See _SELF_MANAGED_OPS
         # docstring for the per-op doctrine.
@@ -597,7 +597,7 @@ class TritonDtypeEngine:
             # that computes bf16 natively the compiled branch casts a GEMM's or a conv's float operands to bf16
             # (`_wrap_lower_precision`); the Triton wrapper took them as they came, so an island's fp32 output stayed
             # fp32 through every self-managed op after it (2 017 policy sites on Sana's transformer, Apple silicon, 06:40).
-            # An island — the build's or the calibration's (returned above) — keeps fp32. Under fp16 compute without
+            # An island - the build's or the calibration's (returned above) - keeps fp32. Under fp16 compute without
             # native bf16 nothing changes: the in-kernel widening IS the compiled branch's fp32-internal rule there.
             from neurobrix.core.dtype.built_island import is_built_fp32_island
             if is_built_fp32_island(op_record, self.graph_dtype):
@@ -612,20 +612,20 @@ class TritonDtypeEngine:
 
         if op_name in AMP_FP32_OPS:
             # Uniform cast-back: all AMP_FP32_OPS go through the fp32-internal
-            # wrap; its output dtype is `amp_fp32_output_dtype` — bf16: back to
+            # wrap; its output dtype is `amp_fp32_output_dtype` - bf16: back to
             # bf16 on a bf16 graph, fp32 on another; fp16: back to fp16 only
             # under the contract flag (read at call time via the _w global),
             # else fp32.
             return self._wrap_fp32_internal_compute_dtype_output(func, built=built)
 
         if op_name in AMP_FP16_OPS:
-            # The build's own fp32 island — the compiled engine's rule, one predicate (R30).
+            # The build's own fp32 island - the compiled engine's rule, one predicate (R30).
             from neurobrix.core.dtype.built_island import is_built_fp32_island
             if is_built_fp32_island(op_record, self.graph_dtype):
                 return self._wrap_fp32(func)
             if self.compute_dtype == DType.float16 and op_name in _FP16_NEED_FP32:
                 # div is in _FP16_NEED_FP32 (FP16 op needing fp32 protection
-                # on V100, epsilon underflow). Same uniform cast-back wrap —
+                # on V100, epsilon underflow). Same uniform cast-back wrap -
                 # under fp16 only: under bf16 div is a plain AMP_FP16 op
                 # (inputs cast to bf16, output bf16) and never reaches it.
                 return self._wrap_fp32_internal_compute_dtype_output(func, built=built)
@@ -652,7 +652,7 @@ class TritonDtypeEngine:
     @staticmethod
     def _wrap_creation_fill(func: Callable) -> Callable:
         """full / new_full / full_like: the fill value is clamped to the finite range of the dtype
-        created — the dtype kwarg, else an DType argument, else the template tensor's dtype
+        created - the dtype kwarg, else an DType argument, else the template tensor's dtype
         (the ATen branch's clamp_creation_fill_args)."""
         def creation_func(*args, **kwargs):
             target = kwargs.get("dtype")
@@ -720,7 +720,7 @@ class TritonDtypeEngine:
         wrapper. `conv2d_wrapper` (and the other self-managed ops) do not
         follow their inputs: they narrow the inputs to the narrowest common
         dtype and write their output in the per-component compute dtype
-        they read from `kernels.wrappers` — so an island that only upcast
+        they read from `kernels.wrappers` - so an island that only upcast
         the inputs was undone inside the wrapper and the fp16 output
         overflowed exactly where the calibration record said it would
         (swin2SR-x2 `aten.convolution::13`, fp32 norm 2.6e7: inf, NaN, a
@@ -758,10 +758,10 @@ class TritonDtypeEngine:
         epsilon underflow) is kept by upcasting the inputs to fp32; whether the result is
         brought back to compute_dtype is the one rule:
           * compute dtype bf16 on a bf16 GRAPH (`self.graph_dtype`, the container's
-            `torch_dtype`): always — every floating tensor of the result, a
+            `torch_dtype`): always - every floating tensor of the result, a
             `native_*_norm` tuple included (the compiled engine's `_to_compute_dtype`);
             on a graph of another dtype coerced to bf16 compute: never (fp32 kept);
-          * compute dtype fp16: only under the precision contract — the per-component
+          * compute dtype fp16: only under the precision contract - the per-component
             `activations_fp16_safe` of the library's dtype policy (read at call time, so an engine compiled
             before the flag was applied still sees it) or `force_cast_back` (the op is in
             the record's narrow set). Every floating tensor of the result is cast, a tuple included (the single-tensor cast of
@@ -779,7 +779,7 @@ class TritonDtypeEngine:
             if amp_fp32_output_dtype(cname, gname, get_activations_fp16_safe(),
                                      force_cast_back, built) != cname:
                 return result          # fp16 without the contract, non-bf16 graph, or built-fp32 output: fp32
-            # every floating tensor of the result, a `native_*_norm` tuple included — the compiled engine's
+            # every floating tensor of the result, a `native_*_norm` tuple included - the compiled engine's
             # `_to_compute_dtype` / half-IO norms under the contract. The fp16 cast was the single-tensor one
             # (a tuple kept its kernel's dtypes, 2026-09-28): a half graph's layer norms then stored fp32 on this
             # branch and spread it through the whole encoder (whisper: 1 283 of 1 545 outputs; the owner, 2026-10-25
@@ -789,10 +789,10 @@ class TritonDtypeEngine:
         def cast_back_func(*args, **kwargs):
             if widens:
                 # The wrapper's kernel widens its loads to fp32: no materialised fp32 input.
-                # It STORES fp32, as every certified row ran it — asked to store fp16, the
+                # It STORES fp32, as every certified row ran it - asked to store fp16, the
                 # kernel compiled for an fp16 output pointer schedules its reduction
                 # differently and rounds a rare element one ulp apart (VibeVoice, the final
-                # gate of 2026-09-08: 2 of 75,776 at feat 2048) — so the cast back to the
+                # gate of 2026-09-08: 2 of 75,776 at feat 2048) - so the cast back to the
                 # compute dtype stays the copy it was, exact by construction.
                 return cast_back(func(*args, out_dtype=DType.float32, **kwargs))
             new_args = tuple(

@@ -1,10 +1,10 @@
-"""Triton DDIM scheduler — zero-torch mirror of
+"""Triton DDIM scheduler - zero-torch mirror of
 pytorch/core/module/scheduler/diffusion/ddim.py.
 
 Denoising Diffusion Implicit Models (Song et al. 2020): deterministic at eta=0,
 stochastic at eta>0. The alpha_cumprod / timestep schedule is CPU numpy
 (init-time); every per-step op on the latent is Tensor × Python-float scalar
-— no torch. Mirrors the core algorithm op-for-op (validated by a unit test vs the
+- no torch. Mirrors the core algorithm op-for-op (validated by a unit test vs the
 core scheduler). eta>0 noise is drawn via the Tensor randn wrapper (honours
 the `NBX_FORCE_RAND_SEED` pin).
 """
@@ -33,7 +33,7 @@ class TritonDDIMScheduler:
                                   self.beta_start, self.beta_end)
         self.alphas_cumprod = betas_to_alphas_cumprod(betas)   # [T] np.float64
 
-        # CogVideoX DDIM variant — R30 mirror of core diffusion/ddim.py:
+        # CogVideoX DDIM variant - R30 mirror of core diffusion/ddim.py:
         # init-time alphas_cumprod transforms (SNR shift + zero-terminal-SNR
         # rescale, arXiv:2305.08891 Algorithm 1). Inert when keys absent.
         snr_shift_scale = config.get("snr_shift_scale")
@@ -57,7 +57,7 @@ class TritonDDIMScheduler:
     def set_timesteps(self, num_inference_steps: int, device=None, **kwargs):
         self.num_inference_steps = num_inference_steps
         if self.timestep_spacing == "trailing":
-            # DDIM-standard trailing — R30 mirror of core diffusion/ddim.py
+            # DDIM-standard trailing - R30 mirror of core diffusion/ddim.py
             # (round(arange(T, 0, -T/N)) - 1; the shared helper's trailing is
             # the DPM++ convention, off by ±1 on most entries).
             step_ratio = self.num_train_timesteps / num_inference_steps
@@ -92,7 +92,7 @@ class TritonDDIMScheduler:
         if self.thresholding:
             raise NotImplementedError(
                 "ZERO FALLBACK: triton DDIM dynamic thresholding unwired "
-                "(needs a percentile reduction kernel) — follow-up workstream. "
+                "(needs a percentile reduction kernel) - follow-up workstream. "
                 "clip_sample is supported.")
         # Variance prediction → keep first half of the channels.
         if (model_output.ndim >= 2 and sample.ndim >= 2
@@ -105,7 +105,7 @@ class TritonDDIMScheduler:
         if self.timestep_spacing == "trailing":
             # Diffusers-DDIM convention (DDIM/CogVideoX): constant stride
             # prev = t - T // N (prev < 0 → final_alpha; prev == 0 → table[0]).
-            # R30 mirror of core diffusion/ddim.py — under trailing the list
+            # R30 mirror of core diffusion/ddim.py - under trailing the list
             # gaps alternate (rounding), so next-list-entry drifts off the
             # vendor trajectory. Legacy non-trailing path untouched.
             prev_t = t - self.num_train_timesteps // self.num_inference_steps

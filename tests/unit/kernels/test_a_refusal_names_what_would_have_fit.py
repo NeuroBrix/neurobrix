@@ -2,7 +2,7 @@
 
 Addition 4 of `docs/reference/adaptive-memory-a-runtime-controller.md`. The
 allocator knows what it asked for and what the driver had; between those two
-numbers is a concrete answer — how many pieces the work must be cut into, and
+numbers is a concrete answer - how many pieces the work must be cut into, and
 whether any cut can reach it at all.
 
 The reproducer this design is written against:
@@ -45,7 +45,7 @@ def test_the_band_size_fits_beside_what_is_already_live():
     """A band must fit the free figure AT THE MOMENT OF FAILURE.
 
     Dividing by the card's total would produce a band that only fits an empty
-    card — advice that fails the moment it is followed.
+    card - advice that fails the moment it is followed.
     """
     oom = _oom(10 * _GB, 3 * _GB)
     said = what_would_have_fit(oom)
@@ -91,8 +91,8 @@ def test_annotate_actually_appends_it_to_an_op_failure():
     """The one that catches a no-op wiring, and it was missing.
 
     Every other cell here calls `what_would_have_fit` directly. With `annotate`
-    stubbed to `return message` — which is what a broken or reverted wiring looks
-    like from the outside — all eight of them stayed GREEN, because none of them
+    stubbed to `return message` - which is what a broken or reverted wiring looks
+    like from the outside - all eight of them stayed GREEN, because none of them
     asked whether the advice ever reaches a message. The seams in both sequences
     call `annotate`, not `what_would_have_fit`, so this is the assertion that
     covers what actually runs.
@@ -119,7 +119,7 @@ def test_EVERY_op_failure_seam_goes_through_it():
     """Presence of the name is not coverage, and that difference cost a run.
 
     The first version of this cell asserted `"oom_advice" in triton`. That was
-    true with ONE of the three seams in `triton/sequence.py` wired — and the real
+    true with ONE of the three seams in `triton/sequence.py` wired - and the real
     reproducer, real-esrgan-x8 at 16 GB, raises from another one. It failed at
     `aten.convolution::349` wanting 8 589 934 592 bytes with 7 598 MB free and
     printed no advice, under a green test.
@@ -138,7 +138,7 @@ def test_EVERY_op_failure_seam_goes_through_it():
         # with "Failed at". Find them and require the annotate call in between.
         seams = [m.start() for m in re.finditer(r'raise RuntimeError\(', text)
                  if 'f"Failed at' in text[m.start():m.start() + 400]]
-        assert seams, f"no op-failure seam found in {path.name} — has it moved?"
+        assert seams, f"no op-failure seam found in {path.name} - has it moved?"
         for pos in seams:
             window = text[pos:pos + 400]
             assert "_oom_advice.annotate" in window, (

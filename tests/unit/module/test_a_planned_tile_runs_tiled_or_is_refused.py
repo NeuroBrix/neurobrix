@@ -4,10 +4,10 @@ The budget a plan is accepted under counts each planned op banded (`OpLevelTilin
 pairs, standalone tiled ops, rank-5 conv chunks, residual chains). `register_into_graph_executor`
 used to hand the executor only the planned ops it had wired (`planned=[u for u in planned if u in
 interceptors]`) and to log a tiled op of a type it had no implementation for at debug level: the
-op then ran whole — the allocation the plan was cut to avoid — and nothing said so. A residual
+op then ran whole - the allocation the plan was cut to avoid - and nothing said so. A residual
 chain left inactive (a mode without the chain wrapper) vanished the same way.
 
-Injections (seen red, then restored green — STATE.md of the op_tiler campaign, 2026-10-05):
+Injections (seen red, then restored green - STATE.md of the op_tiler campaign, 2026-10-05):
   A. the `unwired` refusal removed -> the residual-chain test red (nothing raised).
   B. the tiled-op `else` branch back to a debug log -> the unknown-type test red.
 """

@@ -36,10 +36,10 @@ block_sizes:
 # max_shared_memory_per_block is the V100 OPT-IN value (96 KB). The
 # default per-block SMEM on Volta without opt-in is 48 KB, but Triton
 # uses cudaFuncSetAttribute to request the opt-in extended SMEM for
-# kernels that need it. Flash-attention is exactly such a kernel —
+# kernels that need it. Flash-attention is exactly such a kernel -
 # our wrapper sizes its tile against the opt-in value. PixArt VAE
 # head_dim=512 needs the full 96 KB; the 48 KB default crashes.
-# The lattice a tiled extent is snapped down onto before it reaches the kernels — the
+# The lattice a tiled extent is snapped down onto before it reaches the kernels - the
 # ladder's other half (2026-09-21). The memory reading rounds DOWN onto whole-GB rungs for
 # determinism; the tile extent that rung yields is then handed to conv2d as computed, and an
 # odd extent runs the kernels masked at every scale. Measured on real-esrgan-x8 at 1024², rung
@@ -90,11 +90,11 @@ memory:
   # the memory-efficient workspace, pytorch/prism/memory_estimator.py). Nothing to chunk.
   compiled_sdpa_full_scores: false
   # THE COMPILED ENGINE'S CONV3D WORKSPACE, beside its input and output, as a fraction of its input's bytes: none to
-  # price. cuDNN takes what the caching allocator can give and no more — on an out-of-memory it halves the workspace
+  # price. cuDNN takes what the caching allocator can give and no more - on an out-of-memory it halves the workspace
   # and drops the plans that need more (pytorch aten/src/ATen/native/cudnn/Conv_v8.cpp, generate_and_filter_plans /
   # try_plans, v2.6.0). Measured 2026-10-17, V100 16 GB: mochi's and Wan's causal-VAE chunks ran beside their price.
   compiled_conv3d_workspace_input_fraction: 0.0
-  # Its floor, the bytes a conv3d needs free whatever its size: none — cuDNN's workspace is what the allocator can
+  # Its floor, the bytes a conv3d needs free whatever its size: none - cuDNN's workspace is what the allocator can
   # give (above), so no conv refuses to start under a fixed amount.
   compiled_conv3d_workspace_floor_bytes: 0
   # What the compiled engine's other ops hold beside input, output and operand copies while they run, per op type, as a
@@ -102,7 +102,7 @@ memory:
   # and norms run in one kernel pass with no full-size intermediate: none observed in the per-op live probes of the Wan
   # and mochi causal-VAE chunks on V100 (2026-10-17, nbx/tmp/stream_tri_mem.py). An empty table: nothing beyond the price.
   compiled_op_workspace: {}
-  # The compiled engine's allocator retention (pytorch/core/runtime/graph/compiled_sequence.py `_release_from`, `_kill`): null — CUDA's caching
+  # The compiled engine's allocator retention (pytorch/core/runtime/graph/compiled_sequence.py `_release_from`, `_kill`): null - CUDA's caching
   # allocator splits its segments and reuses a freed block for any request that fits a free range; the V100 per-op
   # measured from Open-Sora-v2's VAE (native, 2026-10-23) held the
   # live set within 0.38 GB at every op, nothing retained beyond it.
@@ -125,17 +125,17 @@ memory:
   alloc_pool_fit_slack_fraction: 0.0
   # Triton deferred-free queue policy (audit #2 F1, P-TRITON-LIVE-SET).
   # PRESSURE-SENSITIVE: the queue always drains at `cliff` (throughput
-  # ceiling — identical to the historical 2 GB behavior when the device has
+  # ceiling - identical to the historical 2 GB behavior when the device has
   # headroom, so NO runtime regression), and drains EARLY (queue >= floor)
   # only when a throttled driver-free probe shows the device within
-  # `pressure_reserve` of capacity — where a lower watermark is needed to
+  # `pressure_reserve` of capacity - where a lower watermark is needed to
   # avoid OOM and a slower run that fits beats an OOM. Draining is not free
   # (cudaFree->cudaMalloc with the pool off), so eager draining on a model
   # with headroom is pure churn (a fixed 650 MiB cap regressed CogVideoX-2b
-  # VAE ~49% for no benefit — hence the pressure gate). reserve <= 0 or keys
+  # VAE ~49% for no benefit - hence the pressure gate). reserve <= 0 or keys
   # absent -> cliff-only (prior behavior).
-  deferred_drain_cliff_bytes: 2000000000          # 2 GB — throughput ceiling
-  deferred_drain_floor_bytes: 268435456           # 256 MiB — pressure floor
+  deferred_drain_cliff_bytes: 2000000000          # 2 GB - throughput ceiling
+  deferred_drain_floor_bytes: 268435456           # 256 MiB - pressure floor
   deferred_drain_pressure_reserve_bytes: 6442450944  # 6 GiB free -> under pressure
   deferred_drain_freecheck_interval: 8            # min ops between free probes
 
@@ -174,15 +174,15 @@ measured:
   h2d_gbps: {compiled: 8.1, triton: 8.1}
   d2h_gbps: {compiled: 3.7, triton: 3.7}
   h2d_pageable_gbps: {compiled: 4.6, triton: 4.6}
-  # the Triton expert store's miss copy, a kernel reading page-locked host memory over the link — measured 2026-11-03 at
+  # the Triton expert store's miss copy, a kernel reading page-locked host memory over the link - measured 2026-11-03 at
   # the first Triton launch on the rack's V100-SXM2-16GB (nbxtensor moe_device_residency.measure_miss_copy, the launch
   # grid's fastest): 1024 elements x 16 warps, 5.5 GB/s where the DMA copy moves 8.1
   expert_copy: {block: 1024, warps: 16, gbps: 5.5}
-  # a decode step's matrix-vector product, GB/s of weights streamed — measured 2026-10-27 23:4x CET on the rack, card 0, alone (pytorch/prism/facts_probe.gemv_gbps: x[1,4096] @ W[14336,4096]^T, 50 launches; W's bytes / time)
+  # a decode step's matrix-vector product, GB/s of weights streamed - measured 2026-10-27 23:4x CET on the rack, card 0, alone (pytorch/prism/facts_probe.gemv_gbps: x[1,4096] @ W[14336,4096]^T, 50 launches; W's bytes / time)
   gemv_gbps:
     triton: {float16: 763.2, float32: 822.4}
     compiled: {float16: 694.8, float32: 846.0}
-  # the engines' loaders, GB/s landed — measured 2026-10-27 21:57-21:59 CET on the rack, card 0, alone (tools/profile_facts.py --weights, loader-rates-tool 4ee138b0 on the loader of 93b01e1c): Qwen3-30B-A3B:model BF16, Wan2.2-I2V-A14B:transformer F32, Sana_1600M:transformer F16, 3 GB each, cold = pages evicted (posix_fadvise DONTNEED)
+  # the engines' loaders, GB/s landed - measured 2026-10-27 21:57-21:59 CET on the rack, card 0, alone (tools/profile_facts.py --weights, loader-rates-tool 4ee138b0 on the loader of 93b01e1c): Qwen3-30B-A3B:model BF16, Wan2.2-I2V-A14B:transformer F32, Sana_1600M:transformer F16, 3 GB each, cold = pages evicted (posix_fadvise DONTNEED)
   weight_load_gbps:
     triton:
       BF16: {device: {cold: 0.95, warm: 1.39}, host: {cold: 0.42, warm: 0.53}}

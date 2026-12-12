@@ -71,7 +71,7 @@ def _broadcast_sites(fn: ast.FunctionDef) -> list[tuple[int, str]]:
             name = ast.unparse(node.func)
             if any(name.endswith(e) for e in _EXPLICIT):
                 sites.append((node.lineno, ast.unparse(node)[:90]))
-        # `x[None, :, None]` — an expand that only exists to be broadcast
+        # `x[None, :, None]` - an expand that only exists to be broadcast
         elif isinstance(node, ast.Subscript):
             sub = ast.unparse(node.slice)
             if sub.count("None") >= 1 and ":" in sub:
@@ -105,7 +105,7 @@ def scan(verbose: bool = False) -> int:
     print("differ; `offs_m[:, None]` with `offs_n[None, :]` is two broadcasts")
     print("from DIFFERENT source shapes and is the ordinary, correct case that")
     print("almost every 2-D kernel here contains. Shapes are constexpr-")
-    print("dependent, so the source cannot settle it — only the compiled IR")
+    print("dependent, so the source cannot settle it - only the compiled IR")
     print("can. Use --census.")
     if verbose:
         print()
@@ -128,14 +128,14 @@ def _expanded_axes(src: str, dst: str) -> tuple:
 
 def collisions_in(ttir: str) -> list[tuple[str, list[str]]]:
     """(source shape, [result shapes]) for two broadcasts of ONE source shape
-    that expand DIFFERENT axes — the trigger, not merely the resemblance.
+    that expand DIFFERENT axes - the trigger, not merely the resemblance.
 
     Keying on "same source, different target" alone is far too loose, and the
     first census run proved it: TinyLlama's decode path reported three carriers
     whose pairs were `32x1 -> 32x32` with `32x1 -> 32x64`. Both expand axis 1,
     whose source extent is 1, so the index contribution is zero in both and a
     shared expression is harmless. Reporting those as carriers would have been
-    a false non-zero on the path that matters most — worse than reporting
+    a false non-zero on the path that matters most - worse than reporting
     nothing, because it would have been acted on.
 
     What made the upstream case collide is that `1x2x1` was expanded along
@@ -159,7 +159,7 @@ def census(model: str, arm: str, out: Path | None) -> int:
     a second time. Widening the brick rather than adding one means the
     "patch BOTH compiler bindings" lesson and the "a run that compiled nothing
     is not a count of zero" refusal are now written once and inherited here,
-    instead of being re-derived — and re-forgotten — per tool.
+    instead of being re-derived - and re-forgotten - per tool.
     """
     seen = compile_census(model, arm, lambda ttir: [
         {"source": src, "targets": dsts} for src, dsts in collisions_in(ttir)])

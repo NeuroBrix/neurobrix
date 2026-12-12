@@ -1,4 +1,4 @@
-"""Vendor-free numpy mel / waveform DSP — shared by BOTH execution modes (R34).
+"""Vendor-free numpy mel / waveform DSP - shared by BOTH execution modes (R34).
 
 Pure numpy + stdlib log-mel / raw-waveform feature extraction. NO torch, NO
 torchaudio, NO librosa, NO transformers. This is the single source of truth for
@@ -8,7 +8,7 @@ the audio front-end DSP: the compiled path
 they wrap the resulting numpy array (torch.Tensor vs NBXTensor) at the boundary.
 
 Validated bit-close to the original vendor extractors (whisper mel maxdiff
-~1.7e-5, conformer ~1.3e-5; filterbank vs torchaudio ~5e-6 — fp32-level), then
+~1.7e-5, conformer ~1.3e-5; filterbank vs torchaudio ~5e-6 - fp32-level), then
 proven by STT of each model. Preprocessing types:
 mel_spectrogram (Whisper/Voxtral), nemo_mel (Canary/Parakeet), conformer
 (Granite), raw_waveform (VibeVoice/Parakeet).
@@ -54,7 +54,7 @@ def _stft_power(audio: np.ndarray, n_fft: int, win_length: int,
 
 def _hz_to_mel(freqs: np.ndarray, *, htk: bool) -> np.ndarray:
     """Hz → mel. htk=True: O'Shaughnessy log; htk=False: Slaney auditory toolbox
-    (linear below 1 kHz, log above) — both bit-for-bit as librosa.hz_to_mel."""
+    (linear below 1 kHz, log above) - both bit-for-bit as librosa.hz_to_mel."""
     freqs = np.asarray(freqs, dtype=float)
     if htk:
         return 2595.0 * np.log10(1.0 + freqs / 700.0)
@@ -83,7 +83,7 @@ def _mel_to_hz(mels: np.ndarray, *, htk: bool) -> np.ndarray:
 
 
 def _mel_filters(sr: int, n_fft: int, n_mels: int, *, htk: bool, norm) -> np.ndarray:
-    """Mel filterbank [n_mels, n_freqs] — pure numpy, R34 (no librosa). Bit-for-bit
+    """Mel filterbank [n_mels, n_freqs] - pure numpy, R34 (no librosa). Bit-for-bit
     reimplementation of librosa.filters.mel: triangular bands over the rfft grid,
     Slaney or HTK mel scale, Slaney area-norm or none. htk+norm=None matches
     torchaudio.melscale_fbanks (~5e-6); slaney/htk=False+norm='slaney' matches whisper."""
@@ -108,14 +108,14 @@ def _mel_filters(sr: int, n_fft: int, n_mels: int, *, htk: bool, norm) -> np.nda
 
 
 # ---------------------------------------------------------------------------
-# extractors (numpy) — bit-close mirrors of the original vendor extractors
+# extractors (numpy) - bit-close mirrors of the original vendor extractors
 # ---------------------------------------------------------------------------
 def _whisper_mel(audio_path: str, model_path: Path, n_mels_override,
                  params: "Optional[dict]" = None) -> np.ndarray:
     """Whisper log-mel (mel_spectrogram). Mirrors WhisperFeatureExtractor.
 
     `params` (the topology's audio_preprocessing block, when the build
-    carries one) overrides the file/config defaults — the Qwen3-Omni
+    carries one) overrides the file/config defaults - the Qwen3-Omni
     extractor is a 128-mel VARLEN WhisperFeatureExtractor with NO 30-s
     chunk (n_samples caps at 300 s): a params block WITHOUT
     chunk_length keeps the actual audio length instead of padding to
@@ -183,7 +183,7 @@ def _conformer_mel(audio_path: str, model_path: Path, n_mels_override) -> np.nda
 
 def nemo_mel_params(model_path: Path) -> dict:
     """NeMo preprocessor parameters (sr, n_fft, win, hop, n_mels, dither,
-    preemph) from the embedded model_config.yaml / config.json — the
+    preemph) from the embedded model_config.yaml / config.json - the
     single source both engines read, for the mel itself and for any
     frame arithmetic built on it (long-form window overlap)."""
     n_mels, n_fft, win, hop = 80, 512, 400, 160
@@ -267,7 +267,7 @@ def extract_features_np(preprocessing_type: str, audio_path: str, model_path: Pa
     if input_shape and len(input_shape) >= 3 and input_shape[1] in (40, 64, 80, 128):
         n_mels_override = input_shape[1]
     elif input_shape and len(input_shape) == 2 and input_shape[0] in (40, 64, 80, 128):
-        # 2-D packed-varlen contract ([mel, frames] — Qwen3-Omni tower)
+        # 2-D packed-varlen contract ([mel, frames] - Qwen3-Omni tower)
         n_mels_override = input_shape[0]
     if preprocessing_type == "mel_spectrogram":
         return _whisper_mel(audio_path, model_path, n_mels_override, params)
@@ -287,14 +287,14 @@ def whisper_seek_context(audio_path: str, model_path: Path,
     """Long-form whisper by TIMESTAMP SEEK (the vendor's own algorithm,
     rules in `stt_longform`): the flow decodes a window with timestamps,
     seeks to the end of the last complete segment and decodes again from
-    there — no word is cut at a fixed window boundary. Returns the audio
+    there - no word is cut at a fixed window boundary. Returns the audio
     and the window parameters; each window's mel goes through the
     window mel code (`whisper_window_mel`)."""
     cp = model_path / "preprocessor_config.json"
     if not cp.exists():
         raise RuntimeError(
             "ZERO FALLBACK: long-form whisper needs the embedded "
-            f"preprocessor_config.json (sampling rate, hop, window) — missing at {cp}.")
+            f"preprocessor_config.json (sampling rate, hop, window) - missing at {cp}.")
     cfg = json.load(open(cp, encoding="utf-8"))
     sr = cfg.get("sampling_rate", cfg.get("sample_rate"))
     hop, n_fft, chunk_s = cfg.get("hop_length"), cfg.get("n_fft"), cfg.get("chunk_length")
@@ -328,7 +328,7 @@ def whisper_seek_context(audio_path: str, model_path: Path,
 def fixed_window_mels(audio_path: str, model_path: Path,
                       input_shape: "Optional[Tuple[int, ...]]" = None) -> "Optional[np.ndarray]":
     """Long-form audio for the whisper-encoder audio LLMs (Voxtral class)
-    by FIXED windows — the vendor's own contract (`VoxtralProcessor.
+    by FIXED windows - the vendor's own contract (`VoxtralProcessor.
     _retrieve_input_features` / mistral_common `AudioEncoder`): the
     waveform is zero-padded to the next multiple of one window
     (chunk_length × sampling_rate samples), the log-mel is computed over
@@ -336,7 +336,7 @@ def fixed_window_mels(audio_path: str, model_path: Path,
     and the frames are split into consecutive windows of `frames` each.
     Every window then goes through the unchanged single-window encoder +
     projector, and the embeddings are concatenated in order before the
-    prompt (one BEGIN_AUDIO for the whole recording — mistral_common
+    prompt (one BEGIN_AUDIO for the whole recording - mistral_common
     `_encode_audio_tokens`). Returns [n_windows, n_mels, frames], or None
     when the audio fits one window (the classic path, nothing computed
     twice). D-AUDIOLLM-LONGFORM, 2026-09-03."""
@@ -344,7 +344,7 @@ def fixed_window_mels(audio_path: str, model_path: Path,
     if not cp.exists():
         raise RuntimeError(
             "ZERO FALLBACK: long-form audio_llm needs the embedded "
-            f"preprocessor_config.json (sampling rate, hop, window) — missing at {cp}.")
+            f"preprocessor_config.json (sampling rate, hop, window) - missing at {cp}.")
     cfg = json.load(open(cp, encoding="utf-8"))
     sr = cfg.get("sampling_rate", cfg.get("sample_rate"))
     hop, n_fft, chunk_s = cfg.get("hop_length"), cfg.get("n_fft"), cfg.get("chunk_length")

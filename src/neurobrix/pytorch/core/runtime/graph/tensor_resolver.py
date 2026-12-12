@@ -212,9 +212,9 @@ class TensorResolver:
         if needs_cache_update:
             self._ctx.tensor_store[tensor_id] = tensor
 
-        # 3. Dtype alignment — WEIGHTS / CONSTANTS / INPUTS (leaves) ONLY.
+        # 3. Dtype alignment - WEIGHTS / CONSTANTS / INPUTS (leaves) ONLY.
         # An op-output INTERMEDIATE carries the dtype the execution engine
-        # (DtypeEngine AMP) deliberately produced — e.g. an mm/bmm/addmm/div
+        # (DtypeEngine AMP) deliberately produced - e.g. an mm/bmm/addmm/div
         # output upcast to fp32 for fp16-overflow protection. The graph-recorded
         # dtype is the STALE build dtype (fp16) and must NOT override the live
         # AMP dtype: downcasting an AMP-upcast fp32 intermediate back to fp16
@@ -223,7 +223,7 @@ class TensorResolver:
         # ~1.0e5) overflowed fp16 → inf → black video, because the fp32 addmm
         # output was downcast back to fp16 at the consuming view::594. Compiled
         # mode (arena slots, no per-op resolver) keeps the fp32 through view→mul
-        # and renders correctly — this guard makes sequential mirror it. Only
+        # and renders correctly - this guard makes sequential mirror it. Only
         # LEAVES (producer_op_uid is None) get aligned to the Prism compute dtype.
         _meta_align = self._ctx.tensors_metadata.get(tensor_id) or {}
         _is_op_output = _meta_align.get("producer_op_uid") is not None
@@ -279,11 +279,11 @@ class TensorResolver:
         resolved = []
         for i, arg in enumerate(args_list):
             # [ALIAS-PRESERVING COPY] aten::copy's first arg is the mutation
-            # DESTINATION — a strided view (functionalised in-place slice
+            # DESTINATION - a strided view (functionalised in-place slice
             # assignment, e.g. ``out[..., 0::2] = ...`` in SanaVideo's
             # rotate-half RoPE). resolve_normalized() would .contiguous() the
             # non-contiguous view AND replace the store entry with the clone,
-            # permanently detaching it from its base buffer — the write then
+            # permanently detaching it from its base buffer - the write then
             # lands in a dead tensor and every consumer of the base reads
             # uninitialized empty_like memory. Resolve RAW: torch ``copy_``
             # handles non-contiguous destinations natively, and the base
@@ -386,8 +386,8 @@ class TensorResolver:
                     graph_dtype = _parse_dtype(dtype_str)
                     if graph_dtype is not None:
                         # A floating input built at or below the compute dtype's width enters at the
-                        # compute dtype (Prism's); one built WIDER enters at its built width — the
-                        # executor maps float64 through the DtypeEngine's storage rule — and its first
+                        # compute dtype (Prism's); one built WIDER enters at its built width - the
+                        # executor maps float64 through the DtypeEngine's storage rule - and its first
                         # consumer casts it as that op's class dictates. Narrowing every float input
                         # rounded what the graph needs whole (a float64 timestep on a bf16 component:
                         # 777 → 776, Allegro's halo on Metal, 2026-10-18). The Triton rule is the
@@ -461,17 +461,17 @@ class TensorResolver:
                 return resolved
 
             # A symbolic argument with no shape resolver: the graph declares symbols the
-            # executor did not arm — refuse by name, never the build value.
+            # executor did not arm - refuse by name, never the build value.
             raise RuntimeError(
                 f"ZERO FALLBACK: symbolic argument {symbol_id!r} met with symbolic shapes "
                 f"disabled or no shape resolver; its build-time value {trace_value} is a witnessed "
                 "extent, not a value")
 
         elif _symexpr.is_expression(arg_info):
-            # A symbolic EXPRESSION at a scalar slot — the MochiRoPE positional grid's `linspace`
+            # A symbolic EXPRESSION at a scalar slot - the MochiRoPE positional grid's `linspace`
             # steps ((s2 - 2)//2 + 2) and, since the vocabulary carries true division and sqrt,
             # its bounds +-(h * sqrt(area / (h * w))) / 2. The per-op sequential path resolves
-            # args LIVE through the ONE evaluator (core/runtime/symexpr.py) in the SCALAR slot —
+            # args LIVE through the ONE evaluator (core/runtime/symexpr.py) in the SCALAR slot -
             # the compiled sequence's ExprArg evaluates the same tree the same way (R30).
             if self._ctx.symbolic_shapes_enabled and self._ctx.shape_resolver:
                 return self._ctx.shape_resolver.resolve_scalar(arg_info)
@@ -534,11 +534,11 @@ class TensorResolver:
                             # (3) first valid axis.
                             #
                             # Blind last-dim inference broke two Wan sequential
-                            # cases: (1) modulation views — input [2,9216], frozen
+                            # cases: (1) modulation views - input [2,9216], frozen
                             # target [1,6,1536] gave [1,6,3072] (CFG batch folded
                             # into features) instead of [2,6,1536]; (2) hidden-state
                             # views whose built shape duplicated the seq expression
-                            # into the batch slot ([seq,seq,1536]) — last-dim gave
+                            # into the batch slot ([seq,seq,1536]) - last-dim gave
                             # the invalid [4680,4680,-1] instead of [2,4680,1536].
                             candidates = []  # (axis, inferred_value)
                             for i in range(len(resolved_list)):
@@ -557,7 +557,7 @@ class TensorResolver:
                                 chosen = None
                                 # 1. Prefer an axis whose recovered value matches
                                 #    the input tensor's real dim AND differs from
-                                #    the frozen target dim — that axis is the
+                                #    the frozen target dim - that axis is the
                                 #    changed (e.g. CFG batch 1→2) one. The change
                                 #    guard keeps this from firing on dims that did
                                 #    not actually move.
@@ -573,8 +573,8 @@ class TensorResolver:
                                 #    that changed is folded into the input's leading
                                 #    axis and is NOT visible as a distinct input dim
                                 #    (rule 1 cannot see it). But the target's last dim
-                                #    still equals the input's last dim — features were
-                                #    not touched — so the changed axis must be a
+                                #    still equals the input's last dim - features were
+                                #    not touched - so the changed axis must be a
                                 #    LEADING one, never the preserved last dim. Legacy
                                 #    last-dim inference would fold the batch into
                                 #    features here ([1,18720,5120] -> [1,18720,10240]
@@ -594,7 +594,7 @@ class TensorResolver:
                                             chosen = i
                                             break
                                 # 2. Else keep the legacy LAST-dim inference when it
-                                #    is itself a valid split — the common spatial-
+                                #    is itself a valid split - the common spatial-
                                 #    flatten / LLM attention-reshape case the
                                 #    sequential decode path has always used. This
                                 #    keeps the fix strictly additive: behavior
@@ -616,22 +616,22 @@ class TensorResolver:
                                 trial = list(resolved_list)
                                 trial[chosen] = -1
                                 return trial
-                            # No single -1 yields an integer split — fall back to
+                            # No single -1 yields an integer split - fall back to
                             # the legacy last-dim inference (spatial flattening).
                             inferred_shape = list(resolved_list)
                             inferred_shape[-1] = -1
                             return inferred_shape
 
             # Resolve symbolic values in lists (e.g., shape = ["s0", 768]).
-            # TENSOR-REF entries resolve through the tensor store — ATen
+            # TENSOR-REF entries resolve through the tensor store - ATen
             # list-of-optional-Tensor signatures (aten::index / index_put:
             # `[None, idx_tensor]`) carry tensors INSIDE the list; routing
             # them into the shape resolver raised "Unknown SymInt type:
-            # tensor" (Qwen3-Omni thinker placeholder scatter — the first
+            # tensor" (Qwen3-Omni thinker placeholder scatter - the first
             # list-of-tensors consumer on this path). None entries keep the
             # skip-dim semantics. R30 note: the triton_sequential mirror
             # (_resolve_sequential_arg) is already recursive over list
-            # entries and handles tensor refs — this was the asymmetric side.
+            # entries and handles tensor refs - this was the asymmetric side.
             raw_list = arg_info.get("value", [])
             resolved_entries = []
             for v in raw_list:
@@ -647,7 +647,7 @@ class TensorResolver:
                     resolved_entries.append(None)
                 elif isinstance(v, float):
                     # Scale factors (upsample scales=[1/480]) are NOT shape
-                    # dims — the shape resolver int-coerces them ([0.00208]
+                    # dims - the shape resolver int-coerces them ([0.00208]
                     # → [0], the HiFT SineGen resample "output (W: 0)"
                     # crash). Plain floats pass through verbatim; ints and
                     # symbol dicts/strings still resolve as dims.

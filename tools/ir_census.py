@@ -3,7 +3,7 @@
 
 It was written twice before it was named: once for the broadcast-shape
 collision of upstream issue #9, once for the per-element `other` of a masked
-load. Both do the same three things and only the middle one differs — wrap
+load. Both do the same three things and only the middle one differs - wrap
 triton's compiler in-process, run a catalogue model, apply a predicate to each
 compiled kernel's TTIR. So the wrapper is the brick and the predicate is the
 argument, rather than a second copy of the wrapper with a different regex in
@@ -23,7 +23,7 @@ from one_name import cli_name  # noqa: E402  (the one name a command line passes
 
 
 def speaker_for(model: str) -> str:
-    """The voice this artefact requires, or "" — first in sorted order, which
+    """The voice this artefact requires, or "" - first in sorted order, which
     is the enumeration the engine itself does. An artefact that ships voices
     and declares no default is refused before a single kernel compiles, and
     that refusal must not be read as a census of zero."""
@@ -50,7 +50,7 @@ def compile_census(model: str, arm: str, inspect, extra_argv=None) -> dict:
     """
     # BOTH bindings. `triton/compiler/__init__.py` does `from .compiler import
     # compile`, so `triton.compiler.compile` is a SEPARATE name bound at import
-    # — and it is the one the engine's launcher imports. Patching only the
+    # - and it is the one the engine's launcher imports. Patching only the
     # module the function lives in wraps nothing, and the first run of the
     # broadcast census reported a census over an empty set for exactly that.
     # A census compiles. It therefore owns its cache or it does not run: a
@@ -119,5 +119,5 @@ def refuse_if_empty(seen: dict, model: str, arm: str, question: str) -> int | No
         return None
     print(f"NOTHING WAS COMPILED by {model} ({arm}): the run reached no Triton "
           f"compilation at all, so this says nothing about {question}. Check "
-          f"that the run started — a census over an empty set is not a result.")
+          f"that the run started - a census over an empty set is not a result.")
     return 2

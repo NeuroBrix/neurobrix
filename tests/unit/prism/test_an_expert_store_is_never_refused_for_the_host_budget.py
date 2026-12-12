@@ -1,4 +1,4 @@
-"""An expert store is never refused because its routed experts exceed the host budget — both Prism twins.
+"""An expert store is never refused because its routed experts exceed the host budget - both Prism twins.
 
 A routed component on a discrete card used to need EVERY weight pinned under the host budget (`_try_zero3`): a
 57.6 GB model on a 48 GB host rung was refused the store and streamed its layers (~19 GB uploaded per token).

@@ -3,7 +3,7 @@ that calls torch, for the compiled and sequential modes.
 
 Contract. Each executor function here is a method of `GraphExecutor` written where its library is: its first
 parameter `self` is the executor, and the common executor calls it through the branch door with its own mode
-(`GraphExecutor._torch_side`), which refuses a Triton mode by name — a Triton run never reaches this module. The
+(`GraphExecutor._torch_side`), which refuses a Triton mode by name - a Triton run never reaches this module. The
 module-level functions (`reset_cuda_peak`, `process_peak_reserved`, `held_line`, `host_array`, `is_torch_value`, `value_fingerprint`) are the run's
 device-peak bookkeeping and the load line's figures, read by the PyTorch strategies and the run command. Every body
 is the one the common executor held, unchanged: the same ops, in the same order, at the same dtypes.
@@ -105,7 +105,7 @@ def host_array(t) -> np.ndarray:
 
 def placement_torch_dtype(self):
     """The dtype this component computes in and holds its data in: the plan's dtype on a card, fp32 on a host
-    placement — one decision (`compute_dtype_for_placement`) read by the dtype engine, the weight loader, the
+    placement - one decision (`compute_dtype_for_placement`) read by the dtype engine, the weight loader, the
     resolver's leaf alignment, the input and constant conversions, and the compiled sequence alike, so a host-placed
     component never meets operands of two dtypes."""
     compute_dtype = _dtype_config.get_torch_dtype(self.dtype)
@@ -251,7 +251,7 @@ def recompute_rope_seq_dependent(self, original: Any, seq_len: int, axis: int) -
       emb   = cat([freqs, freqs], dim=-1)
       out   = cos(emb) or sin(emb), depending on the original's position-0 value (cos(0)=1, sin(0)=0).
 
-    Mirrors `CompiledSequence._recompute_rope_constant`. Returns None when no inv_freq is found — the caller keeps
+    Mirrors `CompiledSequence._recompute_rope_constant`. Returns None when no inv_freq is found - the caller keeps
     the original table (downstream may still error, but this is what is recoverable without inv_freq).
     """
     inv_freq = None
@@ -322,12 +322,12 @@ def check_nan_inf(self, op_uid: str, op_type: str, exec_type: OpExecution) -> No
     Check for NaN / +Inf in compute-op outputs.
 
     NaN is NEVER legitimate; +Inf in a compute output is an overflow
-    and never legitimate in these paths — both raise. -Inf is
+    and never legitimate in these paths - both raise. -Inf is
     deliberately NOT raised here: it is a legitimate value across the
     zoo (additive attention masks, log-underflow of a true zero,
     -inf padding), and after arithmetic propagation the guard cannot
     tell a masking -inf from a corrupting one. Where -inf genuinely
-    signals corruption — the iterative-flow loop state — it is caught
+    signals corruption - the iterative-flow loop state - it is caught
     unambiguously by the step-boundary isfinite state gate (engine
     audit #2 2026-07-05). Per-op -inf detection false-positives on
     legitimately masked attention / log-underflow, so per-op coverage
@@ -383,14 +383,14 @@ def execute_native_op(self, op_uid: str, op_data: Dict[str, Any], op_type: str) 
                                                            attention_budget=self._attention_scores_budget_bytes)
 
     # FUSED MoE OP: Execute via custom handler (bypasses TensorResolver)
-    # Must be checked BEFORE resolve_args — fused op's args list contains 192+
+    # Must be checked BEFORE resolve_args - fused op's args list contains 192+
     # expert weight tensor IDs that the standard resolver can't handle.
     if op_type == "custom::moe_fused":
         result = execute_moe_fused(self, op_data)
         self._store_op_outputs(op_uid, op_data, result)
         # NO per-op defrag here (D7, 2026-07-20). An unconditional
         # device_empty_cache after every moe_fused op forced a full CUDA
-        # sync (cudaFree semantics) 48×/prefill-pass on a 48-layer MoE —
+        # sync (cudaFree semantics) 48×/prefill-pass on a 48-layer MoE -
         # the acute cause of the 10 h --sequential wall. It was a spurious
         # defensive flush: the compiled path runs the identical per-expert
         # loop with no defrag, and genuine allocator pressure is handled by
@@ -412,7 +412,7 @@ def execute_native_op(self, op_uid: str, op_data: Dict[str, Any], op_type: str) 
     # [ALIAS-PRESERVING COPY] aten::copy mutates its destination VIEW's
     # shared storage (functionalised in-place slice/index assignment; the
     # dispatcher mirrors it as ``dst.copy_(src)``). normalize_inputs forces
-    # non-contiguous tensors contiguous — a CLONE that detaches a strided
+    # non-contiguous tensors contiguous - a CLONE that detaches a strided
     # destination view (e.g. ``out[..., 0::2]`` of the rotate-half RoPE
     # buffer in SanaVideo's linear attention) from its base buffer, so the
     # write lands in a dead tensor and every consumer of the base reads
@@ -442,7 +442,7 @@ def _dispatched(self, op_uid: str, op_data: Dict[str, Any], op_type: str, attrs:
 
     Priority order matches CompiledSequence and TritonSequence: op_uid (fine-grained, op-level tiling Prism)
     > op_type (broad, KV cache SDPA) > native op resolver. Without the op_uid branch, sequential mode silently
-    bypasses Prism's `register_op_uid_interceptors` plumbing — Sana 4Kpx VAE conv::54 then arrives at cuDNN with
+    bypasses Prism's `register_op_uid_interceptors` plumbing - Sana 4Kpx VAE conv::54 then arrives at cuDNN with
     its raw 36 GiB request and OOMs on a 32 GB V100, while compiled mode (which DOES consume the op_uid
     interceptors) tiles it into ~600 MB bands. R30 (Mode Universality) parity, P-SANA-4KPX-RUNTIME 2026-05-05."""
     if hasattr(self, '_op_uid_interceptors') and op_uid in self._op_uid_interceptors:
@@ -597,7 +597,7 @@ def _bind_expert_weights(self, attrs: dict, store: dict, cb_tid) -> None:
 
 
 def _blended_routing(pre_indices, pre_scores, compute_dev):
-    """Multi-gate routing: the graph's own (N gates blended by per-token modality masks), consumed verbatim — no
+    """Multi-gate routing: the graph's own (N gates blended by per-token modality masks), consumed verbatim - no
     topk, and no re-normalization (each gate already normalized in-graph); the scores in fp32 (the dtype engine's
     `routing_upcast_fp32`), both on the compute device."""
     indices = pre_indices
@@ -676,7 +676,7 @@ def dump_tids(self, op_uid: str, op_data: Dict[str, Any], output_tensor_ids, cur
     """NBX_DUMP_TIDS (sequential path): the torch-tensor mirror of `CompiledSequence._maybe_dump_tid_native`, so the
     two PyTorch engines can be op-diffed (same {engine, record} schema, matched by op_uid + shape). One JSON line per
     output into `path`, filtered by NBX_DUMP_TIDS_FILTER (tid / op_uid substrings) and NBX_DUMP_TIDS_PASS (the pass
-    this component's run is — its first op opens one —; `all`: every pass). A record that fails is said, never
+    this component's run is - its first op opens one -; `all`: every pass). A record that fails is said, never
     raised into the run."""
     _filters_ds = [f for f in os.environ.get("NBX_DUMP_TIDS_FILTER", "").split(",") if f]
     _ot_ds = op_data.get("op_type", "unknown")
@@ -708,7 +708,7 @@ def dump_tids(self, op_uid: str, op_data: Dict[str, Any], output_tensor_ids, cur
 
 def _tid_stats(_t) -> Dict[str, Any]:
     """A dumped tensor's figures, in the record's order: its first ten values, the last position's first ten
-    (axis 1 at rank >= 3, batch 0; axis 0 at rank 2; None below — the compiled and Triton dumpers' window,
+    (axis 1 at rank >= 3, batch 0; axis 0 at rank 2; None below - the compiled and Triton dumpers' window,
     D-TSEQ-ORPHEUS-STEP110), its fp32 L2 norm, the per-batch norms (`_batch_norms`) and the H-asymmetry
     (`_hasym_of`)."""
     _flat = _t.detach().reshape(-1)
@@ -753,7 +753,7 @@ def _hasym_of(_t) -> Optional[float]:
 
 
 def _batch_norms(_t) -> Optional[list]:
-    """The per-batch fp32 L2 norms of a batch of 2 or 3 (cond / uncond under CFG) — the mirror of the compiled
+    """The per-batch fp32 L2 norms of a batch of 2 or 3 (cond / uncond under CFG) - the mirror of the compiled
     `_maybe_dump_tid_native` and the Triton `nbx_tid_stats`, so cross-engine per-branch diffs align
     (P-TRITON-COGVIDEOX); None otherwise, or when not computable (a diagnostic never raises into the run)."""
     if not (_t.dim() >= 2 and _t.shape[0] in (2, 3)):

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Model status, one line per catalogue model, for a hardware profile with memory classes (the Dell: `nvidia/volta`,
-16g and 32g) — the NVIDIA half of docs/reference/model-status.md (the Mac's Apple table), same columns.
+16g and 32g) - the NVIDIA half of docs/reference/model-status.md (the Mac's Apple table), same columns.
 
 Every cell is READ from an artefact and says how; a cell with no artefact says `not measured` / `no certified-only
-cell` / `not judged` — never a number:
+cell` / `not judged` - never a number:
     container     the cache entry's manifest (nbx version, build date, NeuroTax version, the manifest's sha256[:12])
     census        rows of the committed census table per class (`derived`: the census is a derivation)
     keys served   census keys whose certified entry covers the class (`entry_for_memory_gb`), over the census rows
@@ -137,11 +137,11 @@ def main(argv=None) -> int:
         j = json.loads(l)
         judgments[j["sha256"]] = j
     names = list(classes)
-    out = [f"# Model status — {a.machine}\n",
+    out = [f"# Model status - {a.machine}\n",
            f"Generated {time.strftime('%Y-%m-%d %H:%M %Z')} by `tools/model_status.py` from the artefacts named in each column: the committed "
            f"census tables and certified directory of the tree, the latest certified-only gate row per cell and memory class, the outside "
            f"judgments by artefact sha256, the catalogue table. A cell that says *not measured*, *no certified-only cell* or *not judged* has no "
-           f"artefact — it is the queue, never a number.\n",
+           f"artefact - it is the queue, never a number.\n",
            "| model | Hugging Face repo | container | census (" + " / ".join(names) + " rows) | keys served / in table (" + "; ".join(names) + ") | vendor oracle | "
            + " | ".join(f"{m} {c} (certified-only cell)" for m in ("native", "triton") for c in names) + " | R29 verdict per branch (outside instrument, artefact) | hub slug | status |",
            "|" + "---|" * (8 + 2 * len(names))]

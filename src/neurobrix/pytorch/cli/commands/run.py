@@ -1,4 +1,4 @@
-"""The PyTorch branch's part of `nbx run` (`neurobrix.cli.commands.run`): the facts a run reads through torch — its
+"""The PyTorch branch's part of `nbx run` (`neurobrix.cli.commands.run`): the facts a run reads through torch - its
 device peak, its device out-of-memory test, its RNG seed. The command calls them in the PyTorch modes only; the
 Triton branch reads its own through its library."""
 from __future__ import annotations

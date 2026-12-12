@@ -1,14 +1,14 @@
-"""The certification census — a shadow execution that records every kernel key.
+"""The certification census - a shadow execution that records every kernel key.
 
 Doctrine (2026-09-21): certification happens in three stages on every GPU we will ever
 certify. CENSUS: the machine enumerates, for its own hardware profile, the kernel × shape ×
 dtype keys the catalogue demands, reading the containers' graphs and never their weights.
 CERTIFICATION: those keys are swept and oracle-proven on synthetic tensors. VERIFICATION: a
-judged run per mode, served at zero miss — a miss is a census defect to fix here.
+judged run per mode, served at zero miss - a miss is a census defect to fix here.
 
 The key is computed at launch from what the dispatch hands the kernel, so reading op shapes
 is not enough: the census derives keys the way the launcher does. The shadow runs the
-engine's own Triton dispatch — the flows, the dtype engine, the wrappers, the autotuners —
+engine's own Triton dispatch - the flows, the dtype engine, the wrappers, the autotuners -
 over metadata-only tensors: allocations hand out addresses that address nothing, every
 launch is recorded and skipped, every value read answers a neutral value, weights are never
 opened (their shapes and dtypes come from the graph), and the plan is solved against the
@@ -20,7 +20,7 @@ profile's own capacity, not the room's. Two doors:
   NBX_CENSUS=1            the shadow mode itself (with NBX_CENSUS_DEVICES=<n> for the
                           profile's card count).
 
-This module is the census's common part — its state, the CLI's request, the extent bisection — and
+This module is the census's common part - its state, the CLI's request, the extent bisection - and
 reaches no library. The shadow, the key record and everything else that reads the library are the
 Triton branch's (`neurobrix/triton/census.py`): the CLI records the request (`request`), and the
 Triton branch's start-up installs the shadow once the branch is chosen.
@@ -37,7 +37,7 @@ _RECORDING: List[Optional[bool]] = [None]
 
 
 def recording() -> bool:
-    """Whether this process records the keys it forms (NBX_KEY_RECORD) — read once: the dispatch
+    """Whether this process records the keys it forms (NBX_KEY_RECORD) - read once: the dispatch
     loops ask it per op, so it must cost a list read, not an environment lookup."""
     if _RECORDING[0] is None:
         _RECORDING[0] = bool(os.environ.get("NBX_KEY_RECORD"))
@@ -46,7 +46,7 @@ def recording() -> bool:
 
 def set_op(op_uid: Optional[str]) -> None:
     """The dispatch loops name the graph op they are about to run, so every key it forms is recorded
-    with the op that formed it (`<record>.ops`, one `op<TAB>key line` pair per line) — the census
+    with the op that formed it (`<record>.ops`, one `op<TAB>key line` pair per line) - the census
     table's `op` column. Called only while recording."""
     _OP[0] = op_uid
 

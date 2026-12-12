@@ -27,14 +27,14 @@ class ProbeOutOfMemory(RuntimeError):
 class ProbeUncertified(ProbeOutOfMemory):
     """The probe's request formed a kernel key the certified directory does not serve: the probe runs certified-only
     and never sweeps (a probe that swept took a fresh Mac's first run to 42 minutes, 2026-11-07), so the largest
-    request whose keys are all certified is its bound — the same bound as the device's own refusal."""
+    request whose keys are all certified is its bound - the same bound as the device's own refusal."""
 
 
 _SPATIAL = ("height", "width")
 
 
 def scaled_names(dag: Dict[str, Any]) -> Tuple[str, ...]:
-    """The symbols a probe of this graph scales — in its inputs AND in the request Prism prices, the same ones, so the
+    """The symbols a probe of this graph scales - in its inputs AND in the request Prism prices, the same ones, so the
     hold and the priced walk grow together: the spatial symbols when its inputs carry them; else its sequence when it
     has ONE (one seq_len build: the request names one length); else none (the probe runs at its built extents only).
     Scaling the two last axes of every input instead grew a decoder's batch and hidden width while its priced walk
@@ -53,10 +53,10 @@ def _component_bytes(root: Path, component: str) -> int:
 
 
 def smallest_container(cache: Path) -> Tuple[Path, str]:
-    """(container, neural component) the factor is measured on — never a model named in code: the smallest component
+    """(container, neural component) the factor is measured on - never a model named in code: the smallest component
     by weight bytes whose inputs carry spatial symbols (the probe's request then grows the walk it prices); else, in
     the smallest container that has a component with one sequence length, its component of the most ops (a model's
-    walk — a lone projection such as an lm_head holds about its output, 0.99 on a V100 where the decoder holds 1.38);
+    walk - a lone projection such as an lm_head holds about its output, 0.99 on a V100 where the decoder holds 1.38);
     else the cache's smallest component, probed at its built extents."""
     from neurobrix.nbx.container import NBXContainer
     pairs = []
@@ -86,7 +86,7 @@ def smallest_container(cache: Path) -> Tuple[Path, str]:
 
 def _inputs(dag: Dict[str, Any], scale: int) -> Dict[str, Any]:
     """Every graph input at its built extent and dtype, zero (an index of any table), each dimension bound to a symbol
-    of `scaled_names` x `scale` — the dimensions the request Prism prices scales, and no other."""
+    of `scaled_names` x `scale` - the dimensions the request Prism prices scales, and no other."""
     from nbxtensor.dtype import parse_dtype
     syms = (dag.get("symbolic_context") or {}).get("symbols") or {}
     grow = set(scaled_names(dag))
@@ -197,7 +197,7 @@ def serves_nothing_certified(exc: BaseException) -> bool:
 
 def child(container_dir: str, component: str, hardware_id: str, scale) -> Dict[str, Any]:
     """One probe in its own process (a clean allocator). Its own exception comes back by name: a device that cannot
-    hold the request raises `ProbeOutOfMemory`, anything else a RuntimeError carrying the child's error — never the
+    hold the request raises `ProbeOutOfMemory`, anything else a RuntimeError carrying the child's error - never the
     tail of its stderr (the interpreter's shutdown noise hid the cause on a fresh Mac home, 2026-11-07). A child that
     died before saying anything is still out of memory when its stderr carries the allocator's refusal (its last 400
     characters lost the refusal's first words on a busy V100, and the busy re-plan was refused)."""
@@ -220,7 +220,7 @@ def factor_on_card(usable_bytes: int, weight_bytes: int, run, reps: int, steady:
                    grows: bool = True) -> Tuple[Optional[float], list]:
     """The arena's factor over a LARGE walk: the request doubled while the next (its walk four-fold: two axes doubled)
     still fits `usable_bytes` with the weights at the ratio just measured, then `reps` runs at the largest, their
-    median kept when they agree within `steady` (HAT-S on a V100-16GB: 3.50 at x1, 2.39 at x2, 1.48 at x4 — a fixed
+    median kept when they agree within `steady` (HAT-S on a V100-16GB: 3.50 at x1, 2.39 at x2, 1.48 at x4 - a fixed
     hold a small walk over-weights); (None, runs) when they disagree. `run(scale)` -> {hold_bytes, walked_bytes}."""
     scale, last = 1, run(1)
     while grows and weight_bytes + 4 * last["hold_bytes"] <= usable_bytes:     # a graph with nothing to scale stays x1

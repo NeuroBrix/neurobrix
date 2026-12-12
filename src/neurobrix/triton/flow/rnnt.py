@@ -1,4 +1,4 @@
-"""Triton RNNTEngine — zero torch RNNT transducer flow.
+"""Triton RNNTEngine - zero torch RNNT transducer flow.
 
 Ported from pytorch/core/flow/rnnt.py. Handles RNNT/TDT models (Parakeet, etc.)
 with greedy frame-by-frame decoding.
@@ -51,7 +51,7 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
         flow = self.ctx.pkg.topology.get("flow", {})
         audio_config = flow.get("audio", {})
 
-        # Step 1: Audio preprocessing (stashes long-form windows —
+        # Step 1: Audio preprocessing (stashes long-form windows -
         # D-STT-LONGFORM-CHUNKING, R30 mirror of the compiled flow)
         self._preprocess_audio(audio_config)
         _windows = getattr(self, "_stt_windows", None) or [None]
@@ -127,7 +127,7 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
 
         _log.debug(f"   [Audio] Loading: {audio_path}")
 
-        # NeMo mel in PURE NUMPY (zero torch) — bit-close mirror of the
+        # NeMo mel in PURE NUMPY (zero torch) - bit-close mirror of the
         # torchaudio path (validated vs torch; STT-confirmed). The extractor
         # loads + resamples the audio itself.
         from neurobrix.triton.audio_frontend import _nemo_mel, _model_config_path
@@ -148,7 +148,7 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
                     expected_frames = _dag_frames = shape[2]
                     break
         # Long-form (mirror of the compiled rnnt flow): buffered
-        # inference — overlapping windows (overlap from the family YAML
+        # inference - overlapping windows (overlap from the family YAML
         # in seconds, converted with the extractor's own hop), tokens
         # merged by emission frame (stt_longform). Whole-utterance mel
         # stats, last window padded. Window length = the built span
@@ -176,7 +176,7 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
                 # compiled flow): built-in NeMo values on a legacy build,
                 # announced, never silent (D-PARAKEET-SYMBOLIC-T).
                 _log.debug(f"   [Audio] NeMo preprocessor params: built-in values "
-                           f"(no embedded config in this build) — "
+                           f"(no embedded config in this build) - "
                            f"sr={_mp_params['sr']} hop={_mp_params['hop']}")
             self._stt_overlap_mel = int(round(
                 float(_lf["rnnt_overlap_seconds"]) * _mp_params["sr"] / _mp_params["hop"]))
@@ -308,11 +308,11 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
 
     def _run_lstm_np(self, input_seq, hx, weight_ih, weight_hh, bias_ih, bias_hh, num_layers):
         """Run the RNNT decoder LSTM through the triton-pure `lstm_wrapper`
-        (Tensor + @triton.jit) instead of a hand-rolled NumPy cell — removing
+        (Tensor + @triton.jit) instead of a hand-rolled NumPy cell - removing
         the NumPy compute debt (the prior `_lstm_cell_np`). The greedy loop stays
         in Python (data-dependent control flow); only the single-step input and
         h/c cross the Tensor boundary per call, and the weights are converted
-        once and cached. Unidirectional, multi-layer, batch_first=False — the same
+        once and cached. Unidirectional, multi-layer, batch_first=False - the same
         kernel validated bit-exact for the Kokoro BiLSTMs.
 
         input_seq: [T, 1, D] numpy (T == 1 per RNNT step); hx = (h, c) numpy
@@ -376,7 +376,7 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
             # Decide from the KEY before converting. The weight map holds
             # entries that are not tensors at all (parakeet-tdt-1.1b carries two
             # dicts among them), and converting everything just to find out
-            # meant they had to be coerced into SOMETHING — which is how
+            # meant they had to be coerced into SOMETHING - which is how
             # `np.array(dict)` ended up producing a 0-d object array that
             # travelled on as weights. Now nothing is converted unless this
             # function wants it, and `_to_numpy` refuses what it cannot read.
@@ -483,7 +483,7 @@ def _to_numpy(tensor) -> np.ndarray:
     anything: a dict became a 0-d object array and travelled on as though it
     were weights. Measured on parakeet-tdt-1.1b, the decoder's weight map holds
     two dicts among its tensors and both were silently converted that way. They
-    happened to match no key pattern downstream, so nothing visibly broke —
+    happened to match no key pattern downstream, so nothing visibly broke -
     which is the problem with a silent conversion, not a defence of it.
     """
     if isinstance(tensor, np.ndarray):
@@ -500,19 +500,19 @@ def _to_numpy(tensor) -> np.ndarray:
 
 
 def _to_numpy_f32(tensor) -> np.ndarray:
-    """Convert a tensor to a float32 numpy array — bf16 included.
+    """Convert a tensor to a float32 numpy array - bf16 included.
 
     bf16 arrives from `.numpy()` as a 2-byte VOID array, because numpy has no
     bfloat16. It is not `float16` or `float64`, so the old test skipped it, the
     array travelled on as `|V2`, and the pipeline died far away at
     `np.ascontiguousarray(w, dtype=np.float32)` with "setting an array element
-    with a sequence" — an error that names neither bf16 nor the weight.
+    with a sequence" - an error that names neither bf16 nor the weight.
 
     That is not a corner case here. Measured on parakeet-tdt-1.1b: FIFTEEN of
     the tensors this function is handed are bf16, including every LSTM weight
     and bias, because the machine reports native bf16 and the dtype policy casts
-    an F32 checkpoint accordingly. The decode is exact — a bf16 value is the top
-    sixteen bits of an fp32 — and lives in `nbx_tensor`, beside the table that
+    an F32 checkpoint accordingly. The decode is exact - a bf16 value is the top
+    sixteen bits of an fp32 - and lives in `nbx_tensor`, beside the table that
     creates the carrier.
     """
     from nbxtensor.dtype import bf16_bits_to_f32

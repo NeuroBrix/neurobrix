@@ -2,7 +2,7 @@
 
 macOS has no Triton wheel. The PyTorch (compiled) path needs nothing from
 Triton, yet `cli/commands/run.py` imported `kernels.wrappers` unconditionally
-to configure a capability surface that belongs to the Triton wrappers — and
+to configure a capability surface that belongs to the Triton wrappers - and
 that import pulls the kernel op modules, which carry real @triton.jit
 decorators and cannot exist without the wheel.
 
@@ -37,12 +37,12 @@ def without_triton():
 
     The first version restored only `triton.*`. The `neurobrix.*` modules that
     these tests delete and re-import were left in sys.modules in the state
-    they took WHILE Triton was blocked — and a later test in the same session
+    they took WHILE Triton was blocked - and a later test in the same session
     then read that state: `test_ampere_profile_does_not_clamp` saw its budget
     clamped to 2 stages instead of 5. Measured 2026-09-10; the test passed
     alone and failed in the battery, which is the signature.
 
-    A test that reaches into sys.modules owes the session the table it found — and the package
+    A test that reaches into sys.modules owes the session the table it found - and the package
     attributes: a re-import rebinds `neurobrix.cli.commands.run` on its package, and restoring the
     table alone left `commands.run` (the fresh module) and `sys.modules[...run]` (the old one) two
     objects. A later test patched one and the code read the other: the calibrate test passed alone
@@ -50,8 +50,8 @@ def without_triton():
 
     What each package attribute WAS is saved before the deletion and put back as it was, not
     rebound to the module of the same name: a package attribute may legitimately be another
-    object than its submodule — `triton.runtime.driver` is the DriverConfig instance, not the
-    `triton.runtime.driver` module — and rebinding it to the module broke every later Triton
+    object than its submodule - `triton.runtime.driver` is the DriverConfig instance, not the
+    `triton.runtime.driver` module - and rebinding it to the module broke every later Triton
     launch of the session (`module 'triton.runtime.driver' has no attribute 'active'`, the
     spilled K/V decode test, 2026-11-22 unit run). Read through the module's own dict, so a
     module-level `__getattr__` is not called.
@@ -112,7 +112,7 @@ def test_the_compiled_run_path_does_not_reach_the_triton_wrappers(without_triton
     """The one that would have caught it.
 
     `cmd_run` configures the Triton wrapper surface only when the mode is not
-    compiled. Reading the source is not enough — the guard is exercised by
+    compiled. Reading the source is not enough - the guard is exercised by
     importing the module that carries it and checking the gate is there in
     the compiled branch, then by the absence tests above which prove the
     chain it protects.

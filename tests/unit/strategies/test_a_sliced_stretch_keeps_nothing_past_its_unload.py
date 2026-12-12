@@ -1,4 +1,4 @@
-"""A sliced stretch (`ChunkedPiece`) keeps what its last run made only until its unload — the executor's contract:
+"""A sliced stretch (`ChunkedPiece`) keeps what its last run made only until its unload - the executor's contract:
 `tensors_of_last_run` is read BEFORE `unload_weights`, which drops the arena and the capture both. Kept past it,
 every stretch held its assembled output on the device for the rest of the run: HAT-S at 2048 px on 32 GB, four
 stretches' 2 304 MB outputs beside the ninth piece, which OOMed (2026-10-22).

@@ -1,4 +1,4 @@
-# triton-cpu — known upstream coverage gaps (2026-05-12)
+# triton-cpu - known upstream coverage gaps (2026-05-12)
 
 This document records the open upstream issues in `triton-lang/triton-cpu`
 that block specific NeuroBrix code paths on the CPU triton backend, the
@@ -7,7 +7,7 @@ silent fallbacks), and the follow-up workstream
 `P-TRITON-CPU-FP16-UPSTREAM-FOLLOWUP` whose sole job is to monitor and
 re-test when these close.
 
-Per project doctrine (R25 — no internal fork of upstream when blocked,
+Per project doctrine (R25 - no internal fork of upstream when blocked,
 P-PRISM-NEVER-REFUSE v2 / S3 escalation clause), NeuroBrix does NOT fix
 these gaps by maintaining a private triton-cpu fork; we document, gate,
 and escalate.
@@ -18,10 +18,10 @@ and escalate.
 |---|---|---|---|
 | [triton-cpu #147](https://github.com/triton-lang/triton-cpu/issues/147) | fp16 `tl.dot` Dot3D accuracy gap (open since 2024-09-18) | mm / bmm / addmm in fp16 paths; any model that uses fp16 attention or fp16 GEMM on CPU | `TRITON_CPU_FP16_UPSTREAM_BLOCKED` in `cpu_backend.py` |
 | [triton-cpu #222](https://github.com/triton-lang/triton-cpu/issues/222) | `make_block_ptr` fast-path GEMM does not support masks | conv2d implicit-gemm halo/tail masking; fast-path matmul-with-mask patterns | `TRITON_CPU_MASKED_BLOCKPTR_GEMM_BLOCKED` in `cpu_backend.py` |
-| [triton-cpu #229](https://github.com/triton-lang/triton-cpu/issues/229) | AVX512-BF16 matmul performance / tuning | bf16 matmul perf (correctness OK, slow) | accepted — perf-only, no gate |
+| [triton-cpu #229](https://github.com/triton-lang/triton-cpu/issues/229) | AVX512-BF16 matmul performance / tuning | bf16 matmul perf (correctness OK, slow) | accepted - perf-only, no gate |
 | [triton-cpu #58](https://github.com/triton-lang/triton-cpu/issues/58) | Round-to-zero fp32 conversion not supported | very narrow surface, no NeuroBrix path hits it today | none |
 | [triton-cpu #144](https://github.com/triton-lang/triton-cpu/issues/144) | `LLVM Translation failed for builtin.unrealized_conversion_cast` on mixed precision | regressions on mixed-precision ops adjacent to #147 | covered by `TRITON_CPU_FP16_UPSTREAM_BLOCKED` |
-| [triton-cpu #233](https://github.com/triton-lang/triton-cpu/issues/233) | torch 2.6+ build incompatibility on the build path | install gate only (manifest in `docs/triton_cpu_install.md` of the library's repository) | none — install-time |
+| [triton-cpu #233](https://github.com/triton-lang/triton-cpu/issues/233) | torch 2.6+ build incompatibility on the build path | install gate only (manifest in `docs/triton_cpu_install.md` of the library's repository) | none - install-time |
 
 ## Supported NeuroBrix paths on triton-cpu today
 
@@ -33,7 +33,7 @@ and escalate.
   `--triton-sequential` on a CPU-only profile. Expect slow matmul
   (issue #229).
 
-**Blocked upstream — escalated per P-PRISM-NEVER-REFUSE v2 mandate
+**Blocked upstream - escalated per P-PRISM-NEVER-REFUSE v2 mandate
 "technical exhaustion" clause**:
 
 - Sana 1600M 4Kpx fp16 (`Sana_1600M_4Kpx_BF16` configured at fp16) under

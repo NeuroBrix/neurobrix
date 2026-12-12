@@ -3,7 +3,7 @@
 trace (`NBX_MALLOC_TRACE=<tsv>`; row: event_id, M|F, ptr, nbytes, site).
 
 Given the address, prints every allocation whose range covered it, in event
-order, and whether that allocation was FREED before the end of the trace —
+order, and whether that allocation was FREED before the end of the trace -
 the discriminator between "never ours" (no M row covers it: a foreign or
 host pointer) and "ours, then freed" (an M row covers it and its F row comes
 before the refusal: a dangling tensor the door caught). Ming's embedding
@@ -45,7 +45,7 @@ def main() -> int:
     for h in hits:
         state = f"FREED at event {h['freed_event']}" if h["freed_event"] else "still live at the end"
         print(f"{addr:#x}: inside block {h['base']:#x} (+{h['offset']} of {h['nbytes']} bytes), "
-              f"allocated at event {h['alloc_event']} by {h['site']} — {state}")
+              f"allocated at event {h['alloc_event']} by {h['site']} - {state}")
     return 0
 
 

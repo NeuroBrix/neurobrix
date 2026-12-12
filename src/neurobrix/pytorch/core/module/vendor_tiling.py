@@ -1,9 +1,9 @@
-"""A component's VENDOR tiling: the cut its vendor's own reference makes, declared with its source — the one exception
+"""A component's VENDOR tiling: the cut its vendor's own reference makes, declared with its source - the one exception
 to "Prism tiles only where a tile is the untiled component" (decision of 2026-10-16 18:40 / 21:30).
 
 Two vendor tilings exist in the catalogue, each reproduced here as its vendor computes it, from the numbers the
 declaration carries (`components/<c>/vendor_tiling.json`, written by the container builder from the registry with the vendor file and
-line) — never from a model name:
+line) - never from a model name:
 
 * `ramp_crop` (diffusers' AutoencoderKL family: CogVideoX's `tiled_decode`, DC-AE's): latent tiles of `tile` at
   `stride`, each decoded whole; each tile's top rows blended IN PLACE with the bottom rows of the tile above
@@ -13,8 +13,8 @@ line) — never from a model name:
   keeps what remains.
 * `mask_sum` (Allegro's `tiled_decode` / `tiled_encode`): tiles of `tile_in` at `stride_in` over the input, only as
   many as fit whole (floor((N - tile) / stride) + 1 per axis); each tile's output weighted on its overlaps by linear
-  ramps — rising over its head unless it is the first on that axis, falling over its tail unless it is the last,
-  time then height then width — and summed into an output of zeros at `stride_out`. Where no tile reaches, the output
+  ramps - rising over its head unless it is the first on that axis, falling over its tail unless it is the last,
+  time then height then width - and summed into an output of zeros at `stride_out`. Where no tile reaches, the output
   is zero, as the vendor's.
 
 The PyTorch branch's copy, on torch tensors (the Triton branch has its own). The weights are computed as the

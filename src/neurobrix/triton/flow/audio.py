@@ -1,4 +1,4 @@
-"""Triton AudioEngine — zero torch coordinator for audio flows.
+"""Triton AudioEngine - zero torch coordinator for audio flows.
 
 Ported from pytorch/core/flow/audio.py. Dispatches stage execution to
 model-specific handlers. All tensor ops via Tensor + kernel wrappers.
@@ -45,7 +45,7 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
         torch.dtype.
 
         Resolved from the Prism plan via the triton-side resolver
-        (`triton/dtype.py:resolve_compute_dtype`) — the plan is the
+        (`triton/dtype.py:resolve_compute_dtype`) - the plan is the
         authority, the manifest is only its no-plan fallback.
         """
         from neurobrix.triton.dtype import resolve_compute_dtype
@@ -98,7 +98,7 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
                 # VibeVoice's diffusion + acoustic decoder run in the self-contained
                 # zero-torch triton/flow/next_token_diffusion.py (flow type
                 # next_token_diffusion, not audio). No flow=audio model reaches a
-                # non-forward execution, so this is a hard ZERO FALLBACK — R33 is
+                # non-forward execution, so this is a hard ZERO FALLBACK - R33 is
                 # restored for the triton audio stage loop (no core/flow/stages import).
                 raise RuntimeError(
                     f"ZERO FALLBACK: triton audio flow supports only "
@@ -118,7 +118,7 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
     # -----------------------------------------------------------------
 
     def _preprocess_audio_input(self, input_config: Dict, stages: List) -> None:
-        """Load audio file and extract mel/raw features — ZERO TORCH (R33).
+        """Load audio file and extract mel/raw features - ZERO TORCH (R33).
 
         Delegates to the numpy/NBX front-end in ``triton.audio_frontend``: it
         loads the waveform, runs the family-specific extractor (whisper/nemo/
@@ -173,7 +173,7 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
 
         if tokenization == "llm":
             # `prompt` already carries the template (applied above): a templated text carries
-            # its own special tokens — `tts_llm_token_ids`, the census's function too.
+            # its own special tokens - `tts_llm_token_ids`, the census's function too.
             from neurobrix.core.flow.audio_utils import tts_llm_token_ids
             ids = tts_llm_token_ids(tokenizer, prompt, templated=tts_template is not None)
             input_ids_np = np.array([ids], dtype=np.int64)
@@ -243,7 +243,7 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
         # Fixed-length decoders (codec / iSTFT vocoder: the window-norm divisor and
         # the as_strided framing are baked at the build frame count) must run at
         # EXACTLY the graph seq_len. Chunk a longer runtime input into build-length
-        # blocks — triton mirror of compiled AudioFlow._try_chunked_forward.
+        # blocks - triton mirror of compiled AudioFlow._try_chunked_forward.
         # Data-driven: triggers only when the runtime 3D input seq_len differs from
         # the graph's build seq_len; otherwise the normal single pass runs.
         if not self._try_chunked_forward(comp_name):
@@ -304,7 +304,7 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
 
         def _resolve(iname):
             # Accept Tensor (frame inputs from upstream triton components) AND
-            # torch boundary tensors (e.g. the voicepack style vector) — convert
+            # torch boundary tensors (e.g. the voicepack style vector) - convert
             # the latter to Tensor so all chunking stays NBX-pure.
             for c in connections_all:
                 if c.get("to") == f"{comp_name}.{iname}":

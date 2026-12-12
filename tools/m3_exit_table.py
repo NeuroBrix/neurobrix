@@ -4,14 +4,14 @@ M3 closes when Prism prices every Triton component by the allocator's replay of 
 through the device pool and the hot loop's deferred queue, `--explain-plan` "the allocator's replay holds N MB at its
 peak") instead of the profiled activations times the vendor file's `memory.triton_arena_activation_factor`. The
 replay may replace the factor only where it agrees with what the runs measured, cell by cell: this table is that
-comparison, read from a gate's own rows — the gate IS the benchmark (rule 3), nothing is run on a card here.
+comparison, read from a gate's own rows - the gate IS the benchmark (rule 3), nothing is run on a card here.
 
 For every Triton row of the gate (`rows_card*.jsonl`, the harness's output):
   predicted  the row's own command (its model, request, profile and flags) with `--explain-plan`, card-less under the
              census shadow (`NBX_CENSUS=1`, no card visible): per component its weights, its walked activations, the
              replay's held peak and its pool ratio over the walk;
   measured   the row's log, the Triton release line of each component: "held at most N MB from the driver since its
-             load (B MB of it held before)" — the device allocator's window the load opened, live and pooled bytes;
+             load (B MB of it held before)" - the device allocator's window the load opened, live and pooled bytes;
              the component's own hold is N - B. A component released more than once (a VAE run twice) keeps its most.
   the factor the arena figure the plan uses today: weights + activations x the planned device's vendor factor.
 
@@ -66,7 +66,7 @@ class ExitTableRefused(RuntimeError):
 
 def gate_rows(paths: List[str]) -> List[dict]:
     """The Triton rows of the gate files or directories `paths` (a directory: its `rows_card*.jsonl`). An input that
-    names no file, or files with no Triton row, is refused by name — an empty table is never a green one."""
+    names no file, or files with no Triton row, is refused by name - an empty table is never a green one."""
     files: List[str] = []
     for p in paths:
         files += sorted(glob.glob(os.path.join(p, "rows_card*.jsonl"))) if os.path.isdir(p) else [p]
@@ -81,7 +81,7 @@ def gate_rows(paths: List[str]) -> List[dict]:
                 if str(r.get("mode", "")).startswith("triton"):
                     rows.append(r)
     if not rows:
-        raise ExitTableRefused(f"{files}: no Triton row — the table compares the Triton allocator's replay")
+        raise ExitTableRefused(f"{files}: no Triton row - the table compares the Triton allocator's replay")
     latest: Dict[tuple, dict] = {}
     for r in rows:                                    # a cell replayed in the gate: its last row is the gate's
         latest[(r["model"], r["mode"])] = r
@@ -99,7 +99,7 @@ def strategy(explain_text: str) -> Optional[str]:
 
 def predicted(explain_text: str) -> Dict[str, dict]:
     """Per component, the plan's figures from `--explain-plan`'s output, and its placement: `whole` unless the line
-    under it says its weights live elsewhere (`zero3`, `expert_store`) — the arena factor prices only a component held
+    under it says its weights live elsewhere (`zero3`, `expert_store`) - the arena factor prices only a component held
     whole, so only those rows can agree or disagree with it."""
     out: Dict[str, dict] = {}
     last = None

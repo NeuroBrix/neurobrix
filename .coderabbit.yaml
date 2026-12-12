@@ -1,4 +1,4 @@
-# CodeRabbit — second reader on pull requests.
+# CodeRabbit - second reader on pull requests.
 #
 # It reads diffs; it runs nothing. Every finding it raises is a HYPOTHESIS and is
 # reproduced here before it is believed or acted on, like any other instrument.
@@ -52,7 +52,7 @@ reviews:
     - path: "src/neurobrix/core/dtype/**"
       instructions: >-
         dtype handling must go through DtypeEngine. Flag any hand-written dtype-to-numpy
-        or dtype-to-backend mapping, especially one that omits bfloat16 — that exact
+        or dtype-to-backend mapping, especially one that omits bfloat16 - that exact
         omission has produced two separate silent-wrong defects here.
     - path: "tests/**"
       instructions: >-

@@ -1,5 +1,5 @@
 """
-DualAR Engine — Fish-Speech/OpenAudio DualAR Flow
+DualAR Engine - Fish-Speech/OpenAudio DualAR Flow
 
 Handles DualAR architecture: backbone generates semantic tokens from
 3D input [B, N+1, T], then embeds tokens for codec decoder → waveform.
@@ -42,7 +42,7 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         from neurobrix.core.flow.audio_utils import dual_ar_prompt_ids
         comp_name, device = stages[0]["component"], self.ctx.primary_device  # "model"
         # CLI sampling overrides (global.*) take precedence over the embedded
-        # defaults, mirroring the autoregressive flow — --temperature 0 ⇒ greedy.
+        # defaults, mirroring the autoregressive flow - --temperature 0 ⇒ greedy.
         _ov = self.ctx.variable_resolver.resolved
         max_tokens = decode_bound(max_tokens_of(_ov, defaults))
         temperature = _ov.get("global.temperature", defaults.get("temperature", 0.7))
@@ -77,7 +77,7 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             raise RuntimeError("ZERO FALLBACK: DualAR requires tokenized input_ids.")
         # Vendor builds ContentSequence(modality="interleave").append([TextPart(text)],
         # speaker=0): <|interleave|> + "<|speaker:0|>" (TEXT subwords) + the text tokens, no
-        # leading BOS (fish_speech ContentSequence.encode_for_inference) — `dual_ar_prompt_ids`.
+        # leading BOS (fish_speech ContentSequence.encode_for_inference) - `dual_ar_prompt_ids`.
         prompt_ids = dual_ar_prompt_ids(input_ids.squeeze(0).tolist(), defaults.get("bos_token_id"),
                                         special.get("<|interleave|>"), self.ctx.modules.get("tokenizer"))
         log.debug(f"   [{comp_name}] prompt tokens ({len(prompt_ids)}): {prompt_ids[:16]}")
@@ -121,13 +121,13 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # text token in row 0 and zero acoustic codes.
         grid_cols = [[pid] + [0] * num_codebooks for pid in prompt_ids]
         acoustic_codes: List[List[int]] = []
-        # Repetition penalty on the slow (semantic) head — vendor uses 1.2 with a
+        # Repetition penalty on the slow (semantic) head - vendor uses 1.2 with a
         # sliding window. Without it the AR loop never emits im_end (infinite loop).
         _ov = self.ctx.variable_resolver.resolved
         rep_pen = _ov.get("global.repetition_penalty", defaults.get("repetition_penalty", 1.2))
         slow_history: List[int] = []
         rep_window, acoustic_cb_size = 32, 1024  # residual codebook size (codec quantizer)
-        # Deterministic shared-seed sampler RNG (R27/R28) — same seed + same numpy
+        # Deterministic shared-seed sampler RNG (R27/R28) - same seed + same numpy
         # algorithm as the triton dual_ar path, so the 4 modes draw identical
         # randoms and (at fp16-close logits) sample identical tokens. Greedy
         # (--temperature 0) remains the deterministic floor.
@@ -142,7 +142,7 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         for _ in range(max_tokens):
             # Feed the FULL grid (variable length). The slow model's seq dim is
             # symbolic (audio_token_grid convention), so it accepts any length and
-            # sees the complete prompt+generation context (no fixed 23-window) —
+            # sees the complete prompt+generation context (no fixed 23-window) -
             # this is what lets it emit im_end at the right time. O(n) re-forward
             # per step (the accepted decode_step "re-run full context" tier).
             inp_t = torch.zeros(1, n_rows, len(grid_cols), dtype=torch.long, device=device)
@@ -198,7 +198,7 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         for t_idx, ac in enumerate(acoustic_codes):
             for r, v in enumerate(ac):
                 codes[0, r, t_idx] = v
-        # ── Diagnostic harness (default-off, §8 retained-diag class) — fixed-codes
+        # ── Diagnostic harness (default-off, §8 retained-diag class) - fixed-codes
         # injection for op-level cross-engine (compiled vs sequential) codec diffs.
         # The backbone emits different codes per engine even at fixed seed, so a
         # plain fingerprint diff of the codec is confounded; dump once, then replay
@@ -218,7 +218,7 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # codec.quantizer.decode is fully symbolic in the .nbx (born-at-source seq:
         # the WindowLimitedTransformer mask/positions and the RVQ codebook gather are
         # symbol-tracked, the SDPA mask alignment slice recovers the seq symbol). The
-        # variable-length code sequence runs in a single pass — no fixed q_seq window
+        # variable-length code sequence runs in a single pass - no fixed q_seq window
         # chunking, which would have broken the window_size=128 cross-frame attention.
         z = q_exec.run({"indices": codes})
         z = z.get("output") if isinstance(z, dict) else z
@@ -243,7 +243,7 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             release_flow_memory(device)
         # ── Step 4: codec.decoder (features -> waveform), single symbolic-seq pass ──
         # The DAC decoder is fully symbolic (unpad1d negative-end slice keeps the
-        # upsampled length symbolic), so it runs the whole feature sequence at once —
+        # upsampled length symbolic), so it runs the whole feature sequence at once -
         # no build-seq chunking, no inter-block seams.
         for stage in stages[1:]:
             codec_name = stage["component"]

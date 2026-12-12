@@ -1,4 +1,4 @@
-"""A device mask that names one card twice, or mixes the two forms, is read as the CUDA runtime reads it — measured, not
+"""A device mask that names one card twice, or mixes the two forms, is read as the CUDA runtime reads it - measured, not
 guessed (CodeRabbit review 6172033297 on #44).
 
 Measured on the Dell (Tesla V100-SXM2, driver 535.309.01, torch.cuda.device_count() in a fresh process per mask,

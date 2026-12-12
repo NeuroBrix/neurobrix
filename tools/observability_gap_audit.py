@@ -5,8 +5,8 @@ THE RULE
 --------
 **A brick that replaces a call site preserves the observability of that site.**
 
-An interceptor, a fusion, a proxy, a tiling wrapper — anything that stands in
-for an op — inherits the watchers attached to what it replaced. If it cannot
+An interceptor, a fusion, a proxy, a tiling wrapper - anything that stands in
+for an op - inherits the watchers attached to what it replaced. If it cannot
 produce what the original produced, it produces the record itself. Silence is
 not permitted, because silence is indistinguishable from correctness.
 
@@ -21,13 +21,13 @@ This is the THIRD time in this repository, in three different dresses:
 3. and here: Prism's op-level tiling fuses an upsample with its conv, the
    upsample interceptor returns a `FusionUpsampleProxy` that computes nothing,
    and the per-op recorder drops it on `if not isinstance(tensor, torch.Tensor):
-   return` — the SAME guard that legitimately skips a tuple-returning op. Two of
+   return` - the SAME guard that legitimately skips a tuple-returning op. Two of
    the three spatial upsamples of the Wan VAE, the two of highest resolution,
    produced no record at all. We believed we were looking and we were not.
 
 The family is one family: an observer attached to a site that something else now
 occupies. It makes the instrumentation lie BY CONSTRUCTION, which is worse than
-an instrument that is merely wrong — a wrong number invites a second look, a
+an instrument that is merely wrong - a wrong number invites a second look, a
 missing one does not.
 
 HOW THE CHECK DECIDES, WITHOUT CRYING WOLF
@@ -48,7 +48,7 @@ A gap on a single-output op is `BLIND` and fails the gate.
 DECIDABLE, WITH `--planned`
 ---------------------------
 Without it the reference is `graph.json`'s BUILT `execution_order`, and runtime
-passes change what actually runs — so a gap is either a blinded site or an op a
+passes change what actually runs - so a gap is either a blinded site or an op a
 pass legitimately removed, and the sibling heuristic above only narrows that, it
 does not decide it. The counts printed in that mode are an UPPER BOUND and say
 so.
@@ -132,7 +132,7 @@ def audit(nbx: str, dump: str, planned_path: str = "") -> list:
         seen = recorded.get(comp, set())
         if not seen:
             # the component never ran in this request (a decoder on a text path,
-            # a talker that was not asked for) — not a blind spot
+            # a talker that was not asked for) - not a blind spot
             rows.append({"component": comp, "verdict": "NOT-EXERCISED",
                          "ops_in_order": len(order), "records": 0, "blind": []})
             continue
@@ -154,7 +154,7 @@ def audit(nbx: str, dump: str, planned_path: str = "") -> list:
             if uid in seen:
                 continue
             if plan is not None and uid not in plan:
-                # a pass removed it before execution — it never ran, so its
+                # a pass removed it before execution - it never ran, so its
                 # silence is honest and this is not a blinded site
                 removed += 1
                 continue
@@ -187,7 +187,7 @@ def main() -> int:
     ap.add_argument("--dump", required=True, help="NBX_DUMP_TIDS jsonl of a run")
     ap.add_argument("--label", default="", help="what this run was")
     ap.add_argument("--planned", default="",
-                    help="NBX_DUMP_PLANNED_OPS jsonl — the op list AFTER the "
+                    help="NBX_DUMP_PLANNED_OPS jsonl - the op list AFTER the "
                          "passes. With it a gap is decidable; without it the "
                          "counts are an upper bound.")
     ap.add_argument("--out", default=None)
@@ -203,20 +203,20 @@ def main() -> int:
                  if r["verdict"] != "NOT-EXERCISED" else ""))
         if r.get("removed_by_a_pass"):
             print(f"      pass   {r['removed_by_a_pass']} op(s) in the built order "
-                  f"were removed before execution — honest silence, not a blind site")
+                  f"were removed before execution - honest silence, not a blind site")
         for t, n in sorted((r.get("systematic_classes") or {}).items()):
             print(f"      class  {t}: {n} op(s), and this type records NOWHERE in "
-                  f"this component — handled outside the recorder, not a blinded site")
+                  f"this component - handled outside the recorder, not a blinded site")
         for b in r["blind"]:
             blind_total += 1
             print(f"      BLIND {b['op_uid']}  {b['op_type']}")
             print(f"            shape {b['output_shape']}  module {b['parent_module']}")
             print(f"            {b['siblings_recorded']} sibling(s) of this type DID "
-                  f"record here — this site was replaced, not excluded")
+                  f"record here - this site was replaced, not excluded")
     decidable = all(r.get("decidable") for r in rows if r["verdict"] != "NOT-EXERCISED")
-    how = ("against the runtime's PLANNED op list — decidable"
+    how = ("against the runtime's PLANNED op list - decidable"
            if decidable else
-           "against the container's BUILT order — an UPPER BOUND, since a pass "
+           "against the container's BUILT order - an UPPER BOUND, since a pass "
            "may have removed some of these honestly (pass --planned to decide)")
     print(f"\n{blind_total} site(s) BLIND, {how}")
     if a.out:

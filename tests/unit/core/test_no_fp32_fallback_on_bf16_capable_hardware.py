@@ -7,7 +7,7 @@
         if self._try_fp32_fallback(container, profile):
             target_dtype_str = "float32"
 
-`_try_fp32_fallback` returns True whenever ANY component is bfloat16 — it accepts `profile`
+`_try_fp32_fallback` returns True whenever ANY component is bfloat16 - it accepts `profile`
 and ignores it. On hardware that SUPPORTS bf16 that fallback cannot help: fp32 needs strictly
 MORE memory than the bf16 plan that just failed. It cannot produce a plan, and it replaces the
 diagnostic figures with numbers exactly 2x the truth.

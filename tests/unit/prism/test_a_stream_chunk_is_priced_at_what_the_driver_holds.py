@@ -1,13 +1,13 @@
-"""A temporal stream's chunk on the compiled engine is priced at what the device's DRIVER holds for it — the chunk's
+"""A temporal stream's chunk on the compiled engine is priced at what the device's DRIVER holds for it - the chunk's
 price times its component family's measured ratio of driver memory to price (`memory.compiled_stream_driver_over_price`
 of the vendor file, measured on the Mac M4 Pro 2026-10-26: mochi-1-preview's VAE chunk, 17 714 MB of driver for a
-10 159 MB price) — against the device's own limit less the engine's base, the allocator's other allocations being
+10 159 MB price) - against the device's own limit less the engine's base, the allocator's other allocations being
 inside the ratio (counted once: decision C1, the supervisor 2026-10-27 07:30).
 
 Before: the chunk was priced at its tensors against the rung, and mochi native on a calm Mac planned chunks [1,2,2]
 (13 089 MB priced) that MPS refused at native_group_norm::32 (14.88 GiB allocated + 2.38 asked + 1.40 other > 17.76 GiB,
 2026-10-27 03:0x); 1-frame chunks ran (2026-10-24, 2026-10-26 23:4x). RED: the schedule [1, 2, 2]. A vendor that states
-no ratio for a family (NVIDIA: null) is priced as before — asserted on the V100-16GB profile. No card."""
+no ratio for a family (NVIDIA: null) is priced as before - asserted on the V100-16GB profile. No card."""
 import pytest
 
 from tests.unit.prism._pinned_machine import pin_host, pin_no_calibration

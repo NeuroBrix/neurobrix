@@ -1,11 +1,11 @@
-"""The batch and the dtype Prism plans a request with — one rule for `neurobrix run` and for the daemon.
+"""The batch and the dtype Prism plans a request with - one rule for `neurobrix run` and for the daemon.
 
 Contract. In: the request (an argparse namespace, or None for the daemon: a served request states neither), the
 container's runtime defaults, its family's defaults, its manifest, and `single` (1 when the request carries ONE image,
 audio or prompt, else None). Out: (batch_size, guidance_passes, dtype). Refuses, as `runtime_values.MissingRuntimeValue`,
-a batch or a dtype that neither the request, the container, the family nor the manifest states — never a literal.
+a batch or a dtype that neither the request, the container, the family nor the manifest states - never a literal.
 
-Why it is a module: `batch_size=2` stood in `run` for every model ("CFG effectively doubles batch" — applied to
+Why it is a module: `batch_size=2` stood in `run` for every model ("CFG effectively doubles batch" - applied to
 upscalers and speech models, which run no guidance, and over the batch_size: 1 diffusion containers declare), and the
 same literal stood in the daemon until 2026-11-10 with dtype="float16" for every served family: a served LLM's
 151 936-wide head was priced twice over for a batch nobody sends. CFG doubles the batch only where guidance is in

@@ -1,10 +1,10 @@
-"""fusion_horizontal — shared planner for sibling-matmul batching.
+"""fusion_horizontal - shared planner for sibling-matmul batching.
 
 Engine-neutral half: pure-dict analysis over the shared in-memory graph
 at the D1 hook (`GraphExecutor._init_from_dag`, after MoE fusion). It
 identifies groups of `aten::mm` ops that read the SAME source tensor
-with DIFFERENT constant weights — the q/k/v (and gate/up) projection
-class — and annotates the dag. It never computes a value and never
+with DIFFERENT constant weights - the q/k/v (and gate/up) projection
+class - and annotates the dag. It never computes a value and never
 imports torch.
 
 The lowering each engine performs: concatenate the group's weights
@@ -15,7 +15,7 @@ consumer its column band of the fused output. N launches become 1.
 WHY IT PAYS HERE. Measured shape of the zoo (2026-08-19): **30,880
 sibling groups, 30,860 of size 2 and 20 of size 4, with 100% of the
 weights produced by `aten::t`** (i.e. transposes of parameters). A
-typical decode-time site is `[2,2048] x [2048,1408]` twice — skinny
+typical decode-time site is `[2,2048] x [2048,1408]` twice - skinny
 GEMMs where the launch dominates the arithmetic, which is exactly the
 residual the frozen-plan replay and per-bucket graph capture left
 behind. On Volta, where the mm gap versus cuBLAS is structural, giving
@@ -25,7 +25,7 @@ the kernel a wider N is also its own small win.
 
 1. SAME SOURCE, DIFFERENT WEIGHTS. Members must share input[0] by
    tensor id. Sharing "the same values through different ids" is not
-   enough — that is CSE's job, and it runs first.
+   enough - that is CSE's job, and it runs first.
 
 2. WEIGHTS MUST BE LOAD-TIME CONSTANTS. Every member's weight must be
    the output of an `aten::t` whose own input is a parameter. This is
@@ -45,7 +45,7 @@ the kernel a wider N is also its own small win.
 
 5. EXECUTION-ORDER ADJACENCY IS NOT REQUIRED, BUT MUTATION IS A
    BARRIER. Members are collected in execution order; if a mutating op
-   (`aten::copy`, `aten::uniform` — the set audited for CSE against the
+   (`aten::copy`, `aten::uniform` - the set audited for CSE against the
    engines' dispatch tables) executes between two candidates, the
    group is cut there. The source could have been rewritten in place
    between them, and views alias their base.
@@ -59,7 +59,7 @@ autotuner pick a different tiling or split-K. So this pass is declared
 EXACT in policy.py yet must EARN that byte gate on the full zoo like
 every other rung; if the gate says otherwise, the honest outcome is to
 reclassify it as a drift-policy pass with its evidence, not to widen
-the tolerance. The planner does not decide this — the measurement does.
+the tolerance. The planner does not decide this - the measurement does.
 """
 
 from __future__ import annotations
@@ -98,7 +98,7 @@ def plan_fusion_horizontal(dag: dict) -> dict | None:
             producer[tid] = uid
 
     def weight_is_load_time_constant(tid: str) -> bool:
-        """True when `tid` is t(param) — a transpose of a parameter."""
+        """True when `tid` is t(param) - a transpose of a parameter."""
         puid = producer.get(tid)
         if puid is None:
             # No producer: it is a leaf. A parameter leaf qualifies.
@@ -185,7 +185,7 @@ def plan_fusion_horizontal(dag: dict) -> dict | None:
             # Refuse rather than reshape (contract clause 3).
             continue
 
-        # CLAUSE 6 — THE PLACEMENT WINDOW MUST EXIST.
+        # CLAUSE 6 - THE PLACEMENT WINDOW MUST EXIST.
         # The fused chain needs every member's weight AND the source
         # available, so it cannot run before the latest of those
         # producers; and it must produce every member's output before
@@ -194,11 +194,11 @@ def plan_fusion_horizontal(dag: dict) -> dict | None:
         # position instead produced 6,144 topological violations on the
         # int4 decode graph alone, because a later member's weight
         # transpose sits after the first member's matmul. A group whose
-        # window is empty is REFUSED, not reordered — moving real work
+        # window is empty is REFUSED, not reordered - moving real work
         # across a consumer is not this pass's licence.
         # Only NON-CONSTANT inputs constrain the start of the window.
-        # A member's weight is `t(param)` — a view over a parameter,
-        # available from bind — so its transpose imposes no real
+        # A member's weight is `t(param)` - a view over a parameter,
+        # available from bind - so its transpose imposes no real
         # ordering: the rewrite hoists those transposes into the fused
         # chain. Measured why this matters: the graph INTERLEAVES them
         # (t::5, mm::5, <reader of q>, t::6, mm::6), so counting them as
@@ -243,7 +243,7 @@ def apply_fusion_horizontal(dag: dict, plan: dict) -> int:
 
     Engine-neutral by construction: the rewrite emits only ATen ops the
     two engines already execute, so there is no new kernel, no new
-    custom op and no per-engine lowering to keep in sync — the
+    custom op and no per-engine lowering to keep in sync - the
     "reuse the brick" discipline. Per group:
 
       cat([w_1 .. w_n], dim=1) -> w_fused        (constant-weight concat)
@@ -256,7 +256,7 @@ def apply_fusion_horizontal(dag: dict, plan: dict) -> int:
     planner).
 
     WHY THE CONCAT IS NOT A PER-STEP COST. Its inputs are `aten::t` of
-    parameters, so the `cat` is computable from parameters alone —
+    parameters, so the `cat` is computable from parameters alone -
     which is exactly const_fold's definition of a foldable op. Running
     this rewrite BEFORE const_fold plans lets that pass hoist every
     concat to bind time through machinery both engines already have.
@@ -304,7 +304,7 @@ def apply_fusion_horizontal(dag: dict, plan: dict) -> int:
         # `tensor_tuple` in args[0] with the dim in args[1] (and a
         # mirrored `dim` field); passing them only through
         # input_tensor_ids made the engine read the dim scalar as the
-        # tensor list — "cat() received an invalid combination of
+        # tensor list - "cat() received an invalid combination of
         # arguments - got (int, dim=int)" on six audio cells,
         # 2026-08-19. Copied from a built cat rather than guessed.
         member_wtids = [m["weight_tid"] for m in members]
@@ -332,7 +332,7 @@ def apply_fusion_horizontal(dag: dict, plan: dict) -> int:
             "input_tensor_ids": [src, w_fused],
             "output_tensor_ids": [wide_out],
             # Tensor operands travel in args as {"type": "tensor"}, and
-            # args[0] is the tensor itself — the same encoding a built
+            # args[0] is the tensor itself - the same encoding a built
             # mm carries. Emitting an empty attrs dict left the engine
             # with no operands to bind.
             "attributes": {
@@ -354,10 +354,10 @@ def apply_fusion_horizontal(dag: dict, plan: dict) -> int:
                 "op_uid": slice_uid,
                 "op_type": "aten::slice",
                 "input_tensor_ids": [wide_out],
-                # dim, start, end, step — the decomposed-ATen form both
+                # dim, start, end, step - the decomposed-ATen form both
                 # engines already dispatch.
                 # Built form: args[0] is the tensor, then dim, start,
-                # end — no step — with the same three values mirrored
+                # end - no step - with the same three values mirrored
                 # as named fields.
                 "attributes": {
                     "args": [
@@ -380,7 +380,7 @@ def apply_fusion_horizontal(dag: dict, plan: dict) -> int:
         # new ops are ordered by the topological rebuild below, which is
         # provably correct where incremental splicing is not (an
         # interleaved graph makes every hand-placed insertion a special
-        # case — measured: the first splice attempt produced 6,144
+        # case - measured: the first splice attempt produced 6,144
         # topological violations, the second dropped ops out of the
         # order entirely).
         chain_uids[gi] = [*hoisted, cat_uid, mm_uid, *band_uids]
@@ -422,7 +422,7 @@ def apply_fusion_horizontal(dag: dict, plan: dict) -> int:
     if len(new_order) != len(ops):
         raise RuntimeError(
             f"ZERO FALLBACK: fusion_horizontal rebuilt an order of "
-            f"{len(new_order)} ops for {len(ops)} ops — the rewrite "
+            f"{len(new_order)} ops for {len(ops)} ops - the rewrite "
             f"introduced a cycle")
 
     order.clear()

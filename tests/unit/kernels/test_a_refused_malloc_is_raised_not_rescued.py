@@ -1,4 +1,4 @@
-"""A refused device allocation is RAISED, named by its op — never rescued by draining the
+"""A refused device allocation is RAISED, named by its op - never rescued by draining the
 deferred-free queue and retrying (ZERO FALLBACK, 2026-10-11).
 
 Until 2026-10-11 `DeviceAllocator.alloc_device` answered a refused malloc by calling the hot loops'
@@ -27,7 +27,7 @@ _OOM = 2   # cudaErrorMemoryAllocation
 
 
 class _RefuseOnceRuntime:
-    """A driver that refuses the first allocation and grants every later one — exactly what a
+    """A driver that refuses the first allocation and grants every later one - exactly what a
     retry after a reclaim would have met."""
 
     def __init__(self):

@@ -1,11 +1,11 @@
-"""Long-form STT rules shared by BOTH engines — numpy + stdlib only (R34).
+"""Long-form STT rules shared by BOTH engines - numpy + stdlib only (R34).
 
 Same house pattern as `mel_dsp`: the compiled flow and its triton mirror
 import these functions and differ only at the tensor boundary (a torch
 row or an NBXTensor row becomes one numpy vector here). No torch, no
 vendor package.
 
-Whisper class (`encoder_decoder` flow) — the vendor's own long-form
+Whisper class (`encoder_decoder` flow) - the vendor's own long-form
 algorithm: decode one fixed window WITH timestamps, seek to the end of
 the last complete segment, decode again from there. Ported from the
 vendor sources read on 2026-09-02:
@@ -20,9 +20,9 @@ Every identifier is DATA carried by the build: the timestamp base is
 lists and the initial-timestamp cap come from generation_config.json,
 copied into defaults.json by the build toolchain. The seconds per
 timestamp index is `input_stride * hop / sr`, with `input_stride` the
-mel frames per encoder frame — both measured on the run, never assumed.
+mel frames per encoder frame - both measured on the run, never assumed.
 
-RNNT class (`rnnt` flow) — buffered inference: overlapping windows, one
+RNNT class (`rnnt` flow) - buffered inference: overlapping windows, one
 greedy decode per window, tokens merged by the encoder frame they were
 emitted at. This is NeMo's own long-form recipe
 (examples/asr/asr_chunked_inference/rnnt/speech_to_text_buffered_infer_rnnt.py:
@@ -61,7 +61,7 @@ def whisper_forced_map(defaults: dict, ts_ids: Optional[Tuple[int, int]],
 
     With timestamps on, the vendor removes `<|notimestamps|>` from the
     prompt (generation_whisper.py: the init tokens drop
-    `no_timestamps_token_id` when timestamps are returned) — a forced
+    `no_timestamps_token_id` when timestamps are returned) - a forced
     `<|notimestamps|>` followed by a forced timestamp would be
     out-of-distribution decoding. Positions whose id is None (the
     vendor's "let the model choose") are left to the model."""
@@ -73,14 +73,14 @@ def whisper_forced_map(defaults: dict, ts_ids: Optional[Tuple[int, int]],
         if not forced:
             raise RuntimeError(
                 "ZERO FALLBACK: long-form decoding needs the model's prompt "
-                "(forced_decoder_ids: language/task tokens) in defaults.json — the "
+                "(forced_decoder_ids: language/task tokens) in defaults.json - the "
                 "vendor never decodes with timestamps from a bare start token.")
     return forced
 
 
 def whisper_begin_index(forced_map: Dict[int, int]) -> int:
     """Length of the decoder prompt: the start token plus every forced
-    position, i.e. the index of the first token the model chooses —
+    position, i.e. the index of the first token the model chooses -
     the vendor's `begin_index`."""
     return 1 + max(forced_map, default=0)
 
@@ -91,9 +91,9 @@ def apply_whisper_logit_rules(logits: np.ndarray, generated: Sequence[int],
     """Vendor logit rules, in place on one float row (the last position).
 
     Always: `suppress_tokens`, and `begin_suppress_tokens` at the first
-    free position — when the build carries them. In long-form
+    free position - when the build carries them. In long-form
     (`timestamps=True`): the timestamp grammar of
-    `WhisperTimeStampLogitsProcessor` — no `<|notimestamps|>`, stamps in
+    `WhisperTimeStampLogitsProcessor` - no `<|notimestamps|>`, stamps in
     pairs, non-decreasing, an initial stamp bounded by
     `max_initial_timestamp_index`, and a stamp whenever the timestamp
     mass beats the best text token. `generated` is the whole decoder
@@ -180,7 +180,7 @@ def whisper_advance_samples(advance_index: int, mel_frames_window: int,
     if encoder_frames <= 0 or mel_frames_window % encoder_frames:
         raise RuntimeError(
             f"ZERO FALLBACK: {mel_frames_window} mel frames per window is not a whole "
-            f"multiple of the {encoder_frames} encoder frames — the vendor's input "
+            f"multiple of the {encoder_frames} encoder frames - the vendor's input "
             "stride is an integer by construction (conv strides).")
     input_stride = mel_frames_window // encoder_frames
     return advance_index * input_stride * hop
@@ -212,7 +212,7 @@ def rnnt_keep_range(i: int, n: int, window_enc: int,
     last its tail, and every shared edge is split so the kept intervals
     tile the timeline with no gap and no double count:
     window i ends at `W - ceil(ov/2)`, window i+1 starts at `floor(ov/2)`
-    — the two meet at the same absolute frame."""
+    - the two meet at the same absolute frame."""
     lo = 0 if i == 0 else overlap_enc // 2
     hi = window_enc if i == n - 1 else window_enc - (overlap_enc - overlap_enc // 2)
     return lo, hi

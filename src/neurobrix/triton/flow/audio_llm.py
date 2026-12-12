@@ -1,12 +1,12 @@
-"""Triton AudioLLMEngine — zero-torch audio-conditioned LLM flow.
+"""Triton AudioLLMEngine - zero-torch audio-conditioned LLM flow.
 
 R33-pure port of core/flow/audio_llm.py (AudioLLMEngine). Pattern:
 encoder(audio) → projector → LLM(inputs_embeds) → text.
 
 All compute is Tensor + kernel wrappers; ZERO torch on the compute
 path. Audio preprocessing and text decoding are imported from
-`triton/audio_frontend.py` (`preprocess_audio_input_np` — pure numpy
-mel/FFT bound as Tensor, zero torch — and `postprocess_text_output_np`,
+`triton/audio_frontend.py` (`preprocess_audio_input_np` - pure numpy
+mel/FFT bound as Tensor, zero torch - and `postprocess_text_output_np`,
 pure text decode); the model forward, embedding, concat, logits and
 sampling are all Tensor/Triton.
 
@@ -76,7 +76,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         preprocess_audio_input(self.ctx, audio_config, stages)
 
         # ── Step 2: Forward stages (encoder, projector) ──
-        # Long-form (D-AUDIOLLM-LONGFORM) — R30 mirror of the compiled flow:
+        # Long-form (D-AUDIOLLM-LONGFORM) - R30 mirror of the compiled flow:
         # every fixed 30 s window on ctx._audio_windows runs the unchanged
         # single-window stages; the last stage's outputs are concatenated
         # along the sequence axis (nbxtensor.cat, R33). One window = the
@@ -128,7 +128,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
 
         from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
         # The request's own budget first (global.max_tokens from the CLI /
-        # serve request), the container default after — the mirror of the
+        # serve request), the container default after - the mirror of the
         # autoregressive generator's resolver cascade (R30). A 600 s
         # recording needs ~2,000 tokens; the default 448 truncated the
         # long-form transcript (2026-09-03 gate).
@@ -142,7 +142,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
-        # container > family file — core/module/sampling_contract.resolve_sampling); the request's --temperature,
+        # container > family file - core/module/sampling_contract.resolve_sampling); the request's --temperature,
         # --top-k, --top-p and --repetition-penalty are read, as every other decode reads them.
         from neurobrix.triton.samplers import CombinedSampler, sample_next_id
         from neurobrix.core.module.sampling_contract import sampler_config

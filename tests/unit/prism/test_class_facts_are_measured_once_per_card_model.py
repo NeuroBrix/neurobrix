@@ -3,7 +3,7 @@
 A fresh home on the 4-card rack measured the 16 GB class for its 1-card profile, again for its 2-card one and again for
 its 4-card one: each profile (one per visible card set, `default-<tag>.yml`) ran the 24 chunk-probe replay children of
 each class it holds, the engine-base probe and the host facts again. Now what a sibling generated profile of the same
-machine measured — on a card of the SAME model — is taken (`other_card_models.from_siblings`), and the host's facts and
+machine measured - on a card of the SAME model - is taken (`other_card_models.from_siblings`), and the host's facts and
 the engine base with it; only a model no profile has measured is measured.
 
 What each test would do if the code were wrong: a probe run for a card model a sibling already measured (red), a

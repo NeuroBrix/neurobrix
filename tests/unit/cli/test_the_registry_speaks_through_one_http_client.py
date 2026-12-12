@@ -15,7 +15,7 @@ fine and whose registry answered `import` perfectly well. The failure named the
 wrong thing, which is the part worth preventing: a user reads that and checks
 their firewall.
 
-This is structural rather than a network test — it reads the AST, so it needs no
+This is structural rather than a network test - it reads the AST, so it needs no
 registry and cannot be defeated by a comment or a docstring mentioning urllib.
 """
 from __future__ import annotations
@@ -41,7 +41,7 @@ def _imported_names(tree: ast.AST) -> set[str]:
 
 
 def test_the_registry_module_does_not_import_urllib_request():
-    """`urllib.parse` is fine — it builds query strings and touches no socket.
+    """`urllib.parse` is fine - it builds query strings and touches no socket.
     `urllib.request` is the one that opens a connection against a CA file that
     may not be there."""
     tree = ast.parse(REGISTRY.read_text(encoding="utf-8"))
@@ -74,7 +74,7 @@ def test_no_call_reaches_urlopen():
 
 
 def test_requests_is_what_it_uses():
-    """The positive half — a file that imported neither would pass the two
+    """The positive half - a file that imported neither would pass the two
     tests above while being unable to talk to anything."""
     assert "requests" in _imported_names(ast.parse(REGISTRY.read_text(encoding="utf-8"))), (
         "registry.py imports neither urllib.request nor requests; it cannot "

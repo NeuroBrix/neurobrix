@@ -1,5 +1,5 @@
 """A serving session's prefill chunk attends its own rows AND every cached key: the ONE reserve it has for that
-(`price.session_chunk_attention_bytes`: rows x reach at the item size of its dense mask — the cache's dtype on the
+(`price.session_chunk_attention_bytes`: rows x reach at the item size of its dense mask - the cache's dtype on the
 compiled engine, float32 on the Triton engine) is priced into the decoder's activations
 (`served_prefill.chunk_mask_bytes`, the keys and their dtype stated by pytorch/prism/served_prefill.py), and it is the
 figure both engines' wrappers spend: a plain chunk on its mask, a chunk over spilled positions on its scores.
@@ -9,13 +9,13 @@ Qwen3-Coder-30B-A3B's served chunk rose to 4 096 rows on two V100-32GB and a 79 
 memory twice: the 15th chunk's 480 MiB mask (4 096 x 61 440 keys, fp16), then a spilled chunk's 3.2 GB of scores.
 
 What this file does if the code is wrong:
-1. the reserve is not rows x keys x the mask's item size per engine, or a non-positive extent is taken — red;
-2. TinyLlama's served plan with the keys stated prices its decoder that reserve more than without them — exactly on the
+1. the reserve is not rows x keys x the mask's item size per engine, or a non-positive extent is taken - red;
+2. TinyLlama's served plan with the keys stated prices its decoder that reserve more than without them - exactly on the
    compiled engine (fp16; a V100's compiled attention writes no scores), and beside the scores its attention writes over
    the cached keys on the Triton engine (float32 mask; test_a_served_chunk_s_attention_is_priced_at_the_dearest_key_
-   length_it_meets.py proves that figure) — red on a tree that prices nothing (difference 0);
-3. the plan `solve_served` returns was not solved with the cached keys and their dtype stated — red;
-4. a run's plan (no cached keys) moves — red.
+   length_it_meets.py proves that figure) - red on a tree that prices nothing (difference 0);
+3. the plan `solve_served` returns was not solved with the cached keys and their dtype stated - red;
+4. a run's plan (no cached keys) moves - red.
 
 No card. Run: python -m pytest tests/unit/prism/test_a_served_chunk_is_priced_with_the_cached_keys_it_attends.py
 """

@@ -2,7 +2,7 @@
 current one, and a record written under the current name wins over the former.
 
 The owner's rule of 2026-09-28 03:06 renamed five containers (a publication-format suffix is not a
-model's name). Dated records — regression rows, judgments, last proofs, campaign cells — are never
+model's name). Dated records - regression rows, judgments, last proofs, campaign cells - are never
 rewritten; the tools read their names through `tools/container_renames.py`. Without it a re-run under
 the new name is a second model beside the old one, and every renamed model looks never proven: with
 the rename table emptied, each test here fails.
@@ -41,7 +41,7 @@ def test_a_rerun_under_the_new_name_supersedes_the_row_under_the_old_one(tmp_pat
     (tmp_path / "judgments.jsonl").write_text(json.dumps(
         {"model": OLD, "mode": "native", "judged": "old", "verdict": "broken", "date": "2026-09-27 23:30 CEST"}) + "\n")
     rows = R.load_rows(tmp_path)
-    assert len(rows) == 1, "one container, one cell — not a second model beside the old one"
+    assert len(rows) == 1, "one container, one cell - not a second model beside the old one"
     assert rows[0]["model"] == NEW and rows[0]["rc"] == 0
     assert rows[0]["superseded"][0]["recorded_as"] == OLD
     assert "verdict" not in rows[0], "the judgment of the run before the re-run judged the re-run"

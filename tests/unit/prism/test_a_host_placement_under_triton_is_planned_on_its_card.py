@@ -48,7 +48,7 @@ def test_the_triton_host_rung_says_where_it_computes(monkeypatch):
 
 def test_the_compiled_host_rung_computes_on_the_host_untiled(monkeypatch):
     """No ENGINE tile on the host. Allegro's decoder keeps its VENDOR's tiles there (its vendor has no untiled
-    decode — `components/vae/vendor_tiling.json`, decision 2026-10-16 18:40): that is its function on any device."""
+    decode - `components/vae/vendor_tiling.json`, decision 2026-10-16 18:40): that is its function on any device."""
     plan = _plan(monkeypatch, "compiled")
     assert plan.strategy == "cpu_streaming", plan.strategy
     tiling = getattr(plan, "component_tiling", None) or {}
@@ -80,7 +80,7 @@ def _m(w, a):
 
 def test_a_component_no_tiling_fits_declines_the_rung_and_the_refusal_names_it():
     """The supervisor's decision (2026-09-29 11:33): under Triton a host rung whose component the card
-    cannot hold, whole or tiled, is never planned — it fails there; the refusal carries the arithmetic
+    cannot hold, whole or tiled, is never planned - it fails there; the refusal carries the arithmetic
     and the engine that runs it (`--compiled`, on the host)."""
     s, card = _stub()
     comps = [("vae", _m(300, 60_000.0)), ("transformer", _m(3_000, 32_000.0)), ("text_encoder", _m(9_000, 200.0))]
@@ -116,7 +116,7 @@ def test_a_unified_card_counts_the_weights_it_shares(monkeypatch):
 
 def test_a_component_placement_never_puts_under_triton_on_the_host_what_the_card_cannot_hold():
     """Strategy 4 of a component placement (`_place_component`): under Triton a `cpu` placement computes
-    on the card, and a component reaching it fits the card neither whole nor tiled — declined and
+    on the card, and a component reaching it fits the card neither whole nor tiled - declined and
     recorded for the refusal; the compiled engine keeps it on the host. Wan2.1-VACE 720x1280 fell to
     lazy_sequential with its transformer there once the host rungs declined (2026-09-29)."""
     from types import SimpleNamespace

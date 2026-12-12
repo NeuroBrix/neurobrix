@@ -15,7 +15,7 @@ card the process sees and skip without one; they read the installed models where
 What these tests would do if the code were wrong: a banner, a separator, an echo of the request, a `[n/4]` phase, a
 plan line, a `[Timings]` / `[Peak]` / `[Replay]` / `[autotune]` line, a traceback after a stated error, the JSON on
 several lines, a dev command in `--help`, Triton's non-boolean `tl.where` warning on the first compile of
-`masked_fill` — each is a pattern below, and each fails its test (seen red on main caafe74c8, 2026-11-08)."""
+`masked_fill` - each is a pattern below, and each fails its test (seen red on main caafe74c8, 2026-11-08)."""
 from __future__ import annotations
 
 import http.server
@@ -43,9 +43,9 @@ NOISE = [
     r"^\s*\S+ → \S+$", r"CLI inputs:", r"Total inputs:", r"\[Execute\]", r"^\s*Engine: [A-Z]",
     r"\[(Triton|Compiled)\] '", r"\[Triton\] \d+ constant", r"no calibration record", r"precision contract from",
     r"\[Replay\]", r"\[StepSlab\]", r"\[autotune\] certified directory", r"\[Timings\]", r"\[Peak\]",
-    r"\[RuntimeGrowth\]", r"\[Output\]", r"\[Success\]", r"declined —", r"\[Allocator\]", r"global\.seed",
-    r"\[Audio", r"\[model\.(encoder|decoder)\]", r"\[plan\] --explain-plan", r"memory budget —",
-    r"Traceback \(most recent call last\)", r"non-boolean condition", r"unified memory — planning against",
+    r"\[RuntimeGrowth\]", r"\[Output\]", r"\[Success\]", r"declined -", r"\[Allocator\]", r"global\.seed",
+    r"\[Audio", r"\[model\.(encoder|decoder)\]", r"\[plan\] --explain-plan", r"memory budget -",
+    r"Traceback \(most recent call last\)", r"non-boolean condition", r"unified memory - planning against",
     r"^\s*(Category|Description|Size|Disk|Vendor|Saved|Extracted|Store): ", r"LICENSE NOTICE",
     r"License accepted via", r"Remove with:", r"Store usage:", r"^Compute environment$",
     r"^(Python|Version|Platform|Scripts dir|neurobrix found): ", r"GPU drivers: +NVIDIA", r"^\s*(PyTorch|built for|NVIDIA driver): ",

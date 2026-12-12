@@ -1,5 +1,5 @@
 """
-TextProcessor — Unified Tokenization Brick
+TextProcessor - Unified Tokenization Brick
 
 ZERO SEMANTIC: No domain knowledge. Tokenizes prompts using data-driven config.
 ZERO HARDCODE: max_length, chat_mode, SFT format all from NBX container.

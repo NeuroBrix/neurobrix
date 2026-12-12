@@ -1,5 +1,5 @@
 """With the values between pieces parked, a sliced stretch's inputs it reads ONLY in slices (`chunked_region.
-sliced_reads`: a layout on the axis, no output of it, read by no pass that runs whole) stay on the host — Prism prices
+sliced_reads`: a layout on the axis, no output of it, read by no pass that runs whole) stay on the host - Prism prices
 their slices only, the strategy leaves them there, each pass uploads its slice. An input a whole pass reads comes
 to the device whole. HAT-L at 2048 px on 16 GB: its last stretch read the long skips whole, 15.3 GB at a slice of
 one window row against 14.1 GB (2026-10-22).

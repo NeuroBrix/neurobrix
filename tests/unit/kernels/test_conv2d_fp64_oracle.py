@@ -2,8 +2,8 @@
 
 A reference validated against itself is worthless, and a reference that is WRONG
 is worse than none: it turns healthy work into a loud stop, and a refusal reads
-as vigilance. So every geometry here is checked against torch's convolution —
-a different implementation, a different library, a different decade of tuning —
+as vigilance. So every geometry here is checked against torch's convolution -
+a different implementation, a different library, a different decade of tuning -
 at float64, where the two must agree to machine precision rather than to a
 tolerance.
 

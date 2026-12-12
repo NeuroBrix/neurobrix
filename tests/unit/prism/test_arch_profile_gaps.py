@@ -1,6 +1,6 @@
 """A card without a profile is REFUSED by name, never given a neighbour's.
 
-Three NVIDIA profiles exist — volta (7.0), ampere (8.0), hopper (9.0) — and
+Three NVIDIA profiles exist - volta (7.0), ampere (8.0), hopper (9.0) - and
 architectures are resolved by capability MAJOR. That silently gave every part
 sharing a major the datacentre part's profile, and its values are wrong for
 them in the UNSAFE direction: a shared-memory budget larger than the card has
@@ -13,7 +13,7 @@ Measured 2026-09-04, against each vendor's published figures:
     L4 / 4090 (8.9)  100 KB   was inheriting ampere's 164 KB
 
 Latent until the autotune tile filter began reading that value. The remedy is
-NOT to estimate the right numbers — guessing a block size produces a wrong
+NOT to estimate the right numbers - guessing a block size produces a wrong
 result rather than an error, which is the whole reason `get_vendor_config` is
 zero-fallback. It is to say plainly that the profile is missing, name it, and
 say what closing the gap needs.
@@ -69,7 +69,7 @@ def test_a_card_that_inherited_a_neighbours_budget_has_its_own_documented_one(cc
 
 def test_the_refusal_says_what_would_close_the_gap():
     """A refusal that only says "no" leaves the reader with no next step. It
-    must name the file to write and the keys it must carry — and say the
+    must name the file to write and the keys it must carry - and say the
     values come from the vendor's specification, not from a neighbour."""
     with pytest.raises(UnsupportedArchitectureError) as excinfo:
         get_vendor_config("nvidia", "kepler")
@@ -81,7 +81,7 @@ def test_the_refusal_says_what_would_close_the_gap():
 
 def test_no_profile_claims_to_describe_a_card_it_does_not():
     """ampere.yml is the A100. If someone later widens it to cover 8.6 and 8.9
-    by editing its compute_capability, this fails — those parts have a
+    by editing its compute_capability, this fails - those parts have a
     different shared-memory budget and need their own file."""
     cfg = get_vendor_config("nvidia", "ampere")
     assert str(cfg["compute_capability"]).strip() == "8.0"

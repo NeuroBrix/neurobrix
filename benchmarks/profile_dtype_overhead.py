@@ -30,7 +30,7 @@ import torch
 import torch.cuda
 
 # ============================================================================
-# INSTRUMENTATION — Monkey-patch DtypeEngine to count extra operations
+# INSTRUMENTATION - Monkey-patch DtypeEngine to count extra operations
 # ============================================================================
 
 class DtypeOverheadCounter:

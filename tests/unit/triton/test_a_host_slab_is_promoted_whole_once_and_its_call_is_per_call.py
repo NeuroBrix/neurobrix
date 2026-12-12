@@ -89,8 +89,8 @@ def test_a_host_slab_is_promoted_whole_once_and_its_call_is_per_call():
     """The triton dispatchers promote a host-resident stacked slab ONCE and WHOLE
     before cutting the per-expert views, and TELL execute_moe_fused the weights
     live for this call (`weights_per_call`), so the op's zero3 rule holds (the
-    library's test holds the rule itself). Wrong code — per-view promotion, a
-    dropped flag in either dispatcher — fails a named assertion. No card: host memory stands in for the
+    library's test holds the rule itself). Wrong code - per-view promotion, a
+    dropped flag in either dispatcher - fails a named assertion. No card: host memory stands in for the
     device allocator in a subprocess."""
     import os
     import subprocess

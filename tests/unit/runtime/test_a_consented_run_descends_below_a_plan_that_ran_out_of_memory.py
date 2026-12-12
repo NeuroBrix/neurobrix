@@ -4,8 +4,8 @@ consent the run's named refusal is as it was.
 
 Before, from two proofs on V100 cards with `--accept-slow`: Z-Image-Turbo, a warm daemon holding 20.6 GB of a V100-32GB
 another process held 11 GB of, a 1536 px request out of device memory in its transformer; every component released, the
-card read 20 590 MB free and Prism gave the SAME plan (single_gpu, whose price fits it) — "nothing else to try". Sana on a
-V100-16GB with 294 MB free: the re-planned lazy plan ran out again at its text encoder — "again after its one re-plan".
+card read 20 590 MB free and Prism gave the SAME plan (single_gpu, whose price fits it) - "nothing else to try". Sana on a
+V100-16GB with 294 MB free: the re-planned lazy plan ran out again at its text encoder - "again after its one re-plan".
 
 No card: the executor's own boundary over fake executors and fake plans (the cells' helper, test_a_run_re_plans_once_
 after_a_device_oom_at_a_component). What each cell would do if the code were wrong: with consent, the same plan (or a
@@ -29,7 +29,7 @@ def _plan(strategy, device="mps:0"):
 
 def test_with_consent_the_same_plan_descends_below_the_strategy_that_failed():
     """Z-Image-Turbo's 1536 px request: the transformer out of memory under single_gpu, Prism's plan with the facts in
-    force the same single_gpu; asked below it, the lazy plan that holds one component at a time — the run goes on."""
+    force the same single_gpu; asked below it, the lazy plan that holds one component at a time - the run goes on."""
     asked = []
     ex, log, outputs, calls = _run([_plan("single_gpu"), _plan("single_gpu"), _plan("lazy_sequential")],
                                    {"transformer": 1}, consented=lambda: True, asked=asked)

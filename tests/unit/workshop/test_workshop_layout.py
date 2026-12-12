@@ -4,7 +4,7 @@ Written 2026-09-10 after an audit found, on a rig whose root filesystem was 90 %
 full: 55 git worktrees scattered across the home directory, 59 `nbx_*`
 directories, 44 loose files, and 68 GB of unlabelled artefacts. The campaign
 running that morning was measuring an engine thirteen commits behind its own
-remote, from a directory whose name said nothing about it — and nothing on the
+remote, from a directory whose name said nothing about it - and nothing on the
 filesystem could have told anyone.
 
 The discipline is written in `docs/reference/workshop-layout.md`. This is the
@@ -15,8 +15,8 @@ directory with a `.git`, a virtualenv is one with `pyvenv.cfg` or `bin/activate`
 a mount is a mount. A name list would go stale the first time something is
 renamed, and would leak machine-specific names into a public repository.
 
-Anything the machine's owner keeps at the root that is none of those — another
-project, a package manager's directory — is declared once in the untracked file
+Anything the machine's owner keeps at the root that is none of those - another
+project, a package manager's directory - is declared once in the untracked file
 `nbx/.root-exceptions`, one name per line. Declared, so it is a decision rather
 than a drift.
 
@@ -59,7 +59,7 @@ def _is_venv(p: Path) -> bool:
     """A virtualenv, or a directory that holds them.
 
     `ml/venv/`, `venvs/<name>/` and `bench_venvs/<name>/` are all the same
-    nature — a place virtualenvs live — and the root allows that nature, not
+    nature - a place virtualenvs live - and the root allows that nature, not
     three particular names."""
     if (p / "pyvenv.cfg").is_file() or (p / "bin" / "activate").is_file():
         return True
@@ -80,7 +80,7 @@ def _is_mount(p: Path) -> bool:
 
 
 pytestmark = pytest.mark.skipif(
-    not _installed(), reason=f"no workshop root at {WORKSHOP} — discipline not installed here")
+    not _installed(), reason=f"no workshop root at {WORKSHOP} - discipline not installed here")
 
 
 def test_no_loose_file_at_the_workshop_root():
@@ -89,7 +89,7 @@ def test_no_loose_file_at_the_workshop_root():
     loose = sorted(p.name for p in ROOT.iterdir()
                    if p.is_file() and not p.name.startswith("."))
     assert not loose, (
-        f"{len(loose)} loose file(s) at {ROOT} — they belong under nbx/logs/ or "
+        f"{len(loose)} loose file(s) at {ROOT} - they belong under nbx/logs/ or "
         f"the campaign directory that produced them: {loose[:12]}")
 
 
@@ -128,12 +128,12 @@ def test_every_worktree_lives_under_the_workshop_worktrees_directory():
 @pytest.mark.parametrize("name", WORKSHOP_DIRS)
 def test_each_workshop_directory_says_what_it_is_for(name):
     """A directory whose removal condition is not written down is a directory
-    nobody dares empty — which is how 68 GB accumulated."""
+    nobody dares empty - which is how 68 GB accumulated."""
     d = WORKSHOP / name
     assert d.is_dir(), f"{d} is missing from the workshop root"
     readme = d / "README.md"
     assert readme.is_file(), (
-        f"{readme} is missing — every workshop directory states what it holds "
+        f"{readme} is missing - every workshop directory states what it holds "
         f"and the condition under which its content may be removed")
     text = readme.read_text()
     assert "Removal condition" in text or "removal condition" in text, (

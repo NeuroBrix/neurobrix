@@ -1,6 +1,6 @@
 """Activation proof of the TRITON post-loop finite gate (R30 mirror of the
 compiled gate): a Tensor decoder output holding NaN is refused; a finite
-one passes. GPU test — the isfinite/all wrappers are Triton kernels."""
+one passes. GPU test - the isfinite/all wrappers are Triton kernels."""
 import math
 
 import numpy as np

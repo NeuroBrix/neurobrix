@@ -66,7 +66,7 @@ def test_a_dtype_disagreement_is_a_policy_site_not_a_kernel_site(tmp_path):
 
 def test_an_integer_origin_is_a_discrete_decision_named_with_the_float_deviation_before_it(tmp_path):
     """s1-mini, 2026-09-06: the first over-bound op was a slice of int64 codes in the
-    quantizer (rel_dev 0.34) while every float op before it stayed under 0.01 — a code that
+    quantizer (rel_dev 0.34) while every float op before it stayed under 0.01 - a code that
     flipped on a sub-bound distance, not a kernel to read. The report says so and names the
     largest float deviation before the flip."""
     a = tmp_path / "a.jsonl"; b = tmp_path / "b.jsonl"
@@ -93,7 +93,7 @@ def test_a_same_dtype_arithmetic_origin_is_a_kernel_site(tmp_path):
 
 
 def test_a_relu_that_shrinks_the_window_is_a_scale_crossing_not_a_kernel_site(tmp_path):
-    """canary-qwen, 2026-09-06: relu::1 read 0.093 while the op before it read 0.003 — the same
+    """canary-qwen, 2026-09-06: relu::1 read 0.093 while the op before it read 0.003 - the same
     absolute error, over a window whose scale had collapsed (the negatives went to zero)."""
     a = tmp_path / "a.jsonl"; b = tmp_path / "b.jsonl"
     ra = [{"component": "p", "tid": "aten.convolution::0::out_0", "op_uid": "aten.convolution::0", "op_type": "aten::convolution", "dtype": "torch.float16", "shape": [4], "head10": [-50.0, 0.30, -40.0, 0.20]},

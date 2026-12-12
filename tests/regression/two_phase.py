@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The regression battery in two phases — single-card cells pinned four abreast, then the
+"""The regression battery in two phases - single-card cells pinned four abreast, then the
 cells that need the rig alone.
 
 The premise (measured 2026-09-20, register 79): the "autodetect blind to CUDA_VISIBLE_DEVICES"
@@ -70,7 +70,7 @@ def main(argv=None):
     models = sorted(p.name for p in CACHE.iterdir() if (p / "manifest.json").exists()) if CACHE.exists() else []
     single, whole = partition(models, int(a.fit_gb * 1024 ** 3))
     plan = round_robin(single, cards)
-    print(f"phase 1 — {len(single)} single-card cells pinned over cards {cards}; phase 2 — {len(whole)} whole-rig cells alone")
+    print(f"phase 1 - {len(single)} single-card cells pinned over cards {cards}; phase 2 - {len(whole)} whole-rig cells alone")
     for c in cards:
         print(f"  card {c}: {', '.join(plan[c]) or '-'}")
     print(f"  whole rig: {', '.join(whole) or '-'}")

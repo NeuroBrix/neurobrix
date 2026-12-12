@@ -5,12 +5,12 @@ Prism used to end its cascade with
     ZERO FALLBACK: No strategy can fit this model.
 
 That contradicts the engine's own philosophy. Here a model never says it
-will not run — it says it will run and that it will be slow. ZERO FALLBACK
+will not run - it says it will run and that it will be slow. ZERO FALLBACK
 forbids *silent defaults*; it does not forbid a slow path chosen out loud
 and announced.
 
 The ladder now ends in `cpu_streaming`: components load and release one at a
-time, so the requirement drops from `sum(components)` to `max(component)` —
+time, so the requirement drops from `sum(components)` to `max(component)` -
 the same reduction that makes `lazy_sequential` viable on a GPU too small for
 a whole model. A refusal survives only for real impossibility: the largest
 single component does not fit even alone.
@@ -71,7 +71,7 @@ def test_streaming_accepts_what_cpu_execution_refuses(solver):
 
     Four components of 3 GB each: 12 GB total, so `cpu_execution` refuses on
     an 8 GB machine (budget: the 6 GB rung of the machine's own reading capped by its installed 8 GB). But the largest single
-    component is 3 GB, which fits — so streaming runs it."""
+    component is 3 GB, which fits - so streaming runs it."""
     comps = [(f"c{i}", _Mem(3000)) for i in range(4)]
     profile = _profile(ram_mb=8000)
 
@@ -178,7 +178,7 @@ def test_the_remaining_refusal_names_the_blocking_component(solver):
 
 def test_the_one_refusal_names_the_card_and_the_host_memory():
     """Hocine Benkelaya, 2026-10-16 18:42: NeuroBrix refuses only when even the last resort cannot run the model, and then says
-    so with the memory required and available — the host's too, which the last rung (execution on the CPU) uses."""
+    so with the memory required and available - the host's too, which the last rung (execution on the CPU) uses."""
     solver = PrismSolver()
     comps = [("enormous", ComponentMemory(component_name="enormous", weight_bytes=90000 * 1024 * 1024,
                                           activation_bytes=0, overhead_bytes=0))]

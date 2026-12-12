@@ -1,4 +1,4 @@
-"""The KV cache a decoding flow opens on its decoder — ONE opener for every flow of the compiled engine.
+"""The KV cache a decoding flow opens on its decoder - ONE opener for every flow of the compiled engine.
 
 A decoder's self-attentions, the positional op the cache offsets and the cache's geometry are read from
 the decoder's GRAPH (`core/flow/decoder_kv.decoder_self_attention_plan`); the cache's length and page
@@ -36,7 +36,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
         return None
     if not positions_are_offset_by(plan):
         _log.warning(f"[{dec_name}] KV cache REFUSED: the decoder graph takes no position_ids and carries no "
-                     f"positional arange, table slice or count the cache could offset — recompute path "
+                     f"positional arange, table slice or count the cache could offset - recompute path "
                      f"(D-STT-KV-WHISPER-LARGE)")
         return None
     from neurobrix import branch_door
@@ -96,7 +96,7 @@ def session_dag(executor, graph_path: Path, lm_name: str) -> Dict[str, Any]:
         if dag is None:
             raise RuntimeError(
                 f"ZERO FALLBACK: executor for '{lm_name}' holds no DAG "
-                f"(load_graph_from_dict never ran) — cannot create a session.")
+                f"(load_graph_from_dict never ran) - cannot create a session.")
         return dag
     if not graph_path.exists():
         raise RuntimeError(
@@ -111,7 +111,7 @@ class DecodeSteps:
     """The step protocol of a cached decode loop, for one sequence of the cache (a branch).
 
     The first run sees the whole context (the prefill, through the cache's prefill mode); every later
-    run sees the one new token — `feed(whole, last)` picks — placed at its absolute position by the
+    run sees the one new token - `feed(whole, last)` picks - placed at its absolute position by the
     cache (`update_position_offset` before the run) and, when the decoder takes its positions from the
     caller, by the positions the flow hands with it. Without a cache (`wrapper is None`: the recompute
     oracle) every run sees the whole context, as before.
@@ -142,7 +142,7 @@ class DecodeSteps:
         if self.runs >= 1:
             # EVERY decode step, the first included: the offset the positional ops of the graph are shifted by is
             # the cache's length now. The first form shifted from the second step on and relied on `set_decode_mode`
-            # for the first — the compiled wrapper sets the offset there, the Triton interceptor did not, so
+            # for the first - the compiled wrapper sets the offset there, the Triton interceptor did not, so
             # openaudio's first cached token was rotated at position 0 on the Triton engine (4 % off the oracle at
             # its first step, 2026-10-19 02:46; the compiled step was bit-identical).
             self.wrapper.update_position_offset()

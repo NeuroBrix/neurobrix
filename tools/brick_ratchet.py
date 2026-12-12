@@ -1,21 +1,21 @@
 """The brick ratchet: measures what makes code spaghetti and refuses a lot that makes any figure worse.
 
-The owner's rule (Hocine Benkelaya, 2026-11-10): the code is written in bricks — everything that decides or loops is a
+The owner's rule (Hocine Benkelaya, 2026-11-10): the code is written in bricks - everything that decides or loops is a
 named component with one responsibility and a written contract. This tool is its guard 6. It decides nothing about a
 design (the design page and the other agent's reread do); it counts, in the packages `tools/brick_ratchet.json` names:
 
-  length     a function's CODE lines — no docstring, no comment-only line, no blank line, no door-binding line
+  length     a function's CODE lines - no docstring, no comment-only line, no blank line, no door-binding line
              (`x = branch_door.library("m")`: the import it replaces, moved from the module's top into the function;
              the module's count leaves it out too, so moving an import there never reads as growth);
   depth      the if / for / while / try nested inside one function (an `elif` and a `with` add none);
   direction  an import against the declared direction between components (the json's `direction` table);
   private    a private name taken from another module (`from x import _name`);
-  reach      `x._name` where x is not self / cls — counted per package, too heuristic to name each one;
+  reach      `x._name` where x is not self / cls - counted per package, too heuristic to name each one;
   module     a module over the module limit, and a module that states no responsibility (no docstring);
   tensor     per engine file, the tensor mechanisms it holds (the owner's rule of 2026-11-12: nbxtensor is the
              ecosystem's torch; tensors, device, memory, arenas, copies, kernels and replay live there, never in the
              engine): the allocator and arenas used directly, raw copies and pointers, ctypes buffers, kernel
-             definitions and launches, driver calls — the patterns are data, the json's `tensor_logic`; the PyTorch
+             definitions and launches, driver calls - the patterns are data, the json's `tensor_logic`; the PyTorch
              engine's torch calls are not counted (torch is its library). A file's count only goes down.
 
 Two tiers. NEW code is held to the limits of its package (the json: today's 95th percentile, dated; lowered when the
@@ -25,11 +25,11 @@ A package's `sep_c_copy` section in the baseline holds, in the same shapes, the 
 separation leaves for its cleanup step: `check` accepts an entry there exactly like a baseline entry, `--update` keeps
 the section but only shrinks it (an entry no longer found leaves; it never adds one), and the release gate refuses a
 release while it holds anything.
-A `@...jit` kernel body is exempt from the length limit — one loop nest is one kernel — recognised by its decorator.
+A `@...jit` kernel body is exempt from the length limit - one loop nest is one kernel - recognised by its decorator.
 
 TWINS (the owner's founding rules, RED_LINES.md line 19: the same mathematics once per branch is by design, not a
 duplicate). A file `<root>/triton/<brick>/<rest>` is the TWIN of `<root>/pytorch/<brick>/<rest>` when that file
-exists — by path alone, never by a list. A twin is held to its original's baseline entries (a function, a module, its
+exists - by path alone, never by a list. A twin is held to its original's baseline entries (a function, a module, its
 tensor hits, its private imports and directions, with `neurobrix.triton.<brick>` read as `neurobrix.pytorch.<brick>`)
 until the baseline records the twin's own; a twin that grows past its original's entry is refused like any offender.
 The 95th percentile counts a twin function once (its original's), so doubling a brick moves no limit; `--stats`
@@ -307,7 +307,7 @@ class _TensorHits(ast.NodeVisitor):
         self.generic_visit(node)
 
     def _call_kind(self, node):
-        """(kind, what) of a call that is itself a hit — a method, a driver call, a launch, an arena call — or None."""
+        """(kind, what) of a call that is itself a hit - a method, a driver call, a launch, an arena call - or None."""
         func = node.func
         if isinstance(func, ast.Subscript):
             return self._launch(func)
@@ -337,7 +337,7 @@ class _TensorHits(ast.NodeVisitor):
 
 
 def tensor_hits(tree: ast.AST, rules: dict) -> list:
-    """(line, kind, what) of every tensor mechanism a module of the engine holds — code that belongs in nbxtensor."""
+    """(line, kind, what) of every tensor mechanism a module of the engine holds - code that belongs in nbxtensor."""
     finder = _TensorHits(tree, rules)
     finder.visit(tree)
     return sorted(finder.hits)
@@ -486,7 +486,7 @@ def _tensor_grown(name: str, now: dict, base: dict, twins: dict = None):
         was = base.get(_held(rel, base, twins or {}), 0)
         if n > was:
             yield (f"{name} tensor logic: {rel} holds {n} tensor-mechanism hits (baseline {was}"
-                   f"{'' if was else ': a file that had none'}) — this code belongs in nbxtensor, never in the engine "
+                   f"{'' if was else ': a file that had none'}) - this code belongs in nbxtensor, never in the engine "
                    f"(owner rule 2026-11-12); see them with tools/brick_ratchet.py --tensor-hits {rel}")
 
 
@@ -536,7 +536,7 @@ def check(found: dict, baseline: dict) -> list:
         base = _with_copies(base, base.get(SEP_C_COPY, {}))
         twins = now.get("twins", {})
         worse += _tensor_grown(name, now["tensor_logic"], base.get("tensor_logic", {}), twins)
-        worse += [f"{name} tensor logic: {m} — a JUSTIFIED entry must match its file exactly (remove it when its hits "
+        worse += [f"{name} tensor logic: {m} - a JUSTIFIED entry must match its file exactly (remove it when its hits "
                   f"are gone)" for m in now.get("justified_mismatch", [])]
         stale += [f"{name} tensor logic: {rel} {n} -> {now['tensor_logic'].get(rel, 0)}"
                   for rel, n in base.get("tensor_logic", {}).items() if now["tensor_logic"].get(rel, 0) < n]
@@ -545,7 +545,7 @@ def check(found: dict, baseline: dict) -> list:
         for kind, why in (("private", "a private name taken from another module"),
                           ("direction", "an import against the declared direction"),
                           ("mute", "a module that states no responsibility (no docstring)")):
-            worse += [f"{name} {kind}: {x} — {why}" for x in now[kind]
+            worse += [f"{name} {kind}: {x} - {why}" for x in now[kind]
                       if x not in base[kind] and _as_original(x, twins) not in base[kind]]
             stale += [f"{name} {kind}: {x}" for x in base[kind] if x not in now[kind]]
         if now["reach"] > base["reach"]:

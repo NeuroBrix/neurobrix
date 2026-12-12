@@ -48,7 +48,7 @@ METADATA_OPS: FrozenSet[str] = frozenset({
 # ATen ALIAS names → canonical op names. torch exposes numpy-style
 # aliases (aten::multiply == aten::mul); vendor code calling the alias
 # records it verbatim in the graph (first hit: the HiFT SineGen
-# harmonics `torch.multiply`, MiniCPM-o voice). ONE canonical map —
+# harmonics `torch.multiply`, MiniCPM-o voice). ONE canonical map -
 # consumed by classification, kernel dispatch AND the triton AMP
 # wrap sites, so an alias behaves exactly like its canonical op.
 ATEN_ALIASES: Dict[str, str] = {

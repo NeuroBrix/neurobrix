@@ -30,7 +30,7 @@ def _gpu():
 def _bind_executing_profile(monkeypatch):
     """The executing hardware profile handed to the wrappers as the CLI does before a request (and as the certifier
     does): when the replay cache lacks the census's amax key, the autotuner's row-reduce prune reads
-    `memory.max_registers_per_block` from it and refuses without one (ZERO FALLBACK — the red of 2026-10-25, three
+    `memory.max_registers_per_block` from it and refuses without one (ZERO FALLBACK - the red of 2026-10-25, three
     runs on main a182a3f6 while the key was absent; a sweep found the key bounded once the profile was there)."""
     from neurobrix.pytorch.prism import load_profile
     from neurobrix.pytorch.prism.autodetect import get_or_create_default_profile

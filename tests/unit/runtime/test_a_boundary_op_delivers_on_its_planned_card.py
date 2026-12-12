@@ -1,9 +1,9 @@
 """A device-boundary op delivers its outputs on the card the plan gave it (2026-11-10). The fused MoE op reads the arena
 itself, so the boundary path's moved arguments never reach it; its experts held on another card, it returned on the
-card its input came from, and the next op — fast-pathed on the planned card — added tensors of two cards
+card its input came from, and the next op - fast-pathed on the planned card - added tensors of two cards
 (Qwen3-Coder-30B-A3B, weight_sharding on two V100-32GB: aten.add::71, 'cuda:3 and cuda:2').
 
-What this test would do if the code were wrong: the add after the arena-reading op raises the two-device error — RED."""
+What this test would do if the code were wrong: the add after the arena-reading op raises the two-device error - RED."""
 import pytest
 
 torch = pytest.importorskip("torch")

@@ -1,8 +1,8 @@
 """A checkpointer checkpoints only the tree it lives in.
 
 2026-09-28 18:55: two certification chains launched as tmux windows (cwd: the main checkout) ran
-`tools/certified_checkpoint.py` by a relative path after a backgrounded `cd` — main's copy, older
-than the certify tree's, without the 30-minute push ration — and two unattended pushes of one
+`tools/certified_checkpoint.py` by a relative path after a backgrounded `cd` - main's copy, older
+than the certify tree's, without the 30-minute push ration - and two unattended pushes of one
 branch went out 97 s apart. The rules live in the file; a foreign copy applies foreign rules.
 
 The door: a repo that carries its OWN, different `tools/certified_checkpoint.py` is checkpointed only

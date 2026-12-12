@@ -5,7 +5,7 @@ def placement_device(value) -> "torch.device":
     """The device a graph attribute stands for, on THIS process's card:
     `cuda:<any>` is the current CUDA device, `cpu` is the cpu; a
     `torch.device` is treated by its type. The index in the graph is never
-    used — it is the builder's, and placement belongs to Prism."""
+    used - it is the builder's, and placement belongs to Prism."""
     kind = value.type if isinstance(value, torch.device) else str(value or "cpu").split(":")[0]
     if kind == "cuda":
         return torch.device("cuda", torch.cuda.current_device())
@@ -53,7 +53,7 @@ class NativeATenDispatcher:
     Used to validate graph topology and weights when Triton kernels are suspect.
     """
 
-    # No local DTYPE_MAP — uses neurobrix.pytorch.core.dtype.config.parse_dtype()
+    # No local DTYPE_MAP - uses neurobrix.pytorch.core.dtype.config.parse_dtype()
 
     def __init__(self, device: Optional[str] = None, compute_dtype: Optional[torch.dtype] = None,
                  dtype_engine=None, attention_budget=None):
@@ -97,7 +97,7 @@ class NativeATenDispatcher:
             # A device attribute in the graph names a KIND (cpu / cuda), never
             # a card: the index it carries is the builder's GPU, and placement
             # is Prism's. Prism's device when the dispatcher was given one;
-            # otherwise the kind on the current card — exactly what the
+            # otherwise the kind on the current card - exactly what the
             # compiled (`ScalarArg(self.device)`) and Triton
             # (`cuda:{device_idx}`) paths do. Taking the build's index
             # literally refused chatterbox's sequential oracle under a pinned
@@ -257,13 +257,13 @@ class NativeATenDispatcher:
             return inp
 
         # [IN-PLACE COPY] aten::copy is the functionalised form of an in-place
-        # index assignment (e.g. ``new_indices[:, 0] = clamp(...)``) — captured
+        # index assignment (e.g. ``new_indices[:, 0] = clamp(...)``) - captured
         # with its output consumed by nobody, because the real effect is the
         # mutation of the destination VIEW's shared storage. torch.ops.aten.copy
         # is FUNCTIONAL (returns a new tensor, no mutation), so the assignment is
         # silently dropped and the parent keeps its pre-assignment value. Compiled
         # mode maps this to ``x.copy_(src)`` (compiled_ops.py); mirror it here so
-        # the view write propagates to the parent — without this, sequential (the
+        # the view write propagates to the parent - without this, sequential (the
         # 4-mode oracle, R36) loses every in-place index assignment. Observed: the
         # OpenAudio DAC codec zeroed all codebook indices → silence.
         if base_name == "copy" and len(inputs) >= 2 \
@@ -276,7 +276,7 @@ class NativeATenDispatcher:
         if "scaled_dot_product" in base_name and "attention" in base_name:
             if base_name == "_scaled_dot_product_flash_attention_for_cpu":
                 # CPU variant signature: (q, k, v, dropout_p, is_causal, *, return_debug_mask, scale)
-                # Returns (output, logsumexp) — no attn_mask parameter
+                # Returns (output, logsumexp) - no attn_mask parameter
                 q = inputs[0]
                 k = inputs[1]
                 v = inputs[2]
@@ -364,7 +364,7 @@ class NativeATenDispatcher:
                         q, k, v = self._dtype_engine.align_attention_operands(q, k, v)
                 inputs = [q, k, v] + list(inputs[3:])
                 # A FLOATING attn_mask must track the (possibly AMP-upcast)
-                # query dtype — torch SDPA rejects a half mask against a
+                # query dtype - torch SDPA rejects a half mask against a
                 # float query (omni vision block-diagonal mask, built
                 # additive-fp16 by the vendor interface). Bool masks are
                 # dtype-invariant and pass through untouched.
@@ -402,7 +402,7 @@ class NativeATenDispatcher:
                         # Replace hardcoded output_size with computed value
                         inputs[1] = [new_h, new_w]
 
-        # [MULTI-RESOLUTION FIX — 1D] Same for 1D upsample (Kokoro prosody
+        # [MULTI-RESOLUTION FIX - 1D] Same for 1D upsample (Kokoro prosody
         # predictor F0/N branches upsample the duration-expanded sequence x2).
         # The built output_size froze 2*build_len (e.g. [68]); at a different
         # runtime sum(durations) the frozen size mismatches the actual input
@@ -470,7 +470,7 @@ class NativeATenDispatcher:
                 # scatter/scatter_add(self, dim, index, src): ATen requires
                 # self.dtype == src.dtype. AMP can upcast the src branch
                 # (a routing-weight _to_copy) while `self` stays at the
-                # allocation dtype (zeros_like of the fp16 scores) — the
+                # allocation dtype (zeros_like of the fp16 scores) - the
                 # DtypeEngine decides the compute dtype, this only makes
                 # the pair consistent, following `self`.
                 if (base_name in ("scatter", "scatter_add") and len(inputs) >= 4
@@ -510,7 +510,7 @@ class NativeATenDispatcher:
                             inputs = [valid_tensors] + list(inputs[1:])
 
             # [DERIVED SCALARS] native_group_norm's functional signature
-            # carries N, C, HxW as SCALAR args — the graph bakes their build
+            # carries N, C, HxW as SCALAR args - the graph bakes their build
             # values, but they are fully derived from the input tensor (HxW
             # especially: for a video VAE it is the flattened T*H*W product,
             # frozen at the frugal build size, e.g. 550 = 5*10*11 against a
@@ -527,7 +527,7 @@ class NativeATenDispatcher:
             # [DERIVED SIZES] upsample ops built from F.interpolate(scale_factor=)
             # carry output_size=None + scale factors; the raw aten op resolves the
             # null size to 0 ("input (W: 49920) and output (W: 0)"). Recompute the
-            # size from the LIVE input × scale — the sequential mirror of compiled
+            # size from the LIVE input × scale - the sequential mirror of compiled
             # _make_upsample (Kokoro F0 / HiFT SineGen resample class). Scales take
             # precedence over a recorded size, exactly like the compiled wrapper
             # (a baked build size must not survive at other lengths).
@@ -553,7 +553,7 @@ class NativeATenDispatcher:
                     _sz = [int(round(_x.shape[2 + _i] * _scales[_i]))
                            for _i in range(_nsp)]
                     # aten's nearest overloads require EXACTLY ONE of
-                    # output_size/scales — null the scale-like args (bools =
+                    # output_size/scales - null the scale-like args (bools =
                     # align_corners stay), mirroring compiled's
                     # F.interpolate(size=...) call form.
                     _tail = [
@@ -571,7 +571,7 @@ class NativeATenDispatcher:
 
             # Creation-fill sentinel clamp (single authority: DtypeEngine).
             # full-class ops carry a bf16/fp32-min mask sentinel next to a
-            # Prism-remapped dtype kwarg — the scalar overflows fp16 unless
+            # Prism-remapped dtype kwarg - the scalar overflows fp16 unless
             # clamped to the RESOLVED target dtype's finite range.
             from neurobrix.pytorch.core.dtype.engine import clamp_creation_fill_args
             inputs, kwargs = clamp_creation_fill_args(
@@ -580,7 +580,7 @@ class NativeATenDispatcher:
             # Host-placed compute: the CPU backend refuses fp16 for the ops in
             # the DtypeEngine's measured set. The oracle runs the graph's
             # recorded dtypes everywhere else, but a component Prism placed on
-            # the host must still execute — the same per-call, per-device
+            # the host must still execute - the same per-call, per-device
             # remedy the compiled engine applies (CUDA inputs pass through).
             if cpu_lacks_half_kernel(base_name):
                 op_fn = cpu_fp32_wrapper(op_fn)
@@ -594,7 +594,7 @@ class NativeATenDispatcher:
         except Exception as e:
             logger.error(f"[Sandbox Error] Failed to dispatch {op_type}")
             logger.error(f"  Error: {str(e)}")
-            # Verbose diagnostic — print input tensor shapes/devices to help
+            # Verbose diagnostic - print input tensor shapes/devices to help
             # localise sequential autoregressive bugs like the index OOB
             # that fires on the first KV-cache write (P-NATIVE-SEQUENTIAL-
             # CPU-DEBUG). One-off diagnostic; cheap when no error.
@@ -686,5 +686,5 @@ class NativeATenDispatcher:
 # ===========================================================================
 # TRITON SEQUENTIAL DISPATCHER
 #
-# Extends NativeATenDispatcher — reuses ALL argument processing, special
+# Extends NativeATenDispatcher - reuses ALL argument processing, special
 # cases, multi-resolution fixes, SDPA handling, etc. Only overrides

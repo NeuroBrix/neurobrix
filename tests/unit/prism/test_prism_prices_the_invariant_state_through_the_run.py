@@ -2,12 +2,12 @@
 
 `core/state/invariant.InvariantState` holds the frontier of the invariant ops from a reusing run's first op, and a copy
 of the invariant inputs; the profiler's walk (`ActivationProfiler.estimate_peak_memory`) counts both from op 0 and frees
-neither — derived by the engines' own rule (`core/optim/passes/invariant.plan_for_dag`) from the declared inputs the
+neither - derived by the engines' own rule (`core/optim/passes/invariant.plan_for_dag`) from the declared inputs the
 container reader stamps on the graph.
 
 What this test would do if the code were wrong: the toy's peak falls BEFORE the frontier's producer runs (a large varying
 intermediate, reduced and freed first). A walk that counts the frontier only from its producer prices 540 bytes instead
-of 588 — red; a walk that forgets the kept copy of the invariant input prices 540 — red.
+of 588 - red; a walk that forgets the kept copy of the invariant input prices 540 - red.
 """
 from __future__ import annotations
 

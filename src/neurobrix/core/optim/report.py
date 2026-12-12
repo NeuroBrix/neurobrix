@@ -1,4 +1,4 @@
-"""Optimization report — the audit trail of the OptimizationEngine.
+"""Optimization report - the audit trail of the OptimizationEngine.
 
 The optimization never lies about what it did (or, in report-only
 mode, about what it FOUND). Every finding carries the op_uids
@@ -9,7 +9,7 @@ re-run after any engine change.
 
 Phase 1 reports findings only (no transformation exists). From Phase 2
 on, applied transformations reuse the same structure with the applied
-flag — one report format for the whole life of the engine.
+flag - one report format for the whole life of the engine.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ REPORT_SCHEMA_VERSION = 1
 
 
 def graph_fingerprint(raw_bytes: bytes) -> str:
-    """sha256 of the graph.json bytes — the cache-invalidation anchor.
+    """sha256 of the graph.json bytes - the cache-invalidation anchor.
 
     The optimization cache key is (graph_fingerprint, pass name, pass
     version): any rebuild or pass upgrade invalidates by construction.
@@ -53,7 +53,7 @@ class AnalysisReport:
     findings: list[Finding] = field(default_factory=list)
     # Build-side bug signatures surfaced by the analysis (e.g. a slice
     # end frozen at a symbolic dim's build extent). NEVER optimization
-    # sites — they are reported for a fix at the source (the builder),
+    # sites - they are reported for a fix at the source (the builder),
     # per the frozen-dim doctrine.
     suspects: list[Finding] = field(default_factory=list)
     schema_version: int = REPORT_SCHEMA_VERSION

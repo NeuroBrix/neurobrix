@@ -9,7 +9,7 @@ was already on the accelerator; it could never be the REASON one stayed there.
 Measured on both machines the same day, `real-esrgan-x8` at 1024x1024: **17237 MB
 planned, 16.4 GB of it activations against 32 MB of weights**, and both printing
 `tiling none planned`. Apple's cascade exhausted and `_fail_error` refused; CUDA's
-did not refuse at all — `cpu_streaming` accepted and won by score. Neither machine
+did not refuse at all - `cpu_streaming` accepted and won by score. Neither machine
 ever asked whether the work could be cut.
 
 These cells pin the rung's PLACE and its RESTRAINT. What it does when it fires is
@@ -48,7 +48,7 @@ def _cascade_lists():
 
 
 def test_it_is_in_every_cascade_and_above_the_rungs_that_give_up_more():
-    """Three lists — no-GPU, single-GPU, multi-GPU — and it belongs in all of them.
+    """Three lists - no-GPU, single-GPU, multi-GPU - and it belongs in all of them.
 
     A rung present in two of three is the defect this repository keeps meeting from
     other directions: the machine it was forgotten on is the one that needed it.
@@ -71,7 +71,7 @@ def test_it_is_in_every_cascade_and_above_the_rungs_that_give_up_more():
 
 
 def test_the_score_places_it_between_zero3_and_layer_streaming():
-    """The ordering IS the inertia — there is no gate, it simply loses.
+    """The ordering IS the inertia - there is no gate, it simply loses.
 
     Read from the AST, not from lines: a line-based scan for `"zero3":` matches the
     PROSE around the table as readily as the entry, which is the failure this
@@ -141,7 +141,7 @@ def test_it_declines_when_the_weights_alone_exceed_the_card():
 
 def test_weights_that_fit_reach_the_detector_whatever_their_share():
     """Weights 8000 MB on a 15872 MB budget fit; activations 9000 MB overflow the 7872 MB left. Tiling cuts
-    activations, so the rung carries the component to the detector — the share of weights in the footprint is not a
+    activations, so the rung carries the component to the detector - the share of weights in the footprint is not a
     class the profile or the graph states (the former 4x activation-dominance ratio was a constant no source gave,
     the slim list of 2026-11-03); whether a cheaper rung serves it is the cascade's ranking, not this rung's refusal."""
     s = _solver()
@@ -162,8 +162,8 @@ def test_weights_that_fit_reach_the_detector_whatever_their_share():
 def test_it_declines_when_the_detector_can_tile_nothing():
     """It does not invent a plan shape.
 
-    The rung asks `_detect_op_level_tiling_pairs` — which knows which ops the
-    runtime can actually intercept — rather than promising a reshaping of its own
+    The rung asks `_detect_op_level_tiling_pairs` - which knows which ops the
+    runtime can actually intercept - rather than promising a reshaping of its own
     devising. A rung that claimed a tiling the runtime cannot execute would be
     worse than the refusal it replaced.
     """
@@ -179,7 +179,7 @@ def test_the_apple_shape_reaches_the_detector_rather_than_being_screened_out():
     """32 MB of weights against 16.4 GB of activations must not be pre-refused.
 
     This is the shape both machines met and neither tiled. The rung must carry it
-    as far as the detector — whether the detector can then tile it is the
+    as far as the detector - whether the detector can then tile it is the
     detector's answer, and the cell above covers the case where it cannot.
     """
     s = _solver()
@@ -196,6 +196,6 @@ def test_the_apple_shape_reaches_the_detector_rather_than_being_screened_out():
     s._try_op_level_tiling([("m", _Mem(32, 16400))], {}, [_Dev(16384)], {}, None, None)
 
     assert "allocations" in seen, "the rung screened the Apple shape out before asking"
-    # And it asks about a GPU placement — the question the post-hoc call cannot ask,
+    # And it asks about a GPU placement - the question the post-hoc call cannot ask,
     # because by then the component has already been sent to the host.
     assert seen["allocations"]["m"][0] == "cuda:0", seen["allocations"]

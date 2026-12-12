@@ -10,7 +10,7 @@ file named) and, per file, counts each certification owed (one key in one memory
   failed     the ledger's last line for it says failed (its re-prove raised, or it could not be filed);
   retired    a `--retired` list names it (verdict `retired_*`): a key the library gives no launch, so there is nothing
              to re-prove or recertify (the draft must not hold it);
-  pending    neither — not yet tried, or tried by no ledger line, or a draft configuration or unit tile that differs;
+  pending    neither - not yet tried, or tried by no ledger line, or a draft configuration or unit tile that differs;
              and, both ways, a draft certification the file did not owe or a shipped one already of the
              library's epoch that the draft does not hold as it stands.
 
@@ -18,7 +18,7 @@ A file is REPLACED (`--apply`) only when nothing is pending: every certification
 the draft file passes the library's own gate (`validate`: the epoch, the format, every proof). The replacement is the
 draft file as it stands: it holds the re-proven certifications only, and is never mixed. THE FAILED CERTIFICATIONS
 LEAVE THE FILE until their full recertification: each one is appended to `--recert-list` (file, key, memory_class,
-reason) — never dropped silently, never retuned here. THE RETIRED ONES leave the file too, counted apart (the table's
+reason) - never dropped silently, never retuned here. THE RETIRED ONES leave the file too, counted apart (the table's
 `retired`) and kept off `--recert-list`: the list that names them is their record. The re-prove runs under one code generator: a re-proven
 certification's proofs under OTHER generators (`also_proven`, alternates) leave with the replacement too, and each is
 appended to `--recert-list` with its `generator`, to be re-proven under it. A file with every certification failed is not replaced (its
@@ -65,7 +65,7 @@ def _class_epochs(head):
 
 
 def read_ledger(path):
-    """{(file relative to the tree, key text, memory class GB): its LAST line} — a key tried again keeps only its latest outcome."""
+    """{(file relative to the tree, key text, memory class GB): its LAST line} - a key tried again keeps only its latest outcome."""
     out = {}
     if not Path(path).exists():
         return out
@@ -139,7 +139,7 @@ def judge(shipped_path, draft_path, ledger, rel, retired=frozenset()):
             else:
                 v["re_proven"] += 1
                 # the re-prove ran under ONE generator: the shipped proofs of the others (`also_proven`, alternates)
-                # leave with the replacement — each is said, never dropped silently (qa 1227-4)
+                # leave with the replacement - each is said, never dropped silently (qa 1227-4)
                 for gen in sorted(_generators(head) - _generators(got), key=str):
                     v["generators_dropped"].append((ktext, cls, gen, ", ".join(sorted(map(str, _generators(got))))))
         elif line is not None and line.get("outcome") == "failed":
@@ -147,7 +147,7 @@ def judge(shipped_path, draft_path, ledger, rel, retired=frozenset()):
         else:
             v["pending"].append((ktext, cls, "not re-proven yet"))
     # BOTH WAYS (qa 1227-6): the draft holds nothing the shipped file did not owe, and every shipped certification not
-    # owed (already of the library's epoch) is in the draft as it stands — the replacement loses nothing unsaid
+    # owed (already of the library's epoch) is in the draft as it stands - the replacement loses nothing unsaid
     shipped_entries = {_norm(k): e for k, e in (doc.get("entries") or {}).items()}
     for ktext, e in draft.items():
         for cls in C.covered_memory_gbs(e):
@@ -215,7 +215,7 @@ def run(shipped, draft, table, recert_list, apply=False, say=print, retired=()):
                  and not v["re_proven"] else f"NOT READY: {len(v['pending'])} pending"
                  + (f", draft gate: {v['problems'][0]}" if v["problems"] else ""))
         say(f"{rel}: {v['keys']} owed, {v['re_proven']} re-proven, {len(v['failed'])} failed, "
-            f"{v['retired']} retired, {v['seconds']:.1f} s — {state}")
+            f"{v['retired']} retired, {v['seconds']:.1f} s - {state}")
         for ktext, cls, why in v["pending"][:3]:
             say(f"  pending {ktext} {cls}g: {why}")
         mine = []
@@ -231,7 +231,7 @@ def run(shipped, draft, table, recert_list, apply=False, say=print, retired=()):
                     f"(on the recert list, by generator)")
             recert.extend(mine)
         # THIS FILE's rows are on disk BEFORE its replacement: a stop after it must not leave a failed key that has
-        # left the shipped file and joined no list (qa 1227-2) — a re-run finds the replaced file owing nothing
+        # left the shipped file and joined no list (qa 1227-2) - a re-run finds the replaced file owing nothing
         if mine:
             _upsert(recert_list, RECERT_COLS, mine,
                     key=lambda r: (r["file"], r["key"], r["memory_class"], r.get("generator") or ""))
@@ -310,7 +310,7 @@ def add(shipped, drafts, table, apply=False, say=print):
         rows.append(row)
         _upsert(table, ADD_COLS, [row], key=lambda r: r["file"])
         ok = not refused and not problems
-        say(f"{rel}: {n['added']} added, {n['variant']} beside the other class, {len(refused)} refused — "
+        say(f"{rel}: {n['added']} added, {n['variant']} beside the other class, {len(refused)} refused - "
             + ("READY" if ok else "NOT WRITTEN" + (f", gate: {problems[0]}" if problems else "")))
         if ok and apply:
             _write_doc(merged, target)

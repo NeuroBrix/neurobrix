@@ -1,7 +1,7 @@
 """When an earlier arm produced no output the later arms are skipped (the byte
 gate needs every arm). The row builder then read `res["arms"]["after"]` and
 raised KeyError (GLM-4.1V, 2026-09-14 09:54: its before arm could not load the
-container on the older tree) — an unmeasurable pair reported as ERROR under a
+container on the older tree) - an unmeasurable pair reported as ERROR under a
 family exit of 0. `arm_record` hands the row a placeholder that says why.
 
 Injection: `arm_record` bypassed (direct indexing restored) made the first

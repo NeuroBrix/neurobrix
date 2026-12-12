@@ -1,7 +1,7 @@
 """A request the denoising loop cannot keep is refused by name, before anything runs.
 
 An iterative flow feeds its loop component's output back as its next state (`flow.loop.state_input`): the output
-must keep the state's shape, step after step. The graph says whether it does — its state input's dims and its
+must keep the state's shape, step after step. The graph says whether it does - its state input's dims and its
 output's dims are both written in the request's symbols. Allegro's transformer patchifies with a stride-2
 convolution and unpatchifies by 2: its output height is ((h - 2) // 2 + 1) * 2, which is h only when the latent
 height is even. A 360x640 request (latent 45 rows) ran its first step and died in the scheduler, "45 vs 44"
@@ -9,7 +9,7 @@ height is even. A 360x640 request (latent 45 rows) ran its first step and died i
 
 Read from the graph and the request alone: the state input's dims and the output's evaluated at the request's own
 binding (`ActivationProfiler.build_symbol_map`, the binding the plan prices). A mismatch is refused with the nearest
-request sizes whose latent extent the loop keeps, found by evaluating the same expressions — no divisor, patch size
+request sizes whose latent extent the loop keeps, found by evaluating the same expressions - no divisor, patch size
 or model is written here. Pure arithmetic, torch-free.
 """
 from __future__ import annotations
@@ -74,7 +74,7 @@ def kept_neighbours(graph: Dict[str, Any], state_input: str, env: Dict[str, int]
                     sym: str) -> Tuple[Optional[int], Optional[int]]:
     """The nearest extents of `sym` below and above its value at which the loop keeps the state (every other symbol
     as bound): searched down to the symbol's own minimum and up to its maximum, or to twice its value where the build
-    declares none — a loop keeps a stride's multiples, and a stride is never larger than the extent it divides."""
+    declares none - a loop keeps a stride's multiples, and a stride is never larger than the extent it divides."""
     def kept(v):
         e = dict(env, **{sym: v})
         return not any(s == sym for _ax, s, _a, _b in mismatches(graph, state_input, e))
@@ -112,5 +112,5 @@ def refuse_a_state_the_loop_cannot_keep(topology: Dict[str, Any], graphs, input_
             lines.append(f"{name} ({sym}, axis {axis}): the state is {va} and '{comp}' returns {vb}; the loop keeps "
                          f"{px(lo)} below and {px(hi)} above")
         raise ValueError(f"ZERO FALLBACK: {model or 'this model'}'s denoising loop cannot keep this request's state "
-                         f"— its output must return the shape it was given, step after step: " + "; ".join(lines)
+                         f"- its output must return the shape it was given, step after step: " + "; ".join(lines)
                          + ". Ask for a size the loop keeps.")

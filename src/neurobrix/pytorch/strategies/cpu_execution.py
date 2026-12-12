@@ -1,5 +1,5 @@
 """
-CPU Execution Strategy — Doctrine R35 last-resort cascade
+CPU Execution Strategy - Doctrine R35 last-resort cascade
 
 All components placed on host RAM. Compute via PyTorch ATen native CPU
 dispatcher for the `compiled` and `sequential` modes (the PyTorch branch).
@@ -7,7 +7,7 @@ The Triton modes' CPU strategy is its twin's
 (`neurobrix.triton.strategies.cpu_execution`).
 
 Activation budget: validated by the solver
-(`_try_cpu_execution`) at planning time — `sum(component peaks) <=
+(`_try_cpu_execution`) at planning time - `sum(component peaks) <=
 cpu.ram_mb * 0.7`. The strategy itself is a simple per-component
 device-assignment to "cpu"; no cross-device transfer; no dynamic
 swap.
@@ -24,7 +24,7 @@ R34 model-agnostic: no model names anywhere. Discrimination via
 hardware profile (`cpu.cores`, `cpu.features`) and component memory
 estimates only.
 
-P-PRISM-NEVER-REFUSE v2 — 2026-05-12.
+P-PRISM-NEVER-REFUSE v2 - 2026-05-12.
 """
 
 from typing import Dict, Any, Optional, Set
@@ -41,7 +41,7 @@ class CPUExecutionStrategy(CPUExecutionSteps, ExecutionStrategy):
     routes ops to MKL/oneDNN automatically for `device='cpu'` tensors;
     threading is pre-configured via `apply_cpu_config` at CLI / serving
     layer entry (reads `cpu.cores` from the hardware profile, mandate
-    R34 compliant — no hardcoded thread count).
+    R34 compliant - no hardcoded thread count).
     """
 
     execute_component = execute_whole_component     # the same execution as the Triton single GPU's (one body)

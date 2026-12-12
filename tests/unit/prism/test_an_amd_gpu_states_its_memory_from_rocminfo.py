@@ -2,7 +2,7 @@
 Intel GPU and an Apple chip; a GPU agent whose memory nothing states is refused by name.
 
 Measured on 13480627: `_parse_rocminfo` read each pool's `Size` as bytes and kept it only above 1e9, but rocminfo prints
-KB (ROCm/rocminfo rocminfo.cc amd-staging, `DisplayPoolInfo`: `sz = pool_i->pool_size/1024`, label "KB") — no pool ever
+KB (ROCm/rocminfo rocminfo.cc amd-staging, `DisplayPoolInfo`: `sz = pool_i->pool_size/1024`, label "KB") - no pool ever
 passed, and every AMD card, an MI300X's 192 GB as a laptop's 780M, got an invented 16 384 MB. The rocm-smi path invented
 the same figure when sysfs and rocm-smi stated nothing.
 
@@ -17,7 +17,7 @@ trailing padding and some `*******` separators dropped by the fetch, the per-dim
 
 What this file does if the code were wrong: a KB size read as bytes, an invented memory, an APU described as a discrete
 card or without its largest allocation, a pool other than the first GLOBAL coarse-grained one, gfx1150 as rdna4, a GPU
-whose memory nothing states planned on — red.
+whose memory nothing states planned on - red.
 """
 from __future__ import annotations
 

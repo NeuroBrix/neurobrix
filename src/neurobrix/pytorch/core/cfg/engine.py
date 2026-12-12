@@ -1,11 +1,11 @@
 import os
 """
-CFGEngine — Unified Classifier-Free Guidance
+CFGEngine - Unified Classifier-Free Guidance
 
 Consolidates CFGExecutor + CFGStrategy into a single brick.
 
 ZERO HARDCODE: guidance_scale from topology/defaults.
-ZERO SEMANTIC: Pure CFG protocol — no model-specific knowledge.
+ZERO SEMANTIC: Pure CFG protocol - no model-specific knowledge.
 
 Interface:
     engine = CFGEngine.from_topology(ctx)
@@ -38,10 +38,10 @@ def _resolve_optional_port(variable_resolver: Any, port: str) -> Any:
     """Resolve a connection source port that may legitimately be absent.
 
     Returns the resolved value, or None when the resolver reports the
-    port as not found (KeyError — the documented VariableResolver.get
+    port as not found (KeyError - the documented VariableResolver.get
     absence signal): an optional / not-yet-resolved producer port is a
     legitimate skip for CFG batch expansion. Any OTHER failure
-    propagates (ZERO FALLBACK, engine audit #2 2026-07-05 — the former
+    propagates (ZERO FALLBACK, engine audit #2 2026-07-05 - the former
     blanket `except: continue` could silently skip batching a port the
     denoiser consumes, feeding batch-1 conditioning to a batch-2
     forward).
@@ -59,7 +59,7 @@ def _resolve_torch_dtype(dt: Union[torch.dtype, str, Any]) -> torch.dtype:
     from Prism's component allocations is a plain string like
     ``"float16"`` or ``"bfloat16"``. Tensor ops that rely on ``.to(dt)``
     must resolve it first because ``torch.Tensor.to(str)`` treats the
-    argument as a *device name*, not a dtype — so ``t.to("float16")``
+    argument as a *device name*, not a dtype - so ``t.to("float16")``
     raises ``RuntimeError: Invalid device string: 'float16'``.
     """
     if isinstance(dt, torch.dtype):
@@ -129,13 +129,13 @@ class CFGEngine(CFGSteps):
 
         do_cfg = guidance_scale > cfg_threshold
 
-        # Detect guidance-embedding models (Flux-style) — `guidance_embedding_component`
+        # Detect guidance-embedding models (Flux-style) - `guidance_embedding_component`
         if do_cfg:
             comp_name = guidance_embedding_component(ctx.pkg.topology)
             if comp_name is not None:
                 comp_data = ctx.pkg.topology.get("components", {}).get(comp_name, {})
                 comp_inputs = comp_data.get("interface", {}).get("inputs", [])
-                # Model uses guidance embedding — inject as tensor, skip batch-2 CFG
+                # Model uses guidance embedding - inject as tensor, skip batch-2 CFG
                 ctx.variable_resolver.set(
                     "global.guidance",
                     torch.tensor([guidance_scale], dtype=torch.float32)
@@ -148,7 +148,7 @@ class CFGEngine(CFGSteps):
         mode = CFGMode.DISABLED if not do_cfg else CFGMode.BATCHED
         if do_cfg and os.environ.get("NBX_CFG_SEQUENTIAL") == "1":
             # Diagnostic door (default off): run cond and uncond as two batch-1 forwards
-            # instead of one batch-2 forward — the differential for a denoiser whose batch
+            # instead of one batch-2 forward - the differential for a denoiser whose batch
             # axis may not survive batch 2 (P-WAN-DIT-STEP0, 2026-09-21: the DiT forward
             # matches the vendor at batch 1 to a cosine of 0.99991; the guided prediction
             # at batch 2 does not).
@@ -176,8 +176,8 @@ class CFGEngine(CFGSteps):
         guidance_scale: float,
         encoder_dtype: Union[torch.dtype, str],
     ) -> Dict[str, torch.Tensor]:
-        """Execute component with CFG: the [uncond, cond] batch, in one pass or — when the plan
-        splits this component's guidance (`ExecutionPlan.cfg_split_components`) — one pass per
+        """Execute component with CFG: the [uncond, cond] batch, in one pass or - when the plan
+        splits this component's guidance (`ExecutionPlan.cfg_split_components`) - one pass per
         branch."""
         return self._execute_batched_cfg(
             comp_name, current_state, timestep, guidance_scale, encoder_dtype
@@ -191,8 +191,8 @@ class CFGEngine(CFGSteps):
                        read: list):
         """The loop component's pass over the guidance batch [uncond, cond] staged in the resolver (`batched`: the
         inputs set from it; `resolved`, `read`: the inputs the resolver holds, read as staged), its primary output for
-        both branches: in one pass, or — when the plan splits this component's guidance (`ExecutionPlan.
-        cfg_split_components`) — one pass per branch, joined where the single pass would have produced them. A re-plan
+        both branches: in one pass, or - when the plan splits this component's guidance (`ExecutionPlan.
+        cfg_split_components`) - one pass per branch, joined where the single pass would have produced them. A re-plan
         after a device out-of-memory in the single pass that splits this component's guidance stages the call again
         branch by branch (`replan.Restaged`): the batch the adopted plan does not price is never run again."""
         def by_branch():
@@ -245,7 +245,7 @@ class CFGEngine(CFGSteps):
         if neg_hidden is None:
             raise RuntimeError(
                 "ZERO FALLBACK: CFG enabled but negative embeddings not found.\n"
-                f"Expected '{negative_key}' — ensure pre_loop ran with CFG negative encoding."
+                f"Expected '{negative_key}' - ensure pre_loop ran with CFG negative encoding."
             )
 
         state_key = self._ctx.pkg.topology.get("flow", {}).get("loop", {}).get("state_variable")
@@ -334,7 +334,7 @@ class CFGEngine(CFGSteps):
         # Batch every OTHER shared conditioning input the denoiser consumes to
         # batch=2. The text encoder_hidden_states is the [neg, pos] split above;
         # everything else (e.g. Wan-I2V encoder_hidden_states_image from the CLIP
-        # image_encoder) is SHARED across cond/uncond — the vendor pipeline passes
+        # image_encoder) is SHARED across cond/uncond - the vendor pipeline passes
         # the SAME tensor to both forward calls, so in batched mode it must be
         # repeated [v, v] to match the batch=2 hidden_states (the denoiser
         # concatenates image+text conditioning and mismatches the batch otherwise).
@@ -434,7 +434,7 @@ class CFGEngine(CFGSteps):
                 if from_comp in pre_loop and to_comp in loop_components:
                     # The CFG split-key is the TEXT condition (encoder_hidden_states),
                     # which has a negative. NEVER the image condition
-                    # (encoder_hidden_states_image, Wan-I2V) — it is shared across
+                    # (encoder_hidden_states_image, Wan-I2V) - it is shared across
                     # cond/uncond and has no negative, so picking it would look for a
                     # nonexistent image_encoder.negative_hidden_state.
                     ti = to_input.lower()
@@ -494,7 +494,7 @@ def _synthesize_position_ids(ctx: 'FlowContext', comp_inputs: list, comp_shapes:
         shape = comp_shapes["txt_ids"]
         txt_ids = torch.zeros(shape, dtype=torch.long)
         # The text ids follow the WIDTH the container declares (the vendor's convention is read
-        # from it, never from the model's name): three axes (t, h, w) — FLUX.1 / Flex.1 —
+        # from it, never from the model's name): three axes (t, h, w) - FLUX.1 / Flex.1 -
         # are all zeros for every text token (diffusers pipeline_flux.py `encode_prompt`:
         # `text_ids = torch.zeros(prompt_embeds.shape[1], 3)`); a fourth axis is the text
         # sequence coordinate L (diffusers pipeline_flux2_klein.py `_prepare_text_ids`:
@@ -519,7 +519,7 @@ def _synthesize_position_ids(ctx: 'FlowContext', comp_inputs: list, comp_shapes:
 
         # The grid IS the request's patch grid (2026-09-25): the FLUX packing turns the
         # latent [B, C, H, W] into [B, (H/2)*(W/2), C*4], so the ids are (H/2) rows by
-        # (W/2) columns — never a square rebuilt from the token count: at 512x1536 the
+        # (W/2) columns - never a square rebuilt from the token count: at 512x1536 the
         # old int(sqrt(3072)) = 55 gave 3025 ids against 3072 tokens (Flex.1-alpha, the
         # RoPE multiply: `Cannot broadcast (1, 24, 3584, 128) and (1, 1, 3537, 128)`),
         # and a square request hid it. A request that names no latent size is refused.

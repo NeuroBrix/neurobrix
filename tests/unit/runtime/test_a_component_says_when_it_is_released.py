@@ -1,8 +1,8 @@
 """A component says when it leaves the device, as it says when it arrives.
 
 The load prints "'<component>': loading N weights"; nothing said when a component was released. The Mac's unified
-overruns (2026-10-14) peaked at a component load — Allegro's transformer, VACE's text encoder with its VAE encoder
-— and a per-second memory trace could not tell whether the previous component had left. The release line is the
+overruns (2026-10-14) peaked at a component load - Allegro's transformer, VACE's text encoder with its VAE encoder
+- and a per-second memory trace could not tell whether the previous component had left. The release line is the
 second anchor of that build, in both engines (GraphExecutor.unload_weights is theirs).
 
 What this test does if the code is wrong: the release cell fails when an unload prints no line naming the component
@@ -44,7 +44,7 @@ def test_an_executor_holding_nothing_says_nothing(monkeypatch, engine_log):
 
 def test_a_load_says_what_it_holds_each_storage_once_and_what_sits_on_the_host():
     """The load's second line: bytes of the loaded tensors (a view and its base counted once), how many are on the
-    host — the discriminator between a host copy, allocator overhead and a wider dtype on the Mac's 2x loads."""
+    host - the discriminator between a host copy, allocator overhead and a wider dtype on the Mac's 2x loads."""
     import torch
     from neurobrix.pytorch.core.runtime.graph_executor_torch import held_line
     base = torch.zeros(1024, dtype=torch.bfloat16)

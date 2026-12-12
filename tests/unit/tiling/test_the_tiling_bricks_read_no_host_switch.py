@@ -1,9 +1,9 @@
 """The tiling engine and the vendor tiling read no host switch: no environment variable decides what they compute or
-print (the supervisor's 3.21 decision, 2026-11-04 13:40 — zero host setting: a fact of the plan or the profile, or
+print (the supervisor's 3.21 decision, 2026-11-04 13:40 - zero host setting: a fact of the plan or the profile, or
 nothing). They read NBX_DISABLE_INPLACE_ADD, NBX_DISABLE_INPLACE_UNARY, NBX_INPLACE_MIN_BYTES, NBX_TRITON_CHAIN_WRAPPER,
 NBX_S5_BASELINE_AUDIT, NBX_TILE_CENSUS and NBX_CHAIN_DIAG.
 
-What this test would do if the code were wrong: any `os.environ` / `os.getenv` read in either file — red, naming its
+What this test would do if the code were wrong: any `os.environ` / `os.getenv` read in either file - red, naming its
 line (seen red on f45a1baf, which read all seven)."""
 from __future__ import annotations
 

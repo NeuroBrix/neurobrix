@@ -97,7 +97,7 @@ def test_nothing_is_restarted_or_recorded_when_it_would_be_said_falsely(home, ex
     assert R.handle(*args, ARGV) is None
     err = capsys.readouterr().err
     assert not execs and not (tmp / "intel_runtime_refusals").exists() and (tmp / "default-abc.yml").exists()
-    if case == "given profile":                      # said, with what to do — and no "running again"
+    if case == "given profile":                      # said, with what to do - and no "running again"
         assert "8086:56a0" in err and "--hardware" in err and "running again" not in err
     else:
         assert err == ""
@@ -119,7 +119,7 @@ def test_on_windows_the_child_s_status_is_the_run_s(home, monkeypatch, capsys):
 def test_the_process_started_again_says_why_first(monkeypatch, capsys):
     monkeypatch.setenv(R.ENV, "Intel GPU Arc refused at run time: ...")
     R.announce()
-    assert capsys.readouterr().err.startswith("Running again — Intel GPU Arc refused")
+    assert capsys.readouterr().err.startswith("Running again - Intel GPU Arc refused")
 
 
 def test_another_driver_or_nbxtensor_version_or_a_loader_gone_tries_the_chip_again(home):

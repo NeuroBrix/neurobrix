@@ -141,7 +141,7 @@ class TestSuite:
 def test_a_swallowing_guard_nested_in_a_function_is_found_too(tmp_path):
     """The thing this guard guards CAN be nested: the common pytest form puts
     the try/except inside the test or the fixture, not at module level. A
-    detector that reads `tree.body` alone sees none of those — the class the
+    detector that reads `tree.body` alone sees none of those - the class the
     second reader names ("a guard that inspects only top-level structures when
     the thing it guards can be nested"), found in our own tree on 2026-09-16
     and reproduced here before the fix.
@@ -215,7 +215,7 @@ def test_an_import_in_the_handler_is_not_swallowed_by_it(tmp_path):
     """A handler's own import raises where the suite can see it.
 
     `except Exception as exc: from x import E; assert isinstance(exc, E)` is the
-    opposite of the pattern under hunt — it NARROWS a broad catch by asserting
+    opposite of the pattern under hunt - it NARROWS a broad catch by asserting
     the exception's type, and if `E` is gone the test errors loudly. Walking the
     whole `Try` node counted it anyway and the scan named a file that could not
     swallow anything (2026-09-16, `test_staged_dot_computes_not_merely_compiles`).

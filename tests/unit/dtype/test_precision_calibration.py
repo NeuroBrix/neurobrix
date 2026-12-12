@@ -1,4 +1,4 @@
-"""Precision calibration — the DtypeEngine fp32-island detector.
+"""Precision calibration - the DtypeEngine fp32-island detector.
 
 A per-artifact record of the largest magnitude every op produced on the
 conservative reference path (a whole request, every pass); the engine derives

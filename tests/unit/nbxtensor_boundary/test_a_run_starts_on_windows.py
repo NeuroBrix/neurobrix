@@ -1,6 +1,6 @@
 """The four places that stopped every `neurobrix run` on Windows (the audit of 2026-11-07, windows_audit.md 1-4 and 9),
-each run here under a simulated Windows — the system's absence of a call (os.preadv, /proc) or its own API (ReadFile,
-GetProcessMemoryInfo) stood in by a stub — and the same call unchanged on Linux (the owner's rule via the supervisor
+each run here under a simulated Windows - the system's absence of a call (os.preadv, /proc) or its own API (ReadFile,
+GetProcessMemoryInfo) stood in by a stub - and the same call unchanged on Linux (the owner's rule via the supervisor
 04:50: Windows code is written without a Windows machine, proven by tests that simulate it). No card.
 
 What this test would do if the code were wrong: a weight read needing os.preadv (red), a first-launch measure that

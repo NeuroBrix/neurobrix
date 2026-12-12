@@ -3,7 +3,7 @@ the compiled torch cache to import it from nbxtensor): `nbxtensor.memory.pages` 
 load no triton and no torch, in a fresh interpreter.
 
 What this test does if the code is wrong: a triton or torch import at the top of either module (or of a package
-`__init__` on their path) puts it in `sys.modules` — red (seen red on an `import triton` injected into pages.py)."""
+`__init__` on their path) puts it in `sys.modules` - red (seen red on an `import triton` injected into pages.py)."""
 import json
 import os
 import subprocess

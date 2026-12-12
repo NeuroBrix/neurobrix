@@ -1,6 +1,6 @@
 """tools/metal_compile_census.py is the compile censuses' one harness (the Intel SPIR-V census imports its kernels,
-signatures and device-function screen) and the Apple census itself. It must measure the Metal backend IN FORCE — the
-one nbxtensor's table names (`backend/metal_backend.METAL_BACKENDS`) — never the fork archived on 2026-09-17: until
+signatures and device-function screen) and the Apple census itself. It must measure the Metal backend IN FORCE - the
+one nbxtensor's table names (`backend/metal_backend.METAL_BACKENDS`) - never the fork archived on 2026-09-17: until
 2026-11-10 its own run imported `triton_msl` and could not start on any current environment (ModuleNotFoundError).
 What this would do if the code were wrong: no Apple census at all, while the tool's name says there is one."""
 import ast

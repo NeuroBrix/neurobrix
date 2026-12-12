@@ -1,7 +1,7 @@
 """Every third-party module the gate harness imports is declared in pyproject.toml.
 
 The Mac, 2026-10-03: tools/regression_matrix.py imports psutil (a cell's process tree, the runner's
-children) and pyproject declared it nowhere — the served venv lacked it and the harness's own test
+children) and pyproject declared it nowhere - the served venv lacked it and the harness's own test
 failed on ModuleNotFoundError there. It is declared in the `dev` extra (the harness is dev tooling);
 the runtime engine reads the host through nbxtensor.backend.host_memory and imports no psutil.
 

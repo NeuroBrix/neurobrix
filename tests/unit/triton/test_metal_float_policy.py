@@ -2,7 +2,7 @@
 
 `MTLCompileOptions` comes out of `init()` with mathMode FAST. Fast math lets
 the compiler reassociate float arithmetic and swap in fast approximations for
-divide, rsqrt and the transcendentals — a numerical policy, taken silently,
+divide, rsqrt and the transcendentals - a numerical policy, taken silently,
 that nobody in this engine chose.
 
 It changed real results: with fast math on, rms_norm fp32 at 2x4096 sat 3 ULP
@@ -11,7 +11,7 @@ light bar at that shape. With safe math the same kernel is BIT-IDENTICAL to
 CUDA.
 
 WHOSE POLICY IT IS NOW. This file pinned the archived fork's own
-`compile_options()`. The backend is triton-ext, and it makes the same choice —
+`compile_options()`. The backend is triton-ext, and it makes the same choice -
 measured 2026-09-17 in the pinned build, in BOTH of its compile routes:
 
     metal_native.m:501-507   MTLCompileOptions -> opt.mathMode = MTLMathModeSafe
@@ -54,7 +54,7 @@ def test_the_default_metal_options_really_are_fast_math():
     """The negative control for the pins below.
 
     If Apple ever changes the default, this fails and the reasoning above stops
-    being true — which is the moment to re-read the policy, not to relax it.
+    being true - which is the moment to re-read the policy, not to relax it.
     """
     import Metal
 

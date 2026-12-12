@@ -1,4 +1,4 @@
-"""The machine's replay cache — the LOCAL persistence of a runtime sweep.
+"""The machine's replay cache - the LOCAL persistence of a runtime sweep.
 
 Since the certified directory (owner directive 2026-09-06) the engine keeps
 what a runtime sweep found in `~/.neurobrix/replay_cache` (relocatable with
@@ -36,7 +36,7 @@ def rig(monkeypatch, tmp_path):
     monkeypatch.setattr(atc, "_autotuners", lambda: iter([("neurobrix.triton.kernels.ops.fake.fake_kernel", tuner)]))
     monkeypatch.setattr(atc, "arch_fingerprint", lambda: "cuda-70")
     # the generator too, as the arch: on a host with no visible device it cannot be named, and an
-    # unnamed generator has no artifact (91672434) — the rig would then test nothing but that refusal
+    # unnamed generator has no artifact (91672434) - the rig would then test nothing but that refusal
     monkeypatch.setattr(atc, "_running_generator", lambda: "triton 3.8.0 cuda-70")
     monkeypatch.setattr(atc, "_DIR", str(tmp_path / "replay"))     # never the real machine cache
     atc._TIMINGS.clear()

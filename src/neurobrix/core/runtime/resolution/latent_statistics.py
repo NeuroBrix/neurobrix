@@ -1,4 +1,4 @@
-"""The latent's own statistics — the affine a decoder expects its input in.
+"""The latent's own statistics - the affine a decoder expects its input in.
 
 Some video VAEs (Wan 2.1 / 2.2) are trained on a NORMALISED latent: the vendor pipeline
 maps the denoised latent back before decoding, per channel,
@@ -6,7 +6,7 @@ maps the denoised latent back before decoding, per channel,
     latents = latents * latents_std + latents_mean          (diffusers pipeline_wan.py:641-644,
                                                              written there as `/ (1/std) + mean`)
 
-with both vectors declared on the VAE's config — and the decode graph, built from the
+with both vectors declared on the VAE's config - and the decode graph, built from the
 VAE alone, cannot contain that step. Neither flow applied it (2026-09-21): Wan T2V decoded
 the raw flow latent and rendered an orange field, a degenerate artefact under R29. Read
 from the container's own declaration, never a constant: a VAE whose profile carries no
@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 
 def decoder_profile(pkg: Any, decoder_name: str) -> Dict[str, Any]:
-    """The decoder's profile.json from the package's cache path — the same file the
+    """The decoder's profile.json from the package's cache path - the same file the
     I2V and VACE conditioning read their statistics from; {} when the component has none."""
     path = pkg.cache_path / "components" / decoder_name / "profile.json"
     if not path.exists():

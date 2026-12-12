@@ -4,7 +4,7 @@ Both of these were found on 2026-09-03 while measuring what a cross-GPU
 collective costs, and neither was a tensor-parallelism problem:
 
 * `cudaDeviceEnablePeerAccess` appeared NOWHERE in the engine. Every GPU pair
-  on this rig reports NV2 — two bonded NVLinks — and not one cross-device copy
+  on this rig reports NV2 - two bonded NVLinks - and not one cross-device copy
   had ever used them, because the driver silently stages a peer copy through
   host memory when access has not been granted. A 34 MB stage-boundary
   hand-off took 6.44 ms instead of 0.74 ms.
@@ -94,7 +94,7 @@ def test_the_answer_is_remembered_so_the_hot_path_pays_once():
 @needs_two_gpus
 def test_a_refusal_is_remembered_too(monkeypatch):
     """A rig whose cards have no direct link must not re-ask the driver on
-    every hand-off — that would make the slow path slower still."""
+    every hand-off - that would make the slow path slower still."""
     DeviceAllocator._peer_enabled.discard((0, 1))
     DeviceAllocator._peer_refused.discard((0, 1))
     monkeypatch.setenv("NBX_DISABLE_PEER_ACCESS", "1")
@@ -144,7 +144,7 @@ def test_a_cross_device_transfer_is_byte_identical_either_way():
     staged, direct = move(False), move(True)
     assert staged.tobytes() == expected.tobytes()
     assert direct.tobytes() == staged.tobytes(), (
-        "enabling peer access changed the transferred bytes — it must only "
+        "enabling peer access changed the transferred bytes - it must only "
         "change the route")
 
 
@@ -197,5 +197,5 @@ def test_the_engine_creates_no_timing_events_for_ordering():
             if re.search(r"create_event\(\s*\)", line):
                 offenders.append(f"{path.relative_to(root)}:{number}")
     assert not offenders, (
-        "create_event() with default timing, used for ordering only — pass "
+        "create_event() with default timing, used for ordering only - pass "
         "timing=False (9.5 us -> 1.6 us per record):\n  " + "\n  ".join(offenders))

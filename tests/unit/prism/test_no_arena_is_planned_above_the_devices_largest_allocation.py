@@ -8,7 +8,7 @@ and refuses any ONE buffer above `MTLDevice.maxBufferLength`, however much is fr
 against 18 186 MB on the M4 Pro. At 17.1 GB free Prism cut deepseek-moe-16b-chat in 3 pieces whose
 first arena asked 14 661 558 272 bytes and the device refused it by SIZE: "GPU malloc failed
 (error 1) ... driver_free=17785MB / driver_total=18186MB" (the Mac, 2026-10-04). The profile
-publishes the fact (`DeviceSpec.max_allocation_mb`); the solver now holds every arena to it — a
+publishes the fact (`DeviceSpec.max_allocation_mb`); the solver now holds every arena to it - a
 component held whole is declined by name (`_arena_over_allocation`, said by the refusal), a piece is
 cut below it (`LayerPartitioner.partition(max_arena_bytes=)`), and one door in the ranked loop
 (`_arena_door`) makes a rung that forgot unable to win. The compiled engine loads one tensor per
@@ -19,14 +19,14 @@ the device, 0.25 on Apple) stays allocated in the Triton allocator's pool, and t
 it back only when it lies in [w, 2w] of that request. A discrete card's driver refuses what it cannot
 serve and the pool is flushed and retried; a UNIFIED device serves the request beside it. Measured on
 the Mac (same run): the last piece's 4.5 GB parked while the first piece's arena allocated at the
-step's wrap-around, 13.5 GB live against an 11.3 GB plan. The cut now holds every change — the
+step's wrap-around, 13.5 GB live against an 11.3 GB plan. The cut now holds every change - the
 incoming arena, the outgoing one where it parks and is not taken back, and the activations live
-across the cut, the last piece to the first included — to the budget (`parked_partition(parked_cap_bytes=)`,
+across the cut, the last piece to the first included - to the budget (`parked_partition(parked_cap_bytes=)`,
 `PrismSolver._parked_cap_mb`).
 
 SEEN RED (each cell, on the commit before this rule and under its injection; the numbers are in the
-assertion messages): deepseek-moe's capped cut was [14 048, 13 455, 3 332] MB — the first piece over
-13 639 — and its 3 332 MB last piece parked beside the 14 048 MB first one; Janus-Pro-7B's language
+assertion messages): deepseek-moe's capped cut was [14 048, 13 455, 3 332] MB - the first piece over
+13 639 - and its 3 332 MB last piece parked beside the 14 048 MB first one; Janus-Pro-7B's language
 model was held whole under a bound below its arena.
 
 Run: CUDA_VISIBLE_DEVICES= PYTHONPATH=src:. python -m pytest -q \\
@@ -130,7 +130,7 @@ def test_the_cut_holds_every_piece_under_the_arena_bound():
 def test_the_cut_holds_every_change_with_the_parked_arena():
     """Seven 10 MB blocks at 32 MB (each op holds its 1 MB input and its 1 MB output while it runs,
     `op_peak_curve`, + 30 MB of weights): the greedy cut is 30/30/10, and the 10 MB last piece parks
-    beside the 30 MB first one at the wrap-around — over the budget. Priced, every change fits."""
+    beside the 30 MB first one at the wrap-around - over the budget. Priced, every change fits."""
     g = _chain(7, weight_mb=10)
     budget = 32 * MB
     greedy = LayerPartitioner(g).partition(budget)
@@ -209,7 +209,7 @@ def _judge_store(p, s, spec, model):
     """An expert store (`_place_component` Strategy 2.5, 0a90722c/53eeaec5): its dense part, its expert
     cache, at least its profiled activations (less the KV estimate the check sizes itself) and overhead,
     every other component whole, the graph constants and the cache as planned, within the usable part
-    of the rung the plan was granted; its one arena — the dense part — within the device's largest
+    of the rung the plan was granted; its one arena - the dense part - within the device's largest
     allocation. Read from the plan and the component memory, never from the solver's own sums."""
     a = _expert_store(p, s)
     dev = s._prepare_devices(profile(spec))[0]
@@ -240,8 +240,8 @@ def test_deepseek_moe_at_17_gb_free_cuts_every_piece_under_the_largest_allocatio
     or one MB under the largest unbounded piece when that is lower (since Prism prices the Triton
     engine's deferred drain, 2026-10-11, the largest piece, 13 455 MB, already sits under the measured
     13 639), and every capped piece is under it. Held as an expert store (its dense part, its widest
-    `top_k` experts and the cache fit the usable rung): the store fits the rung and its one arena — the
-    dense part, never the whole weight — is under the measured bound; and under a bound one MB below
+    `top_k` experts and the cache fit the usable rung): the store fits the rung and its one arena - the
+    dense part, never the whole weight - is under the measured bound; and under a bound one MB below
     that dense part the store is declined by name and the model is streamed in pieces under it.
     Seen red (2026-10-12): the store's cache granted 256 MB over its room (14 333 MB against the
     usable 14 120), and the store's dense arena left unbounded at placement and at the arena door (the
@@ -271,7 +271,7 @@ def test_deepseek_moe_at_17_gb_free_cuts_every_piece_under_the_largest_allocatio
 
 def test_deepseek_moe_prices_the_arena_parked_at_the_wrap_around(monkeypatch):
     """The Mac's second measurement: the last piece parked beside the first. With the pool on, every
-    change of the cut — by the allocator's rule, written here — fits the window the plan announces.
+    change of the cut - by the allocator's rule, written here - fits the window the plan announces.
 
     Held as an expert store instead (no piece, nothing parks at a wrap-around): the store fits the
     usable rung and its dense arena the device, pool off and on. Seen red on an injected over-budget
@@ -302,7 +302,7 @@ def test_deepseek_moe_prices_the_arena_parked_at_the_wrap_around(monkeypatch):
 
 def test_a_component_whole_over_the_largest_allocation_is_streamed_and_named(monkeypatch):
     """Janus-Pro-7B on the idle Mac holds its language model whole. Under a bound one MB below that
-    model's weights — the scenario derived from the container, not a figure — it cannot be one arena:
+    model's weights - the scenario derived from the container, not a figure - it cannot be one arena:
     the whole rungs decline it by name and it is streamed, every piece under the bound."""
     no_door(monkeypatch)
     pin_host(monkeypatch, 24576, 18186, "the Mac, idle")
@@ -321,7 +321,7 @@ def test_a_component_whole_over_the_largest_allocation_is_streamed_and_named(mon
 
 def test_the_door_alone_keeps_a_rung_that_forgot_from_winning(monkeypatch):
     """Every rung made to forget the bound (`_arena_over_allocation` answers None to all but the door):
-    the door in the ranked loop still rejects each plan holding the language model whole over it — the
+    the door in the ranked loop still rejects each plan holding the language model whole over it - the
     plan refuses naming the bound, or does not hold the model whole on the card."""
     import sys as _sys
     no_door(monkeypatch)

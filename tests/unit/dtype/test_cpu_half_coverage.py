@@ -1,21 +1,21 @@
 """The CPU backend has narrower fp16 coverage than CUDA, and the engine knows it.
 
-`engine.py` describes its op sets as "the CUDA autocast rules — universally
+`engine.py` describes its op sets as "the CUDA autocast rules - universally
 applicable". They are not. PyTorch's CPU backend refuses fp16 for ops CUDA
 accepts, and its own CPU autocast defaults to bfloat16 for exactly that reason.
 
-Any Prism plan that places compute on the host — `lazy_sequential`,
-`cpu_execution`, `cpu_streaming`, zero3 offload — therefore runs ops on a
+Any Prism plan that places compute on the host - `lazy_sequential`,
+`cpu_execution`, `cpu_streaming`, zero3 offload - therefore runs ops on a
 backend that may refuse them. Kokoro-82M reaches this on a single 16 GB card,
 where Prism picks `lazy_sequential` and puts `decoder` on the host. On three
 cards it picks `single_gpu` and the op stays on CUDA, which is why the full-zoo
-battery — pinned to 0,1,3 — has never seen it. Path coverage, not model
+battery - pinned to 0,1,3 - has never seen it. Path coverage, not model
 coverage.
 
 The second test is the one that matters over time: it RE-MEASURES every entry
 against THIS torch and ties the engine's own decision (`cpu_lacks_half_kernel`)
-to what the op actually does here. On a fleet of two torches — the cert rig's
-2.5.1 (both ops raise) and Apple's 2.14 (both implemented) — the same entry is
+to what the op actually does here. On a fleet of two torches - the cert rig's
+2.5.1 (both ops raise) and Apple's 2.14 (both implemented) - the same entry is
 needed on one machine and free on the other, so the set does not shrink; it is
 measured. An entry that no torch lacks any more is dead weight to delete, but an
 entry one machine still needs is not stale just because another implemented it.
@@ -39,7 +39,7 @@ def _probe(op_name: str, device: str, dtype: torch.dtype):
         x = torch.randn(1, 4, 16, device=device, dtype=dtype)
         return torch.nn.functional.pad(x, (2, 2), mode="reflect")
     raise AssertionError(
-        f"no probe for '{op_name}' — an entry in CPU_NO_HALF_OPS without a "
+        f"no probe for '{op_name}' - an entry in CPU_NO_HALF_OPS without a "
         f"probe here is an unverified claim, which is what this file exists "
         f"to prevent"
     )
@@ -49,20 +49,20 @@ def test_the_set_is_not_empty_by_accident():
     """If it empties, the branch in the engine is dead and should be removed
     deliberately rather than left as decoration."""
     assert CPU_NO_HALF_OPS, (
-        "CPU_NO_HALF_OPS is empty — either PyTorch fixed every entry (delete "
+        "CPU_NO_HALF_OPS is empty - either PyTorch fixed every entry (delete "
         "the branch in engine.py too) or an edit removed them silently"
     )
 
 
 @pytest.mark.parametrize("op_name", sorted(CPU_NO_HALF_OPS))
 def test_the_engine_agrees_with_this_torch(op_name):
-    """A candidate, not a verdict — and the engine measures it, per torch.
+    """A candidate, not a verdict - and the engine measures it, per torch.
 
     `CPU_NO_HALF_OPS` names ops that SOME supported torch lacks a CPU half
     kernel for. Whether THIS torch lacks it is a property of this torch: the
     cert rig's 2.5.1 still raises for both; Apple's 2.14 implemented both. A
     static "still lacks" assertion is therefore right on one machine and wrong
-    on the other — the exact defect the engine's own comment calls out, which
+    on the other - the exact defect the engine's own comment calls out, which
     is why the engine does not trust the list but probes with
     `cpu_lacks_half_kernel`.
 
@@ -70,7 +70,7 @@ def test_the_engine_agrees_with_this_torch(op_name):
     equal what the raw op actually does here. True where it raises (the wrapper
     is needed), False where a newer build implemented it (the wrapper is not
     applied, and the entry simply stops costing anything). Either way the entry
-    is safe to keep, so the set does not have to shrink to stay honest — it has
+    is safe to keep, so the set does not have to shrink to stay honest - it has
     to be measured, which is what this asserts."""
     from neurobrix.pytorch.core.dtype.engine import (
         cpu_lacks_half_kernel, _CPU_HALF_MEASURED,
@@ -136,7 +136,7 @@ def test_the_result_comes_back_in_the_graphs_dtype():
 @pytest.mark.parametrize("op_name", sorted(CPU_NO_HALF_OPS))
 def test_the_sequential_oracle_honours_the_set(op_name):
     """The ATen oracle (`--sequential`) dispatches the graph's ops directly,
-    without the compiled engine's per-op wrappers — so a host-placed component
+    without the compiled engine's per-op wrappers - so a host-placed component
     reached the CPU backend in fp16 and the oracle died where the compiled
     engine had already learned to upcast (Kokoro-82M's decoder under
     `lazy_sequential` on a 16 GB card, the drift table of 2026-09-06). The
@@ -158,7 +158,7 @@ def test_the_sequential_oracle_honours_the_set(op_name):
 
 
 def test_a_host_placement_decides_the_compute_dtype_and_the_weight_dtype_alike():
-    """The plan-time decision — a host-placed component computes in fp32 —
+    """The plan-time decision - a host-placed component computes in fp32 -
     must reach the weights too. On 2026-09-06 the engine computed in fp32
     while the loader still narrowed the same component's weights to the
     plan's fp16, and the ATen oracle met fp32 activations with fp16 weights

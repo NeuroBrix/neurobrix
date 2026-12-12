@@ -7,7 +7,7 @@ outside that mask and always reports the whole board. On this rack the 32G
 cards are physical 2 and 3, so `test_prefill_determinism.py::_gpu_classes`
 returned big=2 under `CUDA_VISIBLE_DEVICES=0`, declined to skip, and asked for
 `cuda:2` where only ordinal 0 exists. The suite went red at
-`DeviceAllocator.set_device(2)` (2026-09-17, card 0, candidate stack) — a
+`DeviceAllocator.set_device(2)` (2026-09-17, card 0, candidate stack) - a
 failure about the pin, not about the prefill route the file tests.
 
 The failure is the dangerous kind: not an error but a WRONG ANSWER, because 2
@@ -25,7 +25,7 @@ def _gpu_classes():
     `CUDA_VISIBLE_DEVICES` and reports the whole board, so the previous
     version of this helper picked physical index 2 on a rack whose 32G cards
     are 2 and 3, declined to skip, and asked `_route_spy` for `cuda:2` under
-    `CUDA_VISIBLE_DEVICES=0` — where only ordinal 0 exists. The suite went red
+    `CUDA_VISIBLE_DEVICES=0` - where only ordinal 0 exists. The suite went red
     at `DeviceAllocator.set_device(2)` (2026-09-17, card 0, candidate stack),
     a failure about the pin and not about the prefill route this file tests.
     The ordinals below come from the same runtime that will serve the
@@ -54,7 +54,7 @@ def test_both_classes_are_found_when_both_are_visible(monkeypatch):
 
 def test_a_pinned_16g_card_reports_no_big_card_so_the_32g_cell_skips(monkeypatch):
     # The exact shape of `CUDA_VISIBLE_DEVICES=0` on this rack. Before the fix
-    # this returned (0, 2) — an ordinal from a board the process cannot touch.
+    # this returned (0, 2) - an ordinal from a board the process cannot touch.
     monkeypatch.setattr(DeviceAllocator, "visible_device_memory",
                         staticmethod(lambda: [(0, 16384 * MIB)]))
     small, big = _gpu_classes()

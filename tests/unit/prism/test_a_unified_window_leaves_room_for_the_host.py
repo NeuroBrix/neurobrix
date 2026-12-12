@@ -6,7 +6,7 @@ DeepSeek-Coder-V2-Lite-Instruct, `--explain-plan --json` on the Mac (tree 1e94a1
 (window + resident 5 025 + transient 800). The descent accepted 17 128 - 5 025 = 12 103 MB; the ledger
 (tools/regression_matrix.py `plan_host_need`, `reserve_host`) reserves the whole 17 128 against the
 machine's reading, so three replay rounds never admitted the cell. The resident term was ru_maxrss on
-macOS — the process's HIGH-WATER mark: the same process read at least 12 288 MB free (it planned that
+macOS - the process's HIGH-WATER mark: the same process read at least 12 288 MB free (it planned that
 rung, base 0), so at the reading it held at most 15 500 - 12 288 = 3 212 MB, not 5 025.
 
 The machine is pinned as the Mac's figures give it: the process holding 3 200 MB now after a 5 025 MB high-water mark;
@@ -60,10 +60,10 @@ def test_the_resident_term_is_what_the_process_holds_now(monkeypatch):
 
 
 def test_the_ledger_admits_what_prism_accepted(monkeypatch):
-    """The plan's whole host side — what the process holds included — fits the pool the profile DECLARES less the
+    """The plan's whole host side - what the process holds included - fits the pool the profile DECLARES less the
     system's measured share (the budget law of 2026-10-25, the share of 2026-10-26); under the Mac's busy reading of
     2026-10-04 (15 500 MB free) the plan runs as it is if its host side fits what is free, else the machine is
-    re-planned on it and said (the owner, 2026-10-26 19:21) — never a door left shut while a plan fits."""
+    re-planned on it and said (the owner, 2026-10-26 19:21) - never a door left shut while a plan fits."""
     import pytest
     p = _plan(monkeypatch)
     total = p.host_footprint["total_bytes"] >> 20

@@ -66,7 +66,7 @@ def allocate(resolver, name: str, init_type: str, shape_tuple: tuple, dtype_str:
         elif resolver.defaults.get("seed") is not None:
             raise RuntimeError(
                 f"ZERO FALLBACK: '{name}' is a seeded run's initial draw (seed "
-                f"{resolver.defaults.get('seed')}) and the run stream is not armed — the executor arms "
+                f"{resolver.defaults.get('seed')}) and the run stream is not armed - the executor arms "
                 "it for every mode before any variable resolves (one draw for both engines).")
         else:
             _t = torch.randn(shape_tuple, dtype=dtype, device=device)

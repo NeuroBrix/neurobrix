@@ -1,12 +1,12 @@
 """The Triton engine's fused MoE call (`triton/moe.execute_moe_fused`) hands the library's op
 (`nbxtensor.ops.moe_fused.fused_moe`) its arguments as given and the engine's switches as read at the call:
 NBX_MOE_VEC=0 refuses the int4 one-token band, NBX_MOEV_DSPLIT=0 its split down projection, unset or "1" keeps each;
-NBX_Z3_TRITON_DIAG=1 asks the memory log — all three read once, at import; NBX_MOE_DIAG unset attaches no dump, "1" dumps every call, another value
+NBX_Z3_TRITON_DIAG=1 asks the memory log - all three read once, at import; NBX_MOE_DIAG unset attaches no dump, "1" dumps every call, another value
 only the calls whose key contains it.
 
 What this test would do if the code were wrong: a switch read once at import (the cell flips it between two calls), a
 switch inverted, an argument dropped or renamed on the way, a dump attached with the diagnostic off or a filter that
-lets another key through — RED on the recorded call. No card: the op is replaced by a recorder.
+lets another key through - RED on the recorded call. No card: the op is replaced by a recorder.
 """
 from __future__ import annotations
 

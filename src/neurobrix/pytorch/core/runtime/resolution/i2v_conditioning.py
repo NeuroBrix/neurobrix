@@ -6,9 +6,9 @@ invariant signal onto the noise latents BEFORE the transformer: the denoiser's
 the VAE-encoded first frame plus a deterministic frame mask.
 
 Wan-I2V is the motivating case: hidden_states = cat([noise(16), mask(4),
-vae_encoded_image(16)]) = 36ch. Unlike CogVideoX — whose transformer.forward
+vae_encoded_image(16)]) = 36ch. Unlike CogVideoX - whose transformer.forward
 concatenates a separate `image_latents` input internally, so the runtime only
-feeds it via a connection — the Wan transformer takes the pre-concatenated
+feeds it via a connection - the Wan transformer takes the pre-concatenated
 tensor, so the runtime builds the condition channels here. Allegro-TI2V
 (`layout: state_video_mask`) is the third style: hidden_states =
 cat([latents(4), masked_video(4), folded_pixel_mask(4)]) = 12ch, with the
@@ -23,7 +23,7 @@ The built 20ch condition is stored in `variable_resolver` under
 """
 from typing import Any, Optional
 import torch
-from neurobrix.core.runtime.resolution.i2v_spec import (  # noqa: F401 — the facts both branches read
+from neurobrix.core.runtime.resolution.i2v_spec import (  # noqa: F401 - the facts both branches read
     vae_latent_stats, vae_temporal_ratio, condition_channel_dim, conditioning_spec)
 from neurobrix.core.runtime.resolution.i2v_conditioning import CONDITION_VAR, log  # noqa: F401  # this file's pure names: one object, shared state
 
@@ -124,23 +124,23 @@ def _build_condition_state_video_mask(ctx: Any, spec: dict,
     - masked_video: the conditioning image(s) at their frame indices, zeros
       elsewhere, VAE-encoded and latent-scaled (vendor lines 897-904,
       `input_video * (mask < 0.5)` then vae.encode * scale_factor). In this
-      runtime the vae_encoder COMPONENT output IS that latent — its built
+      runtime the vae_encoder COMPONENT output IS that latent - its built
       graph internalizes encoder -> quant_conv -> moments -> mode *
       scaling_factor -> permute to frames-first [B, F, C, H, W] (mode instead
       of the vendor's generator-driven .sample(): deterministic, baked into
       the graph). The CLI synthesizes its pixel input (image at frame 0,
-      zeros padded to num_frames — exactly the vendor's masked video for
+      zeros padded to num_frames - exactly the vendor's masked video for
       cond index 0) via the vae_encoder `pad_image_to_num_frames` flag.
     - mask: PIXEL-space frame mask with INVERTED semantics (1 = NOT
       conditioned, 0 = conditioned; vendor lines 901-902), 1 channel,
       spatially resized to the latent grid, then temporally FOLDED into
       vae_temporal_ratio channels via view(B, ratio, latent_T, lh, lw)
       (vendor lines 905-916). The fold is a flat view: folded channel k at
-      latent frame t covers PIXEL frame k * latent_T + t — a block split of
+      latent frame t covers PIXEL frame k * latent_T + t - a block split of
       the temporal axis, NOT an interleaved grouping of consecutive frames.
 
     apply() appends the condition after the state, so the transformer input
-    is [state, masked_video, mask] — the vendor's exact order (hence the
+    is [state, masked_video, mask] - the vendor's exact order (hence the
     layout name). Returns None if the vae_encoder output is not yet resolved.
     """
     cond_comp = spec["condition_component"]
@@ -170,7 +170,7 @@ def _build_condition_state_video_mask(ctx: Any, spec: dict,
     else:
         latent_size_t = num_frames // ratio
     if num_frames != ratio * latent_size_t:
-        # The vendor's flat view (line 916) enforces the same equality — it
+        # The vendor's flat view (line 916) enforces the same equality - it
         # would raise an opaque view error on the identical constraint.
         raise ValueError(
             f"state_video_mask mask fold needs num_frames == "
@@ -182,7 +182,7 @@ def _build_condition_state_video_mask(ctx: Any, spec: dict,
     # Pixel-space inverted frame mask, built directly at the LATENT spatial
     # grid: the vendor F.interpolate(bilinear) (line 915) resizes per-frame
     # CONSTANT fields (each pixel frame is all-0 or all-1), and bilinear
-    # resampling of a constant field is the identity — value-identical to
+    # resampling of a constant field is the identity - value-identical to
     # building at (lh, lw).
     mask = torch.ones(b, 1, num_frames, lh, lw, device=device, dtype=dtype)
     mask[:, :, cond_indices] = 0

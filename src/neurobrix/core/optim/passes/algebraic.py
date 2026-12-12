@@ -1,9 +1,9 @@
-"""algebraic — exact identity elimination on the executed sequence.
+"""algebraic - exact identity elimination on the executed sequence.
 
 EXACT-gate pass (policy.py). Engine-neutral half: pure-dict analysis at
-the D1 hook. It finds operations whose output IS their input — a
+the D1 hook. It finds operations whose output IS their input - a
 full-range slice, a view/expand/reshape to the shape the tensor already
-has — and emits an alias plan so every consumer reads the input
+has - and emits an alias plan so every consumer reads the input
 directly and the operation leaves the sequence.
 
 === THE DIVIDING LINE, DECIDED BEFORE IMPLEMENTATION ===
@@ -12,7 +12,7 @@ The family the analyzer reports as `algebraic` is two families, and
 only one of them belongs to an EXACT gate. Measured on the executed
 surface (gains map v2.1, 2026-08-19):
 
-  BIT-EXACT — NO ARITHMETIC HAPPENS AT ALL (25,829 ops, this pass)
+  BIT-EXACT - NO ARITHMETIC HAPPENS AT ALL (25,829 ops, this pass)
     full-range slice (sentinel end)      15,600
     expand to identical shape             8,098
     view to identical shape                 921
@@ -25,7 +25,7 @@ surface (gains map v2.1, 2026-08-19):
   because no value is computed; the output tid simply becomes another
   name for the input tid.
 
-  FLOATING-POINT ARITHMETIC — NOT EXACT (1,632 ops, NOT this pass)
+  FLOATING-POINT ARITHMETIC - NOT EXACT (1,632 ops, NOT this pass)
     mul by scalar 1   638
     div by scalar 1   559
     add of scalar 0   435
@@ -54,7 +54,7 @@ was inconvenient.
 3. TENSORS TOUCHED BY A `custom::` OP ARE OPAQUE, as in cse and
    const_fold: those contracts are not modelled here.
 4. MUTATION IS NOT A BARRIER HERE, and that is deliberate. This pass
-   does not move or merge anything — it renames one tid to another
+   does not move or merge anything - it renames one tid to another
    over the whole graph. Whatever writes into that storage keeps
    writing into the same storage; there is no window in which the two
    names could disagree.
@@ -70,7 +70,7 @@ _VIEW_IDENTITY = {
     "aten::expand", "aten::alias",
 }
 
-# Recorded, deliberately NOT eliminated — see the module docstring.
+# Recorded, deliberately NOT eliminated - see the module docstring.
 _FLOATING_IDENTITY = {"aten::mul", "aten::div", "aten::add"}
 
 _SENTINEL_ENDS = (9223372036854775807, -1)

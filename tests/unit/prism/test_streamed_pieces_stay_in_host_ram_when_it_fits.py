@@ -1,7 +1,7 @@
 """Prism holds a re-entered component's streamed pieces in HOST memory when the measured free RAM allows; the disk is the
 slow tier only for what the RAM cannot hold (`layer_partition.hold_on_host`, both engines).
 
-Before: a 12 GB card, 63 GB of RAM (~55 GB free), Qwen3-30B-A3B at float16, 57.6 GB of weights in 49 pieces — 8 pieces
+Before: a 12 GB card, 63 GB of RAM (~55 GB free), Qwen3-30B-A3B at float16, 57.6 GB of weights in 49 pieces - 8 pieces
 (8 950 MB) held on the card and the other 41 (48 692 MB) re-read from the container at every token, the host plan saying
 "held 0 MB (lazy)" and the serving residency "disk_stream" (all-or-nothing: the weights exceed the host budget). The
 plan now holds the streamed pieces in host RAM up to the budget (the free reading rounded down onto the memory ladder,
@@ -31,7 +31,7 @@ def _branch(branch):
 
 
 def _partition(lp):
-    """The #112 cut: pieces 0..7 held on the card, 41 streamed — 49 pieces, 57 642 MB."""
+    """The #112 cut: pieces 0..7 held on the card, 41 streamed - 49 pieces, 57 642 MB."""
     card = [CARD_MB * MB // CARD_PIECES] * CARD_PIECES
     streamed = [STREAMED_MB * MB // STREAMED_PIECES] * STREAMED_PIECES
     segs = [lp.Segment(index=i, first_op=f"a{i}", last_op=f"b{i}", op_count=1, weight_bytes=b)

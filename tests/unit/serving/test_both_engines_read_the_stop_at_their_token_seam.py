@@ -4,7 +4,7 @@ The compiled generator is driven for real on CPU (torch logits, its own
 sampler). The triton generator's `step` is driven for real too, on CPU, with
 its device-touching collaborators (the sampler, the context upload) replaced by
 stand-ins: the seam under test is pure Python, and the triton module must reach
-it without torch (R33 — `neurobrix.decode_stop` is stdlib-only, asserted below
+it without torch (R33 - `neurobrix.decode_stop` is stdlib-only, asserted below
 in a clean interpreter).
 
 Injection: with the `decode_stop.requested` call removed from either

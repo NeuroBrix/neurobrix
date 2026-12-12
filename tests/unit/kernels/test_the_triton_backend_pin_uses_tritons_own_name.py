@@ -1,7 +1,7 @@
 """The backend we pin has to be a name TRITON has, and ours are not its.
 
 `_pin_triton_backend` sets `TRITON_DEFAULT_BACKEND` so Triton selects a backend directly instead
-of calling `is_active()` on every registered one — upstream's AMD probe imports torch inside its
+of calling `is_active()` on every registered one - upstream's AMD probe imports torch inside its
 own, so merely asking the question puts torch in the process and breaks R33.
 
 This engine names its backends for the vendor RUNTIME it loads: `cuda`, `hip`, `metal`. Triton
@@ -11,7 +11,7 @@ names its own for the compiler target, and they are the directory names under `t
 
 So pinning `cuda` was always wrong, and it never showed: this engine's launcher does every launch
 itself and never asks Triton for a driver. It showed the moment a launch went down Triton's own
-path — torch 2.14 ships in-tree Triton ops and the seam hands those back to Triton, which then
+path - torch 2.14 ships in-tree Triton ops and the seam hands those back to Triton, which then
 read the pin (2026-09-17, the second defect behind the warm compiled bmm failure).
 
 A name Triton does not have is worse than no pin at all, so an unknown mapping pins nothing.

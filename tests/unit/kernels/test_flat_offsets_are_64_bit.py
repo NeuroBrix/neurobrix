@@ -4,16 +4,16 @@ The int32 form `pid * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)` wraps past
 2^31 elements; the project fixed it by hand in `add` (Sana 4K VAE, 2026-05)
 and `silu`, and met it again in the GEMM epilogue (Mochi, register 58). On
 2026-09-14 129 sites in 90 kernels still carried the int32 form; all were
-promoted at once. This gate refuses the form coming back — a door, not a
+promoted at once. This gate refuses the form coming back - a door, not a
 census: the pattern is read from the source, so a kernel added tomorrow with
 the int32 form is red before it meets its first large tensor.
 
 Two forms are refused, because the first fix chose the wrong one: casting
-AFTER the product — `(pid * BLOCK_SIZE + tl.arange(...)).to(tl.int64)` — widens
+AFTER the product - `(pid * BLOCK_SIZE + tl.arange(...)).to(tl.int64)` - widens
 a sum that has already wrapped (pid * BLOCK_SIZE is int32 * constexpr). The
 gate's first form accepted it, and the 2.25e9-element fill still faulted
 (2026-09-14 06:31, card 2): a gate that reads the source proves the text,
-not the arithmetic — the GPU test beside it is the one that proves the
+not the arithmetic - the GPU test beside it is the one that proves the
 arithmetic. The form that holds widens the program id itself:
 `pid.to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)` (FlagGems #6083).
 
@@ -55,7 +55,7 @@ def test_no_flat_offset_is_computed_in_int32():
             if _pid_is_widened(text, m.start(), re.search(r"pid\w*", m.group(0)).group(0)):
                 continue
             hits.append(f"{f.name}: {m.group(0).strip()}")
-    assert not hits, ("flat offsets whose product is computed in int32 — it wraps past 2^31 elements; write "
+    assert not hits, ("flat offsets whose product is computed in int32 - it wraps past 2^31 elements; write "
                       "`pid.to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)` (widen the program id):\n  " + "\n  ".join(hits))
 
 
@@ -70,12 +70,12 @@ PROGRAM_ID_INT32 = re.compile(r"tl\.program_id\([^)]*\)(?!\.to\(tl\.int64\))")
 
 
 #: the constexpr a wrapper sets from its operands' extents (`_index_wide`, conv2d's reach): 64-bit offsets where an
-#: extent needs them, 32-bit below — exact there and cheaper (17 % on Apple's ALUs, ee5ada9e 2026-10-20)
+#: extent needs them, 32-bit below - exact there and cheaper (17 % on Apple's ALUs, ee5ada9e 2026-10-20)
 WIDE_SWITCHES = ("WIDE", "WIDE_OFFSETS")
 
 
 def _narrow_branch_lines(text):
-    """The lines of every `else:` branch of an `if WIDE:` / `if WIDE_OFFSETS:` — the 32-bit side of a width the wrapper
+    """The lines of every `else:` branch of an `if WIDE:` / `if WIDE_OFFSETS:` - the 32-bit side of a width the wrapper
     chose from the extents, where an int32 program id is the design, not the wrap."""
     import ast
     lines = set()
@@ -104,7 +104,7 @@ def test_every_program_id_is_widened_at_its_source():
             line = text.count("\n", 0, m.start()) + 1
             if line not in narrow:
                 hits.append(f"{f.name}:{line}: {m.group(0)}")
-    assert not hits, ("program ids read in int32 — every offset derived from them wraps past 2^31; write "
+    assert not hits, ("program ids read in int32 - every offset derived from them wraps past 2^31; write "
                       "`tl.program_id(k).to(tl.int64)`:\n  " + "\n  ".join(hits[:20]))
 
 

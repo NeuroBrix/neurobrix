@@ -1,4 +1,4 @@
-"""qa 1263-1: the CALLER's wiring — `ensure_measured_facts` reads the launched engine's runtime base from the vendor
+"""qa 1263-1: the CALLER's wiring - `ensure_measured_facts` reads the launched engine's runtime base from the vendor
 file's shipped figure (through `other_card_models.shipped_or_sibling_base`) and starts no measuring child. Red if the
 caller goes back to the siblings alone (the mutant qa ran: it survived the earlier tests)."""
 from __future__ import annotations

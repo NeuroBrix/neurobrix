@@ -2,7 +2,7 @@
 
 The completed vocabulary IS NeuroTax 5.0 (the owner, 2026-10-04 02:05): a container written on
 2026-09-27 carries the same version string and keys the engine's readers no longer find. The
-version cannot tell them apart; the parser's own law can — every weight key, and every graph id
+version cannot tell them apart; the parser's own law can - every weight key, and every graph id
 the parser can read, is its fixed point. The loader checks each component's index in one pass;
 the executor checks each graph it loads.
 

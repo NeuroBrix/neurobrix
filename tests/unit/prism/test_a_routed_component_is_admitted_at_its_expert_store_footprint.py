@@ -1,5 +1,5 @@
 """zero3 admission (`_place_component`'s Strategy 3 and `_try_zero3`, both Prism twins) charges a component's
-activations and the device figure its pass needs: the block window — or, for a routed component the grant can serve as
+activations and the device figure its pass needs: the block window - or, for a routed component the grant can serve as
 an expert store (`_zero3_resident_budgets`: its dense part resident, the widest `top_k` experts in a cache, no block
 streamed) in the room beside its activations (`expert_store_takes`), that store's floor. A routed component whose full window overflows the card
 was rejected before the grant could convert it: 3 000 MB usable, 500 MB of activations and five 4 000 MB routed blocks

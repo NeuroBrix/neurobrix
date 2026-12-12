@@ -1,7 +1,7 @@
 """`NBX_FORCE_STRATEGY` accepts every strategy the engine can emit.
 
 The door exists for "deterministic single-strategy selection for matrix validation and
-debugging" — its own words. Its valid set was a HARDCODED LITERAL, and it had drifted from
+debugging" - its own words. Its valid set was a HARDCODED LITERAL, and it had drifted from
 the cascade it guards:
 
     NBX_FORCE_STRATEGY='layer_streaming' is invalid. Valid values: ['block_scatter',
@@ -10,7 +10,7 @@ the cascade it guards:
 
 `layer_streaming`, `op_level_tiling` and `cpu_streaming` are all rungs of the cascade and all
 three were rejected. So the instrument for validating strategies could not reach three of the
-strategies it validates — and the last of those, `cpu_streaming`, is the rung that exists so
+strategies it validates - and the last of those, `cpu_streaming`, is the rung that exists so
 a model always runs rather than being refused.
 
 Found 2026-09-22 while trying to exercise the streamed path, which is unreachable by SCORE on
@@ -18,13 +18,13 @@ this rack: under a tight-host V100 fixture Prism prints "lazy_sequential scored 
 layer_streaming". layer_streaming is viable there and simply loses; the door is the only way
 to run it, and the door refused the name.
 
-The correct source was already three lines below in the same block — the OTHER error message
+The correct source was already three lines below in the same block - the OTHER error message
 reads `sorted(n for n, _ in strategies)`. One branch read the cascade and the other held a
 copy, and the copy was the one gating entry. The same shape as
 test_solver_registry_parity.py, which exists because a strategy was added to the cascade and
 not to the registry.
 
-TWO QUESTIONS, KEPT APART. "Is this a real name?" is the REGISTRY's question — its comment
+TWO QUESTIONS, KEPT APART. "Is this a real name?" is the REGISTRY's question - its comment
 says every name Prism can emit must have an entry. "Is it available on this profile?" is the
 cascade's, checked separately, and keeping them apart preserves the better message for a
 multi-GPU strategy asked for on a single-GPU profile.
@@ -40,7 +40,7 @@ from neurobrix.pytorch.strategies import STRATEGY_REGISTRY
 
 def _the_door() -> tuple[str, ast.FunctionDef, str]:
     """The PrismSolver method that reads NBX_FORCE_STRATEGY, found BY NAME in the file as it is
-    on disk now — wherever the door lives, and never by a line number.
+    on disk now - wherever the door lives, and never by a line number.
 
     `inspect.getsource(method)` slices the file at the line the method had WHEN IMPORTED; an edit
     of solver.py during a 42-minute suite shifted that slice 26 lines up and this gate read the
@@ -62,7 +62,7 @@ def _the_door() -> tuple[str, ast.FunctionDef, str]:
         if reads:
             doors.append(fn)
     assert len(doors) == 1, (
-        f"NBX_FORCE_STRATEGY is read by {[d.name for d in doors]} in PrismSolver — the door is "
+        f"NBX_FORCE_STRATEGY is read by {[d.name for d in doors]} in PrismSolver - the door is "
         "ONE place; none means it left the solver, two means a second copy of it")
     door = doors[0]
     return door.name, door, ast.get_source_segment(text, door)
@@ -74,12 +74,12 @@ def test_the_door_does_not_carry_its_own_copy_of_the_strategy_names():
     i = src.find("NBX_FORCE_STRATEGY")
     window = src[i:i + 2500]
     assert "STRATEGY_REGISTRY" in window or "for n, _ in strategies" in window, (
-        f"{name}: the valid set is not derived from the registry or the cascade — it is a copy, "
+        f"{name}: the valid set is not derived from the registry or the cascade - it is a copy, "
         "and a copy is what let layer_streaming, op_level_tiling and cpu_streaming be rejected")
     # Any literal of strategy NAMES inside the door's block is a copy, whatever its formatting:
     # a set, list or tuple whose elements are all strings and at least two of them registry
-    # names. The block is the window above, in file lines (the method's other literals — a
-    # membership test of the two host rungs further down — are not the door).
+    # names. The block is the window above, in file lines (the method's other literals - a
+    # membership test of the two host rungs further down - are not the door).
     first = fn.lineno + src[:i].count("\n")
     last = first + window.count("\n")
     names = set(STRATEGY_REGISTRY.keys())
@@ -91,13 +91,13 @@ def test_the_door_does_not_carry_its_own_copy_of_the_strategy_names():
             held = {e.value for e in node.elts} & names
             assert len(held) < 2, (
                 f"{name} line {node.lineno}: a hand-written literal of strategy names "
-                f"{sorted(held)} — the hardcoded copy is back")
+                f"{sorted(held)} - the hardcoded copy is back")
 
 
 def test_every_registry_strategy_is_an_accepted_name():
     """The registry is the set of names Prism can emit; the door must accept all of them."""
     names = sorted(STRATEGY_REGISTRY.keys())
-    assert names, "the registry is empty — this cell would pass vacuously"
+    assert names, "the registry is empty - this cell would pass vacuously"
     for missing in ("layer_streaming", "op_level_tiling", "cpu_streaming"):
         assert missing in names, (
             f"{missing} is not in the registry; if the cascade emits it, "

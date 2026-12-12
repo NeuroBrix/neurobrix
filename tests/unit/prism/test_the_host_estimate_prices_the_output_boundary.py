@@ -1,7 +1,7 @@
 """The host estimate prices what the output boundary holds while it saves the run's result.
 
 Measured on card 2 (2026-09-27, phase-marked RSS): real-esrgan-x8's peak comes AFTER "Total execution",
-+~330 MB in `output_dispatch.save_image` — its 3584x3584 RGB output held as float32 twice (the array and
++~330 MB in `output_dispatch.save_image` - its 3584x3584 RGB output held as float32 twice (the array and
 the `* 255` temporary) plus the 8-bit image. The plan knows the output's size at the request (its graph
 outputs, resolved at the request's symbols) and the family declares its output format; neither is a
 number about a model. Before this branch neither the per-element cost nor the profiler's output count

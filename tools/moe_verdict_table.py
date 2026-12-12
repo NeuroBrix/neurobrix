@@ -33,7 +33,7 @@ def engine_text(raw: str) -> str:
     # a newline right after "tokens"), the "[Output] Transcription:" line is
     # TRUNCATED with an ellipsis, and the full text is printed last, after the
     # timing line. Without this the extractor returned the whole CLI banner and
-    # the stt cell scored WER 6.1 on 298 "hypothesis" words against 42 — a
+    # the stt cell scored WER 6.1 on 298 "hypothesis" words against 42 - a
     # divergence that was entirely the harness's. Same lesson as the LLM framing
     # before it: a cell that cries wolf is worth less than no cell.
     m = re.search(r"\[Timing\][^\n]*\n", raw)
@@ -102,7 +102,7 @@ def main() -> int:
     print()
     print(f"rows run            : {len(ok)}/{len(rows)}")
     print(f"exact match         : {len(ident)}/{len(ok)} "
-          f"(a Q4 vendor vs our fp16 — casing counts as a miss here)")
+          f"(a Q4 vendor vs our fp16 - casing counts as a miss here)")
     full = [r for r in ok if r["agree_ratio"] == 1.0]
     print(f"every word agrees   : {len(full)}/{len(ok)}")
     if off_build:

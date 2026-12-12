@@ -70,7 +70,7 @@ def estimate_op_workspace_bytes(
         # enable_flash=False, enable_mem_efficient=True, enable_math=True), so the
         # runtime executes aten::_scaled_dot_product_efficient_attention. That
         # backend STREAMS attention block-wise and NEVER materialises the full
-        # [B, H, T_q, T_k] score matrix — its only extra scratch is an
+        # [B, H, T_q, T_k] score matrix - its only extra scratch is an
         # O(B*H*T_q) fp32 logsumexp (+ a tiny per-CUDA-block tile, negligible at
         # estimate granularity). The previous full-score estimate
         # (B*H*T_q*T_k*4) over-counted by T_k× and forced unnecessary
@@ -95,7 +95,7 @@ def estimate_op_workspace_bytes(
 def _bytes_of(dtype, role: str) -> int:
     """The byte width of `dtype`, or a refusal naming it.
 
-    These two functions used to default a miss — source to 2 and target to 4 — so any
+    These two functions used to default a miss - source to 2 and target to 4 - so any
     name the map does not carry returned a factor of 2.0 for EVERY pair, identity
     included: `compute_dtype_factor("bf16", "bf16")` was 2.0, and a dtype's width
     (`get_dtype_bytes_per_element("fp16")`, since deleted for `itemsize`) was 4. A plan then reports exactly twice the
@@ -105,7 +105,7 @@ def _bytes_of(dtype, role: str) -> int:
     b945e040 / 697e80b1) before the call site was instrumented and named it.
 
     Refusing instead is safe to the measurement: every dtype string in all 59 containers
-    of this cache is a full name already — float32 (29), bfloat16 (27), float16 (3) — so
+    of this cache is a full name already - float32 (29), bfloat16 (27), float16 (3) - so
     no plan that works today reaches this refusal. A short name arriving later is a real
     defect at its source, and it now says so instead of halving itself.
     """
@@ -134,8 +134,8 @@ def compute_dtype_factor(source_dtype: str, target_dtype: str) -> float:
         Multiplier (e.g., 2.0 for float16→float32)
     """
     # The historical widths for an ABSENT operand are preserved exactly (source 2,
-    # target 4) so no plan that works today moves; only an unrecognised NAME — the
-    # defect Apple silicon flagged in b945e040 — now refuses instead of silently returning 2.0.
+    # target 4) so no plan that works today moves; only an unrecognised NAME - the
+    # defect Apple silicon flagged in b945e040 - now refuses instead of silently returning 2.0.
     source_bytes = 2 if source_dtype is None else _bytes_of(source_dtype, "source")
     target_bytes = 4 if target_dtype is None else _bytes_of(target_dtype, "target")
     return target_bytes / source_bytes

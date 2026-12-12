@@ -2,7 +2,7 @@
 
 granite-speech-3.3-8b, compiled, on a 16 GB card (2026-10-04): Prism maps the 8B language
 model to `zero3:cuda:0`, and on the compiled engine every weight of such a component is
-pinned on the host — the token embedding the audio-LLM flow reads by name included. The
+pinned on the host - the token embedding the audio-LLM flow reads by name included. The
 flow built the index of each decoded token on the card and looked it up in the host table:
 
     Expected all tensors to be on the same device, but got index is on cuda:0, different
@@ -211,7 +211,7 @@ def test_the_lm_session_embeds_a_card_token_from_a_host_table():
 def test_a_session_without_a_kv_cache_grows_its_context_where_the_context_lives():
     """The O(n) path: prefill left the accumulated context on the table's device (the host);
     a token decoded on the card is looked up in the host table and its row joins that
-    context — neither the lookup nor the cat meets two devices."""
+    context - neither the lookup nor the cat meets two devices."""
     table = _table(device=HOST)
     ran = []
     session = types.SimpleNamespace(
@@ -263,6 +263,6 @@ def test_no_compiled_flow_looks_rows_up_outside_the_brick():
                       for line in _embedding_calls(path.read_text())]
     assert scanned >= 15, f"mis-globbed: {scanned} flow modules under {_FLOWS}"
     assert not offenders, (
-        "a flow looks rows up in a table by itself — under a host placement of that table "
+        "a flow looks rows up in a table by itself - under a host placement of that table "
         "the index and the table sit on two devices. Use core/flow/table_gather.gather_rows: "
         + ", ".join(offenders))

@@ -46,8 +46,8 @@ class DNR(RuntimeError):
     """Does-Not-Run capability verdict: this backend cannot serve this
     row on the V100 rig (arch missing at the era pin, sm_80+-only
     dependency, bf16-only stack, no runtime serves the family). A DNR
-    cell is a first-class recorded result — the capability axis of the
-    public matrix — never a silent skip."""
+    cell is a first-class recorded result - the capability axis of the
+    public matrix - never a silent skip."""
 
 
 def _gpu_env(gpu: int | None) -> dict:
@@ -66,7 +66,7 @@ def gpu_guard(gpu: int, wait_s: float = 0.0) -> None:
     """Refuse to run while ANY compute app holds a GPU (exclusive-
     machine fairness). wait_s>0 grants a grace window first: the
     previous cell's daemon can take tens of seconds to free 60+GB
-    (memory-manager device syncs) — between OUR OWN cells we wait for
+    (memory-manager device syncs) - between OUR OWN cells we wait for
     the drain instead of aborting the row (three refusal-races on
     2026-08-08 motivated this)."""
     t0 = time.perf_counter()
@@ -129,7 +129,7 @@ def wait_for(probe, timeout_s: float, label: str,
     while time.perf_counter() - t0 < timeout_s:
         if proc is not None and proc.poll() is not None:
             raise RuntimeError(
-                f"{label}: server process died (rc={proc.returncode}) — "
+                f"{label}: server process died (rc={proc.returncode}) - "
                 f"see its cell log")
         try:
             if probe():
@@ -189,13 +189,13 @@ def cell_ollama(row: dict, gpu: int | None, n: int) -> dict:
     #   gguf:        local f16 GGUF -> `ollama create` (LLM rows)
     #   ollama_pull: official library tag -> `ollama pull` (rows whose
     #                GGUF-import path is documented-broken at the pin,
-    #                e.g. qwen3vlmoe — their packaging is their best
+    #                e.g. qwen3vlmoe - their packaging is their best
     #                weapon; the tag's precision is recorded).
     pull_tag = row.get("ollama_pull")
     tag = pull_tag or f"{row['id']}-f16"
     gguf = None
     if not pull_tag:
-        # The GGUF is named per-row in rows.yml — a bare glob would
+        # The GGUF is named per-row in rows.yml - a bare glob would
         # silently serve the wrong checkpoint once a second row's
         # GGUF lands.
         gguf = GGUF / row["gguf"]
@@ -219,7 +219,7 @@ def cell_ollama(row: dict, gpu: int | None, n: int) -> dict:
                                text=True, timeout=7200)
             except subprocess.CalledProcessError as e:
                 err = (e.stderr or e.stdout or "").strip()[-400:]
-                # Capability failures only — a network hiccup is an
+                # Capability failures only - a network hiccup is an
                 # error to retry, never a DNR verdict.
                 if ("unsupported" in err.lower()
                         or "requires ollama" in err.lower()
@@ -285,13 +285,13 @@ def _neurobrix_daemon(row: dict, gpu: int | None, triton: bool,
                       hardware: str, log_dir: Path):
     """Start the warm daemon for a row; return (proc, client,
     cold_start_s). Row-level env pins (e.g. NBX_FORCE_RAND_SEED for
-    voice rows) ride the daemon environment — closure-config doctrine.
+    voice rows) ride the daemon environment - closure-config doctrine.
 
     gpu=int → PINNED config: one visible GPU + the matching single-GPU
-    hardware profile (battery closure-config pattern — the plan is
+    hardware profile (battery closure-config pattern - the plan is
     solved for the ONE visible device, never the physical rig).
     gpu=None → MACHINE config: the whole rig visible, NO --hardware
-    (autodetect fingerprints the real machine) — Prism places freely.
+    (autodetect fingerprints the real machine) - Prism places freely.
     """
     from neurobrix.serving.client import DaemonClient
     env = {**os.environ, **_gpu_env(gpu),
@@ -441,7 +441,7 @@ def cell_neurobrix(row: dict, gpu: int, n: int, triton: bool,
         def one() -> dict:
             # Streamed RPC: per-token events from the daemon's decode loop.
             # TTFT = client wall at the first token event; decode rate =
-            # (n-1)/(t_last-t0-ttft) — the exact formula of the vLLM cell,
+            # (n-1)/(t_last-t0-ttft) - the exact formula of the vLLM cell,
             # so the columns stay methodologically symmetric.
             t0 = time.perf_counter()
             ttft = None
@@ -460,7 +460,7 @@ def cell_neurobrix(row: dict, gpu: int, n: int, triton: bool,
             wall_s = time.perf_counter() - t0
             # Exact daemon count when the final payload carries it (llm
             # flow); otherwise the per-token stream events ARE the exact
-            # count — one event per sampled token at the generator site
+            # count - one event per sampled token at the generator site
             # (vlm flow's final payload has no token count).
             n_tok = final.get("tokens") or n_events or None
             text = final.get("text") or ""
@@ -501,12 +501,12 @@ def cell_subprocess_venv(row: dict, gpu: int | None, n: int, script: str,
 
     The cell script receives the row as JSON on argv and MUST print a
     single JSON object on its last stdout line:
-    {cold_start_s, requests: [...]} — same shape as in-process cells.
+    {cold_start_s, requests: [...]} - same shape as in-process cells.
     Media artifacts go under the R29 tree; shas inside the JSON.
     """
     if not python_bin.exists():
         raise FileNotFoundError(
-            f"pinned venv python missing: {python_bin} — install per "
+            f"pinned venv python missing: {python_bin} - install per "
             f"benchmarks/config/backends.yml before running this column")
     media_dir = (_atelier.root("campaigns") /
                  f"bench_reference_{log_dir.name}" / row["id"])
@@ -532,7 +532,7 @@ def cell_diffusers(row: dict, gpu: int | None, n: int,
     # Per-row venv override (`diffusers_venv`), same mechanism as the
     # upscaler stacks: a pipeline class absent from the era pin runs in
     # its own dated venv, recorded by the cell's pins block
-    # (sana_video / diffusers036 is the first user — R16 2026-09-01).
+    # (sana_video / diffusers036 is the first user - R16 2026-09-01).
     venv = row.get("diffusers_venv")
     python_bin = (_atelier.root("venvs") / venv / "bin" / "python"
                   if venv else DIFFUSERS_BIN / "python")
@@ -548,7 +548,7 @@ def cell_vendor(row: dict, gpu: int | None, n: int,
     # Vendor competitor: the model's official HF code, pinned. STT
     # (whisper) runs on the vllm073 stack (torch 2.5.1+cu121,
     # transformers 4.49.0); omni voice runs in the dedicated
-    # minicpmo_vendor venv (transformers 4.51.0 + minicpmo-utils —
+    # minicpmo_vendor venv (transformers 4.51.0 + minicpmo-utils -
     # pins + sources in backends.yml vendor_transformers block).
     python_bin = (MINICPMO_BIN / "python"
                   if row["metric_class"] == "omni"
@@ -560,7 +560,7 @@ def cell_vendor(row: dict, gpu: int | None, n: int,
 def cell_vendor_upscaler(row: dict, gpu: int | None, n: int,
                          log_dir: Path) -> dict:
     # Upscaler competitor: the model's vendor/reference stack in the
-    # row's pinned venv (`upscaler_venv` — basicsr version conflicts
+    # row's pinned venv (`upscaler_venv` - basicsr version conflicts
     # force per-stack venvs, S3 R16 synthesis). HF snapshots ride the
     # NAS per the S3 disk policy.
     python_bin = (_atelier.root("venvs") / row["upscaler_venv"]
@@ -629,7 +629,7 @@ def main() -> int:
                     help="KEY=VALUE applied AFTER the row's env pins (a "
                          "campaign weapon or its removal, e.g. "
                          "NBX_STEP_CACHE_THRESHOLD=). Recorded in the "
-                         "artifact as env_overrides — never silent.")
+                         "artifact as env_overrides - never silent.")
     ap.add_argument("--force", action="store_true",
                     help="re-run cells whose result JSON is already ok")
     args = ap.parse_args()
@@ -663,7 +663,7 @@ def main() -> int:
 
     # Declarative DNR columns: sourced era-pin impossibilities recorded
     # as first-class cells without launching anything (the runtime DNR
-    # class — the cell tried and failed — is preferred when an attempt
+    # class - the cell tried and failed - is preferred when an attempt
     # is meaningful; declarative is for arch-absent-at-pin facts).
     for col, evidence in (row.get("dnr_columns") or {}).items():
         for cfg in configs:

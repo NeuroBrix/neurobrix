@@ -3,7 +3,7 @@ outside it at its first frame, by name, before any work (Studio request 7;
 supervisor queue item 3, 2026-10-11).
 
 Before: `PROTOCOL_VERSION` was stamped on every response, but a request carried
-no version and the daemon checked none — a client of another shape was served
+no version and the daemon checked none - a client of another shape was served
 and read answers it could not parse.
 
 A real ServingDaemon on a real Unix socket with the fake engine of

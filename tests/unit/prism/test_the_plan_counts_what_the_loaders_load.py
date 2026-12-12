@@ -1,5 +1,5 @@
 """Prism sizes a component on the set the loaders load: the weights the graph
-consumes PLUS every non-block weight (embedding, head, norms — read by the
+consumes PLUS every non-block weight (embedding, head, norms - read by the
 flows outside the graph). Counting the consumed set alone under-estimated,
 the direction the estimator's own docstring calls unsafe (review, 2026-09-13).
 

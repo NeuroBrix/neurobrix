@@ -1,4 +1,4 @@
-"""Component Placement Execution Strategy — triton path (NBXTensor, zero torch).
+"""Component Placement Execution Strategy - triton path (NBXTensor, zero torch).
 
 Behavioural duplicate of pytorch/strategies/component_placement.py, rebased on
 TritonStrategy. Whole components are distributed across GPUs; activations

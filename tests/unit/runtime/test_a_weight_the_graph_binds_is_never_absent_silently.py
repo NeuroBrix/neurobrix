@@ -17,7 +17,7 @@ The three absences, each refused naming the component, the key and the shard pat
 
   1. a shard the index lists, absent on disk;
   2. a key the index places in a shard whose header lacks it;
-  3. a key the graph binds that the index lacks — at the loader when the load is asked for it,
+  3. a key the graph binds that the index lacks - at the loader when the load is asked for it,
      and at the WEIGHT BIND of both sequences, where a flow-injected weight (a tied head) and the
      trailing-suffix resolution have had their chance.
 
@@ -98,7 +98,7 @@ def _shard(root: Path, name="shard_000.safetensors") -> Path:
 
 # ---------------------------------------------------------------------------------------------
 # The Triton loader. Its pre-flight runs before any device is touched, so a refusal is provable
-# on a CPU; a complete container passes it and reaches the device — the first thing after it.
+# on a CPU; a complete container passes it and reaches the device - the first thing after it.
 # ---------------------------------------------------------------------------------------------
 
 class _ReachedTheDevice(Exception):
@@ -169,7 +169,7 @@ def test_triton_a_key_asked_for_that_the_index_lacks_is_refused(tmp_path, monkey
 
 def test_triton_a_filtered_load_checks_only_what_it_asks_for(tmp_path, monkeypatch):
     # The consumed-weight filter: a shard holding only weights the load does not ask for may be
-    # absent without a refusal (nothing will read them) — the door is about what is READ.
+    # absent without a refusal (nothing will read them) - the door is about what is READ.
     root = _container(tmp_path)
     _shard(root, "shard_001.safetensors").unlink()
     _triton_passes(root, monkeypatch, only={"post_quant_conv.weight", "post_quant_conv.bias"})
@@ -268,7 +268,7 @@ def test_compiled_a_key_asked_for_that_the_index_lacks_is_refused(tmp_path):
 
 
 def test_compiled_a_key_the_load_did_not_deliver_is_refused(tmp_path, monkeypatch):
-    # The post-load door: the pre-flight read the headers, the load reads the files again — a
+    # The post-load door: the pre-flight read the headers, the load reads the files again - a
     # file replaced in between delivers less than the index says (the Allegro race).
     from neurobrix.pytorch.core.io.weight_loader import WeightLoader
     root = _container(tmp_path)
@@ -366,7 +366,7 @@ def test_triton_bind_refuses_a_weight_the_graph_binds_and_nothing_fills(monkeypa
 
 def test_compiled_bind_refuses_before_its_defaults_fill_a_missing_norm():
     # The compiled bind fills an empty `.norm.` slot with ones/zeros. A norm weight the container
-    # lacks must be refused BEFORE that, as --triton refuses it (it has no such default) — R30.
+    # lacks must be refused BEFORE that, as --triton refuses it (it has no such default) - R30.
     torch = _torch()
     from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
     dag = _dag()

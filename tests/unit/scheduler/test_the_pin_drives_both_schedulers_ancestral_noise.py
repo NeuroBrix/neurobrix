@@ -2,7 +2,7 @@
 BOTH engines: under it the Euler ancestral schedulers of the compiled and the Triton engine add the SAME noise at a
 step, so a pinned cross-engine drift past the first stochastic step compares kernels, not two noise streams. The Mac,
 2026-10-25 02:43: the pinned 2-step drift of Allegro-TI2V parted exactly at the transformer's second-step input
-(-413 700 vs -455 092) — the Triton scheduler drew from the pin, the compiled one from the run stream.
+(-413 700 vs -455 092) - the Triton scheduler drew from the pin, the compiled one from the run stream.
 
 What this test would do if the code were wrong: with the compiled scheduler ignoring the pin (the behaviour before),
 its noise differs from the pinned draw and the first assertion fails. Injection seen red on 2026-10-25, restored green.

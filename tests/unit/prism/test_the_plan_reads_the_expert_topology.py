@@ -3,13 +3,13 @@
 The plan priced a 30B-A3B model on a 32 GB card as 57 GB dense and streamed it whole per token,
 although each routed layer reads 8 of its 128 experts. Sparsity is a dimension of the plan: the
 topology (experts, top_k, shared experts, bytes per expert) is read from the graph as the engines
-execute it — the declared-MoE fusion's `custom::moe_fused` ops — and the routed working set is
+execute it - the declared-MoE fusion's `custom::moe_fused` ops - and the routed working set is
 stated beside the plan's figures, never read to place (`pytorch/prism/expert_topology.py`).
 
 Two parts:
 
 * the catalogue's routed containers, read from the shared cache (read-only), each component's
-  topology asserted against the VENDOR's config.json — the snapshot when this machine has one,
+  topology asserted against the VENDOR's config.json - the snapshot when this machine has one,
   else the values copied from the vendor's repository with its URL. A value the reader got wrong
   (an expert's bytes, its top_k, its layer count, its shared expert) turns a row red;
 * the pricing law on synthetic topologies, no container needed.

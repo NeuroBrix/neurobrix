@@ -1,5 +1,5 @@
 """A tiled spatial extent is snapped down onto the vendor profile's lattice before the kernels
-see it — the ladder's other half.
+see it - the ladder's other half.
 
 Measured 2026-09-21 (nbx/campaigns/2026_09_21_tile_align/ALIGN.md): real-esrgan-x8 at 1024² on
 the 8192 rung computed a tile of 457, odd at every scale, and ran 717.9 s under static kernel
@@ -11,7 +11,7 @@ planning process's active profile (stage B P3): the process profile is made to r
 What would this file do if the code were wrong? A lattice ignored, or read from the process's
 profile → the first cell reads 457 or raises and fails; a lattice applied where the profile declares none → the second fails; the
 measurement override not winning → the third fails; a rounding UP (including a tile below the unit
-raised to it — the solver's own cell is test_a_tile_below_the_lattice_keeps_its_size.py) → the fourth fails;
+raised to it - the solver's own cell is test_a_tile_below_the_lattice_keeps_its_size.py) → the fourth fails;
 two devices declaring different units planned as one lattice → the fifth fails.
 """
 from __future__ import annotations
@@ -50,10 +50,10 @@ def _lattice(monkeypatch, *vendor_docs):
 
 
 def _snap(v, unit):
-    # The solver's rule (2026-09-27): DOWN onto the unit; a tile sized below one unit keeps its size —
+    # The solver's rule (2026-09-27): DOWN onto the unit; a tile sized below one unit keeps its size -
     # rounding it up to the unit put CogVideoX's VAE over its tile budget and on the host. This helper
     # mirrors the rule; the solver itself is exercised in test_a_tile_below_the_lattice_keeps_its_size.py
-    # (this file tested only its own copy of the rule — vacuous-gates register).
+    # (this file tested only its own copy of the rule - vacuous-gates register).
     return (v // unit) * unit if unit > 1 and v >= unit else v
 
 
@@ -90,6 +90,6 @@ def test_devices_that_disagree_on_the_unit_are_refused(monkeypatch):
 
 
 def test_a_profile_with_no_device_tiles_on_no_lattice(monkeypatch):
-    """A CPU plan's profile has no device: it declares no unit, 0 — never a refusal."""
+    """A CPU plan's profile has no device: it declares no unit, 0 - never a refusal."""
     monkeypatch.delenv("NBX_PRISM_TILE_ALIGN", raising=False)
     assert _lattice(monkeypatch)._tile_extent_lattice() == 0

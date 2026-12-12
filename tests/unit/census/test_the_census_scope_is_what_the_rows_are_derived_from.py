@@ -1,6 +1,6 @@
 """`derived_census.py table --only-moved` derives again only the models whose rows could move: each model's input
-record (`census_table.replace_inputs`) holds what its rows were derived FROM — every plan, every unit of code the
-derivation executed, every file it read — and a model is kept only when all of them are this tree's
+record (`census_table.replace_inputs`) holds what its rows were derived FROM - every plan, every unit of code the
+derivation executed, every file it read - and a model is kept only when all of them are this tree's
 (tools/census_inputs.py).
 Injections: a measured function's body edited -> moved, named; an unexecuted function edited -> kept; a module
 constant edited -> moved; a read file edited -> moved; a plan digest that differs -> the model derived again,
@@ -95,7 +95,7 @@ def test_the_librarys_executed_code_is_an_input_and_moves(tmp_path, a_communicat
 
 def test_a_record_taken_under_other_roots_is_derived_again():
     """A record taken before the library joined the roots holds no library unit: nothing in it can move when the
-    library changes, so it is derived again by name — never kept as unchanged."""
+    library changes, so it is derived again by name - never kept as unchanged."""
     import derived_census as DC
     rec = {"container": "c", "jobs": {}, "units": {}, "files": {}, "roots": ["src", "tools"]}
     assert DC._moved("m", None, rec, "c", []) == (
@@ -184,5 +184,5 @@ def test_only_moved_keeps_what_did_not_move_and_derives_a_moved_plan(tmp_path):
     rec["jobs"][jid] = "0" * 16
     rec_path.write_text(json.dumps(rec, sort_keys=True) + "\n")
     out = _table(tmp_path, "--only-moved")
-    assert f"[derived scope] {MODEL}: derived again — plan {jid.rsplit('|', 1)[0]} moved" in out, out[-2000:]
+    assert f"[derived scope] {MODEL}: derived again - plan {jid.rsplit('|', 1)[0]} moved" in out, out[-2000:]
     assert "row(s) written" in out

@@ -1,5 +1,5 @@
 """A value parked on the host leaves the DEVICE before the next piece runs: nothing of `_run_pieces` keeps its device
-tensor bound while that piece computes — not the previous piece's result dict, not its feed. HAT-S at 2048 px on a
+tensor bound while that piece computes - not the previous piece's result dict, not its feed. HAT-S at 2048 px on a
 16 GB V100 (2026-10-22): piece 1 held piece 0's 4 096 MB attention mask and two 2 304 MB maps the plan had parked,
 through the previous piece's `out` still bound, and OOMed at its first copy.
 

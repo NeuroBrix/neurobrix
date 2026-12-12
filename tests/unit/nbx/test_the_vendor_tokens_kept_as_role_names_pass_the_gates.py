@@ -4,9 +4,9 @@ Nineteen tokens of the catalogue already spell their role the way NeuroTax would
 `logit_scale`, `kv`, `pre_norm`, ...): the registry maps each to itself. The supervisor accepted
 them (2026-10-04 01:57) PROVIDED each passes the gates, proven here:
 
-* fixed point — the parser returns the token unchanged, strict and permissive, and with an index
+* fixed point - the parser returns the token unchanged, strict and permissive, and with an index
   glued to it;
-* collision — the registry keys that land on the token are exactly the spellings of that one role
+* collision - the registry keys that land on the token are exactly the spellings of that one role
   (pinned below): a later entry that maps a token of another meaning onto it goes red here. Over
   the 49 containers the rename makes no two keys of a component collide (the census gate of
   2026-10-04, the container build's rename dry run: 0 collisions, 0 refused).

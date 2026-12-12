@@ -49,7 +49,7 @@ from neurobrix.pytorch.prism.memory_budget import rung_down_mb
 MB = 1024 * 1024
 # The engine's own door, not a literal: this file carried the Dell's absolute
 # path (~/...) and its two unguarded cells failed on the first Apple
-# run with FileNotFoundError — and, worse, the no-extents cell failed for the
+# run with FileNotFoundError - and, worse, the no-extents cell failed for the
 # WRONG reason (an unreadable container returns None before the extents guard
 # can raise). `core.paths.cache_dir()` is the door 7f340b02 built for exactly
 # this; an absent container is the suite's one named skip, `installed_container`.
@@ -82,7 +82,7 @@ def test_the_esrgan_case_is_now_sized():
     """The case that has refused four times tonight."""
     spec = _size()
     assert spec is not None, (
-        "the rung still refuses real-esrgan-x8 at 1024x1024 — the request goes to "
+        "the rung still refuses real-esrgan-x8 at 1024x1024 - the request goes to "
         "the host instead of being cut into pieces it fits in")
     assert spec["scale_factor"] == 8, spec
     assert spec["tile_size"] > 0 and spec["overlap"] > 0, spec
@@ -92,7 +92,7 @@ def test_the_esrgan_case_is_now_sized():
 
 
 def test_the_scale_comes_from_the_graph_when_the_config_is_silent():
-    """And the config really is silent — checked, not assumed."""
+    """And the config really is silent - checked, not assumed."""
     pj = installed_container(MODEL) / "components" / "model" / "profile.json"
     prof = json.load(open(pj))
     assert not (prof.get("config") or {}).get("upscale"), (

@@ -74,7 +74,7 @@ def test_shard_map_still_travels_when_present():
 
 def test_the_loader_owns_the_loaded_flag_not_its_callers():
     """A caller that forgets to set `_weights_loaded` used to leave a fully
-    loaded executor marked unloaded — and the next call loaded it again."""
+    loaded executor marked unloaded - and the next call loaded it again."""
     import inspect
     from neurobrix.core.runtime.graph_executor import GraphExecutor
     src = inspect.getsource(GraphExecutor.load_weights)

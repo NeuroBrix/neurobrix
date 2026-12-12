@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The request a tool runs a model at, DERIVED from the current container's build — one place.
+"""The request a tool runs a model at, DERIVED from the current container's build - one place.
 
 Two tools must ask a model for the SAME request: the regression matrix, whose cells are the
 verification, and the certification census, whose keys are what the verification is served
@@ -8,36 +8,36 @@ from. On 2026-09-28 they did not. Sana_1600M_1024px_MultiLing was rebuilt (its b
 (768x1024) while the matrix derived 704x1088 from the new one. 72 keys were certified for a
 request the verification never makes, and the zero-miss verification met 42 uncertified keys.
 The rule (supervisor, 2026-09-28, restating the owner): after any rebuild, a model's census is
-re-run on the NEW container at the request derived from the new build — never a stale table.
+re-run on the NEW container at the request derived from the new build - never a stale table.
 
 So the derivation lives here and both tools import it:
 
-* `off_trace_size(model, family)` — for an image or video request, the container's own size
+* `off_trace_size(model, family)` - for an image or video request, the container's own size
   (`resolution.container_size`, the executor's and the plan's one authority) scaled by the
   family's `confirmation.size_fraction`, then the height taken to three quarters, on the family's
   lattice (64 pixels for an image, 32 for a video): a smaller, non-square request away from the
   build, the one class that catches a swapped or frozen spatial axis. None for the families whose judged request is already away
   from its build extents (a prompt is not 23 tokens, a clip is not the build clip).
-* `derived_request(model, family)` — the family's judged request (`precision_zoo_campaign.
+* `derived_request(model, family)` - the family's judged request (`precision_zoo_campaign.
   request_args`: its calibration section, its media, its bound) with the family's `confirmation:`
   values (the owner's method, 2026-09-28: the smallest request that still judges), at that size.
-* `model_confirmation(family, topology)` — those values for ONE model: the family's, with the
+* `model_confirmation(family, topology)` - those values for ONE model: the family's, with the
   container's own (`extracted_values["_global"]["confirmation"]`, written by the build from the
   registry with its source) over them. The supervisor, 2026-10-04 00:33: a model is judged at the
-  smallest request where the vendor's own pipeline gives a correct output — Allegro's vendor is
+  smallest request where the vendor's own pipeline gives a correct output - Allegro's vendor is
   blank at the video family's 4 steps and recognisable at 10. The model carries its value; no
   model is named here.
-* `gate_request(model, family)` — the request a GATE cell runs (the validation regime, Hocine Benkelaya 2026-10-13 14:20,
+* `gate_request(model, family)` - the request a GATE cell runs (the validation regime, Hocine Benkelaya 2026-10-13 14:20,
   rule 2): the derived request with the model's gate values (`model_gate`: the container's own
-  `extracted_values["_global"]["gate"]`, written by the build from the registry with its source) over it —
+  `extracted_values["_global"]["gate"]`, written by the build from the registry with its source) over it -
   the fewest steps, frames and pixels that still exercise the path, a gate run lasting at most ten minutes.
   A gate proves rc 0, zero certified miss and the arms' agreement; quality is judged once per model and branch at
   the derived (judging) request, recorded in docs/reference/judgments.jsonl. A model whose container states no
   gate value is gated at its judging request.
-* `requested_size(request)` — the (height, width) a request asks for, as the CLI reads it.
+* `requested_size(request)` - the (height, width) a request asks for, as the CLI reads it.
 
-The container is read through `core.paths.cache_dir()` at call time — the same door the engine
-run reads — so a derivation and the run it describes can never look at two different caches.
+The container is read through `core.paths.cache_dir()` at call time - the same door the engine
+run reads - so a derivation and the run it describes can never look at two different caches.
 
 Writing a request table (for a tool that takes one, e.g. `certified_census.py --requests-json`)
 from the containers as they are NOW:
@@ -60,13 +60,13 @@ import precision_zoo_campaign as Z  # noqa: E402  the judged request (request_ar
 
 #: The spatial lattice an off-build size is taken on, per family whose request names a size.
 LATTICE = {"image": 64, "video": 32}
-#: The request flags that carry a spatial size — what a request table must agree on.
+#: The request flags that carry a spatial size - what a request table must agree on.
 SIZE_FLAGS = ("--height", "--width")
 
 
 def confirmation(family: str) -> dict:
     """The family's `confirmation:` section (config/families/<family>.yml): the smallest request that
-    still judges a model of the family — the owner's method, 2026-09-28: a matrix or gate cell
+    still judges a model of the family - the owner's method, 2026-09-28: a matrix or gate cell
     CONFIRMS a certified model, it does not render for quality ({} when the family's own stimulus
     already is that). Data, so the values are changed in the YAML, never here."""
     from neurobrix.core.config import get_family_config
@@ -82,14 +82,14 @@ def container_topology(model: str) -> dict:
     from neurobrix.core.paths import cache_dir
     path = cache_dir() / model / "topology.json"
     if not path.exists():
-        raise FileNotFoundError(f"{model}: no container at {path.parent} — a request is derived from the "
+        raise FileNotFoundError(f"{model}: no container at {path.parent} - a request is derived from the "
                                 f"container the run will read")
     return json.loads(path.read_text())
 
 
 def model_confirmation(family: str, topology: dict) -> dict:
     """The confirmation values of ONE model: the family's section, with the container's own values
-    (extracted_values["_global"]["confirmation"]) over them — the model carries its value, the
+    (extracted_values["_global"]["confirmation"]) over them - the model carries its value, the
     family's is kept for every key the container does not declare, and for a container that
     declares none. A container key the family's section does not name is refused by name: a request
     value is first named in the family's YAML (a typo here would otherwise reach the run as a flag)."""
@@ -104,7 +104,7 @@ def model_confirmation(family: str, topology: dict) -> dict:
     unknown = sorted(set(values) - set(fam))
     if unknown:
         raise ValueError(f"the container's _global.confirmation names {unknown}: the {family} family's "
-                         f"confirmation section knows {sorted(fam)} (config/families/{family}.yml) — a "
+                         f"confirmation section knows {sorted(fam)} (config/families/{family}.yml) - a "
                          f"request value is named there first")
     return {**fam, **values}
 
@@ -135,7 +135,7 @@ def model_gate(family: str, topology: dict) -> dict:
 
 
 def gate_request(model: str, family: Optional[str] = None) -> list:
-    """The request a gate cell runs: the derived (judging) request with the model's gate values over it — the
+    """The request a gate cell runs: the derived (judging) request with the model's gate values over it - the
     model's floor (rule 2 of the validation regime). The derived request when the container states none."""
     family = family or Z.family_of(model)
     req = derived_request(model, family)
@@ -146,7 +146,7 @@ def gate_request(model: str, family: Optional[str] = None) -> list:
     size = (values.get("height"), values.get("width"))
     if any(v is not None for v in size):
         if not all(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in size):
-            raise ValueError(f"{model}: the container's gate states height {size[0]!r} and width {size[1]!r} — a "
+            raise ValueError(f"{model}: the container's gate states height {size[0]!r} and width {size[1]!r} - a "
                              "gate size names both, as positive integers")
         req = _with_flags(req, {"height": size[0], "width": size[1]})
     return req
@@ -155,7 +155,7 @@ def gate_request(model: str, family: Optional[str] = None) -> list:
 def off_build_size(model: str, family: str) -> Optional[Tuple[int, int]]:
     """(height, width) for an image or video request: the container's own size scaled by the
     family's `confirmation.size_fraction`, then the height at three quarters, both on the family's
-    lattice — a smaller, NON-SQUARE request away from the build, the one class that catches a
+    lattice - a smaller, NON-SQUARE request away from the build, the one class that catches a
     swapped or frozen spatial axis, at the cost of a confirmation. Never the built size itself.
     None for the families whose judged request is already away from the build, or when the
     container states no size (said in the row)."""
@@ -194,7 +194,7 @@ def inside_envelope(size: Tuple[int, int], topology: dict) -> Tuple[int, int]:
     build from the registry with its citation): `min`, the smallest size the vendor states the
     model supports, or None when it states none (the supervisor, 2026-09-29 15:20, reading (b)).
     A half size under that minimum judged nothing (CogVideoX at 160x352: flat orange; Wan2.2-I2V
-    at 32x32: colour fields), so the confirmation moves up to it; inside, the half size is kept —
+    at 32x32: colour fields), so the confirmation moves up to it; inside, the half size is kept -
     its keys and its judged results with it. Compared by pixel count, whatever the orientation.
     A container without the value keeps the half size."""
     env = ((topology.get("extracted_values") or {}).get("_global") or {}).get("envelope") or {}
@@ -217,9 +217,9 @@ def _with_flags(req: list, flags: dict) -> list:
 
 
 def derived_request(model: str, family: Optional[str] = None) -> list:
-    """The request a model is run at — the matrix's confirmation cell and the census that must cover
+    """The request a model is run at - the matrix's confirmation cell and the census that must cover
     it: the family's own judged request with the model's confirmation values (the family's
-    `confirmation:` section, the container's own over it — `model_confirmation`), at the
+    `confirmation:` section, the container's own over it - `model_confirmation`), at the
     confirmation size (no size flag for a family that has none)."""
     family = family or Z.family_of(model)
     values = model_confirmation(family, container_topology(model))
@@ -228,11 +228,11 @@ def derived_request(model: str, family: Optional[str] = None) -> list:
                       {k: v for k, v in values.items() if k not in ("size_fraction", "height", "width") and v is not None})
     own = (values.get("height"), values.get("width"))
     if any(v is not None for v in own):
-        # THE MODEL'S OWN JUDGING SIZE (registry, with its source): the vendor renders only there —
-        # mochi-1-preview at 480x848 (2026-10-13) — so it replaces the off-build size; its frame
+        # THE MODEL'S OWN JUDGING SIZE (registry, with its source): the vendor renders only there -
+        # mochi-1-preview at 480x848 (2026-10-13) - so it replaces the off-build size; its frame
         # count (or step count) is what keeps the request away from the build. Half a size is refused.
         if not all(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in own):
-            raise ValueError(f"{model}: the container's confirmation states height {own[0]!r} and width {own[1]!r} — "
+            raise ValueError(f"{model}: the container's confirmation states height {own[0]!r} and width {own[1]!r} - "
                              "a judging size names both, as positive integers")
         return req + ["--height", str(own[0]), "--width", str(own[1])]
     size = off_build_size(model, family)
@@ -242,7 +242,7 @@ def derived_request(model: str, family: Optional[str] = None) -> list:
 
 
 def requested_size(request: list) -> Optional[Tuple[Optional[int], Optional[int]]]:
-    """(height, width) a request asks for — the LAST occurrence of each flag, as argparse reads
+    """(height, width) a request asks for - the LAST occurrence of each flag, as argparse reads
     it; a flag the request does not carry is None; None when it carries neither."""
     got = {}
     for i, a in enumerate(request):

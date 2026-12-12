@@ -1,7 +1,7 @@
 """The compiled engine's paged KV cache (state engine step 2, docs/design/state-engine.md §4.3.1).
 
 Mirror of the Triton engine's paged cache with the compiled engine's raw allocation: per layer a K pool and a V pool
-`[num_pages, kv_heads, page_tokens, D]` (torch tensors on the device that layer's attention runs on — a model split
+`[num_pages, kv_heads, page_tokens, D]` (torch tensors on the device that layer's attention runs on - a model split
 across cards keeps each layer's state on its card), one PagePool and one PageTable per sequence (the PyTorch branch's
 own page bookkeeping, neurobrix/pytorch/kv_pages.py: the library's rules, never the library, red line R34).
 The append writes the step's positions into their slots; the attention reads the sequence's pages GATHERED through the
@@ -71,7 +71,7 @@ class PagedKVCache:
                 raise RuntimeError(f"ZERO FALLBACK: the paged KV cache holds {self.batch} sequences mid-request "
                                    f"({self._seq_len} positions), and a step brought {batch}")
             # A new request of another batch (`neurobrix serve`): the cache is empty, so it re-pages for the new batch
-            # — pool, tables and per-layer pools rebuilt as at a first prefill (maintainer 2026-10-21 12:15)
+            # - pool, tables and per-layer pools rebuilt as at a first prefill (maintainer 2026-10-21 12:15)
             for t in self.tables:
                 t.free()
             self.k_pools.clear(); self.v_pools.clear()
@@ -177,7 +177,7 @@ class PagedKVCache:
         for the newest positions and the card's positions shift by the spilled count."""
         if self.host_spill is None:
             raise RuntimeError(f"ZERO FALLBACK: the sequence needs more than the card's {self.card_pages} pages of "
-                               f"{self.page_tokens} positions and this cache has no host spill — past the cache's reach")
+                               f"{self.page_tokens} positions and this cache has no host spill - past the cache's reach")
         if self.batch != 1:
             raise RuntimeError(f"ZERO FALLBACK: the mid-decode spill holds one sequence; this batch has {self.batch}")
         table = self.tables[0]
@@ -213,7 +213,7 @@ class PagedKVCache:
             self._reserve(end, None if real is None else start + int(real))
             if end - self.spilled > len(self.tables[0].pages) * self.page_tokens:
                 raise RuntimeError(f"ZERO FALLBACK: writing up to position {end} with {self.spilled} spilled and the "
-                                   f"card's {self.card_pages} pages of {self.page_tokens} — a prompt past the card's "
+                                   f"card's {self.card_pages} pages of {self.page_tokens} - a prompt past the card's "
                                    f"reach (its chunks would attend over spilled positions)")
         kp, vp = self._layer_pools(layer_idx, k.device)
         tpp = self.page_tokens
@@ -330,7 +330,7 @@ class PagedKVCache:
     def tier_length(self) -> int:
         if self.spilled:
             raise RuntimeError(f"ZERO FALLBACK: the KV host tier reads a sequence whose first {self.spilled} positions "
-                               f"spilled mid-decode — a spilled conversation is not parked")
+                               f"spilled mid-decode - a spilled conversation is not parked")
         return self._seq_len
 
     def _host_rows(self, host, host_pages) -> np.ndarray:

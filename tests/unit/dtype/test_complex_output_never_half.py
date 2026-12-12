@@ -8,7 +8,7 @@ this file::
     torch.complex(fp16, fp16)       -> complex32   (the trap)
     exp / angle / irfft(complex32)  -> RAISE ("not implemented for 'ComplexHalf'")
 
-The trap is NOT "a half tensor meets a complex tensor" — that promotes
+The trap is NOT "a half tensor meets a complex tensor" - that promotes
 correctly. It is a half tensor meeting a complex value the graph does not
 carry as an input: Kokoro's decoder builds
 
@@ -17,13 +17,13 @@ carry as an input: Kokoro's decoder builds
 where the second operand is the Python scalar ``1j``. Nothing in the op's
 INPUTS says this op produces a complex, so no runtime inspection of the
 arguments can decide it needs protection. The container already answered the
-question, per op, in ``output_dtypes`` — that is the signal the engine reads.
+question, per op, in ``output_dtypes`` - that is the signal the engine reads.
 
 This is why the hardcoded ``{"polar", "view_as_complex"}`` entries in
 AMP_FP32_OPS cannot be completed by adding op names: the survey of the
 cached containers (5 components, 490 complex-touching ops) shows complex
 produced by ``aten::mul``, ``aten::complex``, ``aten::stft`` and
-``aten::_fft_r2c`` as well — and a generic ``mul`` can produce a complex in
+``aten::_fft_r2c`` as well - and a generic ``mul`` can produce a complex in
 any model ever built.
 
 Run: PYTHONPATH=src python -m pytest tests/unit/dtype/test_complex_output_never_half.py
@@ -94,7 +94,7 @@ def test_real_output_op_is_untouched_by_the_complex_guard():
 
 
 # ─────────────────────────────────────────────────────────────────────
-# R30 — the same invariant in the sequential and triton dispatch paths
+# R30 - the same invariant in the sequential and triton dispatch paths
 # ─────────────────────────────────────────────────────────────────────
 
 def test_sequential_dispatch_upcasts_half_at_a_complex_output_op():
@@ -110,7 +110,7 @@ def test_sequential_dispatch_upcasts_half_at_a_complex_output_op():
 
 
 def test_sequential_dispatch_keeps_float64_at_a_complex128_op():
-    """Floor, not leveller — in the sequential path too."""
+    """Floor, not leveller - in the sequential path too."""
     eng = _engine()
     args = eng.amp_cast_inputs("aten::view_as_complex",
                                [torch.ones(4, 2, dtype=torch.float64)],
@@ -133,7 +133,7 @@ def test_vendor_fp32_pin_does_not_retype_a_complex_op():
 
 
 def test_triton_wrap_op_upcasts_half_at_a_complex_output_op():
-    """The Triton branch carries complex too (DType.complex64/complex128 —
+    """The Triton branch carries complex too (DType.complex64/complex128 -
     Wan's RoPE freqs are complex128), so the mirror engine needs the same
     floor. Dtype crosses that boundary as a string: no torch here (R33)."""
     from nbxtensor import DType
@@ -191,12 +191,12 @@ def test_triton_wrap_op_keeps_float64_at_a_complex128_op():
 
 def test_every_dispatch_site_passes_the_op_record():
     """A guard keyed on the container's `output_dtypes` is dead the moment a
-    call site stops passing it — and dead silently, since a missing `attrs`
+    call site stops passing it - and dead silently, since a missing `attrs`
     reads as "not complex" and every test above still passes.
 
     That is the replaced-call-site failure family (the R33 peel blinding the
     decode replay; the fusion proxy blinding the per-op recorder): the watcher
-    survives, its seam does not. So the seam itself is pinned here — every
+    survives, its seam does not. So the seam itself is pinned here - every
     `wrap_op` / `amp_cast_inputs` call under src/ names `attrs`.
     """
     import ast
@@ -206,7 +206,7 @@ def test_every_dispatch_site_passes_the_op_record():
     offenders = []
     scanned = calls = 0
     # From __file__, never the CWD: resolved relatively, this gate read ZERO
-    # files from any other directory — a frozen worktree included — and
+    # files from any other directory - a frozen worktree included - and
     # reported green. A gate that cannot say what it read has not run.
     src = pathlib.Path(__file__).resolve().parents[3] / "src" / "neurobrix"
     assert src.is_dir(), f"engine source not found at {src}"
@@ -227,7 +227,7 @@ def test_every_dispatch_site_passes_the_op_record():
     assert not offenders, (
         "a complex-output op reaching these sites would be narrowed to "
         "complex32 with no error:\n  " + "\n  ".join(offenders))
-    # What the gate actually read — without these it passes on an empty sweep.
+    # What the gate actually read - without these it passes on an empty sweep.
     assert scanned > 100, f"only {scanned} source files scanned"
     assert calls >= 5, f"only {calls} watched call sites found"
 
@@ -284,14 +284,14 @@ def test_predicate_fires_on_the_real_containers_if_present():
     ops = json.load(open(g)).get("ops") or {}
     flagged = {uid for uid, op in ops.items() if core(op)}
     # aten.mul::218 is `phase * 1j`: input_dtypes=['float32'] and
-    # output_dtypes=['complex64'] — the op no name list and no argument
+    # output_dtypes=['complex64'] - the op no name list and no argument
     # inspection can reach.
     assert "aten.mul::218" in flagged
     assert all(core(op) is triton(op) for op in ops.values())
 
 
 # ─────────────────────────────────────────────────────────────────────
-# The compiled seam — the only mode where the ComplexHalf crash is real
+# The compiled seam - the only mode where the ComplexHalf crash is real
 # ─────────────────────────────────────────────────────────────────────
 
 def test_compiled_resolver_seam_applies_the_floor():
@@ -314,7 +314,7 @@ def test_compiled_sequence_hands_the_resolver_the_output_dtypes():
     file from its consumer: compiled_sequence.py copies `op_data`'s top-level
     `output_dtypes` into the dict it passes to the resolver. Delete that copy
     and every behavioural test in this file still passes while compiled mode
-    silently loses the floor — the seam has no other witness, so it is pinned
+    silently loses the floor - the seam has no other witness, so it is pinned
     here."""
     import ast
     import pathlib
@@ -334,7 +334,7 @@ def test_compiled_sequence_hands_the_resolver_the_output_dtypes():
     ]
     assert merged, (
         f"{path.name} no longer copies op_data['output_dtypes'] into the attrs "
-        "it hands the op resolver — compiled mode cannot see that an op "
+        "it hands the op resolver - compiled mode cannot see that an op "
         "produces a complex, and narrows its inputs to half with no error")
 
 

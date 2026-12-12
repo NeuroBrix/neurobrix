@@ -1,15 +1,15 @@
 """A snapshot is downloaded once and read in place. Nothing fetches a second copy.
 
 `core/module/audio/output_processor.py` called
-`snac.SNAC.from_pretrained("hubertsiuzdak/snac_24khz")` — a bare hub id, which
+`snac.SNAC.from_pretrained("hubertsiuzdak/snac_24khz")` - a bare hub id, which
 downloads into `~/.cache/huggingface/hub` on every machine that runs it. On
 2026-09-17 that cache held 4.0 G across 25 entries on a local disk that had
 reached 0 MB the same day, and **every one of those models already had its
 snapshot on the NAS**: the 76 MB snac blob was byte-identical
 (sha 4b8164cc…) to `hf_snapshots/snac_24khz/pytorch_model.bin`.
 
-The full R34 remedy — baking the codec into the container so no third-party
-package is imported at runtime — is its own workstream. This stops the duplication.
+The full R34 remedy - baking the codec into the container so no third-party
+package is imported at runtime - is its own workstream. This stops the duplication.
 """
 
 import ast
@@ -71,7 +71,7 @@ def test_snapshot_path_takes_no_default_parameter():
 def test_no_bare_hub_id_is_handed_to_from_pretrained_in_the_audio_path():
     """Scanned over the AST, not the text: this file's own comment quotes the
     removed hub id while explaining it, and a line-based scan reads that as the
-    defect still being present — which happened three times on 2026-09-17."""
+    defect still being present - which happened three times on 2026-09-17."""
     for output_processor in OUTPUT_PROCESSORS:
         tree = ast.parse(output_processor.read_text())
         docstrings = set()

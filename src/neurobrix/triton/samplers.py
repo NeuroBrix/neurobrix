@@ -1,4 +1,4 @@
-"""Triton Sampling Strategies — zero torch dependency.
+"""Triton Sampling Strategies - zero torch dependency.
 
 Ported from core/module/autoregressive/samplers.py.
 All tensor ops use NBXTensor + Triton kernel wrappers from kernels/.
@@ -12,7 +12,7 @@ import nbxtensor as nt
 from nbxtensor import DType, Tensor, outside_nucleus, penalize_repeats
 
 # =============================================================================
-# Config (pure Python — shared with native mode)
+# Config (pure Python - shared with native mode)
 # =============================================================================
 
 
@@ -41,7 +41,7 @@ class SamplerConfig:
 # =============================================================================
 
 class GreedySampler:
-    """Greedy decoding — always select highest probability token."""
+    """Greedy decoding - always select highest probability token."""
 
     def __init__(self, config: Optional[Dict[str, Any]] = None):
         self.config = config or {}
@@ -65,7 +65,7 @@ class TemperatureSampler:
 
 
 class TopKSampler:
-    """Top-K sampling — sample from top k tokens."""
+    """Top-K sampling - sample from top k tokens."""
 
     def __init__(self, config: Dict[str, Any]):
         validated = SamplerConfig.validate(config)
@@ -90,7 +90,7 @@ class TopKSampler:
 
 
 class TopPSampler:
-    """Top-P (Nucleus) sampling — sample from smallest set with cumsum >= p."""
+    """Top-P (Nucleus) sampling - sample from smallest set with cumsum >= p."""
 
     def __init__(self, config: Dict[str, Any]):
         validated = SamplerConfig.validate(config)
@@ -159,7 +159,7 @@ class CombinedSampler:
         sampled. On a 151936-token vocabulary with top_k=20, that is a
         7600x overcharge on the sort, the softmax, the cumulative sum and
         the draw. `multinomial` is the worst of them: it samples by
-        Gumbel-max, so it draws one uniform PER CATEGORY — 151936 random
+        Gumbel-max, so it draws one uniform PER CATEGORY - 151936 random
         numbers to pick one token.
 
         Gathering the candidates first runs the same arithmetic over
@@ -170,7 +170,7 @@ class CombinedSampler:
         Distributionally this is exact. Gumbel-max over the masked full
         vector adds noise to every entry, but the masked ones hold -inf
         and -inf + g is still -inf, so only the k survivors can ever win
-        — both forms are exact Gumbel-max sampling from the same
+        - both forms are exact Gumbel-max sampling from the same
         categorical distribution. What changes is the REALISATION: k
         Gumbels are drawn instead of V, so a seeded run picks a different
         (equally valid) token. Nothing promises RNG realisations are
@@ -231,7 +231,7 @@ class CombinedSampler:
 def sample_next_id(sampler: CombinedSampler, logits: Tensor, context_ids) -> int:
     """One token id from a decode step's logits ([1, S, V] or [1, V]) through `sampler`. The row is read in fp32 once
     whatever the head stored (the TritonGenerator's rule, as vLLM: never computed in half) and copied when it already
-    is fp32 — the penalty scales in place and the logits stay the model's. `context_ids`: host sequence passed directly
+    is fp32 - the penalty scales in place and the logits stay the model's. `context_ids`: host sequence passed directly
     to `penalize_repeats` (no host->device->host round trip; skipped inside the library when penalty == 1.0)."""
     row = logits[:, -1, :] if logits.ndim == 3 else logits
     row = row.to(DType.float32) if row.nbx_dtype != DType.float32 else row.clone()

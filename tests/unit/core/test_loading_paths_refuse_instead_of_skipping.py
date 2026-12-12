@@ -1,7 +1,7 @@
 """A missing key must refuse, never skip a load in silence.
 
-Five strategies read `runtime_package.nbx_path` — a name that exists on no
-package this engine builds — and, finding nothing, skipped the load without a
+Five strategies read `runtime_package.nbx_path` - a name that exists on no
+package this engine builds - and, finding nothing, skipped the load without a
 word. Measured 2026-09-09: the executor's package carries `root_path`, the
 container carries `cache_path`, `nbx_path` neither. The methods were therefore
 no-ops everywhere, and harmless only by the luck that the runtime loads the

@@ -1,4 +1,4 @@
-"""Resolution binning — the vendor's own mapping of a requested size to a trained size, and back.
+"""Resolution binning - the vendor's own mapping of a requested size to a trained size, and back.
 
 A pipeline trained on a fixed table of sizes (diffusers' PixArt and Sana pipelines, `use_resolution_binning`,
 default True) never denoises at the size it is asked for. It classifies the request to the nearest trained
@@ -156,8 +156,8 @@ def restore_fold(shape: Tuple[int, ...], binned: Tuple[int, int]) -> Optional[Tu
     """How a decoder output at the bin is handed to the 2-D restore, or None when it is not one.
 
     The restore acts on the last two axes alone, plane by plane; every earlier axis only names a plane.
-    An image [N, C, H, W] is its own fold; a video — [N, C, T, H, W] as diffusers' VideoProcessor returns
-    it, or any other order of its leading axes — folds those axes into [planes, last leading axis, H, W]
+    An image [N, C, H, W] is its own fold; a video - [N, C, T, H, W] as diffusers' VideoProcessor returns
+    it, or any other order of its leading axes - folds those axes into [planes, last leading axis, H, W]
     without moving a value, which is the vendor's `VideoProcessor.resize_and_crop_tensor` (permute to
     [N*T, C, H, W], the same resize and crop, permute back) frame for frame. An output of fewer than four
     axes, or whose last two extents are not the bin, is not a decoded picture at the bin."""

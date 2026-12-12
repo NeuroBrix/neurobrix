@@ -10,7 +10,7 @@ only with its parsed choice plan (score function, choice bias, group geometry, s
 GLM-4.7-Flash graph fuses all 46 of its routers that way (test_the_choice_score_moe_router_fuses_and_matches_reference).
 The small cluster built here dispatches through an index of the stacked slab, which the choice matcher does not bind:
 it is refused by name, the refusal saying the router selects on choice scores, what marks them, and what could not be
-bound — never fused with the choice scores as weights.
+bound - never fused with the choice scores as weights.
 
 The router is the top-k that reaches the dispatch. The group cluster's own top-k's (top-2 inside each group, the
 group top-k) are part of that router: they are not listed as routers left unfused, at n_group 1 (the group top-k

@@ -1,5 +1,5 @@
 """
-TTS-LLM Flow — Speech Language Model TTS
+TTS-LLM Flow - Speech Language Model TTS
 
 Handles models where a backbone LLM autoregressively generates speech tokens
 using external embedding tables, positional embeddings, conditioning encoders,
@@ -24,7 +24,7 @@ import logging
 log = logging.getLogger(__name__)
 
 
-# Deterministic sampler seed — duplicated identically in triton/flow/tts_llm.py
+# Deterministic sampler seed - duplicated identically in triton/flow/tts_llm.py
 # (_TTS_LLM_SEED) so the two separate code paths draw the SAME speech tokens from
 # the SAME numpy RandomState + algorithm (the openaudio dual_ar discipline). A
 # stochastic TTS (chatterbox t3 temperature sampling) is otherwise non-

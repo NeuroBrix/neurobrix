@@ -2,11 +2,11 @@
 
 Two failures are possible and each is worse than no detector:
 
-  * finding nothing — the census then reports "0 carry the collision" over an
+  * finding nothing - the census then reports "0 carry the collision" over an
     empty set, which is true and says nothing. The tool refuses an empty
     census for that reason; this pins the detector itself.
 
-  * finding everything — the first census run flagged three of TinyLlama's
+  * finding everything - the first census run flagged three of TinyLlama's
     fourteen decode kernels on pairs like `32x1 -> 32x32` with
     `32x1 -> 32x64`. Both expand axis 1, whose source extent is 1, so the
     index contribution is zero in both and one shared expression is correct.

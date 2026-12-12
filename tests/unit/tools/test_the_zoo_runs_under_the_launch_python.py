@@ -3,7 +3,7 @@
 `precision_zoo_campaign.zoo_python()` preferred the rig's `ml/venv` whenever the path existed.
 After the engine moved to its own stack, the regression matrix launched under the engine python
 ran its first cell under the old venv (2026-09-26, torch 2.5.1). What these tests would do on
-the old code on the rig: the first fails — `zoo_python()` answers the legacy path while
+the old code on the rig: the first fails - `zoo_python()` answers the legacy path while
 `NEUROBRIX_PYTHON` names another interpreter.
 """
 import sys

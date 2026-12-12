@@ -1,5 +1,5 @@
 """
-TTS-LLM Flow — Speech Language Model TTS
+TTS-LLM Flow - Speech Language Model TTS
 
 Handles models where a backbone LLM autoregressively generates speech tokens
 using external embedding tables, positional embeddings, conditioning encoders,
@@ -105,12 +105,12 @@ class TTSLLMEngine(ComponentFlowHandler):
         tokenizer = self.ctx.modules.get("tokenizer")
         if tokenizer is None:
             raise RuntimeError("ZERO FALLBACK: TTS model requires tokenizer module.")
-        # Text tokenization — data-driven, scoped via the generation config.
+        # Text tokenization - data-driven, scoped via the generation config.
         # Models whose config declares start_text_token/stop_text_token (chatterbox's
         # t3) reproduce the vendor's EnTokenizer.text_to_tokens + generate() contract:
         # substitute a space marker so spaces survive BPE, then wrap the text with the
         # sot/eot markers. Models without those keys (OpenAudio, ...) keep the standard
-        # encode path untouched — the wrap is NEVER applied unconditionally.
+        # encode path untouched - the wrap is NEVER applied unconditionally.
         sot, eot, space_marker = defaults.get("start_text_token"), defaults.get("stop_text_token"), defaults.get("text_space_marker")
         if sot is not None and eot is not None:
             txt = prompt.replace(" ", space_marker) if space_marker else prompt
@@ -166,7 +166,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         # ── Build conditioning embeddings ──
         # Runs the built cond_enc component (spkr_enc + Perceiver resampler +
         # emotion_adv_fc → cat → [1, 34, 1024]) on the embedded default-voice
-        # conditioning. No hand-rolled perceiver — the graph owns the compute.
+        # conditioning. No hand-rolled perceiver - the graph owns the compute.
         cond_embeds = self._build_conditioning(speaker_emb, speech_emb_w, speech_pos_emb_w, device, dtype).to(dtype=dtype)
         log.debug(f"   [{lm_name}] Conditioning: {cond_embeds.shape}")
         with torch.no_grad():
@@ -174,7 +174,7 @@ class TTSLLMEngine(ComponentFlowHandler):
             text_embeds = gather_rows(text_emb_w, input_ids, device=device, dtype=dtype)
             # CFG uncond text = zero TOKEN embedding + learned POSITION (vendor order:
             # text_emb[1].zero_() THEN += text_pos_emb). So uncond_text = position-only,
-            # NOT all-zeros — used to build the uncond context below.
+            # NOT all-zeros - used to build the uncond context below.
             uncond_text = torch.zeros_like(text_embeds)  # token zeroed
             if text_pos_emb_w is not None:
                 # Learned position embeddings: index by token positions
@@ -212,10 +212,10 @@ class TTSLLMEngine(ComponentFlowHandler):
             return None
         # The backbone's output dtype is the DtypeEngine's decision
         # (its AMP tail can legitimately return fp32 on fp16
-        # hardware) — the flow must not assume it. Match the head
+        # hardware) - the flow must not assume it. Match the head
         # weight to the ACTIVATION at the use site: a no-op cast
         # when both are fp16 (the pre-regression path,
-        # byte-identical), an fp32 upcast otherwise — which is the
+        # byte-identical), an fp32 upcast otherwise - which is the
         # engine's own mm accumulation semantic on this hardware
         # (D-TTSLLM-SPEECHHEAD-DTYPE, 2026-09-01).
         last = out[:, -1:, :]
@@ -257,7 +257,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         ov = self.ctx.variable_resolver.resolved
         max_tokens = decode_bound(max_tokens_of(ov, defaults))
         # CLI sampling overrides (global.*) take precedence over embedded
-        # defaults, mirroring dual_ar / the autoregressive flow — --temperature 0
+        # defaults, mirroring dual_ar / the autoregressive flow - --temperature 0
         # ⇒ deterministic greedy (the cross-mode-reconciling floor; stochastic
         # temp 0.8 is intelligible-but-not-token-identical across engines).
         temp = ov.get("global.temperature", defaults.get("temperature", 0.8))
@@ -265,7 +265,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         min_p = ov.get("global.min_p", defaults.get("min_p", 0.05))
         rep = ov.get("global.repetition_penalty", defaults.get("repetition_penalty", 1.2))
         # Sampling-parameter contract: this path implements temperature,
-        # top-p, min-p and the repetition penalty — but NOT top-k. A
+        # top-p, min-p and the repetition penalty - but NOT top-k. A
         # configured top_k would be silently dropped, so refuse when it
         # was asked for explicitly and report when it was inherited.
         # See core/module/sampling_contract.py.
@@ -278,7 +278,7 @@ class TTSLLMEngine(ComponentFlowHandler):
             raise RuntimeError("ZERO FALLBACK: bos_token_id missing from defaults.json.")
         # ── CFG via the centralized CFGEngine (single authority) ──
         # The engine owns the FORMULA (apply_guidance) + the CASCADE (from_topology:
-        # CLI > topology > defaults guidance_scale + threshold) — no inline CFG here.
+        # CLI > topology > defaults guidance_scale + threshold) - no inline CFG here.
         # The t3_cfg backbone is built batch=1 (a baked-batch reshape breaks batch=2),
         # so CFG runs SEQUENTIALLY: two batch=1 forwards (cond / text-zeroed uncond) per
         # step, then engine.apply_guidance. Models with no guidance_scale -> CFG disabled
@@ -328,7 +328,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         kv = open_decoder_cache(self.ctx, lm_name, max_tokens)
         c_steps, u_steps = DecodeSteps(kv, kv.branch_state() if kv is not None else None), DecodeSteps(kv, kv.new_branch() if kv is not None else None)
         # Deterministic sampler shared with the triton handler (same algorithm +
-        # seed) — gives PER-MODE reproducibility. NB: it does NOT make the four
+        # seed) - gives PER-MODE reproducibility. NB: it does NOT make the four
         # modes pick identical tokens (the per-engine logits differ at the fp16
         # level, so `choice` flips boundary tokens and the paths diverge). Seed
         # overridable for diagnostics (seed sweep). Same pattern as dual_ar.
@@ -392,7 +392,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         speech_len = torch.tensor([len(speech_ids)], dtype=torch.long, device=device)
         voc_executor = self.ctx.executors.get(voc_name)
         conds = self._load_default_conditioning()
-        # Build comp_inputs directly from graph DAG — bypass input resolver
+        # Build comp_inputs directly from graph DAG - bypass input resolver
         # because topology connections wrongly map t3_cfg output to ALL s3gen inputs.
         comp_inputs: Dict[str, Any] = {}
         voc_dag = getattr(voc_executor, "_dag", None) if voc_executor is not None else None
@@ -549,7 +549,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         with torch.no_grad():
             cond_prompt_speech_emb = gather_rows(speech_emb_w, cond_tokens, device=device, dtype=dtype)
             # Vendor prepare_conditioning (t3.py:97-100, is_gpt=False) adds learned
-            # positional embeddings to the prompt-token embedding BEFORE T3CondEnc — the
+            # positional embeddings to the prompt-token embedding BEFORE T3CondEnc - the
             # embedding is a pre-cond_enc step in the vendor too ("instead of in T3CondEnc").
             # Omitting it weakens the conditioning (cond prefix diverges by max|diff|=2.6),
             # flattening the t3 distribution -> temp-0.8 sampling drift. Same speech_pos_emb

@@ -1,10 +1,10 @@
-"""Triton Euler schedulers — zero-torch mirror of
+"""Triton Euler schedulers - zero-torch mirror of
 pytorch/core/module/scheduler/diffusion/euler.py.
 
 EulerDiscrete (first-order, optional Karras sigmas) and EulerAncestral (adds
 stochastic noise per step). The sigma/timestep schedule is CPU numpy (init-time,
 1000-entry arrays); every per-step op on the latent is Tensor × Python-float
-scalar — no torch. Mirrors the core algorithm op-for-op so the two engines agree
+scalar - no torch. Mirrors the core algorithm op-for-op so the two engines agree
 to fp16 on identical inputs (validated by a unit test vs the core scheduler).
 
 EulerAncestral draws N(0,1) noise via the Tensor randn wrapper, which honours
@@ -59,7 +59,7 @@ class _EulerBase:
             ts = np.array([int(np.abs(self._all_sigmas - s).argmin()) for s in sig],
                           dtype=np.int64)
         elif self.timestep_spacing == "linspace":
-            # Euler-family linspace — VENDOR PARITY, R30 mirror of the core
+            # Euler-family linspace - VENDOR PARITY, R30 mirror of the core
             # fix (Allegro #30 root cause): FLOAT timesteps down to t=0
             # inclusive, sigmas interpolated at the fractional positions.
             # The DPM/DDIM integer n+1-drop-last convention stays in
@@ -102,7 +102,7 @@ class _EulerBase:
 
     def _denoised_and_derivative(self, model_output: Tensor,
                                  sample: Tensor, sigma: float):
-        """Return (denoised, d) per prediction_type — Tensor × scalar."""
+        """Return (denoised, d) per prediction_type - Tensor × scalar."""
         if self.prediction_type == "epsilon":
             denoised = sample - model_output * sigma
             d = model_output  # (sample - denoised) / sigma == model_output
@@ -134,7 +134,7 @@ class TritonEulerDiscreteScheduler(_EulerBase):
             self._init_step_index(timestep)
         sigma = float(self.sigmas[self._step_index])
         sigma_next = float(self.sigmas[self._step_index + 1])
-        # fp32 step arithmetic — VENDOR PARITY / R30 mirror of the core Euler
+        # fp32 step arithmetic - VENDOR PARITY / R30 mirror of the core Euler
         # fix: the fp16 derivative (sample - denoised)/sigma cancels
         # catastrophically at low sigma. Cast back to the model dtype at exit.
         _out_dtype = model_output.nbx_dtype
@@ -161,7 +161,7 @@ class TritonEulerAncestralDiscreteScheduler(_EulerBase):
             self._init_step_index(timestep)
         sigma = float(self.sigmas[self._step_index])
         sigma_next = float(self.sigmas[self._step_index + 1])
-        # fp32 step arithmetic — VENDOR PARITY / R30 mirror of the core
+        # fp32 step arithmetic - VENDOR PARITY / R30 mirror of the core
         # EulerAncestral fix (see pytorch/core/module/scheduler/diffusion/euler.py).
         # Noise stays generated at the MODEL dtype (vendor randn_tensor
         # semantics), then joins the fp32 accumulation.

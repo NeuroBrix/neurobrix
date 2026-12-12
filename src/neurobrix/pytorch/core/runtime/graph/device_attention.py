@@ -1,7 +1,7 @@
 """The compiled engine's attention, as the device can run it (pytorch/prism/attention_scratch.py is its price).
 
-On a device whose vendor file states `memory.compiled_sdpa_full_scores: true` — PyTorch's MPS attention is the fused math
-path, it writes the whole [B, H, Tq, Tk] score matrix (pytorch/pytorch#179294) — an attention whose scores exceed the
+On a device whose vendor file states `memory.compiled_sdpa_full_scores: true` - PyTorch's MPS attention is the fused math
+path, it writes the whole [B, H, Tq, Tk] score matrix (pytorch/pytorch#179294) - an attention whose scores exceed the
 PLAN's budget (`ComponentAllocation.attention_scores_budget_bytes`, the figure Prism priced it at) runs in query chunks:
 rows [i, i + r) attend every key, each row's softmax its own, so the chunked result is the whole one's. Elsewhere
 `torch.nn.functional.scaled_dot_product_attention` runs as it is. A causal flag becomes the chunk's slice of the top-left
@@ -46,7 +46,7 @@ def scaled_dot_product_attention(q, k, v, attn_mask=None, dropout_p: float = 0.0
     if q.device.type == "cpu":
         return _plain(q, k, v, attn_mask, dropout_p, is_causal, scale)
     if hardware is None:
-        raise ValueError(f"ZERO FALLBACK: an attention on {q.device} was given no hardware — whether its device writes "
+        raise ValueError(f"ZERO FALLBACK: an attention on {q.device} was given no hardware - whether its device writes "
                          f"its full scores is read from the vendor file of the plan's device, never assumed")
     from neurobrix.pytorch.prism.attention_scratch import chunk_plan, chunks_in_flight, writes_full_scores
     memory = _memory(hardware)
@@ -54,7 +54,7 @@ def scaled_dot_product_attention(q, k, v, attn_mask=None, dropout_p: float = 0.0
         return _plain(q, k, v, attn_mask, dropout_p, is_causal, scale)
     if budget is None:
         raise ValueError(f"ZERO FALLBACK: {hardware[0]}/{hardware[1]} writes an attention's full scores and the plan "
-                         f"states no attention_scores_budget_bytes for this component — the chunk is the plan's, "
+                         f"states no attention_scores_budget_bytes for this component - the chunk is the plan's, "
                          f"never the engine's own reading")
     if q.dim() == 3:          # [B, T, D]: one head
         out = scaled_dot_product_attention(
@@ -63,7 +63,7 @@ def scaled_dot_product_attention(q, k, v, attn_mask=None, dropout_p: float = 0.0
             dropout_p, is_causal, scale, hardware=hardware, budget=budget)
         return out.squeeze(1)
     if q.dim() != 4:
-        raise ValueError(f"ZERO FALLBACK: an attention of rank {q.dim()} on a device that writes its full scores — "
+        raise ValueError(f"ZERO FALLBACK: an attention of rank {q.dim()} on a device that writes its full scores - "
                          f"its chunks are cut on [B, H, T, D] or [B, T, D]")
     b, h, tq, tk = int(q.shape[0]), int(q.shape[1]), int(q.shape[-2]), int(k.shape[-2])
     plan = chunk_plan(memory, budget, b, h, tq, tk)
@@ -76,7 +76,7 @@ def scaled_dot_product_attention(q, k, v, attn_mask=None, dropout_p: float = 0.0
 
 
 def _say(b, h, tq, tk, budget, plan, in_flight=None):
-    """One line per distinct cut: what the attention writes and at what budget — the evidence that it ran cut."""
+    """One line per distinct cut: what the attention writes and at what budget - the evidence that it ran cut."""
     key = (b, h, tq, tk, budget)
     if key in _SAID:
         return
@@ -101,7 +101,7 @@ def _heads(t, bi, h0, h1, b, h):
         return t[:, h0:h1]
     if t.shape[1] == 1:
         return t
-    raise ValueError(f"ZERO FALLBACK: an attention operand with {t.shape[1]} heads against {h} query heads — "
+    raise ValueError(f"ZERO FALLBACK: an attention operand with {t.shape[1]} heads against {h} query heads - "
                      f"neither the query's heads nor a broadcast one")
 
 

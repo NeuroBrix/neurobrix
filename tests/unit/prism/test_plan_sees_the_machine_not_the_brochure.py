@@ -1,7 +1,7 @@
 """A plan is sized on the pool the machine DECLARES; the moment's reading is the door.
 
 The law since 2026-10-25 (the owner, 15:16): the plan is sized by the pool's DECLARED figure less the engine's
-measured base — never by the moment's free reading; the reading is the EXECUTION DOOR (`execution_door`), which
+measured base - never by the moment's free reading; the reading is the EXECUTION DOOR (`execution_door`), which
 refuses by name what the plan does not fit at run time, and a census rung imposed through NBX_PRISM_BUDGET_MB
 replaces the pool. The scenarios below keep their machine and their readings; where a cell relied on the reading
 to shrink the budget, the rung is now imposed through the door, the reading kept for what it is.
@@ -14,7 +14,7 @@ move when another process holds a third of the machine, and on unified memory
 that is the same memory the plan will run in. Measured 2026-09-10 on this M4
 Pro: 18 186 MB recommended, 10 099 MB actually free, a VM holding 8 615 MB and
 5 566 MB of swap in use. An artefact of 12 298 MB was accepted at `single_gpu`
-on the first number and killed by the system at step 3 of 20 — while its
+on the first number and killed by the system at step 3 of 20 - while its
 largest component, 6 120 MB, would have fitted `layer_streaming` comfortably.
 
 So the repair is not primarily a refusal: it is giving the CASCADE the true
@@ -74,7 +74,7 @@ def test_the_machine_is_read_and_the_reading_is_usable():
 
 def test_the_reading_is_never_cached():
     """The whole point is that it moves. A cached availability would be a
-    second `recommendedMaxWorkingSetSize` — the very defect it repairs."""
+    second `recommendedMaxWorkingSetSize` - the very defect it repairs."""
     first, second = memory_state(), memory_state()
     assert first is not second
 
@@ -125,7 +125,7 @@ def test_an_unmeasurable_machine_does_not_silently_use_the_brochure(monkeypatch,
     with caplog.at_level("WARNING"):
         devices = _prepare(monkeypatch, _spec(unified=True), state)
     # the law for a pool that cannot be read: the free figure (here the declared capacity, nothing better known)
-    # rounded DOWN onto the ladder — the safe side, never the brochure's figure whole (2026-10-25)
+    # rounded DOWN onto the ladder - the safe side, never the brochure's figure whole (2026-10-25)
     assert devices[0].capacity_mb == 16384, devices[0].capacity_mb
     assert any("could not be measured" in r.getMessage()
                for r in caplog.records), (

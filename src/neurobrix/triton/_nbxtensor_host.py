@@ -4,7 +4,7 @@ miss explainer (`ops.autotune_settings.set_miss_explainer`), and, when `NBX_PRIS
 memory limit (`nbxtensor.memory.set_limit` via `triton.prism.memory_budget.apply_imposed_rung`).
 
 Every service resolves its engine function AT CALL TIME, in the module that owns it, so a value or a function the
-engine changes later — a test's monkeypatch included — is the one read. Installed idempotently on Triton entry
+engine changes later - a test's monkeypatch included - is the one read. Installed idempotently on Triton entry
 (`triton/__init__.py`, `kernels/__init__.py`, `branch_door.choose`), never at `import neurobrix`.
 Torch-free (R33).
 """
@@ -74,13 +74,13 @@ def install() -> None:
     _ats = autotune_settings()
     _ats.set_store(_config_dir("autotune"))          # the engine's committed certified directory, resolved when asked
     # the certification census: the library's launch observer (a dry run that records every key) and the account of a
-    # confirmation run's miss (the census row that should hold it) — both the library's optional hooks, read at call time
+    # confirmation run's miss (the census row that should hold it) - both the library's optional hooks, read at call time
     launch_observer().set_launch_observer(_CensusObserver())
     _ats.set_miss_explainer(_call("neurobrix.triton.kernels.census_table", "census_row"))
     # A rung imposed on this process holds the Triton allocator to that card, through the library's public limit;
     # without one the library's default (the physical card) is already in force, and the allocator is not imported.
     # (the variable is the branch Prism memory_budget.door_mb's; read here on Triton entry so a process without a rung
-    # imports neither the engine's planner nor the allocator — the agent package's purity, tests/unit/agent)
+    # imports neither the engine's planner nor the allocator - the agent package's purity, tests/unit/agent)
     if os.environ.get("NBX_PRISM_BUDGET_MB"):
         importlib.import_module("neurobrix.triton.prism.memory_budget").apply_imposed_rung()
     _INSTALLED = True

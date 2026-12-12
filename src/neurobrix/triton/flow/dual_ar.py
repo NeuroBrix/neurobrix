@@ -1,4 +1,4 @@
-"""Triton DualAR Engine — zero torch DualAR flow.
+"""Triton DualAR Engine - zero torch DualAR flow.
 
 Ported from core/flow/dual_ar.py. Handles DualAR architecture:
 backbone generates semantic tokens from 3D input [B, N+1, T],
@@ -69,7 +69,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
 
         from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
         # CLI sampling overrides (global.*) take precedence over the embedded
-        # defaults, mirroring the compiled dual_ar flow (R30) — --temperature 0 ⇒
+        # defaults, mirroring the compiled dual_ar flow (R30) - --temperature 0 ⇒
         # greedy. Without this the triton flow silently sampled at the default 0.7.
         _ov = self.ctx.variable_resolver.resolved
         max_tokens = decode_bound(max_tokens_of(_ov, defaults))
@@ -89,7 +89,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         self._ensure_weights_loaded(comp_name)
         executor = self.ctx.executors[comp_name]
 
-        # Slow model input shape [B, N+1, T] — read the codebook-row count (N+1).
+        # Slow model input shape [B, N+1, T] - read the codebook-row count (N+1).
         # The full-grid generation feeds variable length, so the build seq dim is
         # not needed (symbolic seq); only the row count is structural.
         dag = getattr(executor, '_dag', None)
@@ -111,10 +111,10 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         if input_ids_np.ndim > 1:
             input_ids_np = input_ids_np.squeeze(0)
 
-        # Full DualAR generation (slow backbone + fast/depth transformer) — R30
+        # Full DualAR generation (slow backbone + fast/depth transformer) - R30
         # mirror of core/flow/dual_ar.py (replaces the slow-AR-only + numpy
         # embedding shortcut). Coordination in numpy, COMPUTE via executor.run on
-        # Tensors (R33 — the flow handler may use numpy, never torch).
+        # Tensors (R33 - the flow handler may use numpy, never torch).
         import json as _json
         from pathlib import Path as _Path
         n_rows = n_codebooks                 # grid rows: 1 semantic + N acoustic
@@ -153,8 +153,8 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         if _fixed_codes_env:
             # Codec-isolation diagnostic: skip slow+fast AR; codes injected in Step 3.
             # The codec path is then validated independently of the generation (the
-            # 4-mode kernel-oracle method — verify each half against its own oracle).
-            _log.debug(f"   [{comp_name}] FIXED codes mode — generation skipped (codec isolation).")
+            # 4-mode kernel-oracle method - verify each half against its own oracle).
+            _log.debug(f"   [{comp_name}] FIXED codes mode - generation skipped (codec isolation).")
         else:
             # The slow decoder decodes on its KV cache (triton/flow/decoder_cache): the whole code
             # grid at the prefill, the one new column afterwards, its position counted by the
@@ -237,7 +237,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # Build the code grid [1, num_codebooks, T] and dequantize via the codec's
         # residual-VQ decoder (R30 mirror of core/flow/dual_ar.py). Replaces the old
         # numpy embedding shortcut that fed *semantic embeddings* to the decoder
-        # instead of true RVQ features — the root of the near-silent triton audio.
+        # instead of true RVQ features - the root of the near-silent triton audio.
         import os as _os_diag
         T = len(acoustic_codes)
         codes_np = np.zeros((1, num_codebooks, T), dtype=np.int64)
@@ -270,7 +270,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
 
     def _decode_codes(self, codes_np: np.ndarray, comp_name: str, stages: list, max_tokens: int) -> None:
         """Steps 3 and 4: the acoustic code grid [1, num_codebooks, T] through the RVQ decode and the
-        codec stages — at T, or, in a census shadow, at every key class of T up to max_tokens."""
+        codec stages - at T, or, in a census shadow, at every key class of T up to max_tokens."""
         import os as _os_diag
         codec_q = "codec.quantizer"
         T = codes_np.shape[2]
@@ -310,7 +310,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                 codec_start = time.perf_counter()
                 self._ensure_weights_loaded(codec_name)
 
-                # DAC decoder is fully symbolic (born-at-source seq) — single pass, no
+                # DAC decoder is fully symbolic (born-at-source seq) - single pass, no
                 # build-seq chunking (R30 mirror of core/flow/dual_ar.py).
                 self._execute_component(codec_name, "forward", None)
 
@@ -323,7 +323,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
 
         from neurobrix.kernels import census as _census
         if _census.walks_extents():
-            # The codec's extent is the number of frames generated before the end token — a
+            # The codec's extent is the number of frames generated before the end token - a
             # value a shadow does not have: it decodes the one length its draws happened to
             # reach, and openaudio's run decoded others (26 misses, 2026-09-28). The census
             # meets every key class of that extent up to the request's token bound.

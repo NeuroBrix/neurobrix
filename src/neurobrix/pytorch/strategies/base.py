@@ -48,7 +48,7 @@ class StrategyContext:
     # Note: "persistent" is an alias for "eager" for backward compatibility
     loading_mode: str = "lazy"
 
-    # Components Prism classified as TRANSIENT — used once per request rather
+    # Components Prism classified as TRANSIENT - used once per request rather
     # than re-entered every step. Empty for every strategy but the lifecycle
     # one, whose acceptance budget is `persistent weights + one transient at a
     # time`. An eager strategy releases these after use and keeps the rest;
@@ -147,7 +147,7 @@ class ExecutionStrategy(ABC):
     """
 
     #: Does this strategy decide FOR ITSELF where its weights live at each
-    #: moment — pinning them, streaming them, releasing them — rather than
+    #: moment - pinning them, streaming them, releasing them - rather than
     #: letting the runtime load a component once and leave it resident?
     #:
     #: The runtime asks this to know whether a component must be driven
@@ -155,7 +155,7 @@ class ExecutionStrategy(ABC):
     #: used to ask "is this zero3", which is a NAME, and a name cannot be
     #: extended: the second strategy to manage its own residency had no way
     #: to say so. This is the same shape of question as the vendor prefixes
-    #: this engine stopped hard-coding — ask the thing, not its label.
+    #: this engine stopped hard-coding - ask the thing, not its label.
     #:
     #: False by default: a strategy that does not say it manages residency
     #: is loaded and left resident, which is what every strategy but zero3
@@ -167,7 +167,7 @@ class ExecutionStrategy(ABC):
     #: separate: zero3 manages its own residency THROUGH the loader (it partitions blocks
     #: onto pinned host inside `load_component_weights`), so it needs that load to happen.
     #: layer_streaming loads per segment instead, so for it the whole-component load is not
-    #: merely redundant — it is fatal, and was.
+    #: merely redundant - it is fatal, and was.
     loads_own_weights: bool = False
 
     def __init__(self, context: StrategyContext, strategy_name: str):
@@ -224,8 +224,8 @@ class ExecutionStrategy(ABC):
 
     # Attribute names under which a runtime package may carry its artefact
     # path. Measured 2026-09-09: the executor's package carries `root_path`,
-    # NBXContainer carries `cache_path`, and `nbx_path` — the ONLY name five
-    # strategies used to read — exists on neither.
+    # NBXContainer carries `cache_path`, and `nbx_path` - the ONLY name five
+    # strategies used to read - exists on neither.
     _ARTIFACT_PATH_ATTRS = ('nbx_path', 'root_path', 'cache_path', 'path')
 
     def resolve_artifact_path(self, component_name: str) -> str:
@@ -252,7 +252,7 @@ class ExecutionStrategy(ABC):
         raise RuntimeError(
             f"ZERO FALLBACK: '{component_name}' needs its weights loaded but "
             f"the runtime package ({type(package).__name__}) names no artefact "
-            f"path — tried {', '.join(self._ARTIFACT_PATH_ATTRS)}. It carries "
+            f"path - tried {', '.join(self._ARTIFACT_PATH_ATTRS)}. It carries "
             f"{sorted(a for a in dir(package) if 'path' in a.lower())}.")
 
     def load_weights(self, component_name: str) -> None:
@@ -263,7 +263,7 @@ class ExecutionStrategy(ABC):
                 f"ZERO FALLBACK: No executor for component '{component_name}'"
             )
 
-        # Already loaded — the runtime usually gets there first
+        # Already loaded - the runtime usually gets there first
         # (`_ensure_weights_loaded`), and re-loading would be waste, not a
         # correction. This is the ONLY case where doing nothing is right.
         weights_loaded = hasattr(executor, '_weights') and bool(executor._weights)
@@ -280,12 +280,12 @@ class ExecutionStrategy(ABC):
         # and the middle one read a name that exists on NOTHING. Measured
         # 2026-09-09: the executor's package carries `root_path`, the
         # container carries `cache_path`, and `nbx_path` is absent from both.
-        # So this method loaded nothing, ever, and said nothing about it —
+        # So this method loaded nothing, ever, and said nothing about it -
         # six strategies call it.
         #
         # It happened to be harmless only because the runtime loads the
         # weights first, which is luck, not design: the one situation this
-        # method exists for — weights NOT loaded — was also the one it
+        # method exists for - weights NOT loaded - was also the one it
         # silently declined to handle.
         nbx_path = self.resolve_artifact_path(component_name)
 
@@ -337,7 +337,7 @@ class ExecutionStrategy(ABC):
             from neurobrix.pytorch.core.runtime.card_handoff import to_card      # card to card: never torch's own copy
             return to_card(tensor, target_device, bool(async_transfer))
 
-        # Unknown tensor type — return unchanged.
+        # Unknown tensor type - return unchanged.
         return tensor
 
     def transfer_dict(

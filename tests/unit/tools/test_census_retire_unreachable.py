@@ -1,4 +1,4 @@
-"""The retirement tool retires exactly what the certifier named — seen saying yes and no.
+"""The retirement tool retires exactly what the certifier named - seen saying yes and no.
 
 Run: PYTHONPATH=src python -m pytest tests/unit/tools/test_census_retire_unreachable.py
 """
@@ -13,7 +13,7 @@ sys.path.insert(0, str(REPO / "tools"))
 from census_retire_unreachable import retire, unreachable_from_logs  # noqa: E402
 
 LOG_LINE = ("[certify] matmul fp16 M=67 N=65 K=33 IEEE_PRECISION=False PROMOTE_B=False fp16,fp16,fp16: "
-            "UNREACHABLE — the wrapper computed key (67, 65, 33, True, True, 'fp16', 'fp16', 'fp32') for inputs "
+            "UNREACHABLE - the wrapper computed key (67, 65, 33, True, True, 'fp16', 'fp16', 'fp32') for inputs "
             "synthesized from (67, 65, 33, False, False, 'fp16', 'fp16', 'fp16'): the census and the kernel disagree")
 OLD = "matmul::(67, 65, 33, False, False, 'fp16', 'fp16', 'fp16')"
 NEW = "matmul::(67, 65, 33, True, True, 'fp16', 'fp16', 'fp32')"

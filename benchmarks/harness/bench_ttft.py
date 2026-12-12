@@ -1,4 +1,4 @@
-"""PINNED serve-mode TTFT protocol — the only way a headline TTFT is
+"""PINNED serve-mode TTFT protocol - the only way a headline TTFT is
 produced (hub benchmark S1, 2026-08-25).
 
 Measures time-to-first-token in SERVE mode on both sides, weights
@@ -13,7 +13,7 @@ Protocol specifics of TTFT (pre-registered in the S1 prereg):
   (deterministic per rep index) so no server-side prompt cache can
   serve a rep. A cache hit is DETECTED, not assumed absent: the
   ollama arm records prompt_eval_count per rep and a rep whose count
-  is ~0 is REFUSED (the campaign stops — the variant generator is
+  is ~0 is REFUSED (the campaign stops - the variant generator is
   broken). Prior art: reference_rows VERDICT.md's 246,420 tok/s
   nonsense prefill on a repeated prompt.
 - REQUEST-SPLIT: request-1 (first request after daemon ready) and
@@ -58,7 +58,7 @@ REPO_SRC = os.path.abspath(os.path.join(HARNESS_DIR, "..", "..", "src"))
 
 def prompt_variant(base: str, rep: int) -> str:
     """Fresh same-length prompt per rep, so no server-side prompt
-    cache can serve a rep (the change is at the FRONT — prefix caches
+    cache can serve a rep (the change is at the FRONT - prefix caches
     miss from byte 0). Long base: a deterministic header replaces an
     equal-length prefix, keeping length ~constant. Short base: the
     header is prepended (every rep gets the same header length, so
@@ -129,7 +129,7 @@ def run_nbx_arm(args, env_spec: dict, outdir: Path) -> list:
     flag = env_spec.get("NBX_SERVE_FLAG", "--triton")
     env = dict(os.environ)
     # Per-arm placement / build overrides (2026-09-02): the two engines of one
-    # campaign may need DIFFERENT builds and placements — the int4 build is
+    # campaign may need DIFFERENT builds and placements - the int4 build is
     # triton-only (the compiled engine refuses the weight encoding) and the
     # fp16 30B build block-scatters over the whole node. NBX_SERVE_GPUS =
     # CUDA_VISIBLE_DEVICES for this arm (default args.gpu); NBX_SERVE_MODEL =
@@ -143,7 +143,7 @@ def run_nbx_arm(args, env_spec: dict, outdir: Path) -> list:
         cmd += ["--hardware", hardware]
     cmd += [flag, "--foreground"]
     # NBX_SERVE_CMD_PREFIX (2026-09-02, serve TTFT reconciliation): a
-    # shell-split prefix in front of the daemon command — the profiler
+    # shell-split prefix in front of the daemon command - the profiler
     # wraps the SAME daemon the locked protocol measures ("nsys profile
     # -t cuda -o …"); the daemon log keeps the NBX_PHASE_TRACE stamps.
     prefix = env_spec.get("NBX_SERVE_CMD_PREFIX", "")
@@ -188,7 +188,7 @@ def run_nbx_arm(args, env_spec: dict, outdir: Path) -> list:
                   f"ttft={r['ttft_s'] and round(r['ttft_s'], 3)}s "
                   f"tokens={r['tokens']}", flush=True)
     finally:
-        # The daemon must NEVER outlive its arm block — a leaked warm
+        # The daemon must NEVER outlive its arm block - a leaked warm
         # daemon breaks the next campaign's exclusivity check (leaked
         # once on the 2026-08-25 long-OOM rep).
         try:
@@ -222,13 +222,13 @@ def run_ollama_arm(args, env_spec: dict, outdir: Path) -> list:
         pec = r.get("prompt_eval_count") or 0
         if pec < max(8, 0.5 * (args.expect_prompt_tokens or 0)):
             raise SystemExit(
-                f"REFUSED: ollama rep{rep} prompt_eval_count={pec} — "
+                f"REFUSED: ollama rep{rep} prompt_eval_count={pec} - "
                 f"prompt-cache hit (cold-prompt rule violated); the "
                 f"variant generator failed, the campaign stops")
         ld = (r.get("load_duration_ns") or 0) / 1e9
         if ld > 2.0:
             raise SystemExit(
-                f"REFUSED: ollama rep{rep} load_duration={ld:.1f}s — "
+                f"REFUSED: ollama rep{rep} load_duration={ld:.1f}s - "
                 f"weights were NOT warm; keep_alive failed")
         recs.append(r)
         print(f"  ollama rep{rep} ttft={r['ttft_s'] and round(r['ttft_s'], 3)}s "
@@ -301,7 +301,7 @@ def main() -> int:
                         recs = run_nbx_arm(args, env, outdir)
                 if watch.violations:
                     raise SystemExit(
-                        f"REFUSED: clock lock broke during arm {name} — "
+                        f"REFUSED: clock lock broke during arm {name} - "
                         f"sampled {watch.violations[:5]}")
             else:
                 if env.get("ARM_ENGINE") == "ollama-serve":

@@ -1,4 +1,4 @@
-"""A cut must cost minutes, not a pass — the certified directory is committed
+"""A cut must cost minutes, not a pass - the certified directory is committed
 and pushed while the certifier writes it (`tools/certified_checkpoint.py`).
 
 Three mains cuts in three days (2026-09-11/12/13) each left hundreds of
@@ -16,7 +16,7 @@ neutralised (`refused_rel = []`),
 `test_a_file_the_gate_refuses_is_named_and_left_uncommitted` went RED (the
 refused file was committed); restored, green. With the `CUDA_VISIBLE_DEVICES`
 line removed, `test_the_gate_runs_behind_the_no_card_door` stayed GREEN on
-its first form — the stub refused a fictitious `door.json`, which the brick
+its first form - the stub refused a fictitious `door.json`, which the brick
 rightly ignored, so the test proved nothing about the door. The stub now
 refuses EVERY file when a card is visible; with that form the injection went
 RED, restored, green. The vacuous first form is recorded here because it is
@@ -172,7 +172,7 @@ ENGINE_DIR = Path(__file__).resolve().parents[3] / "src/neurobrix/config/autotun
 @pytest.mark.skipif(not (ENGINE_DIR / "depthwise_conv2d.fp32.json").exists(), reason="engine directory absent")
 def test_the_engines_real_gate_is_wired_and_refuses_a_deviation_above_tolerance(repo):
     """The real gate, on a copy of a real file, and on that file with one
-    deviation pushed above the tolerance — the refused copy stays out."""
+    deviation pushed above the tolerance - the refused copy stays out."""
     src = json.loads((ENGINE_DIR / "depthwise_conv2d.fp32.json").read_text())
     d = Path(repo["path"]) / "src/neurobrix/config/autotune/nvidia/volta"; d.mkdir(parents=True)
     (d / "depthwise_conv2d.fp32.json").write_text(json.dumps(src))
@@ -188,7 +188,7 @@ def test_the_engines_real_gate_is_wired_and_refuses_a_deviation_above_tolerance(
 
 def test_pushes_are_batched_to_one_per_window_and_the_final_one_does_not_wait(repo):
     """Commits every interval, pushes at most once per `push_interval`; a final checkpoint inside the window
-    commits and returns at once, recorded as not pushed — the next run whose window is open carries it. Why: the
+    commits and returns at once, recorded as not pushed - the next run whose window is open carries it. Why: the
     owner's account was suspended twice for automated pushes (supervisor 05:41, 2026-09-28: one push per 30 min
     per repository); and a final checkpoint that slept out the window held a chain's GPU idle for the whole window
     (13 minutes on 2026-09-28 09:31). Seen red on the tool that pushed at every checkpoint (every commit pushed at

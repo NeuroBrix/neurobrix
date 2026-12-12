@@ -7,7 +7,7 @@ registry mapped `gate_proj` -> `gate` for the SwiGLU gate and `gate` -> `router`
 router) and 5 164 `self_attn` -> `attn` (`attn1` -> `self_attn`, `self_attn` -> `attn`).
 
 The parser translates token by token, so parse(parse(k)) == parse(k) for every k exactly when
-every canonical token maps to itself. That is what is pinned here, over the whole registry —
+every canonical token maps to itself. That is what is pinned here, over the whole registry -
 no container needed. Strict mode is pinned to agree with permissive on every token it
 accepts, and to accept every token the parser emits (it refused 65 of them, so it could not
 validate a container).

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""docs/reference/artefact-judgments.jsonl — one outside judgment per artefact a gate row points to (supervisor 2026-10-15
+"""docs/reference/artefact-judgments.jsonl - one outside judgment per artefact a gate row points to (supervisor 2026-10-15
 18:05: recovered, zero GPU). Each line pairs the artefact (sha256) with its run (model, mode, engine, run date, wall time,
-request — from its earliest gate row) and the verdict looked at from outside (works / broken and what was seen).
+request - from its earliest gate row) and the verdict looked at from outside (works / broken and what was seen).
 
     artefact_judgments.py --machine dell --verdicts V1.txt V2.txt ... --rows ROWS... --out FILE [--merge MAC.jsonl]
 Verdict files hold `<sha12> <works|broken> cells=N | <what was seen>` (the judging campaigns' verdicts.txt); a later line
@@ -18,7 +18,7 @@ ap.add_argument("--out", required=True)
 ap.add_argument("--merge", default=None)
 ap.add_argument("--matrix-judgments", nargs="*", default=[],
                 help="judgments.jsonl files written beside gate rows (regression_matrix.py judge): each judgment is the "
-                     "verdict of its cell's artefact — the latest row of that model and mode in the same directory at or "
+                     "verdict of its cell's artefact - the latest row of that model and mode in the same directory at or "
                      "before the judgment's date")
 a = ap.parse_args()
 verdict = {}

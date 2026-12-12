@@ -2,7 +2,7 @@
 
 2026-11-08: the derived census keyed a decoder's prompt lengths only up to the cache Prism planned for the GATE request
 (TinyLlama: 640 positions of a 2 048 context), so a user's 530- or 900-token prompt stopped under --certified-only on
-matmul M_BUCKET 672 / 1152 — keys no census row held. Prism now states `session_reach`: what a serving session would
+matmul M_BUCKET 672 / 1152 - keys no census row held. Prism now states `session_reach`: what a serving session would
 hold in the room the run cache was sized from, within the decoder's declared window; the census keys prompts up to it.
 The same lines restored a plan without its `initial_cache_len` and with `memory_bytes` through a float MB defaulting to
 0 (the defect the KV design's step 0 names).

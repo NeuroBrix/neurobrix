@@ -1,12 +1,12 @@
 """The census shadows a model at the request DERIVED from the current container's build, and
-refuses a request table that disagrees with it — by name, before any shadow runs.
+refuses a request table that disagrees with it - by name, before any shadow runs.
 
 Measured (supervisor, 2026-09-28 17:22): Sana_1600M_1024px_MultiLing was rebuilt and its build
 moved to 960x1088. The census took its request from a static table (`requests.json`, 768x1024,
 derived from the OLD container) while the regression matrix derived 704x1088 from the new
 container's build: 72 keys were certified for a request the verification never makes, and the
 zero-miss verification met 42 uncertified keys. The rule: after any rebuild, a model's census is
-re-run on the NEW container at the request derived from the new build — never a stale table.
+re-run on the NEW container at the request derived from the new build - never a stale table.
 
 The fake container below is built at 960x1088 (a latent 30x34 under a VAE scale of 32), so the
 derivation the matrix uses (height at three quarters on the image lattice, width kept) gives
@@ -14,11 +14,11 @@ derivation the matrix uses (height at three quarters on the image lattice, width
 
 What this does if the code were wrong (seen RED on 093fcc88's tool, 2026-09-28):
   * no table: the old census shadowed the bare family request (`request_args`, no size flag),
-    i.e. the BUILD size 960x1088 the matrix never runs — `test_the_default_request_is_derived`
+    i.e. the BUILD size 960x1088 the matrix never runs - `test_the_default_request_is_derived`
     fails on the missing `--height 704 --width 1088`;
-  * a stale table (768x1024): the old census shadowed the table's size silently —
+  * a stale table (768x1024): the old census shadowed the table's size silently -
     `test_a_stale_table_is_refused_by_name` fails because a shadow ran and no refusal exists;
-  * a table with no size on an image model: shadowed at the build size — same failure;
+  * a table with no size on an image model: shadowed at the build size - same failure;
   * a table equal to the derived request passes on both, as it should.
 """
 from __future__ import annotations
@@ -109,7 +109,7 @@ def test_the_default_request_is_derived(census):
     ords = _ordinary(calls)
     assert ords, f"no ordinary shadow ran: {row}"
     assert _size(ords[0]) == DERIVED, (
-        f"the census shadowed {ords[0]} — not the size derived from the container's build {DERIVED}")
+        f"the census shadowed {ords[0]} - not the size derived from the container's build {DERIVED}")
     assert row["status"] == "ok", row
 
 
@@ -143,7 +143,7 @@ def test_an_extra_size_flag_is_refused(census):
 
 def test_a_plan_refused_below_the_top_rung_is_not_a_failed_model(monkeypatch, tmp_path):
     """Janus-Pro-7B and CogVideoX-5b-I2V, 2026-09-28: the plan refused at the 4 GB rung, every other
-    rung censused — the model read `failed`, and the table kept its OLD rows. A refusal below the top
+    rung censused - the model read `failed`, and the table kept its OLD rows. A refusal below the top
     rung is an arithmetic answer; at the top rung it stays a failure. (Seen red with the old rule.)"""
     import certified_census as CC2
 

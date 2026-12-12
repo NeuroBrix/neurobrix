@@ -6,8 +6,8 @@ The conversation file holds {"turn1": [messages], "turn2": [messages]}. A is the
 (no generation prompt), the full ids the template over both turns with the generation prompt; A is their common
 prefix. Each request decodes ONE token (its logits are the turn's), so a cache holds exactly what was prefilled.
 
-- arm "split": one session — turn 1 = A, then turn 2 = the full ids, served from the session's cache.
-- arm "whole": a fresh session — the full ids in one request.
+- arm "split": one session - turn 1 = A, then turn 2 = the full ids, served from the session's cache.
+- arm "whole": a fresh session - the full ids in one request.
 
 Recorded per arm, as the engine computed them (InferenceEngine, the daemon's engine; its own session record): the sha256
 of every layer's K and V bytes over the full ids' positions, read back from the cache; the sha256 of the turn's
@@ -131,11 +131,11 @@ def main() -> int:
     res["split_turn2"] = turn(full, split)
     res["split_kv"] = kv_shas(split, len(full))
     # the KV host tier (when the daemon has one): a FRESH session over the same conversation parks the split one and
-    # restores its whole pages, prefilling only the rest — its bytes must be the full prefill's. Then the tier is off,
+    # restores its whole pages, prefilling only the rest - its bytes must be the full prefill's. Then the tier is off,
     # so the reference below is a full prefill, never a restore (with the tier on, the
     # reference restored the parked turn and the test compared the tier with itself).
     # Only on a CHUNKED session: a chunk-less turn's rows cross every length with every key length, which the census
-    # states as not derived (derived_census._session_chunks) — a restore there would meet uncertified keys (the Dell
+    # states as not derived (derived_census._session_chunks) - a restore there would meet uncertified keys (the Dell
     # 11:37); a served plan always chunks.
     tier = engine._executor.kv_tier
     res["tier"] = tier is not None and kv_plan.prefill_chunk is not None

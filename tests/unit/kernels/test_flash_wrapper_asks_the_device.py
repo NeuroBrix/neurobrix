@@ -34,4 +34,4 @@ def test_the_flash_wrapper_consults_the_budget_before_launching():
               if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
     assert "largest_tile_within_smem" in called or "_largest_tile_within_smem" in called or "_sdpa_block_ceiling" in called, (
         "the flash wrapper chooses BLOCK_M/BLOCK_N without asking what the "
-        "device can hold — the A40 defect, verbatim")
+        "device can hold - the A40 defect, verbatim")

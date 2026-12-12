@@ -5,13 +5,13 @@ Classifies ATen ops by their execution strategy:
 - TRITON: Pure Triton kernel (exists in kernels/ops/ and dispatch.py)
 - METADATA: No compute kernel needed (shape/view/memory/creation ops)
 
-Auto-aligned with dispatch.py — any op in dispatch is TRITON.
+Auto-aligned with dispatch.py - any op in dispatch is TRITON.
 """
 from neurobrix.core.aten_names import canonical_aten
 
 def kernel_for(op_type: str):
     """The library kernel of a built graph's op (`aten::multiply`, `custom::rms_norm`, `mul`), its ATen alias resolved
-    first — the alias table is the engine's knowledge of built graphs, never the library's — or None."""
+    first - the alias table is the engine's knowledge of built graphs, never the library's - or None."""
     from neurobrix.triton.fusion_store import resolve_fused_kernel
     fused_fn = resolve_fused_kernel(op_type)
     if fused_fn is not None:

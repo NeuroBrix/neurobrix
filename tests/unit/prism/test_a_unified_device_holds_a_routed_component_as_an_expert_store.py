@@ -1,7 +1,7 @@
 """On a unified device a routed component is held as an expert store, priced at its working set.
 
 The Mac's M4 Pro (2026-10-12): Qwen3-30B-A3B-Thinking-2507 (48 routed layers x 128 experts of 9 MB,
-8 per token) was never placed whole on mps:0 — 58 GB of weights — and zero3 frees nothing on one
+8 per token) was never placed whole on mps:0 - 58 GB of weights - and zero3 frees nothing on one
 pool, so the plan fell to layer_streaming: segments each holding whole layers of 128 experts,
 re-read from disk on every token, or refused where one layer's 1 152 MB exceeded a segment. The
 discrete card's `expert_store` (3ee5ee57) was never reached: `_zero3_resident_budgets` skipped a
@@ -66,7 +66,7 @@ def _topology(stacked=False):
 
 
 def _indexed(tmp_path, dtype="bfloat16"):
-    """A container whose weights index stores every routed expert in `dtype` — what the plan reads
+    """A container whose weights index stores every routed expert in `dtype` - what the plan reads
     the experts' stored dtype from (`_refuse_unheld_expert_files`)."""
     import json
     comp = tmp_path / "components" / "model"
@@ -238,7 +238,7 @@ def test_the_topology_names_the_expert_weights_a_store_reads_from_its_files():
 def test_the_compiled_load_of_a_unified_store_passes_only_its_dense_part_through_the_host():
     """host_footprint.py: the compiled load onto mps passes a component through the host per tensor (one
     tensor per worker). A unified expert store's routed experts are mapped from
-    the container's files, never loaded — Qwen3-30B-A3B on the M4 priced 115 288 MB of loading for a
+    the container's files, never loaded - Qwen3-30B-A3B on the M4 priced 115 288 MB of loading for a
     15 073 MB plan. Was priced read + pinned, whole (400 / 200 MB) until 2026-10-12: the CUDA rule."""
     from neurobrix.pytorch.prism.host_footprint import host_footprint
     alloc = SimpleNamespace(device="mps:0", shard_map={"s0": "mps:0"}, dtype="bfloat16", strategy="expert_store")

@@ -3,14 +3,14 @@
 Several tests spawn a subprocess with a hand-built `env={...}` rather than
 inheriting `os.environ`. That is deliberate and worth keeping: a bare
 environment is what proves the launch path does not quietly depend on something
-the developer happens to have exported — R33's "no torch" checks are exactly
+the developer happens to have exported - R33's "no torch" checks are exactly
 that shape.
 
 What it must not strip is what the MACHINE needs to compile at all. Measured
 2026-09-17 on this Mac, after the Metal backend became triton-ext:
 
-  * without `TOOLCHAINS=Metal`, `xcrun metal` does not resolve here —
-    "cannot execute tool 'metal' due to missing Metal Toolchain" — and
+  * without `TOOLCHAINS=Metal`, `xcrun metal` does not resolve here -
+    "cannot execute tool 'metal' due to missing Metal Toolchain" - and
     triton-ext's compiler shells out to it, so every child compile died;
   * without the backend selection the child's profile lookup could land
     somewhere else entirely.
@@ -83,6 +83,6 @@ def the_pinned_profile(profile: str):
 
 
 def missing_prerequisites() -> list:
-    """Which of them this process does not have — for a test that wants to say
+    """Which of them this process does not have - for a test that wants to say
     'this machine cannot compile in a child' rather than fail obscurely."""
     return [n for n in _MACHINE_PREREQUISITES if not os.environ.get(n)]

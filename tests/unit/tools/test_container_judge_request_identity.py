@@ -3,7 +3,7 @@
 An arm measured on another request is set aside and re-run, never compared with this one's; a gate between arms that
 ran on different requests is refused by name; and verdict.json carries the request the arms ran.
 What this file does if the judge is wrong: a cached arm of another request reused, or a gate across two requests
-judged — red.
+judged - red.
 """
 from tests.unit.tools.container_judge_rig import J, Rig  # noqa: E402
 

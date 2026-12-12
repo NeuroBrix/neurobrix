@@ -1,10 +1,10 @@
 """
-StateCacheFactory — Declarative KV Cache Creation
+StateCacheFactory - Declarative KV Cache Creation
 
 ZERO HARDCODE: the cache's geometry and budget come from the Prism plan's KVCachePlan, and only
-from it — a decoding flow's plan always carries one (core/runtime/lm_facts); a plan without one is
+from it - a decoding flow's plan always carries one (core/runtime/lm_facts); a plan without one is
 refused by name. The LM facts (lm_config) only raise the growth ceiling to the model's window.
-ZERO SEMANTIC: Pure cache allocation — no model-specific knowledge.
+ZERO SEMANTIC: Pure cache allocation - no model-specific knowledge.
 
 Usage:
     wrapper = StateCacheFactory.create(ctx, lm_name, device, dtype)
@@ -21,7 +21,7 @@ def paged_params(num_kv_heads, k_head_dim, v_head_dim, dtype, hardware, kv_plan)
     architecture): core/state/price.paged_cache_params with that card's vendor file and the plan's cache bytes. A cache
     placed on no hardware is refused by name."""
     if not hardware or not all(hardware):
-        raise RuntimeError("ZERO FALLBACK: the KV cache's executor names no hardware (vendor, architecture) — its page "
+        raise RuntimeError("ZERO FALLBACK: the KV cache's executor names no hardware (vendor, architecture) - its page "
                            "size and release rule are read from that card's vendor file")
     from neurobrix.core.config.loader import get_vendor_config
     from neurobrix.core.state.price import paged_cache_params
@@ -57,7 +57,7 @@ class StateCacheFactory:
         Args:
             ctx: FlowContext with plan and package data
             lm_config: LM configuration from defaults.json
-            device: Target device (ignored — lazy allocation)
+            device: Target device (ignored - lazy allocation)
             dtype: Execution dtype
 
         Returns:
@@ -84,7 +84,7 @@ class StateCacheFactory:
             # 2026-09-01): the run-mode plan sizes for
             # max_tokens + prompt_margin and is blind to the actual
             # prompt. The wrapper's on-demand growth machinery already
-            # grows buffers toward max_cache_len — so the CEILING is
+            # grows buffers toward max_cache_len - so the CEILING is
             # raised to the model's own context window (data-driven
             # from lm_config) while the INITIAL allocation stays at
             # the plan size: short prompts allocate exactly as before,
@@ -126,4 +126,4 @@ class StateCacheFactory:
         raise RuntimeError(
             "ZERO FALLBACK: the plan carries no KV cache for this decode session. Prism plans the "
             "cache of every flow that decodes (core/runtime/lm_facts.decode_lm_component); a plan "
-            "without one did not see this flow — re-plan, never size the cache from the request.")
+            "without one did not see this flow - re-plan, never size the cache from the request.")

@@ -1,4 +1,4 @@
-"""Triton TTS-LLM Flow — zero torch Speech Language Model TTS.
+"""Triton TTS-LLM Flow - zero torch Speech Language Model TTS.
 
 Ported from core/flow/tts_llm.py. Handles models where a backbone LLM
 autoregressively generates speech tokens using external embedding tables,
@@ -38,7 +38,7 @@ from neurobrix.triton import census as _triton_census   # the shadow's pace and 
 _log = logging.getLogger(__name__)
 
 
-# Deterministic sampler seed — shared by both triton modes so triton-seq and
+# Deterministic sampler seed - shared by both triton modes so triton-seq and
 # triton-compiled produce reproducible (and, given matching logits, identical)
 # speech tokens. Same discipline as core/flow/dual_ar's _DUALAR_SEED.
 _TTS_LLM_SEED = 1234
@@ -104,10 +104,10 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         if tokenizer is None:
             raise RuntimeError("ZERO FALLBACK: TTS model requires tokenizer module.")
 
-        # Text tokenization — data-driven, scoped via the generation config.
+        # Text tokenization - data-driven, scoped via the generation config.
         # Mirror of core/flow/tts_llm.py (R30): models whose config declares
         # start_text_token/stop_text_token (chatterbox's t3) reproduce the
-        # vendor EnTokenizer.text_to_tokens contract — substitute a space
+        # vendor EnTokenizer.text_to_tokens contract - substitute a space
         # marker so spaces survive BPE, then wrap the text with sot/eot. Models
         # without those keys keep the plain encode path. Without this the t3
         # backbone is fed a different (shorter) text prefix than the oracle.
@@ -146,7 +146,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
 
         from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
         # CLI sampling overrides (global.*) take precedence over embedded defaults
-        # (R30 mirror of core / dual_ar) — --temperature 0 ⇒ deterministic greedy.
+        # (R30 mirror of core / dual_ar) - --temperature 0 ⇒ deterministic greedy.
         _ov = self.ctx.variable_resolver.resolved
         max_tokens = decode_bound(max_tokens_of(_ov, defaults))
         temperature = _ov.get("global.temperature", defaults.get("temperature", 0.8))
@@ -252,7 +252,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         _log.debug(f"   [{lm_name}] Generating speech tokens (max={max_tokens})...")
         start = time.perf_counter()
 
-        # Deterministic sampler — PER-MODE reproducibility (not cross-mode token
+        # Deterministic sampler - PER-MODE reproducibility (not cross-mode token
         # identity: per-engine logits differ at fp16, so `choice` flips boundary
         # tokens). Seed overridable for diagnostics. Same pattern as dual_ar.
         import os as _os_seed
@@ -435,7 +435,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
                 from neurobrix.kernels import census as _census
                 if _census.walks_extents():
                     # The vocoder's extent is the number of speech tokens that survived the
-                    # value filter — a value the shadow does not have. The census meets every
+                    # value filter - a value the shadow does not have. The census meets every
                     # key class of that extent up to the request's token bound instead.
                     output = _triton_census.walk_extent(1, max_tokens, lambda n: _run_vocoder(_census.extent_ids(speech_ids, n)),
                                                         name=f"{voc_name} speech tokens")
@@ -473,7 +473,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         cat -> [1, 34, 1024]). Inputs come from the embedded default-voice
         conditioning, with cond_prompt_speech_tokens embedded via speech_emb +
         learned speech positions BEFORE T3CondEnc (vendor prepare_conditioning,
-        is_gpt=False — omitting it flattens the t3 distribution). ZERO FALLBACK:
+        is_gpt=False - omitting it flattens the t3 distribution). ZERO FALLBACK:
         no hand-rolled perceiver, no zero-conditioning path.
         """
         cond_name = COND_ENCODER
@@ -534,7 +534,7 @@ COND_ENCODER = "cond_enc"
 
 
 def tts_llm_stages(stages):
-    """(speaker-embedding, speech-LM, vocoder) stages of a tts_llm flow, by role and execution —
+    """(speaker-embedding, speech-LM, vocoder) stages of a tts_llm flow, by role and execution -
     the ONE reading the flow and the census share (either may be None)."""
     ve_stage = None
     lm_stage = None
@@ -554,12 +554,12 @@ def tts_llm_stages(stages):
 
 
 def tts_llm_text_ids(tokenizer, prompt: str, defaults) -> List[int]:
-    """The text token ids the speech LM is fed — the ONE function the flow and the census share.
+    """The text token ids the speech LM is fed - the ONE function the flow and the census share.
     Models whose config declares start_text_token/stop_text_token (chatterbox's t3) reproduce the
     vendor EnTokenizer.text_to_tokens contract (spaces substituted by the marker so they survive
     BPE, the text wrapped with sot/eot); the others keep the plain encode path."""
     def _norm_ids(_x):
-        # Tokenizer may return list / np / torch — flatten to a python list
+        # Tokenizer may return list / np / torch - flatten to a python list
         # of ints with NO torch import (tolist() returns plain python).
         if hasattr(_x, "tolist"):
             _x = _x.tolist()
@@ -584,7 +584,7 @@ def tts_llm_text_ids(tokenizer, prompt: str, defaults) -> List[int]:
 
 
 def tts_llm_vocoder_inputs(tensors, ids, conds) -> Dict[str, np.ndarray]:
-    """The vocoder's inputs for speech token ids `ids`, as numpy — the ONE function the flow and
+    """The vocoder's inputs for speech token ids `ids`, as numpy - the ONE function the flow and
     the census share: speech_tokens [1, n], speech_token_lens [1] holding n, each ref_dict.* from the
     embedded default-voice conditioning (gen.*), any other input zeros at its graph shape."""
     comp_inputs: Dict[str, np.ndarray] = {}

@@ -2,7 +2,7 @@
 
 `per_dtype.setdefault(dtype, _read_file(path))` evaluated its default on every key: each of a
 pass's thousands of census keys re-read and re-parsed a kernel file of up to 21 MB (0.25 s) and
-discarded it — the 16 and 32 GB GEMM certifiers sat 8-10 minutes in `json.loads` before touching
+discarded it - the 16 and 32 GB GEMM certifiers sat 8-10 minutes in `json.loads` before touching
 their card (py-spy, 2026-09-29 00:55), the cards idle between passes.
 
 What the test would do if the loop re-read per key: the read count would be the key count, not

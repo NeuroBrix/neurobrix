@@ -1,10 +1,10 @@
-"""The derivation derives a VLM's vision tower and projector UNDER THE PROFILE it derives for — its
-native-bf16 flag and its attention budget — never under a stub.
+"""The derivation derives a VLM's vision tower and projector UNDER THE PROFILE it derives for - its
+native-bf16 flag and its attention budget - never under a stub.
 
 The VLM extent sites (the staged, masked and splice contracts) and the audio-LLM forward stages
 called `run_at_inputs(..., False, (0, 1, 1), ...)`: no native bf16, a zero attention budget. On a
 V100 that is the profile by coincidence; on the Mac's M4 Pro (bf16 native) the vision tower's
-output was derived fp32 and the projector keyed with a fp32 activation — MiniCPM-o-4_5's run asked
+output was derived fp32 and the projector keyed with a fp32 activation - MiniCPM-o-4_5's run asked
 `addmm (64, 4096, 4096) bf16,bf16,bf16,bf16` at the projector and the derived table held
 `fp32,fp32,bf16,fp32` (the Mac, 2026-10-14 06:18; reproduced on the CPU with its profile).
 
@@ -28,7 +28,7 @@ sys.path.insert(0, str(REPO / "tools"))
 import derived_census as D  # noqa: E402
 
 # A decoding plan carries its KV cache (step 3, 2026-10-18: `lm_facts.decoder_cache_from_plan` refuses a decoder
-# without one, and the derivation with it, `_decoder_sites`) — the LM's geometry here is the stub's.
+# without one, and the derivation with it, `_decoder_sites`) - the LM's geometry here is the stub's.
 PLAN = {"components": [{"name": "vpm", "dtype": "bfloat16"}, {"name": "resampler", "dtype": "bfloat16"},
                        {"name": "llm", "dtype": "bfloat16"}],
         "kv_cache": {"max_cache_len": 64, "dtype": "bfloat16", "num_kv_heads": 4}}

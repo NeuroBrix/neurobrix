@@ -5,7 +5,7 @@ says whether the rewrite wins or loses is read at every gate, not at the end).
     python tools/kernel_times.py --dir src/neurobrix/config/autotune/apple/apple_m4_pro --out <registres>/benchmarks/kernel_times.tsv
 
 One row per (profile, kernel, dtype, key, certification date): the certified config's best time (best_ms), the second
-best, its deviation against the fp64 oracle, the backend's hash and the engine version — read from each entry's proof,
+best, its deviation against the fp64 oracle, the backend's hash and the engine version - read from each entry's proof,
 never measured here. The file is appended, never rewritten: a key re-certified later is a NEW row (its date differs),
 so the history of a key's time stays readable. Rows already present are skipped, so the tool is run after every
 certification (and at every gate) without duplicating anything.

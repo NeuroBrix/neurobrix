@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """An fp64 Llama forward in numpy, for deciding which engine path is right.
 
-Two engine strategies can disagree — a prefill of N tokens against a
-prefill of N-1 plus a cached decode step — and the disagreement is only a
+Two engine strategies can disagree - a prefill of N tokens against a
+prefill of N-1 plus a cached decode step - and the disagreement is only a
 defect once something outside both says which side is wrong. This is that
 something: the same architecture, evaluated in float64 from the weights on
 disk, with no engine code in the path.
@@ -78,7 +78,7 @@ def forward(model: Shard, head: Shard, ids: np.ndarray, cfg: dict,
     """Returns the logits of the LAST position, float64.
 
     `trace`, when given, collects the L2 norm of the residual stream after
-    every attention and every MLP add — the coarse per-layer signature an
+    every attention and every MLP add - the coarse per-layer signature an
     engine dump can be lined up against to find the first layer that
     departs from float64."""
     S = ids.shape[0]

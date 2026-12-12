@@ -15,8 +15,8 @@ from neurobrix.core.runtime.tensor_compat import is_nbx_tensor as _is_nbx
 
 
 def norm_statistics(x: Any, group: int, eps: float) -> Tuple[Any, Any]:
-    """(mean, rstd), each [N, G] fp32, of `x` [N, C, ...] over each group's channels and every other position — what
-    `aten::native_group_norm` computes — taken by the library's first pass."""
+    """(mean, rstd), each [N, G] fp32, of `x` [N, C, ...] over each group's channels and every other position - what
+    `aten::native_group_norm` computes - taken by the library's first pass."""
     if not _is_nbx(x):
         raise RuntimeError(f"ZERO FALLBACK: the Triton tiled group norm takes a Tensor, got {type(x).__name__}")
     from nbxtensor.nn.functional import group_norm_statistics

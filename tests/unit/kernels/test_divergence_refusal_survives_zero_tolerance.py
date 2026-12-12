@@ -1,6 +1,6 @@
 """The divergence refusal must not divide by a tolerance of zero.
 
-`_tolerance` refuses a MISSING `autotune_screen_rtol` and accepts a declared one — including
+`_tolerance` refuses a MISSING `autotune_screen_rtol` and accepts a declared one - including
 0.0, which is a legitimate thing for a profile to want (exact match). The refusal message
 added on 2026-09-22 printed `best / tolerance`, so a zero tolerance would raise
 ZeroDivisionError inside the error path and replace the diagnosis with a traceback: the very

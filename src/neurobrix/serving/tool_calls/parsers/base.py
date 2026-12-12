@@ -24,9 +24,9 @@ class ToolCall:
 class ParseResult:
     """Outcome of parsing one assistant completion.
 
-    prose      — assistant text with tool-call blocks removed.
-    calls      — successfully parsed tool calls, in emission order.
-    malformed  — raw block texts that opened like a tool call but did not
+    prose      - assistant text with tool-call blocks removed.
+    calls      - successfully parsed tool calls, in emission order.
+    malformed  - raw block texts that opened like a tool call but did not
                  parse; the loop surfaces them and re-asks once (bounded),
                  never silently drops them.
     """

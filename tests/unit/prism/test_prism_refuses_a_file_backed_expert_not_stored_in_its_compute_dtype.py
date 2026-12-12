@@ -5,8 +5,8 @@ A unified expert store (0a90722c) binds each routed expert to a view of its STOR
 them into cache slots unconverted, so the load refuses an expert stored in another dtype than the
 one its engine holds it in (core/runtime/expert_files.py `bind_views`). Prism checked nothing of the
 kind: the plan was accepted and the run died at load. The plan now reads the same rule
-(`expert_files.held_dtype`, which both engines' views call) from the same two sources — the stored
-dtype from the component's weights index, the compute dtype from the plan's per-component dtype —
+(`expert_files.held_dtype`, which both engines' views call) from the same two sources - the stored
+dtype from the component's weights index, the compute dtype from the plan's per-component dtype -
 under the engine the plan is for.
 
 What these tests would do if the code were wrong: with no plan-time check, `_zero3_resident_budgets`
@@ -68,7 +68,7 @@ def test_experts_stored_bf16_under_an_fp16_plan_are_refused_by_name(tmp_path, mo
 def test_the_rule_is_the_engines_not_a_constant(tmp_path):
     """fp16 experts under an fp32 plan: the compiled loader converts every floating weight to the
     placement dtype (a view cannot), the triton loader keeps a half weight half under fp32
-    (`stored_dtype_in_compute`) — so the compiled plan is refused and the triton plan is not."""
+    (`stored_dtype_in_compute`) - so the compiled plan is refused and the triton plan is not."""
     with pytest.raises(RuntimeError, match="stored float16 held as float32"):
         _plan_store(tmp_path, stored="float16", plan_dtype="float32", mode="compiled")
     from neurobrix.triton.prism.solver import PrismSolver as TritonSolver     # the Triton planner, its loader's rule

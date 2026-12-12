@@ -124,7 +124,7 @@ class InputSynthesizer:
         # Fallback to plan/config if no tensors in inputs.
         # The Plan dataclass (`pytorch/prism/solver.py::Plan`) exposes
         # `primary_device` as a full device string ("cuda:2") via a
-        # @property — it does NOT expose `primary_device_index`. The
+        # @property - it does NOT expose `primary_device_index`. The
         # previous `getattr(plan, 'primary_device_index', 0)` therefore
         # silently returned 0 on every call, placing synthesised tensors
         # on cuda:0 regardless of where the component actually runs. On a
@@ -135,7 +135,7 @@ class InputSynthesizer:
         # allocation plan. Keep the default at 0 for the rare case where
         # the plan has no primary device either.
         if device is None:
-            # Look up the component's own allocation first — it is the
+            # Look up the component's own allocation first - it is the
             # ground truth for this tensor's destination.
             comp_alloc = getattr(self._plan, 'components', {}).get(comp_name)
             comp_device = getattr(comp_alloc, 'device', None) if comp_alloc else None
@@ -529,14 +529,14 @@ class InputSynthesizer:
                 # `shapes` carry the build's concrete extents, and cutting a 213-token
                 # `inputs_embeds` down to the build's 23 handed Qwen3-Omni's thinker a
                 # prompt it never composed (2026-09-21: `shape '[-1, 1, 23]' is invalid for
-                # input of size 639`). Only a LITERAL extent — a frozen dimension, a build
-                # defect at the source — is still cut, the only way that graph runs, and the
+                # input of size 639`). Only a LITERAL extent - a frozen dimension, a build
+                # defect at the source - is still cut, the only way that graph runs, and the
                 # cut is said in clear.
                 if needs_slice and seq_dim_idx in self._symbolic_dims(comp_name, input_name):
                     continue
                 if needs_slice:
                     _log.debug(f"[InputSynthesizer] {comp_name}.{input_name}: {actual_shape} cut to the build-time "
-                               f"{expected_shape} — the graph carries this extent as a literal (a frozen dimension, "
+                               f"{expected_shape} - the graph carries this extent as a literal (a frozen dimension, "
                                f"a container defect to fix at the source)")
                     # Check for Sana-style complex_human_instruction pattern
                     tokenizer_vals = self._topology.get("extracted_values", {}).get("tokenizer", {})

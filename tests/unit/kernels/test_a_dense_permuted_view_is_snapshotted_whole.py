@@ -5,7 +5,7 @@ view, and the certifier builds the same view. `_writable_buffers` refused any no
 argument, so from that commit no 3x3 conv key could be certified on Apple: the re-measurement of
 2026-10-09 00:41 (nbx-atelier/campagnes/2026_09_22_apple/results/certifier_price/remeasure_2026_10_09,
 k4_conv_256_770x2048, p_conv2d_0_5M, p_conv2d_1_344M) failed with "a strided view among the
-arguments — not certifiable", and the launcher's screen skipped every such conv. A permutation of
+arguments - not certifiable", and the launcher's screen skipped every such conv. A permutation of
 a dense buffer has no gaps: its span from `data_ptr()` is exactly its `numel * itemsize` bytes, so
 the snapshot covers the tensor and nothing else. A view with gaps (a slice, an expand) still is
 refused, for the reason the docstring of `_writable_buffers` records.

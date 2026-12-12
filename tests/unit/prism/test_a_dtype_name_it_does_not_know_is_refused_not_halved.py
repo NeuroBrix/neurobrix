@@ -1,7 +1,7 @@
 """A dtype name the byte map does not carry used to return a factor of 2.0 for ANY pair.
 
 `compute_dtype_factor` defaulted a miss to source=2 / target=4, and
-`get_dtype_bytes_per_element` defaulted to 4. So a short name — `bf16`, `fp16` — produced:
+`get_dtype_bytes_per_element` defaulted to 4. So a short name - `bf16`, `fp16` - produced:
 
     compute_dtype_factor("bf16", "bf16")      -> 2.0     (identity!)
     itemsize("fp16")       -> 4       (it is 2)
@@ -13,7 +13,7 @@ this rack spent hours on Flex.1-alpha's "2.000x" before the call site was instru
 flagged this default as latent in that same commit message and handed it over.
 
 The refusal is safe to every measurement that exists: a census of all 59 containers in
-this cache found every dtype string already a full name — float32 (29), bfloat16 (27),
+this cache found every dtype string already a full name - float32 (29), bfloat16 (27),
 float16 (3), and nothing else. So no plan that works today reaches it.
 
 ZERO FALLBACK, in the red-line table's own words: `config.get(k, 77)`.
@@ -97,7 +97,7 @@ def test_every_dtype_in_this_cache_resolves():
         for _c, ci in (man.get("components") or {}).items():
             if isinstance(ci, dict) and ci.get("dtype"):
                 seen.add(str(ci["dtype"]))
-    assert seen, "the census read no dtype at all — it proves nothing"
+    assert seen, "the census read no dtype at all - it proves nothing"
     unknown = sorted(s for s in seen if s not in BYTES_MAP)
     assert not unknown, f"these would now refuse instead of halving: {unknown}"
 
@@ -106,7 +106,7 @@ def test_every_dtype_in_this_cache_resolves():
 # The first cut of this refusal conflated the two and turned all five cells of
 # test_profile_says_which_request_it_is_about.py red: `InputConfig()` names no dtype, and
 # `profiler.py:686` passes that None straight in. A request that names no dtype has always
-# been planned at the WIDEST width, which over-estimates — the safe direction, and the
+# been planned at the WIDEST width, which over-estimates - the safe direction, and the
 # opposite of what let mochi's VAE accept a plan 40x too small.
 
 def test_an_absent_dtype_is_stated_by_its_caller_not_given_a_width():
@@ -138,8 +138,8 @@ def test_a_request_that_names_no_dtype_still_plans():
 
 
 # ─────────── the granularity that let complex64 through ───────────
-# The first safety census for the refusal above asked `get_dominant_dtype()` — a
-# COMPONENT's dtype — across 188 components, and every one resolved. The PROFILER asks
+# The first safety census for the refusal above asked `get_dominant_dtype()` - a
+# COMPONENT's dtype - across 188 components, and every one resolved. The PROFILER asks
 # `get_dtype_bytes_per_element` per TENSOR, and Kokoro-82M's iSTFT vocoder carries complex
 # spectra. So the refusal, which was right, made the model unplannable:
 #
@@ -147,7 +147,7 @@ def test_a_request_that_names_no_dtype_still_plans():
 #     (ValueError: unknown dtype dtype 'complex64')
 #
 # The map was incomplete and the old silent `.get(dtype, 4)` had been hiding it by sizing a
-# complex64 tensor at 4 bytes rather than 8 — HALF. Checking the wrong granularity is the
+# complex64 tensor at 4 bytes rather than 8 - HALF. Checking the wrong granularity is the
 # defect; this cell checks the right one.
 
 def test_every_TENSOR_dtype_in_this_cache_resolves():
@@ -168,7 +168,7 @@ def test_every_TENSOR_dtype_in_this_cache_resolves():
         for t in (d.get("tensors") or {}).values():
             if t.get("dtype"):
                 seen[str(t["dtype"])] += 1
-    assert seen, "no tensor dtype was read — this cell would pass on an empty cache"
+    assert seen, "no tensor dtype was read - this cell would pass on an empty cache"
     unknown = sorted(k for k in seen if k not in BYTES_MAP)
     assert not unknown, (
         f"these tensor dtypes appear in cached graphs and the byte map does not carry them, "

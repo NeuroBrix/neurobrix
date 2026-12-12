@@ -1,17 +1,17 @@
 """A median is published with its population, or a comparison is refused.
 
 An earlier campaign reported x13.9 over a population that carried `chatterbox`
-(674 keys) and `openaudio` (693) — two of the highest key counts in the
+(674 keys) and `openaudio` (693) - two of the highest key counts in the
 catalogue. The campaign that followed does not run them. Writing "the median
 fell" against that number would be exactly as false as the x13.9 was: what moved
 is the population, and a statement about which models were run would be made in
 the grammar of a statement about the engine.
 
-So the comparison is a DOOR, not a footnote — a cross-population median cannot be
+So the comparison is a DOOR, not a footnote - a cross-population median cannot be
 made honest by a caveat beside it.
 
 Also pinned: the ordering. The gain is a function of the KEY COUNT, not of model
-size — 54 GB at 203 keys gains x11.69 while 61 GB at 8 keys gains x1.54 — and a
+size - 54 GB at 203 keys gains x11.69 while 61 GB at 8 keys gains x1.54 - and a
 table sorted by name invites a reader to invent the other law.
 
 Run: PYTHONPATH=src python -m pytest tests/unit/tools/test_campaign_table_refuses_a_moved_population.py
@@ -62,7 +62,7 @@ def test_the_median_is_printed_with_every_model_of_its_population(tmp_path):
     assert "Median gain:" in out
     for name in ("alpha (8 keys)", "beta (203 keys)"):
         assert name in out, (
-            f"{name} missing from the population listing — a median detached "
+            f"{name} missing from the population listing - a median detached "
             f"from its population is the defect this tool was written after")
 
 
@@ -124,7 +124,7 @@ def _cell_t(campaign, model, keys, base, sweep):
 
 def test_a_broken_distribution_refuses_its_median_and_names_both_regimes(tmp_path):
     """Four cells under x2.4, four above x11.6, nothing between. A median reads
-    x7 and describes no model on the list — a lie by summary statistic."""
+    x7 and describes no model on the list - a lie by summary statistic."""
     c = tmp_path / "camp"
     for i, (keys, base, sweep) in enumerate([
             (8, 100.0, 54.0), (8, 100.0, 57.0), (33, 544.0, 402.0), (9, 33.0, 46.0),
@@ -162,5 +162,5 @@ def test_the_law_column_is_the_sweep_to_base_ratio(tmp_path):
     few = next(l for l in out.splitlines()
                if l.startswith("|") and "few_keys_fast_base" in l)
     assert "x14." in many and "x16." in few, (
-        "the cell with MORE keys gains LESS — if this ever reverses, the key "
+        "the cell with MORE keys gains LESS - if this ever reverses, the key "
         "count became the law again and this test should be the one to say so")

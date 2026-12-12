@@ -1,7 +1,7 @@
 """`tools/model_status.py`: every cell of the status table is read from an artefact; a cell without one says so.
 
 What this test would do if the code were wrong: a cell PASS without a gate row, or a judged verdict without a judgment
-naming the artefact's sha, would pass a table typed by its author — the assertions on `no certified-only cell`, `not
+naming the artefact's sha, would pass a table typed by its author - the assertions on `no certified-only cell`, `not
 judged` and the ERROR of a row with a miss fail. Injection (a row with one miss read as PASS) seen red on 2026-10-25.
 """
 import json

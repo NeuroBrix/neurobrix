@@ -8,8 +8,8 @@ models plan-identical between the rack's 16 GB and 32 GB profiles, and a second 
 their cells on any card.
 
 How: for each model, mode and profile, the cell's own command line (`regression_matrix.cell_argv`:
-the gate's request) with `--hardware <profile> --explain-plan --json` — the plan the runtime would
-receive, no weight loaded, no kernel run — and the plan's SIGNATURE compared across the profiles. A
+the gate's request) with `--hardware <profile> --explain-plan --json` - the plan the runtime would
+receive, no weight loaded, no kernel run - and the plan's SIGNATURE compared across the profiles. A
 profile whose explanation is refused leaves the model UNKNOWN, named with the refusal; never classed.
 
 Outputs (in --out): plan_identical.txt, plan_differs.txt, plan_unknown.txt (one model per line) and
@@ -58,7 +58,7 @@ def explain_argv(model: str, mode: str, profile: str) -> List[str]:
 
 def _explain(argv: List[str], src: Path, python: str, timeout: int) -> Tuple[Optional[Dict[str, Any]], str]:
     """The explanation under the census shadow (`derived_census.shadow_env`): at the profile, never at
-    the room, no device visible — the derivation's own way."""
+    the room, no device visible - the derivation's own way."""
     from derived_census import shadow_env
     from one_name import argv_for_tree          # the tree's own name for the model (a base tree knows the entry)
     p = subprocess.run([python, "-m", "neurobrix", *argv_for_tree(argv, src)], capture_output=True, text=True,

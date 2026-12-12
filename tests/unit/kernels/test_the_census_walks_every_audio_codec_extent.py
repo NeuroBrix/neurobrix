@@ -1,26 +1,26 @@
 """Every audio codec whose length comes from what the model generated is censused at every length.
 
 The 2026-09-28 zero-miss verification left three audio models with misses on both memory
-classes, all of one class — a stage whose length the flow learns only from VALUES:
+classes, all of one class - a stage whose length the flow learns only from VALUES:
 
 * chatterbox 32 misses (16 GB): its vocoder's walk (`census.walk_extent`) was wired, but the
   census tool only walked when asked (`--walk-extents`), and the catalogue census never asked;
 * s1-mini 26 misses (16 GB): the DualAR flow decoded its codec at the one frame count
   the shadow's draws happened to reach;
 * orpheus-3b-0.1-ft 22 misses (32 GB), every one in its SNAC codec: the shadow's draws fall
-  below `audio_token_start`, no frame survives the filter, and the codec NEVER ran — its census
+  below `audio_token_start`, no frame survives the filter, and the codec NEVER ran - its census
   recorded 8 keys, all from the prefill.
 
 Kokoro is the fourth audio model and is NOT walked, on purpose: its Triton decoder runs every
 block at exactly the built frame length (`triton/flow/audio.py`, `_try_chunked_forward` pads the
-last block), so its keys do not depend on how many frames the durations predict — it verified at
+last block), so its keys do not depend on how many frames the durations predict - it verified at
 0 misses the same day.
 
 What each test would do if the code were wrong, each SEEN red on its injection (2026-09-28): the
-tool's walk turned back into an opt-in — no walking shadow, the first test fails; the
-autoregressive flow's walk branch disabled — the codec runs zero times (`[] == [1..10]`); the
-DualAR flow's disabled — it decodes at the shadow's one length (`[3] == [1..12]`); the walk's
-no-key guard removed — a stage that never ran prints a walk and the last test fails. The two
+tool's walk turned back into an opt-in - no walking shadow, the first test fails; the
+autoregressive flow's walk branch disabled - the codec runs zero times (`[] == [1..10]`); the
+DualAR flow's disabled - it decodes at the shadow's one length (`[3] == [1..12]`); the walk's
+no-key guard removed - a stage that never ran prints a walk and the last test fails. The two
 live tests pin that outside a shadow each site decodes once, as before.
 """
 from __future__ import annotations
@@ -77,7 +77,7 @@ def test_the_census_tool_walks_the_extents_without_being_asked(monkeypatch, tmp_
     m.census_model("M", "hw", ["triton", "triton-sequential"], [], [["--prompt", "x"]], 60, tmp_path,
                    rungs=[4096, 8192])
     walking = [c for c in calls if c[3]]
-    # the model's own request, at the top rung, in every mode — and nothing else walks
+    # the model's own request, at the top rung, in every mode - and nothing else walks
     assert walking == [("triton", "", 8192, True), ("triton-sequential", "", 8192, True)], calls
 
 
@@ -108,7 +108,7 @@ def test_the_snac_codec_is_walked_although_no_frame_survives_the_shadow(shadow, 
                             variable_resolver=SimpleNamespace(resolved=rv))
     h._ensure_weights_loaded = lambda name: None
     h._execute_component = execute
-    # the shadow's draws: token 1, below the audio range — no frame survives the filter
+    # the shadow's draws: token 1, below the audio range - no frame survives the filter
     h._run_snac_codec_decoder([1] * 40, max_tokens=70)
     assert sorted(set(frames)) == list(range(1, 11)), frames      # 70 tokens = 10 frames, every one met
     assert rv["global.output_audio"] == "wav"

@@ -3,7 +3,7 @@ gives the kernel back the expert's file pages after the copy.
 
 The Mac, 2026-10-14 08:55, Qwen3-30B-A3B-Thinking-2507 native on an M4 Pro: the process's own
 footprint stayed flat at 8.6 GB while, during the first forward's expert misses, free memory fell
-from 12 GB to 0.6 GB and swap grew 7 GB — memory outside the process, held by the copies from
+from 12 GB to 0.6 GB and swap grew 7 GB - memory outside the process, held by the copies from
 `torch.frombuffer` views over the private shard maps (55 GB of experts) into MPS slots. The store
 now copies through a host staging buffer allocated once per projection and asks the executor to
 `madvise(MADV_DONTNEED)` the expert's page-aligned span (`nbxtensor.io.mapped_shards`).

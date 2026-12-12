@@ -1,6 +1,6 @@
 """A bf16 decode GEMV (`mv`, `addmv`) on the Apple M4 Pro keys its fp32 STORE: the library's dtype rule keeps a decode
 row's fp32 store on every hardware (nbxtensor ops/launch_keys.py `matmul_out_dtype`, lines 95-100: "A DECODE ROW
-(M <= 4) keeps its fp32 store on every hardware", `if half and (M <= 4 ...): return F32`) — intended, with its two
+(M <= 4) keeps its fp32 store on every hardware", `if half and (M <= 4 ...): return F32`) - intended, with its two
 measured reasons (MiniCPM-o "The!!!!!", whisper-large-v3-turbo's Triton decoder drift). So the bf16-store keys of
 addmv_kernel.bf16.json (51) and gemv_vec_kernel.bf16.json (68) are formed by no call (the Apple re-prove of 23/11
 found every one of them UNREACHABLE) and are retired; every launch they stood for resolves a key the fp32 file

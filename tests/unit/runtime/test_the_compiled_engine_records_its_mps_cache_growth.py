@@ -1,6 +1,6 @@
-"""The compiled engine on Apple's MPS records what its allocator's cache grows to during a model's run — the driver's
+"""The compiled engine on Apple's MPS records what its allocator's cache grows to during a model's run - the driver's
 allocation less the allocator's live bytes (`torch.mps.driver_allocated_memory() - current_allocated_memory()`), the
-"other allocations" of an MPS out-of-memory — as a measured fact per model (core/runtime/runtime_growth.py), under a
+"other allocations" of an MPS out-of-memory - as a measured fact per model (core/runtime/runtime_growth.py), under a
 method of its own, so Prism prices the measured cache instead of a vendor constant (the Dell + Mac, 2026-11-08 14:50).
 
 Why: mochi-1-preview native on the M4 Pro failed at its VAE's `pad_time` with "MPS allocated 11.97 GiB + other

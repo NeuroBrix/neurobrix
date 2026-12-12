@@ -13,7 +13,7 @@ argument instead::
     num_frames=int(getattr(args, "num_frames", 0) or 0)
 
 With no `--frames` on the command line that is 0, so `pad_to_num_frames` is 0
-and the image stays a ONE-frame clip — for every model declaring the
+and the image stays a ONE-frame clip - for every model declaring the
 `vae_encoder.pad_image_to_num_frames` flag, whatever its container says.
 
 The containers do say. Allegro-TI2V declares 88, the Wan I2V pair 81, VACE 81.
@@ -64,7 +64,7 @@ def test_padding_to_a_frame_count_produces_that_many_frames():
 
 
 def test_padding_to_zero_leaves_a_single_frame():
-    """The current default when no --frames is given — one frame, which a
+    """The current default when no --frames is given - one frame, which a
     temporal VAE with a compression ratio of 4 refuses."""
     from neurobrix.core.module.vision.input_processor import ImageInputProcessor
 

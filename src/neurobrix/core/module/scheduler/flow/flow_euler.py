@@ -42,8 +42,8 @@ DYNAMIC_SHIFT_LENGTH_FAMILIES = ("total", "per_frame_sqrt_frames")
 def validate_dynamic_shift_length(decl):
     """The length a pipeline's dynamic shift is computed from, as the container declares it.
 
-    total (absent): mu = lin(image_seq_len) — FluxPipeline's calculate_shift over every packed token.
-    per_frame_sqrt_frames: mu = lin(image_seq_len / frames) * sqrt(frames) — hpcai-tech Open-Sora v2,
+    total (absent): mu = lin(image_seq_len) - FluxPipeline's calculate_shift over every packed token.
+    per_frame_sqrt_frames: mu = lin(image_seq_len / frames) * sqrt(frames) - hpcai-tech Open-Sora v2,
     opensora/utils/sampling.py get_schedule (`shift_alpha = get_res_lin_function(...)(image_seq_len)`
     over ONE frame's tokens, then `shift_alpha *= math.sqrt(num_frames)` over the latent frames).
     `frames` names the runtime pointer holding the latent frame count (e.g. runtime.latent_frames).

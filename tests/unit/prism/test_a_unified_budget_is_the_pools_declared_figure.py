@@ -1,5 +1,5 @@
 """On a unified device the budget is the pool's DECLARED figure (what the device recommends, the profile's
-`memory_mb`, less the engine's measured base on this host) — never the free memory of the moment rounded onto the
+`memory_mb`, less the engine's measured base on this host) - never the free memory of the moment rounded onto the
 ladder (the owner, 2026-10-25 15:16: a plan is reproducible from one run to the next; the moment's reading is the
 execution door). Janus-Pro-7B on the Mac, 14:56: 0.3 GB less free at a rung edge took layer_streaming, six times slower.
 

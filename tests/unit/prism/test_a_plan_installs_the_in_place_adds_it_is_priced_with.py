@@ -1,7 +1,7 @@
-"""The figure a strategy is gated on is the figure the plan executes under — the in-place adds.
+"""The figure a strategy is gated on is the figure the plan executes under - the in-place adds.
 
 `PrismSolver._compute_memory` prices a component's large residual adds IN PLACE whenever it has
-candidates (`_identify_inplace_add_candidates_static`), including when no op overflows — and the
+candidates (`_identify_inplace_add_candidates_static`), including when no op overflows - and the
 strategy gates compare that figure. `_detect_op_level_tiling_pairs` installed nothing for a
 component with no overflowing op, so the runtime ran those adds out of place: a third buffer the
 gate never saw. Measured on the Mac, 2026-09-28: Sana_1600M_4Kpx_BF16 triton at 3072x4096 placed
@@ -16,7 +16,7 @@ SIZE IS THE REQUEST'S, NOT THE BUILD'S (2026-10-12). Sana_1600M_4Kpx_BF16's VAE 
 own 7x10 latent (the container builder 4730493) carries 224x320 built extents at its merge adds; the detectors read
 the DAG's built `output_shapes`, every add fell under the 1 GiB threshold, and the 3072x4096 plan
 priced and installed none of them (15 360 -> 18 432 MB). The third test holds the request's sizing:
-SEEN RED with `_request_shape_of` returning None (the built extents) — no candidate, no plan.
+SEEN RED with `_request_shape_of` returning None (the built extents) - no candidate, no plan.
 """
 from __future__ import annotations
 
@@ -113,7 +113,7 @@ def test_an_add_is_sized_at_the_request_not_at_the_build():
 
 
 # THE RUNTIME SITE (2026-10-12). `OpLevelTilingEngine.register_into_graph_executor` re-detected the
-# in-place adds from the DAG whenever a plan carried none — at the BUILD's `output_shapes`, the
+# in-place adds from the DAG whenever a plan carried none - at the BUILD's `output_shapes`, the
 # same class the two tests above hold at the plan. Prism now hands its request-sized decision over
 # with EVERY plan it emits (also the overflow / residual-chain branch, which handed nothing over),
 # and the runtime refuses a plan that carries no decision, by name. What each test would do if the

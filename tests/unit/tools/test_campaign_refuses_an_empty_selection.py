@@ -3,7 +3,7 @@
 2026-09-13: the budget-unified gate's byte matrix called the campaign with
 `--machine` and neither `--models` nor `--family`. The default selection keeps
 the cached models whose family equals `--family`; unset, that is nothing. The
-tool printed a header, an empty table and the script printed "gate termine" —
+tool printed a header, an empty table and the script printed "gate termine" -
 a green over zero cells (vacuous-gates register entry 52).
 
 Run: PYTHONPATH=src python -m pytest tests/unit/tools/test_campaign_refuses_an_empty_selection.py

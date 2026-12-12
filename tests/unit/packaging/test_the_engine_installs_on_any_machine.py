@@ -1,12 +1,12 @@
 """The engine's package installs on a machine other than the one that built it.
 
 The stable's first reading (2026-11-05, wheels built from 30383f54): neurobrix's METADATA said
-`Requires-Dist: nbxtensor @ file://~/nbx/worktrees/release-notes/nbxtensor` — pyproject's
+`Requires-Dist: nbxtensor @ file://~/nbx/worktrees/release-notes/nbxtensor` - pyproject's
 `nbxtensor @ {root:uri}/nbxtensor` bakes the building machine's path into the wheel, so no other machine can install
 it, and PyPI refuses a direct-URL dependency. The same wheel carried 45 files of 0 bytes (kernels/cache/) no code read.
 
 What this test does if the packaging were wrong: a dependency named by a path or URL, or the hatch switch that allows
-one, is back — red at the first test; an empty file other than a package marker is shipped — red at the second."""
+one, is back - red at the first test; an empty file other than a package marker is shipped - red at the second."""
 from __future__ import annotations
 
 import importlib.metadata
@@ -56,7 +56,7 @@ def test_the_packages_ship_no_empty_file():
 
 
 def test_the_engine_depends_on_one_commit_or_one_release_floor_of_the_library():
-    # 0.0.3 published, the engine still asked for nbxtensor==0.0.1 — which names CUDA on an AMD or Intel machine (the
+    # 0.0.3 published, the engine still asked for nbxtensor==0.0.1 - which names CUDA on an AMD or Intel machine (the
     # supervisor 2026-11-06 22:10). The library lives in its own repository and is released first: the engine names ONE
     # release of it, and moves that pin when the library publishes the next one. Between releases that one is a COMMIT
     # of the library's repository (supervisor 23/11 01:01), at a release a FLOOR on its published version, so pip pulls
@@ -67,7 +67,7 @@ def test_the_engine_depends_on_one_commit_or_one_release_floor_of_the_library():
 
 def test_the_library_the_engine_imports_satisfies_its_pin():
     # A python holding another release of the library graded the engine against code it does not ship with (for example
-    # a venv with 0.1.6 under a pin of 0.1.10): the version installed satisfies the pin read from pyproject — at or
+    # a venv with 0.1.6 under a pin of 0.1.10): the version installed satisfies the pin read from pyproject - at or
     # above the release floor, and the exact commit between releases: 0.1.11 named both the release and the commit main imported
     # `one_device_env` from, which the release lacks (2026-11-23)
     lp = _library_pin()

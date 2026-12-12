@@ -7,7 +7,7 @@ Two failures of this contract reached users in the same day (2026-09-03):
   detection emits an architecture name that had no profile file.
 * The refusal, when it happened, told the user nothing about what to do.
 
-The refusal itself is correct and must stay — guessing a block size or a
+The refusal itself is correct and must stay - guessing a block size or a
 shared-memory limit for an unknown GPU produces wrong output rather than an
 error. What these pins hold is that it refuses *for the right architectures*
 and *says something usable*.
@@ -65,7 +65,7 @@ def test_unknown_architecture_refuses_with_a_typed_error():
 
 
 def test_the_refusal_stays_catchable_as_before():
-    """Subclassing FileNotFoundError keeps every existing handler working —
+    """Subclassing FileNotFoundError keeps every existing handler working -
     including `_arch_param`, which swallows loader failures by contract."""
     assert issubclass(UnsupportedArchitectureError, FileNotFoundError)
     with pytest.raises(FileNotFoundError):

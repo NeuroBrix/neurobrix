@@ -1,6 +1,6 @@
 """`nbx_tensor` is the replacement of torch on the Triton branch and a future
 separate library (owner, 2026-09-14): no engine import leaks into it from
-now on. This is the ratchet — the imports it holds TODAY are recorded here
+now on. This is the ratchet - the imports it holds TODAY are recorded here
 by scope, and any import of `neurobrix.*` or `torch` not in the record fails
 with the rule. The record can only shrink; shrinking it is the work the
 page `docs/reference/nbx-tensor-boundary.md` names.
@@ -57,7 +57,7 @@ def test_no_engine_or_torch_import_joined_the_record():
     new = boundary_imports() - RECORDED
     assert not new, (
         "nbx_tensor.py gained an import of the engine or of torch: " + ", ".join(f"{s}: {m}" for s, m in sorted(new))
-        + " — nbx_tensor is a library the engine imports, never the reverse (owner, 2026-09-14). "
+        + " - nbx_tensor is a library the engine imports, never the reverse (owner, 2026-09-14). "
           "Give the missing capability to nbx_tensor itself; do not fetch it from the engine or from torch.")
 
 
@@ -66,7 +66,7 @@ def test_the_record_only_shrinks():
     line, so the ratchet stays tight (a record wider than the file lets an
     import come back unnoticed)."""
     gone = RECORDED - boundary_imports()
-    assert not gone, ("these recorded imports no longer exist — remove them from RECORDED so the ratchet "
+    assert not gone, ("these recorded imports no longer exist - remove them from RECORDED so the ratchet "
                       "tightens: " + ", ".join(f"{s}: {m}" for s, m in sorted(gone)))
 
 

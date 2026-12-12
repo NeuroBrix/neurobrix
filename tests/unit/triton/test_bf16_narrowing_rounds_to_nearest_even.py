@@ -1,4 +1,4 @@
-"""Narrowing a weight to bfloat16 rounds to nearest, ties to even — it does not truncate.
+"""Narrowing a weight to bfloat16 rounds to nearest, ties to even - it does not truncate.
 
 Until 2026-09-26 the Triton weight loaders kept the top sixteen bits of each fp32 (and of each
 fp16 widened to fp32): a truncation toward zero, half a bf16 ulp of magnitude lost on average,
@@ -8,7 +8,7 @@ Apple: the Triton copy of `adaln.emb.aspect_ratio_embedder.proj_1.weight` equall
 truncation of the container's fp32 on 100 % of its elements and the oracle's copy on 49.9 %.
 
 The reference here is computed WITHOUT the bit trick the fix uses: for each value, the two
-bf16 neighbours are enumerated and the nearer one taken in float64, the even one on a tie —
+bf16 neighbours are enumerated and the nearer one taken in float64, the even one on a tie -
 so the test cannot share a defect with the code it judges.
 """
 from __future__ import annotations
@@ -25,7 +25,7 @@ from nbxtensor.dtype.convert import f32_to_bf16_bits as float32_to_bf16_bits
 
 
 def _stage(raw, shape, source, target, host_arena=None):
-    """A host-held weight staged as the engine's loader stages it: nbxtensor's primitive, the loader's I/O pool — the
+    """A host-held weight staged as the engine's loader stages it: nbxtensor's primitive, the loader's I/O pool - the
     process's weight reader's (`weight_reader().io`, as `_load_shard_into_arenas` hands it since 8cd19dc1e replaced the
     loader's own `_io_pool`)."""
     from neurobrix.triton import weight_loader as W
@@ -78,7 +78,7 @@ def test_the_helper_rounds_to_nearest_even():
 
 def test_the_helper_is_not_a_truncation():
     """The planted defect: the top sixteen bits. It must differ from the helper on about half of
-    random values — if it did not, this test file could not tell the two apart."""
+    random values - if it did not, this test file could not tell the two apart."""
     x = _cases()
     truncated = (x.view(np.uint32) >> 16).astype(np.uint16)
     assert np.mean(truncated != _reference_bits(x)) > 0.3

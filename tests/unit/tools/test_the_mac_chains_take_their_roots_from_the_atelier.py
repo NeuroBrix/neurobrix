@@ -1,6 +1,6 @@
 """The Mac's chains (tools/mac/: the matrix chain, its precheck, the watchers, the progress line, the benchmark regen)
-take every path from atelier.json (`docs/internal/_atelier.md` §4) — no /Users/..., $HOME/..., ~/..., /tmp/... or
-/System/... written in their code — and a writer refuses by name an output outside the writable roots. What this test
+take every path from atelier.json (`docs/internal/_atelier.md` §4) - no /Users/..., $HOME/..., ~/..., /tmp/... or
+/System/... written in their code - and a writer refuses by name an output outside the writable roots. What this test
 does if the code were wrong: a hard-coded path in any tools/mac file, or an inventory written outside the roots -> red."""
 import json
 import re

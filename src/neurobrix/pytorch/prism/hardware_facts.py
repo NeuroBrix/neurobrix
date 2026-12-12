@@ -194,7 +194,7 @@ def _read_one(torch, platform: str, index: int) -> Dict[str, Any]:
         return {"facts": _checked(index, answer["facts"]), "unread": answer["unread"]}
     except FactsNotRead:
         raise
-    except Exception as exc:  # noqa: BLE001 — torch's own refusal of that device, said as such
+    except Exception as exc:  # noqa: BLE001 - torch's own refusal of that device, said as such
         return {"refused": f"{type(exc).__name__}: {exc}"}
 
 
@@ -252,7 +252,7 @@ def _torch_version() -> str:
     try:
         from importlib.metadata import version
         return version("torch")
-    except Exception:  # noqa: BLE001 — not installed / no metadata: that is the value the marker records
+    except Exception:  # noqa: BLE001 - not installed / no metadata: that is the value the marker records
         return "none"
 
 
@@ -434,7 +434,7 @@ def compiled_memory_here(kind: str, index: int, probes: Sequence[str]) -> Dict[s
     for name in probes:
         try:
             answers[name] = {"values": _MEASURES[name](api, device)}
-        except Exception as exc:  # noqa: BLE001 — said by name, never swallowed: the key stays absent
+        except Exception as exc:  # noqa: BLE001 - said by name, never swallowed: the key stays absent
             answers[name] = {"refused": f"{type(exc).__name__}: {exc}"}
     return answers
 

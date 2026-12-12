@@ -3,15 +3,15 @@
 Covers the three consolidated triton-side bricks of P-BRICK-CONSOLIDATION
 (latent-correctness half):
 
-  - `device_transfer.parse_device_idx` / `parse_device_idxs` — the SINGLE
+  - `device_transfer.parse_device_idx` / `parse_device_idxs` - the SINGLE
     triton device-string parser that replaced six divergent
     `_parse_device_idx` copies in the flow handlers. The table below pins
     the canonical semantics, including the forms the old copies disagreed
     on (compound "fgp:" strings, bare comma lists).
-  - `memory_pool.release_flow_memory` — the flow-boundary release mirror of
+  - `memory_pool.release_flow_memory` - the flow-boundary release mirror of
     the compiled MemoryManager discipline: sync-before-free ordering is
     asserted via recorded call sequences (no CUDA needed).
-  - `dtype.resolve_compute_dtype` — the Prism-plan (not manifest) compute
+  - `dtype.resolve_compute_dtype` - the Prism-plan (not manifest) compute
     dtype resolver, string-dtype boundary (R33).
 
 Runnable two ways:
@@ -42,14 +42,14 @@ from neurobrix.triton.dtype import resolve_compute_dtype
     ("0", 0),
     ("3", 3),
     (2, 2),
-    # compound Prism placement strings — the divergence class the old
+    # compound Prism placement strings - the divergence class the old
     # copies disagreed on. Canonical: FIRST cuda ordinal = primary device.
     ("fgp:cuda:0,cuda:1", 0),      # naive old copy CRASHED here (int("cuda"))
     ("fgp:cuda:1,cuda:3", 1),      # three old copies silently returned 0 here
     ("tp:cuda:2,cuda:3", 2),
     ("zero3:cuda:1", 1),
     ("cuda:2,cuda:3", 2),          # old fast path returned the LAST (3) here
-    # degenerate forms — every historical copy resolved these to 0
+    # degenerate forms - every historical copy resolved these to 0
     ("cuda", 0),
     ("cpu", 0),
     ("", 0),
@@ -75,7 +75,7 @@ def test_parse_device_idxs(device, expected):
 
 
 # ---------------------------------------------------------------------------
-# release_flow_memory — sync-before-free ordering (recorded, no CUDA)
+# release_flow_memory - sync-before-free ordering (recorded, no CUDA)
 # ---------------------------------------------------------------------------
 
 class _FakeDeviceAllocator:
@@ -133,7 +133,7 @@ def test_release_flow_memory_cpu_skips_device_calls(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# resolve_compute_dtype — Prism plan is the authority, manifest the fallback
+# resolve_compute_dtype - Prism plan is the authority, manifest the fallback
 # ---------------------------------------------------------------------------
 
 def _ctx(plan, manifest_dtype="float16"):
@@ -147,7 +147,7 @@ def _plan(components=None, target=None):
 
 def test_resolve_compute_dtype_plan_wins_over_manifest():
     # bf16 manifest resolved to fp32 by Prism (e.g. non-bf16 hardware):
-    # the RESOLVED plan dtype must win — this is the stale-authority bug.
+    # the RESOLVED plan dtype must win - this is the stale-authority bug.
     plan = _plan({"model": SimpleNamespace(dtype="float32")}, target="float32")
     assert resolve_compute_dtype(_ctx(plan, "bfloat16")) == "float32"
 

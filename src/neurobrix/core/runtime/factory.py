@@ -42,7 +42,7 @@ class ExecutorFactory:
     No defaults, no inference, no fallbacks.
     """
 
-    # Strategy to executor mapping, keyed by `ComponentAllocation.strategy` — the COMPONENT
+    # Strategy to executor mapping, keyed by `ComponentAllocation.strategy` - the COMPONENT
     # namespace: the plan strategies a component carries, plus `expert_store`, which only a
     # component carries (it is no plan strategy; pytorch/strategies/__init__.py says why).
     # test_solver_registry_parity.py holds every name the solver writes into a component to it.
@@ -77,7 +77,7 @@ class ExecutorFactory:
         # PyTorch ATen native CPU dispatcher (branch A) or Triton-CPU
         # (branch B, when integrated). GraphExecutor reuses the same
         # device-aware sequential_dispatcher / compiled_sequence path
-        # — only the device routing changes.
+        # - only the device routing changes.
         "cpu_execution": "graph",
     }
 
@@ -412,10 +412,10 @@ class ExecutorFactory:
             mode=mode,
         )
 
-        # POINT 2bis — the cache_path rides on the executor so that
+        # POINT 2bis - the cache_path rides on the executor so that
         # graph_executor.py can resolve the model name for registry-flag
         # lookups (the lookup used to depend on self._pkg, which does not
-        # exist on GraphExecutor — a silent default-False). It is set
+        # exist on GraphExecutor - a silent default-False). It is set
         # BEFORE the DAG is loaded: _init_from_dag builds the DtypeEngine
         # and resolves the component's matmul precision contract from the
         # manifest at that point (2026-09-04: set after load, the contract

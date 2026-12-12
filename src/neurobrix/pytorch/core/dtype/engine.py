@@ -1,6 +1,6 @@
 # pytorch/core/dtype/engine.py
 """
-DtypeEngine — AMP-Driven Dtype Engine for Runtime Execution.
+DtypeEngine - AMP-Driven Dtype Engine for Runtime Execution.
 
 Implements PyTorch's Automatic Mixed Precision (AMP) autocast rules:
   - FP32 ops: numerically sensitive ops upcast to fp32 (pow, rsqrt, softmax, ...)
@@ -35,11 +35,11 @@ _log = logging.getLogger(__name__)
 
 
 def rms_norm_fp32(x: torch.Tensor, weight: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:
-    """RMSNorm with fp32 variance accumulation — the single source for the
+    """RMSNorm with fp32 variance accumulation - the single source for the
     fp32-upcast policy that reassembled / hand-rolled RMSNorm ops need.
 
     Hand-rolled RMSNorm computes the variance as ``mean(x * x)``; on fp16
-    hardware the square overflows (|x| > 256 → inf → the norm collapses) — the
+    hardware the square overflows (|x| > 256 → inf → the norm collapses) - the
     vendor protects this with an explicit ``x.float()`` and so do we. The upcast
     is a dtype-protection decision, owned by the engine. This consolidates three
     formerly byte-duplicated copies (the compiled reassembled ``custom::rms_norm``
@@ -58,21 +58,21 @@ def rms_norm_fp32(x: torch.Tensor, weight: torch.Tensor, eps: float = 1e-6) -> t
     variance = x_fp32.pow(2).mean(-1, keepdim=True)
     x_normed = x_fp32 * torch.rsqrt(variance + eps)
     # the weight is applied IN PLACE on the op's own fresh buffer: the op then holds its input and ONE output, what
-    # Prism prices it at — `* weight` allocated a second full buffer while the normalised one was still alive (Sana
+    # Prism prices it at - `* weight` allocated a second full buffer while the normalised one was still alive (Sana
     # 4K's VAE in halo slices on 16 GB: 2.69 GiB more at custom.rms_norm::24 than its slice was priced, OOM,
     # 2026-10-20). Same values: one multiply, the same operands.
     return x_normed.to(weight.dtype).mul_(weight)
 
 
 def routing_upcast_fp32(x: torch.Tensor) -> torch.Tensor:
-    """MoE-router gate-score upcast to fp32 — the single source for the
+    """MoE-router gate-score upcast to fp32 - the single source for the
     fp32-upcast policy the fused MoE dispatch needs before topk / normalize.
 
     MoE expert selection is precision-critical: bf16/fp16 routing degrades
     quality through precision loss in the softmax / topk / normalization
     chain (vLLM PR #14027). The vendor computes routing in fp32 regardless
     of the weight dtype, and so do we. The upcast is a dtype-protection
-    decision, owned by the engine — consolidating the two formerly
+    decision, owned by the engine - consolidating the two formerly
     byte-duplicated copies (the compiled fused-dispatch op and the
     sequential native path) into one source, removing an R30
     divergence-by-copy risk. The body is a pure dtype op, byte-identical to
@@ -113,7 +113,7 @@ _FP16_MIN_NORMAL = 6.103515625e-05
 
 def _scalar_divisor_is_plain(attrs: Dict[str, Any]) -> bool:
     """True when a div's divisor is a graph scalar of magnitude at least the
-    fp16 minimum normal — a division fp16 represents like the vendor's fp16
+    fp16 minimum normal - a division fp16 represents like the vendor's fp16
     forward does. Epsilon-class scalars and tensor divisors return False."""
     try:
         args = (attrs or {}).get("args") or []
@@ -149,7 +149,7 @@ configure_fp16_matmul_precision()
 # AMP OP CLASSIFICATION
 #
 # From PyTorch aten/src/ATen/autocast_mode.h (AT_FORALL_* macros).
-# These are the CUDA autocast rules — universally applicable.
+# These are the CUDA autocast rules - universally applicable.
 #
 # AUDIT STATUS (Feb 2026): Cross-referenced against PyTorch 2.10 source.
 #   - AT_FORALL_FP32:                    100% match (all 50+ ops)
@@ -170,31 +170,31 @@ configure_fp16_matmul_precision()
 # HARDWARE-DYNAMIC PROTECTION:
 #   - bf16 hardware (A100, H100, RTX 30xx/40xx): ZERO output protection.
 #     bf16 has fp32 exponent range (±3.4e38). Overflow impossible.
-#     All wrappers are pure input-cast only — zero Python overhead.
+#     All wrappers are pure input-cast only - zero Python overhead.
 #   - fp16 hardware (V100): TARGETED fp32 upcast on _FP16_NEED_FP32
 #     (from core/dtype/op_classes). All other ops get clean input-cast wrappers.
 #     fp32 preserves tiny epsilons and prevents the fp16 STORE overflow.
 #   - The matmul part of that upcast is a conservative DEFAULT, not a law
 #     of the arithmetic: cuBLAS accumulates fp16 products in fp32 whatever
-#     the output dtype, so the only overflow site is the fp16 result — a
+#     the output dtype, so the only overflow site is the fp16 result - a
 #     property of the model's activations that its vendor has already
 #     answered (a torch_dtype=float16 recipe, a keep-in-fp32 module list).
 #     `activations_fp16_safe` (resolved per component by
 #     core/runtime/precision_contract.py from the registry flag and the
 #     backbone contract; the triton engine consumes the registry flag only
-#     until it carries per-op pins — D-PRECISION-CONTRACT-TRITON-PARITY)
+#     until it carries per-op pins - D-PRECISION-CONTRACT-TRITON-PARITY)
 #     means "the vendor runs this component's forward in plain fp16 and
 #     its activations fit". Under it: mm/bmm/addmm take PyTorch AMP's own
 #     fp16 path (the tensor-core path, 8x the fp32 rate on sm_70); the
 #     FP32-class ops whose fp16 kernels already accumulate in fp32
-#     (layer_norm, group_norm, softmax) take fp16 IO — the kernels the
+#     (layer_norm, group_norm, softmax) take fp16 IO - the kernels the
 #     vendor's plain-fp16 forward runs; every other FP32-class op and the
 #     epsilon-protected `div` keep fp32 COMPUTE but store fp16 (more
 #     precise per op than the vendor's fp16, and the fp32 output no longer
-#     drags the rest of the layer into fp32 — measured 2026-09-04: 1.3 s
+#     drags the rest of the layer into fp32 - measured 2026-09-04: 1.3 s
 #     of fp32 elementwise + 4,300 cast copies per 20-step PixArt request).
 #     NOT narrowed: the guarded square `x*x` (its fp32 output IS the
-#     protection — mean/rsqrt consume it in fp32, the next FP16 op casts)
+#     protection - mean/rsqrt consume it in fp32, the next FP16 op casts)
 #     and plain `mul` (a passthrough: an fp32 operand there is a vendor
 #     island the graph marked with an explicit fp32 `_to_copy`).
 #     `fp32_op_uids` pins the individual ops the vendor keeps in fp32
@@ -203,11 +203,11 @@ configure_fp16_matmul_precision()
 
 # Ops with NO fp16 kernel on the CPU backend.
 #
-# The header above says the autocast rules are "the CUDA autocast rules —
+# The header above says the autocast rules are "the CUDA autocast rules -
 # universally applicable". They are not: PyTorch's CPU backend has NARROWER
 # fp16 coverage than CUDA, and its own CPU autocast defaults to bfloat16 for
-# exactly this reason. Any Prism plan that places compute on the host —
-# lazy_sequential, cpu_execution, cpu_streaming, zero3 offload — therefore runs
+# exactly this reason. Any Prism plan that places compute on the host -
+# lazy_sequential, cpu_execution, cpu_streaming, zero3 offload - therefore runs
 # ops CUDA would have accepted in fp16 on a backend that refuses them.
 #
 # Every entry is here because it was MEASURED to fail, and
@@ -215,18 +215,18 @@ configure_fp16_matmul_precision()
 # shrinks by construction when upstream implements a kernel. Nothing is added
 # here by reading a doc or guessing.
 #
-#   _weight_norm_interface — measured 2026-09-04, PyTorch 2.x:
+#   _weight_norm_interface - measured 2026-09-04, PyTorch 2.x:
 #       cpu/fp16  -> RuntimeError: "weight_norm_kernel" not implemented for 'Half'
 #       cpu/fp32  -> ok      cuda/fp16 -> ok      cuda/fp32 -> ok
 #     Reached by Kokoro-82M on a single 16 GB card, where Prism picks
 #     lazy_sequential and places `decoder` on the host. On three cards it picks
-#     single_gpu, the op stays on CUDA, and it never fails — which is why the
+#     single_gpu, the op stays on CUDA, and it never fails - which is why the
 #     full-zoo battery, pinned to 0,1,3, has never seen it.
-#   reflection_pad1d — measured 2026-09-04, PyTorch 2.x:
+#   reflection_pad1d - measured 2026-09-04, PyTorch 2.x:
 #       cpu/fp16  -> RuntimeError: "reflection_pad1d" not implemented for 'Half'
 #       cpu/fp32  -> ok      cuda/fp16 -> ok      cuda/fp32 -> ok
 #     Same Kokoro decoder, one op after _weight_norm_interface. The set grows
-#     only by measurement, one entry per observed failure — never by guessing
+#     only by measurement, one entry per observed failure - never by guessing
 #     what else "might" be missing, which would cost fp32 on ops that work.
 CPU_NO_HALF_OPS: FrozenSet[str] = frozenset({
     "_weight_norm_interface",
@@ -237,7 +237,7 @@ CPU_NO_HALF_OPS: FrozenSet[str] = frozenset({
 # torch actually lacks is a property of THAT torch, and the answer changes under
 # the engine: the Apple work reports both kernels landing in a newer build, while
 # every torch on this rig (2.5.1+cu121, measured 2026-09-10) still raises for
-# both. A hardcoded list is therefore right on one machine and wrong on another —
+# both. A hardcoded list is therefore right on one machine and wrong on another -
 # the constant-in-code defect, in a place where being wrong costs either a crash
 # (entry missing) or fp32 on an op that works (entry stale).
 #
@@ -275,7 +275,7 @@ def cpu_lacks_half_kernel(op_name: str) -> bool:
         probe()
         lacks = False
         _log.debug(f"[dtype] {op_name}: this torch ({torch.__version__}) HAS a CPU half "
-                   f"kernel — the fp32 wrapper is not applied")
+                   f"kernel - the fp32 wrapper is not applied")
     except (RuntimeError, NotImplementedError):
         lacks = True
     except Exception:
@@ -288,7 +288,7 @@ def compute_dtype_for_placement(device, model_dtype: "torch.dtype") -> "torch.dt
     """The dtype a component COMPUTES in, decided by its placement.
 
     A component Prism placed on the host computes in fp32 whatever the model's
-    dtype: x86 has no native fp16 arithmetic (PyTorch emulates it — a 512x512
+    dtype: x86 has no native fp16 arithmetic (PyTorch emulates it - a 512x512
     matmul measured 188x slower in fp16 on 2026-09-04), its fp16 coverage is
     thin, and complex intermediates built from fp16 parts reach ops with no
     ComplexHalf kernel. One decision at plan time; the engine's compute dtype
@@ -305,7 +305,7 @@ def compute_dtype_for_placement(device, model_dtype: "torch.dtype") -> "torch.dt
 
 def cpu_fp32_wrapper(func):
     """Run `func` in fp32 when its tensor inputs are on the HOST, untouched
-    otherwise — the remedy for `CPU_NO_HALF_OPS`, shared by the compiled
+    otherwise - the remedy for `CPU_NO_HALF_OPS`, shared by the compiled
     engine (`DtypeEngine.wrap`) and the ATen oracle (`NativeATenDispatcher`):
     the hardware contract is one rule with one owner.
 
@@ -350,7 +350,7 @@ _OP_CLASSES = _dtypes.op_classes()
 
 # Ops that MUST run in float32 for numerical stability.
 # Combines AT_FORALL_FP32 + AT_FORALL_FP32_SET_OPT_DTYPE.
-# Output: `amp_fp32_output_dtype` — bf16 compute: bf16 on a bf16 graph, fp32 on
+# Output: `amp_fp32_output_dtype` - bf16 compute: bf16 on a bf16 graph, fp32 on
 # another; fp16 compute: fp32 unless the precision contract narrows it (downstream
 # FP16 ops bring fp32 back to C).
 # What the class holds, and why (kept from the list it was):
@@ -362,14 +362,14 @@ _OP_CLASSES = _dtypes.op_classes()
 # Norms
 # Loss functions (rare in inference, included for correctness)
 # Distance
-# Complex number ops — EXTENSION (not in PyTorch autocast).
+# Complex number ops - EXTENSION (not in PyTorch autocast).
 # Require fp32 because complex32/fp16 doesn't exist on CUDA.
 # Used in RoPE implementations (DeepSeek-V2, etc.)
 #
 # These two are the FALLBACK, not the rule. The primary protection is
 # `built_output_is_complex`, which reads the container's own
 # output_dtypes and therefore also covers `aten::complex`, `aten::stft`,
-# `aten::_fft_r2c` and a plain `aten::mul` — all observed producing
+# `aten::_fft_r2c` and a plain `aten::mul` - all observed producing
 # complex in the cached zoo. These names stay for a graph that carries no
 # output_dtypes at all; do NOT try to complete the list, a generic `mul`
 # can produce a complex in any model ever built. Note the two rules also
@@ -386,7 +386,7 @@ AMP_FP32_OPS: FrozenSet[str] = _OP_CLASSES["float32"]   # config/autocast_op_cla
 # From AT_FORALL_LOWER_PRECISION_FP.
 # Inputs are cast DOWN to compute_dtype; output stays in compute_dtype.
 #
-# EXCEPTION — FP16_NEED_FP32 subset (marked with [FP16→FP32]):
+# EXCEPTION - FP16_NEED_FP32 subset (marked with [FP16→FP32]):
 # On fp16-ONLY hardware (V100), these ops need fp32 upcast to prevent overflow.
 # On bf16 hardware (A100/H100), bf16 exponent range = fp32, so they stay bf16.
 # The conditional logic is: if compute_dtype==fp16 AND op in FP16_NEED_FP32 → fp32.
@@ -402,19 +402,19 @@ AMP_FP32_OPS: FrozenSet[str] = _OP_CLASSES["float32"]   # config/autocast_op_cla
 # RNN cells (PyTorch 100% match)
 # High-level RNN ops. PyTorch hides these behind cuDNN's own fp16 path;
 # the RNN-reassembly pass emits a clean aten::lstm/gru, so the engine must
-# cast its inputs (incl. hx/params lists) to compute_dtype itself —
+# cast its inputs (incl. hx/params lists) to compute_dtype itself -
 # otherwise cuDNN rejects fp32-input × fp16-weights. cuDNN RNN accumulates
 # in fp32 internally, so fp16 IO is safe (no _FP16_NEED_FP32 entry).
 # DEVIATION: SDPA ops EXCLUDED (PyTorch classifies as LOWER_PRECISION_FP).
 # compiled_ops._make_attention() calls F.sdpa directly.
 # DtypeEngine must not double-wrap SDPA inputs.
 # Activation (PyTorch 100% match)
-# Division — not in PyTorch autocast, but fp16 epsilon underflow needs protection
+# Division - not in PyTorch autocast, but fp16 epsilon underflow needs protection
 AMP_FP16_OPS: FrozenSet[str] = _OP_CLASSES["lower"]   # config/autocast_op_classes.yml
 
 # Subset of AMP_FP16_OPS that need fp32 on fp16-only hardware (V100).
 # On bf16 hardware, these stay in bf16 (bf16 exponent = fp32 exponent → no overflow).
-# NOT a separate concept — this is a conditional refinement of AMP_FP16_OPS.
+# NOT a separate concept - this is a conditional refinement of AMP_FP16_OPS.
 _FP16_NEED_FP32: FrozenSet[str] = _fp16_need_fp32_ops()
 
 # The matmul/linear members of _FP16_NEED_FP32. Their fp32 upcast is lifted per
@@ -425,19 +425,19 @@ _FP16_GEMM_OPS: FrozenSet[str] = _fp16_gemm_ops()
 
 # FP32-class ops whose fp16 CUDA kernels accumulate in fp32 internally
 # (vectorized_layer_norm_kernel<Half, float>, RowwiseMoments<Half>,
-# cunn_SoftMaxForward<..., float>): under the contract they take fp16 IO —
+# cunn_SoftMaxForward<..., float>): under the contract they take fp16 IO -
 # the vendor's plain-fp16 forward runs exactly these kernels.
 _FP32_OPS_HALF_IO: FrozenSet[str] = _OP_CLASSES["float32_half_io"]   # config/autocast_op_classes.yml
 
 # Ops that promote to widest input type.
-# From AT_FORALL_PROMOTE. (PyTorch 100% match — all 11 ops)
+# From AT_FORALL_PROMOTE. (PyTorch 100% match - all 11 ops)
 # What the class holds, and why (kept from the list it was):
 # grid_sampler_2d/3d: the ATen names the build carries (the autocast
 # table lists the composite `grid_sampler`); input and grid must agree
-# on the widest float type — under the contract the sampled features
+# on the widest float type - under the contract the sampled features
 # arrive fp16 and the grid fp32 (GLM-4.1V visual, 2026-09-05).
 # index_add: same promote class as its sibling scatter_add in the
-# torch autocast tables — self/index/source must agree on the widest
+# torch autocast tables - self/index/source must agree on the widest
 # float type. First consumer: Qwen3-Omni thinker placeholder scatter
 # (fp16 zeros buffer + AMP-upcast fp32 source crashed
 # "self (Half) and source (Float)").
@@ -448,20 +448,20 @@ AMP_PROMOTE_OPS: FrozenSet[str] = _OP_CLASSES["promote"]   # config/autocast_op_
 # that scalar; converting it to the tensor's fp16 runtime dtype overflows
 # ("value cannot be converted to type at::Half without overflow"). The scalar
 # is an op ATTRIBUTE, not a tensor input, so the per-input AMP casts never see
-# it — the DtypeEngine clamps it to the fill tensor's finite range (the single
+# it - the DtypeEngine clamps it to the fill tensor's finite range (the single
 # dtype authority owns this, not the dispatcher). Masked positions are ~0 after
 # softmax whether the sentinel is fp16-min or bf16-min, so this is numerically
 # inert versus the oracle. Surfaced by granite-speech conformer attention.
 AMP_SCALAR_FILL_OPS: FrozenSet[str] = _OP_CLASSES["scalar_fill"]   # config/autocast_op_classes.yml
 
 # CREATION ops that carry the fill scalar next to an explicit dtype kwarg
-# (no input tensor to infer from — the AMP_SCALAR_FILL_OPS mechanism above
+# (no input tensor to infer from - the AMP_SCALAR_FILL_OPS mechanism above
 # keys on a floating tensor argument, which these ops don't have). The graph
 # records e.g. full(size, -3.4e38, dtype=bf16) for a causal-mask sentinel;
 # Prism remaps the dtype kwarg to fp16 on non-bf16 hardware (V100) and the
 # untouched scalar then overflows ("value cannot be converted to type
 # at::Half"). The guard clamps the scalar to the RESOLVED target dtype's
-# finite range at call time — numerically inert for mask sentinels (masked
+# finite range at call time - numerically inert for mask sentinels (masked
 # positions are ~0 after softmax either way). Surfaced by the MiniCPM-o
 # speech-AR LlamaModel causal mask (aten::full, 2026-08-02).
 # What a device without fp64 holds in place of the 64-bit floats (the vendor's own choice on MPS) is
@@ -480,8 +480,8 @@ AMP_CREATION_FILL_OPS: FrozenSet[str] = _OP_CLASSES["creation_fill"]   # config/
 def clamp_creation_fill_args(op_base_name: str, args, kwargs):
     """Shared creation-fill sentinel clamp (see AMP_CREATION_FILL_OPS).
 
-    Serves BOTH execution paths — the compiled compile-time wrapper and
-    the sequential dispatcher's materialized call — so the clamp rule
+    Serves BOTH execution paths - the compiled compile-time wrapper and
+    the sequential dispatcher's materialized call - so the clamp rule
     lives once. Returns (args, kwargs), possibly rebuilt."""
     if op_base_name not in AMP_CREATION_FILL_OPS:
         return args, kwargs
@@ -515,7 +515,7 @@ class DtypeEngine:
     5. Constants: convert to compute_dtype
 
     Output behavior:
-    - FP32 ops compute in fp32; their output is `amp_fp32_output_dtype`'s —
+    - FP32 ops compute in fp32; their output is `amp_fp32_output_dtype`'s -
       bf16 compute: bf16 on a bf16 graph (the vendor's x.dtype), fp32 on a
       graph of another dtype; fp16 compute: fp32 unless the
       precision contract narrows the op → an fp32 output propagates until the
@@ -543,7 +543,7 @@ class DtypeEngine:
         self.fp32_op_uids: FrozenSet[str] = frozenset(fp32_op_uids or ())
         # Under the contract, an fp32-COMPUTED output is stored in compute
         # dtype only for these ops (island-aware: the executor derives the
-        # set from the graph — no consumer is a precision-class op). None =
+        # set from the graph - no consumer is a precision-class op). None =
         # narrow nothing but the half-IO kernels (the conservative choice
         # when the executor cannot see the graph).
         self.narrow_op_uids: FrozenSet[str] = frozenset(narrow_op_uids or ())
@@ -562,7 +562,7 @@ class DtypeEngine:
     def set_precision_contract(self, activations_fp16_safe: bool,
                                fp32_op_uids=None, narrow_op_uids=None) -> None:
         """Install the component's precision contract (the calibration
-        record's verdict) after the engine exists — the executor resolves it
+        record's verdict) after the engine exists - the executor resolves it
         once the graph-rewriting passes have run, before any op compiles."""
         self.activations_fp16_safe = bool(activations_fp16_safe)
         self.fp32_op_uids = frozenset(fp32_op_uids or ())
@@ -578,7 +578,7 @@ class DtypeEngine:
 
     def accumulation_dtype(self, dtype: torch.dtype) -> torch.dtype:
         """The dtype the partials of a contraction split over its reduced axis are summed in
-        (`contraction_accumulator_dtype`), for a partial of `dtype` — the stitch of a stretch run
+        (`contraction_accumulator_dtype`), for a partial of `dtype` - the stitch of a stretch run
         in slices (`pytorch/strategies/chunked_piece`) asks the engine, never the pass dtype."""
         return getattr(torch, _dtypes.contraction_accumulator_dtype(_dtype_name(dtype)))
 
@@ -624,26 +624,26 @@ class DtypeEngine:
 
         assert func is not None, f"ZERO FALLBACK: func cannot be None for op {op_name}"
 
-        # A complex-producing op never receives a half input — decided from
+        # A complex-producing op never receives a half input - decided from
         # the container's own output_dtypes (built_output_is_complex). FIRST,
         # above every other rule: complex32 is not a precision trade-off, it
         # is a crash at the next `exp`/`angle`/`_fft_c2r`, which have no
         # ComplexHalf kernel. It wins over the AMP class (`view_as_complex`
         # sits in AMP_FP32_OPS, whose leveller downcasts Wan's float64 RoPE),
-        # over the AMP gate, and over the vendor fp32 pin — a pin is a
+        # over the AMP gate, and over the vendor fp32 pin - a pin is a
         # precision choice among REAL dtypes and cannot validly retype a
         # built complex128 contract to complex64.
         if built_output_is_complex(attrs):
             return self._make_complex_output_wrapper(func)
 
-        # Creation-fill guard: independent of the amp_enabled gate — the
+        # Creation-fill guard: independent of the amp_enabled gate - the
         # Prism dtype remap (bf16→fp16 kwarg) happens regardless of AMP,
         # so the scalar clamp must too. See AMP_CREATION_FILL_OPS.
         if op_name in AMP_CREATION_FILL_OPS:
             return self._make_creation_fill_guard(func)
 
         # Vendor keep-in-fp32 pin on this exact op (fp32_op_uids): applied
-        # whatever the AMP gate says and whatever the op's AMP class — with
+        # whatever the AMP gate says and whatever the op's AMP class - with
         # AMP off the component mirrors a plain torch_dtype=float16 forward,
         # and the vendor's own forward keeps these MODULES fp32 (transformers
         # _keep_in_fp32_modules, diffusers' float32 islands).
@@ -681,7 +681,7 @@ class DtypeEngine:
                 # fp32 compute; the store is `amp_fp32_output_dtype`'s: under
                 # bf16 the compute dtype on a bf16 graph (`graph_dtype`, the
                 # container's torch_dtype), fp32 on another; under fp16 the compute dtype
-                # only where the contract narrows the op — the graph shows no
+                # only where the contract narrows the op - the graph shows no
                 # precision-class consumer (the vendor's island otherwise;
                 # narrowed at the next matmul's own input cast). This engine's
                 # flag alone never narrows an fp32-class output (safe=False).
@@ -699,7 +699,7 @@ class DtypeEngine:
                 if op_uid is not None and op_uid in self.fp32_op_uids:
                     return self._make_fp32_wrapper(func)
                 # The build's own fp32 island (core/dtype/built_island): an op the vendor
-                # computed in fp32 inside a half graph keeps fp32 on ANY hardware — bf16's
+                # computed in fp32 inside a half graph keeps fp32 on ANY hardware - bf16's
                 # range is no answer to the precision the build kept (Sana's Gemma rotary).
                 if is_built_fp32_island(attrs, _dtype_name(self.graph_dtype)):
                     return self._make_fp32_wrapper(func)
@@ -715,7 +715,7 @@ class DtypeEngine:
                         # `div` by a compile-time SCALAR that is no epsilon
                         # (|s| >= fp16 min normal), outside any island: the
                         # vendor's fp16 forward divides in fp16 (the attention
-                        # rescale `/ 1.0` on every block — 3 passes as upcast,
+                        # rescale `/ 1.0` on every block - 3 passes as upcast,
                         # divide, narrow, 2,240 cast copies per PixArt request).
                         # A tensor divisor keeps the fp32 compute (epsilon).
                         if (op_name == "div" and _scalar_divisor_is_plain(attrs)
@@ -726,7 +726,7 @@ class DtypeEngine:
                             return self._make_store_in_compute_dtype(inner)
                         return inner
                     # Diagnostic, read-only (default off): NBX_DISABLE_MATMUL_FP32=1
-                    # runs mm/bmm/addmm/div in fp16 (vendor-equivalent — a plain
+                    # runs mm/bmm/addmm/div in fp16 (vendor-equivalent - a plain
                     # torch_dtype=float16 forward keeps matmul in fp16, only
                     # layer_norm/softmax get torch-internal fp32). Isolates whether
                     # the matmul fp32 upcast (not the norm fp32) drives a divergence.
@@ -744,14 +744,14 @@ class DtypeEngine:
             # range equals fp32's, so no guard is installed. See
             # _make_mul_safe.
             if op_name == "mul":
-                # fp16: the squaring guard, as before — never narrowed under
+                # fp16: the squaring guard, as before - never narrowed under
                 # the contract, because the guard's fp32 output IS the
                 # protection (x*x > 65504 stored fp16 = inf).
                 #
                 # bf16: no squaring guard is needed (bf16's exponent range
                 # equals fp32's), but the SAME wrapper carries the
                 # complex-scalar guard below, which bf16 does need. On fp16
-                # hardware the complex branch never fires — fp16 x complex
+                # hardware the complex branch never fires - fp16 x complex
                 # promotes to complex32, which torch implements.
                 return self._make_mul_safe(func)
 
@@ -806,10 +806,10 @@ class DtypeEngine:
         """
         def safe_softmax(inp, dim, half_to_float=False):
             if inp.dtype == torch.float32:
-                # Already fp32 — disable half_to_float to prevent crash
+                # Already fp32 - disable half_to_float to prevent crash
                 return func(inp, dim, False)
             if inp.dtype in (torch.float16, torch.bfloat16) and not half_to_float:
-                # Half-precision input without auto-conversion — upcast manually
+                # Half-precision input without auto-conversion - upcast manually
                 return func(inp.float(), dim, False)
             # Standard path: fp16 input with half_to_float=True
             return func(inp, dim, half_to_float)
@@ -817,7 +817,7 @@ class DtypeEngine:
 
     def _make_complex_output_wrapper(self, func: Callable) -> Callable:
         """An op the container types as complex-producing never sees a half
-        input — a FLOOR, not a leveller.
+        input - a FLOOR, not a leveller.
 
         `_make_fp32_wrapper` levels every non-fp32 float to fp32, which would
         downcast the float64 that Wan2.1's RoPE feeds to `view_as_complex`
@@ -880,7 +880,7 @@ class DtypeEngine:
         fp16-ONLY overflow guard for the squaring pattern ``x * x``.
 
         Hand-written RMSNorm / LayerNorm compute the variance as
-        ``mean(x * x)`` — a self-multiplication captured as aten::mul with both
+        ``mean(x * x)`` - a self-multiplication captured as aten::mul with both
         operands bound to the same tensor. Squaring overflows fp16 (max 65504)
         for any |x| > 256 → inf → the norm collapses to ~0 and the model emits
         garbage (observed: openaudio dual-AR depth transformer). The vendor
@@ -888,14 +888,14 @@ class DtypeEngine:
         the same upcast here, data-driven, so it holds regardless of what the
         build captured (an fp32 build no-op-elides the vendor's ``.float()``).
 
-        Only the SQUARE (``a is b``) is upcast — a generic ``x * y`` stays in
+        Only the SQUARE (``a is b``) is upcast - a generic ``x * y`` stays in
         compute_dtype. Output stays fp32; the downstream mean/rsqrt are already
         AMP_FP32 and the next FP16 op casts back to compute_dtype.
 
         The square branch fires only on fp16: bf16's exponent range equals
         fp32's, so ``x * x`` never overflows there.
 
-        SECOND GUARD — a COMPLEX SCALAR operand on a bf16 tensor.
+        SECOND GUARD - a COMPLEX SCALAR operand on a bf16 tensor.
 
         ``bfloat16 * 1j`` promotes to ``bcomplex32``
         (``c10::complex<c10::BFloat16>``), and torch implements no kernels for
@@ -908,7 +908,7 @@ class DtypeEngine:
         real call, 2026-09-09: Kokoro-82M dies at ``aten.mul::218`` with
         ``Undefined type BComplex32``, and the failure context shows the
         operands are a ``(1, 11, 15361)`` bfloat16 tensor and the Python
-        literal ``1j``. Nothing in the graph is a complex TENSOR — the complex
+        literal ``1j``. Nothing in the graph is a complex TENSOR - the complex
         is a scalar constant, which is why the op-name rules that force fp32
         for ``polar`` and ``view_as_complex`` never saw it.
 
@@ -936,7 +936,7 @@ class DtypeEngine:
 
         Matches PyTorch autocast behavior for ops in AT_FORALL_LOWER_PRECISION_FP.
         These are compute-heavy ops (matmul, conv) that benefit from half-precision.
-        Pure input casting — no output clamping (standard PyTorch AMP).
+        Pure input casting - no output clamping (standard PyTorch AMP).
         """
         assert self.compute_dtype is not None  # Guaranteed by caller check
         compute: torch.dtype = self.compute_dtype
@@ -945,7 +945,7 @@ class DtypeEngine:
             if isinstance(a, torch.Tensor):
                 return a.to(compute) if a.is_floating_point() and a.dtype != compute else a
             # RNN ops pass hx/params as lists of tensors (and linalg_multi_dot
-            # takes a tensor list) — recurse so every nested float tensor is
+            # takes a tensor list) - recurse so every nested float tensor is
             # cast, keeping input/hx/params at one dtype for cuDNN.
             if isinstance(a, (list, tuple)):
                 return type(a)(_cast(x) for x in a)
@@ -994,7 +994,7 @@ class DtypeEngine:
         Only converts constants whose dtype matches graph_dtype (the graph's
         "default" precision). Constants in a different dtype (e.g. fp32 inv_freq
         in an fp16 graph) are intentional and feed fp32 computation chains
-        (RoPE, etc.) — these must be preserved.
+        (RoPE, etc.) - these must be preserved.
         """
         if self.storage_dtype(tensor.dtype) != tensor.dtype:
             tensor = tensor.to(self.storage_dtype(tensor.dtype))
@@ -1007,7 +1007,7 @@ class DtypeEngine:
         return tensor if want == _dtype_name(tensor.dtype) else tensor.to(getattr(torch, want))
 
     # ========================================================================
-    # INTERNAL — _to_copy compilation
+    # INTERNAL - _to_copy compilation
     # ========================================================================
 
     def _make_to_copy(self, attrs: Dict[str, Any]) -> Callable:
@@ -1030,7 +1030,7 @@ class DtypeEngine:
             if self.compute_dtype is not None and target_dtype != self.compute_dtype:
                 target_dtype = self.compute_dtype
 
-        # MPS: fp32 targets are safe — fp32 flows through single-input FP32 ops
+        # MPS: fp32 targets are safe - fp32 flows through single-input FP32 ops
         # (pow, mean, rsqrt). Multi-input ops (addmm, mm) are in AMP_FP16_OPS
         # and cast inputs to compute_dtype via _make_lower_precision_wrapper.
 
@@ -1060,7 +1060,7 @@ class DtypeEngine:
                 return inp.to(target_dtype)
             return to_copy_with_dtype
 
-        # Fallback: no explicit dtype from graph — use kwargs
+        # Fallback: no explicit dtype from graph - use kwargs
         prism_dtype = self.compute_dtype
         def to_copy_passthrough(inp, **kwargs):
             if inp is None:
@@ -1090,7 +1090,7 @@ class DtypeEngine:
         return to_copy_passthrough
 
     # ========================================================================
-    # RUNTIME AMP — for native/triton mode (per-call, not pre-compiled)
+    # RUNTIME AMP - for native/triton mode (per-call, not pre-compiled)
     # ========================================================================
 
     def amp_cast_inputs(self, op_type: str, args: list,
@@ -1103,11 +1103,11 @@ class DtypeEngine:
         are dispatched dynamically rather than pre-compiled.
 
         Returns new args list with AMP casting applied. Does NOT wrap the
-        function — just transforms inputs.
+        function - just transforms inputs.
         """
-        # Runtime mirror of compile_op's first rule — see there. `op_record` is
+        # Runtime mirror of compile_op's first rule - see there. `op_record` is
         # the op's graph entry (`op_data`), whose output_dtypes sit at the TOP
-        # level, not inside its "attributes" — hence the name, distinct from
+        # level, not inside its "attributes" - hence the name, distinct from
         # compile_op's `attrs`, which is the merged dict its caller builds.
         # Without it this path would let --sequential build a complex32 the
         # compiled oracle never builds (R30).
@@ -1138,7 +1138,7 @@ class DtypeEngine:
             # Clamp the Python-scalar fill to the finite range of the tensor it
             # fills (masked_fill converts the scalar to that tensor's dtype). A
             # bf16/fp32-min sentinel overflows fp16 otherwise. Tensors are left
-            # untouched — this op is not an AMP cast op.
+            # untouched - this op is not an AMP cast op.
             fill_dtype = next(
                 (a.dtype for a in args
                  if isinstance(a, torch.Tensor) and a.is_floating_point()),
@@ -1227,14 +1227,14 @@ class DtypeEngine:
                     for a in args
                 ]
 
-        # fp16 squaring guard — runtime mirror of compile_op's
+        # fp16 squaring guard - runtime mirror of compile_op's
         # _make_mul_safe. A hand-rolled RMSNorm/LayerNorm variance
         # mean(x*x) builds as aten::mul with both operands bound to the SAME
         # tensor; squaring overflows fp16 (max 65504) for |x|>256 → inf → the
         # norm collapses to ~0 and the component emits silence/garbage (openaudio
         # DAC codec sequential mode). Upcast ONLY the square (a is b) to fp32; a
         # generic x*y stays in compute_dtype. compile_op (compiled mode) already
-        # installs this guard — without it here the sequential/triton dispatch
+        # installs this guard - without it here the sequential/triton dispatch
         # path diverged from compiled, breaking the 4-mode oracle (R36).
         if (op_name == "mul" and self.compute_dtype == torch.float16
                 and len(args) >= 2 and args[0] is args[1]

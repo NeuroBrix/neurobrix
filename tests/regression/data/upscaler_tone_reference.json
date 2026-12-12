@@ -118,7 +118,7 @@
         "compiled",
         "triton"
       ],
-      "_vendor_note": "No banked vendor arm yet — the input-referenced half still applies and is what catches the mean-addback class."
+      "_vendor_note": "No banked vendor arm yet - the input-referenced half still applies and is what catches the mean-addback class."
     },
     "swin2SR-realworld-sr-x4-64-bsrgan-psnr": {
       "engines": [

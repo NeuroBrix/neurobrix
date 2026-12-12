@@ -1,13 +1,13 @@
 """A tensor held in a card's expandable range is handed to another card (CARDS REQUIRED: two that are peers).
 
 The device pool grows by mapping chunks into one virtual range (`nbxtensor.memory.vmm`). A mapped chunk is readable
-only from the devices its access grant names — enabling peer access between the two contexts does nothing for it
+only from the devices its access grant names - enabling peer access between the two contexts does nothing for it
 (NVIDIA: forums.developer.nvidia.com/t/148875). Granted to its owner alone, every tensor of the range refused the
 card-to-card copy: "cudaMemcpy failed rc=1 (kind=3)". A hand-off of a few hundred kilobytes passed (it lives in an
 ordinary block), so a mixture-of-experts decode on two cards ran; a dense model split over two cards died at its
-first hand-off (GLM-4.1V-9B-Thinking on two V100-16GB, 271 x 4096 fp32, 2026-11-11 — and on the published 0.6.7).
+first hand-off (GLM-4.1V-9B-Thinking on two V100-16GB, 271 x 4096 fp32, 2026-11-11 - and on the published 0.6.7).
 
-What this test would do if the code were wrong: the 4 MB and 16 MB hand-offs raise — RED (seen); or arrive with
+What this test would do if the code were wrong: the 4 MB and 16 MB hand-offs raise - RED (seen); or arrive with
 other values than they left with."""
 import numpy as np
 import pytest

@@ -5,7 +5,7 @@ from previous.json's (old arm) or build.json's (new arm) is REFUSED BY NAME, as 
 old arm. A gate between arms of other containers, other policies or other kernel-config states names the
 difference in its verdict, and verdict.json copies `judged` from the build.json it read.
 What this file does if the judge is wrong: an arm judged on another container, a silent refusal, or a verdict whose
-`judged` is not build.json's — red.
+`judged` is not build.json's - red.
 """
 import json
 

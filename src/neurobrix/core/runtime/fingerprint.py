@@ -1,4 +1,4 @@
-"""How many bytes of an op output the fingerprint hashes — one door for both engines.
+"""How many bytes of an op output the fingerprint hashes - one door for both engines.
 
 The two fingerprint paths (the ATen sequential loop in graph_executor and the Triton
 sequence) hashed the first 8 192 bytes of each output by default and named the first

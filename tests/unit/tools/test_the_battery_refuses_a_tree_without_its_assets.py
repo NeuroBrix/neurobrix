@@ -1,13 +1,13 @@
 """A battery run from a tree missing its gitignored assets is refused before the first cell.
 
 On 2026-09-05 a battery ran from a frozen worktree that did not carry `test_speech_ref.wav`
-and `test_upscale_input.png` — gitignored by design, so a worktree created from a commit never
-has them — and returned **30 red cells of 33**, every one a missing file rather than a defect.
+and `test_upscale_input.png` - gitignored by design, so a worktree created from a commit never
+has them - and returned **30 red cells of 33**, every one a missing file rather than a defect.
 The cost was not the reds. It was the hours of cards spent producing them.
 
 The question is now asked ONCE, at collection, instead of thirty times after the cards are spent.
 This file proves both halves: the predicate answers correctly, and the HOOK actually calls it
-(register 17 — a helper whose every test passes can still have no seam).
+(register 17 - a helper whose every test passes can still have no seam).
 """
 from __future__ import annotations
 

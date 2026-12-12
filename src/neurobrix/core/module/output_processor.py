@@ -71,7 +71,7 @@ class OutputProcessor:
         # Load the VAE profile to get _class_name. Absent profile is a
         # legitimate "no VAE → defaults apply" (the .exists() guard skips
         # without error). But an EXISTING profile that fails to parse must
-        # NOT silently fall back to clamp_before_normalize=False — that
+        # NOT silently fall back to clamp_before_normalize=False - that
         # produces an out-of-range VAE image with zero diagnostic. ZERO
         # FALLBACK: surface the real error (D3.1).
         # Use cache_path (where files are extracted), not root_path (.nbx file)
@@ -148,7 +148,7 @@ class OutputProcessor:
         return tensor
 
     def process_array(self, arr, output_range: Tuple[float, float]):
-        """The same steps as ``process`` on a float32 array — the output
+        """The same steps as ``process`` on a float32 array - the output
         boundary's container for both engines (R33: no torch on the Triton
         branch). Clamp → normalise to [0, 1] → gamma, in float32."""
         import numpy as np

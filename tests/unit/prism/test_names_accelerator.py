@@ -2,7 +2,7 @@
 
 `startswith("cuda")` guards silently take the no-GPU branch on every other
 brand. The replacement derives its prefix set from `DeviceBrand` rather than
-listing prefixes by hand, so adding a brand cannot leave a guard behind — which
+listing prefixes by hand, so adding a brand cannot leave a guard behind - which
 is precisely how the existing ones came to exclude AMD, Apple and Intel.
 
 Inert on NVIDIA by construction: `cuda:N` was accepted before and is accepted
@@ -38,7 +38,7 @@ def test_nvidia_is_unchanged(dev):
 
 @pytest.mark.parametrize("dev", ["cpu", "cpu:0", "", None, "cuda", "hip", "mps"])
 def test_host_memory_and_bare_prefixes_are_refused(dev):
-    """A bare prefix carries no index — that is what CPU-staged looks like."""
+    """A bare prefix carries no index - that is what CPU-staged looks like."""
     assert not names_accelerator(dev)
 
 
@@ -64,5 +64,5 @@ def test_executor_hybrid_detection_sees_every_gpu():
             "hybrid detection no longer uses the vendorless predicate"
         )
         assert "('cuda', 'hip', 'xpu')" not in code, (
-            "hybrid detection lists prefixes by hand again — it will miss a brand"
+            "hybrid detection lists prefixes by hand again - it will miss a brand"
         )

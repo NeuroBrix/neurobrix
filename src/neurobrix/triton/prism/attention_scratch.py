@@ -1,4 +1,4 @@
-"""The scores a device's compiled attention writes — priced by Prism, cut by the compiled engine, one definition.
+"""The scores a device's compiled attention writes - priced by Prism, cut by the compiled engine, one definition.
 
 On CUDA PyTorch runs `scaled_dot_product_attention` on its flash or memory-efficient kernels: the full
 [B, H, Tq, Tk] scores are never written, and Prism prices the memory-efficient workspace
@@ -39,7 +39,7 @@ def writes_full_scores(memory: Dict[str, Any]) -> bool:
     """Whether the vendor file states that the compiled attention writes its full scores. A vendor file that does not
     state it is refused by name (no default)."""
     if "compiled_sdpa_full_scores" not in memory:
-        raise KeyError("ZERO FALLBACK: the vendor file states no memory.compiled_sdpa_full_scores — whether this "
+        raise KeyError("ZERO FALLBACK: the vendor file states no memory.compiled_sdpa_full_scores - whether this "
                        "device's compiled attention writes its full scores is a stated fact, never a default")
     return bool(memory["compiled_sdpa_full_scores"])
 
@@ -58,7 +58,7 @@ def chunks_in_flight(memory: Dict[str, Any]) -> int:
     `memory.compiled_sdpa_chunks_in_flight`, refused by name when a device writing full scores does not state it)."""
     if "compiled_sdpa_chunks_in_flight" not in memory:
         raise KeyError("ZERO FALLBACK: the vendor file states compiled_sdpa_full_scores and no "
-                       "memory.compiled_sdpa_chunks_in_flight — how many chunks its device holds at once is stated")
+                       "memory.compiled_sdpa_chunks_in_flight - how many chunks its device holds at once is stated")
     n = int(memory["compiled_sdpa_chunks_in_flight"])
     if n < 1:
         raise ValueError(f"ZERO FALLBACK: memory.compiled_sdpa_chunks_in_flight is {n}; at least one chunk runs")
@@ -98,8 +98,8 @@ def scratch_bytes(memory: Dict[str, Any], budget: Optional[int], batch: int, hea
 
 
 def keys_met(tk: int, keys_upto: Optional[int]) -> range:
-    """The key lengths an attention meets: its own `tk` alone, or — a serving session's prefill chunk, which attends over
-    the cache's keys gathered as whole pages (`nbxtensor.memory.paged_kv.chunk_attention`) — every length from its own
+    """The key lengths an attention meets: its own `tk` alone, or - a serving session's prefill chunk, which attends over
+    the cache's keys gathered as whole pages (`nbxtensor.memory.paged_kv.chunk_attention`) - every length from its own
     rows up to the cache's reach `keys_upto` as the session grows. Prism prices the dearest of them: priced at its own
     rows, Qwen3-Coder-30B-A3B's 1 024-row chunk wrote 256 MB of scores over 2 048 cached keys on a V100-32GB where the
     plan held room for those of 1 024."""
@@ -111,7 +111,7 @@ def compiled_scratch(memory: Optional[Dict[str, Any]], budget: Optional[int]):
     it runs beside its inputs and its output, on every device: the scores it writes (`scratch_bytes`; none where the
     device writes none, `budget` None) and, for a serving session's prefill chunk over the cached keys (`keys_upto`),
     the keys and values it gathers from the pages at the cache's dtype `key_dtype` (`paged_kv_cache.whole_pages`):
-    each sequence's pages indexed, laid out as [heads, keys, dim], then stacked — at the stack the sequences' copies
+    each sequence's pages indexed, laid out as [heads, keys, dim], then stacked - at the stack the sequences' copies
     and the stacked ones are held together, twice the gathered keys and values; once stacked, the attention runs beside
     them. Priced at the dearest key length the chunk meets (`keys_met`). The chunk's dense mask is its own reserve
     (`served_prefill.chunk_mask_bytes`), never here; the Triton engines price their own gather (`triton_scratch`)."""
@@ -134,8 +134,8 @@ def compiled_scratch(memory: Optional[Dict[str, Any]], budget: Optional[int]):
 
 def triton_scratch(routes, unit_dtype, native_bf16, dtype: str):
     """(batch, heads, Tq, Tk, D=, Dv=, Hk=, mask=, keys_upto=) -> what the Triton engines' attention holds while it runs
-    beside its inputs and its output: what THEIR route writes — the wrappers' own `launch_keys.sdpa_route` over each
-    device's facts — the deterministic math route's fp32 scores and their softmax at the value's width, a chunked route
+    beside its inputs and its output: what THEIR route writes - the wrappers' own `launch_keys.sdpa_route` over each
+    device's facts - the deterministic math route's fp32 scores and their softmax at the value's width, a chunked route
     one chunk of them, the flash route none; priced at the dearest device the plan may run on. Unpriced, Wan2.2-I2V-A14B's
     cross-attention (q 2 x 40 x 4 680, k 512, under the V100's math budget) wrote its 731 MB of scores beside a piece cut
     to the card's edge and ran out of memory (2026-10-28).

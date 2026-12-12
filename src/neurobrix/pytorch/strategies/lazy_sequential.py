@@ -58,7 +58,7 @@ class LazySequentialStrategy(LazySequentialSteps, ExecutionStrategy):
             self._pin_cpu_weights(component_name, executor)
             self._pinned_components.add(component_name)
 
-        # Prepare inputs on correct device — required for hybrid CPU+GPU
+        # Prepare inputs on correct device - required for hybrid CPU+GPU
         # placement where a CPU component consumes the output of a GPU
         # producer (or vice versa). transfer_dict is a no-op when source
         # and target are already the same device.
@@ -78,11 +78,11 @@ class LazySequentialStrategy(LazySequentialSteps, ExecutionStrategy):
         prefetch hooks) for a zero3-mapped sub-component.
 
         RuntimeExecutor._ensure_weights_loaded calls this for any component
-        whose allocation is zero3 (per-component predicate) — flow handlers
+        whose allocation is zero3 (per-component predicate) - flow handlers
         that drive executor.run directly (LLM prefill) depend on it. Without
         it, the compiled/triton hot loops execute weighted ops against
         CPU-pinned pointers and crash on the first mm (DETTE D1 zero3
-        facet — first triggered by Qwen3-Coder-30B under lazy_sequential).
+        facet - first triggered by Qwen3-Coder-30B under lazy_sequential).
         Delegates to the Zero3Strategy brick: same StrategyContext, and its
         device derivation already understands both allocation formats.
         Idempotent (the brick tracks installed components)."""
@@ -96,7 +96,7 @@ class LazySequentialStrategy(LazySequentialSteps, ExecutionStrategy):
 
 
     def _pin_cpu_weights(self, component_name: str, executor: Any) -> None:
-        """Pin CPU weights for zero3 sub-components — never a unified expert store's experts, which
+        """Pin CPU weights for zero3 sub-components - never a unified expert store's experts, which
         are views of the container's files (`expert_store.holds_expert_files`)."""
         weights = getattr(executor, '_weights', None)
         if not weights:
@@ -134,7 +134,7 @@ class LazySequentialStrategy(LazySequentialSteps, ExecutionStrategy):
 
 
     def cleanup(self) -> None:
-        """Release all resources (brick teardown first — its ratchet
+        """Release all resources (brick teardown first - its ratchet
         holds executor callbacks, gpu_cache and triton streams)."""
         brick = getattr(self, "_zero3_brick", None)
         if brick is not None:

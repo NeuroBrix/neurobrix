@@ -1,4 +1,4 @@
-"""Triton NextTokenDiffusion Flow — zero-torch VibeVoice TTS.
+"""Triton NextTokenDiffusion Flow - zero-torch VibeVoice TTS.
 
 Port of pytorch/core/flow/next_token_diffusion.py to the Tensor + Triton substrate
 (R33). Same algorithm: an autoregressive LM emits a control token per step
@@ -15,7 +15,7 @@ diffusion sampler is the zero-torch `TritonDPMSolverPPScheduler` + the
 `TritonCFGEngine` guidance formula; init noise comes from a seeded numpy RNG
 uploaded as an Tensor. numpy is used only for CPU coordination glue
 (prompt assembly, embedding-table lookups, scalar latent scaling) exactly as the
-sibling triton/flow/tts_llm.py does — numpy is not torch and never touches the
+sibling triton/flow/tts_llm.py does - numpy is not torch and never touches the
 GPU compute path.
 
 CFG mirrors the compiled engine: a prompt-free negative LM context grows with the
@@ -80,7 +80,7 @@ def special_token_id(tok, name: str) -> Optional[int]:
 
 
 def control_token_ids(tok, defaults: Dict[str, Any]):
-    """(speech start, speech end, speech diffusion, eos, the valid next tokens) — every id resolved from the tokenizer
+    """(speech start, speech end, speech diffusion, eos, the valid next tokens) - every id resolved from the tokenizer
     and the defaults, refused by name when one cannot be. The valid tokens are the rows the flow's constrained logits
     project on (`_generate_kv`: last hidden @ their embedding rows): ONE rule for the flow and the derived census."""
     def _require(nm: str, val: Optional[int]) -> int:
@@ -135,7 +135,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         # Replay v1 capability gate: this flow's per-token/chunk
         # streaming contract exceeds the frozen-plan replay model
         # (2026-08-13 adjudication: five falsified byte-divergence
-        # mechanisms on the tokenizer legs — residual filed). Its
+        # mechanisms on the tokenizer legs - residual filed). Its
         # executors run the normal path until the residual is
         # root-caused.
         for _ex in self.ctx.executors.values():
@@ -213,7 +213,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                             eos_token_id, valid_arr, max_steps, ddpm_steps, cfg_scale, vae_dim,
                             defaults, scaling, bias):
         """The reference path (NBX_NTD_REPREFILL=1): the LM re-run on the WHOLE
-        growing context every step through numpy — one autotune shape per
+        growing context every step through numpy - one autotune shape per
         length, one prefill per token. Kept as the equivalence reference of
         the KV path below; never the default."""
         embed_np = self._embed_weight_np(self.LM)
@@ -251,7 +251,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
             if _census.active():
                 # A shadow has no values, so the constrained argmax over meaningless logits
                 # picks ONE control token and keeps picking it: the census of 2026-09-22 read
-                # `start=0 diff=0 end=2048 eos=0` — every step took the cheap branch, the
+                # `start=0 diff=0 end=2048 eos=0` - every step took the cheap branch, the
                 # diffusion branch was never entered, and 193 s of shadow produced none of the
                 # keys the model actually demands. The branch a census needs is the one that
                 # COMPUTES, so the shadow announces the start once and then takes the

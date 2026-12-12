@@ -56,7 +56,7 @@ def _swallowed_names(node: ast.Try) -> list[str]:
     gone -- and `a` is usually the function under test, so its absence reads
     as the absence of the machine.
     """
-    # Only the GUARDED region — `node.body`. An import in a handler, in `else`
+    # Only the GUARDED region - `node.body`. An import in a handler, in `else`
     # or in `finally` is not protected by this try's handlers: it raises where
     # the suite can see it. Walking the whole node counted one of those and the
     # scan reported a site that could not swallow anything
@@ -82,7 +82,7 @@ def _catches_everything(handler: ast.ExceptHandler) -> bool:
 
 def risky_guards(root) -> list:
     """Every catch-all `try` in the tree that swallows a `from x import a`,
-    AT ANY DEPTH — module level, inside a test function, inside a class body,
+    AT ANY DEPTH - module level, inside a test function, inside a class body,
     inside another try.
 
     It used to read `tree.body` alone ("MODULE level only"), and the form this

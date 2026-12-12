@@ -5,20 +5,20 @@ The Mac's two Flex.1-alpha rows (df2588e7), triton-sequential, 4 096 and 16 384 
     [triton-sequential] Failed at aten.mul::24 (aten::mul): ValueError: Cannot broadcast
     (1, 24, 512, 128) and (1, 1, 4608, 128)
 
-Reproduced here on the landed engine (96288dfc) with the pinned Mac plan, and in the PIECES only —
+Reproduced here on the landed engine (96288dfc) with the pinned Mac plan, and in the PIECES only -
 the transformer run whole is fine. Flex's joint attention concatenates its 512 text queries with
 its 4 096 image queries (`aten.cat::19`, a `tensor_tuple` argument) before the RoPE `mul`. When
 the image half is a SEAM (produced by the previous piece), the piece holds it as
 `input::aten.mul::97::out_0`; `build_segment_graph` aliased `input_tensor_ids` and a plain
 `tensor` argument, but not an id inside a `tensor_tuple`, so the list still named the raw id.
-Triton-sequential then resolved it to None and handed the kernel a shorter list — `cat` joined the
+Triton-sequential then resolved it to None and handed the kernel a shorter list - `cat` joined the
 text queries with nothing. Two defects: the aliasing walk (now the one `rewire_arg` the triton
 sequence also uses) and a list argument that let a missing element through (now refused).
 
 Each cell runs the transformer WHOLE and in the pieces the Mac's plan cuts, same inputs, and
 requires the output bit-identical, in both triton engines, at both of the Mac's rungs. The
 inputs are the built ones (`SEQ build`): Flex's build names both token axes `seq_len` and a
-coordinate width of 3 `seq_len` as well, so no request can be bound by name — a container builder
+coordinate width of 3 `seq_len` as well, so no request can be bound by name - a container builder
 symbol-naming defect (owed-proofs), which is also why this cell runs at the build size only.
 The binding gate (`tests/unit/prism/test_every_streamed_piece_binds_every_symbol_it_uses.py`)
 checks the aliasing itself for every piece at three sizes.

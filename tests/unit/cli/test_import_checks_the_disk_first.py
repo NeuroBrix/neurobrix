@@ -2,13 +2,13 @@
 
 A user on an A40 lost a 30.6 GB import at **98 %** on a full disk. Nothing had
 checked. And `--no-keep` does not lower the peak: the archive is only deleted
-AFTER extraction, so the moment of maximum pressure is store + cache — about
-twice the model — whatever that flag says.
+AFTER extraction, so the moment of maximum pressure is store + cache - about
+twice the model - whatever that flag says.
 
 It is the disk twin of the memory defect being worked on elsewhere: a plan
 accepted without measuring what is actually available, then a death in the
-middle. The check goes BEFORE, declares both numbers — what it needs and what
-there is — and refuses loudly rather than beginning.
+middle. The check goes BEFORE, declares both numbers - what it needs and what
+there is - and refuses loudly rather than beginning.
 
 Resume is a separate matter and is NOT this: a check that refuses cleanly is not
 a resume, and pretending otherwise would leave the 98 % loss unaddressed for
@@ -59,7 +59,7 @@ def test_an_import_that_fits_is_admitted():
 
 def test_an_unknown_size_does_not_refuse():
     """The hub does not always publish a size. Refusing on a number nobody has
-    would block imports that would have worked — the same rule as every other
+    would block imports that would have worked - the same rule as every other
     guard here: an unknown fact refuses nothing."""
     from neurobrix.cli.commands.registry import disk_refusal
 

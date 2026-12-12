@@ -75,7 +75,7 @@ def vae_temporal_ratio(ctx: Any) -> Optional[int]:
 def vae_latent_stats(ctx: Any) -> tuple:
     """Read (latents_mean, latents_std, latent_channels) from the vae profile.
 
-    Data-driven, never hardcoded — the same values the vendor pipeline applies
+    Data-driven, never hardcoded - the same values the vendor pipeline applies
     after vae.encode: `latent = (latent - mean) * (1/std)`.
     """
     prof_path = ctx.pkg.cache_path / "components" / "vae" / "profile.json"

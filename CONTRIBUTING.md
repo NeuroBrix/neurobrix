@@ -1,6 +1,6 @@
 # Contributing to NeuroBrix
 
-Thank you for your interest in contributing to NeuroBrix — the universal AI runtime engine.
+Thank you for your interest in contributing to NeuroBrix - the universal AI runtime engine.
 
 Developed by Hocine Benkelaya · Supported and funded by [Neural Network Holding Ltd](https://neuralnetworkholding.com) · Commercial distribution by [WizWorks OÜ](https://wizworks.io). It is released under the [Apache 2.0 License](LICENSE).
 
@@ -245,12 +245,12 @@ Use an existing file in `src/neurobrix/config/hardware/` as the template, and se
 ## Contributor Assignment Agreement
 
 Before your first pull request is merged, you sign the [NeuroBrix Contributor Assignment
-Agreement](https://github.com/NeuroBrix/neurobrix/blob/main/docs/legal/contributor-assignment-agreement.md) — once, for
+Agreement](https://github.com/NeuroBrix/neurobrix/blob/main/docs/legal/contributor-assignment-agreement.md) - once, for
 every NeuroBrix project (neurobrix, nbxtensor, NBXGrammar, NBX Code, the hub). You assign the rights in your contribution
 to the owner of the NeuroBrix project (named in the NOTICE file) and its successors, and receive back a license to use
 your own contribution as you wish; the owner may license the projects under other terms; no trademark right is involved.
 To sign, post on your pull request the comment `I have read the NeuroBrix Contributor Assignment Agreement and I hereby
-sign it.` — the `NeuroBrix CLA` check then passes. Contributing for a company? Your employer signs the [entity
+sign it.` - the `NeuroBrix CLA` check then passes. Contributing for a company? Your employer signs the [entity
 agreement](https://github.com/NeuroBrix/neurobrix/blob/main/docs/legal/entity-contributor-assignment-agreement.md) first:
 write to contact@neurobrix.org.
 

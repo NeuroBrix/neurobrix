@@ -29,7 +29,7 @@ def allocate_nbx(
     """The Triton branch's `allocate`: NBXTensor end-to-end. The random
     inits are drawn by the house random kernels from the branch's own
     run-scoped seeded stream (`nbxtensor/random/rng_stream`, armed by the flow
-    from the same data-driven seed) — never torch's generator (R33).
+    from the same data-driven seed) - never torch's generator (R33).
     The engines' noise streams are therefore distinct by construction;
     each is reproducible per (seed, draw order)."""
     dt = parse_dtype(str(dtype_str).replace("torch.", ""))
@@ -60,7 +60,7 @@ def allocate_nbx(
         elif defaults.get("seed") is not None:
             raise RuntimeError(
                 f"ZERO FALLBACK: '{name}' is a seeded run's initial draw (seed {defaults.get('seed')}) "
-                "and the run stream is not armed — the executor arms it for every mode before any "
+                "and the run stream is not armed - the executor arms it for every mode before any "
                 "variable resolves (one draw for both engines)."
             )
         else:

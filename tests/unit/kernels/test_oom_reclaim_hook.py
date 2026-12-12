@@ -1,7 +1,7 @@
-"""Unit tests — DeviceAllocator deferred-queue reclaim hooks (P-TRITON-LIVE-SET).
+"""Unit tests - DeviceAllocator deferred-queue reclaim hooks (P-TRITON-LIVE-SET).
 
 The triton hot loops register their deferred dead-tensor queues here. Since
-2026-10-11 `DeviceAllocator.alloc_device` never calls them — Prism prices the
+2026-10-11 `DeviceAllocator.alloc_device` never calls them - Prism prices the
 queue and a refused malloc is raised
 (`test_a_refused_malloc_is_raised_not_rescued.py`); the one reader left is the
 autotune headroom guard (`test_alloc_pool_gate.py`). These tests cover the
@@ -73,7 +73,7 @@ CHUNK = 256 * 1024 * 1024  # 256 MiB fp32 chunks
 @pytest.mark.skipif(not _gpu_available(), reason="no GPU")
 def test_oom_still_raises_when_nothing_reclaimable():
     """With no hooks (or empty queues), an impossible request still raises
-    the diagnostic RuntimeError — the reclaim path never masks a real OOM."""
+    the diagnostic RuntimeError - the reclaim path never masks a real OOM."""
     free = DeviceAllocator.device_free_bytes()
     assert free > 0
     try:

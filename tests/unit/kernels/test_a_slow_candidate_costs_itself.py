@@ -9,11 +9,11 @@ without naming the candidate.
 Three rules, and each has its test:
 
   * the budget is DERIVED from the sweep's own measurements (the oracle's CPU
-    time for the first candidate, the fastest completed probe for the rest) —
+    time for the first candidate, the fastest completed probe for the rest) -
     never a constant. Until the ratios are measured, they are None and the
     watchdog is DISARMED: it must never guess;
   * an over-budget candidate scores `inf` and the sweep continues;
-  * the exclusion is SAID with both numbers — a candidate scored out for time
+  * the exclusion is SAID with both numbers - a candidate scored out for time
     without its time is a silent narrowing.
 
 The GPU test that sees the budget bite a manufactured hanger lives beside the

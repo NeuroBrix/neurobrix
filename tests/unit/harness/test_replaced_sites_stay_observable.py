@@ -2,8 +2,8 @@
 
 THE RULE
 --------
-An interceptor, a fusion, a proxy, a tiling wrapper — anything that stands in for
-an op — inherits the watchers attached to what it replaced. If it cannot produce
+An interceptor, a fusion, a proxy, a tiling wrapper - anything that stands in for
+an op - inherits the watchers attached to what it replaced. If it cannot produce
 what the original produced, it produces the record itself. Silence is not
 permitted, because silence is indistinguishable from correctness.
 
@@ -17,7 +17,7 @@ Three times, in three dresses:
    never pass (`test_harness_metric_keys.py`);
 3. Prism's op-level tiling fused an upsample with its conv; the interceptor
    returns a `FusionUpsampleProxy` that computes nothing, and the per-op recorder
-   dropped it on `if not isinstance(tensor, torch.Tensor): return` — the SAME
+   dropped it on `if not isinstance(tensor, torch.Tensor): return` - the SAME
    guard that legitimately skips a tuple-returning op. Two of the three spatial
    upsamples of the Wan VAE, the two of highest resolution, produced no record.
 
@@ -47,7 +47,7 @@ def test_a_replacement_reports_what_it_replaced() -> None:
 
     The summary must be EXACT and free: a nearest upsample only replicates, so
     l2(up(x)) == sqrt(sh*sw) * l2(x) and the first row is the input's first row
-    with each element repeated sw times. Nothing is materialized — which is the
+    with each element repeated sw times. Nothing is materialized - which is the
     whole reason the proxy exists.
     """
     torch = pytest.importorskip("torch")
@@ -73,7 +73,7 @@ def test_an_unset_slot_does_not_silence_the_summary() -> None:
     """The proxy's optional __slots__ fields are not always set by the interceptor.
 
     Reading one eagerly (as a `getattr` default) raised AttributeError, the
-    recorder swallowed it, and the site stayed silent — the defect wearing the
+    recorder swallowed it, and the site stayed silent - the defect wearing the
     fix's clothes.
     """
     torch = pytest.importorskip("torch")
@@ -120,7 +120,7 @@ def test_the_gate_is_silent_on_a_type_that_records_nowhere(tmp_path) -> None:
     """A folded weight transpose records nowhere and is not a blinded site.
 
     Without this discriminator the gate reported 474 `aten::t` ops on one video
-    request — crying wolf about the very thing it audits.
+    request - crying wolf about the very thing it audits.
     """
     ops = {f"aten.t::{i}": {"op_type": "aten::t", "output_tensor_ids": ["o"],
                             "output_shapes": [[4, 4]], "parent_module": f"w{i}"}

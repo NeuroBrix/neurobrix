@@ -1,5 +1,5 @@
 """
-TextProcessor — Unified Tokenization Brick
+TextProcessor - Unified Tokenization Brick
 
 ZERO SEMANTIC: No domain knowledge. Tokenizes prompts using data-driven config.
 ZERO HARDCODE: max_length, chat_mode, SFT format all from NBX container.
@@ -67,7 +67,7 @@ class TextProcessor:
         Get max tokenization length from config cascade.
 
         Priority:
-        1. Graph shape from topology (build-time stimulus length — the size the
+        1. Graph shape from topology (build-time stimulus length - the size the
            encoder graph actually expects). For models with CHI (Sana), the graph
            was built with input_ids shape [1, 506] (CHI prefix + user prompt).
            Tokenization MUST match the graph's expected input shape.
@@ -151,7 +151,7 @@ class TextProcessor:
             try:
                 basic_max_length = self.get_max_sequence_length()
             except RuntimeError:
-                basic_max_length = None  # No encoder shape available — let tokenizer decide
+                basic_max_length = None  # No encoder shape available - let tokenizer decide
             token_result = self._tokenizer.encode_with_mask(
                 prompt,
                 max_length=basic_max_length,

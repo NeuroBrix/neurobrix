@@ -135,7 +135,7 @@ def _kept_widths(data: dict) -> Dict[str, dict]:
 
 def kept_read_width(hardware_id: Optional[str], source=None) -> Optional[int]:
     """The weight reader's width this machine KEPT (`note_read_width`) under the key of the weights at `source`
-    (`read_key`: the library, the storage, the kernel), or None — no source, no width kept, or one kept under another
+    (`read_key`: the library, the storage, the kernel), or None - no source, no width kept, or one kept under another
     key: the reader then starts at one and measures (qa on 1215: a width settled under one library or disk was reused
     under another as if measured today)."""
     path = _profile_path(hardware_id)

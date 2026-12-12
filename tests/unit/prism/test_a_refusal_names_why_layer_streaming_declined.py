@@ -2,7 +2,7 @@
 
 `_try_layer_streaming` returned None at eight places and said nothing, and the refusal text listed
 the strategies from a hand-kept list that never named it. 62 of the Mac's 242 refusals (4a3658d7)
-had weights over the rung and still could not say why streaming did not serve them — Ming,
+had weights over the rung and still could not say why streaming did not serve them - Ming,
 65 271 MB of weights and 16 MB of activations, refused at every rung up to 16 384. On this rack the
 same silence hid a forced plan's refusal behind "cannot fit the model" (PixArt-XL-1024, 2048x1024,
 rung 8 192, batch 2: the whole components beside the streamed encoder filled the usable budget).
@@ -25,10 +25,10 @@ from tests.unit.workshop_configuration import the_workshop_configuration  # noqa
 #: The plan these cells refuse. It was batch 2, then batch 8, at 2048x1024 on PixArt (the Mac's own
 #: 14 420 MB refusal, 2026-05-20, then the rebuilt container). Since a component over the rung
 #: streams inside itself (2026-10-04) PixArt plans layer_streaming at 2048x1024 at ANY batch and
-#: any imposed rung down to 1 024 — its transformer, one piece, is cut in two. What still refuses is
+#: any imposed rung down to 1 024 - its transformer, one piece, is cut in two. What still refuses is
 #: a component whose ACTIVATIONS alone fill the usable rung and that no tile serves:
 #: Wan2.1-I2V-14B-480P's `vae_encoder` at its derived request (17 738 MB of activations against
-#: 15 073 usable at the 16 384 rung; its built time axis is frozen, so no tile maps it — a container builder
+#: 15 073 usable at the 16 384 rung; its built time axis is frozen, so no tile maps it - a container builder
 #: rebuild, test_a_component_over_the_rung_streams_inside_itself). When that encoder is rebuilt
 #: these cells need another refusal, and say so by failing.
 #: They did (2026-10-05): the rebuilt encoder is tiled and the model plans layer_streaming at
@@ -106,7 +106,7 @@ def test_the_cascade_refusal_names_every_strategy_it_tried_and_why_streaming_dec
 def test_minicpm_on_the_idle_mac_is_streamed_not_refused(monkeypatch):
     """Every component fits the rung ALONE, and no plan keeps the LM whole on this machine: the
     streaming rung used to be offered nothing ("the streamed []") and the solve refused. The owner's
-    rule — the engine never refuses — holds since a-streamed-plan-states-its-window: the largest
+    rule - the engine never refuses - holds since a-streamed-plan-states-its-window: the largest
     component is streamed. (Since the vlm flow declared its phases, 2026-10-04, the whole plan passes
     the KV check at 16 384 and is turned away by its host side, the memory free; the rung below
     streams.) Since 2026-10-25 (the owner, 15:16) the plan is sized by the declared pool, not the reading: on the
@@ -123,7 +123,7 @@ def test_minicpm_on_the_idle_mac_is_streamed_not_refused(monkeypatch):
 
 def test_the_kv_refusal_names_every_rejection_after_scoring(monkeypatch):
     """The same machine, the streaming rung made to decline (a model it cannot cut): the refusal that
-    follows the KV check must name every rejection it recorded and the decline — it once said only 'No
+    follows the KV check must name every rejection it recorded and the decline - it once said only 'No
     strategy can fit', its rejections printed by a different refusal never reached after scoring.
     The rung is imposed at 15 360: since the vlm flow declared its phases (2026-10-04) MiniCPM's
     decode phase (16 247 MB with its cache estimate) passes the check at the idle Mac's 16 384, and

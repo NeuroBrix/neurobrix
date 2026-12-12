@@ -7,9 +7,9 @@ layer's predicted experts, and the record written at release. The residency hand
 store asks of it (`resident()`: who sits where, least recently routed first).
 
 What this test would do if the code were wrong: a device allocation, a copy or a kernel launch written back into the
-engine's store — RED on the door (seen red on the file as it stood on main ae4b65a09: it imported the allocator, the
-tensor, the dtypes, the layout); a routing noted after the acquire, or not at all — RED; a prefetch issued without the
-opt-in, or for experts the residency did not plan — RED. No card."""
+engine's store - RED on the door (seen red on the file as it stood on main ae4b65a09: it imported the allocator, the
+tensor, the dtypes, the layout); a routing noted after the acquire, or not at all - RED; a prefetch issued without the
+opt-in, or for experts the residency did not plan - RED. No card."""
 from __future__ import annotations
 
 import ast

@@ -1,6 +1,6 @@
 """tools/gate_serve_cell.py: the verdict of three successive requests to one daemon.
 
-What this test would do if the code were wrong: a third request 2.5 times slower than the first judged GREEN — the
+What this test would do if the code were wrong: a third request 2.5 times slower than the first judged GREEN - the
 defect of 2026-11-11 (0.08 s then 0.20 s a token) passing the gate; a failed or empty request judged GREEN."""
 import importlib.util
 from pathlib import Path
@@ -37,7 +37,7 @@ def test_an_empty_answer_is_red():
 
 
 # The conversation (supervisor 2026-11-12 05:40): five turns with the replay against the same five without it. Red on
-# the tree before it: no `judge_conversation` — the cell judged three identical requests only, and a served MoE that
+# the tree before it: no `judge_conversation` - the cell judged three identical requests only, and a served MoE that
 # answered turns 3-5 EMPTY with the replay passed it.
 _ORACLE = ["a", "b", "c", "d", "e"]
 

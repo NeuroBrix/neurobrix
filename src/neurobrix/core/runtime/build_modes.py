@@ -2,7 +2,7 @@
 same rule, never a model name).
 
 A multimodal build is made for ONE generation type (`topology.flow.generation.type`): a request asking another mode is
-refused by name, never run on the build's own path — Janus-Pro-7B served by chat completions ran its image
+refused by name, never run on the build's own path - Janus-Pro-7B served by chat completions ran its image
 autoregression for a text request and answered the image tokens as text (" inqu grav Store European reform...",
 both engines, 2026-11-13); `run --mode text` already refused it."""
 from typing import Any, Dict, Optional

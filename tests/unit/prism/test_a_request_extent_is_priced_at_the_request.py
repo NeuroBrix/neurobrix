@@ -1,8 +1,8 @@
 """The placement map binds the request's own extents as asked; the build floor is for a guess.
 
 `build_symbol_map(placement_floor=True)` floored EVERY named symbol at its build value, one axis
-at a time. The floor was written for a guessed binding — Qwen3-Omni's audio axis named `seq_len`
-taking the global text length (~128) instead of its 441-frame build, 2026-08-10 — and it also
+at a time. The floor was written for a guessed binding - Qwen3-Omni's audio axis named `seq_len`
+taking the global text length (~128) instead of its 441-frame build, 2026-08-10 - and it also
 caught the request's frames, height and width, which are not guesses. Wan2.1-VACE built at
 480x832 and asked at 832x480 (the vendor's portrait size, the same area) priced its width at the
 build's 104 latent columns where it asked for 60: a 104x104 grid, the transformer 18.04 GiB
@@ -64,7 +64,7 @@ def test_the_flows_batch_is_priced_at_the_flows_batch():
 def test_an_image_encoder_is_priced_at_the_view_the_run_feeds_it():
     """Wan2.1-I2V's image encoder declares `height`/`width` symbols (build 224) on `pixel_values`; the
     run feeds it the CLIP view of the build's own processor (224x224), whatever the request. Bound by
-    name, the unfloored map priced the request's latent grid (60x104 at 480x832) — a guess the old
+    name, the unfloored map priced the request's latent grid (60x104 at 480x832) - a guess the old
     per-axis floor only covered by coincidence (review 2026-09-29). The flow binds the view."""
     from neurobrix.pytorch.prism.flow_bindings import FlowBindings
     from tests.unit.prism._pinned_machine import container_root

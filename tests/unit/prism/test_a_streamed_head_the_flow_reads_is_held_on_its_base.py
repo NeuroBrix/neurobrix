@@ -8,7 +8,7 @@ fixes; MiniCPM-o the same. Both VLM handlers compute the logits OUTSIDE the grap
 2-D weight their `head_component`'s executor holds (`_compute_logits`). Streamed, that base held
 nothing: the one rule saying which components a flow reads by name (`flow_embeds_into`: the graph
 takes `inputs_embeds`) does not see a head, whose graph takes hidden states. `_compute_logits`
-found no 2-D weight and fell through to the token EMBEDDING — GLM's head is not tied — and decoded
+found no 2-D weight and fell through to the token EMBEDDING - GLM's head is not tied - and decoded
 151 552-wide garbage (`stream_defect_2026_10_08/glm.probe.log`: "head weights {}").
 
 The oracle reads the head's name from the container's topology and its bytes from its index here.

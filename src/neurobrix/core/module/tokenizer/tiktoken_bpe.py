@@ -1,6 +1,6 @@
 # core/module/tokenizer/tiktoken_bpe.py
 r"""
-PyTiktoken — pure-Python, stdlib-only replacement for the ``tiktoken`` library.
+PyTiktoken - pure-Python, stdlib-only replacement for the ``tiktoken`` library.
 
 Zero Outsider workstream (R34): the NeuroBrix runtime engine must not import any
 vendor ML library at inference time. ``tiktoken`` is the byte-level BPE
@@ -8,7 +8,7 @@ tokenizer used by s1-mini (and other fish-speech / Qwen2-derived
 models). This module reproduces its ``encode`` / ``decode`` behaviour bit for
 bit using only the Python standard library.
 
-Imports: ``base64``, ``re``, ``json``, ``typing`` — NOT
+Imports: ``base64``, ``re``, ``json``, ``typing`` - NOT
 ``tiktoken``.
 
 Format of a ``*.tiktoken`` file (one merge per line)::
@@ -27,8 +27,8 @@ Algorithm (standard tiktoken byte-level BPE):
 
 Resolved pre-tokenizer pattern for s1-mini
 ----------------------------------------------------
-s1-mini's text tokenizer carries exactly 151643 base ranks — the
-Qwen2 BPE fingerprint — with semantic / control special tokens appended from
+s1-mini's text tokenizer carries exactly 151643 base ranks - the
+Qwen2 BPE fingerprint - with semantic / control special tokens appended from
 rank 151643 upward. The source-true Qwen2 pre-tokenizer pattern is the GPT-4
 (cl100k) pattern with the digit clause ``\p{N}{1,3}`` reduced to a single
 ``\p{N}``. Because the openaudio vocabulary contains **no multi-byte
@@ -119,7 +119,7 @@ _MAX_RANK = (1 << 63) - 1
 # at the PyO3 boundary, which reproduces UCS-2→scalar semantics: a valid
 # surrogate PAIR (high U+D800..U+DBFF immediately followed by low U+DC00..U+DFFF)
 # is combined into its astral scalar, and any remaining LONE surrogate is mapped
-# to U+FFFD. Both arise only from corrupted / non-UTF-8 input — never from valid
+# to U+FFFD. Both arise only from corrupted / non-UTF-8 input - never from valid
 # text. We replicate the exact conversion so our pure-Python
 # ``str.encode("utf-8")`` (which rejects surrogates) matches the oracle bit for
 # bit. Verified against tiktoken on lone-high, lone-low, hi-hi, low-high, and

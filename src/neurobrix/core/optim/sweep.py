@@ -1,9 +1,9 @@
-"""Zoo sweep — Phase 1 report-only driver of the OptimizationEngine.
+"""Zoo sweep - Phase 1 report-only driver of the OptimizationEngine.
 
 Walks every installed build (a directory holding topology.json under
 the engine cache root), runs the GraphAnalyzer on every component
 graph, and writes the gains map: one dated JSON artifact per model
-plus a synthesis table. Transforms nothing, loads no GPU — pure CPU
+plus a synthesis table. Transforms nothing, loads no GPU - pure CPU
 graph analysis.
 
 Usage:
@@ -46,7 +46,7 @@ def discover_models(root: Path, only: set[str] | None) -> list[Path]:
 
 
 def _family_of(model_dir: Path) -> str:
-    """Family from the build manifest — the same key the runtime reads."""
+    """Family from the build manifest - the same key the runtime reads."""
     mf = model_dir / "manifest.json"
     if mf.exists():
         try:
@@ -75,7 +75,7 @@ def sweep_model(model_dir: Path, out_dir: Path) -> dict:
     # the canonical int4 decode row the executed sequence is 4,490 ops
     # out of 115,419 stored (-96%); deepseek-moe 2,683 of 18,610. A map
     # that counts the stored graph promises a pass work it can never
-    # do — so the sweep applies the same fusion the runtime applies,
+    # do - so the sweep applies the same fusion the runtime applies,
     # and records BOTH numbers so the gap itself stays visible.
     fam = _family_of(model_dir)
 
@@ -145,7 +145,7 @@ def sweep_model(model_dir: Path, out_dir: Path) -> dict:
 def write_summary(rows: list[dict], out_dir: Path, date: str) -> None:
     cats = sorted(PASS_REGISTRY)
     lines = [
-        f"# OptimizationEngine — Phase 1 gains map ({date})",
+        f"# OptimizationEngine - Phase 1 gains map ({date})",
         "",
         "Report-only sweep of every installed build: sites the declared",
         "pass classes could act on. Counts are FINDINGS (sites); the",
@@ -187,7 +187,7 @@ def write_summary(rows: list[dict], out_dir: Path, date: str) -> None:
         "## Build-side suspects (NOT optimization sites)",
         "",
         f"{n_susp} frozen-bound signatures surfaced (slice end == build-time "
-        "extent of a symbolic dim — the slice-attrs class). These are "
+        "extent of a symbolic dim - the slice-attrs class). These are "
         "coverage bugs to fix at the source; per-model op_uids in each "
         "model's JSON under `reports[].suspects`.",
         "",
@@ -217,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
 
     only = set(filter(None, args.models.split(","))) or None
     # Structural write scope: Phase 1 artifacts land under a
-    # validation_outputs/ tree only — never inside the engine cache or
+    # validation_outputs/ tree only - never inside the engine cache or
     # any infrastructure mount.
     if "validation_outputs" not in args.out.resolve().parts:
         ap.error("--out must live under a validation_outputs/ directory")

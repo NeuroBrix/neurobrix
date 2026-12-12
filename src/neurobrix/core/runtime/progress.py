@@ -1,4 +1,4 @@
-"""Periodic progress for long runs — so a healthy run is distinguishable from a hung one.
+"""Periodic progress for long runs - so a healthy run is distinguishable from a hung one.
 
 A 100-step Allegro render at 720p takes about fourteen hours on a V100, and
 until 2026-09-04 it printed **nothing at all** for the whole of it. There is no
@@ -16,7 +16,7 @@ Design, and why each part is the way it is:
   both: emit at most once per `interval`, so a run shorter than the interval
   prints nothing and a long one prints a steady heartbeat.
 * **stderr, flushed.** stdout carries the model's OUTPUT and is parsed by the
-  harness (`_parse_llm_text`) — progress on stdout would corrupt what callers
+  harness (`_parse_llm_text`) - progress on stdout would corrupt what callers
   read. Flushed every line because a block-buffered pipe discards the buffer
   when a run is killed, which is exactly when the last line matters most; the
   regression harness learned that in 2026-08 with `Partial stdout: b''`.
@@ -31,7 +31,7 @@ import os
 import sys
 import time
 
-# How long a run may stay silent. Not a hardware parameter — it is a human
+# How long a run may stay silent. Not a hardware parameter - it is a human
 # attention span, and the point is that a person watching a terminal learns
 # within one interval whether anything is happening.
 _DEFAULT_INTERVAL_S = 30.0
@@ -91,7 +91,7 @@ class StepProgress:
         self._write(line)
 
     def done(self) -> None:
-        """Final line — only if this run ever spoke, so short runs stay silent."""
+        """Final line - only if this run ever spoke, so short runs stay silent."""
         if self.disabled or not self.emitted:
             return
         self._write(f"[progress] {self.label} complete · "

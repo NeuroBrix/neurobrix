@@ -1,4 +1,4 @@
-"""Decoder self-attention plan for encoder-decoder flows — graph-derived.
+"""Decoder self-attention plan for encoder-decoder flows - graph-derived.
 
 An encoder-decoder decoder (Whisper-class) carries two attention kinds per
 layer: SELF-attention over the generated tokens, whose keys and values grow
@@ -69,13 +69,13 @@ def decoder_self_attention_plan(dag: Dict[str, Any]) -> Optional[Dict[str, Any]]
     built q shape [B, H, S, D]), self_attn_uids, cross_attn_uids,
     arange_uids (the positional arange the cache offsets during decode),
     position_slice_uids (the other positional form: a slice of a parameter
-    table by [0 : token-length symbol] — whisper-class decoders built by
+    table by [0 : token-length symbol] - whisper-class decoders built by
     older vendors; the cache offsets its window during decode),
     position_cumsum_uids (a third form: positions counted by a cumsum over
-    ones shaped like the tokens, then used to index a rotary table — the
+    ones shaped like the tokens, then used to index a rotary table - the
     dual-AR decoder; the cache adds its length to the count during decode),
     positions_input (the `input::position_ids` tensor when the decoder takes
-    its positions from its caller — the flow then hands the new token's
+    its positions from its caller - the flow then hands the new token's
     absolute position and nothing in the graph is offset). A decoder with
     none of the four cannot be offset one token at a time: the caller refuses
     the cache and keeps the recompute path (D-STT-KV-WHISPER-LARGE).
@@ -158,7 +158,7 @@ def _positional_cumsums(dag: Dict[str, Any], from_tokens: Set[str]) -> List[str]
 def _positional_table_slices(dag: Dict[str, Any], token_inputs: Set[str]) -> List[str]:
     """`aten::slice(param, dim, 0, <symbol>)` where the symbol is a dimension
     of a token input: the rows [0, seq_len) of a positional table. Pure
-    graph data — no module name takes part."""
+    graph data - no module name takes part."""
     symbols = (dag.get("symbolic_context") or {}).get("symbols") or {}
     token_syms = {sid for sid, sym in symbols.items()
                   if any(str(sym.get("source", "")).startswith(t + "::") for t in token_inputs)}

@@ -1,4 +1,4 @@
-"""Which routed experts an expert store keeps on the card — the policy, shared by both engines.
+"""Which routed experts an expert store keeps on the card - the policy, shared by both engines.
 
 The `expert_store` component strategy (Prism, `_zero3_resident_budgets`) keeps a routed
 component's dense weights resident and its experts on pinned host memory, with an expert cache
@@ -9,13 +9,13 @@ the compiled store (`core/runtime/graph/expert_store.py`, torch) and the triton 
 
 The policy is one least-recently-used set over the whole component: a slot is keyed by
 (layer, expert), never partitioned per layer, so a layer whose routing is concentrated lends its
-room to one whose routing is spread. Every expert a call routes to is pinned for that call — the
+room to one whose routing is spread. Every expert a call routes to is pinned for that call - the
 call's own misses never evict one another, and a call that routes to more distinct experts than
 there are slots is refused by name (`assign`), never served by a partial set.
 
 Prior art: Eliseev & Mazur, "Fast Inference of Mixture-of-Experts Language Models with
-Offloading" (arXiv:2312.17238) — an LRU expert cache per layer on the card, with a speculative
-prefetch of the next layer's experts; MoE-Infinity (arXiv:2401.14361) — an activation-aware cache.
+Offloading" (arXiv:2312.17238) - an LRU expert cache per layer on the card, with a speculative
+prefetch of the next layer's experts; MoE-Infinity (arXiv:2401.14361) - an activation-aware cache.
 Ours is global LRU, demand-fetched, plus the PREFETCH of step 3 (2026-10-18): while layer L's
 experts compute, the experts the PREVIOUS token routed to at layer L+1 are copied ahead (temporal
 locality of MoE routing: the prediction is the last routing seen at that layer, nothing learned
@@ -23,7 +23,7 @@ elsewhere), into slots the current call does not hold (`protect`); the real call
 resident and waits only for their copies' events. The layer order is the order the calls arrive in
 (`note`), never a name; a prefetch is planned only when the next layer's predicted set and the
 current call both fit in the slots (`plan_prefetch`), else none, the reason kept for the summary.
-`NBX_EXPERT_PREFETCH=0` keeps the demand-fetched path — the oracle a prefetching run is judged
+`NBX_EXPERT_PREFETCH=0` keeps the demand-fetched path - the oracle a prefetching run is judged
 against (byte identity: the same bytes land in the slots, the experts compute in the same order).
 """
 from __future__ import annotations
@@ -67,7 +67,7 @@ class ExpertResidency:
         self.last_routed = {}
 
     def resident(self) -> List[Tuple[Tuple[Hashable, int], int]]:
-        """((layer, expert), slot) of every resident expert, least recently routed first — what a store reads to
+        """((layer, expert), slot) of every resident expert, least recently routed first - what a store reads to
         tell its card which expert each slot holds."""
         return list(self._lru.items())
 
@@ -77,14 +77,14 @@ class ExpertResidency:
     def assign(self, layer: Hashable, routed: Iterable[int]) -> Tuple[Dict[int, int], List[int]]:
         """The slot of every expert `routed` names for this call, and the experts that MISSED (their
         slot holds something else until the caller copies them in). `routed` is read in ascending
-        order — the order the engines compute the experts in — so the slot each miss receives is
+        order - the order the engines compute the experts in - so the slot each miss receives is
         deterministic for a given history. Records the layer order and the call's routing (the
         prediction for the next token at this layer)."""
         experts = sorted({int(e) for e in routed})
         if len(experts) > self.n_slots:
             raise RuntimeError(
                 f"ZERO FALLBACK: layer {layer!r} routes to {len(experts)} distinct experts in one call and "
-                f"the expert store holds {self.n_slots} slots — the dispatchers acquire a wider call in "
+                f"the expert store holds {self.n_slots} slots - the dispatchers acquire a wider call in "
                 f"runs of at most n_slots experts")
         self.note(layer)
         self.last_routed[layer] = experts
@@ -143,7 +143,7 @@ class ExpertResidency:
         return self.order[i + 1] if i + 1 < len(self.order) else None
 
     def predicted(self, layer: Hashable) -> List[int]:
-        """The experts the last call at `layer` routed to — the prediction for the next call there."""
+        """The experts the last call at `layer` routed to - the prediction for the next call there."""
         return list(self.last_routed.get(layer) or [])
 
     def plan_prefetch(self, layer: Hashable, protect: Iterable[Tuple[Hashable, int]]) -> List[int]:
@@ -210,7 +210,7 @@ def expert_host_homes(layers: Dict[Hashable, int],
                       expert_bytes: Union[int, Mapping[Hashable, int], Mapping[Tuple[Hashable, int], int]],
                       pinned_bytes: Optional[int],
                       frequency: Optional[Dict[str, List[int]]] = None) -> Dict[Hashable, Dict[int, str]]:
-    """{layer key: {expert: PINNED | FILE}} — where each routed expert lives on the host. `pinned_bytes` None: every
+    """{layer key: {expert: PINNED | FILE}} - where each routed expert lives on the host. `pinned_bytes` None: every
     expert pinned (a plan that pins them all). Otherwise the experts are pinned in `expert_fill_order` while one
     more of `expert_bytes` fits `pinned_bytes`; the rest are read from the container's files. The ONE rule Prism
     prices the host by and the loader binds by, so both name the same experts."""
@@ -232,12 +232,12 @@ def expert_host_homes(layers: Dict[Hashable, int],
 
 def routed_layers(dag: Dict[str, Any]) -> Dict[str, Tuple[List[str], List[str], List[str]]]:
     """{layer key: (gate, up, down expert weight ids)} for every fused routed op of `dag` (the graph
-    as executed, after the MoE fusion). The layer key is the first expert's gate weight id — the
+    as executed, after the MoE fusion). The layer key is the first expert's gate weight id - the
     same string every engine's dispatch reads from the op's attributes, so the three dispatchers
     (compiled, triton, triton-sequential) name a layer identically without an op uid.
 
     A stacked expert slab (one [E, ...] parameter per projection) has no per-expert host tensor
-    to copy into a slot; it is refused by name — Prism leaves such a component on zero3."""
+    to copy into a slot; it is refused by name - Prism leaves such a component on zero3."""
     out: Dict[str, Tuple[List[str], List[str], List[str]]] = {}
     for uid in (dag.get("execution_order") or list((dag.get("ops") or {}).keys())):
         op = (dag.get("ops") or {}).get(uid) or {}
@@ -246,7 +246,7 @@ def routed_layers(dag: Dict[str, Any]) -> Dict[str, Tuple[List[str], List[str], 
         a = op.get("attributes") or {}
         if a.get("stacked_experts"):
             raise RuntimeError(
-                f"ZERO FALLBACK: fused MoE op {uid} stores its experts as a stacked slab — the expert "
+                f"ZERO FALLBACK: fused MoE op {uid} stores its experts as a stacked slab - the expert "
                 "store copies per-expert matrices and cannot serve it (Prism keeps it on zero3)")
         ids = tuple(list(a.get(f) or []) for f in
                     ("expert_gate_weight_ids", "expert_up_weight_ids", "expert_down_weight_ids"))

@@ -1,10 +1,10 @@
 """A piece takes over the values it is the last piece to read and frees each at its last use inside it, as the whole
 run does and as Prism's live curve prices it. mochi-1-preview native at the 8 GB rung (2026-10-28): each transformer
-piece peaked above its price by what it received (+719 / +219 / +408 MB for 782 / 283 / 472 MB received) — the
+piece peaked above its price by what it received (+719 / +219 / +408 MB for 782 / 283 / 472 MB received) - the
 strategy's `values` held every received value to the piece's end.
 
-What this test would do if the code were wrong: the strategy keeping its reference while the piece runs — the value
-alive after the piece let go of it (red); a value a LATER piece reads handed over — the next piece finds nothing (red)."""
+What this test would do if the code were wrong: the strategy keeping its reference while the piece runs - the value
+alive after the piece let go of it (red); a value a LATER piece reads handed over - the next piece finds nothing (red)."""
 from __future__ import annotations
 
 import gc

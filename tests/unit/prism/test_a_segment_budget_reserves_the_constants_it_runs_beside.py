@@ -2,8 +2,8 @@
 
 `_try_layer_streaming` computed `segment_budget = budget_bytes - resident_beside`, where
 `resident_beside` sums COMPONENTS. A constant baked into `graph.json` is not a component. It
-is also the FIRST thing an executor allocates — `_load_constants_from_graph` runs at
-construction, before a single weight — so the budget was blind to exactly the bytes that are
+is also the FIRST thing an executor allocates - `_load_constants_from_graph` runs at
+construction, before a single weight - so the budget was blind to exactly the bytes that are
 already gone when the first segment asks for its own.
 
 WHAT IT COST, measured 2026-09-22 on a 16 GB V100 (card 1, `default-ff6008b7`)
@@ -12,11 +12,11 @@ DeepSeek-Coder-V2-Lite-Instruct, `NBX_FORCE_STRATEGY=layer_streaming`, `--max-to
 
 * `NBX_PHASE_TRACE=1` (extended here so the two stamps raised inside `_create_session` carry
   the allocator baseline the other three already carried): `live=2160MB` at
-  `flow.session.weights_ensured` — the FIRST stamp. The KV cache allocates nothing; the
+  `flow.session.weights_ensured` - the FIRST stamp. The KV cache allocates nothing; the
   residency is already there before the session exists.
 * `NBX_MALLOC_TRACE`, the engine's own site recorder, names every byte of it:
   `108 blocks x 20 971 520 B = 2160 MB  graph_executor.py:2432 _load_constant_triton`.
-* The container says which: 54 tensors declared `[163840, 64]` bfloat16 —
+* The container says which: 54 tensors declared `[163840, 64]` bfloat16 -
   `block.{0..26}.attn.rotary_embed.{cos,sin}_cached`. 163 840 is `max_position_embeddings`,
   and `163840 * 64 * 2 == 20971520` exactly. The RoPE tables are materialised at the model's
   maximum context for a request of eight tokens.
@@ -27,7 +27,7 @@ DeepSeek-Coder-V2-Lite-Instruct, `NBX_FORCE_STRATEGY=layer_streaming`, `--max-to
 TWO DEFECTS, FIXED SEPARATELY, AND WHY BOTH WERE NEEDED
 -------------------------------------------------------
 54 distinct constants, **108 live blocks**. Every executor loads the constants of its own
-graph, so the three segment executors hold the whole set between them — and the base executor
+graph, so the three segment executors hold the whole set between them - and the base executor
 holds a second complete copy while its `run` is about to be replaced by `segmented_run` and
 never executes another op. Half the residency was a copy of the other half.
 
@@ -35,7 +35,7 @@ Subtracting the constants from the budget alone still would not have run: budget
 845 (lm_head) − 1 080 (constants) = 14 226 MB against 13 680 MB free. Releasing the base copy
 alone would not have run either: the partition would still cut 15 539 MB segments. Measured
 after both, same command, same card: `free=14760MB`, `54x20.00MB=1080MB`, and segment 0
-executed — the first time this rung has run on this rack.
+executed - the first time this rung has run on this rack.
 
 The cells below assert the INVARIANTS, not the numbers: a budget that reserves what the
 executor will allocate, and a base executor that holds nothing the segments already hold.
@@ -62,7 +62,7 @@ def _graph(model: str = MODEL, component: str = "model"):
 def test_the_constants_are_measured_and_they_are_not_small():
     """The figure the budget now subtracts, read from the container itself."""
     n = _graph_constant_bytes(_graph(), stores_fp64=False)
-    assert n > 0, "no constants measured — the budget would be unchanged and the fix inert"
+    assert n > 0, "no constants measured - the budget would be unchanged and the fix inert"
     assert n / 2**20 > 512, (
         f"{n / 2**20:.0f} MB of constants; the recorded measurement was 1080 MB. A figure "
         f"this much smaller means the tensor records no longer mark constants the same way.")
@@ -84,7 +84,7 @@ def test_the_measurement_matches_the_blocks_the_allocator_actually_took():
 
 def test_an_unknown_constant_dtype_is_REFUSED_not_assumed():
     """ZERO FALLBACK. A dtype assumed at 4 bytes under-reserves by exactly the amount that
-    matters, and silently — the failure mode this whole file exists to remove."""
+    matters, and silently - the failure mode this whole file exists to remove."""
     for stores_fp64 in (False, True):
         with pytest.raises(ValueError, match=r"unknown dtype .*float4"):
             _graph_constant_bytes({"tensors": {"t": {

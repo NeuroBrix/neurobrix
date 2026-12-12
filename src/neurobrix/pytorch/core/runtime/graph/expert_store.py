@@ -6,13 +6,13 @@ the residency POLICY (`core/runtime/expert_residency.py`, no tensor library) and
 The component's expert weights stay on pinned host memory; the store preallocates `n_slots`
 (gate, up, down) device triples at the experts' own shape and dtype. A fused MoE call names the
 experts its tokens route to (`acquire`); every miss is copied into its slot on a side stream, one
-event per expert, after that stream has waited for the compute stream — a slot is rewritten only
+event per expert, after that stream has waited for the compute stream - a slot is rewritten only
 once the work reading its former expert has run. The dispatch then waits for each expert's event
 just before computing that expert, so the copy of expert e+1 overlaps the matmuls of expert e.
 
 Byte identity: a slot is a byte copy of the host weight at the same shape and contiguous layout as
 the `.to(device)` the dispatch performs without a store, and the experts are computed in the same
-ascending order — the output is the zero3 output.
+ascending order - the output is the zero3 output.
 
 On a device without CUDA streams (MPS: the unified expert store, whose host experts are views of the
 container's files, `core/runtime/expert_files.py`) the copies are queued on the device's one queue,
@@ -42,7 +42,7 @@ class TorchExpertStore:
         # pages, and `release(view)` gives the kernel back the expert's pages after each copy
         # (`GraphExecutor._release_expert_pages`). Apple silicon, 2026-10-14, Qwen3-30B-A3B-Thinking native:
         # the process's footprint flat, free memory gone and swap +7 GB during the first forward's
-        # misses over 55 GB of mapped experts — memory outside the process, held by the copies.
+        # misses over 55 GB of mapped experts - memory outside the process, held by the copies.
         self._release = release
         self._staging: Optional[Triple] = None
         self.device = torch.device(device)
@@ -98,7 +98,7 @@ class TorchExpertStore:
 
     def acquire(self, layer, routed, host: Callable[[int], Triple]
                 ) -> Tuple[Dict[int, Triple], Dict[int, "torch.cuda.Event"]]:
-        """({expert: device triple}, {expert: its copy's event}) for the experts `routed` names — an
+        """({expert: device triple}, {expert: its copy's event}) for the experts `routed` names - an
         event for every miss copied now and for every hit a prefetch is still copying."""
         slots, missed = self.residency.assign(layer, routed)
         events: Dict[int, torch.cuda.Event] = {}
@@ -122,11 +122,11 @@ class TorchExpertStore:
     # ── step 3: the prefetch of the next layer's predicted experts ─────────────────────────────────
     def prefetch_next(self, layer, routed) -> int:
         """Copy ahead, on the side stream, the experts the previous token routed to at the layer that
-        follows `layer` — into slots the call at `layer` (`routed`) does not hold. Called once the
+        follows `layer` - into slots the call at `layer` (`routed`) does not hold. Called once the
         call's compute is enqueued, so the copies run beside it. Returns how many were issued;
-        0 unless NBX_EXPERT_PREFETCH=1 asks for it — OPT-IN since 2026-10-19: at token-by-token decode the
+        0 unless NBX_EXPERT_PREFETCH=1 asks for it - OPT-IN since 2026-10-19: at token-by-token decode the
         prediction (the last routing seen at the layer) was right 21 % of the time on Ming and the copies it wasted
-        cost 23 % on the Triton engine (78 GB moved for 48) — or when the order or the prediction is unknown, the
+        cost 23 % on the Triton engine (78 GB moved for 48) - or when the order or the prediction is unknown, the
         slots too few, the next layer's host experts unregistered."""
         if os.environ.get("NBX_EXPERT_PREFETCH") != "1" or self._stream is None:
             return 0
@@ -161,7 +161,7 @@ class TorchExpertStore:
                 raise RuntimeError(
                     f"ZERO FALLBACK: expert {e} of {layer!r} projection {i} is "
                     f"{tuple(s.shape)} {s.dtype} contiguous={s.is_contiguous()}; the store's "
-                    f"slots are {self._shape[i]} contiguous — one geometry per component")
+                    f"slots are {self._shape[i]} contiguous - one geometry per component")
             if self._stream is None:
                 if self._staging is None:
                     self._staging = tuple(torch.empty(sh, dtype=dt) for sh, dt in self._shape)

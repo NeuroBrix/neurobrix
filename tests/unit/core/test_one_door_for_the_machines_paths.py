@@ -32,7 +32,7 @@ def clean_env(monkeypatch, tmp_path):
 
 
 def test_every_reader_in_the_engine_asks_the_same_door(clean_env, monkeypatch):
-    """Not "they happen to agree today" — they must ask the SAME function."""
+    """Not "they happen to agree today" - they must ask the SAME function."""
     import importlib
 
     where = clean_env / "cache"
@@ -44,7 +44,7 @@ def test_every_reader_in_the_engine_asks_the_same_door(clean_env, monkeypatch):
     # Ask for the module by name and make sure the registry holds it before the
     # reload: inside the whole suite this cell read "module neurobrix.cli.utils
     # not in sys.modules" (another cell had popped it and left the package
-    # attribute behind), and passed alone — an order-dependent red, measured on
+    # attribute behind), and passed alone - an order-dependent red, measured on
     # the merged tree 2026-09-20 (alone: 10 passed).
     import sys
     U = importlib.import_module("neurobrix.cli.utils")
@@ -87,7 +87,7 @@ def test_a_configured_location_that_is_not_there_is_REFUSED(clean_env):
 
     A machine told to read its models from a mount must STOP when the mount is
     not mounted. Falling back to ~/.neurobrix re-extracts every model onto the
-    local disk — 6.3 GB on a volume that is 92% full — and calls it normal.
+    local disk - 6.3 GB on a volume that is 92% full - and calls it normal.
     """
     P.CONFIG_FILE.write_text(json.dumps({"cache": str(clean_env / "not-mounted")}))
 
@@ -128,7 +128,7 @@ def test_no_module_states_the_location_on_its_own_any_more(clean_env):
     """The structural half: a grep-proof against the four answers coming back.
 
     Read from the AST so a docstring or a comment explaining the history cannot
-    fail it — a lesson from three instruments the same day that grepped text and
+    fail it - a lesson from three instruments the same day that grepped text and
     matched their own prose.
     """
     import ast
@@ -137,7 +137,7 @@ def test_no_module_states_the_location_on_its_own_any_more(clean_env):
     root = pathlib.Path(P.__file__).resolve().parents[1]
     offenders = []
     # `core/optim/sweep.py` is in this list because it was the FIFTH place,
-    # found only after the other four were unified — a module constant
+    # found only after the other four were unified - a module constant
     # `DEFAULT_ROOT = Path.home() / ".neurobrix" / "cache"`, resolved at import,
     # which a configured location could never have reached.
     for mod in (root / "cli" / "utils.py", root / "nbx" / "cache.py",

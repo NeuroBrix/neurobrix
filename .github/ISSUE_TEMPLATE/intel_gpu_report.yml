@@ -6,15 +6,15 @@ body:
   - type: markdown
     attributes:
       value: |
-        The Intel backend (Level Zero) is experimental: no Intel GPU has run it in the NeuroBrix lab yet. A report —
-        that it worked, or what it refused — is how it gets validated. Thank you.
+        The Intel backend (Level Zero) is experimental: no Intel GPU has run it in the NeuroBrix lab yet. A report -
+        that it worked, or what it refused - is how it gets validated. Thank you.
 
   - type: input
     id: gpu
     attributes:
       label: GPU and machine
       description: "The chip and the machine (laptop / desktop model), and the operating system"
-      placeholder: "e.g., Intel Arc A770 16GB, Ubuntu 24.04 — or Core Ultra 7 155H (Arc Graphics), Windows 11"
+      placeholder: "e.g., Intel Arc A770 16GB, Ubuntu 24.04 - or Core Ultra 7 155H (Arc Graphics), Windows 11"
     validations:
       required: true
 
@@ -43,7 +43,7 @@ body:
     id: command
     attributes:
       label: The command and what it printed
-      description: "The `neurobrix run ...` or `serve` command, and the lines it printed — the refusal's sentence names the Level Zero call and its result"
+      description: "The `neurobrix run ...` or `serve` command, and the lines it printed - the refusal's sentence names the Level Zero call and its result"
       render: text
     validations:
       required: true

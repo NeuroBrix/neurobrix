@@ -2,7 +2,7 @@
 
 From the single write of 2026-10-04 every container carries one per component ({source key: key}; the supervisor's decision
 of 2026-10-04). The compiled loader used to read that file and add each source name as an alias of
-its tensor — the partial vocabulary's keys would have come back beside the complete ones (the
+its tensor - the partial vocabulary's keys would have come back beside the complete ones (the
 finders that scan it by substring would have seen both). No engine module reads the file.
 
 What this would do with the alias path restored: fail, naming the module.

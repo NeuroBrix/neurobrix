@@ -1,13 +1,13 @@
 """The Triton arena's factor is a measured fact (the owner, 2026-11-02 15:01): a vendor file's declared measurement
-stands; else its family's (vendors/family_facts.yml, each with its source — the supervisor 2026-11-07 12:00: a first
+stands; else its family's (vendors/family_facts.yml, each with its source - the supervisor 2026-11-07 12:00: a first
 launch never probes it any more, a probe on whatever a user imported gave 1.4 to 28 and swept uncertified kernels);
 with neither the plan is refused by name. The probe (a tool now; bounded to census shapes in 0.6.2) doubles its request while the component still
 fits the card and keeps the ratio at the largest that fits, three runs within the storage measure's steadiness (on a
-V100-16GB, HAT-S_SRx4: 3.50 at x1, 2.39 at x2, 1.48 at x4 — a fixed hold a small walk over-weights).
+V100-16GB, HAT-S_SRx4: 3.50 at x1, 2.39 at x2, 1.48 at x4 - a fixed hold a small walk over-weights).
 
 What this test would do if the code were wrong: a measured fact read over a vendor's declaration (every V100 plan
 moves), a measured fact ignored on an unknown card (the refusal stays), a refusal that does not name the probe, a probe
-that keeps the small walk's ratio or writes disagreeing runs, a probe run where the vendor declares the factor — RED.
+that keeps the small walk's ratio or writes disagreeing runs, a probe run where the vendor declares the factor - RED.
 No card."""
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ def test_a_vendor_declaration_stands_over_a_measured_fact(monkeypatch):
 
 def test_an_undeclared_card_reads_its_family_never_a_first_launch_measure(monkeypatch):
     # the supervisor 2026-11-07 12:00: a measure taken at a user's first run on whatever was imported came out 1.4 to
-    # 28 (a fresh Mac: 28.27, then 2.37) — the family's declaration (vendors/family_facts.yml) is read instead
+    # 28 (a fresh Mac: 28.27, then 2.37) - the family's declaration (vendors/family_facts.yml) is read instead
     assert _factor(monkeypatch, None, {"triton_arena_activation_factor": 28.266}) == 1.35      # nvidia: Volta's
 
 
@@ -113,7 +113,7 @@ def test_a_first_launch_never_probes_the_arena(monkeypatch, tmp_path):
 
 def test_the_probe_sizes_a_unified_device_by_its_memory_and_a_card_by_its_runtime(monkeypatch, tmp_path):
     # a unified device (Apple) carries no CUDA runtime total / context: the planner reads its memory_mb (the census
-    # shadow's capacity), and so does the probe — it was refused by name on every Apple machine (03/11)
+    # shadow's capacity), and so does the probe - it was refused by name on every Apple machine (03/11)
     from neurobrix.triton.prism import autodetect as AD, arena_probe as A
     (tmp_path / "components" / "c").mkdir(parents=True)
     (tmp_path / "components" / "c" / "graph.json").write_text('{"symbolic_context": {"symbols": {}}}')
@@ -129,7 +129,7 @@ def test_the_probe_sizes_a_unified_device_by_its_memory_and_a_card_by_its_runtim
 
 def test_a_probe_the_device_cannot_hold_bounds_the_measure(monkeypatch):
     # a fresh Mac home (2026-11-07): the 4x prediction let x32 run, the child ran out of memory and the first
-    # `neurobrix run` ended in a Traceback — the device's refusal is the measure's bound: the runs stay at x16
+    # `neurobrix run` ended in a Traceback - the device's refusal is the measure's bound: the runs stay at x16
     from neurobrix.triton.prism import arena_probe as A
     GB = 1 << 30
     calls = []
@@ -169,7 +169,7 @@ def _graph(inputs, symbols):
 
 def test_the_probe_scales_only_what_the_priced_request_scales():
     # a fresh Mac home measured whisper-large-v3-turbo's decoder at 28.27 (the lab: 1.477): every input's two last axes
-    # were scaled — the batch and the hidden width — while the request Prism priced kept them at x1
+    # were scaled - the batch and the hidden width - while the request Prism priced kept them at x1
     from neurobrix.triton.prism import arena_probe as A
     dec = _graph({"input::input_ids": {"shape": [1, 7], "symbolic_shape": {"dims": [{"type": "symbol", "id": "s0"},
                                                                                      {"type": "symbol", "id": "s1"}]}},

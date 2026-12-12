@@ -1,4 +1,4 @@
-"""How an ATen op is executed — the classification both engines read.
+"""How an ATen op is executed - the classification both engines read.
 
 Engine-neutral (stdlib only): the PyTorch sequential executor counts its ops by it and the Triton kernels' table
 (`kernels/classification.py`) classifies every op by it; a PyTorch run imports no Triton package to read it (R34).

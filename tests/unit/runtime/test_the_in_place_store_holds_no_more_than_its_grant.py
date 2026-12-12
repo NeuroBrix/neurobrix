@@ -14,7 +14,7 @@ What this test does if the code is wrong: red when a pinned wrap survives the un
 exceeds the slot count, when the bytes held by bindings and pins together exceed n_slots experts, or when a pin over the
 store's pages outlives the store's release. Seen red on main
 caafe74c8 at the third decode call: "6 pinned wrap(s) over pages no binding holds any more (18 pins, 12 bindings, 0 cached
-tables)" — the half-precision SIMT decode band (`execute_moe_fused` STEP 2c, 1d5da7cfd 2026-10-28) returned without
+tables)" - the half-precision SIMT decode band (`execute_moe_fused` STEP 2c, 1d5da7cfd 2026-10-28) returned without
 exiting its per-call table's pins, so every routed expert kept a wrap after the store unbound it.
 """
 from __future__ import annotations

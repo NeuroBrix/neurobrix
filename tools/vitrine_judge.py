@@ -3,18 +3,18 @@
 by the owner 2026-09-16): bytes identical between two arms of this engine prove
 the two arms agree, not that either is right. What is outside the engine:
 
-* `stt`     — faster-whisper (a third-party ASR, ~/venvs/fwhisper)
+* `stt`     - faster-whisper (a third-party ASR, ~/venvs/fwhisper)
               transcribes a WAV. Used two ways: as the control for our own
               transcription, and as the reader of what our TTS synthesised.
-* `wer`     — word error rate between a text and a text known in advance.
-* `image`   — the degeneracy facts a flat or white frame cannot survive
+* `wer`     - word error rate between a text and a text known in advance.
+* `image`   - the degeneracy facts a flat or white frame cannot survive
               (standard deviation, distinct colours, uniform rows/columns) and,
               when a reference is given, the correlation with its bicubic
               upscale. The CONTENT is judged by looking at the file; these
               numbers accompany that look, they do not replace it.
-* `video`   — the same per frame, plus the change between consecutive frames
+* `video`   - the same per frame, plus the change between consecutive frames
               (a frozen sequence has none), and a contact sheet to look at.
-* `audio`   — duration, RMS, peak, longest silence (a mute file has no level).
+* `audio`   - duration, RMS, peak, longest silence (a mute file has no level).
 
 Every subcommand prints a JSON record and exits 1 when its own mechanical test
 fails, so a chain stops on a degenerate artefact instead of recording it.
@@ -49,7 +49,7 @@ def wer(expected: str, got: str) -> dict:
 
 
 def _whisper_snapshot(model: str) -> str:
-    """The faster-whisper model's snapshot in the configured snapshots root — read there, never fetched: a bare model
+    """The faster-whisper model's snapshot in the configured snapshots root - read there, never fetched: a bare model
     name handed to WhisperModel downloads it into the Hugging Face cache (5.5 GB of faster-whisper found there,
     tests/unit/workshop/test_the_hugging_face_cache_stays_empty.py, 2026-11-03). Refused by name when absent."""
     root = Path(_atelier.root("hf_snapshots"))
@@ -57,13 +57,13 @@ def _whisper_snapshot(model: str) -> str:
         snaps = sorted((root / f"models--{org}--faster-whisper-{model}" / "snapshots").glob("*"))
         if snaps:
             return str(snaps[-1])
-    raise SystemExit(f"ZERO FALLBACK: faster-whisper '{model}' is not in the snapshots root {root} — download it there "
+    raise SystemExit(f"ZERO FALLBACK: faster-whisper '{model}' is not in the snapshots root {root} - download it there "
                      f"once (huggingface-cli download --cache-dir {root} Systran/faster-whisper-{model}), never into the "
                      f"Hugging Face cache")
 
 
 def stt(path: str, language=None, model="base") -> dict:
-    """faster-whisper, in its own interpreter — nothing of this engine is loaded; the model read from the snapshots
+    """faster-whisper, in its own interpreter - nothing of this engine is loaded; the model read from the snapshots
     root (`_whisper_snapshot`)."""
     code = (
         "import json,sys\n"

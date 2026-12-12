@@ -2,13 +2,13 @@
 
 NBXTensor / ctx glue around the shared vendor-free numpy DSP. The pure-numpy
 mel / waveform extractors live in `core/module/audio/mel_dsp.py` (single source
-of truth, R34 — no torch, no torchaudio, no librosa, no transformers) and are
+of truth, R34 - no torch, no torchaudio, no librosa, no transformers) and are
 re-exported here so the triton flow handlers keep importing them from
 audio_frontend. This module keeps only the NBXTensor binding + ctx wiring so the
 triton compute path imports NO torch. R33: numpy is CPU glue, never torch.
 
 Validated bit-close to the original vendor extractors (whisper mel maxdiff
-~1.7e-5, conformer ~1.3e-5; filterbank ~5e-6 — fp32-level), then proven by STT.
+~1.7e-5, conformer ~1.3e-5; filterbank ~5e-6 - fp32-level), then proven by STT.
 Preprocessing types: mel_spectrogram (Whisper/Voxtral), nemo_mel (Canary),
 conformer (Granite), raw_waveform (Parakeet).
 
@@ -25,7 +25,7 @@ import numpy as np
 
 from nbxtensor import Tensor
 
-# Shared vendor-free DSP — single source of truth (compiled + triton).
+# Shared vendor-free DSP - single source of truth (compiled + triton).
 from neurobrix.core.module.audio.mel_dsp import (  # noqa: F401
     _load_audio,
     _stft_power,
@@ -46,11 +46,11 @@ _log = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# binding — zero-torch mirror of audio_utils.preprocess_audio_input
+# binding - zero-torch mirror of audio_utils.preprocess_audio_input
 # ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
 # torch-free helpers (core/flow/audio_utils imports no torch either: the readers
-# identical there — input shape, text decode — are imported from it above)
+# identical there - input shape, text decode - are imported from it above)
 # ---------------------------------------------------------------------------
 
 
@@ -67,13 +67,13 @@ def _model_config_path(ctx) -> Path:
 
 # g2p is NeuroBrix-internal (ZO-3): text→IPA via the espeak-distilled lexicon
 # embedded in the .nbx (modules/g2p/en_lexicon.txt.gz) + a stdlib LTS fallback,
-# read by core.module.audio.g2p — NO `phonemizer`/`espeakng_loader`/`kokoro`
+# read by core.module.audio.g2p - NO `phonemizer`/`espeakng_loader`/`kokoro`
 # import at runtime. The lexicon is byte-identical to espeak per word (incl.
 # "Hello world" → həlˈoʊ wˈɜːld); embedded data retains espeak's license.
 
 
 def _load_pt_numpy(path: str) -> np.ndarray:
-    """Read a torch-saved .pt tensor (zip format) as numpy — zero torch. Tensor
+    """Read a torch-saved .pt tensor (zip format) as numpy - zero torch. Tensor
     storage = largest data file; shape = the multi-dim pickle tuple whose product
     equals the element count."""
     import zipfile
@@ -145,7 +145,7 @@ def preprocess_phonemizer_input_np(engine, prompt: str, phoneme_vocab: Dict) -> 
     klang = engine.ctx.pkg.defaults.get("phoneme_lang", "a")
     from neurobrix.core.module.audio.g2p import phoneme_ids, request_voice
     # R30 mirror of the compiled path (core/audio_frontend.py): ONE text-to-ids function, whose
-    # language gate refuses a voice the embedded lexicon does not speak — measured NOT to
+    # language gate refuses a voice the embedded lexicon does not speak - measured NOT to
     # fire here once when it lived only in the compiled path (vitrine 2026-09-16, 17:47).
     phonemes, ids = phoneme_ids(prompt, engine.ctx.nbx_path_str, phoneme_vocab, klang,
                                 request_voice(engine.ctx.variable_resolver.resolved,
@@ -182,7 +182,7 @@ def resolve_preprocessing(preprocessing: str, input_shape) -> str:
 
 
 def fit_features(feats: np.ndarray, input_shape) -> np.ndarray:
-    """Features padded / truncated to the first stage's build dims (mirror of the torch path) —
+    """Features padded / truncated to the first stage's build dims (mirror of the torch path) -
     the extent the encoder then runs at, which the derived census binds from."""
     if input_shape and len(input_shape) == feats.ndim and feats.ndim >= 3:
         for d in range(1, len(input_shape)):
@@ -245,7 +245,7 @@ def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> No
             _seek["build"] = _build
             ctx._stt_seek = _seek
             feats = _fit(whisper_window_mel(_seek, 0))
-    # Audio-LLM long-form (D-AUDIOLLM-LONGFORM) — R33 mirror of the compiled
+    # Audio-LLM long-form (D-AUDIOLLM-LONGFORM) - R33 mirror of the compiled
     # `preprocess_audio_input`: the recording's fixed 30 s windows (numpy)
     # go on ctx._audio_windows as NBXTensors; window 0 is the classic input.
     ctx._audio_windows = None
@@ -266,7 +266,7 @@ def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> No
                      + (f" (long-form: {len(ctx._audio_windows)} fixed windows)" if getattr(ctx, "_audio_windows", None) else ""))
 
     # Place the feature tensor on the encoder's device (Tensor.from_numpy uses
-    # the CURRENT DeviceAllocator device — without this it lands on cuda:0 while a
+    # the CURRENT DeviceAllocator device - without this it lands on cuda:0 while a
     # multi-GPU-placed encoder may be on another device → "cpu tensor" at conv).
     _nbx_device.select(getattr(ctx, "primary_device", "cuda:0"))
     nbx = Tensor.from_numpy(feats)

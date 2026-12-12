@@ -3,8 +3,8 @@ a bare `KPipeline(lang_code="a")` downloads its config, weights and voice into t
 (tests/unit/workshop/test_the_hugging_face_cache_stays_empty.py). Card-less and network-less: kokoro and soundfile are
 stand-ins that record what they are handed.
 
-Injections (each RED, then GREEN): the arm's script as it was (`KPipeline(lang_code="a")`, voice by name) — the script
-test fails; the arm handing its script no snapshot and no HF_HUB_OFFLINE — the arm test fails.
+Injections (each RED, then GREEN): the arm's script as it was (`KPipeline(lang_code="a")`, voice by name) - the script
+test fails; the arm handing its script no snapshot and no HF_HUB_OFFLINE - the arm test fails.
 """
 from __future__ import annotations
 

@@ -2,8 +2,8 @@
 """The evaluation half of the computed gate scope: runs inside ONE tree (its `src/` first on the path, no
 card visible) and evaluates what the static half (tools/gate_scope.py) asks of that tree's own code.
 
-One process per (tree, memory class). It first puts itself in the gate's state for that class — the rack
-setup the cell's process runs before any op (data: tools/gate_scope.yml `rack`), on the rack's profile —
+One process per (tree, memory class). It first puts itself in the gate's state for that class - the rack
+setup the cell's process runs before any op (data: tools/gate_scope.yml `rack`), on the rack's profile -
 then answers jobs read as JSON from stdin:
 
     argv    the tree's own parser over every cell's argv: {cell: vars(namespace)}
@@ -24,7 +24,7 @@ Values are specs, built here:
     {"call": "pkg.mod:qual", "args": [...], "kwargs": {...}}
     {"obj": "pkg.mod:Class", "attrs": {name: spec}}     an instance, its __init__ not run
     {"expr": "python expression"}                        evaluated in the probe's module namespace
-Every result is `repr` of the value, or `raise <ExceptionType>` — an exception is a result like any other.
+Every result is `repr` of the value, or `raise <ExceptionType>` - an exception is a result like any other.
 """
 from __future__ import annotations
 
@@ -281,7 +281,7 @@ def _call_const(rack: Rack, fn, nparams: int, method: bool, variant: str):
         out["repr"] = show(v) if not _has_opaque(v) else "<opaque>"
     except Touched as exc:
         out["touched"] = str(exc)
-    except (Exception, SystemExit) as exc:       # noqa: BLE001 — a raise is a result, an exit too
+    except (Exception, SystemExit) as exc:       # noqa: BLE001 - a raise is a result, an exit too
         # a CLI command's body exits (`sys.exit(1)` when no daemon runs): uncaught, it ended the whole probe and the
         # scope was refused for every lot whose diff reached the CLI (the Mac's pointer slots, 2026-10-20 19:43)
         out["raised"] = f"{type(exc).__name__}: {str(exc)[:160]}"
@@ -324,7 +324,7 @@ def job_const(rack: Rack, j: dict) -> dict:
 def job_points(j: dict) -> dict:
     try:
         ns = dict(vars(importlib.import_module(j["module"])))
-    except Exception as exc:                     # noqa: BLE001 — a module that does not import is a result
+    except Exception as exc:                     # noqa: BLE001 - a module that does not import is a result
         return {"error": f"import {j['module']}: {type(exc).__name__}: {exc}"[:300]}
     ns["__R"] = _resolve
     fname = f"<probe {j['id']}>"
@@ -348,7 +348,7 @@ def job_points(j: dict) -> dict:
     for point in j["points"]:
         try:
             args = {k: build(v, ns) for k, v in point.items()}
-        except Exception as exc:                 # noqa: BLE001 — a value the tree cannot build is said
+        except Exception as exc:                 # noqa: BLE001 - a value the tree cannot build is said
             out.append(f"unbuildable {type(exc).__name__}: {str(exc)[:120]}")
             continue
         if j.get("guard_builtins"):
@@ -360,7 +360,7 @@ def job_points(j: dict) -> dict:
         try:
             v = fn(**args)
             out.append("<opaque>" if _has_opaque(v) else show(v))
-        except Exception as exc:                 # noqa: BLE001 — an exception is the probe's result
+        except Exception as exc:                 # noqa: BLE001 - an exception is the probe's result
             out.append(f"raise {type(exc).__name__}")
         finally:
             sys.settrace(None)
@@ -407,7 +407,7 @@ def _setup(req):
 
 def serve() -> int:
     """`--serve`: one probe process per (tree, class, rack) that imports the engine ONCE and forks a child per request
-    (one JSON line on stdin each, the first one setting the tree up) — every job still runs in a process of its own,
+    (one JSON line on stdin each, the first one setting the tree up) - every job still runs in a process of its own,
     its state gone with it, without paying the engine's import again (a probe process spent nearly all its time in
     that import: c1restlot's scope, ~930 probes in 42 min, 2026-10-23). Each answer is one line on stdout."""
     if os.environ.get("CUDA_VISIBLE_DEVICES", None) != "":
@@ -416,7 +416,7 @@ def serve() -> int:
     first = json.loads(sys.stdin.readline())
     try:
         _root, rack = _setup(first)
-    except Exception as exc:                     # noqa: BLE001 — a rack that cannot be set up is named
+    except Exception as exc:                     # noqa: BLE001 - a rack that cannot be set up is named
         print(MARK_SERVE + json.dumps({"error": f"rack setup: {type(exc).__name__}: {exc}"[:400]}), flush=True)
         return 3
     print(MARK_SERVE + json.dumps({"ready": True}), flush=True)
@@ -448,7 +448,7 @@ MARK_SERVE = "@@GATE_SCOPE_SERVE@@"
 def _answer_of(data: bytes, pid: int) -> dict:
     """The job process's own answer among what the pipe carried. A probed function that FORKS and lets its child
     return (the serving daemon's `os.fork()`, reached by a constant probe on 2026-10-25) sends two answers down the
-    pipe — the job's and its child's, the same JSON twice, read as "Extra data" by one `json.loads` and the scope
+    pipe - the job's and its child's, the same JSON twice, read as "Extra data" by one `json.loads` and the scope
     refused. Each answer carries the pid that wrote it; only the forked job's counts, by pid."""
     text = data.decode(errors="replace")
     docs, pos, dec = [], 0, json.JSONDecoder()
@@ -501,7 +501,7 @@ def main() -> int:
     req = json.load(sys.stdin)
     try:
         _root, rack = _setup(req)
-    except Exception as exc:                     # noqa: BLE001 — a rack that cannot be set up is named
+    except Exception as exc:                     # noqa: BLE001 - a rack that cannot be set up is named
         print(json.dumps({"error": f"rack setup: {type(exc).__name__}: {exc}"[:400]}))
         return 3
     out = _run_jobs(rack, req["jobs"])

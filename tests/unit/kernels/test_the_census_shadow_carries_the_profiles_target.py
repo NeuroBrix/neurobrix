@@ -1,14 +1,14 @@
 """A census runs behind the door `CUDA_VISIBLE_DEVICES=`: no driver answers which vendor profile
 applies, `arch_smem_budget` resolves EMPTY and caches empty, and every key the shadow records is
-composed as if no profile existed — the bucket ladder unread, the request dimension exact
+composed as if no profile existed - the bucket ladder unread, the request dimension exact
 (measured 2026-09-21: the 16 GB and 32 GB catalogue censuses recorded matmul M = 226 and 3 136
 where the ladder says 240 and 3 200), the SMEM budget unread. The census names its hardware
 profile (`--hardware`), and the profile names its device's compute capability: the shadow binds
-the launcher's target from it, so the vendor profile — ladder, budgets, config spaces — is the
+the launcher's target from it, so the vendor profile - ladder, budgets, config spaces - is the
 one the certified keys will be served under.
 
 Shapes: 226 is Wan's built conditioning length (a real key of the catalogue), whose bucket top
-on the Volta ladder is 240 — a value the exact form cannot produce by accident.
+on the Volta ladder is 240 - a value the exact form cannot produce by accident.
 """
 from __future__ import annotations
 

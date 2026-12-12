@@ -1,16 +1,16 @@
 """On a unified device, the census budgets the plan by the imposed rung and
-reads no ambient — proven end to end through the NBX_PRISM_BUDGET_MB door.
+reads no ambient - proven end to end through the NBX_PRISM_BUDGET_MB door.
 
 The census plan was non-deterministic across runs: on a unified device
-`_prepare_devices` sized against `memory_state().available_mb` — live host
-memory the census shadow does not neutralise — so the same model censused as
+`_prepare_devices` sized against `memory_state().available_mb` - live host
+memory the census shadow does not neutralise - so the same model censused as
 lazy_sequential one minute and layer_streaming the next. The tiling standard
 forbids that: the census enumerates every rung of the ladder and plans each,
 never the ambient, so the same model at the same rung yields the same plan and
 the same keys.
 
 The mechanism is the ONE door `NBX_PRISM_BUDGET_MB` (pytorch/prism/memory_budget.py,
-the Dell's f5a88bff) — this session's earlier NBX_CENSUS_RUNG_MB knob was a
+the Dell's f5a88bff) - this session's earlier NBX_CENSUS_RUNG_MB knob was a
 second mechanism for the same function and was removed. `budget_mb` at the law
 level is pinned by test_the_memory_budget_is_one_law...; here it is pinned END
 TO END through `_prepare_devices` on a unified device, VARYING the ambient,
@@ -51,12 +51,12 @@ def _budget(monkeypatch, *, available_mb, door=None):
     # `_prepare_devices` ends with `devices.sort(key=lambda d: (-d.capacity_mb, ...))`, so
     # `devices[0]` is the LARGEST card, not the one touched above. On the Mac that sort is a
     # no-op (one device) and the cell was right by accident; on this rack `default.yml`
-    # carries four V100s — 2x16 GB and 2x32 GB — so `devices[0]` came back as cuda:2, a
+    # carries four V100s - 2x16 GB and 2x32 GB - so `devices[0]` came back as cuda:2, a
     # 32 GB DISCRETE card, whose budget is 32 462 MB whatever the host reads. All three
     # cells here were measuring it: this one failed honestly (`32462.0 < 32462.0`) and the
     # two below PASSED while proving nothing about unified memory at all.
     # The engine was never wrong: on cuda:0, the unified one, the budget is 4 096 MB at
-    # 6 000 MB free and 16 384 MB at 20 000 MB free — it tracks the ambient and lands on
+    # 6 000 MB free and 16 384 MB at 20 000 MB free - it tracks the ambient and lands on
     # the ladder, which is exactly the law.
     want = profile.devices[0].get_device_string()
     devices = _solver()._prepare_devices(profile)
@@ -67,7 +67,7 @@ def _budget(monkeypatch, *, available_mb, door=None):
 
 def test_without_the_door_the_unified_budget_is_the_declared_pool_whatever_the_ambient():
     """Since 2026-10-25 (the owner, 15:16) the ordinary run is budgeted by the pool's declared figure too; the
-    reading is the execution door. Before, this cell asserted `tight < loose` — the coin toss the census had to
+    reading is the execution door. Before, this cell asserted `tight < loose` - the coin toss the census had to
     be walled from; the wall (the door below) stays, the coin is gone."""
     with pytest.MonkeyPatch.context() as mp:
         tight = _budget(mp, available_mb=6000)
@@ -83,7 +83,7 @@ def test_the_door_fixes_the_unified_budget_regardless_of_the_ambient():
 
 def test_the_same_rung_yields_the_same_budget_in_any_memory_weather():
     """The census stops being a coin toss: same rung, same plan, whatever the
-    room reads — including when the machine's memory cannot be measured."""
+    room reads - including when the machine's memory cannot be measured."""
     with pytest.MonkeyPatch.context() as mp:
         starved = _budget(mp, available_mb=3000, door=8192)
         idle = _budget(mp, available_mb=23000, door=8192)

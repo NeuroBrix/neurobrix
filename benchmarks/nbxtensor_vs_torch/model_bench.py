@@ -8,10 +8,10 @@ machine's own profile, alone, once per engine:
 The load is decomposed by conditions, not guessed (the supervisor, 2026-11-02 19:35): a pass runs the two engines in
 one order (`--order`), the first one on whatever the machine holds (cold from the NAS on the first pass), the second
 on the page cache the first warmed; `--pass` labels the rows (the contender becomes `<engine>[<pass>]`), so the same
-cells run torch-first, nbxtensor-first and warm stand side by side — the read share of `load_s` is a cold row minus
+cells run torch-first, nbxtensor-first and warm stand side by side - the read share of `load_s` is a cold row minus
 its warm row, the rest is placing and converting.
 Each contender runs in its own environment (the supervisor, 2026-11-02 11:55): the ATen branch in one that has torch
-(`--python-torch`), the Triton branch in the library's torch-free one (`--python-nbxtensor`) — the nbxtensor row is
+(`--python-torch`), the Triton branch in the library's torch-free one (`--python-nbxtensor`) - the nbxtensor row is
 also the proof that the run needs no torch.
 
 Each row: the run's wall time, the engine's own `[Timings]` (load, time to first output, per-token time when it

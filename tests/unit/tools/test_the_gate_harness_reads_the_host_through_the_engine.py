@@ -1,7 +1,7 @@
-"""The gate harness reads the host through readers every host answers — one implementation for both machines.
+"""The gate harness reads the host through readers every host answers - one implementation for both machines.
 
 The Mac, 2026-09-29 16:02: every cell of its first gate through `tools/regression_matrix.py` was
-refused in seconds — the harness read /proc/meminfo (and /proc/<pid>/status, /proc/<pid>/task/...
+refused in seconds - the harness read /proc/meminfo (and /proc/<pid>/status, /proc/<pid>/task/...
 /children, /proc/<pid>) itself, and macOS has no /proc. The available figure now comes from the
 engine's own reader (`nbxtensor.backend.host_memory.memory_state`), the process tree from psutil, liveness from
 `os.kill(pid, 0)`.

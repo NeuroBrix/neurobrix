@@ -1,4 +1,4 @@
-"""An activation dim contracted against a WEIGHT's dim is that weight's extent — a literal, never a symbol.
+"""An activation dim contracted against a WEIGHT's dim is that weight's extent - a literal, never a symbol.
 
 2026-09-27: PixArt-XL-2-1024-MS's timestep sinusoid is 256 wide (Timesteps(num_channels=256), typed
 inside diffusers) and the builder bound its half, 128, to the latent height (128 at the 1024 build);

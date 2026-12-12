@@ -123,7 +123,7 @@ class TokenizerWrapper:
         """The chat template's raw text ('' when absent).
 
         The agent-mode gate is downstream: parser selection over this
-        text's dialect markers (neurobrix.serving.tool_calls.parsers.select_parser) —
+        text's dialect markers (neurobrix.serving.tool_calls.parsers.select_parser) -
         one predicate, no duplicate.
         """
         template = getattr(self._tokenizer, 'chat_template', None)
@@ -274,7 +274,7 @@ class TokenizerFactory:
             # serialization (e.g. MiniCPMOTokenizerFast, a convenience
             # subclass of Qwen2TokenizerFast adding only id properties):
             # the embedded tokenizer.json is class-agnostic, so load it
-            # through the universal fast runner (R34/ZO-1 direction —
+            # through the universal fast runner (R34/ZO-1 direction -
             # engine-internal runner over the embedded data, never vendor
             # custom code; special tokens + chat template all come from
             # the embedded files, and modality token ids come from the
@@ -283,7 +283,7 @@ class TokenizerFactory:
             if (Path(tokenizer_path) / "tokenizer.json").exists():
                 # Substitution must be LOUD (doctrine): name both sides.
                 logging.getLogger(__name__).debug(f"   [Tokenizer] Vendor class '{class_name}' not in "
-                           f"transformers — loading the embedded tokenizer.json "
+                           f"transformers - loading the embedded tokenizer.json "
                            f"through PreTrainedTokenizerFast (universal fast "
                            f"runner)")
                 tokenizer_cls = transformers.PreTrainedTokenizerFast

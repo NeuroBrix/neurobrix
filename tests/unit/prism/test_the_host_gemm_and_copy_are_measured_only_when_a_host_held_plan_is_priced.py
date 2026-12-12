@@ -1,5 +1,5 @@
 """Host measurement invariant: the host's GEMM and copy (`host_matmul_gflops`, `host_memory_gbps`)
-are measured only when a plan placing a component on the host is priced — once, and kept in the generated profile —
+are measured only when a plan placing a component on the host is priced - once, and kept in the generated profile -
 never at every first launch; a plan that places nothing on the host is priced without them.
 
 What each test would do if the code were wrong: a first launch measuring the host (red); a ranking with no host-placed

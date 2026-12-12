@@ -3,10 +3,10 @@
 A fake tokenizer whose ids are text pieces (some special, as in a real tokenizer) drives the reader token by token.
 
 Injections (each RED, then GREEN; see the commit message):
-  * the marker decode skipping every special token (MarkerDecoder's keep ignored) — the special-marker dialect's
+  * the marker decode skipping every special token (MarkerDecoder's keep ignored) - the special-marker dialect's
     call reads as prose;
-  * no hold-back of a partial marker — the split-marker stream leaks `<tool` into content;
-  * a malformed block dropped instead of kept as content — the malformed test fails.
+  * no hold-back of a partial marker - the split-marker stream leaks `<tool` into content;
+  * a malformed block dropped instead of kept as content - the malformed test fails.
 """
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
 """On the compiled engine a serving session's prefill chunk holds, at each self-attention, the cache's keys and values
 gathered from the pages as buffers of their own, at the cache's dtype: Prism prices them, with the copies the gather
-holds before it stacks them, at the dearest key length the chunk meets — whether or not the device writes scores.
+holds before it stacks them, at the dearest key length the chunk meets - whether or not the device writes scores.
 
 The compiled engine's chunk (`kv_cache_wrapper._prefill_over_pages`) reads every cached key back through
 `paged_kv_cache.whole_pages`, whose gather indexes each sequence's pages (a copy), lays them out as [heads, keys, dim]
@@ -14,15 +14,15 @@ of every layer's chunk were outside the plan. The Triton engines price theirs in
 Shapes, and why they have these values:
 - 32 query heads, 4 key/value heads, head dim 128: a grouped-query attention of a served coder model;
 - 1 024 rows: a served prefill chunk;
-- 4 096 keys: the session's reach — small enough that the dearest key length is searched in no time;
+- 4 096 keys: the session's reach - small enough that the dearest key length is searched in no time;
 - a float32 cache under a float16 run: the gathered keys are priced at the CACHE's width, never the run's.
 
 What this file does if the code is wrong:
-1. a device that writes scores (the M4 Pro) prices the chunk's scores and not the keys and values it gathers — red;
-2. a device that writes none (the V100) prices nothing for the chunk — red;
-3. the gathered keys and values are priced at the run's width instead of the cache's — red;
-4. a served chunk that states no cache dtype is priced at a guessed one instead of refused by name — red;
-5. a pass that states no cached keys moves — red.
+1. a device that writes scores (the M4 Pro) prices the chunk's scores and not the keys and values it gathers - red;
+2. a device that writes none (the V100) prices nothing for the chunk - red;
+3. the gathered keys and values are priced at the run's width instead of the cache's - red;
+4. a served chunk that states no cache dtype is priced at a guessed one instead of refused by name - red;
+5. a pass that states no cached keys moves - red.
 Each cell runs on both branches' planners (R30 twins: each carries the compiled engine's pricing).
 
 No card. Run: python -m pytest tests/unit/prism/test_a_compiled_served_chunk_prices_the_keys_and_values_it_gathers_from_the_pages.py
@@ -76,7 +76,7 @@ def _walk(branch, scratch, cached_keys):
 
 def _want(att, found):
     """The chunk's dearest hold: the gathered keys and values beside the scores at each key length it meets, or the
-    gather's own peak — the sequences' copies and their stack — whichever is larger."""
+    gather's own peak - the sequences' copies and their stack - whichever is larger."""
     scores = (lambda n: 0) if found is None else (lambda n: att.scratch_bytes(found[0], found[1], 1, H, ROWS, n))
     return max(max(PER_KEY * n + scores(n) for n in range(ROWS, REACH + 1)), 2 * PER_KEY * REACH)
 

@@ -1,9 +1,9 @@
-"""Non-interactive license acceptance for `neurobrix import` — every model, under its license (gated or not).
+"""Non-interactive license acceptance for `neurobrix import` - every model, under its license (gated or not).
 
 Pins the scripting/CI contract of the license gate:
   - non-interactive stdin without --accept-license / NBX_ACCEPT_LICENSE=1
     exits 1 with actionable guidance (license name, full URL, both
-    non-interactive options) — never a mute "Declined";
+    non-interactive options) - never a mute "Declined";
   - --accept-license and NBX_ACCEPT_LICENSE=1 record the acceptance
     (keyed by org/name) and proceed past the gate without prompting;
   - legacy bare-name acceptance entries are honored AND migrated to the
@@ -231,7 +231,7 @@ def test_legacy_bare_name_entry_honored_and_migrated(monkeypatch, capsys, engine
     _install_registry_api(monkeypatch, _gate_passed)
     monkeypatch.setattr(sys, "stdin", _NonTTYStdin())
 
-    # No flag, no env, no TTY — the legacy acceptance must pass the gate.
+    # No flag, no env, no TTY - the legacy acceptance must pass the gate.
     with pytest.raises(_GatePassed):
         reg.cmd_import(_args())
 

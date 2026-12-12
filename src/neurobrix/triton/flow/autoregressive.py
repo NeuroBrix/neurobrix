@@ -1,4 +1,4 @@
-"""Triton Flow Handler — zero torch autoregressive generation.
+"""Triton Flow Handler - zero torch autoregressive generation.
 
 Ported from core/flow/autoregressive.py. Complete separation:
 native mode uses torch tensors, triton mode uses Tensor throughout.
@@ -36,7 +36,7 @@ _log = logging.getLogger(__name__)
 
 
 def _build_generator_config(defaults: Dict, resolver: Any) -> Dict[str, Any]:
-    """Build generator config from defaults.json — pure Python."""
+    """Build generator config from defaults.json - pure Python."""
     # The request's token budget first, the container's only when the request carries none (core.runtime_values).
     config = {
         "max_tokens": max_tokens_of(getattr(resolver, 'resolved', {}), defaults),
@@ -44,7 +44,7 @@ def _build_generator_config(defaults: Dict, resolver: Any) -> Dict[str, Any]:
         "pad_token_id": defaults.get("pad_token_id"),
         "_class_name": "TritonGenerator",
     }
-    # The sampling, resolved the one way every decode of both branches resolves it (request > container > family) —
+    # The sampling, resolved the one way every decode of both branches resolves it (request > container > family) -
     # the repetition penalty included, which this table used to leave at the container's whatever the request said.
     from neurobrix.core.module.sampling_contract import resolve_sampling
     config.update(resolve_sampling(resolver, defaults, "autoregressive_text (triton)"))
@@ -55,8 +55,8 @@ def _phase_mem_note() -> str:
     """The allocator baseline at a phase boundary (`NBX_PHASE_TRACE=1`, diagnostic only).
 
     Module-level rather than a closure inside `execute`, because the two stamps that
-    matter most for a STREAMED plan — `flow.session.weights_ensured` and
-    `flow.session.kv_ready` — are raised inside `_create_session`, where that closure
+    matter most for a STREAMED plan - `flow.session.weights_ensured` and
+    `flow.session.kv_ready` - are raised inside `_create_session`, where that closure
     was out of scope. They carried no baseline, so the only reading available before
     the first segment loaded was the one at `flow.session.created`, AFTER both, and
     the residency was a single number with nothing to decompose it into.
@@ -86,7 +86,7 @@ def _phase_mem_note() -> str:
 
 
 def image_token_count(defaults: Dict) -> int:
-    """The VQ image's token count — the image-AR generator's fixed length: (image / patch)^2."""
+    """The VQ image's token count - the image-AR generator's fixed length: (image / patch)^2."""
     num_patches = defaults["image_size"] // defaults["patch_size"]
     return num_patches * num_patches
 
@@ -95,13 +95,13 @@ def session_kv_params(kv_plan, window: int, decode_budget: int) -> Dict[str, Any
     """The session KV cache's parameters: the Prism plan's cache. The derived census keys the decode
     from the same. A plan without a cache for a decoding flow is refused by name: Prism prices
     every cache a flow opens (`core.runtime.lm_facts`), so a missing one is a plan that did not
-    see this flow — the constant-sized cache that stood here (22 layers, 32 heads, float16) ran
+    see this flow - the constant-sized cache that stood here (22 layers, 32 heads, float16) ran
     VibeVoice's decoder unplanned (2026-09-29)."""
     if kv_plan is None:
         raise RuntimeError(
             "ZERO FALLBACK: the plan carries no KV cache for this decode session. Prism plans the "
             "cache of every flow that decodes (core/runtime/lm_facts.decode_lm_component); a plan "
-            "without one did not see this flow — re-plan, never size the cache from constants.")
+            "without one did not see this flow - re-plan, never size the cache from constants.")
     from neurobrix.core.state.price import effective_kv_window
     return dict(
         num_layers=kv_plan.num_layers,
@@ -113,7 +113,7 @@ def session_kv_params(kv_plan, window: int, decode_budget: int) -> Dict[str, Any
         window_ceiling=effective_kv_window(window, getattr(kv_plan, "max_context", None)),
         decode_budget=decode_budget,
         # Serve plans carry a small initial size (the compiled
-        # cache honours it; the triton cache now does too —
+        # cache honours it; the triton cache now does too -
         # the serve prefill lever, 2026-09-03).
         initial_cache_len=int(getattr(kv_plan, "initial_cache_len", 0) or 0),
     )
@@ -190,7 +190,7 @@ class TritonAutoregressiveHandler:
 
     @session_turn
     def execute(self, kv_session) -> Dict[str, Any]:
-        """Execute autoregressive generation — zero torch hot path. A serving session's request (`ctx.kv_session`,
+        """Execute autoregressive generation - zero torch hot path. A serving session's request (`ctx.kv_session`,
         core/state/kv_session.py) that fails leaves the session holding nothing: the cache's contents are no longer
         known to be its."""
         gen_info = self.ctx.pkg.topology.get("flow", {}).get("generation", {})
@@ -203,7 +203,7 @@ class TritonAutoregressiveHandler:
         # Arm the run-scoped RNG stream for the Triton random wrappers
         # (Gumbel-max multinomial sampling draws one seed per step). Same
         # data-driven cascade as the other triton flows (CLI global.seed
-        # override, else defaults.seed) — R30 mirror of the compiled
+        # override, else defaults.seed) - R30 mirror of the compiled
         # engine's torch.manual_seed / sampling_generator. Without this the
         # sampler fell back to the unseeded random.randint stream and
         # --seed had NO effect on triton AR sampling (text or image):
@@ -261,7 +261,7 @@ class TritonAutoregressiveHandler:
             # Teacher-forced scoring mode (quant-ppl-scoring, tier row
             # clause 2): --set global.score_mode=1 turns the request into
             # ONE prefill + head over ALL positions + per-token NLL vs the
-            # shifted prompt ids — no decode loop, no sampling. The output
+            # shifted prompt ids - no decode loop, no sampling. The output
             # text is a JSON record the ppl harness aggregates. R30 mirror:
             # core/flow/autoregressive.py.
             if self.ctx.variable_resolver.resolved.get("global.score_mode"):
@@ -291,7 +291,7 @@ class TritonAutoregressiveHandler:
                     else:
                         # Triton logits are always Tensor (the branch above). A
                         # non-NBX tensor here would mean a wiring bug, not a torch
-                        # path — skip the diagnostic rather than import torch (R33).
+                        # path - skip the diagnostic rather than import torch (R33).
                         vals = []
                     # top-10
                     idx_sorted = sorted(range(len(vals)), key=lambda i: -vals[i])[:10]
@@ -360,8 +360,8 @@ class TritonAutoregressiveHandler:
         if not is_image:
             if not self.ctx.persistent_mode:
                 # A non-persistent executor (a run, a cold-serving plan) releases its language model at the request's
-                # end through the strategy's own unload (`_unload_component_weights`: the strategy's install — a lazy
-                # plan's zero3 pins and ratchet — uninstalled first, then the weights and their sequence): the
+                # end through the strategy's own unload (`_unload_component_weights`: the strategy's install - a lazy
+                # plan's zero3 pins and ratchet - uninstalled first, then the weights and their sequence): the
                 # session's bare `cleanup()` released the weight dict and left the strategy holding the old load, so
                 # every later request pinned a second copy (deepseek-moe-16b-chat, `run --turns`: 30 -> 60 GB of
                 # pinned host, killed in turn 3; DeepSeek-Coder-V2-Lite on 32 GB: a device OOM in turn 2, 2026-11-08)
@@ -406,14 +406,14 @@ class TritonAutoregressiveHandler:
                 t = Tensor.from_numpy(np.array([vals], dtype=np.int64))
                 rv[f"codec.decoder.{key}"] = t
                 rv[key] = t
-            # triton loads component weights on demand — load codec.decoder before
+            # triton loads component weights on demand - load codec.decoder before
             # running it (else the in-graph codebook embedding weight is None).
             self._ensure_weights_loaded("codec.decoder")
             self._execute_component("codec.decoder", "forward", None)
             return True
 
         if _census.walks_extents():
-            # The codec's extent is the number of generated tokens inside the audio range — a
+            # The codec's extent is the number of generated tokens inside the audio range - a
             # value filter a shadow cannot pass (its draws fall below audio_token_start, no
             # frame survives, and the codec never ran: orpheus's 22 misses, 2026-09-28). The
             # census meets every key class of that extent up to the request's token bound.
@@ -431,19 +431,19 @@ class TritonAutoregressiveHandler:
         """Tokenize prompt → Tensor of token IDs.
 
         Priority cascade mirrors native TextProcessor.tokenize:
-          1. SFT format (Janus-style image AR)   — defaults.sft_format set
-          2. HuggingFace chat_template            — LLM chat path
-          3. Basic encode                         — fallback
+          1. SFT format (Janus-style image AR)   - defaults.sft_format set
+          2. HuggingFace chat_template            - LLM chat path
+          3. Basic encode                         - fallback
 
         Image-AR models (gen_type == "autoregressive_image") NEVER go
         through chat_template even when the tokenizer exposes
-        apply_chat_template — Janus's underlying DeepSeek tokenizer has the
+        apply_chat_template - Janus's underlying DeepSeek tokenizer has the
         method but no template configured. Detection is data-driven via
         topology gen_type, independent of which family the model is
         packaged under (legacy "image" or current "multimodal").
         """
         # Priority 0: Pre-tokenized input (from the serving chat/complete
-        # path). Token IDs already include chat template + special tokens —
+        # path). Token IDs already include chat template + special tokens -
         # no re-tokenization, no tokenizer module needed. Exact mirror of
         # core/flow/autoregressive.py _tokenize Priority 0 (R30).
         _NO_PRETOKENIZED = object()
@@ -453,7 +453,7 @@ class TritonAutoregressiveHandler:
             token_ids = _flatten_tokenizer_output(pre_tokenized)
             if not token_ids:
                 raise RuntimeError(
-                    "ZERO FALLBACK: 'global.input_token_ids' is empty — "
+                    "ZERO FALLBACK: 'global.input_token_ids' is empty - "
                     "a zero-length prefill is never valid.")
             ids_np = np.array([token_ids], dtype=np.int64)
             _nbx_device.select(device_idx)
@@ -474,7 +474,7 @@ class TritonAutoregressiveHandler:
         sft_format = defaults.get("sft_format")
         special_token_ids = defaults.get("special_token_ids")
 
-        # Resolve chat_mode (CLI override > defaults > False) — mirrors the
+        # Resolve chat_mode (CLI override > defaults > False) - mirrors the
         # compiled TextProcessor.tokenize. Models with chat_mode=False (e.g. the
         # orpheus / openaudio TTS LMs, whose prompt is the bare templated text)
         # MUST NOT go through apply_chat_template: that wraps the text in the
@@ -553,7 +553,7 @@ class TritonAutoregressiveHandler:
         """Create TritonLMSession with executor and KV cache."""
         # Resolve the LM component name against the live executor map, NOT
         # `pkg.components`. `pkg.components` is populated only from component
-        # dirs that ship a `runtime.json` (loader.py:72-77) — a build-side
+        # dirs that ship a `runtime.json` (loader.py:72-77) - a build-side
         # artefact that is partial/empty for orpheus-class TTS builds: the
         # 2-component build yields {} (no override, so lm_name stays "model"
         # by luck) while the 3-component SNAC build yields {"codec.decoder"}.
@@ -584,7 +584,7 @@ class TritonAutoregressiveHandler:
         # Get LM config for KV cache setup
         lm_config = session_lm_config(self.ctx.pkg.defaults, self.ctx.pkg.topology, lm_name)
 
-        # MoE config — propagate norm_topk_prob to the executor BEFORE the
+        # MoE config - propagate norm_topk_prob to the executor BEFORE the
         # TritonSequence compiles. Mirror of core/flow/autoregressive.py:667-676.
         # Without this, detect_and_fuse_moe (run during executor.__init__ /
         # load_graph_from_dict) used the default True and the fused op's attrs
@@ -604,7 +604,7 @@ class TritonAutoregressiveHandler:
                 executor.set_moe_config(norm_topk_prob=norm_topk)
 
         # The MoE is declared first: the load reads the graph that runs (a plan mapping the routed experts from
-        # their files reads them off the FUSED graph — core/runtime/expert_files.expert_loader_keys).
+        # their files reads them off the FUSED graph - core/runtime/expert_files.expert_loader_keys).
         self._ensure_weights_loaded(lm_name)
         _phase_mark("flow.session.weights_ensured", None, _phase_mem_note)
         hidden_dim = lm_config.get("hidden_size")
@@ -614,7 +614,7 @@ class TritonAutoregressiveHandler:
                 f"ZERO FALLBACK: 'hidden_size' / 'num_heads' not found for '{lm_name}' "
                 f"(R30: the compiled session refuses the same way).")
 
-        # Graph inputs — from the executor's OWN parsed DAG (R30 mirror of
+        # Graph inputs - from the executor's OWN parsed DAG (R30 mirror of
         # the compiled _session_dag rule): the 244 MB graph.json of a 30B
         # MoE parses in 4 s; re-read per request it was 8.3 s of the
         # 44.7 s serve TTFT at 8.3k context (2026-09-03 reconciliation).
@@ -630,7 +630,7 @@ class TritonAutoregressiveHandler:
         uses_embeds = "inputs_embeds" in graph_inputs
 
         # position_ids rank from the graph input spec (M-RoPE backbones
-        # declare [3, B, S]) — R30 mirror of the compiled _create_session;
+        # declare [3, B, S]) - R30 mirror of the compiled _create_session;
         # the session lifts its 2-D positions to this rank.
         _pos_shape = (dag.get("tensors", {})
                       .get("input::position_ids", {})
@@ -638,7 +638,7 @@ class TritonAutoregressiveHandler:
         position_ids_rank = (len(_pos_shape)
                              if isinstance(_pos_shape, (list, tuple)) else 2)
 
-        # DeepStack-lineage visual inputs — R30 mirror of the compiled
+        # DeepStack-lineage visual inputs - R30 mirror of the compiled
         # _create_session: declared build shapes so a pure-text request
         # feeds empty stubs (TritonLMSession._add_visual_stubs).
         visual_stub_specs = {
@@ -649,7 +649,7 @@ class TritonAutoregressiveHandler:
                 and isinstance((spec or {}).get("shape"), (list, tuple)))
         }
         # All LLMs with position_ids input use absolute positions (RoPE, learnable).
-        # Default True when graph has position_ids — the graph field is optional.
+        # Default True when graph has position_ids - the graph field is optional.
         uses_abs_pos = dag.get("uses_absolute_position",
                                "position_ids" in graph_inputs)
 
@@ -709,12 +709,12 @@ class TritonAutoregressiveHandler:
         # Prompt-aware sizing inputs (S1 finding TINYLLAMA-KVCAP):
         # the model window bounds the cache and the decode budget
         # sizes the first-prefill allocation when the prompt
-        # exceeds the plan's margin — both data-driven, read here
+        # exceeds the plan's margin - both data-driven, read here
         # and consumed by the paged cache when it sizes its pools at the prefill.
         from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
         _window = int(lm_config.get("max_position_embeddings") or 0)
         # Decode budget mirrors the generator's resolver cascade
-        # (R30 — the compiled generator honors global.max_tokens):
+        # (R30 - the compiled generator honors global.max_tokens):
         # a CLI --max-tokens larger than defaults must size the
         # cache too, not just the loop.
         _mt = max_tokens_of(getattr(self.ctx.variable_resolver, "resolved", {}), self.ctx.pkg.defaults)
@@ -724,12 +724,12 @@ class TritonAutoregressiveHandler:
         kv_params["kv_quant"] = kv_quant_mode
 
         # EXECUTOR-scoped cache persistence: the KV BUFFERS must
-        # outlive the per-request session — warm serving creates a
+        # outlive the per-request session - warm serving creates a
         # session (and interceptor) per request, but replay plans
         # record the cache buffers' device addresses into frozen
         # launch tuples. A per-request cache would silently split
         # the state (prefill writes the new buffers, replayed
-        # decode appends to the old — measured on the warm N=5
+        # decode appends to the old - measured on the warm N=5
         # row) and churns ~0.6 GB of alloc/free per request. The
         # interceptor stays per-request (its _is_prefill /
         # call-count state is request-local); the buffers persist
@@ -737,7 +737,7 @@ class TritonAutoregressiveHandler:
         # Memo key = STRUCTURAL params only. window_ceiling and
         # decode_budget are per-request sizing inputs (the budget
         # follows the resolver cascade): keying on them would mint
-        # a NEW cache when a warm request changes --max-tokens —
+        # a NEW cache when a warm request changes --max-tokens -
         # buffers the recorded replay tuples do not point at (the
         # silently-split-state failure the comment above records).
         # The FIRST request's cache stands for the executor's
@@ -759,7 +759,7 @@ class TritonAutoregressiveHandler:
         else:
             # Warm hit: the per-request sizing inputs follow THIS
             # request (a larger --max-tokens must size the need the
-            # replacement rule measures at the prefill — gardien
+            # replacement rule measures at the prefill - gardien
             # 2026-09-03), then the contents reset in place.
             kv_cache.decode_budget = int(kv_params.get("decode_budget") or 0)
             kv_cache.window_ceiling = int(kv_params.get("window_ceiling") or 0)
@@ -804,7 +804,7 @@ class TritonAutoregressiveHandler:
         # position_ids input (TinyLlama, chatterbox t3, MoE LLMs) drive RoPE
         # from that input and MUST NOT have their aranges shifted (R23). This
         # mirrors the compiled-core kv_cache_wrapper, which registers
-        # intercept_arange — the missing R30 half on the triton side.
+        # intercept_arange - the missing R30 half on the triton side.
         if not uses_abs_pos:
             interceptors["aten::arange"] = kv_interceptor.intercept_arange
         executor.register_triton_interceptors(interceptors)
@@ -899,7 +899,7 @@ class TritonAutoregressiveHandler:
 
 
 class TritonTextStrategy:
-    """Text LLM generation strategy — zero torch.
+    """Text LLM generation strategy - zero torch.
 
     Runs lm_head executor to get logits, prepares decode inputs.
     """
@@ -908,7 +908,7 @@ class TritonTextStrategy:
         self._head = lm_head_executor
         self._session = session
         # Cache lm_head device index for D2D transfer in get_logits.
-        # Canonical FIRST-ordinal parse via the single triton-side helper —
+        # Canonical FIRST-ordinal parse via the single triton-side helper -
         # a compound placement ("fgp:cuda:0,cuda:1") must resolve to the
         # component's own device (cuda:0), matching parse_device_idx at the
         # other three sites in this file and the compiled mirror; the former
@@ -922,7 +922,7 @@ class TritonTextStrategy:
         return TritonGenerator(config)
 
     def get_logits_all(self, hidden: Tensor) -> Tensor:
-        """Run lm_head over ALL positions ([B, T, H] -> [B, T, V]) —
+        """Run lm_head over ALL positions ([B, T, H] -> [B, T, V]) -
         the teacher-forced scoring entry (quant-ppl-scoring). Same
         device dance as get_logits, no last-position select."""
         hdev = getattr(hidden, "device", None)
@@ -961,7 +961,7 @@ class TritonTextStrategy:
                              batch_size: int) -> Tuple[Tensor, None]:
         """Prepare input_ids for decode step (text: no embeds).
 
-        Returns (decode_ids, None) — the None signals the session to
+        Returns (decode_ids, None) - the None signals the session to
         embed inside the graph via its embed_tokens weight.
         """
         if next_token.ndim == 1:
@@ -995,7 +995,7 @@ def _graph_input_name(executor, fallback: str) -> str:
 
 
 class TritonImageStrategy:
-    """VQ autoregressive image strategy — zero torch.
+    """VQ autoregressive image strategy - zero torch.
 
     Mirrors core/flow/autoregressive.py::ImageStrategy for the triton path.
     Runs gen_head with CFG-split inputs, uses gen_embed→gen_aligner to
@@ -1050,7 +1050,7 @@ class TritonImageStrategy:
             l_cond = logits.narrow(0, 0, 1)
             l_uncond = logits.narrow(0, 1, 1)
             # CFG guidance via the unified TritonCFGEngine (single formula
-            # authority — R30 mirror of the compiled ImageStrategy, which
+            # authority - R30 mirror of the compiled ImageStrategy, which
             # routes through CFGEngine.apply_guidance). Lazy import avoids
             # the cfg.engine↔flow circular import at load.
             from neurobrix.triton.cfg.engine import TritonCFGEngine
@@ -1072,7 +1072,7 @@ class TritonImageStrategy:
 
         gen_embed graph is one op (aten::embedding) built with input shape
         (2, 1). The codebook is (16384, 8). We pass the raw sampled token
-        without the LM-vocab offset — gen_embed indexes the VQ codebook.
+        without the LM-vocab offset - gen_embed indexes the VQ codebook.
         """
         tok = next_token
         if tok.ndim == 0:
@@ -1080,7 +1080,7 @@ class TritonImageStrategy:
             raise RuntimeError("Unexpected scalar next_token from sampler.")
         if tok.ndim == 1:
             tok = tok.unsqueeze(0) if tok.shape[0] == 1 else tok.unsqueeze(1)
-        # Now tok is at least 2D (B, 1) — embed graph handles it.
+        # Now tok is at least 2D (B, 1) - embed graph handles it.
         outputs = self._embed.run({self._embed_in: tok})
         for val in outputs.values():
             emb = val

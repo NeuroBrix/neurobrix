@@ -36,14 +36,14 @@ def resolve(name: str,
             why: str = "") -> Any:
     """The request, then the container, then the family config, then refusal.
 
-    `default` exists only for values that are genuinely OPTIONAL — a dimension
+    `default` exists only for values that are genuinely OPTIONAL - a dimension
     that does not apply to a model (num_frames on an image model). Passing a
     default for a value the model needs is the very thing this module exists to
     stop, so a default of None means "absent is a legitimate answer", and any
     other default must be justified at the call site.
 
     `extra` is an ordered sequence of (source_name, value) pairs consulted
-    between the request and the container — the place for a value read from the
+    between the request and the container - the place for a value read from the
     request's own payload, such as an input image's dimensions.
     """
     if request is not None:
@@ -73,7 +73,7 @@ def resolve(name: str,
         f"Looked in: {looked}."
         + (f" {why}" if why else "")
         + " Declare it in the container's runtime/defaults.json or the family "
-          "config, or pass it with the request — the engine will not invent a "
+          "config, or pass it with the request - the engine will not invent a "
           "value for it.")
 
 
@@ -83,18 +83,18 @@ def max_tokens_of(request, defaults):
 
     The container is asked lazily: `request.get("global.max_tokens", require_max_tokens(defaults))` evaluated the
     default before the lookup, so a container without max_tokens was refused even when the request carried the
-    bound — the Triton serve of such a container was refused at its warm-up, which passes `global.max_tokens` 1.
+    bound - the Triton serve of such a container was refused at its warm-up, which passes `global.max_tokens` 1.
     """
     asked = (request or {}).get("global.max_tokens")
     return asked if asked is not None else require_max_tokens(defaults)
 
 
 def require_max_tokens(defaults):
-    """`max_tokens` from the container — never a literal (a request's own bound is read first: `max_tokens_of`).
+    """`max_tokens` from the container - never a literal (a request's own bound is read first: `max_tokens_of`).
 
     `defaults.get("max_tokens", 512)` stood at five sites and `..., 2048)` at
     four others: two literals disagreeing with each other inside one engine. A
-    decode bound nobody declared is not a default, it is a claim — it silently
+    decode bound nobody declared is not a default, it is a claim - it silently
     truncates a long generation, or reserves a cache nobody asked for.
 
     Every container on this rack that generates declares it (Kokoro 4096,

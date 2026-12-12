@@ -1,4 +1,4 @@
-"""The unconditional branch's text mask — the mask of the embedding it masks.
+"""The unconditional branch's text mask - the mask of the embedding it masks.
 
 Classifier-free guidance cross-attends two text sequences, [unconditional, conditional], each under its own
 padding mask. The encoder handler's finalization may change a sequence's length after encoding: a Sana prompt
@@ -15,7 +15,7 @@ the vendor's 11; the first divergent op was block 0's cross-attention, and the s
 rel 0.557 from the vendor's (cos 0.8825). The vendor transformer given an all-ones unconditional row
 reproduced the engine to rel 4.4e-4.
 
-Two rules, shared by both engines (R30) and torch-free (R33) — they read `.shape` and nothing else:
+Two rules, shared by both engines (R30) and torch-free (R33) - they read `.shape` and nothing else:
 
     finalized_mask        the finalizer's own mask when it returned one, else the tokenizer's
     negative_mask_for     the recorded negative mask, refused by name when its length is not its embedding's;

@@ -5,7 +5,7 @@ different compiler. That is right, and it depends entirely on the reader and the
 writer agreeing about the compiler's name.
 
 They did not. `running_generator()` read `nbx_tensor.BACKEND_NAME`, which **does
-not exist** — `grep -rn BACKEND_NAME src/` finds exactly one hit, the read itself.
+not exist** - `grep -rn BACKEND_NAME src/` finds exactly one hit, the read itself.
 So it fell back to its `"cuda"` default, `proof_backend` omits the name when it is
 cuda, and on Apple the gate compared the directory's `triton 3.8.0 mps` against a
 running label of `triton 3.8.0`. Measured 2026-09-19: **all 945 certified Apple
@@ -13,8 +13,8 @@ entries were refused**, every shape swept at runtime, and the log said the
 settings "were certified under triton 3.8.0 mps and this engine runs
 triton 3.8.0".
 
-The name the certifier writes is the TRITON TARGET's backend — `mps` under
-triton-ext, `metal` under the archived fork, `cuda` on the rack — and NOT the
+The name the certifier writes is the TRITON TARGET's backend - `mps` under
+triton-ext, `metal` under the archived fork, `cuda` on the rack - and NOT the
 engine's own name for the backend, which is `metal` here either way.
 `autotune_certify._current_backend()` documents that divergence at length; this
 test pins the generator label to the target, which is the half the stamp records.
@@ -56,7 +56,7 @@ def test_the_running_label_names_the_triton_target_backend():
 
 
 def test_the_running_label_round_trips_through_proof_backend():
-    """Reader and writer must agree, which is the whole contract — and the
+    """Reader and writer must agree, which is the whole contract - and the
     version they agree on is the DISTRIBUTION's, which carries the pin. The
     identity is now three parts (version, name, and an out-of-tree backend's
     hash), so the round-trip is built from the door, not a hand-made {triton,
@@ -79,7 +79,7 @@ def test_the_running_label_round_trips_through_proof_backend():
 def test_the_label_sees_a_pin_move_when_the_metadata_does():
     """5a495ee2 -> 4a15f415 left `__version__` at a bare 3.8.0 on BOTH pins,
     so a label built from it served 964 entries to a compiler that had moved
-    114 commits — measured 2026-09-20, and the gate never knew. The
+    114 commits - measured 2026-09-20, and the gate never knew. The
     distribution version (`3.8.0+git<pin>`) is the identity that moves."""
     _target_or_skip()
     import importlib.metadata as md
@@ -89,7 +89,7 @@ def test_the_label_sees_a_pin_move_when_the_metadata_does():
     except md.PackageNotFoundError:
         pytest.skip("no distribution metadata for triton on this install")
     if ver == str(triton.__version__):
-        pytest.skip("this install's metadata adds nothing over __version__ — "
+        pytest.skip("this install's metadata adds nothing over __version__ - "
                     "the label cannot be finer than its sources")
     gen = running_generator()
     assert ver in gen, (

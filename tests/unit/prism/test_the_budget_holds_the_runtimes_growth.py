@@ -49,7 +49,7 @@ def _vendor_growth(monkeypatch, growth):
 
 def test_the_whole_rung_is_one_components_only_where_the_growth_is_measured(monkeypatch):
     """Under Triton a component held whole may take the whole rung where the budget holds the runtime's measured growth;
-    where the growth is not measured the whole-component fraction stands — dropped there, the margin it held would be
+    where the growth is not measured the whole-component fraction stands - dropped there, the margin it held would be
     priced by nothing (the doctrine review of 2026-10-28). The compiled engine keeps the fraction."""
     for growth, mode, whole in ((900, "triton", True), (None, "triton", False), (900, "compiled", False)):
         _vendor_growth(monkeypatch, growth)

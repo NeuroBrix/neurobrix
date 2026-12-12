@@ -2,8 +2,8 @@
 
 copy.deepcopy dispatched per object: 13.0 s per copy of Qwen3-30B-A3B's graph (115 419 ops, 140 480 tensors), two
 copies per plan, on one core; graph_copy makes the same copy in 7.1 s (2026-10-30). The copy must stay exact and
-independent — a plan-time rewrite leaking into the container's graph is the defect normalize_for_branch exists to
-prevent — and a graph holding anything but plain data is refused, never copied some other way.
+independent - a plan-time rewrite leaking into the container's graph is the defect normalize_for_branch exists to
+prevent - and a graph holding anything but plain data is refused, never copied some other way.
 
 What would this file do if the copy shared an entry with its source, or lost a type? The independence and equality
 checks fail; if a non-data value were copied silently, the refusal check fails."""

@@ -1,6 +1,6 @@
 """The layer partitioner sizes activations at the REQUEST, with the profiler's own resolver.
 
-It read each tensor's `shape` — the BUILD's — so every layer_streaming segment was cut for the build, not
+It read each tensor's `shape` - the BUILD's - so every layer_streaming segment was cut for the build, not
 the run: SANA-Video's VAE (input [1,128,9,14,22] built, 21x64x160 at a 1280x512 request) was declined as
 "fits in ONE segment" when its activations at the request peak at 78 080 MB (measured with --explain-plan
 on 16 GB, 2026-09-27). The profiler already resolved `symbolic_shape` at the request: the same bug
@@ -27,7 +27,7 @@ def test_the_build_is_what_it_sizes_without_a_request():
 
 
 def test_the_request_is_what_it_sizes_with_one():
-    # 100 x 100 at the request, at the width the runtime EXECUTES each activation at — the widths the plan
+    # 100 x 100 at the request, at the width the runtime EXECUTES each activation at - the widths the plan
     # prices it with (pytorch/prism/runtime_widths, given by the solver). Since the estimator (2026-09-28) an
     # fp32 activation the engine keeps in fp32 costs 4 bytes, not the compute dtype's 2: the partition cuts
     # at what the plan pays, in both directions.

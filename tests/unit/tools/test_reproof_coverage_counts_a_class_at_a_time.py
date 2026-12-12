@@ -12,7 +12,7 @@ Two readings this file pins, because the first version of the tool got both wron
 * an entry whose PRIMARY is re-proven and whose 32 GB variant is not is **partly** done. Counting
   the union called it done and hid half the work; counting it behind would hide the half that is
   finished. Measured on the live directory, that distinction moved the headline from "63 % done"
-  to "0.8 % fully done, 6 075 partly" — and the second is what is true, because the 32 GB half of
+  to "0.8 % fully done, 6 075 partly" - and the second is what is true, because the 32 GB half of
   a two-tree pass lives in a side tree until it is merged.
 * therefore the number worth reading is PER CLASS: 16g at 72.6 % in the main tree while 32g sits
   at 0 % there and 33.8 % in its own.
@@ -68,7 +68,7 @@ def test_nothing_re_proven_is_behind_and_no_proof_at_all_is_unproven(tmp_path):
 
 
 def test_a_proof_naming_no_memory_size_is_its_own_class_and_not_silently_counted(tmp_path):
-    """The legacy unknown-card proofs — 1 168 of them in the live directory — serve no card until
+    """The legacy unknown-card proofs - 1 168 of them in the live directory - serve no card until
     re-proven. Folding them into a real class would overstate that class's coverage."""
     root = _dir(tmp_path, {"a": {"proof": _proof("3.8.0")}})
     rec = C.coverage(root, "3.8.0")

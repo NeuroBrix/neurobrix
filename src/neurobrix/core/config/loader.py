@@ -55,7 +55,7 @@ def get_family_config(family: str) -> Dict[str, Any]:
 @lru_cache(maxsize=1)
 def get_precision_calibration_policy() -> Dict[str, Any]:
     """Load config/precision_calibration.yml (the DtypeEngine fp32-island
-    policy: headroom, reference path). ZERO FALLBACK: a missing file raises —
+    policy: headroom, reference path). ZERO FALLBACK: a missing file raises -
     the engine never guesses how much margin an fp16 store needs."""
     config_path = CONFIG_ROOT / "precision_calibration.yml"
     if not config_path.exists():
@@ -116,9 +116,9 @@ def vendor_profile_for_device(vendor: str, architecture: Optional[str], compute_
 
 
 def _vendor_file_for_device(vendor: str, compute_capability: Optional[str], model: Optional[str]):
-    """(stem, path) of the vendor file describing one device by its capability or model arch string — the exact match
+    """(stem, path) of the vendor file describing one device by its capability or model arch string - the exact match
     first (the capability its file declares, else the file the arch string names: `apple_m4_pro.yml` for
-    `apple-m4-pro`), else the family's — or None. Matched on the parse alone: naming a device's file resolves no key
+    `apple-m4-pro`), else the family's - or None. Matched on the parse alone: naming a device's file resolves no key
     (the prism loaders name the files of a profile's devices before any branch's facts are in force). The PyTorch side
     reads the engine's half alone, which declares no capability (`_parsed_vendor_file`): its device is matched by the
     name of its file, else by its architecture (`vendor_config_for_device`)."""
@@ -130,7 +130,7 @@ def _vendor_file_for_device(vendor: str, compute_capability: Optional[str], mode
         for path in sorted((CONFIG_ROOT / "vendors" / vendor).glob("*.yml")):
             try:
                 cfg = _parsed_vendor_file(str(path), side)   # parsed once per process and side, never edited
-            except Exception:  # noqa: BLE001 — an unreadable vendor file is not this device's
+            except Exception:  # noqa: BLE001 - an unreadable vendor file is not this device's
                 continue
             declared = str(cfg.get("compute_capability", "")).strip().lower()
             if (declared and (declared == wanted or declared == by_model)) or path.stem.replace("_", "-") == by_model:
@@ -181,7 +181,7 @@ def get_vendor_config(vendor: str, architecture: str, *, side: Optional[str] = N
 
     Raises:
         UnsupportedArchitectureError: when no profile describes this GPU. The
-            refusal is deliberate — guessing block sizes and memory limits for
+            refusal is deliberate - guessing block sizes and memory limits for
             an unknown architecture produces wrong results rather than an
             error. But it must SAY that, which is what this message is for:
             hardware detection can name architectures no profile covers
@@ -207,7 +207,7 @@ def get_vendor_config(vendor: str, architecture: str, *, side: Optional[str] = N
 def vendor_file(path) -> Dict[str, Any]:
     """The device a vendor file describes as this process's branch reads it: the engine's file at `path`, merged with
     the library's half of the same device (nbxtensor/backend/devices) on the Triton side (`_parsed_vendor_file`),
-    resolved — what a reader of `config/vendors/<vendor>/<name>.yml` means (a copy)."""
+    resolved - what a reader of `config/vendors/<vendor>/<name>.yml` means (a copy)."""
     return copy.deepcopy(_vendor_file_in_force(str(path)))
 
 
@@ -246,7 +246,7 @@ def _facts_twin():
     """The hardware-facts module of the branch this process runs: `neurobrix.pytorch.prism.hardware_facts` (facts read
     with torch) or `neurobrix.triton.prism.hardware_facts` (facts read by the library). One rule, once per branch (red
     line 8); the PyTorch branch never reaches the library's reader (red line 34). The branch door's chosen side; in a
-    process that chose none (a tool, a census), the twin its prism loader declared the facts to — the door's default
+    process that chose none (a tool, a census), the twin its prism loader declared the facts to - the door's default
     would guess a side, and import it, on the profile path of the other (`declare_facts`)."""
     from neurobrix import branch_door
     if branch_door.chosen() is None and _DECLARED_TO[0] is not None:
@@ -257,7 +257,7 @@ def _facts_twin():
 def _side() -> str:
     """The side whose half of a vendor file this process reads: the branch door's choice, else in a process that chose
     none, the side of the prism loader that declared its profile (`declare_facts`). "pytorch" reads the engine's half
-    alone (red line 34), "triton" the device whole. Neither said: refused by name — a process never reads a vendor
+    alone (red line 34), "triton" the device whole. Neither said: refused by name - a process never reads a vendor
     file on a side it did not choose (a Triton tool chooses `branch_door.choose("triton")` first)."""
     from neurobrix import branch_door
     if branch_door.chosen() is not None:
@@ -297,7 +297,7 @@ _ABSENT = object()
 
 
 def vendor_param(vendor: str, architecture: str, section: str, key: str, default):
-    """One `<section>.<key>` value of a vendor file, without copying the file — the per-op readers' entry
+    """One `<section>.<key>` value of a vendor file, without copying the file - the per-op readers' entry
     (kernels/wrappers._arch_param). `default` when the section or the key is absent; a mapping or list value comes
     back as a copy. Raises like `get_vendor_config` when no file describes the architecture."""
     path = CONFIG_ROOT / "vendors" / vendor / f"{architecture}.yml"

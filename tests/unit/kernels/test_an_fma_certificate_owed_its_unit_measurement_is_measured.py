@@ -1,13 +1,13 @@
 """An `mm` / `addmm` certificate made before the matrix unit was a candidate (1.8) is owed the unit's measurement, and
-a pass that fills what is missing measures it beside the stored configuration — never a re-sweep, never skipped.
+a pass that fills what is missing measures it beside the stored configuration - never a re-sweep, never skipped.
 
 Until 1.8 a GEMM the unit could take had no key and ran on the unit by threshold; 1.8 gave it back its FMA key, whose
 certificate chooses the route. The store still held FMA certificates of those keys from before the unit route (never
 discarded, as the owner orders), with no unit measurement: `--only-missing` counted them served, and the runtime would
 have served the FMA kernel where the unit ran 2-3x faster (2026-11-04: ~880 keys a class, reached by 41 models).
 
-What these tests would do if the code were wrong: the owed entry skipped as covered — `certify_key` never called (red
-at the first loop case); re-swept instead of measured beside its configuration — called without `only_config` (red
+What these tests would do if the code were wrong: the owed entry skipped as covered - `certify_key` never called (red
+at the first loop case); re-swept instead of measured beside its configuration - called without `only_config` (red
 at the same case); an entry that holds its unit measurement, or a key below the unit's smallest tile, drawn again
 (red at the counts)."""
 from __future__ import annotations

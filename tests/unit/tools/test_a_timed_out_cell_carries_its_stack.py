@@ -2,7 +2,7 @@
 
 The post-fix matrix of 2026-09-27 came back with seven TIMEOUT rows whose only evidence
 was the last line of output ("[Triton] 180 constant(s) bound in fp32 once", "'lm_head':
-loading 1 weights") — a line printed minutes before the kill, which names no cause. A
+loading 1 weights") - a line printed minutes before the kill, which names no cause. A
 stack read by hand needs the cell alive, so every TIMEOUT cost a live re-run. The stack
 is now taken by the tool itself, in the window where the group is still alive, and the
 row names the frames.
@@ -42,7 +42,7 @@ def test_before_kill_runs_while_the_group_is_alive(tmp_path):
         rc = Z.run_group([sys.executable, "-c", "import time; time.sleep(60)"], dict(os.environ), fh, 2,
                          before_kill=before_kill)
     assert rc == -9
-    assert seen.get("alive"), "the hook ran after the group was gone — nothing left to read"
+    assert seen.get("alive"), "the hook ran after the group was gone - nothing left to read"
 
 
 def test_the_stack_section_is_never_empty(tmp_path, monkeypatch):
@@ -71,7 +71,7 @@ def test_a_parsed_stack_names_the_engine_frames_innermost_first(tmp_path):
     assert R.stack_at_timeout(log) == ["_launch (neurobrix/kernels/ops/matmul.py:812)",
                                        "run (neurobrix/triton/sequence.py:2201)"]
     assert R.last_stage(log)["last_line"] == "[Triton] 180 constant(s) bound in fp32 once", (
-        "the stack section is not the cell's output — the last line is read above it")
+        "the stack section is not the cell's output - the last line is read above it")
 
 
 @pytest.mark.skipif(subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode != 0,

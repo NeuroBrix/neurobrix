@@ -64,7 +64,7 @@ class FlowContext:
     # so cleanup() preserves weights in VRAM. Set by serving layer for warm strategies.
     persistent_mode: bool = False
 
-    # Primary device string — ALWAYS derived from Prism allocation (executor.py:_get_primary_device)
+    # Primary device string - ALWAYS derived from Prism allocation (executor.py:_get_primary_device)
     primary_device: str = ""
 
     # Resolution binning (`resolution.resolution_binning.BinnedRequest`): set when the request
@@ -85,23 +85,23 @@ class FlowContext:
     speculative: str = "none"
 
     def compute_dtype(self) -> 'Any':
-        """Prism-RESOLVED compute dtype for flow-level tensor synthesis, as a torch.dtype — the
+        """Prism-RESOLVED compute dtype for flow-level tensor synthesis, as a torch.dtype - the
         compiled side's reading of `resolve_compute_dtype` (the one resolution, below)."""
         return branch_door.module("core", "dtype.config", mode="compiled").get_torch_dtype(resolve_compute_dtype(self))
 
 
 def resolve_compute_dtype(ctx) -> str:
     """Prism-RESOLVED compute dtype for flow-level tensor synthesis, as a STRING ("float16" / "bfloat16" /
-    "float32") — both branches read it: the Triton flows as is (no torch.dtype crosses into triton/, R33), the
+    "float32") - both branches read it: the Triton flows as is (no torch.dtype crosses into triton/, R33), the
     compiled ones through `FlowContext.compute_dtype`. The Prism plan is the authority for the dtype that actually
     executes; the manifest carries the pre-Prism vendor declaration and is only a last-resort fallback when no plan
-    is attached (degraded/isolation contexts) — flow handlers that read `manifest["dtype"]` directly could diverge
+    is attached (degraded/isolation contexts) - flow handlers that read `manifest["dtype"]` directly could diverge
     from the allocation the DtypeEngine runs under (a bf16 manifest resolved to fp32 on non-bf16 hardware).
 
     Resolution order:
-      1. the first allocation carrying a dtype — the model-wide answer (single-dtype plans agree);
-      2. `plan.target_dtype` — the plan-wide resolved dtype;
-      3. `manifest["dtype"]` — no plan attached.
+      1. the first allocation carrying a dtype - the model-wide answer (single-dtype plans agree);
+      2. `plan.target_dtype` - the plan-wide resolved dtype;
+      3. `manifest["dtype"]` - no plan attached.
     """
     plan = getattr(ctx, "plan", None)
     if plan is not None:
@@ -254,12 +254,12 @@ def _autoregressive_phases(flow: Dict[str, Any], engine: Optional[str] = None,
     #   * the language model, its head, its token embedding and its aligner are loaded for the whole
     #     decode (`_create_session`, `_create_strategy`), with the KV cache;
     #   * triton/flow/autoregressive.py `execute` then releases the language model's weights
-    #     (`session.cleanup()` -> `executor.cleanup()`) BEFORE `process_output` loads the decoder — two
+    #     (`session.cleanup()` -> `executor.cleanup()`) BEFORE `process_output` loads the decoder - two
     #     phases, on the FIRST request of a process. The handler never unloads the decoder, the head,
     #     the embedding or the aligner (`_unload_non_lm_weights` is not called there), so from the
     #     second request of a session they are loaded during the decode: a SERVED plan has one phase;
     #   * core/flow/autoregressive.py `execute` runs `process_output` (which loads the decoder) with
-    #     the language model and its cache still loaded, and unloads after — one phase.
+    #     the language model and its cache still loaded, and unloads after - one phase.
     # THE CACHE IS IN NO PHASE: `session.cleanup()` resets it and keeps its buffers
     # (triton/kv_cache.py `clear`: dropping them would invalidate every recorded replay plan), memoised
     # on the executor. Whoever prices a phase adds the cache to it, whether or not the phase holds the
@@ -286,20 +286,20 @@ def _vlm_phases(flow: Dict[str, Any], engine: Optional[str] = None, served: bool
     # (the legacy splice, the staged splice, the M-RoPE masked splice), run every modality tower and
     # every projection ONCE, before the language model, and unload it right after
     # (`_unload_component_weights`; the compiled engine then `release_flow_memory`) unless the
-    # session is persistent — which
+    # session is persistent - which
     # only an EAGER served plan is (serving/engine.py `_warm_serving`), and an eager plan reads no
     # phases (Prism keeps the sum where nothing loads on demand). Each tower and projection is
     # therefore alone. The language model and its head decode together (register 104: their pair is
     # what the decode holds). The generative-speech leg loads its talker groups beside the
     # still-loaded model (the CFM leg unloads the model after it) or right after releasing it (the
-    # deepstack leg): one phase holds the model, its head and every speech component — the bound for
+    # deepstack leg): one phase holds the model, its head and every speech component - the bound for
     # both legs. A request that runs no leg never loads a speech component (`_vlm_unloaded`), and
     # Prism prices none of them for it. NEITHER ENGINE EVER UNLOADS THE HEAD OR A SPEECH
     # COMPONENT: `_compute_logits` loads the head and nothing releases it, and the speech legs
     # (speech.py, speech_cfm.py, both engines) unload only the model. A single run ends there; a
     # SERVED session that loads on demand is not persistent, so from its second request every tower
     # and projection loads beside the head and the speech components left loaded by the request
-    # before — a served plan's tower phases hold them too. A component no key names is in no phase:
+    # before - a served plan's tower phases hold them too. A component no key names is in no phase:
     # Prism holds it concurrent with every other.
     vlm = flow.get("vlm") or {}
     lm = vlm.get("lm_component")
@@ -315,7 +315,7 @@ def _vlm_phases(flow: Dict[str, Any], engine: Optional[str] = None, served: bool
 
 
 #: The request mode whose output is speech (the multimodal family's `modes.supported`): the only mode
-#: on which the VLM handlers of both engines run their generative-speech leg — `requests_speech`, read
+#: on which the VLM handlers of both engines run their generative-speech leg - `requests_speech`, read
 #: by the handlers' gates and by Prism alike, one statement of the rule.
 SPEECH_MODE = "audio"
 
@@ -396,7 +396,7 @@ def _autoregressive_unloaded(flow: Dict[str, Any], mode: Optional[str], served: 
                             inputs: Optional[frozenset] = None) -> set:
     # An autoregressive decode (`autoregressive_image` or `autoregressive_text`): both engines' handlers load, on
     # demand, only the components its `generation` block names (plus `codec.decoder` when a text-audio codec is in the
-    # container) — in core/flow/autoregressive.py and triton/flow/autoregressive.py alike, whatever the mode and on
+    # container) - in core/flow/autoregressive.py and triton/flow/autoregressive.py alike, whatever the mode and on
     # every request of a session. Any other component in `flow.order` (e.g. a VLM vision tower / projector carried by
     # an autoregressive_text container such as Devstral-Small-2-24B or Qwen3.8-27B, or an understanding tower in
     # Janus-Pro-7B) is never loaded. A block that leaves any required component unnamed declares nothing.
@@ -418,7 +418,7 @@ def _autoregressive_unloaded(flow: Dict[str, Any], mode: Optional[str], served: 
 
 
 #: flow type -> the components a request of a given mode NEVER loads, for a single request or a
-#: served session. Prism prices none of them — not in a phase, not beside a streamed component, not in
+#: served session. Prism prices none of them - not in a phase, not beside a streamed component, not in
 #: a sum. A flow type not here declares nothing: every component may be loaded.
 UNLOADED_BY_REQUEST = {
     "vlm": _vlm_unloaded,
@@ -440,8 +440,8 @@ def unloaded_by_request(topology: Dict[str, Any], mode: Optional[str] = None, se
 #: flow, for an engine ("compiled" or "triton"; the two handlers of a flow need not release at the same
 #: point) and for a single request or a served session (what a handler leaves loaded when a request
 #: ends is loaded during the next). Torch-free: Prism reads it to know what sits beside a component it
-#: streams and what a plan that loads on demand holds at once. A flow type not here — or a flow whose
-#: function returns None — declares no phases, and any of its components may be co-resident with any
+#: streams and what a plan that loads on demand holds at once. A flow type not here - or a flow whose
+#: function returns None - declares no phases, and any of its components may be co-resident with any
 #: other.
 RESIDENT_PHASES = {
     "iterative_process": _iterative_phases,
@@ -469,7 +469,7 @@ def _autoregressive_saved(flow: Dict[str, Any]) -> Optional[set]:
 
 def holds_every_component(topology: Dict[str, Any], engine: Optional[str], components) -> bool:
     """True when a served session of this flow holds every one of `components` loaded together during a request: the
-    flow declares no phases (each component is held beside every other — what Prism prices then, the SUM), or one of
+    flow declares no phases (each component is held beside every other - what Prism prices then, the SUM), or one of
     its served phases names them all. A daemon whose plan holds them together releases nothing between requests that
     the next one does not load again: it serves warm (serving/engine.py)."""
     phases = resident_together(topology, engine, served=True)

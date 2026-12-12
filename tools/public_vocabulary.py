@@ -2,11 +2,11 @@
 
 The owner's rule (2026-11-11): public text speaks of "building containers" and "the container builder"; it never
 names the private build tool and never uses its verb. This check reads every tracked Markdown page and is red on
-those words — and every other tracked file of the documentation (the registers kept as data). It is a step of
+those words - and every other tracked file of the documentation (the registers kept as data). It is a step of
 the release checklist (docs/reference/RELEASING.md) and a unit test.
 
 An occurrence is accepted only inside a text the allow-list names (`tools/public_vocabulary.allow.tsv`: path or `*`,
-the exact text, the reason) — the real name of a tracked file, kept until the file is renamed. The list only shrinks.
+the exact text, the reason) - the real name of a tracked file, kept until the file is renamed. The list only shrinks.
 
 Usage: python tools/public_vocabulary.py            every occurrence, file:line, exit 1 when there is one
        python tools/public_vocabulary.py --count    occurrences per page
@@ -34,7 +34,7 @@ def allowed(allow_path: Path = ALLOW) -> list:
             continue
         cols = line.split("\t")
         if len(cols) != 3 or not all(c.strip() for c in cols):
-            raise ValueError(f"{allow_path.name}:{n}: a line is path<TAB>exact text<TAB>reason — got {line!r}")
+            raise ValueError(f"{allow_path.name}:{n}: a line is path<TAB>exact text<TAB>reason - got {line!r}")
         pairs.append((cols[0], cols[1]))
     return pairs
 

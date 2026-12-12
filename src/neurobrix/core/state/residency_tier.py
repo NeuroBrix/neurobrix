@@ -5,25 +5,25 @@ hardware profile's declared topology (`interconnect` vs `pcie_fallback`, plus
 multi-node `node_links`), VRAM budgets, and host RAM budget (`host_measured` /
 `cpu.ram_mb`), this module emits a pure, torch-free `ResidencyPlan`:
 
-1. `vram_resident`     — weights + active KV fit eagerly in assigned GPU VRAM.
-2. `remote_vram_spill` — local card overflows, multi-GPU peers share a fast
+1. `vram_resident`     - weights + active KV fit eagerly in assigned GPU VRAM.
+2. `remote_vram_spill` - local card overflows, multi-GPU peers share a fast
                          interconnect (>= peer spill threshold derived from
                          `pcie_fallback`, e.g. NVLink/xGMI >= 100 GB/s), and
                          peer VRAM can absorb the overflow.
-3. `host_pinned`       — weights exceed usable VRAM (or peer spill is disabled
+3. `host_pinned`       - weights exceed usable VRAM (or peer spill is disabled
                          on PCIe-only / single-GPU) but fit within the host
                          pinned RAM budget; async prefetch double-buffering is
                          enabled (`prefetch_depth >= 1`).
-4. `disk_stream`       — neither VRAM nor host RAM budget suffices; serving
+4. `disk_stream`       - neither VRAM nor host RAM budget suffices; serving
                          releases cold request buffers after each request.
 
 Between the last two, `host_partial`: the host budget holds only part of a
-streamed plan — the pieces Prism holds in host RAM between runs
-(`plan.layer_stream_host_held`, `layer_partition.hold_on_host`) — and the disk
+streamed plan - the pieces Prism holds in host RAM between runs
+(`plan.layer_stream_host_held`, `layer_partition.hold_on_host`) - and the disk
 serves the rest. A plan without such pieces never gets it. Its card part is
 served as `disk_stream`'s (cold: not in `WARM_RESIDENCY_TIERS`, the serving
 daemon's warm rule unchanged); the pieces it holds in host RAM are kept by
-their own rule — across requests in a daemon, until the model's unload, the
+their own rule - across requests in a daemon, until the model's unload, the
 daemon's stop or a re-plan (`RuntimeExecutor.keep_host_tier`).
 
 Pure Python standard library only (zero Torch, zero NumPy, zero model-name

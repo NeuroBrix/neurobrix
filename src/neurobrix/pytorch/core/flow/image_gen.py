@@ -1,4 +1,4 @@
-"""Generative-image leg (P-OMNI-GEN model 2/3) — compiled engine.
+"""Generative-image leg (P-OMNI-GEN model 2/3) - compiled engine.
 
 Runs INSTEAD of the vlm text decode when the request asks --mode image
 and the container declares topology.flow.image_gen (the registry-
@@ -9,7 +9,7 @@ mirrors the vendor pipeline op-for-op:
   [start, patch x s^2, end] (scales from the contract; gen_mask marks
   patch positions)
     -> words embeds + QUERY-TOKEN CONSTANTS spliced at the gen
-       positions (runtime/image_gen_constants.safetensors — static
+       positions (runtime/image_gen_constants.safetensors - static
        learned tensors, an .nbx constant per the conds.pt precedent)
     -> LM ENCODER pass (no AR decode; M-RoPE positions; principal
        hidden out)
@@ -23,7 +23,7 @@ mirrors the vendor pipeline op-for-op:
     -> image_vae decode leg -> resolved["global.output_image"]
        (the CLI writes the PNG; the flow never writes files)
 
-Every quantity is read from topology.flow.image_gen / pkg.defaults —
+Every quantity is read from topology.flow.image_gen / pkg.defaults -
 no model names, no literals (ZERO FALLBACK on missing contract keys).
 The RNG is the generation.seed chain (CLI global.seed override >
 defaults.seed > raise), driving latent init deterministically.
@@ -41,7 +41,7 @@ class ImageGenLeg(FlowLeg):
 
     def _load_query_tokens(self) -> Dict[str, torch.Tensor]:
         """Load the query-token constants from the container asset
-        (runtime/image_gen_constants.safetensors — the conds.pt loading
+        (runtime/image_gen_constants.safetensors - the conds.pt loading
         precedent). Keys: <prefix>.{s}x{s}."""
         from pathlib import Path
         from safetensors import safe_open
@@ -52,7 +52,7 @@ class ImageGenLeg(FlowLeg):
         if not asset.exists():
             raise RuntimeError(
                 "ZERO FALLBACK: runtime/image_gen_constants.safetensors "
-                "absent from the container — rebuild with the image_gen "
+                "absent from the container - rebuild with the image_gen "
                 "contract (query-token constants).")
         out: Dict[str, torch.Tensor] = {}
         with safe_open(str(asset), framework="pt", device="cpu") as f:
@@ -86,12 +86,12 @@ class ImageGenLeg(FlowLeg):
         height = int(self.resolved.get("global.height") or require(ig, "height", "geometry"))
         width = int(self.resolved.get("global.width") or require(ig, "width", "geometry"))
         # Registry-driven seed (generation.seed → defaults.json);
-        # CLI global.seed overrides. `is None` checks — seed 0 legal.
+        # CLI global.seed overrides. `is None` checks - seed 0 legal.
         seed_v = self.resolved.get("global.seed")
         if seed_v is None:
             seed_v = self.ctx.pkg.defaults.get("seed")
         if seed_v is None:
-            raise RuntimeError("ZERO FALLBACK: no RNG seed — the build must emit generation.seed into defaults.json; re-import a current build or pass --set global.seed.")
+            raise RuntimeError("ZERO FALLBACK: no RNG seed - the build must emit generation.seed into defaults.json; re-import a current build or pass --set global.seed.")
         return c_conn, c_den, c_vae, sched_c, ts_scale, vae_scale, lat_ch, vae_scaling, vae_shift, steps, gscale, height, width, int(seed_v)
 
     def _denoise_image_latents(self, c_den, sched_c, ts_scale, vae_scale, lat_ch, cond, steps, gscale, height, width, seed, device, dtype):
@@ -102,13 +102,13 @@ class ImageGenLeg(FlowLeg):
         scheduler = SchedulerFactory.create({"_class_name": str(require(sched_c, "type", "scheduler contract")), **{k: v for k, v in sched_c.items() if k != "type"}})
         # Latent init through the SHARED seeded frontier (R30): both
         # engines consume the same CPU fp32 array, so they start from
-        # bit-identical noise — RNG provenance can never explain a
+        # bit-identical noise - RNG provenance can never explain a
         # cross-engine divergence.
         latents = torch.from_numpy(seeded_gaussian(seed, (1, lat_ch, height // vae_scale, width // vae_scale))).to(device=device, dtype=dtype)
         scheduler.set_timesteps(steps, device=device)
         if scheduler.timesteps is None:
             raise RuntimeError("ZERO FALLBACK: scheduler produced no timesteps.")
-        # F1 step cache (drift tier, opt-in) — the shared brick, same
+        # F1 step cache (drift tier, opt-in) - the shared brick, same
         # config channels as the diffusion flow (registry step_cache /
         # --set global.step_cache_* / NBX_STEP_CACHE_*). The signal is
         # observed on the post-guidance prediction; a skip reuses it
@@ -145,7 +145,7 @@ class ImageGenLeg(FlowLeg):
         # ── 1. connector → prompt embeds ─────────────────────────────
         # The condition ENCODER pass lives in the vlm splice branch
         # (the gen spans + query-token constants ride the six-input
-        # splice contract; the graph splices them) — the leg receives
+        # splice contract; the graph splices them) - the leg receives
         # the LAST scale's gen hiddens ready for the bridge.
         gen_hidden = state["gen_hidden"]  # [1, s², H]
         prompt_embeds = self._run(c_conn, hidden_states=gen_hidden)

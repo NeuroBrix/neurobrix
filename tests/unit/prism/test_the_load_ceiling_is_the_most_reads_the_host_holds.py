@@ -1,4 +1,4 @@
-"""The weight reader's ceiling is a plan figure: the profile's threads, or fewer — the most reads in flight whose host
+"""The weight reader's ceiling is a plan figure: the profile's threads, or fewer - the most reads in flight whose host
 price still fits the host's fact (`load_ceiling.ceiling`, the launch-time cure 2026-11-19). It replaces the count a
 profile kept from a trial ahead of the load: the price is the loader's own (`host_footprint` at k reads), the bound the
 profile's installed RAM less the system's measured share, or a unified device's pool and the door's free memory.

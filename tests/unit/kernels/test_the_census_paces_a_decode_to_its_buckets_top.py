@@ -12,7 +12,7 @@ The probe runs behind the census door in a subprocess, bound to the Volta profil
 census tool binds it (the ladder is the profile's: exact to 64, 16 to 256, 32 to 1 024, 128 to
 8 192). Shapes: 64 is the last exact length (the next, 65, keys at 80: 15 to skip); 255 sits
 one under the top 256 (0); 256's successor keys at 288 under the 32-step (31); 1 024's at
-1 152 under the 128-step (127) — one length per ladder step, so a wrong step size at any rung
+1 152 under the 128-step (127) - one length per ladder step, so a wrong step size at any rung
 fails its own case.
 """
 from __future__ import annotations

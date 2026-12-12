@@ -1,5 +1,5 @@
 """
-VLMEngine — Vision-Conditioned LLM Flow (image+text → text)
+VLMEngine - Vision-Conditioned LLM Flow (image+text → text)
 
 Handles models where an image is patch-encoded and fed as embeddings to an
 autoregressive LLM decoder alongside text: GLM-4.1V, Qwen-VL lineage.
@@ -23,14 +23,14 @@ t×h×w (grid_thw with h,w divided by spatial_merge_size) gets
 t/h/w meshgrid indices + the running offset; each following segment
 starts at max(previous positions) + 1.
 
-Second contract handled by the same engine — the STAGED-SPLICE chain
+Second contract handled by the same engine - the STAGED-SPLICE chain
 (MiniCPM-o class), detected data-driven from the vision graph's declared
 inputs (input::all_pixel_values): vision tower → projection component →
 LM whose modality splice is IN-GRAPH (bool-mask masked_scatter over
 placeholder-token runs), with plain 1-D positions (no M-RoPE). See
 _execute_staged_splice.
 
-ZERO SEMANTIC: no model-name knowledge — everything reads topology.flow.vlm.
+ZERO SEMANTIC: no model-name knowledge - everything reads topology.flow.vlm.
 ZERO FALLBACK: missing schema fields raise.
 """
 
@@ -83,7 +83,7 @@ def _joined_tap(rows, cat):
     if not rows:
         raise RuntimeError(
             "ZERO FALLBACK: the LM graph exposes no hidden_tap "
-            "output — rebuild the container with the speech contract (R15 "
+            "output - rebuild the container with the speech contract (R15 "
             "registry-driven tap).")
     return rows.joined(cat)
 
@@ -129,7 +129,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # graph splices modality embeds IN-GRAPH via bool-mask
         # masked_scatter. The omni contract (vision graph fed
         # hidden_states + grid_thw) keeps the legacy path below
-        # bit-for-bit — its graphs never declare all_pixel_values.
+        # bit-for-bit - its graphs never declare all_pixel_values.
         _vis_exec = self.ctx.executors.get(vision_name) if vision_name else None
         _vis_tensors = (getattr(_vis_exec, "_dag", None) or {}).get(
             "tensors", {})
@@ -138,8 +138,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
         # ── M-RoPE masked-splice contract detection (data-driven) ──
         # A bailingmm-class LM graph declares TWO modality pairs as
-        # inputs — image_pos_masks/image_embeds AND
-        # audio_pos_masks/audio_embeds — plus rank-3 M-RoPE
+        # inputs - image_pos_masks/image_embeds AND
+        # audio_pos_masks/audio_embeds - plus rank-3 M-RoPE
         # position_ids: both the placeholder splice (masked_scatter) and
         # the per-modality MoE router gating live IN-GRAPH, and the flow
         # only supplies the four tensors. Discriminator = the declared
@@ -180,7 +180,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         has_video = pixel_values_videos is not None
         if has_image and has_video:
             raise RuntimeError(
-                "ZERO FALLBACK: one visual modality per request — provide "
+                "ZERO FALLBACK: one visual modality per request - provide "
                 "--input-image or --input-video, not both.")
         if has_image and grid_thw is None:
             raise RuntimeError(
@@ -193,20 +193,20 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         has_visual = has_image or has_video
         # Text-only→speech form (deepstack class): a --mode audio
         # request on a build declaring the generative-speech contract
-        # needs NO modality INPUT — the LM runs the empty-stub
+        # needs NO modality INPUT - the LM runs the empty-stub
         # deepstack form (all-False mask + zero-length embeds, exactly
         # the audio-request stubs below) and the speech leg consumes
         # the generated ids + hidden tap as usual. The splice class has
         # carried its inert-stub text form since v3; this closes the
         # same gap for deepstack (2026-08-08 finding: text-only
-        # prompt→speech had NO path — vlm refused the missing modality
+        # prompt→speech had NO path - vlm refused the missing modality
         # while the AR flow has no speech leg).
         # The same form serves a plain text request (the LM alone over
         # the chat-templated prompt): shared_steps.VLMSteps.
         text_only = self._text_only_request(has_visual, audio_path)
         if not has_visual and not text_only and not audio_name:
             raise RuntimeError(
-                "ZERO FALLBACK: this build declares no audio_component — "
+                "ZERO FALLBACK: this build declares no audio_component - "
                 "audio understanding needs a container built with the audio "
                 "tower.")
 
@@ -214,7 +214,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # A Qwen3-VL/omni-lineage LM graph declares visual_pos_masks +
         # deepstack_visual_embeds.N as inputs: the vision encoder's
         # multi-scale features are injected into the first N decoder
-        # layers via bool-mask indexing. Read the DAG input spec — no
+        # layers via bool-mask indexing. Read the DAG input spec - no
         # family/model branch (R15); GLM-class graphs (no such inputs)
         # keep the legacy path bit-for-bit.
         lm_exec = self.ctx.executors.get(lm_name)
@@ -227,23 +227,23 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         if has_deepstack and not ds_input_names:
             raise RuntimeError(
                 "ZERO FALLBACK: LM graph declares visual_pos_masks but no "
-                "deepstack_visual_embeds.N inputs — inconsistent container graph.")
+                "deepstack_visual_embeds.N inputs - inconsistent container graph.")
 
         deepstack_embeds: List[torch.Tensor] = []
         if text_only:
             # ── Step 2 (text-only→speech): no modality tower runs. The
             # LM sees the plain chat-templated prompt; the deepstack
             # injection rides the empty-stub form built in the decode
-            # loop below (all-False mask + zero-length embeds — the
+            # loop below (all-False mask + zero-length embeds - the
             # exact audio-request stubs). ──
-            _log.debug("   [vlm] text-only\u2192speech form engaged \u2014 "
+            _log.debug("   [vlm] text-only\u2192speech form engaged - "
                        "no modality input; deepstack rides the empty stubs")
             n_modal = 0
             modal_embeds = None
             span_token_id = None
             span_content_type = None
         elif has_visual:
-            # ── Step 2 (visual): vision encoder forward — the video path
+            # ── Step 2 (visual): vision encoder forward - the video path
             # rides the SAME tower with its own patch stream and grid
             # (temporal dim > 1); only the placeholder token and the
             # M-RoPE temporal scale differ downstream. ──
@@ -300,7 +300,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 if span_token_id is None:
                     raise RuntimeError(
                         "ZERO FALLBACK: topology.flow.vlm carries no "
-                        "video_token_id — video understanding needs it.")
+                        "video_token_id - video understanding needs it.")
                 span_content_type = "video"
         else:
             # ── Step 2 (audio): mel features → audio tower forward ──
@@ -336,7 +336,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             if _n_window is None:
                 raise RuntimeError(
                     "ZERO FALLBACK: audio_n_window missing from lm_config "
-                    "— the registry must map it for audio understanding.")
+                    "- the registry must map it for audio understanding.")
             _W = 2 * int(_n_window)
 
             def _aftercnn(x: int) -> int:
@@ -375,7 +375,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             if span_token_id is None:
                 raise RuntimeError(
                     "ZERO FALLBACK: topology.flow.vlm carries no "
-                    "audio_token_id — audio understanding needs it.")
+                    "audio_token_id - audio understanding needs it.")
             span_content_type = "audio"
 
         # ── Step 3: tokenize prompt around the modality span ──
@@ -398,7 +398,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         if max_tokens is None:
             raise RuntimeError("ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
-        # container > family file — core/module/sampling_contract.resolve_sampling).
+        # container > family file - core/module/sampling_contract.resolve_sampling).
         from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
         from neurobrix.core.module.sampling_contract import sampler_config
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (compiled)"))
@@ -416,7 +416,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         enforce_sampling_support(
             "vlm (compiled)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
 
-        # Declared-MoE fusion (mirror of the AR flow's setup — the Stage-1
+        # Declared-MoE fusion (mirror of the AR flow's setup - the Stage-1
         # wall-5 class: without it only the build-fired experts of a
         # 128-expert MoE run and the logits go near-uniform ⇒ degenerate
         # single-token repetition; proven again on the first vlm-path run).
@@ -427,10 +427,10 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             if _norm_topk is None:
                 raise RuntimeError(
                     "ZERO FALLBACK: norm_topk_prob missing from lm_config "
-                    "for MoE model — add moe.norm_topk_prob to the registry.")
+                    "for MoE model - add moe.norm_topk_prob to the registry.")
             lm_exec.set_moe_config(norm_topk_prob=_norm_topk)
         # The MoE is declared first: the load reads the graph that runs (an expert-files plan reads the routed
-        # experts off the FUSED graph — Qwen3-Omni on unified memory, 2026-10-14).
+        # experts off the FUSED graph - Qwen3-Omni on unified memory, 2026-10-14).
         self._ensure_weights_loaded(lm_name)
         embed_weight = self._get_embed_weight(lm_name)
         if embed_weight is None:
@@ -455,10 +455,10 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # segment layout for mrope positions: (kind, length,
         # (t, h, w, t_scale) or None). Visual spans get the 3-D grid
         # planes with a temporal scale; audio spans use 1-D text-style
-        # positions on all three planes — the vendor get_rope_index's
+        # positions on all three planes - the vendor get_rope_index's
         # audio-only branch is arange().expand(3, -1).
         # Temporal scale (vendor get_rope_index): omni-lineage configs
-        # declare position_id_per_seconds — image t_index scales by it
+        # declare position_id_per_seconds - image t_index scales by it
         # (1 s per grid step), video by second_per_grid × it; legacy
         # mrope configs (no such key) keep the plain +1-per-grid index.
         _t_scale = 1.0
@@ -503,7 +503,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         if has_deepstack and not has_visual:
             # Audio (and any non-visual) requests on a DeepStack graph
             # feed the empty-stub form: all-False mask + zero-length
-            # embeds — the injection ops become exact no-ops (the vendor
+            # embeds - the injection ops become exact no-ops (the vendor
             # `is None` skip; visual_pos_masks is the IMAGE mask only).
             _h_ds = context_embeds.shape[2]
             deepstack_embeds = [
@@ -527,7 +527,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 position_ids = base_positions
 
             # A cached step hands the LM the one new token at its absolute position; the prefill
-            # (and the recompute oracle) the whole context — core/flow/decoder_cache.DecodeSteps.
+            # (and the recompute oracle) the whole context - core/flow/decoder_cache.DecodeSteps.
             feed_embeds = _steps.feed(context_embeds, context_embeds[:, -1:])
             feed_positions = _steps.feed(position_ids, position_ids[..., -1:])
             if _os_vlm.environ.get("NBX_DEBUG") == "1":
@@ -609,7 +609,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
         # ── Generative-speech leg (P-OMNI-GEN §1) ──
         # Activates on the request mode + the container's declared
-        # contract (topology.flow.speech) — data only, no model names.
+        # contract (topology.flow.speech) - data only, no model names.
         # Runs BEFORE the LM unload: the leg reads the thinker embed
         # weight and the hidden_tap rows kept from each forward.
         if requests_speech(resolved.get("global.mode")):
@@ -658,7 +658,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         if str(_sp_c.get("condition_type") or "") != "hidden_text_merge":
             raise RuntimeError(
                 "ZERO FALLBACK: this splice class has no leg for "
-                f"condition_type={_sp_c.get('condition_type')!r} — "
+                f"condition_type={_sp_c.get('condition_type')!r} - "
                 "the tap+chatml class rides the M-RoPE branch.")
         if not kept_rows:
             raise RuntimeError(
@@ -675,7 +675,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         """Staged VLM contract: vision tower → projection chain, audio
         tower → projection chain, LM with IN-GRAPH bool-mask splice.
 
-        Grounded on the MiniCPM-o-4_5 build (first consumer) — graph
+        Grounded on the MiniCPM-o-4_5 build (first consumer) - graph
         input contracts read from the built DAGs:
           vpm(all_pixel_values [1,N,588] , patch_attention_mask [1,1,N]
               bool, tgt_sizes [[gh,gw]] int32) → [1, N, 1152]
@@ -685,17 +685,17 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
           audio_projection_layer(audio_features [1,S,1024]) →
               [1, (S-pool)//pool+1, 4096] (avg-pool in-graph)
           llm.model(inputs_embeds [B,S,4096], position_ids [B,S] int64
-              (plain 1-D — no M-RoPE), visual_pos_masks /
+              (plain 1-D - no M-RoPE), visual_pos_masks /
               audio_pos_masks [B,S,4096] bool expanded,
               vision_hidden_states / audio_hidden_states [n,4096]
               flattened) → hidden → llm.lm_head.
 
         Placeholder ids (unk runs between image/audio start-end markers)
         come from topology.flow.vlm.preprocessing /
-        .audio_preprocessing — ZERO FALLBACK when absent. v1 request
+        .audio_preprocessing - ZERO FALLBACK when absent. v1 request
         contract: one modality per request (image XOR audio) plus
         text-only; requests without a modality feed all-False masks +
-        one zero source row (masked_scatter consumes zero rows — inert,
+        one zero source row (masked_scatter consumes zero rows - inert,
         and keeps the graph's n >= 1 symbol constraint).
         """
         defaults = self.ctx.pkg.defaults
@@ -726,7 +726,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: staged splice expects plain 1-D positions "
                 f"(position_ids rank 2 [B, S]); this LM graph declares rank "
-                f"{_pos_rank} — an M-RoPE staged variant needs its own "
+                f"{_pos_rank} - an M-RoPE staged variant needs its own "
                 "position builder.")
 
         in_cfg = vlm.get("input", {})
@@ -743,12 +743,12 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         if has_image and has_audio:
             raise RuntimeError(
                 "ZERO FALLBACK: staged vlm v1 accepts one modality per "
-                "request — image XOR audio (mixed-modality lands with a "
+                "request - image XOR audio (mixed-modality lands with a "
                 "multi-span splice extension).")
         if has_image and (patch_mask is None or tgt_sizes is None):
             raise RuntimeError(
                 "ZERO FALLBACK: image request missing patch_attention_mask "
-                "/ tgt_sizes — the declared image preprocessing emits all "
+                "/ tgt_sizes - the declared image preprocessing emits all "
                 "three vision inputs.")
 
         # ── Stage 1 (image): vision tower → projection ──
@@ -764,7 +764,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             start = time.perf_counter()
             self._ensure_weights_loaded(vision_name)
             # Write BOTH the component-scoped and the global slots (the
-            # topology connections route global.* — omni precedent).
+            # topology connections route global.* - omni precedent).
             _apv = all_pixel_values.to(device=device, dtype=dtype)
             _pam = patch_mask.to(device=device)
             _tgt = tgt_sizes.to(device=device)
@@ -828,7 +828,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 feats = feats.squeeze(0)                        # [mel, L]
             L = int(feats.shape[1])
             s_cnn = (L - 1) // 2 + 1        # stride-2 conv stem length
-            # Chunked additive encoder mask — the vendor
+            # Chunked additive encoder mask - the vendor
             # get_audio_embedding contract: the padding mask is all-False
             # at batch 1 (no padding), the chunk mask
             # (subsequent_chunk_mask closed form, full left context:
@@ -845,7 +845,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 raise RuntimeError(
                     "ZERO FALLBACK: audio chain needs "
                     "lm_config.audio_chunk_length + audio_pool_step and "
-                    "audio_preprocessing.sample_rate/hop_length — "
+                    "audio_preprocessing.sample_rate/hop_length - "
                     "registry-emitted, missing from this build.")
             chunk = int(float(chunk_len) * ((int(sr_a) // int(hop_a)) // 2))
             idx = torch.arange(s_cnn, device=device)
@@ -915,7 +915,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
-        # container > family file — core/module/sampling_contract.resolve_sampling).
+        # container > family file - core/module/sampling_contract.resolve_sampling).
         from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
         from neurobrix.core.module.sampling_contract import sampler_config
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (compiled)"))
@@ -942,10 +942,10 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             if _norm_topk is None:
                 raise RuntimeError(
                     "ZERO FALLBACK: norm_topk_prob missing from lm_config "
-                    "for MoE model — add moe.norm_topk_prob to the registry.")
+                    "for MoE model - add moe.norm_topk_prob to the registry.")
             lm_exec.set_moe_config(norm_topk_prob=_norm_topk)
         # The MoE is declared first: the load reads the graph that runs (an expert-files plan reads the routed
-        # experts off the FUSED graph — Qwen3-Omni on unified memory, 2026-10-14).
+        # experts off the FUSED graph - Qwen3-Omni on unified memory, 2026-10-14).
         self._ensure_weights_loaded(lm_name)
         embed_weight = self._get_embed_weight(lm_name)
         if embed_weight is None:
@@ -958,7 +958,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # --mode audio on a hidden_text_merge speech contract: the vendor
         # tts template ends the assistant prefix with the tts-bos marker
         # (use_tts_template) so generation ENTERS the speakable span.
-        # Contract-driven append — inert for every other request.
+        # Contract-driven append - inert for every other request.
         if requests_speech(resolved.get("global.mode")):
             _sp_pre = self.ctx.pkg.topology.get("flow", {}).get("speech") \
                 or {}
@@ -967,7 +967,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 ids = list(ids) + [int(_sp_pre["tts_bos_token_id"])]
 
         # The placeholder rows of the context embedding are overwritten
-        # IN-GRAPH by masked_scatter — the vendor embeds the full ids
+        # IN-GRAPH by masked_scatter - the vendor embeds the full ids
         # (unk placeholders included) and scatters over them.
         context_embeds = _embed(ids)
         hidden_size = context_embeds.shape[2]
@@ -1049,7 +1049,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # Activates on the request mode + the container's declared
         # contract; the condition_type key dispatches the leg VARIANT
         # (hidden_text_merge = additive last-hidden merge + token2wav
-        # CFM) — data only, no model names. `_kept_rows` are the
+        # CFM) - data only, no model names. `_kept_rows` are the
         # hidden rows kept from each forward (prefill + one per cached
         # step), concatenated to [1, S, H]: causal ⇒ row p equals
         # the vendor's per-step hidden for the token at p.
@@ -1101,7 +1101,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                     f"ZERO FALLBACK: {span_kind} chain produced no tokens.")
             # skip_special_tokens=False is MANDATORY: the engine-internal
             # tokenizer runner (HFTokenizer/sp_tokenizer) defaults to
-            # skipping special ids on decode — the placeholder markers ARE
+            # skipping special ids on decode - the placeholder markers ARE
             # special ids and would decode to "" (proven on the first
             # audio probe: '0 unk positions, expected 95').
             s_start = tokenizer.decode([int(span_ids[0])],
@@ -1118,7 +1118,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         except Exception as e:
             raise RuntimeError(
                 "ZERO FALLBACK: the embedded tokenizer could not apply its "
-                "chat template — the staged vlm flow requires a text chat "
+                "chat template - the staged vlm flow requires a text chat "
                 "template.") from e
         if hasattr(ids, "input_ids"):
             ids = ids.input_ids
@@ -1133,7 +1133,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: placeholder run not recovered after "
                 f"templating ({len(positions)} unk positions, expected a "
-                f"contiguous run of {n_modal}) — the embedded tokenizer "
+                f"contiguous run of {n_modal}) - the embedded tokenizer "
                 "did not round-trip the placeholder tokens.")
         return ids, first, last + 1
 
@@ -1143,7 +1143,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         """Third staged contract: two projection chains, TWO in-graph
         modality mask/embed pairs, 3-D M-RoPE positions.
 
-        Grounded on the Ming-Lite-Omni-1.5 build (first consumer) — the
+        Grounded on the Ming-Lite-Omni-1.5 build (first consumer) - the
         built DAG contracts, quoted from the graphs:
 
           vision(hidden_states [n_patch, C*Tp*P*P], grid_thw [1, 3])
@@ -1165,16 +1165,16 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         `masked_scatter(inputs_embeds, image_pos_masks, image_embeds)`
         then the same for audio, and `select(mask, dim=2, index=0)`
         rebuilds the [B, S] router masks that gate the per-modality MoE
-        gates — so the expanded [B, S, H] mask form is the contract, not
+        gates - so the expanded [B, S, H] mask form is the contract, not
         a convenience. Absent modalities feed an all-False mask plus ONE
-        zero source row (masked_scatter consumes zero rows — inert, and
+        zero source row (masked_scatter consumes zero rows - inert, and
         it keeps the graph's n >= 1 symbol constraint), exactly the
         deepstack/staged stub pattern.
 
         Positions follow the vendor get_rope_index: text runs advance the
         three planes together from the running offset, a visual run gets
         the t/h/w meshgrid of the llm grid (h, w divided by
-        spatial_merge_size, no temporal scaling — the vendor calls
+        spatial_merge_size, no temporal scaling - the vendor calls
         get_rope_index without second_per_grid_ts), audio runs are
         text-like on all three planes, and every run starts at
         max(previous) + 1. The [16, 24, 24] section split is applied
@@ -1211,7 +1211,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         if _missing:
             raise RuntimeError(
                 "ZERO FALLBACK: the M-RoPE masked-splice LM graph must "
-                f"declare all six splice inputs — missing {_missing}.")
+                f"declare all six splice inputs - missing {_missing}.")
         _pos_rank = len((lm_tensors["input::position_ids"].get("shape")) or [])
         if _pos_rank != 3:
             raise RuntimeError(
@@ -1235,7 +1235,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         has_audio = audio_path is not None
         if has_image and has_video:
             raise RuntimeError(
-                "ZERO FALLBACK: one visual modality per request — provide "
+                "ZERO FALLBACK: one visual modality per request - provide "
                 "--input-image or --input-video, not both.")
         if has_image and grid_thw is None:
             raise RuntimeError(
@@ -1338,7 +1338,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             if _k is None or _s is None:
                 raise RuntimeError(
                     "ZERO FALLBACK: audio_ds_kernel_size / audio_ds_stride "
-                    "missing from lm_config — the registry must map them "
+                    "missing from lm_config - the registry must map them "
                     "for audio understanding.")
             _l1 = (L - 1) // 2 + 1
             _l2 = (_l1 - int(_k) + 2 * (int(_k) // 2)) // int(_s) + 1
@@ -1397,7 +1397,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         if max_tokens is None:
             raise RuntimeError("ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
-        # container > family file — core/module/sampling_contract.resolve_sampling).
+        # container > family file - core/module/sampling_contract.resolve_sampling).
         from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
         from neurobrix.core.module.sampling_contract import sampler_config
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (compiled)"))
@@ -1415,7 +1415,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         enforce_sampling_support(
             "vlm (compiled)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
 
-        # Declared-MoE fusion (data-driven; no-op on dense builds) — same
+        # Declared-MoE fusion (data-driven; no-op on dense builds) - same
         # call as every other branch of this engine.
         lm_cfg = defaults.get("lm_config", {})
         _n_exp = lm_cfg.get("num_experts")
@@ -1424,10 +1424,10 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             if _norm_topk is None:
                 raise RuntimeError(
                     "ZERO FALLBACK: norm_topk_prob missing from lm_config "
-                    "for MoE model — add moe.norm_topk_prob to the registry.")
+                    "for MoE model - add moe.norm_topk_prob to the registry.")
             lm_exec.set_moe_config(norm_topk_prob=_norm_topk)
         # The MoE is declared first: the load reads the graph that runs (an expert-files plan reads the routed
-        # experts off the FUSED graph — Qwen3-Omni on unified memory, 2026-10-14).
+        # experts off the FUSED graph - Qwen3-Omni on unified memory, 2026-10-14).
         self._ensure_weights_loaded(lm_name)
         embed_weight = self._get_embed_weight(lm_name)
         if embed_weight is None:
@@ -1437,7 +1437,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 return gather_rows(
                     embed_weight, [token_ids], device=device, dtype=dtype)
 
-        # Placeholder rows are overwritten IN-GRAPH by masked_scatter —
+        # Placeholder rows are overwritten IN-GRAPH by masked_scatter -
         # the context embeds the full ids, placeholders included.
         context_embeds = _embed(ids)
         hidden_size = int(context_embeds.shape[2])
@@ -1447,10 +1447,10 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
         # ── Generative-image leg (P-OMNI-GEN model 2/3) ──
         # --mode image on a build declaring topology.flow.image_gen:
-        # the condition rides THE SPLICE CONTRACT ITSELF — per-scale
+        # the condition rides THE SPLICE CONTRACT ITSELF - per-scale
         # gen spans [start, patch×s², end] append to the ids, the
         # QUERY-TOKEN CONSTANTS enter as image_embeds (the graph's
-        # masked_scatter splices them — the vendor
+        # masked_scatter splices them - the vendor
         # get_condition_embeds path verbatim), positions extend with
         # per-scale visual strips (grid rows [1, 2, s·s·2] → llm
         # 1×1×s²), ONE encoder pass replaces the decode, and the
@@ -1633,7 +1633,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         then wrapped by the role markers. Runtime mirror: the placeholder
         STRINGS are rebuilt from the topology-declared token ids via
         single-id decode (added tokens round-trip exactly), and the role
-        wrapper comes from the build's declared prompt template — the
+        wrapper comes from the build's declared prompt template - the
         engine holds no role/marker semantics of its own.
 
         Template source cascade (both data-driven, both named in the
@@ -1644,7 +1644,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         literal.
 
         Returns (ids, image_span, audio_span) with each span a
-        half-open [lo, hi) over the placeholder run — (0, 0) when the
+        half-open [lo, hi) over the placeholder run - (0, 0) when the
         modality is absent."""
         tokenizer = self._get_tokenizer()
         resolved = self.ctx.variable_resolver.resolved
@@ -1653,7 +1653,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             if tid is None:
                 raise RuntimeError(
                     f"ZERO FALLBACK: {what} missing from the topology "
-                    "preprocessing block — the registry must emit it.")
+                    "preprocessing block - the registry must emit it.")
             # skip_special_tokens=False is MANDATORY: the placeholder
             # markers ARE special ids and would decode to "".
             return tokenizer.decode([int(tid)], skip_special_tokens=False)
@@ -1688,7 +1688,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         if not template:
             raise RuntimeError(
                 "ZERO FALLBACK: this build declares no prompt template and "
-                "its tokenizer embeds no chat template — the masked-splice "
+                "its tokenizer embeds no chat template - the masked-splice "
                 "contract cannot invent role markers. Provide "
                 "topology.flow.vlm.prompt_template (registry-emitted) or "
                 "the request input global.prompt_template "
@@ -1723,7 +1723,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 raise RuntimeError(
                     f"ZERO FALLBACK: the {kind} placeholder run was not "
                     f"recovered after templating ({len(positions)} "
-                    f"positions, expected a contiguous run of {n}) — the "
+                    f"positions, expected a contiguous run of {n}) - the "
                     "embedded tokenizer did not round-trip the placeholder "
                     "token.")
             return (first, last + 1)
@@ -1737,7 +1737,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                          or aud_span[1] <= img_span[0])):
             raise RuntimeError(
                 "ZERO FALLBACK: the image and audio placeholder runs "
-                f"overlap ({img_span} vs {aud_span}) — the two masks must "
+                f"overlap ({img_span} vs {aud_span}) - the two masks must "
                 "be disjoint (the vendor asserts the same).")
         return ids, img_span, aud_span
 
@@ -1799,7 +1799,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         except Exception as e:
             # Templates that only accept string content: placing the
             # modality token literally via its special-token string is
-            # model-specific knowledge — refuse instead of guessing.
+            # model-specific knowledge - refuse instead of guessing.
             raise RuntimeError(
                 "ZERO FALLBACK: the embedded tokenizer could not apply its "
                 f"chat template to a {content_type}+text message; the vlm "
@@ -1811,17 +1811,17 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         if not positions:
             raise RuntimeError(
                 f"ZERO FALLBACK: chat template produced no {content_type} "
-                f"placeholder (token id {span_token_id}) — cannot merge "
+                f"placeholder (token id {span_token_id}) - cannot merge "
                 "modality embeddings.")
         first, last = positions[0], positions[-1]
         if positions != list(range(first, last + 1)):
             raise RuntimeError(
                 f"ZERO FALLBACK: {content_type} placeholder span is not "
-                "contiguous — concat-merge equivalence does not hold.")
+                "contiguous - concat-merge equivalence does not hold.")
         return ids[:first], ids[last + 1:]
 
     def _tokenize_text_only(self, prompt: str) -> List[int]:
-        """Chat-template a PLAIN-TEXT prompt (no modality span) — the
+        """Chat-template a PLAIN-TEXT prompt (no modality span) - the
         text-only→speech form of the deepstack class. Same template
         machinery as _tokenize_around_span, text content only."""
         tokenizer = self._get_tokenizer()
@@ -1834,7 +1834,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 messages, tokenize=True, add_generation_prompt=True)
         except Exception:
             # Templates that only accept string content take the plain
-            # form — same fallback shape as the AR flow's chat path.
+            # form - same fallback shape as the AR flow's chat path.
             try:
                 ids = tokenizer.apply_chat_template(
                     [{"role": "user", "content": prompt}],
@@ -1887,7 +1887,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
     @staticmethod
     def _head_logits(last_hidden: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
-        """The projection at the head weight's dtype — the one the DtypeEngine placed it at — the hidden row cast to
+        """The projection at the head weight's dtype - the one the DtypeEngine placed it at - the hidden row cast to
         it, never the weight to the hidden's (a whole fp32 copy of the head at every token, 2.4 GB on MiniCPM-o-4_5,
         2026-11-01); the logits back at the hidden's dtype. The Triton flow's `_proj` is the same rule."""
         w = weight.to(device=last_hidden.device)
@@ -1944,5 +1944,5 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 if stream_out is not None:
                     return stream_out
         raise RuntimeError(
-            "ZERO FALLBACK: no lm_head weight and no embed weight — "
+            "ZERO FALLBACK: no lm_head weight and no embed weight - "
             "cannot project hidden states to logits.")

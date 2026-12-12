@@ -24,7 +24,7 @@ class DtypeResolver:
     3. Safe fallback to float32
 
     bf16→fp16 allowed when Prism validates weight safety. Otherwise fp32.
-    Returns dtype as STRING — engines convert internally.
+    Returns dtype as STRING - engines convert internally.
     """
 
     def __init__(self, profile: "PrismProfile"):

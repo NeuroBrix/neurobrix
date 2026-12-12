@@ -1,9 +1,9 @@
-"""A model Prism REFUSES on a class in a mode (its single refusal, `_fail_error`: the exact ladder exhausted — Sana 4K
+"""A model Prism REFUSES on a class in a mode (its single refusal, `_fail_error`: the exact ladder exhausted - Sana 4K
 under the Triton engine on 16 GB, which has no host backend) forms no key there: the census writes that as the model's
 knowledge (zero rows, the table's keyless mark), not as a defect of the derivation that keeps stale rows. Any other
 failure to read the plan stays a refusal of the derivation, named.
 
-What it would do if the code were wrong: the refusal reads as a defect (SystemExit, not PlanRefused) — red."""
+What it would do if the code were wrong: the refusal reads as a defect (SystemExit, not PlanRefused) - red."""
 from __future__ import annotations
 
 import subprocess

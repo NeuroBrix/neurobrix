@@ -2,7 +2,7 @@
 
 The rack this engine is developed on sits on a single breaker with no UPS,
 and the breaker trips when the air conditioning and both GPU servers ramp
-together. The whole rack drops at once. That is accepted ground truth — but
+together. The whole rack drops at once. That is accepted ground truth - but
 it makes a long non-resumable render a bet: a 14-hour native video render
 restarts from zero every time, and on 2026-09-03 one was started knowing
 that a cut would destroy it.
@@ -13,7 +13,7 @@ last checkpoint, not the whole render.
 Design, in the order the constraints bind:
 
 * **Atomic writes.** Temp file, then `os.replace`. A checkpoint interrupted
-  mid-write must not replace a good one with a truncated one — that would
+  mid-write must not replace a good one with a truncated one - that would
   turn a recoverable cut into a corrupt resume, which is worse than no
   checkpoint at all.
 * **A fingerprint, and a refusal.** A checkpoint carries a hash of what
@@ -36,12 +36,12 @@ Design, in the order the constraints bind:
 
 Environment:
 
-* ``NBX_RENDER_CHECKPOINT=0`` — disable. Any other value is a directory to
+* ``NBX_RENDER_CHECKPOINT=0`` - disable. Any other value is a directory to
   store under; unset means ``~/.neurobrix/checkpoints/``.
-* ``NBX_RENDER_CHECKPOINT_EVERY=N`` — save every N steps. Setting this is an
+* ``NBX_RENDER_CHECKPOINT_EVERY=N`` - save every N steps. Setting this is an
   explicit request for step-based saving and it **overrides the time gate**:
   if you asked for every N steps, you get every N steps.
-* ``NBX_RENDER_CHECKPOINT_SECONDS=S`` — change the time gate (default 60).
+* ``NBX_RENDER_CHECKPOINT_SECONDS=S`` - change the time gate (default 60).
 """
 
 from __future__ import annotations
@@ -62,7 +62,7 @@ _log = logging.getLogger(__name__)
 #
 # `np.load(allow_pickle=True)` would execute arbitrary code from a file the
 # render wrote; a checkpoint is data, so it stays data. The scheduler state is
-# a shallow dict of scalars, None, arrays, and lists of those — enough
+# a shallow dict of scalars, None, arrays, and lists of those - enough
 # structure to need describing, little enough to describe in JSON. Arrays go
 # to their own npz entries and the JSON carries their keys.
 
@@ -125,7 +125,7 @@ class RenderCheckpoint:
         self.path = path
         self.fingerprint = fingerprint
         self.every = max(1, every)
-        # 0 means "no time gate" — step-based saving, which is what an explicit
+        # 0 means "no time gate" - step-based saving, which is what an explicit
         # NBX_RENDER_CHECKPOINT_EVERY asks for.
         self.min_interval_s = max(0.0, min_interval_s)
         self._last_save = time.monotonic()
@@ -139,13 +139,13 @@ class RenderCheckpoint:
 
         The rack has one breaker and no UPS. A resume point that has to be
         asked for is one nobody has at hour thirteen, so this is ON unless
-        explicitly disabled — and the time gate keeps it free for the short
+        explicitly disabled - and the time gate keeps it free for the short
         renders that do not need it.
 
         `extra` carries the rest of the run identity (seed, guidance, spatial
         dims, engine). Callers pass what they have; what they omit simply is
-        not part of the fingerprint, which is why the caller — not this
-        module — decides what defines its run.
+        not part of the fingerprint, which is why the caller - not this
+        module - decides what defines its run.
         """
         setting = os.environ.get(_ENV_ENABLE, "").strip()
         if setting == "0":
@@ -182,7 +182,7 @@ class RenderCheckpoint:
     def load(self) -> tuple[int, np.ndarray, dict[str, Any]] | None:
         """`(next_step_index, latent, scheduler_state)`, or None to start fresh.
 
-        Returns None — never raises — for every "cannot resume" case: no
+        Returns None - never raises - for every "cannot resume" case: no
         checkpoint, a different run, or a file the cut left unreadable. The
         caller's correct response to all three is identical: start from step
         0. A corrupt checkpoint is exactly what a power cut produces, so it
@@ -201,12 +201,12 @@ class RenderCheckpoint:
                 step = int(data["step"])
                 latent = data["latent"]
                 sched = _unflatten_state(str(data["sched"]), data)
-        except Exception as exc:  # noqa: BLE001 — deliberate, see below
+        except Exception as exc:  # noqa: BLE001 - deliberate, see below
             # Deliberately broad. A checkpoint is INSURANCE on a render, and
             # the correct response to every way of failing to read one is
             # identical: start from step 0. A truncated npz alone can surface
             # as OSError, ValueError, EOFError, KeyError or zipfile.BadZipFile
-            # depending on where the cut landed — enumerating them invites the
+            # depending on where the cut landed - enumerating them invites the
             # one that was missed to abort a render that is otherwise fine.
             # (BadZipFile is how it actually failed first; the test found it.)
 
@@ -223,7 +223,7 @@ class RenderCheckpoint:
         """Save on the interval, and always on the last step.
 
         With a time gate set (the default), a step that is due by COUNT is
-        still skipped until the gate has elapsed — so a render finishing inside
+        still skipped until the gate has elapsed - so a render finishing inside
         the interval writes nothing and costs nothing. An explicit step
         interval clears the gate, because asking for every N steps is asking
         for every N steps.

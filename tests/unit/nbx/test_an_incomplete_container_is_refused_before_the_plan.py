@@ -1,6 +1,6 @@
 """A container whose own records name a file that is not on disk (a component, a weight shard, a module's
 configuration) is refused as INCOMPLETE when a model is opened to run, naming every missing file
-and the command that installs it again — before any plan, which would otherwise fail on an internal symbol of the
+and the command that installs it again - before any plan, which would otherwise fail on an internal symbol of the
 graph (a copy that lost its VAE has no default size to plan with). No weights are needed: the shards are empty."""
 from __future__ import annotations
 

@@ -6,7 +6,7 @@
 `output_shapes` records what the shapes WERE at build time; literals there are
 expected and carry no claim. The expression the runtime evaluates lives in
 `attributes.args`. D-MOCHI was filed from the first field and cost mochi a 2.7 h
-rebuild that could not have changed anything — the op it named carries `s1*3`
+rebuild that could not have changed anything - the op it named carries `s1*3`
 in its arguments, in both containers.
 
 Full rule: docs/reference/a-frozen-dimension-is-read-from-the-arguments.md
@@ -32,7 +32,7 @@ def _is_dynamic(node) -> bool:
 
     `-1` asks the framework to INFER the dimension from the element count, which
     is the most dynamic form a view can take. A scan that calls it "literal"
-    because it holds no `symbol` node reports a freeze where there is none —
+    because it holds no `symbol` node reports a freeze where there is none -
     this tool did exactly that on mochi's `aten.view::36`, whose argument is
     `[-1, 768]`, minutes after being written to stop that class of mistake.
     """
@@ -82,11 +82,11 @@ def report(model: str, only: str | None = None) -> int:
                 lit += 1
                 frozen.append((uid, op.get("op_type"), op.get("output_shapes")))
         frozen_total += lit
-        print(f"  {model}/{comp_dir.name}: size-ops {sym + lit} — "
+        print(f"  {model}/{comp_dir.name}: size-ops {sym + lit} - "
               f"symbolic-or-dynamic {sym}, LITERAL {lit}")
         for uid, t, shapes in frozen[:5]:
             print(f"      frozen: {uid} [{t}] output_shapes={json.dumps(shapes)[:70]}")
-    print(f"  read from attributes.args, never from output_shapes — "
+    print(f"  read from attributes.args, never from output_shapes - "
           f"{frozen_total} literal size argument(s) in total")
     return 1 if frozen_total else 0
 

@@ -1,4 +1,4 @@
-"""A compiled conv3d is priced at max(floor, fraction x input) — the floor being what the device's conv3d takes whatever
+"""A compiled conv3d is priced at max(floor, fraction x input) - the floor being what the device's conv3d takes whatever
 its size (`memory.compiled_conv3d_workspace_floor_bytes`, pytorch/prism/op_workspace.py).
 
 The Apple Silicon law (RUN 37b, 2026-11-05, M4 Pro, MPS watermark bisection of one conv3d per process, 36 shapes): under the MPS
@@ -6,10 +6,10 @@ heap, ~1 GiB, no conv3d runs; above ~800 MB of input the workspace is 1.08-1.60 
 in the vendor file and no code read it (rule 1: a field no code reads is a defect): a small conv3d was priced at
 1.6 x a few MB on a device that cannot start it under 1 GiB.
 
-What this test does if the code were wrong: the floor ignored — a small conv on the M4 Pro priced at its fraction (red at
-the first test); the floor applied as an addition or on cuDNN — a large conv priced above 1.6 x its input, or a V100
-conv priced above 0 (red at the second and third); a vendor file stating the fraction without the floor — red at the
-fourth; a missing floor defaulted — red at the fifth. Card-less."""
+What this test does if the code were wrong: the floor ignored - a small conv on the M4 Pro priced at its fraction (red at
+the first test); the floor applied as an addition or on cuDNN - a large conv priced above 1.6 x its input, or a V100
+conv priced above 0 (red at the second and third); a vendor file stating the fraction without the floor - red at the
+fourth; a missing floor defaulted - red at the fifth. Card-less."""
 from __future__ import annotations
 
 from pathlib import Path

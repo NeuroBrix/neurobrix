@@ -1,4 +1,4 @@
-"""Unit tests for P4 Lot 2 — Prism Interconnect-Aware 4-Tier Serving Residency Plan."""
+"""Unit tests for P4 Lot 2 - Prism Interconnect-Aware 4-Tier Serving Residency Plan."""
 from __future__ import annotations
 
 import ast

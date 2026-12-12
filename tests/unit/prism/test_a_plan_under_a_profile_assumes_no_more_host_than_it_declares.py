@@ -1,6 +1,6 @@
 """A plan taken under a PROFILE may not assume more host memory than that profile declares.
 
-The cascade reads the PROFILE and not the card — that is the premise the census rests on,
+The cascade reads the PROFILE and not the card - that is the premise the census rests on,
 and the reason another machine's plan is reproducible here at all. On a unified device the
 budget was taken from the LIVE host reading with no bound, so the profile described one
 machine and the budget described another.
@@ -10,12 +10,12 @@ MEASURED 2026-09-22, Flex.1-alpha under the Mac's own `default-9f169c79`
 
     device mps:0: capacity=17276.7  budget=131072.0
 
-131 072 MB is the 128 GB rung of THIS rack's 251 GB host — a figure that appears nowhere in
+131 072 MB is the 128 GB rung of THIS rack's 251 GB host - a figure that appears nowhere in
 the profile. Prism then took `single_gpu` for four components summing to **30 327 MB**
 against a capacity of **17 277 MB**, and reported it as a plan. The same container under the
 same profile on the machine the profile describes does not fit at all.
 
-`_host_budget_mb` already applied exactly this bound — `min(r.free_mb, installed)` — so the
+`_host_budget_mb` already applied exactly this bound - `min(r.free_mb, installed)` - so the
 two halves of one law disagreed: the host budget was profile-bounded and the device budget
 was not.
 
@@ -23,7 +23,7 @@ WHAT THIS DOES NOT CHANGE
 -------------------------
 A machine planning under its OWN profile: the declared figure and the live reading describe
 the same machine, so the bound is inert. A BUSY machine lowers the door's free reading, never the budget (the owner, 2026-10-25 15:16),
-and is re-planned on what is free by `solve_smart` (2026-10-26 19:21) — pinned below.
+and is re-planned on what is free by `solve_smart` (2026-10-26 19:21) - pinned below.
 """
 from __future__ import annotations
 
@@ -86,7 +86,7 @@ def test_the_budget_never_exceeds_the_profiles_declared_host():
     d = _unified_device(profile, host_available_mb=251_000)
     assert d.budget_mb <= declared, (
         f"the plan assumed {d.budget_mb:.0f} MB on a profile that declares {declared:.0f} MB "
-        f"of host memory — this rack's rung, not the profile's")
+        f"of host memory - this rack's rung, not the profile's")
 
 
 def test_the_budget_is_the_same_on_a_small_host_and_a_huge_one():
@@ -129,7 +129,7 @@ def test_the_bound_is_inert_for_a_machine_reading_its_own_profile():
 
 def test_the_capacity_is_the_declared_working_set_within_what_the_system_leaves():
     """`capacity_mb` is the device's declared working set, never above the installed RAM less the system's measured
-    share (`host_measured.system_share_mb`, 2026-10-26) — the host pool's own figure; no 0.95 (34171d6c)."""
+    share (`host_measured.system_share_mb`, 2026-10-26) - the host pool's own figure; no 0.95 (34171d6c)."""
     profile = _apple_profile()
     d = _unified_device(profile, host_available_mb=251_000)
     share = float(((getattr(profile, "host_measured", None) or {}).get("system_share_mb")) or 0)
@@ -142,7 +142,7 @@ def test_the_capacity_is_the_declared_working_set_within_what_the_system_leaves(
 # the profile's OWN RAM exceeding its own GPU: on unified memory the device pool is a SUBSET
 # of machine RAM, so a reading taken from host memory has to be capped by the device's
 # capacity too. Measured 2026-09-22 on the Mac's profile with only the host bound in place:
-# capacity 17 276.7 MB, budget 24 576.0 — cpu.ram_mb straight through. A plan budgeted at
+# capacity 17 276.7 MB, budget 24 576.0 - cpu.ram_mb straight through. A plan budgeted at
 # 24 GB against a 17 GB device accepts plans that cannot run: the same failure as the
 # 131 072 MB reading, just smaller and harder to notice.
 
@@ -150,7 +150,7 @@ def test_the_budget_never_exceeds_the_devices_own_capacity():
     profile = _apple_profile()
     d = _unified_device(profile, host_available_mb=251_000)
     assert d.budget_mb <= d.capacity_mb, (
-        f"budget {d.budget_mb:.1f} exceeds the device's capacity {d.capacity_mb:.1f} — "
+        f"budget {d.budget_mb:.1f} exceeds the device's capacity {d.capacity_mb:.1f} - "
         f"a budget larger than the thing it budgets")
 
 
@@ -162,6 +162,6 @@ def test_both_bounds_are_needed_and_neither_alone_is_enough():
     cap = float(profile.devices[0].memory_mb)
     assert declared > cap, (
         "this profile no longer has more system RAM than GPU capacity, so it cannot "
-        "distinguish the two bounds — pick another fixture")
+        "distinguish the two bounds - pick another fixture")
     d = _unified_device(profile, host_available_mb=251_000)
     assert d.budget_mb <= min(declared, cap)

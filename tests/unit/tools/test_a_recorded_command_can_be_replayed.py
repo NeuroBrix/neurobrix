@@ -6,7 +6,7 @@ slowly across a wooden table"` becomes `--prompt a` followed by eight stray posi
 
 **What it cost on their side**: three of ten verification cells had never run, because the
 recorded command could not be replayed. Once it could, those three formed **73 keys the
-3 106-key census had never named** — 65 from chatterbox, 8 from Kokoro. The record being
+3 106-key census had never named** - 65 from chatterbox, 8 from Kokoro. The record being
 unreplayable had silently removed a third of a verification battery from service.
 
 **Measured here the same day, and the rack had it in three places**:

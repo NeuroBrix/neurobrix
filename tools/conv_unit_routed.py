@@ -16,7 +16,7 @@ wrapper computed another key; `ok`: re-proven):
   reproven_live             ok, and the key is formed;
   named_apart_width_bucket  unreachable_key, and no width forms it (the key's width is no ladder top): stays failed;
   EXCEPTION                 anything else (counted on stderr; must be 0: a row of it makes the tool exit 3,
-                            EXIT_EXCEPTION, after the whole table is written — a gate, not a line to read).
+                            EXIT_EXCEPTION, after the whole table is written - a gate, not a line to read).
 
 Usage: python tools/conv_unit_routed.py <profile.yml> <ledger.tsv> > <out.tsv>   (run with the library's python)
 """
@@ -69,7 +69,7 @@ def _dtype(tag_text):
 
 
 def walk(key, unit):
-    """(widths that form the key, the unit takes every width, (min M, max M)) — through `conv2d_launches`."""
+    """(widths that form the key, the unit takes every width, (min M, max M)) - through `conv2d_launches`."""
     from nbxtensor.ops import launch_keys as LK
     N, ic, ih, _iw, oc, _oh, _ow, kh, kw, sh, sw, ph, pw, dh, dw, g = (int(v) for v in key[:16])
     x, w, out = _dtype(key[17]), _dtype(key[18]), _dtype(key[19])

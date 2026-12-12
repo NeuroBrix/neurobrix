@@ -70,7 +70,7 @@ def _primary_output_tids(dag: dict) -> list:
     """Declared-contract-first ordering of a DAG's output tensor ids.
 
     An output NAMED as a principal surface (output / last_hidden_state /
-    logits / sample — the OutputExtractor's primary-preference set) outranks
+    logits / sample - the OutputExtractor's primary-preference set) outranks
     positional order: auxiliary named outputs (e.g. a mid-stack hidden tap
     exposed for a generative-speech leg) must never shadow the component's
     principal output. Positional order is the fallback for unnamed outputs,
@@ -96,7 +96,7 @@ _SAVED_INPUTS: set = set()
 
 def _save_inputs_if_asked(component: str, inputs: Dict[str, Any], mode: str) -> None:
     """NBX_SAVE_INPUTS=<component>:<dir>[,<component>:<dir>]: the FIRST call's inputs of that component
-    saved whole as .npy — a hand-off instrument (2026-09-28: one latent, the VAE's input of a
+    saved whole as .npy - a hand-off instrument (2026-09-28: one latent, the VAE's input of a
     Triton run at 3072x4096, decoded by the vendor's own autoencoder on another machine; the
     per-op dump keeps norms and heads only). Both modes, one path: a torch tensor through the
     PyTorch branch's `host_array` (bf16 upcast to float32, since numpy has no bf16), an NBXTensor through
@@ -160,7 +160,7 @@ def _left_after_release(device, mode) -> str:
 
 def _cuda_peak_since_load(device, mode, window=None) -> str:
     """', peak allocated since its load N MB' on the compiled branch on CUDA (torch's peak, reset at the load); on the
-    Triton branch ', held at most N MB from the driver since its load' — the device allocator's window the load opened
+    Triton branch ', held at most N MB from the driver since its load' - the device allocator's window the load opened
     (`window`: (device index, token), `DeviceAllocator.open_window`), live and pooled bytes, the figure Prism prices a
     component's weights and held activations against; '' elsewhere (MPS keeps no peak)."""
     if mode in _branch_door.TRITON_MODES:
@@ -190,14 +190,14 @@ class GraphExecutor:
         outputs = executor.run(inputs)
     """
 
-    # Inputs a caller hands over to each run (see `__init__`): none unless the caller declares them — a class
+    # Inputs a caller hands over to each run (see `__init__`): none unless the caller declares them - a class
     # default, immutable, so an executor made without `__init__` (a test double) means the same.
     _consumed_input_tids: frozenset = frozenset()
     _expert_cards = None      # {layer key: (card, (gate, up, down))} held whole on other cards (S3)
     _parked_inputs: Dict[str, Any] = {}     # {tid: ParkedTensor} of the run in flight (`_run_triton`), never mutated here
 
     #: Whether this executor serves the FLOW's by-name reads (the token embedding, the head,
-    #: the norms, outside the graph) — so its load keeps every non-block key. False for a
+    #: the norms, outside the graph) - so its load keeps every non-block key. False for a
     #: `layer_streaming` piece: the flow reads its component's BASE executor, which holds those
     #: keys resident, and a piece loads only what its own ops consume. Class-level so an executor
     #: built without __init__ (several cells) keeps the whole-executor rule.
@@ -207,8 +207,8 @@ class GraphExecutor:
     _borrow_from = None
     #: The executor whose precision contract this one runs under when it is not its own to
     #: resolve: a `layer_streaming` piece runs under its COMPONENT's, resolved through the base
-    #: on the whole graph. Resolved on the piece's graph, the calibration record — keyed to the
-    #: whole graph's signature — was refused for every piece, and each piece ran the
+    #: on the whole graph. Resolved on the piece's graph, the calibration record - keyed to the
+    #: whole graph's signature - was refused for every piece, and each piece ran the
     #: conservative contract: GLM-4.1V streamed, same tokens, logits off from whole (30.3190 vs
     #: 30.3169 at step 0) while whole run twice was identical. None: resolve as a component.
     _contract_from = None
@@ -218,7 +218,7 @@ class GraphExecutor:
     #: The executor whose COMPONENT state this one loads under: the runtime resolution the
     #: runtime sets per request (`set_runtime_resolution`, on the component's executor only) and
     #: the component handler the factory attaches to it. A `layer_streaming` piece is built by the
-    #: strategy, not the factory, and the runtime never reaches it — so its computable buffers
+    #: strategy, not the factory, and the runtime never reaches it - so its computable buffers
     #: (a sincos pos_embed, absent from the weights by construction) were never computed, and the
     #: op reading one met None: Sana_1600M_4Kpx_BF16 streamed in 24 pieces, `aten.add::0` (patch
     #: embed + pos_embed), Apple silicon 2026-09-29. Read at EVERY load, never copied once at build: a
@@ -227,7 +227,7 @@ class GraphExecutor:
     #: What a `layer_streaming` BASE's last run left behind, collected from its pieces: the
     #: component's declared outputs and its persistent tids (`enable_hidden_states_capture`),
     #: each read from the piece that produced it before that piece unloaded. A streamed base
-    #: runs no op — its `run` walks the pieces — so its own run state stays empty, and
+    #: runs no op - its `run` walks the pieces - so its own run state stays empty, and
     #: `get_hidden_states` answered None on it: the compiled session refused, the triton one
     #: fell to its output scan and handed the image-AR head the text-vocab logits as "hidden"
     #: (Janus-Pro-7B streamed on Apple silicon: gen_head's addmm asked M = 102400 / 4096 = 25).
@@ -296,7 +296,7 @@ class GraphExecutor:
         self._triton_followers: Dict[str, Callable] = {}
         self._last_symbols = {}  # For CFG batch inference
         self._component_name = "unknown"
-        # POINT 2bis — cache_path of the .nbx archive this executor's
+        # POINT 2bis - cache_path of the .nbx archive this executor's
         # component lives in. Set by ExecutorFactory.create after
         # construction; None for manually-instantiated executors (tests).
         # Used by registry-driven flag init (activations_fp16_safe etc.)
@@ -323,13 +323,13 @@ class GraphExecutor:
         # Persistent tensor IDs - prevent GC for specific tensors (e.g., hidden_states)
         self._persistent_tensor_ids: set = set()
         # Inputs the caller HANDS OVER to each run (`input::` tids): taken out of the caller's dict, each freed at
-        # its last use in every engine instead of held for the whole run (a temporal stream's states and chunk —
+        # its last use in every engine instead of held for the whole run (a temporal stream's states and chunk -
         # mochi's 5 GB of states alive through every 13 GB chunk, 2026-10-17). Set before the graph compiles.
         self._consumed_input_tids: frozenset = frozenset()
 
         # Op interceptors for KV cache injection (LLM execution)
         # Maps op_type (e.g., "aten::scaled_dot_product_attention") to interceptor callable
-        # When empty (diffusion models), zero overhead — dict.get() on empty dict is ~30ns
+        # When empty (diffusion models), zero overhead - dict.get() on empty dict is ~30ns
         self._op_interceptors: Dict[str, Callable] = {}
         self._interceptors_dirty = False  # Track if interceptors changed after compilation
 
@@ -343,7 +343,7 @@ class GraphExecutor:
         self._persistent: bool = False
 
         # Per-call pre-op callback forwarded to CompiledSequence.run.
-        # Set by run() and cleared in its finally block — used exclusively
+        # Set by run() and cleared in its finally block - used exclusively
         # by zero3 block-wise pipelining. None on the fast path.
         self._pre_op_callback: Optional[Callable[[int, Any], None]] = None
 
@@ -353,7 +353,7 @@ class GraphExecutor:
         # bypass strategy.execute_component and call executor.run
         # directly (e.g. GraphLMSession.prefill for autoregressive LLMs).
         # The pre-op hook takes priority over the per-call callback only
-        # when the per-call one is None — explicit per-call wins.
+        # when the per-call one is None - explicit per-call wins.
         self._persistent_pre_op_callback: Optional[Callable[[int, Any], None]] = None
         self._post_run_hook: Optional[Callable[[], None]] = None
 
@@ -423,8 +423,8 @@ class GraphExecutor:
 
         What a streamed component's pieces are told by (`LayerStreamingStrategy`):
         `groups`, op uids whose interceptors hand each other a value no executor knows (a
-        fusion proxy, a chain's stashed band) — one executor runs all of a group; `planned`,
-        the uids the PLAN tiles — a piece runs each of them intercepted, or refuses.
+        fusion proxy, a chain's stashed band) - one executor runs all of a group; `planned`,
+        the uids the PLAN tiles - a piece runs each of them intercepted, or refuses.
         """
         self.__dict__.setdefault('_op_uid_interceptors', {})
         if not hasattr(self, '_op_uid_groups'):
@@ -439,7 +439,7 @@ class GraphExecutor:
             self._interceptors_dirty = False
         else:
             self._interceptors_dirty = True
-        # Triton path mirror — register on _triton_seq if it exists, otherwise
+        # Triton path mirror - register on _triton_seq if it exists, otherwise
         # stash for _ensure_triton_compiled to pick up.
         if hasattr(self, '_triton_seq') and self._triton_seq is not None:
             self._triton_seq.update_op_uid_interceptors(interceptors)
@@ -491,12 +491,12 @@ class GraphExecutor:
         non-llm families (its historical fast path). A MoE LM packaged
         under another family (Qwen3-Omni thinker → multimodal) reaches
         here with an UNFUSED dag while the flow has just read
-        num_experts > 1 from lm_config — run the fusion NOW, explicitly
+        num_experts > 1 from lm_config - run the fusion NOW, explicitly
         declared. Timing is safe: the graph is loaded, nothing has
         executed, and the compiled/triton sequences compile lazily after
         this call. Registry-driven declaration, never a family/model name.
 
-        The declared pass runs whenever ANY router is still unfused — not only
+        The declared pass runs whenever ANY router is still unfused - not only
         when none is fused: an llm-family graph fused undeclared at __init__
         with 47 of 48 routers would otherwise run the 48th with its built
         routing, unrefused. The declared pass fuses it or refuses it by name.
@@ -510,7 +510,7 @@ class GraphExecutor:
             # declaration (the plan cut the fused graph: layer_streaming._graph_prism_cut). Its
             # routers are judged on that whole graph, never on the slice: a multi-gate layer keeps
             # its gates in the graph and binds them to its fused op by `gate_group`, and a seam may
-            # fall between the two — Ming-Lite-Omni-1.5's three modality gates per layer (36 ops
+            # fall between the two - Ming-Lite-Omni-1.5's three modality gates per layer (36 ops
             # before their fused op) sat in piece 0 with their block in piece 1, 16 GB, both
             # engines, 2026-10-13: the piece re-ran the declared pass on its slice and refused
             # "no matcher recognised an expert block behind it". A piece takes the flag; the
@@ -520,7 +520,7 @@ class GraphExecutor:
                 raise RuntimeError(
                     f"ZERO FALLBACK: [MoE Fusion] the component this piece was cut from holds "
                     f"{len(left)} unfused router(s) ({', '.join(left[:3])}) under a MoE declaration "
-                    f"— its own declaration must fuse or refuse them before a piece takes it.")
+                    f"- its own declaration must fuse or refuse them before a piece takes it.")
         elif self._dag and unfused_routers(self._dag):
             def _n_fused():
                 return sum(1 for op in self._dag.get("ops", {}).values()
@@ -535,14 +535,14 @@ class GraphExecutor:
             # weights were chosen from the un-fused graph, in which no op
             # consumes the experts the build never routed to; the fused
             # kernel reads them all (2026-09-13, Ming-Lite-Omni triton:
-            # `moe_fused::block.0` met None — register 54).
+            # `moe_fused::block.0` met None - register 54).
             if _n_fused() > n_before:
                 self._load_what_the_rewrite_added()
 
         # Patch fused op attributes in the DAG (fusion already ran with default=True)
         #
         # NOTE (multi-gate): fused ops bound to a blended routing
-        # (`topk_indices_tid`/`topk_weights_tid`) IGNORE this flag — their
+        # (`topk_indices_tid`/`topk_weights_tid`) IGNORE this flag - their
         # weights were normalized per gate inside the graph before the mask
         # blend, so re-normalizing at dispatch would double-normalize. The
         # patch is still written for uniformity; the runtime dispatchers gate
@@ -553,14 +553,14 @@ class GraphExecutor:
                     _a = op.setdefault("attributes", {})
                     if _a.get("routing_from_graph"):
                         # The renormalisation was READ off the built graph (the dense
-                        # stacked block: sum + div present or not) — the vendor code's
+                        # stacked block: sum + div present or not) - the vendor code's
                         # own answer. A registry flag that contradicts it is a defect
                         # of the data, named here, never patched over either way.
                         if bool(_a.get("norm_topk_prob")) != bool(norm_topk_prob):
                             raise RuntimeError(
                                 f"ZERO FALLBACK: {_uid}: the registry declares "
                                 f"norm_topk_prob={bool(norm_topk_prob)} but the container's graph "
-                                f"computes norm_topk_prob={bool(_a.get('norm_topk_prob'))} — "
+                                f"computes norm_topk_prob={bool(_a.get('norm_topk_prob'))} - "
                                 "fix the data at its source.")
                         continue
                     if _a.get("routing_rewritten"):
@@ -574,7 +574,7 @@ class GraphExecutor:
         """A `layer_streaming` piece routes its experts under its COMPONENT's declaration.
 
         The flow declares on the component's executor (`set_moe_config`), after the strategy cut
-        the pieces from a graph an `llm` load had already fused at the default True — and that
+        the pieces from a graph an `llm` load had already fused at the default True - and that
         executor's `run` walks the pieces, so its patched graph never runs. Read from the base
         as it is now (`_component_from`), at every run, like the rest of the component's state:
         DeepSeek-Coder-V2-Lite (`norm_topk_prob` false) streamed every piece renormalising its
@@ -608,7 +608,7 @@ class GraphExecutor:
             self._load_weights_native(args["nbx_path"], args["component"],
                                       args["shard_map"], only=missing)
         _log.debug(f"   [{'Triton' if self.mode.startswith('triton') else 'Compiled'}] "
-                   f"'{args['component']}': {len(missing)} more weights loaded — the "
+                   f"'{args['component']}': {len(missing)} more weights loaded - the "
                    f"declared MoE fusion reads them")
 
     def set_runtime_resolution(self, height: int, width: int) -> None:
@@ -649,7 +649,7 @@ class GraphExecutor:
             # embed, interpolated pos embed, built buffer) is produced as an
             # array and enters the engine's container HERE: torch on the ATen
             # branch (cast + placed exactly as before), NBXTensor on the
-            # Triton branch — no torch on that path (R33).
+            # Triton branch - no torch on that path (R33).
             def _maybe_to_nbx(t):
                 import numpy as np
                 if self.mode not in _branch_door.TRITON_MODES:
@@ -703,7 +703,7 @@ class GraphExecutor:
             elif method == "traced_buffer":
                 # Init-computed buffer absent from the snapshot weights,
                 # shipped verbatim as built data (e.g. CogVideoX's composite
-                # learned pos embedding [1, text_len + T*H*W, dim] — not
+                # learned pos embedding [1, text_len + T*H*W, dim] - not
                 # 2D-interpolable; the graph's own symbolic slicing handles
                 # dynamic lengths).
                 import base64
@@ -835,7 +835,7 @@ class GraphExecutor:
             patch_size: Transformer patch size (default 2 for PixArt)
 
         Returns:
-            Interpolated positional embeddings [1, seq_len, embed_dim] — an
+            Interpolated positional embeddings [1, seq_len, embed_dim] - an
             array when no interpolation is needed, else the engine's tensor
             (the caller places either in the engine's container)
         """
@@ -873,7 +873,7 @@ class GraphExecutor:
                 built_np = np.frombuffer(built_bytes, dtype=np.float32).reshape(1, built_seq, embed_dim)
                 if np.any(built_np != 0):
                     return built_np.copy()
-                # built_data is all zeros (VMM pool artifact) — recompute from sincos
+                # built_data is all zeros (VMM pool artifact) - recompute from sincos
                 return self._compute_sincos_2d_pos_embed(
                     runtime_height=runtime_height,
                     runtime_width=runtime_width,
@@ -894,7 +894,7 @@ class GraphExecutor:
             built_bytes = base64.b64decode(built_data)
             built_np = np.frombuffer(built_bytes, dtype=np.float32).reshape(1, built_seq, embed_dim)
             if not np.any(built_np != 0):
-                built_np = None  # VMM pool artifact — skip zero data
+                built_np = None  # VMM pool artifact - skip zero data
             else:
                 built_embed = built_np
 
@@ -938,7 +938,7 @@ class GraphExecutor:
         # `config`: num_attention_heads, attention_head_dim, patch_size, …).
         # The engine-side twin of the build toolchain's de-collision
         # "occupied set": a literal equal to one of them in a shape list IS
-        # the constant, never a length — the seq-length promotion must leave
+        # the constant, never a length - the seq-length promotion must leave
         # it alone (2026-09-02, Allegro-TI2V: the head count 24 = text_len
         # 23 + 1 was injected as `text_len + 1`).
         self._config_constants = self._read_config_constants(Path(graph_path).parent / "profile.json")
@@ -1003,7 +1003,7 @@ class GraphExecutor:
         self._component_name = self._dag.get("component_name")
 
         # The graph's dtype, for the ATen branch's DtypeEngine (parsed to a
-        # torch dtype in that branch only — R33: the Triton branch reads the
+        # torch dtype in that branch only - R33: the Triton branch reads the
         # name through its own parser).
         graph_dtype_str = self._dag.get("torch_dtype", "")
         self._graph_dtype = None
@@ -1011,7 +1011,7 @@ class GraphExecutor:
         # DtypeEngine: single entry point for all dtype decisions.
         # AMP (Automatic Mixed Precision) is DISABLED for diffusion components
         # (transformer, VAE) in image/video families. These pipelines are designed
-        # for pure fp16/bf16 — AMP's fp32↔fp16 oscillation at every layer creates
+        # for pure fp16/bf16 - AMP's fp32↔fp16 oscillation at every layer creates
         # spatially-structured quantization noise that CFG amplifies into grid lines.
         # Text encoders KEEP AMP: T5/Gemma have residual accumulation that overflows fp16.
         # LLM family keeps AMP everywhere: RMSNorm pow→mean→rsqrt overflows without it.
@@ -1023,7 +1023,7 @@ class GraphExecutor:
             compute_dtype = self._placement_torch_dtype()
             # A component PLACED ON THE HOST computes in fp32, whatever the
             # model's dtype. Half precision on CPU is not an optimisation
-            # there — x86 has no native fp16 arithmetic, so PyTorch emulates
+            # there - x86 has no native fp16 arithmetic, so PyTorch emulates
             # it. Measured 2026-09-04 on this host:
             #
             #     matmul  512x512   fp32   0.95 ms    fp16   178.73 ms   (188x)
@@ -1035,7 +1035,7 @@ class GraphExecutor:
             # CPU autocast uses bfloat16 for exactly this reason.
             #
             # So this is decided at PLAN time, where the placement is known,
-            # rather than op by op — one decision, no per-call cost, and every
+            # rather than op by op - one decision, no per-call cost, and every
             # op covered at once instead of a list that grows by one failure at
             # a time. Reached by lazy_sequential / cpu_execution / cpu_streaming
             # and by zero3 offload.
@@ -1072,7 +1072,7 @@ class GraphExecutor:
         # REWRITES the graph, emitting one `aten::cat` of constant
         # weights per fused group. Those concats are computable from
         # parameters alone, which is exactly const_fold's definition of
-        # foldable — so planning const_fold afterwards hoists every one
+        # foldable - so planning const_fold afterwards hoists every one
         # of them to bind time through machinery both engines already
         # have. Reversed, the concat would be paid on every forward on
         # weight-sized tensors and the fusion could cost more than it
@@ -1101,10 +1101,10 @@ class GraphExecutor:
 
         # OptimizationEngine hook (Phase 2, scoping doc D1): THE choke
         # point where passes annotate the ONE in-memory graph all four
-        # modes consume — after MoE fusion, before any engine-specific
+        # modes consume - after MoE fusion, before any engine-specific
         # state. const_fold is OPT-IN (NBX_OPTIM_CONST_FOLD=1) until its
         # full-zoo byte gate passes; the planner only annotates
-        # (dag["_optim_const_fold"]) — each mode lowers at its own
+        # (dag["_optim_const_fold"]) - each mode lowers at its own
         # compile/bind step.
         if os.environ.get("NBX_OPTIM_CONST_FOLD") == "1":
             from neurobrix.core.optim.passes.const_fold import (
@@ -1127,7 +1127,7 @@ class GraphExecutor:
         # redundant with it: R19 has only been applied to six rebuilt
         # models, the loaded graph is post-MoE-fusion, and a build that
         # arrives from the hub cannot be rebuilt. Same contract as
-        # R19 — side-effecting ops and random draws are ROOTS, because
+        # R19 - side-effecting ops and random draws are ROOTS, because
         # tid-reachability is not liveness.
         if os.environ.get("NBX_OPTIM_DEAD_CODE") == "1":
             from neurobrix.core.optim.passes.dead_code import (
@@ -1146,12 +1146,12 @@ class GraphExecutor:
 
         # algebraic (Phase 3, rung 3): OPT-IN (NBX_OPTIM_ALGEBRAIC=1)
         # until its full-zoo byte gate passes. Removes operations whose
-        # output IS their input — full-range slices, views/expands to
+        # output IS their input - full-range slices, views/expands to
         # the shape the tensor already has. Emits the same alias-shaped
         # plan as cse so both share one lowering. Floating-point
         # "identities" (x*1, x/1, x+0) are counted and deliberately NOT
         # removed: they belong to `cancellation` under a drift gate.
-        # Precision contract of THIS component — resolved AFTER every pass
+        # Precision contract of THIS component - resolved AFTER every pass
         # that rewrites the graph (attention rescale normalisation, expert
         # fusion, horizontal fusion, dead code): the calibration record is
         # signed and its islands walked on the graph the engines execute,
@@ -1181,7 +1181,7 @@ class GraphExecutor:
         # kept op's outputs in their place. Deferred until now for a
         # measured reason that EXPIRED: the per-op dispatch tax used to
         # drown the removed compute, and frozen-plan replay plus
-        # per-bucket graph capture crushed that floor — a removed op is
+        # per-bucket graph capture crushed that floor - a removed op is
         # now removed work AND one fewer captured node.
         if os.environ.get("NBX_OPTIM_CSE") == "1":
             from neurobrix.core.optim.passes.cse import (
@@ -1197,11 +1197,11 @@ class GraphExecutor:
         self._apply_sequential_spatial_promotion()
 
         # Pre-compile dispatch table for Triton mode
-        # Only needed for Triton mode — native mode bypasses classification entirely
-        # _precompile_dispatch_table removed — old triton dispatch path eliminated
+        # Only needed for Triton mode - native mode bypasses classification entirely
+        # _precompile_dispatch_table removed - old triton dispatch path eliminated
 
         # DtypeEngine handles mixed precision at the op level.
-        # No DAG rewriting needed — graph annotations stay as-is (from build).
+        # No DAG rewriting needed - graph annotations stay as-is (from build).
         # Weights loaded at Prism dtype. DtypeEngine wraps each op at compile time:
         # - Stability ops (softmax, rsqrt, layer_norm): upcast to fp32, recast after
         # - Compute ops (mm, bmm, conv): ensure inputs in compute_dtype
@@ -1209,7 +1209,7 @@ class GraphExecutor:
 
         # COMPILED MODE: Lazy compile on first execution.
         # Interceptors (KV cache) and persistent tensors (hidden states) are registered
-        # after __init__. Compiling here wastes time — it gets recompiled on interceptor
+        # after __init__. Compiling here wastes time - it gets recompiled on interceptor
         # registration. Instead, _execute_compiled_graph() handles: _compiled_seq is None → compile.
 
     def _stamp_invariant_inputs(self) -> None:
@@ -1235,7 +1235,7 @@ class GraphExecutor:
                 seq.release_invariant_state()
 
     def _registry_model_name(self):
-        """Registry key of this executor's model — see precision_contract."""
+        """Registry key of this executor's model - see precision_contract."""
         from neurobrix.core.runtime.precision_contract import registry_model_name
         return registry_model_name(getattr(self, "_cache_path", None))
 
@@ -1243,7 +1243,7 @@ class GraphExecutor:
         """(activations_fp16_safe, fp32_op_uids, narrow_op_uids): a streamed piece's is its
         component's, resolved through its base on the whole graph at the caller's compute dtype
         (`_contract_from`); anything else resolves its own (`precision_contract.resolve`). The
-        ONE entry every engine's resolve site goes through — compiled and sequential at graph
+        ONE entry every engine's resolve site goes through - compiled and sequential at graph
         load, triton and triton-sequential at compile.
 
         `at_compile` (the Triton sequence's compile): the contract its FIRST compile resolved is kept and served to
@@ -1272,7 +1272,7 @@ class GraphExecutor:
         return safe, frozenset(pins) | plan, frozenset(narrow) - plan
 
     def _resolve_fp16_activation_policy(self, compute_dtype) -> tuple:
-        """(activations_fp16_safe, fp32_op_uids, narrow_op_uids) for the DtypeEngine — the
+        """(activations_fp16_safe, fp32_op_uids, narrow_op_uids) for the DtypeEngine - the
         shared resolver in core/runtime/precision_contract.py: the component's
         calibration record (islands measured on the conservative path) or the
         conservative default. This is the compiled / sequential consumer, with
@@ -1282,7 +1282,7 @@ class GraphExecutor:
 
     def _placement_torch_dtype(self):
         """The dtype this component computes in and holds its data in, on the
-        ATen branch: the plan's dtype on a card, fp32 on a host placement —
+        ATen branch: the plan's dtype on a card, fp32 on a host placement -
         one decision (`compute_dtype_for_placement`) read by the dtype engine,
         the weight loader, the resolver's leaf alignment, the input and
         constant conversions, and the compiled sequence alike, so a
@@ -1348,7 +1348,7 @@ class GraphExecutor:
         engine, the triton-sequential loop) get the layout here, because
         there is no `op.func` to bind it onto. A per-op_uid interceptor is
         usually a tiling hook with a fixed signature, so the parameter is
-        offered only when the callable declares it or takes **kwargs — a
+        offered only when the callable declares it or takes **kwargs - a
         layout nobody can receive is not worth a TypeError.
         """
         if op_type not in self._SDPA_OP_TYPES or "nbx_k_pre_transposed" not in (attrs or {}):
@@ -1372,7 +1372,7 @@ class GraphExecutor:
         PyTorch's SDPA math decomposition computes `Q @ K.transpose(-2,-1)`,
         so a built graph hands the attention op a K in (batch, heads,
         head_dim, seq) rather than (batch, heads, seq, head_dim). Every
-        engine has to put it back — and until now each one recognised the
+        engine has to put it back - and until now each one recognised the
         situation by comparing shapes at run time:
 
             k.shape[-2] == q.shape[-1] and k.shape[-1] != q.shape[-1]
@@ -1380,7 +1380,7 @@ class GraphExecutor:
         That test is undecidable exactly when the sequence length equals the
         head dimension. TinyLlama's head_dim is 64, so at a prompt of 64
         tokens the correction silently did not fire, K stayed transposed,
-        and the model answered a different question — measured 2026-09-07 on
+        and the model answered a different question - measured 2026-09-07 on
         Apple: the last-position logits went to argmax 29892 at 6.41 against
         the float64 oracle's 3864 at 22.36, |delta| 23.27 across the vocabulary,
         while 63 and 65 tokens were exact to 0.02. Both branches carried it,
@@ -1557,7 +1557,7 @@ class GraphExecutor:
         """The weight names some op in THIS graph actually reads.
 
         A BLOCK parameter that no op consumes cannot be read during execution
-        — the engine replays `execution_order` and nothing else — so loading
+        - the engine replays `execution_order` and nothing else - so loading
         it is pure cost. (A non-block one can: the flow handler reads the
         token embedding, the head and the norms by name, outside the graph;
         `consumed_in_loader_space` keeps those whatever this set says.) Measured 2026-09-09 on DeepSeek-Coder-V2-Lite: 2169 of
@@ -1569,7 +1569,7 @@ class GraphExecutor:
         that rewrites which tensors an op reads is reflected rather than
         second-guessed.
 
-        Returns None when the graph cannot answer — no dag, no tensors, or no
+        Returns None when the graph cannot answer - no dag, no tensors, or no
         parameter carries a `weight_name`. None means "load everything",
         which is what every caller did before this existed. That direction is
         the safe one: loading a weight that is never read costs memory, while
@@ -1577,8 +1577,8 @@ class GraphExecutor:
         """
         if os.environ.get("NBX_LOAD_ALL_WEIGHTS") == "1":
             # Diagnostic escape: load every weight in the shards, as before
-            # this existed. Its purpose is to make the change PROVABLE — run
-            # the same prompt both ways and compare the bytes — not to give
+            # this existed. Its purpose is to make the change PROVABLE - run
+            # the same prompt both ways and compare the bytes - not to give
             # anyone a way to avoid the question.
             return None
         dag = getattr(self, "_dag", None)
@@ -1613,24 +1613,24 @@ class GraphExecutor:
         Three readers of the weight dict, three rules, all in the LOADER's
         key space (the index's names, not the graph's):
 
-        * the graph — a loader key is wanted when the reconciliation the
+        * the graph - a loader key is wanted when the reconciliation the
           executor runs after loading (`bind_weight_keys`, the same
           function) binds it to a consumed name. `graph_params` is every
           parameter the graph names, consumed or not, because the
           reconcile's unique-suffix index is built over all of them;
-        * the flow handler — it reads by name what the graph never
+        * the flow handler - it reads by name what the graph never
           consumes: the token embedding of a language model whose graph
           takes `inputs_embeds`, the head it projects logits with, a norm,
           an RNNT decoder's LSTM leaves. Every non-block key is loaded,
           whatever the graph says (blunt on purpose: a layer-streaming
           segment reloads the embedding and head with every segment). What the filter saves (MoE experts the
           build never routed to) lives inside blocks; what the flows read
-          today carries no block segment — OBSERVED on the flows in the
+          today carries no block segment - OBSERVED on the flows in the
           tree on 2026-09-13, not guaranteed by any gate: a flow that read
           a block weight by name outside the graph would meet None at its
           first read, loudly (ten triton cells of the suite that day:
           "requires embed_tokens weight");
-        * the storage encoding — a consumed `X.weight` an int4 build stores
+        * the storage encoding - a consumed `X.weight` an int4 build stores
           as a triplet of keys the graph never names. The index says which
           dense name each encoded key `encodes`; `encodes` maps loader key
           to that name and the triplet is wanted through it (same day,
@@ -1695,7 +1695,7 @@ class GraphExecutor:
         computed over the WHOLE index before the load. Recomputed over the
         filtered dict it would fail pass 0's coverage test (the unconsumed
         block params are gone on purpose) and fall to the suffix heuristics
-        that mis-bind repeated layers — review of 2026-09-13. Keys the filter
+        that mis-bind repeated layers - review of 2026-09-13. Keys the filter
         keeps but no pass binds stay under their own name."""
         encodes = encodes or {}
         probe = {wk: encodes.get(wk, wk) for wk in index_keys}
@@ -1722,7 +1722,7 @@ class GraphExecutor:
             # No index to read (an archive path, or a container without one):
             # the graph's names cannot be joined to the loader's, and handing
             # the graph-space set to a loader that filters by exact membership
-            # is the Wan2.2 failure again. Load everything — the safe direction; both loaders
+            # is the Wan2.2 failure again. Load everything - the safe direction; both loaders
             # then refuse, by name, weight shards that come without their index.
             self._pending_weight_binding = None
             return None
@@ -1747,7 +1747,7 @@ class GraphExecutor:
         the flow reads the token embedding (and, per flow, a head or a norm) BY NAME from this
         executor, outside the graph (`_get_embed_weight`, the audio-LLM stage, the triton
         session). The loader's rule for a whole component already keeps every non-block key for
-        exactly that reader (`consumed_in_loader_space`); a weightless base broke it — the
+        exactly that reader (`consumed_in_loader_space`); a weightless base broke it - the
         Mac's 30 "requires embed_tokens weight" refusals. `_load_args` is left unset on purpose,
         so a later rewrite (`set_moe_config`) does not load the whole component onto the base.
         Idempotent: a key already held is not loaded again. `keys`, when given, is the
@@ -1776,7 +1776,7 @@ class GraphExecutor:
     @staticmethod
     def _held_as(key, weights, mode):
         """The name under which `weights` holds the loader key `key`, or None: the key itself,
-        or — for an encoded build, which runs on the Triton engine only (`mode`) — the `<base>.weight`
+        or - for an encoded build, which runs on the Triton engine only (`mode`) - the `<base>.weight`
         its storage leaf was assembled into (`assemble_quantized` folds `.qweight`/`.scales`/`.qmins`
         into one tensor). A PyTorch run asks the library nothing (red line 34)."""
         if key in weights and key != "_arenas":
@@ -1787,7 +1787,7 @@ class GraphExecutor:
 
     def _borrow(self, only):
         """Split a load set: the keys this executor's lender already holds (taken by reference,
-        under the name the lender holds them — an encoded triplet as its assembled tensor) and
+        under the name the lender holds them - an encoded triplet as its assembled tensor) and
         the rest (loaded). A piece and its base then hold ONE copy of a non-block weight."""
         lender = getattr(self._borrow_from, "_weights", None) if self._borrow_from is not None else None
         if not lender or only is None:
@@ -1812,7 +1812,7 @@ class GraphExecutor:
         return self._triton_side().krsc_loader_keys(self, loader_keys)
 
     def _graph_param_names(self) -> set:
-        """Every parameter and buffer the graph names — the set the
+        """Every parameter and buffer the graph names - the set the
         reconciliation binds loader keys against."""
         names = set()
         for tid in (self._dag or {}).get("tensors", {}):
@@ -1839,7 +1839,7 @@ class GraphExecutor:
         - Weights converted to self.dtype during load
 
         Uses shard_map from Prism for multi-GPU placement.
-        Same lifecycle for both native and triton — only tensor FORMAT differs.
+        Same lifecycle for both native and triton - only tensor FORMAT differs.
         """
         if self._component_from is not None:
             # A piece loads under its component's state AS IT IS NOW (`_component_from`).
@@ -1857,17 +1857,17 @@ class GraphExecutor:
         else:
             self._load_weights_native(nbx_path, component, shard_map)
 
-        # Weights changed — force rebind on next _execute_compiled_graph
+        # Weights changed - force rebind on next _execute_compiled_graph
         self._weights_bound = False
         self._fp32_constants_bound = False
 
         # Reload graph-embedded constants (RoPE cos/sin, inv_freq, etc.)
-        # These are NOT in safetensors — they exist only in graph.json as base64 data.
+        # These are NOT in safetensors - they exist only in graph.json as base64 data.
         # Must reload on every weight load since cleanup() clears _weights entirely.
         self._load_constants_from_graph()
 
         # Compute runtime-resolved buffers (sincos 2D pos_embed). These are marked
-        # `is_computable=True` in graph.json — the safetensors shards do not contain them —
+        # `is_computable=True` in graph.json - the safetensors shards do not contain them -
         # and are built in both modes from the graph's own spec. A stored positional table
         # (a learned one) is read by the graph symbolically and is NEVER resized at load:
         # the legacy load-time rescale (component handler `prepare_weights`) reshaped any
@@ -1878,7 +1878,7 @@ class GraphExecutor:
 
         # The loader owns the fact that it loaded. Before, `_weights_loaded`
         # was set by whichever caller happened to remember (factory.py:439,
-        # executor.py:1237) — a truth only this method knows, maintained from
+        # executor.py:1237) - a truth only this method knows, maintained from
         # outside it. A caller that forgot left the flag False on a fully
         # loaded executor, and the next `_ensure_weights_loaded` would load
         # the whole component a second time.
@@ -1924,7 +1924,7 @@ class GraphExecutor:
         maps = getattr(self, "_expert_maps", None)
         if maps is None:
             raise RuntimeError("ZERO FALLBACK: the expert store copied a host tensor and this executor mapped no "
-                               "expert file — nothing to give back, and nothing should have been copied from it")
+                               "expert file - nothing to give back, and nothing should have been copied from it")
         maps.give_back(view)
 
     def release_mapped_expert_pages(self, view) -> None:
@@ -1942,7 +1942,7 @@ class GraphExecutor:
     def _load_weights_native(self, nbx_path, component, shard_map, only=None):
         """Load weights as the PyTorch branch's tensors (compiled / sequential modes)."""
         # Capability gate (unsupported-path doctrine): encoded-weight
-        # builds execute on the Triton engine only — the native path
+        # builds execute on the Triton engine only - the native path
         # has no dequant kernel family. REFUSE loudly, never a silent
         # fallback to a full-precision read that does not exist here.
         from pathlib import Path as _P
@@ -1961,12 +1961,12 @@ class GraphExecutor:
                     f"encoded-weight execution.)")
         WeightLoader = self._torch_side("core.io.weight_loader").WeightLoader
         held_weights = self._torch_side("strategies.pinned_block").held_weights     # a piece Prism holds in host RAM
-        # The weights arrive in the dtype the component COMPUTES in — fp32 on
-        # a host placement, the plan's dtype on a card — so the engine's
+        # The weights arrive in the dtype the component COMPUTES in - fp32 on
+        # a host placement, the plan's dtype on a card - so the engine's
         # compute dtype and its operands never disagree (see the function).
         torch_dtype = self._placement_torch_dtype()
         # Load what the plan budgeted: the weights the graph or the flow reads,
-        # in the loader's key space — the same set, by the same function, as
+        # in the loader's key space - the same set, by the same function, as
         # the triton path below. Prism sizes a component on this set, and a
         # loader that read every key ran the plan under another memory model
         # (2026-09-13, four native MoE cells: planned 5-19 GB, loaded 30-57).
@@ -2026,7 +2026,7 @@ class GraphExecutor:
 
         Both are neurotaxed but the model wrapper hierarchy differs.
         This method remaps self._weights keys to match graph param:: IDs.
-        Called once per component load — zero overhead during execution.
+        Called once per component load - zero overhead during execution.
 
         The binding itself is `bind_weight_keys`, a pure function of the two
         key sets, so the consumed-weight filter can apply the SAME rule
@@ -2056,12 +2056,12 @@ class GraphExecutor:
         if binding is None:
             return
         new = {name: self._weights[wk] for name, wk in binding.items()}
-        # A key the binding does not name keeps its own name — the same rule
+        # A key the binding does not name keeps its own name - the same rule
         # as the filtered branch above. The bookkeeping entry `_arenas`
         # (the Triton loader's device blocks, which every weight tensor of
         # the component points INTO) was dropped here: the rebuilt dict was
         # the arenas' last reference, the blocks were freed, and the first
-        # kernel to read a weight met a freed address — refused by the
+        # kernel to read a weight met a freed address - refused by the
         # launcher's ownership door (Ming-Lite-Omni triton, 2026-09-16,
         # `embedding_kernel` weight_ptr inside a 14 GB block freed at malloc
         # event 295 of 426; D-MING-UNTRACKED-ADDRESS-AT-EMBEDDING).
@@ -2079,14 +2079,14 @@ class GraphExecutor:
         it is: every key is already a graph name, or no pass bound anything.
 
         Pass 0: exact match, else the unique loader key whose trailing dotted
-        suffix equals the graph name (prefix strip) — accepted only when it
+        suffix equals the graph name (prefix strip) - accepted only when it
         covers EVERY graph param, and then loader keys bound to no graph
         name are DROPPED. Otherwise pass 1: a loader key one of whose
         suffixes is a suffix unique among the graph params; pass 2: prefix
         transformations for the ambiguous rest (A.B.rest → B.A.rest,
         model.A.rest, model.wk, strip A); a key neither pass binds keeps its
         own name. Keys are walked in the order given (the loader's), and a
-        later key bound to the same name wins — the old body walked a set,
+        later key bound to the same name wins - the old body walked a set,
         so the winner of such a collision is now stable, and may differ
         from what a given old run picked."""
         graph_params = set(graph_params)
@@ -2098,11 +2098,11 @@ class GraphExecutor:
         # Pass 0: EXACT direct + prefix-strip binding. Exact match cannot
         # mis-assign the way the ambiguous-suffix index below can: for a
         # component with many structurally-repeated layers (VibeVoice
-        # acoustic/semantic tokenizers — upsample_layers.{i}.0.conv.conv.weight
+        # acoustic/semantic tokenizers - upsample_layers.{i}.0.conv.conv.weight
         # collide on the trailing suffix), the legacy suffix index drops them as
         # ambiguous and the Pass-2 prefix heuristic mis-binds conv::0 to a convtr
         # weight. Extra weight keys are tolerated (the acoustic tokenizer ships
-        # encoder weights unused by the decode-only graph) — they are simply not
+        # encoder weights unused by the decode-only graph) - they are simply not
         # bound. Accepted only when it covers EVERY graph param; otherwise fall
         # through to the legacy suffix passes.
         gp_to_wk: dict = {}
@@ -2146,7 +2146,7 @@ class GraphExecutor:
                 else:
                     suffix_to_param[suffix] = param
 
-        # Pass 1: Match by unique suffix — `binding` is name → loader key
+        # Pass 1: Match by unique suffix - `binding` is name → loader key
         binding: dict = {}
         unmatched_keys: list = []
         reconciled = 0
@@ -2198,7 +2198,7 @@ class GraphExecutor:
                     remaining_params.discard(candidates[0])
                     reconciled += 1
                 elif len(candidates) > 1:
-                    # Multiple candidates — use the one with most segment overlap
+                    # Multiple candidates - use the one with most segment overlap
                     best = max(candidates, key=lambda c: sum(
                         1 for s in c.split('.') if s in parts
                     ))
@@ -2301,12 +2301,12 @@ class GraphExecutor:
                 required for diffusion / prefill / any graph with distinct
                 per-op output slots). True → kill_slots skipped (only
                 legitimate for autoregressive decode steps that reuse
-                the same arena slots every step — setting True anywhere
+                the same arena slots every step - setting True anywhere
                 else retains all intermediate tensors in arena and
                 blows up VRAM). Caller flow handlers pass True
                 explicitly; the triton path itself never infers it from
                 input shapes. See PR "triton: explicit skip_kills flag"
-                for the history — the prior shape-based heuristic
+                for the history - the prior shape-based heuristic
                 mis-fired on diffusion `aspect_ratio` (B, 1) inputs,
                 which are shape-indistinguishable from LLM decode
                 `input_ids` (B, 1), so only the flow-handler-provided
@@ -2320,12 +2320,12 @@ class GraphExecutor:
         self._take_the_component_moe_declaration()
         # Explicit per-call callback wins over the persistent one
         # (installed by zero3). _execute_compiled_graph consumes via
-        # self._pre_op_callback — reset in finally so the instance
+        # self._pre_op_callback - reset in finally so the instance
         # state is clean between calls.
         self._pre_op_callback = pre_op_callback or self._persistent_pre_op_callback
 
         try:
-            # TRITON MODES: direct NBXTensor path — no torch wrapping
+            # TRITON MODES: direct NBXTensor path - no torch wrapping
             if self.mode in ("triton", "triton_sequential"):
                 return self._run_triton(inputs, skip_kills=skip_kills)
 
@@ -2366,7 +2366,7 @@ class GraphExecutor:
 
     def _parked_first_readers(self, tids, order, ops) -> Dict[str, List[str]]:
         """{op uid: [tensor id]}: where each parked input (`temporal_stream_runner.ParkedTensor`) comes back to the
-        card — right before the first op of `order` that reads it, as the plan prices it (`deferred_inputs`)."""
+        card - right before the first op of `order` that reads it, as the plan prices it (`deferred_inputs`)."""
         at: Dict[str, List[str]] = {}
         left = set(tids)
         for uid in order:
@@ -2387,7 +2387,7 @@ class GraphExecutor:
         the 30B row) while the `input::` entries are a handful; walking
         the whole dict per execution cost ~140k `str.startswith` per
         decode token (2026-08-23 host profile). The DAG is immutable
-        post-load (R18), so the list is cached keyed on dict identity —
+        post-load (R18), so the list is cached keyed on dict identity -
         shared by the triton and compiled per-step input binds.
         """
         if getattr(self, '_input_tids_src', None) is not tensors_meta:
@@ -2461,7 +2461,7 @@ class GraphExecutor:
         """Every per-op_uid interceptor the executor holds (op-level tiling, a decoder's KV cache) bound on the Triton
         sequence just compiled, as the compiled sequence's rebuild does: a Triton sequence dropped and compiled again (a
         served model's weights reloaded) kept only the PENDING ones and lost the KV interceptor registered on its first
-        build — Ming-Lite-Omni served by Triton prefilled request 2 into no cache and decoded garbage ("AADADA",
+        build - Ming-Lite-Omni served by Triton prefilled request 2 into no cache and decoded garbage ("AADADA",
         2026-11-13)."""
         for op_uid, func in {**getattr(self, '_op_uid_interceptors', {}),
                              **getattr(self, '_pending_triton_uid_interceptors', {})}.items():
@@ -2515,11 +2515,11 @@ class GraphExecutor:
                 # class may take an input with an extra STRUCTURAL unit dim vs
                 # the standard flow tensor (Allegro-TI2V caption_projection:
                 # encoder_hidden_states is [B, 1, S, D]; the flow provides the
-                # standard 3D [B, S, D]) — the vendor pipeline unsqueezes at
+                # standard 3D [B, S, D]) - the vendor pipeline unsqueezes at
                 # the boundary and so must we. Data-driven from graph.json,
                 # zero model knowledge: insert a unit dim ONLY where the build
                 # shape is concretely 1 AND no shape symbol sources from that
-                # dim (symbol-sourced dims — batch, seq — legitimately vary
+                # dim (symbol-sourced dims - batch, seq - legitimately vary
                 # and are never insertion points). Ambiguity (≠1 candidate)
                 # leaves the tensor untouched; the shape resolver then reports
                 # as before.
@@ -2548,8 +2548,8 @@ class GraphExecutor:
                                 continue
                             # Simulate the insertion and validate against the
                             # build shape: every spec dim that is CONCRETELY 1
-                            # must face a runtime 1 — a structural unit dim
-                            # never varies — EXCEPT position 0 (batch-first
+                            # must face a runtime 1 - a structural unit dim
+                            # never varies - EXCEPT position 0 (batch-first
                             # convention: a batch built at 1 legitimately
                             # becomes 2 under CFG batching). Symbolic/non-unit
                             # dims vary freely. Exactly one surviving
@@ -2740,8 +2740,8 @@ class GraphExecutor:
                             and 0 <= dim_val < len(table_shape)):
                         # Replace `end` with the full table size REGARDLESS of the
                         # original arg type (scalar OR symbol). A symbol-type end
-                        # resolves to the runtime seq_len at op dispatch — which is
-                        # 1 during autoregressive decode — narrowing the cos/sin
+                        # resolves to the runtime seq_len at op dispatch - which is
+                        # 1 during autoregressive decode - narrowing the cos/sin
                         # table to [1, head_dim]; the absolute position_ids
                         # (=[[cache_len]]) then indexes out of bounds. Mirrors the
                         # compiled-mode fix in
@@ -2775,7 +2775,7 @@ class GraphExecutor:
 
         Extension recomputes via the model's inv_freq buffer when present
         (`param::rotary_embed.inv_freq` or any tensor matching the inv_freq
-        naming convention). R34 generic — no model-specific hardcode.
+        naming convention). R34 generic - no model-specific hardcode.
         P-NATIVE-SEQUENTIAL-CPU-DEBUG / S2 2026-05-12.
         """
         assert self._dag is not None
@@ -2788,7 +2788,7 @@ class GraphExecutor:
         #
         # The AXIS is remembered with the original, and for the same reason.
         # It used to be rediscovered on every call by scanning the CURRENT
-        # weight for a dim equal to build_seq_len — but the current weight is
+        # weight for a dim equal to build_seq_len - but the current weight is
         # the one the previous call narrowed, so from the second call on no
         # dim equalled build_seq_len any more, no axis matched, and the
         # constant stayed at the LENGTH OF THE PREVIOUS STEP while the graph
@@ -2832,7 +2832,7 @@ class GraphExecutor:
                     # Restore original
                     self._weights[wname] = original
                 elif runtime_val < original.shape[axis]:
-                    # Narrow from the original — slice positions 0..N-1
+                    # Narrow from the original - slice positions 0..N-1
                     slices = [slice(None)] * original.ndim
                     slices[axis] = slice(0, runtime_val)
                     self._weights[wname] = original[tuple(slices)]
@@ -2882,7 +2882,7 @@ class GraphExecutor:
         run() → _run_triton() and never reach this method.
         """
         # Precision calibration: the component's census, None outside a
-        # calibration — one lookup per run, read per op in _store_op_outputs.
+        # calibration - one lookup per run, read per op in _store_op_outputs.
         from neurobrix.core.dtype import calibration as _cal_seq
         self._range_census = _cal_seq.active_census(self._component_name)
         # COMPILED MODE (default): uses CompiledSequence with PyTorch ops
@@ -2899,7 +2899,7 @@ class GraphExecutor:
 
         total_ops = len(execution_order)
 
-        # Sequential parity instrumentation — mirrors NBX_LIVE_DUMP_EVERY in
+        # Sequential parity instrumentation - mirrors NBX_LIVE_DUMP_EVERY in
         # triton/sequence.py. Every N ops, log the allocator's live bytes
         # so a sequential vs triton_sequential bisection has comparable per-op
         # live-watermark builds. Cheap (env read once + memory_allocated call
@@ -2954,7 +2954,7 @@ class GraphExecutor:
             self._cleanup_finished_tensors(i, op_data, last_use_tid)
 
             if _native_per > 0 and i % _native_per == 0:
-                # Sum live across all CUDA devices — Sana 4Kpx VAE runs on cuda:2 per Prism placement, but
+                # Sum live across all CUDA devices - Sana 4Kpx VAE runs on cuda:2 per Prism placement, but
                 # other components may use other devices. Aggregate so the build matches the NBX
                 # `_cuda_live_bytes` sum.
                 self._torch_side().live_track(self, i, op_uid, op_data)
@@ -2984,7 +2984,7 @@ class GraphExecutor:
         - GPU-Util: 60-80% → 90-95% (GPU stays busy)
 
         THIS IS THE ZERO-OVERHEAD HOT PATH:
-        1. Bind weights (once at load — cached after first call)
+        1. Bind weights (once at load - cached after first call)
         2. Bind inputs (per inference)
         3. Run compiled closures (zero overhead)
         4. Gather outputs
@@ -3011,7 +3011,7 @@ class GraphExecutor:
         # fallback covers any residual prefix mismatch it missed (e.g. a build
         # that stored `token_embed.weight` while the rest of the component carries
         # the `encoder.` prefix and the graph param is `encoder.token_embed.weight`
-        # — surfaced by the Wan UMT5 text_encoder, whose embed left unbound
+        # - surfaced by the Wan UMT5 text_encoder, whose embed left unbound
         # cascaded the whole encoder to None via NOP propagation). Match the graph
         # param by stripping its leading prefix segments, longest-suffix first; the
         # trailing suffix is unique per tensor so this cannot mis-bind.
@@ -3033,7 +3033,7 @@ class GraphExecutor:
         self._compiled_seq.bind_weights(weight_map)
 
         # FGP: Derive per-op device from weight tensor placement
-        # Only run once — device layout is static after load_weights.
+        # Only run once - device layout is static after load_weights.
         if not getattr(self, '_devices_computed', False):
             self._compiled_seq.compute_op_devices()
             self._devices_computed = True
@@ -3073,7 +3073,7 @@ class GraphExecutor:
             # The entry dtype is ONE rule, the resolver's (`tensor_resolver.get_input_dtype`, as the
             # op-by-op path applies it in `_prepare_execution`): an input built at or below the
             # compute width enters at the compute dtype, one built wider at its built width as
-            # the device stores it, a SEAM in the dtype its producer gave it (None: no cast —
+            # the device stores it, a SEAM in the dtype its producer gave it (None: no cast -
             # narrowed here, an fp32 island became bf16 at every piece entry and the compiled
             # pieces diverged 1.1 % from the whole component, PixArt T5, 2026-09-24). This site
             # used to narrow every float value to the compute dtype on its own, after the rule had
@@ -3146,12 +3146,12 @@ class GraphExecutor:
             for tid in op_data.get("input_tensor_ids", []):
                 last_use_tid[tid] = i
 
-        # Pass 1b: Dead outputs — free immediately at the producing op.
+        # Pass 1b: Dead outputs - free immediately at the producing op.
         # Outputs never consumed as any op's input have no entry from pass 1
         # and were NEVER freed. R30 mirror of the triton-sequential liveness
         # (its Step 3): the CogVideoX VAE all-at-once decode captures a
         # never-consumed conv-cache clone per causal conv at full pixel
-        # resolution — ~28 GB of dead tensors accumulated and OOM'd the f9
+        # resolution - ~28 GB of dead tensors accumulated and OOM'd the f9
         # proof run; native_layer_norm mean/rstd are the same class.
         graph_outputs = set(self._ctx.output_tensor_ids or [])
         for i, op_uid in enumerate(execution_order):
@@ -3256,7 +3256,7 @@ class GraphExecutor:
         """
         # Check inputs of current op - if this was their last use, delete them
         # (output_tensor_ids included: a dead output's last use IS its
-        # producing op — see _compute_last_use pass 1b).
+        # producing op - see _compute_last_use pass 1b).
         assert self._ctx is not None
         for tid in (list(op_data.get("input_tensor_ids", []))
                     + list(op_data.get("output_tensor_ids", []))):
@@ -3350,7 +3350,7 @@ class GraphExecutor:
 
         For models where graph output IS hidden_states (no lm_head in graph,
         e.g. DeepSeek MoE), the graph output tensors are already persistent
-        and no extra protection is needed — returns None gracefully.
+        and no extra protection is needed - returns None gracefully.
 
         For models where graph includes lm_head (output is logits), finds
         the last mm op and protects its first input (hidden_states before projection).
@@ -3365,7 +3365,7 @@ class GraphExecutor:
         # Graph outputs are always persistent, so no capture needed.
         output_tids = self._dag.get("output_tensor_ids", [])
         if output_tids:
-            # Graph outputs are kept by default — no need to protect anything extra.
+            # Graph outputs are kept by default - no need to protect anything extra.
             # The caller (autoregressive flow) will use get_hidden_states() which
             # handles both cases: lm_head-in-graph and no-lm_head.
             pass
@@ -3390,7 +3390,7 @@ class GraphExecutor:
         the compiled sequence pins it (now if compiled, at compile otherwise), the triton
         sequence declares it an output at compile, the op-by-op engines skip it at eviction and
         capture it. The same protection `enable_hidden_states_capture` gives the pre-head
-        tensor, for a tid chosen by the caller — a `layer_streaming` piece is told which of the
+        tensor, for a tid chosen by the caller - a `layer_streaming` piece is told which of the
         tensors it produces its component's base protects."""
         self._persistent_tensor_ids.add(tid)
         if self._compiled_seq is not None:
@@ -3400,7 +3400,7 @@ class GraphExecutor:
         """The dtype this executor's DtypeEngine sums the partials of a contraction in, for a
         partial of `dtype` (`accumulation_dtype` of the engine the mode runs: the ATen
         `DtypeEngine` in compiled and sequential, the `TritonDtypeEngine` in the Triton modes,
-        torch-free there — R33). Asked by a stretch run in slices of a token axis
+        torch-free there - R33). Asked by a stretch run in slices of a token axis
         (`pytorch/strategies/chunked_piece`) where it joins the slices of a contraction."""
         if self.mode in ("triton", "triton_sequential"):
             return self._triton_side().accumulation_dtype(self, dtype)
@@ -3410,7 +3410,7 @@ class GraphExecutor:
 
     def pin_fp32_ops(self, uids) -> None:
         """From the next run on, the ops `uids` compute in fp32 and keep an fp32 output, in every
-        mode — the precision contract's island semantics, set by a plan rather than a calibration
+        mode - the precision contract's island semantics, set by a plan rather than a calibration
         record. Asked by a stretch run in slices (`pytorch/strategies/chunked_piece`): the partial of a
         contraction over the sliced axis is produced at the accumulator's width, so the slices are
         summed unrounded and the sum is stored once, as the whole op rounds once. Compiled and
@@ -3484,7 +3484,7 @@ class GraphExecutor:
         else:
             return None
 
-        # Strategy 1: Check graph output — if last dim matches hidden_dim,
+        # Strategy 1: Check graph output - if last dim matches hidden_dim,
         # the graph outputs hidden_states directly (no lm_head in graph).
         assert self._dag is not None
         for tid in _primary_output_tids(self._dag):
@@ -3530,10 +3530,10 @@ class GraphExecutor:
         Mirrors the two-strategy cascade of the native `get_hidden_states`
         but reads from the triton execution state: the TritonSequence arena
         in compiled mode, or the per-run capture dict populated by
-        `_run_triton_sequential` in op-by-op mode (P-TRITON-IMAGE-AR — the
+        `_run_triton_sequential` in op-by-op mode (P-TRITON-IMAGE-AR - the
         former `_triton_seq`-only read returned None in triton_sequential,
         so the session's output-scan silently handed the text-vocab logits
-        to the image strategy as "hidden states"). Returns an NBXTensor —
+        to the image strategy as "hidden states"). Returns an NBXTensor -
         callers on the triton path are already NBX-native (TritonLMSession).
         """
         assert self._dag is not None
@@ -3561,7 +3561,7 @@ class GraphExecutor:
         # Strategy 2: pre-lm_head input (image-AR LLMs: graph output is
         # text-vocab logits, hidden states are the first input to the
         # last aten::mm). Requires that enable_hidden_states_capture()
-        # added hidden_tid to _persistent_tensor_ids BEFORE the first run —
+        # added hidden_tid to _persistent_tensor_ids BEFORE the first run -
         # compiled mode threads it into the dag's declared outputs at
         # _ensure_triton_compiled so the arena slot survives liveness GC;
         # sequential mode protects the tid from eviction and captures it
@@ -3585,7 +3585,7 @@ class GraphExecutor:
             return None
         # Contract guard (ZERO FALLBACK): for text LLMs whose lm_head lives
         # in a SEPARATE component, the last in-graph mm is an FFN projection
-        # — its input width is the FFN intermediate size, not the model
+        # - its input width is the FFN intermediate size, not the model
         # width. Returning it would feed a mis-shaped tensor into the decode
         # loop; refuse instead, so the caller's output-scan stays
         # authoritative for those graphs.
@@ -3664,7 +3664,7 @@ class GraphExecutor:
     get_embed_weight = get_embed_tokens
 
     def release_run_tensors(self) -> None:
-        """Drop what the last run left in the arena — its inputs and its intermediates, outputs included — keeping
+        """Drop what the last run left in the arena - its inputs and its intermediates, outputs included - keeping
         the weights bound. A caller that has consumed a run's outputs and runs the executor again (a temporal
         stream's chunks) frees the run's memory here: an arena keeps its slots to the next run, and two chunk
         executors each kept a whole chunk's tensors (CogVideoX-5b-I2V's VAE: 8.3 GB held after its first chunk)."""
@@ -3718,8 +3718,8 @@ class GraphExecutor:
             self._drop_triton_sequence()
 
         # Step 1c: Drop the triton_sequential per-run capture (holds NBXTensor
-        # refs to the last run's outputs + persistent tids — e.g. the image-AR
-        # LM's text-vocab logits, ~250 MB — which would otherwise survive the
+        # refs to the last run's outputs + persistent tids - e.g. the image-AR
+        # LM's text-vocab logits, ~250 MB - which would otherwise survive the
         # LM unload that precedes the VQ decoder).
         if hasattr(self, '_tritonseq_captured'):
             self._tritonseq_captured = {}
@@ -3731,7 +3731,7 @@ class GraphExecutor:
         _released = len(self._weights or {})
         MemoryManager.cleanup_context(self._ctx)
         MemoryManager.unload_weights(self._weights)
-        # The load says when a component arrives; the release says when it leaves — the two lines a
+        # The load says when a component arrives; the release says when it leaves - the two lines a
         # per-second memory build is aligned on to read which components a peak held (Apple silicon's unified
         # overruns peaked at a component load, 2026-10-14; nothing said whether the previous one had left).
         if _released:
@@ -3741,7 +3741,7 @@ class GraphExecutor:
                        f"{_left_after_release(getattr(self, 'device', ''), self.mode)}")
         # Step 3: the last run's context goes with them. It holds the weight dict the run was
         # built on (`ExecutionContext.weights`), which `_reconcile_weight_keys` had replaced on
-        # the executor by the time the step above cleared it — so every weight of the load
+        # the executor by the time the step above cleared it - so every weight of the load
         # outlived the unload through `self._ctx` until the executor's NEXT run. Measured on
         # SANA-Video (CPU, 2026-10-05): at post_loop the transformer's `_weights` held 0 tensors
         # and its `_ctx.weights` 498 (7848 MB). On a 16 GB V100 that is the 14.40 GiB the VAE's
@@ -3767,8 +3767,8 @@ class GraphExecutor:
         requests can rebind fresh weights into the same compiled slot
         mapping without recompiling the op graph.
         """
-        # Both modes: the per-request state goes (the arena slots, the triton_sequential capture refs — the
-        # unload_weights Step 1c retention hazard — and the execution context). The sequences themselves stay:
+        # Both modes: the per-request state goes (the arena slots, the triton_sequential capture refs - the
+        # unload_weights Step 1c retention hazard - and the execution context). The sequences themselves stay:
         # R2 rebinds fresh weights into the same slots (`_persistent_tensor_ids` remain valid).
         if self._compiled_seq is not None:
             assert hasattr(self._compiled_seq, '_arena')
@@ -3783,7 +3783,7 @@ class GraphExecutor:
         if self._persistent:
             return      # persistent mode keeps the weights in VRAM and the compiled sequences (native and triton)
 
-        # Standard mode: the weights go, the compiled op graph stays (MoE fusion, SymPromotion, DtypeEngine rules —
+        # Standard mode: the weights go, the compiled op graph stays (MoE fusion, SymPromotion, DtypeEngine rules -
         # recompiling is expensive and produces identical results). The strategy installed on this executor
         # uninstalls FIRST, the order of `_unload_component_weights`: held pieces and a zero3 ratchet drop what they
         # hold into the base's arena before it is freed.
@@ -3792,7 +3792,7 @@ class GraphExecutor:
         self._weights_loaded = False  # Allow re-loading on next use
         # The request's context and the host block go with the weights, as in `unload_weights` (its Step 3): the
         # context holds the weight dict the run was built on, so every weight outlived this cleanup until the NEXT
-        # run rebuilt it — after that run's load. A cold-served daemon then held two copies at each load (Qwen3-Coder
+        # run rebuilt it - after that run's load. A cold-served daemon then held two copies at each load (Qwen3-Coder
         # 30B on lazy_sequential: 118 GB resident during request 2's load, 61 GB between requests; its tools request
         # died at 22:55-23:02 on a machine already busy, 2026-11-08). The pinned host block (`pinned_block`) is held by
         # the executor and by those views: both released here.

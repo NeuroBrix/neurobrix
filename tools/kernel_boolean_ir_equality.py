@@ -6,7 +6,7 @@ the one fault that would have made them change something.
 WHY AN IR TEST AND NOT A NUMERICAL ONE
 
 The thesis to prove is "the edit is neutral". A numerical test can only ever
-support that thesis weakly — it agrees with the oracle before and after, which
+support that thesis weakly - it agrees with the oracle before and after, which
 is also what a *pair* of compensating errors looks like. Compiling both forms
 and comparing the Triton IR proves it directly, and proves it for the three
 sites (`aten::argmin`, `aten::min`, `aten::var`) that no container in the local
@@ -17,12 +17,12 @@ WHAT EACH CELL ASSERTS
   A  before-TTIR == after-TTIR, byte for byte, for every kernel carrying an
      edit. On Triton 3.6.0 this must hold: `visit_BoolOp` lowers `and`/`or` on
      tensors to `logical_and`/`logical_or`, which bitcast each operand to int1
-     and apply the bitwise op — and every operand at these sites is already
+     and apply the bitwise op - and every operand at these sites is already
      int1, so the bitcasts are no-ops and the lowering *is* `&`.
 
   B  a deliberately UNPARENTHESISED variant produces a DIFFERENT TTIR. `&`
      binds tighter than `<`, so `col_offset < N & row_mask` parses as
-     `col_offset < (N & row_mask)`, i.e. `col_offset < (N & 1)` — one column of
+     `col_offset < (N & row_mask)`, i.e. `col_offset < (N & 1)` - one column of
      N is read and the norm comes out wrong by roughly sqrt(N) in silence. Cell
      A is worth nothing until it has been seen catching this.
 
@@ -35,7 +35,7 @@ NO SILENT SKIP. A kernel whose signature does not compile is a FAILURE, not an
 omission: the run asserts it compiled exactly the expected number of kernels.
 That rule is the reason this file exists rather than a shell loop.
 
-DEVICE — A DOOR, NOT A CENSUS
+DEVICE - A DOOR, NOT A CENSUS
 
 The target is passed explicitly, so no device of that kind need be present: the
 same mechanism reported 98,304 bytes of shared memory for sm_70 and 164,352 for
@@ -54,7 +54,7 @@ you are unsure whether a thing can do harm, put it in a state where it cannot,
 rather than measuring that it did not. See `docs/reference/proving-by-doors.md`.
 
 If the compilation succeeds behind that door, we have proved more than we asked
-for. If it fails, the answer is just as clear — it needs a context, and it waits
+for. If it fails, the answer is just as clear - it needs a context, and it waits
 for the campaign to close.
 
 The nvidia-smi census stays available and costs nothing; it confirms the door,
@@ -93,7 +93,7 @@ EDIT_COMMIT = "30c695c"
 # named here so the count below is honest about what is covered.
 #
 #   signature: Triton type string per argument, "constexpr" for constexpr args
-#   constexprs: their values — powers of two, tl.arange requires it
+#   constexprs: their values - powers of two, tl.arange requires it
 POINTER_F32, POINTER_I64, POINTER_I8, POINTER_I1 = "*fp32", "*i64", "*i8", "*i1"
 
 SPEC: dict[str, list[tuple[str, dict, dict, tuple[str, ...]]]] = {
@@ -221,7 +221,7 @@ def _structure(ttir: str) -> str:
 
     THE FIRST VERSION OF THIS FILE COMPARED THE RAW TTIR AND WAS VACUOUS. The
     two variants are written to different temporary files, so every `#loc`
-    carries a different path and all fourteen kernels reported DIFFERS —
+    carries a different path and all fourteen kernels reported DIFFERS -
     including kernels whose bodies are provably identical. Worse, cell B was
     green for that same wrong reason: it would have announced "the gate bites"
     even if the precedence trap compiled to the same instructions.
@@ -308,7 +308,7 @@ def main() -> int:
             ).stdout
             after_src = _op_path(filename).read_text()
             if before_src == after_src:
-                failures.append(f"{filename}: before and after are the SAME TEXT — "
+                failures.append(f"{filename}: before and after are the SAME TEXT - "
                                 f"{EDIT_COMMIT} did not touch this file, the spec is wrong")
                 continue
 
@@ -321,13 +321,13 @@ def main() -> int:
                     ir_before = _ttir(mod_before, kernel, signature, constexprs, target)
                     ir_after = _ttir(mod_after, kernel, signature, constexprs, target)
                 except Exception as exc:  # a signature that does not compile is a FAILURE
-                    failures.append(f"{filename}::{kernel} did not compile — {type(exc).__name__}: {exc}")
+                    failures.append(f"{filename}::{kernel} did not compile - {type(exc).__name__}: {exc}")
                     continue
                 compiled += 1
                 covered_sites.extend(sites)
                 if ir_before != ir_after:
                     failures.append(
-                        f"{filename}::{kernel} — TTIR DIFFERS before/after. The edit was NOT "
+                        f"{filename}::{kernel} - TTIR DIFFERS before/after. The edit was NOT "
                         f"neutral on this Triton; sites {', '.join(sites)} need a numerical "
                         f"verdict against the oracle before main is measured.")
                 else:
@@ -336,15 +336,15 @@ def main() -> int:
         # ---- cell B: the instrument must be seen catching the trap -------
         # NOTE: Triton caches compiled artefacts on disk by source hash, so a
         # warning-based check would fire only on the first run of a given
-        # source and read as silence afterwards. The IR comparison is immune —
-        # a cached artefact carries the same TTIR the codegen produced — which
+        # source and read as silence afterwards. The IR comparison is immune -
+        # a cached artefact carries the same TTIR the codegen produced - which
         # is a second reason to test structure rather than diagnostics.
         botched = _op_path("weight_norm.py").read_text().replace(
             "mask = (col_offset < N) & row_mask",
             "mask = col_offset < N & row_mask",
         )
         if "mask = col_offset < N & row_mask" not in botched:
-            failures.append("cell B: could not build the unparenthesised variant — the line "
+            failures.append("cell B: could not build the unparenthesised variant - the line "
                             "weight_norm.py:43 no longer reads as this cell expects")
         else:
             mod_botched = _load(botched, "_botched_weight_norm", tmp)
@@ -355,7 +355,7 @@ def main() -> int:
                                       "_good_weight_norm", tmp),
                                 spec[0], spec[1], spec[2], target)
             except Exception as exc:
-                failures.append(f"cell B did not compile — {type(exc).__name__}: {exc}")
+                failures.append(f"cell B did not compile - {type(exc).__name__}: {exc}")
             else:
                 if ir_botched == ir_good:
                     failures.append(
@@ -363,7 +363,7 @@ def main() -> int:
                         "instrument cannot see the precedence trap, so cell A's greens prove "
                         "nothing. Do not report cell A until this is understood.")
                 else:
-                    print("  B  weight_norm.py unparenthesised   TTIR DIFFERS — the gate bites")
+                    print("  B  weight_norm.py unparenthesised   TTIR DIFFERS - the gate bites")
 
     if args.census:
         _census("after")
@@ -373,7 +373,7 @@ def main() -> int:
     print(f"sites covered    : {len(covered_sites)} / {EXPECTED_SITES} expected")
 
     if compiled != EXPECTED_KERNELS:
-        failures.append(f"only {compiled} of {EXPECTED_KERNELS} kernels compiled — a green "
+        failures.append(f"only {compiled} of {EXPECTED_KERNELS} kernels compiled - a green "
                         f"verdict here would be a gate that measured nothing")
 
     if failures:

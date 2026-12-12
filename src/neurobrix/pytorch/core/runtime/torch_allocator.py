@@ -7,8 +7,8 @@ allocator's default fixed segments that assumption is false: a freed block stays
 and a request larger than every free block fails while the free bytes add up to more than it asks.
 Wan2.1-I2V-14B compiled on a 16 GB V100 (2026-10-05, the transformer on zero3 at its derived
 request): Prism priced 9 020 MB of activations + 2 015 MB of overhead; at the death, torch held
-8.52 GiB allocated and asked 2.50 GiB more at aten.view_as_complex::4 — 11.0 GiB of bytes, the
-price — while 6.76 GiB sat reserved-but-unallocated. Allegro-TI2V compiled died the same way with
+8.52 GiB allocated and asked 2.50 GiB more at aten.view_as_complex::4 - 11.0 GiB of bytes, the
+price - while 6.76 GiB sat reserved-but-unallocated. Allegro-TI2V compiled died the same way with
 5.93 GiB reserved-unallocated.
 
 The vendor's remedy for exactly this case is the allocator's `expandable_segments` mode ("allocation
@@ -17,7 +17,7 @@ one segment per stream that grows by mapping pages, whose free pages go back to 
 allocation would fail. It makes the bytes Prism prices the bytes the card can hand out. Which
 setting a vendor's cards run is a fact of that hardware stack, so it is DATA: the vendor profile's
 `memory.compiled_allocator_settings` (config/vendors/<vendor>/<arch>.yml), declared wherever the
-vendor's allocator implements the setting: every NVIDIA profile, and every AMD one — ROCm's build of
+vendor's allocator implements the setting: every NVIDIA profile, and every AMD one - ROCm's build of
 the same allocator maps expandable segments with hipMemCreate / hipMemMap from ROCm 7.0
 (https://github.com/pytorch/pytorch/blob/v2.14.0/c10/cuda/CUDAAllocatorConfig.h). Apple's MPS
 allocator has no such setting (aten/src/ATen/mps/MPSAllocator.mm reads only its watermark ratios),

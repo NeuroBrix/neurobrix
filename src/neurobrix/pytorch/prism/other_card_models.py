@@ -48,7 +48,7 @@ def from_siblings(path, data, devices) -> dict:
     """Class facts measured ONCE per card model and machine, reused by every card set (the launch-time cure,
     2026-11-19: a fresh home measured the same 16 GB class again for its 1-, 2- and 4-card profiles, 24 replay children
     each time). Onto each device of `devices` (the profile at `path`, `data` its whole content) that lacks them: the
-    `measured` facts and the runtime's card facts of a device of the SAME model — earlier in this profile or in a
+    `measured` facts and the runtime's card facts of a device of the SAME model - earlier in this profile or in a
     sibling generated profile (`sibling_profiles`), each engine's own facts per engine (`engine_facts.take_card_facts`);
     onto the profile: the host's measured facts (`host_measured`, key by key, each engine's per engine, the reload
     rates per engine and stored dtype: `engine_facts.take_host_facts`) and the engine's base (`cpu.runtime_base_mb`) a
@@ -75,8 +75,8 @@ def from_siblings(path, data, devices) -> dict:
 
 
 def base_from_siblings(directory, exclude=None, engine=None) -> dict:
-    """The engine's base (`cpu.runtime_base_mb`) a generated profile of `directory` (but `exclude`) measured — with
-    `engine`, the first that measured that engine's — or {}: a machine fact, the same whatever card set the profile
+    """The engine's base (`cpu.runtime_base_mb`) a generated profile of `directory` (but `exclude`) measured - with
+    `engine`, the first that measured that engine's - or {}: a machine fact, the same whatever card set the profile
     sees."""
     for _p, s in sibling_profiles(directory, exclude)[0]:
         base = (s.get("cpu") or {}).get("runtime_base_mb")
@@ -89,7 +89,7 @@ def shipped_or_sibling_base(device: dict, path, engine: str) -> Optional[int]:
     """The launched engine's runtime base READ, never measured, where a figure exists (owner reset 22/11 point 1): the
     vendor file's shipped `measured.runtime_base_mb.<engine>` for this card model (config/vendors/<vendor>/<arch>.yml,
     with its source line), else a sibling profile's measure on this machine (`other_card_models.base_from_siblings`).
-    None: no figure anywhere — the one case the caller measures it once, says it, keeps it. A compiled base is the
+    None: no figure anywhere - the one case the caller measures it once, says it, keeps it. A compiled base is the
     footprint of one torch release: the shipped figure is read when its `runtime_base_library` names this process's
     (`kept_launch_facts.library_key`, "torch <release>"); a figure of another library's release is the Triton
     engine's."""
@@ -98,7 +98,7 @@ def shipped_or_sibling_base(device: dict, path, engine: str) -> Optional[int]:
     block = vendor_block(device, "measured") or {}
     shipped = (block.get("runtime_base_mb") or {}).get(engine)
     # the base is the runtime's footprint for ONE release (the reference GPU host 11-17/11: triton 206, 481, 643 as the
-    # library moved): a figure measured on another release is not read — the sibling or the one measure answers
+    # library moved): a figure measured on another release is not read - the sibling or the one measure answers
     if shipped is not None and "runtime_base_library" not in block:      # review finding-2: a figure must name its release
         raise RuntimeError(f"ZERO FALLBACK: the vendor file of {device.get('model', 'this card')} ships "
                            "measured.runtime_base_mb with no runtime_base_library: a runtime base is the footprint of "

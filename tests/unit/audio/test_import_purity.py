@@ -3,7 +3,7 @@
 The triton STT path imports the shared numpy DSP
 (`core/module/audio/mel_dsp`, `stt_longform`) and the CPU decode-bound
 helper (`core/runtime/decode_bound`). Both are torch-free, but their
-PACKAGE inits imported the scheduler / executor stacks — torch reached
+PACKAGE inits imported the scheduler / executor stacks - torch reached
 the triton path through an init the static R33 grep cannot see. The
 inits now export their names lazily (PEP 562). Pin: importing those
 modules in a fresh interpreter leaves torch out of sys.modules; the

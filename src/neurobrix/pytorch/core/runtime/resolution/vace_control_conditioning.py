@@ -3,25 +3,25 @@
 WanVACE denoisers take TWO extra inputs each diffusion step that the standard
 Wan transformer does not:
 
-  * ``control_hidden_states``  — a 96-channel latent control signal, built (once,
+  * ``control_hidden_states``  - a 96-channel latent control signal, built (once,
     step-invariant) as ``cat([inactive_latent(16), reactive_latent(16),
     reshaped_mask(64)], dim=1)``. The 32 latent channels come from VAE-encoding
     the control video split into an *inactive* part (kept, ``video·(1-mask)``)
     and a *reactive* part (generated, ``video·mask``); the 64 mask channels come
     from folding the 8×8 spatial VAE-downsample factor of the binary mask into
     the channel dim (WanVACEPipeline.prepare_masks).
-  * ``control_hidden_states_scale`` — a per-VACE-layer scale vector,
+  * ``control_hidden_states_scale`` - a per-VACE-layer scale vector,
     ``ones(len(vace_layers))``, injected at the layers listed in the transformer
     config's ``vace_layers``.
 
-Unlike Wan-I2V (which channel-concats its condition ONTO the noise latents — see
+Unlike Wan-I2V (which channel-concats its condition ONTO the noise latents - see
 ``i2v_conditioning.py``), VACE feeds these as *separate* transformer inputs, so
 the runtime stores them as ``global.control_hidden_states`` /
 ``global.control_hidden_states_scale`` and the InputResolver binds them by the
 zero-semantic ``global.<name>`` fallback.
 
-The CLI builds the vendor's pair — ``V * (1 - M)`` and ``V * M`` for a control
-clip V and a mask M (1 = generate) — on the encoder's batch axis, so one
+The CLI builds the vendor's pair - ``V * (1 - M)`` and ``V * M`` for a control
+clip V and a mask M (1 = generate) - on the encoder's batch axis, so one
 ``vae_encoder`` pass makes both halves: all-generate (no image) is V = 0, M = 1;
 an input image is its padded clip with its frame kept (M = 0 there).
 

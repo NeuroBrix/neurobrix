@@ -5,7 +5,7 @@ Bash reads a script by byte offset while it runs: it parses one compound command
 runs it, then reads on from where it stopped in the FILE. Edit the file meanwhile and the next read
 lands at the old offset in the new text. Measured 2026-09-29: merge-queue-16's 32a gate ran
 `gate.sh`, the script was rewritten in place at 16:28 (464 bytes longer), and when the loop ended
-bash resumed at byte 1 280 of the new file, mid-line — `echo "gate 32a done"` never ran, the chain
+bash resumed at byte 1 280 of the new file, mid-line - `echo "gate 32a done"` never ran, the chain
 behind it (`after3`) waited for that marker and refused at 17:21, and the four cards stood idle
 until the next session. "A running bash script is never edited" was a rule; this is the door.
 

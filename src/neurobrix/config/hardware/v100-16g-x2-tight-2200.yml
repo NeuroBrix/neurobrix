@@ -1,4 +1,4 @@
-# Hardware Profile: Tight 2x V100 16GB NVLink — matrix-test profile
+# Hardware Profile: Tight 2x V100 16GB NVLink - matrix-test profile
 # ID: v100-16g-x2-tight-2200
 # Purpose: Deliberately report 2200 MB per GPU to Prism so small LLMs
 #          (TinyLlama-1.1B, ~2 GB weights) cross the strategy
@@ -11,7 +11,7 @@
 #            - component_placement: model weight + activation saturates
 #              GPU 0, lm_head (~120 MB) forced onto GPU 1, producing
 #              len(used_devices) == 2.
-# Real hardware is 16 GB per GPU — Prism only consults memory_mb for
+# Real hardware is 16 GB per GPU - Prism only consults memory_mb for
 # sizing decisions, the runtime still has the full 16 GB available, so
 # execution does not OOM even with the tight report.
 # Uses cuda:0 + cuda:1 so it never contends with the regression harness

@@ -408,7 +408,7 @@ class NBXValidator:
 
             # Every tensor the index lists is in the shard it names, and that shard is in the
             # container: the rule both engines' loaders refuse a run by
-            # (`neurobrix.nbx.weight_presence.absent_weights`), one rule in one place — this
+            # (`neurobrix.nbx.weight_presence.absent_weights`), one rule in one place - this
             # check used to test only that a shard named in the `shards` table existed.
             def _header_of(shard_name):
                 member = f"{weights_prefix}{shard_name}"
@@ -429,7 +429,7 @@ class NBXValidator:
                     level=ValidationLevel.COHERENCE,
                     component=comp_name,
                     file=f"weights/{shard}" if shard else "weights_index.json",
-                    message=f"{len(keys)} weight(s) absent — {reason}: {shown}"
+                    message=f"{len(keys)} weight(s) absent - {reason}: {shown}"
                 ))
 
             # A shard the `shards` table lists that no tensor names, missing from the container.

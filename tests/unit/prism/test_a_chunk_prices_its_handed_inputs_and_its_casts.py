@@ -2,7 +2,7 @@
 
 Three figures the activation profile missed, each measured on a card running mochi-1-preview's VAE chunks:
 
-  * the chunk's INPUTS — its states and its slice of the clip. A graph input exists before the first op, so the
+  * the chunk's INPUTS - its states and its slice of the clip. A graph input exists before the first op, so the
     profile never counted it; the run held all of them for the whole chunk. Priced 13.1 GB, measured 18.2 GB with
     5 GB of states. The runner now hands them to the run, which frees each at its last use; the profile counts them
     from before the first op to that use (`handed_inputs=True`).
@@ -13,8 +13,8 @@ Three figures the activation profile missed, each measured on a card running moc
   * a state's width: it enters the next chunk as a SEAM, in the dtype its producer ran at (`seams=`), never at
     its built dtype.
 
-What each test would do if the code were wrong: `handed_inputs` ignored — the peak equals the no-input figure (red);
-the casts not returned or not added — the two estimates are equal (red); the seam seed ignored — the width is the
+What each test would do if the code were wrong: `handed_inputs` ignored - the peak equals the no-input figure (red);
+the casts not returned or not added - the two estimates are equal (red); the seam seed ignored - the width is the
 built 2 bytes (red).
 """
 from __future__ import annotations
@@ -85,7 +85,7 @@ def test_the_compiled_engine_s_cast_copies_are_priced_while_the_op_runs():
 
 def test_the_triton_engines_copy_as_their_wrappers_do():
     """The Triton dtype engine's wrappers copy too (`TritonDtypeEngine.wrap_op`: the fp32-internal wrap of the norm,
-    the lower-precision wrap of the conv — mochi's Triton chunk ran 1.2 GB over a price that had none)."""
+    the lower-precision wrap of the conv - mochi's Triton chunk ran 1.2 GB over a price that had none)."""
     g = _norm_then_conv()
     for engine in ("triton", "triton_sequential"):
         w = _widths(g, engine)
@@ -143,7 +143,7 @@ def test_the_triton_conv3d_is_priced_with_its_folds():
     (`nbxtensor.ops.conv_wrappers.conv3d_cost`): its peak less the result the walk already counts. That declared peak is
     the allocator's measured peak to the byte on 12 V100 cases (test_a_convolution_allocates_what_it_declares). It
     replaced `tiling_sizes.conv3d_one_shot_peak`, which counted the result twice and missed the matrix unit's copies
-    (M3, bdbdeb8c) — this test still pinned that formula, and stood red from bdbdeb8c to its correction.
+    (M3, bdbdeb8c) - this test still pinned that formula, and stood red from bdbdeb8c to its correction.
     Red if the profile adds anything else than the declared figure."""
     from neurobrix.triton.prism import PrismSolver
     from neurobrix.triton.prism.profiler import ActivationProfiler as TritonActivationProfiler

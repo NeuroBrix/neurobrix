@@ -4,7 +4,7 @@ granitemoe builds topk BEFORE softmax, dispatches by sorted index through
 split_with_sizes whose sizes are BAKED at build time, and stores its experts
 STACKED ([E, 2F, H] input_linear, [E, H, F] output_linear). Replayed as
 built, any prompt that routes differently than the build dies at the baked
-sizes — measured: "split_with_sizes expects split_sizes to sum exactly to
+sizes - measured: "split_with_sizes expects split_sizes to sum exactly to
 512 ... got [0, 6, 0, 23, ...]" (sum 184, the build prompt's routing).
 
 This test drives the REAL built graph when the container is in the local

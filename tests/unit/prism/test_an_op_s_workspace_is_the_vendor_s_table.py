@@ -1,5 +1,5 @@
 """What the compiled engine's implementation of an op holds beside its input and output while it runs is the vendor file's
-per-op table (`memory.compiled_op_workspace`), priced as the conv3d workspace is — never a default.
+per-op table (`memory.compiled_op_workspace`), priced as the conv3d workspace is - never a default.
 
 MPS decomposes `aten::linalg_vector_norm` into full-size intermediates before the fp32 copy the precision wrapper makes:
 VACE's 52-frame encoder chunk held 9.95 GiB at that op where Prism said 3.2 GB live (the Mac, 2026-10-18). ATen's CUDA

@@ -1,4 +1,4 @@
-"""const_fold — shared planner for load-time constant folding (Phase 2).
+"""const_fold - shared planner for load-time constant folding (Phase 2).
 
 EXACT-gate pass (policy.py). This module is the ENGINE-NEUTRAL half of
 the pass (scoping doc D2): pure-dict analysis over the shared in-memory
@@ -8,26 +8,26 @@ never computes a value and never imports torch (R33-compatible).
 
 The PER-ENGINE half executes the partition ONCE through the mode's own
 op machinery at first bind-with-weights and stores the frontier values
-as constants — byte-identical to the per-forward computation by
+as constants - byte-identical to the per-forward computation by
 construction, because the same op callables run in the same order on
 the same inputs (see the Phase 2 design section of
 internal documentation).
 
 Deliberate exclusions (evidence-driven, recorded in the design doc):
   - transpose/permute/detach class: owned by the existing per-engine
-    view-based passes (`pretransposed` contract) — folding would
+    view-based passes (`pretransposed` contract) - folding would
     materialize weight-sized copies where a view is free.
   - symbolic ops: an op whose attributes or output shape carry a
     symbol depends on a runtime extent; folding it would freeze the
     build value (the slice-attrs doctrine).
   - custom:: consumers: fused ops (e.g. custom::moe_fused) consume
-    tensors through attribute contracts the planner does not model —
+    tensors through attribute contracts the planner does not model -
     any tensor they touch stays live and unfolded.
 """
 
 from __future__ import annotations
 
-# Mirrors analyzer.py — ops whose output is not a pure function of
+# Mirrors analyzer.py - ops whose output is not a pure function of
 # their inputs. Never foldable.
 _NONDETERMINISTIC = {
     "aten::rand", "aten::randn", "aten::rand_like", "aten::randn_like",
@@ -65,7 +65,7 @@ def plan_const_fold(dag: dict) -> dict | None:
       releasable_tids    parameter tensor ids consumed ONLY by the
                          partition (memory credit once folded)
     The caller stores the plan under dag[PLAN_KEY]; the dag's ops and
-    execution_order are NOT rewritten here — each engine excludes the
+    execution_order are NOT rewritten here - each engine excludes the
     partition from its hot sequence at compile (per-engine lowering).
     """
     ops: dict = dag.get("ops", {})
@@ -89,7 +89,7 @@ def plan_const_fold(dag: dict) -> dict | None:
         return False
 
     # Tensors a custom:: op touches (inputs AND attribute-referenced
-    # ids) are consumed through contracts we do not model — pin them.
+    # ids) are consumed through contracts we do not model - pin them.
     custom_pinned: set[str] = set()
 
     def collect_ids(node) -> None:
@@ -113,7 +113,7 @@ def plan_const_fold(dag: dict) -> dict | None:
         elif str(op.get("op_type", "")).endswith(_MUTATING_SUFFIX):
             # In-place aliasing guard (gardien M1): a hot-path mutator
             # writing into a const-closure tensor would corrupt the
-            # folded constant on forward N>=2 — pre-fold, the producer
+            # folded constant on forward N>=2 - pre-fold, the producer
             # re-ran every forward and regenerated a fresh value. Pin
             # every tensor a mutating op touches out of the closure.
             custom_pinned.update(tensor_inputs(op))
@@ -121,7 +121,7 @@ def plan_const_fold(dag: dict) -> dict | None:
 
     # ---- const closure (concrete only) -------------------------------
     # Pinned tensors are excluded from the SEEDS too: a param a mutator
-    # writes into is not a constant — a const op reading it re-read the
+    # writes into is not a constant - a const op reading it re-read the
     # mutated value at its position in the build order every forward.
     const_tids: set[str] = {
         tid for tid, t in tensors.items()

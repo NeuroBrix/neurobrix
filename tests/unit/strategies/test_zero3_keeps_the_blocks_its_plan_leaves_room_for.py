@@ -1,4 +1,4 @@
-"""zero3 keeps resident, across passes, the weights its plan leaves room for — and streams the rest.
+"""zero3 keeps resident, across passes, the weights its plan leaves room for - and streams the rest.
 
 The ratchet moved every block host->card on every pass and released them all at the pass end.
 An autoregressive decode runs one pass per token, so it streamed the WHOLE component per token
@@ -11,7 +11,7 @@ and the ratchet keeps that much resident: the non-block weights first, then the 
 execution order. These cells drive the ratchet with a recorder in place of the device moves and
 pin: a budget of 0 is the old ratchet, unchanged; a budget keeps exactly the blocks it covers,
 never evicts them, streams only the others, and binds the resident non-block weights again at
-every pass start (both engines re-bind every slot from the host weights at the start of a run —
+every pass start (both engines re-bind every slot from the host weights at the start of a run -
 without it the final norm met its host weight on the second decode step, `custom.rms_norm::60`
 "cuda:0 and cpu", the first try of this fix).
 """
@@ -137,7 +137,7 @@ def test_a_budget_keeps_the_blocks_it_covers_and_streams_the_rest(monkeypatch):
 
 
 def test_the_streamed_prefetch_starts_while_the_resident_blocks_run(monkeypatch):
-    """Entering block 0 already starts block 2 — the transfer overlaps the resident blocks'
+    """Entering block 0 already starts block 2 - the transfer overlaps the resident blocks'
     compute instead of waiting for the block before it."""
     logs, _ = _passes(_strategy(3), 2, monkeypatch)
     later = logs[1]

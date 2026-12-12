@@ -1,5 +1,5 @@
 """`DeviceAllocator.free_memory_mb(index)` answers the driver's free memory for
-ONE card, in MB, without torch — the planner's door to the machine as it is.
+ONE card, in MB, without torch - the planner's door to the machine as it is.
 
 Seen needed 2026-09-20: the plan's `free_mb` was its own accounting, so a
 neighbour holding 18-27 GB of a V100-32GB was invisible until the first

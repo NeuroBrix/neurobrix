@@ -1,4 +1,4 @@
-"""`FusionEngine` — unified pure-Python fusion pass coordinator."""
+"""`FusionEngine` - unified pure-Python fusion pass coordinator."""
 from __future__ import annotations
 
 from dataclasses import dataclass

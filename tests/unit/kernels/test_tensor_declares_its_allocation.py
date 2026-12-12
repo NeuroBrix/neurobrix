@@ -1,8 +1,8 @@
 """A tensor may not declare more bytes than were allocated for it.
 
 `_elem_size` and `_nbytes` are derived from the dtype ONCE, in the
-constructor. A tensor built from a uint16 container and tagged float32 —
-which is what the old `from_numpy` fallback did to every bf16 constant —
+constructor. A tensor built from a uint16 container and tagged float32 -
+which is what the old `from_numpy` fallback did to every bf16 constant -
 owns `numel * 2` bytes and declares `numel * 4`; a view with a non-zero
 offset then lands on row 2*i instead of row i, and any copy sized from
 `_nbytes` runs into whichever allocation follows. Measured 2026-09-07 on

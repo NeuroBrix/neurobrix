@@ -1,13 +1,13 @@
-"""The container's own spatial answers — ONE authority for the executor and for the plan.
+"""The container's own spatial answers - ONE authority for the executor and for the plan.
 
 Two questions a request may leave open, answered from what the container declares and
 from nothing else:
 
-* `vae_scale_factor(manifest, defaults, components)` — the spatial compression between
+* `vae_scale_factor(manifest, defaults, components)` - the spatial compression between
   pixels and latents, in the two spellings vendors use (`vae_scale_factor`,
   `spatial_compression_ratio`), else derived from a built latent extent against the
   manifest's build resolution, else from the latent channel count.
-* `container_output_size(manifest, defaults, components)` — (height, width) in pixels:
+* `container_output_size(manifest, defaults, components)` - (height, width) in pixels:
   the last two extents of a built LATENT input (backbone first, VAE second) times the
   VAE scale. A decoder's input extents are latent extents by definition.
 
@@ -17,7 +17,7 @@ while the request the PLAN was budgeted under carried height=None and width=None
 Prism bound the VAE's spatial symbols to nothing, fell back to the build extent (112x176)
 and estimated 1.74 GiB for a decode whose first conv input alone is 24.84 GB at 480x832
 (81 frames, 192 channels, fp32). A plan is budgeted under the request the flow executes:
-both sides now read this module. Neither function ever guesses a resolution — a family
+both sides now read this module. Neither function ever guesses a resolution - a family
 constant was the last resort here once and was removed for cause (video 512², colour
 bands on every arm, 2026-09-05); None is a legitimate answer for a container that
 declares no spatial latent anywhere.
@@ -69,7 +69,7 @@ def container_output_size(manifest: Dict[str, Any], defaults: Dict[str, Any],
 
     `components` is the TOPOLOGY's component table (it carries each component's built
     `shapes`); `comp_configs` is the loaded package's per-component configuration (it
-    carries the profile's `attributes`, the build fallback of the scale) — the executor
+    carries the profile's `attributes`, the build fallback of the scale) - the executor
     holds both, the CLI holds the topology and passes it for both."""
     scale = vae_scale_factor(manifest, defaults, comp_configs if comp_configs is not None else components)
     if not scale:

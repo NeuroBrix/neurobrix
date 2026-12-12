@@ -41,9 +41,9 @@ class KVCacheConfig:
     k_head_dim: int
     v_head_dim: int
     max_cache_len: int
-    dtype: str                  # Dtype string — converted to torch.dtype at allocation boundaries
+    dtype: str                  # Dtype string - converted to torch.dtype at allocation boundaries
     initial_cache_len: int = 0  # Initial buffer size (0 = allocate at max, on-demand growth)
-    ceiling_is_window: bool = False  # True when max_cache_len is the MODEL's context window (prompt-aware sizing) — the overflow message names the right authority
+    ceiling_is_window: bool = False  # True when max_cache_len is the MODEL's context window (prompt-aware sizing) - the overflow message names the right authority
     page_tokens: int = 0             # positions per state page (core/state/price.paged_cache_params); the paged cache
     async_release: bool = False      # the vendor file's memory.async_release (read with page_tokens, never assumed)
     kv_quant: str = "none"           # KV cache quantization mode (none|int8|fp8|int4_asymmetric)
@@ -181,7 +181,7 @@ class KVCacheAttentionWrapper:
         """The state engine's paged cache (step 2) over the plan's cache: its page size is derived by the factory from
         the vendor file and carried by the config. A config without one is refused by name."""
         if not self.config.page_tokens:
-            raise RuntimeError("ZERO FALLBACK: the KV cache config carries no page size — the factory derives it "
+            raise RuntimeError("ZERO FALLBACK: the KV cache config carries no page size - the factory derives it "
                                "(core/state/price.paged_cache_params) from the executing card's vendor file")
         from neurobrix.pytorch.core.runtime.graph.paged_kv_cache import PagedKVCache
         return PagedKVCache(self.config, self.config.page_tokens, self.config.async_release)
@@ -247,8 +247,8 @@ class KVCacheAttentionWrapper:
         # The graph is the authority (GraphExecutor._mark_sdpa_k_layout,
         # bound onto this interceptor by CompiledSequence._compile_op). The
         # shape test kept below for callers that carry no recorded layout
-        # cannot decide the square case — at seq_len == head_dim both layouts
-        # have the same shape — and deciding it wrongly ran attention with
+        # cannot decide the square case - at seq_len == head_dim both layouts
+        # have the same shape - and deciding it wrongly ran attention with
         # K's axes crossed (measured 2026-09-07: TinyLlama at a 64-token
         # prompt, argmax 29892 at 6.41 against the float64 oracle's 3864 at
         # 22.36). It refuses there rather than guess.
@@ -340,7 +340,7 @@ class KVCacheAttentionWrapper:
                 # The mask's content decides, never its shape alone: only the
                 # exact causal pattern has a defined extension (prefill: the
                 # causal flag with equal query and key lengths; decode: every
-                # cached key). Anything else — padding, a window, a bias — is
+                # cached key). Anything else - padding, a window, a bias - is
                 # refused by name (attention_mask.require_causal_frozen_mask).
                 require_causal_frozen_mask(
                     attn_mask, q.shape[2], kv_seq,
@@ -420,11 +420,11 @@ class KVCacheAttentionWrapper:
 
     def _attend_per_query_group(self, q, k_full, v_full, start: int, dropout_p, scale) -> torch.Tensor:
         """q [1, H, rows, D] at cached position `start` over k_full / v_full [1, H_kv, keys, D], causal: ONE attention
-        per query group of a KV head over the chunk's whole rows, K / V as the KV heads — never repeated for every
+        per query group of a KV head over the chunk's whole rows, K / V as the KV heads - never repeated for every
         query head (groups x the cached keys, about 1 GB at a V100's reach, was copied at every layer of every pass).
         Its dense [rows, keys] mask is the session chunk's priced reserve (`price.session_chunk_attention_bytes`).
         Measured against cutting the rows too (one page at a time, 256 calls a layer): 141.9 s against 44.2 s for a
-        19 931-token turn of Qwen3-Coder-30B-A3B on two V100-32GB (2026-11-10) — the calls cost, the rows stay whole."""
+        19 931-token turn of Qwen3-Coder-30B-A3B on two V100-32GB (2026-11-10) - the calls cost, the rows stay whole."""
         rows, heads, kv_heads = int(q.shape[2]), int(q.shape[1]), int(k_full.shape[1])
         groups = heads // kv_heads
         mask = self._chunk_mask(q.device, q.dtype, start, rows, int(k_full.shape[2]))
@@ -435,7 +435,7 @@ class KVCacheAttentionWrapper:
 
     def _chunk_mask(self, device, dtype, start: int, rows: int, keys: int) -> torch.Tensor:
         """The chunk's additive mask [rows, keys]: 0 where key j <= start + i (causal, bottom-right at the cached
-        length — torch's `is_causal` aligns top-left when the query is shorter than the keys), -inf elsewhere, which
+        length - torch's `is_causal` aligns top-left when the query is shorter than the keys), -inf elsewhere, which
         also masks the whole pages' keys past the true end. One per device and chunk, written in place: zeros, the
         triangle over the chunk's own columns, -inf past them (no boolean rows x keys beside it)."""
         key = (str(device), dtype)
@@ -450,7 +450,7 @@ class KVCacheAttentionWrapper:
         """A prefill chunk of a sequence whose first positions spilled to host memory (R30 mirror of the Triton
         engine's spilled chunk attention): the card's keys and the spilled ones (the host spill's blocks), read in
         key blocks by spans of query rows, each (span, block) one fp32 partial, merged by log-sum-exp in a fixed
-        order — exact. (The host partial is the decode step's, one row.) What it holds at once is cut to the session
+        order - exact. (The host partial is the decode step's, one row.) What it holds at once is cut to the session
         chunk's reserve (`spill_scores_bytes`, `_spill_cut`): ONE score matrix and one fp32 key block."""
         cache = self.cache
         card_start = start - cache.spilled
@@ -480,7 +480,7 @@ class KVCacheAttentionWrapper:
 
     def _spill_cut(self, heads: int, kv_heads: int, kv_dims: int, keys: int) -> Tuple[int, int]:
         """(key positions a block, query rows a span) of a spilled chunk under `spill_scores_bytes`: a quarter of it at
-        most for one fp32 key block (whole pages when a page fits that quarter, else as many keys as fit — a plan's
+        most for one fp32 key block (whole pages when a page fits that quarter, else as many keys as fit - a plan's
         reserve priced over a card of one page is smaller than one page of fp32 keys: 16384 bytes against 262144 for
         Qwen2.5-Coder-7B on a V100-16GB, gate 1393), the rest for the one score matrix a (span, block) writes
         (4 bytes x heads x rows x positions); when the quarter holds no key, the block that leaves one row its scores.
@@ -505,7 +505,7 @@ class KVCacheAttentionWrapper:
     def _decode_over_spill(self, q, k_card, v_card, attn_mask, scale, layer_idx: int) -> torch.Tensor:
         """A decode step of a sequence whose oldest positions spilled to host memory: the card's partial over its
         positions (unnormalised acc, max m, sum l, fp32, as the Triton split kernel's) and the host's over the spilled
-        ones (pytorch/kv_host_tier's host decode partial, the same op as the Triton engine's), merged by log-sum-exp —
+        ones (pytorch/kv_host_tier's host decode partial, the same op as the Triton engine's), merged by log-sum-exp -
         exact.
         q [1, H, 1, D] · k_card / v_card [1, H_kv, T_card, D] (the KV heads, never expanded) -> [1, H, 1, D_v]."""
         if attn_mask is not None:
@@ -576,7 +576,7 @@ class KVCacheAttentionWrapper:
         (Janus-Pro under --hardware v100-32g pinned to one GPU). Remap ONLY
         when the index is out of range (the masked case); a valid index is
         left untouched, so LLMs whose arange already resolves to cuda:0 are
-        a strict no-op. Placement-agnostic (R19) — no compute change.
+        a strict no-op. Placement-agnostic (R19) - no compute change.
         """
         dev = kwargs.get("device")
         if (isinstance(dev, torch.device) and dev.type == "cuda"
@@ -602,7 +602,7 @@ class KVCacheAttentionWrapper:
 
         Float aranges (RoPE) AND integer aranges (position_ids for encoder-decoder
         models like Whisper V3 Turbo) are shifted. This is safe because MoE routing
-        aranges live in the model component, not the decoder — the KV cache wrapper
+        aranges live in the model component, not the decoder - the KV cache wrapper
         only intercepts ops in the decoder component where aranges are positional.
         """
         kwargs = self._sanitize_device_kwarg(kwargs)
@@ -613,8 +613,8 @@ class KVCacheAttentionWrapper:
         if cache_len > 0 and args and isinstance(args[0], (int, float)):
             # Shift the positional window to absolute decode positions by cache_len.
             # Two graph forms occur:
-            #   arange(end)        — relative [0, end)      → [cache_len, cache_len+end)
-            #   arange(start, end) — relative [start, end)  → [cache_len+start, cache_len+end)
+            #   arange(end)        - relative [0, end)      → [cache_len, cache_len+end)
+            #   arange(start, end) - relative [start, end)  → [cache_len+start, cache_len+end)
             # The single-arg path is byte-identical to the prior behaviour (start=0).
             # The two-arg form is what Llama-class graphs emit for cache_position
             # (arange(0, seq_len) with start frozen at 0 from build); treating its
@@ -629,7 +629,7 @@ class KVCacheAttentionWrapper:
         return torch.arange(*args, **kwargs)
 
     def intercept_position_slice(self, table, dim=0, start=0, end=None, step=1):
-        """Intercept `aten::slice(table, dim, 0, seq_len)` — the rows of a
+        """Intercept `aten::slice(table, dim, 0, seq_len)` - the rows of a
         positional table a whisper-class decoder reads for its tokens. At
         decode the graph asks for rows [0, 1): the token would sit at
         position 0 every step (whisper-large, 2026-09-05: the language token
@@ -643,7 +643,7 @@ class KVCacheAttentionWrapper:
     def intercept_position_cumsum(self, x, dim=0, dtype=None):
         """The positions a decoder counts over its own sequence (`cumsum(ones_like(tokens))`, the
         dual-AR decoder's rotary index): at decode the count restarts at 1 for the one token handed
-        in, so the cache's length is added — the token's absolute position, the output size kept."""
+        in, so the cache's length is added - the token's absolute position, the output size kept."""
         out = torch.ops.aten.cumsum(x, dim, dtype=dtype)
         if (self._is_prefill and not self._chunk_start) or self._position_offset <= 0:
             return out

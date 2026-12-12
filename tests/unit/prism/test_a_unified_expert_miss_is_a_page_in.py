@@ -3,7 +3,7 @@
 2026-11-08 (the Mac, RUN 79-81): DeepSeek-Coder-V2-Lite-Instruct on the Triton engine of an M4 Pro was planned
 lazy_sequential + an in-place expert store, estimated at 18 s, and chosen over layer_streaming (79-90 s); the run went
 past 2 400 s. `time_estimate._miss_bps` returned None for a unified device ("nothing crosses the host link"), so every
-routed expert the cache missed cost nothing — but the store reads the expert in place in the mapped file, and a miss is
+routed expert the cache missed cost nothing - but the store reads the expert in place in the mapped file, and a miss is
 a page-in from storage. It is now priced at the engine's measured COLD device load rate of the stored dtype
 (`weight_load_gbps`), refused by name when not measured.
 

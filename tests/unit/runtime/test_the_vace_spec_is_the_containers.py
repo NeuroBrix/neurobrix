@@ -1,4 +1,4 @@
-"""The VACE conditioning spec is the container's, in both engines — never a model's constants.
+"""The VACE conditioning spec is the container's, in both engines - never a model's constants.
 
 `conditioning_spec` filled a bare `vace_control_conditioning` flag with Wan2.1-VACE-1.3B's own
 numbers (15 control layers, 64 mask channels, z_dim 16, "vae_encoder"); the rebuilt container

@@ -1,7 +1,7 @@
 """The KV cache's host tier, the engine's policy (reste_apres_064 point 10).
 
-A serving daemon's cache holds one conversation at a time. When its positions are about to be dropped — another session
-takes the cache (`park` before the clear), or a request's ids leave the held ones (`prepare` before the truncation) —
+A serving daemon's cache holds one conversation at a time. When its positions are about to be dropped - another session
+takes the cache (`park` before the clear), or a request's ids leave the held ones (`prepare` before the truncation) -
 the whole pages it holds are parked in host memory, indexed by their ids. When a request's ids continue a parked
 prefix, those pages are copied back into the sequence's own pages and the session holds them again: the existing match
 then prefills only what follows. A page enters whole and its bytes are copied: a restored prefix is exactly a held one.
@@ -93,7 +93,7 @@ class KVTier:
 
     def spill_budget(self) -> int:
         """The bytes a decoding sequence's mid-decode spill may hold now: the same host budget, less what the parked
-        pages hold — one budget for both, never twice it. A spilled sequence is not parked, so the tier grows only once
+        pages hold - one budget for both, never twice it. A spilled sequence is not parked, so the tier grows only once
         its spill is cleared."""
         return max(0, self.budget_bytes - self.host_bytes())
 
@@ -184,7 +184,7 @@ class KVTier:
 
 
 def served_reach(kv_plan, tier: Optional[KVTier], window: int) -> "tuple[int, str]":
-    """(positions, what they come from) a served session may hold — the ONE ceiling both doors read and the ready line
+    """(positions, what they come from) a served session may hold - the ONE ceiling both doors read and the ready line
     states: the card's reach (serving.session.session_ceiling: the plan's session reach, else its cache), then, when
     the KV host tier serves and the model's window is longer, the host spill's reach on the tier's share now, never past
     the window. A request past it is refused before it runs."""
@@ -233,7 +233,7 @@ def attach_spill(cache, tier: Optional[KVTier], kv_plan, window: int) -> str:
     cache.host_spill = HostSpill(kv_plan.num_layers, kv_plan.num_kv_heads, kv_plan.k_head_dim, kv_plan.v_head_dim,
                                  tier.spill_budget)
     on_card = cache.card_pages * cache.page_tokens
-    return (f"KV mid-decode spill: on — {on_card} positions on the card, then up to "
+    return (f"KV mid-decode spill: on - {on_card} positions on the card, then up to "
             f"{min(cache.host_spill.reach(), window - on_card)} in host memory ({cache.host_spill.position_bytes()} "
             f"bytes each, the tier's share of {tier.budget_bytes / 2 ** 20:.0f} MB), the model's window {window}")
 

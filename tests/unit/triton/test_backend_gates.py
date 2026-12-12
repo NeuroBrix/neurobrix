@@ -3,13 +3,13 @@
 Two modules existed to stop `--triton` from dying inside the Triton driver
 on hardware whose backend is not installed: `cpu_backend.py` (triton-cpu)
 and, since 2026-09-03, `metal_backend.py` (Apple GPUs). The first had been
-written, documented — and never imported by anything. An unwired gate is
+written, documented - and never imported by anything. An unwired gate is
 not a gate, so these pins cover the wiring as much as the logic.
 
 What the gates replace at the call site:
 
 * Apple: a hardcoded "this will be supported in a future version" message
-  that also returned None instead of a non-zero code. It was out of date —
+  that also returned None instead of a non-zero code. It was out of date -
   an out-of-tree Metal backend exists.
 * CPU-only: `TRITON_CPU_BACKEND=1` was set without checking triton-cpu was
   installed at all, so the run died one step later in the driver.
@@ -106,7 +106,7 @@ def test_apple_with_backend_and_compiler_passes(monkeypatch):
 # --- pyobjc's Metal binding --------------------------------------------------
 
 def test_triton_for_metal_without_the_metal_binding_refuses_by_name(monkeypatch):
-    """The Mac's clean venv (2026-11-07 00:51): Triton for Metal installed, pyobjc's Metal binding not — the device
+    """The Mac's clean venv (2026-11-07 00:51): Triton for Metal installed, pyobjc's Metal binding not - the device
     could not be opened, the run fell to a CPU profile and was refused for triton-cpu, with not a word about Metal."""
     monkeypatch.setattr(metal_backend, "is_apple_silicon", lambda: True)
     monkeypatch.setattr(metal_backend, "triton_metal_available", lambda: True)
@@ -177,8 +177,8 @@ def test_shader_compiler_probe_survives_a_raising_subprocess(monkeypatch):
 
 
 def test_shader_compiler_probe_reads_the_return_code(monkeypatch):
-    """`xcrun` exists even when the `metal` sub-tool does not — which is the
-    Command-Line-Tools case — so the probe must read the exit status, not the
+    """`xcrun` exists even when the `metal` sub-tool does not - which is the
+    Command-Line-Tools case - so the probe must read the exit status, not the
     presence of xcrun."""
     monkeypatch.setattr(metal_backend.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(metal_backend.shutil, "which", lambda _n: "/usr/bin/xcrun")
@@ -254,7 +254,7 @@ def test_metal_backend_imports_no_torch():
     """R33: the triton tree stays sealed against torch, boundary included.
 
     Read from the AST, not from the text. The first version grepped the source
-    for "import torch" and, on 2026-09-17, matched a DOCSTRING — `metal_target`
+    for "import torch" and, on 2026-09-17, matched a DOCSTRING - `metal_target`
     moved into this module when the fork's driver was archived, and its
     docstring explains that upstream's AMD probe does `import torch` in its
     `is_active()`, which is precisely why the target is built from the Metal

@@ -1,4 +1,4 @@
-"""The constraint a request's decode follows (constrained decoding, reste_apres_064 point 9a) — the seam between a
+"""The constraint a request's decode follows (constrained decoding, reste_apres_064 point 9a) - the seam between a
 grammar engine and the generators, the same for every grammar engine.
 
 A constraint is made by the serving layer from the request (a JSON schema, a tool-call envelope) and handed to the
@@ -33,7 +33,7 @@ def step_mask(constraint, vocab: int) -> np.ndarray:
 
 
 def allowed_tokens(words: np.ndarray, vocab: int) -> np.ndarray:
-    """The words decoded to one bool per token (bit v % 32 of word v // 32) — the compiled engine's mask."""
+    """The words decoded to one bool per token (bit v % 32 of word v // 32) - the compiled engine's mask."""
     return np.unpackbits(words.astype("<i4").view(np.uint8), bitorder="little")[:int(vocab)].astype(bool)
 
 
@@ -66,7 +66,7 @@ def compile_description(text: str):
 
 def constraint_for(grammar, tokenizer, defaults, cache: dict):
     """The generators' constraint of a compiled grammar (None for None): it ends on the model's end of sequence, read
-    from the container's defaults — refused by name when they declare none — and keeps its vocabulary in `cache`."""
+    from the container's defaults - refused by name when they declare none - and keeps its vocabulary in `cache`."""
     if grammar is None:
         return None
     eos = defaults.get("eos_token_id")

@@ -7,7 +7,7 @@ read kernel **names** off a text timeline. Both are proxies. A module outside
 that directory can import torch and be called from inside the triton branch,
 and an ATen kernel in an nsys report does not say who launched it.
 
-The audio timeline of 2026-09-03 exposed it — 264 s of
+The audio timeline of 2026-09-03 exposed it - 264 s of
 `at::native::vectorized_elementwise_kernel` over 879,317 launches, inside a
 `--triton` run.
 
@@ -19,12 +19,12 @@ directory boundary, because it never looks at files at all.
     python3 tools/torch_provenance.py --model whisper-large-v3-turbo \\
         --audio benchmarks/assets/jfk_11s.wav --engine triton
 
-or, as a gate cell runs it — the entry point's own arguments, profile and family flags included (rule 3):
+or, as a gate cell runs it - the entry point's own arguments, profile and family flags included (rule 3):
 
     python3 tools/torch_provenance.py -- run --model whisper-large-v3-turbo --hardware <profile> --triton ...
 
 Output: every torch op that ran, how many times, and the call site inside
-NeuroBrix that issued it — ranked by count, because the count is what turns a
+NeuroBrix that issued it - ranked by count, because the count is what turns a
 boundary conversion into a hot path.
 
 Exit code is 1 when any torch op is attributed to a triton-branch call site,
@@ -55,7 +55,7 @@ BOUNDARY = ("nbx_tensor.py:224", "nbx_tensor.py:225", "nbx_tensor.py:241",
 
 
 def _nbx_frame(stack) -> str:
-    """The deepest NeuroBrix frame — who actually issued the op."""
+    """The deepest NeuroBrix frame - who actually issued the op."""
     for frame in reversed(stack):
         if OURS in frame.filename:
             rel = frame.filename.split("src/neurobrix/")[-1]
@@ -69,7 +69,7 @@ def build_mode(counts, sites, full_stacks):
     `TorchFunctionMode` sees only calls made through torch's public Python
     surface. The first version of this tool used it and reported 6 torch
     operations on a run whose profile contained 879,317 ATen kernel
-    launches — the instrument was measuring the wrong layer, which is the
+    launches - the instrument was measuring the wrong layer, which is the
     same mistake as auditing a directory. `TorchDispatchMode` sits under
     every path into ATen, so what it does not see did not execute.
     """
@@ -81,7 +81,7 @@ def build_mode(counts, sites, full_stacks):
             # The stack walk is the expensive part; sample it only until a
             # call site is well established, then just count.
             # Every op is attributed. The stack walk costs, but a truncated
-            # sample makes the COUNT meaningless — and the count is what
+            # sample makes the COUNT meaningless - and the count is what
             # separates a boundary conversion from a hot path.
             stack = traceback.extract_stack()[:-1]
             site = _nbx_frame(stack)
@@ -152,7 +152,7 @@ def main() -> int:
 
     total = sum(counts.values())
     print("\n" + "=" * 72)
-    print(f"TORCH PROVENANCE — engine={args.engine}  model={args.model}")
+    print(f"TORCH PROVENANCE - engine={args.engine}  model={args.model}")
     print("=" * 72)
     print(f"total torch operations intercepted: {total:,}\n")
     if not total:
@@ -179,7 +179,7 @@ def main() -> int:
         print(f"R33 VIOLATION: {violations:,} torch operations issued from the "
               f"triton branch.")
         print("A missing capability is added to NBXTensor and the house kernel "
-              "family — never imported back from torch.")
+              "family - never imported back from torch.")
         return 1
     print("No torch operation attributed to a triton-branch call site.")
     return rc

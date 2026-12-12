@@ -6,7 +6,7 @@ differed between the branches only because each branch drew differently (Wan2.1-
 mochi, CogVideoX-2b triton: the same engine rendered the apple on the other branch's draw).
 
 What this test does if the code is wrong: the stream cell compares the raw MT19937 words and the
-24-bit uniforms with torch's CPU generator — bit for bit, any seed; the normal cell compares the
+24-bit uniforms with torch's CPU generator - bit for bit, any seed; the normal cell compares the
 draw with `torch.randn(generator=cpu)` within 1 ulp for every value and bit-equal for most (the
 transcendentals are ATen's Sleef kernels here, float64 rounded once in ours); the tail cell checks
 a size that is not a multiple of 16 (the tail is recomputed from 16 fresh uniforms); the
@@ -31,8 +31,8 @@ def _ulps_apart(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 
 #: An absolute floor beside the 4-ulp bound: where ATen draws through its SCALAR float32 normal fill (every value on
-#: ARM, the Mac 2026-10-22), the error is the Box-Muller intermediate's — absolute, at the radius' magnitude, which a
-#: hundred million draws keep under 8 — so a value near 0 drifts many of its own ulp (measured there: at most 2.0e-6
+#: ARM, the Mac 2026-10-22), the error is the Box-Muller intermediate's - absolute, at the radius' magnitude, which a
+#: hundred million draws keep under 8 - so a value near 0 drifts many of its own ulp (measured there: at most 2.0e-6
 #: over 100 000 draws). 4 ulp of 8.0 in float32.
 ABS_FLOOR = 4 * float(np.spacing(np.float32(8.0)))
 

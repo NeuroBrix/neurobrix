@@ -36,7 +36,7 @@ class _Tuner:
 # The GEMM keys below (M up to 2^20 at fp16) are the synthesis's SIZE bound's cases; on a card whose matrix unit takes
 # every M of those buckets (Volta's, since the unit carries fp16 GEMMs) no launch forms them and `_gemm_rows` refuses
 # them as census defects before the bound is reached. The cells prove the bound, so they run `without_matrix_unit`
-# (conftest), the fixture for the certifier's machinery — red on base from the unit's take-over to 2026-10-29.
+# (conftest), the fixture for the certifier's machinery - red on base from the unit's take-over to 2026-10-29.
 
 
 @pytest.fixture
@@ -98,9 +98,9 @@ def test_arguments_only_draws_nothing_and_builds_no_oracle(fp16_out, without_mat
 
 def test_on_unified_memory_the_host_copies_count(fp16_out, without_matrix_unit):
     """The Mac's certifier (unified memory, 2026-09-27): a conv whose DEVICE bytes the bound
-    admitted (~3 GB) grew past 14 GB and was killed — the host draws, the device copies and the
+    admitted (~3 GB) grew past 14 GB and was killed - the host draws, the device copies and the
     oracle share one pool there. The bound on a unified device is the key's phase price (host
-    draws + device copies + oracle), never the device bytes alone — and, since 2026-10-05, never
+    draws + device copies + oracle), never the device bytes alone - and, since 2026-10-05, never
     the 10-bytes-an-element constant that refused keys the plans form."""
     qual = "matmul"
     key = (1 << 18, 4096, 4096, True, False, "fp16", "fp16", "fp16")      # 1.07G + 16.8M + 1.07G elements

@@ -1,5 +1,5 @@
 """The campaign's bound on a request whose length the vendor leaves open. A decode loop gets a
-token budget; a denoiser's loop gets a step count — Allegro's vendor default of 100 steps at
+token budget; a denoiser's loop gets a step count - Allegro's vendor default of 100 steps at
 3.5 min each is 5.8 h for one arm and 23 h for a rebuild gate's four, and the row timed out at
 7200 s twice (2026-09-07/08) without ever producing a verdict. Both arms run the SAME request,
 so the bound costs the comparison nothing; a family whose own stimulus names the flag keeps it.

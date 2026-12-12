@@ -1,12 +1,12 @@
 """A decode step replays when its positions are read on the device and its kept invariant state is named by address.
 
 whisper-large's decoder (2026-11-06, B2 audit): its table-slice interceptor narrowed the positional table at the host's
-cache length — a recorded step baked one step's rows and the plan was rejected at verify — and its kept invariant state
+cache length - a recorded step baked one step's rows and the plan was rejected at verify - and its kept invariant state
 (the cross-attention projections, state engine step 4) declined the replay outright. Positions read from the cache's
 device length and the kept state's addresses in the bucket: the plan verifies byte-equal and replays, 216 -> 57 ms a token
 on a V100, the same transcript. What this test does if the code were wrong: the identity given while nothing is kept, or
-kept for an input that changed (a new window) — red; a cache without a device length still signing a position-
-interceptor step (a baked position replayed) — red. Card-less."""
+kept for an input that changed (a new window) - red; a cache without a device length still signing a position-
+interceptor step (a baked position replayed) - red. Card-less."""
 from types import SimpleNamespace
 
 from neurobrix.core.state.invariant import InvariantState

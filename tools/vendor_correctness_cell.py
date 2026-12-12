@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Vendor-correctness cell — run the permanent justness column of the protocol.
+"""Vendor-correctness cell - run the permanent justness column of the protocol.
 
 Reads `benchmarks/harness/vendor_cells.yml` and, for each cell, runs OUR engine
 and the ORIGINAL model on its own vendor stack, then compares the two outputs by
@@ -11,7 +11,7 @@ THE GRAPH is identical on both arms and every byte gate reports IDENTICAL. Only
 a comparison against the vendor's own stack can catch it.
 
 A cell whose vendor stack is absent reports NOT-RUN with the reason. NOT-RUN is
-a finding, not a pass — the summary counts it separately and never folds it into
+a finding, not a pass - the summary counts it separately and never folds it into
 the green count.
 
 Vendor models of the `faster_whisper` kind are read from ONE directory, the
@@ -54,7 +54,7 @@ from vendor_snapshot import FASTER_WHISPER_LOCAL, snapshots_root  # noqa: E402  
 #: The --help note on where the vendor models are read (the module docstring says why).
 VENDOR_MODELS_HELP = ("vendor models (faster_whisper kind): vendor.ref is the hub id, read from the snapshots root "
                       "($NEUROBRIX_HF_SNAPSHOTS, else paths.snapshots in src/neurobrix/config/system.yml), local files "
-                      "only — never from or into the Hugging Face hub cache")
+                      "only - never from or into the Hugging Face hub cache")
 
 
 def _whisper_in_snapshots_root(ref: str) -> str:
@@ -64,7 +64,7 @@ def _whisper_in_snapshots_root(ref: str) -> str:
     entry = "models--" + ref.replace("/", "--")
     if (root / entry).is_dir():
         return ""
-    return (f"vendor snapshot absent: {entry} is not in the snapshots root {root} — download it there once "
+    return (f"vendor snapshot absent: {entry} is not in the snapshots root {root} - download it there once "
             f"(hf download --cache-dir {root} {ref}), never into the Hugging Face hub cache")
 
 
@@ -89,7 +89,7 @@ IMAGE_FIDELITY = os.path.join(REPO, "tools", "image_fidelity.py")
 
 
 def m_psnr_db(ours: str, theirs: str, bound: Any) -> Tuple[Any, bool]:
-    """Delegates to tools/image_fidelity.py — the metric brick, not a copy."""
+    """Delegates to tools/image_fidelity.py - the metric brick, not a copy."""
     p = subprocess.run([sys.executable, IMAGE_FIDELITY, theirs, ours, "--json"],
                        capture_output=True, text=True)
     if p.returncode != 0:
@@ -195,7 +195,7 @@ def vendor_available(cell: Dict[str, Any]) -> str:
             return f"vendor snapshot absent: {cell['vendor']['ref']}"
         return ""
     return (f"no runner wired for vendor.kind={kind!r} "
-            f"({cell['vendor'].get('ref')}) — declared, not yet runnable")
+            f"({cell['vendor'].get('ref')}) - declared, not yet runnable")
 
 
 def vendor_diffusers(cell: Dict[str, Any], defaults: Dict[str, Any],
@@ -302,7 +302,7 @@ def vendor_diffusers_video(cell: Dict[str, Any], defaults: Dict[str, Any],
 def vendor_unavailable(cell: Dict[str, Any], *_args, **_kwargs) -> Dict[str, Any]:
     return {"output": None,
             "error": f"no runner wired for vendor.kind={cell['vendor']['kind']!r} "
-                     f"({cell['vendor'].get('ref')}) — declared, not yet runnable"}
+                     f"({cell['vendor'].get('ref')}) - declared, not yet runnable"}
 
 
 def _first_frame(clip: str, png: str) -> str:
@@ -369,7 +369,7 @@ def run_ours(cell: Dict[str, Any], defaults: Dict[str, Any], mode: str,
     if is_image or is_video:
         # The request's render config belongs to BOTH arms, whichever kind of
         # render it is. Ours used to take the model's defaults while the vendor
-        # rendered the declared step count — the same defect the rebuild gate
+        # rendered the declared step count - the same defect the rebuild gate
         # closed for its image row. Guarding this on `is_image` alone put the
         # video cell straight back into it: Wan rendered its default 81 frames
         # against a 17-frame vendor arm, which is not slow, it is a different
@@ -436,7 +436,7 @@ def main() -> int:
         if args.cell_id and cell["id"] != args.cell_id:
             continue
         # A cell whose comparison the harness cannot compute is NOT-RUN, never a
-        # pass — the ladder cell below is driven by moe_real_path_check.py.
+        # pass - the ladder cell below is driven by moe_real_path_check.py.
         metric = cell["compare"]["metric"]
         row: Dict[str, Any] = {
             "id": cell["id"], "family": cell["family"], "model": cell["model"],
@@ -497,7 +497,7 @@ def main() -> int:
                                   f"nothing to {latent_dir}); comparing independent "
                                   "samples would not be this gate")
                 results.append(row)
-                print(f"[cell] {cell['id']:32s} NOT-RUN  (no latent dumped — primary "
+                print(f"[cell] {cell['id']:32s} NOT-RUN  (no latent dumped - primary "
                       f"gate not runnable)", flush=True)
                 continue
             latents = dumped[0]

@@ -34,7 +34,7 @@ class DDIMScheduler(DiffusionSchedulerBase):
 
         ZERO FALLBACK: Required keys must be in config.
         """
-        # ZERO FALLBACK validation (DDIM-specific — no DPM++ keys required)
+        # ZERO FALLBACK validation (DDIM-specific - no DPM++ keys required)
         validated = DDIMSchedulerConfig.validate(config, "DDIMScheduler")
 
         # REQUIRED values - guaranteed present after validation
@@ -64,7 +64,7 @@ class DDIMScheduler(DiffusionSchedulerBase):
         )
         self.alphas, self.alphas_cumprod = betas_to_alphas(betas)
 
-        # CogVideoX DDIM variant (CogVideoXDDIMScheduler) — two init-time
+        # CogVideoX DDIM variant (CogVideoXDDIMScheduler) - two init-time
         # alphas_cumprod transforms, faithful to the vendor source
         # (diffusers schedulers/scheduling_ddim_cogvideox.py); the step math
         # itself is algebraically standard DDIM eta=0 (their a_t/b_t form
@@ -98,7 +98,7 @@ class DDIMScheduler(DiffusionSchedulerBase):
     ) -> None:
         """Set timesteps for inference."""
         self.num_inference_steps = num_inference_steps
-        # every spacing through the shared helpers — trailing included, the vendor's formula for DDIM as for the
+        # every spacing through the shared helpers - trailing included, the vendor's formula for DDIM as for the
         # others since 2026-10-30 (DDIM carried its own copy while the shared one computed linspace)
         self.timesteps = get_timesteps(
             self.timestep_spacing,

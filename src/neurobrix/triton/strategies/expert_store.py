@@ -11,8 +11,8 @@ it: plan-level zero3, and the lazy_sequential brick in both engines. The state h
 * one resident pseudo-block -1 with every weight the ratchet would have streamed that is not a
   routed expert. It is bound before the priming sweep and re-bound at each pass's first op, like
   zero3's non-block weights, and no block streams;
-* the expert weights, which stay on the host, their arena slots bound to the host tensors: pinned, or —
-  past the host budget Prism pins them to (`expert_host_pinned_mb`) — views of the container's files
+* the expert weights, which stay on the host, their arena slots bound to the host tensors: pinned, or -
+  past the host budget Prism pins them to (`expert_host_pinned_mb`) - views of the container's files
   (`core/runtime/expert_files.py`); `store.host_homes` says which, per layer and expert;
 * the Triton engine's expert store (`triton/expert_store.py`, NBXTensor) sized `expert_cache_mb // one expert's bytes` slots. It is published
   as `_expert_store` on the sequence (the triton MoE closures) and on the executor
@@ -20,7 +20,7 @@ it: plan-level zero3, and the lazy_sequential brick in both engines. The state h
 
 On a unified device the plan marks the store `expert_files` (Prism Strategy 2.5): the dense part is
 loaded to the device and the expert weights are views of the container's shards
-(`core/runtime/expert_files.py`), never pinned — on Metal pinned host memory counts against the same
+(`core/runtime/expert_files.py`), never pinned - on Metal pinned host memory counts against the same
 working set.
 
 The Triton branch's twin of `pytorch/strategies/expert_store.py`, Torch-free (RED_LINES.md lines 16-19): the store
@@ -58,7 +58,7 @@ def card_residency_applies(is_triton: bool, store: Any, like) -> bool:
     """Whether a decode token's residency is kept ON THE CARD (`NBXExpertStore.enable_device_decode`): the Triton
     engine, half-precision experts COPIED into slots (not bound in place) with every host expert pinned (never
     file-backed: `_host_tables_for` requires page-locked tensors), the routing's reuse curve already recorded
-    (the trace reads the routing back) — and a backend whose kernels read a tensor's `data_ptr()` as their address,
+    (the trace reads the routing back) - and a backend whose kernels read a tensor's `data_ptr()` as their address,
     which the residency's launches stand on (`nbxtensor.device.backend_kernels_read_data_ptr`; armed
     on "Triton, not in place" alone until 2026-11-11, whatever the backend). It decides; it builds nothing."""
     from nbxtensor.device import backend_kernels_read_data_ptr
@@ -122,7 +122,7 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
     if not layers:
         raise RuntimeError(
             f"ZERO FALLBACK: {component_name} is planned `expert_store` but its executed graph holds "
-            f"no fused routed layer (custom::moe_fused) — the plan and the graph disagree")
+            f"no fused routed layer (custom::moe_fused) - the plan and the graph disagree")
     expert_tids: Set[str] = {t for ids in layers.values() for x in ids for t in x}
     dense = [t for t in dict.fromkeys(t for e in blocks.values() for t in e.get('weight_tensor_ids', []))
              if t not in expert_tids]
@@ -134,7 +134,7 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
     if dense_bytes > resident_mb * _MIB:
         raise RuntimeError(
             f"ZERO FALLBACK: {component_name}'s dense part is {dense_bytes / _MIB:.1f} MB on the host and "
-            f"the plan keeps {resident_mb:.0f} MB resident — Prism priced a different dense part")
+            f"the plan keeps {resident_mb:.0f} MB resident - Prism priced a different dense part")
 
     # One expert's (gate, up, down) host triple sets the slot geometry; every layer must share it.
     layer0 = next(iter(layers))
@@ -146,7 +146,7 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
             if len(trip) != 3:
                 raise RuntimeError(
                     f"ZERO FALLBACK: expert {e} of {key!r} has {len(trip)} of its 3 weights in the "
-                    f"executor's weights — the store copies host experts")
+                    f"executor's weights - the store copies host experts")
             t3 = (trip[g[e]], trip[u[e]], trip[d[e]])
             geo = tuple((tuple(t.shape), str(getattr(t, 'dtype', None))) for t in t3)
             if geometry is None:
@@ -154,7 +154,7 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
             elif geo != geometry:
                 raise RuntimeError(
                     f"ZERO FALLBACK: expert {e} of {key!r} is {geo}, expert 0 of {layer0!r} is {geometry} "
-                    f"— the store's slots hold one expert geometry per component")
+                    f"- the store's slots hold one expert geometry per component")
     slot_bytes = sum(z3._host_bytes({'weight_tensor_ids': ['x']}, {'x': t}) for t in like)
     cache_mb = expert_cache_mb(z3.context.allocations, component_name)
     n_slots = int(cache_mb * _MIB // slot_bytes) if slot_bytes else 0
@@ -165,7 +165,7 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
     if n_slots < top_k:
         raise RuntimeError(
             f"ZERO FALLBACK: {component_name}'s expert cache is {cache_mb:.0f} MB = {n_slots} slots of "
-            f"{slot_bytes / _MIB:.2f} MB, below the top_k={top_k} experts one token reads — Prism "
+            f"{slot_bytes / _MIB:.2f} MB, below the top_k={top_k} experts one token reads - Prism "
             f"selects expert_store only when the routed working set fits")
 
     residency = ExpertResidency(n_slots)
@@ -250,7 +250,7 @@ def _hold_experts_on_cards(z3: Any, component_name: str, executor: Any, seq: Any
     if missing:
         raise RuntimeError(
             f"ZERO FALLBACK: the plan holds blocks {missing} of {component_name} on "
-            f"{sorted({owner[b] for b in missing})} and its executed graph routes no layer of them — the plan and "
+            f"{sorted({owner[b] for b in missing})} and its executed graph routes no layer of them - the plan and "
             f"the graph disagree")
     held: Dict[str, Any] = {}
     holders = []
@@ -260,8 +260,8 @@ def _hold_experts_on_cards(z3: Any, component_name: str, executor: Any, seq: Any
         holders.append(holder)
         for key in lay:
             held[key] = (card, holder.layers[key])
-        _log.debug(f"[ExpertStore] {component_name}: blocks {cards[card]['blocks']} — {len(lay)} routed layers, every "
-                   f"expert — held on {card}: {holder.bytes / _MIB:.0f} MB (plan {cards[card]['cache_mb']:.0f} MB)")
+        _log.debug(f"[ExpertStore] {component_name}: blocks {cards[card]['blocks']} - {len(lay)} routed layers, every "
+                   f"expert - held on {card}: {holder.bytes / _MIB:.0f} MB (plan {cards[card]['cache_mb']:.0f} MB)")
     seq._expert_cards = executor._expert_cards = held
     return holders
 

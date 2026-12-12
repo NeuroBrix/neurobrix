@@ -5,7 +5,7 @@ Two facts the PyTorch Prism reads of a card, through torch's own runtime: its dr
 context on it (`runtime_context`: the `runtime_context_mb` a generated profile carries, `pytorch/prism/autodetect`).
 
 The accelerator is torch's (`torch.accelerator`: CUDA and ROCm through `torch.cuda`, Intel through `torch.xpu`). A host
-where torch has none — a CPU build of torch, no device, no driver torch can use — raises `NoTorchDevice`: a plan for a
+where torch has none - a CPU build of torch, no device, no driver torch can use - raises `NoTorchDevice`: a plan for a
 target profile is then made unmeasured, by name. A device torch counts and the driver refuses to read raises torch's
 own error, never read as a card of 0 MB.
 
@@ -59,7 +59,7 @@ def _pci_bus_id(index: int) -> Optional[str]:
 
 
 def context_rise(index: int) -> Optional[Tuple[int, int]]:
-    """(torch's total, the card's used-memory rise across torch opening its context on device `index`) — meaningful in
+    """(torch's total, the card's used-memory rise across torch opening its context on device `index`) - meaningful in
     a process with no context on the card yet (the WDDM child); None when NVML cannot read the card."""
     bus = _pci_bus_id(index)
     before = nvidia_nvml.device_used_bytes(bus) if bus else None
@@ -83,7 +83,7 @@ def _context_rise_in_a_child(index: int) -> Optional[Tuple[int, int]]:
 
 def runtime_context(index: int) -> Optional[Tuple[int, int]]:
     """(torch's total, this process's own context) in bytes on device `index`, the context opened by the reading
-    itself; None when no figure above 0 can be read (no NVML, no per-process accounting and no WDDM rise above 0) —
+    itself; None when no figure above 0 can be read (no NVML, no per-process accounting and no WDDM rise above 0) -
     never a context of 0, which no card has. An NVML that cannot start rises by name
     (`nvidia_nvml.NvidiaProbeFailed`)."""
     import torch

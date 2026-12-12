@@ -43,7 +43,7 @@ def tl_dot_gemms(monkeypatch):
     A cell that asserts a GEMM's or a flash call's autotune KEY speaks of that path. On a profile that declares
     `matrix_unit` (Volta's m8n8k4, its fp32 split included) the unit takes those launches with no key
     (`launch_keys.matrix_unit_takes`), so such a cell bound to the V100 profile went red the day the unit
-    was declared — the key it asserts is still the one an arch without the unit launches. The ONE decision
+    was declared - the key it asserts is still the one an arch without the unit launches. The ONE decision
     point, `nbxtensor.tuning.without_matrix_unit`, answers `{}` (what it answers for a profile that declares none); the
     unit's own placement is asserted by the cells that leave it declared."""
     from nbxtensor import tuning
@@ -55,15 +55,15 @@ def installed_container(name: str) -> Path:
     """The container `name` in the cache the ENGINE resolves, or a skip that names it and the path.
 
     THE ONE PLACE a test learns whether a real container is on this machine. The cache root is
-    `neurobrix.core.paths.cache_dir()` — `NEUROBRIX_CACHE`, then `~/.neurobrix/paths.json`, then the
-    default — never a literal in a test: a literal is blind to where another machine keeps its
+    `neurobrix.core.paths.cache_dir()` - `NEUROBRIX_CACHE`, then `~/.neurobrix/paths.json`, then the
+    default - never a literal in a test: a literal is blind to where another machine keeps its
     models, and blind to the run that hides the cache to prove this very skip.
 
     Installed means extracted: its `manifest.json` is there, the first file every reader opens.
-    Absent is not a result, so it is a SKIP, by name — before 2026-10-12 a machine without a model
+    Absent is not a result, so it is a SKIP, by name - before 2026-10-12 a machine without a model
     (the M4, 140 failed + 14 errors under tests/unit/{prism,runtime}) reported one red per test that
-    plans it, and a real red drowned in them. Everything PAST the manifest — a missing component, a
-    graph that will not load — is the container's defect and fails, so this helper is called first
+    plans it, and a real red drowned in them. Everything PAST the manifest - a missing component, a
+    graph that will not load - is the container's defect and fails, so this helper is called first
     and never wrapped in a try."""
     from neurobrix.core import paths
     root = paths.cache_dir() / name
@@ -91,7 +91,7 @@ _os.environ["NEUROBRIX_NO_UPDATE_CHECK"] = "1"
 @pytest.fixture
 def engine_log(caplog):
     """The engine's lines as a test reads them: `engine_log()` returns the text of every record the `neurobrix.*` and
-    `nbxtensor.*` loggers emitted since the last call (every level — what `-v` / NBX_LOG=debug prints), and consumes
+    `nbxtensor.*` loggers emitted since the last call (every level - what `-v` / NBX_LOG=debug prints), and consumes
     them, as `capsys.readouterr()` does. The engine logs; it does not print (nbxtensor/terminal.py): a test that read its
     lines from stdout reads them here."""
     import logging
@@ -120,7 +120,7 @@ def _branch_door_unchosen():
 @pytest.fixture
 def branch_side(request, _branch_door_unchosen):
     """THE fixture of a test that reads a vendor file outside a command that chose its branch: the branch door's choice
-    set to the side the test's `branch_side` mark names ("triton" when it names none) — a vendor file is refused by
+    set to the side the test's `branch_side` mark names ("triton" when it names none) - a vendor file is refused by
     name to a process that chose no side (`core/config/loader._side`). Reset after the test by `_branch_door_unchosen`.
     Applied per file: `pytestmark = pytest.mark.usefixtures("branch_side")`."""
     from neurobrix import branch_door

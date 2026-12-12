@@ -1,32 +1,32 @@
-"""The symbol bindings a request's FLOW implies for one component — facts no symbol name carries.
+"""The symbol bindings a request's FLOW implies for one component - facts no symbol name carries.
 
 `ActivationProfiler.build_symbol_map` binds a graph's symbols by NAME from one request config
 (batch, height, width, time, seq_len). Four flow facts are per component, and a name cannot say them:
 
-* **CFG batch** — the CFG engine runs the flow's LOOP components on [uncond, cond] in one batch
+* **CFG batch** - the CFG engine runs the flow's LOOP components on [uncond, cond] in one batch
   (`CFGEngine._execute_batched_cfg`), and nothing else; a denoiser that takes a `guidance` input
   embeds the scale and runs no batch-2 pass (`core.cfg_steps.guidance_embedding_component`). A loop
   component the plan splits (`ExecutionPlan.cfg_split_components`) runs each branch on its own, at
   one branch's batch (`InputConfig.guidance_passes`).
-* **A diffusion encoder's length** — the prompt is tokenized to the encoder's declared length
+* **A diffusion encoder's length** - the prompt is tokenized to the encoder's declared length
   (`text.processor.diffusion_max_length`): Open-Sora's T5 runs at 512 tokens, built at 31.
-* **The denoiser's text axis** — a pre-loop encoder's hidden state is FINALIZED before the loop
+* **The denoiser's text axis** - a pre-loop encoder's hidden state is FINALIZED before the loop
   (`text_encoder_handler.finalized_text_length`: Wan pads to 512, Sana slices to 300).
-* **A FLUX denoiser's packed inputs** — the flow packs the latent (`packed_4d_shape` /
+* **A FLUX denoiser's packed inputs** - the flow packs the latent (`packed_4d_shape` /
   `packed_5d_shape`) and synthesizes its positional ids and cond (`conditioning_shapes`); its image
   tokens are that packing, not the build's.
-* **An image encoder's view** — the request's image reaches `global.pixel_values` as the CLIP view
+* **An image encoder's view** - the request's image reaches `global.pixel_values` as the CLIP view
   of the build's own processor (`input_processor.prepare_image_inputs`, `image_dsp.clip_view_shape`),
   whatever the request's height and width: Wan2.1-I2V's image encoder runs at 224x224. Its height and
   width symbols bound by name took the request's latent grid (60x104 at 480x832).
-* **A vision-language model's vision tower** — the request's image reaches it as the build's processor
+* **A vision-language model's vision tower** - the request's image reaches it as the build's processor
   makes it (`input_processor.prepare_image_inputs`, the function the CLI runs): `hidden_states` the patch rows,
   `grid_thw` the grid whose VALUES bind its grid symbols (the flow's contract, core/flow/vlm.py and
   triton/flow/vlm.py). Unbound, every one of them took its build extent under the placement floor:
   Ming-Lite-Omni-1.5's tower was priced at its build's 17 020 patches (4 x 17 020 x 17 020 fp32 attention, 9.9 GB
   of activations) for a 448x448 image of about a thousand, and its Triton plan was refused on Apple silicon and on a
   16 GB card (2026-10-14).
-* **A VACE control encoder's pair** — under the loop component's `vace_control_conditioning`
+* **A VACE control encoder's pair** - under the loop component's `vace_control_conditioning`
   flag the run feeds the component `global.image` reaches the (inactive, reactive) clips stacked on
   its batch (`image_dsp.VACE_CONTROL_CLIPS`, the CLI's `vace_control_pair_np`).
 
@@ -62,7 +62,7 @@ class _Values(_Shape):
 
 def bind_from_shapes(dag: Dict[str, Any], inputs: Dict[str, Any]) -> Dict[str, int]:
     """{symbol: value} of a graph fed `inputs` {input name: shape, or an array whose values bind symbols}
-    — the runtime's own binder."""
+    - the runtime's own binder."""
     from neurobrix.core.runtime.symbols import SymbolResolver
     res = SymbolResolver(dag.get("symbolic_context") or {})
     feed = {f"input::{k}": (v if isinstance(v, _Shape) else
@@ -87,7 +87,7 @@ class FlowBindings:
         # The flags this flow reads (`vace_control_conditioning`, `zero_pad_embeddings`) are the
         # CONTAINER's, registered in `nbx.component_flags` when a container is opened: the bindings
         # register them from the topology they are built from, so a reader that never opens the
-        # container (the derived census) binds what the run binds — unregistered, every flag read
+        # container (the derived census) binds what the run binds - unregistered, every flag read
         # here answered its default and the census priced VACE's control encoder at batch 1.
         if container_name:
             from neurobrix.nbx import component_flags
@@ -107,10 +107,10 @@ class FlowBindings:
 
     # -- the rules ------------------------------------------------------------------------------
     def prompt_prefill_length(self, comp: str, input_config=None) -> Optional[int]:
-        """The longest pass the flow's GENERATING language model runs: its prompt — the request's own token count when
+        """The longest pass the flow's GENERATING language model runs: its prompt - the request's own token count when
         the request states it (`InputConfig.seq_len`, counted by the flow's own rule, `core/runtime/prompt_length`), else
         the prompt budget the state engine sizes its cache with (`defaults.prompt_margin`, the same figure
-        `PrismSolver._estimate_kv_cache_bytes` adds to max_tokens) — every later token is a pass of one row. A 400-token
+        `PrismSolver._estimate_kv_cache_bytes` adds to max_tokens) - every later token is a pass of one row. A 400-token
         prompt was priced at the margin's 128 rows (TinyLlama ~0.01 GiB, 652 MB held, 2026-11-08). None for any other
         component. Unbound, the
         language model's sequence axis took its BUILD extent under the placement floor, the whole cache at once:
@@ -134,7 +134,7 @@ class FlowBindings:
         return int(defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN))
 
     def head_rows(self, comp: str, input_config=None) -> Optional[int]:
-        """The rows the flow feeds its generation HEAD in one pass: 1 — both engines project the last position only
+        """The rows the flow feeds its generation HEAD in one pass: 1 - both engines project the last position only
         (`core/flow/autoregressive.py` `get_logits(hidden[:, -1:, :])`, the Triton strategies' `hidden.select(1, T - 1)`),
         at the prompt's pass as at every token's. Bound by name, the head's sequence axis took the request's prompt
         rows: Qwen3-Coder-30B-A3B's 151 936-wide head was priced 1.2 MB a prompt row, 1 184 MB between a 128-row and
@@ -151,7 +151,7 @@ class FlowBindings:
 
     def head_runs_without_amp(self, comp: str) -> bool:
         """True when `comp` is the TEXT generation head, which the compiled flow runs with AMP off
-        (`core/flow/autoregressive.py` `_create_strategy`: "logits are scores, not activations" — the fp32 upcast would
+        (`core/flow/autoregressive.py` `_create_strategy`: "logits are scores, not activations" - the fp32 upcast would
         copy vocabulary x hidden). With AMP off no dtype wrapper copies an operand (`DtypeEngine.compile_op`), so the
         head's transposed weight is read as the view it is: its bytes are no activation on the compiled engine either
         (`profiler.weight_transposes_read_in_place`, the Triton engines' rule). Not the image-token head nor a VLM's
@@ -259,7 +259,7 @@ class FlowBindings:
         return {n: shape for n in names}
 
     def vision_inputs(self, comp: str) -> Optional[Dict[str, Any]]:
-        """{input name: shape or values} the VLM flow feeds its vision tower `comp` for the request's image —
+        """{input name: shape or values} the VLM flow feeds its vision tower `comp` for the request's image -
         `hidden_states` (the patch rows) and `grid_thw` (the grid, whose values bind symbols), the build's own
         preprocessing (`input_processor.prepare_image_inputs`); None for any other component, or a request
         with no image."""
@@ -277,19 +277,19 @@ class FlowBindings:
             missing = [n for n in names if f"global.{n}" not in ins]
             if missing:
                 raise ValueError(f"ZERO FALLBACK: the build's processor gave {sorted(ins)} for the request's "
-                                 f"image — no {missing} for the staged vision tower '{comp}'")
+                                 f"image - no {missing} for the staged vision tower '{comp}'")
             return {n: np.asarray(ins[f"global.{n}"].cpu().numpy() if hasattr(ins[f"global.{n}"], "cpu")
                                   else ins[f"global.{n}"]) for n in names}
         pix = ins.get(in_cfg.get("image_variable", "global.pixel_values"))
         grid = ins.get(in_cfg.get("grid_variable", "global.image_grid_thw"))
         if pix is None or grid is None:
-            raise ValueError(f"ZERO FALLBACK: the build's processor gave {sorted(ins)} for the request's image — "
+            raise ValueError(f"ZERO FALLBACK: the build's processor gave {sorted(ins)} for the request's image - "
                              f"no patch rows or grid for the vision tower '{comp}'")
         grid = np.asarray(grid.cpu().numpy() if hasattr(grid, "cpu") else grid)
         return {"hidden_states": tuple(int(d) for d in pix.shape), "grid_thw": grid}
 
     def text_axes(self, input_config) -> Dict[tuple, int]:
-        """{(loop component, input name): finalized length} — each pre-loop encoder's HIDDEN STATE
+        """{(loop component, input name): finalized length} - each pre-loop encoder's HIDDEN STATE
         feeding a loop input, finalized as the handler finalizes it (a pooled vector is no
         sequence)."""
         from neurobrix.core.components.handlers.text_encoder_handler import finalized_text_length
@@ -393,7 +393,7 @@ class FlowBindings:
     def pass_batch(self, comp: str) -> Optional[int]:
         """The batch `comp` runs in ONE PASS when the flow feeds it a stack of independent items: the stack's size,
         or fewer when the vendor's own reference runs them in separate passes and the container says so
-        (`vace_control_conditioning.items_per_pass`, written by the container builder from the registry with its source — diffusers'
+        (`vace_control_conditioning.items_per_pass`, written by the container builder from the registry with its source - diffusers'
         WanVACEPipeline.prepare_video_latents encodes `inactive` and `reactive` as two calls of one item). None for a
         component the flow does not feed such a stack. A declared value that is not a positive divisor of the stack is
         refused by name: the passes would not cover the stack."""
@@ -491,7 +491,7 @@ class FlowBindings:
         return out
 
     def split_guidance(self, components) -> "FlowBindings":
-        """These bindings with `components` running their guidance branches one pass each — the
+        """These bindings with `components` running their guidance branches one pass each - the
         request the solver re-prices when the guidance batch does not fit (`_split_guidance_batch`).
         The rest (graphs read, flags registered) is shared, not re-read."""
         import copy

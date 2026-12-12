@@ -1,7 +1,7 @@
 """A certified entry says whether its kernel BUILT, and an older one is read.
 
 The screen cannot answer "did this compile on the device": a CPU fallback
-COMPUTES CORRECTLY, so its deviation against the fp64 oracle is excellent —
+COMPUTES CORRECTLY, so its deviation against the fp64 oracle is excellent -
 1e-6 like any sound path. An entry certified on a fallback would record a
 configuration chosen for a path that never runs, and nothing in the proof
 would say so. Measured 2026-09-11: 30 of 30 Apple entries do build, and the
@@ -88,7 +88,7 @@ def test_every_apple_entry_records_that_it_built():
             built = entry["proof"].get("built")
             assert built is not None, f"{f.name} {ktext}: no `built`"
             assert built["gpu"] is True, (
-                f"{f.name} {ktext}: certified on a path that did NOT build — "
+                f"{f.name} {ktext}: certified on a path that did NOT build - "
                 f"{built.get('fallback')}")
             seen += 1
     assert seen, "the directory is empty"

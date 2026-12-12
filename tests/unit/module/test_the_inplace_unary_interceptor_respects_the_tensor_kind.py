@@ -5,7 +5,7 @@ no attribute '_device_idx'`. The interceptor's size test came FIRST, so a
 torch tensor below the 1 GB threshold fell to `return _fn(x, ...)` and handed
 the NBX/triton wrapper (`wrappers.leaky_relu`) a torch tensor, whose
 `Tensor.empty_like` reads `_device_idx`. The op-level tiling engine runs
-in compiled and sequential modes, where tensors are torch — so a small
+in compiled and sequential modes, where tensors are torch - so a small
 activation on the tiled path crashed.
 
 Kind is the outer decision now: a torch tensor takes torch.nn.functional,

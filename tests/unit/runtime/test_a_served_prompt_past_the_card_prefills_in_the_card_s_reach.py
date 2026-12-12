@@ -1,6 +1,6 @@
 """A served session whose plan leaves ONE page of 64 positions on the card and the rest to the host spill (Qwen2.5-Coder-
 7B served on one V100-16GB, register rows 525/526): a prompt past the card's pages, and a second turn that starts inside
-a page, prefill in chunks cut to what the card holds — the older pages spill to the host as the chunks write — and
+a page, prefill in chunks cut to what the card holds - the older pages spill to the host as the chunks write - and
 every real row's attention equals causal attention over every position so far (fp64 oracle). The compiled branch
 (core/flow/autoregressive.GraphLMSession._prefill_chunks); the Triton twin is
 tests/unit/triton/test_a_served_prompt_past_the_card_prefills_in_the_card_s_reach.py. What this test would do if the
@@ -17,7 +17,7 @@ from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheAttenti
 
 LAYERS, HK, H, D, PT, HID, POSITIONS = 2, 2, 8, 64, 64, 16, 512
 #: the Dell's figures (Qwen2.5-Coder-7B, gate 1393, turn 2): 28 query heads, 4 KV heads of 128, pages of 64, the plan's
-#: session chunk reserve 16384 bytes — one row over one page-block writes 7168 bytes of scores beside 262144 of keys
+#: session chunk reserve 16384 bytes - one row over one page-block writes 7168 bytes of scores beside 262144 of keys
 DELL = dict(h=28, hk=4, d=128, reserve=16384)
 
 
@@ -81,7 +81,7 @@ def _session(card_pages: int, seed: int, h: int = H, hk: int = HK, d: int = D, r
 @pytest.mark.parametrize("chunk", [128, 64, None])
 def test_two_turns_past_one_card_page_prefill_within_it_and_equal_the_oracle(chunk, dims):
     """Turn 2 runs over spilled blocks; with the Dell's figures its spilled attention is cut to the plan's 16384-byte
-    reserve (one page of fp32 keys alone is 262144) — it used to be refused by name ("one row of a spilled prefill
+    reserve (one page of fp32 keys alone is 262144) - it used to be refused by name ("one row of a spilled prefill
     chunk over one block of 64 keys writes 7168 bytes of scores beside 262144 bytes of keys; the plan leaves 16384")."""
     session, graph = _session(1, 7 + (chunk or 0), **dims)
     ids = list(range(1000, 1200))
@@ -105,7 +105,7 @@ def test_a_card_that_holds_the_prompt_keeps_the_plan_s_chunk():
 
 def test_the_dell_s_reserve_cuts_a_spilled_chunk_to_one_key_a_block_within_it():
     """The Dell's figures: one page of fp32 keys (262144 bytes) cannot sit in a reserve of 16384, so the block is cut
-    below a page — one key (4096 bytes) and 109 rows of its scores (12208 bytes) — and never past the reserve."""
+    below a page - one key (4096 bytes) and 109 rows of its scores (12208 bytes) - and never past the reserve."""
     session, _ = _session(1, 1, **DELL)
     block, span = session.kv_wrapper._spill_cut(DELL["h"], DELL["hk"], 2 * DELL["d"], PT)
     assert (block, span) == (1, 109)

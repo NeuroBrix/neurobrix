@@ -1,8 +1,8 @@
 """Every `neurobrix run` states four timings on one parseable line, in both engines.
 
-The line is read from hooks the engines already carry — the phase ledger (container open,
+The line is read from hooks the engines already carry - the phase ledger (container open,
 request begin/end, `flow.first_token`, the load spans of setup and weight loads) and the
-per-token tally of `decode_progress` — never from a parallel timer. A value the run does not
+per-token tally of `decode_progress` - never from a parallel timer. A value the run does not
 define is `na`, never a number. On a CLI that stopped printing the line, or a producer whose
 line the parser cannot read back, these fail.
 """
@@ -112,7 +112,7 @@ def test_every_decoding_flow_reaches_the_emit_site_on_both_engines():
 
 def test_the_peak_line_round_trips_and_says_na():
     """Rule 3 (2026-10-26): every run states its device peak on its own line; producer and parser are one pair.
-    What this test would do if the code were wrong: a peak lost or invented — RED."""
+    What this test would do if the code were wrong: a peak lost or invented - RED."""
     from neurobrix.core.runtime import run_timings as rt
     assert rt.parse_peak("x\n" + rt.format_peak(14290.4) + "\n") == 14290.0
     assert rt.parse_peak(rt.format_peak(None)) is None

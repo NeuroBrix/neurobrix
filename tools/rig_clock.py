@@ -52,8 +52,8 @@ import subprocess
 from pathlib import Path
 
 # This tool holds an NVIDIA rack to its clock via `nvidia-smi -ac`, so it reads
-# the CUDA protocol specifically. The protocol file is scoped by backend now —
-# `rig_protocol.<backend>.json` — because the un-suffixed name leaked one
+# the CUDA protocol specifically. The protocol file is scoped by backend now -
+# `rig_protocol.<backend>.json` - because the un-suffixed name leaked one
 # machine's protocol to every other (2026-09-16: a Mac inherited this V100
 # protocol and refused certification on clocks it cannot read). This workshop
 # door is the cuda one by construction.
@@ -164,7 +164,7 @@ def require_protocol_clock(allow_off_protocol: bool = False, say=print) -> dict:
 
     raise OffProtocol("REFUSED: " + "\n".join(lines) +
                       f"\n\n  To measure off protocol deliberately, pass "
-                      f"{OPT_OUT} — the run then says so in its own output.")
+                      f"{OPT_OUT} - the run then says so in its own output.")
 
 
 def restore_protocol_clock(say=print) -> dict:
@@ -175,8 +175,8 @@ def restore_protocol_clock(say=print) -> dict:
     three days, each returning cards 0 and 1 to 1312 MHz): the lock is
     re-applied by the system at start (`tools/systemd/nbx-rig-clock.service`),
     not by the memory of whoever wakes up. Needs root (`nvidia-smi -ac`). A
-    restore that did not take — a card that reads a different value after
-    the apply — is a refusal, not a warning: an `-ac` that printed "All done"
+    restore that did not take - a card that reads a different value after
+    the apply - is a refusal, not a warning: an `-ac` that printed "All done"
     is not a clock that changed.
     """
     want_gfx, want_mem = protocol_clock()

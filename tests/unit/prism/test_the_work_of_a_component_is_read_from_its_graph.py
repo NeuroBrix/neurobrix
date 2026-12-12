@@ -3,7 +3,7 @@ and an attention, read from the resolved shapes; a weight's bytes counted once w
 transpose included); a view moves no activation bytes.
 
 What these tests would do if the code were wrong: a contraction read on the wrong operand (addmm's bias) gives the
-wrong flops — the first case; a weight read through `aten::t` counted as an activation, or not at all, fails the
+wrong flops - the first case; a weight read through `aten::t` counted as an activation, or not at all, fails the
 third; a view's copy counted fails it too.
 """
 from neurobrix.pytorch.prism import work as W

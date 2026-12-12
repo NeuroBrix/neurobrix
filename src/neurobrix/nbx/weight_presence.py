@@ -1,4 +1,4 @@
-"""Weight presence — the container's statement of what it holds, and the refusal of a weight absent.
+"""Weight presence - the container's statement of what it holds, and the refusal of a weight absent.
 
 Torch-free and triton-free: the rule both engines' loaders, both engines' weight binds and the
 container validator apply, kept beside the container format it guards (one rule, one place).
@@ -7,8 +7,8 @@ container validator apply, kept beside the container format it guards (one rule,
 loader globbed the shards it found, never compared them with `weights_index.json`, and handed back
 nothing for `post_quant_conv.weight`/`.bias`; the first reader was `aten.convolution::0`, which met
 None. A weight is never absent silently: the index states what the container holds, and a load or
-a bind that cannot deliver what the graph reads refuses by name — component, key, the shard the
-index expects it in — before any op runs.
+a bind that cannot deliver what the graph reads refuses by name - component, key, the shard the
+index expects it in - before any op runs.
 """
 
 import json
@@ -30,8 +30,8 @@ BLOCK_RE = re.compile(
 
 
 def is_block_key(key: str) -> bool:
-    """Whether a weight belongs to a numbered block. Its complement — the token
-    embedding, a head, the norms, the embedders — is what a flow may read by name
+    """Whether a weight belongs to a numbered block. Its complement - the token
+    embedding, a head, the norms, the embedders - is what a flow may read by name
     outside the graph; the ONE definition loaders, sequence introspection, and Prism
     all read."""
     return bool(BLOCK_RE.search(key))
@@ -51,7 +51,7 @@ def read_safetensors_header(path: str) -> Tuple[dict, int]:
 
 
 class AbsentWeightError(RuntimeError):
-    """A weight a load needs, or the graph binds, is absent from the container — refused by
+    """A weight a load needs, or the graph binds, is absent from the container - refused by
     name (component, key, the shard the index expects it in) before any op runs.
 
     2026-10-04, Allegro on a staged container whose directory was replaced under the run: the
@@ -76,7 +76,7 @@ def read_weights_index(component: str, comp_dir) -> Optional[dict]:
         if shards:
             raise AbsentWeightError(
                 f"component '{component}': {len(shards)} weight shard(s) in {weights_dir} "
-                f"(e.g. {shards[0]}) but no index at {index_path} — refused: without the index "
+                f"(e.g. {shards[0]}) but no index at {index_path} - refused: without the index "
                 f"no weight the graph binds can be verified present.")
         return None
     try:
@@ -84,13 +84,13 @@ def read_weights_index(component: str, comp_dir) -> Optional[dict]:
             index = json.load(f)
     except (OSError, ValueError) as e:
         raise AbsentWeightError(
-            f"component '{component}': its weights index {index_path} cannot be read ({e}) — "
+            f"component '{component}': its weights index {index_path} cannot be read ({e}) - "
             f"refused: without it no weight can be verified present.") from e
     tensors = index.get("tensors") if isinstance(index, dict) else None
     if not isinstance(tensors, dict):
         raise AbsentWeightError(
             f"component '{component}': its weights index {index_path} carries no `tensors` "
-            f"table — refused: without it no weight can be verified present.")
+            f"table - refused: without it no weight can be verified present.")
     return tensors
 
 
@@ -103,7 +103,7 @@ def absent_weights(index_tensors: dict, wanted, header_of) -> list:
     unreadable file) is the reason. The three
     absences, each named:
 
-      * the index lists no such key (shard None) — the graph or the flow asks for a weight the
+      * the index lists no such key (shard None) - the graph or the flow asks for a weight the
         container does not declare;
       * the index places the key in a shard that is absent on disk;
       * the shard is there but its header holds no such key.
@@ -135,7 +135,7 @@ def absent_weights(index_tensors: dict, wanted, header_of) -> list:
 
 def refuse_absent_weights(component: str, weights_dir: str, index_path: str,
                           absent: list) -> None:
-    """Raise AbsentWeightError naming each absent weight (`absent_weights`' rows) — the
+    """Raise AbsentWeightError naming each absent weight (`absent_weights`' rows) - the
     component, the key, and the shard path the index expects it in. No-op when nothing is
     absent."""
     if not absent:
@@ -143,12 +143,12 @@ def refuse_absent_weights(component: str, weights_dir: str, index_path: str,
     lines = []
     for key, shard, reason in absent[:_SHOWN]:
         where = f"{weights_dir.rstrip('/')}/{shard}" if shard else index_path
-        lines.append(f"  {key}: expected in {where} — {reason}")
+        lines.append(f"  {key}: expected in {where} - {reason}")
     more = f"\n  ... and {len(absent) - _SHOWN} more" if len(absent) > _SHOWN else ""
     shards = sorted({s for _, s, _ in absent if s})
     raise AbsentWeightError(
         f"component '{component}': {len(absent)} weight(s) the load needs are absent from the "
-        f"container — refused before execution (index: {index_path}):\n"
+        f"container - refused before execution (index: {index_path}):\n"
         + "\n".join(lines) + more
         + (f"\nShard(s) involved: {', '.join(shards)}. A container whose files changed under "
            f"the run is restaged, never run partially." if shards else ""))
@@ -182,7 +182,7 @@ def loader_weight_consumers(dag: dict) -> Dict[str, str]:
 
 
 def refuse_unbound_weights(component, unbound: list, tensors: dict) -> None:
-    """Raise AbsentWeightError for weights the graph binds that reached the bind empty —
+    """Raise AbsentWeightError for weights the graph binds that reached the bind empty -
     `unbound` is [(tid, first consumer op uid)]. No-op when empty. Shared by both engines'
     sequences (R30)."""
     if not unbound:
@@ -195,6 +195,6 @@ def refuse_unbound_weights(component, unbound: list, tensors: dict) -> None:
     more = f"\n  ... and {len(unbound) - _SHOWN} more" if len(unbound) > _SHOWN else ""
     raise AbsentWeightError(
         f"component '{component}': {len(unbound)} weight(s) the graph binds are absent at the "
-        f"weight bind — refused before the first op reads None:\n" + "\n".join(lines) + more
+        f"weight bind - refused before the first op reads None:\n" + "\n".join(lines) + more
         + "\nThe container's weights_index.json does not provide them, or their load did not "
           "deliver them.")

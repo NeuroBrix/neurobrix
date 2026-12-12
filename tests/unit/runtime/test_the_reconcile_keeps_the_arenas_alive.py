@@ -1,5 +1,5 @@
 """The weight-key reconcile rebuilds the component's weight dict by the
-binding; a key the binding does not name must keep its own name — above all
+binding; a key the binding does not name must keep its own name - above all
 `_arenas`, the Triton loader's device blocks that every weight tensor points
 INTO. When the rebuilt dict dropped it, the dict was the arenas' last
 reference: the blocks were freed under the weights and the first kernel to
@@ -8,7 +8,7 @@ refused `embedding_kernel`'s weight_ptr inside a 14 GB block freed at malloc
 event 295 of 426, named by tools/address_origin.py).
 
 Injection: with the carry-over removed, `_arenas` vanished and the sentinel's
-finalizer ran — the first test was RED."""
+finalizer ran - the first test was RED."""
 from __future__ import annotations
 
 import gc

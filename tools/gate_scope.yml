@@ -35,7 +35,7 @@ rack:
   profile_loader: "neurobrix.pytorch.prism.loader:load_profile"
   # The launcher's target, bound from the class's hardware profile exactly as the census shadow binds it: behind
   # the door (no card) no driver answers which VENDOR profile applies, the driver's construction fails and is
-  # never cached, and every call that reads the vendor profile re-probes it — measured 2026-10-12: 37.6 ms per
+  # never cached, and every call that reads the vendor profile re-probes it - measured 2026-10-12: 37.6 ms per
   # `matrix_unit()` call, so the 400 000 points of one unit took hours (two mq24→mq25 runs, 4 h 40 without
   # output), and every point was answered under NO profile (`{}`), not the gate's.
   target_binder: "neurobrix.triton.census:_bind_target"
@@ -63,12 +63,12 @@ planner:
                 kv_cache, deferred_drain_cliffs, layer_stream_chunks, expert_working_set, cpu_ram_mb,
                 tiling_exactness,
                 component_stream]
-  # what the plan record says ABOUT the choice (why, what it beat, what it refused, the rungs it searched) — never
+  # what the plan record says ABOUT the choice (why, what it beat, what it refused, the rungs it searched) - never
   # what runs. Every key of pytorch/prism/solver.plan_record is in plan_fields or here
   # (tests/unit/tools/test_the_gate_compares_every_decision_the_plan_carries.py).
   # estimated_s / time_estimates: what the estimator SAYS about the choice; execution_door: the moment's free
-  # reading against the plan at planning time (the plan stands, the door fires at execution) — none of it runs.
-  # refused_devices: the GPUs the profile names and no backend drives — the plan was made without them (its devices
+  # reading against the plan at planning time (the plan stands, the door fires at execution) - none of it runs.
+  # refused_devices: the GPUs the profile names and no backend drives - the plan was made without them (its devices
   # are in `components`), the record says why.
   explanation_fields: [why, candidates, refused, unified_rungs_tried, stream_declined, estimated_s, time_estimates,
                        execution_door, refused_devices]
@@ -100,14 +100,14 @@ gate:
 harness: [tools/regression_matrix.py]
 
 # Values of locals an external module produces, for a value probe (source: numpy's dtype kinds; numpy has
-# no bfloat16 — https://numpy.org/doc/stable/reference/arrays.scalars.html).
+# no bfloat16 - https://numpy.org/doc/stable/reference/arrays.scalars.html).
 external_domains:
   numpy.ndarray:
     spec_each: {"call": "numpy:zeros", "args": [{"lit": 0}], "kwargs": {"dtype": {"lit": "$v"}}}
     values: [bool, int8, int16, int32, int64, uint8, uint16, float16, float32, float64, complex64, complex128]
 
 # How a graph argument signature (gate_scope_index `sigs`) is handed to a kernel wrapper's guard in a probe: a
-# tensor argument is an instance of the engine's tensor class carrying only its dtype (any other use raises —
+# tensor argument is an instance of the engine's tensor class carrying only its dtype (any other use raises -
 # a hit, conservatively); a dtype record is the dtype enum's member (source: kernels/nbx_tensor.py, whose
 # NBXTensor keeps its dtype in the `_dtype` slot and names bool `bool_`).
 stubs:

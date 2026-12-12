@@ -1,7 +1,7 @@
 """`_SCREEN_WINDOWS` was a constant with no door, and the instruction was to tune it.
 
 The windowed screen replaced a fixed 1 GiB screening budget that left the largest shapes the
-least verified. How many row windows it takes is the knob that trades cost against coverage —
+least verified. How many row windows it takes is the knob that trades cost against coverage -
 and it was a module-level `3` that no measurement could reach.
 
 WHAT THE COST ACTUALLY IS, measured on this rack 2026-09-23
@@ -12,7 +12,7 @@ and the screen runs on every one:
     oracle OFF   379.9, 378.9 s    spread   1.0 s
     oracle ON    500.3, 395.5 s    spread 104.8 s
 
-Every ON run is slower than every OFF run — 1.04x at the closest bound, 1.32x at the widest,
+Every ON run is slower than every OFF run - 1.04x at the closest bound, 1.32x at the widest,
 1.18x on the means. But the ON arm's own spread is 105 s against the OFF arm's 1 s, so the
 variance lives in the oracle path and **a point factor from two reps is not a number**. The
 first version of this measurement reported 1.32x from one rep per arm; the second rep of the
@@ -20,7 +20,7 @@ same arm came back 105 s faster and withdrew it.
 
 The Apple side measured 9.98 s -> 313 s, **31.4x**, for ONE selection on a 4.6 GB shape. Two
 machines an order of magnitude apart means the factor scales with what is windowed, so there is
-no constant to adopt — which is exactly why the knob needs a door rather than a better default.
+no constant to adopt - which is exactly why the knob needs a door rather than a better default.
 """
 from __future__ import annotations
 
@@ -107,7 +107,7 @@ def test_the_count_REDISTRIBUTES_a_fixed_cost_it_does_not_raise_it(monkeypatch):
 
     So tuning this knob changes WHERE the screen looks, not what it costs. The cost is set by
     the screening budget. The first version of this cell asserted `rows[1] < rows[3] < rows[5]`
-    and went red on its first run, which is how the property was found — the owner's
+    and went red on its first run, which is how the property was found - the owner's
     instruction was to tune the count from a cost measurement, and the count is not what the
     cost responds to.
     """
@@ -139,7 +139,7 @@ def test_a_shape_that_cannot_be_windowed_says_so(monkeypatch):
 
     Until 2026-09-26 a 3-D output was such a shape and every convolution key over the budget
     (a 4-D `[N, Cout, Ho, Wo]`) was seated without a screen. An N-D contiguous output is rows
-    of its last dimension — `[prod(leading), last]` — and windows like a matrix; what cannot be
+    of its last dimension - `[prod(leading), last]` - and windows like a matrix; what cannot be
     windowed by rows is an output with no rows at all."""
     monkeypatch.setenv("NBX_SCREEN_WINDOWS", "3")
     m = _launcher()

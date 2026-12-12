@@ -16,7 +16,7 @@ WHO DECIDES A KEY IS UNREACHABLE
 --------------------------------
 Not this tool. The certifier does, by synthesising inputs from the census key and
 reading the key the wrapper computes for them; when the two differ it prints
-`UNREACHABLE — the wrapper computed key K' for inputs synthesized from K`. This
+`UNREACHABLE - the wrapper computed key K' for inputs synthesized from K`. This
 tool reads those lines from the certifier's logs (`--from-log`, repeatable) and
 retires exactly the (kernel, K) pairs named there. It never infers one.
 
@@ -49,13 +49,13 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 RECORD_DOC = REPO / "docs/reference/census-retirements.md"
-LINE = re.compile(r"\[certify\] (\S+) \S+ .*UNREACHABLE — the wrapper computed key (\(.*?\)) "
+LINE = re.compile(r"\[certify\] (\S+) \S+ .*UNREACHABLE - the wrapper computed key (\(.*?\)) "
                   r"for inputs synthesized from (\(.*?\)):")
 #: `--retire-failed`: a key whose inputs cannot even be SYNTHESISED (2026-09-13:
 #: two conv2d keys with in_feat_dim=0, "cannot reshape array") is not a shape the
 #: engine meets; the certifier names it FAILED with the describe_key text, and
 #: the census key is recovered by matching that description against the census.
-FAILED_LINE = re.compile(r"\[certify\] (\S+) \S+ (.*?): FAILED — (.*)$")
+FAILED_LINE = re.compile(r"\[certify\] (\S+) \S+ (.*?): FAILED - (.*)$")
 
 
 def unreachable_from_logs(paths) -> dict:
@@ -73,7 +73,7 @@ def failed_from_logs(paths, census: dict) -> dict:
     """{(kernel_short, census_key_text): failure} for FAILED keys, recovered by
     describing every census key of that kernel and matching the certifier's text."""
     sys.path.insert(0, str(REPO / "src"))
-    import neurobrix.triton  # noqa: F401 — its start-up installs nbxtensor's host services
+    import neurobrix.triton  # noqa: F401 - its start-up installs nbxtensor's host services
     from nbxtensor.ops import autotune_certified as C
     from nbxtensor import tuning
     tuners = tuning.autotuners()
@@ -102,7 +102,7 @@ def failed_from_logs(paths, census: dict) -> dict:
 
 
 def retire(census: dict, named: dict) -> tuple[dict, dict]:
-    """(kept, retired) — retired holds the census entries whose (short kernel,
+    """(kept, retired) - retired holds the census entries whose (short kernel,
     key text) the certifier named; a named pair absent from the census is not
     an error, it is simply not there to retire."""
     kept, retired = {}, {}
@@ -129,7 +129,7 @@ def table_keys(table: Path) -> set:
 
 
 def retire_outside(kernel_short: str, entries: dict, keys: set) -> tuple[dict, dict]:
-    """(kept, retired) — retired holds the certified entries whose (kernel, key) the
+    """(kept, retired) - retired holds the certified entries whose (kernel, key) the
     census table does not name: a certificate for a shape no catalogue container forms
     (the supervisor, 2026-10-07 17:37: the census is the single reference)."""
     kept, retired = {}, {}
@@ -145,7 +145,7 @@ def main_outside_the_table(args) -> int:
     paragraph listing every retired key in `--record-doc`."""
     keys = table_keys(args.table)
     if not keys:
-        print(f"REFUSED: the table {args.table} names no key — nothing retired, nothing written.",
+        print(f"REFUSED: the table {args.table} names no key - nothing retired, nothing written.",
               file=sys.stderr)
         return 1
     held = set(args.hold_kernels.split(",")) if args.hold_kernels else set()
@@ -160,7 +160,7 @@ def main_outside_the_table(args) -> int:
     print(f"certified {before} entries in {len(files)} files; table {len(keys)} keys; "
           f"{before - after} outside the table in {len(plan)} files")
     if not plan:
-        print("nothing outside the table — nothing written.")
+        print("nothing outside the table - nothing written.")
         return 0
     if args.dry_run:
         print("--dry-run: nothing written.")
@@ -181,7 +181,7 @@ def main_outside_the_table(args) -> int:
         tmp.write_text(json.dumps(doc, indent=1, default=str))
         os.replace(tmp, f)
     when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
-    para = (f"\n## {when} — {before - after} certified entries retired, engine `{_engine_sha()}`\n\n"
+    para = (f"\n## {when} - {before - after} certified entries retired, engine `{_engine_sha()}`\n\n"
             f"Not named by the census table `{args.table}` ({len(keys)} keys): certificates for shapes no "
             f"catalogue container forms. Directory `{args.certified_dir}`: {before} → {after} entries"
             + (f" (held: {', '.join(f'`{k}`' for k in sorted(held))}, rows known wrong, not judged)" if held else "")
@@ -243,7 +243,7 @@ def main() -> int:
     if args.retire_failed:
         named.update(failed_from_logs(args.from_log, census))
     if not named:
-        print("REFUSED: the logs name no UNREACHABLE key — nothing to retire, nothing written.",
+        print("REFUSED: the logs name no UNREACHABLE key - nothing to retire, nothing written.",
               file=sys.stderr)
         return 1
     kept, retired = retire(census, named)
@@ -253,7 +253,7 @@ def main() -> int:
     print(f"census {len(census)} keys; the logs name {len(named)}; {len(retired)} present and retired "
           f"{per_kernel}; {len(named) - len(retired)} named but not in the census")
     if not retired:
-        print("REFUSED: none of the named keys is in the census — nothing written.", file=sys.stderr)
+        print("REFUSED: none of the named keys is in the census - nothing written.", file=sys.stderr)
         return 1
     if args.dry_run:
         print("--dry-run: nothing written.")
@@ -275,7 +275,7 @@ def main() -> int:
     os.replace(tmp, census_path)
 
     when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
-    para = (f"\n## {when} — {len(retired)} keys retired, engine `{_engine_sha()}`\n\n"
+    para = (f"\n## {when} - {len(retired)} keys retired, engine `{_engine_sha()}`\n\n"
             f"Named UNREACHABLE by `neurobrix autotune certify` (the wrapper computed a "
             f"different key for inputs synthesised from the census key)"
             + (" or FAILED (inputs that cannot be synthesised)" if args.retire_failed else "") + " in: "
@@ -288,7 +288,7 @@ def main() -> int:
     if not args.record_doc.exists():
         args.record_doc.write_text(
             "# Census retirements\n\nKeys removed from a machine's replay-cache census because the "
-            "certifier declared them UNREACHABLE — recorded by an older engine whose wrappers "
+            "certifier declared them UNREACHABLE - recorded by an older engine whose wrappers "
             "computed the key differently. One dated paragraph per retirement; append, never "
             "edit. Tool: `tools/census_retire_unreachable.py`.\n")
     with args.record_doc.open("a") as f:

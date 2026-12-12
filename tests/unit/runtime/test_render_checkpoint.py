@@ -30,7 +30,7 @@ def test_ENABLED_by_default(monkeypatch, tmp_path):
     """POLICY REVERSED 2026-09-04, on the supervisor's instruction.
 
     It was off unless asked for. The rack has one breaker and no UPS, and a cut
-    at hour thirteen of a fourteen-hour render loses everything — so a resume
+    at hour thirteen of a fourteen-hour render loses everything - so a resume
     point that must be remembered is one nobody has when they need it.
 
     The cost objection that justified opt-in is answered by the TIME GATE
@@ -43,7 +43,7 @@ def test_ENABLED_by_default(monkeypatch, tmp_path):
 
 def test_a_short_render_writes_nothing(monkeypatch, tmp_path):
     """Default-on must not mean every render pays. The save is gated on
-    ELAPSED TIME, so a render that finishes inside the gate never writes —
+    ELAPSED TIME, so a render that finishes inside the gate never writes -
     which is what makes 'always on' affordable."""
     monkeypatch.setenv("NBX_RENDER_CHECKPOINT", str(tmp_path))
     monkeypatch.delenv("NBX_RENDER_CHECKPOINT_EVERY", raising=False)

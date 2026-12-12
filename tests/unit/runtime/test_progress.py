@@ -34,7 +34,7 @@ def test_a_due_step_is_reported_with_position_and_elapsed():
 
 
 def test_it_projects_the_remainder():
-    """"Still going" is not enough — the operator needs to know whether to
+    """"Still going" is not enough - the operator needs to know whether to
     wait ten minutes or ten hours."""
     p = _p()
     p.step(0)

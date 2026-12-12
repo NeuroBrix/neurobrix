@@ -1,7 +1,7 @@
 """A card this process has not touched yet holds no context of ours; the run makes one there the moment it places
 anything on it. The 4-card pass (2026-10-27, profile c4140-4xv100-16GB-nvlink) read three untouched V100-16GB at their
 whole 16 151 MB and planned Qwen3-30B-A3B-Thinking-2507 triton as weight_sharding at 15 867 MB per card, where the
-census shadow — reading each card as a run reads it, total less the profile's measured context — budgets 15 845 MB
+census shadow - reading each card as a run reads it, total less the profile's measured context - budgets 15 845 MB
 and plans lazy_sequential: the coverage check passed a plan the run did not make, and the run died on the cards.
 The live reading now counts the profile's runtime context on a card that has none of ours yet.
 

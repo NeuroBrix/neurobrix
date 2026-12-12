@@ -5,7 +5,7 @@ the binned census container, 2026-10-04) was refused with two lines about its va
 
     largest component: vae at 303099MB
     vae: its weights and overhead alone are 16,449 MB against a 12,296 MB budget, and every band pays
-    those in full — no number of bands reaches it
+    those in full - no number of bands reaches it
 
 while the same solve had tiled that vae (tile extent 16, 5 200 MB of activations per tile), and with
 "transformer: … it fits in 15 tiles" for a transformer the tiling engine had declined ("neither its
@@ -16,7 +16,7 @@ Allegro at 720x1280 on that card: a DiT block's live set over the token axis, wh
 reaches and no tile exists for.
 
 Under the Triton engine a host-placed component computes on the card, so on a discrete card the last
-rung that can help is layer streaming, and its decline is the bound — not "the largest single
+rung that can help is layer streaming, and its decline is the bound - not "the largest single
 component in host RAM".
 
 Injections that turn these red: drop `tiled=` / `untileable=` from the `what_would_have_fit` call in

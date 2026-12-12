@@ -15,7 +15,7 @@ CRITICAL: Autoregressive is NOT a scheduler. They are fundamentally different:
 # PEP 562 lazy export (D-CORE-MODULE-INIT-TORCH, 2026-09-02): AutoregressiveFactory
 # lives in the PyTorch branch (`neurobrix.pytorch.core.module.autoregressive.factory`),
 # and every `from neurobrix.core.module.audio.<x> import …` executed by a TRITON flow
-# runs this init first — the shared numpy DSP (`mel_dsp`, `stt_longform`) is torch-free.
+# runs this init first - the shared numpy DSP (`mel_dsp`, `stt_longform`) is torch-free.
 # Resolving AutoregressiveFactory on first attribute access keeps plain submodule
 # imports such as `core.module.audio` torch-free.
 __all__ = [

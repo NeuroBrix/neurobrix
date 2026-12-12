@@ -1,15 +1,15 @@
-"""Register entry 56 — a directory keyed by a profile two memory classes share.
+"""Register entry 56 - a directory keyed by a profile two memory classes share.
 
 This rack carries two V100 SKUs under ONE vendor profile (`nvidia/volta`):
 16 GB cards 0 and 1, 32 GB cards 2 and 3. The certified directory was keyed
 by (vendor, profile, kernel, dtype, shape) and served any entry to any card.
 The rule: a proof says which card's memory it was made on, and an entry
 serves only the memory class it covered. A class it does not cover sweeps at
-runtime, announced — never silently served from a proof made elsewhere.
+runtime, announced - never silently served from a proof made elsewhere.
 
 Shapes: memory classes 16 and 32 are the rack's; a third class (24) stands
 for a card no proof was ever made on. Each test names why its class differs
-from the proof's — a test at the proof's own class is green for the reason
+from the proof's - a test at the proof's own class is green for the reason
 that blinds it.
 """
 import json
@@ -59,7 +59,7 @@ def test_a_single_card_profile_name_alone_serves_no_card():
 
 def test_a_legacy_rig_profile_name_does_not_say_which_card_ran():
     """`auto-4xv100-16gb-96.0g` names the SUM and the first card's model; the
-    certifying card is unknown — `?`, never a plausible reconstruction."""
+    certifying card is unknown - `?`, never a plausible reconstruction."""
     assert C.proof_memory_gb(_proof(hardware_profile="auto-4xv100-16gb-96.0g")) is None
     assert C.proof_memory_gb(_proof()) is None
 
@@ -152,7 +152,7 @@ def test_the_profile_name_and_its_reading_share_one_rule():
     """Register 56 review: `round(mb / 1024)` and the `auto-<model>-<N>g`
     grammar were written twice (autodetect builds, the directory parsed). Now
     the builder and the parser live together in Prism's structure module and
-    this pins their round trip — for the rack's two cards and an odd MB count."""
+    this pins their round trip - for the rack's two cards and an odd MB count."""
     from neurobrix.pytorch.prism.structure import (memory_class_gb, single_card_profile_id,
                                                 rig_profile_id, memory_class_from_profile_id)
     for mb in (16384, 16160, 32768, 32510, 24576):
@@ -245,7 +245,7 @@ def test_an_evicted_seed_is_served_certified_on_the_proven_card(two_class_rig):
 @pytest.mark.needs_gpu_runtime
 def test_an_evicted_seed_is_put_back_on_the_card_the_proof_does_not_cover(two_class_rig):
     """Launch on the 32 GB card: the 16 GB proof does not cover it, the machine's
-    own earlier sweep (the seed) is put back — not a sweep again, not served
+    own earlier sweep (the seed) is put back - not a sweep again, not served
     certified. Seen RED with `reseed_evicted` made a no-op: the key stayed
     absent and the tuner would have re-swept a shape it had already swept."""
     import triton

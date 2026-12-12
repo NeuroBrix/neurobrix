@@ -113,7 +113,7 @@ class AutoregressiveGenerator:
         self._class_name = config.get("_class_name", "AutoregressiveGenerator")
 
         # Generation parameters - DATA-DRIVEN from config
-        # Direct access for temperature/top_k/top_p — if missing, it's a builder bug (ZERO FALLBACK)
+        # Direct access for temperature/top_k/top_p - if missing, it's a builder bug (ZERO FALLBACK)
         self.max_tokens = config["max_tokens"]
         self.temperature = config["temperature"]
         self.top_p = config["top_p"]
@@ -226,7 +226,7 @@ class AutoregressiveGenerator:
         )
 
         # NBX_DECODE_TOPK=<jsonl>: per-step top-4 raw logits + top-2 margin
-        # (src/neurobrix/project guidelines §8) — the measuring tool for a greedy
+        # (src/neurobrix/project guidelines §8) - the measuring tool for a greedy
         # cross-engine token divergence: near-tie vs large-margin flip.
         # Mirrored in triton/generator.py; records pair by (engine, step).
         _topk_path = os.environ.get("NBX_DECODE_TOPK")
@@ -267,7 +267,7 @@ class AutoregressiveGenerator:
 
         # The stop seam (Studio request 3): a stop requested by the daemon's
         # control path ends the loop here, as if the length bound were reached
-        # — the flow returns the tokens produced so far. stdlib-only (R33).
+        # - the flow returns the tokens produced so far. stdlib-only (R33).
         if not self._state.is_done and decode_stop.requested(len(self._state.generated_tokens)):
             self._state.is_done = True
 

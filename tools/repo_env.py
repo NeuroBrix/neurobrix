@@ -2,7 +2,7 @@
 
 Same rules as the toolchain's loader: a line per `KEY=value`, comments and
 blank lines skipped, surrounding quotes stripped, and a variable already in
-the environment always wins. Nothing here prints, logs or returns a value —
+the environment always wins. Nothing here prints, logs or returns a value -
 only whether a name is present. A tool that needs a variable calls
 `require(name)` and gets an explicit refusal naming the variable and the
 file, never a silent 401 or a state that waits without saying why.

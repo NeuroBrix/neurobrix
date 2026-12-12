@@ -4,7 +4,7 @@ never calls a cell of a class the gate never judged "without a gate row", and qu
 The validation regime (the owner, 2026-10-13 14:20): one class per gate, the card's real VRAM; the
 other class only where the plan differs. The first one-class gates (batch C, 2026-10-14 07:59)
 were scoped against a 32 GB-only base: the tool found no 16 GB row for any model, marked every model
-"no gate row" and queued the whole catalogue in both classes — "0 changed units, 0 reached; 98 + 98
+"no gate row" and queued the whole catalogue in both classes - "0 changed units, 0 reached; 98 + 98
 cells". The class a gate holds is read from its rows directories.
 
 What this test does if the code is wrong: the one-class cell fails when a 32 GB-only base marks a

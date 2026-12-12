@@ -1,5 +1,5 @@
 """A cell the base gate did not replay but CARRIED from the gate before it is carried again, from the gate that measured
-it — the tally follows the base's scope/carried.tsv back. Before: the lot gate 2026-10-28 read only the stable gate's
+it - the tally follows the base's scope/carried.tsv back. Before: the lot gate 2026-10-28 read only the stable gate's
 rows and reported "carried from base 0, never measured 28" on both classes (the stable gate had carried those 28 from
 the lot gate before it). What this test does if the code is wrong: the carried cell is never measured, exit 1."""
 import json

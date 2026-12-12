@@ -1,8 +1,8 @@
 """tools/one_name.py: the `--model` a tool hands the command line, from the catalogue's `cache entry` / `hub slug`
 columns and the entry's name record.
 
-Injections (each RED, then GREEN; see the commit message): the record ignored (the entry name returned) — the
-recorded case fails; a disagreement reconciled instead of refused — the disagreement case fails.
+Injections (each RED, then GREEN; see the commit message): the record ignored (the entry name returned) - the
+recorded case fails; a disagreement reconciled instead of refused - the disagreement case fails.
 """
 from __future__ import annotations
 

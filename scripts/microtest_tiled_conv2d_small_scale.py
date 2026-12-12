@@ -236,7 +236,7 @@ def main():
     sanity_check_torch_tiled()
 
     if not sanity_check_conv2d_wrapper():
-        print("\n[ABORT] Harness sanity check failed — torch_to_nbx / "
+        print("\n[ABORT] Harness sanity check failed - torch_to_nbx / "
               "nbx_to_torch / set_hardware_profile not wired correctly.")
         return 2
 

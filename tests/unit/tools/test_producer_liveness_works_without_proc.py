@@ -7,7 +7,7 @@ running**.
 
 The consequence is not cosmetic: `tools/certified_checkpoint.py` holds a producer and exits
 when it is gone, so on this Mac it decided its producer was "already gone at start" every
-time, ran one empty checkpoint and exited — and `cli/commands/autotune.py` then refuses to
+time, ran one empty checkpoint and exited - and `cli/commands/autotune.py` then refuses to
 certify at all, because `6442fe30` requires a checkpointer to be holding the repository.
 Certification of the Apple directory was impossible until this was fixed (2026-09-22).
 

@@ -2,7 +2,7 @@
 regression cells: an artefact that ships voices and declares none gets
 `--speaker <first voice>`; one that declares its voice gets nothing.
 2026-09-14 10:25: the campaign's Kokoro cell produced no output on both arms
-("ships 54 voices and declares none as its default") — a harness composing
+("ships 54 voices and declares none as its default") - a harness composing
 its own request excluded a family.
 
 Injection: `speaker_args` returning [] made the first test RED; restored, green.

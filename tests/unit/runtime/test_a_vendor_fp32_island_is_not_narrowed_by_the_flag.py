@@ -12,7 +12,7 @@ flag (it passes safe=False and narrows per op from the record's narrow set), so 
 disagreed on the same container.
 
 The rule now: an op built float32 on a half graph is narrowed by the narrow set only, never by
-the flag — in `amp_fp32_output_dtype` (the library's, both engines'), in the Triton wrapper (which reads the op's
+the flag - in `amp_fp32_output_dtype` (the library's, both engines'), in the Triton wrapper (which reads the op's
 record), and in Prism's width pass. An op built at the half dtype is unchanged.
 
 What these tests do if the code is wrong: with the floor removed from the rule,
@@ -42,7 +42,7 @@ def test_the_rule_is_unchanged_for_an_op_built_at_the_half_dtype():
     for built in ("float16", None):
         assert T.amp_fp32_output_dtype("float16", "float16", True, False, built) == "float16"
         assert T.amp_fp32_output_dtype("float16", "float16", False, False, built) == "float32"
-    # an fp32 graph coerced to fp16 compute: every op is built fp32 and the range flag alone narrows none of them —
+    # an fp32 graph coerced to fp16 compute: every op is built fp32 and the range flag alone narrows none of them -
     # only the record's narrowed set does (Kokoro-82M's harmonic source, 2026-11-13)
     assert T.amp_fp32_output_dtype("float16", "float32", True, False, "float32") == "float32"
     assert T.amp_fp32_output_dtype("float16", "float32", True, True, "float32") == "float16"
@@ -56,7 +56,7 @@ def test_the_built_dtype_is_read_from_the_record_s_top_level():
 
 
 class _Fake:
-    """The surface of a Tensor the AMP wrappers read — no device."""
+    """The surface of a Tensor the AMP wrappers read - no device."""
 
     def __init__(self, dt):
         self.nbx_dtype = dt
@@ -95,7 +95,7 @@ def _out(op, built, narrow=()):
 
 
 def test_the_triton_wrapper_keeps_a_built_fp32_op_fp32(flag):
-    # the timestep chain: div by a scalar, exp — and any AMP_FP32-class op built fp32
+    # the timestep chain: div by a scalar, exp - and any AMP_FP32-class op built fp32
     for op in ("div", "exp", "rsqrt", "layer_norm"):
         assert _out(op, "float32") == DType.float32, op
 

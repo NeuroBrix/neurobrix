@@ -88,7 +88,7 @@ def pace(length: int) -> int:
     keys of ~110 lengths (9 min on one thread, 2026-09-21). A flow calls this with the length
     it has and appends that many copies of the token it sampled: the keys of every bucket are
     still met once, and the walk is enumerated by the key classes it produces. 0 outside the
-    shadow — a live run never skips a position."""
+    shadow - a live run never skips a position."""
     if not _census.active() or length < 1:
         return 0
     try:
@@ -97,13 +97,13 @@ def pace(length: int) -> int:
         nxt = int(length) + 1
         top = max(int(bucket_of(dim, nxt)) for dim in ("M", "N", "K"))
         return max(0, top - nxt)
-    except Exception:  # noqa: BLE001 — no ladder: every position is its own key, nothing to skip
+    except Exception:  # noqa: BLE001 - no ladder: every position is its own key, nothing to skip
         return 0
 
 
 def walk_extent(lo: int, hi: int, run, name: str = ""):
-    """Run `run(n)` at every KEY CLASS of an extent the flow learns only from values — the
-    number of speech tokens a vocoder receives, the frames a codec decodes — instead of at the
+    """Run `run(n)` at every KEY CLASS of an extent the flow learns only from values - the
+    number of speech tokens a vocoder receives, the frames a codec decodes - instead of at the
     one value the shadow happened to produce: `run(lo)` and `run(hi)`, then between any two
     extents whose recorded key sets differ, the midpoint, until the differing pair is
     adjacent. Every kernel's key is a monotone step function of the extent (a bucket top, an
@@ -127,7 +127,7 @@ def walk_extent(lo: int, hi: int, run, name: str = ""):
             try:
                 last[0] = run(n)
                 seen[n] = frozenset(obs)
-            except Exception as exc:  # noqa: BLE001 — an extent the graph refuses is its own class, said
+            except Exception as exc:  # noqa: BLE001 - an extent the graph refuses is its own class, said
                 head = str(exc).splitlines()[0][:160] if str(exc) else type(exc).__name__
                 _say_once(f"[census] extent {name or 'walk'} refused at {n}: {head}")
                 seen[n] = frozenset({f"<refused> {head}"})
@@ -147,7 +147,7 @@ def walk_extent(lo: int, hi: int, run, name: str = ""):
         # Every extent the graph took launched nothing: a stage that never ran at any length (the
         # flow's own filter kept it from running) would otherwise print a walk and certify no key.
         raise RuntimeError(f"census extent walk {name or ''} {lo}..{hi}: no extent recorded a key "
-                           f"in {len(seen)} run(s) — the stage never ran")
+                           f"in {len(seen)} run(s) - the stage never ran")
     classes = len(keyed)
     _log.debug("%s", f"[census] extent {name or 'walk'} {lo}..{hi}: {classes} key class(es) in {len(seen)} run(s), "
                      f"{_t.perf_counter() - t0:.1f} s" + (f"; refused at {len(refused)} extent(s) up to {refused[-1]}" if refused else ""))
@@ -190,7 +190,7 @@ def _shadow_params_for(executor, nbx_path, component) -> Dict[str, Any]:
             shape = (shape[1], shape[0])
         if not spec.get("dtype"):
             raise RuntimeError(
-                f"ZERO FALLBACK: {component}: the graph states no dtype for {tid} — a container "
+                f"ZERO FALLBACK: {component}: the graph states no dtype for {tid} - a container "
                 "defect; the census does not guess a weight's dtype.")
         dt = stored_dtype_in_compute(parse_dtype(spec["dtype"]), compute)
         if tid in krsc:
@@ -205,7 +205,7 @@ def install(hardware: Optional[str] = None) -> None:
     """Turn this process into a shadow: no device memory, no launch, no value, no weight file.
 
     `hardware` names the hardware profile the census is taken for (the run's `--hardware`): it is
-    how the shadow learns which VENDOR profile its keys are composed under — see `_bind_target`.
+    how the shadow learns which VENDOR profile its keys are composed under - see `_bind_target`.
     """
     if _census.active():
         return
@@ -216,7 +216,7 @@ def install(hardware: Optional[str] = None) -> None:
         _nbx_inspect.enable_shadow_devices(int(os.environ.get("NBX_CENSUS_DEVICES", "1") or 1))
     except _nbx_inspect.DevicesVisible as e:
         raise RuntimeError(
-            f"census shadow refused: {e}. Run it with no card in sight — CUDA_VISIBLE_DEVICES= NBX_CENSUS=1 "
+            f"census shadow refused: {e}. Run it with no card in sight - CUDA_VISIBLE_DEVICES= NBX_CENSUS=1 "
             "NBX_CENSUS_DEVICES=<the profile's count> neurobrix run ... --hardware <profile>") from None
     _census.set_active()
     # the Triton branch's host services on the library, after its shadow (idempotent: installed already when this
@@ -262,7 +262,7 @@ def install(hardware: Optional[str] = None) -> None:
     # The torch-side device utilities a shared flow path reaches (orpheus: device_sync →
     # torch.cuda.synchronize → "No CUDA GPUs are available"): no-ops in the shadow.
     # Rebound in every module already loaded that imported them BY NAME (the memory manager,
-    # the strategies, the serving engine import before the shadow installs — the CLI's own
+    # the strategies, the serving engine import before the shadow installs - the CLI's own
     # imports run first): orpheus's cleanup reached the original through the manager's name.
     import sys as _sys
     from neurobrix.core import device_utils as _du
@@ -277,12 +277,12 @@ def install(hardware: Optional[str] = None) -> None:
             if _mod is not None and getattr(_mod, _name, None) is _orig:
                 setattr(_mod, _name, _rep)
     # A sampler draws from probabilities the shadow cannot make (zero logits, NaN after the
-    # filters — openaudio, 2026-09-21): under the shadow every draw is token 0.
+    # filters - openaudio, 2026-09-21): under the shadow every draw is token 0.
     try:
         from neurobrix.triton.flow import dual_ar as _dual_ar
         if hasattr(_dual_ar, "_sample_token_np"):
             _dual_ar._sample_token_np = lambda *a, **k: 0
-    except Exception:  # noqa: BLE001 — a tree without that flow has nothing to shadow
+    except Exception:  # noqa: BLE001 - a tree without that flow has nothing to shadow
         pass
 
     _bind_target(hardware, None)
@@ -318,12 +318,12 @@ def _bind_target(hardware: Optional[str], profile: Optional[dict]) -> None:
     cc = str(dev.get("compute_capability") or "").strip()
     if brand not in ("nvidia", "amd") or not cc.replace(".", "").isdigit():
         # A brand whose capability is not a CUDA-style number (Apple: the arch is a DEVICE
-        # NAME) still needs its vendor profile bound, and used to get nothing here — the
+        # NAME) still needs its vendor profile bound, and used to get nothing here - the
         # early return was written for the target, and the profile was left to the driver
         # that the door has just silenced. Measured 2026-09-22 on the first bucketed Apple
         # census: 825 of 2 955 harvested keys carried a first dimension off the ladder
         # (matmul M_BUCKET 8 664 where the launcher keys 8 704, addmm 158 400 where it keys
-        # 163 840) — the exact defect this function was written to close, still open for
+        # 163 840) - the exact defect this function was written to close, still open for
         # every non-CUDA brand. The profile is resolved WITHOUT a target
         # (`vendor_profile_for_arch`), which is why that door exists.
         from nbxtensor.device import device_names

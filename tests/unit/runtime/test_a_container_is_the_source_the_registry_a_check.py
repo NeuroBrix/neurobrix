@@ -5,7 +5,7 @@ reads, and the developer registry serves the build only. Before it, the registry
 at runtime, so a model ran differently wherever it was not reachable: fifteen flags of eight
 video containers existed only there (2026-09-27 02:55), and Wan2.1-T2V-1.3B without
 `zero_pad_embeddings` rendered a lattice of 16-px cells (2026-09-20). Now the rack with its
-registry runs exactly what the Mac runs without one — or refuses by name.
+registry runs exactly what the Mac runs without one - or refuses by name.
 """
 from __future__ import annotations
 

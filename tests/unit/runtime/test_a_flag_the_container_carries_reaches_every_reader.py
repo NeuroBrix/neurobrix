@@ -50,7 +50,7 @@ def test_a_flag_the_container_declares_is_read_with_no_registry():
 
 def test_the_registry_is_a_check_no_longer_the_developer_s_override(monkeypatch, tmp_path):
     """2026-09-27 02:57 (R18, general): the registry serves the build only. A registry that
-    disagrees with the container no longer overrides it — the run is refused, by name."""
+    disagrees with the container no longer overrides it - the run is refused, by name."""
     p = tmp_path / "model_registry.yml"
     p.write_text("video:\n  wan:\n    components:\n      text_encoder:\n        zero_pad_embeddings: false\n")
     monkeypatch.setattr(rf, "_REGISTRY_CACHE", None)

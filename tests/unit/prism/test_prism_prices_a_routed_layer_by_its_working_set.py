@@ -43,7 +43,7 @@ def test_the_old_whole_layer_price_refuses_and_the_working_set_plans():
     weight_mb = _weight_mb(s)
     whole_layer_mb = EXPERTS * EXPERT / MB
     assert whole_layer_mb == 1152 and TOP_K * EXPERT / MB == 72
-    # the old price: the fused op holds its whole layer beside the dense part — over the room
+    # the old price: the fused op holds its whole layer beside the dense part - over the room
     assert DENSE_MB + whole_layer_mb > USABLE_MB
     plan = s._expert_store_budget("lm", weight_mb, USABLE_MB, 1.0)
     assert plan is not None, "the routed working set (dense + top_k experts) fits and was refused"

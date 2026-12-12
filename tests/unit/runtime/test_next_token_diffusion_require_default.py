@@ -1,16 +1,16 @@
-"""P-ZERO-FALLBACK-SWEEP — next_token_diffusion semantic keys required.
+"""P-ZERO-FALLBACK-SWEEP - next_token_diffusion semantic keys required.
 
 Pins the HIGH finding of engine audit #2 (2026-07-05): the
 next_token_diffusion flow (both engines) silently defaulted six
 semantic keys (cfg_scale, speech_scaling_factor,
 ddpm_num_inference_steps, ddpm_beta_schedule, prediction_type,
 ddpm_num_steps) plus the two same-class adjacent keys
-(speech_bias_factor, acoustic_vae_dim) — inventing vendor constants
+(speech_bias_factor, acoustic_vae_dim) - inventing vendor constants
 when the .nbx defaults.json omits them, where the sibling
 encoder_decoder flow does exemplary ZERO FALLBACK.
 
 Both engines read the keys through ONE `_require_default`
-(core/flow/shared_steps, torch-free — Hocine Benkelaya 2026-10-29 22:39: no
+(core/flow/shared_steps, torch-free - Hocine Benkelaya 2026-10-29 22:39: no
 duplication; it replaced the R30 per-engine copies); this test pins it
 through both engines' modules.
 

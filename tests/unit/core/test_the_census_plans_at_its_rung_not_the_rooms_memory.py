@@ -1,14 +1,14 @@
 """A census shadow on UNIFIED memory plans at its rung, never at the room's free memory.
 
-`_device_reading` already knows this — "a census shadow sees no card and carries the machine's
-plan, not the room's" — but `_prepare_devices` lowers `capacity` to `host.available_mb` BEFORE
+`_device_reading` already knows this - "a census shadow sees no card and carries the machine's
+plan, not the room's" - but `_prepare_devices` lowers `capacity` to `host.available_mb` BEFORE
 that reading is taken, on any unified device, with no shadow check:
 
     capacity = recommended
     if dev.has_unified_memory and host.measured:
         capacity = min(recommended, host.available_mb * self.safety_margin)
 
-That lowering exists for a real RUN — a plan sized against the recommendation is accepted and
+That lowering exists for a real RUN - a plan sized against the recommendation is accepted and
 then killed mid-execution when the machine is busy (2026-09-10). A census executes nothing, so
 the justification does not reach it, and the cost is severe: the tile of a tiled family is
 derived from the budget, so its KEYS become a function of whatever else was running. Measured
@@ -42,7 +42,7 @@ def test_outside_a_census_the_plan_is_sized_by_the_pool_s_facts_not_the_moment_s
     """The 2026-09-10 lowering moved to the execution door (the owner, 2026-10-25 15:16): a real run's plan is sized
     by the pool's facts and is reproducible from one run to the next; the moment's free memory is read by
     `memory_budget.execution_door`, which re-plans a busy machine. What this test would do if the plan still read the
-    room: two readings give two capacities — RED."""
+    room: two readings give two capacities - RED."""
     monkeypatch.setattr(S, "_census_shadow_active", lambda: False, raising=False)
     monkeypatch.setattr(S, "memory_state", lambda: _Reading(measured=True, available_mb=3000.0))
     busy = _capacities(unified_profile)

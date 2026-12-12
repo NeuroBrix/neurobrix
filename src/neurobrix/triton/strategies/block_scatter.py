@@ -1,4 +1,4 @@
-"""Block Scatter Execution Strategy — triton path (NBXTensor, zero torch).
+"""Block Scatter Execution Strategy - triton path (NBXTensor, zero torch).
 
 Behavioural duplicate of pytorch/strategies/block_scatter.py. Blocks within a
 component are distributed across GPUs (best-fit-decreasing) via the Prism

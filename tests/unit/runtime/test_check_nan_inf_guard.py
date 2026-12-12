@@ -1,4 +1,4 @@
-"""P-ZERO-FALLBACK-SWEEP — op-output NaN/Inf guard contract.
+"""P-ZERO-FALLBACK-SWEEP - op-output NaN/Inf guard contract.
 
 Pins the corrected contract of `GraphExecutor._check_nan_inf`:
   - NaN is NEVER legitimate → raises (any op);
@@ -6,8 +6,8 @@ Pins the corrected contract of `GraphExecutor._check_nan_inf`:
   - -Inf is legitimate across the zoo (additive attention masks,
     log-underflow of a true zero, -inf padding) and is NOT distinguishable
     from a corrupting -inf after arithmetic propagation → NOT raised
-    per-op. Where -inf genuinely signals corruption — the iterative-flow
-    loop state — it is caught unambiguously by the always-on
+    per-op. Where -inf genuinely signals corruption - the iterative-flow
+    loop state - it is caught unambiguously by the always-on
     step-boundary isfinite state gate (engine audit #2 2026-07-05);
   - METADATA-class ops stay exempt by design (views alias storage already
     checked at its producing compute op; aten::empty legitimately exposes
@@ -91,7 +91,7 @@ def test_pos_inf_raises_even_for_mask_ops():
 
 
 def test_nan_still_raises_for_mask_ops():
-    """NaN has no exemption — not even for mask ops."""
+    """NaN has no exemption - not even for mask ops."""
     out = torch.full((4,), float("nan"))
     with pytest.raises(RuntimeError, match="NaN"):
         _check("op::1", "aten::masked_fill", out)

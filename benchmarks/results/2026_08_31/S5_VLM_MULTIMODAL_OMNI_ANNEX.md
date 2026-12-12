@@ -1,4 +1,4 @@
-# S5 — VLM / Multimodal / Omni segment (2026-08-31)
+# S5 - VLM / Multimodal / Omni segment (2026-08-31)
 
 Protocol: locked machine, sequential cells, daemon stopped before campaign,
 one pinned GPU per cell, n as stated, cross-engine (compiled + triton) per row.
@@ -19,10 +19,10 @@ mean band [80,220] + std>5. Artifacts under
 
 ## Readings (honest)
 
-- **Janus t2i: triton is 1.9× FASTER than compiled** (106.97 vs 205.10 s) —
+- **Janus t2i: triton is 1.9× FASTER than compiled** (106.97 vs 205.10 s) -
   the autoregressive image path is where the SIMT decode family pays off;
   first row where mode 2 beats mode 1 outright.
-- **VQA rows: triton 2.1–2.4× slower than compiled** — the vision-prefill
+- **VQA rows: triton 2.1–2.4× slower than compiled** - the vision-prefill
   gap (large-M matmuls) named by the prefill workstream; Qwen3-VL-30B is the
   headline number (501 vs 1136 s).
 - **Ming gate-band false-red**: both engines render a photorealistic apple
@@ -36,7 +36,7 @@ mean band [80,220] + std>5. Artifacts under
   line (contains the JFK phrase, both engines); WAVs kept as R29
   artifacts (rms 0.048/0.040, non-silent). The two first-pass failures
   were HARNESS-side (`--mode audio` omitted, then `.txt` output where
-  the speech contract requires `.wav` — both ZERO FALLBACK guards doing
+  the speech contract requires `.wav` - both ZERO FALLBACK guards doing
   their job); the runs themselves never failed.
 
 ## Capacity axis

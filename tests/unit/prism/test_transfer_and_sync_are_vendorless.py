@@ -3,7 +3,7 @@
 `ExecutionStrategy.transfer_tensor` matched only `"cuda:"` on the Tensor
 path and sent everything else to the `else` branch, which returns
 `tensor.to_cpu()`. Asked to move a tensor to `mps:0` or `hip:0`, it moved it
-to the HOST — silently, and in the wrong direction. An unrecognised device now
+to the HOST - silently, and in the wrong direction. An unrecognised device now
 raises instead of being read as a CPU request, because that fallback is what
 made the bug invisible.
 
@@ -11,7 +11,7 @@ made the bug invisible.
 was about non-NVIDIA hardware:
 
   * a hip:1 / mps:0 device did not match, so no set_device was issued and the
-    call synchronised whatever card was current — the wrong one;
+    call synchronised whatever card was current - the wrong one;
   * set_device(idx) was NEVER RESTORED, so the call leaked a device change.
     That bites multi-GPU NVIDIA just as hard, and it does it by mutating
     global state.
@@ -56,7 +56,7 @@ def test_nvidia_transfer_is_unchanged(dev, idx):
 @pytest.mark.parametrize("dev,idx", [("hip:0", 0), ("hip:2", 2), ("mps:0", 0), ("xpu:1", 1)])
 def test_a_gpu_target_goes_to_the_gpu_not_the_host(dev, idx):
     assert _move(dev) == ("gpu", idx), (
-        f"{dev} was moved to the host — the caller asked for a GPU"
+        f"{dev} was moved to the host - the caller asked for a GPU"
     )
 
 
@@ -120,7 +120,7 @@ def test_it_restores_the_device_it_changed(da, dev):
     da.current = 0
     _sync(dev)
     assert da.current == 0, (
-        f"{dev} left the current device at {da.current} — the next operation "
+        f"{dev} left the current device at {da.current} - the next operation "
         f"that assumes device 0 runs on the wrong card"
     )
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""S5 VLM/multimodal row harness — capacity + latency, fidelity-gated.
+"""S5 VLM/multimodal row harness - capacity + latency, fidelity-gated.
 
 Modes (per row, declared in the S5 prereg):
   vqa   : --image + fixed question -> answer must phrase-contain ALL
@@ -9,7 +9,7 @@ Modes (per row, declared in the S5 prereg):
   audio : --audio + prompt -> transcript phrase-containment (jfk file).
 
 Arms: nbx triton / nbx compiled (vendor arms are per-model venv
-scripts when the vendored stack serves inference — wired like
+scripts when the vendored stack serves inference - wired like
 bench_stt's venv runners when a row declares one).
 """
 from __future__ import annotations
@@ -162,7 +162,7 @@ def main() -> int:
                 res = run_once_nbx(args, env, f"{name}_{rep}", outdir)
                 if res.get("rc") == 124:
                     dead_arms.add(name)
-                    print(f"  ARM {name} TIMED OUT — recorded, skipped "
+                    print(f"  ARM {name} TIMED OUT - recorded, skipped "
                           f"for the rest of the campaign", flush=True)
                 if rep == 0:
                     continue

@@ -1,4 +1,4 @@
-"""Per-request phase timestamps — the serve TTFT reconciliation instrument.
+"""Per-request phase timestamps - the serve TTFT reconciliation instrument.
 
 `NBX_PHASE_TRACE=1` stamps one stderr line per phase boundary of a request
 (server receive, engine execute, session creation, tokenization, prefill,
@@ -10,10 +10,10 @@ bool, nothing is stamped, no sync is issued.
 
 A phase mark can carry a device `sync` callable: the stamp then means
 "the GPU finished this phase", not "the host finished launching it".
-Only the diagnostic pays that sync — with the flag off the callable is
+Only the diagnostic pays that sync - with the flag off the callable is
 never invoked.
 
-Engine-neutral by construction: no torch, no NBXTensor — the compiled
+Engine-neutral by construction: no torch, no NBXTensor - the compiled
 flow passes `torch.cuda.synchronize`, the triton flow passes
 `DeviceAllocator.sync_device` (R33: the module itself imports neither).
 """
@@ -28,10 +28,10 @@ from typing import Callable, Dict, Iterator, List, Optional, Tuple
 _ENABLED = os.environ.get("NBX_PHASE_TRACE") == "1"
 _T0 = time.monotonic()
 
-# The run ledger — ALWAYS on, unlike the stderr stamps: the first monotonic
+# The run ledger - ALWAYS on, unlike the stderr stamps: the first monotonic
 # instant of every phase name since the last `reset_ledger()`, and the spans
 # a run spent becoming ready (executor setup, a component's weights loaded).
-# One `time.monotonic()` per phase boundary — never per op — is the whole
+# One `time.monotonic()` per phase boundary - never per op - is the whole
 # cost. `run_timings` reads it to state the run's four timings
 # (core/runtime/run_timings.py); nothing here computes or prints them.
 _FIRST: Dict[str, float] = {}

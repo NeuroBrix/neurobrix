@@ -1,7 +1,7 @@
 """S3 (Prism's half, the supervisor 2026-10-28 06:12 point 2): an expert store's home cache is priced by the routing's
-reuse curve — a measured fact of the model (`expert_topology.routing_reuse`, the artifact's profile.json) — its misses
+reuse curve - a measured fact of the model (`expert_topology.routing_reuse`, the artifact's profile.json) - its misses
 crossing the host link at (1 - hit(slots per layer)) x top_k x expert bytes per store layer per token; the home card
-holds whole blocks only where that lowers the bytes missed. Without the curve the plan is not timed, said by name — no
+holds whole blocks only where that lowers the bytes missed. Without the curve the plan is not timed, said by name - no
 guess. The Dell's curve for Qwen3-30B-A3B (2026-10-28): 8 -> 0.30, 16 -> 0.53, 32 -> 0.74, 64 -> 0.93, 96 -> 0.96; with
 blocks held on the home unpriced its 4 V100 decode went 381 -> 468 ms. No card."""
 import pytest
@@ -56,7 +56,7 @@ def test_without_the_curve_the_plan_says_what_it_lacks(monkeypatch):
 
 def test_the_curve_is_read_from_the_engine_store_as_the_calibration_is(monkeypatch, tmp_path):
     """No artifact section: the engine store's `<model>/<component>.routing_reuse.json` (the format the expert store
-    writes at the end of a decode, core/runtime/routing_reuse) — the store pinned to a directory this test writes."""
+    writes at the end of a decode, core/runtime/routing_reuse) - the store pinned to a directory this test writes."""
     import json
     import neurobrix.core.dtype.calibration as calibration
     import neurobrix.core.runtime.precision_contract as pc

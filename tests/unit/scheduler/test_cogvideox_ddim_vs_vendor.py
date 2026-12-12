@@ -7,7 +7,7 @@ vendor's a_t/b_t step form is algebraically standard DDIM eta=0. This test
 drives BOTH the NeuroBrix core (torch) and triton (numpy/NBX-free table)
 schedulers against the vendored diffusers 0.30.1 source (the version CogVideoX
 declares) on the real model config, asserting:
-  1. alphas_cumprod tables match (atol 1e-12 — same fp64 math).
+  1. alphas_cumprod tables match (atol 1e-12 - same fp64 math).
   2. A full 30-step v-prediction denoise trajectory matches (atol 1e-6).
 
 The schedulers under test import NO diffusers (R34); the vendored source is
@@ -52,7 +52,7 @@ def _load_vendor():
     # and `transformers` both live on the cert rig, not on the Apple Silicon
     # dev machine. The scheduler UNDER test imports neither (R34) and runs
     # everywhere; only this comparison against the vendor needs them, so when
-    # they are absent the honest result is a skip, not an error — the vendor
+    # they are absent the honest result is a skip, not an error - the vendor
     # cannot be consulted here, which is a fact about the machine, not a defect
     # in the scheduler.
     import importlib.util as _ilu

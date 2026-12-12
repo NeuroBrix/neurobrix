@@ -3,7 +3,7 @@
 The rung below every rung that keeps a component whole. `lazy_sequential`
 reduces the requirement from sum(components) to max(component);
 `cpu_streaming` does the same on the host. Neither helps a model that is ONE
-component larger than the budget — measured 2026-09-09,
+component larger than the budget - measured 2026-09-09,
 `DeepSeek-Coder-V2-Lite-Instruct` is a single `model` component of 17777 MB of
 live weights. This rung cuts the component itself.
 
@@ -40,7 +40,7 @@ _ABSENT = object()
 def _piece_input(values: Dict[str, Any], name: str) -> Any:
     """A piece's input by the name the executor strips from `input::<name>`: flat first (a seam
     tensor id, a plain component input), then a DOTTED component input walked through the nested
-    dict the synthesizer builds (`added_cond_kwargs.resolution`) — the same resolution
+    dict the synthesizer builds (`added_cond_kwargs.resolution`) - the same resolution
     `GraphExecutor` applies to its own inputs. A symbol CARRIER is a component input and may be
     dotted; looked up flat it was refused as "nothing before it produced them"."""
     if name in values:
@@ -65,7 +65,7 @@ def _reset_segment_peak(seg_exec) -> None:
 
 
 def _segment_memory_line(seg_exec) -> str:
-    """The device memory a streamed segment leaves when it has computed, before its release — said per segment so a
+    """The device memory a streamed segment leaves when it has computed, before its release - said per segment so a
     per-second trace can tell live tensors from an allocator's cache (Apple silicon, 2026-10-15 01:58: Allegro's first
     transformer segment held 1.3 GB of weights while the footprint sat at 19 GB wired during its compute). The
     compiled branch reads torch's allocator (CUDA allocated / reserved, MPS allocated / driver)."""
@@ -105,7 +105,7 @@ def _note_reload(executor, nbx_path, component: str, reloaded_bytes: int, second
     fact is kept once measured and never paid twice, and a measure that cannot conclude keeps its best figure with
     its spread. Three consecutive runs whose rates agree within
     the steadiness gate (`autodetect.STEADY_SPREAD`) give their median; three that do not are KEPT with their spread and
-    date, priced at their low draw (`note_reload_rate(spread=)`), and replaced by the first steady three — never
+    date, priced at their low draw (`note_reload_rate(spread=)`), and replaced by the first steady three - never
     dropped, which made every later launch on a busy machine probe again (the catalogue's kept homes, 2026-11-19)."""
     from neurobrix.pytorch.prism import autodetect as _ad
     stored = _ad.stored_major(nbx_path, component)
@@ -140,13 +140,13 @@ class LayerStreamingStrategy(ExecutionStrategy):
 
     #: And it loads them ITSELF, per segment, inside `segmented_run`. That is a NARROWER
     #: claim than the flag above and the two must not be conflated: zero3 also manages its
-    #: own residency, but it does so THROUGH the loader — `load_component_weights`
-    #: partitions its blocks onto pinned host — so zero3 needs the whole-component load to
+    #: own residency, but it does so THROUGH the loader - `load_component_weights`
+    #: partitions its blocks onto pinned host - so zero3 needs the whole-component load to
     #: happen. This strategy needs it NOT to happen, because `segmented_run` calls
     #: `load_weights` per segment and the whole-component load defeats the entire point.
     #:
     #: Without this, `_ensure_weights_loaded` loaded the component whole and then installed
-    #: the segmentation, in that order — so every class-1 MoE model died before any segment
+    #: the segmentation, in that order - so every class-1 MoE model died before any segment
     #: ran: `live_tracked=0MB`, one allocation of 32 332 025 856 bytes on a 16 151 MB card,
     #: and not one LAYERDIAG line. The predicate's own docstring named that outcome as the
     #: thing it existed to prevent; it gated the install and not the load.
@@ -173,7 +173,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         return [list(pair) for pair in raw]
 
     def _nbx_path(self, component_name: str) -> str:
-        """Delegates to the strategy brick — one resolver for every strategy."""
+        """Delegates to the strategy brick - one resolver for every strategy."""
         return self.resolve_artifact_path(component_name)
 
 
@@ -186,10 +186,10 @@ class LayerStreamingStrategy(ExecutionStrategy):
         were exactly the boundaries on a fused op. The declaration comes from the PLAN: the vlm
         flows declare a MoE LM only after its pieces are built. The normalisation leaves an
         already-normalised graph unchanged (unit-gated); a base compiled whole would carry the
-        sequence's other in-place rewrites and be refused — unreachable for a weightless base.
+        sequence's other in-place rewrites and be refused - unreachable for a weightless base.
 
         The door: the graph must BE the graph Prism cut (`graph_fingerprint`), not merely contain
-        its boundary ids — a fusion made on one side only can leave every boundary of a
+        its boundary ids - a fusion made on one side only can leave every boundary of a
         few-piece plan on an untouched op (register 106). Checked when the pieces are built AND
         again before the component first runs, after its flow has declared what it declares: a
         flow that fuses what the plan did not is refused rather than run on unfused pieces.
@@ -213,7 +213,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         if planned != here:
             raise RuntimeError(
                 f"layer_streaming: '{component_name}'s graph is not the one Prism cut "
-                f"(planned {planned}, here {here} — op count first). A fusion or rewrite ran "
+                f"(planned {planned}, here {here} - op count first). A fusion or rewrite ran "
                 f"on one side only; executing its boundaries here would run pieces nothing "
                 f"budgeted.")
         return dag
@@ -221,7 +221,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
     def _ensure_flow_reads(self, component_name: str, base: Any) -> None:
         """Hold the component's non-block weights on its BASE executor, once, when a flow reads
         it by name (`flow_reads_by_name`: the flow embeds its tokens from this executor's table, or
-        projects its logits with this head's weight) —
+        projects its logits with this head's weight) -
         what a whole executor holds and a streamed base did not: Apple silicon's 30 "requires
         embed_tokens weight" refusals. Prism budgets these bytes as resident beside the pieces. Idempotent (a held
         key is not reloaded), and called on every entry, so a base unloaded between phases gets
@@ -247,7 +247,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         """One executor per segment, each carrying that segment's graph.
 
         `ExecutorFactory.create` takes a dag directly, so a segment goes
-        through exactly the path a component does — same binding, same
+        through exactly the path a component does - same binding, same
         dispatch. And because `GraphExecutor.consumed_weight_names` reads the
         executor's OWN dag, a segment executor asks the loader for precisely
         its own weights with nothing further to arrange.
@@ -285,7 +285,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         # A segment executor is the COMPONENT's executor with a different
         # graph. Built from the base executor's own resolved configuration
         # rather than through the factory, which wants a ComponentAllocation
-        # the strategy context does not carry — and because copying the
+        # the strategy context does not carry - and because copying the
         # resolved values is the only way to guarantee a segment runs under
         # exactly the contract its component runs under: same family, same
         # vendor and arch, same device, same dtype, same mode.
@@ -315,20 +315,20 @@ class LayerStreamingStrategy(ExecutionStrategy):
     def _forward_op_level_tiling(component_name: str, base: Any, pieces: List[Any]) -> None:
         """The plan's op-level tiling (`runtime_op_tiling`: banded convolutions, fused
         upsample->conv pairs, residual chains) runs in the PIECES, which run every op of a
-        streamed component — never in the base, whose `run` walks them.
+        streamed component - never in the base, whose `run` walks them.
 
         The runtime registers it on the base (`OpLevelTilingEngine.register_into_graph_executor`);
         nothing carried it further, so a streamed component ran every planned band whole.
         Measured 2026-10-05 on SANA-Video_2B_720p, 16 GB V100, triton certified-only: the plan
         banded `aten.convolution::3` of each transformer block, the census keyed the bands
-        (11, 6720, 10|11, 42, ...) and the piece launched (11, 6720, 21, 42) — a refused key,
+        (11, 6720, 10|11, 42, ...) and the piece launched (11, 6720, 21, 42) - a refused key,
         and in the compiled engine the full intermediate the band exists to avoid.
 
         Each piece takes the interceptors of its own ops, now and at any later registration
         on the base (forwarded like `register_op_interceptors`). Refused by name: a group of
         interceptors that hand each other a proxy split across two pieces (the proxy would
         cross a seam no executor carries), and an op the plan tiles that no piece holds (its
-        band would silently run whole — the failure this exists to end)."""
+        band would silently run whole - the failure this exists to end)."""
         held = [set((getattr(p, "_dag", None) or {}).get("execution_order") or []) for p in pieces]
 
         def forward(interceptors: Dict[str, Any], groups, planned) -> None:
@@ -346,7 +346,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
                 raise RuntimeError(
                     f"layer_streaming: '{component_name}'s plan tiles {nowhere[:4]}"
                     f"{'...' if len(nowhere) > 4 else ''}, which no piece of the streamed graph "
-                    f"holds — the band would never run")
+                    f"holds - the band would never run")
             for piece, ops in zip(pieces, held):
                 mine = {u: f for u, f in interceptors.items() if u in ops}
                 if mine:
@@ -376,7 +376,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         if takes:
             raise RuntimeError(
                 f"layer_streaming: '{component_name}'s executor takes {takes} without the "
-                f"follow_interceptor_registrations hook — a later registration would never reach "
+                f"follow_interceptor_registrations hook - a later registration would never reach "
                 f"the executors that run its ops")
 
     def _slice_stretches(self, component_name: str, base: Any, dag: Dict[str, Any],
@@ -384,7 +384,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         """The pieces Prism planned in slices of a token axis (`layer_chunks`), each run by a
         `ChunkedPiece` over its own executor: the piece loads the stretch's weights once and
         every pass of it borrows them. A planned stretch that is not one of the plan's pieces is
-        refused — the budget was accepted on that piece."""
+        refused - the budget was accepted on that piece."""
         chunks = (getattr(self.context, "layer_chunks", None) or {}).get(component_name) or []
         if not chunks:
             return executors
@@ -419,14 +419,14 @@ class LayerStreamingStrategy(ExecutionStrategy):
         if cache_path is not None:
             seg_exec._cache_path = cache_path
         # Set BEFORE the graph loads: loading resolves the compiled engines' precision
-        # contract (`_init_from_dag`), and a piece must resolve its COMPONENT's — through the
+        # contract (`_init_from_dag`), and a piece must resolve its COMPONENT's - through the
         # base, on the whole graph its calibration record was measured on, at the piece's own
         # compute dtype. Resolved on a piece's graph the record was refused ("measured on
         # another graph") and every piece ran the conservative contract: GLM-4.1V streamed,
         # same tokens, logits off from whole. A piece's op uids index the whole's sets.
         seg_exec._contract_from = base
-        # And it loads under its COMPONENT's runtime state — the request's resolution and the
-        # component handler, which the runtime and the factory give the base only — read at
+        # And it loads under its COMPONENT's runtime state - the request's resolution and the
+        # component handler, which the runtime and the factory give the base only - read at
         # each load (`GraphExecutor._component_from`): a computable buffer is computed from it.
         seg_exec._component_from = base
         seg_exec._flow_reads_weights = False
@@ -439,7 +439,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         seg_exec._deferred_drain_cliff_bytes = getattr(base, "_deferred_drain_cliff_bytes", None)
         # A piece loads what its own ops consume, and BORROWS any key it consumes that its
         # lender holds: the base's non-block weights, resident for the flow's by-name reads
-        # (`_ensure_flow_reads`) — one copy; before, every piece reloaded every non-block weight
+        # (`_ensure_flow_reads`) - one copy; before, every piece reloaded every non-block weight
         # with every run, the embedding into pieces that never read it, in no plan's budget. A
         # pass of a sliced stretch (`ChunkedPiece`) borrows its whole stretch's from the piece.
         seg_exec._borrow_from = lender
@@ -501,8 +501,8 @@ class LayerStreamingStrategy(ExecutionStrategy):
     def _run_pieces(self, component_name: str, base: Any, pieces: List[Any],
                     inputs: Optional[Dict[str, Any]], *args, **kwargs) -> Dict[str, Any]:
         """Run the component's pieces in order, one resident at a time, and answer as the WHOLE
-        component would: its declared outputs, keyed as a whole run keys them, and — on the
-        base, for every reader of its run (`get_hidden_states`) — the tensors the whole run
+        component would: its declared outputs, keyed as a whole run keys them, and - on the
+        base, for every reader of its run (`get_hidden_states`) - the tensors the whole run
         keeps.
 
         Values flow by NAME: a piece declares `segment_input_names`, the tensor ids the
@@ -512,11 +512,11 @@ class LayerStreamingStrategy(ExecutionStrategy):
         What a whole run keeps beyond its outputs is what its base was asked to protect
         (`enable_hidden_states_capture`: the pre-head tensor of a graph whose output is the
         logits). That tid lives INSIDE a piece, never crosses a seam, and was protected on the
-        base, which runs no op — so no piece kept it and the base's reader found nothing:
+        base, which runs no op - so no piece kept it and the base's reader found nothing:
         Janus-Pro-7B streamed on Apple silicon fed its text-vocab logits to gen_head as the hidden
         (addmm M = 102400 / 4096 = 25), while whole it reads the (B, T, 4096) hidden. Each
         protected tid is now protected on the piece that PRODUCES it, and read from that piece
-        after it runs and BEFORE it unloads — unloading drops the arena and the capture both.
+        after it runs and BEFORE it unloads - unloading drops the arena and the capture both.
         """
         dag = getattr(base, "_dag", None) or {}
         tensors = dag.get("tensors") or {}
@@ -550,7 +550,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         base._pieces_capture = capture        # rebuilt every run: a decode step reads its own
         values: Dict[str, Any] = dict(inputs or {})
         # The values between the pieces wait on the host (Prism `layer_stream_swapped`): before each piece, what it
-        # reads comes to its device and every other value — the declared outputs excepted — is parked. The rule
+        # reads comes to its device and every other value - the declared outputs excepted - is parked. The rule
         # Prism's `LayerPartitioner._greedy_swapped` priced: a piece holds its weights, its inputs and what it makes.
         swapped = component_name in (getattr(self.context, "layer_swapped", None) or ())
         # The pieces Prism holds between the component's runs (`layer_stream_resident`): loaded at the first run, kept
@@ -578,7 +578,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
                     f"nothing before it produced them")
             # what this piece takes over leaves `values` now: the piece holds the only reference and frees it at its
             # last use (`_build_segment_executors`)
-            # — only where it IS the last reader of the pieces as they run: a stretch run in slices replaces its segment
+            # - only where it IS the last reader of the pieces as they run: a stretch run in slices replaces its segment
             # after the hand-over was decided on the segments (`_slice_stretches`), and may read a value a segment before it
             # was handed (MiniCPM-o-4_5 triton on the M4 Pro: segment 3 of llm.model found aten.mul::16 popped, 2026-11-06)
             for tid in getattr(seg_exec, "_consumed_input_tids", None) or ():
@@ -598,13 +598,13 @@ class LayerStreamingStrategy(ExecutionStrategy):
                 _log.debug(f"   [{component_name}] segment {sub.get('segment_index')} computed: "
                            f"{_segment_memory_line(seg_exec)}")
             finally:
-                # Released before the next piece loads — a held piece excepted. This is the residency the plan
+                # Released before the next piece loads - a held piece excepted. This is the residency the plan
                 # was budgeted against.
                 if i not in held:
                     seg_exec.unload_weights()
                 else:
-                    # A held piece keeps its weights and nothing of its run: its arena keeps its slots — inputs,
-                    # intermediates, outputs — to the next run, and 33 held pieces of mochi-1-preview's transformer held
+                    # A held piece keeps its weights and nothing of its run: its arena keeps its slots - inputs,
+                    # intermediates, outputs - to the next run, and 33 held pieces of mochi-1-preview's transformer held
                     # 4.5 GB of them beside 10.8 GB of weights, MPS out of memory at the 27th (Apple silicon, 2026-10-27 23:26).
                     # Its outputs are `out` (taken into `values` below), so the arena's references go now.
                     seg_exec.release_run_tensors()
@@ -635,7 +635,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
                 del values[n]
 
         # The component's declared outputs, keyed as a whole run keys them (`output_name`,
-        # else the tid) — not the last piece's dict, which holds only what the last piece
+        # else the tid) - not the last piece's dict, which holds only what the last piece
         # produced and, in the triton engine, the protected tids beside them.
         result: Dict[str, Any] = {}
         for tid in declared:
@@ -649,7 +649,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
 
     def uninstall_for_executor(self, component_name: str, executor) -> None:
         """The component is released (`RuntimeExecutor._unload_component_weights`): its held pieces
-        (`layer_stream_resident`) release their weights with it. The segmentation stays installed — the next load
+        (`layer_stream_resident`) release their weights with it. The segmentation stays installed - the next load
         finds it (`install_for_executor` is idempotent) and the held pieces load again at their first run."""
         for seg_exec in [*(self._segment_executors.get(component_name) or ()),
                          *(self._installed_pieces.get(component_name) or ())]:
@@ -840,7 +840,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
 
         Called by `RuntimeExecutor._ensure_weights_loaded` for any strategy
         that declares `manages_weight_residency`. It exists because an
-        autoregressive flow never enters `execute_component` at all — the
+        autoregressive flow never enters `execute_component` at all - the
         flow handler calls `executor.run` directly, and `executor.py` says so
         itself. zero3 uses this same hook for the same reason.
 
@@ -855,7 +855,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
                 all_keys = executor.non_block_keys(self._nbx_path(component_name), component_name)
                 if all_keys and all(k in streamed_keys for k in all_keys):
                     return True
-            # Not a streamed component — it stays whole and the runtime must load it.
+            # Not a streamed component - it stays whole and the runtime must load it.
             # Saying so is the caller's only way to tell the two apart.
             return False
         # The executor's own `cleanup()` releases the held pieces too, before it frees the base they borrow from.
@@ -873,14 +873,14 @@ class LayerStreamingStrategy(ExecutionStrategy):
         # Every executor loads the constants baked into ITS OWN graph at
         # construction (`_load_constants_from_graph`). A segment executor's graph
         # carries the constants its own ops read, so the segments together hold
-        # the whole set — and the base holds a second, complete copy of it, while
+        # the whole set - and the base holds a second, complete copy of it, while
         # its `run` is about to be replaced by `segmented_run` and never executes
         # a single op again.
         #
         # Measured 2026-09-22 on DeepSeek-Coder-V2-Lite-Instruct (`NBX_MALLOC_TRACE`):
         # 108 live blocks of 20 971 520 B = 2160 MB before the first segment loads,
         # all from `_load_constant_triton`, for 54 distinct constants. Exactly half
-        # of that — 1080 MB on a 16 GB card — is this copy.
+        # of that - 1080 MB on a 16 GB card - is this copy.
         #
         # The base is already weightless under this strategy: `_ensure_weights_loaded`
         # returns early for a strategy that declares `loads_own_weights`, so it never
@@ -896,7 +896,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
                 base_weights.pop(name, None)
         if released and os.environ.get("NBX_LAYER_DIAG") == "1":
             _log.debug(f"   [LAYERDIAG] released {released} base-executor constants of "
-                       f"'{component_name}' — the segment executors carry them")
+                       f"'{component_name}' - the segment executors carry them")
         # What the flow reads by name from this executor, which it holds like a whole one.
         self._ensure_flow_reads(component_name, executor)
 
@@ -912,14 +912,14 @@ class LayerStreamingStrategy(ExecutionStrategy):
         executor.run = segmented_run
 
         # An interceptor registered on this executor must reach the SEGMENTS, because
-        # this executor no longer runs an op — `run` is `segmented_run` above. The
+        # this executor no longer runs an op - `run` is `segmented_run` above. The
         # compiled engine's KV cache is registered by op TYPE (`register_op_interceptors`)
         # on the component's executor AFTER the strategy is installed, so the call itself
         # is forwarded. Measured 2026-10-08 on the M4 Pro, TinyLlama-1.1B native greedy:
         # unforwarded, whole ' Paris.', streamed 'The' and eleven newlines. One instance
         # for all segments, deliberately: it indexes layers as `call_count % num_layers` on
         # a counter it never resets, so segments run in order inside one decode step
-        # continue the count — the segmenting is invisible to the cache.
+        # continue the count - the segmenting is invisible to the cache.
         def register_op_types_on_segments(interceptors):
             for seg_exec in segments:
                 fn = getattr(seg_exec, "register_op_interceptors", None)

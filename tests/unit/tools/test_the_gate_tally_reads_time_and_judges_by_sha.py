@@ -1,7 +1,7 @@
 """The gate tally reads the TIME of a cell against its base and judges OUTPUTS by their sha (the supervisor,
 2026-10-26 23:20). Before: a 2-20x slowdown of every Triton cell crossed gates ecr2..tha4 green (db94d33d), and a
 pair judged once passed every later output of that pair as judged. What this test would do if the code were wrong:
-the slow cell green, the pair-only judgment counted, an empty base accepted, a broken output green — each RED here.
+the slow cell green, the pair-only judgment counted, an empty base accepted, a broken output green - each RED here.
 The real case, kept beside it: gate ecr2 against its base gate_msnv2 tallied 98 clean before, 23 red SLOWER now."""
 import json
 import sys

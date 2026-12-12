@@ -159,7 +159,7 @@ _CONTRACTION_DTYPES: FrozenSet[torch.dtype] = frozenset({torch.float16, torch.bf
 def contraction_accumulator_dtype(dtype: str) -> str:
     """The dtype (a name) the partial results of a contraction split over the axis it reduces are summed in, when a
     stretch runs in slices of that axis (`pytorch/strategies/chunked_piece`): the split contraction is the SAME
-    contraction, so its partials are summed in the accumulator its kernel keeps — float32 for a half dtype, the dtype
+    contraction, so its partials are summed in the accumulator its kernel keeps - float32 for a half dtype, the dtype
     itself for float32 and float64 (torch's promotion of the dtype with float32). Any other dtype is refused by name."""
     torch_dtype = _TORCH_DTYPE_NAMES.get(dtype)
     if torch_dtype not in _CONTRACTION_DTYPES or dtype != _torch_name(torch_dtype):
@@ -249,16 +249,16 @@ def amp_fp32_output_dtype(compute_dtype: str, graph_dtype: Optional[str], safe: 
       in float32 (the model's own float32 island), which keeps float32 unless `narrowed`.
     * bfloat16 on a graph of another floating dtype: float32, the dtype the model's forward returned. A graph dtype
       that is no floating dtype is refused by name.
-    * float16 on a half graph: float16 only under the precision contract — `safe` or `narrowed`; float32 otherwise.
+    * float16 on a half graph: float16 only under the precision contract - `safe` or `narrowed`; float32 otherwise.
       An op `built` in float32 inside a half graph is the model's own float32 island: only `narrowed` brings it to
       float16, never `safe`.
-    * float16 on a WIDER graph (a float32 model computed in float16): float32 unless `narrowed` — `safe` is a RANGE
+    * float16 on a WIDER graph (a float32 model computed in float16): float32 unless `narrowed` - `safe` is a RANGE
       fact, it says nothing of the precision a float32 model needs."""
     if compute_dtype == "bfloat16":
         if graph_dtype not in _GRAPH_FLOAT_NAMES:
             raise ValueError(
                 f"amp_fp32_output_dtype: under bfloat16 compute the output follows the graph dtype, and "
-                f"{graph_dtype!r} is none of {sorted(_GRAPH_FLOAT_NAMES)} — the container's graph must state it")
+                f"{graph_dtype!r} is none of {sorted(_GRAPH_FLOAT_NAMES)} - the container's graph must state it")
         if graph_dtype != "bfloat16":
             return "float32"
         return "bfloat16" if (built != "float32" or narrowed) else "float32"
@@ -268,7 +268,7 @@ def amp_fp32_output_dtype(compute_dtype: str, graph_dtype: Optional[str], safe: 
         if graph_dtype in _GRAPH_FLOAT_NAMES and graph_dtype not in _HALF_GRAPH_NAMES:
             return "float16" if narrowed else "float32"
         return "float16" if (safe or narrowed) else "float32"
-    raise ValueError(f"amp_fp32_output_dtype: compute dtype {compute_dtype!r} is not a half dtype — the cast-back "
+    raise ValueError(f"amp_fp32_output_dtype: compute dtype {compute_dtype!r} is not a half dtype - the cast-back "
                      f"rule exists for bfloat16 and float16 only")
 
 

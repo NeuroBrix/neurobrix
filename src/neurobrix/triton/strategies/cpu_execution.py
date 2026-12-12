@@ -1,4 +1,4 @@
-"""CPU Execution Strategy — triton path (NBXTensor, zero torch).
+"""CPU Execution Strategy - triton path (NBXTensor, zero torch).
 
 Behavioural duplicate of pytorch/strategies/cpu_execution.py. All components
 on host. NOTE: NBX Triton kernels are GPU-only; a true Triton-CPU compute

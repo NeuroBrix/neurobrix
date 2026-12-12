@@ -1,6 +1,6 @@
 """A campaign runs under the flight recorder, or it does not run.
 
-This rack has no UPS and loses mains — twice in nine minutes on 2026-09-11, and
+This rack has no UPS and loses mains - twice in nine minutes on 2026-09-11, and
 the project's own doctrine calls that a known reality rather than an accident.
 The recorder writes an fsync'ed record BEFORE the child starts, so a run the
 power cuts leaves a record whose boot_id no longer matches the current one:
@@ -73,6 +73,6 @@ def test_the_recorder_marks_its_child():
     """
     text = (TOOLS / "flightrec.py").read_text(encoding="utf-8")
     assert text.count('"NBX_FLIGHTREC": rec_id') == 2, (
-        "both Popen paths must mark the child — the tee'd one and the bare one; "
+        "both Popen paths must mark the child - the tee'd one and the bare one; "
         "a campaign launched through the unmarked path would be refused while "
         "actually being recorded")

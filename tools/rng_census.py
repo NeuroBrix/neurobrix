@@ -15,7 +15,7 @@ tomorrow with a draw is in the guard the day it lands.
 topology, which request exercises the component: `"default"` when it is in
 the flow's order, the stages of an iterative process (pre_loop, loop, post_loop) or its audio stages, `"speech"` when it belongs to a speech
 leg (`flow.speech.components`), which the CLI reaches with `--mode audio`. A
-component none of those name is `None` — the guard refuses to claim it ran.
+component none of those name is `None` - the guard refuses to claim it ran.
 """
 from __future__ import annotations
 
@@ -64,7 +64,7 @@ def containers_with_rng_ops(cache: Path = CACHE) -> Dict[str, Dict[str, Dict[str
 
 
 def request_reaching(topology: dict, component: str) -> Optional[str]:
-    """'default' | 'speech' | None — read from the topology, never from a name."""
+    """'default' | 'speech' | None - read from the topology, never from a name."""
     flow = topology.get("flow") or {}
     if component in (flow.get("order") or []):
         return "default"

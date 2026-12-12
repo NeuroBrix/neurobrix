@@ -271,14 +271,14 @@ def _profiles():
 
 
 #: The vendors whose torch allocator implements expandable segments: CUDA's, and ROCm's build of
-#: the same allocator (hipMemCreate / hipMemMap, ROCm >= 7.0 —
+#: the same allocator (hipMemCreate / hipMemMap, ROCm >= 7.0 -
 #: https://github.com/pytorch/pytorch/blob/v2.14.0/c10/cuda/CUDAAllocatorConfig.h). Apple's MPS
 #: allocator has no such setting (aten/src/ATen/mps/MPSAllocator.mm).
 EXPANDABLE = {"nvidia", "amd"}
 
 
 def test_every_profile_whose_allocator_has_the_setting_declares_one_torch_parses():
-    """Injections (seen red, then restored green — STATE.md of the op_tiler campaign, 2026-10-05):
+    """Injections (seen red, then restored green - STATE.md of the op_tiler campaign, 2026-10-05):
     the declaration removed from amd/cdna3.yml -> red naming amd/cdna3; one added to an Apple
     profile -> red naming it."""
     import torch

@@ -1,8 +1,8 @@
-# Competitor-backend version pins — sourced 2026-08-04 against the
+# Competitor-backend version pins - sourced 2026-08-04 against the
 # reference-rig ceilings (NVIDIA driver 535.309.01 measured via
 # nvidia-smi / CUDA <= 12.2, torch <= 2.5.1+cu121, Tesla V100 sm_70,
 # Python 3.10). Upstream breakage reports cited below were confirmed
-# at 535.288.01 — same 535 series, same < 550 floor. These are the
+# at 535.288.01 - same 535 series, same < 550 floor. These are the
 # factual maxima installable on this hardware; both upstreams have
 # since moved past it (vLLM: no sm_70 in current wheels; Ollama:
 # driver-550 floor since v0.30.10). The honest framing everywhere:
@@ -26,7 +26,7 @@ vllm:
   serve_flags: "--dtype float16"   # bf16 unsupported on sm_70
   volta_notes:
     - "Attention backend: XFormers (FlashAttention-2 structurally
-       impossible on sm_70 — Ampere MMA shapes)."
+       impossible on sm_70 - Ampere MMA shapes)."
     - "NEVER set VLLM_USE_V1=1: the V1 engine needs compute capability
        8.0+; V0 is the only Volta path on 0.7.x."
   sources:
@@ -48,14 +48,14 @@ ollama:
        manifest (llama.cpp Volta FA = tile/vec kernels, no tensor
        cores)."
   vlm_notes:   # R16 research verdict 2026-08-08 (BLOC E v3 rows)
-    - "qwen3-vl: LIBRARY route only (`ollama pull`, needs >= 0.12.7 —
+    - "qwen3-vl: LIBRARY route only (`ollama pull`, needs >= 0.12.7 -
        our 0.24.0 qualifies; bf16 tag = their full precision, cost of
        bf16-on-Volta is theirs). The create-from-GGUF+mmproj import
        path is documented-broken for qwen3vlmoe with no fix by the
        pin: ollama#12896 (unknown model architecture), ollama#13480
        (GGML_ASSERT in llama-context.cpp, unresolved), ollama#16264
        (crash on first image request)."
-    - "GLM-4.1V: DNR at any Ollama version — arch request ollama#11858
+    - "GLM-4.1V: DNR at any Ollama version - arch request ollama#11858
        closed duplicate/no development; no published GGUF carries the
        vision mmproj (unsloth GLM-4.1V-9B-Thinking-GGUF discussion#1);
        upstream llama.cpp GLM4V vision landed 2025-12-16
@@ -63,11 +63,11 @@ ollama:
        llama.cpp."
     - "Vision path on V100 needs NO flash attention: clip/mtmd falls
        back to standard attention with a logged perf warning
-       (ggml-org/llama.cpp#16950) — a documented cost, not a DNR."
+       (ggml-org/llama.cpp#16950) - a documented cost, not a DNR."
   sources:
     - https://github.com/ollama/ollama/issues/16449
     - https://github.com/ollama/ollama/issues/16533
-    - https://github.com/ollama/ollama/pull/16895   # (ollama repo — distinct from ggml-org/llama.cpp#16895, unrelated)
+    - https://github.com/ollama/ollama/pull/16895   # (ollama repo - distinct from ggml-org/llama.cpp#16895, unrelated)
     - https://github.com/ollama/ollama/issues/12896
     - https://github.com/ollama/ollama/issues/13480
     - https://github.com/ollama/ollama/issues/16264
@@ -77,7 +77,7 @@ ollama:
     - https://github.com/ggml-org/llama.cpp/issues/16950  # vision FA fallback
 
 diffusers:
-  pin: "0.35.2"           # last of the 0.35 line (2025-10-15) — era-
+  pin: "0.35.2"           # last of the 0.35 line (2025-10-15) - era-
                           # consistent with torch 2.5.1/transformers
                           # 4.49/xformers 0.0.28.post3; pre-0.36
                           # AttentionMixin refactor; Sana (landed
@@ -97,7 +97,7 @@ diffusers:
   post_install_gate: 'python -c "import torch; assert torch.version.cuda == \"12.1\""'
   volta_notes:
     - "fp16 transformer everywhere; NEVER bf16 on sm_70 (diffusers
-       bf16 silently falls back to CPU emulation on Volta — sourced,
+       bf16 silently falls back to CPU emulation on Volta - sourced,
        v100-benchmarks-2026). Sana: text encoder + DC-AE VAE stay
        fp32 (docs mandate bf16-or-fp32; Volta => fp32). Wan: fp16
        transformer+TE, fp32 VAE (docs recommendation)."
@@ -105,7 +105,7 @@ diffusers:
        mem-efficient backend on sm_70 (no flash path). xformers
        memory_efficient_attention measured once per row; the faster
        one kept and NAMED in the run manifest."
-    - "Stock from_pretrained().to('cuda') enables NOTHING else —
+    - "Stock from_pretrained().to('cuda') enables NOTHING else -
        attention/vae slicing, tiling, offload, torch.compile are all
        opt-in; any flag the competitor gets is listed per row in the
        manifest (competitor keeps its best weapons, documented)."
@@ -130,10 +130,10 @@ vendor_transformers:
     family, the competitor column is the model's OFFICIAL HF code on
     the same machine, version-pinned here. STT (whisper) runs on the
     vllm073 stack pins (torch 2.5.1+cu121, transformers 4.49.0,
-    soundfile 0.14.0) — recorded in each run's cell JSON `pins` field.
+    soundfile 0.14.0) - recorded in each run's cell JSON `pins` field.
     Omni vendor stacks get a dedicated venv + pin block when their
     row's baseline lands.
-  minicpmo_venv:            # R16 verdict 2026-08-08 — RUNNABLE on V100
+  minicpmo_venv:            # R16 verdict 2026-08-08 - RUNNABLE on V100
     path: ~/bench_venvs/minicpmo_vendor
     install: |
       python3 -m venv ~/bench_venvs/minicpmo_vendor
@@ -146,17 +146,17 @@ vendor_transformers:
     flags: |
       trust_remote_code=True, attn_implementation="sdpa" (card-official
       alternative to FA2), torch_dtype=torch.float16 (vendor lineage
-      guidance: "GPUs that do NOT support BF16 (like V100)" —
+      guidance: "GPUs that do NOT support BF16 (like V100)" -
       MiniCPM-V card commit 3274a35), init_tts(), generate_audio=True.
-      Card requirement: 28 GB GPU — fits one V100-32G. Watch the
+      Card requirement: 28 GB GPU - fits one V100-32G. Watch the
       family fp16 prior OpenBMB/MiniCPM-o#234 (resampler dtype
-      mismatch) — a smoke run adjudicates before the baseline.
+      mismatch) - a smoke run adjudicates before the baseline.
     sources:
       - https://huggingface.co/openbmb/MiniCPM-o-4_5
       - https://pypi.org/pypi/minicpmo-utils/json
       - https://huggingface.co/openbmb/MiniCPM-V/commit/3274a35ba7b67dfff27d6623049fa5f64b4fffd2
       - https://github.com/OpenBMB/MiniCPM-o/issues/234
-  omni_dnr_verdicts: |      # R16 2026-08-08 — recorded in rows.yml
+  omni_dnr_verdicts: |      # R16 2026-08-08 - recorded in rows.yml
     Qwen3-Omni-30B vendor stack: DNR on the 4xV100 rig (78.85 GB
     documented minimum WITH FA2; FA2 = Ampere+ only, Dao-AILab
     #524/#148/#228; bf16 emulated on Volta, pytorch#124996).
@@ -167,8 +167,8 @@ vendor_transformers:
 
 fairness_recorded:
   - "Software-age asymmetry: the rig ceilings pin vLLM to 2025-02
-     (0.7.3) but Ollama to 2026-05 (0.24.0) — a 15-month freshness gap
+     (0.7.3) but Ollama to 2026-05 (0.24.0) - a 15-month freshness gap
      between baselines; stated in every published table."
   - "No baseline (nor our Triton mode) gets an HMMA tensor-core
-     attention path on sm_70 — the comparison is engine-vs-engine,
+     attention path on sm_70 - the comparison is engine-vs-engine,
      not hardware-tier-vs-tier."

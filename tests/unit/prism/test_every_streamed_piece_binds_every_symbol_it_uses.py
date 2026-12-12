@@ -2,8 +2,8 @@
 
 The first gate for `layer_streaming` asserted the PLAN (strategy name, segment count, peak) and
 never ran a piece: the recipe, not the dish (register 100). The Mac then rendered the exact plan
-it proved — PixArt-XL-1024 at 2048x1024, text encoder in 6 pieces, peak 8 129.3 MB under the
-8 192 rung — and the render died after 1 821 s (the Mac, 8e786e70):
+it proved - PixArt-XL-1024 at 2048x1024, text encoder in 6 pieces, peak 8 129.3 MB under the
+8 192 rung - and the render died after 1 821 s (the Mac, 8e786e70):
 
     UnboundSymbolError: ZERO FALLBACK: symbol 's1' (seq_len, binds from
     input::attention_mask::dim_1) is not bound at runtime ... Bound: ['s0', 's3'].
@@ -14,7 +14,7 @@ symbol too. 26 runs on the Mac failed this way (PixArt-XL-1024, PixArt-Sigma-XL-
 Open-Sora-v2, SANA-Video).
 
 WHAT THIS GATE EXECUTES. The binding every piece performs at runtime, with the engine's own
-`SymbolResolver.bind_from_inputs` — the call that raised on the Mac — chained piece to piece:
+`SymbolResolver.bind_from_inputs` - the call that raised on the Mac - chained piece to piece:
 piece k receives the component's inputs it declares, and the seam tensors shaped by evaluating
 their symbolic dims under the WHOLE component's bindings (what the previous piece hands over).
 For each piece: every symbol referenced anywhere in it (tensors, op attributes, in every form the
@@ -61,7 +61,7 @@ CASES = [
 # rungs so the rung that streams it is found rather than assumed. A model no rung streams FAILS its
 # cell: a case the gate never reaches is not a case it proved.
 # SANA-Video_2B_720p_diffusers left the sweep (2026-09-29): named by its pre-rename name, its cell failed
-# on "not in this machine's cache" and so never measured that NO rung streams it any more — its
+# on "not in this machine's cache" and so never measured that NO rung streams it any more - its
 # transformer is activation-bound (18.8 GB of activations before any weight at the 1 651 MB segment
 # budget of rung 4096; 44.9 GB at 720p), where cutting between layers cannot help, and plans measured
 # at 256x448x17 and 480x832x33 over rungs 4096-16384 are lazy_sequential or a refusal, never
@@ -72,7 +72,7 @@ SWEEP = ["Open-Sora-v2", "DeepSeek-Coder-V2-Lite-Instruct",
 # 6 GB (the ladder's rung): the Qwen3-30B-A3B pair holds its expert store from 7 680 MB up once no 5 % buffer sits on
 # its walked figure (2026-10-28), and streams at 6 144-7 168 MB.
 RUNGS = [4096, 6144, 8192, 16384]
-# A container whose defaults declare no request is given one explicitly — without it the plan
+# A container whose defaults declare no request is given one explicitly - without it the plan
 # refuses before streaming is tried and the cell proves nothing. Open-Sora-v2's 2026-09-13 build
 # declares no resolution (the container builder dd2fa21 adds the vendor's); its built extent is used here.
 REQUESTS = {"Open-Sora-v2": dict(height=112, width=176, num_frames=51, temporal_compression=4)}
@@ -98,7 +98,7 @@ def _walk_symbols(obj, out, known):
 
 def _arg_tids(arg, out):
     """Every tensor id an op argument names, in every form the engines resolve (`tensor`,
-    `tensor_ref`, `tensor_tuple`, nested `list`) — written here, not imported, so a builder
+    `tensor_ref`, `tensor_tuple`, nested `list`) - written here, not imported, so a builder
     that forgets a form fails this check instead of sharing its blind spot."""
     if isinstance(arg, dict):
         if arg.get("type") in ("tensor", "tensor_ref") and arg.get("tensor_id"):
@@ -129,7 +129,7 @@ def _dangling(seg):
             if t in have:
                 continue
             # A weight, a buffer or a baked constant is held by the piece only if the piece
-            # DECLARES it — an id the piece's tensors do not carry is dangling whatever its name
+            # DECLARES it - an id the piece's tensors do not carry is dangling whatever its name
             # (a seam produced by `aten.constant_pad_nd` has "constant" in its name).
             meta = seg["tensors"].get(t)
             if meta is not None and (meta.get("is_parameter") or meta.get("is_constant")
@@ -182,7 +182,7 @@ def _shape(meta, whole):
 def _carrier(tid, seg, whole):
     """A piece input as the binder reads it: its shape under the whole component's bindings and,
     for an input a symbol binds from by VALUE (`input::grid_thw::val_1`, a dynamic-resolution grid),
-    its data — entry i the whole binding of the symbol sourced at `val_i`. A shape alone left
+    its data - entry i the whole binding of the symbol sourced at `val_i`. A shape alone left
     every value-sourced symbol unbound, which no runtime input does: the strategy hands the piece
     the component's own input, data included (Qwen3-Omni's and Qwen3-VL's vision towers, streamed
     on the Mac's profile at the 4 096 rung since 2026-10-04). Values are not judged (above)."""
@@ -267,4 +267,4 @@ def test_every_streamed_plan_in_the_catalogue_binds_every_symbol(monkeypatch, mo
         streamed += 1
         for size in SCALES:
             _check_every_piece(f"{model}@{rung}", root, plan, family, size)
-    assert streamed, f"{model}: no rung in {RUNGS} streams it — this cell proved nothing"
+    assert streamed, f"{model}: no rung in {RUNGS} streams it - this cell proved nothing"

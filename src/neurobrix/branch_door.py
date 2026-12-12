@@ -7,19 +7,19 @@ files not yet doubled import NEITHER side at their top: they ask here, and recei
 runs. A file that belongs to one branch imports its own side directly, never through the door.
 
 Contract:
-  * `choose(mode)` — the engine mode this process runs (`compiled`, `sequential`, `triton`, `triton_sequential`),
+  * `choose(mode)` - the engine mode this process runs (`compiled`, `sequential`, `triton`, `triton_sequential`),
     said once by the command that chose it (`cli/engine_choice.choose_engine`, the serving engine). A second, different
     choice in the same process is refused by name ("BRANCH ALREADY CHOSEN"): one process runs one branch.
-  * `side()` — "triton" or "pytorch": the chosen mode's branch; before any choice, the branch a run that names no
+  * `side()` - "triton" or "pytorch": the chosen mode's branch; before any choice, the branch a run that names no
     mode would take (`core/runtime/engines.default_mode`: Triton, the default engine).
 How a name resolves (for a reader that follows imports, not strings): `names("prism", "solver", "PrismSolver")` is
 `importlib.import_module("neurobrix.<side>.prism.solver").PrismSolver`, <side> being `side()`; a member that is a
 submodule is imported as `neurobrix.<side>.prism.<member>`. Only the chosen side is ever imported, never both.
-  * `module(brick, sub="")` — `neurobrix.<side>.<brick>[.<sub>]`, imported.
-  * `names(brick, sub, *names)` — the named members of that module (a member that is a submodule is imported).
-  * `forward(module_name, fixed_side=None, members=None, fallback=None)` — the PEP 562 `__getattr__` of a common path whose
+  * `module(brick, sub="")` - `neurobrix.<side>.<brick>[.<sub>]`, imported.
+  * `names(brick, sub, *names)` - the named members of that module (a member that is a submodule is imported).
+  * `forward(module_name, fixed_side=None, members=None, fallback=None)` - the PEP 562 `__getattr__` of a common path whose
     names live in a branch (`members`: the re-exports of a common package whose submodule moved to one branch).
-  * `library(module_name, *members)` — what a function-local `import` / `from ... import` of a library or branch module
+  * `library(module_name, *members)` - what a function-local `import` / `from ... import` of a library or branch module
     in common code returns, read at that point (step-b scaffold, counted by the release gate).
 Nothing here holds tensor or memory logic; nothing here imports either side at its top.
 """

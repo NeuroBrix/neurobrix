@@ -1,7 +1,7 @@
 """tools/profile_facts.py measures the engine's own loader (`weight_load_gbps`) on a component's first BLOCK weights up
 to a stored budget (the host-held path loads block weights only). What the test would do if the selection were
 wrong: a non-block weight measured, the budget overshot by more than its last tensor, or a component without shards
-not refused — red. The selection is each Prism's `facts_probe.block_keys` / `stored_dtype`, which the tool's
+not refused - red. The selection is each Prism's `facts_probe.block_keys` / `stored_dtype`, which the tool's
 `weight_load_gbps` runs (the Triton Prism's here; the PyTorch Prism's twin selects the same)."""
 import json
 import struct

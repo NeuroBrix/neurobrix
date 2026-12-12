@@ -1,12 +1,12 @@
-"""Vendor-free numpy image DSP core (R34) — shared by compiled AND triton.
+"""Vendor-free numpy image DSP core (R34) - shared by compiled AND triton.
 
 Every function takes a file path plus data-driven parameters, and returns
 a contiguous float32 numpy array in the model's expected layout. NO torch,
-NO transformers image processors, NO torchvision — the engine boundary
+NO transformers image processors, NO torchvision - the engine boundary
 (torch.Tensor for compiled, NBXTensor for triton) is applied by the caller.
 
 PIL usage note (R34): PIL decodes the file (boundary I/O) AND performs the
-resize/crop resampling. Keeping the resampling in PIL is deliberate — the
+resize/crop resampling. Keeping the resampling in PIL is deliberate - the
 vendor preprocessors and the former inline CLI block both use PIL
 LANCZOS/BICUBIC, and the bit-identical vendor-parity contract (unit-tested
 via torch.equal against verbatim reference ports) forces the same kernels;
@@ -14,7 +14,7 @@ a numpy reimplementation of the resamplers would break that parity. All
 arithmetic beyond resampling (scale, normalize, transpose, pad) is numpy.
 
 Preprocessing types implemented here:
-  i2v_vae_condition — the video I2V conditioning contract (vendor
+  i2v_vae_condition - the video I2V conditioning contract (vendor
       VideoProcessor.preprocess semantics): fitted to the run
       height/width the caller resolved, as the container declares
       (`condition_image_fit`: crop none|center, then resample
@@ -22,13 +22,13 @@ Preprocessing types implemented here:
       normalize to [-1, 1], single conditioning frame
       [1, 3, 1, H, W]; optionally zero-padded to [1, 3, T, H, W] for
       temporal-VAE denoisers (Wan-I2V class).
-  clip_centercrop — the CLIP preprocessor contract, data-driven from the
+  clip_centercrop - the CLIP preprocessor contract, data-driven from the
       embedded preprocessor_config.json (resize shortest side, center
       crop, scale to [0, 1], normalize by mean/std) → [1, 3, cs, cs].
-  native_patch_grid — dynamic-resolution flattened patch grid + grid_thw
+  native_patch_grid - dynamic-resolution flattened patch grid + grid_thw
       (GLM-4.1V / Qwen-VL lineage; landed with GLM-4.1V, its first
       consumer).
-  minicpm_adaptive_slice — LLaVA-UHD adaptive-slice NaViT contract
+  minicpm_adaptive_slice - LLaVA-UHD adaptive-slice NaViT contract
       (MiniCPM-o lineage; landed with MiniCPM-o-4_5, its first
       consumer). v1 = single image, max_slice_nums 1 (no slicing):
       smart-resize to the scale_resolution budget, normalize by the
@@ -42,7 +42,7 @@ import numpy as np
 
 from neurobrix.core.components.runtime_deps import ensure_python_dep, resolve_ffmpeg_exe
 
-# CLIP defaults — used ONLY when the embedded preprocessor_config.json
+# CLIP defaults - used ONLY when the embedded preprocessor_config.json
 # omits the keys (mirrors the config's own documented defaults).
 _CLIP_MEAN = (0.48145466, 0.4578275, 0.40821073)
 _CLIP_STD = (0.26862954, 0.26130258, 0.27577711)
@@ -64,7 +64,7 @@ def _center_crop_box(h: int, w: int, th: int, tw: int):
 
 
 def _linear_weights(n_in: int, n_out: int, align_corners: bool) -> np.ndarray:
-    """[n_out, n_in] weights of a separable linear resample with antialiasing — a triangle filter
+    """[n_out, n_in] weights of a separable linear resample with antialiasing - a triangle filter
     widened by the downscale factor, each row normalised (the antialiased bilinear of
     `torch.nn.functional.interpolate(..., antialias=True)`; `align_corners` scales by
     (n_in - 1) / (n_out - 1))."""
@@ -114,7 +114,7 @@ def _check_fit(fit) -> None:
 def _fit_condition(img, h: int, w: int, fit: dict) -> np.ndarray:
     """The conditioning image fitted as the vendor's own preprocessing declares (`fit`, the container's
     `condition_image_fit`), in its order: a centre crop to the target's aspect first when declared (Allegro-TI2V),
-    then the declared resample to h x w — PIL's LANCZOS / BICUBIC (VaeImageProcessor's resize, CogVideoX / Wan), or
+    then the declared resample to h x w - PIL's LANCZOS / BICUBIC (VaeImageProcessor's resize, CogVideoX / Wan), or
     the antialiased linear in numpy (Allegro's `F.interpolate`). HWC float32 in [-1, 1]."""
     _check_fit(fit)
     if fit["crop"] == "center":
@@ -141,7 +141,7 @@ def i2v_vae_condition_np(
 ) -> np.ndarray:
     """I2V VAE-conditioning clip. [1,3,1,H,W] float32 in [-1,1]; when
     `pad_to_num_frames` > 1, zero-padded on the temporal axis to
-    [1,3,T,H,W] (frame0 = image, rest = zeros — Wan-I2V temporal-VAE
+    [1,3,T,H,W] (frame0 = image, rest = zeros - Wan-I2V temporal-VAE
     contract, data-driven via the caller's registry flag). The image is
     fitted to the caller's height x width (the run's size, which the
     caller resolved: never the image's own) as the container declares
@@ -269,7 +269,7 @@ def native_patch_grid_np(image_path: str, preprocessing_cfg: dict):
 def _smart_resize_2d(height: int, width: int, factor: int,
                      min_pixels: int, max_pixels: int):
     """Verbatim port of the vendor Qwen2-VL image/video smart_resize:
-    per-frame 2-D pixel-budget fit (h*w vs the budget — NO temporal term,
+    per-frame 2-D pixel-budget fit (h*w vs the budget - NO temporal term,
     unlike the GLM variant above), dims snapped to `factor`."""
     import math
     if height < factor or width < factor:
@@ -319,7 +319,7 @@ def _retry_video_reader_with_ffmpeg_dep(imageio, video_path: str):
 
 def native_patch_grid_video_np(video_path: str, preprocessing_cfg: dict,
                                fps: Optional[float] = None):
-    """Video variant of the flattened patch grid — vendor
+    """Video variant of the flattened patch grid - vendor
     Qwen2VLVideoProcessor contract (the AutoVideoProcessor resolution for
     the Qwen3-Omni lineage): uniform fps-based frame sampling
     (indices = arange(0, total, total/n) in float32, exactly the vendor
@@ -334,7 +334,7 @@ def native_patch_grid_video_np(video_path: str, preprocessing_cfg: dict,
 
     Returns (flatten_patches float32 [t*h*w, C*Tp*P*P],
              grid_thw int64 [1, 3],
-             second_per_grid float — temporal_patch_size / fps, the
+             second_per_grid float - temporal_patch_size / fps, the
              M-RoPE temporal scale carried per video)."""
     import math
     from PIL import Image
@@ -344,7 +344,7 @@ def native_patch_grid_video_np(video_path: str, preprocessing_cfg: dict,
     merge = int(cfg.get("merge_size", 2))
     # The VIDEO pixel budget is NOT the image budget: the vendor
     # processors override it per lineage, and both known lineages
-    # resolve to the same formula — 128·factor² / 768·factor²
+    # resolve to the same formula - 128·factor² / 768·factor²
     # (omni Qwen3OmniMoeProcessor videos_kwargs _defaults 128·32²/
     # 768·32²; Qwen2VLVideoProcessor class defaults 128·28²/768·28²).
     # Explicit video_min_pixels / video_max_pixels keys win.
@@ -364,7 +364,7 @@ def native_patch_grid_video_np(video_path: str, preprocessing_cfg: dict,
     video_fps = float(meta.get("fps") or 0.0)
     if video_fps <= 0:
         raise RuntimeError(
-            f"ZERO FALLBACK: no fps metadata in {video_path} — fps-based "
+            f"ZERO FALLBACK: no fps metadata in {video_path} - fps-based "
             "frame sampling needs the container frame rate.")
     frames_raw = [np.asarray(f) for f in reader]
     reader.close()
@@ -381,15 +381,15 @@ def native_patch_grid_video_np(video_path: str, preprocessing_cfg: dict,
     n = math.floor(n / tp) * tp
     if n <= 0 or n > total:
         raise RuntimeError(
-            f"ZERO FALLBACK: video can't be sampled — inferred "
+            f"ZERO FALLBACK: video can't be sampled - inferred "
             f"num_frames={n} from total={total} fps={video_fps} "
             f"target_fps={tgt_fps}.")
     # torch.arange(0, total, step).int() with a python-float step runs in
-    # float32 — replicate that exact dtype so indices match the vendor.
+    # float32 - replicate that exact dtype so indices match the vendor.
     indices = np.arange(0, total, total / n, dtype=np.float32).astype(np.int32)
 
     # All frames of one container share a shape (the vendor groups by
-    # shape; one video = one group) — resolve the budget fit once.
+    # shape; one video = one group) - resolve the budget fit once.
     first = Image.fromarray(frames_raw[int(indices[0])]).convert("RGB")
     h_bar, w_bar = _smart_resize_2d(
         first.height, first.width, factor=factor,
@@ -429,7 +429,7 @@ def _clip_sizes(pc: dict):
 
 
 def clip_view_shape(preprocessor_config: dict) -> tuple:
-    """The shape of the CLIP view `clip_centercrop_np` produces, [1, 3, cs, cs] — the plan binds the
+    """The shape of the CLIP view `clip_centercrop_np` produces, [1, 3, cs, cs] - the plan binds the
     image encoder's input to it (`pytorch/prism/flow_bindings.FlowBindings.pixel_view`)."""
     cs = _clip_sizes(preprocessor_config)[1]
     return (1, 3, cs, cs)
@@ -493,7 +493,7 @@ def minicpm_adaptive_slice_np(image_path: str, preprocessing_cfg: dict) -> dict:
     graph consumes the PATCH-MAJOR form [1, N, C*p*p] whose definitional
     inverse (the build wrapper's repack) is
     reshape(B, N, C, p, p).permute(0, 2, 3, 1, 4).reshape(B, C, p, N*p)
-    — i.e. row n = patch (row-major over the gh x gw grid), inner order
+    - i.e. row n = patch (row-major over the gh x gw grid), inner order
     (c, i, j). The equivalent direct numpy packing from the CHW array:
     reshape(C, gh, p, gw, p) -> transpose(1, 3, 0, 2, 4) -> [gh*gw, C*p*p].
 
@@ -501,7 +501,7 @@ def minicpm_adaptive_slice_np(image_path: str, preprocessing_cfg: dict) -> dict:
         all_pixel_values     float32 [1, N, C*p*p]
         patch_attention_mask bool    [1, 1, N] (all-True, B=1 contract)
         tgt_sizes            int32   [[gh, gw]] (values feed in-graph
-                                     position arithmetic — must be exact)
+                                     position arithmetic - must be exact)
     """
     import math
     from PIL import Image
@@ -511,7 +511,7 @@ def minicpm_adaptive_slice_np(image_path: str, preprocessing_cfg: dict) -> dict:
     if missing:
         raise RuntimeError(
             "ZERO FALLBACK: minicpm_adaptive_slice preprocessing block is "
-            f"missing {missing} — the build's topology.flow.vlm.preprocessing "
+            f"missing {missing} - the build's topology.flow.vlm.preprocessing "
             "must carry them (registry-emitted).")
     p = int(cfg["patch_size"])
     scale_resolution = int(cfg["scale_resolution"])
@@ -528,7 +528,7 @@ def minicpm_adaptive_slice_np(image_path: str, preprocessing_cfg: dict) -> dict:
     img = _load_rgb(image_path)
     width, height = img.size
     # find_best_resize(original_size, scale_resolution, patch_size,
-    # allow_upscale=True) — vendor arithmetic verbatim (allow_upscale
+    # allow_upscale=True) - vendor arithmetic verbatim (allow_upscale
     # short-circuits the budget check to the resize branch).
     r = width / height
     height = int(scale_resolution / math.sqrt(r))
@@ -594,7 +594,7 @@ def vace_fold_mask_np(mask: np.ndarray, latent_t: int, latent_h: int, latent_w: 
     """Fold a pixel mask [1, 1, T, H, W] into the VACE mask channels [1, C, T', H', W'].
 
     Vendor WanVACEPipeline.prepare_masks: the spatial VAE factor (s x s pixels per latent cell)
-    moves into the channel axis — view(T, H', s, W', s).permute(2, 4, 0, 1, 3) — and the time
+    moves into the channel axis - view(T, H', s, W', s).permute(2, 4, 0, 1, 3) - and the time
     axis is resampled T -> T' with ``nearest-exact`` (source index floor((i + 0.5) * T / T')).
     The spatial factor is read from the shapes (H / H'), never assumed; its square must be the
     container's declared mask width.

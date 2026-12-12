@@ -1,4 +1,4 @@
-# Apple M5 Ultra — one file, one reported variant.
+# Apple M5 Ultra - one file, one reported variant.
 #
 # The backend names the variant from the device: `Apple M5 Ultra` is
 # reported as `apple-m5-ultra`. A profile whose compute_capability equals
@@ -15,7 +15,7 @@
 # hard limits (1024 threads per threadgroup, 32 KB of threadgroup
 # memory) are architectural and hold across the M-series. What an
 # inherited value cannot claim is that a TILE CHOICE is the right
-# one here — an Ultra has eight times the base chip's GPU and is
+# one here - an Ultra has eight times the base chip's GPU and is
 # served worst by an average.
 #
 # Complete and standalone by design: no pointer, no runtime
@@ -23,7 +23,7 @@
 # variant's. The duplication is paid for by
 # tests/unit/config/test_apple_profiles_agree_with_the_device.py,
 # which reads every Apple profile and confronts the architectural
-# limits against what the device reports — a copy left behind is a
+# limits against what the device reports - a copy left behind is a
 # red test, never a false picture.
 
 gpu_family: "apple10"   # source: Apple Metal Feature Set Tables, developer.apple.com/metal/limits (edition of 2026-10-23, row 'GPU family' by Mac chip)
@@ -32,13 +32,13 @@ gpu_family: "apple10"   # source: Apple Metal Feature Set Tables, developer.appl
 # reaches Apple GPUs through the MPS backend, whose device string is "mps".
 device_prefix: "mps"
 
-# Kernel block sizes — Apple GPUs execute in 32-wide SIMD groups (like a
+# Kernel block sizes - Apple GPUs execute in 32-wide SIMD groups (like a
 # warp) with a 1024-thread threadgroup ceiling, so the NVIDIA-shaped
 # defaults transfer in structure. Tile sizes are deliberately conservative
 # for the 32 KB threadgroup-memory budget, which is a QUARTER of Volta's
-# 96 KB — the tightest constraint on this platform.
+# 96 KB - the tightest constraint on this platform.
 block_sizes:
-  # GEMM — Apple's simdgroup_matrix units are the equivalent of tensor
+  # GEMM - Apple's simdgroup_matrix units are the equivalent of tensor
   # cores. Kept small until the 32 KB budget is measured rather than assumed.
 
   resize: 256
@@ -50,12 +50,12 @@ memory:
   # alloc_buffer_block, read on pytorch main 2026-11-08; CUDA's allocator raises torch.OutOfMemoryError), so a run
   # recognises it by this message to re-plan after it (core/runtime/replan.py, cli/commands/run.py arm_replan).
   compiled_untyped_oom_message: "MPS backend out of memory"
-  # the Triton arena's hold over the walked activations, while a component runs whole: not measured on this device —
+  # the Triton arena's hold over the walked activations, while a component runs whole: not measured on this device -
   # a Triton plan here is refused by name (`PrismSolver._live_activation_mb`)
   triton_arena_activation_factor: null
   compiled_stream_driver_over_price: null   # not measured on this device (C1, 2026-10-27): a stream chunk is priced at its tensors
   # THE COMPILED ENGINE'S ATTENTION. PyTorch's MPS scaled_dot_product_attention is "just the math implementation,
-  # but fused into a single MPSGraph or Metal shader" — "not an implementation of the Flash Attention algorithm"; no
+  # but fused into a single MPSGraph or Metal shader" - "not an implementation of the Flash Attention algorithm"; no
   # memory-efficient kernel on MPS (pytorch/pytorch#179294, maintainer, 2026-04). It writes the full [B, H, Tq, Tk]
   # scores: Allegro native at 720x1280 (79 200 tokens) added ~13 GB in the transformer's first second on an M4 Pro
   # (Apple silicon, 2026-10-15). Prism prices those scores and the compiled engine runs such an attention in query chunks
@@ -68,7 +68,7 @@ memory:
   # extra; (2,96,26,256,256) -> 633 MB; (2,96,6,512,512) -> 643 MB. Wan2.1-VACE's encoder chunk ran 19.3 GB against
   # 10.9 GB priced without it.
   compiled_conv3d_workspace_input_fraction: 1.0
-  # Its floor, the bytes a conv3d needs free whatever its size: the MPS heap, 1 GiB — nothing runs under it (MEASURED
+  # Its floor, the bytes a conv3d needs free whatever its size: the MPS heap, 1 GiB - nothing runs under it (MEASURED
   # 2026-11-05 on the M4 Pro only, apple_m4_pro.yml: MPS watermark bisection, 36 shapes). Not measured on this chip:
   # carried from the M4 Pro's measure (the same MPS runtime), as the fraction above is.
   compiled_conv3d_workspace_floor_bytes: 1073741824
@@ -138,8 +138,8 @@ memory:
 # nobody chose until an Apple machine made them visible.
 shader:
   # Metal Shading Language version. MEASURED 2026-09-06: MTLCompileOptions
-  # defaults to 2.4, and `bfloat` — which `precision.supports_bf16` below
-  # claims this hardware has — does not exist before 3.1. The first
+  # defaults to 2.4, and `bfloat` - which `precision.supports_bf16` below
+  # claims this hardware has - does not exist before 3.1. The first
   # TinyLlama --triton run refused at the embedding kernel with "unknown
   # type name 'bfloat'". 3.1 is the floor that delivers what the profile
   # claims; 3.0 does not (measured: 2.4 NO, 3.0 NO, 3.1 OK, 3.2 OK, 4.0 OK).
@@ -174,9 +174,9 @@ precision:
   # kernels/ops/{add,mul,div}.py that widen through f64 do NOT fail to lower
   # and are NOT refused. The f64 survives Triton's middle end intact and the
   # Metal backend's MSL emitter silently narrows it to `float`. For these
-  # three that is exact — the product of two f32 values is representable in
+  # three that is exact - the product of two f32 values is representable in
   # f64, checked over 20,000,000 random pairs plus subnormals, every one
-  # bit-identical — so no host-sync route is needed. What to expect from any
+  # bit-identical - so no host-sync route is needed. What to expect from any
   # FUTURE f64 expression is silent narrowing, not a loud refusal.
   supports_fp64: false
   # Whether each engine branch HOLDS float64 / complex128 tensors at that width where its kernels can
@@ -188,19 +188,19 @@ precision:
     triton: false
 
 # ---------------------------------------------------------------------------
-# Autotune bucket ladder and tile-extent lattice — INHERITED, 2026-09-22.
+# Autotune bucket ladder and tile-extent lattice - INHERITED, 2026-09-22.
 #
 # The schema gate (tests/unit/kernels/test_smem_budget.py) requires every profile
 # to declare what the reference profile declares. These three keys were added to
 # nvidia/volta.yml alone when the bucketed-key work landed, so every other
-# architecture had NO ladder — and `ladder_for()` answered a step of 1, which is
+# architecture had NO ladder - and `ladder_for()` answered a step of 1, which is
 # EXACT keying, silently. A key explosion with no refusal is the worst of both.
 #
 # NOT MEASURED ON THIS ARCHITECTURE. The values below are the Volta measurement
 # (0.0 %% median and maximum loss on both V100 memory classes, 2026-09-21),
 # carried here as a research SEED so the schema is uniform and no consumer reads
 # a silent default. They become certified for this architecture only when its own
-# certification proves them against the fp64 oracle — which is stage two's job,
+# certification proves them against the fp64 oracle - which is stage two's job,
 # per hardware profile and memory class. Until then this is a starting
 # neighbourhood, not a claim.
 #

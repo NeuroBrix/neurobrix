@@ -2,19 +2,19 @@
 
 NeuroBrix replaces `triton.runtime.jit.JITFunction.__getitem__` and `.run` so the engine owns
 every launch it makes (R33). `JITFunction` is Triton's, so the patch routes EVERY Triton kernel
-in the process — including kernels this engine did not write.
+in the process - including kernels this engine did not write.
 
-torch 2.14 ships in-tree Triton implementations under `torch/_native/ops/` —
-`bmm_outer_product`, `foreach_mm`, `norm`, `polar`, `scatter_add`, `sum`, `topk` — and dispatches
+torch 2.14 ships in-tree Triton implementations under `torch/_native/ops/` -
+`bmm_outer_product`, `foreach_mm`, `norm`, `polar`, `scatter_add`, `sum`, `topk` - and dispatches
 eager aten calls to them when a shape condition matches. Those are torch's kernels on torch's
 memory, and the seam refused them at its ownership rule:
 
     Failed at op aten.bmm::0 (aten::bmm): NeuroBrix launcher: device address 0x...
-    (parameter 'A_ptr') was not handed out by the allocator — refused, not launched
+    (parameter 'A_ptr') was not handed out by the allocator - refused, not launched
 
 on the warm compiled path of GLM-4.1V-9B-Thinking, Janus-Pro-7B and Sana-1600M-MultiLing
-(2026-09-17). The ownership rule is right and stays — a NeuroBrix kernel may not read memory this
-engine did not hand out — but it makes no claim about a foreign library's kernel on that
+(2026-09-17). The ownership rule is right and stays - a NeuroBrix kernel may not read memory this
+engine did not hand out - but it makes no claim about a foreign library's kernel on that
 library's own memory, and enforcing it there breaks a working library.
 """
 from __future__ import annotations

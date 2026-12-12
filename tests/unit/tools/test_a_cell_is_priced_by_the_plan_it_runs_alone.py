@@ -1,11 +1,11 @@
 """A cell is priced by the plan it runs on its card ALONE (2026-10-11).
 
-The harness asked Prism for a cell's plan with the cell's card visible — while the previous cell still
+The harness asked Prism for a cell's plan with the cell's card visible - while the previous cell still
 held it. Prism reads a card another process holds as shared and budgets the free rung: Ming-Lite-Omni-1.5
 16g asked beside a running cell planned cpu_streaming at 189.4 GiB of host, ran layer_streaming (66 515 MB
 priced, 31.0 GiB measured), and its reservation held two cards idle. The price is now solved on the census
-path — no card visible, the cell's own profile (resolved on its card, detection only) at that profile's
-rung — so what occupies the card cannot move it."""
+path - no card visible, the cell's own profile (resolved on its card, detection only) at that profile's
+rung - so what occupies the card cannot move it."""
 import json
 import subprocess
 import sys

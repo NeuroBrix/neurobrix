@@ -1,4 +1,4 @@
-"""NBX_DECODE_TOPK=<jsonl>: per-step top-4 logits and the top-2 margin of a decode — the measuring tool of the
+"""NBX_DECODE_TOPK=<jsonl>: per-step top-4 logits and the top-2 margin of a decode - the measuring tool of the
 identity proofs (Hocine Benkelaya 18:05: a token that differs between two runs is noise when the margin at the first divergent
 step is within the dtype's drift, a defect when it is not). One record per step, appended; default off. The VLM,
 encoder-decoder and autoregressive flows carry their own copy of this record; the audio-LLM, TTS-LLM and dual-AR

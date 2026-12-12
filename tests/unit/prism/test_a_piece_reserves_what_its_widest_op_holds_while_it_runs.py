@@ -1,10 +1,10 @@
-"""A piece reserves the activations alive WHILE its widest op runs — its inputs at their last use
-plus its outputs (`LayerPartitioner.op_peak_curve`, the profiler's rule) — not the set alive after
+"""A piece reserves the activations alive WHILE its widest op runs - its inputs at their last use
+plus its outputs (`LayerPartitioner.op_peak_curve`, the profiler's rule) - not the set alive after
 it (`live_activation_curve`, what a cut carries).
 
 Allegro's transformer at its derived request on a 16 GB V100 (guidance batch 2): reserving the
-after-op maximum priced 7 012 MB of activations where the profiler prices 12 541 — the FFN's gelu
-reads [2, 79 200, 9 216] fp32 and writes as much, 5 569 MB each, alive together — and the Triton
+after-op maximum priced 7 012 MB of activations where the profiler prices 12 541 - the FFN's gelu
+reads [2, 79 200, 9 216] fp32 and writes as much, 5 569 MB each, alive together - and the Triton
 run died at aten.gelu::16 asking 5 569 MB with 11 050 MB live (2026-10-05).
 
 Injection (seen red, then restored green): `_greedy_on` reserving `max(curve)` again (its `peaks`
@@ -73,7 +73,7 @@ def test_a_budget_under_the_in_op_peak_does_not_fit_on_the_after_op_figure():
 
 def test_a_view_allocates_nothing_while_it_runs():
     """`aten::_unsafe_view` of a 40 MB product: its output IS the product's storage, so the in-op
-    figure at the view is the live set before it — not the product twice (Ming-Lite-Omni-1.5's
+    figure at the view is the live set before it - not the product twice (Ming-Lite-Omni-1.5's
     vision tower on the busy Mac read 9 878 MB at such a view of a 4 420 MB bmm output).
 
     Injection (seen red, then restored green): the `profiler.VIEW_OP_TYPES` test in `_walk_liveness`
@@ -111,7 +111,7 @@ def test_the_placement_estimate_and_the_partitioner_hold_one_figure_for_a_graph(
     in-op maximum (`LayerPartitioner.op_peak_curve`), and the overflow scan that feeds op-level
     tiling does not flag a view for the bytes it never allocates.
 
-    Injections (seen red, then restored green — STATE.md of the op_tiler campaign, 2026-10-05):
+    Injections (seen red, then restored green - STATE.md of the op_tiler campaign, 2026-10-05):
       A. the profiler's peak back to `current_bytes` at a view -> the two figures differ;
       B. the overflow scan counting a view's output -> the view is flagged."""
     from neurobrix.pytorch.prism.profiler import ActivationProfiler

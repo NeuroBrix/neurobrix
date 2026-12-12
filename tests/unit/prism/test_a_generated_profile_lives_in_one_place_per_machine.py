@@ -5,7 +5,7 @@ reached the others).
 
 What this test would do if the code were wrong: a generated name resolved inside the package, the engine writing its
 detection or a measured fact into the package, a stale copy in the package read silently instead of refused, or the
-machine's profiles missing from the listing — RED."""
+machine's profiles missing from the listing - RED."""
 from __future__ import annotations
 
 import pytest

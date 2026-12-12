@@ -4,16 +4,16 @@ routes to from device slots, in both engines, byte for byte the resident computa
 Three parts:
 * the residency POLICY (`core/runtime/expert_residency.py`, no tensor library, no card): one LRU
   over (layer, expert), the call's experts pinned, a call wider than the slots refused by name;
-* the triton engine (CARD REQUIRED — skipped without one): `execute_moe_fused` with the experts on
+* the triton engine (CARD REQUIRED - skipped without one): `execute_moe_fused` with the experts on
   pinned host memory and an `NBXExpertStore` of fewer slots than the call routes to (the grouped
   pass, a prefill) and of more (the direct pass, decode-like reuse), against the same call on
-  resident experts — BYTE equality, since the kernels, launch constants and reduce order are the same;
+  resident experts - BYTE equality, since the kernels, launch constants and reduce order are the same;
 * the compiled engine's store (CARD REQUIRED): every slot it hands out is the host expert's bytes,
   after evictions.
 
 What these tests would do if the code were wrong: a slot handed to the wrong expert, a run cut at
 a block that is not an expert boundary, a copy not ordered before the GEMM that reads it, or an
-LRU that evicts a pinned expert changes the output bytes (red) — the injection test below hands
+LRU that evicts a pinned expert changes the output bytes (red) - the injection test below hands
 the triton store's experts one slot off and asserts the comparison sees it.
 """
 from __future__ import annotations

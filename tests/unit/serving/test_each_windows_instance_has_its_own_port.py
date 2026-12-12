@@ -4,7 +4,7 @@ Now the env names an instance on every platform: on Windows a named instance
 binds port 0, records the port the OS handed it in `<stem>.port`, its clients
 read it there, and `endpoint()` reports it; the default instance keeps the
 fixed port. Tested here by configuring the protocol for `win32` on this
-machine — a loopback TCP bind is the same call on both.
+machine - a loopback TCP bind is the same call on both.
 
 Injection: with `record_bound_port` writing nothing, the first test failed at
 the port file; with `connect_address` returning the fixed port for a named

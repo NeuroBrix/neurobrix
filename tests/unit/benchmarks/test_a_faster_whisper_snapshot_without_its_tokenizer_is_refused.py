@@ -3,7 +3,7 @@
 faster-whisper reads `tokenizer.json` from the model directory; when the file is absent it calls
 `tokenizers.Tokenizer.from_pretrained("openai/whisper-tiny...")`, which takes no local-only switch and fetches the
 tokenizer into the Hugging Face hub cache (faster_whisper 1.2.1, transcribe.py `WhisperModel.__init__`). The two
-drivers that load a vendor faster-whisper model — the speech bench's fwhisper arm and the vendor correctness cell —
+drivers that load a vendor faster-whisper model - the speech bench's fwhisper arm and the vendor correctness cell -
 resolve the snapshot in the snapshots root with local files only, require its tokenizer, and hand faster-whisper
 the directory. Each driver runs here in a child interpreter against a stand-in `faster_whisper` package that records
 what it was asked: no card, no network, no model, no hub cache.

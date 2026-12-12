@@ -1,6 +1,6 @@
 """The PyTorch branch's tiling sizes: every size a compiled or sequential run's memory split is cut by.
 
-One module for the PyTorch branch's planner and its runtime alike — `pytorch/prism` prices with it, the compiled
+One module for the PyTorch branch's planner and its runtime alike - `pytorch/prism` prices with it, the compiled
 TilingEngine (pytorch/core/module/tiling_engine.py), the compiled attention's chunks
 (pytorch/prism/attention_scratch.chunk_plan, run by pytorch/core/runtime/graph/device_attention.py) and the compiled
 paged KV cache's page size (core/module/cache/factory.py) cut with it: the plan and the run read one rule.
@@ -139,7 +139,7 @@ def chunk_frames(frame_bytes: int) -> int:
 
 def tiled_conv2d_bands(IH: int, out_h: int, kh: int, sh: int, dh: int, pad_h: int, tile_factor: int):
     """The bands of Prism's op-level tiled conv (real halo): per band (oh_start, oh_end, in_start, in_end, pad_top,
-    pad_bot, skip) — the output rows, the input rows read (clamped), the image-edge padding added, the band's leading
+    pad_bot, skip) - the output rows, the input rows read (clamped), the image-edge padding added, the band's leading
     conv rows to skip. The halo is rounded up to a whole number of strides (the band's first conv row is an output
     row)."""
     tf = max(1, int(tile_factor))

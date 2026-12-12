@@ -3,8 +3,8 @@
 On 2026-09-10 a campaign ran for six hours under `flightrec run … --log
 validation_outputs/…/rest.log`. That file received its last line on 9 September
 at 04:25, while the per-model `result.json` files filled normally throughout.
-Six hours of narration — which cell started when, which arm failed and why,
-which settings were served — went to the terminal of an ssh session that then
+Six hours of narration - which cell started when, which arm failed and why,
+which settings were served - went to the terminal of an ssh session that then
 died, and nothing on disk carried it.
 
 The cause is not a crash. `--log` was documented as "path to the job's own log
@@ -31,7 +31,7 @@ TOOL = Path(__file__).resolve().parents[3] / "tools" / "flightrec.py"
 def _run(tmp_path: Path, log: Path, *cmd):
     # the repository's fsck verdict for THIS boot, recorded clean in the test's own register: the recorder measures it
     # once per boot (`fsck_verdict`, its own test file test_flightrec_fsck_gate.py), and its records live in the
-    # register since 063a1fa5d — unseeded, every case here ran a whole `git fsck --full` of the repository (minutes)
+    # register since 063a1fa5d - unseeded, every case here ran a whole `git fsck --full` of the repository (minutes)
     rec = tmp_path / "rec"
     rec.mkdir(parents=True, exist_ok=True)
     boot = Path("/proc/sys/kernel/random/boot_id")

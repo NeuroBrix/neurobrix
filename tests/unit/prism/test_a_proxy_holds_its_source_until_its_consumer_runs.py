@@ -4,7 +4,7 @@ The tiling-aware estimate prices the op-level tiling proxies at zero: the
 fused-upsample `FusionUpsampleProxy` (kernels/ops/fused_upsample_conv.py:34-45)
 and the pixel-shuffle broadcast chain (expand -> stride-0 view, clone ->
 `BroadcastClonePyroxy`, view -> pass-through, :131-155). Zero is right for the
-proxy — but the proxy CARRIES its input, and its consumer reads that input's
+proxy - but the proxy CARRIES its input, and its consumer reads that input's
 storage when it runs. The profiler freed the input at its last DIRECT consumer
 (the proxy op itself), so the buffer the runtime still held was not on the bill.
 
@@ -16,13 +16,13 @@ height=3072, width=4096, dtype='float16', vae_scale=32), 'float16', profile=v100
 component_dtypes={'vae': 'float16'})` -> 6144 MB, peak at aten.pixel_shuffle::4).
 The runtime widths (runtime_widths.py) bring it to 12 288 MB: the fused conv::62
 (fp32, its pre-input's width) and the shuffle's output (fp32). The third buffer is
-the pre-shuffle residual the broadcast chain reads — freed by the estimate at the
+the pre-shuffle residual the broadcast chain reads - freed by the estimate at the
 chain's first view. With the proxies holding their source: 15 360 MB, three fp32
 buffers at aten.pixel_shuffle::4.
 
 KNOWN COMPENSATION, stated: in that figure the 3 072 MB residual is carried by
 `aten.unsqueeze::5` (a view the profiler prices as an allocation) while its real
-storage, `aten.add::85`, is priced ZERO — the in-place candidate list aliases that
+storage, `aten.add::85`, is priced ZERO - the in-place candidate list aliases that
 merge add onto `aten.permute::83`, a residual-chain sentinel sized zero. Two
 estimator defects of this graph cancel here; neither is a width question.
 
@@ -33,7 +33,7 @@ branch of the profiler's alias loop disabled -> both synthetic tests red as well
 REBUILT 2026-10-12 (the container builder 4730493, the VAE built at its own 7x10 latent): the same figure and
 peak op on the new graph once the in-place adds and residual chains are sized at the REQUEST, not
 at the DAG's built extents (`PrismSolver._request_shape_of`). SEEN RED with it returning None:
-18 432 MB at aten.add::86 — no in-place add and no chain sentinel reached the 1 GiB thresholds at
+18 432 MB at aten.add::86 - no in-place add and no chain sentinel reached the 1 GiB thresholds at
 224x320, so every merge add was priced as a fresh fp32 buffer.
 
 Run: CUDA_VISIBLE_DEVICES= PYTHONPATH=src python -m pytest -q \

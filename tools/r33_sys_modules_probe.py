@@ -4,14 +4,14 @@ torch is in sys.modules and the FIRST import path that brought it in.
 
 A directory audit and a static import scan are proxies; this asks the process.
 An import hook on `sys.meta_path` records the Python stack at the first request
-for `torch` (before anything is loaded), so the answer names the frame — ours,
-or upstream Triton's — that pulled it, with its file and line.
+for `torch` (before anything is loaded), so the answer names the frame - ours,
+or upstream Triton's - that pulled it, with its file and line.
 
     python tools/r33_sys_modules_probe.py --triton --model TinyLlama-1.1B-Chat-v1.0 \\
         --prompt "The sky is" --max-tokens 8 --output /tmp/x.txt
 Exit code 1 when torch is in sys.modules at the end of a --triton run.
 `--warm` runs the serving engine in-process instead of the CLI (two requests,
-the second warm) — the daemon's proof without a socket.
+the second warm) - the daemon's proof without a socket.
 """
 from __future__ import annotations
 
@@ -63,12 +63,12 @@ def _report():
     torch_mods = sorted(m for m in sys.modules if m == "torch" or m.startswith("torch."))
     print(f"[R33 probe] {len(torch_mods)} torch modules loaded", flush=True)
     if _first["stack"]:
-        print(f"[R33 probe] first import of {_first['name']!r} — the stack that requested it:", flush=True)
+        print(f"[R33 probe] first import of {_first['name']!r} - the stack that requested it:", flush=True)
         frames = [l for l in _first["stack"] if "importlib" not in l and "frozen" not in l]
         for line in frames[-14:]:
             print("    " + line.rstrip().replace("\n", "\n    "), flush=True)
     # The peeling list: every NeuroBrix module LOADED by this run whose source
-    # carries a torch import (AST) — the order in which torch must leave the
+    # carries a torch import (AST) - the order in which torch must leave the
     # triton branch, by directory.
     import ast, collections, importlib.util
     ours = collections.defaultdict(list)
@@ -80,10 +80,10 @@ def _report():
         except Exception:
             continue
         # Three kinds of torch import, three meanings:
-        #   H  at the module head — executed at import: the peel target;
-        #   L  inside a function — executed only if that function runs on
+        #   H  at the module head - executed at import: the peel target;
+        #   L  inside a function - executed only if that function runs on
         #      this branch (the sys.modules verdict above is what counts);
-        #   T  under `if TYPE_CHECKING:` — never executed.
+        #   T  under `if TYPE_CHECKING:` - never executed.
         for node in ast.walk(tree):
             for child in ast.iter_child_nodes(node):
                 child._parent = node
@@ -108,14 +108,14 @@ def _report():
     heads = sum(1 for items in ours.values() for _, k in items if "H" in k)
     total = sum(len(v) for v in ours.values())
     print(f"[R33 probe] {heads} NeuroBrix module(s) loaded by this run import torch at their HEAD "
-          f"({total} carry a torch import of any kind), by package — H head / L function-local / T TYPE_CHECKING:", flush=True)
+          f"({total} carry a torch import of any kind), by package - H head / L function-local / T TYPE_CHECKING:", flush=True)
     for pkg, items in sorted(ours.items(), key=lambda kv: -len(kv[1])):
         print(f"    {pkg}: {sum(1 for _, k in items if 'H' in k)} head, {len(items)} any", flush=True)
         for name, kinds in sorted(items, key=lambda it: ("H" not in it[1], it[0])):
             desc = " ".join(f"{k}{v[:3]}" for k, v in sorted(kinds.items()))
             print(f"        {'H' if 'H' in kinds else ' '} {name} {desc}", flush=True)
     # The import tree: for every torch-importing NeuroBrix module, the chain of
-    # importers back to the entry — the ROOTS are where a peel removes a
+    # importers back to the entry - the ROOTS are where a peel removes a
     # whole subtree (an eager registry import, a shared module's head).
     print("[R33 probe] importer chains (module <- importer file:line), torch-importing modules only:", flush=True)
     roots = collections.Counter()

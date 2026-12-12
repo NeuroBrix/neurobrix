@@ -3,17 +3,17 @@
 Prism emits a device string from `DeviceSpec.brand.to_device_prefix()`:
 `cuda:0` for NVIDIA, `hip:0` for AMD, `xpu:0` for Intel, `mps:0` for Apple.
 `LazySequentialStrategy._execution_device` matched `startswith("cuda")`, so on
-AMD and Apple the plan device was rejected, the executor's device — which
+AMD and Apple the plan device was rejected, the executor's device - which
 keeps the plan's prefix, see `_load_weights_triton`'s `if ':' in
-str(self.device)` branch — was rejected too, and the strategy raised
+str(self.device)` branch - was rejected too, and the strategy raised
 ZERO FALLBACK on a machine that has a GPU. Every model Prism assigned
 lazy_sequential was therefore unreachable on the Triton branch off NVIDIA.
 
 `transfer_tensor` had the same shape: it matched only the literal `cuda:` and
 let every other accelerator fall through to `return tensor`, a silent no-op
 that is indistinguishable from a successful transfer. `to_cuda` is the
-GENERIC accelerator move in this layer — a Tensor reports `_device ==
-'cuda'` on Metal too — so routing the other prefixes into it is the fix, not
+GENERIC accelerator move in this layer - a Tensor reports `_device ==
+'cuda'` on Metal too - so routing the other prefixes into it is the fix, not
 a special case.
 
 Both changes are inert on NVIDIA: `cuda:0` was accepted before and is

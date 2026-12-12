@@ -2,7 +2,7 @@
 
 The tools audit of 2026-09-29 found: the gate read the disk and the commit took the working
 tree as it stood LATER, so a certifier write in between was committed ungated; "never push main"
-was checked once, in `main()`, at start — `checkpoint()` and `run()` pushed whatever branch the
+was checked once, in `main()`, at start - `checkpoint()` and `run()` pushed whatever branch the
 tree was on; "one checkpointer per repository" was written in a skill and enforced nowhere (two
 collided on the index lock); a refused push was retried at every tick, three attempts per
 30-minute window; a `--dir` that does not exist was accepted and committed nothing forever; and

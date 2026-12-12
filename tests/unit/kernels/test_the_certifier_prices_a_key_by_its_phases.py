@@ -1,5 +1,5 @@
 """The certifier prices a key by what it will allocate, phase by phase, and the price is checked
-against measured peaks — never a constant per element.
+against measured peaks - never a constant per element.
 
 Measured 2026-09-28 on the Mac (Apple M4 Pro, unified memory, engine d1996830 / 3af26e8d, one key per
 process, `--out` scratch, `/usr/bin/time -l` peak memory footprint in MiB; the runs, their logs and
@@ -10,7 +10,7 @@ and 2x over on a 1x1 convolution whose bulk is its output. `price_key` computes 
 trace showed: the host draws, the device copies, the fp64 oracle whole or windowed, the readback.
 
 What this file does if the code is wrong: (1) the table test fails on any point outside
-[0.85, 1.65] x measured — with the conv windows shrunk to 1x1 (the injection recorded below) the
+[0.85, 1.65] x measured - with the conv windows shrunk to 1x1 (the injection recorded below) the
 depthwise points predict 0.48 x, 0.66 x and 0.82 x their measured peaks: red, seen;
 (2) the refusal test fails if a key priced over the budget is drawn or is refused without its
 phases and the budget in the message.
@@ -80,7 +80,7 @@ def _check(tuners, lo=0.85, hi=1.65):
 
 def test_the_price_is_within_the_measured_peaks(tuners, as_the_m4_pro):
     # the points were measured on the M4 Pro: priced under ITS profile (its ladder, no matrix unit), not under the one
-    # where the cell runs (on a V100 the volta ladder and unit refused its keys as census defects — red on the rack
+    # where the cell runs (on a V100 the volta ladder and unit refused its keys as census defects - red on the rack
     # until 2026-10-29)
     off = _check(tuners)
     assert not off, "the price left the measured band on:\n  " + "\n  ".join(off)

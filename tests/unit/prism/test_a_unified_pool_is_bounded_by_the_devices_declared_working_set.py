@@ -1,7 +1,7 @@
 """On a unified machine the pool a plan may fill is the device's declared working set, not the installed RAM: the
 system keeps its own share of the RAM, and the device declares what its work may hold (the Mac M4 Pro, 24 576 MB
 installed, 18 186 MB declared). Before: the pool was the installed RAM less the engine's base (24 403 MB), so
-MiniCPM-o-4_5 under triton planned single_gpu at 20 852 MB of host side — over the device's declared 18 186 MB —
+MiniCPM-o-4_5 under triton planned single_gpu at 20 852 MB of host side - over the device's declared 18 186 MB -
 and the execution door refused it at every free reading this machine ever has (the Mac, 2026-10-26 10:41).
 """
 from __future__ import annotations

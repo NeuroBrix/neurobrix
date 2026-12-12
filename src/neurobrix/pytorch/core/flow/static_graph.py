@@ -50,7 +50,7 @@ class StaticGraphHandler(StaticGraphSteps, FlowHandler):
         """Unload component weights and clear memory (skip in serve mode)."""
         if self.ctx.persistent_mode:
             return
-        # Through the engine executor's own brick — the strategy's uninstall FIRST (a zero3 ratchet
+        # Through the engine executor's own brick - the strategy's uninstall FIRST (a zero3 ratchet
         # evicts its resident blocks nowhere else), then the executor's unload. Calling
         # `executor.unload_weights()` here left mochi-1-preview's 18 938 MB of resident transformer
         # blocks under the post-loop VAE on a 32 GB V100 (aten.convolution::27, 2026-10-12).

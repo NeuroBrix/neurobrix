@@ -1,15 +1,15 @@
 """
-Autoregressive Flow Handler — Universal Loop
+Autoregressive Flow Handler - Universal Loop
 
 ZERO SEMANTIC: Executes token-by-token generation from topology.
 ZERO HARDCODE: All configuration from NBX container.
 
 Architecture (Strategy Pattern):
-  AutoregressiveHandler            — universal loop
-    ├── GraphLMSession             — executor + KV cache lifecycle
-    └── GenerationStrategy (ABC)   — text/image differences
-          ├── TextStrategy         — F.linear logits, F.embedding, no CFG
-          └── ImageStrategy        — gen_head logits, gen_embed+aligner, CFG
+  AutoregressiveHandler            - universal loop
+    ├── GraphLMSession             - executor + KV cache lifecycle
+    └── GenerationStrategy (ABC)   - text/image differences
+          ├── TextStrategy         - F.linear logits, F.embedding, no CFG
+          └── ImageStrategy        - gen_head logits, gen_embed+aligner, CFG
 """
 import os
 import torch
@@ -31,15 +31,15 @@ from neurobrix.core.flow.autoregressive import build_generator_config, detect_in
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# GraphLMSession — Executor + KV Cache Lifecycle
+# GraphLMSession - Executor + KV Cache Lifecycle
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def _phase_mem_note() -> str:
     """The allocator baseline at a phase boundary (`NBX_PHASE_TRACE=1`, diagnostic only).
 
     Module-level rather than a closure inside `execute`, because the two stamps that
-    matter most for a STREAMED plan — `flow.session.weights_ensured` and
-    `flow.session.kv_ready` — are raised inside `_create_session`, where that closure
+    matter most for a STREAMED plan - `flow.session.weights_ensured` and
+    `flow.session.kv_ready` - are raised inside `_create_session`, where that closure
     was out of scope. They carried no baseline, so the only reading available before
     the first segment loaded was the one at `flow.session.created`, AFTER both, and
     the residency was a single number with nothing to decompose it into.
@@ -131,7 +131,7 @@ class GraphLMSession:
                          else self.hidden_dim)
                     run_inputs[name] = torch.zeros(
                         b, s, h, dtype=torch.bool, device=stream.device)
-            else:  # deepstack_visual_embeds.N — [0, H] zero-length embeds
+            else:  # deepstack_visual_embeds.N - [0, H] zero-length embeds
                 h = spec_shape[1] if len(spec_shape) == 2 else self.hidden_dim
                 dt = (stream.dtype if torch.is_floating_point(stream)
                       else torch.float16)
@@ -141,13 +141,13 @@ class GraphLMSession:
     def _shape_positions(self, position_ids: torch.Tensor) -> torch.Tensor:
         """Lift [B, S] positions to the graph's declared rank.
 
-        M-RoPE graphs (mrope_section text backbones — the GLM/Qwen-VL/omni
+        M-RoPE graphs (mrope_section text backbones - the GLM/Qwen-VL/omni
         lineage) declare position_ids [3, B, S]: temporal/height/width
         planes. For a pure-text stream the three planes are IDENTICAL to
         the text arange (vendor get_rope_index semantics); multimodal
         stages synthesize modality-specific planes upstream and pass 3-D
         positions directly (this lift is a no-op on already-3-D input).
-        Rank comes from the graph's input spec — data-driven, no
+        Rank comes from the graph's input spec - data-driven, no
         family/model branch (R15).
         """
         if self.position_ids_rank == 3 and position_ids.dim() == 2:
@@ -194,7 +194,7 @@ class GraphLMSession:
     def _prefill_chunks(self, ids: List[int], batch_size: int, start: int, chunk: Optional[int]) -> torch.Tensor:
         """The prefill of positions [start, len(ids)) in chunks (docs/design/prism_kv.md §5bis; R30 mirror of
         triton/session.TritonLMSession._prefill_chunks): `chunk` rows each, the last completed with copies of its last
-        real row whose K/V the next chunk or the decode overwrites — or one chunk of the request's own rows; on a card
+        real row whose K/V the next chunk or the decode overwrites - or one chunk of the request's own rows; on a card
         bounded to its pages (a served session's host spill) each chunk is cut to what the card holds.
         Every chunk attends over the cache's keys gathered as whole pages. Returns the last chunk's real rows."""
         if self.kv_wrapper is None:
@@ -221,7 +221,7 @@ class GraphLMSession:
         s, rows_run = start, 0
         # a card bounded to its pages (a served session's host spill past them, core/state/kv_tier.attach_spill): every
         # whole page already written spills before a chunk, so a chunk at s writes at most the card's pages less the
-        # part of a page the card's positions already fill — cut there, the older pages spilling as the chunks write
+        # part of a page the card's positions already fill - cut there, the older pages spilling as the chunks write
         bound = cache.card_pages * cache.page_tokens if getattr(cache, "host_spill", None) is not None else 0
         while s < total:
             rows = min(rows_planned, bound - (s - cache.spilled) % cache.page_tokens) if bound else rows_planned
@@ -275,7 +275,7 @@ class GraphLMSession:
         """Reset cache → run prefill → switch to decode mode → return hidden_states.
 
         `start` > 0: the cache already holds the request's first `start` positions (a serving session's, matched by
-        ids — core/state/kv_session.py) and only the rest is prefilled. `chunk`: the plan's prefill chunk
+        ids - core/state/kv_session.py) and only the rest is prefilled. `chunk`: the plan's prefill chunk
         (KVCachePlan.prefill_chunk). Either one takes the chunked path; neither keeps the one-pass prefill below."""
         cache = getattr(self.kv_wrapper, "cache", None)
         # a one-pass prompt past a served card's pages (its host spill beyond them) takes the chunked path, cut to them
@@ -388,7 +388,7 @@ class GraphLMSession:
         if self._accumulated_embeds is not None:
             embed_to_add = inputs_embeds if inputs_embeds is not None else self._embed_from_ids(input_ids)
             # The new rows join the accumulated context where it lives
-            # (prefill left it on the table's device) — the mirror of
+            # (prefill left it on the table's device) - the mirror of
             # the ids path below.
             embed_to_add = to_card(embed_to_add, self._accumulated_embeds.device)
             if embed_to_add.shape[0] != self._accumulated_embeds.shape[0]:
@@ -533,7 +533,7 @@ class GraphLMSession:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# GenerationStrategy — Text vs Image Differences
+# GenerationStrategy - Text vs Image Differences
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class GenerationStrategy(ABC):
@@ -566,7 +566,7 @@ class TextStrategy(GenerationStrategy):
     """Strategy for pure text LLM generation (DeepSeek, Llama, etc.).
 
     DATA-DRIVEN: logits computed by running lm_head graph executor.
-    The lm_head graph has symbolic seq_len — accepts any sequence length.
+    The lm_head graph has symbolic seq_len - accepts any sequence length.
     """
 
     def __init__(self, lm_head_executor, session: GraphLMSession):
@@ -601,7 +601,7 @@ class TextStrategy(GenerationStrategy):
 
     def embed_token(self, next_token: torch.Tensor, step_idx: int) -> torch.Tensor:
         # No-op for text: the graph handles embedding internally via aten::embedding.
-        # prepare_decode_input returns (input_ids, None) — token_embed is unused.
+        # prepare_decode_input returns (input_ids, None) - token_embed is unused.
         return next_token
 
     def prepare_decode_input(
@@ -746,7 +746,7 @@ class ImageStrategy(GenerationStrategy):
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# AutoregressiveHandler — Universal Loop
+# AutoregressiveHandler - Universal Loop
 # ═══════════════════════════════════════════════════════════════════════════════
 
 
@@ -877,7 +877,7 @@ class AutoregressiveHandler(FlowHandler):
                     # the matching triton-path dump in
                     # triton/flow/autoregressive.py uses "triton".
                     # Historical value "native" was renamed for vocabulary
-                    # consistency — see project guidelines "Execution Modes".
+                    # consistency - see project guidelines "Execution Modes".
                     # the whole first-token logits too: the identity proof of a prefill class (a row count
                     # keyed by its bucket vs exactly) compares them bit for bit (2026-10-19)
                     _json_dl.dump({"engine": "compiled", "vocab_size": len(flat),
@@ -912,7 +912,7 @@ class AutoregressiveHandler(FlowHandler):
         cache_len = session.kv_wrapper.get_cache_len() if session.kv_wrapper is not None else 0
         if not self.ctx.persistent_mode:
             # R30 mirror of the Triton flow: a non-persistent executor releases its language model through the
-            # strategy's own unload, its install (a lazy plan's pins and ratchet) uninstalled first — never the bare
+            # strategy's own unload, its install (a lazy plan's pins and ratchet) uninstalled first - never the bare
             # weight release that left the strategy holding the previous request's load
             from neurobrix.core.runtime.lm_facts import session_lm_name as _lm_name
             self._unload_component_weights(_lm_name(gen_info, self.ctx.executors))
@@ -927,7 +927,7 @@ class AutoregressiveHandler(FlowHandler):
 
     @session_turn
     def execute(self, kv_session) -> Dict[str, Any]:
-        """Execute autoregressive_generation flow — universal for all models. A serving session's request
+        """Execute autoregressive_generation flow - universal for all models. A serving session's request
         (`ctx.kv_session`, core/state/kv_session.py) that fails leaves the session holding nothing."""
         # ── SETUP ──────────────────────────────────────────
         gen_info = self.ctx.pkg.topology.get("flow", {}).get("generation", {})
@@ -1071,7 +1071,7 @@ class AutoregressiveHandler(FlowHandler):
         }
         has_sdpa = any(op.get("op_type") in sdpa_op_types for op in dag.get("ops", {}).values())
         # NBX_KV_RECOMPUTE=1 (diagnostic, §8): run the O(n) accumulation path
-        # instead of the KV cache — every decode step re-feeds the whole
+        # instead of the KV cache - every decode step re-feeds the whole
         # context, exactly what the op-by-op triton dispatcher does, so a
         # per-pass op dump (NBX_DUMP_TIDS_PASS) has SAME-SHAPE operands on
         # both sides (D-TSEQ-ORPHEUS-STEP110: the KV engines dump [1, 1, …]
@@ -1089,7 +1089,7 @@ class AutoregressiveHandler(FlowHandler):
         kv_wrapper = kv_session.held(executor) if kv_session is not None else None
         # A served session takes the executor's ONE served cache (R30 mirror of triton/flow/autoregressive.py's
         # executor-scoped cache): the conversation it held before is parked in the KV host tier first, when one
-        # serves, then the cache is reset — so a conversation that left the cache can come back from the host (a
+        # serves, then the cache is reset - so a conversation that left the cache can come back from the host (a
         # new cache per session parked nothing: the reference GPU host's device cell, 2026-11-10 11:41).
         served = executor.__dict__.get("_kv_served_wrapper") if kv_session is not None else None
         if kv_wrapper is None and served is not None:
@@ -1126,7 +1126,7 @@ class AutoregressiveHandler(FlowHandler):
         graph_inputs = [tid.replace('input::', '') for tid in input_ids_list if tid.startswith('input::')]
         uses_embeds = 'inputs_embeds' in graph_inputs
         # position_ids rank from the graph's input spec: M-RoPE text
-        # backbones declare [3, B, S] (temporal/height/width planes) —
+        # backbones declare [3, B, S] (temporal/height/width planes) -
         # the session lifts its 2-D text positions to that rank
         # (GraphLMSession._shape_positions). Data-driven, R15.
         _pos_shape = dag.get('tensors', {}).get('input::position_ids', {}).get('shape')
@@ -1134,7 +1134,7 @@ class AutoregressiveHandler(FlowHandler):
         # DeepStack-lineage visual inputs (Qwen3-VL/omni): declared build
         # shapes for visual_pos_masks / deepstack_visual_embeds.N so a
         # pure-text request feeds empty stubs (GraphLMSession._add_visual_
-        # stubs). Empty dict for every other graph — zero blast radius.
+        # stubs). Empty dict for every other graph - zero blast radius.
         visual_stub_specs = {
             tid[len('input::'):]: (spec or {}).get('shape')
             for tid, spec in dag.get('tensors', {}).items()
@@ -1145,7 +1145,7 @@ class AutoregressiveHandler(FlowHandler):
         # VQ-image autoregressive paths (Janus pattern) need absolute position_ids
         # regardless of which family they're packaged under (legacy "image",
         # current "multimodal"). Detection is data-driven via the topology's
-        # flow.generation.type — INT arange detection is a defensive fallback
+        # flow.generation.type - INT arange detection is a defensive fallback
         # for models without that field.
         if self.ctx.pkg.manifest.get("family") is None:
             raise RuntimeError("ZERO FALLBACK: 'family' missing from manifest.json. Reimport the model.")
@@ -1175,14 +1175,14 @@ class AutoregressiveHandler(FlowHandler):
         graph_path = Path(self.ctx.pkg.cache_path) / "components" / lm_name / "graph.json"
         # The session reads the graph's input table (names, position_ids
         # rank, visual stubs, sdpa presence) from the executor's OWN parsed
-        # DAG once it exists — never from the file again. The 244 MB
+        # DAG once it exists - never from the file again. The 244 MB
         # graph.json of a 30B MoE parses in 4 s on the NFS runtime cache;
         # re-parsed per request it was 8.3 s of the 44.7 s serve TTFT at
         # 8.3k context (2026-09-03 reconciliation, xlong int4 row).
         dag = session_dag(self.ctx.executors.get(lm_name), graph_path, lm_name)
         executor = self._resolve_or_create_executor(lm_name, dag)
         lm_config = lm_config_of(self.ctx.pkg.defaults, self.ctx.pkg.topology, lm_name)
-        # MoE config — values MUST come from lm_config (built by the build toolchain from model_registry.yml)
+        # MoE config - values MUST come from lm_config (built by the build toolchain from model_registry.yml)
         num_experts = lm_config.get("num_experts")
         if num_experts is not None and num_experts > 1:
             norm_topk = lm_config.get("norm_topk_prob")
@@ -1190,8 +1190,8 @@ class AutoregressiveHandler(FlowHandler):
                 raise RuntimeError("ZERO FALLBACK: norm_topk_prob missing from lm_config for MoE model.\nAdd to the build toolchain's model_registry.yml: moe.norm_topk_prob")
             executor.set_moe_config(norm_topk_prob=norm_topk)
         # The MoE is declared first: the load reads the graph that runs (a plan mapping the routed experts from
-        # their files reads them off the FUSED graph — core/runtime/expert_files.expert_loader_keys).
-        # Ensure weights loaded (serve TTFT reconciliation stamps — R30
+        # their files reads them off the FUSED graph - core/runtime/expert_files.expert_loader_keys).
+        # Ensure weights loaded (serve TTFT reconciliation stamps - R30
         # mirror of the triton _create_session: weights_ensured / kv_ready)
         self._ensure_weights_loaded(lm_name)
         _phase_mark("flow.session.weights_ensured", None, _phase_mem_note)
@@ -1231,10 +1231,10 @@ class AutoregressiveHandler(FlowHandler):
         if gen_type == "autoregressive_text":
             # DATA-DRIVEN: the head component name comes from the topology's
             # generation info (wrapper-nested models name it e.g.
-            # "thinker.lm_head" — Qwen3-Omni understanding branch); default
+            # "thinker.lm_head" - Qwen3-Omni understanding branch); default
             # "lm_head" for the classic LLM layout. R30: the triton mirror
             # (triton/flow/autoregressive.py _create_strategy) already reads
-            # head_component — this was the asymmetric side.
+            # head_component - this was the asymmetric side.
             head_name = gen_info.get("head_component", "lm_head")
             if head_name not in self.ctx.pkg.topology.get("components", {}):
                 raise RuntimeError(
@@ -1247,11 +1247,11 @@ class AutoregressiveHandler(FlowHandler):
                 raise RuntimeError(
                     f"ZERO FALLBACK: head executor '{head_name}' not created.")
 
-            # Propagate persistent mode — lm_head must survive cleanup between requests
+            # Propagate persistent mode - lm_head must survive cleanup between requests
             if self.ctx.persistent_mode and hasattr(lm_head_executor, '_persistent'):
                 lm_head_executor._persistent = True
 
-            # lm_head is a trivial Linear (4 ops). Disable AMP — logits are
+            # lm_head is a trivial Linear (4 ops). Disable AMP - logits are
             # scores, not activations. fp32 upcast would allocate vocab_size×hidden
             # (800MB+) for no quality benefit and cause OOM on memory-tight GPUs.
             # Prism prices the head by this line (FlowBindings.head_runs_without_amp): change both or neither.
@@ -1278,7 +1278,7 @@ class AutoregressiveHandler(FlowHandler):
                 missing = [n for n, e in [(head_name, head_executor), (embed_name, embed_executor), (aligner_name, aligner_executor)] if e is None]
                 raise RuntimeError(f"ZERO FALLBACK: Missing VQ executors: {missing}")
 
-            # CFG weight — MUST come from defaults (set by the build toolchain from model_registry.yml)
+            # CFG weight - MUST come from defaults (set by the build toolchain from model_registry.yml)
             cli_cfg = self.ctx.variable_resolver.get("global.guidance_scale", default=None)
             if cli_cfg is not None:
                 cfg_weight = float(cli_cfg)
@@ -1318,7 +1318,7 @@ class AutoregressiveHandler(FlowHandler):
         from neurobrix.pytorch.core.module.text.processor import TextProcessor
 
         # Priority 0: Pre-tokenized input (from serving chat path).
-        # Token IDs already include chat template + special tokens — no re-tokenization.
+        # Token IDs already include chat template + special tokens - no re-tokenization.
         pre_tokenized = self.ctx.variable_resolver.get("global.input_token_ids", default=None)
         if pre_tokenized is not None:
             if isinstance(pre_tokenized, list):
@@ -1329,7 +1329,7 @@ class AutoregressiveHandler(FlowHandler):
                 input_ids = input_ids.unsqueeze(0)
             if input_ids.numel() == 0:
                 raise RuntimeError(
-                    "ZERO FALLBACK: 'global.input_token_ids' is empty — "
+                    "ZERO FALLBACK: 'global.input_token_ids' is empty - "
                     "a zero-length prefill is never valid.")
             return input_ids
 

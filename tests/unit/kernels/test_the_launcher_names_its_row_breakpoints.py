@@ -1,4 +1,4 @@
-"""`launch_keys.row_breakpoints`: the row counts at which a GEMM's launch class changes on the bound profile — the
+"""`launch_keys.row_breakpoints`: the row counts at which a GEMM's launch class changes on the bound profile - the
 GEMV bound (M <= 4, no key), every M bucket (exact below the matrix unit's smallest tile, then the ladder's steps) and
 the matrix unit's take-over (no key from there on). The derived census bands a prompt-length extent by them: a
 bisection over the whole extent took the empty key set at both ends (M <= 4 and M >= 64) for ONE class and missed every

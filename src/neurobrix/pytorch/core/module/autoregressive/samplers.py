@@ -394,7 +394,7 @@ def sample_top_p(logits: torch.Tensor, p: float, temperature: float = 1.0) -> to
 
 def sample_next_id(sampler: CombinedSampler, logits: torch.Tensor, context_ids) -> int:
     """One token id from a decode step's logits ([1, S, V] or [1, V]) through `sampler`; the repetition penalty reads
-    `context_ids` (the ids the flow holds: generated ones for an embedding-fed decode). The row is copied first — the
+    `context_ids` (the ids the flow holds: generated ones for an embedding-fed decode). The row is copied first - the
     penalty scales in place and the logits stay the model's."""
     row = (logits[:, -1, :] if logits.dim() == 3 else logits).clone()
     ids = torch.tensor([list(context_ids)], device=row.device) if context_ids else None

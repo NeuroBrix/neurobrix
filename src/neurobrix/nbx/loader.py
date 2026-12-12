@@ -54,7 +54,7 @@ class FastNBXLoader:
         data = loader.load_all()
     """
 
-    def __init__(self, nbx_path: Path, device: str = "cpu"):  # Default CPU — Prism always provides actual device
+    def __init__(self, nbx_path: Path, device: str = "cpu"):  # Default CPU - Prism always provides actual device
         """
         Initialize fast loader.
 

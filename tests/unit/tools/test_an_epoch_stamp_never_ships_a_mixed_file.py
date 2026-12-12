@@ -162,7 +162,7 @@ def test_a_stop_during_the_replacement_loses_no_failed_key_and_truncates_nothing
 
 def test_the_proofs_of_other_generators_that_leave_are_counted_and_listed(tmp_path):
     """qa 1227-4: the re-prove runs under one generator; a shipped head also proven under another (`also_proven`)
-    loses that proof with the replacement — counted in the table, listed by generator, never dropped silently."""
+    loses that proof with the replacement - counted in the table, listed by generator, never dropped silently."""
     other = {**_proof(), "backend": {"triton": "3.7.0", "name": "cuda"}}
     shipped = _write(tmp_path / "shipped", {K1: {"config": _cfg(1), "proof": _proof(), "also_proven": [other]}})
     _write(tmp_path / "draft", {K1: {"config": _cfg(1), "proof": _proof(C.BITS_EPOCH)}})
@@ -176,7 +176,7 @@ def test_the_proofs_of_other_generators_that_leave_are_counted_and_listed(tmp_pa
 
 
 def test_a_shipped_certification_already_at_the_epoch_is_not_lost_by_the_replacement(tmp_path):
-    """qa 1227-6: the check runs both ways — a shipped certification not owed (already of the library's epoch) that
+    """qa 1227-6: the check runs both ways - a shipped certification not owed (already of the library's epoch) that
     the draft does not hold keeps the file from being replaced; the draft holding it as shipped lets it through."""
     K3 = C.key_repr((3, "fp32"))
     at_epoch = {"config": _cfg(3), "proof": _proof(C.BITS_EPOCH, n=3)}

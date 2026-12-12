@@ -7,7 +7,7 @@ digit, so "2017" vanished from the speech with nothing said; "NeuroBrix" came ou
 (the letter-to-sound fallback).
 
 What this test does if the code is wrong: a case below is said otherwise than written, a number disappears, a brand
-word or an acronym falls to the letter-to-sound guess, or an unspeakable character passes silently — red.
+word or an acronym falls to the letter-to-sound guess, or an unspeakable character passes silently - red.
 
 Run: python -m pytest tests/unit/audio/test_the_voice_says_every_number_and_name_it_is_given.py
 """
@@ -88,3 +88,12 @@ def test_a_year_reaches_the_phonemes():
     lex = _lexicon()
     ipa = G2P(lex).convert(verbalize("Founded in 2017.", lex))
     assert lex["twenty"] in ipa and lex["seventeen"] in ipa
+
+
+def test_a_prompt_with_an_em_dash_is_speakable():
+    """The em dash is INPUT the voice accepts as a pause: a prompt that holds it is not refused by name.
+
+    What this test does if the code is wrong: the character leaves PUNCTUATION, `unspeakable` returns it and the
+    voice raises on any user or model text that holds an em dash - red."""
+    assert unspeakable("Wait, \u2014 what?") == []
+    assert "\u2014" in __import__("neurobrix.core.module.audio.text_normalize", fromlist=["PUNCTUATION"]).PUNCTUATION

@@ -3,11 +3,11 @@
 
 A container is symbolic when every variable dim is an expression of the request's symbols. A
 dim the builder froze, or bound to the wrong symbol, still agrees with its neighbours at the
-build values — that is how it passed the build — and disagrees at any other request. The
+build values - that is how it passed the build - and disagrees at any other request. The
 regression matrix met one on 2026-09-26: the Wan VAE encoder's mid-block attention reshapes
 (b, c, t, h, w) -> (b*t, c, h, w); built with one latent frame and batch 1, the view bound its
 dim 0 to the batch symbol and folded the time expression into the channel dim (T'*384), while the
-norm's expand kept a literal 384 — `aten.div::62` broadcasts 384 with 384 at the build and 7296
+norm's expand kept a literal 384 - `aten.div::62` broadcasts 384 with 384 at the build and 7296
 with 384 at 352x832.
 
 For every op with two or more tensor inputs whose op type broadcasts, each input's
@@ -85,7 +85,7 @@ def scan_graph(graph: dict):
     built = {k: int(v["trace_value"]) for k, v in symbols.items()}
     # One request dimension moved at a time (3x its build value), so each break names what it
     # follows: a dim that breaks when the BATCH moves is not the defect of one that breaks when the
-    # length does. Symbols sharing a NAME move together — two `seq_len` symbols are one request
+    # length does. Symbols sharing a NAME move together - two `seq_len` symbols are one request
     # length measured twice, and moving one alone asks for a request no one can make.
     groups: dict = {}
     for k, v in symbols.items():

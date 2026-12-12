@@ -8,18 +8,18 @@ branch merges landed six minutes into its second cell, and every later cell
 would have measured a different tree from the first. Fourteen cells of card time
 were stopped rather than spent.
 
-The rule was already written — `docs/reference/workshop-layout.md`, that same
+The rule was already written - `docs/reference/workshop-layout.md`, that same
 afternoon: *a battery runs from a FROZEN worktree*. A written rule was not
 enough. This is the door.
 
 Three things are refused at entry, before a second of card is spent:
 
-  * no `--src` at all — the campaign would measure whatever the repository
+  * no `--src` at all - the campaign would measure whatever the repository
     happens to be at each moment;
-  * a `--src` inside the live repository — the same tree under another name;
+  * a `--src` inside the live repository - the same tree under another name;
   * a `--src` whose worktree is missing the ignored pointers a measurement
     depends on. A fresh checkout has no `.nbx_registry`, and
-    Prism's registry flags then read False there — two GPU hours were lost to
+    Prism's registry flags then read False there - two GPU hours were lost to
     exactly that on 2026-09-05, and the answer was the change, not the tree.
 
 Run: PYTHONPATH=src python -m pytest tests/unit/tools/test_campaign_refuses_a_live_tree.py
@@ -106,7 +106,7 @@ def test_a_tree_gate_names_a_frozen_worktree_per_arm_and_is_admitted(tmp_path):
     It WAS refused on 2026-09-11, by the door written the day before: the door
     knew exactly one way of naming a frozen tree. The cost of a door that
     refuses correct usage is that the next person adds `--src` beside `--trees`
-    to get past it — which is the shape of every bypass this rule prevents.
+    to get past it - which is the shape of every bypass this rule prevents.
     """
     with the_workshop_configuration():
         from precision_zoo_campaign import frozen_trees_refusal

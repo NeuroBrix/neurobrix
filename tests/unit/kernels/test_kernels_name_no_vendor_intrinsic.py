@@ -11,8 +11,8 @@ Measured on triton-ext, 2026-09-17, with bare kernels containing no engine code
     tl.extra.cuda.libdevice.pow   FAILED   PassManager::run failed
     portable exp/log/sign         COMPILED max rel err 2.522e-07
 
-Kokoro-82M walked into this four times in a row — aten.pow, aten.round,
-aten.angle, each a different intrinsic — and could not run at all until every
+Kokoro-82M walked into this four times in a row - aten.pow, aten.round,
+aten.angle, each a different intrinsic - and could not run at all until every
 one was replaced. Triton 3.8.0 exposes no portable `pow`, `round`, `rint`,
 `nearbyint` or `atan2`, so the semantics are built in our kernels and checked
 against numpy.

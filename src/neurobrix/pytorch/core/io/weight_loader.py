@@ -59,11 +59,11 @@ from neurobrix.core.workspace import (
 #: io.pinned_uploads_in_flight): the pinned host bytes of a load are bounded by workers x this.
 PINNED_IN_FLIGHT = _pinned_in_flight()
 
-# Centralized dtype conversion — single source of truth
+# Centralized dtype conversion - single source of truth
 from neurobrix.core.device_utils import device_sync
 from neurobrix.pytorch.core.runtime.torch_allocator import require_compiled_torch
 from neurobrix.pytorch.core.dtype.converter import safe_dtype_convert
-# The absent-weight rule and the safetensors header reader: the container layer's, torch-free —
+# The absent-weight rule and the safetensors header reader: the container layer's, torch-free -
 # one rule and one message for both engines and the validator (R30).
 from neurobrix.nbx.weight_presence import (
     AbsentWeightError, absent_weights, refuse_absent_weights, read_safetensors_header,
@@ -139,7 +139,7 @@ class WeightLoader:
     def open(self) -> None:
         """Open the .nbx container (ZIP file or extracted directory)."""
         if self.nbx_path.is_dir():
-            # Extracted cache directory — no ZIP needed
+            # Extracted cache directory - no ZIP needed
             self._zip = None
             self._cache_path = self.nbx_path
             self.use_cache = True
@@ -299,7 +299,7 @@ class WeightLoader:
             # presence is then unverifiable. Refused by name (was a warning and None).
             raise AbsentWeightError(
                 f"component '{component_name}': its weights index {index_path} in "
-                f"{self.nbx_path} cannot be read ({e}) — refused: without it no weight can "
+                f"{self.nbx_path} cannot be read ({e}) - refused: without it no weight can "
                 f"be verified present.") from e
 
     def _shard_header(self, rel_path: str):
@@ -344,7 +344,7 @@ class WeightLoader:
         return self.nbx_path
 
     def _weights_prefix(self, component_name: str) -> str:
-        """The container directory holding this component's shards — where they are, else
+        """The container directory holding this component's shards - where they are, else
         where the index's shards are expected (`components/<c>/weights/`)."""
         found = self._find_weight_files(component_name)
         if found:
@@ -364,14 +364,14 @@ class WeightLoader:
             if files:
                 raise AbsentWeightError(
                     f"component '{component_name}': {len(files)} weight file(s) in "
-                    f"{self.nbx_path} (e.g. {files[0]}) but no weights_index.json — refused: "
+                    f"{self.nbx_path} (e.g. {files[0]}) but no weights_index.json - refused: "
                     f"without the index no weight the graph binds can be verified present.")
             return None
         tensors = index.get("tensors")
         if not isinstance(tensors, dict):
             raise AbsentWeightError(
                 f"component '{component_name}': its weights index in {self.nbx_path} carries "
-                f"no `tensors` table — refused: without it no weight can be verified present.")
+                f"no `tensors` table - refused: without it no weight can be verified present.")
         prefix = self._weights_prefix(component_name)
         refuse_absent_weights(
             component_name, self._where(prefix),
@@ -401,7 +401,7 @@ class WeightLoader:
     # A component's neurotax_map.json (the neurotaxe's rule 2) is a RECORD of where each key came
     # from, never read by the engine: weights are bound by the container's keys alone. The loaders
     # below used to add every source name of that map as an alias of its tensor ("graph.json uses
-    # HF names in parent_module" — no longer true, the graphs carry the parser's names); no
+    # HF names in parent_module" - no longer true, the graphs carry the parser's names); no
     # container carried a map before 2026-10-04, and with them that would have put the keys of the
     # partial vocabulary back beside the complete ones.
     def load_component(
@@ -412,7 +412,7 @@ class WeightLoader:
         only: Optional[Set[str]] = None,
     ) -> Dict[str, torch.Tensor]:
         """
-        Load the weights of a component to a single device — every weight in
+        Load the weights of a component to a single device - every weight in
         the shards, or, with `only`, exactly the named keys.
 
         ARCHITECTURE:
@@ -574,7 +574,7 @@ class WeightLoader:
         # Collect unique devices + determine default device for non-block weights
         devices = set(shard_map.values())
         if not devices:
-            raise RuntimeError("ZERO FALLBACK: shard_map has no devices — Prism allocation missing")
+            raise RuntimeError("ZERO FALLBACK: shard_map has no devices - Prism allocation missing")
         default_device = sorted(devices)[0]
 
         # ── Phase 1: Pre-read metadata to classify files ──
@@ -724,7 +724,7 @@ class WeightLoader:
 
         # Pre-flight over the WHOLE index (`only` aside): Prism builds a file-path map from
         # the shards it found on disk, so a shard the index names and the disk lacks is
-        # simply not in the map — loading "only the files in the map" would skip it in silence.
+        # simply not in the map - loading "only the files in the map" would skip it in silence.
         index_tensors = self._verify_weights_present(component_name, only)
 
         # === FGP MODE: Detect key-pattern shard_map ===
@@ -938,11 +938,11 @@ class WeightLoader:
         if not HAS_SAFETENSORS or safetensors_load_file is None:
             raise ImportError("safetensors library is required")
 
-        # One tensor at a time: read, converted, pinned, uploaded, dropped — the host holds the tensors in
+        # One tensor at a time: read, converted, pinned, uploaded, dropped - the host holds the tensors in
         # flight, not the shard. Reading the whole shard, then converting it into a second dict, then
         # pinning it into a third held three copies of every shard the workers had open: deepseek-moe
         # layer_streaming peaked at 75-87 GB of RSS against 62 GB priced (2026-10-10). Each tensor is held
-        # in the dtype `held_dtype` names — the one `_convert_weights_dtype` applies.
+        # in the dtype `held_dtype` names - the one `_convert_weights_dtype` applies.
         from safetensors import safe_open
         only = getattr(self, "_only", None)
         weights: Dict[str, torch.Tensor] = {}
@@ -969,7 +969,7 @@ class WeightLoader:
                         ev.record()                                         # there and the event ordered nothing
                     in_flight.append(ev)
                 elif device != "cpu":
-                    # MPS/XPU: direct .to() transfer (no pinned DMA — unified memory)
+                    # MPS/XPU: direct .to() transfer (no pinned DMA - unified memory)
                     t = t.to(device)
                 weights[k] = t
 
@@ -1000,7 +1000,7 @@ class WeightLoader:
                 pinned = tensor.pin_memory()
                 result[name] = pinned.to(device, non_blocking=True)
 
-        # NOTE: No synchronize here — caller handles batch sync after all shards loaded.
+        # NOTE: No synchronize here - caller handles batch sync after all shards loaded.
         # Per-shard sync was the main bottleneck (prevented overlapped transfers).
         return result
 
@@ -1082,7 +1082,7 @@ class WeightLoader:
         Every weight in the dtype `held_dtype` names under the placement dtype `dtype`
         (bfloat16 → float16 with safe clamping, `safe_dtype_convert`).
 
-        Decided per TENSOR. A shard-wide shortcut stood here — no tensor of a shard converted when its
+        Decided per TENSOR. A shard-wide shortcut stood here - no tensor of a shard converted when its
         FIRST floating tensor already had `dtype`. Shards mixing fp32 and bf16 exist (Wan2.1-VACE's
         transformer and openaudio's codec start with an fp32 tensor): under an fp32 plan (a host
         placement) their bf16 weights stayed bf16, while Prism priced and the expert-file views held
@@ -1098,7 +1098,7 @@ class WeightLoader:
     @staticmethod
     def held_dtype(stored: torch.dtype, dtype: torch.dtype) -> torch.dtype:
         """The dtype this loader holds a weight stored as `stored` in, under the placement dtype
-        `dtype` — `core/dtype/config.compiled_weight_dtype`, the rule Prism's width pass and the
+        `dtype` - `core/dtype/config.compiled_weight_dtype`, the rule Prism's width pass and the
         expert-file views read: every floating weight at `dtype`, every other as stored."""
         from neurobrix.core.dtype.config import compiled_weight_dtype
         name = str(stored).replace("torch.", "")

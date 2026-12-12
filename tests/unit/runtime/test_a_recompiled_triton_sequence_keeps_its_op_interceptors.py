@@ -1,5 +1,5 @@
 """A Triton sequence compiled again (a served model's weights reloaded between requests) is bound EVERY per-op_uid
-interceptor its executor holds, as the compiled sequence's rebuild is — not only the ones still pending. It kept only
+interceptor its executor holds, as the compiled sequence's rebuild is - not only the ones still pending. It kept only
 the pending ones: the decoder's KV interceptor, registered while the first sequence existed, was lost, and
 Ming-Lite-Omni served by Triton prefilled request 2 into no cache and decoded garbage ("AADADA", 2026-11-13)."""
 from neurobrix.core.runtime.graph_executor import GraphExecutor

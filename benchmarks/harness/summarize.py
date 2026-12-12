@@ -4,8 +4,8 @@ Reads benchmarks/results/<date>/*.json cell artifacts (written by
 run_bench.py) and emits SUMMARY.md in the same directory:
 
 1. **Capability spotlight first** (supervisor doctrine, 2026-08-08):
-   every DNR cell — a competitor that cannot run the row's model on
-   this rig at its documented best — is listed with its evidence,
+   every DNR cell - a competitor that cannot run the row's model on
+   this rig at its documented best - is listed with its evidence,
    next to NeuroBrix's own status on the same row. "They cannot run
    model X on V100; we do" is the headline axis; speed follows.
 2. One table per (row, config) with the per-column headline metric:
@@ -34,7 +34,7 @@ def _median(vals):
 
 
 def _fmt(v, nd=2, suffix=""):
-    return "—" if v is None else f"{v:.{nd}f}{suffix}"
+    return "-" if v is None else f"{v:.{nd}f}{suffix}"
 
 
 def headline(artifact: dict, metric_class: str) -> str:
@@ -90,7 +90,7 @@ def main() -> int:
         cfg = a.get("config", "pinned")
         cells.setdefault((a["row"], cfg), {})[a["column"]] = a
 
-    lines = [f"# Benchmark matrix — {args.date}", ""]
+    lines = [f"# Benchmark matrix - {args.date}", ""]
 
     # ── 1. Capability spotlight (DNR cells lead) ──
     dnr_lines = []
@@ -103,7 +103,7 @@ def main() -> int:
             us = (f"NeuroBrix RUNS it ({', '.join(sorted(nbx_ok))})"
                   if nbx_ok else "NeuroBrix columns pending")
             dnr_lines.append(
-                f"- **{row_id}** [{cfg}] — `{col}` **cannot run it on "
+                f"- **{row_id}** [{cfg}] - `{col}` **cannot run it on "
                 f"this rig**: {a.get('evidence', a.get('error', ''))} "
                 f"→ {us}.")
     if dnr_lines:
@@ -115,16 +115,16 @@ def main() -> int:
     # ── 2. Per-row metric tables ──
     for (row_id, cfg), cols in sorted(cells.items()):
         mclass = rows_cfg.get(row_id, {}).get("metric_class", "tokens")
-        lines += [f"## {row_id} — config: {cfg}", "",
+        lines += [f"## {row_id} - config: {cfg}", "",
                   "| column | result |", "|---|---|"]
         for col, a in sorted(cols.items()):
             st = a.get("status")
             if st == "ok":
                 cell = headline(a, mclass)
             elif st == "dnr":
-                cell = f"**DNR** — {a.get('evidence', '')[:160]}"
+                cell = f"**DNR** - {a.get('evidence', '')[:160]}"
             else:
-                cell = f"error — `{str(a.get('error', ''))[:120]}`"
+                cell = f"error - `{str(a.get('error', ''))[:120]}`"
             lines.append(f"| {col} | {cell} |")
         lines.append("")
 

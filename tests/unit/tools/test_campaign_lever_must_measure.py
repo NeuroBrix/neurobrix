@@ -1,7 +1,7 @@
-"""A cell whose sweep arm swept nothing has not measured — it refuses.
+"""A cell whose sweep arm swept nothing has not measured - it refuses.
 
 On 2026-09-10 the re-anchored proof's first cell, `deepseek-moe-16b-chat`,
-produced `speedup: 1.0288` — A 34,34 s against B 33,38 s — and sat in the table
+produced `speedup: 1.0288` - A 34,34 s against B 33,38 s - and sat in the table
 as if it meant something. Its control arm had swept **zero** keys: it took all
 eight from the replay cache its own first repetition had written, and paid none
 of the cost it exists to pay. The cell compared "certified" to "certified", and
@@ -84,7 +84,7 @@ def test_a_cell_with_no_lever_is_not_judged():
 
 def test_an_arm_with_no_telemetry_is_not_judged():
     """A run that never reached the autotune recap (a crash, an unsupported
-    path) is a failure the gate already reports — not a vacuous measurement."""
+    path) is a failure the gate already reports - not a vacuous measurement."""
     m = _tool()
     assert m.vacuous_lever_reason({
         "lever": "NBX_AUTOTUNE_CERTIFIED",

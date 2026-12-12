@@ -3,7 +3,7 @@
 The export health check reads bytes off the mount and refuses under a floor. Two
 ways the CLIENT can answer a question about the SERVER, and both were live:
 
-* O_DIRECT bypasses the page cache, which is the point — but an export may refuse
+* O_DIRECT bypasses the page cache, which is the point - but an export may refuse
   it, and a check that silently falls back measures the client's memory. The
   symptom observed on 2026-09-12 was 601 MB/s over NFS, which this link does not
   produce for a cold read.

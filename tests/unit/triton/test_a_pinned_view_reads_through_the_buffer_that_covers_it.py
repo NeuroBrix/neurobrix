@@ -4,12 +4,12 @@
 the allocation's buffer address plus the offset. The defect below is what the test keeps shut.)
 
 The pinned wraps were kept under their base address alone. A base names two different extents: a pool segment (what
-the allocator's `containing()` answers for an address that is not a block's own base — a view inside a block) and the
+the allocator's `containing()` answers for an address that is not a block's own base - a view inside a block) and the
 segment's FIRST BLOCK, registered at the same address. With the first block pinned (its wrap as long as the block), a
 view inside ANOTHER block of that segment resolved to the same key, found the short wrap, and `pinned_gpu_address`
 answered an address past that buffer's end: wrong bytes, nothing raised. Found 2026-11-11 on the Triton expert store
 (its slots are views of one arena): after nine resident mixture-of-experts runs in the process, the arena landed in a
-segment whose first block — a 4 096-byte expert of an earlier run, pinned by a cached pointer table — was still
+segment whose first block - a 4 096-byte expert of an earlier run, pinned by a cached pointer table - was still
 pinned, and every row of the store's result was wrong (a slot 47 616 bytes into a 4 096-byte wrap).
 
 What these tests would do if the code were wrong: the first reads the view's bytes back wrong; the second lets an
@@ -55,7 +55,7 @@ FAR = 1 << 16                  # well past the first block's own pages (16 KiB p
 
 def _a_pinned_first_block_and_a_far_block_of_its_segment(drv):
     """(first, block, scopes, kept): `first` is a small block lying AT its segment's base, PINNED as soon as it is
-    met — its wrap is made before the far block exists, as an earlier run's cached table does — and `block` another
+    met - its wrap is made before the far block exists, as an earlier run's cached table does - and `block` another
     block of the same segment at least FAR bytes in. Small tensors are allocated (and kept alive) until the pool
     opens a segment and carves both."""
     kept, firsts, scopes = [], {}, []

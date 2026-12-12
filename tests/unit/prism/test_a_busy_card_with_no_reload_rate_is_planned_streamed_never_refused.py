@@ -1,5 +1,5 @@
-"""A card another program holds most of is planned on the memory free now — streamed, slower, through the slow-plan
-consent — and never refused because a measure could not be taken there (the owner: no card is ever refused, slow is
+"""A card another program holds most of is planned on the memory free now - streamed, slower, through the slow-plan
+consent - and never refused because a measure could not be taken there (the owner: no card is ever refused, slow is
 acceptable). Before: Sana on a V100-16GB another process held 11 868 MB of; the plan of the card's facts did not fit the
 3 972 MB free, the busy re-plan priced a streamed plan, owed the reload rate, probed a 4.9 GB component in a child that
 died out of memory, and the launch was refused as "no plan fits it either". The door's refusal said "the device's free
@@ -28,7 +28,7 @@ NBX_OOM = "RuntimeError: GPU malloc failed: out of memory" + " noise" * 80
 def _busy_card_solver(branch, monkeypatch, tmp_path, *, rate_known=False):
     """A V100-16GB whose plan of the facts is streamed (only `layer_streaming` offered, its window half the card it is
     sized on), 3 972 MB free now, a generated profile owing its BF16 reload rate, and a reload child that dies out of
-    memory on every component (the branch's own allocator refusal) — `rate_known`: the profile states the rate."""
+    memory on every component (the branch's own allocator refusal) - `rate_known`: the profile states the rate."""
     P = f"neurobrix.{branch}.prism"
     mod = importlib.import_module(f"{P}.solver")
     A = importlib.import_module(f"{P}.autodetect")

@@ -1,11 +1,11 @@
 """Under the Triton engine every plan computes on the card; when none fits the memory free there, the CPU plan is the
 PyTorch engine's. The switch is the user's, decided at the command's door, never inside a branch and never silently:
 
-  * the engine FORCED by `--triton`: the named refusal stands — one message, never a traceback (even under -vv), exit 1;
+  * the engine FORCED by `--triton`: the named refusal stands - one message, never a traceback (even under -vv), exit 1;
     its text gives the card's figures (what the plan needs against what is free) and names `--compiled`, never "This
     model cannot run on this machine" (it runs, under the PyTorch engine);
   * the DEFAULT engine (no engine flag): the slow-plan consent is asked for the PyTorch engine's CPU plan, naming the
-    engine and the estimate — exit 75 without it; with it (`--accept-slow`, or yes at the prompt) the command starts
+    engine and the estimate - exit 75 without it; with it (`--accept-slow`, or yes at the prompt) the command starts
     again under the PyTorch engine (`--compiled`), said in one line;
   * serve: the daemon's structured answer (its ready record, the HTTP payload) names the engine and the estimate, and
     `serve` itself switches with the consent as `run` does.

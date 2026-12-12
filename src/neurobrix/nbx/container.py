@@ -64,7 +64,7 @@ class ComponentData:
     attributes: Optional[Dict[str, Any]] = None  # runtime.json attributes (state_channels, etc.)
     # weights_index.json: each stored tensor's dtype and bytes, what the loaders read and land. Prism prices a
     # component's weights from it (`solver._consumed_weight_bytes`); without it the price fell back to the graph's
-    # built dtypes — mochi-1-preview's text encoder, stored F32 and built in fp16, priced at 5 502 MB for the
+    # built dtypes - mochi-1-preview's text encoder, stored F32 and built in fp16, priced at 5 502 MB for the
     # 9 083 MB the Triton loader lands at fp16 (2026-10-28).
     weights_index: Optional[Dict[str, Any]] = None
 
@@ -377,7 +377,7 @@ class NBXContainer:
 
         # The flags the container carries per component (topology.json's
         # extracted_values) are recorded here, the one door every open
-        # container passes through — Prism plans and the flows read them by
+        # container passes through - Prism plans and the flows read them by
         # model name, before a RuntimePackage exists (nbx/component_flags.py).
         topology_path = cache_path / "topology.json"
         if topology_path.exists() and container._manifest:

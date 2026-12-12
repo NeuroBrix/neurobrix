@@ -1,5 +1,5 @@
 """The certifier's price door adds each key's priced peak to the process's footprint read BEFORE that
-key — not to one figure read at the start.
+key - not to one figure read at the start.
 
 The Mac, 2026-10-03 21:09: the door read ru_maxrss once (425 MiB) while the process sat at 1.1-1.7 GB
 between keys, so after a few keys it admitted ~1 GB more than the working-set budget it was given; a

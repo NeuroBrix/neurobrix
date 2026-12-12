@@ -1,8 +1,8 @@
 """A chunked rank-5 convolution of a Tensor runs the Triton branch's wrapper or fails by name: an import that fails
 there is raised, never answered by the torch path below it (`tiling_engine.conv3d_chunked` caught ImportError and
-fell through to F.conv3d on the Tensor — a silent fallback, and torch on the Triton branch).
+fell through to F.conv3d on the Tensor - a silent fallback, and torch on the Triton branch).
 
-What this test would do if the code were wrong: the ImportError swallowed — the torch path runs (or fails with a
+What this test would do if the code were wrong: the ImportError swallowed - the torch path runs (or fails with a
 torch error) instead of the import error (red). The Tensors are allocated on the device (`from_numpy`): with no card
 the test is a skip (tests/_no_device.py).
 

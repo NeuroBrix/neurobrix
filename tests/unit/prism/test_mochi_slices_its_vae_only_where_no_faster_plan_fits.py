@@ -1,7 +1,7 @@
 """S6, Prism's rank (the supervisor 2026-10-27 22:20): slicing mochi-1-preview's VAE along H/W at its group norms is the plan
 of a rung where nothing faster fits, never the plan of a rung that holds a faster one. Measured on Metal through the
 entry point (stable, alone): on the calm Mac the VAE in 1-frame temporal chunks, 213.6 s; at an imposed 8 GB rung the VAE
-sliced in 6 stretches, 249 s, the same video (PSNR 46.4 dB) — and at 8 GB the temporal chunks do not fit (the stream is
+sliced in 6 stretches, 249 s, the same video (PSNR 46.4 dB) - and at 8 GB the temporal chunks do not fit (the stream is
 refused, the slices plan). RED if the calm plan slices (a slower plan chosen while a faster one fits) or the 8 GB rung
 refuses. No card."""
 import pytest

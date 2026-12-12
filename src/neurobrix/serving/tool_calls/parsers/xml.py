@@ -12,7 +12,7 @@ Matches templates that instruct the model to emit:
 
 Free prose is allowed around the blocks. Parameter values keep their
 exact content: the dialect surrounds values with single newlines, so
-exactly one leading and one trailing newline are stripped — inner
+exactly one leading and one trailing newline are stripped - inner
 whitespace (indentation, trailing newlines inside code) is preserved.
 """
 
@@ -60,7 +60,7 @@ class XmlToolCallParser(ToolCallParser):
             return ""
 
         prose = _BLOCK_RE.sub(_consume, text)
-        # An opening tag without its closing tag is a truncated block —
+        # An opening tag without its closing tag is a truncated block -
         # surfaced as malformed (usually a stop-token failure upstream).
         if "<tool_call>" in prose:
             head, _, tail = prose.partition("<tool_call>")

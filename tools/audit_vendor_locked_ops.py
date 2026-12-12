@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Which graphs in the catalogue cannot leave NVIDIA — an executable census.
+"""Which graphs in the catalogue cannot leave NVIDIA - an executable census.
 
 R19 says `graph.json` carries EXCLUSIVELY essential ATen ops, and R23 says every
 solution is designed from the start for V100/A100/H100/AMD CDNA. An operator
 whose NAME binds it to one vendor's library breaks both at once: it is not a
 neutral ATen identity, and it cannot be lowered anywhere else. Such a graph
-runs on NVIDIA and refuses everywhere — CPU, AMD, Apple — with
+runs on NVIDIA and refuses everywhere - CPU, AMD, Apple - with
 `NotImplementedError: Could not run 'aten::X' with arguments from the 'CPU'
 backend`.
 
@@ -16,7 +16,7 @@ battery, pinned to three cards, cannot see it. So a name census is the right
 instrument: it does not depend on which placement a run happens to take.
 
 The fix for anything found here is BUILD-side, in the builder, and the artifact
-is rebuilt. Runtime compensation of a build-side limit is rejected —
+is rebuilt. Runtime compensation of a build-side limit is rejected -
 mapping `cudnn_batch_norm` to `native_batch_norm` in the engine would hide a
 graph that is not portable behind an engine that pretends it is.
 
@@ -67,7 +67,7 @@ def _ops(graph: dict) -> list[str]:
 
     `ops` is a DICT keyed by op_uid ("aten.unsqueeze::0"), not a list. An
     earlier version of this reader assumed a list, found nothing, and reported
-    a clean catalogue — a census that scans zero operators will always say
+    a clean catalogue - a census that scans zero operators will always say
     everything is fine. `_ops` is therefore checked by
     `test_the_reader_actually_finds_operators`, and this tool refuses to print
     a verdict when it has read no operators at all.
@@ -160,7 +160,7 @@ def main() -> int:
     print()
     print("Each of these is a BUILD-side defect (R19 pure ATen identity, R23")
     print("hardware universality). Fix in the builder and rebuild the artifact;")
-    print("do NOT map it to a generic op in the engine — that hides a graph that")
+    print("do NOT map it to a generic op in the engine - that hides a graph that")
     print("is not portable behind an engine pretending it is.")
 
     if args.json_out:

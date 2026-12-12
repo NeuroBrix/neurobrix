@@ -1,7 +1,7 @@
 """A device's planning capacity is its DECLARED figure; no coefficient hedges it.
 
 `safety_margin` (0.95, config/system.yml) multiplied every capacity before the budget law and its measured reserves:
-the Mac's pool read 17 277 MB where the device declares 18 186 (the Mac, 2026-10-25 18:10 — the 909 MB no fact
+the Mac's pool read 17 277 MB where the device declares 18 186 (the Mac, 2026-10-25 18:10 - the 909 MB no fact
 explained in the compiled room), a V100-16GB 15 565 where it holds 16 384. The budget is the declared figure less
 MEASURED facts (the owner, 15:16): the runtime's own context, the engine's measured base, the vendor's reserve.
 

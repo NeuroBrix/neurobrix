@@ -2,7 +2,7 @@
 
 It named `cuda:{idx}` on every machine. On Apple that is
 `AssertionError: Torch not compiled with CUDA enabled`, raised at the
-boundary before any number is compared — which is why 161 oracle tests in
+boundary before any number is compared - which is why 161 oracle tests in
 this directory failed here without ever running their kernel.
 
 Fixing the name then exposed a second defect the first one hid: the copy
@@ -21,7 +21,7 @@ import tools.nbx_torch_bridge as _ti
 
 
 def test_every_backend_has_a_torch_name_and_a_heap_answer():
-    """The two tables must cover the same backends — a backend named but not
+    """The two tables must cover the same backends - a backend named but not
     answered (or the reverse) is the shape of a silent guess."""
     assert set(_ti._TORCH_DEVICE_BY_BACKEND) == set(_ti._TORCH_SHARES_DEVICE_HEAP)
 
@@ -67,8 +67,8 @@ def test_an_empty_tensor_still_crosses():
 def test_every_dtype_crosses_including_the_one_numpy_cannot_name():
     """The host path goes through raw bytes, not `.numpy()`.
 
-    `_DTYPE_TYPESTR` maps bfloat16 to '<V2' — an opaque 2-byte void, because
-    numpy has no bfloat16 — and `numpy()` falls back to '<f4' for anything
+    `_DTYPE_TYPESTR` maps bfloat16 to '<V2' - an opaque 2-byte void, because
+    numpy has no bfloat16 - and `numpy()` falls back to '<f4' for anything
     absent from that table. Either way a bf16 tensor would not arrive, and
     bf16 is what most of the hub runs in.
     """

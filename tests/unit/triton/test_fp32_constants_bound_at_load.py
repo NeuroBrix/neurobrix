@@ -32,7 +32,7 @@ def test_a_constant_with_one_consumer_outside_the_fp32_set_is_not():
 def test_a_narrowed_consumer_still_qualifies():
     """The contract narrows an fp32-class op's OUTPUT to the compute dtype; the engine's wrap
     still pre-casts its inputs to fp32 (`force_cast_back=True` on the same wrap), so its
-    constants are cast per call just the same — whisper's 1,318 narrowed encoder ops."""
+    constants are cast per call just the same - whisper's 1,318 narrowed encoder ops."""
     names = fp32_constant_names(_dag(), narrow_op_uids={"aten.layer_norm::2"})
     assert "narrowed.weight" in names and "ln.weight" in names
 

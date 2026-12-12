@@ -3,7 +3,7 @@ whether or not the card part is kept warm; it gives them back only at the model'
 unloads) or a re-plan. A one-shot run still gives them back with their component.
 
 The card part follows the daemon's warm rule unchanged: `host_partial` (a streamed plan holding some pieces in host
-RAM) is outside `WARM_RESIDENCY_TIERS` and served cold, as `disk_stream` was for the same plan before it held any —
+RAM) is outside `WARM_RESIDENCY_TIERS` and served cold, as `disk_stream` was for the same plan before it held any -
 its card-held pieces leave at the end of each request; the host tier stays by its own rule
 (`StrategyContext.keep_host_tier`, set from `RuntimeExecutor.keep_host_tier` by the daemon).
 

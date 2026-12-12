@@ -4,8 +4,8 @@ On engine main a serve first and a run first of the same model kept two differen
 serve, 64 after the run): `load_ceiling.settle` declared the ceiling of every plan it priced, so a solve whose plan
 nothing ran set the ceiling of the next load. Now a solve only prices its plan and the executor adopts the ceiling of
 the plan it runs (`workspace.adopt_load_ceiling`). What this would do if the code were wrong: the two orders give two
-ceilings, or a probe's solve moves the ceiling of the plan in force — RED. And the reader a new ceiling replaces is
-closed only by the thread that made it (a daemon holding two models loads in two threads) — RED if another thread's
+ceilings, or a probe's solve moves the ceiling of the plan in force - RED. And the reader a new ceiling replaces is
+closed only by the thread that made it (a daemon holding two models loads in two threads) - RED if another thread's
 reader is shut under its load."""
 from __future__ import annotations
 

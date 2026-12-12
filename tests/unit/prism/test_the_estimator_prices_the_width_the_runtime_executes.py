@@ -13,36 +13,36 @@ Every test below was run against a deliberately wrong rule and SEEN RED
 reverted):
 
   * AMP_FP32 output at C instead of fp32 (`amp_fp32_out` returns `self.c`):
-    red — test_an_uncontracted_rms_norm_keeps_fp32_and_the_residual_follows,
+    red - test_an_uncontracted_rms_norm_keeps_fp32_and_the_residual_follows,
     test_triton_and_compiled_differ_where_their_tables_differ,
     test_the_estimate_sizes_an_fp32_activation_at_four_bytes.
   * the narrow set ignored (the `narrow_op_uids` rule deleted):
-    red — test_a_contract_narrows_the_norm_back_to_c.
+    red - test_a_contract_narrows_the_norm_back_to_c.
   * the narrow set reaching triton_sequential's rms_norm (`seq_rms` forced False):
-    red — test_triton_sequential_rms_norm_is_reached_by_the_flag_only.
+    red - test_triton_sequential_rms_norm_is_reached_by_the_flag_only.
   * conv following its input (`_conv_out` returns the input's dtype):
-    red — test_a_conv_resets_to_c, test_an_uncontracted_rms_norm_keeps_fp32...
+    red - test_a_conv_resets_to_c, test_an_uncontracted_rms_norm_keeps_fp32...
   * the fused conv at C (`fused` never read), or a KNOWN fused conv priced like an unknown
-    one (the early return removed): red — test_a_fused_conv_writes_at_its_pre_input_s_width.
+    one (the early return removed): red - test_a_fused_conv_writes_at_its_pre_input_s_width.
   * binary ops taking the first operand (`widest` returns dims[0]):
-    red — test_a_binary_op_takes_the_wider_operand_and_a_0_dim_one_does_not_count
+    red - test_a_binary_op_takes_the_wider_operand_and_a_0_dim_one_does_not_count
     (and the rms residual test).
-  * 0-dim operands counted (`widest` without the dims filter): red — the same test.
+  * 0-dim operands counted (`widest` without the dims filter): red - the same test.
   * Triton cat taking the widest (`first_dimensioned` -> `widest`):
-    red — test_cat_follows_its_first_operand_on_triton_and_promotes_on_compiled.
+    red - test_cat_follows_its_first_operand_on_triton_and_promotes_on_compiled.
   * the Triton matmul store ignoring has_native_bf16 (`mm_store` hardware gate removed):
-    red — test_the_matmul_store_reads_the_hardware_and_m.
+    red - test_the_matmul_store_reads_the_hardware_and_m.
   * an explicit dtype argument ignored (`_rule` explicit branch removed):
-    red — test_an_explicit_dtype_is_what_a_cast_writes.
-  * a seam cast to C (`is_seam_tensor` branch removed): red — test_a_seam_keeps_its_producer_s_width.
-  * the island rule removed: red — test_an_island_is_fp32_whatever_its_class.
+    red - test_an_explicit_dtype_is_what_a_cast_writes.
+  * a seam cast to C (`is_seam_tensor` branch removed): red - test_a_seam_keeps_its_producer_s_width.
+  * the island rule removed: red - test_an_island_is_fp32_whatever_its_class.
   * the profiler ignoring `widths` (sizing at `_compute_size` as before):
-    red — test_the_estimate_sizes_an_fp32_activation_at_four_bytes.
-  * the in-place filter removed: red — test_an_in_place_add_into_a_narrower_buffer_is_a_new_buffer.
-  * one ATen set edited in pytorch/core/dtype/engine.py: red — test_the_mirrored_aten_tables_are_the_engine_s.
-  * `import torch` added at the module top: red — test_the_pass_imports_no_torch.
+    red - test_the_estimate_sizes_an_fp32_activation_at_four_bytes.
+  * the in-place filter removed: red - test_an_in_place_add_into_a_narrower_buffer_is_a_new_buffer.
+  * one ATen set edited in pytorch/core/dtype/engine.py: red - test_the_mirrored_aten_tables_are_the_engine_s.
+  * `import torch` added at the module top: red - test_the_pass_imports_no_torch.
   * the plan-time contract skipping the record's signature check, or never safe:
-    red — test_the_plan_time_contract_is_the_runtime_s_triple.
+    red - test_the_plan_time_contract_is_the_runtime_s_triple.
 
 Run: CUDA_VISIBLE_DEVICES= PYTHONPATH=src python -m pytest -q \
      tests/unit/prism/test_the_estimator_prices_the_width_the_runtime_executes.py
@@ -248,7 +248,7 @@ def test_the_matmul_store_reads_the_hardware_and_m():
     upcasts fp16 mm to fp32 unless the contract says otherwise (engine.py:695-732)."""
     assert _w(_mm(8), bf16=False)["o"] == "float32"
     assert _w(_mm(8), bf16=True)["o"] == "float16"
-    # the one precision contract (2026-10-25 15:26) stores the half on native-bf16 hardware — but a decode row keeps
+    # the one precision contract (2026-10-25 15:26) stores the half on native-bf16 hardware - but a decode row keeps
     # fp32 everywhere (whisper-large-v3-turbo's Triton decoder drifted with it half on the M4 Pro, bisected 2026-10-28)
     assert _w(_mm(2), bf16=True)["o"] == "float32"
     assert _w(_mm(2), bf16=False)["o"] == "float32"
@@ -296,7 +296,7 @@ def test_a_seam_keeps_its_producer_s_width():
 
 
 def test_a_triton_fp32_constant_is_bound_fp32():
-    """`fp32_constant_names` (triton/dtype.py:292-326) — the constants of all-fp32 consumers
+    """`fp32_constant_names` (triton/dtype.py:292-326) - the constants of all-fp32 consumers
     are bound fp32 on the Triton engines only (graph_executor.py:2063-2107)."""
     T = {"input::x": _t([2, 8], is_input=True), "param::g": _t([8]), "param::b": _t([8]),
          "o": _t([2, 8]), "m": _t([2, 1]), "r": _t([2, 1])}
@@ -350,13 +350,13 @@ def test_an_in_place_add_into_a_narrower_buffer_is_a_new_buffer():
     into_wide = p.estimate_peak_memory(dtype_bytes=2, widths=dict(w), inplace_adds=[("add::0", 1)])
     # target c (fp16) is narrower than the fp32 result: at add::0 c + e + a NEW a = 10 KiB
     assert into_narrow.peak_bytes == 1024 * (2 + 4 + 4)
-    # target e (fp32): a IS e's buffer — add::0 holds c + e = 6 KiB, neg::0 e + n = 8 KiB
+    # target e (fp32): a IS e's buffer - add::0 holds c + e = 6 KiB, neg::0 e + n = 8 KiB
     assert into_wide.peak_bytes == 1024 * (4 + 4)
 
 
 def test_the_mirrored_aten_tables_are_the_engine_s():
     """The ATen engine's AMP classes are mirrored (pytorch/core/dtype/engine.py imports torch, Prism
-    may not). This door compares the mirror with the engine's own sets — torch is imported
+    may not). This door compares the mirror with the engine's own sets - torch is imported
     by THIS test only."""
     pytest.importorskip("torch")
     from neurobrix.pytorch.core.dtype import engine as E
@@ -444,7 +444,7 @@ def test_an_nbx_dtype_is_named_by_its_member_not_its_string(monkeypatch):
 # ---------------------------------------------------------------------------
 # Under bf16 on a bf16 GRAPH an fp32-internal op returns the compute dtype (decision
 # 2026-09-28, refined on the Apple gate: on a graph of another dtype coerced to bf16 compute
-# the output stays fp32) — the pass CALLS the engines' rule (`triton/dtype.py
+# the output stays fp32) - the pass CALLS the engines' rule (`triton/dtype.py
 # amp_fp32_output_dtype`) with the component's `torch_dtype`, the engines' own source. Seen red
 # (2026-09-28, nbx/campaigns/2026_09_28_bf16_castback/injections.txt, injections2.txt), each alone:
 #   * the unchanged pass (427c8c91): test_under_bf16_an_amp_fp32_output_is_priced_at_two_bytes.
@@ -510,8 +510,8 @@ def _contracts():
 
 def test_the_mirrors_answer_what_the_engines_execute():
     """Behavioural drift door: the width pass's answer for one AMP_FP32 op equals the dtype
-    the engine's own wrapper RETURNS — compiled on CPU torch tensors, Triton on duck-typed
-    tensors (no card) — for bf16 and for fp16 without contract, with the flag, with the
+    the engine's own wrapper RETURNS - compiled on CPU torch tensors, Triton on duck-typed
+    tensors (no card) - for bf16 and for fp16 without contract, with the flag, with the
     narrow set. The mirrored SETS are compared above; this compares the RULE."""
     torch = pytest.importorskip("torch")
     from neurobrix.pytorch.core.dtype.engine import DtypeEngine
@@ -571,7 +571,7 @@ def _norm_tuple(graph="float32"):
 
 def test_under_fp16_a_tuple_norm_output_follows_the_contract_like_a_tensor():
     """triton/dtype.py `cast_back`: under fp16 every floating tensor of the result comes back to C when the
-    contract says so (the safe flag or the narrow set) — a TUPLE result (native_layer_norm, native_group_norm)
+    contract says so (the safe flag or the narrow set) - a TUPLE result (native_layer_norm, native_group_norm)
     included, as on the compiled engine (half-IO norms under the contract). Until 2026-10-25 the fp16 cast was
     the single-tensor one (decision 2026-09-28) and a half graph's norms stored fp32 on this branch, spreading
     fp32 through whisper's whole encoder (1 283 of 1 545 outputs wider than the compiled engine's); the owner
@@ -595,7 +595,7 @@ def test_under_fp16_a_tuple_norm_output_follows_the_contract_like_a_tensor():
 
 @pytest.fixture
 def volta_alignment(monkeypatch):
-    """volta.yml's `precision.attention_operands`, read through the engine's loader — and NO card
+    """volta.yml's `precision.attention_operands`, read through the engine's loader - and NO card
     in force (`active_vendor_profile` answers {}, as on a host with CUDA_VISIBLE_DEVICES=''): the
     width pass prices the profile it is handed, never the planning process's card."""
     from neurobrix.core.config.loader import get_vendor_config
@@ -609,7 +609,7 @@ def test_an_attention_over_disagreeing_operands_writes_the_narrowest(volta_align
     """`scaled_dot_product_attention_wrapper` casts q, k, v that disagree to the narrowest of them
     before any route (`launch_keys.sdpa_operand_dtypes`), and the compiled engine does the same
     through its DtypeEngine (`align_attention_operands`, every compiled attention route), so Wan's
-    cross-attention (fp16 q/k, fp32 v) writes fp16 on all four engines — this pass reads the same
+    cross-attention (fp16 q/k, fp32 v) writes fp16 on all four engines - this pass reads the same
     decision under the PRICED profile's alignment. Agreeing operands keep q's dtype.
     Injections: the alignment returning fp32 again -> 'float32', RED; the ATen rule back to
     "q's dtype" -> a Sana-shaped fp32 q prices fp32 where the engine computes fp16, RED."""
@@ -635,7 +635,7 @@ def test_an_attention_over_disagreeing_operands_writes_the_narrowest(volta_align
 
 def test_an_attention_over_disagreeing_operands_without_an_alignment_is_refused():
     """A width pass handed no `precision.attention_operands` refuses an attention whose operands
-    disagree, by name — it never reaches for the card the planning process sees. Operands that
+    disagree, by name - it never reaches for the card the planning process sees. Operands that
     agree ask nothing. Injection: the refusal replaced by the active profile -> on this
     card-less host the ValueError names "hardware profile None" instead, RED on the match."""
     T = {"input::q": _t([1, 2, 8, 4], is_input=True), "input::k": _t([1, 2, 8, 4], is_input=True),
@@ -656,7 +656,7 @@ def test_an_attention_over_disagreeing_operands_without_an_alignment_is_refused(
 
 def test_an_attention_is_priced_with_the_profile_the_plan_is_for(monkeypatch):
     """Stage B P3: the alignment is the PLANNED profile's (`Profile.attention_operands`, passed
-    as an argument), never the planning process's active profile — which a plan for the Mac
+    as an argument), never the planning process's active profile - which a plan for the Mac
     computed on the rack, or on a CPU-only process (no profile at all: six over-the-rung cells
     refused, 2026-10-10), does not hold. Both engines align (the compiled one through
     `DtypeEngine.align_attention_operands`). Injections, each seen RED: the SDPA rule reading
@@ -681,7 +681,7 @@ def test_an_attention_is_priced_with_the_profile_the_plan_is_for(monkeypatch):
 def test_cat_drops_an_empty_operand_before_it_takes_the_first():
     """`_cat_inputs_or_refuse` drops the empty operands with the 0-dim ones, so an empty KV-cache
     constant ahead of the new keys does not set the cat's dtype. Gemma's encoder in SANA-Video
-    (fp16 graph, bf16 compute): cat(the empty fp16 cache constant, the bf16 projection) — this
+    (fp16 graph, bf16 compute): cat(the empty fp16 cache constant, the bf16 projection) - this
     pass said fp16, the run kept bf16, and the SDPA's operands (bf16 q, fp16 k/v) widened to fp32
     in the census while the run formed baddbmm keys in bf16 (the Mac's misses, 2026-10-07).
     Injection: `first_nonempty` -> `first_dimensioned` in the cat rule, RED."""
@@ -700,7 +700,7 @@ def test_cat_drops_an_empty_operand_before_it_takes_the_first():
 def test_a_profile_with_no_device_prices_agreeing_operands_and_refuses_disagreeing_ones():
     """A CPU plan's profile declares no attention alignment. Operands that agree need none and are
     priced unchanged; operands that disagree are refused by name, as the compiled DtypeEngine
-    refuses with no hardware — never aligned by a guess."""
+    refuses with no hardware - never aligned by a guess."""
     import pytest as _pt
     from neurobrix.pytorch.prism import load_profile
     from nbxtensor.ops.launch_keys import sdpa_operand_dtypes
@@ -715,7 +715,7 @@ def test_a_decode_attention_reads_its_keys_and_values_at_the_cache_dtype():
     """`operand_reads` (the Triton rules, read by the census that derives the Triton keys): at a decode step the KV
     interceptor hands the self-attention the cache's keys and values (the cache's dtype, fp16) where this step's
     projections wrote fp32 (an M <= 4 GEMV stores fp32): the operands disagree,
-    the attention aligns them as the wrapper does (narrowest) and writes fp16 — and the projection after it reads fp16
+    the attention aligns them as the wrapper does (narrowest) and writes fp16 - and the projection after it reads fp16
     (whisper-large's out-projection at decode, the walk 2026-10-22). Without the reads the pass said fp32 throughout.
     Injection: the reads ignored -> red."""
     T = {"q": _t([1, 2, 1, 4]), "k": _t([1, 2, 1, 4]), "v": _t([1, 2, 1, 4]), "o": _t([1, 2, 1, 4]),

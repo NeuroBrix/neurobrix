@@ -41,7 +41,7 @@ def the_workshop_configuration():
     configuration, skip the test, or the whole module at import, by that name."""
     try:
         yield
-    except Exception as exc:                  # noqa: BLE001 — re-raised unless it is the absent configuration
+    except Exception as exc:                  # noqa: BLE001 - re-raised unless it is the absent configuration
         if not _is_undeclared(exc):
             raise
         why = missing()

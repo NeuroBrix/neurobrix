@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """TinyLlama on Apple Silicon, any arm, under the Dell's locked protocol.
 
-Runs whichever arms it is given — `--compiled` / `--sequential` (the ATen
+Runs whichever arms it is given - `--compiled` / `--sequential` (the ATen
 branch, where torch is the engine rather than a forbidden import), `--triton`
-/ `--triton-sequential` (the R33 branch), `ollama` — under one protocol, and
+/ `--triton-sequential` (the R33 branch), `ollama` - under one protocol, and
 WRITES WHAT IT MEASURED: every arm's text in its own file, a `records.json`,
 and a dated `RESULTS.md`. Nothing here is claimed publicly.
 
 It refuses to report a conclusion it has not written to disk. A number quoted
 from a run whose output file does not exist is not a measurement, and this
-tool exits non-zero rather than print one — the check is at the end of
+tool exits non-zero rather than print one - the check is at the end of
 `main`, and it names the files it expected.
 
 ## The protocol, and where it must differ from the Dell
@@ -33,9 +33,9 @@ dropped:
 
 ## The two numbers, and what each means
 
-* **cold** — wall-clock seconds for the whole process: load, prefill, decode.
+* **cold** - wall-clock seconds for the whole process: load, prefill, decode.
   What a user waits for on a first request.
-* **warm** — decode rate in tokens/s, from the engine's own per-token
+* **warm** - decode rate in tokens/s, from the engine's own per-token
   timestamps, after discarding the first `--warm` tokens. The Dell's
   definition exactly: `(len(ts) - 1) / (ts[-1] - ts[0])`.
 
@@ -69,8 +69,8 @@ BASE_ENV = {"NBX_FORCE_RAND_SEED": "1234"}
 
 # The three caches that decide what a run measures: the Metal shader cache,
 # Triton's own, and the engine's persisted autotune sweep. A campaign that
-# leaves them warm measures its own history — identical code gave different
-# results across runs on 2026-09-06 — so the tool clears them itself before
+# leaves them warm measures its own history - identical code gave different
+# results across runs on 2026-09-06 - so the tool clears them itself before
 # every process rather than trusting the shell that launched it, and records
 # in RESULTS.md that it did.
 _CACHE_DIRS = tuple(_p for _p in (_atelier.optional_root("triton_msl_cache"),
@@ -285,7 +285,7 @@ def _results_markdown(document, args) -> str:
     shas = sorted({r["sha256"] for r in records})
 
     lines = []
-    title = args.title or f"{document['model']} — {', '.join(document['arms'])}"
+    title = args.title or f"{document['model']} - {', '.join(document['arms'])}"
     lines.append(f"# {title}")
     lines.append("")
     lines.append(f"Generated **{document['generated']}** by "
@@ -297,7 +297,7 @@ def _results_markdown(document, args) -> str:
     lines.append(f"* prompt (verbatim): `{document['prompt']}`")
     lines.append(f"* max-tokens **{document['max_tokens']}**, temperature "
                  f"**{document['temperature']}**, seed 1234")
-    lines.append(f"* **{document['reps']} reps, arms interleaved** — every arm "
+    lines.append(f"* **{document['reps']} reps, arms interleaved** - every arm "
                  f"runs once per rep before any arm runs twice")
     lines.append("* one fresh process per run, so every run pays a cold load")
     lines.append("* the three caches are cleared by this tool before **every** "
@@ -318,17 +318,17 @@ def _results_markdown(document, args) -> str:
         lines.append(f"| `--{arm}` | {len(rows)} | {len(arm_shas)} | "
                      f"{', '.join('`%s`' % s for s in arm_shas)} |")
     for label, sha in document.get("references", {}).items():
-        lines.append(f"| {label} (earlier campaign) | — | 1 | `{sha}` |")
+        lines.append(f"| {label} (earlier campaign) | - | 1 | `{sha}` |")
     lines.append("")
     everything = set(shas) | set(document.get("references", {}).values())
     if len(everything) == 1:
         lines.append(f"**All {len(records)} runs and every reference carry the "
-                     f"same sha256, `{shas[0]}`** — the arms agree with each "
+                     f"same sha256, `{shas[0]}`** - the arms agree with each "
                      f"other and with the earlier campaign, byte for byte.")
     else:
         lines.append(f"**The outputs are NOT all identical**: "
                      f"{len(everything)} distinct sha256 across the runs and "
-                     f"references — {sorted(everything)}.")
+                     f"references - {sorted(everything)}.")
     lines.append("")
     lines.append("## Timing")
     lines.append("")
@@ -337,15 +337,15 @@ def _results_markdown(document, args) -> str:
     for arm in document["arms"]:
         rows = [r for r in by_arm.get(arm, []) if r["rc"] == 0]
         if not rows:
-            lines.append(f"| `--{arm}` | — | (no successful run) | — |")
+            lines.append(f"| `--{arm}` | - | (no successful run) | - |")
             continue
         cold = sorted(r["cold_wall_s"] for r in rows)
         warm = sorted(r["warm_decode_tok_s"] for r in rows
                       if r["warm_decode_tok_s"] is not None)
         med = lambda v: v[len(v) // 2]
         warm_txt = (f"median **{med(warm):.2f}** (min {warm[0]:.2f}, "
-                    f"max {warm[-1]:.2f})") if warm else "—"
-        lines.append(f"| `--{arm}` | {rows[0]['engine'] or '—'} | "
+                    f"max {warm[-1]:.2f})") if warm else "-"
+        lines.append(f"| `--{arm}` | {rows[0]['engine'] or '-'} | "
                      f"median **{med(cold):.2f}** (min {cold[0]:.2f}, "
                      f"max {cold[-1]:.2f}) | {warm_txt} |")
     lines.append("")
@@ -357,7 +357,7 @@ def _results_markdown(document, args) -> str:
         rate = r["warm_decode_tok_s"]
         lines.append(f"| `{r['tag']}` | {r['rc']} | `{r['sha256']}` | "
                      f"{r['chars']} | {r['cold_wall_s']} | "
-                     f"{'—' if rate is None else round(rate, 2)} | "
+                     f"{'-' if rate is None else round(rate, 2)} | "
                      f"`{r['out_file']}` |")
     lines.append("")
     first = records[0]

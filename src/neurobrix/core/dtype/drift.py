@@ -1,9 +1,9 @@
-"""Drift-site detector — the op where the Triton engine departs from the ATen
+"""Drift-site detector - the op where the Triton engine departs from the ATen
 oracle on one request.
 
 Both engines already write the same per-op record under ``NBX_DUMP_TIDS``
 (component, tid, op_uid, op_type, dtype, shape, head10, last_pos10, l2_norm)
-— ``TritonSequence.nbx_tid_stats`` and the ATen loop's twin — so a drift
+- ``TritonSequence.nbx_tid_stats`` and the ATen loop's twin - so a drift
 walk is a matter of running the request twice and reading the two files in
 the oracle's op order. The detector names the FIRST op whose window deviates
 beyond a relative bound, in the oracle's order, with the deviation of every
@@ -26,8 +26,8 @@ FIELDS = ("head10", "last_pos10")
 
 
 def load_dump(path) -> Tuple[Dict[Tuple[str, str], dict], List[Tuple[str, str]]]:
-    """Records keyed by (component, tid) — the component tagged with its pass ("vae_encoder#3") when the record names
-    one above 0 — in file order, first write kept. A component run several times (a vendor-tiled VAE's 30 tiles) is
+    """Records keyed by (component, tid) - the component tagged with its pass ("vae_encoder#3") when the record names
+    one above 0 - in file order, first write kept. A component run several times (a vendor-tiled VAE's 30 tiles) is
     then matched pass by pass: keyed by its tid alone, the oracle's dump of every tile met the engine's first, and the
     walk compared different tiles (Apple silicon, Allegro-TI2V, 2026-10-24)."""
     recs: Dict[Tuple[str, str], dict] = {}
@@ -105,27 +105,27 @@ class DriftReport:
     over_bound: int
     #: the first over-bound op whose output dtype is the SAME on both sides
     #: and that computes (a cast, view, slice or copy only carries its input's
-    #: deviation) — a kernel drift candidate, not the two engines' precision
+    #: deviation) - a kernel drift candidate, not the two engines' precision
     #: policies disagreeing (the Triton engine keeps fp32 where the ATen
     #: oracle rounds to fp16: that deviation is the oracle's rounding and is
     #: reported apart).
     first_same_dtype: Optional[DriftSite] = None
     policy_sites: int = 0
-    #: How the FIRST over-bound op came to deviate: "kernel" (same dtype, arithmetic — read
-    #: that kernel), "policy" (the dtypes differ — the two engines' precision policies),
-    #: "discrete" (an integer tensor — indices, codes, tokens: a decision that flipped on a
+    #: How the FIRST over-bound op came to deviate: "kernel" (same dtype, arithmetic - read
+    #: that kernel), "policy" (the dtypes differ - the two engines' precision policies),
+    #: "discrete" (an integer tensor - indices, codes, tokens: a decision that flipped on a
     #: float deviation below the bound, named by `float_before`), "carrier" (a view, cast,
     #: slice or copy whose deviation is its input's), or None when nothing is over the bound.
     origin_class: Optional[str] = None
-    #: The largest float deviation among the matched ops BEFORE the first over-bound op —
+    #: The largest float deviation among the matched ops BEFORE the first over-bound op -
     #: what a discrete decision or a carrier actually amplified.
     float_before: Optional[DriftSite] = None
     #: The largest ABSOLUTE deviation among the float ops before the origin. A "kernel" origin
     #: whose absolute deviation is not larger than this (within 25 %) added no error of its
     #: own: the relative bound was crossed because the values SHRANK (a relu, a gate, a
-    #: normalisation) — class "scale", the error is inherited from upstream.
+    #: normalisation) - class "scale", the error is inherited from upstream.
     abs_before: Optional[float] = None
-    #: The oracle's op just before the origin has no record on the engine side — the engine
+    #: The oracle's op just before the origin has no record on the engine side - the engine
     #: fused it or skipped it, so the origin shows its PRODUCER's deviation (read the fusion).
     producer_missing: bool = False
 
@@ -205,7 +205,7 @@ def _is_integer(dtype: Optional[str]) -> bool:
 
 #: Ops that move or re-view a tensor without arithmetic: a cast, a view, a
 #: slice, a copy. Whatever deviation they show is their INPUT's, so they can
-#: never be the kernel site — they are the cascade behind it.
+#: never be the kernel site - they are the cascade behind it.
 _CARRIERS = ("_to_copy", "to", "copy", "clone", "contiguous", "view", "_unsafe_view", "reshape", "transpose",
              "permute", "slice", "select", "unsqueeze", "squeeze", "expand", "narrow", "alias", "detach",
              "flatten", "unflatten", "t", "split", "chunk", "unbind", "index_select", "gather", "cat", "stack")
@@ -239,24 +239,24 @@ def describe(report: DriftReport) -> str:
         lines.append(f"   engine {s.field}: {[round(v, 5) for v in s.window_b]}")
         if report.origin_class == "discrete":
             fb = report.float_before
-            lines.append("ORIGIN: a DISCRETE decision (an integer tensor: indices, codes or tokens) — the flip came from a float "
+            lines.append("ORIGIN: a DISCRETE decision (an integer tensor: indices, codes or tokens) - the flip came from a float "
                          "deviation below the bound"
                          + (f", largest before it {fb.component}/{fb.op_uid or fb.tid} ({fb.op_type}) rel_dev={fb.rel_dev:.4f} at op #{fb.index}"
                             if fb else ""))
         elif report.origin_class == "carrier":
             fb = report.float_before
-            lines.append("ORIGIN: a carrier op (view/cast/slice/copy) — its deviation is its input's"
+            lines.append("ORIGIN: a carrier op (view/cast/slice/copy) - its deviation is its input's"
                          + (f"; largest float deviation before it {fb.component}/{fb.op_uid or fb.tid} ({fb.op_type}) rel_dev={fb.rel_dev:.4f}" if fb else ""))
         if report.origin_class == "scale":
-            lines.append(f"ORIGIN: the values SHRANK here (abs deviation {s.abs_dev:.4g} vs {report.abs_before:.4g} before it) — "
+            lines.append(f"ORIGIN: the values SHRANK here (abs deviation {s.abs_dev:.4g} vs {report.abs_before:.4g} before it) - "
                          "no new error at this op, the relative bound was crossed by an inherited one; read the largest deviation before it")
         if report.producer_missing:
             lines.append("   the oracle's op just before the origin has NO record on the engine side: the engine fused or "
-                         "skipped it, so the origin shows its producer's deviation — read the fusion")
+                         "skipped it, so the origin shows its producer's deviation - read the fusion")
         k = report.first_same_dtype
         if k is None:
             lines.append(f"no KERNEL drift site: every over-bound op ({report.policy_sites}) carries different "
-                         f"dtypes on the two sides — the engines' precision policies, not a kernel")
+                         f"dtypes on the two sides - the engines' precision policies, not a kernel")
         else:
             lines.append(f"KERNEL DRIFT SITE {k.component}/{k.op_uid or k.tid} ({k.op_type}) shape={k.shape} "
                          f"dtype {k.dtype_b} {k.field} rel_dev={k.rel_dev:.4f} at op #{k.index} "

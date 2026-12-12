@@ -1,4 +1,4 @@
-"""The TilingEngine owns every memory-split size — and moving them there changed no number.
+"""The TilingEngine owns every memory-split size - and moving them there changed no number.
 
 Every size a memory split is cut by (a conv3d chunk, a conv2d band, an attention chunk, Prism's
 op-level band factors and op budget, the tile overlaps, the in-place thresholds) is computed by
@@ -97,7 +97,7 @@ def test_the_sdpa_chunk_rows_are_unchanged(args, expected):
 ])
 def test_the_sdpa_route_is_unchanged(args, expected, monkeypatch):
     """Recorded for an arch that has NOT measured the flash at every head dim (`flash.any_head_dim_correct`): the
-    route reads that measurement from the profile in force, so it is pinned here — unpinned, the cells passed on the
+    route reads that measurement from the profile in force, so it is pinned here - unpinned, the cells passed on the
     V100 and failed on the M4 Pro, whose profile has measured it (2026-10-29)."""
     monkeypatch.setattr(LK, "flash_any_head_dim", lambda: False)
     assert LK.sdpa_route(*args) == expected

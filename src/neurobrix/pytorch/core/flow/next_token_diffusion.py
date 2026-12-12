@@ -1,12 +1,12 @@
 """
-NextTokenDiffusion Engine — VibeVoice next-token-diffusion TTS flow.
+NextTokenDiffusion Engine - VibeVoice next-token-diffusion TTS flow.
 
 Handles the VibeVoice architecture: an autoregressive language model emits a
 control token per step (speech_start / speech_end / speech_diffusion / eos);
 on every `speech_diffusion` token a small diffusion head (DDPM/DPM++ v-pred)
 samples one acoustic latent conditioned on the LM hidden state. The accumulated
 latents are decoded to a waveform by the acoustic tokenizer (full non-streaming
-decode each step — bit-equivalent to the vendor's chunked streaming decode:
+decode each step - bit-equivalent to the vendor's chunked streaming decode:
 max|diff|=0.0); the NEW chunk (the tail beyond the previous decode, a fixed 3200
 samples) is re-encoded by the semantic tokenizer, and the acoustic+semantic
 connectors fuse the two into the embedding fed back to the LM for the next step.
@@ -33,7 +33,7 @@ CFG (classifier-free guidance):
     the vendor oracle (negative context init ~line 379, refresh ~line 578-591,
     sample_speech_tokens ~line 699). The LM is a stateless full re-forward per
     step in this design, so the negative context is re-forwarded from its
-    growing inputs_embeds each diffusion step (no KV cache surgery needed — that
+    growing inputs_embeds each diffusion step (no KV cache surgery needed - that
     is a batch>1 concern in the vendor and a near-no-op at batch=1).
   * Full-decode-each-step is O(n^2) in latent count; fine for short utterances.
     The non-streaming decode is the correctness reference; incremental decode is
@@ -138,7 +138,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         max_steps = int(max_tokens_of(_ov, defaults))
         ddpm_steps = int(_require_default(defaults, "ddpm_num_inference_steps"))
         # CFG scale cascade: CLI `--cfg` (global.guidance_scale) >
-        # defaults.json cfg_scale (required — ZERO FALLBACK). cfg_scale=1.0
+        # defaults.json cfg_scale (required - ZERO FALLBACK). cfg_scale=1.0
         # disables guidance (negative context becomes irrelevant).
         _cfg_override = _ov.get("global.guidance_scale")
         if _cfg_override is not None:
@@ -149,7 +149,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         # (fresh init noise per step) yet makes the run reproducible. SHARED with
         # the triton next_token_diffusion handler: both draw init noise from the
         # SAME numpy RandomState(seed) with the same per-step draw, so the two
-        # engines see identical noise and the first-K diffusion latents match —
+        # engines see identical noise and the first-K diffusion latents match -
         # the cross-engine validation BEFORE the chaotic feedback loop amplifies
         # fp16 differences (STT full-decode is too noisy for a chaotic model).
         # R27/R28; numpy is CPU glue, the torch compute path is untouched.
@@ -208,7 +208,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: next_token_diffusion produced no audio "
                 f"(emitted {len(emitted_tokens)} tokens, {n_diffusion} diffusion). "
-                "The LM did not emit speech_diffusion tokens — check prompt format / embed weight."
+                "The LM did not emit speech_diffusion tokens - check prompt format / embed weight."
             )
 
         # ── Final audio = concatenation of per-step 3200-sample chunks (24 kHz) ──
@@ -239,7 +239,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
             raise RuntimeError("ZERO FALLBACK: could not locate tied embed weight in language_model.")
         # This reference path contracts the hidden state against the WHOLE
         # table below (the tied head), so it moves the table to the compute
-        # device — bytes a host placement of the table never priced. The
+        # device - bytes a host placement of the table never priced. The
         # default KV path below reads rows only and moves nothing.
         embed_weight = embed_weight.to(device)
 
@@ -269,7 +269,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         # Per-step audio chunks. The acoustic decoder builds at CONCRETE T=1 and we
         # decode exactly ONE latent per step (→ a fixed 3200-sample chunk). Per-step
         # independent T=1 decode is bit-equivalent to a cumulative full decode
-        # (max|diff|=0.0001) — the causal-conv decoder needs no left context here.
+        # (max|diff|=0.0001) - the causal-conv decoder needs no left context here.
         # (Symbolic-T decode is NOT usable: the decoder bakes build-T-specific pad
         # constants, so a T!=build_T runtime decode produces a wrong-length output.)
         audio_chunks: List[torch.Tensor] = []        # each [1, 1, 3200]
@@ -501,7 +501,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         cond = torch.cat([condition, neg_condition], dim=0).to(device=device, dtype=dtype)  # [2, 1536]
         # Diffusion init noise. The generator is created ONCE per run in
         # execute() and threaded through here so its state advances naturally
-        # across steps (each step gets fresh, independent init noise — required
+        # across steps (each step gets fresh, independent init noise - required
         # for the diffusion feedback loop to keep drifting), while keeping the
         # whole run reproducible (cfg=A run-1 ≡ cfg=A run-2). Reseeding per call
         # would freeze the latent prior and collapse the loop into periodicity.

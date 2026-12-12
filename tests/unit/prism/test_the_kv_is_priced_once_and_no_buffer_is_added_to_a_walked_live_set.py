@@ -1,6 +1,6 @@
 """Janus-Pro-7B triton on a V100-16GB at the CUDA gate request (supervisor 2026-10-28 19:05): its language model was
 priced 13 180 MB of weights + 920 MB of activations x the Triton arena factor 1.3 + a 5 % "fragmentation buffer"
-(705 MB), where the rack measured 14 151 MB whole (weights 13 181 + KV 660 + ~310) — zero3 at 384-668 s instead of
+(705 MB), where the rack measured 14 151 MB whole (weights 13 181 + KV 660 + ~310) - zero3 at 384-668 s instead of
 lazy whole at 113 s.
 
 Two terms that measure nothing:
@@ -77,7 +77,7 @@ def test_a_walked_live_set_carries_no_added_buffer(monkeypatch):
 
 def test_the_arena_factor_is_the_planned_devices_measured_fact(monkeypatch):
     """The M4 Pro's factor from the Apple family's declaration (1.477, measured on the M4 Pro; a value its profile carries
-    is not read since 2026-11-07 — first launches wrote 1.4 to 28 there), the V100's from its own vendor file (1.35)."""
+    is not read since 2026-11-07 - first launches wrote 1.4 to 28 there), the V100's from its own vendor file (1.35)."""
     from neurobrix.pytorch.prism.attention_scratch import vendor_memory_of
     from tests.unit.prism._pinned_machine import APPLE_M4_PRO
     # the vendor file serves no arena factor: the engine measures it into each machine's profile (2026-11-03)

@@ -1,8 +1,8 @@
 """A flow releases a component through the engine executor's own unload brick, never by calling the
 component executor's `unload_weights()` itself.
 
-`RuntimeExecutor._unload_component_weights` uninstalls the strategy FIRST — the zero3 ratchet evicts
-its resident blocks nowhere else — then unloads the executor. The iterative and static-graph handlers
+`RuntimeExecutor._unload_component_weights` uninstalls the strategy FIRST - the zero3 ratchet evicts
+its resident blocks nowhere else - then unloads the executor. The iterative and static-graph handlers
 of both engines called `executor.unload_weights()` directly. Before e7445f32 the ratchet kept nothing
 resident across passes, so nothing showed; after it, mochi-1-preview on a 32 GB V100 (lazy_sequential,
 transformer on zero3, 48 blocks resident = 18 938 MB) met that resident set under the post-loop VAE:

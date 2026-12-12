@@ -3,7 +3,7 @@ length it meets, from its own rows up to the cache's reach, never at its own row
 
 The chunk reads the cache's keys gathered as whole pages under its explicit mask (`nbxtensor.memory.paged_kv.
 chunk_attention`), and the Triton wrapper routes on the size of its fp32 scores (`launch_keys.sdpa_route`): under the
-device's math budget it writes them whole — a buffer of heads x rows x keys x 4 bytes, several times over (the scale,
+device's math budget it writes them whole - a buffer of heads x rows x keys x 4 bytes, several times over (the scale,
 the mask made dense, the sum). The walk priced the attention at the graph's own shapes (rows x rows), so the scores of
 a chunk over a longer cache were never in the plan.
 
@@ -22,11 +22,11 @@ Shapes, and why they have these values (the model's config, the plan's figures):
 
 What this file does if the code is wrong:
 1. the walk of a decoder pass with the cached keys stated does not price, at its attention, at least what that attention
-   holds at the recorded 2 048 keys (the 256 MiB scores among them) — red on a tree that prices its own rows only;
-2. the price is not the dearest key length (the math route's last one, its gathered keys and values beside) — red;
-3. a pass that states no cached keys moves — red;
-4. a component other than the flow's decoder, or a run, is given the cached keys — red;
-5. the compiled engine's priced scores (a device that writes them) ignore the cached keys — red.
+   holds at the recorded 2 048 keys (the 256 MiB scores among them) - red on a tree that prices its own rows only;
+2. the price is not the dearest key length (the math route's last one, its gathered keys and values beside) - red;
+3. a pass that states no cached keys moves - red;
+4. a component other than the flow's decoder, or a run, is given the cached keys - red;
+5. the compiled engine's priced scores (a device that writes them) ignore the cached keys - red.
 Each cell runs on both branches' planners (R30 twins).
 
 No card. Run: python -m pytest tests/unit/prism/test_a_served_chunk_s_attention_is_priced_at_the_dearest_key_length_it_meets.py

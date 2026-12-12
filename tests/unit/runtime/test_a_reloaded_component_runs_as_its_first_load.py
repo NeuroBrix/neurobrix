@@ -3,7 +3,7 @@
 The Triton engine binds the constants whose consumers compute in fp32 once, when its sequence compiles
 (`GraphExecutor._bind_fp32_constants`). A non-persistent executor (a CLI run, a cold-serving plan) releases its weights
 after each request and keeps the compiled sequence; the reload brought the weights back at the loader's width and
-nothing bound them again — every request after the first ran those constants at fp16 (TinyLlama's
+nothing bound them again - every request after the first ran those constants at fp16 (TinyLlama's
 block.0.input_norm.weight), and a replay plan frozen during the first request's decode met the fp16 copy: "replay slot
 mismatch at slot 8" on the second turn of `neurobrix run --turns`.
 
@@ -15,7 +15,7 @@ dtype of every weight the language model's executor runs with, request 1 against
 
 What this test does if the code is wrong: the second identical request on the same non-persistent executor dies on the
 replay's slot mismatch or a certified-only miss, runs a weight at another dtype than the first request, or its
-first-step logits / tokens differ from the first request's — red (TinyLlama red on lot-a f1a2c81c5, DeepSeek-Coder
+first-step logits / tokens differ from the first request's - red (TinyLlama red on lot-a f1a2c81c5, DeepSeek-Coder
 red on 8e3abefe0). Device test: the models from the engine cache, on the card CUDA_VISIBLE_DEVICES names, the
 machine's own profile, certified-only, in a child process."""
 import json
@@ -99,7 +99,7 @@ def test_a_second_request_after_a_reload_gives_the_first_requests_bytes(tmp_path
     assert p.returncode == 0, (p.stdout[-3000:], p.stderr[-3000:])
     res = json.loads(p.stdout.split("RESULT ", 1)[1].splitlines()[0])
     first, second = res["requests"]
-    # The release drops the compiled sequence, so the second request compiles again — on the graph the first compile
+    # The release drops the compiled sequence, so the second request compiles again - on the graph the first compile
     # rewrote in place. That compile must compile the same ops, and resolve the same precision contract: no
     # calibration record refused on a graph that differs from the one it was measured on, on any stream.
     by_comp: dict = {}
@@ -111,7 +111,7 @@ def test_a_second_request_after_a_reload_gives_the_first_requests_bytes(tmp_path
         for again in lists[1:]:
             assert again == lists[0], (f"{comp}: a compile after the release compiled {len(again)} ops where the "
                                        f"first compiled {len(lists[0])}")
-    # (a record the FIRST compile already refuses — an artifact rebuilt since its calibration — is the load's
+    # (a record the FIRST compile already refuses - an artifact rebuilt since its calibration - is the load's
     # own finding, said once; the recompile must not add one)
     second_log = p.stderr.split("[reload test] request 1", 1)[1]
     assert "REFUSED RECORD" not in second_log, "the compile after the release refused the model's calibration record"

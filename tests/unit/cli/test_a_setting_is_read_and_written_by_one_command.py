@@ -1,5 +1,5 @@
 """`neurobrix config get|set <key> [<value>] [--json]` reads and writes the engine's settings a person chooses, in the
-engine's one configuration file (`core.paths.CONFIG_FILE`, beside the paths it already holds) — the contract a client
+engine's one configuration file (`core.paths.CONFIG_FILE`, beside the paths it already holds) - the contract a client
 (Studio) calls: `{"key", "value", "default"}` for get and for set (the record after writing), and a refusal with
 `{"error": ...}` and a non-zero exit for a key the engine does not know or a value its type refuses.
 

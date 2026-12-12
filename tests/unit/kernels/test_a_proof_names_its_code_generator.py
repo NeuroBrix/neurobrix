@@ -3,7 +3,7 @@ Triton version (and the backend name when not cuda), `autotune status` counts
 the directory's proofs by generator, and a re-proof under a new Triton is a
 planned cost the document names (owner, 2026-09-16: 9 655 entries proven on
 3.6.0 are not proven on 3.8). Injection: `proof_backend` returning None for
-every proof → the status counted 'unknown' only — RED."""
+every proof → the status counted 'unknown' only - RED."""
 from nbxtensor.ops import autotune_certified as C
 
 
@@ -40,7 +40,7 @@ def test_two_backend_builds_split_on_the_hash_though_the_version_is_one():
 def test_the_identity_raises_rather_than_default_to_cuda(monkeypatch):
     """A target that cannot name its backend is an ERROR, not 'cuda' (defaulting
     to cuda once refused all 945 Apple entries). generator_identity raises, and
-    running_generator turns that into 'cannot say' (None) — never a wrong label."""
+    running_generator turns that into 'cannot say' (None) - never a wrong label."""
     import types
     from nbxtensor.backend import launcher as L
 
@@ -91,7 +91,7 @@ def test_a_proof_under_another_generator_does_not_cover_when_the_running_one_is_
     """`--reprove-generator`: an entry proven under triton 3.6.0 is not coverage
     for a certifier running triton 3.8.0; the same entry covers when the label
     matches or when no generator is asked. Injection: `need_generator` ignored
-    in `entry_covers` → the first assertion held True — RED."""
+    in `entry_covers` → the first assertion held True - RED."""
     entries = {"k": {"config": {}, "proof": {"backend": {"triton": "3.6.0", "name": "cuda"},
                                               "machine": {"device": {"memory_mb": 32768}}}}}
     assert C.entry_covers(entries, "k", 32, need_generator="triton 3.8.0") is False

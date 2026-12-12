@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""gate_cell_same_request.py — the gate cell that serves one model on each branch and sends the SAME requests to both.
+"""gate_cell_same_request.py - the gate cell that serves one model on each branch and sends the SAME requests to both.
 
 Each branch (`compiled`, the PyTorch branch; `triton`, the Triton branch) is served through the engine's entry point
 (`python -m neurobrix serve --http`) in a FRESH home of its own (its own engine home, its own owned compilation and
@@ -16,8 +16,8 @@ engine's own chat-template environment, once with no system message (the default
 system slot, and the text the default puts where the probe goes is the message. A template that writes the date
 elsewhere than in that message (a Llama-3 `date_string`) cannot be pinned this way and is REFUSED by name.
 
-THE OPEN RED. A last request per branch, the data file's open red question with NO system message — the template
-renders TODAY's date — is reported apart ("open red: the <dd/mm> prompt, the branches part at a near-tie"). It never gates.
+THE OPEN RED. A last request per branch, the data file's open red question with NO system message - the template
+renders TODAY's date - is reported apart ("open red: the <dd/mm> prompt, the branches part at a near-tie"). It never gates.
 
     gate_cell_same_request.py --model <cache entry> [--cache <dir holding the entry>] [--date 2026-11-23]
                               [--branches compiled,triton] [--hardware <profile>] [--out <dir>] [--python <engine python>] [--lib-src <library src>]
@@ -38,7 +38,7 @@ as the run sends it), the container's dtype, the logits the vendor model returns
 `logits_scaling`). It runs in a worker process of `--vendor-python`, offline, in a fresh HF home, reading no token
 or credential file; `--vendor-extra-site` lends only the packages that python lacks (never torchvision). It prints
 the minimum margin, its position and token, and the verdict: GATE when the minimum is STRICTLY above the floor, else
-OPEN — a margin at the floor exactly is OPEN (the project lead's ruling, 24/11: 'What is two plus two?' at 0.5 on the
+OPEN - a margin at the floor exactly is OPEN (the project lead's ruling, 24/11: 'What is two plus two?' at 0.5 on the
 V100).
 
 THE FLOOR (`--floor`, default 0.5 vendor logit units). granite's top logits sit near ~24, where one bf16 step is
@@ -70,7 +70,7 @@ from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
-import atelier  # noqa: E402 — the workshop's roots
+import atelier  # noqa: E402 - the workshop's roots
 from check_measurement_environment import owned_cache_env  # noqa: E402
 from one_name import cli_name  # noqa: E402
 
@@ -110,7 +110,7 @@ def render(template: str, messages: list, pinned: datetime | None = None) -> str
 
 
 def default_system_message(template: str, when: datetime) -> str | None:
-    """The system message the template writes for itself when a conversation has none, with its date at `when` — read
+    """The system message the template writes for itself when a conversation has none, with its date at `when` - read
     from the template: None when the template renders no date at all, DateCannotBePinned when the date sits outside
     that message. The text is what the default render puts where a probe system message goes in the explicit render."""
     user = [{"role": "user", "content": "q"}]
@@ -348,7 +348,7 @@ def post(port: int, body: dict, budget: float) -> dict:
         c = r["choices"][0]
         return {"text": (c["message"].get("content") or ""), "finish": c.get("finish_reason"),
                 "tokens": (r.get("usage") or {}).get("completion_tokens"), "seconds": round(time.time() - t0, 1)}
-    except Exception as exc:                                       # noqa: BLE001 — the line names it
+    except Exception as exc:                                       # noqa: BLE001 - the line names it
         return {"error": f"{type(exc).__name__}: {str(exc)[:160]}"}
 
 
@@ -498,7 +498,7 @@ def main(argv=None) -> int:
     try:
         system = default_system_message(template_of(cache / a.model), pinned)
     except DateCannotBePinned as e:
-        print(f"{a.model}: REFUSED — {e}")
+        print(f"{a.model}: REFUSED - {e}")
         return 2
     if a.check_question is not None:
         a.vendor_python = a.vendor_python or a.python

@@ -1,10 +1,10 @@
-"""cse — shared planner for common-subexpression elimination (Phase 3).
+"""cse - shared planner for common-subexpression elimination (Phase 3).
 
 EXACT-gate pass (policy.py). Engine-neutral half: pure-dict analysis
 over the shared in-memory graph at the D1 hook
 (`GraphExecutor._init_from_dag`, after MoE fusion). It computes a
-redundancy plan — "op B recomputes what op A already produced, read A's
-output instead" — and annotates the dag. It never computes a value and
+redundancy plan - "op B recomputes what op A already produced, read A's
+output instead" - and annotates the dag. It never computes a value and
 never imports torch (R33-compatible). Each engine lowers the plan by
 skipping the duplicate ops and aliasing their output slots.
 
@@ -12,7 +12,7 @@ WHY THIS IS WORTH LANDING NOW. It was deferred for a measured reason:
 the per-op dispatch tax dominated, so deleting an op removed a
 computation already drowned in its own launch toll. Frozen-plan replay
 plus per-bucket CUDA-graph capture crushed that floor, so a removed op
-is now removed WORK *and* one fewer node in the captured graph — the
+is now removed WORK *and* one fewer node in the captured graph - the
 two levers multiply instead of masking each other.
 
 === THE EQUIVALENCE CONTRACT ===
@@ -27,10 +27,10 @@ those tids hold. Three exclusions, each with its evidence:
    three dispatch paths (compiled_ops, sequential_dispatcher,
    kernels/dispatch `_meta_copy`), and `aten::uniform`'s wrapper writes
    into its input. Such an op can rewrite the storage behind a tid
-   whose id never changes — and because views (slice/select/…) alias
+   whose id never changes - and because views (slice/select/…) alias
    their base, deciding *which* tids it reached is an aliasing analysis
    this planner deliberately does not attempt. The sound, cheap rule:
-   every mutating op is a FULL BARRIER — all available expressions are
+   every mutating op is a FULL BARRIER - all available expressions are
    killed at that point in execution order. Cost is negligible (a few
    hundred such ops zoo-wide); soundness is total.
    Note `_MUTATING_SUFFIX` alone is NOT a sufficient test here: the
@@ -43,10 +43,10 @@ those tids hold. Three exclusions, each with its evidence:
    every draw comes from ONE sequential stream (nbxtensor/random/rng_pin.py,
    pytorch/rng_pin.py on the PyTorch branch), so
    merging two draws changes the draw COUNT and shifts every later
-   draw — breaking the seeded battery baselines.
+   draw - breaking the seeded battery baselines.
 
 3. EQUALITY IS THE WHOLE RECORD. The key hashes op_type, the ORDERED
-   input tids, the attributes (args AND kwargs — scalar and shape
+   input tids, the attributes (args AND kwargs - scalar and shape
    arguments live there), and the output dtype/device. It excludes the
    op's own uid and output tids. Deterministic by R28. Ops are merged
    only within one device.
@@ -100,7 +100,7 @@ _MUTATING = {
 }
 
 # Ops whose output is not a pure function of their inputs. Never merged
-# AND never barriers — they simply cannot be value-numbered.
+# AND never barriers - they simply cannot be value-numbered.
 _NONDETERMINISTIC = {
     "aten::rand", "aten::randn", "aten::rand_like", "aten::randn_like",
     "aten::randint", "aten::randint_like", "aten::multinomial",
@@ -116,12 +116,12 @@ _CREATORS = {
     "aten::arange", "aten::eye", "aten::linspace",
 }
 
-# VIEW CLASS — excluded, and the exclusion is the whole point of this
+# VIEW CLASS - excluded, and the exclusion is the whole point of this
 # pass's measured yield.
 #
 # A view op computes nothing: it returns metadata over its base's
 # storage. Merging two of them removes a launch but zero work, which is
-# the "two levers" argument in reverse — and it is not even free of
+# the "two levers" argument in reverse - and it is not even free of
 # risk, because both engines run dedicated view passes
 # (_eliminate_detach_ops, _eliminate_weight_transpose_ops, the
 # pretransposed contract, the seq-dependent-constant narrowing that
@@ -131,7 +131,7 @@ _CREATORS = {
 # copy).
 #
 # MEASURED, 2026-08-19: with views eligible, the full-zoo byte gate
-# went RED on sana1024_triton and vibevoice_triton — deterministic
+# went RED on sana1024_triton and vibevoice_triton - deterministic
 # (pass1 == pass2) but different from the OFF baselines, i.e. a real
 # numeric change, triton-only. The op-by-op fingerprint put the first
 # divergence at aten.cat::3 in the RoPE neighbourhood, and the plan
@@ -152,7 +152,7 @@ def rename_tensor_refs(op: dict, rename: dict) -> bool:
     """Re-point every tensor reference in `op` through `rename`.
 
     Shared by both engines' lowering so they cannot drift. Tensor ids
-    live in `input_tensor_ids` AND inside `attributes` — capture.py
+    live in `input_tensor_ids` AND inside `attributes` - capture.py
     emits {"type": "tensor", "tensor_id": …} and
     {"type": "tensor_tuple", "tensor_ids": [...]} in both `args` and
     `kwargs`. A lowering that renames only the id list leaves an

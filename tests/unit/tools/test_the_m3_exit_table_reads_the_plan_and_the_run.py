@@ -1,4 +1,4 @@
-"""`tools/m3_exit_table.py` — M3's exit table: per Triton component, the allocator replay's predicted hold against the
+"""`tools/m3_exit_table.py` - M3's exit table: per Triton component, the allocator replay's predicted hold against the
 hold the run measured. Its contract: it reads the engine's own lines (the plan's component line, the Triton release
 line), keeps a component's dearest load, refuses an empty or mis-globbed input and a command that is not the entry
 point by name, and writes only under the workshop's roots.

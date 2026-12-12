@@ -5,8 +5,8 @@ Whole components distributed across multiple GPUs.
 Each component executes on its assigned GPU with tensor transfers between.
 
 Two variants:
-- ComponentPlacementStrategy (component_placement): Eager — weights stay in VRAM permanently.
-- ComponentPlacementLazyStrategy (component_placement_lazy): Lazy — weights swap in/out
+- ComponentPlacementStrategy (component_placement): Eager - weights stay in VRAM permanently.
+- ComponentPlacementLazyStrategy (component_placement_lazy): Lazy - weights swap in/out
   between execution phases. Used when total model exceeds combined VRAM but each
   phase (pre_loop, loop, post_loop) fits.
 

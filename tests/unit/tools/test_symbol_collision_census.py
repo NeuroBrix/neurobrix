@@ -2,7 +2,7 @@
 
 It answers "where would a symbolic-shape defect be INVISIBLE", which is a larger
 set than "where is one". An axis built at a value where two rules agree cannot be
-cleared by the build-point check, however many invariants pass — register 29.
+cleared by the build-point check, however many invariants pass - register 29.
 
 Run: PYTHONPATH=tools python -m pytest tests/unit/tools/test_symbol_collision_census.py
 """
@@ -48,7 +48,7 @@ def test_a_time_axis_at_one_is_named():
 
 
 def test_the_batch_axis_is_counted_not_listed():
-    """A deliberate choice is not a finding — but it is never silently dropped."""
+    """A deliberate choice is not a finding - but it is never silently dropped."""
     m = _tool()
     import tempfile
     with tempfile.TemporaryDirectory() as d:
@@ -83,7 +83,7 @@ def test_an_axis_colliding_with_a_weight_extent_is_named():
 
 def test_a_safe_axis_is_not_named():
     """23 is the project's sequence build value precisely because it collides with
-    nothing — prime, and not a parameter extent here."""
+    nothing - prime, and not a parameter extent here."""
     m = _tool()
     import tempfile
     with tempfile.TemporaryDirectory() as d:

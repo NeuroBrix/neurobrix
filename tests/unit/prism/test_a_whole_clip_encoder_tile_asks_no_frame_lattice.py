@@ -1,15 +1,15 @@
-"""An encoder tiled in space with the whole clip in every tile asks no frame lattice — and a tiling
+"""An encoder tiled in space with the whole clip in every tile asks no frame lattice - and a tiling
 decline says why, instead of "no tiling fits".
 
 Allegro-TI2V at its confirmation request (720x1280, 88 frames, 2026-10-03) was refused on both
 V100 classes: its `vae_encoder` (319 500 MB of activations) got no tile, and the refusal said
 "no tiling fits" beside an arithmetic that said 39 tiles fit. Two causes, in that order:
 
-* its container's time map is ((s0*s1 + 1)//2 + 1)//2 — the build froze the batch at a literal 1
+* its container's time map is ((s0*s1 + 1)//2 + 1)//2 - the build froze the batch at a literal 1
   (`aten.view::1` sized [1, s0*s1, 128, s2, s3]) and folded the batch symbol into time. Neither
   temporal class reads a time map in two symbols. That is the container's defect (the container builder re-emits
   it); the engine's part is to NAME it, which the refusal did not.
-* with the batch a symbol, the map is ((t+1)//2 + 1)//2 — what a stride-2 slice `[::2]` records.
+* with the batch a symbol, the map is ((t+1)//2 + 1)//2 - what a stride-2 slice `[::2]` records.
   As integers that is 1 + (t-1)//4, the causal class, which is tiled in space with the whole clip
   in every tile. Its gate still asked `(num_frames - 1) % 4`, a frame lattice no tile of that
   class depends on, and refused the encoder at 88 frames.
@@ -44,9 +44,9 @@ def _op(kind, left, right, built):
 def _encoder(tmp_path, form):
     """[B, 3, T, H, W] -> [B, T', 4, H/8, W/8] (the latent's time on axis 1, as Allegro's encode
     writes it), T' by `form`:
-      slice   ((t+1)//2 + 1)//2                — two stride-2 slices
+      slice   ((t+1)//2 + 1)//2                - two stride-2 slices
       linear  t//4
-      folded  ((s0*t + 1)//2 + 1)//2, batch 1  — the frozen-batch build"""
+      folded  ((s0*t + 1)//2 + 1)//2, batch 1  - the frozen-batch build"""
     t_in, h_in, w_in = 20, 112, 176
     b, t, h, w = _sym("s0", 1), _sym("s1", t_in), _sym("s2", h_in), _sym("s3", w_in)
     ceil4 = lambda x: _op("floordiv", _op("add", _op("floordiv", _op("add", x, 1, 21), 2, 10), 1, 11), 2, 5)

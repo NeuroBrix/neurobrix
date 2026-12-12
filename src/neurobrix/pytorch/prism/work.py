@@ -1,5 +1,5 @@
 """The work one run of a component does at a request: its arithmetic and the bytes it moves (docs/design/
-prism-time-score.md §2), read from its graph with the request's shapes — the same symbolic resolution the peak uses
+prism-time-score.md §2), read from its graph with the request's shapes - the same symbolic resolution the peak uses
 (`ActivationProfiler`), never a run.
 
   flops            the multiply-adds of the ops that carry them, two flops each: products (mm, addmm, bmm, baddbmm,
@@ -41,7 +41,7 @@ class Work:
     #: result (or, inside a transformer, its residual stream of the same width) is consumed on another device
     output_bytes: int = 0
     #: the routed experts one use of the component READS when its experts live off the card (an expert store):
-    #: `top_k` experts per routed layer for a token, every expert the prompt's tokens touch for the prompt pass —
+    #: `top_k` experts per routed layer for a token, every expert the prompt's tokens touch for the prompt pass -
     #: set by the solver from the component's expert topology; 0 for a dense component or a resident one
     expert_bytes_per_use: int = 0
 

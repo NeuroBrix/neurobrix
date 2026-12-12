@@ -3,7 +3,7 @@
 `nvidia-smi` reports every card in the machine and ignores
 `CUDA_VISIBLE_DEVICES` entirely. Until 2026-09-03 Prism planned on that raw
 list, so a process pinned to one card was handed a four-GPU profile and
-placed components on `cuda:2` — an ordinal that does not exist inside that
+placed components on `cuda:2` - an ordinal that does not exist inside that
 process. The CUDA runtime then refused with "invalid device ordinal", after
 the container had already been read from disk.
 
@@ -11,7 +11,7 @@ Worse than the error: it silently contradicts an explicit instruction. A
 user who pins a card on a shared machine has said which GPU they may use.
 
 These pins cover the filter itself, CUDA's renumbering semantics, and the
-cache invalidation — the profile is written once but the visible set is a
+cache invalidation - the profile is written once but the visible set is a
 property of the environment and can change between two runs on one host.
 """
 
@@ -49,8 +49,8 @@ def four_gpus(monkeypatch):
 
     # The filter is applied by the DETECTION CASCADE, not inside one detector:
     # filtering only nvidia-smi made it look like that detector had failed, so
-    # detection fell through to the lspci fallback — which reads the PCI bus
-    # and cannot see the variable — and rebuilt a full-rig profile on a
+    # detection fell through to the lspci fallback - which reads the PCI bus
+    # and cannot see the variable - and rebuilt a full-rig profile on a
     # process that could address none of it (caught by the CPU-only cell,
     # 2026-09-03). So the pins go through the cascade.
     monkeypatch.setattr(autodetect, "_parse_nvidia_smi", fake_smi)
@@ -66,7 +66,7 @@ def test_unset_means_no_filtering(monkeypatch):
 
 
 def test_empty_string_means_no_gpu_visible(monkeypatch):
-    """CUDA treats an empty value as 'hide everything' — not as 'unset'."""
+    """CUDA treats an empty value as 'hide everything' - not as 'unset'."""
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
     assert autodetect._device_mask() == []
 
@@ -145,7 +145,7 @@ def test_each_visible_set_reads_its_own_profile_file(monkeypatch, tmp_path):
     # ... and NEITHER wrote the machine's shared default.yml: each saw one card
     # of a four-card host. This assertion read the other way until 2026-09-17,
     # when the shared file on the rack was found describing `2 x Tesla
-    # V100-SXM2-16GB` — 32 GB of a 96 GB machine, both 32 GB cards absent,
+    # V100-SXM2-16GB` - 32 GB of a 96 GB machine, both 32 GB cards absent,
     # written by a run pinned to `CUDA_VISIBLE_DEVICES=0,1`. default.yml is not
     # only human-facing: an unmasked process READS it as its profile (and
     # `test_detection_unavailable_falls_back_to_the_shared_default` below reads

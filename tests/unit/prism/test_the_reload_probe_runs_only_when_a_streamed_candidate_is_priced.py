@@ -1,5 +1,5 @@
 """Reload-probe invariant: the reload probe (the per-piece reload rate a streamed plan is
-priced with, `time_estimate.reload_bps`) runs only when Prism prices a STREAMED candidate — measured once and kept —
+priced with, `time_estimate.reload_bps`) runs only when Prism prices a STREAMED candidate - measured once and kept -
 never at every first launch (TinyLlama on a 16 GB card owed one, 3.3 s, and its os.stat ended the launch rc 1).
 
 What each test would do if the code were wrong: a first launch reloading a component before any plan is priced (red);

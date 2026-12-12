@@ -1,4 +1,4 @@
-"""Regression harness — every imported model × each runtime mode.
+"""Regression harness - every imported model × each runtime mode.
 
 Each test launches `python3 -m neurobrix run ...` in a fresh subprocess,
 captures stdout, and:
@@ -8,18 +8,18 @@ captures stdout, and:
   * reads the generated text: a text run's whole stdout
   * compares <text> to the golden file for (model, mode), if one exists
   * if no golden exists, fails with a clear message suggesting the
-    capture command — NOT a silent pass (so CI never accidentally
+    capture command - NOT a silent pass (so CI never accidentally
     records a broken output as the new truth)
 
 - for non-LLM models:
   * runs with default inputs, asserts exit code 0 only
   * golden artefacts (images, audio) are binary and not compared by
-    default — the presence of a successful run is the v1 regression
+    default - the presence of a successful run is the v1 regression
     signal for these families
 
 Usage
 -----
-    # Fast models only (LLM + audio — default):
+    # Fast models only (LLM + audio - default):
     pytest tests/regression/ -v
 
     # Include slow families (image, video):
@@ -57,7 +57,7 @@ GOLDEN_DIR.mkdir(parents=True, exist_ok=True)
 
 MODES = ["native", "triton"]
 
-# Default LLM probe — short, stable, deterministic.
+# Default LLM probe - short, stable, deterministic.
 # The engine prints this, once, when it measures kernel configurations for
 # shapes it has not seen on this machine. It is how this harness tells a COLD
 # cell from a broken one; see the timeout branch in test_model_runs.
@@ -89,7 +89,7 @@ IMAGE_REF = REPO / "tests" / "assets" / "test_upscale_input.png"
 
 # Flow types that consume an audio file as the ONLY input (pure STT:
 # Whisper encoder_decoder, Parakeet rnnt).  audio_llm is deliberately NOT
-# here — Voxtral/canary-qwen/granite-speech take an audio file AND a text
+# here - Voxtral/canary-qwen/granite-speech take an audio file AND a text
 # instruction prompt (audio-conditioned LLM), so they have their own
 # dispatch branch below.
 STT_FLOWS = {"encoder_decoder", "rnnt"}
@@ -114,7 +114,7 @@ def _marks_for(name: str, mode: str, family: str,
     """Build the pytest.mark list for a (model, mode) cell.
 
     `status='not_built'` cells receive a `pytest.mark.skip` with the
-    DETTE_TECHNIQUE_NON_OUVERTE reason — the harness lists them as
+    DETTE_TECHNIQUE_NON_OUVERTE reason - the harness lists them as
     coverage gaps without attempting to run them.
     """
     marks: List = []
@@ -136,7 +136,7 @@ def _build_parametrize() -> List:
 
     Testable cells come from `discover_models()` (= cached .nbx
     inventory). Not-built reference-matrix cells come from
-    `discover_target_matrix()` and skip with reason — they make
+    `discover_target_matrix()` and skip with reason - they make
     family-coverage gaps visible at every harness run instead of
     being silently absent.
     """
@@ -148,7 +148,7 @@ def _build_parametrize() -> List:
                 marks=_marks_for(m["name"], mode, m["family"]),
                 id=f"{m['name']}::{mode}",
             ))
-    # Not-yet-built reference matrix — single skipped cell per
+    # Not-yet-built reference matrix - single skipped cell per
     # model (no per-mode expansion: the model isn't built, so the
     # mode distinction is moot until it lands in the cache).
     for m in discover_target_matrix():
@@ -178,7 +178,7 @@ def _cli_inputs_for(family: str, flow: str, gen_type: str,
                     model: str = "") -> List[str]:
     """Build the model-specific CLI inputs based on (family, flow, gen_type).
 
-    NOTE: family=upscaler does NOT pass through here — it uses the
+    NOTE: family=upscaler does NOT pass through here - it uses the
     dedicated `nbx upscale` subcommand (see `_run_neurobrix`), not
     `nbx run`. `nbx run` has no image-input wiring (P-IMAGE-INPUT-FLOW,
     deferred); `nbx upscale` is the validated production path.
@@ -201,7 +201,7 @@ def _cli_inputs_for(family: str, flow: str, gen_type: str,
         return ["--prompt", LLM_PROMPT, "--max-tokens", str(LLM_MAX_TOKENS)]
     if family == "multimodal":
         # Multimodal image gen (Janus) benefits from the same simple-
-        # object prompt as image diffusion — Sana-class style
+        # object prompt as image diffusion - Sana-class style
         # sensitivity applies here too.
         if (gen_type or "").startswith("autoregressive_image"):
             return ["--mode", _mode_for_gen_type(gen_type), "--prompt", IMAGE_PROMPT]
@@ -216,8 +216,8 @@ def _cli_inputs_for(family: str, flow: str, gen_type: str,
     if flow in TTS_WITH_REF_FLOWS:
         return ["--prompt", "Hello world", "--audio", str(AUDIO_REF)]
     if family == "vlm":
-        # A vlm run without an image is refused by the engine — "ZERO
-        # FALLBACK: family 'vlm' requires --input-image" — so the cell
+        # A vlm run without an image is refused by the engine - "ZERO
+        # FALLBACK: family 'vlm' requires --input-image" - so the cell
         # never reached the model and reported a RED that said nothing
         # about it (both GLM-4.1V cells, 2026-08-19 freshness run). The
         # engine is right; the harness was calling it wrong.
@@ -225,14 +225,14 @@ def _cli_inputs_for(family: str, flow: str, gen_type: str,
         # thinking model wrote at its own default length and the cell timed
         # out at 180 s on every run since 2026-08-19 while the same request
         # bounded to LLM_MAX_TOKENS ends in 74 s alone on a 32 GB card
-        # (2026-09-16) — the harness composed an unbounded request and read
+        # (2026-09-16) - the harness composed an unbounded request and read
         # the model as slow.
         return ["--input-image", str(IMAGE_REF), "--prompt", "What is in this image?",
                 "--max-tokens", str(LLM_MAX_TOKENS)]
     # Image-diffusion + video + TTS without ref + any other family:
     # use the historical anti-reg prompt for image (Sana 1600M reads
     # this photorealistically; landscapes return stylised illustration).
-    # Audio TTS Kokoro/VibeVoice/orpheus also hit this branch — the
+    # Audio TTS Kokoro/VibeVoice/orpheus also hit this branch - the
     # prompt content doesn't matter for them (vocoder output depends on
     # the model, not the prompt subject), but consistency is harmless.
     if family in ("image", "video"):
@@ -243,11 +243,11 @@ def _cli_inputs_for(family: str, flow: str, gen_type: str,
 def _speaker_if_the_artefact_needs_one(model: str) -> List[str]:
     """`--speaker <voice>` where the artefact ships voices and declares none.
 
-    The choice itself lives in conftest — the warm-serve rows need the same
+    The choice itself lives in conftest - the warm-serve rows need the same
     answer, and a second copy is a second thing to keep true.
     """
     # Relative: `tests/` has no __init__.py, so `tests.regression.…` is not
-    # importable — the same ModuleNotFoundError another test file already
+    # importable - the same ModuleNotFoundError another test file already
     # carries. `tests/regression/` IS a package, so a sibling import is.
     from .conftest import speaker_the_artefact_requires
     voice = speaker_the_artefact_requires(model)
@@ -301,7 +301,7 @@ def _run_out_path(model: str, mode: str, family: str, gen_type: str) -> Path:
         # STT transcribes: the writer produces TEXT. Passing `.wav` made
         # the engine refuse with "output extension '.wav' incompatible
         # with family 'stt' mode 'text'. Expected '.txt'"
-        # (output_dispatch.py) — both whisper ::native cells failed on
+        # (output_dispatch.py) - both whisper ::native cells failed on
         # the harness's own extension, never on the model (2026-08-19).
         ext = "txt"
     elif family in ("audio", "tts"):
@@ -324,7 +324,7 @@ def _upscale_scale(model: str) -> int | None:
 
 
 def _png_size(path: Path) -> tuple[int, int] | None:
-    """(width, height) from a PNG IHDR. Dependency-free (no PIL — the
+    """(width, height) from a PNG IHDR. Dependency-free (no PIL - the
     pytest interpreter may lack it). None if absent / not a PNG."""
     try:
         with open(path, "rb") as f:
@@ -344,7 +344,7 @@ def _run_neurobrix(model: str, mode: str, family: str, flow: str,
     """Invoke the appropriate `neurobrix` subcommand in a subprocess.
 
     family=upscaler → `nbx upscale` (the validated image-SR path; `nbx
-    run` has no image-input wiring — P-IMAGE-INPUT-FLOW, deferred).
+    run` has no image-input wiring - P-IMAGE-INPUT-FLOW, deferred).
     Everything else → `nbx run` with family-aware inputs.
 
     Harness mode → `nbx upscale --mode`: native↔compiled, triton↔triton.
@@ -370,7 +370,7 @@ def _run_neurobrix(model: str, mode: str, family: str, flow: str,
         # pass --output under /tmp so the CLI does NOT default to
         # writing `output_<model>.<ext>` in the harness cwd (= REPO).
         # LLM (and text-mode multimodal) output goes to stdout and is
-        # consumed by _parse_llm_text — those families must NOT get
+        # consumed by _parse_llm_text - those families must NOT get
         # --output (it would redirect the text away from stdout).
         text_only = (family == "llm" or
                      (family == "multimodal" and not
@@ -389,7 +389,7 @@ def _run_neurobrix(model: str, mode: str, family: str, flow: str,
     # buffer and `TimeoutExpired.stdout` arrives EMPTY. Six triton cells
     # in the 2026-08-19 run reported `Partial stdout: b''`, which is
     # indistinguishable from a genuine hang and undiagnosable from the
-    # log — the harness has to be able to say WHERE a cell was when its
+    # log - the harness has to be able to say WHERE a cell was when its
     # budget expired.
     env = {**os.environ, "PYTHONPATH": str(REPO / "src"),
            "PYTHONUNBUFFERED": "1", "NBX_LOG": "debug"}
@@ -430,13 +430,13 @@ def test_model_runs(model_meta: Dict[str, str | int], mode: str) -> None:
         if _TUNING_NOTICE in partial:
             # COLD, not broken. The engine says when it is measuring kernel
             # configurations for shapes it has not seen on this machine, and
-            # that costs up to 247 s on an encoder-decoder — more than several
+            # that costs up to 247 s on an encoder-decoder - more than several
             # of these budgets. Measured 2026-09-04: whisper-large-v3-turbo
             # 254.9 s cold against 7.9 s warm, a 32x difference on the SAME
             # command.
             #
             # These budgets were all set before that was measured, so a cold
-            # cell and a broken cell were indistinguishable in this harness —
+            # cell and a broken cell were indistinguishable in this harness -
             # which is exactly how Kokoro-82M's 1024-into-512-byte pinned
             # overflow was recorded twice as "slow" and read as contention.
             #
@@ -457,7 +457,7 @@ def test_model_runs(model_meta: Dict[str, str | int], mode: str) -> None:
         else:
             pytest.fail(
                 f"{name} / {mode}: TIMEOUT after {timeout_s}s, and the engine "
-                f"was NOT autotuning — so this is slow or broken, not cold. "
+                f"was NOT autotuning - so this is slow or broken, not cold. "
                 f"Re-run it without a limit before calling it contention: a "
                 f"timeout is not a diagnosis.\n"
                 f"Partial stdout: {(e.stdout or b'')[-400:]!r}"
@@ -471,7 +471,7 @@ def test_model_runs(model_meta: Dict[str, str | int], mode: str) -> None:
         )
 
     # Upscaler: beyond exit 0, assert a real super-resolved PNG was
-    # written at the expected scale (R29 — inspect the artefact, not
+    # written at the expected scale (R29 - inspect the artefact, not
     # just the exit code). The 64x64 input is window_size-safe, so no
     # processor padding → output dims are exactly input × scale.
     if family == "upscaler":
@@ -513,7 +513,7 @@ def test_model_runs(model_meta: Dict[str, str | int], mode: str) -> None:
         if not _update_golden():
             pytest.skip(
                 f"{name} / {mode}: no golden on record, captured "
-                f"{gp.relative_to(REPO)} — re-run to compare")
+                f"{gp.relative_to(REPO)} - re-run to compare")
         return
 
     expected = gp.read_text(encoding="utf-8")
@@ -542,7 +542,7 @@ def test_upscaler_runs_with_no_gpu() -> None:
 
     That is the first thing anyone without a graphics card will try, and it
     was one silent regression away from disappearing. The cell is deliberately
-    the cheapest real generation in the catalogue — a 59 MB upscaler — so it
+    the cheapest real generation in the catalogue - a 59 MB upscaler - so it
     can run anywhere, including CI without a GPU.
 
     CUDA is hidden with `CUDA_VISIBLE_DEVICES=""`, which is how a GPU-less

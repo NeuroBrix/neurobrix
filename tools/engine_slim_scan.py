@@ -1,6 +1,6 @@
 """The engine's slimming scan: what the engine carries that it should not, now that it imports nbxtensor.
 
-The rule: the engine imports nbxtensor and keeps only its own job — no duplication, no dead
+The rule: the engine imports nbxtensor and keeps only its own job - no duplication, no dead
 function, no adaptation layer. This scan lists, in `src/neurobrix` (both branches), four kinds of finding:
 
   dead        a definition nothing in the repository refers to (tests are not proof of use): a module-level function or
@@ -112,7 +112,7 @@ function) is called by its callee under the callee's own parameter name (`fuse(.
     python tools/engine_slim_scan.py --release  # the release gate: non-zero while a CALLER PENDING entry stands
 
 Standard library only (ast). A scan, not a proof: its rules are syntactic, so a finding is a question a person answers
-(delete it, or write why it stays) — never deleted on the scan's word alone.
+(delete it, or write why it stays) - never deleted on the scan's word alone.
 """
 from __future__ import annotations
 
@@ -348,7 +348,7 @@ def pending_marker(lines: List[str], node, where: str = "?") -> Optional[Tuple[s
 
 
 def _definitions(t: ast.Module):
-    """The definitions the dead rule reads: (node, owning class or None) — module-level ones and methods."""
+    """The definitions the dead rule reads: (node, owning class or None) - module-level ones and methods."""
     defs = [(n, None) for n in t.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
     for c in [n for n in t.body if isinstance(n, ast.ClassDef)]:
         defs += [(m, c) for m in c.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))]
@@ -378,7 +378,7 @@ def _parse(p: Path) -> ast.Module:
     try:
         return ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
     except (SyntaxError, UnicodeDecodeError) as e:
-        raise ScanRefused(f"{p}: not readable as Python ({type(e).__name__}: {e}) — the scan reads every file of its "
+        raise ScanRefused(f"{p}: not readable as Python ({type(e).__name__}: {e}) - the scan reads every file of its "
                           f"roots, a skipped one would hide its findings") from None
 
 
@@ -394,7 +394,7 @@ def _module_name(p: Path, repo: Path = REPO, library: Path = LIBRARY) -> str:
 
 
 def engine_lines(repo: Path = REPO) -> int:
-    """The engine's CODE lines under src/neurobrix — no docstring, comment-only or blank line: the brick ratchet's own
+    """The engine's CODE lines under src/neurobrix - no docstring, comment-only or blank line: the brick ratchet's own
     count (`tools/brick_ratchet.code_lines`), one definition for both ratchets, so cutting a catch-all into named
     pieces with their one-sentence docstrings, or writing a reason in a comment, never reads as growth."""
     import importlib.util
@@ -583,7 +583,7 @@ class _Refs(ast.NodeVisitor):
 
 
 def _definition_refs(tree: ast.Module) -> Dict[int, Set[str]]:
-    """Per definition node (by id), the names its own body refers to — a definition that only names itself (a recursive
+    """Per definition node (by id), the names its own body refers to - a definition that only names itself (a recursive
     call) is not used by that."""
     out = {}
     for node in ast.walk(tree):
@@ -752,7 +752,7 @@ def _dtype_size_table(node: ast.Dict) -> bool:
 
 
 def _library_homes(library: Path = LIBRARY) -> Dict[str, Set[str]]:
-    """{public module-level function name: the stems of every library module defining one} — the library's whole
+    """{public module-level function name: the stems of every library module defining one} - the library's whole
     package, fact module or not.
 
     AMBIGUOUS FACT NAMES (qa 1282, B3): a fact is named by its function, and the scan reads a definition of that name

@@ -26,7 +26,7 @@ class AudioOutputProcessor:
             # skip_special_tokens leaves them; the vendor's decode
             # drops them by form. Long-form decoding (2026-09-02)
             # surfaces them in every window. Only the timestamp
-            # form is stripped — any other marker stays visible.
+            # form is stripped - any other marker stays visible.
             import re
             text = re.sub(r"<\|\d+\.\d+\|>", "", text)
             return text

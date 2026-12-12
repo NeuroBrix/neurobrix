@@ -8,7 +8,7 @@ unbound and whatever the kernel writes there is LOST.
 
 Measured 2026-09-17 before the fix: a `tl.device_assert` failing on every lane
 ran to completion and raised nothing, while the kernel's ordinary output stayed
-correct — a guard paid for and not delivered. Four NeuroBrix kernels are compiled
+correct - a guard paid for and not delivered. Four NeuroBrix kernels are compiled
 `@triton.jit(debug=True)` to keep exactly such an assert.
 
 This file pins the contract on BOTH sides, so neither half can rot alone:
@@ -34,7 +34,7 @@ class _Meta:
 
 def test_the_base_driver_declares_no_trailing_buffers():
     """CUDA's kernels carry nothing after the caller's arguments, and the
-    default must say so rather than raise — a driver that says nothing has to
+    default must say so rather than raise - a driver that says nothing has to
     behave exactly as it did before the seam existed."""
     assert L.Driver().trailing_buffers(_Meta()) is None
 
@@ -53,7 +53,7 @@ def _selectable_drivers():
 
 
 def _backend_of(cls) -> str:
-    """The backend a driver needs to answer at all — `TritonExtDriver` reads
+    """The backend a driver needs to answer at all - `TritonExtDriver` reads
     triton-ext's metadata through `triton_apple_backend`, which is not installed
     on a CUDA rig, so its `trailing_buffers` raises ModuleNotFoundError there
     rather than answering. Measured baseline:
@@ -70,7 +70,7 @@ def _installed_or_skip(cls):
 
 
 def test_every_driver_answers_the_whole_launcher_protocol():
-    """Not just `launch(..., trailing=)` — every method the launcher calls.
+    """Not just `launch(..., trailing=)` - every method the launcher calls.
 
     This test exists in this shape because its first version checked only the
     `launch` signature and passed while `MetalDriver` had no `trailing_buffers`
@@ -106,7 +106,7 @@ def test_every_driver_launch_accepts_the_seam():
 
 def test_every_driver_declares_nothing_by_default():
     """`trailing_buffers` must be answerable for a kernel that declares no
-    extra buffer — the overwhelmingly common case — without touching a GPU."""
+    extra buffer - the overwhelmingly common case - without touching a GPU."""
     for cls in _selectable_drivers():
         if _backend_of(cls):
             try:
@@ -246,7 +246,7 @@ def test_the_shared_memory_ceiling_is_asked_for_never_invented():
     """The ceiling the launcher prunes configurations against.
 
     `TritonExtDriver` read `getattr(hw_constants, "MAX_THREADGROUP_MEMORY",
-    32768)` until 2026-09-17 — a name triton-ext does not declare — so the
+    32768)` until 2026-09-17 - a name triton-ext does not declare - so the
     literal was taken on EVERY call and the launcher pruned against a number no
     backend had stated. It was right by luck (both the backend's own
     `TG_BUDGET_BYTES` and `MTLDevice.maxThreadgroupMemoryLength` are 32768 on an

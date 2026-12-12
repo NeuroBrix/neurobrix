@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""List the functions that use `torch.` without binding it — the residue of a
+"""List the functions that use `torch.` without binding it - the residue of a
 peel: a module whose head import became TYPE_CHECKING-only must bind torch
 in every function that still calls it (a local import), or the first call
 raises NameError on the compiled branch.

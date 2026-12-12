@@ -1,15 +1,15 @@
 """
-Autoregressive Flow Handler — Universal Loop
+Autoregressive Flow Handler - Universal Loop
 
 ZERO SEMANTIC: Executes token-by-token generation from topology.
 ZERO HARDCODE: All configuration from NBX container.
 
 Architecture (Strategy Pattern):
-  AutoregressiveHandler            — universal loop
-    ├── GraphLMSession             — executor + KV cache lifecycle
-    └── GenerationStrategy (ABC)   — text/image differences
-          ├── TextStrategy         — F.linear logits, F.embedding, no CFG
-          └── ImageStrategy        — gen_head logits, gen_embed+aligner, CFG
+  AutoregressiveHandler            - universal loop
+    ├── GraphLMSession             - executor + KV cache lifecycle
+    └── GenerationStrategy (ABC)   - text/image differences
+          ├── TextStrategy         - F.linear logits, F.embedding, no CFG
+          └── ImageStrategy        - gen_head logits, gen_embed+aligner, CFG
 """
 
 from typing import Any, Dict
@@ -104,7 +104,7 @@ def detect_int_arange_for_rope(dag: Dict) -> bool:
                 if "int" in dtype.lower():
                     return True
                 return False
-    # No arange ops found — model uses pre-computed RoPE tables indexed by
+    # No arange ops found - model uses pre-computed RoPE tables indexed by
     # position_ids directly. Needs absolute position_ids since there are no
     # float aranges for the interceptor to shift.
     return True

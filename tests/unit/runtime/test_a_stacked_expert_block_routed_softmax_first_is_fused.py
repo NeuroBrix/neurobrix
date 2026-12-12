@@ -9,10 +9,10 @@ Correct output, but all E experts are read and computed for every token. Measure
 2026-10-04 (nbx/campaigns/2026_10_04_moe_measure): 0 of 48 layers fused, 9.94x the
 active bytes per decode token.
 
-The stacked matcher now reads this block off the graph — the routing order (the
+The stacked matcher now reads this block off the graph - the routing order (the
 top-k READS a softmax), the renormalisation (the sum + div are there or not), the
 slab geometry (which axis of W_in / W_out the bmm contracts), the gate half (the
-split piece silu consumes) — and emits the SAME custom::moe_fused op the other
+split piece silu consumes) - and emits the SAME custom::moe_fused op the other
 MoE models get. Its routing is already the fused op's own: topk of the softmax
 scores, then the renormalisation, in fp32, cast to the weight dtype at the combine.
 
@@ -21,12 +21,12 @@ What these tests would do if the code were wrong:
     would then read [T, H] for [B, S, H]), fails the structure asserts;
   * a reader that swapped the halves or read the slab along the wrong axis, or a
     routing that skipped / forced the renormalisation, makes the fused result
-    differ from the unfused graph by O(1) — the oracle compares at fp64;
+    differ from the unfused graph by O(1) - the oracle compares at fp64;
   * a matcher that fused a block with any other activation, a scaled routing
     weight or an escaping intermediate is caught by its declined-by-name cases.
 Both engines' CPU reference paths run: the compiled closure (the compiled
 mirror of the triton dispatch) and the PyTorch-sequential native op. The triton
-grouped GEMM needs a card — its proof is the GPU token-for-token run.
+grouped GEMM needs a card - its proof is the GPU token-for-token run.
 
 Run: PYTHONPATH=src python -m pytest tests/unit/runtime/test_a_stacked_expert_block_routed_softmax_first_is_fused.py
 """
@@ -184,7 +184,7 @@ _DT = {"torch.float32": torch.float32, "torch.float64": torch.float64,
 
 
 def run_graph(dag, feeds, fused_engine=None):
-    """Execute the DAG op by op in torch — the unfused graph's own math. A
+    """Execute the DAG op by op in torch - the unfused graph's own math. A
     custom::moe_fused op is executed by `fused_engine(op_uid, op, env)`."""
     env = dict(feeds)
     for uid in dag["execution_order"]:
@@ -475,7 +475,7 @@ def test_the_other_moe_containers_fuse_as_before(model, comp, family, layers):
 
 def _with_a_stray_router(dag):
     """A graph whose MoE layer fused and which still holds one more router (k > 1)
-    that no matcher recognises — the 48th of 48 left unfused."""
+    that no matcher recognises - the 48th of 48 left unfused."""
     d = copy.deepcopy(dag)
     d["tensors"]["stray_in"] = {"tensor_id": "stray_in", "shape": [T, E], "dtype": "float32"}
     d["tensors"]["stray_s"] = {"tensor_id": "stray_s", "shape": [T, K], "dtype": "float32"}
@@ -498,7 +498,7 @@ def _with_a_stray_router(dag):
 def test_the_declared_pass_sees_every_router_left_unfused():
     """An llm-family graph is fused UNDECLARED at the executor's __init__; one
     router fused, one did not. set_moe_config must still run the declared pass
-    over the one left — which refuses it by name — instead of skipping because
+    over the one left - which refuses it by name - instead of skipping because
     some fused op exists."""
     from neurobrix.core.runtime.graph_executor import GraphExecutor
     d = MF.detect_and_fuse_moe(_with_a_stray_router(qwen3vl_block()), "llm", tokens=moe_tokens())

@@ -2,7 +2,7 @@
 
 orpheus-3b was refused at placement one second into a certified-only run, right after its 14.5 GB in-flow copy:
 `mps:0: 17277 MB recommended by the device, 10242 MB actually usable right now`. The reading counted free + inactive
-+ purgeable + speculative pages and so dropped every ACTIVE file-backed page — the weights just copied, which the
++ purgeable + speculative pages and so dropped every ACTIVE file-backed page - the weights just copied, which the
 kernel gives back the moment an allocation asks. A user who has just downloaded a model gets the same refusal.
 
 The reclaimable set is free + purgeable + file-backed pages (vm_stat's `File-backed pages` already holds the
@@ -19,7 +19,7 @@ import pytest
 from nbxtensor.backend import host_memory as H
 
 # vm_stat as it read at 12:26:xx on 2026-09-29, the orpheus moment (page size 16384): 330 MB free, 10 GB inactive,
-# 14.4 GB file-backed — the copied container in the cache.
+# 14.4 GB file-backed - the copied container in the cache.
 VM_STAT_AFTER_THE_COPY = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
 Pages free:                                    21203.
 Pages active:                                 519186.
@@ -53,7 +53,7 @@ def test_the_reading_after_a_large_copy_holds_the_file_cache():
     available = H._available_mb_from_vm_stat(VM_STAT_AFTER_THE_COPY)
     file_backed_mb = 924473 * PAGE // MB          # 14 445 MB
     assert available >= file_backed_mb, (
-        f"{available} MB available but {file_backed_mb} MB of file cache is reclaimable — the reading subtracts it")
+        f"{available} MB available but {file_backed_mb} MB of file cache is reclaimable - the reading subtracts it")
     # and not the anonymous pages the compressor would have to take back
     assert available <= (21203 + 5893 + 924473) * PAGE // MB
 
@@ -86,7 +86,7 @@ def test_a_large_file_read_just_before_the_plan_does_not_lower_the_reading(tmp_p
 
 
 def _anonymous_mb() -> int:
-    """`Anonymous pages` from vm_stat — what other processes take between the two readings, discounted so the
+    """`Anonymous pages` from vm_stat - what other processes take between the two readings, discounted so the
     test judges the FILE's pages and not the host's churn (it went red once beside a 9 GB copy, 2026-09-29)."""
     import re, subprocess
     text = subprocess.run(["vm_stat"], capture_output=True, text=True).stdout

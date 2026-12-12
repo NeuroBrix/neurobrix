@@ -1,4 +1,4 @@
-"""One authority for the container's own output size — the executor renders at it, and
+"""One authority for the container's own output size - the executor renders at it, and
 the plan is budgeted at it (2026-09-21, Wan2.1-T2V-1.3B: the flow decoded 81 frames at
 480x832 while Prism, handed height=None, bound the VAE's spatial symbols to nothing and
 estimated 1.74 GiB for a decode whose first conv input is 24.84 GB).

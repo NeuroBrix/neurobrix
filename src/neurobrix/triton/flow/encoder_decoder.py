@@ -1,4 +1,4 @@
-"""Triton EncoderDecoderEngine — zero torch encoder-decoder flow.
+"""Triton EncoderDecoderEngine - zero torch encoder-decoder flow.
 
 Ported from core/flow/encoder_decoder.py. Handles models like Whisper:
 encoder processes input features, decoder generates tokens autoregressively
@@ -127,7 +127,7 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
             if encoder_output is not None:
                 self.ctx.variable_resolver.resolved[f"{enc_name}.output_0"] = encoder_output
             _prog0 = __import__("os").environ.get("NBX_DECODE_PROGRESS")
-            if _prog0 and encoder_output is not None:  # gated diagnostic — encoder sanity
+            if _prog0 and encoder_output is not None:  # gated diagnostic - encoder sanity
                 try:
                     import numpy as _np
                     _eo = encoder_output.numpy()
@@ -171,7 +171,7 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
         return self.ctx.variable_resolver.resolve_all()
 
     def _decoder_kv_interceptor(self, dec_name: str, max_tokens: int):
-        """The decoder's Tensor KV cache for one window — the shared opener of every decoding
+        """The decoder's Tensor KV cache for one window - the shared opener of every decoding
         flow (`triton/flow/decoder_cache.py`), or None (recompute oracle, or no self-attention)."""
         from neurobrix.triton.flow.decoder_cache import open_decoder_cache
         return open_decoder_cache(self.ctx, dec_name, max_tokens)
@@ -273,7 +273,7 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
             # flow.first_token); the file line below keeps its decoder statistics
             decode_progress.emit(step - 1, step, int(next_token), next_token == eos_token_id)
             _prog = __import__("os").environ.get("NBX_DECODE_PROGRESS")
-            if _prog:  # gated, off by default — file write is immune to stdout buffering
+            if _prog:  # gated, off by default - file write is immune to stdout buffering
                 _stat = ""
                 try:
                     import numpy as _np
@@ -297,7 +297,7 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
         dec_elapsed = (time.perf_counter() - start) * 1000
         _log.debug(f"   [{dec_name}] Generated {len(generated_ids)} tokens in {dec_elapsed:.0f}ms")
 
-        # Timestamp seek — the vendor's rule (stt_longform.whisper_seek),
+        # Timestamp seek - the vendor's rule (stt_longform.whisper_seek),
         # mirror of the compiled flow: drop the unfinished trailing
         # segment, advance to the last complete segment's end; the
         # advance is measured from the run's own mel/encoder frame ratio.
@@ -361,7 +361,7 @@ def _get_embed_weight(ctx, comp_name):
     executor = ctx.executors.get(comp_name)
     if executor is not None and hasattr(executor, '_weights'):
         # every weight by name, a shape where it has one (an entry without one is no embedding: its name is seen,
-        # its rows never compared — the whisper decoder holds such entries, 2026-10-22 gate)
+        # its rows never compared - the whisper decoder holds such entries, 2026-10-22 gate)
         name = tied_embedding_name({k: tuple(getattr(w, "shape", ()) or ()) for k, w in executor._weights.items()})
         return None if name is None else executor._weights[name]
     return None
@@ -424,7 +424,7 @@ def _sample_token_nbx(logits, temperature, generated_ids=None, repetition_penalt
     For sampling we need argmax or multinomial. In triton mode,
     we read logits to CPU via numpy for sampling (small tensor).
     `defaults`/`ts_ids`/`timestamps`: the vendor logit rules (suppression
-    lists; the timestamp grammar in long-form) applied on the numpy row —
+    lists; the timestamp grammar in long-form) applied on the numpy row -
     shared with the compiled flow through stt_longform.
     """
     # Read last position logits
@@ -445,7 +445,7 @@ def _sample_token_nbx(logits, temperature, generated_ids=None, repetition_penalt
         return int(np.asarray(nbxtensor.argmax(last_logits_tensor, dim=-1).numpy()).reshape(-1)[0])
 
     # Transfer to CPU via numpy for sampling: read at its width once, then penalty, rules, temperature and draw in fp32
-    # whatever the head stored, as vLLM (the owner, 2026-10-26 19:21) — never computed in half.
+    # whatever the head stored, as vLLM (the owner, 2026-10-26 19:21) - never computed in half.
     if isinstance(last_logits_tensor, Tensor) and last_logits_tensor.nbx_dtype != DType.float32:
         last_logits_tensor = last_logits_tensor.to(DType.float32)   # bf16 has no numpy type: widened on the device
     last_logits_np = np.array(_to_numpy(last_logits_tensor), dtype=np.float32, copy=True)

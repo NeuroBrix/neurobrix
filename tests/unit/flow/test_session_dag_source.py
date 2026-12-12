@@ -1,6 +1,6 @@
 """Pin for the session graph-source rule (serve TTFT reconciliation,
 2026-09-03): a session reads its input contract from the executor's
-parsed DAG when the executor exists — the graph.json file is opened only
+parsed DAG when the executor exists - the graph.json file is opened only
 on the cold path (no executor yet). Both engines carry the same rule as
 separate mirrors (R30); each is pinned here.
 

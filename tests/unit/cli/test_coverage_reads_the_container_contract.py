@@ -2,7 +2,7 @@
 
 The command exists because a test that exercises nothing is green. It would be
 a poor joke if the command itself answered from a key that had stopped being
-true — the exact defect it was built to expose — so its scan key is pinned here
+true - the exact defect it was built to expose - so its scan key is pinned here
 against the NBX format contract (R18: `graph.json` op records carry `op_type`).
 
 Two behaviours are pinned, and they are the two that matter:

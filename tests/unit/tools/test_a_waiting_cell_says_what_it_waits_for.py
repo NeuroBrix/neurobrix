@@ -1,4 +1,4 @@
-"""A cell SAYS at once what it runs at — and the only thing it ever waits for is the gate's PAUSE door.
+"""A cell SAYS at once what it runs at - and the only thing it ever waits for is the gate's PAUSE door.
 
 The Mac, 2026-10-03 22:34-22:36: Voxtral's cell waited for host admission with run.log unchanged and no
 `neurobrix run` process; only host_waiting.json moved, and a GPU night can be lost that way without a trace.
@@ -12,8 +12,8 @@ than the plan states, without asking the ledger and without sleeping; and the on
 `<out>/PAUSE` (nothing runs beside a gate).
 
 What each test would do if the code were wrong: a run_cell admitting against the host again asks the trapped
-ledger and never prints the line — the first test RED (seen: c8ddcfd36's run_cell hunk reverted); a run_cell
-that dropped the PAUSE door runs the cell while the gate holds it — the second test RED (seen: the door's
+ledger and never prints the line - the first test RED (seen: c8ddcfd36's run_cell hunk reverted); a run_cell
+that dropped the PAUSE door runs the cell while the gate holds it - the second test RED (seen: the door's
 `while` loop removed by injection).
 """
 import sys

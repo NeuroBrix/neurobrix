@@ -6,8 +6,8 @@ Before (the V100, 2026-11-24): the command line's two gates contradicted for aud
 give the prompt nor omit it. The decision read from the code: a session of turns is played through
 `serving.session.play_turn`, which hands the executor `global.input_token_ids` and a `kv_session`; the executor
 refuses a session's turn for any flow but `autoregressive_generation` (core/runtime/executor.py), and the audio_llm
-flow (core/flow/audio_llm.py, triton/flow/audio_llm.py) builds one context — prefix ids, audio embeddings, suffix
-ids — and decodes it once. Multi-turn is not an audio_llm path: chat is for language models, and a family whose YAML
+flow (core/flow/audio_llm.py, triton/flow/audio_llm.py) builds one context - prefix ids, audio embeddings, suffix
+ids - and decodes it once. Multi-turn is not an audio_llm path: chat is for language models, and a family whose YAML
 names no --turns among its inputs refuses it by name, before the family's required inputs are read
 (core/runtime/output_dispatch.validate_required_inputs). A --prompt beside --turns is the command line's alone to
 refuse, in load_turns, before the container loads (a first run from a .nbx unpacks the whole container): --turns

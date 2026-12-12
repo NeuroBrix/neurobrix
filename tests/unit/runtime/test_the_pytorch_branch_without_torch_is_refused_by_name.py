@@ -3,7 +3,7 @@ Triton branch is not asked for torch at all (Hocine Benkelaya, 2026-10-29 15:52:
 branch, the Triton engine on nbxtensor + triton + numpy).
 
 "Not installed" is made in a child process the way the import system itself reads it: `sys.modules["torch"] = None`
-makes `importlib.util.find_spec("torch")` answer None and every `import torch` raise — what an environment without the
+makes `importlib.util.find_spec("torch")` answer None and every `import torch` raise - what an environment without the
 package gives, without building one (the torchless environment of the landing proofs runs the same entry point for
 real).
 

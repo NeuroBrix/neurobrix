@@ -1,10 +1,10 @@
-"""The width each activation is EXECUTED at — the dtype pass Prism prices a plan with.
+"""The width each activation is EXECUTED at - the dtype pass Prism prices a plan with.
 
 Why this exists. `ActivationProfiler` sized every floating activation at the component's
 compute dtype C (`force_compute_dtype_for_fp=True`). The engines do not execute every
 tensor at C. Measured on Sana_1600M_4Kpx_BF16 at 3072x4096 with no calibration record
 (Apple silicon, and the same log line on this rack's CUDA): the VAE decoder's full-resolution
-tail ran in fp32 — every `custom::rms_norm` (AMP_FP32 class) kept an fp32 output, the
+tail ran in fp32 - every `custom::rms_norm` (AMP_FP32 class) kept an fp32 output, the
 binary ops took the wider operand so the residual stream stayed fp32, and the fused
 upsample+conv allocated its output at its pre-input's width. The allocator trace at the
 crash held 15 360 MB of activations in three buffers against the plan's 6 144 MB for the
@@ -23,9 +23,9 @@ rules (`core/dtype/config.compiled_weight_dtype` / `compiled_constant_dtype`), t
 (`triton/prism/layer_partition.is_seam_tensor`), the op-name aliases
 (`kernels/classification.canonical_aten`), and the precision contract's own functions
 (`core/runtime/precision_contract`, `core/dtype/calibration`). What cannot be called without
-a device — the per-op wrap decisions of `TritonDtypeEngine.wrap_op`, the wrappers' output
+a device - the per-op wrap decisions of `TritonDtypeEngine.wrap_op`, the wrappers' output
 allocations, the ATen `DtypeEngine.compile_op` (whose module imports torch; Prism is
-torch-free) — is MIRRORED here, each rule beside its source `file:line`. This module is the
+torch-free) - is MIRRORED here, each rule beside its source `file:line`. This module is the
 ONE place Prism holds them; `tests/unit/prism/test_the_estimator_prices_the_width_the_runtime_executes.py`
 compares the mirrored ATen sets with the engine's own (drift door).
 
@@ -36,7 +36,7 @@ What it does NOT know, and the choice made each time (never a narrower width):
     priced at the WIDER of its tiled and untiled width.
   * S5 residual chains write their result in place into the chain's base tensor
     (tiling_engine.py:2221, residual_chain.py): the chain's ops are priced by the op rules,
-    whose binary rule is never narrower than the base — an upper bound of the in-place write.
+    whose binary rule is never narrower than the base - an upper bound of the in-place write.
   * the `sequential` (ATen op-by-op) engine is priced with the compiled engine's table.
 """
 
@@ -99,7 +99,7 @@ _KNOWN = _FLOAT | _COMPLEX | frozenset({"int8", "int16", "int32", "int64", "uint
 
 
 # ---------------------------------------------------------------------------
-# The ATen engine's AMP classes — MIRRORED from pytorch/core/dtype/engine.py (it imports torch).
+# The ATen engine's AMP classes - MIRRORED from pytorch/core/dtype/engine.py (it imports torch).
 # A test reads the engine's own sets and fails on any drift.
 # ---------------------------------------------------------------------------
 
@@ -184,8 +184,8 @@ _MATMUL_OTHER = frozenset({"mv", "addmv", "addr", "einsum", "baddbmm", "addbmm",
 
 @dataclass(frozen=True)
 class PrecisionContract:
-    """(activations_fp16_safe, fp32_op_uids, narrow_op_uids) — the triple
-    `core/runtime/precision_contract.resolve` hands the engines — plus WHY, for a reader."""
+    """(activations_fp16_safe, fp32_op_uids, narrow_op_uids) - the triple
+    `core/runtime/precision_contract.resolve` hands the engines - plus WHY, for a reader."""
     safe: bool
     fp32_op_uids: FrozenSet[str]
     narrow_op_uids: FrozenSet[str]
@@ -203,7 +203,7 @@ def plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, 
                        compute_dtype: str, flow=None) -> PrecisionContract:
     """The contract `precision_contract.resolve` (precision_contract.py:213-283) would hand
     this component, computed WITHOUT its side effects (it prints, binds a calibration census
-    and reads the arch through the launcher) — by calling the same functions it calls.
+    and reads the arch through the launcher) - by calling the same functions it calls.
 
     Choices the plan makes where the runtime reads something the plan cannot see, each in
     the direction that prices WIDER (the conservative path is the wider one):
@@ -218,7 +218,7 @@ def plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, 
     if flow is not None and flow.head_runs_without_amp(component_name):
         # `flow`: the request's FlowBindings. The flow turns this head's AMP off (core/flow/autoregressive.py): the
         # fp32 wrapper that would copy its vocabulary x hidden weight to fp32 is never built (Qwen3-Coder-30B: 1 187 MB
-        # priced for a copy no run makes — the reference GPU host's reading, 2026-11-10 18:16)
+        # priced for a copy no run makes - the reference GPU host's reading, 2026-11-10 18:16)
         return PrecisionContract(False, frozenset(), frozenset(), "the flow runs this head with AMP off", amp=False)
     c = str(compute_dtype).replace("torch.", "")
     if c != "float16":                                   # precision_contract.py:231-233
@@ -259,7 +259,7 @@ def binding_signature(shape) -> Tuple:
     """What the width rules read of a tensor's shape at a binding, and nothing more: `_Rules.rows` feeds only
     `mm_store`'s "M <= 4" (no M for a tensor without dims), `_Rules.batch_rows` the same for a batched product's M (its
     second-to-last extent), `_Rules.first_nonempty` only whether an extent is 0.
-    Two bindings whose every queried tensor has the same signature give the same widths — the census memoises the
+    Two bindings whose every queried tensor has the same signature give the same widths - the census memoises the
     pass on it across the hundreds of extent probes of one derivation (tools/derived_census.py `_widths_at`;
     the pass was 76 % of a Qwen3-Coder job, py-spy 2026-10-23). A rule that reads more of a shape extends this."""
     sh = [int(d) for d in shape]
@@ -294,7 +294,7 @@ def _name(dtype) -> str:
     """A dtype NAME from a graph/meta string ("torch.float32" -> "float32"). Refuses what
     it does not know: a width guessed for an unknown name is the defect this module ends."""
     if dtype is None:
-        raise ValueError("runtime_widths: a tensor with no dtype recorded in the graph — its width is unknown")
+        raise ValueError("runtime_widths: a tensor with no dtype recorded in the graph - its width is unknown")
     s = str(dtype).rsplit(".", 1)[-1]
     if s == "bool_":
         s = "bool"
@@ -310,7 +310,7 @@ def _nbx(name: str):
 
 def _nbx_name(nbx) -> str:
     """An NBXDtype's NAME. NBXDtype is an IntEnum: `str()` of a member is "NBXDtype.bfloat16" on
-    Python 3.10 but the bare number ("1") on 3.11+, where IntEnum.__str__ became int.__str__ — the
+    Python 3.10 but the bare number ("1") on 3.11+, where IntEnum.__str__ became int.__str__ - the
     Mac's interpreter; the name is read from the member, never from its string."""
     name = getattr(nbx, "name", None)
     return _name(name if isinstance(name, str) else str(nbx))
@@ -324,7 +324,7 @@ def _wider(a: str, b: str) -> str:
 
 
 def _triton_remap(name: str, c: str, stores_fp64: bool) -> str:
-    """An explicit dtype argument as the Triton branch resolves it —
+    """An explicit dtype argument as the Triton branch resolves it -
     `TritonSequence._parse_dtype` (`_compile_arg`): the half dtypes follow the compute half,
     fp64 / complex128 are held as the branch holds them (`storage_dtype`)."""
     if name == "bfloat16" and c == "float16":
@@ -335,7 +335,7 @@ def _triton_remap(name: str, c: str, stores_fp64: bool) -> str:
 
 
 def _aten_kwarg_remap(name: str, c: str) -> str:
-    """An explicit dtype kwarg on the ATen branch — `core/dtype/config.parse_dtype(s,
+    """An explicit dtype kwarg on the ATen branch - `core/dtype/config.parse_dtype(s,
     compute_dtype=C)` (config.py:103-133, read by sequential_dispatcher.py:81-85): only the
     two half dtypes swap to the compute half."""
     if name == "bfloat16" and c == "float16":
@@ -364,7 +364,7 @@ def _explicit_dtype(op: Dict[str, Any]) -> Optional[str]:
 # ---------------------------------------------------------------------------
 
 class ExecutedWidths(dict):
-    """{tensor_id: bytes per element at runtime}, and `casts`: {op uid: [(tensor id, bytes per element)]} — the
+    """{tensor_id: bytes per element at runtime}, and `casts`: {op uid: [(tensor id, bytes per element)]} - the
     copies an op's precision wrapper makes of its operands (`_Rules.operand_casts`), each of that tensor's numel at
     that width, alive while the op runs and freed when it returns. The profiler adds them to the op's in-op figure."""
     casts: Dict[str, List[Tuple[str, int]]]
@@ -377,8 +377,8 @@ def runtime_widths(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
                    tiling: Optional[TilingView] = None,
                    shape_of: Optional[Callable[[str], List[int]]] = None,
                    seams: Optional[Mapping[str, str]] = None) -> ExecutedWidths:
-    """{tensor_id: bytes per element at runtime} for every tensor of `dag` — see
-    `runtime_dtypes` — with the operand casts each op makes while it runs (`ExecutedWidths.casts`)."""
+    """{tensor_id: bytes per element at runtime} for every tensor of `dag` - see
+    `runtime_dtypes` - with the operand casts each op makes while it runs (`ExecutedWidths.casts`)."""
     casts: Dict[str, List[Tuple[str, str]]] = {}
     names = runtime_dtypes(
         dag, compute_dtype, engine, has_native_bf16=has_native_bf16,
@@ -397,21 +397,21 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
                    seams: Optional[Mapping[str, str]] = None,
                    operand_reads: Optional[Mapping[str, Mapping[str, str]]] = None) -> Dict[str, str]:
     """{tensor_id: dtype name at runtime}; `operand_reads`: {op uid: {input tid: the dtype the op READS it at}} where
-    the runtime hands an op another buffer than the graph's producer wrote — a decode step's self-attention reads its
+    the runtime hands an op another buffer than the graph's producer wrote - a decode step's self-attention reads its
     keys and values from the KV cache, in the cache's dtype (`core/flow/decoder_kv`), not from this step's projections.
     `casts`, when given, is filled with each op's operand casts
     ({uid: [(tensor id, dtype name)]}, `_Rules.operand_casts`). `seams`: {seam input tid: the dtype its producer
-    runs at}, from the caller that priced the producing graph — a seam enters in that dtype; absent, its built
+    runs at}, from the caller that priced the producing graph - a seam enters in that dtype; absent, its built
     one. `shape_of(tid)` answers a tensor's shape at the
     request (the matmul store rule reads M); absent, the built shape answers. `stores_fp64`:
     whether the engine priced holds float64 / complex128 on the profile, read by its OWN branch
     (`triton.dtype.triton_stores_fp64` for the Triton engines, `core.dtype.config.
     device_supports_fp64` for ATen). Where it is False the compiled branch holds no float64 /
-    complex128 tensor at all — it narrows every op built wide (`DtypeEngine._make_fp64_ceiling`),
+    complex128 tensor at all - it narrows every op built wide (`DtypeEngine._make_fp64_ceiling`),
     every `_to_copy` target and every constant (`storage_dtype`), and MPS refuses a float64 tensor
-    outright — so the ATen rules price that ceiling over every tensor.
+    outright - so the ATen rules price that ceiling over every tensor.
     `attention_operands` is the planned hardware's `precision.attention_operands` (an SDPA whose
-    q, k, v disagree stores in the aligned q's dtype) — an argument, never the process's profile.
+    q, k, v disagree stores in the aligned q's dtype) - an argument, never the process's profile.
     Asked only when they disagree; None there is refused by name (`_Rules.attention_alignment`)."""
     c = str(compute_dtype).replace("torch.", "")
     if c not in _FLOAT:
@@ -440,7 +440,7 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
     rule.attention_operands = attention_operands
 
     out: Dict[str, str] = {}
-    # SEEDS — tensors no op produces.
+    # SEEDS - tensors no op produces.
     produced = {t for op in ops.values() for t in (op.get("output_tensor_ids") or [])}
     graph_inputs = set(dag.get("input_tensor_ids") or [])
     for tid, meta in tensors.items():
@@ -514,7 +514,7 @@ class _Rules:
         self.dag, self.c, self.engine = dag, c, engine
         self.stores_fp64 = bool(stores_fp64)
         self.half = c in _HALF
-        # The component's GRAPH dtype — the container's built `torch_dtype`, the source
+        # The component's GRAPH dtype - the container's built `torch_dtype`, the source
         # both engines read (TritonSequence / TritonSequentialDispatcher / DtypeEngine
         # `graph_dtype`): the AMP_FP32 cast-back rule reads it under bf16 compute.
         self.graph_dtype = _tdt.graph_dtype_name(dag.get("torch_dtype"))
@@ -523,7 +523,7 @@ class _Rules:
         self.tiling = tiling
         self.tensors = dag.get("tensors") or {}
         self.ops = dag.get("ops") or {}
-        # Structural fusion candidates: an upsample whose ONLY consumer is a conv — the
+        # Structural fusion candidates: an upsample whose ONLY consumer is a conv - the
         # eligibility test of `_detect_op_level_tiling_pairs` minus its size gate
         # (solver.py:1644-1660), used only when no plan is known.
         consumers: Dict[str, List[str]] = {}
@@ -601,7 +601,7 @@ class _Rules:
         return self.first_dimensioned(fl)
 
     def weight_dtype(self, tid: str, built: str) -> str:
-        """A param/buffer/constant: the dtype the ENGINE'S OWN loader holds it in — each engine
+        """A param/buffer/constant: the dtype the ENGINE'S OWN loader holds it in - each engine
         names its rule below; this base names none."""
         raise NotImplementedError(f"{type(self).__name__} names no weight rule")
 
@@ -612,13 +612,13 @@ class _Rules:
         return bool(meta.get("constant") and meta.get("constant_data") and not meta.get("is_computable"))
 
     def mm_store(self, a: str, b: str, m: Optional[int], force: bool = False) -> str:
-        """The Triton mm/addmm store dtype — `mm` operand alignment (wrappers.py:2178-2224)
+        """The Triton mm/addmm store dtype - `mm` operand alignment (wrappers.py:2178-2224)
         then `_matmul_out_dtype` (:1798-1861): fp32 if either operand is fp32; fp16 on
         hardware without native bf16 -> fp32; a half with M <= 4 -> fp32; else the half."""
         if "float32" in (a, b) or "float64" in (a, b):
             return "float32"
         a_eff = "bfloat16" if "bfloat16" in (a, b) else a      # :2217-2224 widest of the halves
-        # the store is the launcher's own rule (`launch_keys.matmul_out_dtype`), called — never a second copy
+        # the store is the launcher's own rule (`launch_keys.matmul_out_dtype`), called - never a second copy
         from nbxtensor import DType as _D, tuning as _tuning
         _lk = _tuning.launch_keys()
         return _lk.matmul_out_dtype(_D[a_eff], int(m) if m is not None else 1, bool(force), bool(self.native_bf16),
@@ -647,8 +647,8 @@ class _Rules:
 
     def is_tiled(self, uid: str, op: Dict[str, Any]) -> bool:
         """A standalone tiled op: the plan's when known; else every op the detector could
-        tile — a rank-4 non-depthwise conv (solver.py:1729-1768) or a custom::rms_norm
-        (:1777-1807) — without its size gate, which reads the placement."""
+        tile - a rank-4 non-depthwise conv (solver.py:1729-1768) or a custom::rms_norm
+        (:1777-1807) - without its size gate, which reads the placement."""
         if self.tiling is not None:
             return uid in self.tiling.tiled_ops
         t = op.get("op_type", "")
@@ -691,7 +691,7 @@ class _TritonRules(_Rules):
         if self.embedded_constant(tid):
             # An embedded constant is bound by the loader's own rule (`constant_load_dtype`,
             # GraphExecutor._load_constant_triton): its built dtype, a bf16 one decoded to the
-            # half compute dtype — swin2SR's fp32 coordinates table stayed fp32, canary's bf16
+            # half compute dtype - swin2SR's fp32 coordinates table stayed fp32, canary's bf16
             # positional table became fp16 (the census walk).
             from nbxtensor.dtype import constant_load_dtype
             return constant_load_dtype(built, self.c, self.stores_fp64)
@@ -702,11 +702,11 @@ class _TritonRules(_Rules):
 
     def amp_fp32_out(self, op=None, narrowed: bool = False) -> str:
         # `_wrap_fp32_internal_compute_dtype_output`: fp32 compute; the output is the engine's
-        # own rule, CALLED — `amp_fp32_output_dtype`: C = bf16 -> bf16 on a bf16 graph, fp32
+        # own rule, CALLED - `amp_fp32_output_dtype`: C = bf16 -> bf16 on a bf16 graph, fp32
         # on another; C = fp16 -> C only when the component is activations_fp16_safe
         # (the library policy's `activations_fp16_safe`, set from the contract, sequence.py:3025-3029) or the
         # op is in the record's narrow set, else fp32. Under fp16 the cast back is the
-        # single-tensor one: a TUPLE result (`native_layer_norm`, `native_group_norm` — the
+        # single-tensor one: a TUPLE result (`native_layer_norm`, `native_group_norm` - the
         # op's built outputs are several) keeps the fp32 its kernel wrote from the fp32
         # inputs (triton/dtype.py `cast_back`, the fp16 contract held byte-identical by
         # decision 2026-09-28). Measured by the census walk: Kokoro's albert projections and
@@ -728,7 +728,7 @@ class _TritonRules(_Rules):
         # A fused conv writes its output at its PRE-INPUT's dtype:
         # `tiled_upsample_conv2d` (nbxtensor/ops/fused_upsample_conv.py:804-807). Its
         # interceptor (tiling_engine.py:1494-1504) is not self_manages_dtype, so wrap_op
-        # applies — but the proxy is no float tensor and passes every cast untouched.
+        # applies - but the proxy is no float tensor and passes every cast untouched.
         up = self.fused_input(uid) if name in _CONV else None
         fused = None
         if up is not None:
@@ -747,7 +747,7 @@ class _TritonRules(_Rules):
         if explicit is not None and (name in _CASTS or not fl or name.endswith("_like")
                                      or name.startswith("new_")):
             return self.remap_explicit(explicit)
-        # dtype.py:533-535 — a contract island computes AND stores fp32 whatever its class
+        # dtype.py:533-535 - a contract island computes AND stores fp32 whatever its class
         # (`_wrap_fp32` overrides the library's `Compute.dtype` for a self-managed conv).
         # triton_sequential wraps `custom::rms_norm` with no op_uid (sequential.py:176-179):
         # islands and the narrow set never reach it there.
@@ -763,10 +763,10 @@ class _TritonRules(_Rules):
         return r
 
     def operand_casts(self, uid, op, ins, w) -> List[Tuple[str, str]]:
-        """`TritonDtypeEngine.wrap_op`'s wrapper (triton/dtype.py), in its order, and the copies it makes — `_wrap_fp32`
+        """`TritonDtypeEngine.wrap_op`'s wrapper (triton/dtype.py), in its order, and the copies it makes - `_wrap_fp32`
         and the fp32-internal wrap `.to(float32)` every half operand, `_wrap_lower_precision` `.to(C)`s every operand
         not at C, `_wrap_promote` widens the narrower ones (no wrapper reads its loads wide today:
-        `_nbx_widens_on_load` is set on none) — then a self-managed wrapper's own operand alignment, the very
+        `_nbx_widens_on_load` is set on none) - then a self-managed wrapper's own operand alignment, the very
         functions it calls (`launch_keys.conv_dtypes`, `mm_dtypes`, `addmm_dtypes`, `bmm_dtypes`). Measured: mochi's
         VAE chunk on the Triton engine, its fp32 conv input cast to fp16 by the lower-precision wrap, 1.2 GB over its
         price (2026-10-17). A non-contiguous operand's `.contiguous()` copy is not priced: the graph holds no strides."""
@@ -836,7 +836,7 @@ class _TritonRules(_Rules):
         if (name in _tdt._SELF_MANAGED_OPS and name in _tdt.AMP_FP16_OPS and c == "bfloat16"
                 and self.native_bf16):
             # the one precision contract: a self-managed GEMM / conv under native bf16 takes its operands at C
-            # (`_wrap_lower_precision`) and stores by the launcher's rule — an island keeps fp32 (handled above)
+            # (`_wrap_lower_precision`) and stores by the launcher's rule - an island keeps fp32 (handled above)
             if is_built_fp32_island(op, self.graph_dtype):
                 return "float32"
             return self._lower_precision(uid, op, name, [(t, c, z) for t, _d, z in fl], ins)
@@ -935,7 +935,7 @@ class _TritonRules(_Rules):
             return self.first_nonempty(fl) or self.default(op, fl)
         if name in _SDPA:
             # The flash path allocates `empty_like(q)`, the math path casts its result to q's
-            # dtype — q AFTER the wrapper's operand alignment, read from the one function the
+            # dtype - q AFTER the wrapper's operand alignment, read from the one function the
             # wrapper calls (`launch_keys.sdpa_operand_dtypes`: q, k, v that disagree all take the
             # narrowest), so Wan's cross-attention (fp16 q/k, fp32 v) writes fp16.
             if len(fl) >= 3 and len({d for _t, d, _z in fl[:3]}) > 1:
@@ -970,11 +970,11 @@ class _AtenRules(_Rules):
         # The compiled engine's OWN loaders, never the Triton engine's rule: an embedded constant
         # through `DtypeEngine.convert_constant` (its graph-dtype constants at C, a vendor's
         # other-precision constant kept), every other weight through `WeightLoader.held_dtype`
-        # (every floating weight at C — an fp16 weight under an fp32 plan is held fp32). Both
+        # (every floating weight at C - an fp16 weight under an fp32 plan is held fp32). Both
         # rules are CALLED from core/dtype/config, where the engine's code calls them too.
         # (A float64 constant on a device without fp64 is then narrowed by the engine's
         # `storage_dtype`: `runtime_dtypes` applies that ceiling over every tensor when
-        # `stores_fp64` is False — `storage_dtype_name`.)
+        # `stores_fp64` is False - `storage_dtype_name`.)
         if self.embedded_constant(tid):
             return compiled_constant_dtype(built, self.c, self.graph_dtype)
         return compiled_weight_dtype(built, self.c)
@@ -985,7 +985,7 @@ class _AtenRules(_Rules):
         promote one widens every narrower operand, the fp16 squaring guard upcasts both of `x * x`; the
         `custom::rms_norm` kernel (`rms_norm_fp32`) holds x in fp32, its normed fp32 and that at the weight's
         dtype while it writes its output. Measured: mochi's VAE chunk, an fp32 conv input cast to fp16 (1.4 GB)
-        and an fp16 matmul operand upcast (1.2 GB, the op its run died at) — unpriced, 2026-10-17."""
+        and an fp16 matmul operand upcast (1.2 GB, the op its run died at) - unpriced, 2026-10-17."""
         c = self.c
         name = op.get("op_type", "").split("::")[-1].split(".")[0]
         fl = [(t, d) for t, d, zero in self.floats(ins, w) if not zero]

@@ -1,5 +1,5 @@
-"""An encoder whose graph couples the positions of its spatial extent — an attention whose keys span
-height x width, a group norm, a softmax or a reduction over them — is never cut into spatial tiles.
+"""An encoder whose graph couples the positions of its spatial extent - an attention whose keys span
+height x width, a group norm, a softmax or a reduction over them - is never cut into spatial tiles.
 
 A spatial tile is the untiled encoder only where every op is local in space: on a tile, each
 position of a coupling op reads the tile instead of the whole extent, and the latents differ
@@ -63,7 +63,7 @@ def _encoder_graph(mid_op=None):
         tensors["m"] = _tensor("m", [1, 32, 3, H_IN // 8, W_IN // 8], [B, 32, T_OUT, H8, W8])
         ops["gn"] = {"op_type": "aten::native_group_norm", "input_tensor_ids": ["m"],
                      "attributes": {"args": []}}
-    elif mid_op == "channel_norm":  # Wan's RMS norm: over channels, per position — local in space
+    elif mid_op == "channel_norm":  # Wan's RMS norm: over channels, per position - local in space
         tensors["m"] = _tensor("m", [1, 32, 3, H_IN // 8, W_IN // 8], [B, 32, T_OUT, H8, W8])
         ops["norm"] = {"op_type": "aten::linalg_vector_norm", "input_tensor_ids": ["m"],
                        "attributes": {"args": [{"type": "tensor", "tensor_id": "m"},
@@ -129,7 +129,7 @@ def _decide(tmp_path, mid_op, activation_bytes=80 * GB):
 
 def test_a_coupled_encoder_past_the_card_is_not_tiled_and_prism_descends(tmp_path):
     """Hocine Benkelaya, 2026-10-16 18:40 / 18:42: Prism chooses only exact cuts, and refuses only at the bottom of the ladder.
-    A coupled encoder whose untiled activations exceed the card gets no tile — never a cut into another function —
+    A coupled encoder whose untiled activations exceed the card gets no tile - never a cut into another function -
     and no refusal here: the plan descends the exact strategies (the refusal is `_fail_error`'s alone)."""
     s, spec = _decide(tmp_path, "attention")
     assert spec is None, f"a coupled encoder was tiled: {spec}"
@@ -148,7 +148,7 @@ def test_a_coupled_encoder_within_the_card_is_not_tiled_and_the_plan_says_why(tm
 
 def test_a_vendor_whose_reference_tiles_declares_it_and_keeps_its_tile(tmp_path, monkeypatch):
     """The single exception: the vendor's own reference tiles (Allegro's VAE has no untiled encode), declared by the container builder
-    from the registry with its source (`components/<c>/vendor_tiling.json`, its clip graph's digest beside it) — and
+    from the registry with its source (`components/<c>/vendor_tiling.json`, its clip graph's digest beside it) - and
     then the cut is the VENDOR's: the spec names its method, never a tile size Prism chose."""
     import hashlib
     _decide_files(tmp_path, "attention")

@@ -7,14 +7,14 @@ door's engine switch (`cli/slow_consent.offer_the_cpu_plan`) and the restart aft
 Contract
   start_again(cmd, *, env=None, release=None)   does not return. `cmd`: the command, its interpreter first; `env`:
   the child's environment (None: this process's); `release`: called once, with no argument, where the process cannot
-  be replaced (below), to give the devices back before the child starts — the caller's branch supplies it, so this
+  be replaced (below), to give the devices back before the child starts - the caller's branch supplies it, so this
   module imports neither torch nor the tensor library and every branch may call it.
 
 Where an exec replaces the process (Linux, macOS), every descriptor but the standard three is made close-on-exec,
 then the exec: the device driver library opens some of its device files without close-on-exec, and one that outlived
 the exec kept the old device context held in the new program (hundreds of MB on a card that had little free); the
 exec now closes them all, as the process's exit would, and the driver frees the context. Where none does (Windows),
-`release` gives the devices back, the command runs as a child, and this process exits with the child's status — it
+`release` gives the devices back, the command runs as a child, and this process exits with the child's status - it
 only waits, and touches no device after `release`.
 """
 from __future__ import annotations
@@ -61,7 +61,7 @@ def _closed_on_exec() -> None:
 
 def _open_descriptors() -> List[int]:
     """The descriptors this process holds: the kernel's listing (Linux `/proc/self/fd`, macOS and the BSDs `/dev/fd`),
-    else every number below the process's limit (`RLIMIT_NOFILE`) — all of them, never a part. A process with no limit
+    else every number below the process's limit (`RLIMIT_NOFILE`) - all of them, never a part. A process with no limit
     and no listing is refused: which of its descriptors survive the exec cannot be established."""
     for where in ("/proc/self/fd", "/dev/fd"):
         try:

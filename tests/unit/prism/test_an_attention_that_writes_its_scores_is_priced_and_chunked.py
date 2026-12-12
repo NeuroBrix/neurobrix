@@ -81,7 +81,7 @@ def test_the_price_is_what_a_device_writes():
     assert budget == int(18186 * 1024 * 1024 * 0.1)
     from neurobrix.pytorch.prism.attention_scratch import chunk_plan
     full = 2 * 24 * 79200 * 79200 * 4
-    # Allegro at 720x1280: 79 200 tokens, 2 x 24 heads — one 128-row band of all heads is over budget, so the cut is
+    # Allegro at 720x1280: 79 200 tokens, 2 x 24 heads - one 128-row band of all heads is over budget, so the cut is
     # two chunks in flight share the 1.91 GB: one head by bands of 2 944 rows (0.95 GB / 316 800 B a row, in 128-row
     # blocks), 48 x 27 chunks; the price is the two chunks the device holds at once
     assert chunk_plan(apple, budget, 2, 24, 79200, 79200) == (1, 2944)
@@ -169,7 +169,7 @@ def test_the_plan_states_the_budget_its_attention_was_priced_at():
 
 def test_the_compiled_resolvers_attention_op_reaches_the_cut(monkeypatch):
     """The compiled engine's own op (`CompiledOpResolver`, the graph's `_scaled_dot_product_efficient_attention`, as
-    Allegro's transformer builds it) cuts at the budget it was given — the path a run takes, not the entry alone."""
+    Allegro's transformer builds it) cuts at the budget it was given - the path a run takes, not the entry alone."""
     from neurobrix.pytorch.core.runtime.graph import device_attention as DA
     from neurobrix.pytorch.core.runtime.graph.compiled_ops import CompiledOpResolver
     seen = []

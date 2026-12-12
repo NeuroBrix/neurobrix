@@ -1,5 +1,5 @@
 """The failures a user met on the published 0.6.2 path (the terminal-noise inventory, 2026-11-08), each now said in one
-line with its remedy — or gone.
+line with its remedy - or gone.
 
 * A machine without a C compiler (a `python:3.10-slim` container): torch 2.14.1 compiles its own Triton kernel for
   `aten::bmm` at its first use and Triton builds its launcher with the machine's C compiler (`triton/runtime/build.py`,
@@ -174,14 +174,14 @@ def test_a_first_launch_measures_the_requested_models_stored_dtypes_only(tmp_pat
     assert probed == [], f"probed {probed} at the first launch, before any streamed candidate was priced"
     said = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
     assert len(said) == 1 and said[0].startswith("First launch on this machine"), said
-    # priced from what was measured: the 23 other replays at 2.0 s each — at least 46 s
+    # priced from what was measured: the 23 other replays at 2.0 s each - at least 46 s
     m = re.search(r"up to about (\d+) (s|min)", said[0])
     assert m and (int(m.group(1)) * (60 if m.group(2) == "min" else 1)) >= 46, said[0]
     caplog.clear()
     with caplog.at_level(logging.INFO, logger="neurobrix"):
         OF.measure_reload_rates("default-t", "triton", asked)
     assert probed == ["asked"], f"probed {probed}: the reload rate of models nobody asked for"
-    # A LATER launch: the profile is measured (the chunk included) and only the reload rate is still owed — the child's
+    # A LATER launch: the profile is measured (the chunk included) and only the reload rate is still owed - the child's
     # reloads of the launch before were not steady, so nothing was written. It is said as what it is: not "First
     # launch", not "once" (seen 2026-11-11 on a Mac that was not quiet: the first launch's line at launches 2 and 3).
     assert "vmm_chunk_bytes" in yaml.safe_load((hw / "default-t.yml").read_text())["devices"][0]["measured"]
@@ -296,7 +296,7 @@ def test_doctor_lists_only_the_gpus_this_process_sees(needs_device, tmp_path, mo
 
 def test_a_probe_child_reads_without_a_count_from_its_launch(monkeypatch):
     """A first launch on a busy storage measured no stable read rate; its reload probe child read the same profile,
-    found no count and refused — the whole first run ended in `RuntimeError: ... no I/O worker count` (a loaded rack,
+    found no count and refused - the whole first run ended in `RuntimeError: ... no I/O worker count` (a loaded rack,
     2026-11-08). No count exists any more: the child's loads build their own weight reader, which measures itself on
     those loads (the launch-time cure, 2026-11-19), and the parent hands it nothing about reads."""
     import types

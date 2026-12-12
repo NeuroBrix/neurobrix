@@ -96,7 +96,7 @@ class RuntimeExecutor:
         self._output_extractor: Optional[OutputExtractor] = None
         # Note: CFGEngine is created in _create_flow_handler where FlowContext is available
 
-        # Universal tiling — DATA-DRIVEN per component from graph.json + profile.json
+        # Universal tiling - DATA-DRIVEN per component from graph.json + profile.json
         self._component_tiling: Dict[str, TilingEngine] = {}
         # Cache of the auto-detected per-component TilingEngines (each parsed
         # from that component's STATIC graph.json/profile.json). Built once and
@@ -107,7 +107,7 @@ class RuntimeExecutor:
         self._tiling_autodetect_cache: Optional[Dict[str, TilingEngine]] = None
         self._graph_io: Dict[str, Dict[str, Any]] = {}     # each loaded graph's inputs and outputs (`_setup_executors`)
 
-        # Setup flag — allows InferenceEngine to call setup() once, then execute() many times
+        # Setup flag - allows InferenceEngine to call setup() once, then execute() many times
         self._is_setup = False
 
         # Persistent mode: when True, FlowContext propagates _persistent to GraphExecutors
@@ -150,12 +150,12 @@ class RuntimeExecutor:
             # Modality-driven selection for multimodal understanding
             # builds (Qwen3-Omni lineage): a vlm-typed topology whose
             # generation block names a REAL component serves both
-            # image+text (vlm flow) and pure-text requests — the latter
+            # image+text (vlm flow) and pure-text requests - the latter
             # on the AR flow (KV-cached, the Stage-1-proven path) with
             # empty visual stubs. Request datum: the preprocessed image
             # input's presence. Topologies whose generation block names
             # a non-component (GLM's legacy 'language_model' alias) keep
-            # the plain vlm routing — behavior unchanged.
+            # the plain vlm routing - behavior unchanged.
             if flow_type == "vlm" and self.variable_resolver is not None:
                 _gen_lm = flow.get("generation", {}).get("lm_component")
                 _img_var = (flow.get("vlm", {}).get("input", {})
@@ -173,12 +173,12 @@ class RuntimeExecutor:
                 # resolved' at op 1/3592 on the staged MiniCPM-o class,
                 # 'input::image_pos_masks could not be resolved' at op
                 # 1/19204 on the bailingmm M-RoPE masked-splice class).
-                # The topology connections carry the contract — a
+                # The topology connections carry the contract - a
                 # `<m>_pos_masks` port PAIRED with its exact modality
                 # source port `<m>_embeds` / `<m>_hidden_states` is an
                 # in-graph splice, whatever the modality is named. The
                 # deepstack omni contract declares `visual_pos_masks`
-                # with `deepstack_visual_embeds.N` — additive injection,
+                # with `deepstack_visual_embeds.N` - additive injection,
                 # NOT a splice source (its visual merge happens in the
                 # flow, prefix+vision+suffix concat), so it keeps the AR
                 # shortcut bit-for-bit. Data-driven, no graph read.
@@ -314,7 +314,7 @@ class RuntimeExecutor:
         """Arm the run's random streams, once per request.
 
         The branch's run stream (`neurobrix.pytorch.run_stream`, torch's CPU generator) carries the request's seed
-        (`global.seed`, else the merged defaults'): THE ONE DRAW (owner 2026-10-13) — every seeded `init: randn`
+        (`global.seed`, else the merged defaults'): THE ONE DRAW (owner 2026-10-13) - every seeded `init: randn`
         variable is the vendor's CPU draw from it, and the graph's random ops and the scheduler noise continue the same
         stream, as the vendor's single generator does (a compiled run once drew its initial noise unseeded because the
         stream was armed for the Triton branch only: Wan2.1-I2V, 2026-10-13). The graph's random ops of a run with no
@@ -328,14 +328,14 @@ class RuntimeExecutor:
     def run_seed(inputs: Dict[str, Any], merged_defaults: Dict[str, Any]):
         """The seed a request runs under: the request's `global.seed` when it
         carries one, else the merged defaults' (family, generation type, then
-        the container — the same source the ATen branch's sampling generator
+        the container - the same source the ATen branch's sampling generator
         reads, R30). Two holes this closes, found by the CogVideoX-2b
         fingerprint walk (2026-09-16: the first differing op between two
         runs was the initial latent's view): the CLI puts `global.seed` in the
         request as None when no --seed is given, and `dict.get(key, default)`
         returns that None instead of the default; and the default read was
         the container's alone, which declares no seed, while the family
-        declares 42 — so the Triton stream ran unseeded on every seedless
+        declares 42 - so the Triton stream ran unseeded on every seedless
         request and the ATen branch did not."""
         seed = inputs.get("global.seed")
         if seed is None:
@@ -345,22 +345,22 @@ class RuntimeExecutor:
     def execute(self, inputs: Dict[str, Any], kv_session: Any = None, constraint: Any = None) -> Dict[str, Any]:
         """
         Main execution entry point. `kv_session`: a serving session's KV cache record
-        (pytorch/kv_session.KVSession) — the request is one turn of that session, and only an
+        (pytorch/kv_session.KVSession) - the request is one turn of that session, and only an
         autoregressive flow takes one.
 
-        1. Setup modules & executors (idempotent — skipped if already done)
+        1. Setup modules & executors (idempotent - skipped if already done)
         2. Initialize variables and helpers
         3. Dispatch to appropriate flow handler
         """
-        # 1. Setup Phase (no-op if already called by serving layer) — time the
+        # 1. Setup Phase (no-op if already called by serving layer) - time the
         # run spends becoming ready (core/runtime/run_timings.py)
         with load_span():
             self.setup()
 
         # 2. Variable Resolution Phase
         # The input boundary: arrays from the media processors (image,
-        # audio, tokens) enter the engine's container here — torch on the
-        # ATen branch, NBXTensor on the Triton branch (R33) — before the
+        # audio, tokens) enter the engine's container here - torch on the
+        # ATen branch, NBXTensor on the Triton branch (R33) - before the
         # resolver binds them.
         from neurobrix.core.runtime.resolution.variable_resolver import to_engine_container
         inputs = to_engine_container(inputs, self.mode)
@@ -464,7 +464,7 @@ class RuntimeExecutor:
         # (`size_policy.resolve_size`): the image processor fitted the image through that reader and hands its
         # result as global.height/global.width (applied below); an image that arrives without them is sized by
         # the same reader here. The image's own size is never the run's. Otherwise, unchanged: the container's
-        # declared size, else its built output extent — the backbone's latent times the VAE scale (Allegro built
+        # declared size, else its built output extent - the backbone's latent times the VAE scale (Allegro built
         # at [.., 90, 160] × 8 = 720×1280); a family constant is the last resort only (video family: 512²
         # rendered colour bands, 2026-09-05).
         if "global.image" in inputs and ("global.height" not in inputs or "global.width" not in inputs):
@@ -553,10 +553,10 @@ class RuntimeExecutor:
             variable_resolver=self.variable_resolver
         )
 
-        # Universal tiling — DATA-DRIVEN per component. The auto-detect reads
+        # Universal tiling - DATA-DRIVEN per component. The auto-detect reads
         # each component's static graph.json/profile.json from disk; parse them
         # ONCE and cache the resulting engines so the warm serving path does not
-        # re-read/re-parse every component per request (P-COLD-WARM-PATH #1 —
+        # re-read/re-parse every component per request (P-COLD-WARM-PATH #1 -
         # ~100ms-to-seconds/request for nothing). The Prism-plan override and
         # op-level registration below run per request (in-memory plan, cheap)
         # and keep their prior semantics untouched.
@@ -587,7 +587,7 @@ class RuntimeExecutor:
         `components` (every one when None): at each request, and after a re-plan for the rebuilt executors."""
         self._component_tiling = dict(self._tiling_autodetect_cache)
 
-        # Prism-driven component-level tiling — overrides the auto-detect above.
+        # Prism-driven component-level tiling - overrides the auto-detect above.
         # Emitted when Prism kept a spatial-overflow component (e.g. a high-res
         # video VAE) on GPU by tiling its decode instead of host offload
         # (solver Strategy 3.5). The auto-detect from_component_config declines
@@ -607,7 +607,7 @@ class RuntimeExecutor:
                 t_tile=spec.get("t_tile"),
                 t_overlap=spec.get("t_overlap", 0),
                 t_scale=spec.get("t_scale", 1),
-                # D2-ENCODER: downscale direction (VAE encoder) — absent
+                # D2-ENCODER: downscale direction (VAE encoder) - absent
                 # from decode specs, so defaults keep them byte-identical.
                 downscale=spec.get("downscale", False),
                 t_axis_out=spec.get("t_axis_out", 2),
@@ -622,7 +622,7 @@ class RuntimeExecutor:
                 + " (kept on GPU instead of host offload)"
             )
 
-        # Op-level tiling — wires per-op_uid interceptors on the component's
+        # Op-level tiling - wires per-op_uid interceptors on the component's
         # GraphExecutor so upsample→conv fusion pairs stream band-by-band
         # without materializing the OOM intermediate. Plan emitted by Prism
         # when single-op overflow is detected (e.g. Sana 4Kpx VAE).
@@ -741,7 +741,7 @@ class RuntimeExecutor:
 
             if mod_type == "scheduler":
                 # The PIPELINE's sigma schedule, when the container declares one
-                # (a value the build emits on the scheduler component — e.g.
+                # (a value the build emits on the scheduler component - e.g.
                 # MochiPipeline's linear_quadratic schedule, which lives in the
                 # pipeline's code, not in scheduler_config.json). Carried into
                 # the scheduler's config for both engines; absent = the
@@ -887,7 +887,7 @@ class RuntimeExecutor:
         # Warm-serving contract: propagate persistent mode to the
         # GraphExecutor so its cleanup() keeps weights in VRAM between
         # requests. The serving engine sets _persistent_mode BEFORE
-        # setup() precisely so this creation site can forward it —
+        # setup() precisely so this creation site can forward it -
         # without the forward, GraphExecutor._persistent stays False,
         # end-of-generation cleanup silently UNLOADS the full weight
         # set, and the next request re-loads it mid-flight (57 GB churn
@@ -1031,8 +1031,8 @@ class RuntimeExecutor:
         """Prism's plan for the run after `comp_name`'s device out-of-memory, or the run's named refusal: Prism refuses,
         gives the same plan for the components left, or moves a component that holds state between its calls. With the
         user's consent to a slow plan the same plan is not the end, nor is a component's out-of-memory `again` after its
-        re-plan: Prism is asked below every strategy that failed in this run (`solve(declined=...)`) — one more each
-        time, so the descent is finite — down to CPU offload, then the CPU. The plan given passes the slow-plan consent
+        re-plan: Prism is asked below every strategy that failed in this run (`solve(declined=...)`) - one more each
+        time, so the descent is finite - down to CPU offload, then the CPU. The plan given passes the slow-plan consent
         (`Replan.consent`). Returns (the plan, the components whose placement it changes)."""
         from neurobrix.core.runtime.replan import signature
         self._oom_strategies.add(self.plan.strategy)
@@ -1055,11 +1055,11 @@ class RuntimeExecutor:
         if same:
             raise RuntimeError(
                 f"{said}; re-planned with it, Prism gives the same plan ({new_plan.strategy}) for the components left "
-                f"({', '.join(left)}): nothing else to try in this run — that plan needs more device memory than is free"
+                f"({', '.join(left)}): nothing else to try in this run - that plan needs more device memory than is free"
                 + ("" if self._slow_consented() else DESCENT_NEEDS_CONSENT))
         if any(c in held for c in changed):
             raise RuntimeError(f"{said}; re-planned with it, Prism moves {', '.join(c for c in changed if c in held)}, "
-                               f"which holds state between its calls: not rebuilt mid-run — the next run plans with it")
+                               f"which holds state between its calls: not rebuilt mid-run - the next run plans with it")
         if self.replan.consent is not None:
             self.replan.consent(new_plan)       # a slower plan runs only with the user's consent, as a planned one does
         return new_plan, changed
@@ -1117,7 +1117,7 @@ class RuntimeExecutor:
         """Which of `loaded` (what the flow had loaded when `comp_name` ran out of device memory) the new plan holds
         beside `comp_name` as it re-enters: all of them under a warm plan, or a flow that declares no phases (Prism
         prices them together, the SUM); under a cold plan, those of the phases that hold `comp_name` and those no phase
-        names — the flow's phases Prism priced the plan by (`core/flow/base.py resident_together`, `_phase_peak`). A
+        names - the flow's phases Prism priced the plan by (`core/flow/base.py resident_together`, `_phase_peak`). A
         cold replacement reloaded the warm plan's whole set before the retry: a text encoder and a transformer held
         beside the VAE that plan budgets alone."""
         if self._persistent_mode:
@@ -1187,7 +1187,7 @@ class RuntimeExecutor:
                             fed: int, per_pass: int) -> Any:
         """`comp_name` run over its `fed` items `per_pass` at a time: every tensor input whose leading extent is
         `fed` is cut into item groups (the others are handed whole to each pass), each group runs the component's own
-        cascade, and the outputs of leading extent `per_pass` are joined on the batch axis in order — in the run's
+        cascade, and the outputs of leading extent `per_pass` are joined on the batch axis in order - in the run's
         tensor kind (torch or NBXTensor), as the temporal stream runner joins its chunks. An output no pass batches
         (a scalar, a table) is the first pass's; a later pass that returns another is refused by name."""
         from neurobrix.core.module.temporal_stream_runner import empty_like_shape
@@ -1218,7 +1218,7 @@ class RuntimeExecutor:
 
     def _run_component_once(self, comp_name: str, phase: str, executor, comp_inputs: Dict[str, Any]) -> Any:
         """One pass of `comp_name` on `comp_inputs`: the vendor's tiling, the temporal stream, the spatial tiling, the
-        strategy's execution or the plain run — whichever the plan says. The cascade `_execute_component` ran inline
+        strategy's execution or the plain run - whichever the plan says. The cascade `_execute_component` ran inline
         until 2026-10-18; it runs here so a component split into item passes runs it once per pass."""
         output = None
 
@@ -1311,15 +1311,15 @@ class RuntimeExecutor:
         own weights live?
 
         This used to be `_is_zero3_component`, and it asked a NAME. A name
-        cannot be extended: the second strategy to manage its own residency —
-        layer streaming, which holds one segment at a time — had no way to say
+        cannot be extended: the second strategy to manage its own residency -
+        layer streaming, which holds one segment at a time - had no way to say
         so, and the runtime would have loaded its whole component while the
         plan promised one segment. That is the same shape of defect as a
         vendor prefix hard-coded into a device test.
 
         So the question is put to the strategy. Plan-level: the live strategy
         object declares it. Per-component: the allocation names a
-        sub-strategy — `lazy_sequential` mapping one component to `zero3` —
+        sub-strategy - `lazy_sequential` mapping one component to `zero3` -
         and the name is a KEY into the registry, never a test; what is read is
         that class's own declaration.
 
@@ -1345,7 +1345,7 @@ class RuntimeExecutor:
         transfer of inputs (lazy_sequential with hybrid CPU+GPU
         placement, cpu_execution, etc.). Strategies where every
         component lives on the same device (single_gpu, component
-        placement on a single GPU class, ...) do not need this — the
+        placement on a single GPU class, ...) do not need this - the
         producer's output is already on the consumer's device.
 
         Heuristic: a strategy is "hybrid" if it can route different
@@ -1353,7 +1353,7 @@ class RuntimeExecutor:
         `cuda:*`). `lazy_sequential` is the canonical case after
         `_place_component` Strategy 4 (CPU fallback) lands. Also
         triggers for `cpu_execution` so its `prepare_inputs` runs
-        consistently — host-resident producer outputs are still
+        consistently - host-resident producer outputs are still
         torch.Tensors that need explicit `.to('cpu')` if they
         crossed a graph executor boundary.
 
@@ -1371,7 +1371,7 @@ class RuntimeExecutor:
                 if dev == 'cpu' or dev.startswith('cpu'):
                     seen_cpu = True
                 elif _branch_door.module("prism", "structure").names_accelerator(dev):
-                    # Was ('cuda', 'hip', 'xpu') — omitting mps, so on Apple
+                    # Was ('cuda', 'hip', 'xpu') - omitting mps, so on Apple
                     # seen_gpu never became true and a plan mixing cpu and GPU
                     # components was not detected as hybrid. The explicit
                     # transfers this gates were then skipped, which is the
@@ -1387,7 +1387,7 @@ class RuntimeExecutor:
     def _find_spatial_input(self, comp_inputs: Dict[str, Any]) -> Optional[Any]:
         """Find the first spatial tensor in component inputs for tiling.
 
-        Accepts 4D images [B, C, H, W] and 5D video [B, C, T, H, W] — the
+        Accepts 4D images [B, C, H, W] and 5D video [B, C, T, H, W] - the
         TilingEngine tiles the trailing (H, W) pair for both. Returns either
         torch.Tensor or NBXTensor; both expose .dim() and are usable
         downstream by the tiling engine.
@@ -1513,7 +1513,7 @@ class RuntimeExecutor:
         # This is narrower than `manages_weight_residency`, which zero3 also declares: zero3
         # manages residency THROUGH `load_component_weights` (partitioning blocks onto pinned
         # host) and needs the load. layer_streaming loads per segment inside `segmented_run`,
-        # so the whole-component load is fatal to it — measured on all four class-1 MoE
+        # so the whole-component load is fatal to it - measured on all four class-1 MoE
         # models, every one dying at `live_tracked=0MB` with a single 32 332 025 856-byte
         # request on a 16 151 MB card, before one LAYERDIAG line was printed.
         _manages = (self._component_manages_own_residency(comp_name)
@@ -1524,18 +1524,18 @@ class RuntimeExecutor:
             install_fn = getattr(self.strategy, 'install_for_executor', None)
             # A strategy declaring `loads_own_weights` does not necessarily take over
             # EVERY component it manages. `layer_streaming` streams the components the
-            # plan cut into segments and leaves the others whole beside them — and a
+            # plan cut into segments and leaves the others whole beside them - and a
             # whole component still needs the runtime to load it.
             #
             # `install_for_executor` returns True when it took the component over.
             # Treating the declaration as the answer skipped lm_head's load and the run
-            # died in it: `Failed at aten.mm::0 — None args at positions [1] of 2`, the
+            # died in it: `Failed at aten.mm::0 - None args at positions [1] of 2`, the
             # weight matrix that was never read. Measured 2026-09-22 on
             # DeepSeek-Coder-V2-Lite-Instruct, after the three streamed segments ran.
             took_over = bool(install_fn(comp_name, executor)) if install_fn else False
             if took_over:
                 # The strategy now owns loading. The flag records "the runtime has done
-                # what it must for this component", which is what it gates — re-entry —
+                # what it must for this component", which is what it gates - re-entry -
                 # and not a claim that bytes are resident.
                 executor._weights_loaded = True
                 return
@@ -1551,7 +1551,7 @@ class RuntimeExecutor:
         # + post-run teardown) BEFORE any executor.run() call. Flow
         # handlers that bypass strategy.execute_component (autoregressive
         # LLM prefill) still funnel through here for weight loading, so
-        # this is the natural install point. Other strategies ignore —
+        # this is the natural install point. Other strategies ignore -
         # the method is zero3-specific by design.
         if _manages:
             install_fn = getattr(self.strategy, 'install_for_executor', None)
@@ -1573,13 +1573,13 @@ class RuntimeExecutor:
             return
         if getattr(executor, '_persistent', False):
             # a serving daemon's executor keeps its weights (`unload_weights` declines them): marking it unloaded made
-            # the next request load a SECOND copy and free the first under the replay plans recorded on it — Janus
+            # the next request load a SECOND copy and free the first under the replay plans recorded on it - Janus
             # served: every request after an image's language-model "unload" failed "replay input-copy failed at slot
             # 0" (the freed [102400, 4096] weight), the one after it re-recorded, 2 in 3 failing (2026-11-13)
             return
 
         if hasattr(executor, 'unload_weights'):
-            # Strategy uninstall FIRST — the lifecycle mirror of the
+            # Strategy uninstall FIRST - the lifecycle mirror of the
             # install in _ensure_weights_loaded. Zero3-class installs
             # (pin + block ratchet + prefetch hooks) track the exact
             # tensors being dropped; leaving the install armed makes
@@ -1596,11 +1596,11 @@ class RuntimeExecutor:
             executor._weights_loaded = False
             # The per-op device classification derives from WEIGHT
             # placement and is cached one-shot ("static after
-            # load_weights") — an unload invalidates that premise: the
+            # load_weights") - an unload invalidates that premise: the
             # next load's bind must recompute, or the sequence loses
             # its multi-device classification and the single-device hot
             # loop runs CPU weights without the zero3 callback (the
-            # request-2 device-mismatch class — the callback is only
+            # request-2 device-mismatch class - the callback is only
             # honored on the multi-device path).
             if hasattr(executor, '_devices_computed'):
                 executor._devices_computed = False
@@ -1699,20 +1699,20 @@ class RuntimeExecutor:
         comp_configs: Dict[str, Any]
     ) -> Dict[str, Any]:
         """Compute and inject dynamic latent dimensions from runtime resolution."""
-        # Autoregressive models don't use VAE latent space — skip entirely
+        # Autoregressive models don't use VAE latent space - skip entirely
         flow_type = self.pkg.topology.get("flow", {}).get("type", "")
         if flow_type == "autoregressive_generation":
             return merged_defaults
 
         # The TEMPORAL latent extent first: it needs neither height, nor width,
         # nor a VAE scale factor, so it must not sit behind their guards. It did,
-        # and Open-Sora-v2 paid for it — the container declares num_frames 51 and
+        # and Open-Sora-v2 paid for it - the container declares num_frames 51 and
         # temporal_compression_ratio 4 (everything this needs) but no height, no
         # width and no vae_scale_factor (it carries spatial_compression_ratio
         # instead). The method returned at the height check, latent_frames was
         # never derived, and the Triton denoise loop died resolving
         # global.latents on "Key 'latent_frames' not found in
-        # runtime/defaults.json" — while the container held the answer, 13.
+        # runtime/defaults.json" - while the container held the answer, 13.
         num_frames = merged_defaults.get("num_frames")
         temporal_cr = merged_defaults.get("temporal_compression_ratio")
         if num_frames is not None and temporal_cr is not None:
@@ -1729,11 +1729,11 @@ class RuntimeExecutor:
         # resolution cascade above has already asked `_container_output_size`
         # and been told None. `latent_height` is then underived and any flow
         # that resolves it dies on "Key 'latent_height' not found in
-        # runtime/defaults.json" — Open-Sora-v2 and Allegro-TI2V, 2026-09-11.
+        # runtime/defaults.json" - Open-Sora-v2 and Allegro-TI2V, 2026-09-11.
         #
         # Neither container can answer: their topology carries no transformer
         # latent extent, so there is nothing to multiply by the VAE scale. That
-        # is a BUILD-side gap, and it is not repaired here — a family constant
+        # is a BUILD-side gap, and it is not repaired here - a family constant
         # was the last resort and was removed for cause (video 512², colour
         # bands on every arm, 2026-09-05), and inventing a resolution at runtime
         # would compensate a build limit, which this engine does not do.
@@ -1765,8 +1765,8 @@ class RuntimeExecutor:
 
     def _conditioning_run_size(self, inputs: Dict[str, Any]) -> tuple:
         """(height, width) of a run with a conditioning image: the container's size policy
-        (`size_policy.resolve_size`) over the request's global.height/global.width — which the image
-        processor sets to the size it fitted the image to, through the same reader — and the image's
+        (`size_policy.resolve_size`) over the request's global.height/global.width - which the image
+        processor sets to the size it fitted the image to, through the same reader - and the image's
         extents as it entered (the last two axes of [C,H,W], [C,T,H,W] or [B,C,T,H,W]). Refused by
         name when the container declares no policy."""
         from neurobrix.core.runtime.size_policy import resolve_size
@@ -1776,7 +1776,7 @@ class RuntimeExecutor:
                             inputs.get("global.width"), where="the container's runtime/defaults.json")
 
     def _container_output_size(self, comp_configs: Dict[str, Any]) -> Optional[tuple]:
-        """(height, width) in pixels from the container — `resolution.container_size`,
+        """(height, width) in pixels from the container - `resolution.container_size`,
         the one authority the plan reads too (2026-09-21: the flow rendered Wan T2V at
         480x832 from the backbone's built latent while the plan was budgeted at the
         VAE's build extent; both now read the same module). Never guesses."""
@@ -1785,7 +1785,7 @@ class RuntimeExecutor:
                                      self.pkg.topology.get("components", {}) or {}, comp_configs)
 
     def _get_vae_scale_factor(self, comp_configs: Dict[str, Any]) -> Optional[int]:
-        """The VAE's spatial compression — `resolution.container_size.vae_scale_factor`,
+        """The VAE's spatial compression - `resolution.container_size.vae_scale_factor`,
         the container's declaration in both its spellings, then the build."""
         from neurobrix.core.runtime.resolution.container_size import vae_scale_factor
         return vae_scale_factor(self.pkg.manifest, self.pkg.defaults, comp_configs)
@@ -1848,7 +1848,7 @@ class RuntimeExecutor:
             return is_torch_tensor(v) or hasattr(v, 'data_ptr')
 
         def _to_torch(v):
-            # The engine's own container comes back — torch on the ATen
+            # The engine's own container comes back - torch on the ATen
             # branch, NBXTensor on the Triton branch; the output boundary
             # (output_dispatch) reads either as an array (R33: no NBX→torch
             # round trip on the Triton branch).

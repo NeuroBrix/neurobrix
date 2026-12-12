@@ -24,7 +24,7 @@ class PipelineParallelStrategy(PipelineParallelSteps, ExecutionStrategy):
     Pipeline parallel execution across multiple GPUs.
 
     Layers distributed sequentially: layers 0-14 on GPU0, 15-27 on GPU1, etc.
-    Minimal cross-device transfers — only at layer boundary split points.
+    Minimal cross-device transfers - only at layer boundary split points.
 
     Uses fgp: device prefix and shard_map for weight loading, same as
     BlockScatterStrategy, but the allocation pattern is sequential (greedy fill)

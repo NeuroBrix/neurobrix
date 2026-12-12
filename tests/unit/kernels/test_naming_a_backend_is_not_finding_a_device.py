@@ -2,7 +2,7 @@
 
 The two questions read alike and are not the same, and the difference cost five tests on
 2026-09-16: `test_autotune_correctness_screen.py` gated on `gpu_backend() is not None`,
-got "cuda" on a host with no visible card — the vendor runtime LIBRARY loads there — and its
+got "cuda" on a host with no visible card - the vendor runtime LIBRARY loads there - and its
 tests then failed at their first allocation with `cudaErrorNoDevice` instead of skipping.
 
 On Metal the two coincide, because there is no library to dlopen and the probe opens the
@@ -58,7 +58,7 @@ def test_the_machine_has_a_device_at_all():
     """The premise. Without it the rest is a test about nothing."""
     name, count = _ask(None)
     if name.startswith("raised") or count == 0:
-        pytest.skip("no GPU visible to this host — the asymmetry cannot be shown from here")
+        pytest.skip("no GPU visible to this host - the asymmetry cannot be shown from here")
     assert count > 0
 
 
@@ -87,11 +87,11 @@ def test_under_census_metal_is_nameable_though_the_device_is_unreachable(monkeyp
     """The census MAKES the Metal analogue of the CUDA asymmetry above.
 
     With NBX_CENSUS=1 the Metal device is deliberately unreachable (`runtime()`
-    refuses — key formation needs no device), but the backend must still be
+    refuses - key formation needs no device), but the backend must still be
     NAMEABLE, the exact analogue of `libcudart` loading with no visible device.
     Answering False here made every op that resolves the backend fail with
-    "No GPU runtime found" on Apple — `aten::embedding` first, so CogVideoX /
-    Kokoro / orpheus / openaudio would not census — though the same census
+    "No GPU runtime found" on Apple - `aten::embedding` first, so CogVideoX /
+    Kokoro / orpheus / openaudio would not census - though the same census
     completes on CUDA (the Dell's 9ea81cd2 covers the rack, not Apple). Both
     answers are census-gated, so this holds on any machine."""
     from nbxtensor.backend import metal_device
@@ -108,7 +108,7 @@ def test_naming_a_backend_survives_what_finding_a_device_does_not():
     """The door that makes the two answers separable: no device visible, runtime still loadable."""
     if not _backend_has_a_visibility_mask():
         import pytest
-        pytest.skip("this backend has no device-visibility mask — "
+        pytest.skip("this backend has no device-visibility mask - "
                     "CUDA_VISIBLE_DEVICES is CUDA's, and Metal's device cannot "
                     "be hidden from a child, so the asymmetry cannot be shown "
                     "from here")
@@ -119,8 +119,8 @@ def test_naming_a_backend_survives_what_finding_a_device_does_not():
     assert count == 0, "with no device visible the driver must report none"
     assert not name.startswith("raised"), (
         "the backend probe answered by raising, which would make it a device probe after all "
-        "— if this ever becomes true the docstring and the callers must be revisited")
+        "- if this ever becomes true the docstring and the callers must be revisited")
     assert name == have, (
         f"the backend probe must still NAME the backend with no device visible "
-        f"(got {name!r} against {have!r}); that it does is the whole point — it reads the "
+        f"(got {name!r} against {have!r}); that it does is the whole point - it reads the "
         f"install, not the machine")

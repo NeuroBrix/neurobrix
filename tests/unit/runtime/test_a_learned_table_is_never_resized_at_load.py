@@ -4,8 +4,8 @@ The compiled engine's loader used to hand every loaded weight dict to the compon
 `prepare_weights`, which reshaped any weight whose name holds `pos_embed` to the request's
 patch grid (bilinear, or a sincos recompute). That was a load-time compensation for builds that
 froze the table, in one engine only (the Triton loader never had it: R30). On a graph that reads
-the table itself — CogVideoX-5b-I2V indexes its learned 17 776-row table (226 text + 13x30x45
-video rows) with `index_select` over symbolic rows — the rescale tried to view the table as a
+the table itself - CogVideoX-5b-I2V indexes its learned 17 776-row table (226 text + 13x30x45
+video rows) with `index_select` over symbolic rows - the rescale tried to view the table as a
 square 133x133 grid and the compiled run died at load (2026-10-05 09:06,
 "shape '[1, 3072, 133, 133]' is invalid for input of size 54607872").
 

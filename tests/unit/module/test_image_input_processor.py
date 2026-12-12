@@ -1,4 +1,4 @@
-"""Value-equivalence tests — ImageInputProcessor vs the former run.py
+"""Value-equivalence tests - ImageInputProcessor vs the former run.py
 inline --input-image block (P-IMAGE-INPUT-FLOW migration, OMNI Stage 1a).
 
 The reference implementations below are verbatim ports of the inline CLI

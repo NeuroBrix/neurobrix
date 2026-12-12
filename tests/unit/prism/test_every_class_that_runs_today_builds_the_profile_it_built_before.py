@@ -143,7 +143,7 @@ ACTIVE_ARCHES = ("7.0", "8.0", "9.0", "apple-m4-pro")
 
 def _active_fingerprint(arch):
     import copy
-    import neurobrix.core.config.loader  # noqa: F401 — the application's vendor directory, given to the library
+    import neurobrix.core.config.loader  # noqa: F401 - the application's vendor directory, given to the library
     from nbxtensor import device as _nbx_device
     cfg = copy.deepcopy(_nbx_device.device_files().for_arch(arch))
     for key in _DEAD_KEYS + ("memory.state_page_granule_bytes",) + _VOLTA_COPIES_DELETED_ARCH.get(arch, ()):

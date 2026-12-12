@@ -1,4 +1,4 @@
-"""`neurobrix stop` returns once the daemon's PROCESS is gone, not only its files — and not only its main thread.
+"""`neurobrix stop` returns once the daemon's PROCESS is gone, not only its files - and not only its main thread.
 
 Before: `stop` asked the daemon to shut down, then polled `DaemonClient.is_running()`, which is False as
 soon as the pid file or the socket file is missing. The daemon removes both in its cleanup, BEFORE its

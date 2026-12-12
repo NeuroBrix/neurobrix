@@ -1,6 +1,6 @@
 """The zero3 window (`zero3_window.zero3_window_mb`, both Prism twins) charges each block once: the ratchet holds the
 block it computes and prefetches a LATER one (a block already on the card is never copied again), so its bound is the
-two largest distinct blocks — one block when the component has one. Two equal blocks keep their charge, and a non-block
+two largest distinct blocks - one block when the component has one. Two equal blocks keep their charge, and a non-block
 weight crossing beside a block keeps its own bound.
 
 What each test would do if the code were wrong: a one-block component charged twice its block, and forced zero3 then

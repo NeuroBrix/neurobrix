@@ -1,4 +1,4 @@
-"""The prompt's length as the autoregressive flow will prefill it — one rule for the plan and the derived census.
+"""The prompt's length as the autoregressive flow will prefill it - one rule for the plan and the derived census.
 
 A language model's prefill runs at the token count of the prompt as the flow renders it (`prompt_token_ids` below: the SFT
 format of an image-AR model, the chat template when the container sets `chat_mode`, else a basic encode with the
@@ -20,11 +20,11 @@ class ContextLengthExceeded(ValueError):
 
 def refuse_past_reach(what: str, rendered: int, max_tokens: int, holder: str, reach: int, source: str) -> int:
     """The positions `rendered` prompt tokens and `max_tokens` to generate need, refused by name BEFORE anything runs
-    when past `reach` — the ONE check of `neurobrix run`, a chat turn (served, or `run --turns`) and both serving doors
+    when past `reach` - the ONE check of `neurobrix run`, a chat turn (served, or `run --turns`) and both serving doors
     (a run's prompt past TinyLlama's 2048 reached the GPU while the served one was refused: Apple silicon, 2026-11-12)."""
     if (need := rendered + max_tokens) > reach:
         raise ContextLengthExceeded(f"{what} {need} positions ({rendered} rendered + {max_tokens} to generate) and "
-                                    f"{holder} holds at most {reach} — {source}.")
+                                    f"{holder} holds at most {reach} - {source}.")
     return need
 
 
@@ -36,7 +36,7 @@ REMEDY = ("; this container predates the key: install the corrected container "
 
 def declared_chat_mode(defaults: Optional[Dict[str, Any]], asked: Any = None) -> bool:
     """Whether a request is rendered by the chat template: the request's own flag when it gives one, else the
-    container's `chat_mode` (runtime/defaults.json) — the ONE reader of the key for the processor, the flow, the
+    container's `chat_mode` (runtime/defaults.json) - the ONE reader of the key for the processor, the flow, the
     prefill length, the reply's gap and the served door. Absent from the container and not asked, refused by name:
     the engine supplies no value of its own (owner reset 22/11: a missing value is added at its source)."""
     if asked is not None:
@@ -50,7 +50,7 @@ def declared_chat_mode(defaults: Optional[Dict[str, Any]], asked: Any = None) ->
 
 def decode_bound(rendered: int, reach: int, source: str, asked: Optional[int] = None) -> int:
     """The tokens a served generation may decode: the bound the request or the container declares (`asked`), up to
-    the positions the session still holds after the `rendered` prompt — the user's value wins up to the context end
+    the positions the session still holds after the `rendered` prompt - the user's value wins up to the context end
     and is never refused for being larger (red line 9; `bound_note` says what was trimmed). A container that declares
     no max_tokens (Devstral, Qwen3.8) is bounded by its own window, neither refused nor given an engine number
     (coordinator 23/11 09:19). Only a prompt that leaves no position is refused by name."""
@@ -77,7 +77,7 @@ class ConversationNotKept(RuntimeError):
 
 def declared_context_keeps(defaults: Optional[Dict[str, Any]], what: str) -> None:
     """A conversation kept across turns (`neurobrix run --turns`, a served chat session, a request that carries its
-    history) runs only for a container that declares it keeps one — runtime/defaults.json `context: {"keeps": true}`;
+    history) runs only for a container that declares it keeps one - runtime/defaults.json `context: {"keeps": true}`;
     the container decides, not its family (maintainer 23/11, order B). Declared false, or not declared, refused by
     name: the engine supplies no answer of its own."""
     ctx = (defaults or {}).get("context")
@@ -124,7 +124,7 @@ def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, 
           and hasattr(tokenizer, "apply_chat_template")
           and (not hasattr(tokenizer, "has_chat_template")
                or tokenizer.has_chat_template())):
-        # Priority 2: HF chat_template — ONLY when chat_mode is enabled
+        # Priority 2: HF chat_template - ONLY when chat_mode is enabled
         # (TextProcessor parity). Preserves the Triton chat-LLM path
         # (TinyLlama, Qwen3, DeepSeek-MoE all set chat_mode=True).
         messages = [{"role": "user", "content": prompt}]
@@ -132,7 +132,7 @@ def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, 
             messages, add_generation_prompt=True)
     elif hasattr(tokenizer, "encode_with_mask"):
         # Priority 3a: basic tokenization WITH special tokens (TextProcessor
-        # parity for chat_mode=False models — orpheus, openaudio).
+        # parity for chat_mode=False models - orpheus, openaudio).
         _r = tokenizer.encode_with_mask(
             prompt, padding=False, add_special_tokens=True)
         token_ids = _r["input_ids"] if isinstance(_r, dict) else _r
@@ -162,7 +162,7 @@ def container_tokenizer(root: Path):
     tok = (topo.get("modules") or {}).get("tokenizer")
     path = ((tok.get("path") if isinstance(tok, dict) else tok) or "modules/tokenizer")   # the executor's default
     if not (root / str(path).rstrip("/")).exists():
-        raise FileNotFoundError(f"ZERO FALLBACK: {root.name}: no tokenizer module at {path} — the prompt's length "
+        raise FileNotFoundError(f"ZERO FALLBACK: {root.name}: no tokenizer module at {path} - the prompt's length "
                                 f"cannot be counted the way the flow will count it")
     return load_tokenizer_from_path(root / str(path).rstrip("/"), None)
 
@@ -181,7 +181,7 @@ def prompt_tokens(root: Path, prompt: str, defaults: Optional[Dict[str, Any]] = 
 def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: Optional[int]) -> Optional[int]:
     """A run's prefill length for an autoregressive container (None for another flow), Prism's `seq_len`; a text prompt
     and its decode bound (the request's, else the container's: the flow's rule) past the model's window are refused by
-    name here, before anything is planned or loaded — by the check the serving doors answer 400 with."""
+    name here, before anything is planned or loaded - by the check the serving doors answer 400 with."""
     gen = str(generation_type(root) or "")
     seq_len = prompt_tokens(root, prompt, defaults) if gen.startswith("autoregressive") else None
     if gen == "autoregressive_text" and (window := (defaults.get("lm_config") or {}).get("max_position_embeddings")):

@@ -1,7 +1,7 @@
 """A non-persistent executor's `cleanup()` (the sessions' end of request: the Janus image path, score mode, a ctx
 persistent over executors built non-persistent) releases the base's weight dict, so its arena. Before that free, the
 strategy that installed itself on the executor drops what it holds into that arena: the held layer-streaming pieces
-unload (their borrows), the zero3 ratchet and its callbacks go — the order `RuntimeExecutor._unload_component_weights`
+unload (their borrows), the zero3 ratchet and its callbacks go - the order `RuntimeExecutor._unload_component_weights`
 keeps (uninstall, then unload). Before: `cleanup()` freed the base with the install armed, cleared `_weights_loaded`,
 and the later ordered unload returned at its first guard, so held pieces kept borrows into the freed arena (the alias
 hazard reading of 2026-11-24, case 3). Both branches. No card."""

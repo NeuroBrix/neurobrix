@@ -175,7 +175,7 @@ def test_a_warm_daemon_s_refused_re_plan_stays_warm():
 def test_a_run_s_re_plan_leaves_its_persistence_as_it_was():
     ex, _, _, calls = _run([_plan("lazy_sequential"), _plan("lazy_sequential", vae_stream={"chunks": 4})], {"vae": 1})
     # the re-plan happened (its plan in force, the vae rebuilt and called again), so the persistence read below is
-    # the one the re-plan left — never the run's untouched start
+    # the one the re-plan left - never the run's untouched start
     assert ex.plan.component_stream == {"vae": {"chunks": 4}} and ex.executors["vae"].name == "exec-vae-1"
     assert calls["vae"] == 2
     assert ex._persistent_mode is False and ex._flow_ctx.persistent_mode is False
@@ -215,7 +215,7 @@ def test_an_error_that_is_no_device_oom_or_an_unarmed_run_fails_as_before():
 
 def test_each_engine_knows_its_device_oom_from_its_own_facts():
     """compiled: torch's typed OutOfMemoryError, or the message the vendor file declares (Apple: MPS raises it untyped);
-    triton: the allocator's OutOfDeviceMemory — anywhere in the chain the sequences raise."""
+    triton: the allocator's OutOfDeviceMemory - anywhere in the chain the sequences raise."""
     import torch
     from nbxtensor.errors import OutOfDeviceMemory
     from neurobrix.cli.commands.run import arm_replan
@@ -265,7 +265,7 @@ def _reloaded(log):
 @pytest.mark.parametrize("persistent", [None, "cold daemon"])
 def test_a_cold_replacement_reloads_only_what_its_phase_holds_beside_the_failed_component(persistent):
     """A warm daemon re-planned to a plan priced phase by phase (or a run's cold plan): the text encoder and transformer
-    the warm plan held when the vae failed are not loaded again beside it — the cold plan budgets the vae alone
+    the warm plan held when the vae failed are not loaded again beside it - the cold plan budgets the vae alone
     (red: both were reloaded before the retry)."""
     ex, log, _, calls = _run([_plan("lazy_sequential"), _plan("lazy_sequential", vae_stream={"chunks": 4})],
                              {"vae": 1}, loaded=("text_encoder", "transformer"), topology=_PHASED,
@@ -291,7 +291,7 @@ def test_a_warm_replacement_reloads_everything_it_had():
 
 def test_a_component_holding_a_flow_s_state_is_never_run_again_or_rebuilt():
     """A decoder's KV cache lives in interceptors on its executor: a call that failed part way has written some layers,
-    and a rebuilt executor has none — re-running either computes wrong tokens; the run refuses by name instead."""
+    and a rebuilt executor has none - re-running either computes wrong tokens; the run refuses by name instead."""
     with pytest.raises(RuntimeError, match=r"vae holds state between its calls \(_op_uid_interceptors\)") as e:
         _run([_plan("lazy_sequential"), _plan("lazy_sequential", vae_stream={"chunks": 4})], {"vae": 1}, kv=("vae",))
     assert "10033 MB) is recorded" in str(e.value)

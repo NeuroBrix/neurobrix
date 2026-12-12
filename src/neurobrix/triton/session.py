@@ -1,4 +1,4 @@
-"""Triton LM Session — zero torch dependency.
+"""Triton LM Session - zero torch dependency.
 
 Ported from GraphLMSession in core/flow/autoregressive.py.
 Manages prefill/decode lifecycle with TritonSequence + KV cache.
@@ -39,12 +39,12 @@ class TritonLMSession:
         self.device_idx = device_idx
         self.position_ids_rank = position_ids_rank
         # R30 mirror of GraphLMSession.visual_stub_specs: DeepStack-lineage
-        # graphs declare visual inputs a pure-text request never sets —
+        # graphs declare visual inputs a pure-text request never sets -
         # filled with empty stubs (all-False mask + zero-length embeds) at
         # every run site so the injection ops are exact no-ops.
         self.visual_stub_specs = visual_stub_specs or {}
         self._accumulated_ids: Optional[Tensor] = None
-        # O(n)-fallback embeds accumulator (uses_embeds graphs — image-AR:
+        # O(n)-fallback embeds accumulator (uses_embeds graphs - image-AR:
         # decode inputs are aligned VQ embeddings, NOT text tokens, so the
         # full-context re-run must replay the exact embedding stream).
         self._accumulated_embeds: Optional[Tensor] = None
@@ -53,7 +53,7 @@ class TritonLMSession:
         self.padded_rows = 0
 
     def _add_visual_stubs(self, run_inputs: Dict[str, Tensor]) -> None:
-        """R30 mirror of GraphLMSession._add_visual_stubs — numpy build is
+        """R30 mirror of GraphLMSession._add_visual_stubs - numpy build is
         allowed CPU glue (the stubs are decode-control data, not compute)."""
         if not self.visual_stub_specs:
             return
@@ -79,7 +79,7 @@ class TritonLMSession:
                          else self.hidden_dim)
                     run_inputs[name] = Tensor.from_numpy(
                         np.zeros((b, s, h), dtype=bool))
-            else:  # deepstack_visual_embeds.N — [0, H] zero-length embeds
+            else:  # deepstack_visual_embeds.N - [0, H] zero-length embeds
                 h = spec_shape[1] if len(spec_shape) == 2 else self.hidden_dim
                 run_inputs[name] = Tensor.from_numpy(
                     np.zeros((0, h), dtype=np.float16))
@@ -90,7 +90,7 @@ class TritonLMSession:
         R30 mirror of the compiled GraphLMSession._shape_positions: M-RoPE
         graphs declare position_ids [3, B, S] (temporal/height/width
         planes); a pure-text stream feeds three IDENTICAL planes (vendor
-        get_rope_index semantics). Rank comes from the graph input spec —
+        get_rope_index semantics). Rank comes from the graph input spec -
         data-driven, no family/model branch (R15).
         """
         if self.position_ids_rank == 3 and pos_np.ndim == 2:
@@ -117,7 +117,7 @@ class TritonLMSession:
         """Run prefill pass, switch to decode mode, return hidden states.
 
         `start` > 0: the cache already holds the request's first `start` positions (a serving session's, matched by
-        ids — core/state/kv_session.py) and only the rest is prefilled. `chunk`: the plan's prefill chunk
+        ids - core/state/kv_session.py) and only the rest is prefilled. `chunk`: the plan's prefill chunk
         (KVCachePlan.prefill_chunk). Either one (or `self.chunked_prefill_tokens` > 0 when prompt exceeds
         `eff_chunk`) takes the chunked path (`_prefill_chunks`), even when `start == 0`."""
         cache = getattr(self.kv_wrapper, "cache", None)
@@ -175,7 +175,7 @@ class TritonLMSession:
         # Prefill: distinct per-op output slots for the full prompt,
         # kill_slots MUST fire during the forward pass. Pass False
         # explicitly to document the intent (default is also False now
-        # that the shape-based is_decode heuristic is gone — see
+        # that the shape-based is_decode heuristic is gone - see
         # graph_executor._run_triton_compiled).
         self._add_visual_stubs(run_inputs)
         outputs = self.executor.run(run_inputs, skip_kills=False)
@@ -223,7 +223,7 @@ class TritonLMSession:
                         chunk: Optional[int]) -> Tensor:
         """The prefill of positions [start, len(ids)) in chunks (docs/design/prism_kv.md §5bis): `chunk` rows each, the
         last completed with copies of its last real row (its token and position) whose K/V the next chunk or the
-        decode overwrites — or, with no chunk planned, one chunk of the request's own rows; on a card bounded to its
+        decode overwrites - or, with no chunk planned, one chunk of the request's own rows; on a card bounded to its
         pages (a served session's host spill) each chunk is cut to what the card holds. Every chunk attends
         over the cache's keys gathered as whole pages (the interceptor's `begin_chunk`), so the bytes do not depend on
         where a turn boundary fell. Returns the last chunk's real rows' hidden states."""
@@ -251,7 +251,7 @@ class TritonLMSession:
         outputs, s, rows_run = None, start, 0
         # a card bounded to its pages (a served session's host spill past them, nbxtensor memory/paged_kv): every whole
         # page already written spills before a chunk, so a chunk at s writes at most the card's pages less the part of
-        # a page the card's positions already fill — cut there, the older pages spilling as the chunks write
+        # a page the card's positions already fill - cut there, the older pages spilling as the chunks write
         bound = cache.card_pages * cache.page_tokens if getattr(cache, "host_spill", None) is not None else 0
         while s < total:
             rows = min(rows_planned, bound - (s - cache.spilled) % cache.page_tokens) if bound else rows_planned
@@ -297,7 +297,7 @@ class TritonLMSession:
         if self.kv_wrapper is None and self.recurrent_state is None:
             # O(n) fallback: accumulate tokens and re-run full context.
             # inputs_embeds MUST thread through (image-AR decode input is
-            # the aligned VQ embedding — dropping it here re-embedded the
+            # the aligned VQ embedding - dropping it here re-embedded the
             # SHIFTED token id through the text table and fed the LM a
             # different stream than the KV-cache path, R30 asymmetry).
             return self._decode_step_full_context(input_ids, inputs_embeds)
@@ -331,7 +331,7 @@ class TritonLMSession:
 
         # Decode step with KV cache: same-size intermediates every
         # step, arena slots are always overwritten before being read,
-        # kill_slots are redundant work — skip them. This is the
+        # kill_slots are redundant work - skip them. This is the
         # ONE legitimate skip_kills=True site in the triton runtime
         # (mirrored below for the O(n) fallback).
         self._add_visual_stubs(run_inputs)
@@ -365,7 +365,7 @@ class TritonLMSession:
 
         For uses_embeds graphs the full embedding sequence is accumulated
         and re-fed (image-AR: the decode input is the gen_embed→gen_aligner
-        output for the sampled VQ code — re-embedding the shifted token id
+        output for the sampled VQ code - re-embedding the shifted token id
         through the text table would diverge from the KV-cache path).
         """
         _nbx_device.select_for_launch(self.device_idx)
@@ -389,7 +389,7 @@ class TritonLMSession:
         # block is handed back stream-ordered (the doctrine stated at the
         # deferred drain in sequence.py: a later op on the same legacy
         # stream cannot overtake the cat kernel), so this sync is
-        # belt-and-braces on the op-by-op determinism reference path — one
+        # belt-and-braces on the op-by-op determinism reference path - one
         # sync per step is noise here and keeps the accumulator lifecycle
         # trivially auditable.
         _nbx_device.synchronize()
@@ -418,7 +418,7 @@ class TritonLMSession:
         # prefill: the full context is re-run every step and the
         # per-op intermediates GROW with seq_len. skip_kills controls
         # ONLY intra-run liveness (whether kill_slots free dead
-        # intermediates DURING the forward) — it does NOT affect the
+        # intermediates DURING the forward) - it does NOT affect the
         # cross-call slot-overwrite safety (output slots are rebound
         # at the start of each run regardless). The KV fast path above
         # can skip kills because its intermediates are fixed-size
@@ -430,7 +430,7 @@ class TritonLMSession:
         self._add_visual_stubs(run_inputs)
         outputs = self.executor.run(run_inputs, skip_kills=False)
         # Prefer the explicit pre-lm_head capture (same cascade as prefill
-        # and the KV-cache decode path — R30 symmetry; the former direct
+        # and the KV-cache decode path - R30 symmetry; the former direct
         # _extract_hidden call skipped the capture and its first-output
         # fallback handed image-AR graphs their text-vocab logits).
         hidden = None
@@ -451,7 +451,7 @@ class TritonLMSession:
         """Extract hidden states from run outputs.
 
         The graph output with last dim == hidden_dim is the hidden states, and nothing else
-        is: no output of that width is None, which the callers refuse — as the compiled
+        is: no output of that width is None, which the callers refuse - as the compiled
         session refuses (R30). The "first output" this used to return instead was the
         text-vocab logits of an image-AR language model whose base had captured nothing (a
         streamed Janus-Pro-7B): handed to gen_head as the hidden, it was viewed as

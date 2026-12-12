@@ -34,7 +34,7 @@ SYMBOLS = {"&": " and ", "+": " plus ", "=": " equals ", "@": " at ", "%": " per
 _CURRENCY = {"$": ("dollar", "dollars", "cent", "cents"), "€": ("euro", "euros", "cent", "cents"),
              "£": ("pound", "pounds", "penny", "pence")}
 #: what Kokoro speaks as a pause or an intonation: kept as written
-PUNCTUATION = set(".,!?;:'\"()-—–…")
+PUNCTUATION = set(".,!?;:'\"()-\u2014–…")
 
 
 def cardinal(n: int) -> str:

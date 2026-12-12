@@ -1,9 +1,9 @@
-"""`neurobrix run` refuses by name a prompt longer than the model's context, before anything is planned or loaded — by
+"""`neurobrix run` refuses by name a prompt longer than the model's context, before anything is planned or loaded - by
 the one check `neurobrix serve` answers its 400 context_length_exceeded with.
 
 The Mac's real-use campaign on the published 0.6.9 (2026-11-12, D1): TinyLlama-1.1B-Chat-v1.0 (context 2048) given a
-4 094-token prompt by `run` reached the GPU — the Triton engine failed inside the rotary table's index kernel, the PyTorch
-engine said the overflow at its attention and then aborted at exit (SIGABRT) — while the same prompt served was refused
+4 094-token prompt by `run` reached the GPU - the Triton engine failed inside the rotary table's index kernel, the PyTorch
+engine said the overflow at its attention and then aborted at exit (SIGABRT) - while the same prompt served was refused
 before it ran. `run` planned the request (`request_input_config` counted the prompt's tokens for Prism) and never held
 them against the model's window.
 

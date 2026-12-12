@@ -1,9 +1,9 @@
 """The text front end of a phoneme model (Kokoro) hands ONE utterance at its own length: the ids are [1, n], the
-lengths say n, and the padding mask is [1, n] with no position padded — on both engines, whatever the text.
+lengths say n, and the padding mask is [1, n] with no position padded - on both engines, whatever the text.
 
 Why it is pinned. The model's graphs carry ONE symbol for the text's extent: the capture declares that the padded
 extent (the mask's, the encoder's) and the real length (`input_lengths`, which the vendor's packed LSTM stops at) are
-one quantity — true for a text that is not padded beyond its own length, and only then. Measured against the vendor's
+one quantity - true for a text that is not padded beyond its own length, and only then. Measured against the vendor's
 module (2026-11-11): equal at 17, 23 and 31 tokens; a text padded to 31 with 23 real tokens gets a DIFFERENT answer
 (max abs diff 0.056) and nothing refuses it. No request can reach that today because these two functions build the
 lengths from the text itself.

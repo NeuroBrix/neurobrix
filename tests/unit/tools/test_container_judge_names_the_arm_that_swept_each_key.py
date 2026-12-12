@@ -7,7 +7,7 @@ that swept it: verdict.json's autotune.missing is [{key, arm}], and the RED mess
 container at its conventional size is a missing certificate. verdict.json and the gate's state carry rule_version;
 a stored verdict with none (or an older one) is not reused: the gate re-judges, said in the log.
 What this file does if the judge is wrong: an old-arm sweep unnamed or green, a new-arm sweep named as the old arm's,
-or a verdict stored before the rule passed on as it is — red.
+or a verdict stored before the rule passed on as it is - red.
 """
 import json
 

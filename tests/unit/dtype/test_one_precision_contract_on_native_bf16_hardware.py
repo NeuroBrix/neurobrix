@@ -76,7 +76,7 @@ def test_the_width_model_derives_the_op_after_an_island_at_the_compute_dtype():
     assert d["rot"] == "float32"                                   # the island keeps fp32
     assert d["y"] == "bfloat16", d                                  # its consumer stores at the compute dtype
     assert ("rot", "bfloat16") in casts.get("aten.bmm::1", [])     # and reads the island's output cast to bf16
-    # V100: fp16 compute, no native bf16 — the consumer stores fp32 as before (the hardware gate)
+    # V100: fp16 compute, no native bf16 - the consumer stores fp32 as before (the hardware gate)
     dag16 = dict(dag, torch_dtype="float16")
     d16 = runtime_dtypes(dag16, "float16", "triton", attention_operands="narrowest", has_native_bf16=False,
                          stores_fp64=False, contract=conservative_contract("t"), tiling=None)

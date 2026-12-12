@@ -3,7 +3,7 @@
 test_zero3_frees_nothing_on_unified_memory (2026-09-09) settled the budget
 half: on a unified device, zero3's "offload" moves nothing, and the budget
 counts the weights. This test settles the selection half the Sana 4Kpx
-compiled run exposed (2026-09-21): Strategy 3 still picked zero3 on mps —
+compiled run exposed (2026-09-21): Strategy 3 still picked zero3 on mps -
 a plan accepted under one memory model and executed under another, which
 then died in zero3's CUDA machinery (`torch.cuda.set_device`) before a
 single op ran. Selection must consult the same device door the budget does.
@@ -58,7 +58,7 @@ def test_zero3_is_not_selected_on_a_unified_device():
         device_string, _ = result
         assert not str(device_string).startswith("zero3:"), (
             f"the solver placed a component on {device_string!r} on a UNIFIED "
-            f"device — zero3's offload frees nothing there (the 2026-09-09 "
+            f"device - zero3's offload frees nothing there (the 2026-09-09 "
             f"budget finding) and its executor is CUDA machinery")
 
 
@@ -67,5 +67,5 @@ def test_zero3_stays_available_on_a_discrete_device():
     profile = load_profile("a100-80g")
     result = _place(profile, "cuda:0")
     assert result is not None and str(result[0]).startswith("zero3:"), (
-        f"expected zero3 on the discrete card, got {result!r} — the unified "
+        f"expected zero3 on the discrete card, got {result!r} - the unified "
         f"guard must not reach machines whose premise holds")

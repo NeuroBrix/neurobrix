@@ -38,7 +38,7 @@ def test_the_reference_page_exists():
 def test_every_shipped_command_is_documented():
     missing = sorted(_cli_commands() - _documented())
     assert not missing, (
-        f"the engine ships {missing} and no page names them — that is how "
+        f"the engine ships {missing} and no page names them - that is how "
         f"`autotune` and `drift` stayed invisible")
 
 

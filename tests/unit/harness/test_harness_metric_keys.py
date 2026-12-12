@@ -10,7 +10,7 @@ strongest vacuity there is, and it reported DIVERGES on two renders a human
 eyeballed as correct.
 
 The audit itself lives in `tools/harness_metric_key_audit.py`. This file makes
-it standing, and — because a gate that has never fired has never been tested —
+it standing, and - because a gate that has never fired has never been tested -
 also proves it still fails on the defect it was written for.
 """
 from __future__ import annotations
@@ -35,15 +35,15 @@ def test_no_harness_reads_a_key_its_brick_never_emits() -> None:
     r = subprocess.run([sys.executable, str(AUDIT)], cwd=str(REPO),
                        capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, (
-        "a harness metric reads a key its brick does not emit — it returns a "
+        "a harness metric reads a key its brick does not emit - it returns a "
         "verdict computed on a default:\n" + r.stdout[-3000:])
 
 
 def test_the_audit_still_fails_on_the_defect_it_was_written_for(tmp_path) -> None:
     """A gate that has never fired has never been tested.
 
-    Rebuilds the original defect — a metric reading `psnr` from a brick that
-    emits `psnr_db` — and asserts the audit reports it AND exits non-zero.
+    Rebuilds the original defect - a metric reading `psnr` from a brick that
+    emits `psnr_db` - and asserts the audit reports it AND exits non-zero.
     """
     tools = tmp_path / "tools"
     tools.mkdir()

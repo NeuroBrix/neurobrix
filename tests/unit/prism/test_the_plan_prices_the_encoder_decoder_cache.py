@@ -1,9 +1,9 @@
 """The plan prices the encoder-decoder decoder's KV cache, and both engines build it from the plan.
 
 The encoder-decoder flow (whisper) built its decoder cache from the decoder's graph and max_tokens, and
-the plan priced none (`kv_cache: null`) — VibeVoice's class, small here (whisper-large-v3-turbo: 11.8 MB).
+the plan priced none (`kv_cache: null`) - VibeVoice's class, small here (whisper-large-v3-turbo: 11.8 MB).
 Now `core.runtime.lm_facts.decode_lm_component` names the flow's autoregressive stage, so Prism prices
-its cache with the one LM-facts reader (`lm_config_of`, the decoder's extracted values — equal to the
+its cache with the one LM-facts reader (`lm_config_of`, the decoder's extracted values - equal to the
 graph's self-attention geometry on both whispers, measured), and each flow takes the plan's cache
 (`decoder_cache_from_plan`), refusing a plan without one, of another geometry than its graph's
 (`decoder_cache_facts`, the flow's own reader), or shorter than the window it decodes.

@@ -2,7 +2,7 @@
 the card: the usable part less the KV cache as planned and the components held beside it. Admission (`_place_component`
 Strategy 3, `_try_zero3`) saw the usable part less the component's own activations only, so a component admitted there
 could meet a grant-time room under its window. `zero3_grant_mb` then kept nothing resident and streamed a window wider
-than the room — a plan over the card by its own figures, out of memory at run, routed or not.
+than the room - a plan over the card by its own figures, out of memory at run, routed or not.
 
 Now the grant refuses that window by name (`zero3_window.Zero3GrantRefused`, "zero3 grant refused"), and the candidate
 loop of `_solve_at_rung` settles the grant with the candidate's own KV cache before it takes the candidate
@@ -64,7 +64,7 @@ def _plan(mod, kv_planned_mb):
 
 # lm live 2 000 + 700 - 600 (its KV estimate) = 2 100, head whole 360: held 2 460 MB before the KV cache as planned.
 # usable 3 600: the room is 1 040 MB with a 100 MB cache (the 800 MB window fits, 240 MB stay resident), 640 MB with a
-# 500 MB one (it does not) — admission, which saw 3 600 - 2 000 = 1 600 MB, took both.
+# 500 MB one (it does not) - admission, which saw 3 600 - 2 000 = 1 600 MB, took both.
 USABLE = 3_600.0
 
 

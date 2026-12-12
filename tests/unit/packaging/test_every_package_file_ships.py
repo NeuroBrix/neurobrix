@@ -3,12 +3,12 @@ built from it, as CI builds it) matches a tracked package file, and a census fil
 read as an empty table.
 
 0.6.10 shipped without its census tables: the sdist's exclude list held "**/*.jsonl", every census table, chunk record
-and refused register was left out, and `census_table.read*` answered an empty table for a missing file — Prism planned
+and refused register was left out, and `census_table.read*` answered an empty table for a missing file - Prism planned
 as if no model had a certified prefill chunk, in silence (found the day it was published, 2026-11-12).
 
-What this test does if the code is wrong: an exclude pattern that matches a tracked package file — red (naming the
-files); a missing census table read as [] / {} — red; a certified hardware whose census files are all absent planned
-as "no record" — red; a memory class without a census (a fact, not a broken install) refused — red. Card-less.
+What this test does if the code is wrong: an exclude pattern that matches a tracked package file - red (naming the
+files); a missing census table read as [] / {} - red; a certified hardware whose census files are all absent planned
+as "no record" - red; a memory class without a census (a fact, not a broken install) refused - red. Card-less.
 
 Run: python -m pytest tests/unit/packaging/test_every_package_file_ships.py
 """

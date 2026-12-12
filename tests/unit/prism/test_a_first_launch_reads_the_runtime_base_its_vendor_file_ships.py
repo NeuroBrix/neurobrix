@@ -61,7 +61,7 @@ def test_volta_ships_its_base_for_the_release_it_was_measured_on():
 
 def test_a_figure_that_names_no_library_release_is_refused_by_name(monkeypatch, tmp_path):
     """qa 1263-2: a shipped runtime base without `runtime_base_library` is a data error of the vendor file, refused
-    by name — never read as if it were this release's."""
+    by name - never read as if it were this release's."""
     import pytest
     from neurobrix.pytorch.prism import loader
     monkeypatch.setattr(loader, "vendor_block", lambda d, k: {"runtime_base_mb": {"triton": 354}})

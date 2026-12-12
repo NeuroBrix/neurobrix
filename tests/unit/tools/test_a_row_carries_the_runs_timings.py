@@ -2,7 +2,7 @@
 
 The harness reads the line with the engine's parser (core/runtime/run_timings.py), never a
 second regex. Every row gets every field: a value the run does not define is None, and a log
-without the line — a run that died first, a tree older than the line — leaves all of them None
+without the line - a run that died first, a tree older than the line - leaves all of them None
 instead of breaking the row. On a harness that stopped reading the line, these fail.
 """
 import sys

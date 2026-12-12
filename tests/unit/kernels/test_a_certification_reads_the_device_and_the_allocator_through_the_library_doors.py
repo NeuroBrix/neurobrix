@@ -2,7 +2,7 @@
 library's public doors (`nbxtensor.device`, `nbxtensor.memory`), never through `DeviceAllocator` or the launcher.
 
 What this test does if the code is wrong: the certifier reads another name than the door (a patched door is not
-seen), or its per-key line drops a figure — red.
+seen), or its per-key line drops a figure - red.
 
 Run: python -m pytest tests/unit/kernels/test_a_certification_reads_the_device_and_the_allocator_through_the_library_doors.py
 """

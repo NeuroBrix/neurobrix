@@ -26,13 +26,13 @@ def is_floating_name(name: str) -> bool:
 
 def compiled_weight_dtype(stored: str, compute: str) -> str:
     """The dtype (a name) the COMPILED engine holds a weight loaded from the container's shards in,
-    under the compute dtype `compute` — the dtype the DtypeEngine's placement decision gives the
+    under the compute dtype `compute` - the dtype the DtypeEngine's placement decision gives the
     component (`engine.compute_dtype_for_placement`, `GraphExecutor._placement_torch_dtype`).
 
     THE rule of the ATen loader (`core/io/weight_loader.WeightLoader`, every tensor of every shard),
     read by Prism's width pass (`runtime_widths._AtenRules`) and by the expert-file views
     (`expert_files.held_dtype`): every floating weight is converted to the compute dtype, whatever
-    it was stored in — an fp16 weight under an fp32 plan is held fp32 — and every other weight
+    it was stored in - an fp16 weight under an fp32 plan is held fp32 - and every other weight
     keeps its stored dtype. The Triton engine's loader has its own rule
     (`triton/weight_loader.stored_dtype_in_compute`: a half or fp32 weight follows the compute
     half, anything else is kept), so the two engines' widths differ where their loaders do."""
@@ -61,7 +61,7 @@ def strip_aten_prefix(op_type: str) -> str:
     "aten::mm"       → "mm"
     "custom::rms_norm" → "rms_norm"
 
-    SINGLE implementation — all runtime code must use this.
+    SINGLE implementation - all runtime code must use this.
     """
     # Strip namespace prefix (aten::, custom::, etc.)
     if "::" in op_type:
@@ -110,7 +110,7 @@ def architecture_supports_dtype(arch: str, dtype_str: str) -> bool:
 
 
 def device_supports_fp64(device: str, vendor: str, architecture: str) -> bool:
-    """Whether the compiled branch computes and stores float64 / complex128 on `device` — the host's
+    """Whether the compiled branch computes and stores float64 / complex128 on `device` - the host's
     from this module's own table (`HARDWARE_DTYPE_SUPPORT["cpu"]`), an accelerator's from its vendor
     profile: the device's (`precision.supports_fp64`) AND ATen's kernels' there
     (`precision.kernels_carry_fp64.compiled`, a capability) AND the compiled branch's storage policy

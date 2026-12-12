@@ -2,7 +2,7 @@
 
 The input processor reflect-pads an image to the model's window (`load_upscale_image`, HAT's 16) and returns the
 size before the pad as `_upscale_orig_hw`; the crop to input x scale lives in ONE place, `output_dispatch.save_image`
-(`orig_hw=`). `nbx upscale` and the server passed it; `neurobrix run` popped it and dropped it — HAT-S at 150x100
+(`orig_hw=`). `nbx upscale` and the server passed it; `neurobrix run` popped it and dropped it - HAT-S at 150x100
 returned 640x448 with the apple's mirrored bottom under it, not the vendor's 600x400 (2026-10-21).
 
 What this test does if the code is wrong: a module whose `.pop("_upscale_orig_hw", ...)` result is discarded, or
@@ -37,7 +37,7 @@ def test_the_popped_size_reaches_the_save_in_every_module_that_pops_it():
             if isinstance(stmt, ast.keyword) and stmt.arg == "orig_hw":
                 continue                       # popped straight into the save's crop (the server)
             assert isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name), \
-                f"{path.relative_to(SRC)}:{call.lineno} pops {KEY} and keeps nothing — the crop never sees the size"
+                f"{path.relative_to(SRC)}:{call.lineno} pops {KEY} and keeps nothing - the crop never sees the size"
             name = stmt.targets[0].id
             uses = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Load)]
             assert uses, f"{path.relative_to(SRC)}:{call.lineno} keeps {KEY} as {name!r} and never reads it"

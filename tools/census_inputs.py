@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What a derived census row is derived FROM, measured where the derivation runs — the scope of a re-derivation.
+"""What a derived census row is derived FROM, measured where the derivation runs - the scope of a re-derivation.
 
 A model's census rows are a function of three things and nothing else:
 
@@ -11,7 +11,7 @@ A model's census rows are a function of three things and nothing else:
                   its normal form; with the residue of every module loaded from the tree (`<module>`, each class's
                   `C.<body>`: its constants and its class attributes, executed at import);
     the files     every file the derivation opened for reading (the `open` audit event): the container's graphs,
-                  its configs, the hardware profile, the registries — hashed by content.
+                  its configs, the hardware profile, the registries - hashed by content.
 
 `record()` writes them (the table's input record, `census_table.replace_inputs`); `static_move()` says the first
 code unit or file that moved since, by re-hashing the same names in the current tree. A plan that moved is found
@@ -29,8 +29,8 @@ import threading
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-# the engine, its tensor library and the tools: since the library left the engine (2026-10-28) the key path's code —
-# launch_keys, the wrappers, the buckets — lives in the library, and a record that left it out marked no model
+# the engine, its tensor library and the tools: since the library left the engine (2026-10-28) the key path's code -
+# launch_keys, the wrappers, the buckets - lives in the library, and a record that left it out marked no model
 # moved when it changed (the stale rows of TinyLlama and whisper the lot-2 key compare found, 2026-10-29). The library
 # is the INSTALLED package (its own repository): its code and files are written `lib:` relative to the directory that
 # holds the package, never as a machine's path.
@@ -40,14 +40,14 @@ ROOTS = (REPO / "src", LIBRARY, REPO / "tools")
 
 def recorded_roots() -> list:
     """The roots a record is taken under, as the record writes them: a record taken under other roots holds none of
-    the units the missing roots executed, so `static_move` could never see them move — it is derived again instead."""
+    the units the missing roots executed, so `static_move` could never see them move - it is derived again instead."""
     return sorted([str(r.relative_to(REPO)) for r in ROOTS if r != LIBRARY] + [f"lib:{LIBRARY.name}"])
 
 import gate_scope_code as GC                   # noqa: E402  (tools/ is on the path of every tool)
 
 _codes: set = set()
 _reads: set = set()
-#: what the run itself writes — the table, its input record, its probes' directory: an output read back is no input
+#: what the run itself writes - the table, its input record, its probes' directory: an output read back is no input
 OUTPUTS: list = []
 _state = {"hook": False, "on": False}
 
@@ -148,7 +148,7 @@ def _rel(path: Path) -> str:
     """A path as the record writes it: relative to the installed library's directory (`lib:`), to the repository
     (`repo:`), to the catalogue (`cache:`), to the
     engine's home (`home:`, the calibration records and hardware profiles of ~/.neurobrix) or to the workshop's
-    communication directory (`comm:`, the catalogue), absolute otherwise — a
+    communication directory (`comm:`, the catalogue), absolute otherwise - a
     committed record never names a machine's home directory (the owner, 2026-11-07)."""
     from neurobrix.core.paths import cache_dir, neurobrix_home
     rp = path.resolve()
@@ -178,7 +178,7 @@ def _abs(name: str, repo: Path = REPO, lib: Path = None) -> Path:
 
 def _communication_root() -> Path:
     """The workshop's communication directory (`atelier.root("communication")`: the catalogue a derivation reads lives
-    there, outside a worktree's repository). Recorded as `comm:`: a committed record never names a machine's directory —
+    there, outside a worktree's repository). Recorded as `comm:`: a committed record never names a machine's directory -
     read from a worktree, the catalogue was written as an absolute path (qa, 2026-11-12)."""
     import atelier
     return Path(atelier.root("communication")).resolve()

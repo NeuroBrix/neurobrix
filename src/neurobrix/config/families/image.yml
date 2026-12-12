@@ -82,10 +82,10 @@ output:
   png_compress_level: 1
 
 # ============================================================================
-# DTYPE POLICY — auto-detect components that need fp32 to avoid the documented
+# DTYPE POLICY - auto-detect components that need fp32 to avoid the documented
 # fp16 conv-cascade overflow (Layer-7 follow-up: PixArt VAE 512x512x512 conv2d
 # output saturates to ±Inf when storage dtype is fp16, then propagates NaN).
-# Composes additively with the manual `requires_fp32_compute` registry flag —
+# Composes additively with the manual `requires_fp32_compute` registry flag -
 # manual entries always win. NBX_DISABLE_AUTO_FP32=1 bypasses the auto-detect
 # without touching the manual flag.
 # ============================================================================
@@ -127,7 +127,7 @@ census:
 confirmation:
   # A matrix/gate cell CONFIRMS (the owner's method, 2026-09-28): the smallest request that still judges
   # the model. Denoise steps: enough for a judged image; size: this fraction of the container's own
-  # size on the family lattice — away from the build (symbolic dims proven), cheap. Full-quality renders
+  # size on the family lattice - away from the build (symbolic dims proven), cheap. Full-quality renders
   # are made once, for the release notes.
   steps: 8
   size_fraction: 0.5

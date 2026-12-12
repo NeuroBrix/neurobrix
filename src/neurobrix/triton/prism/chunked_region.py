@@ -3,7 +3,7 @@
 WHY THIS EXISTS
 
 Layer streaming cuts a component BETWEEN ops and reserves the activations' peak in every piece. When
-the activations of a single stretch of ops — one attention, one feed-forward — are over the budget
+the activations of a single stretch of ops - one attention, one feed-forward - are over the budget
 on their own, no cut between ops can help: the refusal reads "activations alone peak at ...", and
 the guidance split (one branch at a time) is the last lever the flow holds. Measured 2026-10-05,
 SANA-Video_2B_720p on the 16 GB V100 at the 8 192 MB rung, ONE branch: the transformer peaks at
@@ -13,7 +13,7 @@ SANA-Video_2B_720p on the 16 GB V100 at the 8 192 MB rung, ONE branch: the trans
 Those ops are PER TOKEN: each output row depends on its own input row. Run on a slice of the token
 axis, they give that slice of the output. So the stretch is run K times on 1/K of the axis, and its
 activations fall by K. What is not per token is classified exactly, and decides where the stretch
-must end — or how it is staged:
+must end - or how it is staged:
 
   * a CONTRACTION over the axis (a `sum` over it, a product whose inner dimension is it) is
     additive: each slice contributes a partial, and the partials are summed. Linear attention's
@@ -22,10 +22,10 @@ must end — or how it is staged:
   * a MIXING op (a softmax over the axis, an attention whose keys carry it, a temporal convolution
     of kernel > 1, a cumsum, an `arange` of it) cannot run on a slice: the stretch ends before it.
 
-HOW THE AXIS IS FOUND — FROM DATAFLOW, NEVER FROM A NAME
+HOW THE AXIS IS FOUND - FROM DATAFLOW, NEVER FROM A NAME
 
 A token axis is a SYMBOL (`s6`, frames) bound from a component input's dimension. A tensor carries
-it when its symbolic shape mentions it; the dimension that does is a PRODUCT `P * S * R` — S's
+it when its symbolic shape mentions it; the dimension that does is a PRODUCT `P * S * R` - S's
 extent between an outer extent P and an inner extent R, in row-major order. The container builder's symbolic
 algebra keeps the vendor's arithmetic order (`SymInt.__mul__` does not sort), so the textual order
 of `((s6*s7)*s8)` is NOT the memory order: the layout is DERIVED, op by op from the tensors where
@@ -46,7 +46,7 @@ from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Seq
 FREE, SLICE, CONTRACT, MIX = "free", "slice", "contract", "mix"
 #: A group norm over the axis: its statistics read every row of its input, then each output row is its input row's.
 #: It runs on slices only as the FIRST op a stretch reads whole from outside: the statistics are taken once over that
-#: whole input (`group_norm_stats`, fp32, a fixed summation order), and every slice is normalised with them — the
+#: whole input (`group_norm_stats`, fp32, a fixed summation order), and every slice is normalised with them - the
 #: two passes of an exact tiled norm (the maintainer's decision 2026-10-27 11:15, "Tiled VAE"'s synchronisation point).
 NORM = "norm"
 
@@ -153,7 +153,7 @@ ONE = Mono(1)
 
 def mono_of(node: Any, sym: str) -> Optional[Mono]:
     """The monomial of one dimension, or None when it reads `sym` other than as a factor (an
-    offset, a sum, a floor division) — a dimension that does is not a slice of the axis."""
+    offset, a sum, a floor division) - a dimension that does is not a slice of the axis."""
     if isinstance(node, bool):
         return None
     if isinstance(node, int):
@@ -190,7 +190,7 @@ def _poly_of(node: Any, units: Dict[str, int]) -> Optional[Dict[Tuple[Tuple[str,
     key `sym:<t>`; a symbol `units` does not name is itself):
     {atoms: integer coefficient}, atoms a sorted tuple of (key, exponent), () the constant. Python's
     arithmetic, read exactly: a floor division or a modulo by an integer m resolves only when m divides
-    every coefficient but the constant's — then floor((m*X + c) / m) = X + floor(c / m) and
+    every coefficient but the constant's - then floor((m*X + c) / m) = X + floor(c / m) and
     (m*X + c) % m = c % m for every integer X. None for anything else (a real, a division by an
     expression, a remainder that depends on U)."""
     def const(c: int) -> Dict:
@@ -289,7 +289,7 @@ def mono_of_unit(node: Any, sym: str, units: Optional[Dict[str, int]]) -> Option
 
 def symbol_units(graph: Dict[str, Any]) -> Dict[str, int]:
     """{symbol: the least common multiple of every integer the graph floor-divides or reduces an expression of
-    it by} — the units every symbol is read in when one axis is sliced in units (`TokenAxis`): HAT's height and
+    it by} - the units every symbol is read in when one axis is sliced in units (`TokenAxis`): HAT's height and
     width both come in windows of 16, and the inner extent of its window view is s2 // 16 * 16, which only a
     reading of s2 in its own units relates to s2. A reading in units holds only where the symbol's value is a
     multiple of its unit: the planner checks it at the request, the runtime at every run (`TokenAxis.scaled`)."""
@@ -355,9 +355,9 @@ class Verdict:
     #: A local op whose output row reads its input rows within this radius (a same-padded convolution's
     #: dilation * (kernel - 1) / 2), in rows of its INPUT along the axis. A stretch holding such ops runs on
     #: slices widened by their accumulated receptive field and keeps each slice's zone of responsibility
-    #: (NIST, exact tile-based inference: halo = half the receptive field) — `RegionPlan.margin`.
+    #: (NIST, exact tile-based inference: halo = half the receptive field) - `RegionPlan.margin`.
     halo: int = 0
-    #: A cyclic shift along the axis (`aten.roll`): its halo is read ROUND the axis' ends — a slice at either end
+    #: A cyclic shift along the axis (`aten.roll`): its halo is read ROUND the axis' ends - a slice at either end
     #: reads the rows the roll brings in from the other end, never padding (`RegionPlan.cyclic`, `slice_reads`).
     cyclic: bool = False
 
@@ -507,7 +507,7 @@ class TokenAxis:
 
     def scaled(self, symbol: Callable[[str], int]) -> Callable[[str], int]:
         """The reader a monomial of this axis is evaluated with: each symbol in its unit (`self.units`), refused by
-        name where its value is not a whole number of them — the reading in units would not be the graph's."""
+        name where its value is not a whole number of them - the reading in units would not be the graph's."""
         def value(sid: str) -> int:
             v, unit = int(symbol(sid)), self.units.get(sid, 1)
             q, r = divmod(v, unit)
@@ -660,7 +660,7 @@ class TokenAxis:
             p_lay = self.p_of(lay) if lay.inner is not None else None
             if lay.axis < 2 or lay.inner is None or lay.inner.atoms or p_lay is None or not p_lay.is_one():
                 raise _Mix("group norm over the axis")
-            # Over the axis (a VAE's norm reads H x W): a synchronisation point — statistics over the whole input,
+            # Over the axis (a VAE's norm reads H x W): a synchronisation point - statistics over the whole input,
             # then row-local. Its mean / rstd outputs carry no S; only the normalised output is sliced.
             outs_s = [t for t in s_out if t == outs[0]]
             return Verdict(NORM, reason="group norm over the axis"), {t: self._carry(t, lay) for t in outs_s}
@@ -851,8 +851,8 @@ class TokenAxis:
             if not isinstance(d, int) or isinstance(d, bool):
                 raise _Mix(f"{ty} along an unknown dimension")
             if lay.axis == d % rank:
-                # `x[0:]` along the axis — start 0, no end short of the extent (aten records Python's
-                # open end as the int64 maximum), step 1 — is the whole axis: an identity, carried
+                # `x[0:]` along the axis - start 0, no end short of the extent (aten records Python's
+                # open end as the int64 maximum), step 1 - is the whole axis: an identity, carried
                 if not (ty == "slice" and self._whole_slice(args, op)):
                     raise _Mix(f"{ty} along the axis")
             self._no_s_args(op)
@@ -944,7 +944,7 @@ class TokenAxis:
         if 2 * j + 1 < len(pads) and (pads[2 * j] != 0 or pads[2 * j + 1] != 0):
             # A padding along the axis feeding a convolution that eats it back (a VAE's replicate-padded 3x3x3): the
             # pair is ONE same-extent stencil. On a slice the padding pads the slice's own ends; inside the axis those
-            # rows are wrong exactly as a same convolution's zero rows are, within the halo the conv declares — the
+            # rows are wrong exactly as a same convolution's zero rows are, within the halo the conv declares - the
             # slice's margin discards them; at the axis' true ends the slice IS the end and the padding is exact.
             lo, hi = pads[2 * j], pads[2 * j + 1]
             if lay.pad or lo != hi or lo < 0 or lay.inner is None:
@@ -987,7 +987,7 @@ class TokenAxis:
                 return Verdict(SLICE, halo=lay.pad // 2), {outs[0]: Layout(axis_o, m_o, lay.inner)}
             if kk != 1:
                 # a SAME convolution (its padding keeps the extent): output row r reads input rows
-                # r - d*(k-1)/2 .. r + d*(k-1)/2 — local, run on a slice widened by that radius
+                # r - d*(k-1)/2 .. r + d*(k-1)/2 - local, run on a slice widened by that radius
                 if (d * (kk - 1)) % 2 or p != d * (kk - 1) // 2:
                     raise _Mix("a convolution whose padding does not keep the axis' extent")
                 return Verdict(SLICE, halo=d * (kk - 1) // 2), {outs[0]: self._carry(outs[0], lay)}
@@ -999,9 +999,9 @@ class TokenAxis:
         """Unfold of [N, C, H, W] into [N, C*kh*kw, L], L = out_h * out_w, along a spatial axis read in units
         of the op's stride: output row j reads input rows j*s - p .. j*s - p + d*(k-1), so when one unit of the
         axis is one stride (the input's inner extent along it is s) and the windows tile the extent
-        (d*(k-1) + 1 - 2p == s: out = in / s), output unit j reads input unit j widened by p rows on each side —
+        (d*(k-1) + 1 - 2p == s: out = in / s), output unit j reads input unit j widened by p rows on each side -
         local, run on a slice widened by that halo (HAT's overlapping cross-attention: k 24, s 16, p 4).
-        Anything else — a stride that is not the unit, windows that do not tile, the axis on channels — mixes."""
+        Anything else - a stride that is not the unit, windows that do not tile, the axis on channels - mixes."""
         x = ins[0]
         if s_in != [x]:
             raise _Mix("an unfold with S outside its input")
@@ -1040,7 +1040,7 @@ class TokenAxis:
 
     def _rule_roll(self, op, src, lay, outs) -> Tuple[Verdict, Dict[str, Layout]]:
         """aten.roll(x, shifts, dims): along any dimension but the axis it is per slice; along the axis output row r
-        is input row (r - s) mod extent — local with a halo of |s| rows, read cyclically (Swin's shifted windows roll
+        is input row (r - s) mod extent - local with a halo of |s| rows, read cyclically (Swin's shifted windows roll
         the image by half a window, then back). A roll over the flattened tensor (no dims) mixes."""
         args = self._args(op)
         shifts = args[1] if len(args) > 1 else None
@@ -1062,7 +1062,7 @@ class TokenAxis:
 
     def _rule_scale(self, ty, op, src, lay, outs) -> Tuple[Verdict, Dict[str, Layout]]:
         """Nearest upsampling and pixel shuffle along a spatial axis: output row r is input row r // c
-        (c the constant factor) — a slice of S keeps mapping to whole output rows, the inner extent
+        (c the constant factor) - a slice of S keeps mapping to whole output rows, the inner extent
         times c. Any other placement of the axis (channels, a non-constant factor) mixes."""
         self._no_s_args(op, allow_lists=True)
         if lay.axis < 2 or lay.inner is None:
@@ -1150,7 +1150,7 @@ class RegionPlan:
     contractions: List[str] = field(default_factory=list)
     layouts: Dict[str, Layout] = field(default_factory=dict)
     #: The halo of the stretch, in units of S: each slice [a, b) runs on [a - margin, b + margin] (clipped at the
-    #: axis' true ends, where the ops' own padding is the real one) and keeps [a, b) — the accumulated receptive
+    #: axis' true ends, where the ops' own padding is the real one) and keeps [a, b) - the accumulated receptive
     #: field of its local ops (`Verdict.halo` over each op's rows per unit of S), summed exactly and rounded up once:
     #: the field itself, so the kept rows are exact.
     margin: int = 0
@@ -1290,7 +1290,7 @@ def plan_region(ax: TokenAxis, first: int, last: int,
 
 
 def chunk_extents(total: int, count: int) -> List[Tuple[int, int]]:
-    """(start, length) of each slice: `count` slices as even as ceil allows — at most two lengths."""
+    """(start, length) of each slice: `count` slices as even as ceil allows - at most two lengths."""
     if count < 1 or total < 1:
         raise ValueError(f"chunk_extents: {count} slices of {total}")
     c = -(-total // count)
@@ -1298,7 +1298,7 @@ def chunk_extents(total: int, count: int) -> List[Tuple[int, int]]:
 
 
 def slice_reads(total: int, count: int, margin: int, cyclic: bool = False) -> List[Tuple[int, int, int, int]]:
-    """(start, length, read start, read length) of each slice: its own rows (`chunk_extents`) and the rows it READS —
+    """(start, length, read start, read length) of each slice: its own rows (`chunk_extents`) and the rows it READS -
     widened by the stretch's halo `margin` on each side, clipped at the axis' true ends; ROUND them when the stretch
     shifts cyclically (`RegionPlan.cyclic`: the read start may be negative or the read run past the end, taken modulo
     the axis by `take_slice_cyclic`), one slice then reading the axis as it is. The executor runs a slice at its read
@@ -1402,7 +1402,7 @@ def op_symbols(graph: Dict[str, Any]) -> Dict[str, FrozenSet[str]]:
 
 def region_carriers(graph: Dict[str, Any], op_uids: Sequence[str],
                     symbols_of: Optional[Dict[str, FrozenSet[str]]] = None) -> List[str]:
-    """The component inputs the symbols of these ops bind from — what `build_segment_graph`
+    """The component inputs the symbols of these ops bind from - what `build_segment_graph`
     carries into a piece made of them. `symbols_of`: `op_symbols(graph)`, when the caller asks
     for many stretches of one graph."""
     syms = ((graph.get("symbolic_context") or {}).get("symbols") or {})

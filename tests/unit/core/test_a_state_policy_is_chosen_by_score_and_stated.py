@@ -57,7 +57,7 @@ def test_the_plan_records_its_state_policy_and_says_it(monkeypatch):
 def test_offload_is_a_candidate_only_on_a_discrete_device_whose_host_holds_the_cache():
     """A cache that does not fit the card's room is offloaded (exact: one layer's positions on the device at a time,
     double-buffered) on a discrete card whose host holds it; never on unified memory, where the host is the same pool,
-    nor when the host cannot hold it — then the rung still refuses, naming what it considered."""
+    nor when the host cannot hold it - then the rung still refuses, naming what it considered."""
     from neurobrix.pytorch.prism.solver import PrismSolver
     from neurobrix.core.state.policy import StatePolicyRefused
     s = PrismSolver.__new__(PrismSolver)

@@ -6,7 +6,7 @@
 # A snapshot is DOWNLOADED ONCE, to `snapshots`, and everything reads it THERE:
 # the build toolchain builds from it and vendor tools (benchmarks, oracles) load
 # from it. Nothing re-downloads and nothing copies. The Hugging Face hub cache
-# must stay empty — a second copy of a 3 G vendor model on a 437 G local disk is
+# must stay empty - a second copy of a 3 G vendor model on a 437 G local disk is
 # how the root filesystem reached 0 MB on 2026-09-17.
 #
 # Relative to the user's home (`~`), so the shipped value names no machine; `NEUROBRIX_HF_SNAPSHOTS` overrides it.
@@ -80,7 +80,7 @@ io:
 
 # The serving daemon's dispatcher (serving/server.py, serving/operations.py; Studio requests 3-4).
 # PROVENANCE: chosen when the dispatcher became one thread per connection (2026-10-11), not
-# measured — each value is data so a measurement has one place to land.
+# measured - each value is data so a measurement has one place to land.
 serving:
   # How long a `cancel` waits for its operation's decode loop to read the stop flag, return and
   # have its devices synced before it answers `cancel_pending` (never a confirmation). A stop is
@@ -109,7 +109,7 @@ serving:
   ready_poll_s: 0.5
   # The OpenAI-compatible HTTP door (`neurobrix serve --http`), docs/serving.md. Read only when the door is
   # opened; each is then required (a missing value is refused by name).
-  # Where it listens by default: the loopback interface only — a non-loopback address needs an API key.
+  # Where it listens by default: the loopback interface only - a non-loopback address needs an API key.
   http_host: 127.0.0.1
   # Its default port. Not 5000 or 7000, which macOS's AirPlay receiver holds (Mac review, 2026-11-08, which
   # chose 8765). A port already taken is refused at start, naming the process that holds it.

@@ -1,7 +1,7 @@
 """An LSTM is ONE graph op: the calibration that grants the fp16 contract never observed its internal products, so the
 recurrence runs under the conservative store whatever the flag (2026-10-26: Kokoro-82M's speech became gibberish when
 its predictor's LSTM steps stored fp16). What this test would do if the code were wrong: under the flag the products
-store fp16 and the outputs differ from the flag-off run — RED; and a flag left changed after the call — RED."""
+store fp16 and the outputs differ from the flag-off run - RED; and a flag left changed after the call - RED."""
 import os
 import numpy as np
 import pytest

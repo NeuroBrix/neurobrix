@@ -73,7 +73,7 @@ def _fresh_reading(monkeypatch):
     These tests exercise the CUDA clock-LOCK door, so they force the cuda
     protocol regardless of the host backend: the protocol became backend-scoped
     (2026-09-16, so one machine's V100 protocol stops leaking to a Mac), which
-    means the default on this Apple host is the METAL WITNESS regime — a
+    means the default on this Apple host is the METAL WITNESS regime - a
     different door. Forcing the cuda file here keeps the lock door under test on
     any machine."""
     monkeypatch.setattr(AC._clocks_mhz, "cached", AC._UNREAD)
@@ -233,7 +233,7 @@ def test_the_two_doors_agree_on_the_same_reading(monkeypatch):
 
 
 def test_the_protocol_authority_is_the_workshops_own_backend_scoped_file():
-    """Discovery, not a shipped copy — and scoped by backend so it cannot leak.
+    """Discovery, not a shipped copy - and scoped by backend so it cannot leak.
 
     The un-suffixed `rig_protocol.json` was the leak (2026-09-16: a Mac inherited
     the V100 protocol and refused certification on clocks it cannot read). Each
@@ -245,7 +245,7 @@ def test_the_protocol_authority_is_the_workshops_own_backend_scoped_file():
     assert AC._protocol_backend(cuda) == "cuda"
     assert AC._protocol_backend(metal) == "metal"
     assert not (tools / "rig_protocol.json").exists(), (
-        "the un-suffixed protocol file is back — it leaks one machine's regime "
+        "the un-suffixed protocol file is back - it leaks one machine's regime "
         "to every other backend")
     clock = json.loads(cuda.read_text(encoding="utf-8"))["clock"]
     assert int(clock["application_graphics_mhz"]) == RC.protocol_clock()[0]

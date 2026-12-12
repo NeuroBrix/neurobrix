@@ -20,8 +20,8 @@ both are runtime data-driven config the loader hard-requires. Before
 excluded this directory, so a fresh clone crashed on every
 `get_vendor_config` call (P-TRITON-MOE-DETERMINISM-RESIDUAL absorbed
 the fix: a targeted `.gitignore` negation now tracks **only** this
-runtime-config directory; any other `vendors/`-named tree — e.g.
-per-model build vendoring under R25 — remains ignored via its own
+runtime-config directory; any other `vendors/`-named tree - e.g.
+per-model build vendoring under R25 - remains ignored via its own
 parent rule).
 
 The per-machine *detected hardware profile* is a different artefact,
@@ -53,7 +53,7 @@ doc-derived or copied-conservative value as if it were validated.
 All vendor files MUST carry the **same key schema**; only the values
 differ per architecture. If you add a key to one file, add it to all
 four (with an architecture-appropriate value + rationale). Example:
-`memory.sdpa_math_max_scores_bytes` exists in all four — `volta`
+`memory.sdpa_math_max_scores_bytes` exists in all four - `volta`
 holds the empirically-derived budget; the others hold `0` with an
 inline explanation that the routing it gates is a Volta-specific
 deterministic-attention fallback, intentionally disabled elsewhere

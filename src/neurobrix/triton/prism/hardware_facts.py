@@ -220,7 +220,7 @@ def _library_version() -> str:
     try:
         from importlib.metadata import version
         return version("nbxtensor")
-    except Exception:  # noqa: BLE001 — not installed / no metadata: that is the value the marker records
+    except Exception:  # noqa: BLE001 - not installed / no metadata: that is the value the marker records
         return "none"
 
 

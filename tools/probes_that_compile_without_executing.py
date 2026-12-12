@@ -1,10 +1,10 @@
 #!/usr/bin/env python
-"""Capability probes that DECIDE without EXECUTING — the census, repeatable.
+"""Capability probes that DECIDE without EXECUTING - the census, repeatable.
 
 THE RULE (register 62, owner 2026-09-16)
 ----------------------------------------
-A capability probe — architecture, shared memory, a dtype's native support, a
-backend, anything that decides a code path or decides whether a test runs —
+A capability probe - architecture, shared memory, a dtype's native support, a
+backend, anything that decides a code path or decides whether a test runs -
 EXECUTES the path it decides and VERIFIES the result. Compiling, linking,
 importing or reading an attribute are not evidence.
 
@@ -14,11 +14,11 @@ probe COMPILED under it, and the GPU runtime then rejected the metallib.
 WHY THIS FILE EXISTS RATHER THAN A READING
 ------------------------------------------
 The census of 2026-09-16 16:xx read the engine (`src/`) and answered "no
-compile-only probe found here" — correctly, for what it read. It did not read
+compile-only probe found here" - correctly, for what it read. It did not read
 the probes that gate TESTS, and that is where the next one was:
 `test_autotune_correctness_screen.py` decided with
 `gpu_backend() is not None`, which answers WHICH BACKEND THIS BUILD CAN
-ADDRESS — a fact about the install, not about the machine. It returned "cuda"
+ADDRESS - a fact about the install, not about the machine. It returned "cuda"
 on a host with no visible device and the five tests behind it failed at their
 first allocation with `cudaErrorNoDevice` instead of skipping. A reading that
 answers "none" is exactly the reading to turn into an instrument.
@@ -27,13 +27,13 @@ WHAT IT CLASSIFIES, AND WHAT IT CANNOT
 ---------------------------------------
 For every function whose name says it decides a capability, the body is read:
 
-* EXECUTES — it allocates, launches, runs or compares (`empty`, `zeros`,
+* EXECUTES - it allocates, launches, runs or compares (`empty`, `zeros`,
   `set_device`, `run`, `launch`, a wrapper call, an `assert`/comparison on a
   result). Good.
-* DETECTS ONLY — every call it makes is an import, an attribute read, a version
+* DETECTS ONLY - every call it makes is an import, an attribute read, a version
   or a name (`_detect_*`, `.__version__`, `importlib`, `hasattr`, `is_available`
   used alone). This is the shape under hunt.
-* READS AN AUTHORITY — it reads the driver's own attributes or a configuration
+* READS AN AUTHORITY - it reads the driver's own attributes or a configuration
   the project treats as the authority (`config/vendors`, the profile). NOT a
   defect: the driver answering its own attribute IS the execution for that
   question, and the doctrine says read the authority.
@@ -59,7 +59,7 @@ EXECUTES = ("empty", "zeros", "ones", "set_device", "device_count", "malloc", "a
             "run", "launch", "compile_and_run", "synchronize", "matmul", "mm", "conv",
             "kernel", "wrapper", "forward", "decode", "encode", "allclose", "assert_")
 
-# Calls that are a NAME, a version or an import — never evidence about a device.
+# Calls that are a NAME, a version or an import - never evidence about a device.
 DETECTS = ("import_module", "find_spec", "hasattr", "getattr", "version", "__version__",
            "gpu_backend", "which", "environ", "platform", "uname", "exists")
 
@@ -84,12 +84,12 @@ def _calls(fn: ast.AST) -> list:
 
 
 # A probe whose work is done by ANOTHER of the project's probes is judged by that
-# one, and this census cannot follow it — so it says so rather than counting it.
+# one, and this census cannot follow it - so it says so rather than counting it.
 # The four Metal test probes call `gpu_backend()`, which OPENS the device on
 # that backend (`metal_device_available`: "it opens the real device rather than
 # checking for the import") and only loads a library on CUDA. The same call is an
 # executing probe on one backend and a naming one on the other, which is exactly
-# what a call site cannot see — and why the CUDA-side one cost five tests.
+# what a call site cannot see - and why the CUDA-side one cost five tests.
 DELEGATES_TO = ("gpu_backend", "metal_device_available", "_triton_cpu_available",
                 "triton_metal_available", "metal_shader_compiler_available",
                 "device_count", "gpu_runtime", "backend_table")
@@ -115,7 +115,7 @@ EXCLUDED = ("triton_kernels_ref", "tests/scratch", "__pycache__")
 
 
 def _is_a_decision(fn: ast.FunctionDef) -> bool:
-    """The function ANSWERS a yes/no about a capability — it returns a boolean.
+    """The function ANSWERS a yes/no about a capability - it returns a boolean.
 
     Without this, the name heuristic collects the graph analysers
     (`_detect_residual_chains`, `detect_and_fuse_moe`, `list_available_profiles`)
@@ -162,14 +162,14 @@ def scan(roots: list, verbose: bool) -> int:
     for kind in ("DETECTS ONLY", "UNCLEAR", "DELEGATES"):
         if not findings[kind]:
             continue
-        print(f"### {kind} — read each one; the name says it decides a capability")
+        print(f"### {kind} - read each one; the name says it decides a capability")
         for rel, line, name, names in findings[kind]:
             print(f"  {rel}:{line}  {name}()")
             print(f"      calls: {', '.join(names) or '(none)'}")
         print()
     if verbose:
         for rel, line, name, names in findings["EXECUTES"]:
-            print(f"  ok  {rel}:{line} {name}() — {', '.join(names[:4])}")
+            print(f"  ok  {rel}:{line} {name}() - {', '.join(names[:4])}")
     return len(findings["DETECTS ONLY"])
 
 
@@ -180,7 +180,7 @@ def main() -> int:
     ap.add_argument("--verbose", action="store_true")
     a = ap.parse_args()
     # A CENSUS, not a gate: it exits 0 and the reading is its output. Every
-    # candidate it lists has to be read against its source before it is a finding —
+    # candidate it lists has to be read against its source before it is a finding -
     # on the first run of this file, eight of eight were benign (three ask about a
     # tokenizer, a cache and a DAG rather than a device; two are honest pre-filters
     # that refuse loudly naming the install; three ask whether a FILE is there).

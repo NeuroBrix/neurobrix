@@ -3,7 +3,7 @@ Metadata Operations Implementation - NeuroBrix
 ATen Native Operations - Pure PyTorch
 
 These operations manipulate shapes, indices and constants.
-ZERO unsafe type hardening — original dtypes are preserved.
+ZERO unsafe type hardening - original dtypes are preserved.
 All ops use the aten::* format (native ATen build).
 """
 

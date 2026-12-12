@@ -25,7 +25,7 @@ def _reset(monkeypatch):
 
 
 def test_broken_delegation_is_selected_and_announced_once(monkeypatch, engine_log):
-    # Bare metal fails; TOOLCHAINS=Metal makes it run — the delegation defect.
+    # Bare metal fails; TOOLCHAINS=Metal makes it run - the delegation defect.
     def runs(env_extra=None):
         return bool(env_extra) and env_extra.get("TOOLCHAINS") == "Metal"
     monkeypatch.setattr(MB, "_metal_runs", runs)
@@ -36,7 +36,7 @@ def test_broken_delegation_is_selected_and_announced_once(monkeypatch, engine_lo
     out = engine_log()
     assert "does not delegate" in out
 
-    # Announced ONCE: a second call is silent (and a no-op — TOOLCHAINS is set).
+    # Announced ONCE: a second call is silent (and a no-op - TOOLCHAINS is set).
     MB.ensure_metal_toolchain_selected()
     assert "does not delegate" not in engine_log()
 

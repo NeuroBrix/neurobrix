@@ -3,12 +3,12 @@ own unload, so a second and third request hold no more than the first (2026-11-0
 
 Before: the autoregressive flows ended a request with the session's bare `executor.cleanup()`, which released the
 weight dict but never uninstalled the strategy (`RuntimeExecutor._unload_component_weights` does: a lazy plan's zero3
-pins and ratchet first). Every later request pinned a second copy — deepseek-moe-16b-chat under `run --turns`:
+pins and ratchet first). Every later request pinned a second copy - deepseek-moe-16b-chat under `run --turns`:
 30 434 MB of pinned host at turn 1, 60 868 MB at turn 2, killed in turn 3; DeepSeek-Coder-V2-Lite on a 32 GB card:
 a device OOM in turn 2. Cold serving (a lazy plan behind `neurobrix serve`) ran the same path request after request.
 
 What this test does if the code is wrong: a later request fails, the pinned host partition the loader reports grows,
-the device holds, after the third request, a second copy of the model's weights (its plan's weight bytes), or the requests' texts differ — red (red on lot-a
+the device holds, after the third request, a second copy of the model's weights (its plan's weight bytes), or the requests' texts differ - red (red on lot-a
 f1a2c81c5 on a 32 GB V100: request 2's replay copied a weight into the freed memory of the first load, a CUDA error). Device test:
 deepseek-moe-16b-chat (lazy_sequential on a V100), the machine's own profile, certified-only, Triton, a child process
 on the card CUDA_VISIBLE_DEVICES names."""
@@ -81,7 +81,7 @@ def test_three_requests_on_a_lazy_plan_hold_what_the_first_holds(tmp_path):
     texts = [json.loads(t) for t in re.findall(r"^TEXT (.*)$", out, re.M)]
     assert len(texts) == 3 and len(set(texts)) == 1, texts
     # the pinned host partition the loader reports (a plan that pins), and the device memory left after each request:
-    # the same after the third request as after the first — nothing of an earlier request's load is still held
+    # the same after the third request as after the first - nothing of an earlier request's load is still held
     assert len(set(pinned)) <= 1, f"the pinned host partition grew request after request: {pinned} MB"
     lm_bytes = int(re.search(r"LM_WEIGHT_BYTES (\d+)", out).group(1))
     assert len(live) == 3 and live[2] - live[0] < lm_bytes, (

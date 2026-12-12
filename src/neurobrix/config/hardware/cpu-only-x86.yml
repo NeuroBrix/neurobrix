@@ -1,5 +1,5 @@
 # Hardware Profile: CPU-only (no GPU). Generic x86_64.
-# Doctrine R35 — Prism must accept this profile and route compute to CPU.
+# Doctrine R35 - Prism must accept this profile and route compute to CPU.
 # Use case: developers/researchers without GPU access, validation matrix.
 
 id: cpu-only-x86

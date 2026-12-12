@@ -35,7 +35,7 @@ def _recorded_source(cache_path: Path) -> str:
         return ""
     try:
         return str((json.loads(meta_path.read_text(encoding="utf-8")) or {}).get("source") or "")
-    except Exception:                               # noqa: BLE001 — unreadable == unknown
+    except Exception:                               # noqa: BLE001 - unreadable == unknown
         return ""
 
 
@@ -109,7 +109,7 @@ class NBXCache:
         """Refuse to REPLACE a cached container as a side effect of reading one.
 
         `NBXContainer.load()`, `NBXLoader` and `core/runtime/factory` all call
-        `ensure_extracted()` — they are READ paths, and none of them means "replace the
+        `ensure_extracted()` - they are READ paths, and none of them means "replace the
         canonical copy of this model". But `extract()` re-unpacks whenever the `.nbx` is
         newer than the cache, so handing any of them a freshly built container silently
         overwrote the installed one.
@@ -154,7 +154,7 @@ class NBXCache:
             f"  did not come from this .nbx, and this call would either replace it or\n"
             f"  silently serve it in place of what was asked for.\n"
             f"  with a different .nbx: {nbx_path}\n"
-            f"  the cache records its source as: {recorded or '(no .cache_meta.json — unknown)'}\n"
+            f"  the cache records its source as: {recorded or '(no .cache_meta.json - unknown)'}\n"
             f"\n"
             f"  Reading a container must not overwrite the installed one. The cache is the\n"
             f"  canonical source the census reads, and 57 of its 59 containers carry no\n"
@@ -199,8 +199,8 @@ class NBXCache:
         # manifest before a byte is unpacked (the same member the import reads up front): the
         # slot is keyed on the .nbx's parent directory, so a build placed under a hand-chosen
         # directory would install under that name. And the CACHED tree passes the same door:
-        # a directory extracted misnamed before this door existed — the shared cache held four
-        # — would otherwise be served here to every `.nbx`-path caller, the door a census
+        # a directory extracted misnamed before this door existed - the shared cache held four
+        # - would otherwise be served here to every `.nbx`-path caller, the door a census
         # instead of a door (the guardian, 2026-09-26).
         refuse_misnamed(cache_path, _manifest_of_archive(nbx_path))
         if self.is_cached(nbx_path) and not force:
@@ -215,9 +215,9 @@ class NBXCache:
         #
         # This used to remove the live tree and then extract IN PLACE at the final
         # name, for as long as the container took to unpack. A `manifest.json`
-        # appears from the first member on, so for those minutes any other reader —
+        # appears from the first member on, so for those minutes any other reader -
         # a `run` on this machine, or on another machine sharing this mounted cache
-        # — saw a half-written model as a complete one, and the model it had been
+        # - saw a half-written model as a complete one, and the model it had been
         # about to load was gone. `cli/commands/registry.py` had already been fixed
         # for exactly this (Studio request 6); the same bug written twice is a
         # missing brick, and `nbx/atomic_install` is that brick.
@@ -230,7 +230,7 @@ class NBXCache:
         """Unpack `nbx_path` into `cache_path`, which is a staging directory.
 
         `final_path` is where the result will be visible once the caller swaps it
-        in, and is used only for the lines this prints — a progress message naming
+        in, and is used only for the lines this prints - a progress message naming
         a staging directory would send a reader looking for a path that is about
         to stop existing.
         """
@@ -247,9 +247,9 @@ class NBXCache:
         SMALL_BUFFER_SIZE = 256 * 1024          # 256KB for small files
 
         # ONE ZipFile PER THREAD. Eight workers reading members through a
-        # single shared ZipFile race on the underlying handle's seek/read —
+        # single shared ZipFile race on the underlying handle's seek/read -
         # CPython's zipfile does not support concurrent member reads on one
-        # object — and the corruption is real, not theoretical: Sana 4Kpx's
+        # object - and the corruption is real, not theoretical: Sana 4Kpx's
         # transformer shard_001 failed its CRC-32 twice through this pool
         # (2026-09-21, over NFS, where latency widens the window) while a
         # single-reader `unzip -t` of the same member over the same mount
@@ -387,7 +387,7 @@ def get_cache() -> NBXCache:
 
 
 def _on_disk_name(path: Path) -> str:
-    """The directory's name AS THE FILESYSTEM STORES IT — on a case-insensitive store (APFS, the
+    """The directory's name AS THE FILESYSTEM STORES IT - on a case-insensitive store (APFS, the
     Mac's cache) a path typed in another case opens the same directory, and the door must
     compare the stored name, not the typed one (R23). A path that does not exist yet (a slot
     about to be created) has only its typed name."""
@@ -401,7 +401,7 @@ def _on_disk_name(path: Path) -> str:
 
 
 def _manifest_of_archive(nbx_path: Path) -> dict:
-    """The manifest inside a `.nbx`, read without unpacking anything — a zip member."""
+    """The manifest inside a `.nbx`, read without unpacking anything - a zip member."""
     import zipfile
     try:
         with zipfile.ZipFile(nbx_path) as zf:
@@ -413,14 +413,14 @@ def _manifest_of_archive(nbx_path: Path) -> dict:
 def refuse_misnamed(cache_path, manifest: dict) -> None:
     """A container's directory carries its manifest's model name, or the engine refuses it.
 
-    The name of a model is the name of its Hugging Face repository — never invented, never
-    hand-suffixed, never renamed — and two builds of one repository under two names are a
+    The name of a model is the name of its Hugging Face repository - never invented, never
+    hand-suffixed, never renamed - and two builds of one repository under two names are a
     duplication whatever the graphs (the owner, 2026-09-26). The shared cache held four such
     directories (`PixArt-XL-1024` over a manifest declaring `PixArt-XL-2-1024-MS`, the Sigma
     and Sana pairs, a `.pre-G-backup`), each a second build nobody could tell from the first
     by name. A census says "not this time"; this door says "never": a directory whose name is
-    not the name its manifest declares is refused at every entry — extraction, the directory
-    short-cut, and the runtime loader — so the state cannot be reached by any path.
+    not the name its manifest declares is refused at every entry - extraction, the directory
+    short-cut, and the runtime loader - so the state cannot be reached by any path.
     """
     declared = manifest.get("model_name")
     if not declared:
@@ -432,7 +432,7 @@ def refuse_misnamed(cache_path, manifest: dict) -> None:
         raise RuntimeError(
             f"NeuroBrix refuses the container at {cache_path}: its directory is named "
             f"{actual!r} but its manifest declares model_name {declared!r}. A container carries "
-            f"its model's name — the Hugging Face repository's — and one repository under two "
+            f"its model's name - the Hugging Face repository's - and one repository under two "
             f"names is a duplicate, not two models. Rename the directory to {declared!r}, or "
             f"remove it if {declared!r} already exists (`neurobrix remove {actual}`).")
 

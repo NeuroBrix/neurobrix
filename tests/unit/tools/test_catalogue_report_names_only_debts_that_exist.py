@@ -1,6 +1,6 @@
 """The catalogue document names, beside each line, the debts that hold it. A
 name that is not a heading of DETTE.md is a defect of the table, not of the
-debt file — and DETTE.md is gitignored on this rig, so the test skips where
+debt file - and DETTE.md is gitignored on this rig, so the test skips where
 the file is absent rather than reading a plausible reconstruction."""
 import sys
 from pathlib import Path

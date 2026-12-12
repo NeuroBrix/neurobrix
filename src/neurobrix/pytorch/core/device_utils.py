@@ -1,5 +1,5 @@
-"""The PyTorch branch's device helpers: what torch's runtime answers about a device — wait for its queue, give its
-cached memory back, seed its generator, read its allocator's figures, restart its peak counter — and the two
+"""The PyTorch branch's device helpers: what torch's runtime answers about a device - wait for its queue, give its
+cached memory back, seed its generator, read its allocator's figures, restart its peak counter - and the two
 helpers only the PyTorch branch uses (`device_multinomial`, `sampled_device_peak`).
 
 Contract. The engine-neutral entries of `core/device_utils.py` keep the parsing of a device and the Triton branch's

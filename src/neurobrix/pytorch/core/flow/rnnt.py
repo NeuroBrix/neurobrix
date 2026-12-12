@@ -1,5 +1,5 @@
 """
-RNNTEngine — RNNT Transducer Flow Handler
+RNNTEngine - RNNT Transducer Flow Handler
 
 Handles RNNT/TDT models (Parakeet, etc.) with greedy frame-by-frame decoding.
 
@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional
 from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 
 # The transducer joint's three linears as the vendor names them (NeMo `joint.enc`, `joint.pred`,
-# `joint.joint_net.2`), keyed by the container's parser — the engine never matches the raw spelling
+# `joint.joint_net.2`), keyed by the container's parser - the engine never matches the raw spelling
 # (the neurotaxe's rule 8; the complete vocabulary of 2026-10-04 names `enc` `enc_proj`, `pred` `pred_proj`).
 
 from neurobrix.pytorch.core.flow.table_gather import gather_rows
@@ -49,7 +49,7 @@ class RNNTEngine(RNNTSteps, ComponentFlowHandler):
         flow = self.ctx.pkg.topology.get("flow", {})
         audio_config = flow.get("audio", {})
 
-        # Step 1: Audio preprocessing (stashes long-form windows —
+        # Step 1: Audio preprocessing (stashes long-form windows -
         # D-STT-LONGFORM-CHUNKING: one mel window per built frame span;
         # len==1 == the exact pre-change path)
         self._preprocess_audio(audio_config)
@@ -133,7 +133,7 @@ class RNNTEngine(RNNTSteps, ComponentFlowHandler):
         if audio.ndim > 1:
             audio = audio.mean(axis=1)
 
-        # NeMo preprocessing params from the embedded model_config.yaml —
+        # NeMo preprocessing params from the embedded model_config.yaml -
         # the single source the numpy mirror reads too
         # (mel_dsp.nemo_mel_params); the .nbx defaults keep precedence
         # for the values the build carries.
@@ -174,7 +174,7 @@ class RNNTEngine(RNNTSteps, ComponentFlowHandler):
         )
         power_spectrum = stft.abs().pow(2)  # [n_fft//2+1, frames]
 
-        # Mel filterbank — R34 (Zero Outsider): NeuroBrix-internal numpy
+        # Mel filterbank - R34 (Zero Outsider): NeuroBrix-internal numpy
         # filterbank (htk, no norm) instead of torchaudio.melscale_fbanks.
         # mel_dsp._mel_filters returns [n_mels, n_freqs]; transpose to
         # [n_freqs, n_mels] to match the torchaudio layout (~5e-6 identical).
@@ -214,7 +214,7 @@ class RNNTEngine(RNNTSteps, ComponentFlowHandler):
                     break
 
         # Long-form (D-STT-LONGFORM-CHUNKING): buffered inference over
-        # the encoder's window span — NeMo's own long-form recipe:
+        # the encoder's window span - NeMo's own long-form recipe:
         # overlapping windows (overlap from the family YAML, in seconds,
         # converted with the extractor's own hop), one decode each,
         # tokens merged by emission frame (stt_longform). Whole-
@@ -243,10 +243,10 @@ class RNNTEngine(RNNTSteps, ComponentFlowHandler):
                 # The overlap is converted with the SAME hop/rate the mel
                 # above was computed with; a legacy build without an
                 # embedded NeMo config runs both on the built-in NeMo
-                # values — said out loud, never silently (the rebuild
+                # values - said out loud, never silently (the rebuild
                 # that embeds model_config.yaml is D-PARAKEET-SYMBOLIC-T).
                 _log.debug(f"   [Audio] NeMo preprocessor params: built-in values "
-                           f"(no embedded config in this build) — sr={sr} hop={hop_length}")
+                           f"(no embedded config in this build) - sr={sr} hop={hop_length}")
             self._stt_overlap_mel = int(round(float(_lf["rnnt_overlap_seconds"]) * sr / hop_length))
             wins = []
             for _start, _valid in rnnt_window_plan(actual_frames, expected_frames,
@@ -287,7 +287,7 @@ class RNNTEngine(RNNTSteps, ComponentFlowHandler):
         device = enc_output.device
         dtype = enc_output.dtype
 
-        # enc_output is [B, D_enc, T_padded] — transpose to [B, T_padded, D_enc]
+        # enc_output is [B, D_enc, T_padded] - transpose to [B, T_padded, D_enc]
         enc_out = enc_output.transpose(1, 2)  # [1, T_padded, D_enc]
         T_padded = enc_out.shape[1]
         self._enc_frames = int(T_padded)   # encoder frame axis (long-form merge)
@@ -542,7 +542,7 @@ class RNNTEngine(RNNTSteps, ComponentFlowHandler):
         """Decode token IDs to text using sentencepiece tokenizer from NBX cache."""
         cache_path = self.ctx.pkg.cache_path
 
-        # Look for sentencepiece model in NBX cache — R34 (Zero Outsider):
+        # Look for sentencepiece model in NBX cache - R34 (Zero Outsider):
         # decode via the NeuroBrix-internal PySentencePiece (.model protobuf
         # parser), never the `sentencepiece` vendor lib.
         sp_path = self._find_tokenizer_model()

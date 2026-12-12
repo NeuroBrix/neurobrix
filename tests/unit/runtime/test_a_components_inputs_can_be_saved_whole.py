@@ -4,7 +4,7 @@ The hand-off instrument of 2026-09-28: the rack decodes one latent of a Metal ru
 autoencoder, and the per-op dump keeps norms and heads only. What this does if the code is wrong: with the
 variable unset nothing may be written (red on a hook that always saves); with it set, a torch bf16 input must
 land as float32 with its values, and an NBX-style bf16 input (2-byte void bits) as uint16 bits AND a float32
-copy whose values decode the bits — a hook that saved the void array raw would fail the value check.
+copy whose values decode the bits - a hook that saved the void array raw would fail the value check.
 """
 from __future__ import annotations
 

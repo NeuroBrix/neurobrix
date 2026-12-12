@@ -1,7 +1,7 @@
 """S2 (the supervisor, 2026-10-27 22:20 and the decision of 23:00): a machine whose GENERATED profile and architecture
 vendor file state no measured facts is probed at its first launch (`autodetect.ensure_measured_facts`, through
 `facts_probe`, the measuring tool's own primitives) for the device and host facts; the engine's LOADER rate is measured
-by the loader itself at its first real load (`note_loader_rate`), cold then warm — until then Prism ranks without an
+by the loader itself at its first real load (`note_loader_rate`), cold then warm - until then Prism ranks without an
 estimate and says so.
 
 What each test would do if the code were wrong: a generated profile left unprobed (red); a committed profile written
@@ -104,7 +104,7 @@ def test_the_engine_measures_its_per_token_reload_once_on_a_generated_profile(hw
     engine measures itself at a real reload (`note_reload_rate`), per engine and stored dtype, written once into a
     GENERATED profile's host_measured; a committed profile is never written, a reload too small to time is not kept.
     What this test would do if the code were wrong: a second measure overwriting the first, a committed profile written,
-    or the rate filed under another key than the estimator reads (time_estimate.reload_bps) — RED."""
+    or the rate filed under another key than the estimator reads (time_estimate.reload_bps) - RED."""
     from neurobrix.pytorch.prism import time_estimate as T
     _profile(hw, "default-abc", DEV)
     A.ensure_measured_facts("default-abc")
@@ -121,7 +121,7 @@ def test_the_engine_measures_its_per_token_reload_once_on_a_generated_profile(hw
 
 @pytest.mark.branch_side("pytorch")     # it chooses the compiled engine itself
 def test_an_unsteady_reload_is_kept_at_its_low_draw_until_a_steady_one(hw, monkeypatch):
-    """The supervisor 2026-11-02 09:50: a profile fact a neighbour can disturb is no fact — so three runs that disagree
+    """The supervisor 2026-11-02 09:50: a profile fact a neighbour can disturb is no fact - so three runs that disagree
     were never written, and every later launch on a busy machine probed again (the catalogue's kept homes, 2026-11-19:
     TinyLlama owed BF16 three launches in a row). The orchestrator's ruling (2026-11-19): the planner needs the figure
     before the run, so the measure is KEPT with its spread and date and priced at its low draw; the first steady three
@@ -177,7 +177,7 @@ def _decide(reload_gbps):
 
 
 def test_a_plan_from_the_kept_figure_holds_across_its_spread():
-    """The ruling's proof: plans made from the low draw and from the high draw take the same decision, or differ — and
+    """The ruling's proof: plans made from the low draw and from the high draw take the same decision, or differ - and
     then the kept figure (the low draw, by rule) takes the safe one, never a streamed plan only the fast draw ranks
     first. Two spreads: one where both draws stream, one where only the high draw would."""
     assert _decide(4.0) == _decide(6.0) == "layer_streaming"            # same decision across the spread
@@ -190,7 +190,7 @@ def test_a_plan_from_the_kept_figure_holds_across_its_spread():
 def test_a_profile_s_host_facts_lie_over_its_vendor_s_key_by_key():
     """The Dell's 1.12 rule (2026-11-03 22:54): the vendor's host_measured (the architecture's) under the profile's (this
     machine's, measured by the engine), key by key into its tables. What this would do if the profile's block replaced the
-    vendor's (the rule before): the vendor's host_slab_gbps and its triton reload rate lost — RED."""
+    vendor's (the rule before): the vendor's host_slab_gbps and its triton reload rate lost - RED."""
     from neurobrix.pytorch.prism.loader import _over
     vendor = {"host_slab_gbps": 3.0, "host_matmul_gflops": 100, "weight_reload_gbps": {"triton": {"BF16": 2.1}}}
     prof = {"host_matmul_gflops": 300, "weight_reload_gbps": {"compiled": {"BF16": 1.0}, "triton": {"F32": 0.5}}}
@@ -213,9 +213,9 @@ def test_a_streamed_pricing_reloads_the_smallest_component_of_each_unstated_stor
     """The supervisor 2026-11-03 22:50: the per-piece reload rate is measured by the engine (since the ruling of
     22/11/2026 17:43, line 4: when Prism prices a streamed candidate, not at the first launch), per
     stored dtype of the cache neither block states, on the smallest component stored so (at least the loader-rate floor)
-    — before, only a streamed run measured it and Prism refused to plan one without it. What this would do if the code
+    - before, only a streamed run measured it and Prism refused to plan one without it. What this would do if the code
     were wrong: no probe (the fact never measured), a component under the floor or not the smallest, or a stated rate
-    measured again — RED."""
+    measured again - RED."""
     from neurobrix.pytorch.prism import arena_probe as AP
     import neurobrix.core.paths as paths
     cache = tmp_path / "cache"
@@ -249,7 +249,7 @@ def test_a_streamed_pricing_reloads_the_smallest_component_of_each_unstated_stor
 
 def test_the_reload_counts_an_nbxtensor_s_bytes():
     """Flex.1-alpha triton, 2026-11-04: `_weights_bytes` took `nbytes` first, a METHOD on Tensor (ATen's API), and died
-    on int(method) at the first streamed reload. What this would do if the order came back: TypeError — RED."""
+    on int(method) at the first streamed reload. What this would do if the order came back: TypeError - RED."""
     from neurobrix.triton.strategies import layer_streaming as LS
     from nbxtensor import Tensor
     w = Tensor.__new__(Tensor)

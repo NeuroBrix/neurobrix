@@ -1,15 +1,15 @@
-"""The certification census (kernels/census.py) runs the engine as a SHADOW — no device
-memory, no launch, no value read — and records every key the dispatch hands the launcher.
+"""The certification census (kernels/census.py) runs the engine as a SHADOW - no device
+memory, no launch, no value read - and records every key the dispatch hands the launcher.
 
 What this test would do if the code were wrong: the record file stays empty (the seam in
 `_configs.run_with_notice` is the only writer; remove it and `mm` forms its key in silence),
 or the shadow reaches the driver (an unshadowed allocator method raises error 100 with no
-device visible — the door this test runs behind). Seen failing on 2026-09-21: the first
+device visible - the door this test runs behind). Seen failing on 2026-09-21: the first
 shadow died in `_drain_device` on `DeviceAllocator.device_synchronize`, which the shadow
 did not yet cover.
 
 The shape (19, 2048, 2048): TinyLlama's chat-templated "Haiku" prefill, the key the live
-served run and the replay cache both hold — the first proof target of the census.
+served run and the replay cache both hold - the first proof target of the census.
 """
 from __future__ import annotations
 
@@ -64,7 +64,7 @@ def test_without_a_record_path_the_shadow_writes_nothing(tmp_path):
 
 
 def test_without_the_census_the_engine_is_not_a_shadow(tmp_path):
-    """The default path: NBX_CENSUS unset means nothing is installed — the allocator, the
+    """The default path: NBX_CENSUS unset means nothing is installed - the allocator, the
     launcher and the kernels' `run` are the engine's own."""
     script = r'''
 from neurobrix.kernels import census

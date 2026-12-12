@@ -1,7 +1,7 @@
 """The epoch re-prove proves a matrix-unit certification's SHIPPED tile as shipped (qa 1227-1): the library serves the
 launch with the entry's `unit.tile`, not its `config`, so a re-proof that times the declared tiles again and names
 another is a re-tuning, not a re-proof. The re-prove times the shipped tile alone (`shipped_unit_runs`), and a key whose
-re-proven tile is not the shipped one — or that gains or loses a tile — is failed in the ledger, for the full
+re-proven tile is not the shipped one - or that gains or loses a tile - is failed in the ledger, for the full
 recertification, and never filed in the draft.
 
 What would this file do if the code were wrong? The unit section choosing among the declared tiles again, or a

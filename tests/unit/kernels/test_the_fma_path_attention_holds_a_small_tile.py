@@ -1,5 +1,5 @@
 """Flash attention on an arch whose dot lowers to scalar FMA (Triton >= 3.3 below sm_80,
-triton-lang/triton#5066) contracts QK^T in head-dim chunks with a 64x32 tile at 8 warps — stated by
+triton-lang/triton#5066) contracts QK^T in head-dim chunks with a 64x32 tile at 8 warps - stated by
 the arch profile, read by the wrapper; every other arch launches exactly as before.
 
 2026-10-03: Allegro's self-attention (B=2, H=24, T=14 080, D=96) took 19.95 s in our kernel and

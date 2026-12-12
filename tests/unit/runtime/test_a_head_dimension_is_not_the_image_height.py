@@ -1,14 +1,14 @@
 """A head dimension is fixed by the weights, not by the request (2026-09-23, Sana).
 
 Sana_1600M_1024px_MultiLing has 70 attention heads of 32, and at its built 1024 px the
-latent is 32x32 — so the head dim and the latent height are both 32. The builder bound the
+latent is 32x32 - so the head dim and the latent height are both 32. The builder bound the
 head dim to the HEIGHT symbol:
 
     aten.view::12  (2, 2240, 1024) -> [s_batch, 70, s6(height), tokens]
 
 At the built size s6 resolves to 32 and the split is right. At 4096 px s6 is 128, the
 head dim becomes 128, the element count no longer matches, and `metadata_ops._reshape`
-invents a shape — the run dies at the first attention op with
+invents a shape - the run dies at the first attention op with
 
     bmm shape mismatch: (140, 33, 16384) @ (35, 16384, 128)
 
@@ -16,7 +16,7 @@ where 35 is an invented batch and 128 is the image height standing in for the he
 
 The discriminator is structural, not a value: 70 * 32 = 2240 is the extent of the mm
 weight that produced the tensor. A group of target entries that reconstructs a WEIGHT
-extent cannot contain a request-dependent symbol — the weights do not change shape with
+extent cannot contain a request-dependent symbol - the weights do not change shape with
 the request. The same view's token entry, which reconstructs a request-dependent input
 dim, must stay symbolic.
 
@@ -31,7 +31,7 @@ from neurobrix.core.runtime.graph.promotion import promote_seq_len_scalars
 from neurobrix.triton.symbols import SymbolResolver
 
 HEADS, HEAD_DIM = 70, 32
-HIDDEN = HEADS * HEAD_DIM          # 2240 — a weight extent
+HIDDEN = HEADS * HEAD_DIM          # 2240 - a weight extent
 BUILD_LATENT = 32                  # 1024 px / vae scale 32
 RUN_LATENT = 128                   # a 4096 px request
 BUILD_TOKENS = BUILD_LATENT * BUILD_LATENT
@@ -110,7 +110,7 @@ def resolved():
 def test_the_head_dimension_stays_fixed(resolved):
     got = resolved()
     assert got[2] == HEAD_DIM, (
-        f"the head dim resolved to {got[2]} — it followed the image height, so the "
+        f"the head dim resolved to {got[2]} - it followed the image height, so the "
         f"reshape no longer matches the element count and a shape gets invented")
 
 
@@ -202,7 +202,7 @@ def lone_vs_pair():
 def test_a_lone_height_at_a_weight_extent_is_literalised(lone_vs_pair):
     got = lone_vs_pair("aten.view::6")
     assert got[2] == HEAD_DIM, (
-        f"the head dim resolved to {got[2]} — a lone height symbol standing in for "
+        f"the head dim resolved to {got[2]} - a lone height symbol standing in for "
         "an extent the weights fix")
 
 

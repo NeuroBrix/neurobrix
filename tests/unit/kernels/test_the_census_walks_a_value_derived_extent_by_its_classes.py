@@ -12,8 +12,8 @@ What this test would do if the code were wrong: a walk that only sampled the end
 refusing extent silently would pass the "every extent refused" case instead of raising.
 
 Shapes: the synthetic extent runs 1..2048 (chatterbox's speech-token bound) through three
-derived dimensions — n+204 (a context with a fixed conditioning), 2n (a mel at two frames a
-token) and 256n (a waveform at the vocoder's rate) — on the profile's own ladders, so the
+derived dimensions - n+204 (a context with a fixed conditioning), 2n (a mel at two frames a
+token) and 256n (a waveform at the vocoder's rate) - on the profile's own ladders, so the
 class count is the real one, not a toy. 191 classes is what those three ladders produce
 there; the test asserts the walk meets all of them, never a number it chose.
 """
@@ -69,10 +69,10 @@ def test_the_walk_meets_every_class_of_the_extent(shadow):
     truth = {_classes_of(n) for n in range(1, 2049)}
     met = {_classes_of(n) for n in ran}
     assert truth - met == set(), sorted(truth - met)[:5]
-    # bounded as the walk promises — one run per class and a log of the class's width: at most both ends plus, for each
+    # bounded as the walk promises - one run per class and a log of the class's width: at most both ends plus, for each
     # boundary between two adjacent extents whose classes differ, ceil(log2(range)) probes; and far below the range
     # (the bound was "4 runs per class", which held at 191 classes and broke when volta's M ladder went to classes of
-    # eight below 64 on 2026-10-19: 119 classes, 490 runs — the walk was unchanged, the arbitrary bound was not)
+    # eight below 64 on 2026-10-19: 119 classes, 490 runs - the walk was unchanged, the arbitrary bound was not)
     import math
     boundaries = sum(_classes_of(n) != _classes_of(n + 1) for n in range(1, 2048))
     assert len(ran) <= 2 + boundaries * math.ceil(math.log2(2048)), (len(ran), boundaries)

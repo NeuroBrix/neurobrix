@@ -1,7 +1,7 @@
 """A streamed plan taken on a busy card fits the memory free now while it RUNS, and says what the fast plan needs against
 what is free. Before: Sana on a V100-16GB another process held 12 390 MB of (3 452 MB free), the busy re-plan granted each
 zero3 component the room its own phase leaves (text encoder 2 712 MB resident, transformer 2 746 MB on the compiled
-engine; 1 171 and 914 MB on the Triton one) — priced phase by phase, as the flow releases a finished component. The
+engine; 1 171 and 914 MB on the Triton one) - priced phase by phase, as the flow releases a finished component. The
 daemon served that plan warm (its residency tier host_pinned), and a warm daemon's flow releases nothing: the text
 encoder's resident blocks stayed beside the transformer's, out of memory on both engines. The warning read "the fast plan
 single_gpu (not estimated) lacks 30,088 MB of the 3452 MB free now" (compiled) and "lacks 0 MB" (Triton): the host side
@@ -9,10 +9,10 @@ of the plan, set against a card's free memory.
 
 What each test would do if the code were wrong: the daemon serves the phase-priced plan warm, so what is on the card while
 a component runs is every component's resident part beside its activations (6 585 MB of resident blocks on the compiled
-engine; on the Triton one the decoder's activations beside 2 085 MB of them), past the 3 452 MB — RED; the warning
+engine; on the Triton one the decoder's activations beside 2 085 MB of them), past the 3 452 MB - RED; the warning
 carries no "needs N MB on cuda:0" whose shortfall is the door's planned figure less the free one, or says "not
-estimated" beside a figure — RED; what others hold is the budget less the free figure, not the card's reading — RED. A
-flow that holds every component together (a text decode) keeps serving warm — RED if the rule made it cold."""
+estimated" beside a figure - RED; what others hold is the budget less the free figure, not the card's reading - RED. A
+flow that holds every component together (a text decode) keeps serving warm - RED if the rule made it cold."""
 from __future__ import annotations
 
 import importlib
@@ -67,7 +67,7 @@ def test_the_busy_plans_components_on_the_card_at_once_fit_what_is_free(mode, tm
     on_card = {}
     for name, (resident, activations) in figures.items():
         # the flow's own release rule (core/flow/residency, both engines' iterative handlers): a warm daemon's flow is
-        # persistent and releases nothing — every component's resident part is on the card beside the one running
+        # persistent and releases nothing - every component's resident part is on the card beside the one running
         beside = resident_beside(SANA, name, persistent=warm)
         others = set(figures) - {name} if beside is None else set(beside)
         on_card[name] = resident + activations + sum(figures[o][0] for o in others)
@@ -112,7 +112,7 @@ def test_the_busy_warning_says_what_the_fast_plan_needs_against_what_is_free(bra
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
 def test_the_busy_warning_names_what_the_cards_reading_says_others_hold(branch, monkeypatch):
     """The Triton engine's budget is net of the runtime's measured growth (14 934 MB here): the budget less the free
-    figure read 11 482 MB "taken by other applications" where the card's reading said 12 393 — RED."""
+    figure read 11 482 MB "taken by other applications" where the card's reading said 12 393 - RED."""
     mod = importlib.import_module(f"neurobrix.{branch}.prism.solver")
     monkeypatch.delenv("NBX_PRISM_BUDGET_MB", raising=False)
     solver = mod.PrismSolver()

@@ -1,7 +1,7 @@
-"""tools/package_files_check.py — the release gate that compares a built wheel and sdist with the tracked package files.
+"""tools/package_files_check.py - the release gate that compares a built wheel and sdist with the tracked package files.
 
-What this test does if the tool is wrong: a wheel or sdist missing a tracked file passes — red; a complete pair fails —
-red; an empty input reads as a pass — red. Card-less, on synthetic archives built here.
+What this test does if the tool is wrong: a wheel or sdist missing a tracked file passes - red; a complete pair fails -
+red; an empty input reads as a pass - red. Card-less, on synthetic archives built here.
 
 Run: python -m pytest tests/unit/tools/test_package_files_check_names_what_a_build_left_out.py
 """

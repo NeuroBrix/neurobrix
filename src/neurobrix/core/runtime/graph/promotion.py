@@ -1,4 +1,4 @@
-"""Symbolic Promotion — engine-neutral promotion shared across compiled, sequential, and triton modes.
+"""Symbolic Promotion - engine-neutral promotion shared across compiled, sequential, and triton modes.
 
 Promotes build-time seq_len constants to symbolic references so that ops
 like ones([23, 23]) become ones([s1, s1]) → ones([actual_seq_len, actual_seq_len]).
@@ -15,14 +15,14 @@ def promote_seq_len_scalars(dag: dict, tensors: dict, ops_meta: dict,
     """Promote build-time seq_len constants to symbolic references.
 
     Mutates ops_meta args in-place. Safe to call multiple times
-    (idempotent — already-promoted args are not re-promoted).
+    (idempotent - already-promoted args are not re-promoted).
 
     Args:
         dag: Full graph DAG dict (for symbolic_context)
         tensors: dag["tensors"] dict
         ops_meta: dag["ops"] dict
         config_constants: the component's architectural ints (profile.json
-            `config`) — a seq_len build value equal to one of them is a
+            `config`) - a seq_len build value equal to one of them is a
             collision and is not promoted (R30 mirror of the compiled rule).
     """
     sym_ctx = dag.get("symbolic_context", {})
@@ -68,7 +68,7 @@ def promote_seq_len_scalars(dag: dict, tensors: dict, ops_meta: dict,
         if tv not in weight_dims:
             safe[sid] = tv
 
-    # Handle ambiguous build values — keep one if all same name
+    # Handle ambiguous build values - keep one if all same name
     tv_counts: Dict[int, list] = {}
     for sid, tv in safe.items():
         tv_counts.setdefault(tv, []).append(sid)
@@ -118,10 +118,10 @@ def promote_seq_len_scalars(dag: dict, tensors: dict, ops_meta: dict,
     # garbage cos/sin → corrupts Q/K → NaN).
     #
     # The source of the slice can be either:
-    #  - A constant/weight-like buffer (TinyLlama pattern — cos/sin_cached
+    #  - A constant/weight-like buffer (TinyLlama pattern - cos/sin_cached
     #    registered as buffer).
     #  - An intermediate produced by aten::cos / aten::sin over an inline
-    #    position-based computation (DeepSeek-MoE pattern — RoPE recomputed
+    #    position-based computation (DeepSeek-MoE pattern - RoPE recomputed
     #    per forward; source shape's seq dim equals build_seq_len).
     # In both cases, the slice's build-time `end` argument is build_seq_len
     # and must stay pinned to the full source dim so position_ids > runtime
@@ -149,8 +149,8 @@ def promote_seq_len_scalars(dag: dict, tensors: dict, ops_meta: dict,
     rope_slice_full_size: Dict[str, int] = {}
     rope_seq_slice_inputs: set = set()  # intermediate-source rope slices
     rope_slice_dynamic: set = set()     # case-(b) slice op_uids (recomputed
-    # chain — their end must track the runtime TOTAL length, see below)
-    # feeding from a computed chain — backward-traced to pin the arange too.
+    # chain - their end must track the runtime TOTAL length, see below)
+    # feeding from a computed chain - backward-traced to pin the arange too.
     for _uid, _op_data in ops_meta.items():
         if _op_data.get("op_type") != "aten::slice":
             continue
@@ -173,11 +173,11 @@ def promote_seq_len_scalars(dag: dict, tensors: dict, ops_meta: dict,
             continue
         # A RoPE slice feeds position_ids-based indexing. Protect in two
         # complementary cases:
-        #  (a) Source is a constant/weight buffer (TinyLlama pattern —
+        #  (a) Source is a constant/weight buffer (TinyLlama pattern -
         #      cos/sin_cached pre-registered at max_pos; slice trims to
         #      runtime seq_len, index reads arbitrary positions).
         #  (b) Source is an intermediate whose seq-axis dim equals
-        #      build_seq_len (DeepSeek-MoE pattern — RoPE recomputed per
+        #      build_seq_len (DeepSeek-MoE pattern - RoPE recomputed per
         #      forward from arange(seq_len); the seq dim shrinks to
         #      runtime seq_len without pinning).
         # Either case: pin the slice end to the static source dim so the
@@ -188,7 +188,7 @@ def promote_seq_len_scalars(dag: dict, tensors: dict, ops_meta: dict,
             continue
         rope_slice_full_size[_uid] = _src_shape[_dim]
         # Only case (b) needs backward-tracing to pin the generating arange
-        # + shape args on intermediate ops — case (a) uses a pre-loaded
+        # + shape args on intermediate ops - case (a) uses a pre-loaded
         # constant whose size never shrinks.
         if _is_seq_dim and not _is_weight:
             rope_seq_slice_inputs.add(_ins[0])
@@ -209,7 +209,7 @@ def promote_seq_len_scalars(dag: dict, tensors: dict, ops_meta: dict,
         for _out in _op.get("output_tensor_ids", []):
             _producer[_out] = _u
     rope_arange_uids: set = set()
-    # Also track every intermediate op in the RoPE chain — we need to
+    # Also track every intermediate op in the RoPE chain - we need to
     # un-promote their shape args (e.g. view([23, 1]) got promoted to
     # view([s1, 1]) which shrinks to (1, 1) at decode and propagates).
     rope_chain_op_uids: set = set()
@@ -241,14 +241,14 @@ def promote_seq_len_scalars(dag: dict, tensors: dict, ops_meta: dict,
                 rope_chain_op_uids.add(_pu)
                 for _pi in _pop.get("input_tensor_ids", []):
                     _ptid = tensors.get(_pi, {})
-                    # Skip weight/constant inputs — they don't carry seq_len
+                    # Skip weight/constant inputs - they don't carry seq_len
                     if (_ptid.get("constant") or _ptid.get("weight_name")):
                         continue
                     _stack.append(_pi)
 
     # Dynamic RoPE length for the case-(b) recomputed chain. The chain
     # regenerates cos/sin per forward from arange(N); N must cover every
-    # ABSOLUTE position the downstream index(position_ids) will read —
+    # ABSOLUTE position the downstream index(position_ids) will read -
     # i.e. the runtime TOTAL length (prompt + generated so far), which
     # GROWS past build_seq_len during decode. A static pin at
     # build_seq_len (the previous behaviour) made positions >=
@@ -261,7 +261,7 @@ def promote_seq_len_scalars(dag: dict, tensors: dict, ops_meta: dict,
     # element of input::position_ids (both executors bind symbols on
     # every component invocation); refs carry offset=1 so they resolve
     # to last_position + 1 = total length. Fallback (symbol unbound) is
-    # trace_value-1 + 1 = the original build length — the pre-fix
+    # trace_value-1 + 1 = the original build length - the pre-fix
     # behaviour. The per-forward host read of position_ids is a few
     # bytes and only exists on graphs that carry this chain.
     _ROPE_LEN_SYM = "nbx_rope_len"
@@ -335,10 +335,10 @@ def promote_seq_len_scalars(dag: dict, tensors: dict, ops_meta: dict,
 
         if op_type == "aten::slice" and len(args) >= 4:
             # RoPE slice consumed by index(position_ids):
-            #  case (a) — pre-loaded constant table: end pinned to the FULL
+            #  case (a) - pre-loaded constant table: end pinned to the FULL
             #  static source dim (identity slice; the table already covers
             #  every position).
-            #  case (b) — recomputed chain: the source itself now grows with
+            #  case (b) - recomputed chain: the source itself now grows with
             #  the runtime total length (dynamic arange below), so the end
             #  tracks the same nbx_rope_len reference.
             if op_uid in rope_slice_dynamic:
@@ -372,7 +372,7 @@ def promote_seq_len_scalars(dag: dict, tensors: dict, ops_meta: dict,
                 elif isinstance(a0, dict) and a0.get("type") == "scalar" \
                         and a0.get("value") in build_seq_lens:
                     # A static pin left by an earlier run of the pre-fix
-                    # pass — upgrade it to the dynamic form.
+                    # pass - upgrade it to the dynamic form.
                     args[0] = _rope_len_ref(a0["value"])
                 elif isinstance(a0, int) and a0 in build_seq_lens:
                     args[0] = _rope_len_ref(a0)
@@ -411,7 +411,7 @@ def promote_seq_len_scalars(dag: dict, tensors: dict, ops_meta: dict,
         elif op_type == "aten::expand" and len(args) >= 2:
             # Handle BOTH the raw-list and the wrapped {"type":"list"} forms.
             # The wrapped form was previously skipped (the isinstance(list) check
-            # fails on the dict), leaving a seq_len element concrete — the same
+            # fails on the dict), leaving a seq_len element concrete - the same
             # bug already handled for view/reshape just below and for zeros/full
             # (compiled `84e05e1`). Kokoro's bert token_type expand uses the
             # wrapped form `{"type":"list","value":[1,23]}`, so the seq dim stayed
@@ -497,7 +497,7 @@ def promote_seq_len_scalars(dag: dict, tensors: dict, ops_meta: dict,
         elif _ot == "aten::repeat" and len(_args) >= 2:
             _args[1] = _un_promote_rope_shape(_args[1])
 
-    # Layer 8 — spatial-symbol promotion for diffusion VAEs.
+    # Layer 8 - spatial-symbol promotion for diffusion VAEs.
     _spatial_promotion_pass(
         dag, tensors, ops_meta, symbols,
         rope_chain_op_uids, rope_arange_uids,
@@ -508,7 +508,7 @@ def _spatial_promotion_pass(dag, tensors, ops_meta, symbols,
                             rope_chain_op_uids, rope_arange_uids):
     """Spatial (height/width) promotion for diffusion components.
 
-    The seq_len pass only promotes symbols named "seq_len" — by design,
+    The seq_len pass only promotes symbols named "seq_len" - by design,
     that's the LLM contract. Image-diffusion graphs use named symbols
     "height", "width" (and occasionally "depth"); they were left out.
     For Sana 1024 / PixArt 1024 the build size happens to equal the
@@ -529,7 +529,7 @@ def _spatial_promotion_pass(dag, tensors, ops_meta, symbols,
     Strategy: position-aware promotion on view/expand/reshape/
     _unsafe_view/ones/zeros/full/new_zeros/new_ones shape args. The
     collision check used for seq_len (skip values that match any
-    param/buffer dim) cannot be reused — `64` and `4096` are also
+    param/buffer dim) cannot be reused - `64` and `4096` are also
     legitimate channel/feature widths in the VAE, so a value-only
     filter would over- or under-promote depending on which fired
     first. Instead, we use the OPERATOR'S SHAPE LAYOUT as the
@@ -565,7 +565,7 @@ def _spatial_promotion_pass(dag, tensors, ops_meta, symbols,
     # ---- the PATCHIFIED token grid (2026-09-23, PixArt on Apple) ----------
     # Everything above reads a VAE decoder, where spatial dims scale UP: H, W,
     # H*W and their multiples. A patch-embedded diffusion transformer divides
-    # instead — its token grid is (H/p)*(W/p) — so 64, 4096 and 8192 match none
+    # instead - its token grid is (H/p)*(W/p) - so 64, 4096 and 8192 match none
     # of those signals and 84 view pairs per PixArt block were left literal.
     #
     # The patch size is NOT inferred here. The patch-embed view is already
@@ -685,7 +685,7 @@ def _spatial_promotion_pass(dag, tensors, ops_meta, symbols,
         search across the same scale set used elsewhere in this pass.
         An isolated channel dim that coincidentally equals a scaled
         H/W (e.g. 1024-channel weight at the same time as 1024×1024
-        spatial in Sana 4Kpx) is left alone — promotion only fires
+        spatial in Sana 4Kpx) is left alone - promotion only fires
         when BOTH adjacent positions match the SAME scale.
         """
         if not h_sym or not w_sym:
@@ -744,7 +744,7 @@ def _spatial_promotion_pass(dag, tensors, ops_meta, symbols,
 
         Sana 4Kpx VAE shape args contain expressions like `mul(s_batch=1, 64)`
         for spatial dims (where 64 is the build H/W). At runtime the batch
-        symbol still resolves to 1, so the mul evaluates to 64 — i.e., the
+        symbol still resolves to 1, so the mul evaluates to 64 - i.e., the
         spatial dim STAYS at build size and never rebinds. The fix:
         when an arithmetic expression's build value equals a single spatial
         build (the built height or width) AND the expression isn't already
@@ -759,12 +759,12 @@ def _spatial_promotion_pass(dag, tensors, ops_meta, symbols,
             return expr, False
         t = expr.get("type")
         # Integer extents only: a real node (truediv/sqrt, symexpr.REAL_TYPES) is a scalar-slot
-        # value and never a spatial dim — deliberately not rewritten here.
+        # value and never a spatial dim - deliberately not rewritten here.
         if t not in ("mul", "add", "sub", "floordiv", "mod", "product", "neg"):
             return expr, False
 
         # Don't override if any operand already references an
-        # INFORMATION-BEARING symbol — spatial OR any symbol with build
+        # INFORMATION-BEARING symbol - spatial OR any symbol with build
         # value > 1. The override exists for the degenerate builder
         # mis-attribution `mul(s_batch=1, 64)` (Sana 4Kpx), where the only
         # referenced symbol has build 1 and carries no shape information.
@@ -861,7 +861,7 @@ def _spatial_promotion_pass(dag, tensors, ops_meta, symbols,
             if any_ch:
                 new["factors"] = new_factors
             return new, any_ch
-        # symbol / scalar / unknown — leave alone
+        # symbol / scalar / unknown - leave alone
         return expr, False
 
     def _walk_shape_list(items, in_shape=None, op_type=None):
@@ -918,7 +918,7 @@ def _spatial_promotion_pass(dag, tensors, ops_meta, symbols,
         # Pass 4: the patchified token count, at any position but the LAST.
         # Position is the disambiguator the pass already relies on: the final
         # entry of an activation shape is canonically the feature width, and
-        # in PixArt the T5 stream is (B, 120, 4096) — 4096 is ALSO the text
+        # in PixArt the T5 stream is (B, 120, 4096) - 4096 is ALSO the text
         # hidden size. Promoting it there would break cross-attention while
         # still reading bit-perfect at the built size, where build == runtime
         # hides every wrong promotion.
@@ -930,7 +930,7 @@ def _spatial_promotion_pass(dag, tensors, ops_meta, symbols,
 
         # Pass 5: the batch*token collapse that feeds a GEMM, `[B*T, C]`. The
         # build bakes the product as one int, so neither symbol is visible in
-        # it. It carries exactly one unknown, which is what -1 is for — the
+        # it. It carries exactly one unknown, which is what -1 is for - the
         # same form the builder itself emits at the sibling `view([s3, -1, C])`.
         # ONLY for the reshaping family. In `aten::expand` a -1 means "keep this
         # dimension", not "infer it", so writing one there would silently change
@@ -948,7 +948,7 @@ def _spatial_promotion_pass(dag, tensors, ops_meta, symbols,
 
         # Pass 6: the unpatchify grid, an adjacent (H_tokens, W_tokens) pair.
         # It already carries a -1 for the batch, so the sides cannot be left
-        # to inference — they need the harvested expressions by name.
+        # to inference - they need the harvested expressions by name.
         if tok_h is not None and tok_w is not None:
             _ht, _wt = _expr_build(tok_h), _expr_build(tok_w)
             if _ht and _wt:
@@ -969,7 +969,7 @@ def _spatial_promotion_pass(dag, tensors, ops_meta, symbols,
     # to the HEIGHT symbol. Invisible at the built size, and at 4096 px the half
     # becomes 512, clamps to the full 256, and the first addmm dies on (2, 384).
     #
-    # The discriminator is not the value — it is whether the sliced tensor has a
+    # The discriminator is not the value - it is whether the sliced tensor has a
     # spatial extent at all. Reachability from the tensor the height/width symbols
     # are SOURCED from answers that from the graph, with nothing hardcoded.
     _spatial_ids = {s for s in ((h_sym[0] if h_sym else None),
@@ -1018,7 +1018,7 @@ def _spatial_promotion_pass(dag, tensors, ops_meta, symbols,
         # head dim became 128 and the first attention op died on an invented
         # batch: "bmm shape mismatch: (140, 33, 16384) @ (35, 16384, 128)".
         #
-        # Taint cannot see this one — the tensor IS spatial, it is the POSITION
+        # Taint cannot see this one - the tensor IS spatial, it is the POSITION
         # that is not. The discriminator is structural: align the view's target
         # against its input, and a group of entries that reconstructs an extent
         # fixed by the weights cannot hold a request-dependent symbol. The same
@@ -1091,8 +1091,8 @@ def _spatial_promotion_pass(dag, tensors, ops_meta, symbols,
                     # reason about, and at the built size the head dim and the
                     # latent side can be the same number (Sana: 70 heads of 32, a
                     # 32x32 latent). The PARTNER decides: a genuine spatial use
-                    # names height AND width as bare entries together — Sana's VAE
-                    # keeps them as two adjacent dims — while a misattribution is a
+                    # names height AND width as bare entries together - Sana's VAE
+                    # keeps them as two adjacent dims - while a misattribution is a
                     # lone height with no width beside it.
                     #
                     # Top level only. Sana's token entry is `mul(s6, s7)`, so a

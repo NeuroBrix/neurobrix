@@ -1,4 +1,4 @@
-"""In-process per-token decode progress sink — observability, both engines.
+"""In-process per-token decode progress sink - observability, both engines.
 
 Grows the NBX_DECODE_PROGRESS file diagnostic (src/neurobrix/project guidelines §8)
 into a first-class in-process channel: a consumer (the serving daemon's
@@ -8,7 +8,7 @@ site as the file diagnostic. This is what makes real TTFT measurable over
 the daemon RPC instead of estimated from wall-clock.
 
 Doctrine notes:
-  - Observability only, never compute — this module does NOT bridge the
+  - Observability only, never compute - this module does NOT bridge the
     compiled and triton compute paths (they share the NBX container, the
     Prism plan, the flow contract, and observability surfaces; never
     compute code).
@@ -18,7 +18,7 @@ Doctrine notes:
     (e.g. client disconnected mid-stream) aborts the request cleanly at
     the daemon boundary instead of decoding into the void.
   - Thread-local: a listener registered by one request thread is invisible
-    to any other thread. Default state is "no listener" — the emit site is
+    to any other thread. Default state is "no listener" - the emit site is
     a getattr + None-check, zero hot-path cost when unused.
 """
 
@@ -32,7 +32,7 @@ TokenListener = Callable[[int, int, int, bool], None]
 
 _local = threading.local()
 
-# The run's token tally — always on, process-wide: how many tokens the run
+# The run's token tally - always on, process-wide: how many tokens the run
 # emitted and the monotonic instant of its last one. The FIRST token is not
 # kept here: it is the `flow.first_token` phase mark, stamped from this emit
 # site for every flow that decodes (core/runtime/phase_trace.py), so the
@@ -101,7 +101,7 @@ def record(step_idx: int, n_generated: int, token_id: int, is_done: bool) -> Non
     itself, so every flow's trajectory has one shape and one site. The
     autoregressive and encoder_decoder flows emit their trajectory; the audio_llm
     flow kept its own loop and emitted none, so a decode rate could not be measured
-    on any audio row at all (2026-09-08) — the harness saw a run that succeeded and
+    on any audio row at all (2026-09-08) - the harness saw a run that succeeded and
     left no trajectory, and reported no rate.
 
     Observability only: no numerical effect, default-off for the file, and a getattr

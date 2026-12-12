@@ -2,8 +2,8 @@
 
 The rule (supervisor decision, 2026-09-28; refined the same day on the Mac's Apple gate):
 an op of the AMP_FP32 class (norms, softmax, pow/exp/rsqrt, sum ...) computes in fp32 and,
-under C = bf16, casts its OUTPUT back to bf16 when the component's GRAPH dtype — the
-container's built `torch_dtype` — is bf16, in every mode: an fp32 result always fits bf16's
+under C = bf16, casts its OUTPUT back to bf16 when the component's GRAPH dtype - the
+container's built `torch_dtype` - is bf16, in every mode: an fp32 result always fits bf16's
 range, and the vendor's graph returns x.dtype, bf16 there (Sana's DC-AE RMSNorm). On a graph
 of another dtype that the profile's preferred dtype coerced to bf16 compute, x.dtype was fp32
 in the vendor's forward and the output stays fp32, as before the cast-back (Kokoro's fp32
@@ -13,14 +13,14 @@ Under C = fp16 the calibration contract is unchanged: cast back only under the c
 (Triton: the `activations_fp16_safe` flag or the narrow set; compiled: the narrow set, or a
 half-IO kernel), fp32 otherwise. A contract island keeps fp32 whatever C.
 
-The decision is one pure function — `amp_fp32_output_dtype(c, graph, safe, narrowed)`, the
+The decision is one pure function - `amp_fp32_output_dtype(c, graph, safe, narrowed)`, the
 library's (nbxtensor/dtype/outputs.py), which both engines import: the Triton wrapper and Prism's
 width pass through triton/dtype.py, `compile_op` and the PyTorch-sequential `amp_cast_result`
 through pytorch/core/dtype/engine.py; `test_the_two_engines_twins_are_one_rule` holds them one object.
 The graph dtype each engine reads is the DAG's `torch_dtype`:
 `test_every_engine_reads_the_graph_dtype_from_the_container_s_torch_dtype`.
 
-What each test would do if the code were wrong — each wrong rule below was applied ALONE
+What each test would do if the code were wrong - each wrong rule below was applied ALONE
 and the named tests SEEN RED (2026-09-28, CUDA_VISIBLE_DEVICES= on the rack; harness and
 output: nbx/campaigns/2026_09_28_bf16_castback/inject2.py, injections2.txt; the first
 round, before the graph refinement: inject.py, injections.txt):
@@ -29,27 +29,27 @@ round, before the graph refinement: inject.py, injections.txt):
     bf16 returned where the fp32 graph kept fp32) and the Prism
     test_an_fp32_graph_coerced_to_bf16_keeps_its_fp32_norm_output; the Triton rows are red
     there on the missing `graph_dtype` argument, so the semantic Triton red is the next one.
-  * the rule ignoring the graph (bf16 always — 4398f9d2's rule) in triton/dtype.py: red —
+  * the rule ignoring the graph (bf16 always - 4398f9d2's rule) in triton/dtype.py: red -
     test_the_triton_rule_under_bf16_follows_the_graph_*, test_the_triton_wrapper_keeps_
     fp32_for_an_fp32_graph_under_bf16, test_the_two_engines_twins_are_one_rule (+ Prism);
-    in pytorch/core/dtype/engine.py: red — every test_compiled_keeps_fp32_for_an_fp32_graph row
+    in pytorch/core/dtype/engine.py: red - every test_compiled_keeps_fp32_for_an_fp32_graph row
     (compiled AND sequential) and the twins test.
-  * a wrapper / compile_op / amp_cast_result reading the COMPUTE dtype as the graph's: red —
+  * a wrapper / compile_op / amp_cast_result reading the COMPUTE dtype as the graph's: red -
     the fp32-graph row of that engine and mode (+ the refusal-at-wrap/compile tests).
   * TritonSequence or TritonSequentialDispatcher not handing the DAG's `torch_dtype` to its
-    dtype engine: red — test_every_engine_reads_the_graph_dtype_*.
+    dtype engine: red - test_every_engine_reads_the_graph_dtype_*.
   * the unchanged tree 427c8c91 (no cast-back at all): every bf16-graph row red.
-  * the bf16 clause removed (bf16 answered like fp16): red — test_the_triton_rule_*,
+  * the bf16 clause removed (bf16 answered like fp16): red - test_the_triton_rule_*,
     test_the_triton_wrapper_casts_back_under_bf16, ..._native_norm_tuple_under_bf16, the
     twins test; in the compiled twin every test_compiled_returns_bf16_under_bf16 /
     test_compiled_casts_a_native_norm_tuple_under_bf16 row.
-  * the Triton wrapper's old `force or flag` gate restored: red — ..._casts_back_under_bf16,
+  * the Triton wrapper's old `force or flag` gate restored: red - ..._casts_back_under_bf16,
     ..._native_norm_tuple_under_bf16, ..._keeps_fp32_for_an_fp32_graph_under_bf16.
-  * the bf16 tuple cast dropped: red — test_the_triton_wrapper_casts_a_native_norm_tuple_under_bf16.
-  * the fp16 cast-back extended to tuples: red — test_the_fp16_contract_is_unchanged_in_the_triton_wrapper.
-  * `compile_op` (or `amp_cast_result`) passing the contract flag as `safe`: red —
+  * the bf16 tuple cast dropped: red - test_the_triton_wrapper_casts_a_native_norm_tuple_under_bf16.
+  * the fp16 cast-back extended to tuples: red - test_the_fp16_contract_is_unchanged_in_the_triton_wrapper.
+  * `compile_op` (or `amp_cast_result`) passing the contract flag as `safe`: red -
     test_compiled_fp16_keeps_its_contract_unchanged[compiled] (resp. [sequential]).
-  * the island branch removed: red — test_an_island_stays_fp32_under_bf16_on_the_triton_engine;
+  * the island branch removed: red - test_an_island_stays_fp32_under_bf16_on_the_triton_engine;
     test_an_island_stays_fp32_under_bf16_on_the_compiled_engine[both].
 
 Run: CUDA_VISIBLE_DEVICES= PYTHONPATH=src python -m pytest -q \
@@ -127,11 +127,11 @@ def test_the_two_engines_twins_are_one_rule():
 
 
 # ---------------------------------------------------------------------------
-# The Triton wrapper — card-free: `_is_float_tensor` / `_get_nbx_dtype` duck-type
+# The Triton wrapper - card-free: `_is_float_tensor` / `_get_nbx_dtype` duck-type
 # ---------------------------------------------------------------------------
 
 class _Fake:
-    """The surface of a Tensor the AMP wrappers read — no device."""
+    """The surface of a Tensor the AMP wrappers read - no device."""
 
     def __init__(self, dt: DType):
         self.nbx_dtype = dt
@@ -177,7 +177,7 @@ def flag():
 
 
 def _out(c, op, func, x_dtype=None, graph="same", **contract):
-    """`graph`: the component's graph dtype — by default the compute dtype's (a bf16
+    """`graph`: the component's graph dtype - by default the compute dtype's (a bf16
     graph run in bf16, an fp16 one in fp16)."""
     eng = T.TritonDtypeEngine(c, graph_dtype=c.name if graph == "same" else graph, stores_fp64=False)
     if contract:
@@ -206,7 +206,7 @@ def test_the_triton_wrapper_casts_a_native_norm_tuple_under_bf16(flag):
 
 def test_the_triton_wrapper_keeps_fp32_for_an_fp32_graph_under_bf16(flag):
     """An fp32 graph the profile coerced to bf16 compute: x.dtype was fp32 in the vendor's
-    forward — the output keeps fp32, as before the bf16 cast-back (Kokoro, Apple gate)."""
+    forward - the output keeps fp32, as before the bf16 cast-back (Kokoro, Apple gate)."""
     for safe in (False, True):
         flag(safe)
         for op in ("rms_norm", "layer_norm", "_softmax"):
@@ -235,7 +235,7 @@ def test_the_fp16_contract_is_unchanged_in_the_triton_wrapper(flag):
     assert _out(DType.float16, "layer_norm", _widening).nbx_dtype == DType.float16
     assert _out(DType.float16, "div", _norm).nbx_dtype == DType.float16
     # ... every float of a tuple result too (a half-IO norm under the contract, as on the compiled engine;
-    # the single-tensor cast of 2026-09-28 kept the tuple fp32 — aligned 2026-10-25, the owner 20:36)
+    # the single-tensor cast of 2026-09-28 kept the tuple fp32 - aligned 2026-10-25, the owner 20:36)
     out = _out(DType.float16, "native_layer_norm", _native_norm)
     assert [o.nbx_dtype for o in out] == [DType.float16] * 3
     flag(False)                                  # and without the contract the tuple keeps its kernel's fp32
@@ -249,7 +249,7 @@ def test_the_fp16_contract_is_unchanged_in_the_triton_wrapper(flag):
 
 def test_div_under_bf16_is_a_plain_amp_fp16_op(flag):
     """`div` reaches the fp32 wrapper under fp16 only; under bf16 its inputs are cast to
-    bf16 and it writes bf16 — nothing of the new rule concerns it."""
+    bf16 and it writes bf16 - nothing of the new rule concerns it."""
     flag(False)
     seen = []
 
@@ -270,7 +270,7 @@ def test_an_island_stays_fp32_under_bf16_on_the_triton_engine(flag):
 
 
 # ---------------------------------------------------------------------------
-# The compiled engine (torch on CPU) — compile_op and the sequential mirror
+# The compiled engine (torch on CPU) - compile_op and the sequential mirror
 # ---------------------------------------------------------------------------
 
 torch = pytest.importorskip("torch")
@@ -278,7 +278,7 @@ torch = pytest.importorskip("torch")
 
 def _engine(c, safe=False, narrow=(), islands=(), graph="same"):
     """`graph`: the component's graph dtype (DtypeEngine's `graph_dtype`, the container's
-    torch_dtype parsed) — by default the compute dtype's."""
+    torch_dtype parsed) - by default the compute dtype's."""
     from neurobrix.pytorch.core.dtype.engine import DtypeEngine
     return DtypeEngine(c, graph_dtype=c if graph == "same" else graph,
                        activations_fp16_safe=safe, narrow_op_uids=frozenset(narrow),
@@ -357,7 +357,7 @@ def test_compiled_refuses_an_unstated_graph_under_bf16_at_compile_time():
 
 
 def test_every_engine_reads_the_graph_dtype_from_the_container_s_torch_dtype():
-    """The call sites: each engine's dtype engine holds the DAG's own `torch_dtype` — never a
+    """The call sites: each engine's dtype engine holds the DAG's own `torch_dtype` - never a
     model name, never the compute dtype. A segment or sub-graph carries the key (layer_partition
     keeps the top-level keys; the const-fold sub-DAGs copy it)."""
     from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence

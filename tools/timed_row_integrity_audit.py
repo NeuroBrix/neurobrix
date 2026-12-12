@@ -17,7 +17,7 @@ re-measured.
 The cost is not academic. The Voxtral rate row of 2026-09-09 12:25 ran its full
 12 minutes inside a 30 GB byte gate's 78 and reported 7.869 tok/s over a 46 %
 spread; re-measured under the fixed scheduler it reports 9.457 tok/s over 1.1 %.
-The contaminated value understated throughput by 20 % — a wrong number in an
+The contaminated value understated throughput by 20 % - a wrong number in an
 internal table is worse than no number, because it aims the next lever.
 
 WHAT IT READS
@@ -36,16 +36,16 @@ BEYOND THE SCHEDULER (--flightrec)
 ----------------------------------
 The scheduler's ledger only covers rows the scheduler ran. A timed row launched
 by hand, in parallel, is exposed to the same hazard without appearing in any
-scheduler log — and the standing instruction on this rig WAS to run cards in
+scheduler log - and the standing instruction on this rig WAS to run cards in
 parallel by default. The flight recorder is the rig-wide ledger that can see
 those: every run carries `started_iso`, `ended_iso` and the cards it declared.
 
 A record is treated as a TIMED measurement on three explicit markers, never on a
 guess about its name:
 
-    `--lock-clock` in the command   — a locked clock exists only to time something
-    `bench_row.py` in the command   — the timed row harness
-    `--cold-arms` in the command    — the campaign measuring cold starts
+    `--lock-clock` in the command   - a locked clock exists only to time something
+    `bench_row.py` in the command   - the timed row harness
+    `--cold-arms` in the command    - the campaign measuring cold starts
 
 Overlap is computed on the wall-clock intervals. Two runs that overlap are
 reported with the cards each declared: a neighbour on ANOTHER card still moves
@@ -104,7 +104,7 @@ def audit_log(path: str) -> list:
     rows = []
     for t in timed:
         real_end = ended(t["name"], t["at"])
-        # A row with no `done` line never finished — the scheduler was killed
+        # A row with no `done` line never finished - the scheduler was killed
         # under it. It produced no artifact, so it is not a measurement to
         # replace; inventing an end time for it would overstate the damage.
         killed = real_end is None
@@ -200,7 +200,7 @@ def audit_flightrec(rec_dir: str, before_iso: str = "") -> list:
                     "ended": o.get("ended_iso"),
                 })
         dur = int((b - a).total_seconds()) if b else None
-        # A run that started and ended in the same second measured nothing — it
+        # A run that started and ended in the same second measured nothing - it
         # failed at launch. Counting it as a damaged measurement would inflate
         # the damage with rows that never produced a number.
         took_a_measurement = dur is None or dur > 1
@@ -239,7 +239,7 @@ def main() -> int:
     logs = a.logs or sorted(set(glob.glob(str(_atelier.root("campaigns") / "**" / "scheduler*.log"),
                                           recursive=True)))
     if not logs:
-        print("no scheduler log found — nothing to audit", file=sys.stderr)
+        print("no scheduler log found - nothing to audit", file=sys.stderr)
         return 1
 
     rows = []
@@ -260,7 +260,7 @@ def main() -> int:
                 print(f"      beside: {str(n['label'])[:64]}  cards {n['gpu']}")
             if len(r["neighbours"]) > 3:
                 print(f"      ... and {len(r['neighbours'])-3} more")
-        print(f"\n  recorder: {len(fr)} timed run(s) — "
+        print(f"\n  recorder: {len(fr)} timed run(s) - "
               f"{len([r for r in fr if r['verdict']=='CLEAN'])} clean, "
               f"{len(dirty_fr)} measured beside a neighbour, "
               f"{len(nomeas)} produced no measurement\n")
@@ -274,7 +274,7 @@ def main() -> int:
         print(f"      window {r['window']}{dur} on card {r['card']}"
               f"  ·  {Path(r['log']).name}")
         for n in r["neighbours"]:
-            whole = " — covers the WHOLE row" if n["covers_whole_row"] else ""
+            whole = " - covers the WHOLE row" if n["covers_whole_row"] else ""
             print(f"      beside: {n['name']} on card(s) {n['cards']}, "
                   f"{n['started']}-{n['ended']}, overlap {n['overlap_s']}s{whole}")
 

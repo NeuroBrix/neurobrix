@@ -33,7 +33,7 @@ def test_a_per_op_callback_is_refused_by_name(engine_log):
     from neurobrix.triton import replay
     seq = SimpleNamespace(dag={"component_name": "model"})
     assert replay.maybe_run(seq, False, lambda *a: None) is False
-    assert "[Replay] model: not replayed — a per-op callback" in engine_log()
+    assert "[Replay] model: not replayed - a per-op callback" in engine_log()
 
 
 def test_an_idle_slab_is_released_when_its_card_needs_the_room(monkeypatch, engine_log):

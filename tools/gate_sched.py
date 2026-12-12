@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""gate_sched.py — THE gate scheduler, committed: the dynamic card queue of the validation regime.
+"""gate_sched.py - THE gate scheduler, committed: the dynamic card queue of the validation regime.
 
 One scheduler, two instances per gate (the validation regime, Hocine Benkelaya 2026-10-14 14:20, rule 1 and rule 4):
   * the CLASS instance places the gate's cells on the cards of the gate's class (the card's real VRAM, 32g);
   * the ANY-CARD instance (`--out-class <cls>`) places the cells of the models whose Prism plan is IDENTICAL under
     both profiles (tools/plan_listing.py) on the cards of the other class and RECORDS them under the gate's class
-    — the row names the card it ran on. A card at 0 % outside loading is a noted fault; the scheduler never waits.
+    - the row names the card it ran on. A card at 0 % outside loading is a noted fault; the scheduler never waits.
 Every path is an argument: nothing of a campaign is written in this file.
 
 The dynamic card queue (supervisor inbox 2026-10-07 20:54, Q4, validated by Hocine Benkelaya).
@@ -15,7 +15,7 @@ host need fits now (and, if heavy, no other heavy cell is running), else the nex
 does not hold the card), else a TC task (they fill the gaps). No card waits while something admissible exists.
 
 Inputs (all data, nothing about a model in here):
-  * gate queues  <gate2>/queue_<cls>.txt   "model modes timeout [rerun]" — taken over atomically at start (under the
+  * gate queues  <gate2>/queue_<cls>.txt   "model modes timeout [rerun]" - taken over atomically at start (under the
     same flock the gw2 workers use), so a worker finishes its current model, finds its queue empty and exits.
   * card class   from nvidia-smi memory.total against --class-split-mib (the two V100 SKUs of this rack).
   * host need    regression_matrix.cell_need (the plan's own figure, the harness's estimate otherwise), max over modes.
@@ -64,7 +64,7 @@ def build_parser():
                     help="a gate matrix dir pattern with {cls} (e.g. .../mq23/gate/matrix_{cls}) whose rows' host_peak_rss "
                          "price a cell already measured there; this gate's own rows are always read and win")
     ap.add_argument("--adopt", action="append", default=[],
-                    help="card:pid:heavy:label — a cell started by an earlier scheduler instance, held and logged here; a label "
+                    help="card:pid:heavy:label - a cell started by an earlier scheduler instance, held and logged here; a label "
                          "starting tc= is a TC task")
     ap.add_argument("--state", required=True,
                     help="this instance's own directory: queue_<cls>.txt taken over, needs.jsonl, peaks.jsonl, tc_queue.txt, logs")
@@ -369,7 +369,7 @@ def started_utc(pid):
 
 def reservation(card, cls, label, priced):
     """A running cell reserves the measured peak of the modes it has NOT finished yet (its harness writes one row per
-    mode as it ends: a cell in its triton mode no longer holds its native peak — Wan2.2-I2V 16g: 112.0 GiB native,
+    mode as it ends: a cell in its triton mode no longer holds its native peak - Wan2.2-I2V 16g: 112.0 GiB native,
     53.1 triton); a mode never measured keeps the price. The peak sampled so far keeps a growing cell honest."""
     modes = MODES.get(card, "").split(",")
     rows = G / f"matrix_{OUT(cls)}" / f"rows_card{card}.jsonl"
@@ -402,7 +402,7 @@ class Adopted:
 
 def take_hold(card: int) -> bool:
     """Hold the card for this instance: hold_c<card> CREATED EXCLUSIVELY (O_EXCL), so of two schedulers (two gates
-    running at once) that both find a card free, one holds it and the other sees it held — reading the holds and
+    running at once) that both find a card free, one holds it and the other sees it held - reading the holds and
     the device alone, two gates placed Qwen3-Omni and DeepSeek-Coder on card 2 one second apart (2026-10-20 08:01)
     and the second cell died out of memory. False when another holder has it."""
     try:
@@ -429,10 +429,10 @@ def main(argv=None):
     configure(build_parser().parse_args(argv))
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     # SPAWNED workers: a forked worker born inside pick_gate's flock inherits the lock's open file description and holds
-    # it after the parent closes it — every later pick_gate then waits forever (mq24, 2026-10-10 22:09: 18 h, no cell;
+    # it after the parent closes it - every later pick_gate then waits forever (mq24, 2026-10-10 22:09: 18 h, no cell;
     # lock_proof.py: fork relock BLOCKED, spawn relock OK). A spawned worker inherits no descriptor.
     # each spawned worker binds itself to this instance's arguments: a worker imports this module afresh, and the
-    # harness reader (RM) is bound by `configure` — the first port left it None in the workers and the any-card
+    # harness reader (RM) is bound by `configure` - the first port left it None in the workers and the any-card
     # instance died at its first need not yet planned (2026-10-14 20:3x)
     POOL = ProcessPoolExecutor(a.need_workers, mp_context=multiprocessing.get_context("spawn"),
                                initializer=configure, initargs=(a,))

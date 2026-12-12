@@ -1,4 +1,4 @@
-"""A value between a streamed component's pieces, parked on the host and brought back — the runtime of
+"""A value between a streamed component's pieces, parked on the host and brought back - the runtime of
 `Partition.swapped` (`LayerStreamingStrategy._run_pieces`, Prism's `LayerPartitioner._greedy_swapped`).
 
 The PyTorch branch's (RED_LINES.md lines 16-22): a torch tensor moves with `.to(device)` (card to card through
@@ -14,7 +14,7 @@ def to_host(value: Any) -> Any:
     """`value` on the host (itself when it already is, or is no tensor)."""
     if hasattr(value, "to_cpu") and hasattr(value, "is_cuda"):          # NBXTensor
         raise RuntimeError("ZERO FALLBACK: value parking: the Triton branch's strategies are neurobrix.triton.strategies")
-    # torch.Tensor on ANY accelerator: `is_cuda` is False on MPS, and a value "parked" by it stayed in Metal's pool —
+    # torch.Tensor on ANY accelerator: `is_cuda` is False on MPS, and a value "parked" by it stayed in Metal's pool -
     # mochi-1-preview's VAE at an 8 GB rung held three whole 2 981 MB maps on the device the plan had put on the host
     # (Apple silicon, 2026-10-27 12:06)
     dev = getattr(value, "device", None)

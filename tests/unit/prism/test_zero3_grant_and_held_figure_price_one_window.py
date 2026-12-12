@@ -3,7 +3,7 @@
 `_zero3_resident_budgets` granted the residency against the two-block window, then kept `min(room, weights)`; when that
 fell under the non-block weights, `_held_as_planned_mb` charged the wider window (one block beside the largest non-block
 weight) for the same residency, so the plan held more than its usable part by its own arithmetic: usable 1 000 MB, 100 MB
-of activations, 100 MB blocks, two 500 MB tables — granted 700 MB, held 700 + 100 + 600 = 1 400 MB. The window was also
+of activations, 100 MB blocks, two 500 MB tables - granted 700 MB, held 700 + 100 + 600 = 1 400 MB. The window was also
 priced at the device's multiplier for the STORED dtype: a float32 table the loader holds in float16 counted at twice
 what crosses. And the guidance split read the class of the top candidate before the cascade's own exclusions
 (`_declined_why`), so a declined resident plan hid the split.

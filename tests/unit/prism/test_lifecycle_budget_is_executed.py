@@ -3,7 +3,7 @@
 Prism accepts that strategy on `sum(persistent weights) + max(one transient)`.
 The classification was computed in the solver and then thrown away: the plan
 carried no trace of it, `single_gpu_lifecycle` is registered to
-`SingleGPUStrategy`, and that class treated eagerness as global — `if
+`SingleGPUStrategy`, and that class treated eagerness as global - `if
 self._eager: return` in both unload paths, so nothing was ever released.
 
 The plan was therefore accepted on a budget that assumed a swap the executor
@@ -72,7 +72,7 @@ def test_lazy_keeps_nothing_whatever_the_classification():
 
 def _flows_release_all_but(s, keep):
     """What the flows do after a component runs (`_unload_component` -> the strategy's unload_weights), for every
-    component but the one kept — the release path the runtime takes."""
+    component but the one kept - the release path the runtime takes."""
     for name in s.context.component_executors:
         if name != keep:
             s.unload_weights(name)

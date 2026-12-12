@@ -2,8 +2,8 @@
 
 2026-09-27, the regression matrix: CogVideoX-2b and CogVideoX-5b-I2V at 352x720x49 on a 16 GB V100 planned
 'vae -> cpu' and decoded 45 minutes on the host. Live, _spatial_component_tiling sized a 12-latent tile under the
-12 288 MB rung (budget 4.80 GB) and then snapped it onto Volta's extent lattice with max(16, (12 // 16) * 16) = 16 —
-UP, over the budget — and returned None ("spatial-only insufficient"); offline, where no vendor profile is read, the
+12 288 MB rung (budget 4.80 GB) and then snapped it onto Volta's extent lattice with max(16, (12 // 16) * 16) = 16 -
+UP, over the budget - and returned None ("spatial-only insufficient"); offline, where no vendor profile is read, the
 same request tiled on the card. The lattice is a performance alignment the comment says is taken DOWN; below one unit
 there is nothing to take down to, and the sized tile is kept. On the old code the lattice-16 case returns None.
 """
@@ -42,7 +42,7 @@ def _spec(monkeypatch, lattice):
 
 
 def test_the_live_case_tiles_on_the_card(monkeypatch):
-    """The live case stays on the card — since 2026-10-17 in its VENDOR's tiles (CogVideoX's declared tiled_decode,
+    """The live case stays on the card - since 2026-10-17 in its VENDOR's tiles (CogVideoX's declared tiled_decode,
     each tile in the vendor's frame batches): its group norm makes an engine tile another function."""
     spec = _spec(monkeypatch, 16)
     assert spec is not None, "a tile that fits was traded for host execution"

@@ -3,7 +3,7 @@
 The component TilingEngine accumulated every tile with weight 1 and divided: the average
 switches abruptly wherever the number of covering tiles changes, and a tile's edge (its conv
 padding) weighs as much as its neighbour's interior. The regression matrix showed the result in
-both engines — a line at every tile stride: CogVideoX-2b's VAE (tile 12, overlap 4, scale 8) a
+both engines - a line at every tile stride: CogVideoX-2b's VAE (tile 12, overlap 4, scale 8) a
 64-px grid, Wan2.1-T2V's (tile 16, overlap 4) a 96-px one (2026-09-27). The vendors' tiled
 decode crossfades the overlap (diffusers blend_h / blend_v); so does this engine now.
 """

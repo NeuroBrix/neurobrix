@@ -1,7 +1,7 @@
-"""The CFG cascade's guidance scale and threshold — the ONE reader for the CFG engines and for Prism.
+"""The CFG cascade's guidance scale and threshold - the ONE reader for the CFG engines and for Prism.
 
 Torch-free (R33): Prism counts the sequences a guided decode keeps in its cache on the Triton branch too
-(`core/runtime/lm_facts.decode_sequences`), and the cascade sat in `core/cfg/engine.py`, which imports torch — a
+(`core/runtime/lm_facts.decode_sequences`), and the cascade sat in `core/cfg/engine.py`, which imports torch - a
 `--triton` chatterbox run loaded torch at its plan, and the shared unload then synchronised an NBX device through
 `torch.cuda` (Mac, 2026-10-23: "Torch not compiled with CUDA enabled").
 """
@@ -12,7 +12,7 @@ from typing import Any, Mapping, Optional, Tuple
 
 def guidance_cascade(family: str, topology: Mapping[str, Any], defaults: Mapping[str, Any],
                      resolved: Optional[Mapping[str, Any]] = None) -> Tuple[Optional[float], float]:
-    """(guidance_scale, cfg_threshold) of the CFG cascade — the ONE reader for the engine and for Prism,
+    """(guidance_scale, cfg_threshold) of the CFG cascade - the ONE reader for the engine and for Prism,
     which counts the sequences a guided decode keeps in its cache (`lm_facts.decode_sequences`):
     1. the request's `global.guidance_scale`; 2. `topology.extracted_values._global.guidance_scale`;
     3. `defaults.guidance_scale`, None when the container declares none (CFG disabled, cond-only).

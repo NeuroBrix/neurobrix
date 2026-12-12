@@ -1,13 +1,13 @@
 """A model's derivation workers follow the host room as it moves: asked again before every start and while they run.
 
 The pool was sized ONCE per model: the census writer that started Qwen3-Coder's 13 parallel derivations at 21:34,
-while a gate held 207 GiB, ran them one at a time — 25 to 70 min each — for hours after the gate had ended at 21:18
+while a gate held 207 GiB, ran them one at a time - 25 to 70 min each - for hours after the gate had ended at 21:18
 (2026-10-23; killed and relaunched by hand at 23:10). The width pass of one derivation, recomputed at each of ~1 200
 prompt lengths of one bisection, was 76 % of its time; it reads a binding only as M <= 4 and an empty extent.
 
 What these tests would do if the code were wrong: a pool sized once runs every job with the one worker the first
-room allowed — the second case counts the most workers alive at once and fails; a `running` count ignored lets the
-room be spent twice — the first case fails; a memo keyed on raw shapes misses every probe (the third case counts
+room allowed - the second case counts the most workers alive at once and fails; a `running` count ignored lets the
+room be spent twice - the first case fails; a memo keyed on raw shapes misses every probe (the third case counts
 the pass's calls), and one that ignored a signature change would hand an M <= 4 binding the widths of a long one
 (the fourth case).
 """
@@ -127,6 +127,6 @@ def test_the_pytorch_width_rules_read_only_an_empty_extent():
 
 def test_two_bindings_that_differ_only_in_a_batched_products_rows_have_two_signatures():
     # a bmm's M is its batch's rows: [8, 1, 64] is a decode row (fp32 store on bf16 hardware), [8, 64, 64] is not, and
-    # their row products (8 and 512) both exceed 4 — one signature for both would let the memo serve the decode width
+    # their row products (8 and 512) both exceed 4 - one signature for both would let the memo serve the decode width
     from neurobrix.triton.prism.runtime_widths import binding_signature
     assert binding_signature([8, 1, 64]) != binding_signature([8, 64, 64])

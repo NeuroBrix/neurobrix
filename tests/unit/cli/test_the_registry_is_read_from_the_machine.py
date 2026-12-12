@@ -5,7 +5,7 @@ rack for an evening. It sits behind Cloudflare, and Spanish operators apply a
 court order (Juzgado de lo Mercantil no 6 de Barcelona, 18 Dec 2024, in force
 through the 2026/27 season) to Cloudflare's shared addresses during football
 matches: the name resolved to a blocking device presenting a self-signed
-certificate, and every publish failed certificate verification — correctly. It
+certificate, and every publish failed certificate verification - correctly. It
 returns every weekend.
 
 A machine on the hub's network declares its internal entry point and never goes

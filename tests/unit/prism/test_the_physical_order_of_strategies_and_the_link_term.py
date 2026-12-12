@@ -1,7 +1,7 @@
 """The engine chooses right (docs/design/prism-fastest-plan-that-fits.md, the owner 2026-10-25 15:16).
 
 (b) The ORDER is physical: a resident plan beats a tiled one beats a plan that streams its weights through the card
-beats one that re-reads them per layer per token beats host compute — whatever the penalties inside a rank say.
+beats one that re-reads them per layer per token beats host compute - whatever the penalties inside a rank say.
 Seen red before `STRATEGY_RANK`: `zero3` (base 100) and `op_level_tiling` (60) ranked under `lazy_sequential` (300)
 and `component_placement_lazy` (400), and `layer_streaming` (50) under both; a zero3 penalty of 200 took it under
 `cpu_execution`'s neighbourhood.
@@ -37,7 +37,7 @@ def test_the_ranks_never_cross_whatever_the_penalties():
     scores = [_score(n) for n in order]
     assert scores == sorted(scores, reverse=True), dict(zip(order, scores))
     # the host-link rank: zero3's PCIe penalty (200 on a profile whose reference bandwidth is PCIe) stays inside the
-    # rank's window — today's score order among them (layer_streaming 50 over a penalised zero3) survives, the
+    # rank's window - today's score order among them (layer_streaming 50 over a penalised zero3) survives, the
     # estimate decides when the profile carries facts
     for n in ("zero3", "layer_streaming", "lazy_sequential", "component_placement_lazy"):
         assert S.RANK_BASE[4] - S.RANK_FLOOR_SPAN <= _score(n) < S.RANK_BASE[3] - S.RANK_FLOOR_SPAN, (n, _score(n))
@@ -156,7 +156,7 @@ def test_the_tiling_rung_says_why_it_declines_sana_4k_on_16gb(monkeypatch):
     """D3 (the supervisor, 16:02 / 16:53), from the table: Sana_1600M_4Kpx_BF16 on a V100-16GB, weights 11.7 GB,
     the VAE's activations 23.7 GB. The rung declined in silence (op_level_tiling absent from the candidates, nothing in
     refused). Now every exit of `_try_op_level_tiling` records its reason: here the VAE holds 15 808 MB live before
-    `aten.view::95` whatever its bands — an op-level tile cuts an op's own output, never what earlier ops hold — over
+    `aten.view::95` whatever its bands - an op-level tile cuts an op's own output, never what earlier ops hold - over
     the 11 885 MB the card leaves beside the weights. The next step is the region cut (activation architecture, step
     C), named, not pretended."""
     from neurobrix.pytorch.prism.solver import ComponentMemory, DeviceState
@@ -188,7 +188,7 @@ def test_the_tiling_rung_says_why_it_declines_sana_4k_on_16gb(monkeypatch):
 
 def test_an_expert_store_s_per_token_traffic_is_priced_on_the_host_link():
     """D4 (the supervisor, 16:53): Qwen3-30B-A3B as an expert store (48 routed layers x 8 of 128 experts of 9 MB a token)
-    estimated 15 s against 174 s measured — the experts a token reads were not priced. Now they cross the host link at
+    estimated 15 s against 174 s measured - the experts a token reads were not priced. Now they cross the host link at
     every use for every non-resident strategy; a resident plan (the whole model on the cards) pays nothing."""
     per_token = 48 * 8 * 9 * 2**20
     tok = Work(flops=0, weight_bytes=0, activation_bytes=0, output_bytes=0, expert_bytes_per_use=per_token)
@@ -207,12 +207,12 @@ def test_an_expert_store_s_per_token_traffic_is_priced_on_the_host_link():
 
 def test_without_facts_a_lazy_plan_of_several_components_still_outranks_layer_streaming():
     """The Mac, 17:18: on a profile without measured facts the MoE LLMs (lazy_sequential = the expert store) fell to
-    layer_streaming — the lazy penalty (20 points a component) had pushed lazy under layer_streaming inside the rank."""
+    layer_streaming - the lazy penalty (20 points a component) had pushed lazy under layer_streaming inside the rank."""
     s = S.PrismSolver.__new__(S.PrismSolver)
     three = {"model": "cuda:0", "lm_head": "cuda:0", "vision": "cuda:0"}
     assert s._score_strategy("lazy_sequential", three, _NoTopology()) > s._score_strategy("layer_streaming", three, _NoTopology())
     assert s._score_strategy("component_placement_lazy", three, _NoTopology()) > s._score_strategy("layer_streaming", three, _NoTopology())
-    # Janus-Pro-7B: 7 components — 140 points of lazy penalty took lazy_sequential (324) under layer_streaming (400)
+    # Janus-Pro-7B: 7 components - 140 points of lazy penalty took lazy_sequential (324) under layer_streaming (400)
     # on Metal (the Mac, 17:37). Without facts the base order of the rank holds whatever the component count.
     seven = {f"c{i}": "cuda:0" for i in range(7)}
     lazy, cpl = s._score_strategy("lazy_sequential", seven, _NoTopology()), s._score_strategy("component_placement_lazy", seven, _NoTopology())

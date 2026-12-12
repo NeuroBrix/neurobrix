@@ -7,7 +7,7 @@ neither height, nor width, nor a VAE scale factor.
 
 They shared one early-return path, so the temporal derivation was hostage to the
 spatial one's preconditions. `Open-Sora-v2` declares `num_frames: 51` and
-`temporal_compression_ratio: 4` — everything the temporal derivation needs — but
+`temporal_compression_ratio: 4` - everything the temporal derivation needs - but
 no height, no width and no `vae_scale_factor` (it carries
 `spatial_compression_ratio` instead). The method returned at the height/width
 check, `latent_frames` was never computed, and the request died in the Triton
@@ -15,7 +15,7 @@ denoise loop resolving `global.latents`:
 
     RuntimeError: Key 'latent_frames' not found in runtime/defaults.json
 
-The container held the answer — 13 — the whole time.
+The container held the answer - 13 - the whole time.
 
 Run: PYTHONPATH=src python -m pytest tests/unit/runtime/test_latent_frames_is_not_hostage_to_spatial.py
 """
@@ -26,7 +26,7 @@ import types
 
 def _executor(defaults=None):
     """A stand-in carrying what the method reads: topology, manifest, and the
-    container's own runtime defaults — the VAE scale is looked for there before
+    container's own runtime defaults - the VAE scale is looked for there before
     the guess, so a stub without `defaults` no longer models the real object."""
     from neurobrix import branch_door as _branch_door
     RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
@@ -50,7 +50,7 @@ def test_latent_frames_is_derived_without_height_or_width():
     ex = _executor()
     out = ex._inject_dynamic_latent_dimensions(dict(OPEN_SORA), comp_configs={})
     assert "latent_frames" in out, (
-        "no height/width, so the spatial derivation cannot run — but the "
+        "no height/width, so the spatial derivation cannot run - but the "
         "temporal one needs neither")
     assert out["latent_frames"] == (51 - 1) // 4 + 1 == 13
 
@@ -84,7 +84,7 @@ def test_an_autoregressive_model_is_still_skipped_entirely():
 
 
 # --------------------------------------------------------------------------
-# 2026-09-12 — the VAE scale is DECLARED, under two vendor spellings
+# 2026-09-12 - the VAE scale is DECLARED, under two vendor spellings
 # --------------------------------------------------------------------------
 
 def test_the_vae_scale_is_read_from_the_container_not_guessed():
@@ -92,7 +92,7 @@ def test_the_vae_scale_is_read_from_the_container_not_guessed():
     `spatial_compression_ratio`. Same quantity, two vendor spellings.
 
     Reading only the first walked past Open-Sora-v2's own declaration and fell
-    into the guess below it — `state_channels >= 32 -> 32 else 8` — a constant
+    into the guess below it - `state_channels >= 32 -> 32 else 8` - a constant
     in code answering a question the container had already answered. The guess
     happens to agree here; a container declaring 16 or 32 would have been
     silently mis-scaled, and nothing would have said so.

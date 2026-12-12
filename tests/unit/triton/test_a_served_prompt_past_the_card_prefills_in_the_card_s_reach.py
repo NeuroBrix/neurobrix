@@ -2,7 +2,7 @@
 session whose plan leaves ONE page of 64 positions on the card and the rest to the host spill (Qwen2.5-Coder-7B served
 on one V100-16GB, register row 526: turn 2 refused "a prefill chunk larger than the card's pages"). A prompt past the
 card's pages, and a second turn that starts inside a page, prefill in chunks cut to what the card holds
-(triton/session.TritonLMSession._prefill_chunks) — the older pages spill to the host as the chunks write — and every
+(triton/session.TritonLMSession._prefill_chunks) - the older pages spill to the host as the chunks write - and every
 real row's attention equals causal attention over every position so far (fp64 oracle). Zero torch. What this test
 would do if the code were wrong: a chunk of 128 over a card of 64, a chunk of a page from a position inside a page, a
 one-pass prompt longer than the card (each refused by the library's cache), spilled positions read wrong (the oracle)."""
@@ -16,7 +16,7 @@ from nbxtensor.memory.paged_kv import PagedKVCache
 from nbxtensor import Tensor
 
 LAYERS, HK, H, D, PT, HID, POSITIONS = 2, 2, 8, 64, 64, 16, 512
-#: the Dell's figures (Qwen2.5-Coder-7B, gate 1393, turn 2): 28 query heads, 4 KV heads of 128, pages of 64 — the
+#: the Dell's figures (Qwen2.5-Coder-7B, gate 1393, turn 2): 28 query heads, 4 KV heads of 128, pages of 64 - the
 #: library's spilled chunk reads its blocks at most the card part's own keys (memory/paged_kv._chunk_attention_spilled)
 DELL = dict(h=28, hk=4, d=128)
 

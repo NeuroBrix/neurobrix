@@ -1,5 +1,5 @@
 """S3 (a): a decode step of an expert-store LM runs its head (the store-served MoE layers) directly and replays its tail
-(the layers whose experts other cards hold whole) — Qwen3-30B-A3B triton on 4 V100 (2026-10-28): 1431 launches
+(the layers whose experts other cards hold whole) - Qwen3-30B-A3B triton on 4 V100 (2026-10-28): 1431 launches
 verified byte-equal, the 64-token text identical, tpot 383 -> 278 ms.
 
 1. The cut: just after the last MoE op the store serves; the boundary slots are what the tail reads and does not make.

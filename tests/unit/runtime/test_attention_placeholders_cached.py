@@ -1,5 +1,5 @@
 """The efficient-attention variant's side outputs (lse, philox seed/offset) are
-placeholders with no consumer; they must not be rebuilt per call — a fresh
+placeholders with no consumer; they must not be rebuilt per call - a fresh
 torch.tensor(0, device=cuda) is a pageable H2D copy + a stream sync, 2,240 of
 them on a 20-step PixArt request (2026-09-05)."""
 import pytest
@@ -9,7 +9,7 @@ from neurobrix.pytorch.core.runtime.graph import compiled_ops as CO
 
 
 def _hardware():
-    """(vendor, architecture) of the machine's profile — the attention reads from its vendor file whether its device
+    """(vendor, architecture) of the machine's profile - the attention reads from its vendor file whether its device
     writes its full scores, and refuses without it."""
     from neurobrix.pytorch.prism import load_profile
     from neurobrix.pytorch.prism.autodetect import get_or_create_default_profile

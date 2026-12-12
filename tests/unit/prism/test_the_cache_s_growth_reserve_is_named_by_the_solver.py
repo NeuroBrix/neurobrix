@@ -1,16 +1,16 @@
 """The solver names the allocator's reserve a decode cache may not grow into, and its plans keep it.
 
 `PrismSolver._kv_growth_reserve_bytes` is the solver's half of the rule `price.kv_cache_size` applies: the reserve is
-the allocator's (`_margin_mb`) on every card whose capacity is the raw rung — the compiled engine on a card no
-residency is granted on after the cache — and 0 where `_kv_capacity_bytes` already holds the band back (a bounded
+the allocator's (`_margin_mb`) on every card whose capacity is the raw rung - the compiled engine on a card no
+residency is granted on after the cache - and 0 where `_kv_capacity_bytes` already holds the band back (a bounded
 card; the Triton engine). The cache plan built with it grows a run's cache, a served window and the session reach it
 states only above the reserve, each floor still granted from the whole room.
 
 What this test does if the code is wrong: the three engine cells fail when the reserve is no longer named for the
 compiled raw rung, or is charged twice where the capacity already holds it (bounded, Triton); the plan cells fail
-when `_compute_kv_cache_plan` does not carry the reserve to the price — a run's cache, a served window or the session
+when `_compute_kv_cache_plan` does not carry the reserve to the price - a run's cache, a served window or the session
 reach then takes the band again (the 7B decoder held lazy on a 16 GB card: 8 724 positions, 477 MiB, plan + cache = the
-budget, out of memory in its first prefill, 2026-11-15) — or when a floor is granted inside the reserve (the same
+budget, out of memory in its first prefill, 2026-11-15) - or when a floor is granted inside the reserve (the same
 plan, 476 MiB above its priced peak: out of memory from 4 358 positions). The 7B cells fail when its 16 GB plan keeps a
 cache inside the reserve instead of taking the next strategy.
 """
@@ -85,7 +85,7 @@ def test_a_run_plan_grows_its_cache_only_above_the_reserve():
 def test_a_served_window_and_the_session_reach_keep_the_same_reserve():
     """A served cache is allocated beside the same weights and prefills through the same allocator: the window that
     took the band is the run's defect at serve size. The reach a run plan states is what a served cache would be
-    granted in the same room, so it keeps the reserve too — a larger reach would promise positions a served session on
+    granted in the same room, so it keeps the reserve too - a larger reach would promise positions a served session on
     this card cannot hold."""
     reserve = RESERVE_MB * MIB
     session_floor = kv_min_tokens(PACKAGE["max_tokens"], PACKAGE["prompt_margin"], True)

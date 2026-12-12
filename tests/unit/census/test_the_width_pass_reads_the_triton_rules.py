@@ -6,7 +6,7 @@ the matmul store rule, the fp64 storage fact). The PyTorch branch's rules price 
 a Triton engine by name; a derivation that asked them stopped on the first component.
 
 What this test would do if the code were wrong: a width pass read from the PyTorch rules raises "PyTorch Prism does
-not price Triton engine" — the derivation fails; a contract, a tiling view or a signature read from the other branch
+not price Triton engine" - the derivation fails; a contract, a tiling view or a signature read from the other branch
 is named by the source check.
 
 Shapes: one fp32 matmul [s1, 64] x [64, 32] at s1 = 3 and 40, on a committed V100 profile's ladders.

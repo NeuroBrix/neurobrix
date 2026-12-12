@@ -10,7 +10,7 @@ theirs and it cannot be reconstructed.
 A green obtained on a half-occupied machine is not the same green as one
 obtained on a free machine. Measured on this machine within a single hour,
 with nobody intervening, the largest third-party resident read 8 615 MB, then
-3 353 MB, then 6 123 MB — so no cached figure describes it ten minutes later.
+3 353 MB, then 6 123 MB - so no cached figure describes it ten minutes later.
 
     tools/sample_machine_state.py --while pytest --out run.mem
     tools/sample_machine_state.py --for 600 --out cell.mem

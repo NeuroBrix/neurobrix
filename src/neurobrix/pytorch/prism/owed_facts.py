@@ -20,7 +20,7 @@ _log = logging.getLogger(__name__)
 
 def measure_owed(mode, ranked, container, profile, busy_caps=None) -> None:
     """The facts a candidate in the running is priced with that this machine has not measured yet, measured NOW,
-    once, and kept in the generated profile — never at every first launch (the coordinator's ruling of 22/11/2026
+    once, and kept in the generated profile - never at every first launch (the coordinator's ruling of 22/11/2026
     17:43): the per-piece reload rate when a STREAMED candidate (reloaded at every use from the container, not
     host-held) is ranked (`measure_reload_rates`, line 4); the host's GEMM and copy when a candidate
     places a component on the host, the branch of the estimate that reads them (`measure_host_facts`,
@@ -37,7 +37,7 @@ def measure_owed(mode, ranked, container, profile, busy_caps=None) -> None:
         return                  # no measured device facts: no candidate is timed, none owes a measure
     hw, engine = autodetect.ACTIVE_HARDWARE_ID, engine_of(mode)
     # only the candidates the estimate can decide between: the best physical rank present (`order_candidates`
-    # orders by rank first, the time only inside a rank) — a streamed or host-placed candidate behind a plan of a
+    # orders by rank first, the time only inside a rank) - a streamed or host-placed candidate behind a plan of a
     # better rank is never chosen by its time, and owes no measure (every LLM that fits its card is also streamable)
     best = min((STRATEGY_RANK.get(n, 9) for _s, n, _a, _d in ranked), default=None)
     ranked = [c for c in ranked if STRATEGY_RANK.get(c[1], 9) == best]
@@ -54,7 +54,7 @@ def measure_owed(mode, ranked, container, profile, busy_caps=None) -> None:
 
 def eligible(candidates, declined_why) -> list:
     """`candidates` less those the cascade turns down before they are weighed (`declined_why(name)` not None: the
-    solver's `_declined_why`) — what is priced. A declined streamed candidate priced first ran its reload probe on a busy
+    solver's `_declined_why`) - what is priced. A declined streamed candidate priced first ran its reload probe on a busy
     card, and a probe that failed stopped the selection before the CPU plan the descent was for."""
     return [c for c in candidates if declined_why(c[1]) is None]
 
@@ -78,7 +78,7 @@ def each_rank_priced(ranked, priced, estimates):
 def measure_host_facts(hardware_id: Optional[str]) -> List[str]:
     """The host's GEMM and copy (`facts_probe.host_matmul_gflops`, `host_memory_gbps`: torch's CPU mm and copy, what the
     compiled engine's host path runs), measured when Prism prices a plan that
-    places a component on the host (`measure_owed`), never at every first launch — the coordinator's
+    places a component on the host (`measure_owed`), never at every first launch - the coordinator's
     ruling of 22/11/2026 17:43, line 5. The host's block lies over the vendor's key by key (`loader.load_profile`): only
     what neither states is measured, once, and kept in the generated profile. Returns the keys written; [] when none is
     owed, on a committed profile or under a census shadow."""
@@ -108,12 +108,12 @@ def measure_host_facts(hardware_id: Optional[str]) -> List[str]:
 def measure_reload_rates(hardware_id: Optional[str], engine: str, container_dir=None,
                          free_mb: Optional[float] = None) -> List[str]:
     """The per-piece reload rate a STREAMED candidate is priced with (`time_estimate.reload_bps`), measured when Prism
-    prices one (`measure_owed`), never at every first launch — the coordinator's ruling of
+    prices one (`measure_owed`), never at every first launch - the coordinator's ruling of
     22/11/2026 17:43, line 4 (a model that fits its card owes none). Per stored dtype of the requested model (of the cache
     without one) that neither the generated profile nor its vendor block states for `engine`: the smallest component
     stored so, at least the loader-rate floor and at most the card, reloaded in its own process (`arena_probe.child`),
     which writes the rate with its spread (`note_reload_rate`): measured once, kept. "The card" is its declared size,
-    or — a busy re-plan, `free_mb` — what is free on it now, never above the declared size: Sana's 4.9 GB text encoder
+    or - a busy re-plan, `free_mb` - what is free on it now, never above the declared size: Sana's 4.9 GB text encoder
     was probed on a V100-16GB another process held 11.9 GB of, and the busy machine was refused instead of re-planned.
     A component the device cannot hold now (`ProbeOutOfMemory`) hands the probe to the next smaller one; none fits ->
     the rate stays unmeasured and the streamed candidate not estimated, never a refusal. Returns the stored dtypes

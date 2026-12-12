@@ -10,7 +10,7 @@ That test is undecidable exactly when the sequence length equals the head
 dimension. TinyLlama's head_dim is 64, so at a 64-token prompt the
 correction silently did not fire: measured 2026-09-07 on Apple, the
 last-position logits gave argmax 29892 at 6.41 where the float64 oracle
-says 3864 at 22.36 — |delta| 23.27 across the vocabulary — while 63 and 65
+says 3864 at 22.36 - |delta| 23.27 across the vocabulary - while 63 and 65
 tokens were exact to 0.02. Both branches carried it, because both sniffed
 the same ambiguous shapes.
 """

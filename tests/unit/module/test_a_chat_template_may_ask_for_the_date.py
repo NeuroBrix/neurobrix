@@ -7,7 +7,7 @@ first token with "'strftime_now' is undefined". `raise_exception` is the other
 helper transformers defines (a template's own refusal of a role it does not
 accept); it surfaces as a TemplateError so the message reads as the vendor's.
 The cells render a minimal template through the engine's own renderer with a
-tokenizer stub — no model, no GPU.
+tokenizer stub - no model, no GPU.
 """
 from __future__ import annotations
 

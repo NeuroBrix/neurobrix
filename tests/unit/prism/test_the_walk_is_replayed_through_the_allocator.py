@@ -1,8 +1,8 @@
 """Prism's walk of a component replayed as the Triton allocator serves it (M3, the library's docs/design/COST.md section 2): its
 allocations and frees, the hot loop's deferred queue holding each dead graph tensor until the queue reaches its cliff
-or its count, through the allocator's pool (`nbxtensor.memory.pool.simulate`) — `ActivationProfile.held_peak_bytes`,
+or its count, through the allocator's pool (`nbxtensor.memory.pool.simulate`) - `ActivationProfile.held_peak_bytes`,
 what `--explain-plan` states beside each component. Measured 2026-10-29: Kokoro's decoder walks a 34 MB live peak and
-the allocator held 1 213 MB — the queue, not a factor; replayed, 1 407 MB.
+the allocator held 1 213 MB - the queue, not a factor; replayed, 1 407 MB.
 
 What each cell would do if the code were wrong: a queue that frees at once (the held peak would be the live peak: red),
 a queue that never drains (the held peak would be every byte allocated: red), no replay under the compiled engine's

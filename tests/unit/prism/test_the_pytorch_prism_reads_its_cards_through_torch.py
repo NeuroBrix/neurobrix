@@ -1,4 +1,4 @@
-"""Red line R34: the PyTorch Prism reads a card through torch, never through nbxtensor — the card's free and total memory
+"""Red line R34: the PyTorch Prism reads a card through torch, never through nbxtensor - the card's free and total memory
 when no driver tool answers (`memory_budget.read_device_sharing`), the host with no device (`NoTorchDevice`: the
 profile's card planned unmeasured) and the runtime's own context written to a generated profile
 (`autodetect.runtime_card_facts`: torch's total and NVIDIA's per-process accounting, or the WDDM rise in a child).

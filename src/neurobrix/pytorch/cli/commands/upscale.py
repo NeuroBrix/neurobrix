@@ -1,4 +1,4 @@
-"""`nbx upscale` — image super-resolution subcommand.
+"""`nbx upscale` - image super-resolution subcommand.
 
 Loads an input image, runs it through an upscaler container
 (family=upscaler) on the chosen execution mode, and writes the
@@ -64,7 +64,7 @@ def _solve_upscale_plan(args, execution_mode: str):
     execution_plan = PrismSolver().solve_smart(container, hw_profile, InputConfig(batch_size=1, height=in_h, width=in_w, dtype="float32"), mode=execution_mode)
     log.debug(f"   Strategy: {execution_plan.strategy}")
     # The choice, said out loud. Prism scores every viable strategy and takes
-    # the fastest — invisible unless printed, and an engine that decides
+    # the fastest - invisible unless printed, and an engine that decides
     # without saying so is indistinguishable from one that decides badly.
     if plan_why_unsaid(execution_plan):
         log.debug(f"   Why:      {plan_why_unsaid(execution_plan)}")
@@ -103,7 +103,7 @@ def cmd_upscale(args, execution_mode: str):
 
     log.info(f"[Timing] Total execution: {wall:.2f}s")
     # The contract is input x scale exactly. The scale lookup and the
-    # crop live in save_image — ONE point of truth for both entry
+    # crop live in save_image - ONE point of truth for both entry
     # points (D-UPSCALE-SERVING-CROP); this caller only passes the
     # original size it owns.
     saved = save_image(outputs, args.output, family, executor, pkg, orig_hw=(orig_h, orig_w))

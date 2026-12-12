@@ -2,7 +2,7 @@
 
 The tools are scripts: run as `python tools/<tool>.py`, their own directory is first on `sys.path`, and they import
 their neighbours by name (`import atelier`, the workshop's roots). A test loads a tool by its file
-(`importlib.util.spec_from_file_location`), which does not — so the tools' directory is put where the script's run puts
+(`importlib.util.spec_from_file_location`), which does not - so the tools' directory is put where the script's run puts
 it. (Since the workshop's roots became `tools/atelier.py`, 2026-10-22, every test that loaded such a tool failed with
 `No module named 'atelier'`: about 70 cells of the CPU suite, tools and the container builder, red on base.)"""
 from __future__ import annotations
@@ -48,7 +48,7 @@ class MetalRelease:
 
 @pytest.fixture
 def metal_release(monkeypatch):
-    """`MetalRelease`: a test that plans for an Apple GPU says which wheels are published (no network). Not autouse —
+    """`MetalRelease`: a test that plans for an Apple GPU says which wheels are published (no network). Not autouse -
     only the setup tests read the releases."""
     return MetalRelease(monkeypatch)
 
@@ -58,7 +58,7 @@ def declared_profile(monkeypatch):
     """This machine's hardware profile declared to the Triton surface as a run declares it
     (`triton.dtype.declare_hardware_profile`: the wrappers' profile, the kernels' float64 capability, each device's
     memory), restored after the test. A test that runs a Triton sequence needs it: the hot loop sizes its dead-tensor
-    queue from the declared profile's vendor file and refuses by name to run without one. Deliberately not autouse —
+    queue from the declared profile's vendor file and refuses by name to run without one. Deliberately not autouse -
     a test that runs with no profile must say why."""
     from nbxtensor.backend import capabilities as K
     from nbxtensor.backend import device_facts as F
@@ -94,7 +94,7 @@ def pytest_runtest_setup(item):
 
 @pytest.fixture
 def needs_device():
-    """Skip, said, when this host's profile holds no device — a card-less run (the CPU suite runs with
+    """Skip, said, when this host's profile holds no device - a card-less run (the CPU suite runs with
     CUDA_VISIBLE_DEVICES empty): a cell that launches on a card must skip there, not error in `cuInit` or a malloc.
     Request it FIRST, before any fixture that touches the device. The library's device door is asked before the
     profile (`tests/_no_device.py`, registered by `tests/conftest.py`): a host whose runtime has no driver

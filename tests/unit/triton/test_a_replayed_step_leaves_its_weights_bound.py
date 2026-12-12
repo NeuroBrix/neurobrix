@@ -1,13 +1,13 @@
 """After a replayed stretch restored its recorded arena, the next step does not bind every weight again.
 
 A served request's first step binds afresh (the cleanup emptied the arena). The replayed stretch then restores the
-arena its recording held: other weight OBJECTS than the fresh bind's, so the arena's epoch moves — and the next
+arena its recording held: other weight OBJECTS than the fresh bind's, so the arena's epoch moves - and the next
 step's bind, memoised against the epoch, bound all the weights again, whose fresh objects the next restore replaced
 again. From a served model's second request on, every token paid a full bind and the strided copies of the weights
 the scan found replaced (Qwen3-Coder-30B-A3B on a V100-32GB, 2026-11-11: 0.20 s a token against 0.08; 30 binds in
 30 tokens, read by a probe). No card.
 
-What this test would do if the code were wrong: the second step calls `_bind_weights` again — RED (seen, with the
+What this test would do if the code were wrong: the second step calls `_bind_weights` again - RED (seen, with the
 call after the replay removed)."""
 from nbxtensor.memory.arena import Arena
 

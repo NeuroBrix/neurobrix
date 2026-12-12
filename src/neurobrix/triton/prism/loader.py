@@ -52,14 +52,14 @@ def is_generated(hardware_id: str) -> bool:
 
 def profile_path(hardware_id: str) -> Path:
     """THE file of a hardware profile: a generated one in GENERATED_DIR, a committed one in HARDWARE_DIR. A generated
-    name found in the package is refused by name — two copies of one machine's facts, the one read decided by where
+    name found in the package is refused by name - two copies of one machine's facts, the one read decided by where
     the reader runs, is what this place exists to end."""
     if is_generated(hardware_id):
         stale = HARDWARE_DIR / f"{hardware_id}.yml"
         if stale.exists():
             raise RuntimeError(
                 f"ZERO FALLBACK: a generated hardware profile sits in the package ({stale}); generated profiles live "
-                f"in {GENERATED_DIR}, one per machine — move it there (or delete it: the engine regenerates it at the "
+                f"in {GENERATED_DIR}, one per machine - move it there (or delete it: the engine regenerates it at the "
                 f"next launch without --hardware)")
         return GENERATED_DIR / f"{hardware_id}.yml"
     return HARDWARE_DIR / f"{hardware_id}.yml"
@@ -245,7 +245,7 @@ def _parse_interconnect(data: dict) -> InterconnectTopology:
 
 def vendor_block(d_data: dict, block: str) -> Optional[dict]:
     """A device's `measured:` / the machine's `host_measured:` block read from the TRACKED vendor file of its
-    architecture (config/vendors/<brand>/<architecture>.yml) when the hardware profile carries none — a machine whose
+    architecture (config/vendors/<brand>/<architecture>.yml) when the hardware profile carries none - a machine whose
     profile is auto-generated (Apple silicon's `auto-apple-m4-pro-18g`, untracked) keeps its measured facts with their
     source under git all the same (point B, 2026-10-25). None when the vendor file has no such block or no vendor file
     describes the architecture: nothing is invented."""
@@ -271,11 +271,11 @@ def _over(under, over):
 def _refuse_unified_without_largest_allocation(spec: DeviceSpec, path) -> None:
     """A unified device's profile carries `max_allocation_mb` (the largest single allocation its backend grants, asked
     of the device at generation: Metal's MTLDevice.maxBufferLength, Level Zero's maxMemAllocSize), or the profile is
-    refused by name. Silence would read as "no limit below memory_mb" — true of a CUDA card, false of the unified
+    refused by name. Silence would read as "no limit below memory_mb" - true of a CUDA card, false of the unified
     devices this engine drives, whose single buffer is capped below their working set (13 639 of 18 186 MB on an
     M4 Pro). Apple silicon, 2026-11-08: a profile regenerated without the key let a 13 912.6 MiB arena through to
     Open-Sora-v2's Triton cell, which failed at weight loading. Keyed on the device's own answer
-    (`DeviceSpec.has_unified_memory`: its `unified_memory` fact, else its architecture's), never a brand — a profile
+    (`DeviceSpec.has_unified_memory`: its `unified_memory` fact, else its architecture's), never a brand - a profile
     unified only through its architecture (an older hand-written `apple_silicon` one) is asked the same."""
     if not spec.has_unified_memory or spec.max_allocation_mb:
         return
@@ -391,7 +391,7 @@ def load_profile(hardware_id: str) -> PrismProfile:
         cpu=cpu_config,
         preferred_dtype=data.get("preferred_dtype", None),
         # the vendor's block (the architecture's facts) under the profile's (this machine's, measured by the engine), key by
-        # key, into its tables (weight_reload_gbps: {engine: {stored}}) — the reference GPU host's 1.12 rule, 2026-11-03 22:54
+        # key, into its tables (weight_reload_gbps: {engine: {stored}}) - the reference GPU host's 1.12 rule, 2026-11-03 22:54
         host_measured=engine_facts.of_engine(
             _over(next((vendor_block(d, "host_measured") for d in data.get("devices", []) if vendor_block(d, "host_measured")),
                        None), data.get("host_measured")), engine_facts.HOST_KEYED, OWN_ENGINE, f"{path}: host_measured") or None,

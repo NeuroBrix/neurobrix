@@ -267,7 +267,7 @@ def test_a_readable_fact_is_stated_only_where_it_was_measured():
 
 def test_a_device_file_whose_documented_value_is_deleted_still_resolves_through_the_read_fact(monkeypatch):
     """The library's half of a family never run here loses its documented shared memory per block (the library's
-    deletion): the engine's vendor file still carries the card's own, read at first launch — the key the library's
+    deletion): the engine's vendor file still carries the card's own, read at first launch - the key the library's
     picker needs (nbxtensor ops/_configs._profiles_for skips a file without it)."""
     from nbxtensor.backend import device_files
     from neurobrix.core.config import loader

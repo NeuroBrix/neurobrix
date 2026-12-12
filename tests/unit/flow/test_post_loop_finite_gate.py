@@ -1,4 +1,4 @@
-"""The post-loop decoder gate — a non-finite VAE output is refused before
+"""The post-loop decoder gate - a non-finite VAE output is refused before
 anything is written (2026-09-04: a DC-AE decoded in fp16 wrote a black PNG
 while the loop-state gate had passed)."""
 import pytest

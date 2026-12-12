@@ -2,7 +2,7 @@
 
 The tool-call dialect is a property of the chat template embedded in the
 build. The caller reads the template text engine-side and passes it in;
-this package never opens model files itself. No model-name branches —
+this package never opens model files itself. No model-name branches -
 the DIALECT MARKERS in the template decide (R15).
 """
 
@@ -39,7 +39,7 @@ def select_parser(template_text: str, family: Optional[str] = None) -> Optional[
     `family` declares for it (config/families/<family>.yml `tools.declared_format`: its dialect, the texts the engine
     writes the tools, the past calls and their results with, and its reply form, `declared` on the parser); else None.
 
-    None means no tool contract: no chat template at all, or neither the template nor the family declares one —
+    None means no tool contract: no chat template at all, or neither the template nor the family declares one -
     tools are refused upstream by name (ZERO FALLBACK, no guessing).
     """
     if not template_text:

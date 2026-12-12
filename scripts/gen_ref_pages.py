@@ -4,7 +4,7 @@ This script is run by mkdocs-gen-files during `mkdocs build`.
 It walks the neurobrix package and creates a markdown page for each module,
 using mkdocstrings to pull docstrings directly from the code.
 
-This means API docs are ALWAYS in sync with the code — no manual updates needed.
+This means API docs are ALWAYS in sync with the code - no manual updates needed.
 """
 
 from pathlib import Path

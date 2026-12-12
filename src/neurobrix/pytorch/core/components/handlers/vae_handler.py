@@ -86,7 +86,7 @@ class VAEComponentHandler(ComponentHandler):
         # Seam diagnostic (NBX_DEBUG): the latent as it enters and leaves this
         # handler. It arrives already in the decoder's space when the VAE
         # declares statistics (the flow's affine); here only scaling_factor
-        # may change it, so "in" and "out" differ only by that factor — a
+        # may change it, so "in" and "out" differ only by that factor - a
         # difference beyond it means a second owner of the affine is back.
         import os as _os
         _dbg = _os.environ.get("NBX_DEBUG") == "1"
@@ -105,7 +105,7 @@ class VAEComponentHandler(ComponentHandler):
         # (`resolution.latent_statistics` via `_apply_latent_affine`). This
         # handler applied them a second time: every container declaring them
         # (mochi-1-preview, the Wan 2.1 / 2.2 VAEs, SANA-Video) decoded
-        # `(x*std + mean)*std + mean` — measured 2026-10-04 on mochi's first
+        # `(x*std + mean)*std + mean` - measured 2026-10-04 on mochi's first
         # decode tile (conv_in l2 534.777 = the vendor's conv_in on the
         # twice-mapped latent 534.765; once-mapped 539.601) and on Wan2.1-T2V
         # (the latent entering here already equal to final*std + mean, to 0.0).

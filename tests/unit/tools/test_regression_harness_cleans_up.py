@@ -8,7 +8,7 @@ removed by hand. A campaign that does not clean is not finished.
 Three properties, each of which could rot silently:
 
   * what the session created is removed;
-  * what was already there is NOT — /tmp is shared, and a harness that
+  * what was already there is NOT - /tmp is shared, and a harness that
     deletes by pattern deletes other people's files;
   * on a failure the outputs STAY, because instructing a red cell means
     looking at what it produced, and tidying that away is tidying away the
@@ -124,7 +124,7 @@ def test_writes_then_fails():
 ''')
         result.assert_outcomes(failed=1)
         assert made.exists(), (
-            "the output of a FAILED cell was deleted — that is the artefact "
+            "the output of a FAILED cell was deleted - that is the artefact "
             "the failure has to be instructed from")
         result.stdout.fnmatch_lines([f"*{made.name}*"])
     finally:

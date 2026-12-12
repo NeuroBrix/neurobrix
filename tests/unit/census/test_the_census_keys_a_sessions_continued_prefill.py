@@ -4,16 +4,16 @@ attends over the cache's keys gathered as whole pages with an explicit 0/-inf ma
 `continued`), and records each prefill-chunk candidate's keys for Prism (`_session_chunks`).
 
 Before (2026-11-08): `neurobrix run --turns` on TinyLlama, Triton, certified-only, stopped at turn 2 on
-`baddbmm_kernel fp32 (M_BUCKET=32 N_BUCKET=192 K_BUCKET=64 ...)` — 28 new rows over 192 whole-page keys — a key the
+`baddbmm_kernel fp32 (M_BUCKET=32 N_BUCKET=192 K_BUCKET=64 ...)` - 28 new rows over 192 whole-page keys - a key the
 census never formed: it keyed a prefill's attention only where its query rows equal its keys.
 
-What this test does if the code is wrong (TinyLlama, the 16 GB profile, its top rung, derived — nothing runs):
-1. no chunk planned: the candidates' continuation is not derived — a 64-row chunk's softmax over 192 whole-page keys
-   absent — or no chunk record names the candidates (whole pages up to the session's priced prefill rows) with their
-   graph and their attention at every whole-page key length up to the reach — red (red on main: no such key, no
+What this test does if the code is wrong (TinyLlama, the 16 GB profile, its top rung, derived - nothing runs):
+1. no chunk planned: the candidates' continuation is not derived - a 64-row chunk's softmax over 192 whole-page keys
+   absent - or no chunk record names the candidates (whole pages up to the session's priced prefill rows) with their
+   graph and their attention at every whole-page key length up to the reach - red (red on main: no such key, no
    record). A turn running its own 28 rows in one chunk is NOT keyed (the crossed grid of every turn length with every
    key length is not derived): its turn-2 key stays absent, said;
-2. the plan's chunk C = 128: the continuation is keyed at 128 rows only — the 64-row key absent, the 128-row softmax
+2. the plan's chunk C = 128: the continuation is keyed at 128 rows only - the 64-row key absent, the 128-row softmax
    over 192 keys present.
 
 Run: python -m pytest tests/unit/census/test_the_census_keys_a_sessions_continued_prefill.py

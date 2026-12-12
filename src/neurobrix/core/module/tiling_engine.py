@@ -1,5 +1,5 @@
 """
-The tiling plan both branches read — `OpLevelTilingPlan`, the compact spec Prism emits of which ops of a component are
+The tiling plan both branches read - `OpLevelTilingPlan`, the compact spec Prism emits of which ops of a component are
 intercepted with what tiling strategy. The tiling engines that carry it out are each branch's own:
 `neurobrix.pytorch.core.module.tiling_engine` tiles torch's tensors, `neurobrix.triton.core.module.tiling_engine` the
 library's. Each branch imports its own engine module directly for `TilingEngine`, `OpLevelTilingEngine`, and `conv3d_chunked`.
@@ -26,29 +26,29 @@ class OpLevelTilingPlan:
         self.component_name = component_name
         # Each entry: (upsample_op_uid, conv_op_uid, tile_factor)
         self.fusion_pairs: List[Tuple[str, str, int]] = []
-        # Each entry: (op_uid, op_type, tile_factor) — single-op tiling
+        # Each entry: (op_uid, op_type, tile_factor) - single-op tiling
         # without fusion (e.g. a standalone conv whose workspace OOMs).
         self.tiled_ops: List[Tuple[str, str, int]] = []
-        # Each entry: (op_uid, reuse_input_index) — residual aten::add
+        # Each entry: (op_uid, reuse_input_index) - residual aten::add
         # ops where Prism's liveness analysis proved one input has its
         # last use at this op, so its buffer can be reused as output
         # (saves a 3rd allocation = output_size bytes per call).
         # P-SANA-4KPX-RUNTIME 2026-05-05 multi-branch fusion fix vector B.
         # A PLAN DECISION, taken by Prism at the request it prices
         # (`PrismSolver._identify_inplace_add_candidates_static`, sized by
-        # `_request_shape_of`) and handed over with every plan it emits —
+        # `_request_shape_of`) and handed over with every plan it emits -
         # an empty list is "none at this request". None is "never decided":
         # the runtime refuses it by name (`register_into_graph_executor`)
         # instead of re-detecting at the DAG's built extents.
         self.inplace_adds: Optional[List[Tuple[str, int]]] = None
         # Each entry: dict {"fork_uid": str, "merge_uid": str,
         # "chain_uids": List[str], "tile_factor": int, "spatial_axis": int,
-        # "halo": int, "shape": List[int]} — long residual chains where
+        # "halo": int, "shape": List[int]} - long residual chains where
         # fork→linear_chain≥3→merge has 3+ large intermediates co-resident.
         # Detected from the DAG; populated at register-time by
         # `_detect_residual_chains`. P-PRISM-NEVER-REFUSE v2 S5 2026-05-13.
         self.residual_chains: List[Dict[str, Any]] = []
-        # Each entry: (op_uid, op_type) — element-wise UNARY ops whose only
+        # Each entry: (op_uid, op_type) - element-wise UNARY ops whose only
         # input has its last use at this op, so the result is written into
         # that input's buffer instead of a second one of the same size.
         # Detected at register-time from the DAG by
@@ -56,7 +56,7 @@ class OpLevelTilingPlan:
         self.inplace_unary: List[Tuple[str, str]] = []
         # Each entry: a rank-5 convolution's op_uid whose one-shot peak exceeds the op's planned
         # budget (the branch's `tiling_sizes.conv3d_need`): it streams its temporal output in chunks. A PLAN
-        # decision — it read the driver's free bytes inside the wrapper (decision 2, 2026-09-29).
+        # decision - it read the driver's free bytes inside the wrapper (decision 2, 2026-09-29).
         self.conv3d_chunks: List[str] = []
 
     def add_upsample_conv_fusion(self, upsample_uid: str, conv_uid: str,

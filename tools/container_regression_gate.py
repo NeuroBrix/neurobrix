@@ -7,9 +7,9 @@ On 2026-09-12 two incomplete CogVideoX containers were built and their uploads
 started onto a working hub slug. Neither was corrupt and neither was caught by a
 gate:
 
-  * 5.45 GB, no backbone — the snapshot's transformer held an index and no
+  * 5.45 GB, no backbone - the snapshot's transformer held an index and no
     weights. Caught by eye: 6.3 GB against the 21.6 GB the hub listed.
-  * 17.32 GB, half a text encoder — the snapshot held
+  * 17.32 GB, half a text encoder - the snapshot held
     `model-00001-of-00002.safetensors` and not the second. Caught by a
     component-by-component comparison against the installed container, run by
     hand five minutes into the upload: text_encoder 8.87 -> 4.66 GB with
@@ -86,7 +86,7 @@ def compare(nbx: Path, installed_root: Path, tolerance: float = TOLERANCE) -> di
         # build of a model has nothing to regress against, and that is a fact
         # about the check, not a verdict about the container.
         return {"baseline": False, "rows": [], "problems": [],
-                "note": f"no installed container at {installed_root} — this check "
+                "note": f"no installed container at {installed_root} - this check "
                         f"has no baseline and adjudicates nothing"}
     rows, problems = [], []
     for name in sorted(set(new) | set(old)):
@@ -142,7 +142,7 @@ def main() -> int:
         print(str(exc), file=sys.stderr)
         return 1
     if report["baseline"] and not report["problems"]:
-        print("   [regression gate] PASS — no component lost ground")
+        print("   [regression gate] PASS - no component lost ground")
     return 0
 
 

@@ -1,9 +1,9 @@
-"""Routed experts read from the container's files, never loaded whole — the unified expert store's host side.
+"""Routed experts read from the container's files, never loaded whole - the unified expert store's host side.
 
 On a unified device (Apple silicon: one pool for host and device) Prism holds a routed component as an
 expert store whose routed experts stay in the container's safetensors shards (`_place_component`
-Strategy 2.5; the plan's `ComponentAllocation.expert_files`). zero3's form — every expert loaded into
-pinned host memory — is not available there: on Metal "pinned" host memory is a shared MTLBuffer
+Strategy 2.5; the plan's `ComponentAllocation.expert_files`). zero3's form - every expert loaded into
+pinned host memory - is not available there: on Metal "pinned" host memory is a shared MTLBuffer
 counted against the same working set as the device (`metal_device.py` `malloc_host`), so the 55 GB
 of Qwen3-30B-A3B's experts would be loaded into the 24 GB the machine has.
 
@@ -14,7 +14,7 @@ host memory, the others bound to views of the files (`file_held_keys`), never pi
 So the loader loads the DENSE part to the device as usual, and binds each routed expert weight to a
 VIEW of its bytes in its shard, mapped privately (copy-on-write, never written): nothing is read at
 load, a miss reads the expert's file pages when the store copies it into a device slot, and those
-pages are the page cache's — clean and reclaimable, not the process's anonymous memory.
+pages are the page cache's - clean and reclaimable, not the process's anonymous memory.
 
 A view is the STORED bytes, so it is the weight the engine computes with only when the stored dtype
 is the dtype the engine holds that weight in (`stored_dtype_in_compute` on the triton engine; the
@@ -52,7 +52,7 @@ class ExpertFileSpan:
 
 def expert_graph_names(dag: dict) -> Set[str]:
     """The graph names (`param::` stripped, the reconcile's names) of every routed expert weight the
-    fused MoE ops of `dag` read — `routed_layers` refuses a stacked slab by name."""
+    fused MoE ops of `dag` read - `routed_layers` refuses a stacked slab by name."""
     out: Set[str] = set()
     for ids in routed_layers(dag or {}).values():
         for proj in ids:
@@ -196,7 +196,7 @@ def split_expert_files(dag: dict, binding: Optional[Dict[str, str]], load_set: O
     return set(load_set) - mapped, mapped, homes
 
 def locate(nbx_path, component: str, keys: Iterable[str]) -> Dict[str, ExpertFileSpan]:
-    """{key: its span} for `keys`, read from the component's weights index and each shard's header —
+    """{key: its span} for `keys`, read from the component's weights index and each shard's header -
     the same two reads the loaders make, nothing else."""
     comp_dir = os.path.join(str(nbx_path), "components", component)
     index = read_weights_index(component, comp_dir) or {}
@@ -243,7 +243,7 @@ def bind_views(spans: Dict[str, ExpertFileSpan], held_as: Callable[[str], str],
         if want != span.dtype:
             raise RuntimeError(
                 f"ZERO FALLBACK: routed expert {key!r} is stored {span.dtype} and this engine computes it "
-                f"as {want}; the expert store copies stored bytes into its slots and converts none — "
+                f"as {want}; the expert store copies stored bytes into its slots and converts none - "
                 f"a file-backed expert must be stored in its compute dtype")
         views[key] = build(maps.map(span.shard), span, key)
     return views, maps
@@ -299,5 +299,5 @@ def refuse_unheld_expert_files(names: Iterable[str], container, component: str, 
             f"ZERO FALLBACK: '{component}' is planned as an expert store on {device} under the {engine} "
             f"engine at the plan's dtype {dtype_reader.name(compute)}, and its routed experts are not stored in the "
             f"dtype that engine computes them in: {pairs}. The store maps stored bytes and converts "
-            f"none (core/runtime/expert_files.py) — the load would refuse it; a file-backed expert "
+            f"none (core/runtime/expert_files.py) - the load would refuse it; a file-backed expert "
             f"must be stored in its compute dtype")

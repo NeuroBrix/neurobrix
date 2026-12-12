@@ -1,14 +1,14 @@
 """A cold-served daemon (weights reload per request) holds ONE copy of its weights, and a daemon that was killed is
 named by `neurobrix stop`.
 
-Measured 2026-11-08 (Qwen3-Coder-30B, lazy_sequential, card 2): the per-request cleanup left the request's context —
-which holds the weight dict the run was built on — and the pinned host block on the executor, so every weight lived
+Measured 2026-11-08 (Qwen3-Coder-30B, lazy_sequential, card 2): the per-request cleanup left the request's context -
+which holds the weight dict the run was built on - and the pinned host block on the executor, so every weight lived
 until the NEXT run rebuilt its context, after that run's load: 61 GB resident between requests, 118 GB during each
 load; the tools request's daemon died silently on a busy host. A SIGKILL cannot be logged by its victim; the pid file
 it leaves behind is how `stop` says so.
 
-Injections (each RED, then GREEN; see the commit message): the cleanup without `self._ctx = None` / the block pop —
-the first test fails; `stop` printing its old line for a dead pid file — the second test fails.
+Injections (each RED, then GREEN; see the commit message): the cleanup without `self._ctx = None` / the block pop -
+the first test fails; `stop` printing its old line for a dead pid file - the second test fails.
 """
 from __future__ import annotations
 

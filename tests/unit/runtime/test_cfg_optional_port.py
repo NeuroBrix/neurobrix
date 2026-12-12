@@ -1,13 +1,13 @@
-"""P-ZERO-FALLBACK-SWEEP — CFG batch-expansion port resolution.
+"""P-ZERO-FALLBACK-SWEEP - CFG batch-expansion port resolution.
 
 Pins the MED finding of engine audit #2 (2026-07-05): the CFG engines'
 extra-conditioning-input batching loop did a blanket
 `except Exception: continue` per port. A genuinely-absent optional port
 is a legitimate skip, but a resolver BUG on a port the denoiser
-consumes was silently swallowed too — feeding batch-1 conditioning to a
+consumes was silently swallowed too - feeding batch-1 conditioning to a
 batch-2 forward.
 
-Fixed boundary (`_resolve_optional_port`, one copy per engine — R30
+Fixed boundary (`_resolve_optional_port`, one copy per engine - R30
 symmetric, total path separation):
   - KeyError (the documented VariableResolver.get absence signal)
     → None → the port is skipped;

@@ -1,6 +1,6 @@
 """A campaign holds off every model a rebuild still holds: listed in a phase file, or carrying a
 state whose gate is not a PASS. CogVideoX-2b's proof row straddled phase B's install at 14:34 on
-2026-09-07 — the held rule the levers' scheduler applied was missing from the campaign."""
+2026-09-07 - the held rule the levers' scheduler applied was missing from the campaign."""
 import json
 import sys
 from pathlib import Path

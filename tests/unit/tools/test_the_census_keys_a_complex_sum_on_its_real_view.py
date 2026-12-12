@@ -1,8 +1,8 @@
 """A complex `aten::sum` is keyed on its real view: `wrappers.sum_wrapper` reduces `view_as_real(x)` over the same dim,
 the appended [., 2] axis kept, so the real and imaginary parts are rows of their own, in the part's dtype.
 
-Wan's rotary grid (`aten.sum::4`: [1, 30, 1, 21] complex64 summed over its last dim) launched 60 rows of 21 — the
-key (64, 32, fp32, fp32) — where the census had keyed 30 rows; both Wan2.1 triton cells of the c1restlot2 gate stopped
+Wan's rotary grid (`aten.sum::4`: [1, 30, 1, 21] complex64 summed over its last dim) launched 60 rows of 21 - the
+key (64, 32, fp32, fp32) - where the census had keyed 30 rows; both Wan2.1 triton cells of the c1restlot2 gate stopped
 on it (2026-10-24).
 
 What this test would do if the code were wrong: keyed at the complex rows (30), the key's row class is 32, not 64.

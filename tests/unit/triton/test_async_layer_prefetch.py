@@ -27,7 +27,7 @@ from neurobrix.triton.strategies.zero3 import Zero3Strategy
 
 
 # ---------------------------------------------------------------------------
-# Helpers — 100% CPU-only deterministic fakes
+# Helpers - 100% CPU-only deterministic fakes
 # ---------------------------------------------------------------------------
 
 class FakeStreamOps:

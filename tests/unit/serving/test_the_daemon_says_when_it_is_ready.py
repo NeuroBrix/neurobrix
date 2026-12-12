@@ -1,4 +1,4 @@
-"""The daemon says when it is ready — bound, listening, model loaded — or that it
+"""The daemon says when it is ready - bound, listening, model loaded - or that it
 failed, as one record its launcher reads without polling (supervisor queue
 item 6, 2026-10-11).
 
@@ -188,7 +188,7 @@ def test_the_windows_poll_interval_is_a_setting():
 
 
 def test_without_a_hardware_flag_the_daemon_resolves_its_profile_in_its_own_process(monkeypatch):
-    """`serve` without --hardware hands the daemon no profile; the daemon resolves it itself, after the fork — a
+    """`serve` without --hardware hands the daemon no profile; the daemon resolves it itself, after the fork - a
     launcher that detects the machine before forking leaves a CUDA context the child cannot use (measured
     2026-11-08: cudaErrorInitializationError, the plan fell to cpu_execution)."""
     from neurobrix.triton.prism import autodetect          # the engine below runs the Triton branch

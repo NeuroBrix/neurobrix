@@ -3,8 +3,8 @@
 2026-10-03, Wan2.1-I2V at 480x832 on a 16 GB card: the transformer's first kernels raised the
 driver's used memory by 4 356 MB while the allocator tracked 72 MB, and the run died at SDPA::0
 short of 836 MB. The op-level probe named it: `sum_wrapper` over [0,1,3,4] of a [1,36,12,60,104]
-tensor (a 224 640-element row) sized its tile to the whole row — 2 048 fp32 values per thread at
-4 warps — which spill to local memory, and the driver reserves local memory for every thread the
+tensor (a 224 640-element row) sized its tile to the whole row - 2 048 fp32 values per thread at
+4 warps - which spill to local memory, and the driver reserves local memory for every thread the
 card can hold: +2 062 MB for that one sum, never given back.
 
 What would this file do if the code were wrong? The tile back at `next_power_of_2(feat_dim)` ->

@@ -1,7 +1,7 @@
 """When every component fits the rung alone but not together, the layer-streaming rung streams the largest
 one instead of declining with an empty streamed set.
 
-The Mac (2026-10-03 22:00): orpheus-3b-0.1-ft triton on a 24 GB unified host with ~10.4 GB usable —
+The Mac (2026-10-03 22:00): orpheus-3b-0.1-ft triton on a 24 GB unified host with ~10.4 GB usable -
 "layer_streaming declined: no room for a single segment: ... beside the streamed []", every
 whole-component strategy rejected on the KV budget: a refusal where the owner's rule says the engine
 streams. Reproduced here with the Mac's profile (_pinned_machine.APPLE_M4_PRO, its default-9f169c79) and the
@@ -54,7 +54,7 @@ def test_a_model_whose_components_fit_alone_but_not_together_is_streamed(tmp_pat
     assert "{" in t, (r.stderr or t)[-1500:]
     plan = json.loads(t[t.index("{"):])
     plan = plan.get("plan", plan)
-    # The owner's rule: the engine never refuses — at the 8 192 rung orpheus's components fit alone and the plan
+    # The owner's rule: the engine never refuses - at the 8 192 rung orpheus's components fit alone and the plan
     # loads them one phase at a time (lazy_sequential, the rank above streaming since 2026-10-25) or streams the
     # largest; a refusal (the empty streamed set this file was written against) raises before the JSON and fails
     # the assertion above. Neither plan computes on the host.

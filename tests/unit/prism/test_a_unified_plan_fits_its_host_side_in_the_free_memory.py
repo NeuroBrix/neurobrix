@@ -1,7 +1,7 @@
 """On unified memory the device plan and the run's host side come out of ONE pool, and since 2026-10-25 (the owner,
-15:16) that pool is the profile's DECLARED one — the installed RAM less the engine's measured base — never the free
+15:16) that pool is the profile's DECLARED one - the installed RAM less the engine's measured base - never the free
 reading of the moment: every idle reading gives ONE plan. A reading too low for that plan RE-PLANS on what is free,
-said in clear, and the smaller plan's host side fits the reading — never a run that swaps (the owner, 2026-10-26
+said in clear, and the smaller plan's host side fits the reading - never a run that swaps (the owner, 2026-10-26
 19:21; before, the door refused it). Before: the Mac, 2026-10-03 23:48, Janus planned a 7 531 MB window at 11 638 MB free and 10 362 MB
 at 12 652 MB free; 2026-10-25 16:56, HAT-L (157 MB of weights) planned layer_streaming beside another run and
 single_gpu a minute later. Reproduced on the Mac's profile (_pinned_machine.APPLE_M4_PRO); no card."""
@@ -24,7 +24,7 @@ def _plan(monkeypatch, model, free):
 @pytest.mark.parametrize("model", sorted(CASES))
 def test_one_plan_at_rest_and_a_busy_reading_replans_inside_what_is_free(monkeypatch, model):
     """What this test would do if the code were wrong: two idle readings giving two plans, a busy reading left with a
-    shut door or a silent re-plan, or a re-plan whose host side does not fit the reading (a run that swaps) — RED."""
+    shut door or a silent re-plan, or a re-plan whose host side does not fit the reading (a run that swaps) - RED."""
     plans, idle = {}, None
     for free in sorted(READINGS, reverse=True):
         p = _plan(monkeypatch, model, free)

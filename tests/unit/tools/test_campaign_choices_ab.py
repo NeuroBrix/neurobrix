@@ -1,8 +1,8 @@
 """A cold env A/B's kernel choices classified against the certified directory: alike, a near-tie
-(the certifier's second-best within 10 % of its best — the timer's noise), a contradicted
+(the certifier's second-best within 10 % of its best - the timer's noise), a contradicted
 certified choice, an excluded setting picked at runtime, or an uncertified key (the runtime
 sweep's own variance). CogVideoX-2b's proof row, 2026-09-07: six matmul/addmm near-ties,
-three uncertified keys, the videos 40 dB apart — not a certification contradicted."""
+three uncertified keys, the videos 40 dB apart - not a certification contradicted."""
 from __future__ import annotations
 
 import json

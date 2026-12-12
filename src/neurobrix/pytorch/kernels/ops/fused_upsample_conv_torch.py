@@ -16,7 +16,7 @@ class FusionUpsampleProxy:
     without the upsample tensor ever being materialized.
 
     Holds: pre_upsample input tensor, scales_h, scales_w, intended output shape. Stored in the sequence slot that
-    would normally hold the upsample output tensor. Only the paired conv interceptor reads this slot — verified at
+    would normally hold the upsample output tensor. Only the paired conv interceptor reads this slot - verified at
     Prism planning time (single consumer).
 
     Observability: a brick that replaces a call site preserves the observability of that site. This proxy stands in
@@ -121,7 +121,7 @@ def fused_upsample_conv2d(
 ):
     """Conv that absorbs a preceding nearest upsample when the input is a
     FusionUpsampleProxy. Falls back to a standard conv if the input is a
-    materialized tensor (no upsample to fuse with — interceptor was a no-op
+    materialized tensor (no upsample to fuse with - interceptor was a no-op
     fusion target).
 
     Streams the (upsample, conv) pair band-by-band along output H, never
@@ -144,7 +144,7 @@ def fused_upsample_conv2d(
 
 
 # ---------------------------------------------------------------------------
-# PyTorch (compiled / sequential modes) — uses F.interpolate + F.conv2d
+# PyTorch (compiled / sequential modes) - uses F.interpolate + F.conv2d
 # ---------------------------------------------------------------------------
 
 
@@ -178,7 +178,7 @@ def _run_fused_conv_band(
     # again over-padded by one row, shifting band-1 output up by
     # pad_h rows. Symmetric on bot_band via in_read_end formula.
     # Validated by microtest scripts/microtest_tiled_conv2d_small_scale.py
-    # which sweeps (kh, pad_h) at 1024^2 — pad_h=0 already PASS
+    # which sweeps (kh, pad_h) at 1024^2 - pad_h=0 already PASS
     # pre-fix, pad_h>0 FAIL pre-fix, all PASS post-fix.
     pad_top_real, pad_bot_real = max(0, -up_read_start), max(0, up_read_end - OH)
     # Pre-upsample rows that produce [up_clamped_start, up_clamped_end). nearest mapping: pre_row = floor(up_row / up_sh).
@@ -219,7 +219,7 @@ def _fused_upsample_conv2d_torch(
 
     Per band, we build the upsample-output slice that covers
     [up_start - halo, up_end + halo) where halo = (kh-1)*dh // 2. The conv
-    runs with padding=(0, pad_w) — the halo provides the rows the kernel
+    runs with padding=(0, pad_w) - the halo provides the rows the kernel
     needs internally, so no zero-pad is inserted at internal band frontiers.
     Image borders (band 0 top, last band bottom) get F.pad with the original
     pad_h. Bit-identical to a non-tiled conv when the halo is correct.
@@ -252,7 +252,7 @@ def _fused_upsample_conv2d_torch(
     # by dividing through the nearest-upsample ratio (one pre row covers
     # `up_sh` upsample rows, so halo_post / up_sh pre rows is enough).
     # Rounded up to whole strides; the rows skipped are halo // stride (2026-09-29, the stride-2
-    # misalignment — the NBX twin reads the same cut from launch_keys.tiled_conv2d_bands).
+    # misalignment - the NBX twin reads the same cut from launch_keys.tiled_conv2d_bands).
     halo_post = -(-((kh - 1) * dh // 2) // sh_st) * sh_st
 
     for oh_start in range(0, conv_out_h, band_oh):
@@ -272,7 +272,7 @@ def _fused_upsample_conv2d_torch(
 
 
 # ---------------------------------------------------------------------------
-# Standalone tiled conv (no upsample to fuse) — for conv ops whose input is
+# Standalone tiled conv (no upsample to fuse) - for conv ops whose input is
 # already materialized but whose cuDNN workspace would OOM. Tiles output H
 # into bands; each band materializes only its input slice + cuDNN workspace
 # at band size, while the full output stays allocated for downstream use.
@@ -295,7 +295,7 @@ def tiled_conv2d_spatial(
 ):
     """Conv2d that tiles the output along H to bound cuDNN workspace.
 
-    Input is a real tensor (no FusionUpsampleProxy here — that's
+    Input is a real tensor (no FusionUpsampleProxy here - that's
     fused_upsample_conv2d's job). Each band's transient memory:
         input_band  = (band_h × stride + halo) × W × C × dtype_bytes / tile_factor
         cudnn_ws    ~ workspace_full / tile_factor   (linear in band_h)
@@ -360,7 +360,7 @@ def _tiled_conv2d_spatial_torch(
         # = oh_start*sh_st - pad_h` already shifts by -pad_h, so the
         # max(0, -in_read_start) term ALREADY provides image-edge
         # padding for the top/bot band. Adding it twice shifted band-1
-        # output up by pad_h rows on top and similarly for bot — caused
+        # output up by pad_h rows on top and similarly for bot - caused
         # cos near 0 vs F.conv2d at any (kh>=3, pad_h>=1) signature
         # (microtest scripts/microtest_tiled_conv2d_small_scale.py).
         pad_top_real = max(0, -in_read_start)
@@ -421,7 +421,7 @@ def tiled_rms_norm_spatial(
 
     RMS norm computes y = x / sqrt(mean(x^2, dim=last) + eps) * weight.
     Normalization axis is the LAST dim (channels), so each spatial row is
-    independent — perfectly tilable along H without any halo or
+    independent - perfectly tilable along H without any halo or
     cross-band stats. Cuts the transient memory by tile_factor.
 
     Used by Sana 4Kpx VAE where 4 successive rms_norm ops produce
@@ -466,7 +466,7 @@ def tiled_rms_norm_spatial(
 
 
 def _rms_norm_direct(x, weight, eps):
-    """Reference rms_norm — used by each band."""
+    """Reference rms_norm - used by each band."""
     # mean of squares along last dim
     var = (x.float() ** 2).mean(dim=-1, keepdim=True)
     y = x * torch.rsqrt(var + eps).to(x.dtype)

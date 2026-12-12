@@ -15,7 +15,7 @@ elimination rather than by score.
 THE GATE IS THE INVARIANT, NOT AN OP ID
 ---------------------------------------
 The Mac measured the SAME model failing on `aten.silu::890` at its profile budget and
-`aten.silu::843` at `NBX_PRISM_BUDGET_MB=12288` — **the boundary moves with the memory rung.**
+`aten.silu::843` at `NBX_PRISM_BUDGET_MB=12288` - **the boundary moves with the memory rung.**
 A cell pinned to one id would pass at another rung and prove nothing. So every assertion here
 is of the form "every boundary the partition produced is present in the graph that will run",
 which holds at any rung and for any model.
@@ -25,7 +25,7 @@ The chase, recorded because two of its three steps corrected the step before:
 * the swiglu fusion takes `aten.silu::843` and `::890` (977 silu+mul pairs -> `custom.swiglu_fused`);
 * `aten.mm::2648`, the boundary that then surfaced, survives EVERY branch transform applied in
   the sequence's own order (11 722 -> 7 355 ops);
-* the MoE fusion is what removes it — 11 722 -> 2 678 ops, the expert matmuls folded into 26
+* the MoE fusion is what removes it - 11 722 -> 2 678 ops, the expert matmuls folded into 26
   `custom::moe_fused`. It is shared by both modes, so it runs first in the normalization.
 
 Shapes: DeepSeek-Coder-V2-Lite-Instruct is the Mac's own measured case and a MoE model, so it
@@ -61,7 +61,7 @@ def _graph(model: str, component: str = "model"):
 
 def _family(model: str) -> str:
     p = installed_container(model) / "manifest.json"
-    # The family is in the MANIFEST, not the topology — reading the wrong one returns "",
+    # The family is in the MANIFEST, not the topology - reading the wrong one returns "",
     # which silently SKIPS the MoE fusion and makes the whole pass look inert.
     return str(json.loads(p.read_text()).get("family") or "")
 
@@ -81,7 +81,7 @@ def test_boundaries_cut_on_the_RAW_graph_go_absent_once_the_graph_is_normalized(
     normalized = normalize_for_branch(raw, "triton", _family(MOE_MODEL))
     missing = boundaries_present(normalized, bounds)
     assert missing, (
-        "boundaries cut on the raw graph survived normalization — the defect this file "
+        "boundaries cut on the raw graph survived normalization - the defect this file "
         "gates would no longer reproduce, so the gate below proves nothing.")
 
 
@@ -92,7 +92,7 @@ def test_boundaries_cut_on_the_NORMALIZED_graph_are_all_present_in_it():
     raw = _graph(MOE_MODEL)
     normalized = normalize_for_branch(raw, "triton", _family(MOE_MODEL))
     bounds, part = _bounds(normalized)
-    assert part.fits and len(bounds) >= 2, "the normalized graph did not cut — nothing is gated"
+    assert part.fits and len(bounds) >= 2, "the normalized graph did not cut - nothing is gated"
     assert boundaries_present(normalized, bounds) == []
 
 
@@ -125,13 +125,13 @@ def test_the_moe_fusion_is_what_removes_the_second_boundary():
     without = normalize_for_branch(raw, "triton", "")
     with_moe = normalize_for_branch(raw, "triton", _family(MOE_MODEL))
     assert len(with_moe["execution_order"]) < len(without["execution_order"]), (
-        "the family made no difference, so the MoE fusion did not run — the most likely "
+        "the family made no difference, so the MoE fusion did not run - the most likely "
         "cause is reading `family` from the topology, where it does not live.")
 
 
 def test_a_compiled_plan_is_normalized_too_but_only_by_the_shared_fusion():
     """R30: the compiled branch plans on a graph it will also have fused. Its own two
-    transforms need weights or a built sequence, so nothing else is applied — stated, not
+    transforms need weights or a built sequence, so nothing else is applied - stated, not
     silently skipped."""
     raw = _graph(MOE_MODEL)
     compiled = normalize_for_branch(raw, "compiled", _family(MOE_MODEL))
@@ -145,7 +145,7 @@ def test_a_compiled_plan_is_normalized_too_but_only_by_the_shared_fusion():
 # The cells above compare the normalised graph with ITSELF: they never looked at the graph
 # `layer_streaming` checks, which for a weightless streamed base is the graph as LOADED (register
 # 106). The strategy now cuts `normalize_for_branch(base graph)`; that is sound only if the
-# normalisation is idempotent — the base graph may already carry the MoE fusion (its load) or the
+# normalisation is idempotent - the base graph may already carry the MoE fusion (its load) or the
 # branch rewrites (a base compiled whole). The executed half is
 # `tests/regression/test_a_streamed_lm_cuts_the_graph_prism_cut.py`.
 

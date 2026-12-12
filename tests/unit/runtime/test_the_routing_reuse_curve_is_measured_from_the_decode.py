@@ -2,8 +2,8 @@
 decode's routed sets, at every multiple of top_k up to the expert count, written once per model and component in the
 engine store, never overwritten; a prefill call (more than top_k routed) is not a decode token.
 
-What this test would do if the code were wrong: an LRU miscounted (a hand-computed rate differs — red); a prefill call
-noted (red); a recorded curve overwritten (red); a ladder with a hard-coded step (top_k=3 reads 3, 6, 8 — red)."""
+What this test would do if the code were wrong: an LRU miscounted (a hand-computed rate differs - red); a prefill call
+noted (red); a recorded curve overwritten (red); a ladder with a hard-coded step (top_k=3 reads 3, 6, 8 - red)."""
 import json
 
 from neurobrix.core.runtime import routing_reuse as RR
@@ -46,9 +46,9 @@ def test_a_census_shadow_writes_no_curve(tmp_path, monkeypatch):
 
 def test_the_record_carries_every_call_s_routing_and_its_frequency(tmp_path, monkeypatch):
     """The record an expert cache's policy is chosen on (the supervisor 2026-11-03 12:25): every call of the run in
-    order — a prompt's routed set included, which fills the slots before the decode — and each layer's routing count
+    order - a prompt's routed set included, which fills the slots before the decode - and each layer's routing count
     per expert; the curve stays the decode's. What it would do if the code were wrong: a sequence without the prompt
-    (the policy simulated from empty slots, as the decode-only curve misled 2026-11-03 12:12), or no frequency — RED."""
+    (the policy simulated from empty slots, as the decode-only curve misled 2026-11-03 12:12), or no frequency - RED."""
     monkeypatch.setattr(RR, "_root", lambda: tmp_path)
     t = RR.ExpertTrace("m", "model", top_k=2, n_experts=4)
     t.note("L0", [0, 1, 2]); t.note("L0", [0, 1]); t.note("L0", [1, 3])          # a prompt, then two decode tokens

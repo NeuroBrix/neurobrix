@@ -1,8 +1,8 @@
-"""Generative-speech leg, CFM/token2wav class (P-OMNI-GEN model 3/3) —
+"""Generative-speech leg, CFM/token2wav class (P-OMNI-GEN model 3/3) -
 compiled engine.
 
 Second speech-leg VARIANT, dispatched DATA-DRIVEN on the contract's
-condition_type (`hidden_text_merge`) — the tap+chatml class keeps
+condition_type (`hidden_text_merge`) - the tap+chatml class keeps
 core/flow/speech.py. Vendor chain (MiniCPM-o class,
 _generate_speech_non_streaming):
 
@@ -12,7 +12,7 @@ _generate_speech_non_streaming):
      decode forward (causal ⇒ identical to the vendor's per-step
      hiddens).
   2. condition: text_embedding(ids) + L2norm(hidden_projection(hidden))
-     — additive merge; prefix = [merged, text_eos, audio_bos] embeds
+     - additive merge; prefix = [merged, text_eos, audio_bos] embeds
      (repurposed reserved slots, contract data).
   3. AR loop over the backbone component (prefill embeds+positions,
      then codec_embedding(prev) per step); codec head -> ChatTTS-class
@@ -20,7 +20,7 @@ _generate_speech_non_streaming):
      penalty -> TopP/TopK min-keep -> multinomial); min_new_token
      masks the codec EOS.
   4. token2wav: speaker constants (runtime/speech_constants.safetensors
-     — BUILD-precomputed x-vector + prompt tokens + prompt mel; the
+     - BUILD-precomputed x-vector + prompt tokens + prompt mel; the
      runtime NEVER runs ONNX, R34) -> flow_encoder component on
      cat(prompt, generated) tokens -> CFM Euler loop (cosine t_span,
      CFG (1+r)*cond - r*uncond, initial noise from the SHARED
@@ -28,7 +28,7 @@ _generate_speech_non_streaming):
      mel slice -> vocoder component -> 24 kHz waveform in
      resolved["global.output_audio"].
 
-Every quantity from topology.flow.speech / pkg.defaults — ZERO
+Every quantity from topology.flow.speech / pkg.defaults - ZERO
 FALLBACK on missing contract keys; no model names anywhere.
 """
 

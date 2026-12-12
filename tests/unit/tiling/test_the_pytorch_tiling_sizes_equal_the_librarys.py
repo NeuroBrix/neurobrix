@@ -93,7 +93,7 @@ _BYTES = [0, 1, 256 * MB, 1 * GiB, 1600000000, 3 * GiB, 8 * GiB, 64 * GiB, 1 << 
 
 
 def _grid():
-    """{function name: [argument tuples]} — every public function of the PyTorch twin."""
+    """{function name: [argument tuples]} - every public function of the PyTorch twin."""
     g = {
         "tiling_table": [()],
         "page_tile_candidates": [()],

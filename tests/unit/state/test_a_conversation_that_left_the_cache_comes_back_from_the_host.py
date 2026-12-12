@@ -1,5 +1,5 @@
 """The KV host tier's policy (core/state/kv_tier.py) on a cache of the `tier_*` protocol: a conversation whose positions
-another one takes is parked in host memory and, when it comes back, its whole pages are copied back — the same bytes —
+another one takes is parked in host memory and, when it comes back, its whole pages are copied back - the same bytes -
 and the session holds them, so only what follows is prefilled. Card-less: a numpy cache with the protocol."""
 import numpy as np
 import pytest
@@ -157,7 +157,7 @@ def test_a_budget_below_one_page_leaves_the_tier_off():
 
 
 def test_parking_a_longer_turn_never_drops_its_own_parked_prefix():
-    """The host full of A's own first pages: parking A's longer turn finds no page it may take — it never drops a page
+    """The host full of A's own first pages: parking A's longer turn finds no page it may take - it never drops a page
     of the chain it extends (the extension waits), and A's prefix still comes back exact."""
     cache, s = FakeCache(pages=64), Session()
     page_bytes = LAYERS * 2 * H * TPP * D * 2
@@ -264,7 +264,7 @@ def test_a_served_cache_spills_past_the_plan_s_cache_only_when_the_window_is_lon
 
 
 def test_the_served_reach_is_the_card_then_the_host_spill_within_the_window():
-    """served_reach (core/state/kv_tier): the one ceiling both serving doors read — the card's reach (the plan's
+    """served_reach (core/state/kv_tier): the one ceiling both serving doors read - the card's reach (the plan's
     session reach), plus the host spill's on the tier's share when a tier serves and the window is longer, never past
     the window (the rack's Qwen3-Coder: 65 664 on the card, a 79 963-position request refused before the spill)."""
     from types import SimpleNamespace

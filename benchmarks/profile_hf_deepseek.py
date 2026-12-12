@@ -60,7 +60,7 @@ def main():
     tokenizer = AutoTokenizer.from_pretrained(
         MODEL_ID, trust_remote_code=True, token=HF_TOKEN)
 
-    print("Loading model (fp16, device_map=auto — Accelerate multi-GPU)...")
+    print("Loading model (fp16, device_map=auto - Accelerate multi-GPU)...")
     t0 = time.time()
     model = AutoModelForCausalLM.from_pretrained(
         MODEL_ID,

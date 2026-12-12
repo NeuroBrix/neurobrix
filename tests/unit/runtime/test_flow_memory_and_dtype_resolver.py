@@ -3,11 +3,11 @@
 Covers the compiled half of the P-BRICK-CONSOLIDATION latent-correctness
 clusters:
 
-  - `MemoryManager.release_flow_memory` — the flow-boundary release that
+  - `MemoryManager.release_flow_memory` - the flow-boundary release that
     replaced the hand-rolled `gc.collect(); device_empty_cache(dev)` pairs
     in core/flow/. The sync-BEFORE-collect ordering (err-700 protection) is
     asserted via recorded call sequences.
-  - `FlowContext.compute_dtype` — the SINGLE compiled-side compute-dtype
+  - `FlowContext.compute_dtype` - the SINGLE compiled-side compute-dtype
     resolver: Prism-RESOLVED plan is the authority, the manifest only the
     no-plan fallback. Pins the fix for the dead `plan.allocations` walk
     (ExecutionPlan carries `.components`, never `.allocations`) and for the
@@ -29,7 +29,7 @@ from neurobrix.core.memory import manager as memory_manager
 
 
 # ---------------------------------------------------------------------------
-# MemoryManager.release_flow_memory — sync-before-free ordering
+# MemoryManager.release_flow_memory - sync-before-free ordering
 # ---------------------------------------------------------------------------
 
 def _patched_release(monkeypatch, device):
@@ -71,7 +71,7 @@ def test_release_flow_memory_convenience_function(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# FlowContext.compute_dtype — Prism plan is the authority
+# FlowContext.compute_dtype - Prism plan is the authority
 # ---------------------------------------------------------------------------
 
 def _flow_ctx(plan, manifest_dtype="float16"):
@@ -95,7 +95,7 @@ def _plan(components=None, target=None):
 
 def test_compute_dtype_plan_wins_over_manifest():
     # bf16 manifest resolved to fp32 by Prism (e.g. non-bf16 hardware):
-    # the RESOLVED allocation dtype must win — this is the stale-authority
+    # the RESOLVED allocation dtype must win - this is the stale-authority
     # bug the three manifest-reading flow copies carried.
     plan = _plan({"model": SimpleNamespace(dtype="float32")}, target="float32")
     assert _flow_ctx(plan, "bfloat16").compute_dtype() == torch.float32

@@ -655,7 +655,7 @@ def _emit_and_place_gmm_op(
         raise RuntimeError(
             f"ZERO FALLBACK: [MoE Fusion] {topk_uid}: the registry declares "
             f"norm_topk_prob={bool(declared_norm)} but the container's graph computes "
-            f"norm_topk_prob={choice_plan.norm_topk_prob} — fix the data at its source.")
+            f"norm_topk_prob={choice_plan.norm_topk_prob} - fix the data at its source.")
     parent = ops[topk_uid].get("parent_module", "") or ""
     bm = re.match(rf"({re.escape(tok['layers'])}\.\d+)", parent)
     fused_uid = f"moe_fused::{bm.group(1) if bm else topk_uid}"
@@ -715,7 +715,7 @@ def fuse_choice_router_layer(
             if refusals is not None:
                 refusals[topk_uid] = reason
             if os.environ.get("NBX_DEBUG") or os.environ.get("NBX_MOE_FUSION_LOG"):
-                _log.debug(f"[MoE Fusion] {topk_uid}: not fused — {gmm_reason}")
+                _log.debug(f"[MoE Fusion] {topk_uid}: not fused - {gmm_reason}")
     return result, swept_whole
 
 
@@ -725,7 +725,7 @@ def resolve_one_layer_routing_tids(blend, choice_plan: Optional[ChoiceRoutingPla
         raise RuntimeError(
             f"ZERO FALLBACK: [MoE Fusion] {topk_uid}: the registry declares "
             f"norm_topk_prob={bool(declared_norm)} but the container's graph computes "
-            f"norm_topk_prob={choice_plan.norm_topk_prob} — fix the data at its source.")
+            f"norm_topk_prob={choice_plan.norm_topk_prob} - fix the data at its source.")
     if blend is not None:
         return [blend.indices_tid, blend.weights_tid]
     if choice_plan is not None:

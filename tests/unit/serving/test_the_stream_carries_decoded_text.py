@@ -2,7 +2,7 @@
 tokenizer (Studio request 2): a delta per token, a held multi-byte
 character, a rewind when a later token changes what was emitted. The
 listener is the same for both engines (they emit at one site), so the
-test drives it directly with a fake connection and a fake engine — no
+test drives it directly with a fake connection and a fake engine - no
 socket, no model.
 
 Injection: with `decoder.push` skipped in the listener, the second test

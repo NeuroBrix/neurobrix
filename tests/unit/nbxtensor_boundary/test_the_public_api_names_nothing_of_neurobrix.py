@@ -1,7 +1,7 @@
 """The published library names nothing of NeuroBrix (Hocine Benkelaya 2026-10-29 16:28; API.md section 11).
 
-nbxtensor is the alternative to torch and only that. A NeuroBrix notion in its public API — a vendor file, a memory
-rung, the certification census, a NeuroBrix hardware profile, a memory class — is either generic in the library (a
+nbxtensor is the alternative to torch and only that. A NeuroBrix notion in its public API - a vendor file, a memory
+rung, the certification census, a NeuroBrix hardware profile, a memory class - is either generic in the library (a
 measured fact, an optional setting) or goes back to the engine, which applies it through the public API.
 
 Read from the source (`ast`), never imported, so it runs on any machine: every public top-level name (no leading
@@ -60,7 +60,7 @@ def neurobrix_names() -> set:
 
 def test_no_new_neurobrix_name_enters_the_public_api():
     new = sorted(neurobrix_names() - OFFENDERS)
-    assert not new, ("a NeuroBrix name entered nbxtensor's public API — make it generic (a measured fact, an optional "
+    assert not new, ("a NeuroBrix name entered nbxtensor's public API - make it generic (a measured fact, an optional "
                      "setting) or keep it in the engine (API.md section 11):\n  " + "\n  ".join(new))
 
 

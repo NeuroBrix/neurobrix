@@ -1,5 +1,5 @@
-"""The post-scoring KV check counts what a plan keeps resident — per component, the KV estimate off the
-LM's own cost, SUMMED — and judges it against the budget the plan runs under.
+"""The post-scoring KV check counts what a plan keeps resident - per component, the KV estimate off the
+LM's own cost, SUMMED - and judges it against the budget the plan runs under.
 
 `PrismSolver._resident_bytes_for_kv_check` is the one place the arithmetic lives: a cost per
 component (a streamed segment's peak; activations and overhead only where zero3 maps it to a
@@ -14,7 +14,7 @@ speech legs load their talker groups beside or after the LM, the triton dual_ar 
 quantizer with the model still resident. A MAX (the strategies' docstrings) over-accepted MiniCPM on
 the Mac (registers 104, 119). The SUM is the bound that holds for every flow that declares no
 phases; a flow whose handlers were read into `core/flow/base.py RESIDENT_PHASES` is held to what it
-keeps with the cache (`test_a_model_that_fits_whole_is_planned_whole.py`) — the vlm flow since
+keeps with the cache (`test_a_model_that_fits_whole_is_planned_whole.py`) - the vlm flow since
 2026-10-04: each tower and projection alone, then the LM, its head and the speech leg together.
 
 The machine is built (register 102): hand-built components where the answer is known exactly, a
@@ -91,7 +91,7 @@ def test_no_named_LM_subtracts_nothing():
 
 def test_a_component_the_container_does_not_declare_has_no_dtype():
     """`_get_component_dtype` and the three placement paths that inlined it answered an
-    undeclared name with an invented "bfloat16" — the cost multiplier of every whole-component
+    undeclared name with an invented "bfloat16" - the cost multiplier of every whole-component
     decision then rested on a guess. It is refused."""
     c = SimpleNamespace(get_neural_components=lambda: [
         SimpleNamespace(name="a", get_dominant_dtype=lambda: "float16")])
@@ -131,13 +131,13 @@ def _plan_mac(monkeypatch, rung: int = 12288):
 
 def test_the_decode_phase_holds_the_LM_its_head_and_the_speech_leg_and_no_tower(monkeypatch):
     """The measurement register 104 rests on, from the solver's own estimate and the flow's own
-    lifecycle — re-read 2026-10-04 (register 119), then again when the vlm flow declared its phases.
+    lifecycle - re-read 2026-10-04 (register 119), then again when the vlm flow declared its phases.
     Both engines' handlers (core/flow/vlm.py, triton/flow/vlm.py, all three paths) run each tower and
-    each projection once and unload it before the next stage unless the session is persistent — an
-    EAGER served plan, which reads no phases — then decode with the LM and its head together, the
+    each projection once and unload it before the next stage unless the session is persistent - an
+    EAGER served plan, which reads no phases - then decode with the LM and its head together, the
     CFM speech leg loading its talker groups beside the still-loaded LM. So the towers are never
     beside the LM: the SUM of every component (18 119 MB here) counted 1 872 MB no moment holds. The
-    decode phase — the LM, its head, every speech component — is what the check holds, and the pair
+    decode phase - the LM, its head, every speech component - is what the check holds, and the pair
     alone (the first form of this cell, 16 516 MB with a phantom transposed head) is under it."""
     _, _, s, seen, c = _plan_mac(monkeypatch, rung=16384)
     flow = s._flow_topology(c)["flow"]
@@ -152,7 +152,7 @@ def test_the_decode_phase_holds_the_LM_its_head_and_the_speech_leg_and_no_tower(
     rung = s._effective_capacity_mb(s._prepare_devices(profile(APPLE_M4_PRO))[0])
     pair = mb({vlm["lm_component"], vlm["head_component"]})
     # Since f3f37973 (2026-10-28) the weights are priced at the bytes the engine loads (the weights index's stored
-    # dtypes, converted), not at the built ones: the decode phase is 17 085 MB, OVER the M4 Pro's 16 384 rung — the
+    # dtypes, converted), not at the built ones: the decode phase is 17 085 MB, OVER the M4 Pro's 16 384 rung - the
     # premise "decode < rung" rested on the old under-pricing and this assertion stood red from that commit (bisected
     # 2026-10-29). Over the rung the LM streams (the next cell); what this cell pins stays: the phases, and the pair
     # below the decode phase below the sum of every component.
@@ -165,7 +165,7 @@ def test_the_decode_phase_holds_the_LM_its_head_and_the_speech_leg_and_no_tower(
 def test_and_the_whole_strategies_are_refused_on_it_while_the_lm_streams(monkeypatch):
     """The idle Mac does not hold MiniCPM whole: its decode phase passes the KV check at the 16 384
     rung (2026-10-04, the vlm phases), but the plan's host side does not fit the memory free, and at
-    the rung below the LM, owner of the cache, is streamed — the owner's rule (restated 2026-10-03
+    the rung below the LM, owner of the cache, is streamed - the owner's rule (restated 2026-10-03
     22:35: the engine never refuses; the LM streams its layers inside the rung). Until
     a-streamed-plan-states-its-window this cell asserted the refusal 'No strategy can fit model + KV cache'."""
     p, refusal, s, _seen, c = _plan_mac(monkeypatch)
@@ -178,12 +178,12 @@ def test_and_the_whole_strategies_are_refused_on_it_while_the_lm_streams(monkeyp
 
 def test_cpu_streaming_sizes_its_cache_against_the_host_it_runs_on(monkeypatch):
     """A HOST strategy's cache is budgeted against the host. It was judged against the GPUs'
-    summed capacity. The scenario puts the two figures apart — the first version of this cell ran
+    summed capacity. The scenario puts the two figures apart - the first version of this cell ran
     on the Mac, where host rung and GPU rung are the same 16 384 MB, and passed with the defect
-    injected (register 103) — a dedicated V100-16GB (rung 15 564.8) beside a host with 22 000 MB
+    injected (register 103) - a dedicated V100-16GB (rung 15 564.8) beside a host with 22 000 MB
     free (rung 20 480), in serve mode, where the cache grows to whatever budget it is judged by.
-    The held figure is what the check counts — cpu_streaming loads on demand, so the flow's dearest
-    phase (the vlm decode phase since 2026-10-04; the SUM of every component before) — plus the cache."""
+    The held figure is what the check counts - cpu_streaming loads on demand, so the flow's dearest
+    phase (the vlm decode phase since 2026-10-04; the SUM of every component before) - plus the cache."""
     no_door(monkeypatch)
     pin_host(monkeypatch, 257530, 22000, "a host with 22 000 MB free")
     pin_dedicated_card(monkeypatch, 16151, 306, "a dedicated V100-16GB")

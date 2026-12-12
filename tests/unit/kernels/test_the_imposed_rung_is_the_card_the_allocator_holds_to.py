@@ -1,11 +1,11 @@
 """Under a limit (`nbxtensor.memory.set_limit`; NeuroBrix sets it from an imposed rung, `NBX_PRISM_BUDGET_MB`) the Triton allocator holds to
 that would carry what the process holds from the driver (live and pooled) past the rung less the runtime's context is
-refused as that card refuses it — the pool is flushed and the malloc retried, then a named OOM. Measured 2026-10-28:
+refused as that card refuses it - the pool is flushed and the malloc retried, then a named OOM. Measured 2026-10-28:
 mochi-1-preview triton at the 8 GB rung on a 32 GB card held 10.8 GB, 3.0-3.7 GB of it pooled free blocks no refused
 malloc ever asked back. Card-less: the driver is a fake with 32 GB and a 300 MB context.
 
 What each test would do if the code were wrong: a malloc past the rung served from the 32 GB card (no flush, the held
-bytes over the rung — red); an OOM raised while the pool held enough to flush (red); no rung, a refusal (red)."""
+bytes over the rung - red); an OOM raised while the pool held enough to flush (red); no rung, a refusal (red)."""
 import pytest
 
 from nbxtensor import tensor as N
@@ -72,8 +72,8 @@ def test_past_the_rung_with_nothing_to_flush_is_a_named_oom(rt, monkeypatch):
 
 def test_without_a_rung_the_card_is_the_physical_one(rt, monkeypatch):
     # 600 MB live and 2000 MB more: past what a 1024 MB limit lets this process hold (724 MB), well inside the 32 GB
-    # card. (A FREED block is flushed before the device grows whatever the limit — the pool's own rule since S4a
-    # 2026-10-27, `memory/pool.py` — which is why this test, written before it, asserted 2600 MB after a free and
+    # card. (A FREED block is flushed before the device grows whatever the limit - the pool's own rule since S4a
+    # 2026-10-27, `memory/pool.py` - which is why this test, written before it, asserted 2600 MB after a free and
     # stood red on base.)
     DA.alloc_device(600 * MB)
     DA.alloc_device(2000 * MB)

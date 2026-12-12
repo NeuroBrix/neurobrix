@@ -3,14 +3,14 @@
 Which endpoint a model serves is read from its FAMILY's declaration (config/families/<family>.yml: `modes.supported`,
 `modes.multimodal_strict`, `inputs.required`, `output.default_extension_per_mode`), never from a model name:
 
-  * /v1/chat/completions — a family declaring the `agent` mode: the caller's messages through the chat template
+  * /v1/chat/completions - a family declaring the `agent` mode: the caller's messages through the chat template
     (`complete_turn`), tools included; a family declaring `chat` (or a multimodal family's `text` mode) without
     `agent`: one user message, its text and the ONE image or audio part the family requires, through `generate`;
-  * /v1/completions — a family declaring `agent`: the raw prompt, no template (`generate`, chat_mode off);
-  * /v1/images/generations — a family with a prompt-only mode whose output is a `.png`;
-  * /v1/audio/speech — a family with a prompt-only mode whose output is a `.wav`;
-  * /v1/audio/transcriptions — a family with a `.txt` mode that requires `--audio`;
-  * /v1/embeddings — a family declaring an `embedding` mode (config/families/embedding.yml; none in the catalogue today:
+  * /v1/completions - a family declaring `agent`: the raw prompt, no template (`generate`, chat_mode off);
+  * /v1/images/generations - a family with a prompt-only mode whose output is a `.png`;
+  * /v1/audio/speech - a family with a prompt-only mode whose output is a `.wav`;
+  * /v1/audio/transcriptions - a family with a `.txt` mode that requires `--audio`;
+  * /v1/embeddings - a family declaring an `embedding` mode (config/families/embedding.yml; none in the catalogue today:
     refused by name for every other family), pooled as the container declares.
 
 Every work request is one operation of the daemon (`ServingDaemon.run_operation`), on the one inference worker,
@@ -81,7 +81,7 @@ def _refusal(e) -> errors.ApiError:
 
 
 #: what a compile failure of each kind of constraint is answered with: (the request field said in the message, the
-#: param of a 400 — the grammar engine cannot enforce it —, the param of a 501 — the engine is not installed). A forced
+#: param of a 400 - the grammar engine cannot enforce it -, the param of a 501 - the engine is not installed). A forced
 #: call's envelope is built from `tools`, and it is `tool_choice` that asked for a grammar at all.
 _COMPILE_ANSWERS = {"answer": ("response_format", "response_format", "response_format"),
                     "call": ("tools", "tools", "tool_choice")}

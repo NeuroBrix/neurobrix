@@ -1,5 +1,5 @@
 """
-InferenceEngine — Persistent model serving for NeuroBrix.
+InferenceEngine - Persistent model serving for NeuroBrix.
 
 Load once, serve many. Weights stay in VRAM between requests.
 Works for ALL families: LLM, image, audio, video.
@@ -31,13 +31,13 @@ _log = logging.getLogger(__name__)
 # Warm serving is now determined by loading_mode from Prism solver.
 # loading_mode="eager" → weights stay in VRAM (warm serving)
 # loading_mode="lazy"  → weights reload per request (cold serving)
-# No manual strategy set needed — Prism is the single source of truth.
+# No manual strategy set needed - Prism is the single source of truth.
 
 
 def daemon_identity() -> Dict[str, Any]:
     """What a client needs to know before it sends a request: the engine's
     version, the protocol's, where the daemon listens, and the operations the
-    dispatcher answers — read from the engine's own sources (Studio request 1),
+    dispatcher answers - read from the engine's own sources (Studio request 1),
     the same record `neurobrix info --json` carries."""
     from neurobrix import __version__
     from neurobrix.serving.protocol import PROTOCOL_RANGE, PROTOCOL_VERSION, endpoint
@@ -109,7 +109,7 @@ def _temporal_axis(cached_defaults):
 
 class InferenceEngine:
     """
-    Persistent inference engine — load once, serve many.
+    Persistent inference engine - load once, serve many.
 
     Wraps RuntimeExecutor and keeps it alive across requests.
     For warm strategies: GraphExecutor weights persist in VRAM via _persistent flag.
@@ -295,7 +295,7 @@ class InferenceEngine:
         cached_defaults = json.loads(defaults_path.read_text(encoding="utf-8")) if defaults_path.exists() else {}
 
         # Same cascade as the CLI, same refusal. 1024/1024/8 stood here and made
-        # the serving path plan for a request nobody sent — and it is the SAME
+        # the serving path plan for a request nobody sent - and it is the SAME
         # InputConfig the CLI now fills from the request.
         # The container's own output size, as the executor renders it (one authority).
         self._topo_path = _topo_path = cache_path / "topology.json"    # its flow's phases decide warm serving
@@ -308,7 +308,7 @@ class InferenceEngine:
         # head's one row, the generating model's prompt rows
         FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
         # the batch (one item a request; doubled where the container's guidance is in force) and the dtype, by the
-        # rule a run plans with — `batch_size=2` and "float16" stood here for every served family
+        # rule a run plans with - `batch_size=2` and "float16" stood here for every served family
         served_plan_fields = _branch_door.names("prism", "request_config", "served_plan_fields")[0]
         input_config = self._input_config = InputConfig(
             **served_plan_fields(self._family, cached_defaults, manifest),
@@ -381,14 +381,14 @@ class InferenceEngine:
         _log.debug(f"[NeuroBrix] {self.model_name} | {self.hardware_id} | {self._plan.strategy} | Ready in {t_load:.2f}s")
 
         if not self._warm_serving:
-            _log.debug("[NeuroBrix] Cold serving — weights reload per request, setup/context persists")
+            _log.debug("[NeuroBrix] Cold serving - weights reload per request, setup/context persists")
 
     def _prewarm(self) -> None:
         """Step 7 of `load`: a warm strategy loads its weights into VRAM now, not on the first request."""
         # Only LLM family benefits from a tiny text warmup. Other families
         # (tts, stt, audio_llm, vlm, multimodal, image, upscaler, video) need
         # real-modality inputs (audio, image, etc.) or have multi-step paths
-        # that don't respond to "warmup" + max_tokens=1 — skip warmup for them.
+        # that don't respond to "warmup" + max_tokens=1 - skip warmup for them.
         from neurobrix.core.runtime.output_dispatch import family_uses_text_warmup
         if self._warm_serving and family_uses_text_warmup(self._family or ""):
             warmup_inputs = {
@@ -416,7 +416,7 @@ class InferenceEngine:
             inputs["global.audio_path"] = kwargs.pop("audio_path")
         _upscale_orig_hw = None
         if "image_path" in kwargs and kwargs["image_path"]:
-            # Image input through the shared CLI/daemon brick — single
+            # Image input through the shared CLI/daemon brick - single
             # source of truth (output_dispatch pattern, R30-agnostic:
             # preprocessing is boundary I/O feeding both engines).
             from neurobrix.core.module.vision.input_processor import (
@@ -487,7 +487,7 @@ class InferenceEngine:
         _phase_mark("engine.execute.end")
         t_total = time.time() - t_start
 
-        # Build result — DATA-DRIVEN by family output_format
+        # Build result - DATA-DRIVEN by family output_format
         extract_result = _branch_door.module("core.runtime", "output_dispatch").extract_result
         result = {"timing": {"total_s": round(t_total, 3)}, "family": self._family}
         result.update(extract_result(outputs, self._family or "",
@@ -495,7 +495,7 @@ class InferenceEngine:
                                      mode=kwargs.get("mode")))
         if _upscale_orig_hw is not None:
             # Metadata for save_output's exact-size crop
-            # (D-UPSCALE-SERVING-CROP) — the server passes it back.
+            # (D-UPSCALE-SERVING-CROP) - the server passes it back.
             result["_upscale_orig_hw"] = _upscale_orig_hw
         return result
 
@@ -525,7 +525,7 @@ class InferenceEngine:
         """
         Generate from pre-tokenized token IDs (chat path).
 
-        Bypasses TextProcessor entirely — token IDs already include chat template,
+        Bypasses TextProcessor entirely - token IDs already include chat template,
         special tokens, and generation prompt. No double-BOS possible.
         `decode` is what `_decode_inputs` built from the request. `kv_session`: the
         session whose KV cache the request continues (core/state/kv_session.py).
@@ -601,7 +601,7 @@ class InferenceEngine:
         return bound_note(rendered, reach, source, self._max_tokens(decode), self._decode_bound(decode, rendered, reach, source))
 
     def _rendered(self, messages: list, tools: Optional[list], chat_template_kwargs: Optional[Dict[str, Any]] = None) -> list:
-        """`messages` as a completion prefills them: the embedded chat template's ids, its tools contract when given —
+        """`messages` as a completion prefills them: the embedded chat template's ids, its tools contract when given -
         the template's own, or for a template that declares no tool-call format the one its family declares: the tools
         written into the system message, past calls and their results written in that format, given or not
         (serving/tool_calls/parsers.select_parser)."""
@@ -650,7 +650,7 @@ class InferenceEngine:
                 self._adopt_plan(self._executor.plan)
 
     def _resolve_warm_serving(self, plan, topo_path: Optional[Path] = None) -> bool:
-        """Warm serving — the executor persistent, the flow releasing nothing between its phases — only where the plan
+        """Warm serving - the executor persistent, the flow releasing nothing between its phases - only where the plan
         holds its components together: an eager plan, or a plan that loads on demand whose flow holds every component
         during a request (`holds_every_component`, the phases Prism priced it by). A residency tier that streams from
         disk is cold. A plan that loads on demand was priced phase by phase (`_phase_peak`): each zero3 component's
@@ -742,7 +742,7 @@ class InferenceEngine:
         """
         Completion over caller-managed messages (agent path).
 
-        The caller owns the conversation — message dicts including
+        The caller owns the conversation - message dicts including
         role="tool" results; the embedded chat template renders it (with
         the tools contract when given) and one decode returns the raw
         assistant text, its tool-call dialect's markers kept (a marker that
@@ -863,7 +863,7 @@ class InferenceEngine:
 
         # Memory Manager doctrine order: refs dropped above, then a
         # cycle collection so NBXTensor/arena finalizers actually run
-        # (executor graphs are cyclic — without this the freed weights
+        # (executor graphs are cyclic - without this the freed weights
         # wait for an eventual gc pass and sequential load/unload in
         # one process accumulates VRAM; caught by the 2026-08-26 warm
         # sweep: 26.7 GB live by the 6th family), then empty-cache.
@@ -881,7 +881,7 @@ class InferenceEngine:
         it acknowledges a cancel (Studio request 3): an acknowledged stop means
         no kernel of that generation is still running anywhere. Every device of
         every component allocation, through `device_sync` (the device utility
-        both engines share — the ATen branch when it is loaded, the NBX
+        both engines share - the ATen branch when it is loaded, the NBX
         allocator otherwise, R33)."""
         if self._plan is None:
             return
@@ -953,7 +953,7 @@ class InferenceEngine:
         """
         Save non-text output (image/audio/video) to file. Returns saved path.
         Delegates to data-driven output_dispatch.save_output. `mode` is the
-        request's generation mode — multimodal-strict families resolve
+        request's generation mode - multimodal-strict families resolve
         their output extension from it (the CLI cold path passes it;
         the warm path must too, same single source of truth).
         """
@@ -979,7 +979,7 @@ class InferenceEngine:
             return {"text": "", "tokens": 0}
 
         # Engine-boundary adapter (R30): the compiled flow emits a tensor,
-        # the triton flow emits a plain List[int] (R33 — no tensor type
+        # the triton flow emits a plain List[int] (R33 - no tensor type
         # leaks out of triton/). Accept both output contracts here.
         if hasattr(output_tokens, "flatten"):
             token_ids = output_tokens.flatten().tolist()

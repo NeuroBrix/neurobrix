@@ -1,4 +1,4 @@
-"""Prism sizes a declared MoE LM on the FUSED graph — the one the engines run —
+"""Prism sizes a declared MoE LM on the FUSED graph - the one the engines run -
 never on the container's graph, and never mutates the container's graph.
 
 Run: PYTHONPATH=src python -m pytest tests/unit/prism/test_the_plan_is_sized_on_the_fused_graph.py

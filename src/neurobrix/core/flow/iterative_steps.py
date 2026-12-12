@@ -1,4 +1,4 @@
-"""The iterative process's steps both engine branches run alike — written once (Hocine Benkelaya 2026-10-29 22:39: no duplication).
+"""The iterative process's steps both engine branches run alike - written once (Hocine Benkelaya 2026-10-29 22:39: no duplication).
 
 The compiled handler (`core/flow/iterative_process.IterativeProcessHandler`) and the Triton one
 (`triton/flow/iterative_process.TritonIterativeProcessHandler`) carried these eight methods twice, body for body. They
@@ -18,13 +18,13 @@ def _dump_final_latent(tensor, to_numpy):
     """Write the final post-denoise latent to `NBX_DUMP_FINAL_LATENT=<dir>`, if armed.
 
     The latent that ENTERS the decoder, dumped at the one boundary where it is
-    known and named — the `pre_vae` gate, beside the validator that already
+    known and named - the `pre_vae` gate, beside the validator that already
     stands here. Its mirror at the other end of the run is
     `NBX_DUMP_INIT_LATENT`, which writes the noise the denoise starts from.
 
     It exists because inferring this tensor from the first decode op requires
     assuming a normalisation convention read from the vendor's VAE config, and a
-    13 % gap measured under an unverified assumption is not a measurement — it is
+    13 % gap measured under an unverified assumption is not a measurement - it is
     the assumption, wearing a number. With this the comparison is direct.
 
     Diagnostic, default off. It writes what the flow already computed.
@@ -53,7 +53,7 @@ class IterativeSteps:
         """Tokenizer extracted_values augmented with runtime text-conditioning
         flags from the registry. Currently `zero_pad_embeddings` (T5/UMT5
         encoders emit non-zero pad embeddings; a DiT that cross-attends to the
-        full sequence must have them zeroed — the vendor pipelines trim+zero-pad).
+        full sequence must have them zeroed - the vendor pipelines trim+zero-pad).
         Read at runtime via registry_flags (no .nbx rebuild); inert for encoders
         without the flag, so image models are untouched (R23). Mirror of the
         compiled handler (R30) so triton zeroes the UMT5 padding identically."""
@@ -70,7 +70,7 @@ class IterativeSteps:
     def _progress_label(self) -> str:
         """Name the run in its heartbeat, so a terminal with several renders in
         it says which one is moving."""
-        # The name lives in the MANIFEST, not the topology — the topology
+        # The name lives in the MANIFEST, not the topology - the topology
         # describes the graph, the manifest describes the artifact.
         for src in ("manifest", "topology"):
             try:
@@ -91,7 +91,7 @@ class IterativeSteps:
         """Dual-denoiser (Wan2.2-A14B MoE-of-experts) boundary switch.
 
         Returns {high, low, boundary} or None for single-denoiser models.
-        R30 mirror of core/flow/iterative_process.py._setup_dual_denoiser —
+        R30 mirror of core/flow/iterative_process.py._setup_dual_denoiser -
         pure metadata reads (defaults / topology roles / driver), zero torch.
 
         boundary_ratio (defaults.json, from the registry dual-expert config)

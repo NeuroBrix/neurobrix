@@ -24,7 +24,7 @@ def dump_init_latent(name, tensor_to_numpy):
     """Write a synthesized `randn` variable to `NBX_DUMP_INIT_LATENT=<dir>`, if armed.
 
     The vendor-correctness cell's PRIMARY gate for a diffusion family needs both
-    arms to denoise the SAME starting noise — otherwise two independent RNG
+    arms to denoise the SAME starting noise - otherwise two independent RNG
     streams give two valid samples and PSNR can never be a bound. Ours renders
     and dumps here; the vendor pipeline is handed the file through its
     `latents=` argument.
@@ -76,7 +76,7 @@ class VariableResolver:
     ):
         self.contract = variables_contract
         # The executing engine: module outputs (arrays from the tokenizer
-        # engine) enter its container here — torch on the ATen branch,
+        # engine) enter its container here - torch on the ATen branch,
         # NBXTensor on the Triton branch (R33).
         self.mode = mode
         self.defaults = runtime_defaults
@@ -96,8 +96,8 @@ class VariableResolver:
         Diffusers pipelines thread ONE `torch.Generator(device).manual_seed(seed)`
         from `prepare_latents` (init draw) through every `scheduler.step()`
         (ancestral / SDE / eta-variance draws). Creating a fresh generator per
-        draw — or letting scheduler noise fall back to the GLOBAL RNG seeded
-        with the SAME seed — re-emits the init sequence: the step-0 ancestral
+        draw - or letting scheduler noise fall back to the GLOBAL RNG seeded
+        with the SAME seed - re-emits the init sequence: the step-0 ancestral
         noise comes out BIT-IDENTICAL to the init latent, a deterministic
         correlated injection along the state's own direction instead of
         independent noise (Allegro 20-step degeneracy / 100-step saturation

@@ -1,6 +1,6 @@
 """A hardware profile without a `measured:` block (an auto-generated one, the Mac's) takes the device's and the host's
-measured facts from the TRACKED vendor file of its DEVICE (the chip file its compute capability names, else its architecture's, config/vendors/<brand>/*.yml — the kernels' own resolution); a profile
-that carries its own keeps them; a vendor file without the block gives None — never an invented figure.
+measured facts from the TRACKED vendor file of its DEVICE (the chip file its compute capability names, else its architecture's, config/vendors/<brand>/*.yml - the kernels' own resolution); a profile
+that carries its own keeps them; a vendor file without the block gives None - never an invented figure.
 
 What this test would do if the code were wrong: a loader that reads the profile only leaves `measured` None for the
 test profile and the first assertion fails. Injection seen red on 2026-10-25, restored green.
@@ -39,13 +39,13 @@ def test_a_profile_s_own_block_wins_and_a_vendor_without_one_gives_none(monkeypa
 
 def test_the_chip_file_is_read_before_the_family_file(tmp_path, monkeypatch):
     """The Mac, 2026-10-25 17:20: the M4 Pro's facts live in apple/apple_m4_pro.yml (compute_capability apple-m4-pro),
-    not in the family file apple_silicon.yml the architecture names — the estimate found none. The loader now resolves
+    not in the family file apple_silicon.yml the architecture names - the estimate found none. The loader now resolves
     the device's vendor file by the kernels' own rule (the chip file first)."""
     import yaml
     from neurobrix.core.config import loader as CL
     root = tmp_path / "vendors" / "apple"; root.mkdir(parents=True)
-    # The engine's half of each device only (its measured facts); the identification a device is found by —
-    # `architecture`, `compute_capability` — is the library's half (nbxtensor/backend/devices/apple), merged in.
+    # The engine's half of each device only (its measured facts); the identification a device is found by -
+    # `architecture`, `compute_capability` - is the library's half (nbxtensor/backend/devices/apple), merged in.
     (root / "apple_silicon.yml").write_text(yaml.safe_dump({}))
     (root / "apple_m4_pro.yml").write_text(yaml.safe_dump({
         "measured": {"source": "test", "matmul_tflops": {"float16": 6.0}, "memory_gbps": 224, "h2d_gbps": 58}}))
@@ -66,7 +66,7 @@ def test_the_chip_file_is_read_before_the_family_file(tmp_path, monkeypatch):
 def test_the_mac_s_generated_profile_reads_the_m4_pro_s_measured_facts():
     """The pinned Mac profile (`_pinned_machine.APPLE_M4_PRO`, the generated entry as it is: compute_capability "0.0",
     model "Apple M4 Pro") loads with the chip file's `measured:` block (config/vendors/apple/apple_m4_pro.yml, measured
-    2026-10-25 05:16 on the M4 Pro) — the time estimate's facts, and the pool's reservation the budget law reads. Seen
+    2026-10-25 05:16 on the M4 Pro) - the time estimate's facts, and the pool's reservation the budget law reads. Seen
     red 2026-10-25 17:37 (measured None, estimated_s None on 98/98, PixArt's single_gpu lost to lifecycle on a budget
     sized by the moment)."""
     from tests.unit.prism._pinned_machine import APPLE_M4_PRO, profile

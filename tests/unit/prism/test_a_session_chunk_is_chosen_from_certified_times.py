@@ -2,12 +2,12 @@
 (docs/design/prism_kv.md §5bis; pytorch/prism/prefill_chunk.py), never a constant; None, its reason stated, when no
 candidate's keys are all certified.
 
-Before (A, 2026-11-08): `KVCachePlan.prefill_chunk` was always None — "Prism chooses no C yet" — and the exactness
+Before (A, 2026-11-08): `KVCachePlan.prefill_chunk` was always None - "Prism chooses no C yet" - and the exactness
 of "A then B" against "A+B" held only when a test set the field by hand.
 
 What this test does if the code is wrong:
 1. the rule on a record: a candidate with an uncertified key is chosen anyway, the dearer one is chosen, a tie is
-   not broken to the smaller C, or None comes without the key that refused each candidate — red;
+   not broken to the smaller C, or None comes without the key that refused each candidate - red;
 2. TinyLlama planned for the Triton engine on the pinned 16 GB card, with a census chunk record in a redirected
    census root and the certified times stubbed: the plan's C is the candidate the stub makes cheapest, and with the
    record's container hash stale the plan says no record holds this graph; the compiled engine states that it keeps

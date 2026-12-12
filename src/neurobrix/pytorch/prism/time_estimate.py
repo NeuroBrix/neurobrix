@@ -41,12 +41,12 @@ class DeviceFacts:
     h2d_bps: float                          # host -> device, page-locked, bytes/s
     h2d_pageable_bps: Optional[float] = None  # host -> device from pageable memory, bytes/s (`h2d_pageable_gbps`)
     #: the engine's own LOADER, GB landed/s (`weight_load_gbps`, tools/profile_facts.py): {engine: {stored dtype ("BF16",
-    #: "F32", "F16"): {"device"|"host": {"cold": GB/s, "warm": GB/s}}}} — read + decode + convert + land; None: not measured
+    #: "F32", "F16"): {"device"|"host": {"cold": GB/s, "warm": GB/s}}}} - read + decode + convert + land; None: not measured
     load_rates: Optional[Mapping[str, Any]] = None
     #: the weight bandwidth a decode step's matrix-vector product reaches on each ENGINE (`gemv_gbps`,
     #: pytorch/prism/facts_probe.py): {engine: {dtype: GB/s}}; None: not measured
     gemv_rates: Optional[Mapping[str, Any]] = None
-    #: the Triton expert store's miss copy, bytes/s — a kernel reading page-locked host memory over the link, measured at
+    #: the Triton expert store's miss copy, bytes/s - a kernel reading page-locked host memory over the link, measured at
     #: the first Triton launch (`measured.expert_copy.gbps`, `moe_device_residency.measure_miss_copy`); the compiled
     #: store copies with the DMA (`h2d_bps`). None: not measured
     expert_copy_bps: Optional[float] = None
@@ -56,19 +56,19 @@ class DeviceFacts:
 
 @dataclass(frozen=True)
 class HostFacts:
-    #: host FLOP/s (float32 GEMM) and host memory bandwidth, bytes/s (a copy in host memory): None until measured —
+    #: host FLOP/s (float32 GEMM) and host memory bandwidth, bytes/s (a copy in host memory): None until measured -
     #: they are measured when a plan placing a component on the host is priced (the ruling of 22/11/2026 17:43, line 5)
     #: and a host-placed component is refused by name without them (`plan_seconds`)
     matmul_flops: Optional[float]
     memory_bps: Optional[float]
     storage_bps: Optional[float] = None     # sequential read of a weight file, bytes/s
     #: what the loader really takes to RELOAD a streamed piece's weights onto the device, GB/s per engine and stored
-    #: dtype — read from the container (page cache), decode, convert to the device dtype, upload
+    #: dtype - read from the container (page cache), decode, convert to the device dtype, upload
     #: (`weight_reload_gbps: {engine: {stored: GB/s}}`, measured by the engine itself at a real per-token reload,
     #: `autodetect.note_reload_rate`): a strategy that re-reads a generating component's weights every token pays it at
     #: every reload after the first
     reload_gbps: Optional[Mapping[str, Any]] = None
-    #: what a sliced stretch whose inputs wait on the host moves through host memory per second — its slices cut from
+    #: what a sliced stretch whose inputs wait on the host moves through host memory per second - its slices cut from
     #: the host tensors and its outputs assembled (`host_slab_gbps`, measured in situ: mochi's VAE at an 8 GB rung on
     #: the M4 Pro, Apple silicon's diagnosis 4b 2026-10-28)
     slab_bps: Optional[float] = None
@@ -91,19 +91,19 @@ def device_facts(measured: Optional[Mapping[str, Any]], where: str) -> DeviceFac
 
 
 def _reload_table(r) -> Optional[Mapping[str, Any]]:
-    """`weight_reload_gbps` as {engine: {stored: GB/s}}; a bare number says neither engine nor stored dtype — refused by
+    """`weight_reload_gbps` as {engine: {stored: GB/s}}; a bare number says neither engine nor stored dtype - refused by
     name (a reload is the engine's loader at its stored width, never a rate shared across them)."""
     if r is None:
         return None
     if not isinstance(r, Mapping):
-        raise MissingFact(f"host: `weight_reload_gbps: {r}` names no engine and no stored dtype — it is "
+        raise MissingFact(f"host: `weight_reload_gbps: {r}` names no engine and no stored dtype - it is "
                           f"{{engine: {{stored: GB/s}}}}, as the engine measures it (autodetect.note_reload_rate)")
     return r
 
 
 def reload_bps(host: Optional[HostFacts], engine: Optional[str], stored: Optional[str]) -> float:
     """The measured per-token reload rate of `engine`'s loader for weights stored as `stored`, bytes/s; refused by name
-    when the profile does not state it — never the loader's whole-component warm rate in its place (Janus-Pro-7B native
+    when the profile does not state it - never the loader's whole-component warm rate in its place (Janus-Pro-7B native
     on a V100-16GB, 2026-11-02: priced at the warm 1.6 GB/s, measured ~1.0 GB/s per piece per token, layer_streaming
     chosen at 674 s estimated and run in 1 151 s against lazy_sequential's 555 s)."""
     eng = engine or "compiled"
@@ -111,7 +111,7 @@ def reload_bps(host: Optional[HostFacts], engine: Optional[str], stored: Optiona
     try:
         return float(host.reload_gbps[eng][st]) * 1e9
     except (AttributeError, TypeError, KeyError) as exc:
-        raise MissingFact(f"host: no measured `weight_reload_gbps.{eng}.{st}` — the rate the {eng} loader reloads a "
+        raise MissingFact(f"host: no measured `weight_reload_gbps.{eng}.{st}` - the rate the {eng} loader reloads a "
                           f"streamed piece at every token, measured by the engine itself at a real reload (a run of the "
                           f"plan: NBX_FORCE_STRATEGY=layer_streaming neurobrix run ..., written into the generated "
                           f"profile)") from exc
@@ -150,7 +150,7 @@ def _loader_bps(f: DeviceFacts, engine: Optional[str], stored: Optional[str], wh
     try:
         return float(f.load_rates[eng][st][where][state]) * 1e9
     except (TypeError, KeyError) as exc:
-        raise MissingFact(f"{dev}: no measured `weight_load_gbps.{eng}.{st}.{where}.{state}` on the hardware profile — "
+        raise MissingFact(f"{dev}: no measured `weight_load_gbps.{eng}.{st}.{where}.{state}` on the hardware profile - "
                           f"a load is read + decode + convert + land, not a bare copy (tools/profile_facts.py "
                           f"--weights)") from exc
 
@@ -164,13 +164,13 @@ def compute_seconds(work: Work, facts: DeviceFacts, dtype: str) -> float:
 
 def decode_seconds(work: Work, facts: DeviceFacts, dtype: str, engine: Optional[str], dev: str) -> float:
     """One generated token of a component: weight-bound, its weights streamed at the bandwidth the ENGINE's decode
-    product reaches (`gemv_gbps`), not the device's copy bandwidth — the Triton engine on the M4 Pro reaches ~1/15 of
+    product reaches (`gemv_gbps`), not the device's copy bandwidth - the Triton engine on the M4 Pro reaches ~1/15 of
     it (Janus-Pro-7B: 41-47 s estimated, 445 s measured, Apple silicon 2026-10-27 23:02)."""
     eng = engine or "compiled"
     try:
         gemv = float(facts.gemv_rates[eng][dtype]) * 1e9
     except (TypeError, KeyError) as exc:
-        raise MissingFact(f"{dev}: no measured `gemv_gbps.{eng}.{dtype}` on the hardware profile — a decode streams "
+        raise MissingFact(f"{dev}: no measured `gemv_gbps.{eng}.{dtype}` on the hardware profile - a decode streams "
                           f"its weights at what the engine's matrix-vector product reaches (tools/profile_facts.py)") from exc
     if dtype not in facts.matmul_flops:
         raise MissingFact(f"no measured matmul throughput at {dtype!r} (measured: {sorted(facts.matmul_flops)})")
@@ -249,7 +249,7 @@ def link_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
                  links: Mapping[tuple, float], flow: Optional[Mapping[str, Any]] = None) -> float:
     """The device-to-device term (docs/design/prism-fastest-plan-that-fits.md §2c): for every boundary a plan crosses,
     the bytes crossing per use divided by the link's measured bandwidth (`links`: {(a, b): bytes/s}, both orders, from
-    the profile's `interconnect` or its stated `pcie_fallback` — never a literal). Inside a scattered component
+    the profile's `interconnect` or its stated `pcie_fallback` - never a literal). Inside a scattered component
     (`fgp:` / `tp:` over n devices) the residual stream crosses n-1 boundaries per use at the component's output width;
     between two components placed on different devices the producer's output crosses once per use of the consumer.
     `weight_sharding` moves partial sums per sliced GEMM per step: not derived yet, refused by name."""
@@ -283,10 +283,10 @@ def _miss_bps(f: DeviceFacts, engine: Optional[str], comp: str, stored: Optional
               dev: Optional[str] = None) -> Optional[float]:
     """The rate an expert store's miss is served at, bytes/s: on a unified device the store reads the expert IN PLACE in
     the container's mapped file, so a miss is a page-in from storage at the engine's measured COLD device load rate of
-    the stored dtype (`weight_load_gbps`) — priced as free until 2026-11-08, DeepSeek-Coder-V2-Lite's Triton expert
+    the stored dtype (`weight_load_gbps`) - priced as free until 2026-11-08, DeepSeek-Coder-V2-Lite's Triton expert
     store was estimated at 18 s and chosen over layer_streaming (79-90 s) for a run of more than 2 400 s on the M4 Pro;
     on a discrete card the Triton store's copy kernel at its measured rate (`expert_copy_bps`, 5.5 GB/s on a V100 where
-    the DMA moves 8.1 — priced at the DMA, a DeepSeek decode's misses were under-priced by a third, 2026-11-03), the
+    the DMA moves 8.1 - priced at the DMA, a DeepSeek decode's misses were under-priced by a third, 2026-11-03), the
     compiled store's DMA (`h2d_bps`); refused by name when the rate is not measured."""
     if f.unified:
         return _loader_bps(f, engine, stored, "device", "cold", dev)
@@ -325,9 +325,9 @@ def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
     """The plan's estimated seconds for the request. `devices`: {device string ("cuda:0"): its facts}; `uses`: {component:
     runs per request}; `phases`: {component: phases that load it} for the strategies that load per phase (1 when
     absent); `prompt`: {component: the work of its one prompt pass} for a generating component whose `works` entry is
-    the work of ONE token — the prompt pass runs once more, over the same loaded weights; `stored`: {component: the
+    the work of ONE token - the prompt pass runs once more, over the same loaded weights; `stored`: {component: the
     dtype most of its weights are stored in} (the weights index), which the loader rate is read for; `held`: {component:
-    the fraction of its weights a streaming strategy keeps loaded between uses} (`LayerPartitioner.hybrid`) — loaded
+    the fraction of its weights a streaming strategy keeps loaded between uses} (`LayerPartitioner.hybrid`) - loaded
     once, only the rest reloaded at every later use; `resident`: {component: the MB of a host-held component's weights
     its card keeps between uses} (the plan's zero3 grant, `PrismSolver._zero3_resident_budgets`) where the allocation
     does not carry it."""
@@ -353,7 +353,7 @@ def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
             total += n * compute_seconds(w, f, comp_dtype)
         loads = passes if strategy in STREAM_EVERY_USE else (int((phases or {}).get(comp, 1))
                                                              if strategy in LOAD_PER_PHASE else 1)
-        # A load is the engine's LOADER — read (storage or the page cache), decode, convert to the device dtype, land —
+        # A load is the engine's LOADER - read (storage or the page cache), decode, convert to the device dtype, land -
         # at its measured rate (`weight_load_gbps`), never a bare copy: the rule-13 proof (V100 rack, 2026-10-27) loaded
         # Wan2.2-I2V-A14B in 123-173 s and Qwen3-30B-A3B in 294-447 s against estimates at the H2D copy rate, and so
         # could not rank what a request really waits for. The first load is cold, a later one finds the page cache warm.
@@ -361,7 +361,7 @@ def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
         st = (stored or {}).get(comp)
         if st is None:
             raise MissingFact(f"{comp}: the weights index states no stored dtype the loader rate is read for")
-        # host-held: the plan's zero3 placement — the component's strategy, or its device written `zero3:<card>` (how a
+        # host-held: the plan's zero3 placement - the component's strategy, or its device written `zero3:<card>` (how a
         # lazy plan states the component it streams from host memory, Qwen3-30B's expert store, Wan2.2's ratchet)
         dev_str = alloc[0] if isinstance(alloc, tuple) else str(alloc)
         host_held = how in HOST_HELD or strategy == "zero3" or str(dev_str).startswith("zero3:")
@@ -385,7 +385,7 @@ def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
                 (loads - 1) * w.weight_bytes / _loader_bps(f, engine, st, "device", "warm", dev)
         if strategy not in RESIDENT_STRATEGIES and (w.expert_bytes_per_use or (first and first.expert_bytes_per_use)):
             # an expert store: the routed experts a use reads cross the host link at every use (per token for a
-            # generating component, the prompt's set once) — unpriced, Qwen3-30B estimated 15 s against 174 s measured
+            # generating component, the prompt's set once) - unpriced, Qwen3-30B estimated 15 s against 174 s measured
             bps = _miss_bps(f, engine, comp, st, dev)
             if bps:
                 total += n * w.expert_bytes_per_use / bps
@@ -410,7 +410,7 @@ def resolve_flow_name(name: str, components) -> str:
 
 def uses_per_request(flow: Mapping[str, Any], steps: Optional[int], tokens: Optional[int],
                      components=None) -> Dict[str, tuple]:
-    """{component: (kind, runs)} for a request, read from the container's flow (topology.json) — never from a family:
+    """{component: (kind, runs)} for a request, read from the container's flow (topology.json) - never from a family:
     a component of an iterative process's loop runs `steps` times ("loop"); the flow's language model and its head
     (`generation.lm_component` / `head_component`) and a stage executed "autoregressive" run once at the prompt and
     once per generated token ("token", `tokens`); every other component once ("once"). `steps` / `tokens` are the
@@ -426,7 +426,7 @@ def uses_per_request(flow: Mapping[str, Any], steps: Optional[int], tokens: Opti
             out[comp] = ("loop", int(steps))
         if (flow.get("generation") or {}).get("boundary_ratio") and len(loop) >= 2:
             # A dual denoiser (Wan2.2-A14B's two experts, `core/flow/iterative_process._setup_dual_denoiser`): EACH step
-            # runs ONE expert, the high-noise one above the boundary, the low-noise one below — `steps` uses between
+            # runs ONE expert, the high-noise one above the boundary, the low-noise one below - `steps` uses between
             # them, not `steps` each (the rule-13 proof priced Wan2.2's layer_streaming at twice its reloads, 2026-10-27).
             # Every term of a plan's time is linear in an expert's uses and the experts are alike, so the split is read
             # as even: the sum (the steps) is exact, and so is each expert's one cold load while both run.
@@ -437,7 +437,7 @@ def uses_per_request(flow: Mapping[str, Any], steps: Optional[int], tokens: Opti
     token_comps = [c for c in (gen.get("lm_component"), gen.get("head_component")) if c]
     token_comps += [s["component"] for s in (flow.get("stages") or []) if s.get("execution") == "autoregressive"]
     # the flow names components as the executor resolves them (a `.<name>` suffix): GLM-4.1V's `language_model` is
-    # `model.language_model` — unresolved, its per-token weight reloads went unpriced and layer_streaming estimated 2.5 s
+    # `model.language_model` - unresolved, its per-token weight reloads went unpriced and layer_streaming estimated 2.5 s
     token_comps = [resolve_flow_name(c, components) for c in token_comps]
     for comp in list(out):
         if comp not in (components or out) and resolve_flow_name(comp, components) != comp:

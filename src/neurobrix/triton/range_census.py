@@ -1,8 +1,8 @@
 """The precision census on the Triton branch: an NBXTensor output measured through the library's own kernels (abs,
-amax, nan_to_num — no torch, R33) and handed to the shared census record (`core/dtype/calibration.RangeCensus.
+amax, nan_to_num - no torch, R33) and handed to the shared census record (`core/dtype/calibration.RangeCensus.
 observe_host`), one scalar read per floating output.
 
-Contract: `observe(census, op_uid, result)` — `result` an NBXTensor, a tuple / list of them, or anything else (not
+Contract: `observe(census, op_uid, result)` - `result` an NBXTensor, a tuple / list of them, or anything else (not
 recorded). Complex outputs are measured on their real view; integer, boolean and empty outputs are not recorded.
 """
 from __future__ import annotations

@@ -1,10 +1,10 @@
 """Where the device's allocator keeps the heap of a large freed tensor (`memory.compiled_allocator_retention`: MPS's
-OVERSIZE heaps), the compiled engine gives the heap back when it frees such a tensor — the device synchronised, its
-cache emptied — so what the device holds is the live set the plan priced (Open-Sora-v2's VAE on MPS held 21.2 GB for
+OVERSIZE heaps), the compiled engine gives the heap back when it frees such a tensor - the device synchronised, its
+cache emptied - so what the device holds is the live set the plan priced (Open-Sora-v2's VAE on MPS held 21.2 GB for
 3.8 GB live, the Mac, 2026-10-23). A device whose allocator reuses freed memory (CUDA: null) is never synchronised.
 
-What this test would do if the code were wrong: no release on a large free — red at the call count; a release on a
-small one, or on CUDA — red at the zero counts; a vendor file stating nothing — red if it is not refused by name."""
+What this test would do if the code were wrong: no release on a large free - red at the call count; a release on a
+small one, or on CUDA - red at the zero counts; a vendor file stating nothing - red if it is not refused by name."""
 from __future__ import annotations
 
 import pytest

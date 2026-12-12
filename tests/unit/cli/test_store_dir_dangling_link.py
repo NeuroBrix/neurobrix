@@ -4,7 +4,7 @@ A dangling symlink, a non-directory path, or an unwritable parent at
 `~/.neurobrix/store` must never break module import or store-independent
 commands (`--help`, `--version`), and any command that actually needs the
 store must fail with a single actionable error naming the path, its symlink
-target (when applicable), and the remedy — never an unhandled exception dump.
+target (when applicable), and the remedy - never an unhandled exception dump.
 """
 from __future__ import annotations
 
