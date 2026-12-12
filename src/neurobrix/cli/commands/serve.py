@@ -281,19 +281,9 @@ def kv_runtime_kwargs_from(obj) -> dict:
 
 def accel_runtime_kwargs_from(obj) -> dict:
     from neurobrix.core.state.price import validate_speculative_option, validate_weight_quant_option
-    exec_mode = getattr(obj, "mode", None) or next(
-        (
-            m
-            for attr, m in (
-                ("triton", "triton"),
-                ("triton_sequential", "triton-sequential"),
-                ("compiled", "compiled"),
-                ("sequential", "sequential"),
-            )
-            if getattr(obj, attr, False)
-        ),
-        None,
-    )
+    exec_mode = getattr(obj, "mode", None) or _resolve_serve_mode(obj)
+    if exec_mode == "auto":
+        exec_mode = None
     spec = validate_speculative_option(getattr(obj, "speculative", "none"), execution_mode=exec_mode)
     qw = validate_weight_quant_option(getattr(obj, "quantize_weights", "none"), execution_mode=exec_mode)
     drop = bool(getattr(obj, "drop_original_weights", False))

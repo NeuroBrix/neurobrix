@@ -390,7 +390,7 @@ class TritonSequence(SequenceSteps):
         self._pretranspose_weights = set()
         # Enables quantized linear op dispatch when runtime weight quant is active.
         self.use_quantized_weights = False
-        # Cache for get_op_blocks below — lazy populated on first call, safe
+        # Cache for get_op_blocks below - lazy populated on first call, safe
         # because the compiled op list is immutable after compile().
         self._op_blocks_cache: Optional[Dict[int, Dict[str, Any]]] = None
 
@@ -1828,9 +1828,7 @@ class TritonSequence(SequenceSteps):
             # Wrap with AMP dtype rules (alias-canonical — the AMP sets
             # key on canonical names, aten::multiply behaves as mul).
             from neurobrix.kernels.classification import canonical_aten
-            bare_name = op_type.split("::")[-1] if "::" in op_type else op_type
-            bare_name = canonical_aten(bare_name)
-            func = wrap_compiled_op(self._dtype_engine, self.use_quantized_weights, bare_name, func, op_uid, op_data)
+            func = wrap_compiled_op(self._dtype_engine, self.use_quantized_weights, canonical_aten(op_type.split("::")[-1] if "::" in op_type else op_type), func, op_uid, op_data)
 
         # The graph's recorded K layout for attention ops travels with the
         # call rather than being re-derived from shapes: at seq_len ==
@@ -3311,15 +3309,17 @@ class TritonSequence(SequenceSteps):
             for out_slot in op.output_slots:
                 t = arena[out_slot] if arena else None
                 self._fp_idx += 1
-                type(self)._fp_global = getattr(type(self), "_fp_global", 0) + 1
+                _clsg = type(self)
+                _clsg._fp_global = getattr(_clsg, "_fp_global", 0) + 1
                 tid = self._slot_to_tid.get(out_slot, f"slot::{out_slot}")
                 if t is None or not hasattr(t, "data_ptr"):
-                    recs.append({"i": self._fp_idx, "op_uid": op.op_uid, "op_type": op.op_type, "tid": tid, "sha": "none"})
+                    recs.append({"i": self._fp_idx, "op_uid": op.op_uid,
+                                 "op_type": op.op_type, "tid": tid,
+                                 "sha": "none"})
                     continue
-                nb = triton_tensor_nbytes(t)
                 # The whole tensor unless a cap is asked for by name (core/runtime/fingerprint.py, the one door of
                 # both engines): a prefix named the wrong first differing op for Kokoro (2026-09-20)
-                hb = hashed_span(nb)
+                hb = hashed_span(nb := triton_tensor_nbytes(t))
                 recs.append({
                     "i": self._fp_idx, "op_uid": op.op_uid,
                     "op_type": op.op_type, "tid": tid,

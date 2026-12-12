@@ -175,9 +175,14 @@ class InferenceEngine:
                     f"ZERO FALLBACK: --speculative / --quantize-weights / --drop-original-weights "
                     f"are not supported in mode {self.mode!r}"
                 )
+            if self._drop_original_weights and not hasattr(executor, "drop_original_weights"):
+                raise ValueError(
+                    f"ZERO FALLBACK: --drop-original-weights is not supported in mode {self.mode!r}"
+                )
             executor.speculative = self._speculative
             executor.quantize_weights = self._quantize_weights
-            executor.drop_original_weights = self._drop_original_weights
+            if self._drop_original_weights:
+                executor.drop_original_weights = True
         return executor
 
     def _plan_and_gate_slow(self, hw_profile, input_config):

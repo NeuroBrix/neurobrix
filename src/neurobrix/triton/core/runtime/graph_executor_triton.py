@@ -227,8 +227,8 @@ def _load_weights_triton(self, nbx_path, component, shard_map, only=None):
         # what the component holds from its load to its release, said by the release line (`_cuda_peak_since_load`)
         self._held_window = (device_idx, _nbx_memory.open_window(device_idx))
     _krsc = self._krsc_loader_keys(_only) if only is None else None
-    _qw = str(getattr(self, "quantize_weights", "none") or "none").strip().lower()
-    _mid = self._registry_model_name() if hasattr(self, "_registry_model_name") else nbx_path
+    _qw = str(self.quantize_weights or "none").strip().lower()
+    _mid = self._registry_model_name()
     loaded = load_triton_weights_entry(
         _qw, self.host_held, getattr(self, "_dag", None), _mid, self._consumed_in_loader_space,
         nbx_path, component, device_idx, compute_dtype, shard_map, only, _only, _krsc,

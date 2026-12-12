@@ -6,6 +6,7 @@ import inspect
 import json
 import logging
 import os
+from contextlib import contextmanager
 import shutil
 import time
 from pathlib import Path
@@ -33,12 +34,14 @@ from neurobrix.core.state.price import validate_weight_quant_option
 _log = logging.getLogger("neurobrix.triton.runtime_quant")
 
 _FLOAT_DTYPES = (DType.float16, DType.bfloat16, DType.float32)
-_MAX_CACHE_ENTRIES = 16
-_MAX_CACHE_BYTES = 8 * 1024 * 1024 * 1024
+try:
+    import fcntl as _fcntl
+except ImportError:
+    _fcntl = None
 
 
 def _quant_cache_root() -> Path:
-    return engine_home() / "cache" / "quant"
+    return engine_home() / "cache" / "quant" / "triton"
 
 
 def _default_group_size() -> int:
@@ -46,7 +49,7 @@ def _default_group_size() -> int:
 
 
 def _library_quant_format_tag() -> str:
-    return f"nbxtensor:{getattr(nbxtensor, '__version__', 'unknown')}:pt1"
+    return f"nbxtensor:{nbxtensor.__version__}:pt1"
 
 
 def triton_tensor_nbytes(tensor: Any) -> int:
@@ -151,11 +154,11 @@ def _shard_content_digest(nbx_path: str, component: str, index_tensors: dict, ke
             if shard_path.is_file():
                 st = shard_path.stat()
                 h.update(f"shard:{shard_name}:{st.st_size}:".encode("utf-8"))
+                sh = hashlib.sha256()
                 with shard_path.open("rb") as fh:
-                    h.update(hashlib.sha256(fh.read(65536)).digest())
-                    if st.st_size > 65536:
-                        fh.seek(max(0, st.st_size - 65536))
-                        h.update(hashlib.sha256(fh.read(65536)).digest())
+                    for chunk in iter(lambda: fh.read(4 * 1024 * 1024), b""):
+                        sh.update(chunk)
+                h.update(sh.digest())
                 continue
         h.update(json.dumps(info, sort_keys=True).encode("utf-8"))
     return h.hexdigest()[:16]
@@ -209,34 +212,60 @@ def _fingerprint_from_index(
     return h.hexdigest()[:24]
 
 
+@contextmanager
+def _quant_cache_lock(cache_root: Path, *, exclusive: bool):
+    cache_root.mkdir(parents=True, exist_ok=True)
+    lock_path = cache_root / ".triton_quant_cache.lock"
+    with lock_path.open("a+", encoding="utf-8") as fh:
+        if _fcntl is not None:
+            _fcntl.flock(fh.fileno(), _fcntl.LOCK_EX if exclusive else _fcntl.LOCK_SH)
+        try:
+            yield
+        finally:
+            if _fcntl is not None:
+                _fcntl.flock(fh.fileno(), _fcntl.LOCK_UN)
+
+
+def _configured_cache_limits(
+    max_entries: Optional[int], max_bytes: Optional[int]
+) -> Tuple[Optional[int], Optional[int]]:
+    if max_entries is None and "NBX_QUANT_CACHE_MAX_ENTRIES" in os.environ:
+        max_entries = int(os.environ["NBX_QUANT_CACHE_MAX_ENTRIES"])
+    if max_bytes is None and "NBX_QUANT_CACHE_MAX_BYTES" in os.environ:
+        max_bytes = int(os.environ["NBX_QUANT_CACHE_MAX_BYTES"])
+    return max_entries, max_bytes
+
+
 def _evict_quant_cache(
     cache_root: Path,
     *,
     keep_dir: Optional[Path] = None,
-    max_entries: int = _MAX_CACHE_ENTRIES,
-    max_bytes: int = _MAX_CACHE_BYTES,
+    max_entries: Optional[int] = None,
+    max_bytes: Optional[int] = None,
 ) -> None:
-    if not cache_root.is_dir():
+    max_entries, max_bytes = _configured_cache_limits(max_entries, max_bytes)
+    if (max_entries is None and max_bytes is None) or not cache_root.is_dir():
         return
-    dirs = [d for d in cache_root.iterdir() if d.is_dir()]
-    if len(dirs) <= max_entries and max_bytes <= 0:
-        return
-    sized = []
-    total_bytes = 0
-    for d in dirs:
-        d_bytes = sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
-        total_bytes += d_bytes
-        sized.append((d.stat().st_mtime, d, d_bytes))
-    sized.sort(key=lambda item: item[0])
-    remaining = len(sized)
-    for _mtime, d, d_bytes in sized:
-        if remaining <= max_entries and total_bytes <= max_bytes:
-            break
-        if keep_dir is not None and d.resolve() == keep_dir.resolve():
-            continue
-        shutil.rmtree(d, ignore_errors=True)
-        remaining -= 1
-        total_bytes -= d_bytes
+    with _quant_cache_lock(cache_root, exclusive=True):
+        dirs = [d for d in cache_root.iterdir() if d.is_dir()]
+        sized = []
+        total_bytes = 0
+        for d in dirs:
+            d_bytes = sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
+            total_bytes += d_bytes
+            sized.append((d.stat().st_mtime, d, d_bytes))
+        sized.sort(key=lambda item: item[0])
+        remaining = len(sized)
+        for _mtime, d, d_bytes in sized:
+            entries_ok = max_entries is None or remaining <= max_entries
+            bytes_ok = max_bytes is None or total_bytes <= max_bytes
+            if entries_ok and bytes_ok:
+                break
+            if keep_dir is not None and d.resolve() == keep_dir.resolve():
+                continue
+            shutil.rmtree(d)
+            remaining -= 1
+            total_bytes -= d_bytes
 
 
 def _write_nbxq1_manifest(
@@ -306,18 +335,19 @@ def _try_warm_nbxq1_load(
     t0: float,
     shard_map: Optional[Dict[str, str]] = None,
 ) -> Optional[Tuple[Dict[str, Any], int, float]]:
-    cached_index, saved_bytes = _read_cached_index(root, norm_mode, group_size)
-    if not cached_index or not all((root / rel).is_file() for rel in cached_index.values()):
-        return None
-    out_weights: Dict[str, Any] = {
-        k: load_quantized_weight(root / rel, device=dev_str) for k, rel in cached_index.items()
-    }
-    remaining = set(only_quant) - set(cached_index.keys())
-    if remaining:
-        out_weights.update(
-            load_fn(nbx_path, component, device_idx, compute_dtype, shard_map=shard_map, only=remaining, krsc=krsc)
-        )
-    os.utime(root, None)
+    with _quant_cache_lock(root.parent, exclusive=False):
+        cached_index, saved_bytes = _read_cached_index(root, norm_mode, group_size)
+        if not cached_index or not all((root / rel).is_file() for rel in cached_index.values()):
+            return None
+        out_weights: Dict[str, Any] = {
+            k: load_quantized_weight(root / rel, device=dev_str) for k, rel in cached_index.items()
+        }
+        remaining = set(only_quant) - set(cached_index.keys())
+        if remaining:
+            out_weights.update(
+                load_fn(nbx_path, component, device_idx, compute_dtype, shard_map=shard_map, only=remaining, krsc=krsc)
+            )
+        os.utime(root, None)
     _log.info(
         f"[RuntimeQuant] active: mode={norm_mode} quantized_tensors={len(cached_index)} "
         f"cache_hits={len(cached_index)} saved_mb={saved_bytes / (1024 * 1024):.1f} "
@@ -347,76 +377,6 @@ def _quantize_entry_to_cache(
         del qw
         qw = load_quantized_weight(nbxq_path, device=dev_str)
     return qw, max(0, orig_bytes - triton_tensor_nbytes(qw)), qt
-
-
-def quantize_loaded_linear_weights_triton(
-    loaded_weights: Dict[str, Any],
-    dag: Optional[dict],
-    mode: str,
-    *,
-    device: str,
-    model_name: str = "",
-    component: str = "",
-    compute_dtype: Any = DType.float16,
-    group_size: Optional[int] = None,
-    cache_dir: Optional[Path] = None,
-) -> Tuple[Dict[str, Any], int, float]:
-    """Quantize eligible 2D linear weights via `nbxtensor` public API with persistent NBXQ1 caching."""
-    t0 = time.perf_counter()
-    norm_mode = validate_weight_quant_option(mode, execution_mode="triton")
-    if norm_mode == "none":
-        return loaded_weights, 0, 0.0
-    parse_weight_quant_mode(norm_mode)
-    gs = _default_group_size() if group_size is None else int(group_size)
-    compute_dtype_name = parse_dtype(compute_dtype).name
-
-    dag_obj = _require_dag(dag, norm_mode)
-    linear_tids = collect_linear_weight_ids(dag_obj)
-    eligible = {
-        k: v for k, v in loaded_weights.items()
-        if k in linear_tids and _is_eligible_linear(v, norm_mode, gs)
-    }
-    if not eligible:
-        return loaded_weights, 0, 0.0
-
-    fp = _quant_fingerprint(model_name, component, norm_mode, gs, compute_dtype_name, eligible)
-    root = Path(cache_dir) if cache_dir is not None else (_quant_cache_root() / fp)
-    root.mkdir(parents=True, exist_ok=True)
-    cached_index, _ = _read_cached_index(root, norm_mode, gs)
-
-    out_weights = dict(loaded_weights)
-    new_index: Dict[str, str] = dict(cached_index)
-    n_quant, cache_hits, saved_bytes, quant_time_s = 0, 0, 0, 0.0
-
-    for idx, k in enumerate(sorted(eligible.keys())):
-        orig = eligible[k]
-        rel = cached_index.get(k)
-        nbxq_path = (root / rel) if rel else (root / f"w_{idx:05d}.nbxq1")
-        qw: Optional[QuantizedWeight] = None
-        if rel and nbxq_path.is_file():
-            qw = load_quantized_weight(nbxq_path, device=device)
-            cache_hits += 1
-        if qw is None:
-            qw, saved, qt = _quantize_entry_to_cache(orig, nbxq_path, norm_mode, gs, device)
-            quant_time_s += qt
-            new_index[k] = nbxq_path.name
-        else:
-            saved = max(0, triton_tensor_nbytes(orig) - triton_tensor_nbytes(qw))
-        out_weights[k] = qw
-        n_quant += 1
-        saved_bytes += saved
-
-    if cache_hits < n_quant:
-        _write_nbxq1_manifest(root, norm_mode, gs, compute_dtype_name, model_name, component, n_quant, saved_bytes, new_index)
-        if cache_dir is None:
-            _evict_quant_cache(_quant_cache_root(), keep_dir=root)
-
-    _log.info(
-        f"[RuntimeQuant] active: mode={norm_mode} quantized_tensors={n_quant} "
-        f"cache_hits={cache_hits} saved_mb={saved_bytes / (1024 * 1024):.1f} "
-        f"quant_time_s={quant_time_s:.3f} load_s={time.perf_counter() - t0:.3f}"
-    )
-    return out_weights, n_quant, quant_time_s
 
 
 def _partition_cpu_loaded(

@@ -243,13 +243,8 @@ class GraphExecutor:
     decoded_constants: Optional[Dict[str, Any]] = None
 
     def __init__(
-        self,
-        family: str,
-        vendor: str,
-        arch: str,
-        device: str,
-        dtype: str = "float32",
-        mode: str = "compiled",
+        self, family: str, vendor: str, arch: str, device: str,
+        dtype: str = "float32", mode: str = "compiled",
     ):
         """
         Initialize GraphExecutor.
@@ -302,6 +297,7 @@ class GraphExecutor:
         # Used by registry-driven flag init (activations_fp16_safe etc.)
         # to resolve model_name = Path(cache_path).name.
         self._cache_path: Optional[str] = None
+        self.quantize_weights: str = "none"
 
         # Symbolic shape resolver
         self._shape_resolver = None
