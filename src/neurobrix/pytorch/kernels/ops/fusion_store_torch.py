@@ -10,22 +10,27 @@ import torch.nn.functional as F
 from neurobrix.pytorch.core.dtype.engine import rms_norm_fp32
 
 
+def _mul_after_act(act: torch.Tensor, up: torch.Tensor) -> torch.Tensor:
+    """Multiply a fresh activation buffer by ``up`` with operand-aware promotion and broadcast safety."""
+    if act.dtype != up.dtype:
+        dt = torch.result_type(act, up)
+        if act.dtype != dt:
+            act = act.to(dt)
+        if up.dtype != dt:
+            up = up.to(dt)
+    if act.shape == up.shape or torch.broadcast_shapes(act.shape, up.shape) == act.shape:
+        return act.mul_(up)
+    return act * up
+
+
 def fused_swiglu(gate: torch.Tensor, up: torch.Tensor) -> torch.Tensor:
-    """Fused SwiGLU activation: ``silu(gate) * up`` with in-place multiply on the fresh activation buffer."""
-    if gate.dtype != up.dtype:
-        dt = torch.promote_types(gate.dtype, up.dtype)
-        gate = gate.to(dt)
-        up = up.to(dt)
-    return F.silu(gate).mul_(up)
+    """Fused SwiGLU activation: ``silu(gate) * up`` with safe in-place multiply on the fresh activation buffer."""
+    return _mul_after_act(F.silu(gate), up)
 
 
 def fused_geglu(gate: torch.Tensor, up: torch.Tensor, approximate: str = "none") -> torch.Tensor:
-    """Fused GeGLU activation: ``gelu(gate, approximate=...) * up`` with in-place multiply."""
-    if gate.dtype != up.dtype:
-        dt = torch.promote_types(gate.dtype, up.dtype)
-        gate = gate.to(dt)
-        up = up.to(dt)
-    return F.gelu(gate, approximate=approximate).mul_(up)
+    """Fused GeGLU activation: ``gelu(gate, approximate=...) * up`` with safe in-place multiply."""
+    return _mul_after_act(F.gelu(gate, approximate=approximate), up)
 
 
 def fused_residual_rms_norm(
@@ -124,6 +129,24 @@ def _build_consumer_maps(
     return consumer_count, first_consumer_pos
 
 
+def _is_mutating_op(op_type: str) -> bool:
+    base = op_type.split("::", 1)[-1].split(".", 1)[0]
+    return base.endswith("_")
+
+
+def _has_intervening_mutation(
+    execution_order: List[str],
+    ops_metadata: Dict[str, Any],
+    pos: int,
+    c_pos: int,
+) -> bool:
+    for mid_pos in range(pos + 1, c_pos):
+        mid_op = ops_metadata.get(execution_order[mid_pos])
+        if mid_op and _is_mutating_op(mid_op.get("op_type", "")):
+            return True
+    return False
+
+
 def apply_pytorch_fusion_store(
     dag: Dict[str, Any],
     tensors: Dict[str, Any],
@@ -131,11 +154,14 @@ def apply_pytorch_fusion_store(
     execution_order: List[str],
     graph_output_ids: Set[str],
     fp32_op_uids: FrozenSet[str] = frozenset(),
+    excluded_op_uids: FrozenSet[str] = frozenset(),
+    excluded_op_types: FrozenSet[str] = frozenset(),
 ) -> Dict[str, int]:
     """Rewrite redundant norm fp32 casts, SwiGLU, GeGLU, and residual+RMSNorm chains in place."""
     counts = {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
     if os.environ.get("NBX_DISABLE_FUSION") == "1" or not execution_order:
         return counts
+    blocked_uids = fp32_op_uids | excluded_op_uids
 
     protected: Set[str] = set(graph_output_ids)
     for tid, tmeta in tensors.items():
@@ -148,10 +174,10 @@ def apply_pytorch_fusion_store(
     # Step A: Elide single-consumer fp32 aten::_to_copy casts feeding custom::rms_norm so
     # rms_norm_fp32 hits native F.rms_norm and aten::add -> custom::rms_norm is exposed.
     for pos, uid in enumerate(execution_order):
-        if uid in fp32_op_uids:
+        if uid in blocked_uids:
             continue
         op_data = ops_metadata.get(uid)
-        if not op_data or not _is_pure_fp32_cast(op_data):
+        if not op_data or op_data.get("op_type", "") in excluded_op_types or not _is_pure_fp32_cast(op_data):
             continue
         src_tid = op_data["input_tensor_ids"][0]
         out_tid = op_data["output_tensor_ids"][0]
@@ -163,10 +189,14 @@ def apply_pytorch_fusion_store(
         if c_pos is None or c_pos <= pos:
             continue
         c_uid = execution_order[c_pos]
-        if c_uid in fp32_op_uids:
+        if c_uid in blocked_uids:
             continue
         c_op = ops_metadata.get(c_uid)
         if not c_op or c_op.get("op_type") not in ("custom::rms_norm", "rms_norm"):
+            continue
+        if c_op.get("op_type", "") in excluded_op_types:
+            continue
+        if _has_intervening_mutation(execution_order, ops_metadata, pos, c_pos):
             continue
         c_in = c_op.get("input_tensor_ids") or ()
         if len(c_in) != 2 or c_in[0] != out_tid:
@@ -188,12 +218,14 @@ def apply_pytorch_fusion_store(
 
     # Pass 1: SwiGLU / GeGLU (silu/gelu -> mul) and residual_rms_norm (add -> custom::rms_norm)
     for pos, uid in enumerate(execution_order):
-        if uid in drop_uids or uid in fp32_op_uids:
+        if uid in drop_uids or uid in blocked_uids:
             continue
         op_data = ops_metadata.get(uid)
         if not op_data:
             continue
         op_type = op_data.get("op_type", "")
+        if op_type in excluded_op_types:
+            continue
         in_tids = op_data.get("input_tensor_ids") or ()
         out_tids = op_data.get("output_tensor_ids") or ()
         if len(out_tids) != 1:
@@ -209,10 +241,12 @@ def apply_pytorch_fusion_store(
             if c_pos is None or c_pos <= pos:
                 continue
             c_uid = execution_order[c_pos]
-            if c_uid in drop_uids or c_uid in fp32_op_uids:
+            if c_uid in drop_uids or c_uid in blocked_uids:
                 continue
             c_op = ops_metadata.get(c_uid)
-            if not c_op or c_op.get("op_type") != "aten::mul":
+            if not c_op or c_op.get("op_type") != "aten::mul" or "aten::mul" in excluded_op_types:
+                continue
+            if _has_intervening_mutation(execution_order, ops_metadata, pos, c_pos):
                 continue
             c_in = c_op.get("input_tensor_ids") or ()
             if len(c_in) != 2 or not (_is_tensor_tid(c_in[0], tensors) and _is_tensor_tid(c_in[1], tensors)):
@@ -248,10 +282,14 @@ def apply_pytorch_fusion_store(
             if c_pos is None or c_pos <= pos:
                 continue
             c_uid = execution_order[c_pos]
-            if c_uid in drop_uids or c_uid in fp32_op_uids:
+            if c_uid in drop_uids or c_uid in blocked_uids:
                 continue
             c_op = ops_metadata.get(c_uid)
             if not c_op or c_op.get("op_type") not in ("custom::rms_norm", "rms_norm"):
+                continue
+            if c_op.get("op_type", "") in excluded_op_types:
+                continue
+            if _has_intervening_mutation(execution_order, ops_metadata, pos, c_pos):
                 continue
             c_in = c_op.get("input_tensor_ids") or ()
             c_out = c_op.get("output_tensor_ids") or ()

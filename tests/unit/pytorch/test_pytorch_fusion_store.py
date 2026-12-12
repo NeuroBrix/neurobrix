@@ -6,7 +6,12 @@ import torch
 
 from neurobrix.pytorch.core.dtype.engine import rms_norm_fp32
 from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
-from neurobrix.pytorch.kernels.ops.fusion_store_torch import apply_pytorch_fusion_store
+import torch.nn.functional as F
+from neurobrix.pytorch.kernels.ops.fusion_store_torch import (
+    apply_pytorch_fusion_store,
+    fused_geglu,
+    fused_swiglu,
+)
 
 
 def _make_base_dag(ops, execution_order, tensors, input_ids, output_ids):
@@ -276,3 +281,90 @@ def test_compiled_sequence_norm_cast_elision_and_residual_rms_norm(monkeypatch):
     dag_dev["ops"]["op_cast"]["attributes"]["kwargs"]["device"] = "cuda:0"
     c_dev = apply_pytorch_fusion_store(dag_dev, dag_dev["tensors"], dag_dev["ops"], dag_dev["execution_order"], {"y"})
     assert c_dev["norm_cast"] == 0
+def test_rms_norm_fp32_non_contiguous():
+    torch.manual_seed(0)
+    base = torch.randn(8, 4, dtype=torch.float32)
+    x_nc = base.t()  # non-contiguous (4, 8)
+    w = torch.randn(8, dtype=torch.float32)
+    assert not x_nc.is_contiguous()
+    got = rms_norm_fp32(x_nc, w, 1e-6)
+    ref = F.rms_norm(x_nc.contiguous(), (8,), w, 1e-6)
+    torch.testing.assert_close(got, ref, rtol=1e-5, atol=1e-5)
+
+
+def test_fused_glu_broadcast_and_scalar_promotion():
+    torch.manual_seed(0)
+    # 1. Broadcasting where up expands gate (1, 4) * (2, 4) and reverse (2, 4) * (1, 4)
+    gate_small = torch.randn(1, 4, dtype=torch.float16)
+    up_big = torch.randn(2, 4, dtype=torch.float16)
+    torch.testing.assert_close(fused_swiglu(gate_small, up_big), F.silu(gate_small) * up_big)
+    torch.testing.assert_close(fused_geglu(gate_small, up_big, "tanh"), F.gelu(gate_small, approximate="tanh") * up_big)
+    torch.testing.assert_close(fused_swiglu(up_big, gate_small), F.silu(up_big) * gate_small)
+
+    # 2. 0-D scalar fp32 up with fp16 gate preserves fp16 via torch.result_type
+    scalar_up = torch.tensor(2.0, dtype=torch.float32)
+    out_scalar = fused_swiglu(up_big, scalar_up)
+    assert out_scalar.dtype == (F.silu(up_big) * scalar_up).dtype
+    torch.testing.assert_close(out_scalar, F.silu(up_big) * scalar_up)
+
+    # 3. Non-scalar mixed-dtype activation-before-promotion matches unfused F.silu(gate) * up
+    up_fp32 = torch.randn(2, 4, dtype=torch.float32)
+    out_mixed = fused_swiglu(up_big, up_fp32)
+    ref_mixed = F.silu(up_big) * up_fp32
+    assert out_mixed.dtype == ref_mixed.dtype
+    torch.testing.assert_close(out_mixed, ref_mixed)
+
+
+def test_fusion_store_respects_interceptors_and_intervening_mutation():
+    base_dag = _make_base_dag(
+        ops={
+            "op_silu": {
+                "op_type": "aten::silu",
+                "input_tensor_ids": ["g"],
+                "output_tensor_ids": ["s"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "g"}]},
+            },
+            "op_mul": {
+                "op_type": "aten::mul",
+                "input_tensor_ids": ["s", "u"],
+                "output_tensor_ids": ["y"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "s"}, {"type": "tensor", "tensor_id": "u"}]},
+            },
+        },
+        execution_order=["op_silu", "op_mul"],
+        tensors={
+            "g": {"shape": [2, 4], "dtype": "float16", "is_input": True},
+            "u": {"shape": [2, 4], "dtype": "float16", "is_input": True},
+            "s": {"shape": [2, 4], "dtype": "float16"},
+            "y": {"shape": [2, 4], "dtype": "float16", "is_output": True},
+        },
+        input_ids=["g", "u"],
+        output_ids=["y"],
+    )
+
+    d_uid = copy.deepcopy(base_dag)
+    c_uid = apply_pytorch_fusion_store(
+        d_uid, d_uid["tensors"], d_uid["ops"], d_uid["execution_order"], {"y"},
+        excluded_op_uids=frozenset({"op_mul"}),
+    )
+    assert c_uid["swiglu"] == 0
+
+    d_type = copy.deepcopy(base_dag)
+    c_type = apply_pytorch_fusion_store(
+        d_type, d_type["tensors"], d_type["ops"], d_type["execution_order"], {"y"},
+        excluded_op_types=frozenset({"aten::silu"}),
+    )
+    assert c_type["swiglu"] == 0
+
+    d_mut = copy.deepcopy(base_dag)
+    d_mut["ops"]["op_mut"] = {
+        "op_type": "aten::copy_",
+        "input_tensor_ids": ["u", "g"],
+        "output_tensor_ids": ["u"],
+        "attributes": {"args": [{"type": "tensor", "tensor_id": "u"}, {"type": "tensor", "tensor_id": "g"}]},
+    }
+    d_mut["execution_order"] = ["op_silu", "op_mut", "op_mul"]
+    c_mut = apply_pytorch_fusion_store(
+        d_mut, d_mut["tensors"], d_mut["ops"], d_mut["execution_order"], {"y"},
+    )
+    assert c_mut["swiglu"] == 0

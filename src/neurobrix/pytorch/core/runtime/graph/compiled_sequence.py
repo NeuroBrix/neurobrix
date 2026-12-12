@@ -648,13 +648,16 @@ class CompiledSequence(SequenceSteps):
 
         # Phase -0.35: PyTorch Kernel Fusion Store (SwiGLU, GeGLU, residual+RMSNorm)
         from neurobrix.pytorch.kernels.ops.fusion_store_torch import apply_pytorch_fusion_store
+        _fp32_uids = frozenset(getattr(self.op_resolver.dtype_engine, "fp32_op_uids", ()) or ())
         _f_counts = apply_pytorch_fusion_store(
             self.dag,
             tensors,
             ops_metadata,
             execution_order,
             set(self.dag.get("output_tensor_ids") or ()),
-            fp32_op_uids=frozenset(getattr(self, "_fp32_op_uids", None) or ()),
+            fp32_op_uids=_fp32_uids,
+            excluded_op_uids=frozenset(self._op_uid_interceptors),
+            excluded_op_types=frozenset(self._op_interceptors),
         )
         if any(_f_counts.values()):
             _log.debug(f"[FusionStore:pytorch] {_f_counts}")

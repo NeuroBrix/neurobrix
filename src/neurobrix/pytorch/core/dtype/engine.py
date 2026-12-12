@@ -49,7 +49,11 @@ def rms_norm_fp32(x: torch.Tensor, weight: torch.Tensor, eps: float = 1e-6) -> t
     (skip the upcast on bf16, whose exponent range equals fp32's) is a future
     refinement, not a behaviour change here.
     """
-    if x.dtype == weight.dtype and hasattr(torch.nn.functional, "rms_norm"):
+    if (
+        x.dtype == weight.dtype
+        and (x.dtype != torch.float32 or x.is_contiguous())
+        and hasattr(torch.nn.functional, "rms_norm")
+    ):
         return torch.nn.functional.rms_norm(x, (x.shape[-1],), weight, eps)
     x_fp32 = x.to(torch.float32)
     variance = x_fp32.pow(2).mean(-1, keepdim=True)
