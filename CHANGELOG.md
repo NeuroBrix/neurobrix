@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.8.1] - 2026-12-12
 ### Fixed
-- **Phase-overflow demotion on streaming dense components**: fixed a crash in both execution branches when a streaming component has no expert floor, so dense components decline cleanly instead of raising an error.
+- **Dense-component memory plan check**: fixed a crash in both execution branches when a non-streamed dense component without mixture-of-experts layers overflows the card during lazy sequential planning; such components now decline that plan cleanly.
 
 ## [0.8.0] - 2026-12-11
 ### Added
