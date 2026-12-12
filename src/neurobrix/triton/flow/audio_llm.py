@@ -272,6 +272,8 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
     def _embed_ids(self, ids: List[int], embed_weight: Tensor,
                    dtype: DType) -> Tensor:
         """F.embedding(ids, embed_weight) → Tensor [1, len(ids), H]."""
+        if hasattr(embed_weight, "stream_ids"):
+            return embed_weight.stream_ids(ids).to(dtype)
         idx = Tensor.from_numpy(
             np.array([ids], dtype=np.int64))
         emb = nbxtensor.nn.functional.embedding(idx, embed_weight)
@@ -311,7 +313,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             return last_hidden
 
         if logits_source == "embed_weight_tied" and embed_weight is not None:
-            return _proj(embed_weight)
+            return embed_weight.stream_logits(last_hidden) if hasattr(embed_weight, "stream_logits") else _proj(embed_weight)
 
         return last_hidden
 

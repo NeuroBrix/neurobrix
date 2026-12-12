@@ -1830,6 +1830,12 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             for _key, tensor in (executor._weights or {}).items():
                 if tensor is not None and tensor.ndim == 2:
                     return _proj(tensor)
+            ds_specs = getattr(executor, "disk_stream_specs", None)
+            ds_strat = getattr(executor, "disk_stream_strategy", None)
+            if ds_specs and ds_strat is not None:
+                B, S, H = last_hidden.shape
+                out = ds_strat.run_disk_stream_tensors(head_name, {"input": last_hidden.reshape(B * S, H)}, device=getattr(executor, "device", "cpu"), compute_dtype=getattr(executor, "dtype", None))
+                return next(iter(out.values())).to(last_hidden.dtype).reshape(B, S, -1)
             # ZERO FALLBACK: the flow names this head as the logits' source; a head executor that
             # holds no 2-D weight is a load defect, not a tied model. Falling through to the token
             # embedding decoded garbage with GLM-4.1V and MiniCPM-o streamed (2026-10-08: the head's
@@ -1839,7 +1845,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 f"'{head_name}' holds no 2-D weight (held: {sorted(executor._weights or {})}); "
                 f"projecting with the token embedding instead would decode another model's logits.")
         if embed_weight is not None:
-            return _proj(embed_weight)
+            return embed_weight.stream_logits(last_hidden) if hasattr(embed_weight, "stream_logits") else _proj(embed_weight)
         raise RuntimeError(
             "ZERO FALLBACK: no lm_head weight and no embed weight — "
             "cannot project hidden states to logits.")

@@ -207,17 +207,19 @@ def solver_host_ram_ledger(
     layer_stream_host_held: Optional[Mapping[str, Any]] = None,
     stream_partitions: Optional[Mapping[str, Any]] = None,
     stream_graphs: Optional[Mapping[str, Any]] = None,
+    disk_stream_tensors: Optional[Mapping[str, Any]] = None,
 ) -> HostRamLedger:
     """Compute the plan-wide host-RAM ledger for candidate allocations or a settled `ExecutionPlan`: a
     `layer_streaming` plan's streamed pieces held in host RAM (`layer_stream_host_held`) and the constants they keep
     decoded (`decoded_constants_mb` over `stream_partitions`, on the graphs they were cut on: `stream_graphs`) beside
     the components' holders."""
+    from neurobrix.triton.disk_stream_specs import disk_stream_saved_mb as _disk_stream_saved_mb, subtract_disk_stream_saved_mb as _subtract_saved_mb
     per_comp = {
-        name: discrete_entry_host_mb(
+        name: _subtract_saved_mb(discrete_entry_host_mb(
             allocations, comp_mem, devices, profile, container, strategy, name, alloc,
             ops=ops, topologies=topologies, mode=mode,
             component_dtypes=component_dtypes, target_dtype=target_dtype,
-        )
+        ), _disk_stream_saved_mb(container, name, disk_stream_tensors) if strategy == "layer_streaming" else 0.0, name)
         for name, alloc in allocations.items()
         if name in comp_mem
     }
@@ -300,6 +302,7 @@ def settle_candidate_host_budget(
         strategy=plan.strategy,
         single_component_only=(plan.strategy == "cpu_streaming"),
         layer_stream_host_held=getattr(plan, "layer_stream_host_held", None),
+        disk_stream_tensors=getattr(plan, "disk_stream_tensors", None),
     )
     if not ledger.fits:
         return _decline(f"settled host RAM {ledger.total_mb:.0f} MB exceeds host budget {ledger.budget_mb:.0f} MB")

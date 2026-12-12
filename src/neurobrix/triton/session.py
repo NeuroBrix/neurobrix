@@ -127,10 +127,7 @@ class TritonLMSession:
 
         # Build inputs
         if self.uses_embeds:
-            embed_weight = self.executor.get_embed_tokens()
-            if embed_weight is None:
-                raise RuntimeError("Graph expects inputs_embeds but no embedding weight found.")
-            inputs_embeds = _nt_F.embedding(input_ids, embed_weight)
+            inputs_embeds = self._embed_from_ids(input_ids)
             run_inputs = {"inputs_embeds": inputs_embeds}
             if "position_ids" in self.graph_inputs:
                 run_inputs["position_ids"] = position_ids
@@ -236,10 +233,7 @@ class TritonLMSession:
             input_ids = Tensor.from_numpy(np.asarray([chunk_ids], dtype=np.int64))
             position_ids = Tensor.from_numpy(self._lift_positions(np.asarray([pos], dtype=np.int64)))
             if self.uses_embeds:
-                embed_weight = self.executor.get_embed_tokens()
-                if embed_weight is None:
-                    raise RuntimeError("Graph expects inputs_embeds but no embedding weight found.")
-                run_inputs = {"inputs_embeds": _nt_F.embedding(input_ids, embed_weight)}
+                run_inputs = {"inputs_embeds": self._embed_from_ids(input_ids)}
                 if "position_ids" in self.graph_inputs:
                     run_inputs["position_ids"] = position_ids
             elif "position_ids" in self.graph_inputs:
@@ -443,11 +437,20 @@ class TritonLMSession:
         return None
 
     def _embed_from_ids(self, input_ids: Tensor) -> Tensor:
-        """Lookup embedding for token IDs."""
+        """Lookup embedding for token IDs (or stream rows from disk when planned)."""
+        specs = getattr(self.executor, "disk_stream_specs", None)
+        strat = getattr(self.executor, "disk_stream_strategy", None)
+        if specs and strat is not None:
+            streamed = strat.run_disk_stream_embed(
+                specs, input_ids, device=getattr(self.executor, "device", "cpu"),
+                compute_dtype=getattr(self.executor, "dtype", None),
+            )
+            if streamed is not None:
+                return streamed
         embed_weight = self.executor.get_embed_tokens()
-        if embed_weight is None:
-            raise RuntimeError("No embedding weight found for embed lookup.")
-        return _nt_F.embedding(input_ids, embed_weight)
+        if embed_weight is not None:
+            return _nt_F.embedding(input_ids, embed_weight)
+        raise RuntimeError("No embedding weight found for embed lookup.")
 
     # ── decode branches (two contexts on one LM, see kv_cache.KVBranch) ──
     def branch_state(self):
