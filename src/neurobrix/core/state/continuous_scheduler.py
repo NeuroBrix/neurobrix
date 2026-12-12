@@ -4,12 +4,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-from neurobrix.pytorch.core.flow.chunked_prefill import (
+from neurobrix.core.state.chunked_prefill import (
     ChunkedPrefillPlanner,
     PrefillDecodeRequest,
     SchedulerStep,
 )
-from neurobrix.pytorch.core.flow.radix_prefix_cache import RadixNode, RadixPrefixCache
+from neurobrix.core.state.radix_prefix_cache import RadixNode, RadixPrefixCache
 
 
 @dataclass
@@ -19,7 +19,7 @@ class QueuedRequest:
     request_id: str
     prompt_tokens: Sequence[int]
     max_new_tokens: int = 16
-    eos_token_id: int = 2
+    eos_token_id: Optional[int] = None
     priority: int = 0
     arrival_order: int = 0
     generated_tokens: int = 0
@@ -88,7 +88,7 @@ class ContinuousBatchScheduler:
         request_id: str,
         prompt_ids: Sequence[int],
         *,
-        eos_token_id: int = 2,
+        eos_token_id: Optional[int] = None,
         priority: int = 0,
         max_new_tokens: int = 16,
     ) -> QueuedRequest:
@@ -101,7 +101,7 @@ class ContinuousBatchScheduler:
             request_id=str(request_id),
             prompt_tokens=tuple(int(t) for t in prompt_ids),
             max_new_tokens=int(max_new_tokens),
-            eos_token_id=int(eos_token_id),
+            eos_token_id=(int(eos_token_id) if eos_token_id is not None else None),
             priority=int(priority),
             arrival_order=self._seq,
         )
@@ -197,7 +197,7 @@ class ContinuousBatchScheduler:
         if req is None:
             return
         req.generated_tokens += 1
-        if token_id is not None and int(token_id) == req.eos_token_id:
+        if token_id is not None and req.eos_token_id is not None and int(token_id) == req.eos_token_id:
             req.hit_eos = True
         if req.is_finished:
             del self._running[rid]

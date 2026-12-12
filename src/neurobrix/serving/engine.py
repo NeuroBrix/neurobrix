@@ -133,7 +133,9 @@ class InferenceEngine:
         if self.ssd_stream_budget_mb < 0:
             raise ValueError(f"--ssd-stream-budget-mb must be >= 0, got {self.ssd_stream_budget_mb}")
         _branch_door.choose(mode)               # the daemon runs one branch: common code asks the door for its side
-        self._kv_runtime = self._init_kv_runtime(mode, kv_quant, hicache_l2_mb, hicache_l3_dir, chunked_prefill_tokens)
+        from neurobrix.core.state.price import validate_kv_runtime_options
+        self._kv_opts = validate_kv_runtime_options(kv_quant=kv_quant, hicache_l2_mb=hicache_l2_mb, hicache_l3_dir=hicache_l3_dir, chunked_prefill_tokens=chunked_prefill_tokens)
+        self._kv_runtime = None
 
         self._pkg = None           # RuntimePackage (immutable)
         self._plan = None          # ExecutionPlan (immutable)
@@ -157,35 +159,18 @@ class InferenceEngine:
         self._prewarm_deferred = False
 
 
-    @staticmethod
-    def _init_kv_runtime(mode: str, kv_quant: str, hicache_l2_mb: int,
-                         hicache_l3_dir: Optional[str], chunked_prefill_tokens: int):
-        active = (
-            str(kv_quant or "none").strip().lower() != "none"
-            or int(hicache_l2_mb or 0) != 0
-            or bool(hicache_l3_dir)
-            or int(chunked_prefill_tokens or 0) != 0
-        )
-        if not active:
-            return None
-        try:
-            ServingKVConfig, ServingKVRuntime = _branch_door.names(
-                "core.flow", "serving_kv_runtime", "ServingKVConfig", "ServingKVRuntime"
-            )
-        except Exception as exc:
-            raise ValueError(f"KV runtime flags are not supported by mode {mode!r} on this branch yet") from exc
-        cfg = ServingKVConfig(
-            kv_quant=kv_quant,
-            hicache_l2_mb=hicache_l2_mb,
-            hicache_l3_dir=hicache_l3_dir,
-            chunked_prefill_tokens=chunked_prefill_tokens,
-        )
-        return ServingKVRuntime(cfg)
-
     def _build_serving_executor(self, RuntimeExecutor):
+        from neurobrix.core.state.radix_prefix_cache import RadixPrefixCache
+        from neurobrix.core.state.continuous_scheduler import ContinuousBatchScheduler
         executor = RuntimeExecutor(self._pkg, self._plan, mode=self.mode, keep_host_tier=True)
-        if self._kv_runtime is not None:
-            executor.serving_kv_runtime = self._kv_runtime
+        executor.kv_quant = self._kv_opts["kv_quant"]
+        executor.chunked_prefill_tokens = self._kv_opts["chunked_prefill_tokens"]
+        kv_plan = getattr(self._plan, "kv_cache_plan", None)
+        if kv_plan is not None:
+            max_ctx = max(1, int(getattr(kv_plan, "max_cache_len", 2048) or 2048))
+            chunk_toks = max(1, int(self._kv_opts["chunked_prefill_tokens"] or getattr(kv_plan, "prefill_chunk", 256) or 256))
+            self._radix_cache = RadixPrefixCache(max_tokens=max_ctx)
+            self._batch_scheduler = ContinuousBatchScheduler(chunk_toks, max_ctx, radix_cache=self._radix_cache)
         return executor
 
     def _plan_and_gate_slow(self, hw_profile, input_config):
@@ -358,7 +343,7 @@ class InferenceEngine:
         self._growth = growth_baseline(self.mode, hw_profile)        # read before the executor exists, as `run` does
         self._executor = self._build_serving_executor(RuntimeExecutor)
         from neurobrix.core.state.kv_tier import kv_tier_for
-        self._executor.kv_tier, tier_note = kv_tier_for(self._plan, hw_profile, backend=_branch_door.module("kv_host_tier"))
+        self._executor.kv_tier, tier_note = kv_tier_for(self._plan, hw_profile, backend=_branch_door.module("kv_host_tier"), hicache_l2_mb=self._kv_opts["hicache_l2_mb"] or None, hicache_l3_dir=self._kv_opts["hicache_l3_dir"])
         _log.debug(f"[NeuroBrix] {tier_note}")
         if getattr(self._plan, "kv_cache_plan", None) is not None:
             reach, source = self.session_reach()
@@ -556,15 +541,10 @@ class InferenceEngine:
         device_sync(self._device)
         _phase_mark("engine.execute.begin")
 
-        _kv_req_id = f"req-{id(inputs)}"
-        if self._kv_runtime is not None:
-            self._kv_runtime.prepare_request(_kv_req_id, token_ids, max_new_tokens=inputs.get("global.max_tokens", 16))
         try:
             outputs = self._execute(inputs, kv_session=kv_session,
                                     **({"constraint": constraint} if constraint is not None else {}))
         finally:
-            if self._kv_runtime is not None:
-                self._kv_runtime.complete_request(_kv_req_id)
             self._release_cold_request()
 
         device_sync(self._device)
@@ -859,8 +839,8 @@ class InferenceEngine:
             self._session.clear()
 
     def unload(self) -> None:
-        if getattr(self, "_kv_runtime", None) is not None:
-            self._kv_runtime.close()
+        if self._executor is not None and getattr(self._executor, "kv_tier", None) is not None:
+            self._executor.kv_tier.close()
         """Release all VRAM. Engine can be re-loaded later."""
         # Clear persistent flags so weights can actually be freed
         if self._executor is not None:

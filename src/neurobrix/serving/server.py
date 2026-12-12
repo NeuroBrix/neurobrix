@@ -200,7 +200,9 @@ class ServingDaemon:
         # without a model); the daemon builds its InferenceEngine.
         self._accept_slow = bool(accept_slow)
         self._ssd_stream_budget_mb = validate_ssd_stream_budget_mb(ssd_stream_budget_mb)
-        self._kv_runtime_kw = {k: v for k, v in (("kv_quant", str(kv_quant or "none").strip().lower()), ("hicache_l2_mb", int(hicache_l2_mb or 0)), ("hicache_l3_dir", hicache_l3_dir), ("chunked_prefill_tokens", int(chunked_prefill_tokens or 0))) if v not in ("none", 0, None, "")}
+        from neurobrix.core.state.price import validate_kv_runtime_options
+        _kv_opts = validate_kv_runtime_options(kv_quant=kv_quant, hicache_l2_mb=hicache_l2_mb, hicache_l3_dir=hicache_l3_dir, chunked_prefill_tokens=chunked_prefill_tokens)
+        self._kv_runtime_kw = {k: v for k, v in _kv_opts.items() if v not in ("none", 0, None, "")}
         self._http = http
         self._engine = (engine if engine is not None
                         else self._build_engine(InferenceEngine, model_name, hardware_id, mode, max_context))

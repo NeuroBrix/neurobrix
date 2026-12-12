@@ -198,12 +198,7 @@ class GraphLMSession:
         if self.kv_wrapper is None:
             raise RuntimeError("ZERO FALLBACK: a prefill from a cached position (or in planned chunks) needs the KV "
                                "cache path; this session runs without one")
-        kv_rt = getattr(self.executor, "serving_kv_runtime", None)
-        if kv_rt is not None:
-            rt_plan = kv_rt.prepare_request(f"sess-{id(self)}", ids)
-            if chunk is None and rt_plan.get("chunk_tokens"):
-                pt = max(1, int(self.kv_wrapper.cache.page_tokens))
-                chunk = max(pt, (int(rt_plan["chunk_tokens"]) // pt) * pt)
+
         if batch_size != 1:
             raise RuntimeError(f"ZERO FALLBACK: a chunked prefill serves one sequence (batch {batch_size})")
         total = len(ids)
@@ -257,6 +252,20 @@ class GraphLMSession:
                                f"hidden states for a chunk of {rows}")
         return hidden_states[:, :real, :]
 
+    def _resolve_prefill_chunk(self, cache, input_ids: torch.Tensor, start: int, chunk: Optional[int]) -> Optional[int]:
+        cp_tokens = int(getattr(self.executor, "chunked_prefill_tokens", 0) or 0)
+        if cp_tokens <= 0 or cache is None:
+            return chunk
+        pt = max(1, int(cache.page_tokens))
+        eff_chunk = max(pt, (cp_tokens // pt) * pt)
+        if chunk is not None and int(chunk) > 0:
+            eff_chunk = min(int(chunk), eff_chunk)
+        if int(input_ids.shape[1]) - int(start) > eff_chunk:
+            import logging
+            logging.getLogger(__name__).info(f"[ChunkedPrefill] active: chunk_tokens={eff_chunk} prompt_len={int(input_ids.shape[1])} start={start}")
+            return eff_chunk
+        return chunk
+
     def prefill(self, input_ids: torch.Tensor, batch_size: int, start: int = 0,
                 chunk: Optional[int] = None) -> torch.Tensor:
         """Reset cache → run prefill → switch to decode mode → return hidden_states.
@@ -266,6 +275,7 @@ class GraphLMSession:
         (KVCachePlan.prefill_chunk). Either one takes the chunked path; neither keeps the one-pass prefill below."""
         cache = getattr(self.kv_wrapper, "cache", None)
         # a one-pass prompt past a served card's pages (its host spill beyond them) takes the chunked path, cut to them
+        chunk = self._resolve_prefill_chunk(cache, input_ids, start, chunk)
         past_the_card = getattr(cache, "host_spill", None) is not None and \
             0 < int(cache.card_pages or 0) * cache.page_tokens < int(input_ids.shape[1])
         if start or chunk or past_the_card:

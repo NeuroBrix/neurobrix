@@ -31,8 +31,15 @@ class PagedKVCache:
         self.batch = 0
         self.pool: Optional[PagePool] = None
         self.tables: List[PageTable] = []
+        from neurobrix.core.state.price import validate_kv_runtime_options
+        self.kv_quant: str = validate_kv_runtime_options(kv_quant=getattr(config, "kv_quant", "none"))["kv_quant"]
+        self._kv_quant_logged = False
         self.k_pools: Dict[int, torch.Tensor] = {}
         self.v_pools: Dict[int, torch.Tensor] = {}
+        self.k_scales: Dict[int, torch.Tensor] = {}
+        self.v_scales: Dict[int, torch.Tensor] = {}
+        self.k_zps: Dict[int, torch.Tensor] = {}
+        self.v_zps: Dict[int, torch.Tensor] = {}
         self.lens: Dict[int, int] = {}
         self._seq_len = 0
         # the mid-decode spill (R30 mirror of the Triton engine's): at most `card_pages` pages per sequence on the
@@ -67,26 +74,80 @@ class PagedKVCache:
             # — pool, tables and per-layer pools rebuilt as at a first prefill (maintainer 2026-10-21 12:15)
             for t in self.tables:
                 t.free()
-            self.k_pools.clear(); self.v_pools.clear(); self.lens.clear()
+            self.k_pools.clear(); self.v_pools.clear()
+            self.k_scales.clear(); self.v_scales.clear()
+            self.k_zps.clear(); self.v_zps.clear()
+            self.lens.clear()
             self.batch = batch
             self._paginate(batch)
+
+    def _storage_dtype_and_dim(self, dim: int):
+        if self.kv_quant == "none":
+            return get_torch_dtype(self.config.dtype), dim
+        if self.kv_quant == "int8":
+            return torch.int8, dim
+        if self.kv_quant == "fp8":
+            return torch.float8_e4m3fn, dim
+        if dim % 2 != 0:
+            raise ValueError(f"ZERO FALLBACK: int4_asymmetric requires even head_dim, got {dim}")
+        return torch.uint8, dim // 2
 
     def _layer_pools(self, layer_idx: int, device) -> Tuple[torch.Tensor, torch.Tensor]:
         """The layer's pools on its device, extended to the pool's page count (pages added by `grow`)."""
         n = self.pool.num_pages
-        dtype = get_torch_dtype(self.config.dtype)
+        k_dtype, k_dim = self._storage_dtype_and_dim(self.config.k_head_dim)
+        v_dtype, v_dim = self._storage_dtype_and_dim(self.config.v_head_dim)
         kp, vp = self.k_pools.get(layer_idx), self.v_pools.get(layer_idx)
         if kp is None:
-            kp = torch.zeros((n, self.config.num_kv_heads, self.page_tokens, self.config.k_head_dim),
-                             dtype=dtype, device=device)
-            vp = torch.zeros((n, self.config.num_kv_heads, self.page_tokens, self.config.v_head_dim),
-                             dtype=dtype, device=device)
+            kp = torch.zeros((n, self.config.num_kv_heads, self.page_tokens, k_dim), dtype=k_dtype, device=device)
+            vp = torch.zeros((n, self.config.num_kv_heads, self.page_tokens, v_dim), dtype=v_dtype, device=device)
+            if self.kv_quant != "none":
+                if not self._kv_quant_logged:
+                    import logging
+                    logging.getLogger(__name__).info(
+                        f"[KVQuant] PagedKVCache active: mode={self.kv_quant} device={device}"
+                    )
+                    self._kv_quant_logged = True
+                self.k_scales[layer_idx] = torch.ones((n, self.config.num_kv_heads, self.page_tokens), dtype=torch.float32, device=device)
+                self.v_scales[layer_idx] = torch.ones((n, self.config.num_kv_heads, self.page_tokens), dtype=torch.float32, device=device)
+                if self.kv_quant == "int4_asymmetric":
+                    self.k_zps[layer_idx] = torch.zeros((n, self.config.num_kv_heads, self.page_tokens), dtype=torch.float32, device=device)
+                    self.v_zps[layer_idx] = torch.zeros((n, self.config.num_kv_heads, self.page_tokens), dtype=torch.float32, device=device)
         elif kp.shape[0] < n:
             extra = n - kp.shape[0]
             kp = torch.cat([kp, kp.new_zeros((extra,) + tuple(kp.shape[1:]))])
             vp = torch.cat([vp, vp.new_zeros((extra,) + tuple(vp.shape[1:]))])
+            if self.kv_quant != "none":
+                ks, vs = self.k_scales[layer_idx], self.v_scales[layer_idx]
+                self.k_scales[layer_idx] = torch.cat([ks, ks.new_ones((extra,) + tuple(ks.shape[1:]))])
+                self.v_scales[layer_idx] = torch.cat([vs, vs.new_ones((extra,) + tuple(vs.shape[1:]))])
+                if self.kv_quant == "int4_asymmetric":
+                    kz, vz = self.k_zps[layer_idx], self.v_zps[layer_idx]
+                    self.k_zps[layer_idx] = torch.cat([kz, kz.new_zeros((extra,) + tuple(kz.shape[1:]))])
+                    self.v_zps[layer_idx] = torch.cat([vz, vz.new_zeros((extra,) + tuple(vz.shape[1:]))])
         self.k_pools[layer_idx], self.v_pools[layer_idx] = kp, vp
         return kp, vp
+
+    def _gather_dequant(self, layer_idx: int, pages: torch.Tensor, end: int, out_dtype: torch.dtype) -> Tuple[torch.Tensor, torch.Tensor]:
+        kp, vp = self.k_pools[layer_idx], self.v_pools[layer_idx]
+        tpp = self.page_tokens
+        n = len(pages)
+        if self.kv_quant == "none":
+            return (
+                kp[pages].permute(1, 0, 2, 3).reshape(kp.shape[1], n * tpp, kp.shape[3])[:, :end],
+                vp[pages].permute(1, 0, 2, 3).reshape(vp.shape[1], n * tpp, vp.shape[3])[:, :end],
+            )
+        from neurobrix.pytorch.core.flow.kv_quant import dequantize_kv_slot
+        ks = self.k_scales[layer_idx][pages].permute(1, 0, 2).reshape(kp.shape[1], n * tpp)[:, :end]
+        vs = self.v_scales[layer_idx][pages].permute(1, 0, 2).reshape(vp.shape[1], n * tpp)[:, :end]
+        kz = self.k_zps[layer_idx][pages].permute(1, 0, 2).reshape(kp.shape[1], n * tpp)[:, :end] if self.kv_quant == "int4_asymmetric" else None
+        vz = self.v_zps[layer_idx][pages].permute(1, 0, 2).reshape(vp.shape[1], n * tpp)[:, :end] if self.kv_quant == "int4_asymmetric" else None
+        kq = kp[pages].permute(1, 0, 2, 3).reshape(kp.shape[1], n * tpp, kp.shape[3])[:, :end]
+        vq = vp[pages].permute(1, 0, 2, 3).reshape(vp.shape[1], n * tpp, vp.shape[3])[:, :end]
+        return (
+            dequantize_kv_slot(kq, ks, kz, self.kv_quant, out_dtype),
+            dequantize_kv_slot(vq, vs, vz, self.kv_quant, out_dtype),
+        )
 
     def _reserve(self, length: int, real: Optional[int] = None) -> None:
         """Every sequence holds `length` positions; the pool grows by the pages it lacks, up to the ceiling. `real`:
@@ -123,7 +184,15 @@ class PagedKVCache:
         moved = table.pages[:pages]
         for layer, kp in self.k_pools.items():
             idx = torch.tensor(moved, device=kp.device, dtype=torch.long)
-            self.host_spill.append(layer, kp[idx].float().cpu().numpy(), self.v_pools[layer][idx].float().cpu().numpy())
+            if self.kv_quant == "none":
+                k_sp, v_sp = kp[idx], self.v_pools[layer][idx]
+            else:
+                from neurobrix.pytorch.core.flow.kv_quant import dequantize_kv_slot
+                kz = self.k_zps[layer][idx] if self.kv_quant == "int4_asymmetric" else None
+                vz = self.v_zps[layer][idx] if self.kv_quant == "int4_asymmetric" else None
+                k_sp = dequantize_kv_slot(kp[idx], self.k_scales[layer][idx], kz, self.kv_quant, torch.float32)
+                v_sp = dequantize_kv_slot(self.v_pools[layer][idx], self.v_scales[layer][idx], vz, self.kv_quant, torch.float32)
+            self.host_spill.append(layer, k_sp.float().cpu().numpy(), v_sp.float().cpu().numpy())
         table.pages = table.pages[pages:] + moved
         table.length = max(table.length - pages * self.page_tokens, 0)
         self.spilled += pages * self.page_tokens
@@ -152,13 +221,28 @@ class PagedKVCache:
         start, end = start - self.spilled, end - self.spilled
         positions = torch.arange(start, end, device=k.device)
         ks, vs = [], []
+        out_dtype = get_torch_dtype(self.config.dtype)
         for b, table in enumerate(self.tables):
             pages = torch.tensor(table.pages, device=k.device, dtype=torch.long)
-            kp[pages[positions // tpp], :, positions % tpp] = k[b].transpose(0, 1).to(kp.dtype)
-            vp[pages[positions // tpp], :, positions % tpp] = v[b].transpose(0, 1).to(vp.dtype)
+            p_idx, s_idx = pages[positions // tpp], positions % tpp
+            if self.kv_quant == "none":
+                kp[p_idx, :, s_idx] = k[b].transpose(0, 1).to(kp.dtype)
+                vp[p_idx, :, s_idx] = v[b].transpose(0, 1).to(vp.dtype)
+            else:
+                from neurobrix.pytorch.core.flow.kv_quant import quantize_kv_slot
+                kq, ks_t, kz_t = quantize_kv_slot(k[b].transpose(0, 1), self.kv_quant)
+                vq, vs_t, vz_t = quantize_kv_slot(v[b].transpose(0, 1), self.kv_quant)
+                kp[p_idx, :, s_idx] = kq
+                vp[p_idx, :, s_idx] = vq
+                self.k_scales[layer_idx][p_idx, :, s_idx] = ks_t
+                self.v_scales[layer_idx][p_idx, :, s_idx] = vs_t
+                if self.kv_quant == "int4_asymmetric":
+                    self.k_zps[layer_idx][p_idx, :, s_idx] = kz_t
+                    self.v_zps[layer_idx][p_idx, :, s_idx] = vz_t
             n = self._pages_for(end)
-            ks.append(kp[pages[:n]].permute(1, 0, 2, 3).reshape(kp.shape[1], n * tpp, kp.shape[3])[:, :end])
-            vs.append(vp[pages[:n]].permute(1, 0, 2, 3).reshape(vp.shape[1], n * tpp, vp.shape[3])[:, :end])
+            k_out, v_out = self._gather_dequant(layer_idx, pages[:n], end, out_dtype)
+            ks.append(k_out)
+            vs.append(v_out)
         self.lens[layer_idx] = end + self.spilled
         if layer_idx == 0:
             self._seq_len = end + self.spilled
@@ -176,11 +260,13 @@ class PagedKVCache:
         end, tpp = self.lens[layer_idx], self.page_tokens
         kp, vp = self.k_pools[layer_idx], self.v_pools[layer_idx]
         n = self._pages_for(end)
+        out_dtype = get_torch_dtype(self.config.dtype)
         ks, vs = [], []
         for table in self.tables:
             pages = torch.tensor(table.pages[:n], device=kp.device, dtype=torch.long)
-            ks.append(kp[pages].permute(1, 0, 2, 3).reshape(kp.shape[1], n * tpp, kp.shape[3])[:, :end])
-            vs.append(vp[pages].permute(1, 0, 2, 3).reshape(vp.shape[1], n * tpp, vp.shape[3])[:, :end])
+            k_out, v_out = self._gather_dequant(layer_idx, pages, end, out_dtype)
+            ks.append(k_out)
+            vs.append(v_out)
         return torch.stack(ks), torch.stack(vs)
 
     def truncate(self, length: int) -> None:
@@ -215,20 +301,31 @@ class PagedKVCache:
                                f"{tpp}; the sequence holds {len(self.tables[0].pages)} pages")
         kp, vp = self.k_pools[layer_idx], self.v_pools[layer_idx]
         n = positions // tpp
+        out_dtype = get_torch_dtype(self.config.dtype)
         ks, vs = [], []
         for table in self.tables:
             pages = torch.tensor(table.pages[:n], device=kp.device, dtype=torch.long)
-            ks.append(kp[pages].permute(1, 0, 2, 3).reshape(kp.shape[1], positions, kp.shape[3]))
-            vs.append(vp[pages].permute(1, 0, 2, 3).reshape(vp.shape[1], positions, vp.shape[3]))
+            k_out, v_out = self._gather_dequant(layer_idx, pages, positions, out_dtype)
+            ks.append(k_out)
+            vs.append(v_out)
         return torch.stack(ks), torch.stack(vs)
 
     # -- the host tier's protocol (pytorch/kv_host_tier; one sequence: a serving session) ----------------------------
+    def _pool_page_bytes(self, pool: torch.Tensor, scale: Optional[torch.Tensor], zp: Optional[torch.Tensor]) -> int:
+        nb = pool[0].numel() * pool.element_size()
+        if scale is not None:
+            nb += scale[0].numel() * scale.element_size()
+        if zp is not None:
+            nb += zp[0].numel() * zp.element_size()
+        return nb
+
     def tier_layout(self):
         """(layers, K page bytes, V page bytes) of one page index, once every layer's pools exist."""
         if len(self.k_pools) != self.config.num_layers:
             raise RuntimeError("ZERO FALLBACK: the KV host tier read the cache's layout before every layer prefilled")
-        kp, vp = self.k_pools[0], self.v_pools[0]
-        return self.config.num_layers, kp[0].numel() * kp.element_size(), vp[0].numel() * vp.element_size()
+        kb = self._pool_page_bytes(self.k_pools[0], self.k_scales.get(0), self.k_zps.get(0))
+        vb = self._pool_page_bytes(self.v_pools[0], self.v_scales.get(0), self.v_zps.get(0))
+        return self.config.num_layers, kb, vb
 
     def tier_length(self) -> int:
         if self.spilled:
@@ -246,9 +343,18 @@ class PagedKVCache:
         rows = np.empty((len(pages), host.page_bytes), dtype=np.uint8)
         for layer in range(self.config.num_layers):
             off = layer * (host.k_page_bytes + host.v_page_bytes)
-            for pool, nb in ((self.k_pools[layer], host.k_page_bytes), (self.v_pools[layer], host.v_page_bytes)):
+            for pool, sc, zp, nb in (
+                (self.k_pools[layer], self.k_scales.get(layer), self.k_zps.get(layer), host.k_page_bytes),
+                (self.v_pools[layer], self.v_scales.get(layer), self.v_zps.get(layer), host.v_page_bytes),
+            ):
                 idx = torch.tensor(list(pages), device=pool.device, dtype=torch.long)
-                rows[:, off:off + nb] = pool[idx].reshape(len(pages), -1).view(torch.uint8).cpu().numpy()
+                parts = [pool[idx].reshape(len(pages), -1).view(torch.uint8).cpu().numpy()]
+                if sc is not None:
+                    parts.append(sc[idx].reshape(len(pages), -1).view(torch.uint8).cpu().numpy())
+                if zp is not None:
+                    parts.append(zp[idx].reshape(len(pages), -1).view(torch.uint8).cpu().numpy())
+                packed = parts[0] if len(parts) == 1 else np.concatenate(parts, axis=1)
+                rows[:, off:off + nb] = packed
                 off += nb
         for i, hp in enumerate(host_pages):
             host.page_view(hp)[:] = rows[i]
@@ -258,10 +364,22 @@ class PagedKVCache:
         rows = torch.from_numpy(self._host_rows(host, host_pages))
         for layer in range(self.config.num_layers):
             off = layer * (host.k_page_bytes + host.v_page_bytes)
-            for pool, nb in ((self.k_pools[layer], host.k_page_bytes), (self.v_pools[layer], host.v_page_bytes)):
+            for pool, sc, zp, nb in (
+                (self.k_pools[layer], self.k_scales.get(layer), self.k_zps.get(layer), host.k_page_bytes),
+                (self.v_pools[layer], self.v_scales.get(layer), self.v_zps.get(layer), host.v_page_bytes),
+            ):
                 idx = torch.tensor(list(pages), device=pool.device, dtype=torch.long)
-                pool[idx] = rows[:, off:off + nb].contiguous().view(pool.dtype).reshape(
-                    (len(pages),) + tuple(pool.shape[1:])).to(pool.device)
+                p_bytes = pool[0].numel() * pool.element_size()
+                chunk = rows[:, off:off + nb]
+                pool[idx] = chunk[:, :p_bytes].contiguous().view(pool.dtype).reshape((len(pages),) + tuple(pool.shape[1:])).to(pool.device)
+                cur = p_bytes
+                if sc is not None:
+                    s_bytes = sc[0].numel() * sc.element_size()
+                    sc[idx] = chunk[:, cur:cur + s_bytes].contiguous().view(sc.dtype).reshape((len(pages),) + tuple(sc.shape[1:])).to(sc.device)
+                    cur += s_bytes
+                if zp is not None:
+                    z_bytes = zp[0].numel() * zp.element_size()
+                    zp[idx] = chunk[:, cur:cur + z_bytes].contiguous().view(zp.dtype).reshape((len(pages),) + tuple(zp.shape[1:])).to(zp.device)
                 off += nb
 
     @torch.inference_mode()
@@ -291,6 +409,6 @@ class PagedKVCache:
         if self.pool is None or not self.k_pools:
             return 0
         granted = self.pool.num_pages - self.pool.free_pages
-        kp, vp = next(iter(self.k_pools.values())), next(iter(self.v_pools.values()))
-        per_page = (kp[0].numel() * kp.element_size()) + (vp[0].numel() * vp.element_size())
+        per_page = (self._pool_page_bytes(self.k_pools[0], self.k_scales.get(0), self.k_zps.get(0))
+                    + self._pool_page_bytes(self.v_pools[0], self.v_scales.get(0), self.v_zps.get(0)))
         return granted * per_page * len(self.k_pools)

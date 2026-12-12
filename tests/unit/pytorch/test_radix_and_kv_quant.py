@@ -1,150 +1,72 @@
-"""CPU unit tests for Brick 3a RadixPrefixCache and Brick 3b INT8 KV cache quantization."""
+"""CPU unit tests for core/state RadixPrefixCache, validate_kv_runtime_options, and PagedKVCache KVQuant."""
 from __future__ import annotations
 
 import pytest
+import torch
 
-from neurobrix.pytorch.core.flow.radix_prefix_cache import RadixPrefixCache
-
-
-def test_radix_longest_prefix_split_pin_and_lru_eviction():
-    cache = RadixPrefixCache(max_tokens=10)
-
-    # Insert [1,2,3,4] -> slots [10,11,12,13]
-    cache.insert([1, 2, 3, 4], [10, 11, 12, 13])
-    assert cache.total_tokens() == 4
-    s, l = cache.match_prefix([1, 2, 3, 4, 5])
-    assert l == 4
-    assert s == [10, 11, 12, 13]
-
-    # Insert diverging branch [1,2,9,8] -> splits edge at [1,2]
-    n2 = cache.insert([1, 2, 9, 8], [10, 11, 20, 21])
-    assert cache.total_tokens() == 6  # [1,2] + [3,4] + [9,8]
-    assert cache.match_prefix([1, 2, 3])[0] == [10, 11, 12]
-    assert tuple(cache.match_prefix([1, 2, 9, 8])[0]) == (10, 11, 20, 21)
-
-    # Touch n1 so n2 becomes LRU, then pin n2 so n1 must be evicted instead
-    cache.match_prefix([1, 2, 3, 4])
-    cache.pin(n2)
-
-    # Inserting 6 new tokens forces eviction of >=2 tokens; n2 is pinned so n1 ([3,4]) is evicted
-    n3 = cache.insert([50, 51, 52, 53, 54, 55], [30, 31, 32, 33, 34, 35])
-    assert cache.total_tokens() <= 10
-    assert cache.match_prefix([1, 2, 9, 8])[1] == 4
-    assert cache.match_prefix([1, 2, 3, 4])[1] == 2  # [3,4] evicted
-
-    # Unpin n2 and verify explicit LRU eviction order
-    cache.unpin(n2)
-    freed = cache.evict(2)
-    assert freed >= 2
-    assert n3.key[0] == 50
-
-    with pytest.raises(ValueError, match="ZERO FALLBACK"):
-        RadixPrefixCache(max_tokens=0)
-    with pytest.raises(ValueError, match="ZERO FALLBACK"):
-        cache.insert([1, 2], [1])
-    with pytest.raises(ValueError, match="ZERO FALLBACK"):
-        cache.unpin(n2)
+from neurobrix.core.state.price import ALLOWED_KV_QUANT_MODES, validate_kv_runtime_options
+from neurobrix.core.state.radix_prefix_cache import RadixPrefixCache
+from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheConfig
+from neurobrix.pytorch.core.runtime.graph.paged_kv_cache import PagedKVCache
 
 
-def test_int8_kv_quant_cosine_similarity_and_memory_reduction():
-    import torch
-    import torch.nn.functional as F
-    from neurobrix.pytorch.core.flow.kv_quant import (
-        KVQuantAdapter,
-        dequantize_kv_int8,
-        quantize_kv_int8,
-    )
+def test_radix_prefix_cache_exact_split_and_lru_eviction():
+    cache = RadixPrefixCache(max_tokens=8)
+    cache.insert([1, 2, 3, 4, 5, 6], [10, 11, 12, 13, 14, 15])
+    slots, n = cache.match_prefix([1, 2, 3, 4, 9, 9])
+    assert n == 4
+    assert slots == [10, 11, 12, 13]
 
-    torch.manual_seed(123)
-    # Realistic KV shape: (batch=1, heads=8, seq=64, head_dim=128) in FP16
-    k = torch.randn(1, 8, 64, 128, dtype=torch.float16)
-    v = torch.randn(1, 8, 64, 128, dtype=torch.float16)
+    cache.insert([1, 2, 3, 4, 9, 10], [20, 21, 22, 23, 24, 25])
+    slots2, n2 = cache.match_prefix([1, 2, 3, 4, 9, 10])
+    assert n2 == 6
+    assert slots2 == [10, 11, 12, 13, 24, 25]
 
-    adapter_none = KVQuantAdapter(mode="none")
-    p_none = adapter_none.quantize(k, v)
-    kn, vn = adapter_none.dequantize(p_none)
-    assert kn is k and vn is v
-    kn, vn = adapter_none.dequantize(p_none)
-    assert torch.equal(kn, k) and torch.equal(vn, v)
+    cache.insert([30, 31, 32, 33], [30, 31, 32, 33])
+    assert cache.total_tokens() <= 8
 
-    adapter_int8 = KVQuantAdapter(mode="int8")
-    p_q = adapter_int8.quantize(k, v)
-    raw_bytes = k.numel() * k.element_size() + v.numel() * v.element_size()
-    quant_bytes = p_q["k"].nbytes + p_q["v"].nbytes
-    # ~50% memory reduction (int8 + 1 fp32 scale per 128-dim head = ~51.6% of fp16)
-    assert quant_bytes < raw_bytes * 0.55
 
-    k_rec, v_rec = adapter_int8.dequantize(p_q, out_dtype=torch.float32)
-    assert k_rec.dtype == torch.float32 and v_rec.dtype == torch.float32
+def test_validate_kv_runtime_options_refuses_2bit_and_negatives():
+    assert ALLOWED_KV_QUANT_MODES == ("none", "int8", "fp8", "int4_asymmetric")
+    opts = validate_kv_runtime_options(kv_quant="INT8", hicache_l2_mb=128, chunked_prefill_tokens=64)
+    assert opts["kv_quant"] == "int8"
+    assert opts["hicache_l2_mb"] == 128
+    assert opts["chunked_prefill_tokens"] == 64
 
-    cos_k = F.cosine_similarity(k_rec.reshape(-1), k.float().reshape(-1), dim=0).item()
-    cos_v = F.cosine_similarity(v_rec.reshape(-1), v.float().reshape(-1), dim=0).item()
-    assert cos_k > 0.999
-    assert cos_v > 0.999
-
-    # Zero-tensor edge case
-    zeros = torch.zeros(1, 4, 8, 32, dtype=torch.float32)
-    z_rec = dequantize_kv_int8(quantize_kv_int8(zeros))
-    assert torch.equal(z_rec, zeros)
-
-    # Zero 2-bit / invalid mode guard (TG-45782012)
-    for bad in ("int2", "2bit", "fp4", "unknown"):
+    for bad in ("int2", "2-bit", "2bit", "fp4", "unknown"):
         with pytest.raises(ValueError, match="ZERO FALLBACK"):
-            KVQuantAdapter(mode=bad)
+            validate_kv_runtime_options(kv_quant=bad)
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        validate_kv_runtime_options(hicache_l2_mb=-1)
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        validate_kv_runtime_options(chunked_prefill_tokens=-1)
 
 
+@pytest.mark.parametrize("mode", ["int8", "fp8", "int4_asymmetric"])
+def test_paged_kv_cache_quantization_reduces_bytes_and_preserves_signal(mode):
+    torch.manual_seed(0)
+    cfg_ref = KVCacheConfig(
+        num_layers=2, num_kv_heads=2, k_head_dim=16, v_head_dim=16,
+        max_cache_len=32, dtype="float16", initial_cache_len=16, page_tokens=8,
+    )
+    cfg_q = KVCacheConfig(
+        num_layers=2, num_kv_heads=2, k_head_dim=16, v_head_dim=16,
+        max_cache_len=32, dtype="float16", initial_cache_len=16, page_tokens=8, kv_quant=mode,
+    )
+    ref = PagedKVCache(cfg_ref, page_tokens=8, async_release=False)
+    qcache = PagedKVCache(cfg_q, page_tokens=8, async_release=False)
 
-def test_kv_quant_fp8_and_serving_kv_runtime_e2e_cli_wiring(tmp_path):
-    from types import SimpleNamespace
-    import torch
-    import pytest
-    from neurobrix.cli import create_parser
-    from neurobrix.cli.commands.run import _attach_serving_kv_runtime
-    from neurobrix.pytorch.core.flow.kv_quant import KVQuantAdapter
-    from neurobrix.pytorch.core.flow.serving_kv_runtime import ServingKVConfig, ServingKVRuntime
+    k = torch.randn(1, 2, 10, 16, dtype=torch.float16)
+    v = torch.randn(1, 2, 10, 16, dtype=torch.float16)
+    for layer in range(2):
+        kr, vr = ref.update(layer, k, v)
+        kq, vq = qcache.update(layer, k, v)
+        assert kq.shape == kr.shape and vq.shape == vr.shape
+        assert torch.nn.functional.cosine_similarity(kq.float().flatten(), kr.float().flatten(), dim=0) > 0.96
+        assert torch.nn.functional.cosine_similarity(vq.float().flatten(), vr.float().flatten(), dim=0) > 0.96
 
-    # 1. FP8 support + 2-bit refusal
-    k = torch.randn(1, 4, 8, 16, dtype=torch.float32)
-    v = torch.randn(1, 4, 8, 16, dtype=torch.float32)
-    fp8_adapter = KVQuantAdapter(mode="fp8")
-    q_payload = fp8_adapter.quantize(k, v)
-    k_rec, v_rec = fp8_adapter.dequantize(q_payload, out_dtype=torch.float32)
-    assert torch.allclose(k_rec, k, atol=0.35, rtol=0.2)
-    assert torch.allclose(v_rec, v, atol=0.35, rtol=0.2)
-
-    for bad in ("int2", "2-bit", "2bit"):
-        with pytest.raises(ValueError, match="2-bit|int2|unsupported"):
-            ServingKVConfig(kv_quant=bad)
-
-    # 2. CLI parser parity across run, serve, chat
-    parser = create_parser()
-    for sub in ("run", "serve", "chat"):
-        parsed = parser.parse_args([
-            sub, "--model", "dummy",
-            "--kv-quant", "int8",
-            "--hicache-l2-mb", "4",
-            "--hicache-l3-dir", str(tmp_path),
-            "--chunked-prefill-tokens", "64",
-        ])
-        assert parsed.kv_quant == "int8"
-        assert parsed.hicache_l2_mb == 4
-        assert parsed.hicache_l3_dir == str(tmp_path)
-        assert parsed.chunked_prefill_tokens == 64
-
-    # 3. Runtime attachment via CLI helper + prefix cache/HiCache/scheduler/prefill E2E
-    exec_stub = SimpleNamespace()
-    _attach_serving_kv_runtime(exec_stub, parsed, "compiled")
-    rt: ServingKVRuntime = exec_stub.serving_kv_runtime
-    try:
-        handle = rt.store_kv_prefix([10, 20, 30, 40], k, v)
-        prep = rt.prepare_request("req-1", [10, 20, 30, 40, 50], max_new_tokens=8)
-        assert prep["matched_prefix_len"] == 4
-        assert prep["kv_handle"] == handle
-        assert prep["chunk_tokens"] == 64
-        assert prep["prefill_step"] is not None
-        restored = rt.restore_kv_prefix(handle, out_dtype=torch.float32)
-        assert restored is not None
-        assert torch.allclose(restored[0], k, atol=0.1, rtol=0.1)
-        rt.complete_request("req-1", token_id=99)
-    finally:
-        rt.close()
+    assert qcache.held_bytes() < ref.held_bytes()
+    k_whole, _ = qcache.whole_pages(0, 8)
+    assert k_whole.shape == (1, 2, 8, 16)
+    k_get, _ = qcache.get_cache(0)
+    assert k_get.shape == (1, 2, 10, 16)

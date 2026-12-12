@@ -268,20 +268,14 @@ def stop_daemon(quiet: bool = False) -> bool:
 
 
 def kv_runtime_kwargs_from(obj) -> dict:
-    kw = {}
-    kv_q = str(getattr(obj, "kv_quant", "none") or "none").strip().lower()
-    if kv_q != "none":
-        kw["kv_quant"] = kv_q
-    l2 = int(getattr(obj, "hicache_l2_mb", 0) or 0)
-    if l2 != 0:
-        kw["hicache_l2_mb"] = l2
-    l3 = getattr(obj, "hicache_l3_dir", None)
-    if l3:
-        kw["hicache_l3_dir"] = str(l3)
-    cp = int(getattr(obj, "chunked_prefill_tokens", 0) or 0)
-    if cp != 0:
-        kw["chunked_prefill_tokens"] = cp
-    return kw
+    from neurobrix.core.state.price import validate_kv_runtime_options
+    opts = validate_kv_runtime_options(
+        kv_quant=getattr(obj, "kv_quant", "none"),
+        hicache_l2_mb=getattr(obj, "hicache_l2_mb", 0),
+        hicache_l3_dir=getattr(obj, "hicache_l3_dir", None),
+        chunked_prefill_tokens=getattr(obj, "chunked_prefill_tokens", 0),
+    )
+    return {k: v for k, v in opts.items() if v not in ("none", 0, None, "")}
 
 
 def _build_daemon_kwargs(max_context, ssd_stream_budget_mb: int, kv_kwargs=None) -> dict:

@@ -114,6 +114,7 @@ class StateCacheFactory:
                 ceiling_is_window=ceiling_is_window,
                 page_tokens=page_tokens,
                 async_release=async_release,
+                kv_quant=str(getattr(ctx, "kv_quant", "none") or "none"),
             )
             wrapper = KVCacheAttentionWrapper(config)
             return wrapper

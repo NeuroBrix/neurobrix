@@ -805,20 +805,17 @@ def _create_executor(RuntimeExecutor, pkg, execution_plan, execution_mode: str, 
 
 
 def _attach_serving_kv_runtime(executor, args, execution_mode: str) -> None:
-    """Attach `ServingKVRuntime` to `executor` when any opt-in KV flag is active."""
+    """Validate and attach opt-in KV runtime options (`kv_quant`, `chunked_prefill_tokens`) onto `executor`."""
     from neurobrix.cli.commands.serve import kv_runtime_kwargs_from
     kv_kw = kv_runtime_kwargs_from(args)
     if not kv_kw:
         return
-    try:
-        ServingKVConfig, ServingKVRuntime = _branch_door.names(
-            "core.flow", "serving_kv_runtime", "ServingKVConfig", "ServingKVRuntime"
-        )
-    except Exception as exc:
+    if execution_mode not in ("compiled", "sequential"):
         raise ValueError(
             f"KV runtime flags ({sorted(kv_kw)}) are not supported by mode {execution_mode!r} on this branch yet"
-        ) from exc
-    executor.serving_kv_runtime = ServingKVRuntime(ServingKVConfig(**kv_kw))
+        )
+    executor.kv_quant = str(kv_kw.get("kv_quant", "none"))
+    executor.chunked_prefill_tokens = int(kv_kw.get("chunked_prefill_tokens", 0) or 0)
 
 
 def _solve(container, hw_profile, input_config, execution_mode: str, replan: bool, context,
