@@ -79,11 +79,15 @@ def collect_linear_weight_ids(dag: Optional[dict]) -> Set[str]:
     for out_tid, src_tid in t_map.items():
         consumers.setdefault(src_tid, set()).update(consumers.get(out_tid, ()))
     allowed = {"aten::t", "aten::mm", "aten::addmm", "aten::matmul", "aten::linear"}
+    tensors_meta = dag.get("tensors") or {}
     eligible: Set[str] = set()
     for tid, ops in consumers.items():
         if tid.startswith("param::") and ops and ops.issubset(allowed):
             eligible.add(tid)
             eligible.add(tid[len("param::"):])
+            wname = (tensors_meta.get(tid) or {}).get("weight_name") if isinstance(tensors_meta, dict) else None
+            if wname:
+                eligible.add(str(wname))
     return eligible
 
 
@@ -426,9 +430,17 @@ def load_triton_weights_split(
     """Load non-linear weights onto GPU and quantized linear weights via NBXQ1/CPU staging."""
     qw_mode = str(quantize_weights or "none").strip().lower()
     lin_ids = collect_linear_weight_ids(dag)
-    only_quant = consumed_fn(lin_ids, nbx_path, component)
+    lin_bare = {lid for lid in lin_ids if not lid.startswith("param::")}
+    lin_stripped = set(lin_bare)
+    for lid in lin_bare:
+        for pfx in ("model.", "encoder."):
+            if lid.startswith(pfx):
+                lin_stripped.add(lid[len(pfx):])
     if only is not None:
-        only_quant = set(only) & set(only_quant)
+        only_quant = {k for k in only if k in lin_stripped}
+    else:
+        raw_quant = consumed_fn(lin_ids, nbx_path, component)
+        only_quant = {k for k in (raw_quant or ()) if k in lin_stripped}
     only_dense = (set(only) - only_quant) if only is not None else None
     loaded = (
         load_fn(nbx_path, component, device_idx, compute_dtype, shard_map=shard_map, only=only_dense, krsc=krsc)
