@@ -69,6 +69,8 @@ def test_load_or_quantize_triton_linear_weights_cpu_staged_and_warm_skip(tmp_pat
     from neurobrix.triton.core.runtime.runtime_quant import load_or_quantize_triton_linear_weights
     import neurobrix.nbx.weight_presence as wp_mod
 
+    import nbxtensor.device as dev_mod
+    monkeypatch.setattr(dev_mod, "gpu_backend", lambda: "cpu")
     comp_dir = tmp_path / "model"
     (comp_dir / "components" / "model").mkdir(parents=True)
     monkeypatch.setattr(
@@ -92,6 +94,8 @@ def test_load_or_quantize_triton_linear_weights_cpu_staged_and_warm_skip(tmp_pat
             out["layers.0.bias"] = Tensor.from_numpy(np.zeros((16,), dtype=np.float16), device="cpu")
         return out
 
+    import nbxtensor.device as dev_mod
+    monkeypatch.setattr(dev_mod, "gpu_backend", lambda: "cpu")
     qcache = tmp_path / "qcache"
     res1, n1, _ = load_or_quantize_triton_linear_weights(
         str(comp_dir),
@@ -135,6 +139,8 @@ def test_load_triton_component_or_quant_with_cuda_shard_map(tmp_path, monkeypatc
     import neurobrix.nbx.weight_presence as wp_mod
     from neurobrix.triton.core.runtime.runtime_quant import load_triton_component_or_quant
 
+    import nbxtensor.device as dev_mod
+    monkeypatch.setattr(dev_mod, "gpu_backend", lambda: "cpu")
     comp_dir = tmp_path / "model"
     (comp_dir / "components" / "model").mkdir(parents=True)
     monkeypatch.setattr(
@@ -188,6 +194,8 @@ def test_load_or_quantize_keeps_arenas_alive_until_quantized(tmp_path, monkeypat
     import neurobrix.nbx.weight_presence as wp_mod
     import neurobrix.triton.core.runtime.runtime_quant as rq_mod
 
+    import nbxtensor.device as dev_mod
+    monkeypatch.setattr(dev_mod, "gpu_backend", lambda: "cpu")
     comp_dir = tmp_path / "model"
     (comp_dir / "components" / "model").mkdir(parents=True)
     monkeypatch.setattr(wp_mod, "read_weights_index", lambda _c, _d: None)

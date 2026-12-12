@@ -270,7 +270,7 @@ ALLOWED_WEIGHT_QUANT_MODES = ("none", "int8")
 def validate_speculative_option(mode: Optional[str], *, execution_mode: Optional[str] = None) -> str:
     """Validate `--speculative` option (`none` or `ngram` on PyTorch; `none` only on Triton)."""
     norm = str("none" if mode is None else mode).strip().lower()
-    is_triton = execution_mode in ("triton", "triton-sequential")
+    is_triton = execution_mode in ("triton", "triton-sequential", "triton_sequential")
     allowed = ("none",) if is_triton else ALLOWED_SPECULATIVE_MODES
     if norm not in allowed:
         hint = " (unsupported on Triton without FrozenPlan CUDA Graph; use --compiled)" if (norm == "ngram" and is_triton) else ""
@@ -287,7 +287,7 @@ ALLOWED_TRITON_WEIGHT_QUANT_MODES = ("none", "int8", "int4", "int4_hadamard")
 def validate_weight_quant_option(mode: Optional[str], *, execution_mode: Optional[str] = None) -> str:
     """Validate `--quantize-weights` option (`none`/`int8` on PyTorch; `none`/`int8`/`int4`/`int4_hadamard` on Triton)."""
     norm = str("none" if mode is None else mode).strip().lower()
-    is_triton = execution_mode in ("triton", "triton-sequential")
+    is_triton = execution_mode in ("triton", "triton-sequential", "triton_sequential")
     allowed = ALLOWED_TRITON_WEIGHT_QUANT_MODES if is_triton else ALLOWED_WEIGHT_QUANT_MODES
     if norm in ("2-bit", "2bit", "int2") or "2bit" in norm or "2-bit" in norm:
         raise ValueError(

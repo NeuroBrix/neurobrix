@@ -512,7 +512,10 @@ def _cold_quantize_and_log(
         eligible, out_weights, root, norm_mode, gs, compute_dtype.name,
         model_name, component, dev_str, pretrans_keys=pretrans_keys,
     )
-    del kept_arenas
+    if kept_arenas is not None and any(not isinstance(v, QuantizedWeight) for v in out_weights.values()):
+        out_weights["_arenas"] = kept_arenas
+    else:
+        del kept_arenas
     if cache_dir is None:
         _evict_quant_cache(_quant_cache_root(), keep_dir=root)
     _log.info(
