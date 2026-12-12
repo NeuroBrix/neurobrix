@@ -75,7 +75,7 @@ neurobrix run [options]
 | `--hicache-l3-dir` `HICACHE_L3_DIR` | — | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
-| `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8, int4, or int4_hadamard (default: none) |
+| `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none or int8 (default: none) |
 | `--height` `HEIGHT` | — | Output height in pixels |
 | `--width` `WIDTH` | — | Output width in pixels |
 | `--no-resolution-binning` | off | Generate at the size asked. A model whose vendor bins its sizes (the container records it) otherwise generates at its nearest trained size and resizes back, said on the launch line |
@@ -365,7 +365,7 @@ neurobrix serve [options]
 | `--hicache-l3-dir` `HICACHE_L3_DIR` | — | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
-| `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8, int4, or int4_hadamard (default: none) |
+| `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none or int8 (default: none) |
 | `--foreground` | off | Run in foreground (block terminal, for debugging) |
 | `--ready-fd` `READY_FD` | — | POSIX: an inherited pipe fd; the ready record (one JSON line) is written there once the daemon accepts, then the fd is closed |
 | `--http` | off | Also serve the OpenAI-compatible HTTP API (/v1/...) on this daemon (default address: serving.http_host:http_port in config/system.yml) |
@@ -412,7 +412,7 @@ neurobrix chat [options]
 | `--hicache-l3-dir` `HICACHE_L3_DIR` | — | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
-| `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8, int4, or int4_hadamard (default: none) |
+| `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none or int8 (default: none) |
 | `--temperature` `TEMPERATURE` | — | Sampling temperature |
 | `--repetition-penalty` `REPETITION_PENALTY` | — | Repetition penalty (1.0 = none) |
 | `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
@@ -596,7 +596,7 @@ neurobrix calibrate [options]
 | `--hicache-l3-dir` `HICACHE_L3_DIR` | — | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
-| `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8, int4, or int4_hadamard (default: none) |
+| `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none or int8 (default: none) |
 | `--height` `HEIGHT` | — | Output height in pixels |
 | `--width` `WIDTH` | — | Output width in pixels |
 | `--no-resolution-binning` | off | Generate at the size asked. A model whose vendor bins its sizes (the container records it) otherwise generates at its nearest trained size and resizes back, said on the launch line |
@@ -738,7 +738,7 @@ neurobrix drift [options]
 | `--hicache-l3-dir` `HICACHE_L3_DIR` | — | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
-| `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8, int4, or int4_hadamard (default: none) |
+| `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none or int8 (default: none) |
 | `--height` `HEIGHT` | — | Output height in pixels |
 | `--width` `WIDTH` | — | Output width in pixels |
 | `--no-resolution-binning` | off | Generate at the size asked. A model whose vendor bins its sizes (the container records it) otherwise generates at its nearest trained size and resizes back, said on the launch line |

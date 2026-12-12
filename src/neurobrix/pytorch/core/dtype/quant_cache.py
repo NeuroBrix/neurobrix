@@ -1,7 +1,7 @@
-"""Persistent NBXQ1 binary disk cache for runtime quantized weights (`int8`, `int4`, `int4_hadamard`).
+"""Persistent NBXQ1 binary disk cache for runtime quantized `int8` weights.
 
 Stores `.nbxq1` files persistently under `engine_home() / "cache" / "quant" / <fingerprint>`
-keyed by container manifest/weights_index hash + compute dtype, and refuses 2-bit / shape mismatches.
+keyed by container manifest/weights_index hash + compute dtype, and refuses shape/dtype mismatches.
 """
 from __future__ import annotations
 
@@ -17,17 +17,16 @@ import uuid
 import torch
 
 from neurobrix.core.paths import engine_home
+from neurobrix.core.state.price import validate_weight_quant_option
 from neurobrix.pytorch.core.dtype.runtime_quant import (
-    DEFAULT_INT4_GROUP_SIZE,
     QUANT_CACHE_MAGIC,
     QuantizedWeight,
     VALID_RUNTIME_QUANT_MODES,
-    parse_weight_quant_mode,
     quantize_tensor,
 )
 
 _log = logging.getLogger(__name__)
-_CODE_TO_MODE = {1: "int8", 2: "int4"}
+_CODE_TO_MODE = {1: "int8"}
 _DTYPE_CODES = {
     torch.float16: 0,
     torch.bfloat16: 1,
@@ -67,21 +66,13 @@ def cache_key_path(
     cache_dir: Union[str, os.PathLike],
     fingerprint: str,
     tensor_name: str,
-    mode: str,
-    *,
-    group_size: int = DEFAULT_INT4_GROUP_SIZE,
-    hadamard: bool = False,
+    mode: str = "int8",
 ) -> Path:
-    """Return deterministic `.nbxq1` cache path for `(fingerprint, tensor_name, mode, ...)`."""
+    """Return deterministic `.nbxq1` cache path for `(fingerprint, tensor_name, mode)`."""
     norm_mode = str(mode).strip().lower()
     if norm_mode not in VALID_RUNTIME_QUANT_MODES:
-        raise ValueError(
-            f"ZERO FALLBACK: unsupported quant cache mode {mode!r} "
-            f"(supported: {VALID_RUNTIME_QUANT_MODES}; 2-bit is explicitly refused)"
-        )
-    digest = hashlib.sha256(
-        f"{fingerprint}|{tensor_name}|{norm_mode}|{int(group_size)}|{int(bool(hadamard))}".encode("utf-8")
-    ).hexdigest()[:24]
+        raise ValueError(f"ZERO FALLBACK: unsupported quant cache mode {mode!r}; expected {VALID_RUNTIME_QUANT_MODES}")
+    digest = hashlib.sha256(f"{fingerprint}|{tensor_name}|{norm_mode}".encode("utf-8")).hexdigest()[:24]
     return Path(cache_dir) / f"{digest}.nbxq1"
 
 
@@ -99,13 +90,7 @@ def save_quantized_tensor(path: Union[str, os.PathLike], qw: QuantizedWeight) ->
     scale_cpu = qw.scale.detach().to(device="cpu", dtype=torch.float32).contiguous()
     data_raw = data_cpu.view(torch.uint8).numpy().tobytes()
     scale_raw = scale_cpu.numpy().tobytes()
-    meta = struct.pack(
-        "<BBQQ",
-        _DTYPE_CODES[qw.orig_dtype],
-        _DTYPE_CODES[data_cpu.dtype],
-        len(data_raw),
-        len(scale_raw),
-    )
+    meta = struct.pack("<BBQQ", _DTYPE_CODES[qw.orig_dtype], _DTYPE_CODES[data_cpu.dtype], len(data_raw), len(scale_raw))
 
     tmp = target.parent / f".{target.name}.{uuid.uuid4().hex[:8]}.tmp"
     try:
@@ -123,7 +108,7 @@ def load_quantized_tensor(path: Union[str, os.PathLike]) -> QuantizedWeight:
     if len(blob) < 11 or blob[:5] != QUANT_CACHE_MAGIC:
         raise ValueError(f"ZERO FALLBACK: invalid NBXQ1 header in {path}")
 
-    _, version, mode_id, group_size, hadamard_flag, ndim = struct.unpack_from("<5sBBHBB", blob, 0)
+    _, version, mode_id, _, _, ndim = struct.unpack_from("<5sBBHBB", blob, 0)
     if version != 1 or mode_id not in _CODE_TO_MODE:
         raise ValueError(f"ZERO FALLBACK: unsupported NBXQ1 version={version} mode_id={mode_id}")
 
@@ -141,30 +126,17 @@ def load_quantized_tensor(path: Union[str, os.PathLike]) -> QuantizedWeight:
 
     orig_dtype = _CODE_TO_DTYPE[orig_dtype_code]
     data_dtype = _CODE_TO_DTYPE[data_dtype_code]
-
     data_flat = torch.frombuffer(bytearray(data_raw), dtype=torch.uint8).view(data_dtype).clone()
     scale_flat = torch.frombuffer(bytearray(scale_raw), dtype=torch.uint8).view(torch.float32).clone()
 
-    mode = _CODE_TO_MODE[mode_id]
-    if mode == "int8":
-        last_dim = orig_shape[-1] if orig_shape else 1
-        rows = data_flat.numel() // last_dim
-        data_tensor = data_flat.reshape(rows, last_dim)
-        scale_tensor = scale_flat.reshape(rows, 1)
-    else:
-        packed_cols = group_size // 2
-        rows = data_flat.numel() // packed_cols
-        data_tensor = data_flat.reshape(rows, packed_cols)
-        scale_tensor = scale_flat.reshape(rows, 1)
-
+    last_dim = orig_shape[-1] if orig_shape else 1
+    rows = data_flat.numel() // last_dim
     return QuantizedWeight(
-        mode=mode,
-        data=data_tensor,
-        scale=scale_tensor,
+        mode=_CODE_TO_MODE[mode_id],
+        data=data_flat.reshape(rows, last_dim),
+        scale=scale_flat.reshape(rows, 1),
         orig_shape=orig_shape,
         orig_dtype=orig_dtype,
-        group_size=group_size,
-        hadamard=bool(hadamard_flag),
     )
 
 
@@ -183,14 +155,13 @@ def quantize_loaded_linear_weights(
     *,
     device: Union[str, torch.device],
     fingerprint: str,
-    group_size: int = DEFAULT_INT4_GROUP_SIZE,
     shard_map: Optional[dict] = None,
 ) -> Dict[str, Union[torch.Tensor, QuantizedWeight]]:
     """Quantize eligible 2D linear weights on CPU with persistent NBXQ1 caching, then move to `device`."""
     t0 = time.perf_counter()
-    base_mode, use_hadamard = parse_weight_quant_mode(mode)
-    if base_mode == "none":
-        raise ValueError("ZERO FALLBACK: quantize_loaded_linear_weights called with mode=none")
+    norm_mode = validate_weight_quant_option(mode)
+    if norm_mode != "int8":
+        raise ValueError(f"ZERO FALLBACK: quantize_loaded_linear_weights expects int8, got {mode!r}")
 
     cdir = quant_cache_dir(fingerprint)
     cdir.mkdir(parents=True, exist_ok=True)
@@ -201,25 +172,18 @@ def quantize_loaded_linear_weights(
         target_dev = shard_map.get(k, device) if shard_map else device
         if isinstance(target_dev, str) and not (target_dev == "cpu" or target_dev.startswith(("cuda", "mps"))):
             raise RuntimeError(f"ZERO FALLBACK: --quantize-weights does not support shard target {target_dev!r} for {k!r}")
-        can_quant = (
-            k in eligible_tids
-            and isinstance(t, torch.Tensor)
-            and t.ndim == 2
-            and t.is_floating_point()
-            and (base_mode == "int8" or int(t.shape[-1]) % group_size == 0)
-        )
-        if not can_quant:
+        if not (k in eligible_tids and isinstance(t, torch.Tensor) and t.ndim == 2 and t.is_floating_point()):
             out[k] = t.to(target_dev) if isinstance(t, torch.Tensor) else t
             continue
 
-        cpath = cache_key_path(cdir, fingerprint, k, base_mode, group_size=group_size, hadamard=use_hadamard)
+        cpath = cache_key_path(cdir, fingerprint, k, norm_mode)
         if cpath.is_file():
             qw = load_quantized_tensor(cpath)
             _verify_cached_meta(cpath, k, qw, t)
             cache_hits += 1
         else:
             tq = time.perf_counter()
-            qw = quantize_tensor(t, base_mode, group_size=group_size, hadamard=use_hadamard)
+            qw = quantize_tensor(t, norm_mode)
             save_quantized_tensor(cpath, qw)
             quant_time_s += time.perf_counter() - tq
         qw_dev = qw.to(target_dev)
@@ -229,7 +193,7 @@ def quantize_loaded_linear_weights(
 
     load_s = time.perf_counter() - t0
     _log.info(
-        f"[RuntimeQuant] active: mode={mode} quantized_tensors={n_quant} "
+        f"[RuntimeQuant] active: mode={norm_mode} quantized_tensors={n_quant} "
         f"cache_hits={cache_hits} saved_mb={saved_bytes / (1024 * 1024):.1f} "
         f"quant_time_s={quant_time_s:.3f} load_s={load_s:.3f}"
     )

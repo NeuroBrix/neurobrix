@@ -120,7 +120,7 @@ def _add_accel_flags(p):
     p.add_argument("--speculative", default="none", dest="speculative",
                    help="Lossless speculative decoding mode: none or ngram (default: none)")
     p.add_argument("--quantize-weights", default="none", dest="quantize_weights",
-                   help="Runtime 2D linear weight quantization: none, int8, int4, or int4_hadamard (default: none)")
+                   help="Runtime 2D linear weight quantization: none or int8 (default: none)")
 
 
 def _add_run_arguments(p):
