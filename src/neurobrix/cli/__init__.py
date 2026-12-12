@@ -45,6 +45,7 @@ def _add_size_arguments(p):
     """The output size a request asks, and whether the vendor's resolution binning applies to it."""
     _add_ssd_stream_argument(p)
     _add_kv_cache_flags(p)
+    _add_accel_flags(p)
     p.add_argument('--height', type=int, default=None, help='Output height in pixels')
     p.add_argument('--width', type=int, default=None, help='Output width in pixels')
     p.add_argument('--no-resolution-binning', action='store_true', dest='no_resolution_binning',
@@ -77,6 +78,7 @@ def _add_serve_tuning_flags(serve_parser):
     add_accept_slow_argument(serve_parser)
     _add_ssd_stream_argument(serve_parser)
     _add_kv_cache_flags(serve_parser)
+    _add_accel_flags(serve_parser)
 
 
 def _add_chat_serving_flags(chat_parser):
@@ -95,6 +97,7 @@ def _add_chat_serving_flags(chat_parser):
     add_accept_slow_argument(chat_parser)
     _add_ssd_stream_argument(chat_parser)
     _add_kv_cache_flags(chat_parser)
+    _add_accel_flags(chat_parser)
 
 
 def _add_ssd_stream_argument(p):
@@ -111,6 +114,13 @@ def _add_kv_cache_flags(p):
                    help="Directory for L3 disk KV prefix cache (optional)")
     p.add_argument("--chunked-prefill-tokens", type=int, default=0, dest="chunked_prefill_tokens",
                    help="Chunk size in tokens for chunked prefill (0 = off)")
+
+
+def _add_accel_flags(p):
+    p.add_argument("--speculative", default="none", dest="speculative",
+                   help="Lossless speculative decoding mode: none or ngram (default: none)")
+    p.add_argument("--quantize-weights", default="none", dest="quantize_weights",
+                   help="Runtime 2D linear weight quantization: none, int8, int4, or int4_hadamard (default: none)")
 
 
 def _add_run_arguments(p):

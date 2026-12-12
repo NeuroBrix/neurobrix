@@ -409,6 +409,32 @@ class GraphLMSession:
         self.executor.run(run_inputs)
         return accum.shape[0]
 
+    def decode_multi_step(self, input_ids: torch.Tensor) -> torch.Tensor:
+        """Evaluate `K + 1` tokens in one forward pass against the paged KV cache for draft verification."""
+        device = input_ids.device
+        batch_size, n = int(input_ids.shape[0]), int(input_ids.shape[1])
+        start = self.kv_wrapper.cache.get_seq_len()
+        self.kv_wrapper.begin_chunk(start, n, whole_pages=False)
+        if self.uses_absolute_position:
+            pos = torch.arange(start, start + n, dtype=torch.long, device=device).unsqueeze(0).expand(batch_size, -1)
+        else:
+            pos = torch.arange(0, n, dtype=torch.long, device=device).unsqueeze(0).expand(batch_size, -1)
+        if self.uses_embeds:
+            run_inputs = {"inputs_embeds": self._embed_from_ids(input_ids)}
+        else:
+            run_inputs = {"input_ids": input_ids}
+        if "position_ids" in self.graph_inputs:
+            run_inputs["position_ids"] = self._shape_positions(pos)
+        self._add_visual_stubs(run_inputs)
+        self.executor.run(run_inputs)
+        self.kv_wrapper.set_decode_mode(actual_seq_len=1)
+        hidden_states = self.executor.get_hidden_states(expected_hidden_dim=self.hidden_dim, expected_batch_size=batch_size)
+        if hidden_states is None:
+            raise RuntimeError("ZERO FALLBACK: Speculative verify step could not extract hidden_states.")
+        while hidden_states.dim() > 3:
+            hidden_states = hidden_states.squeeze(0)
+        return hidden_states
+
     def decode_step(
         self,
         input_ids: torch.Tensor,
@@ -755,6 +781,83 @@ class AutoregressiveHandler(FlowHandler):
         self._output_extractor = output_extractor
         self._active_session: Optional[GraphLMSession] = None
 
+    def _can_speculate_ngram(self, session, strategy, generator, batch_size: int) -> bool:
+        return (
+            getattr(self.ctx, "speculative", "none") == "ngram"
+            and batch_size == 1
+            and float(getattr(generator, "temperature", 1.0)) == 0.0
+            and getattr(generator, "constraint", None) is None
+            and session.kv_wrapper is not None
+            and getattr(session.kv_wrapper, "cache", None) is not None
+            and session.recurrent_state is None
+            and isinstance(strategy, TextStrategy)
+        )
+
+    def _speculate_verify_step(self, session, strategy, generator, next_token: torch.Tensor,
+                               draft: List[int], step_idx: int, device) -> tuple:
+        from neurobrix.core.state.ngram_speculative import verify_greedy_draft
+        kv_before = session.kv_wrapper.cache.get_seq_len()
+        verify_ids = torch.tensor([[int(next_token.item()), *draft]], dtype=torch.long, device=device)
+        hidden_multi = session.decode_multi_step(verify_ids)
+        logits_multi = strategy.get_logits(hidden_multi, step_idx)
+        emitted_ids: List[int] = []
+        acc = 0
+        is_done = False
+        last_tok = next_token
+        if float(getattr(generator, "repetition_penalty", 1.0)) == 1.0:
+            greedy = [int(t) for t in logits_multi[0].argmax(dim=-1).tolist()]
+            planned, acc = verify_greedy_draft(draft, greedy)
+            for i in range(len(planned)):
+                tok_t, is_done = generator.step(logits_multi[:, i : i + 1, :], step_idx + i)
+                emitted_ids.append(int(tok_t.item()))
+                last_tok = tok_t
+                if is_done:
+                    break
+        else:
+            for i in range(len(draft) + 1):
+                tok_t, is_done = generator.step(logits_multi[:, i : i + 1, :], step_idx + i)
+                tid = int(tok_t.item())
+                emitted_ids.append(tid)
+                last_tok = tok_t
+                if is_done or (i < len(draft) and tid != int(draft[i])):
+                    break
+                if i < len(draft):
+                    acc += 1
+        if acc < len(draft):
+            session.kv_wrapper.cache.truncate(kv_before + 1 + acc)
+        return emitted_ids, acc, is_done, last_tok
+
+    def _run_ngram_speculative_loop(self, session, strategy, generator, input_ids: torch.Tensor,
+                                    hidden: torch.Tensor) -> None:
+        from neurobrix.core.state.ngram_speculative import lookup_ngram_draft
+        device = input_ids.device
+        logits = strategy.get_logits(hidden[:, -1:, :], 0)
+        next_token, is_done = generator.step(logits, 0)
+        context_tokens = [int(t) for t in input_ids[0].tolist()] + [int(next_token.item())]
+        step_idx, drafted, accepted_total = 1, 0, 0
+        max_new = int(getattr(generator, "max_tokens", 0) or 0)
+        while not is_done and len(generator.get_generated_tokens()) < max_new:
+            remaining = max_new - len(generator.get_generated_tokens())
+            draft = lookup_ngram_draft(context_tokens, max_draft_tokens=min(4, remaining - 1)) if remaining > 1 else []
+            if not draft:
+                decode_ids, decode_embeds = strategy.prepare_decode_input(next_token, next_token, 1)
+                h = session.decode_step(decode_ids, inputs_embeds=decode_embeds)
+                logits = strategy.get_logits(h[:, -1:, :], step_idx)
+                next_token, is_done = generator.step(logits, step_idx)
+                context_tokens.append(int(next_token.item()))
+                step_idx += 1
+                continue
+            emitted, acc, is_done, next_token = self._speculate_verify_step(
+                session, strategy, generator, next_token, draft, step_idx, device,
+            )
+            drafted += len(draft)
+            accepted_total += acc
+            context_tokens.extend(emitted)
+            step_idx += len(emitted)
+        log.info(
+            f"[Speculative] ngram: drafted={drafted} accepted={accepted_total} forward_passes_saved={accepted_total}"
+        )
+
     def _run_decode_loop(self, session, strategy, generator, input_ids: torch.Tensor,
                          batch_size: int, start: int, chunk, dev_sync, mem_note) -> None:
         """Run prefill and the token-by-token autoregressive decode loop (owning prefill hidden lifetime)."""
@@ -762,6 +865,9 @@ class AutoregressiveHandler(FlowHandler):
         # ── PREFILL ────────────────────────────────────
         hidden = session.prefill(input_ids, batch_size, start=start, chunk=chunk)
         _phase_mark("flow.prefill.done", dev_sync, mem_note)
+        if self._can_speculate_ngram(session, strategy, generator, batch_size):
+            self._run_ngram_speculative_loop(session, strategy, generator, input_ids, hidden)
+            return
         # ── DECODE LOOP ────────────────────────────────
         _debug_decode = os.environ.get("NBX_DEBUG_DECODE", "0") == "1"
         for step_idx in generator:

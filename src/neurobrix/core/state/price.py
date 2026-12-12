@@ -261,3 +261,34 @@ def require_ssd_stream_support(target, execution_mode: str, ssd_stream_budget_mb
             f"--ssd-stream-budget-mb is not supported by mode {execution_mode!r} on this branch yet"
         )
     return {"ssd_stream_budget_mb": budget_mb}
+
+
+ALLOWED_SPECULATIVE_MODES = ("none", "ngram")
+ALLOWED_WEIGHT_QUANT_MODES = ("none", "int8", "int4", "int4_hadamard")
+
+
+def validate_speculative_option(mode: Optional[str]) -> str:
+    """Validate `--speculative` option (`none` or `ngram`; refuses `eagle3` / unknown modes)."""
+    norm = str("none" if mode is None else mode).strip().lower()
+    if norm not in ALLOWED_SPECULATIVE_MODES:
+        raise ValueError(
+            f"ZERO FALLBACK: unsupported --speculative={mode!r}; "
+            f"expected one of {ALLOWED_SPECULATIVE_MODES}"
+        )
+    return norm
+
+
+def validate_weight_quant_option(mode: Optional[str]) -> str:
+    """Validate `--quantize-weights` option (`none`, `int8`, `int4`, `int4_hadamard`; zero 2-bit)."""
+    norm = str("none" if mode is None else mode).strip().lower()
+    if norm in ("2-bit", "2bit", "int2") or "2bit" in norm or "2-bit" in norm:
+        raise ValueError(
+            f"ZERO FALLBACK: 2-bit weight quantization ({mode!r}) is explicitly refused; "
+            f"expected one of {ALLOWED_WEIGHT_QUANT_MODES}"
+        )
+    if norm not in ALLOWED_WEIGHT_QUANT_MODES:
+        raise ValueError(
+            f"ZERO FALLBACK: unsupported --quantize-weights={mode!r}; "
+            f"expected one of {ALLOWED_WEIGHT_QUANT_MODES}"
+        )
+    return norm

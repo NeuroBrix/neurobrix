@@ -2712,7 +2712,7 @@ class CompiledSequence(SequenceSteps):
                 # Pre-transpose weights that had their aten::t ops eliminated.
                 # Use .t() view (no copy) — BLAS handles transposed strides natively.
                 if tensor_id in self._pretranspose_weights and tensor.ndim == 2:
-                    tensor = tensor.t()
+                    tensor = tensor.with_pretransposed(True) if hasattr(tensor, "with_pretransposed") else tensor.t()
                 self._arena[slot] = tensor
 
         # Pre-populate constant weight slots NOT provided by the weight
@@ -2802,7 +2802,7 @@ class CompiledSequence(SequenceSteps):
             if slot is None:
                 continue
             if tensor_id in self._pretranspose_weights and tensor.ndim == 2:
-                tensor = tensor.t()
+                tensor = tensor.with_pretransposed(True) if hasattr(tensor, "with_pretransposed") else tensor.t()
             self._arena[slot] = tensor
             modified.append(slot)
         return modified

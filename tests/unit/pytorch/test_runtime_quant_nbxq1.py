@@ -1,0 +1,85 @@
+"""CPU unit tests for validate_weight_quant_option, NBXQ1 persistent cache, and quantized linear ops."""
+from __future__ import annotations
+
+import pytest
+import torch
+import torch.nn.functional as F
+
+from neurobrix.core.state.price import ALLOWED_WEIGHT_QUANT_MODES, validate_weight_quant_option
+from neurobrix.pytorch.core.dtype.quant_cache import (
+    load_quantized_tensor,
+    quant_cache_dir,
+    quantize_loaded_linear_weights,
+    save_quantized_tensor,
+)
+from neurobrix.pytorch.core.dtype.runtime_quant import (
+    measure_quant_loss,
+    quantize_tensor,
+    quantized_addmm,
+    quantized_linear,
+    quantized_mm,
+)
+
+
+def test_validate_weight_quant_option_refuses_2bit_and_unknown():
+    assert ALLOWED_WEIGHT_QUANT_MODES == ("none", "int8", "int4", "int4_hadamard")
+    assert validate_weight_quant_option("INT4_HADAMARD") == "int4_hadamard"
+    for bad in ("2-bit", "2bit", "int2", "fp4", "unknown"):
+        with pytest.raises(ValueError, match="ZERO FALLBACK"):
+            validate_weight_quant_option(bad)
+
+
+@pytest.mark.parametrize("mode,hadamard", [("int8", False), ("int4", False), ("int4", True)])
+def test_runtime_quant_accuracy_and_nbxq1_roundtrip(tmp_path, mode, hadamard):
+    torch.manual_seed(0)
+    w = torch.randn(32, 64, dtype=torch.float16)
+    qw = quantize_tensor(w, mode, group_size=64, hadamard=hadamard)
+    assert qw.nbytes_total() < w.numel() * w.element_size()
+
+    path = tmp_path / "test.nbxq1"
+    save_quantized_tensor(path, qw)
+    loaded = load_quantized_tensor(path)
+
+    x = torch.randn(4, 64, dtype=torch.float16)
+    y_ref = F.linear(x, w)
+    y_q = quantized_linear(x, loaded)
+    assert measure_quant_loss(y_ref, y_q)["cosine_similarity"] > 0.98
+
+    qw_t = loaded.with_pretransposed(True)
+    assert torch.allclose(quantized_mm(x, qw_t), y_q, atol=1e-2, rtol=1e-2)
+    bias = torch.randn(32, dtype=torch.float16)
+    assert torch.allclose(quantized_addmm(bias, x, qw_t), y_q + bias, atol=1e-2, rtol=1e-2)
+
+
+def test_persistent_nbxq1_cache_hits_under_neurobrix_home(tmp_path, monkeypatch, caplog):
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    cdir = quant_cache_dir("tinyllama_test")
+    assert str(cdir).startswith(str(tmp_path / "nbx_home" / "cache" / "quant"))
+
+    loaded = {"param::w": torch.randn(16, 64, dtype=torch.float16)}
+    res1 = quantize_loaded_linear_weights(loaded, {"param::w"}, "int4_hadamard", device="cpu", fingerprint="tinyllama_test")
+    assert res1["param::w"].nbytes_total() < loaded["param::w"].numel() * 2
+    assert list(cdir.glob("*.nbxq1"))
+
+    with caplog.at_level("INFO"):
+        quantize_loaded_linear_weights(loaded, {"param::w"}, "int4_hadamard", device="cpu", fingerprint="tinyllama_test")
+    assert "cache_hits=1" in caplog.text
+
+
+def test_runtime_executor_propagates_quantize_weights():
+    from types import SimpleNamespace
+    from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
+
+    ex = RuntimeExecutor.__new__(RuntimeExecutor)
+    ex.quantize_weights = "int4_hadamard"
+    ex.kv_quant = "none"
+    ex.chunked_prefill_tokens = 0
+    ex.keep_host_tier = False
+    ex.mode = "compiled"
+    ex._strategy_name = "single_gpu"
+    ex.executors = {"lm": SimpleNamespace()}
+    ex.variable_resolver = None
+    ex.pkg = SimpleNamespace(topology=None)
+    ex.plan = SimpleNamespace(get_allocation=lambda _c: ("cuda:0", {}, "float16", "single_gpu"))
+    ex._init_strategy()
+    assert ex.executors["lm"].quantize_weights == "int4_hadamard"

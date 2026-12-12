@@ -82,6 +82,7 @@ class FlowContext:
     constraint: Any = None
     kv_quant: str = "none"
     chunked_prefill_tokens: int = 0
+    speculative: str = "none"
 
     def compute_dtype(self) -> 'Any':
         """Prism-RESOLVED compute dtype for flow-level tensor synthesis, as a torch.dtype — the

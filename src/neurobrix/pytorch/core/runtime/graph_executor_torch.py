@@ -67,6 +67,9 @@ def held_line(loaded, device) -> str:
     seen, nbytes, on_host, n = set(), 0, 0, 0
     for t in (loaded or {}).values():
         if not isinstance(t, torch.Tensor):
+            if hasattr(t, "nbytes_total"):
+                n += 1
+                nbytes += int(t.nbytes_total())
             continue
         n += 1
         if t.device.type == "cpu":

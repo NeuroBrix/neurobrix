@@ -1080,6 +1080,9 @@ class CompiledOpResolver:
         if op_name in self._op_cache:
             return self._op_cache[op_name]
 
+        if op_name in ("mm", "addmm", "matmul", "linear"):
+            from neurobrix.pytorch.core.dtype.runtime_quant import resolve_quantized_linear_op
+            return resolve_quantized_linear_op(op_name)
         # Priority 1: torch.ops.aten
         if hasattr(torch.ops.aten, op_name):
             op = getattr(torch.ops.aten, op_name)
