@@ -181,11 +181,9 @@ def _scan_original_shards(extracted_root: Path) -> Tuple[bool, int, Dict[str, di
     return has_orig, orig_bytes, dropped
 
 
-def _matches_model_cache(cdir: Path, payload: dict, model_name: str, targets: Set[str]) -> bool:
+def _matches_model_cache(payload: dict, targets: Set[str]) -> bool:
     idx_nbx = payload.get("nbx_path")
-    if isinstance(idx_nbx, str) and idx_nbx.strip():
-        return str(Path(idx_nbx).resolve()) in targets
-    return cdir.name.startswith(f"{model_name}_")
+    return isinstance(idx_nbx, str) and bool(idx_nbx.strip()) and str(Path(idx_nbx).resolve()) in targets
 
 
 def _scan_quant_caches(extracted_root: Path, raw_path: Path) -> Dict[str, int]:
@@ -202,6 +200,7 @@ def _scan_quant_caches(extracted_root: Path, raw_path: Path) -> Dict[str, int]:
         try:
             payload = json.loads(idx_path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
+            # Fingerprints are named <model_name>_<component>_<hash>; models sharing an underscore prefix (A / A_B) share refusal scope.
             if cdir.name.startswith(model_prefix):
                 raise RuntimeError(f"ZERO FALLBACK: unreadable quant cache index at {idx_path}: {exc}") from exc
             continue
@@ -209,7 +208,7 @@ def _scan_quant_caches(extracted_root: Path, raw_path: Path) -> Dict[str, int]:
             if cdir.name.startswith(model_prefix):
                 raise RuntimeError(f"ZERO FALLBACK: invalid quant cache index at {idx_path}")
             continue
-        if not _matches_model_cache(cdir, payload, extracted_root.name, targets):
+        if not _matches_model_cache(payload, targets):
             continue
         mode = str(payload.get("mode") or "").strip().lower()
         if not mode:
