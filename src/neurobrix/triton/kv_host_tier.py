@@ -5,6 +5,7 @@ import hashlib
 import logging
 import mmap
 import os
+import uuid
 from pathlib import Path
 from typing import Dict, Optional, Sequence
 
@@ -22,8 +23,9 @@ class L3PageStore:
     """SSD-backed L3 KV page store using `ShardMaps(no_cache=True)` + `advise_no_cache`."""
 
     def __init__(self, root_dir: str | Path):
-        self.root_dir = str(root_dir)
-        os.makedirs(self.root_dir, exist_ok=True)
+        self._base_dir = str(root_dir)
+        self.root_dir = os.path.join(self._base_dir, f"store_{os.getpid()}_{uuid.uuid4().hex[:8]}")
+        os.makedirs(self.root_dir, exist_ok=False)
         self._shard_maps = ShardMaps(access=mmap.ACCESS_READ, no_cache=True)
         self._files: Dict[str, str] = {}
 
@@ -38,12 +40,19 @@ class L3PageStore:
         path = os.path.join(self.root_dir, f"{key}.kvpage")
         tmp = f"{path}.{os.getpid()}.tmp"
         raw = np.ascontiguousarray(page_bytes, dtype=np.uint8).tobytes()
-        with open(tmp, "wb") as fh:
-            fh.write(raw)
-            fh.flush()
-            advise_no_cache(fh.fileno())
-        os.replace(tmp, path)
-        self._files[key] = path
+        try:
+            with open(tmp, "wb") as fh:
+                fh.write(raw)
+                fh.flush()
+                advise_no_cache(fh.fileno())
+            os.replace(tmp, path)
+            self._files[key] = path
+        finally:
+            if os.path.exists(tmp):
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
 
     def has(self, prefix_ids: Sequence[int]) -> bool:
         """Return True when the L3 page for `prefix_ids` is present on disk."""
@@ -75,6 +84,13 @@ class L3PageStore:
             except OSError as exc:
                 _log.warning("[L3PageStore] failed to unlink %s: %s", path, exc)
         self._files.clear()
+        if hasattr(self._shard_maps, "close"):
+            self._shard_maps.close()
+        self._shard_maps = ShardMaps(access=mmap.ACCESS_READ, no_cache=True)
+        try:
+            os.rmdir(self.root_dir)
+        except OSError:
+            pass
 
 
 __all__ = [

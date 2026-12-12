@@ -26,14 +26,9 @@ class TritonAttentionInterceptor:
     _chunk_start = 0
     _chunk_real = None
     _whole_pages = False
-    _kv_quant = None
 
-    def __init__(self, cache, num_heads: int = 0, kv_quant=None):
+    def __init__(self, cache, num_heads: int = 0):
         self.cache = cache
-        self._kv_quant = kv_quant
-        if kv_quant is not None and getattr(kv_quant, "mode", "none") != "none":
-            import logging as _logging
-            _logging.getLogger(__name__).info("[KVQuant] TritonAttentionInterceptor active: mode=%s", kv_quant.mode)
         self._is_prefill = True
         self._call_count = 0
         self._num_heads = num_heads
@@ -114,12 +109,6 @@ class TritonAttentionInterceptor:
             self._gqa_group_size = self._num_heads // self._num_kv_heads if expanded else 1
         return self._gqa_group_size > 1 and k.shape[1] == self._num_heads
 
-    def _apply_kv_quant(self, k, v):
-        q = getattr(self, "_kv_quant", None)
-        if q is None or getattr(q, "mode", "none") == "none":
-            return k, v
-        return q.roundtrip(k), q.roundtrip(v)
-
     def intercept(self, q, k, v, attn_mask=None, dropout_p=0.0,
                   is_causal=True, scale=None, layer_idx=-1,
                   k_pre_transposed=None, enable_gqa=None):
@@ -153,7 +142,6 @@ class TritonAttentionInterceptor:
                 k_for_cache = one_head_per_group(k, self._num_kv_heads, self._gqa_group_size)
                 v_for_cache = one_head_per_group(v, self._num_kv_heads, self._gqa_group_size)
 
-            k_for_cache, v_for_cache = self._apply_kv_quant(k_for_cache, v_for_cache)
             if self._whole_pages:
                 return self._prefill_over_pages(q, k, v, k_for_cache, v_for_cache,
                                                 k_for_cache is not k, layer_idx, dropout_p, scale, attn_mask)
@@ -192,7 +180,6 @@ class TritonAttentionInterceptor:
                 f"apply ({tuple(attn_mask.shape)}); the paged cache reads each sequence's own length")
         import math
         s = float(scale) if scale is not None else 1.0 / math.sqrt(int(q.shape[-1]))
-        k, v = self._apply_kv_quant(k, v)
         return self.cache.decode(layer_idx, q, k, v, s, q_round=self.cache.dtype)
 
     def intercept_efficient(self, q, k, v, attn_bias=None, compute_log_sumexp=False,

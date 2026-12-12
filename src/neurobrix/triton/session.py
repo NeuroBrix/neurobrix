@@ -104,7 +104,9 @@ class TritonLMSession:
             eff = int(plan_chunk)
         else:
             eff = None
-        if int(requested_tokens or 0) > 0 and cache is not None:
+        if int(requested_tokens or 0) > 0:
+            if cache is None:
+                raise ValueError("ZERO FALLBACK: chunked prefill requested but no KV cache is active")
             pt = max(1, int(getattr(cache, "page_tokens", 1)))
             rounded = max(pt, (int(requested_tokens) // pt) * pt)
             eff = rounded if eff is None else min(eff, rounded)
@@ -125,7 +127,7 @@ class TritonLMSession:
         past_the_card = getattr(cache, "host_spill", None) is not None and \
             0 < int(getattr(cache, "card_pages", 0) or 0) * cache.page_tokens < int(input_ids.shape[1])
         chunk_needed = eff_chunk is not None and (int(input_ids.shape[1]) - int(start) > eff_chunk)
-        if chunk_needed:
+        if chunk_needed and req_chunk > 0:
             import logging as _logging
             _logging.getLogger(__name__).info("[ChunkedPrefill] active: chunk_tokens=%d prompt_len=%d start=%d", eff_chunk, int(input_ids.shape[1]), int(start))
         if start or chunk or past_the_card or chunk_needed:

@@ -672,12 +672,20 @@ class TritonAutoregressiveHandler:
         import os as _os_kv
         kv_interceptor = None
         kv_session = getattr(self.ctx, "kv_session", None)
-        if kv_session is not None and not (has_sdpa and self.ctx.mode in ("triton", "triton_sequential")
-                                           and _os_kv.environ.get("NBX_KV_RECOMPUTE") != "1"):
+        kv_quant_mode = str(getattr(self.ctx, "kv_quant", "none") or "none").strip() or "none"
+        use_paged_kv = (
+            has_sdpa and self.ctx.mode in ("triton", "triton_sequential")
+            and _os_kv.environ.get("NBX_KV_RECOMPUTE") != "1"
+        )
+        if not use_paged_kv and kv_quant_mode.lower() != "none":
+            raise ValueError(
+                f"ZERO FALLBACK: kv_quant={kv_quant_mode!r} requires an active paged KV cache "
+                "(cannot run on recompute or no-SDPA path)"
+            )
+        if kv_session is not None and not use_paged_kv:
             raise RuntimeError("ZERO FALLBACK: a serving session keeps the KV cache between turns, and this decode "
                                "runs without one (no attention in the graph, or NBX_KV_RECOMPUTE=1)")
-        if has_sdpa and self.ctx.mode in ("triton", "triton_sequential") \
-                and _os_kv.environ.get("NBX_KV_RECOMPUTE") != "1":
+        if use_paged_kv:
             from neurobrix.triton.kv_cache import TritonAttentionInterceptor
 
             # Prompt-aware sizing inputs (S1 finding TINYLLAMA-KVCAP):
@@ -695,6 +703,7 @@ class TritonAutoregressiveHandler:
             _decode_budget = decode_bound(int(_mt))
             kv_params = session_kv_params(getattr(self.ctx.plan, 'kv_cache_plan', None),
                                           _window, _decode_budget)
+            kv_params["kv_quant"] = kv_quant_mode
 
             # EXECUTOR-scoped cache persistence: the KV BUFFERS must
             # outlive the per-request session — warm serving creates a
@@ -748,8 +757,9 @@ class TritonAutoregressiveHandler:
             else:
                 kv_cache.holder = None
 
-            kv_interceptor = TritonAttentionInterceptor(
-                cache=kv_cache, num_heads=num_heads, kv_quant=self._kv_quant_adapter())
+            if getattr(kv_cache, "kv_quant", "none") != "none":
+                _log.info("[KVQuant] PagedKVCache active: mode=%s", kv_cache.kv_quant)
+            kv_interceptor = TritonAttentionInterceptor(cache=kv_cache, num_heads=num_heads)
 
             # Register interceptor on executor (applied when triton sequence compiles).
             # Per-variant: the efficient/cudnn/flash ATen ops have shifted positional
@@ -782,10 +792,6 @@ class TritonAutoregressiveHandler:
             uses_abs_pos, device_idx, position_ids_rank,
             visual_stub_specs, _phase_mark, _phase_mem_note,
         )
-
-    def _kv_quant_adapter(self):
-        from neurobrix.triton.flow.kv_quant import KVQuantAdapter
-        return KVQuantAdapter(getattr(self.ctx, "kv_quant", "none"))
 
     def _finalize_session(
         self, executor, dag, kv_session, kv_interceptor,
