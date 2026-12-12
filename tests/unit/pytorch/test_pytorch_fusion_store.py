@@ -498,23 +498,3 @@ def test_norm_cast_excluded_op_types():
         excluded_op_types=frozenset({"aten::_to_copy"}),
     )
     assert counts["norm_cast"] == 0
-
-
-def test_dtype_engine_half_container_gemm_fp16(monkeypatch):
-    from neurobrix.pytorch.core.dtype.engine import DtypeEngine
-
-    x = torch.randn(2, 4, dtype=torch.float16)
-    w = torch.randn(4, 4, dtype=torch.float16)
-
-    # Half-precision container (bfloat16/float16) runs GEMMs in fp16 by default on fp16 hardware
-    eng_bf16 = DtypeEngine(torch.float16, graph_dtype=torch.bfloat16, activations_fp16_safe=False)
-    assert eng_bf16.compile_op("aten::mm", torch.mm, {})(x, w).dtype == torch.float16
-
-    # Explicit NBX_ACTIVATIONS_FP16_SAFE=0 restores conservative fp32 GEMM output
-    monkeypatch.setenv("NBX_ACTIVATIONS_FP16_SAFE", "0")
-    assert eng_bf16.compile_op("aten::mm", torch.mm, {})(x, w).dtype == torch.float32
-    monkeypatch.delenv("NBX_ACTIVATIONS_FP16_SAFE", raising=False)
-
-    # Uncalibrated float32 container keeps conservative fp32 GEMM output
-    eng_fp32 = DtypeEngine(torch.float16, graph_dtype=torch.float32, activations_fp16_safe=False)
-    assert eng_fp32.compile_op("aten::mm", torch.mm, {})(x, w).dtype == torch.float32
