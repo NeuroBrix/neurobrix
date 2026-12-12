@@ -173,7 +173,7 @@ def cmd_serve(args):
                 idle_timeout=float(timeout), http=http,
                 keep_alive=keep_alive, accept_slow=allow_slow,
                 **extra_kw, **kv_runtime_kwargs_from(args),
-        **accel_runtime_kwargs_from(args),
+                **accel_runtime_kwargs_from(args),
             ),
             lambda daemon: daemon.start(
                 foreground=foreground, ready_fd=getattr(args, 'ready_fd', None),
