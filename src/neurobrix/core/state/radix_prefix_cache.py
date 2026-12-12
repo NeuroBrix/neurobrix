@@ -1,6 +1,6 @@
 """Dynamic Radix prefix cache for KV-cache prefix reuse across multi-turn chats and agent requests.
 
-Pure Python (`vci` safe): supports O(1) child lookup by leading token, edge splitting on partial
+Pure Python (`pure Python` safe): supports O(1) child lookup by leading token, edge splitting on partial
 matches, reference-counted pinning for active requests, and deterministic LRU leaf eviction.
 """
 from __future__ import annotations

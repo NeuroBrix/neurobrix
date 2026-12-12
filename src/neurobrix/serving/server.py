@@ -224,6 +224,7 @@ class ServingDaemon:
         self._ops = OperationTable(self._settings["operations_retained"])
         # The one thread every engine call runs on (serving/worker.py).
         self._worker = InferenceWorker()
+        self._worker.set_prefix_score_fn(getattr(self._engine, "prefix_match_len", None))
         # The OpenAI-compatible HTTP door, when asked (`serve --http`): {host, port, api_key_file}, each None
         # for the setting's own value (serving/openai_api/door.py), set before the engine is built (`_build_engine`).
         # Opened after the load, beside the socket.

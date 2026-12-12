@@ -1,4 +1,4 @@
-"""Unified ContinuousBatchScheduler (PyTorch branch) matching CANONICAL_081_TWIN_CONTRACT."""
+"""Unified ContinuousBatchScheduler."""
 from __future__ import annotations
 
 from dataclasses import dataclass

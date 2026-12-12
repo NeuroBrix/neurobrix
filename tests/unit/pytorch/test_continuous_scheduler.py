@@ -20,3 +20,38 @@ def test_continuous_scheduler_is_pure_python_and_preempts_when_full():
     assert prefills == [("req-2", 4)]
     assert sched.running_count() == 1
     assert step.slices[0].request_id == "req-2"
+
+
+def test_inference_worker_orders_queued_llm_jobs_by_radix_prefix():
+    import threading
+    from neurobrix.serving.worker import InferenceWorker
+
+    radix = RadixPrefixCache(max_tokens=64)
+    radix.insert([1, 2, 3, 4], [0, 1, 2, 3])
+
+    worker = InferenceWorker("test-prefix-worker")
+    worker.set_prefix_score_fn(lambda toks: radix.match_prefix(toks)[1])
+
+    gate = threading.Event()
+    started = threading.Event()
+    order = []
+
+    def blocker():
+        started.set()
+        gate.wait(timeout=5.0)
+        order.append("blocker")
+
+    b = worker.submit(blocker, "blocker")
+    assert started.wait(timeout=2.0)
+
+    j_uncached = worker.submit(lambda: order.append("uncached"), "llm-uncached", prompt_tokens=[99, 98, 97])
+    j_cached = worker.submit(lambda: order.append("cached"), "llm-cached", prompt_tokens=[1, 2, 3, 4, 5])
+    j_ctrl = worker.submit(lambda: order.append("ctrl"), "ctrl")
+
+    gate.set()
+    for j in (b, j_uncached, j_cached, j_ctrl):
+        j.done.wait(timeout=5.0)
+        j.outcome()
+    worker.stop()
+
+    assert order == ["blocker", "cached", "uncached", "ctrl"]

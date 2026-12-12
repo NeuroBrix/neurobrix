@@ -1,4 +1,4 @@
-"""vLLM V1-style token-budget ChunkedPrefillPlanner (PyTorch branch, torch-free).
+"""Token-budget ChunkedPrefillPlanner (pure Python, torch-free).
 
 Splits long prefill prompts into bounded chunks (`max_num_batched_tokens`) interleaved with
 active decode tokens so activation peaks remain bounded and decode requests never stall.
