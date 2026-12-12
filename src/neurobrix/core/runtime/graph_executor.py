@@ -1980,7 +1980,7 @@ class GraphExecutor:
             with WeightLoader(nbx_path) as loader:
                 return (loader.load_component_with_shard_map(component, shard_map, torch_dtype, only=_only)
                         if shard_map else loader.load_component(component, device, torch_dtype, only=_only))
-        loaded = self._torch_side("core.dtype.quant_cache").load_native_or_quantized(self, _read, held_weights, nbx_path, component, shard_map, only)
+        loaded = self._torch_side("core.dtype.quant_cache").load_native_or_quantized(self, _read, held_weights, nbx_path, component, shard_map, only, weight_loader_cls=WeightLoader, torch_dtype=torch_dtype, only_keys=_only)
         if only is None and self.host_held is None:
             # the loader measures itself (S2): the bytes it landed and the time, written into a generated profile
             from neurobrix.core.device_utils import device_sync as _device_sync_l

@@ -158,11 +158,12 @@ def quantize_loaded_linear_weights(
     device: Union[str, torch.device],
     fingerprint: str,
     group_size: int = 64,
+    shard_map: dict | None = None,
 ) -> Dict[str, Union[torch.Tensor, QuantizedWeight]]:
     """Quantize eligible 2D linear weights on CPU with persistent NBXQ1 caching, then move to `device`."""
     base_mode, use_hadamard = parse_weight_quant_mode(mode)
     if base_mode == "none":
-        return {k: v.to(device) for k, v in loaded.items()}
+        return {k: v.to(shard_map.get(k, device) if shard_map else device) for k, v in loaded.items()}
 
     cdir = quant_cache_dir(fingerprint)
     cdir.mkdir(parents=True, exist_ok=True)
@@ -170,6 +171,7 @@ def quantize_loaded_linear_weights(
     n_quant, cache_hits, saved_bytes = 0, 0, 0
 
     for k, t in loaded.items():
+        target_dev = shard_map.get(k, device) if shard_map else device
         can_quant = (
             k in eligible_tids
             and isinstance(t, torch.Tensor)
@@ -178,7 +180,7 @@ def quantize_loaded_linear_weights(
             and (base_mode == "int8" or int(t.shape[-1]) % group_size == 0)
         )
         if not can_quant:
-            out[k] = t.to(device) if isinstance(t, torch.Tensor) else t
+            out[k] = t.to(target_dev) if isinstance(t, torch.Tensor) else t
             continue
 
         cpath = cache_key_path(cdir, fingerprint, k, base_mode, group_size=group_size, hadamard=use_hadamard)
@@ -188,7 +190,7 @@ def quantize_loaded_linear_weights(
         else:
             qw = quantize_tensor(t, base_mode, group_size=group_size, hadamard=use_hadamard)
             save_quantized_tensor(cpath, qw)
-        qw_dev = qw.to(device)
+        qw_dev = qw.to(target_dev)
         saved_bytes += max(0, (int(t.numel()) * int(t.element_size())) - qw_dev.nbytes_total())
         n_quant += 1
         out[k] = qw_dev
@@ -208,11 +210,12 @@ def eligible_linear_weight_ids(dag) -> set:
     """Return linear-eligible weight IDs in both DAG (`param::...`) and loader key spaces."""
     if not isinstance(dag, dict):
         return set()
-    ops_meta = dag.get("ops_metadata") or {}
+    ops_raw = dag.get("ops_metadata") or dag.get("ops") or {}
+    ops_iter = ops_raw.values() if isinstance(ops_raw, dict) else ops_raw
     consumers: dict = {}
     t_map: dict = {}
-    for op_data in ops_meta.values():
-        op_type = str(op_data.get("op_type") or "")
+    for op_data in ops_iter:
+        op_type = str(op_data.get("op_type") or "").replace("aten.", "aten::")
         in_tids = list(op_data.get("input_tensor_ids") or [])
         for arg in ((op_data.get("attributes") or {}).get("args") or []):
             if isinstance(arg, dict) and arg.get("type") == "tensor" and arg.get("tensor_id"):
@@ -235,18 +238,19 @@ def eligible_linear_weight_ids(dag) -> set:
     return eligible
 
 
-def load_quantized_native(read_fn, dag, mode: str, device, nbx_path: str, component: str):
-    """Load native weights on CPU, quantize eligible 2D linear weights with NBXQ1 cache, and move to `device`."""
-    raw_cpu = read_fn("cpu")
-    eligible = eligible_linear_weight_ids(dag)
-    return quantize_loaded_linear_weights(
-        raw_cpu, eligible, mode, device=device, fingerprint=f"{Path(nbx_path).name}_{component}",
-    )
-
-
-def load_native_or_quantized(executor, read_fn, held_weights_fn, nbx_path: str, component: str, shard_map, only):
+def load_native_or_quantized(executor, read_fn, held_weights_fn, nbx_path: str, component: str,
+                            shard_map, only, *, weight_loader_cls=None, torch_dtype=None, only_keys=None):
     """Load native weights via `quant_cache` when `--quantize-weights` is active, else normal path."""
     qmode = str(getattr(executor, "quantize_weights", "none") or "none")
-    if qmode != "none" and executor.host_held is None and not shard_map:
-        return load_quantized_native(read_fn, getattr(executor, "_dag", None), qmode, executor.device, nbx_path, component)
+    if qmode != "none" and executor.host_held is None:
+        if weight_loader_cls is not None and torch_dtype is not None:
+            with weight_loader_cls(nbx_path) as loader:
+                raw_cpu = loader.load_component(component, "cpu", torch_dtype, only=only_keys)
+        else:
+            raw_cpu = read_fn("cpu")
+        eligible = eligible_linear_weight_ids(getattr(executor, "_dag", None))
+        return quantize_loaded_linear_weights(
+            raw_cpu, eligible, qmode, device=executor.device,
+            fingerprint=f"{Path(nbx_path).name}_{component}", shard_map=shard_map,
+        )
     return held_weights_fn(executor.host_held, lambda: read_fn("cpu"), executor.device) if (executor.host_held is not None and only is None) else read_fn(executor.device)

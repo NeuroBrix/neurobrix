@@ -90,8 +90,8 @@ def test_eligible_linear_weight_ids_matches_loader_space():
 
     dag = {
         "ops_metadata": {
-            "t0": {"op_type": "aten::t", "attributes": {"args": [{"type": "tensor", "tensor_id": "param::model.q_proj.weight"}]}, "output_tensor_ids": ["t0_out"]},
-            "mm0": {"op_type": "aten::mm", "input_tensor_ids": ["x", "t0_out"]},
+            "t0": {"op_type": "aten.t", "attributes": {"args": [{"type": "tensor", "tensor_id": "param::model.q_proj.weight"}]}, "output_tensor_ids": ["t0_out"]},
+            "mm0": {"op_type": "aten.mm", "input_tensor_ids": ["x", "t0_out"]},
             "emb0": {"op_type": "aten::embedding", "input_tensor_ids": ["param::model.embed_tokens.weight", "ids"]},
         }
     }
@@ -99,3 +99,37 @@ def test_eligible_linear_weight_ids_matches_loader_space():
     assert "model.q_proj.weight" in eligible
     assert "param::model.q_proj.weight" in eligible
     assert "model.embed_tokens.weight" not in eligible
+
+
+def test_dag_ops_and_nonempty_shard_map_quantize(tmp_path, monkeypatch, caplog):
+    from types import SimpleNamespace
+    from neurobrix.pytorch.core.dtype.quant_cache import eligible_linear_weight_ids, load_native_or_quantized
+
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    dag = {
+        "ops": {
+            "t0": {"op_type": "aten::t", "input_tensor_ids": ["param::w_lin"], "output_tensor_ids": ["t0_out"]},
+            "mm0": {"op_type": "aten::mm", "input_tensor_ids": ["x", "t0_out"]},
+        }
+    }
+    assert "w_lin" in eligible_linear_weight_ids(dag)
+
+    class _Loader:
+        def __init__(self, _p):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *_a):
+            pass
+        def load_component(self, _c, dev, _dt, only=None):
+            assert dev == "cpu"
+            return {"w_lin": torch.randn(16, 64, dtype=torch.float16)}
+
+    ex = SimpleNamespace(quantize_weights="int8", host_held=None, _dag=dag, device="cpu")
+    with caplog.at_level("INFO"):
+        res = load_native_or_quantized(
+            ex, lambda _d: {}, lambda *_a: {}, str(tmp_path / "m"), "model",
+            {"w_lin": "cpu"}, None, weight_loader_cls=_Loader, torch_dtype=torch.float16, only_keys=None,
+        )
+    assert "quantized_tensors=1" in caplog.text
+    assert res["w_lin"].nbytes_total() < 16 * 64 * 2
