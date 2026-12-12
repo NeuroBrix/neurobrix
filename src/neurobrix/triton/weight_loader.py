@@ -76,6 +76,19 @@ def _weight_target_dev(key: str, shard_dev, weight_device: Dict[str, int],
     return device_idx
 
 
+def _with_component_load_guard(fn):
+    """Refuse dropped shards and hold the shared component lock during Triton shard loads."""
+    def _wrapped(cache_path: str, component: str, device_idx: int, compute_dtype: DType = DType.float16, *args, **kwargs):
+        from neurobrix.core.state.quant_cache_layout import refuse_if_shards_dropped, shared_component_lock
+        refuse_if_shards_dropped(cache_path, component, requested_mode="triton", requested_dtype=str(compute_dtype))
+        with shared_component_lock(cache_path, component):
+            return fn(cache_path, component, device_idx, compute_dtype, *args, **kwargs)
+    _wrapped.__name__ = fn.__name__
+    _wrapped.__doc__ = fn.__doc__
+    return _wrapped
+
+
+@_with_component_load_guard
 def load_component_weights(
     cache_path: str,
     component: str,

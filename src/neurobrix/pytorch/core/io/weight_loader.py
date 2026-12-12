@@ -431,6 +431,22 @@ class WeightLoader:
         Raises:
             RuntimeError: If no weight files found
         """
+        from neurobrix.core.state.quant_cache_layout import refuse_if_shards_dropped, shared_component_lock
+        refuse_if_shards_dropped(
+            str(self.nbx_path), component_name,
+            requested_mode="none", requested_dtype=str(dtype) if dtype is not None else None,
+        )
+        with shared_component_lock(str(self.nbx_path), component_name):
+            return self._load_component_locked(component_name, device, dtype, only)
+
+    def _load_component_locked(
+        self,
+        component_name: str,
+        device: str,
+        dtype: Optional[torch.dtype] = None,
+        only: Optional[Set[str]] = None,
+    ) -> Dict[str, torch.Tensor]:
+        """Load component weights under the shared component lock."""
         self._only = only
         if not self._zip:
             self.open()
@@ -678,6 +694,22 @@ class WeightLoader:
             FileNotFoundError: If any shard file not found in container
             AbsentWeightError: If a weight the index lists (or `only` names) is absent
         """
+        from neurobrix.core.state.quant_cache_layout import refuse_if_shards_dropped, shared_component_lock
+        refuse_if_shards_dropped(
+            str(self.nbx_path), component_name,
+            requested_mode="none", requested_dtype=str(dtype) if dtype is not None else None,
+        )
+        with shared_component_lock(str(self.nbx_path), component_name):
+            return self._load_component_with_shard_map_locked(component_name, shard_map, dtype, only)
+
+    def _load_component_with_shard_map_locked(
+        self,
+        component_name: str,
+        shard_map: Dict[str, str],
+        dtype: Optional[torch.dtype] = None,
+        only: Optional[Set[str]] = None,
+    ) -> Dict[str, torch.Tensor]:
+        """Load sharded component weights under the shared component lock."""
         self._only = only
         if not self._zip:
             self.open()

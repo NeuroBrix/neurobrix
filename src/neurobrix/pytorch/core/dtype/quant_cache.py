@@ -5,15 +5,6 @@ keyed by container manifest/weights_index hash + compute dtype, and refuses shap
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
-try:
-    import fcntl as _fcntl
-except ImportError:
-    _fcntl = None
-try:
-    import msvcrt as _msvcrt
-except ImportError:
-    _msvcrt = None
 import hashlib
 import json
 import logging
@@ -23,12 +14,17 @@ import struct
 import time
 from typing import Dict, List, Optional, Set, Union
 import uuid
-import zipfile
 
 import torch
 
-from neurobrix.core.paths import engine_home
 from neurobrix.core.state.price import validate_weight_quant_option
+from neurobrix.core.state.quant_cache_layout import (
+    dropped_marker_path,
+    exclusive_component_lock_nonblocking,
+    quant_cache_dir,
+    refuse_if_shards_dropped,
+    shared_component_lock,
+)
 from neurobrix.pytorch.core.dtype.runtime_quant import (
     QUANT_CACHE_MAGIC,
     QuantizedWeight,
@@ -72,12 +68,6 @@ def _atomic_torch_save(target: Path, obj: dict) -> Path:
         if tmp.exists():
             tmp.unlink(missing_ok=True)
     return target
-
-
-def quant_cache_dir(fingerprint: str) -> Path:
-    """Return persistent NBXQ1 cache directory under `engine_home() / cache / quant / <fingerprint>`."""
-    safe_fp = "".join(ch if (ch.isalnum() or ch in "._-") else "_" for ch in str(fingerprint or "default"))
-    return engine_home() / "cache" / "quant" / safe_fp
 
 
 def container_quant_fingerprint(nbx_path: str, component: str, torch_dtype) -> str:
@@ -169,6 +159,7 @@ def load_quantized_tensor(path: Union[str, os.PathLike]) -> QuantizedWeight:
 
 
 def _verify_cached_meta(cpath: Path, key: str, qw: QuantizedWeight, tensor: torch.Tensor) -> None:
+    """Refuse NBXQ1 cache hits whose stored shape or dtype differs from `tensor`."""
     if qw.orig_shape != tuple(tensor.shape) or qw.orig_dtype != tensor.dtype:
         raise RuntimeError(
             f"ZERO FALLBACK: NBXQ1 cache mismatch for {key!r} ({cpath}): "
@@ -187,83 +178,18 @@ def _extracted_shard_files(nbx_path: str, component: str) -> List[Path]:
     return sorted([*weights_dir.glob("*.safetensors"), *weights_dir.glob("*.bin")])
 
 
-def _component_lock_path(nbx_path: str, component: str) -> Path:
-    return Path(nbx_path) / "components" / component / ".weights.lock"
-
-
-def _dropped_marker_path(nbx_path: str, component: str) -> Path:
-    return Path(nbx_path) / "components" / component / ".shards_dropped.json"
-
-
-def _acquire_file_lock(fh, *, exclusive: bool, nonblocking: bool) -> None:
-    if _fcntl is not None:
-        flags = _fcntl.LOCK_EX if exclusive else _fcntl.LOCK_SH
-        if nonblocking:
-            flags |= _fcntl.LOCK_NB
-        _fcntl.flock(fh.fileno(), flags)
-    elif _msvcrt is not None and exclusive:
-        mode = _msvcrt.LK_NBLCK if nonblocking else _msvcrt.LK_LOCK
-        try:
-            _msvcrt.locking(fh.fileno(), mode, 1)
-        except OSError as exc:
-            raise BlockingIOError(str(exc)) from exc
-
-
-def _release_file_lock(fh) -> None:
-    if _fcntl is not None:
-        _fcntl.flock(fh.fileno(), _fcntl.LOCK_UN)
-    elif _msvcrt is not None:
-        try:
-            _msvcrt.locking(fh.fileno(), _msvcrt.LK_UNLCK, 1)
-        except OSError:
-            pass
-
-
-@contextmanager
-def _shared_component_lock(nbx_path: str, component: str):
-    """Hold a shared `flock` while reading extracted shards so concurrent drops skip safely."""
-    root = Path(nbx_path)
-    if not root.is_dir():
-        yield
-        return
-    lock_path = _component_lock_path(nbx_path, component)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock_path, "a+") as fh:
-        _acquire_file_lock(fh, exclusive=False, nonblocking=False)
-        try:
-            yield
-        finally:
-            _release_file_lock(fh)
-
-
-def _check_dropped_shards_or_reextract(nbx_path: str, component: str) -> None:
-    """When extracted shards are absent due to `--drop-original-weights`, re-extract or refuse cleanly."""
-    root = Path(nbx_path)
-    if not root.is_dir() or _extracted_shard_files(nbx_path, component):
-        return
-    marker = _dropped_marker_path(nbx_path, component)
-    if not marker.is_file():
-        return
-    info = json.loads(marker.read_text(encoding="utf-8"))
-    source_nbx = info.get("source_nbx")
-    if source_nbx and Path(source_nbx).is_file():
-        prefix = f"components/{component}/weights/"
-        with zipfile.ZipFile(source_nbx, "r") as zf:
-            members = [m for m in zf.namelist() if m.startswith(prefix) and not m.endswith("/") and ".." not in Path(m).parts]
-            if members:
-                for member in members:
-                    dest = root / member
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    dest.write_bytes(zf.read(member))
-                marker.unlink(missing_ok=True)
-                _log.info(f"[RuntimeQuant] re-extracted {len(members)} shard(s) for component={component!r} from {source_nbx}")
-                return
-    mode = info.get("mode", "int8")
-    raise RuntimeError(
-        f"ZERO FALLBACK: original weight shards for component {component!r} were dropped by "
-        f"--drop-original-weights and no source .nbx archive is available; re-import the model "
-        f"(neurobrix import) or run with --quantize-weights {mode}"
-    )
+def _declared_component_tensors(nbx_path: str, component: str) -> Optional[Set[str]]:
+    """Return tensor names declared in `weights_index.json` when present."""
+    widx = Path(nbx_path) / "components" / component / "weights_index.json"
+    if not widx.is_file():
+        return None
+    data = json.loads(widx.read_text(encoding="utf-8"))
+    if isinstance(data, dict):
+        if isinstance(data.get("weight_map"), dict):
+            return set(data["weight_map"].keys())
+        if isinstance(data.get("tensors"), dict):
+            return set(data["tensors"].keys())
+    return None
 
 
 def _try_load_complete_quant_cache(
@@ -336,51 +262,51 @@ def _try_load_complete_quant_cache(
     return out
 
 
-def _declared_component_tensors(nbx_path: str, component: str) -> Optional[Set[str]]:
-    """Return tensor names declared in `weights_index.json` when present."""
-    widx = Path(nbx_path) / "components" / component / "weights_index.json"
-    if not widx.is_file():
-        return None
-    data = json.loads(widx.read_text(encoding="utf-8"))
-    if isinstance(data, dict):
-        if isinstance(data.get("weight_map"), dict):
-            return set(data["weight_map"].keys())
-        if isinstance(data.get("tensors"), dict):
-            return set(data["tensors"].keys())
-    return None
-
-
 def _unlink_shards_under_lock(
-    idx_path: Path, idx_payload: dict, fingerprint: str, mode: str, nbx_path: str, component: str,
+    idx_path: Path,
+    idx_payload: dict,
+    fingerprint: str,
+    mode: str,
+    nbx_path: str,
+    component: str,
+    torch_dtype_label: Optional[str],
 ) -> None:
     """Acquire exclusive component lock, unlink extracted shards, and record `.shards_dropped.json`."""
     shards = _extracted_shard_files(nbx_path, component)
     if not shards:
         return
-    lock_path = _component_lock_path(nbx_path, component)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock_path, "a+") as fh:
-        try:
-            _acquire_file_lock(fh, exclusive=True, nonblocking=True)
-        except BlockingIOError:
-            _log.warning(f"[RuntimeQuant] skipped --drop-original-weights for component={component!r}: component lock held by another process")
-            return
-        try:
+    try:
+        with exclusive_component_lock_nonblocking(nbx_path, component):
             for shard in shards:
                 shard.unlink()
-            marker = {"component": component, "fingerprint": fingerprint, "mode": mode, "dropped_count": len(shards),
-                      "source_nbx": str(nbx_path) if Path(nbx_path).is_file() else None}
-            _atomic_write_bytes(_dropped_marker_path(nbx_path, component), json.dumps(marker, indent=2).encode("utf-8"))
+            marker = {
+                "component": component,
+                "fingerprint": fingerprint,
+                "mode": mode,
+                "torch_dtype": torch_dtype_label,
+                "dropped_count": len(shards),
+            }
+            _atomic_write_bytes(dropped_marker_path(nbx_path, component), json.dumps(marker, indent=2).encode("utf-8"))
             idx_payload["shards_dropped"] = True
             _atomic_write_bytes(idx_path, json.dumps(idx_payload, indent=2).encode("utf-8"))
             _log.info(f"[RuntimeQuant] dropped {len(shards)} extracted shard(s) for component={component!r}")
-        finally:
-            _release_file_lock(fh)
+    except BlockingIOError:
+        _log.warning(
+            f"[RuntimeQuant] skipped --drop-original-weights for component={component!r}: "
+            "component lock held by another process"
+        )
 
 
 def _drop_extracted_shards_safely(
-    cdir: Path, fingerprint: str, mode: str, *, nbx_path: str, component: str,
-    quantized_keys: List[str], native_cpu: Dict[str, torch.Tensor],
+    cdir: Path,
+    fingerprint: str,
+    mode: str,
+    *,
+    nbx_path: str,
+    component: str,
+    quantized_keys: List[str],
+    native_cpu: Dict[str, torch.Tensor],
+    torch_dtype_label: Optional[str] = None,
 ) -> None:
     """Verify full NBXQ1 + nonquant persistence, then unlink extracted shards under component lock."""
     idx_path, nonquant_path = cdir / "component_index.json", cdir / "nonquant.pt"
@@ -399,14 +325,21 @@ def _drop_extracted_shards_safely(
     missing = [k for k in merged_q if not cache_key_path(cdir, fingerprint, k, mode).is_file()]
     if missing or (merged_native and not nonquant_path.is_file()):
         raise RuntimeError(f"ZERO FALLBACK: incomplete NBXQ1 cache for {component!r} ({len(missing)} missing); refusing drop")
-    idx_payload = {"version": 1, "component": component, "mode": mode, "quantized_keys": merged_q,
-                   "native_keys": list(merged_native.keys()), "nbx_path": str(nbx_path), "shards_dropped": False}
+    idx_payload = {
+        "version": 1,
+        "component": component,
+        "mode": mode,
+        "quantized_keys": merged_q,
+        "native_keys": list(merged_native.keys()),
+        "nbx_path": str(nbx_path),
+        "shards_dropped": False,
+    }
     _atomic_write_bytes(idx_path, json.dumps(idx_payload, indent=2).encode("utf-8"))
     declared = _declared_component_tensors(nbx_path, component)
     if declared is not None and not declared.issubset(set(merged_q) | set(merged_native.keys())):
         _log.info(f"[RuntimeQuant] deferred --drop-original-weights for partial load of component={component!r}")
         return
-    _unlink_shards_under_lock(idx_path, idx_payload, fingerprint, mode, nbx_path, component)
+    _unlink_shards_under_lock(idx_path, idx_payload, fingerprint, mode, nbx_path, component, torch_dtype_label)
 
 
 def quantize_loaded_linear_weights(
@@ -420,6 +353,7 @@ def quantize_loaded_linear_weights(
     drop_original_weights: bool = False,
     nbx_path: Optional[str] = None,
     component: Optional[str] = None,
+    torch_dtype_label: Optional[str] = None,
 ) -> Dict[str, Union[torch.Tensor, QuantizedWeight]]:
     """Quantize eligible 2D linear weights on CPU with persistent NBXQ1 caching, then move to `device`."""
     t0 = time.perf_counter()
@@ -468,7 +402,7 @@ def quantize_loaded_linear_weights(
     )
 
     if drop_original_weights and nbx_path and component:
-        _drop_extracted_shards_safely(cdir, fingerprint, norm_mode, nbx_path=nbx_path, component=component, quantized_keys=quantized_keys, native_cpu=native_cpu)
+        _drop_extracted_shards_safely(cdir, fingerprint, norm_mode, nbx_path=nbx_path, component=component, quantized_keys=quantized_keys, native_cpu=native_cpu, torch_dtype_label=torch_dtype_label)
     return out
 
 
@@ -512,7 +446,7 @@ def load_native_or_quantized(executor, read_fn, held_weights_fn, nbx_path: str, 
     if drop_orig and qmode == "none":
         raise ValueError("ZERO FALLBACK: --drop-original-weights requires --quantize-weights (e.g. int8)")
     if qmode == "none":
-        _check_dropped_shards_or_reextract(nbx_path, component)
+        refuse_if_shards_dropped(nbx_path, component, requested_mode="none", requested_dtype=str(torch_dtype))
         return held_weights_fn(executor.host_held, lambda: read_fn("cpu"), executor.device) if (executor.host_held is not None and only is None) else read_fn(executor.device)
     if executor.host_held is not None:
         raise RuntimeError("ZERO FALLBACK: --quantize-weights is not supported with host_held pieces")
@@ -524,9 +458,9 @@ def load_native_or_quantized(executor, read_fn, held_weights_fn, nbx_path: str, 
     if cached_full is not None:
         return cached_full
 
-    _check_dropped_shards_or_reextract(nbx_path, component)
+    refuse_if_shards_dropped(nbx_path, component, requested_mode=qmode, requested_dtype=str(torch_dtype))
     eligible = eligible_linear_weight_ids(getattr(executor, "_dag", None))
-    with _shared_component_lock(nbx_path, component):
+    with shared_component_lock(nbx_path, component):
         with weight_loader_cls(nbx_path) as loader:
             raw_cpu = loader.load_component(component, "cpu", torch_dtype, only=only_keys)
     return quantize_loaded_linear_weights(
@@ -539,4 +473,5 @@ def load_native_or_quantized(executor, read_fn, held_weights_fn, nbx_path: str, 
         drop_original_weights=drop_orig,
         nbx_path=nbx_path,
         component=component,
+        torch_dtype_label=str(torch_dtype),
     )

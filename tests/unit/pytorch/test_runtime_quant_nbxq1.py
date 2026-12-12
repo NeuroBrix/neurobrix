@@ -140,7 +140,7 @@ def _make_extracted_container(root, component: str = "model", keys=("w_lin", "no
     weights_dir.mkdir(parents=True, exist_ok=True)
     shard = weights_dir / "shard_000.safetensors"
     shard.write_bytes(b"stub-safetensors")
-    (root / "manifest.json").write_text(json.dumps({"format": "0.2", "name": "test"}), encoding="utf-8")
+    (root / "manifest.json").write_text(json.dumps({"format": "0.2", "model_name": root.name}), encoding="utf-8")
     (comp_dir / "weights_index.json").write_text(
         json.dumps({"weight_map": {k: "shard_000.safetensors" for k in keys}}),
         encoding="utf-8",
@@ -289,11 +289,13 @@ def test_drop_original_weights_skips_when_component_locked(tmp_path, monkeypatch
     assert any("component lock held by another process" in r.message for r in caplog.records)
 
 
-def test_subsequent_none_run_refuses_or_reextracts_after_drop(tmp_path, monkeypatch):
-    """After shards are dropped, --quantize-weights none re-extracts if source_nbx exists, else refuses by name."""
-    import zipfile
+def test_subsequent_none_dtype_triton_and_missing_lock_refusals(tmp_path, monkeypatch):
+    """After shards are dropped: none, mismatched dtype, Triton loader, and missing fcntl all refuse by name."""
     from types import SimpleNamespace
+    from neurobrix.core.state import quant_cache_layout as _layout
     from neurobrix.pytorch.core.dtype.quant_cache import load_native_or_quantized
+    from neurobrix.pytorch.core.io.weight_loader import WeightLoader
+    from neurobrix.triton.weight_loader import load_component_weights
 
     monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
     container = tmp_path / "container"
@@ -325,7 +327,7 @@ def test_subsequent_none_run_refuses_or_reextracts_after_drop(tmp_path, monkeypa
     )
     assert not shard.exists()
 
-    # Case A: no source .nbx archive -> ZERO FALLBACK named refusal
+    # 1. --quantize-weights none -> named ZERO FALLBACK refusal
     ex_none = SimpleNamespace(quantize_weights="none", drop_original_weights=False, host_held=None, device="cpu")
     with pytest.raises(RuntimeError, match="ZERO FALLBACK: original weight shards.*dropped"):
         load_native_or_quantized(
@@ -333,23 +335,27 @@ def test_subsequent_none_run_refuses_or_reextracts_after_drop(tmp_path, monkeypa
             weight_loader_cls=_StubLoader, torch_dtype=torch.float16, only_keys=None,
         )
 
-    # Case B: source .nbx archive recorded -> re-extracts shards cleanly
-    src_nbx = tmp_path / "source.nbx"
-    with zipfile.ZipFile(src_nbx, "w") as zf:
-        zf.writestr("components/model/weights/shard_000.safetensors", b"restored-bytes")
-    marker = container / "components" / "model" / ".shards_dropped.json"
-    import json
-    info = json.loads(marker.read_text(encoding="utf-8"))
-    info["source_nbx"] = str(src_nbx)
-    marker.write_text(json.dumps(info), encoding="utf-8")
+    # 2. Mismatched torch_dtype -> named refusal naming dtype
+    ex_bf16 = SimpleNamespace(quantize_weights="int8", drop_original_weights=False, host_held=None, device="cpu")
+    with pytest.raises(RuntimeError, match="dtype=torch.bfloat16"):
+        load_native_or_quantized(
+            ex_bf16, lambda dev: {}, lambda *a: {}, str(container), "model", None, None,
+            weight_loader_cls=_StubLoader, torch_dtype=torch.bfloat16, only_keys=None,
+        )
 
-    res = load_native_or_quantized(
-        ex_none, lambda dev: {"ok": True}, lambda *a: {}, str(container), "model", None, None,
-        weight_loader_cls=_StubLoader, torch_dtype=torch.float16, only_keys=None,
-    )
-    assert res == {"ok": True}
-    assert shard.read_bytes() == b"restored-bytes"
-    assert not marker.exists()
+    # 3. Triton loader on dropped home -> named ZERO FALLBACK refusal
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: original weight shards.*dropped"):
+        load_component_weights(str(container), "model", 0)
+
+    # 4. PyTorch WeightLoader.load_component on dropped home -> named ZERO FALLBACK refusal
+    wl = WeightLoader(str(container))
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: original weight shards.*dropped"):
+        wl.load_component("model", "cpu", torch.float16)
+
+    # 5. Missing fcntl lock API -> named ZERO FALLBACK refusal (never silent no-op)
+    monkeypatch.setattr(_layout, "_fcntl", None)
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK:.*fcntl"):
+        _layout._acquire_file_lock(None, exclusive=True, nonblocking=True)
 
 
 def test_drop_original_weights_cli_and_serving_refusals():
@@ -438,3 +444,29 @@ def test_completeness_allows_dropped_shards_with_valid_nbxq1_cache(tmp_path, mon
     (comp_dir / ".shards_dropped.json").unlink()
     with pytest.raises(IncompleteContainer):
         refuse_incomplete(container, manifest)
+
+
+def test_readers_hold_shared_component_lock_blocking_drop(tmp_path, monkeypatch):
+    """Active WeightLoader.load_component and Triton load_component_weights hold shared lock blocking drop."""
+    from neurobrix.core.state.quant_cache_layout import exclusive_component_lock_nonblocking
+    from neurobrix.pytorch.core.io.weight_loader import WeightLoader
+    from neurobrix.triton import weight_loader as twl
+
+    container = tmp_path / "container"
+    _make_extracted_container(container)
+    observed = {}
+
+    def _probe_locked(loader_name):
+        with pytest.raises(BlockingIOError):
+            with exclusive_component_lock_nonblocking(str(container), "model"):
+                pass
+        observed[loader_name] = True
+
+    wl = WeightLoader(str(container))
+    monkeypatch.setattr(wl, "_load_component_locked", lambda *a, **kw: (_probe_locked("pytorch") or {}))
+    wl.load_component("model", "cpu", torch.float16)
+    assert observed.get("pytorch") is True
+
+    monkeypatch.setattr(twl, "read_weights_index", lambda *a, **kw: (_probe_locked("triton") or None))
+    twl.load_component_weights(str(container), "model", 0)
+    assert observed.get("triton") is True
