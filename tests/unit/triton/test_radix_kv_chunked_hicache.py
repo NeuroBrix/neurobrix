@@ -40,6 +40,21 @@ def test_l3_page_store_put_has_get_mismatch_isolation_and_close(tmp_path: Path, 
         store_a.put((9, 9, 9), arr)
     assert not list(Path(store_a.root_dir).glob("*.tmp"))
 
+    # Verify close() retains failed unlink entries for retry and raises after attempting remaining files
+    import os as _os
+    real_os_unlink = _os.unlink
+    fail_once = {"done": False}
+    def _flaky_unlink(path):
+        if not fail_once["done"]:
+            fail_once["done"] = True
+            raise OSError("unlink busy")
+        return real_os_unlink(path)
+    monkeypatch.setattr(_os, "unlink", _flaky_unlink)
+    with pytest.raises(OSError, match="unlink busy"):
+        store_a.close()
+    assert store_a.has((1, 2, 3)) is True
+    monkeypatch.setattr(_os, "unlink", real_os_unlink)
+
     store_a.close()
     store_b.close()
     assert store_a.has((1, 2, 3)) is False

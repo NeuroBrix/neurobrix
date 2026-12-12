@@ -76,21 +76,26 @@ class L3PageStore:
         return read_mapped_slice(self._shard_maps, path, 0, size, np.dtype(np.uint8))
 
     def close(self) -> None:
-        """Unlink tracked L3 page files and log any cleanup error."""
-        for path in list(self._files.values()):
-            try:
-                if os.path.isfile(path):
-                    os.unlink(path)
-            except OSError as exc:
-                _log.warning("[L3PageStore] failed to unlink %s: %s", path, exc)
-        self._files.clear()
+        """Unlink tracked L3 page files, retain failed entries for retry, and raise on cleanup failure."""
         if hasattr(self._shard_maps, "close"):
             self._shard_maps.close()
         self._shard_maps = ShardMaps(access=mmap.ACCESS_READ, no_cache=True)
+        first_err: Optional[OSError] = None
+        for key, path in list(self._files.items()):
+            try:
+                if os.path.isfile(path):
+                    os.unlink(path)
+                self._files.pop(key, None)
+            except OSError as exc:
+                _log.warning("[L3PageStore] failed to unlink %s: %s", path, exc)
+                if first_err is None:
+                    first_err = exc
         try:
             os.rmdir(self.root_dir)
         except OSError:
             pass
+        if first_err is not None:
+            raise first_err
 
 
 __all__ = [
