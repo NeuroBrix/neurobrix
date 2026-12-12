@@ -1,4 +1,4 @@
-"""`neurobrix coverage` — which installed containers actually reach a symbol.
+"""`neurobrix coverage` - which installed containers actually reach a symbol.
 
 WHY THIS COMMAND EXISTS
 
@@ -13,7 +13,7 @@ Three of them, in three days:
     that was supposed to cover them.
   * The flash-attention path was pruned by a clamp that returned `(None, None)`
     for every unshipped profile, so on those cards nothing was pruned and
-    nothing was flash — measured only when a user's A40 refused to start.
+    nothing was flash - measured only when a user's A40 refused to start.
   * Nineteen kernel edits landed with a plan to validate them on the zoo. A
     census of the 56 local containers found `aten::argmin`, `aten::min` and
     `aten::var` in **none** of them: three of the nineteen sites cannot be
@@ -33,7 +33,7 @@ WHAT IT CANNOT ANSWER, SAID HERE RATHER THAN DISCOVERED LATER
 
 This reads the containers, so it answers questions about the GRAPH: which ATen
 op a model carries, which field its metadata declares. It cannot answer a
-question about a RUNTIME DECISION — whether the flash branch or the math branch
+question about a RUNTIME DECISION - whether the flash branch or the math branch
 was taken, which autotune config was seated, whether a fallback fired. Those are
 chosen while running, they are not nodes in a graph, and asking this command
 about them would produce a confident wrong answer. That class needs its own
@@ -54,7 +54,7 @@ from pathlib import Path
 #: Extracted with a scan rather than `json.load`: a single MoE graph carries
 #: 44,634 ops, and the whole catalogue parses in seconds this way against
 #: minutes that way. The key is part of the NBX contract (R18), so it does not
-#: drift under us — and `test_coverage_reads_the_container_contract` pins it.
+#: drift under us - and `test_coverage_reads_the_container_contract` pins it.
 _OP_TYPE = re.compile(rb'"op_type"\s*:\s*"([^"]+)"')
 
 
@@ -62,7 +62,7 @@ def _cache_root() -> Path:
     """The machine's cache, from the one door.
 
     This read $NEUROBRIX_CACHE with its own ~/.neurobrix default until
-    2026-09-17 — a third answer to a question `cli/utils.py` already claimed to
+    2026-09-17 - a third answer to a question `cli/utils.py` already claimed to
     be the single source of truth for. `core.paths` still honours that variable;
     it also honours ~/.neurobrix/paths.json, and refuses a configured location
     that is not there instead of silently reading the local disk."""
@@ -181,7 +181,7 @@ def cmd_coverage(args) -> int:
         counts = Counter({op: len(who) for op, who in index.items()})
         if args.unreached:
             # What the catalogue never exercises can only be listed against a
-            # list of what exists — and the classification table is where the
+            # list of what exists - and the classification table is where the
             # engine says which ops it claims to handle.
             claimed = _claimed_ops()
             missing = sorted(op for op in claimed if not index.get(f"aten::{op}"))
@@ -217,7 +217,7 @@ def cmd_coverage(args) -> int:
         print("  (none)\n")
         print("No installed container carries this op, so no model run can "
               "exercise the kernel that serves it. That is a statement about "
-              "this machine's cache, not proof the kernel is dead — but any "
+              "this machine's cache, not proof the kernel is dead - but any "
               "plan that validates it by running the zoo is a plan that "
               "validates nothing.")
     return 0

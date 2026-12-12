@@ -4,7 +4,7 @@
 
 Every command, flag, default and help text below is read from the command-line parser itself. How the commands are used, family by family, is in [CLI usage](../cli_usage.md); serving, chat and the HTTP API in [Serving and chat](../serving.md).
 
-A default of `—` means the value comes from elsewhere: the model's container, its family's defaults, the hardware profile, or the command's own behaviour described in the flag's text.
+A default of `-` means the value comes from elsewhere: the model's container, its family's defaults, the hardware profile, or the command's own behaviour described in the flag's text.
 
 ## Commands
 
@@ -46,7 +46,7 @@ neurobrix [options] <command> ...
 
 | argument | default | description |
 |---|---|---|
-| `--version` | — | show program's version number and exit |
+| `--version` | - | show program's version number and exit |
 | `-v`, `--verbose` | 0 | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## run
@@ -61,58 +61,58 @@ neurobrix run [options]
 
 | argument | default | description |
 |---|---|---|
-| `--model` `MODEL` | — | Model name (auto-detected from running daemon if omitted) |
-| `--hardware` `HARDWARE` | — | Hardware profile ID (e.g., "v100-32g"). Auto-detected if omitted. |
-| `--explain-plan` | off | Print the placement plan — the strategy, why it won and what it beat, every component with its device and memory — then exit without loading anything |
+| `--model` `MODEL` | - | Model name (auto-detected from running daemon if omitted) |
+| `--hardware` `HARDWARE` | - | Hardware profile ID (e.g., "v100-32g"). Auto-detected if omitted. |
+| `--explain-plan` | off | Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything |
 | `--json` | off | with --explain-plan: the plan as one JSON record on stdout |
-| `--prompt` `PROMPT` | — | Text prompt for generation |
-| `--audio` `AUDIO` | — | Input audio file path (for speech-to-text models) |
-| `--steps` `STEPS` | — | Number of inference steps |
-| `--cfg` `CFG` | — | Guidance scale |
+| `--prompt` `PROMPT` | - | Text prompt for generation |
+| `--audio` `AUDIO` | - | Input audio file path (for speech-to-text models) |
+| `--steps` `STEPS` | - | Number of inference steps |
+| `--cfg` `CFG` | - | Guidance scale |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
 | `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Host RAM L2 KV prefix cache budget in MB (0 = off) |
-| `--hicache-l3-dir` `HICACHE_L3_DIR` | — | Directory for L3 disk KV prefix cache (optional) |
+| `--hicache-l3-dir` `HICACHE_L3_DIR` | - | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
 | `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8 (PyTorch/Triton), int4, int4_hadamard (Triton) (default: none) |
 | `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |
-| `--height` `HEIGHT` | — | Output height in pixels |
-| `--width` `WIDTH` | — | Output width in pixels |
+| `--height` `HEIGHT` | - | Output height in pixels |
+| `--width` `WIDTH` | - | Output width in pixels |
 | `--no-resolution-binning` | off | Generate at the size asked. A model whose vendor bins its sizes (the container records it) otherwise generates at its nearest trained size and resizes back, said on the launch line |
-| `--output` `OUTPUT` | — | Output file path (default: output.png) |
-| `--seed` `SEED` | — | Random seed for reproducibility |
-| `--temperature` `TEMPERATURE` | — | Sampling temperature (0 = greedy) |
-| `--repetition-penalty` `REPETITION_PENALTY` | — | Repetition penalty (1.0 = none, 1.1-1.5 recommended) |
-| `--top-k` `TOP_K` | — | Keep only the k highest-probability tokens (0 = disabled) |
-| `--top-p` `TOP_P` | — | Nucleus sampling: keep the smallest set of tokens whose probability sums to p (1.0 = disabled) |
-| `--set` `KEY=VALUE` | — | Set arbitrary runtime variable (e.g., --set global.cfg=7.5) |
+| `--output` `OUTPUT` | - | Output file path (default: output.png) |
+| `--seed` `SEED` | - | Random seed for reproducibility |
+| `--temperature` `TEMPERATURE` | - | Sampling temperature (0 = greedy) |
+| `--repetition-penalty` `REPETITION_PENALTY` | - | Repetition penalty (1.0 = none, 1.1-1.5 recommended) |
+| `--top-k` `TOP_K` | - | Keep only the k highest-probability tokens (0 = disabled) |
+| `--top-p` `TOP_P` | - | Nucleus sampling: keep the smallest set of tokens whose probability sums to p (1.0 = disabled) |
+| `--set` `KEY=VALUE` | - | Set arbitrary runtime variable (e.g., --set global.cfg=7.5) |
 | `--compiled` | off | PyTorch fused graph + cuDNN/cuBLAS (CompiledSequence). Production PyTorch performance. The PyTorch branch runs only when this flag (or --sequential) asks for it; with no execution flag the Triton engine runs. |
 | `--sequential` | off | PyTorch eager op-by-op (no fusion, ATen dispatcher). Useful for debugging individual ATen ops. Slower than --compiled. |
 | `--triton` | off | Triton-pure compiled mode: every op runs on NeuroBrix's own Triton kernels, with no cuDNN or cuBLAS, through a preallocated memory arena and fused kernels (TritonSequence). The default when no execution flag is passed. Needs the triton package. |
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
 | `--ephemeral` | off | Run one-shot in-process without starting or using a serving daemon (frees VRAM on exit). |
-| `--max-tokens` `MAX_TOKENS` | — | Maximum number of tokens to generate (LLM only) |
-| `--max-context` `MAX_CONTEXT` | — | Cap the serving KV cache context window in tokens (e.g. 4096) |
+| `--max-tokens` `MAX_TOKENS` | - | Maximum number of tokens to generate (LLM only) |
+| `--max-context` `MAX_CONTEXT` | - | Cap the serving KV cache context window in tokens (e.g. 4096) |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
-| `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row — never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
-| `--turns` `FILE` | — | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
-| `--input-image` `INPUT_IMAGE` | — | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
-| `--input-video` `INPUT_VIDEO` | — | Input video path for understanding (vlm/multimodal) |
-| `--mask-image` `MASK_IMAGE` | — | Inpainting mask image path (image inpainting mode) |
-| `--reference-image` `REFERENCE_IMAGE` | — | Style reference image (not wired in this version: refused by name) |
-| `--reference-audio` `REFERENCE_AUDIO` | — | Voice to clone from a recording (not wired in this version: refused by name) |
-| `--speaker` `SPEAKER` | — | Speaker preset id (tts) |
-| `--video` `VIDEO` | — | Input video path (video v2v) |
-| `--num-frames` `NUM_FRAMES` | — | Number of frames to generate (video) |
-| `--fps` `FPS` | — | Output frame rate (video) |
-| `--system` `SYSTEM` | — | System prompt for chat-style models (llm, vlm, audio_llm) |
-| `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | — | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
-| `--chat` | — | Force chat template formatting |
+| `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row - never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
+| `--turns` `FILE` | - | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
+| `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
+| `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
+| `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
+| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (not wired in this version: refused by name) |
+| `--reference-audio` `REFERENCE_AUDIO` | - | Voice to clone from a recording (not wired in this version: refused by name) |
+| `--speaker` `SPEAKER` | - | Speaker preset id (tts) |
+| `--video` `VIDEO` | - | Input video path (video v2v) |
+| `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
+| `--fps` `FPS` | - | Output frame rate (video) |
+| `--system` `SYSTEM` | - | System prompt for chat-style models (llm, vlm, audio_llm) |
+| `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | - | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
+| `--chat` | - | Force chat template formatting |
 | `--no-chat` | off | Force raw text completion |
-| `--profile-kernels` `JSON` | — | Time every GPU kernel of the request on its own (Triton modes only; Metal) and print them ranked by GPU time (with JSON: the whole table written there); each kernel runs alone, so the table ranks kernels and is not the run's speed |
-| `--proof-card` `N` | — | A spare card the run is given for the element-wise proofs of its first launch (a visible ordinal, numbered as the plan numbers its cards; Triton modes): declared to the library with the plan's own cards, the proof's worker runs on the freest of them. Without it, only the plan's cards |
-| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+| `--profile-kernels` `JSON` | - | Time every GPU kernel of the request on its own (Triton modes only; Metal) and print them ranked by GPU time (with JSON: the whole table written there); each kernel runs alone, so the table ranks kernels and is not the run's speed |
+| `--proof-card` `N` | - | A spare card the run is given for the element-wise proofs of its first launch (a visible ordinal, numbered as the plan numbers its cards; Triton modes): declared to the library with the plan's own cards, the proof's worker runs on the freest of them. Without it, only the plan's cards |
+| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## info
 
@@ -130,7 +130,7 @@ neurobrix info [options]
 | `--hardware` | off | Show hardware profiles |
 | `--system` | off | Show system configuration |
 | `--json` | off | one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py) |
-| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## inspect
 
@@ -148,7 +148,7 @@ neurobrix inspect [options] PATH_OR_MODEL
 | `--topology` | off | Show topology details |
 | `--weights` | off | Show weight statistics |
 | `--json` | off | one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py) |
-| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## import
 
@@ -163,14 +163,14 @@ neurobrix import [options] model_ref
 | argument | default | description |
 |---|---|---|
 | `model_ref` | required | Model reference: org/name (e.g., TinyLlama/TinyLlama-1.1B-Chat-v1.0) |
-| `--registry` `REGISTRY` | — | Registry URL (default: https://neurobrix.org) |
+| `--registry` `REGISTRY` | - | Registry URL (default: https://neurobrix.org) |
 | `--force` | off | Re-download even if already cached |
 | `--keep` | off | Keep the downloaded .nbx in the store after the install (default: the keep_archive setting, false: removed once the model is installed) |
 | `--no-keep` | off | Remove the downloaded .nbx after the install even when keep_archive is true |
-| `--container` `FILE.nbx` | — | Install from (or record the name of an entry installed from) a container this machine already holds, verified against the sha256 the hub serves; nothing is downloaded |
+| `--container` `FILE.nbx` | - | Install from (or record the name of an entry installed from) a container this machine already holds, verified against the sha256 the hub serves; nothing is downloaded |
 | `--accept-license` | off | Record acceptance of the model license non-interactively (for scripts/CI; equivalent: NBX_ACCEPT_LICENSE=1) |
 | `--json` | off | One NDJSON event per phase on stdout (info, license, download with byte counts, downloaded, extracting, installed, done \| error); human lines on stderr |
-| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ```text
 Examples:
@@ -192,7 +192,7 @@ neurobrix processor [options] {fetch,install,list}
 
 | argument | default | description |
 |---|---|---|
-| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ### processor fetch
 
@@ -205,7 +205,7 @@ neurobrix processor fetch [options] model
 | argument | default | description |
 |---|---|---|
 | `model` | required | an installed model, as `neurobrix list` names it |
-| `--to` `FOLDER` | — | write the files to this folder (to carry them to an offline machine) instead of the cache |
+| `--to` `FOLDER` | - | write the files to this folder (to carry them to an offline machine) instead of the cache |
 
 ### processor install
 
@@ -218,7 +218,7 @@ neurobrix processor install [options] file
 | argument | default | description |
 |---|---|---|
 | `file` | required | the file `neurobrix processor fetch --to` wrote |
-| `--for` `MODEL` | — | check it at once against this installed model |
+| `--for` `MODEL` | - | check it at once against this installed model |
 
 ### processor list
 
@@ -242,7 +242,7 @@ neurobrix list [options]
 |---|---|---|
 | `--store` | off | Show the .nbx archives kept in the store (import --keep, or keep_archive) |
 | `--json` | off | one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py) |
-| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## remove
 
@@ -260,7 +260,7 @@ neurobrix remove [options] model_name
 | `--store` | off | Remove only its kept .nbx archive from the store (the model stays installed) |
 | `--all` | off | Remove the model and its kept .nbx archive |
 | `--json` | off | One JSON record of what was removed on stdout; human lines on stderr |
-| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ```text
 Examples:
@@ -287,7 +287,7 @@ neurobrix clean [options]
 | `-y`, `--yes` | off | Skip confirmation prompt |
 | `--dry-run` | off | Say what would be deleted, with sizes; delete nothing |
 | `--json` | off | one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py); needs -y or --dry-run |
-| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## config
 
@@ -303,9 +303,9 @@ neurobrix config [options] action key [value]
 |---|---|---|
 | `action` | required | get: print the value; set: write it |
 | `key` | required | the setting (listed below) |
-| `value` | — | the new value (set only) |
+| `value` | - | the new value (set only) |
 | `--json` | off | one JSON record on stdout: {"key", "value", "default"}, or {"error"} (exit 1) |
-| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ```text
 Settings:
@@ -328,11 +328,11 @@ neurobrix hub [options]
 
 | argument | default | description |
 |---|---|---|
-| `--category`, `-c` `CATEGORY` | — | Filter by category. Any category the registry serves is accepted; an invalid value prints the valid ones. |
-| `--search`, `-s` `SEARCH` | — | Search models by name, tag, or description |
-| `--registry` `REGISTRY` | — | Registry URL (default: https://neurobrix.org) |
+| `--category`, `-c` `CATEGORY` | - | Filter by category. Any category the registry serves is accepted; an invalid value prints the valid ones. |
+| `--search`, `-s` `SEARCH` | - | Search models by name, tag, or description |
+| `--registry` `REGISTRY` | - | Registry URL (default: https://neurobrix.org) |
 | `--json` | off | one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py) |
-| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ```text
 Examples:
@@ -355,31 +355,31 @@ neurobrix serve [options]
 | argument | default | description |
 |---|---|---|
 | `--model` `MODEL` | required | Model name |
-| `--hardware` `HARDWARE` | — | Hardware profile ID. Auto-detected if omitted. |
+| `--hardware` `HARDWARE` | - | Hardware profile ID. Auto-detected if omitted. |
 | `--timeout` `TIMEOUT` | `1800` | Idle timeout in seconds (default: 1800) |
-| `--keep-alive` `KEEP_ALIVE` | — | Idle VRAM auto-unload TTL in seconds (0 = unload after each request, -1 = stay resident until --timeout/stop) |
-| `--max-context` `MAX_CONTEXT` | — | Cap the serving KV cache context window in tokens (e.g. 4096; clamped to model max_position_embeddings) |
+| `--keep-alive` `KEEP_ALIVE` | - | Idle VRAM auto-unload TTL in seconds (0 = unload after each request, -1 = stay resident until --timeout/stop) |
+| `--max-context` `MAX_CONTEXT` | - | Cap the serving KV cache context window in tokens (e.g. 4096; clamped to model max_position_embeddings) |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
 | `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Host RAM L2 KV prefix cache budget in MB (0 = off) |
-| `--hicache-l3-dir` `HICACHE_L3_DIR` | — | Directory for L3 disk KV prefix cache (optional) |
+| `--hicache-l3-dir` `HICACHE_L3_DIR` | - | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
 | `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8 (PyTorch/Triton), int4, int4_hadamard (Triton) (default: none) |
 | `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |
 | `--foreground` | off | Run in foreground (block terminal, for debugging) |
-| `--ready-fd` `READY_FD` | — | POSIX: an inherited pipe fd; the ready record (one JSON line) is written there once the daemon accepts, then the fd is closed |
+| `--ready-fd` `READY_FD` | - | POSIX: an inherited pipe fd; the ready record (one JSON line) is written there once the daemon accepts, then the fd is closed |
 | `--http` | off | Also serve the OpenAI-compatible HTTP API (/v1/...) on this daemon (default address: serving.http_host:http_port in config/system.yml) |
-| `--http-host` `HTTP_HOST` | — | Address of the HTTP API (with --http); a non-loopback one needs --api-key-file |
-| `--http-port` `HTTP_PORT` | — | Port of the HTTP API (with --http) |
-| `--api-key-file` `API_KEY_FILE` | — | A file holding the API key the HTTP API requires (Authorization: Bearer) |
-| `--ready-file` `READY_FILE` | — | A file the ready record (one JSON line) is written to, whole, once the daemon accepts (the Windows launcher reads it there) |
+| `--http-host` `HTTP_HOST` | - | Address of the HTTP API (with --http); a non-loopback one needs --api-key-file |
+| `--http-port` `HTTP_PORT` | - | Port of the HTTP API (with --http) |
+| `--api-key-file` `API_KEY_FILE` | - | A file holding the API key the HTTP API requires (Authorization: Bearer) |
+| `--ready-file` `READY_FILE` | - | A file the ready record (one JSON line) is written to, whole, once the daemon accepts (the Windows launcher reads it there) |
 | `--compiled` | off | PyTorch fused graph + cuDNN/cuBLAS (the PyTorch branch; the default engine is --triton) |
 | `--sequential` | off | PyTorch eager op-by-op (no fusion, debug) |
 | `--triton` | off | Triton-pure compiled mode (NeuroBrix Triton kernels; the default) |
 | `--triton-sequential` | off | Triton-pure eager op-by-op (debug Triton) |
-| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ```text
 Examples:
@@ -399,26 +399,26 @@ neurobrix chat [options]
 
 | argument | default | description |
 |---|---|---|
-| `--model` `MODEL` | — | Model name to chat with (auto-starts or swaps the serving daemon if needed; omitted = connect to the running daemon) |
-| `--hardware` `HARDWARE` | — | Hardware profile ID when auto-starting or swapping the serving daemon |
+| `--model` `MODEL` | - | Model name to chat with (auto-starts or swaps the serving daemon if needed; omitted = connect to the running daemon) |
+| `--hardware` `HARDWARE` | - | Hardware profile ID when auto-starting or swapping the serving daemon |
 | `--compiled` | off | PyTorch fused graph + cuDNN/cuBLAS (CompiledSequence). Production PyTorch performance. The PyTorch branch runs only when this flag (or --sequential) asks for it; with no execution flag the Triton engine runs. |
 | `--sequential` | off | PyTorch eager op-by-op (no fusion, ATen dispatcher). Useful for debugging individual ATen ops. Slower than --compiled. |
 | `--triton` | off | Triton-pure compiled mode: every op runs on NeuroBrix's own Triton kernels, with no cuDNN or cuBLAS, through a preallocated memory arena and fused kernels (TritonSequence). The default when no execution flag is passed. Needs the triton package. |
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
-| `--max-tokens` `MAX_TOKENS` | — | Max tokens per response (default: from model config) |
-| `--max-context` `MAX_CONTEXT` | — | Cap the serving KV cache context window when auto-starting or swapping the daemon (e.g. 4096) |
+| `--max-tokens` `MAX_TOKENS` | - | Max tokens per response (default: from model config) |
+| `--max-context` `MAX_CONTEXT` | - | Cap the serving KV cache context window when auto-starting or swapping the daemon (e.g. 4096) |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
 | `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Host RAM L2 KV prefix cache budget in MB (0 = off) |
-| `--hicache-l3-dir` `HICACHE_L3_DIR` | — | Directory for L3 disk KV prefix cache (optional) |
+| `--hicache-l3-dir` `HICACHE_L3_DIR` | - | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
 | `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8 (PyTorch/Triton), int4, int4_hadamard (Triton) (default: none) |
 | `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |
-| `--temperature` `TEMPERATURE` | — | Sampling temperature |
-| `--repetition-penalty` `REPETITION_PENALTY` | — | Repetition penalty (1.0 = none) |
-| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+| `--temperature` `TEMPERATURE` | - | Sampling temperature |
+| `--repetition-penalty` `REPETITION_PENALTY` | - | Repetition penalty (1.0 = none) |
+| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ```text
 Examples:
@@ -445,7 +445,7 @@ neurobrix stop [options]
 
 | argument | default | description |
 |---|---|---|
-| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## doctor
 
@@ -460,7 +460,7 @@ neurobrix doctor [options]
 | argument | default | description |
 |---|---|---|
 | `--json` | off | one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py) |
-| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## validate
 
@@ -500,12 +500,12 @@ neurobrix setup [options]
 
 | argument | default | description |
 |---|---|---|
-| `--branch` `{auto,triton,pytorch}` | `auto` | Target compute branch (default: auto — Triton on Linux/macOS, PyTorch on Windows) |
+| `--branch` `{auto,triton,pytorch}` | `auto` | Target compute branch (default: auto - Triton on Linux/macOS, PyTorch on Windows) |
 | `-y`, `--yes` | off | Install without interactive [y/N] confirmation |
 | `--plan-only` | off | Print plan and exit without installing |
 | `--json` | off | Emit the resolved plan as JSON on stdout |
 | `--force-detect` | off | Re-probe hardware and refresh cache |
-| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## plan
 
@@ -519,33 +519,33 @@ neurobrix plan [options] [target]
 
 | argument | default | description |
 |---|---|---|
-| `target` | — | Local .nbx path, installed model, plan-inputs JSON, or Hub org/name slug |
-| `--plan-inputs` `PATH_OR_URL` | — | Path or URL to a compact plan-inputs JSON payload |
-| `--registry` `REGISTRY` | — | Registry base URL (default: https://neurobrix.org) |
+| `target` | - | Local .nbx path, installed model, plan-inputs JSON, or Hub org/name slug |
+| `--plan-inputs` `PATH_OR_URL` | - | Path or URL to a compact plan-inputs JSON payload |
+| `--registry` `REGISTRY` | - | Registry base URL (default: https://neurobrix.org) |
 | `--hub` | off | Fetch plan-inputs from the Hub even if the model is installed locally |
-| `--hardware` `HARDWARE` | — | Target hardware profile ID (default: auto-detect) |
+| `--hardware` `HARDWARE` | - | Target hardware profile ID (default: auto-detect) |
 | `--compiled` | off | PyTorch fused graph + cuDNN/cuBLAS (CompiledSequence). Production PyTorch performance. The PyTorch branch runs only when this flag (or --sequential) asks for it; with no execution flag the Triton engine runs. |
 | `--sequential` | off | PyTorch eager op-by-op (no fusion, ATen dispatcher). Useful for debugging individual ATen ops. Slower than --compiled. |
 | `--triton` | off | Triton-pure compiled mode: every op runs on NeuroBrix's own Triton kernels, with no cuDNN or cuBLAS, through a preallocated memory arena and fused kernels (TritonSequence). The default when no execution flag is passed. Needs the triton package. |
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
-| `--height` `HEIGHT` | — | Planned output height in pixels |
-| `--width` `WIDTH` | — | Planned output width in pixels |
-| `--steps` `STEPS` | — | Planned denoising/inference steps |
-| `--num-frames` `NUM_FRAMES` | — | Planned video frame count |
-| `--fps` `FPS` | — | Planned video fps |
-| `--max-tokens` `MAX_TOKENS` | — | Planned max decode tokens |
-| `--max-context` `MAX_CONTEXT` | — | Planned max KV context |
-| `--batch-size` `BATCH_SIZE` | — | Planned batch size |
-| `--mode` `MODE` | — | Planned execution mode for multimodal models |
-| `--dtype` `DTYPE` | — | Planned compute dtype override |
-| `--prompt` `PROMPT` | — | Optional prompt for prompt-token sizing |
-| `--input-image` `INPUT_IMAGE` | — | Optional input image path |
-| `--audio` `AUDIO` | — | Optional input audio path |
+| `--height` `HEIGHT` | - | Planned output height in pixels |
+| `--width` `WIDTH` | - | Planned output width in pixels |
+| `--steps` `STEPS` | - | Planned denoising/inference steps |
+| `--num-frames` `NUM_FRAMES` | - | Planned video frame count |
+| `--fps` `FPS` | - | Planned video fps |
+| `--max-tokens` `MAX_TOKENS` | - | Planned max decode tokens |
+| `--max-context` `MAX_CONTEXT` | - | Planned max KV context |
+| `--batch-size` `BATCH_SIZE` | - | Planned batch size |
+| `--mode` `MODE` | - | Planned execution mode for multimodal models |
+| `--dtype` `DTYPE` | - | Planned compute dtype override |
+| `--prompt` `PROMPT` | - | Optional prompt for prompt-token sizing |
+| `--input-image` `INPUT_IMAGE` | - | Optional input image path |
+| `--audio` `AUDIO` | - | Optional input audio path |
 | `--no-resolution-binning` | off | Disable vendor resolution binning when sizing |
 | `--json` | off | Emit one neurobrix.plan/1 JSON record on stdout; diagnostics on stderr |
-| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## upscale
 
@@ -566,9 +566,9 @@ neurobrix upscale [options]
 | `--sequential` | off | PyTorch eager op-by-op (no fusion, ATen dispatcher). Useful for debugging individual ATen ops. Slower than --compiled. |
 | `--triton` | off | Triton-pure compiled mode: every op runs on NeuroBrix's own Triton kernels, with no cuDNN or cuBLAS, through a preallocated memory arena and fused kernels (TritonSequence). The default when no execution flag is passed. Needs the triton package. |
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
-| `--mode` `{compiled,sequential,triton,triton-sequential}` | — | The same choice as the engine flags (--mode triton = --triton) |
-| `--hardware` `HARDWARE` | — | Hardware profile ID (auto-detected if omitted) |
-| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+| `--mode` `{compiled,sequential,triton,triton-sequential}` | - | The same choice as the engine flags (--mode triton = --triton) |
+| `--hardware` `HARDWARE` | - | Hardware profile ID (auto-detected if omitted) |
+| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## calibrate
 
@@ -585,56 +585,56 @@ neurobrix calibrate [options]
 | argument | default | description |
 |---|---|---|
 | `--time-arms` `N` | `0` | after the census, run the request N times under each arm (conservative, calibrated), keep the least execution time of each and byte-compare the outputs; a calibrated arm that is identical and not faster marks the record "prefer conservative" for this hardware profile |
-| `--model` `MODEL` | — | Model name (auto-detected from running daemon if omitted) |
-| `--hardware` `HARDWARE` | — | Hardware profile ID (e.g., "v100-32g"). Auto-detected if omitted. |
-| `--explain-plan` | off | Print the placement plan — the strategy, why it won and what it beat, every component with its device and memory — then exit without loading anything |
+| `--model` `MODEL` | - | Model name (auto-detected from running daemon if omitted) |
+| `--hardware` `HARDWARE` | - | Hardware profile ID (e.g., "v100-32g"). Auto-detected if omitted. |
+| `--explain-plan` | off | Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything |
 | `--json` | off | with --explain-plan: the plan as one JSON record on stdout |
-| `--prompt` `PROMPT` | — | Text prompt for generation |
-| `--audio` `AUDIO` | — | Input audio file path (for speech-to-text models) |
-| `--steps` `STEPS` | — | Number of inference steps |
-| `--cfg` `CFG` | — | Guidance scale |
+| `--prompt` `PROMPT` | - | Text prompt for generation |
+| `--audio` `AUDIO` | - | Input audio file path (for speech-to-text models) |
+| `--steps` `STEPS` | - | Number of inference steps |
+| `--cfg` `CFG` | - | Guidance scale |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
 | `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Host RAM L2 KV prefix cache budget in MB (0 = off) |
-| `--hicache-l3-dir` `HICACHE_L3_DIR` | — | Directory for L3 disk KV prefix cache (optional) |
+| `--hicache-l3-dir` `HICACHE_L3_DIR` | - | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
 | `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8 (PyTorch/Triton), int4, int4_hadamard (Triton) (default: none) |
 | `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |
-| `--height` `HEIGHT` | — | Output height in pixels |
-| `--width` `WIDTH` | — | Output width in pixels |
+| `--height` `HEIGHT` | - | Output height in pixels |
+| `--width` `WIDTH` | - | Output width in pixels |
 | `--no-resolution-binning` | off | Generate at the size asked. A model whose vendor bins its sizes (the container records it) otherwise generates at its nearest trained size and resizes back, said on the launch line |
-| `--output` `OUTPUT` | — | Output file path (default: output.png) |
-| `--seed` `SEED` | — | Random seed for reproducibility |
-| `--temperature` `TEMPERATURE` | — | Sampling temperature (0 = greedy) |
-| `--repetition-penalty` `REPETITION_PENALTY` | — | Repetition penalty (1.0 = none, 1.1-1.5 recommended) |
-| `--top-k` `TOP_K` | — | Keep only the k highest-probability tokens (0 = disabled) |
-| `--top-p` `TOP_P` | — | Nucleus sampling: keep the smallest set of tokens whose probability sums to p (1.0 = disabled) |
-| `--set` `KEY=VALUE` | — | Set arbitrary runtime variable (e.g., --set global.cfg=7.5) |
+| `--output` `OUTPUT` | - | Output file path (default: output.png) |
+| `--seed` `SEED` | - | Random seed for reproducibility |
+| `--temperature` `TEMPERATURE` | - | Sampling temperature (0 = greedy) |
+| `--repetition-penalty` `REPETITION_PENALTY` | - | Repetition penalty (1.0 = none, 1.1-1.5 recommended) |
+| `--top-k` `TOP_K` | - | Keep only the k highest-probability tokens (0 = disabled) |
+| `--top-p` `TOP_P` | - | Nucleus sampling: keep the smallest set of tokens whose probability sums to p (1.0 = disabled) |
+| `--set` `KEY=VALUE` | - | Set arbitrary runtime variable (e.g., --set global.cfg=7.5) |
 | `--compiled` | off | PyTorch fused graph + cuDNN/cuBLAS (CompiledSequence). Production PyTorch performance. The PyTorch branch runs only when this flag (or --sequential) asks for it; with no execution flag the Triton engine runs. |
 | `--sequential` | off | PyTorch eager op-by-op (no fusion, ATen dispatcher). Useful for debugging individual ATen ops. Slower than --compiled. |
 | `--triton` | off | Triton-pure compiled mode: every op runs on NeuroBrix's own Triton kernels, with no cuDNN or cuBLAS, through a preallocated memory arena and fused kernels (TritonSequence). The default when no execution flag is passed. Needs the triton package. |
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
 | `--ephemeral` | off | Run one-shot in-process without starting or using a serving daemon (frees VRAM on exit). |
-| `--max-tokens` `MAX_TOKENS` | — | Maximum number of tokens to generate (LLM only) |
-| `--max-context` `MAX_CONTEXT` | — | Cap the serving KV cache context window in tokens (e.g. 4096) |
+| `--max-tokens` `MAX_TOKENS` | - | Maximum number of tokens to generate (LLM only) |
+| `--max-context` `MAX_CONTEXT` | - | Cap the serving KV cache context window in tokens (e.g. 4096) |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
-| `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row — never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
-| `--turns` `FILE` | — | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
-| `--input-image` `INPUT_IMAGE` | — | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
-| `--input-video` `INPUT_VIDEO` | — | Input video path for understanding (vlm/multimodal) |
-| `--mask-image` `MASK_IMAGE` | — | Inpainting mask image path (image inpainting mode) |
-| `--reference-image` `REFERENCE_IMAGE` | — | Style reference image (not wired in this version: refused by name) |
-| `--reference-audio` `REFERENCE_AUDIO` | — | Voice to clone from a recording (not wired in this version: refused by name) |
-| `--speaker` `SPEAKER` | — | Speaker preset id (tts) |
-| `--video` `VIDEO` | — | Input video path (video v2v) |
-| `--num-frames` `NUM_FRAMES` | — | Number of frames to generate (video) |
-| `--fps` `FPS` | — | Output frame rate (video) |
-| `--system` `SYSTEM` | — | System prompt for chat-style models (llm, vlm, audio_llm) |
-| `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | — | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
-| `--chat` | — | Force chat template formatting |
+| `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row - never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
+| `--turns` `FILE` | - | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
+| `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
+| `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
+| `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
+| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (not wired in this version: refused by name) |
+| `--reference-audio` `REFERENCE_AUDIO` | - | Voice to clone from a recording (not wired in this version: refused by name) |
+| `--speaker` `SPEAKER` | - | Speaker preset id (tts) |
+| `--video` `VIDEO` | - | Input video path (video v2v) |
+| `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
+| `--fps` `FPS` | - | Output frame rate (video) |
+| `--system` `SYSTEM` | - | System prompt for chat-style models (llm, vlm, audio_llm) |
+| `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | - | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
+| `--chat` | - | Force chat template formatting |
 | `--no-chat` | off | Force raw text completion |
-| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## autotune
 
@@ -648,7 +648,7 @@ neurobrix autotune [options] {certify,check,status}
 
 | argument | default | description |
 |---|---|---|
-| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ### autotune certify
 
@@ -663,21 +663,21 @@ neurobrix autotune certify [options]
 | argument | default | description |
 |---|---|---|
 | `--profile` `PROFILE` | required | the vendor profile this machine carries (its file stem, e.g. volta) |
-| `--vendor` `VENDOR` | — | the vendor directory (default: the one in force) |
-| `--census` `CENSUS` | — | REFUSED if given: the certifier reads the committed census table of the profile and the card's memory class, nothing else |
-| `--out` `OUT` | — | write here instead of the engine directory (a contributor draft) |
-| `--kernels` `KERNELS` | — | only these kernels (short or qualified names, comma-separated) |
-| `--models` `MODELS` | — | only the census rows of these containers (comma-separated catalogue names): a re-certification takes the keys it needs first |
-| `--skip-proven-since` `SKIP_PROVEN_SINCE` | — | skip a key this card's class proved at or after this ISO time (UTC, like the proofs): resume a stopped sweep |
-| `--skip-keys` `SKIP_KEYS` | — | a file of "&lt;kernel qualname&gt; &lt;key repr&gt;" lines: keys a resumed sweep has done |
-| `--keys` `KEYS` | — | a file of "&lt;kernel qualname&gt;::&lt;key repr&gt;" lines (a coverage check's or a launch record's): certify exactly these keys, not the census table |
-| `--limit` `LIMIT` | — | stop after this many shapes |
+| `--vendor` `VENDOR` | - | the vendor directory (default: the one in force) |
+| `--census` `CENSUS` | - | REFUSED if given: the certifier reads the committed census table of the profile and the card's memory class, nothing else |
+| `--out` `OUT` | - | write here instead of the engine directory (a contributor draft) |
+| `--kernels` `KERNELS` | - | only these kernels (short or qualified names, comma-separated) |
+| `--models` `MODELS` | - | only the census rows of these containers (comma-separated catalogue names): a re-certification takes the keys it needs first |
+| `--skip-proven-since` `SKIP_PROVEN_SINCE` | - | skip a key this card's class proved at or after this ISO time (UTC, like the proofs): resume a stopped sweep |
+| `--skip-keys` `SKIP_KEYS` | - | a file of "&lt;kernel qualname&gt; &lt;key repr&gt;" lines: keys a resumed sweep has done |
+| `--keys` `KEYS` | - | a file of "&lt;kernel qualname&gt;::&lt;key repr&gt;" lines (a coverage check's or a launch record's): certify exactly these keys, not the census table |
+| `--limit` `LIMIT` | - | stop after this many shapes |
 | `--only-missing` | off | skip shapes the directory already certifies |
-| `--working-set-mb` `WORKING_SET_MB` | — | the working-set budget of this run in MiB: every key is priced by its phases before any draw and refused by name over it; pass the figure the run's guard kills at (default: no price door, the operand bound alone) |
-| `--allow-uncheckpointed` | off | certify with no checkpointer holding the repository — the proofs then exist only where they are written, which three mains cuts have already cost; say it deliberately or start tools/certified_checkpoint.py |
+| `--working-set-mb` `WORKING_SET_MB` | - | the working-set budget of this run in MiB: every key is priced by its phases before any draw and refused by name over it; pass the figure the run's guard kills at (default: no price door, the operand bound alone) |
+| `--allow-uncheckpointed` | off | certify with no checkpointer holding the repository - the proofs then exist only where they are written, which three mains cuts have already cost; say it deliberately or start tools/certified_checkpoint.py |
 | `--reprove-unclocked` | off | skip only the shapes certified for this card's class AT A RECORDED CLOCK; a proof that does not say its clock is re-proven at the protocol clock |
-| `--reprove-generator` | off | skip only the shapes certified for this card's class UNDER THE RUNNING code generator (the Triton version and the backend hash); a proof made under another one is re-proven by this pass — until then the RUNTIME DOES NOT SERVE IT (a configuration is a property of the compiler that produced it: the shape sweeps at runtime and lands in the local replay cache; NBX_AUTOTUNE_ANY_GENERATOR=1 serves it anyway, at the caller's risk) |
-| `--reprove-epoch-from` `CERTIFIED_TREE` | — | re-prove, into the draft tree --out (required, apart from this one), every key whose certification for this card's class in CERTIFIED_TREE carries another bits epoch than the library's: the stored configuration alone, by the oracle and one timing; a key that does not re-prove is not swept but listed in the draft's reprove_epoch_ledger.tsv (tools/certified_epoch_stamp.py replaces a shipped file from the draft) |
+| `--reprove-generator` | off | skip only the shapes certified for this card's class UNDER THE RUNNING code generator (the Triton version and the backend hash); a proof made under another one is re-proven by this pass - until then the RUNTIME DOES NOT SERVE IT (a configuration is a property of the compiler that produced it: the shape sweeps at runtime and lands in the local replay cache; NBX_AUTOTUNE_ANY_GENERATOR=1 serves it anyway, at the caller's risk) |
+| `--reprove-epoch-from` `CERTIFIED_TREE` | - | re-prove, into the draft tree --out (required, apart from this one), every key whose certification for this card's class in CERTIFIED_TREE carries another bits epoch than the library's: the stored configuration alone, by the oracle and one timing; a key that does not re-prove is not swept but listed in the draft's reprove_epoch_ledger.tsv (tools/certified_epoch_stamp.py replaces a shipped file from the draft) |
 | `--allow-off-protocol-clock` | off | certify even though a card is off this machine's protocol clock (the run says so, and its timings are not comparable with on-protocol ones) |
 
 ### autotune check
@@ -692,7 +692,7 @@ neurobrix autotune check [options]
 
 | argument | default | description |
 |---|---|---|
-| `--dir` `DIR` | — |  |
+| `--dir` `DIR` | - |  |
 | `--restamp` | off | repair a file whose format claim its entries do not satisfy (entries untouched) |
 | `--json` | off | one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py) |
 
@@ -716,7 +716,7 @@ neurobrix autotune status [options]
 
 Name the first op where the Triton engine drifts from the ATen oracle on one request.
 
-Run the same request on the ATen oracle (sequential by default) and on the Triton engine, each writing its per-op record, and name the first op in the oracle's order whose values depart beyond the bound — the site to open. Same request arguments as `run`.
+Run the same request on the ATen oracle (sequential by default) and on the Triton engine, each writing its per-op record, and name the first op in the oracle's order whose values depart beyond the bound - the site to open. Same request arguments as `run`.
 
 ```
 neurobrix drift [options]
@@ -724,60 +724,60 @@ neurobrix drift [options]
 
 | argument | default | description |
 |---|---|---|
-| `--out` `OUT` | — | report directory (default ~/.neurobrix/drift/&lt;model&gt;) |
+| `--out` `OUT` | - | report directory (default ~/.neurobrix/drift/&lt;model&gt;) |
 | `--bound` `BOUND` | `0.02` | relative deviation of a per-op window that names a site (default 0.02) |
 | `--top` `TOP` | `12` | how many of the largest deviations to list |
 | `--oracle` `{sequential,compiled}` | `sequential` | the ATen arm (default: sequential, op by op) |
-| `--model` `MODEL` | — | Model name (auto-detected from running daemon if omitted) |
-| `--hardware` `HARDWARE` | — | Hardware profile ID (e.g., "v100-32g"). Auto-detected if omitted. |
-| `--explain-plan` | off | Print the placement plan — the strategy, why it won and what it beat, every component with its device and memory — then exit without loading anything |
+| `--model` `MODEL` | - | Model name (auto-detected from running daemon if omitted) |
+| `--hardware` `HARDWARE` | - | Hardware profile ID (e.g., "v100-32g"). Auto-detected if omitted. |
+| `--explain-plan` | off | Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything |
 | `--json` | off | with --explain-plan: the plan as one JSON record on stdout |
-| `--prompt` `PROMPT` | — | Text prompt for generation |
-| `--audio` `AUDIO` | — | Input audio file path (for speech-to-text models) |
-| `--steps` `STEPS` | — | Number of inference steps |
-| `--cfg` `CFG` | — | Guidance scale |
+| `--prompt` `PROMPT` | - | Text prompt for generation |
+| `--audio` `AUDIO` | - | Input audio file path (for speech-to-text models) |
+| `--steps` `STEPS` | - | Number of inference steps |
+| `--cfg` `CFG` | - | Guidance scale |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
 | `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Host RAM L2 KV prefix cache budget in MB (0 = off) |
-| `--hicache-l3-dir` `HICACHE_L3_DIR` | — | Directory for L3 disk KV prefix cache (optional) |
+| `--hicache-l3-dir` `HICACHE_L3_DIR` | - | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
 | `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8 (PyTorch/Triton), int4, int4_hadamard (Triton) (default: none) |
 | `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |
-| `--height` `HEIGHT` | — | Output height in pixels |
-| `--width` `WIDTH` | — | Output width in pixels |
+| `--height` `HEIGHT` | - | Output height in pixels |
+| `--width` `WIDTH` | - | Output width in pixels |
 | `--no-resolution-binning` | off | Generate at the size asked. A model whose vendor bins its sizes (the container records it) otherwise generates at its nearest trained size and resizes back, said on the launch line |
-| `--output` `OUTPUT` | — | Output file path (default: output.png) |
-| `--seed` `SEED` | — | Random seed for reproducibility |
-| `--temperature` `TEMPERATURE` | — | Sampling temperature (0 = greedy) |
-| `--repetition-penalty` `REPETITION_PENALTY` | — | Repetition penalty (1.0 = none, 1.1-1.5 recommended) |
-| `--top-k` `TOP_K` | — | Keep only the k highest-probability tokens (0 = disabled) |
-| `--top-p` `TOP_P` | — | Nucleus sampling: keep the smallest set of tokens whose probability sums to p (1.0 = disabled) |
-| `--set` `KEY=VALUE` | — | Set arbitrary runtime variable (e.g., --set global.cfg=7.5) |
+| `--output` `OUTPUT` | - | Output file path (default: output.png) |
+| `--seed` `SEED` | - | Random seed for reproducibility |
+| `--temperature` `TEMPERATURE` | - | Sampling temperature (0 = greedy) |
+| `--repetition-penalty` `REPETITION_PENALTY` | - | Repetition penalty (1.0 = none, 1.1-1.5 recommended) |
+| `--top-k` `TOP_K` | - | Keep only the k highest-probability tokens (0 = disabled) |
+| `--top-p` `TOP_P` | - | Nucleus sampling: keep the smallest set of tokens whose probability sums to p (1.0 = disabled) |
+| `--set` `KEY=VALUE` | - | Set arbitrary runtime variable (e.g., --set global.cfg=7.5) |
 | `--compiled` | off | PyTorch fused graph + cuDNN/cuBLAS (CompiledSequence). Production PyTorch performance. The PyTorch branch runs only when this flag (or --sequential) asks for it; with no execution flag the Triton engine runs. |
 | `--sequential` | off | PyTorch eager op-by-op (no fusion, ATen dispatcher). Useful for debugging individual ATen ops. Slower than --compiled. |
 | `--triton` | off | Triton-pure compiled mode: every op runs on NeuroBrix's own Triton kernels, with no cuDNN or cuBLAS, through a preallocated memory arena and fused kernels (TritonSequence). The default when no execution flag is passed. Needs the triton package. |
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
 | `--ephemeral` | off | Run one-shot in-process without starting or using a serving daemon (frees VRAM on exit). |
-| `--max-tokens` `MAX_TOKENS` | — | Maximum number of tokens to generate (LLM only) |
-| `--max-context` `MAX_CONTEXT` | — | Cap the serving KV cache context window in tokens (e.g. 4096) |
+| `--max-tokens` `MAX_TOKENS` | - | Maximum number of tokens to generate (LLM only) |
+| `--max-context` `MAX_CONTEXT` | - | Cap the serving KV cache context window in tokens (e.g. 4096) |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
-| `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row — never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
-| `--turns` `FILE` | — | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
-| `--input-image` `INPUT_IMAGE` | — | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
-| `--input-video` `INPUT_VIDEO` | — | Input video path for understanding (vlm/multimodal) |
-| `--mask-image` `MASK_IMAGE` | — | Inpainting mask image path (image inpainting mode) |
-| `--reference-image` `REFERENCE_IMAGE` | — | Style reference image (not wired in this version: refused by name) |
-| `--reference-audio` `REFERENCE_AUDIO` | — | Voice to clone from a recording (not wired in this version: refused by name) |
-| `--speaker` `SPEAKER` | — | Speaker preset id (tts) |
-| `--video` `VIDEO` | — | Input video path (video v2v) |
-| `--num-frames` `NUM_FRAMES` | — | Number of frames to generate (video) |
-| `--fps` `FPS` | — | Output frame rate (video) |
-| `--system` `SYSTEM` | — | System prompt for chat-style models (llm, vlm, audio_llm) |
-| `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | — | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
-| `--chat` | — | Force chat template formatting |
+| `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row - never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
+| `--turns` `FILE` | - | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
+| `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
+| `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
+| `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
+| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (not wired in this version: refused by name) |
+| `--reference-audio` `REFERENCE_AUDIO` | - | Voice to clone from a recording (not wired in this version: refused by name) |
+| `--speaker` `SPEAKER` | - | Speaker preset id (tts) |
+| `--video` `VIDEO` | - | Input video path (video v2v) |
+| `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
+| `--fps` `FPS` | - | Output frame rate (video) |
+| `--system` `SYSTEM` | - | System prompt for chat-style models (llm, vlm, audio_llm) |
+| `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | - | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
+| `--chat` | - | Force chat template formatting |
 | `--no-chat` | off | Force raw text completion |
-| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## coverage
 
@@ -785,7 +785,7 @@ neurobrix drift [options]
 
 Which installed containers actually reach a symbol.
 
-Census the installed containers for an ATen op or a metadata field. A test that exercises nothing is green, and this answers, before a cell is written, whether a model run can reach the code it claims to validate. It reads graphs, so it answers questions about the graph — never about a runtime decision such as which attention branch was taken, which is chosen while running and is not a node in any graph.
+Census the installed containers for an ATen op or a metadata field. A test that exercises nothing is green, and this answers, before a cell is written, whether a model run can reach the code it claims to validate. It reads graphs, so it answers questions about the graph - never about a runtime decision such as which attention branch was taken, which is chosen while running and is not a node in any graph.
 
 ```
 neurobrix coverage [options] [OP]
@@ -793,9 +793,9 @@ neurobrix coverage [options] [OP]
 
 | argument | default | description |
 |---|---|---|
-| `OP` | — | an ATen op, with or without the `aten::` prefix |
+| `OP` | - | an ATen op, with or without the `aten::` prefix |
 | `--rarest` `N` | `0` | list the N ops the fewest containers carry |
 | `--unreached` | off | ops the engine classifies that NO container carries |
-| `--field` `KEY` | — | a container metadata key, and the values declared for it |
+| `--field` `KEY` | - | a container metadata key, and the values declared for it |
 | `--json` | off | one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py) |
-| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |

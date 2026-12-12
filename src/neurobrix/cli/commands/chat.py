@@ -1,11 +1,11 @@
 """
-neurobrix chat — Interactive multi-turn chat with running daemon.
+neurobrix chat - Interactive multi-turn chat with running daemon.
 
 Connects to ServingDaemon via Unix socket. Supports:
-    /new     — Start new conversation
-    /context — Show token usage
-    /status  — Show engine status
-    /quit    — Exit chat
+    /new     - Start new conversation
+    /context - Show token usage
+    /status  - Show engine status
+    /quit    - Exit chat
 
 Usage:
     neurobrix chat
@@ -23,7 +23,7 @@ def banner(entry: str) -> str:
     commands. `entry` is the cache entry the daemon's status names."""
     from neurobrix.core.paths import cache_dir
     from neurobrix.nbx.names import name_of
-    return f"{name_of(cache_dir(), entry)} — /new /context /status /quit"
+    return f"{name_of(cache_dir(), entry)} - /new /context /status /quit"
 
 
 def _ensure_chat_daemon(args) -> None:

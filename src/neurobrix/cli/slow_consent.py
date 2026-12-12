@@ -114,7 +114,7 @@ def offer_the_cpu_plan(exc: BaseException, *, forced: bool, accept_slow: bool, m
     Returns None when `exc` carries none. Else it does not return: the engine FORCED by its flag (`forced`), the
     refusal is said once, without a traceback, and the command exits 1; the engine the command resolved by default, the
     slow-plan consent is asked for that plan, naming its engine and its estimate (`--accept-slow`, a yes at the prompt,
-    else exit 75), and given it the command starts again under that engine, said in one line — a fresh process, since
+    else exit 75), and given it the command starts again under that engine, said in one line - a fresh process, since
     one process runs one branch (`branch_door.choose`); the Triton branch never imports torch, with this process's
     command arguments. `as_data` (a door that asks nothing: a JSON record, an HTTP answer): without the consent,
     nothing is asked and the offer is returned as data (`_offer_record`) for the caller to report; with it, the
