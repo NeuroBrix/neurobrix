@@ -51,7 +51,7 @@ class _FakeDaemon:
         self.last_engine_params = dict(params)
         return {"text": "hello", "tokens": 1, "prompt_tokens": 2, "finish_reason": "stop"}
 
-    def run_operation(self, op, work, deliver=None):
+    def run_operation(self, op, work, deliver=None, *, prefix_key=None):
         res = work()
         return None, res
 

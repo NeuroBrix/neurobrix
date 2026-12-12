@@ -250,9 +250,10 @@ the engine does not read is refused by name before anything runs. The full field
 [Methods](reference/wire-protocol.md#6-methods).
 
 **One inference at a time, on one thread.** Every engine call - the load, `generate`, `chat`, `complete`,
-`new_chat`, the unload - runs on one long-lived inference thread of the daemon, in arrival order, whichever door
+`new_chat`, the unload - runs on one long-lived inference thread of the daemon, whichever door
 (the socket or [the HTTP API](#openai-compatible-http-api)) and connection sent it: a work request that arrives while
-another runs waits (its state is `queued`). `status`, `cancel`, `template` and `shutdown` are answered while a
+another runs waits (its state is `queued`), with queued text-generation requests ordered by shared prompt/message
+prefix (bounded by `max_skips=4`) and `load`, `unload` and `new_chat` acting as strict FIFO barriers. `status`, `cancel`, `template` and `shutdown` are answered while a
 generation runs, from any other connection.
 
 **Operations.** Every work request is an operation with an id: the client's (`op_id` in the request) or one the daemon
@@ -459,7 +460,7 @@ platform it has no wheel for). A parameter the engine does
 not honour is refused by name (400, `param` names it) - `stop`, `logprobs`, `n` > 1, `frequency_penalty` /
 `presence_penalty` other than 0, `logit_bias`, `response_format` `json_object` (no schema to enforce). Their neutral
 values (`n: 1`, `stop: null`, ...) are
-accepted. A request that finds `serving.http_max_queued` others already waiting gets 429 `server_busy`. An engine
+accepted. A request that finds `serving.http_max_queued` others already waiting gets 429 `server_busy`. Among queued text-generation requests ahead of any lifecycle barrier (`load`, `unload`, `new_chat`), the inference worker prefers requests sharing the longest prompt/message prefix with the previous request, bounded by `max_skips=4` to prevent starvation. An engine
 failure - a device out of memory, a named refusal - answers 500 with its message, and the daemon serves on.
 
 Errors are always the OpenAI error object: `{"error": {"message", "type", "param", "code"}}`.

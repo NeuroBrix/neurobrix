@@ -136,7 +136,7 @@ def test_b2_completions_nonstream_and_stream_honor_stop():
             return True
         def _call_engine(self, _m, _p):
             return {"text": "alpha beta STOP tail", "token_ids": [1, 2, 3, 4]}
-        def run_operation(self, op, work, deliver=None):
+        def run_operation(self, op, work, deliver=None, *, prefix_key=None):
             if deliver is not None:
                 for step, tid in enumerate((1, 2, 3, 4)):
                     if op.stop_event.is_set():
