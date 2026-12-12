@@ -267,10 +267,9 @@ def stop_daemon(quiet: bool = False) -> bool:
 
 
 def _build_daemon_kwargs(max_context, ssd_stream_budget_mb: int) -> dict:
+    from neurobrix.core.state.price import validate_ssd_stream_budget_mb
     kw = {"max_context": max_context} if max_context is not None else {}
-    budget = int(ssd_stream_budget_mb or 0)
-    if budget < 0:
-        raise ValueError(f"ZERO FALLBACK: ssd_stream_budget_mb must be >= 0, got {ssd_stream_budget_mb}")
+    budget = validate_ssd_stream_budget_mb(ssd_stream_budget_mb)
     if budget > 0:
         kw["ssd_stream_budget_mb"] = budget
     return kw

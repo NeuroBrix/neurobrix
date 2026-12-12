@@ -188,17 +188,14 @@ class ServingDaemon:
         accept_slow: bool = False,
         ssd_stream_budget_mb: int = 0,
     ):
-        from neurobrix.core.state.price import validate_max_context
+        from neurobrix.core.state.price import validate_max_context, validate_ssd_stream_budget_mb
         max_context = validate_max_context(max_context)
         self._keep_alive = validate_keep_alive(keep_alive)
         self._watchdog_exit_fn = watchdog_exit_fn or os._exit
         # `engine` is injected only by a test (a fake engine that yields tokens
         # without a model); the daemon builds its InferenceEngine.
         self._accept_slow = bool(accept_slow)
-        budget = int(ssd_stream_budget_mb or 0)
-        if budget < 0:
-            raise ValueError(f"ZERO FALLBACK: ssd_stream_budget_mb must be >= 0, got {ssd_stream_budget_mb}")
-        self._ssd_stream_budget_mb = budget
+        self._ssd_stream_budget_mb = validate_ssd_stream_budget_mb(ssd_stream_budget_mb)
         self._http = http
         self._engine = (engine if engine is not None
                         else self._build_engine(InferenceEngine, model_name, hardware_id, mode, max_context))

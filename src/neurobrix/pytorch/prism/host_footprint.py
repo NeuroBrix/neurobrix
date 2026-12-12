@@ -159,9 +159,9 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
     """
     if engine not in ENGINES:
         raise ValueError(f"ZERO FALLBACK: no host rules for engine {engine!r} (known: {ENGINES})")
-    eff_key_sizes = effective_key_sizes(key_sizes, getattr(plan, "disk_stream_tensors", None))
-    steady = _steady(plan, eff_key_sizes, shard_sizes, engine, dtype_bytes, is_block_key)
-    steady_bytes = max(steady.values(), default=0) if plan.loading_mode == "lazy" else sum(steady.values())
+    steady = _steady(plan, effective_key_sizes(key_sizes, getattr(plan, "disk_stream_tensors", None)), shard_sizes, engine, dtype_bytes, is_block_key)
+    steady_bytes = (max(steady.values(), default=0) if plan.loading_mode == "lazy"
+                    else sum(steady.values()))
     if engine == "compiled":
         def _passes_through(name, stored_bytes):
             alloc = plan.components.get(name)
@@ -177,7 +177,7 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
             return str(plan.components[name].device).startswith(("cuda", "hip"))
         def _streams_through(name, loads, among=None):
             # `among`: the keys the loader reads (a unified store's file-backed experts are never read).
-            keys = eff_key_sizes.get(name) or {}
+            keys = effective_key_sizes(key_sizes, getattr(plan, "disk_stream_tensors", None)).get(name) or {}
             if among is not None:
                 keys = {k: n for k, n in keys.items() if k in among}
             if not keys:

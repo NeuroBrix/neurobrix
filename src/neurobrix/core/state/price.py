@@ -207,12 +207,18 @@ def session_chunk_attention_bytes(rows: int, keys: int, kv_dtype: str, engine: s
     return int(rows) * int(keys) * itemsize("float32" if engine == "triton" else kv_dtype)
 
 
+def validate_ssd_stream_budget_mb(ssd_stream_budget_mb: int) -> int:
+    """Validate `ssd_stream_budget_mb`, refusing negative budgets (`ZERO FALLBACK`)."""
+    val = int(ssd_stream_budget_mb or 0)
+    if val < 0:
+        raise ValueError(f"ZERO FALLBACK: ssd_stream_budget_mb must be >= 0, got {ssd_stream_budget_mb}")
+    return val
+
+
 def require_ssd_stream_support(target, execution_mode: str, ssd_stream_budget_mb: int) -> dict:
     """Validate `ssd_stream_budget_mb` and return kwargs if positive, refusing unsupported targets cleanly."""
     import inspect
-    budget_mb = int(ssd_stream_budget_mb or 0)
-    if budget_mb < 0:
-        raise ValueError(f"--ssd-stream-budget-mb must be >= 0, got {budget_mb}")
+    budget_mb = validate_ssd_stream_budget_mb(ssd_stream_budget_mb)
     if budget_mb == 0:
         return {}
     if "ssd_stream_budget_mb" not in inspect.signature(target).parameters:

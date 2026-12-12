@@ -74,11 +74,14 @@ def _members(path: Path):
 # modules: plan_cache.py holds Triton-only per-solve caches (sharing, memory, force-fp32, component works)
 # that PyTorch Prism does not carry.
 TRITON_ONLY_MODULES = {"plan_cache.py"}
+# PyTorch-side disk-stream planner helper; Triton's twin lands in PR #340 (VISION §8).
+PYTORCH_ONLY_MODULES = {"disk_stream_plan.py"}
 
 
 def test_every_module_has_its_twin_with_the_same_members():
-    assert _modules(TORCH_PRISM) == sorted(set(_modules(TRITON_PRISM)) - TRITON_ONLY_MODULES)
-    for rel in _modules(TORCH_PRISM):
+    torch_mods = sorted(set(_modules(TORCH_PRISM)) - PYTORCH_ONLY_MODULES)
+    assert torch_mods == sorted(set(_modules(TRITON_PRISM)) - TRITON_ONLY_MODULES)
+    for rel in torch_mods:
         torch_side, triton_side = _members(TORCH_PRISM / rel), _members(TRITON_PRISM / rel)
         assert torch_side - triton_side == DROPPED.get(rel, set()), rel
         assert triton_side - torch_side == TRITON_ONLY.get(rel, set()), rel

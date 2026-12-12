@@ -689,7 +689,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
 
     def disk_stream_plan_for(self, component_name: str) -> Dict[str, int]:
         """Return `{tensor_name: chunk_bytes}` planned for disk-backed chunk streaming of `component_name`."""
-        return dict((getattr(self.context, "disk_stream_tensors", None) or {}).get(component_name) or {})
+        return dict((getattr(getattr(self, "context", None), "disk_stream_tensors", None) or {}).get(component_name) or {})
 
     @staticmethod
     def _resolve_shard_file(nbx_path: str, component_name: str, shard: str) -> str:

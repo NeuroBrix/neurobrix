@@ -407,15 +407,16 @@ def test_layer_streaming_excludes_disk_streamed_keys_and_executes_chunks(tmp_pat
     assert torch.allclose(logits, F.linear(h, w), atol=1e-5, rtol=1e-5)
 
 
-def test_pytorch_solver_and_mapped_pages_import_without_fcntl(monkeypatch):
-    import importlib
-    import sys
-
-    monkeypatch.setitem(sys.modules, "fcntl", None)
-    reloaded = importlib.reload(mapped_pages)
-    assert reloaded.evict_file_pages(0) in (True, False)
-    import neurobrix.pytorch.prism.solver as solver_mod
-    assert hasattr(solver_mod, "PrismSolver")
+def test_pytorch_solver_and_mapped_pages_import_without_fcntl():
+    import subprocess
+    code = (
+        "import sys; sys.modules['fcntl'] = None; "
+        "from neurobrix.pytorch import mapped_pages; "
+        "assert mapped_pages.evict_file_pages(0) in (True, False); "
+        "import neurobrix.pytorch.prism.solver as s; assert hasattr(s, 'PrismSolver')"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
 
 
 
@@ -838,3 +839,28 @@ def test_coderabbit_validation_and_bare_bias_fixes(tmp_path):
     assert ex.disk_stream_head_key == "weight"
     assert ex.disk_stream_head_bias_source is not None
     assert ex.disk_stream_head_bias_source.tensor_name == "bias"
+
+
+def test_has_promotable_beside_does_not_defer_on_zero_gain_candidate():
+    from neurobrix.nbx.weight_presence import is_block_key
+    from neurobrix.pytorch.prism.disk_stream_plan import has_promotable_beside, resolve_flow_read_budget
+
+    gib = 1024 * 1024 * 1024
+    sorted_comps = [("llm.model", None), ("other_phase", None)]
+    graphs = {"llm.model": {}, "other_phase": {}}
+    sized = {"llm.model": object(), "other_phase": object()}
+    defer = has_promotable_beside(
+        int(1.2 * gib), sorted_comps, {"llm.model"}, {}, set(), graphs, sized,
+        beside_fn=lambda _s: int(1.2 * gib),
+    )
+    assert defer is False
+    _, disk_plan, seg_budget = resolve_flow_read_budget(
+        ["llm.model"],
+        {"llm.model": {"token_embed.weight": int(1.2 * gib)}},
+        is_block_key,
+        avail_for_flow=int(0.5 * gib),
+        ssd_stream_budget_mb=64,
+        defer_to_crowding=defer,
+    )
+    assert "token_embed.weight" in disk_plan["llm.model"]
+    assert seg_budget > 0

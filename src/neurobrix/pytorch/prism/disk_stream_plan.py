@@ -120,10 +120,8 @@ def effective_key_sizes(
 
 def validate_ssd_stream_budget_mb(ssd_stream_budget_mb: int) -> int:
     """Validate `ssd_stream_budget_mb`, refusing negative budgets (`ZERO FALLBACK`)."""
-    val = int(ssd_stream_budget_mb)
-    if val < 0:
-        raise ValueError(f"ZERO FALLBACK: ssd_stream_budget_mb must be >= 0, got {ssd_stream_budget_mb}")
-    return val
+    from neurobrix.core.state.price import validate_ssd_stream_budget_mb as _validate
+    return _validate(ssd_stream_budget_mb)
 
 
 def resolve_flow_read_budget(
@@ -168,7 +166,6 @@ def is_fully_disk_streamed(
     return all((not is_block_key(k)) and (k in streamed) for k in comp_sizes)
 
 
-
 def has_promotable_beside(
     resident_beside: int,
     sorted_comps: Sequence[Tuple[str, object]],
@@ -177,11 +174,15 @@ def has_promotable_beside(
     unstreamable: set,
     graphs: Mapping[str, object],
     sized: Mapping[str, object],
+    beside_fn: Optional[Callable[[set], int]] = None,
 ) -> bool:
-    """Return True when `resident_beside > 0` and at least one whole component can still be promoted."""
+    """Return True when `resident_beside > 0` and a whole component can still be promoted with positive gain."""
     if resident_beside <= 0:
         return False
-    return any(
-        n not in streamed and n not in tiled and n not in unstreamable and n in graphs and n in sized
-        for n, _ in sorted_comps
-    )
+    cands = [
+        n for n, _ in sorted_comps
+        if n not in streamed and n not in tiled and n not in unstreamable and n in graphs and n in sized
+    ]
+    if beside_fn is None:
+        return bool(cands)
+    return any(resident_beside - int(beside_fn(streamed | {n})) > 0 for n in cands)

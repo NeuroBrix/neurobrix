@@ -8866,7 +8866,7 @@ class PrismSolver:
             _avail_flow = budget_bytes - resident_beside - constant_bytes - kv_bytes
             flow_read_bytes, self._layer_stream_disk_tensors, segment_budget = _dsp.resolve_flow_read_budget(
                 _read, sizes_by_comp, is_block_key, _avail_flow, ssd_stream_budget_mb=self.ssd_stream_budget_mb,
-                defer_to_crowding=_dsp.has_promotable_beside(resident_beside, sorted_comps, streamed, tiled, unstreamable, graphs, _sized))
+                defer_to_crowding=_dsp.has_promotable_beside(resident_beside, sorted_comps, streamed, tiled, unstreamable, graphs, _sized, lambda s: self._resident_beside_streamed(container, sorted_comps, s, cost=cost)))
             if segment_budget <= 0:
                 return _no(
                     f"no room for a single segment: the usable {budget_bytes / _mb:.0f} MB of the "
