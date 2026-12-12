@@ -720,22 +720,49 @@ class LayerStreamingStrategy(ExecutionStrategy):
         return DiskTensorSource(file_path=file_path, tensor_name=key, shape=shape, dtype=dtype)
 
     @staticmethod
-    def _pick_streamed_key(
+    def _role_keys_from_facts(
+        component_name: str,
+        executor: Any,
         streamed_keys: Mapping[str, int],
         tensors_meta: Mapping[str, Mapping[str, Any]],
-        exact_candidates: Tuple[str, ...],
-        tokens: Tuple[str, ...],
-    ) -> Optional[str]:
-        for cand in exact_candidates:
-            if cand in streamed_keys and cand in tensors_meta:
-                return cand
+        topology: Optional[Mapping[str, Any]],
+    ) -> Tuple[Optional[str], Optional[str]]:
+        """Resolve `(embed_key, head_key)` from container `semantic` metadata and flow/graph facts."""
+        embed_key: Optional[str] = None
+        head_key: Optional[str] = None
         for key in sorted(streamed_keys):
-            meta = tensors_meta.get(key) or {}
-            shape = meta.get("shape") or ()
-            low = key.lower()
-            if len(shape) == 2 and any(tok in low for tok in tokens) and (key.endswith(".weight") or key == "weight"):
-                return key
-        return None
+            sem = (tensors_meta.get(key) or {}).get("semantic") or {}
+            btype = str(sem.get("block_type") or "").strip().lower()
+            if btype == "emb" and embed_key is None:
+                embed_key = key
+            elif btype in ("head", "lm_head") and head_key is None:
+                head_key = key
+
+        flow = (topology or {}).get("flow") or {}
+        vlm_info = flow.get("vlm") or {}
+        gen_info = flow.get("generation") or {}
+        head_comp = vlm_info.get("head_component") or gen_info.get("head_component") or "lm_head"
+
+        if head_key is None and component_name == head_comp:
+            dag_tensors = ((getattr(executor, "_dag", None) or {}).get("tensors") or {})
+            dag_2d = [
+                tid[len("param::"):]
+                for tid in dag_tensors
+                if tid.startswith("param::")
+                and tid[len("param::"):] in streamed_keys
+                and tid[len("param::"):] != embed_key
+                and len((tensors_meta.get(tid[len("param::"):]) or {}).get("shape") or ()) == 2
+            ]
+            if len(dag_2d) == 1:
+                head_key = dag_2d[0]
+            else:
+                meta_2d = [
+                    k for k in sorted(streamed_keys)
+                    if k != embed_key and len((tensors_meta.get(k) or {}).get("shape") or ()) == 2
+                ]
+                if len(meta_2d) == 1:
+                    head_key = meta_2d[0]
+        return embed_key, head_key
 
     def _wire_disk_stream_sources(self, component_name: str, executor: Any) -> Dict[str, int]:
         """Populate disk-stream attributes and `DiskTensorSource` descriptors on `executor`."""
@@ -755,23 +782,13 @@ class LayerStreamingStrategy(ExecutionStrategy):
         with open(index_path, encoding="utf-8") as f:
             tensors_meta = (json.load(f).get("tensors") or {})
 
-        embed_key = self._pick_streamed_key(
+        embed_key, head_key = self._role_keys_from_facts(
+            component_name,
+            executor,
             streamed_keys,
             tensors_meta,
-            ("token_embed.weight", "model.token_embed.weight", "embed_tokens.weight", "model.embed_tokens.weight", "embed.weight", "weight"),
-            ("embed",),
+            getattr(self.context, "topology", None),
         )
-        head_key = self._pick_streamed_key(
-            streamed_keys,
-            tensors_meta,
-            ("lm_head.weight", "model.lm_head.weight", "output.weight", "head.weight", "weight"),
-            ("lm_head", "head"),
-        )
-        if embed_key == "weight" and head_key == "weight":
-            if "head" in component_name.lower():
-                embed_key = None
-            else:
-                head_key = None
 
         if embed_key is not None:
             executor.disk_stream_embed_key = embed_key
@@ -783,12 +800,11 @@ class LayerStreamingStrategy(ExecutionStrategy):
             executor.disk_stream_head_source = self._build_disk_tensor_source(
                 nbx_path, component_name, head_key, tensors_meta[head_key]
             )
-            bias_candidates = (
-                head_key[:-len(".weight")] + ".bias" if head_key.endswith(".weight") else "bias",
-                "lm_head.bias",
-                "bias",
+            bias_key = (
+                head_key[:-len(".weight")] + ".bias"
+                if head_key.endswith(".weight") and (head_key[:-len(".weight")] + ".bias") in tensors_meta
+                else None
             )
-            bias_key = next((bk for bk in bias_candidates if bk in tensors_meta), None)
             executor.disk_stream_head_bias_source = (
                 self._build_disk_tensor_source(nbx_path, component_name, bias_key, tensors_meta[bias_key])
                 if bias_key is not None else None

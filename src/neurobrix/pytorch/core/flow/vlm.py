@@ -434,7 +434,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         self._ensure_weights_loaded(lm_name)
         embed_weight = self._get_embed_weight(lm_name)
         if embed_weight is None:
-            _embed = self._make_embed_fn(lm_name, None, device, dtype)
+            _embed = self._make_disk_embed_fn(lm_name, device, dtype)
         else:
             def _embed(ids: List[int]) -> torch.Tensor:
                 return gather_rows(embed_weight, [ids], device=device, dtype=dtype)
@@ -949,11 +949,11 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         self._ensure_weights_loaded(lm_name)
         embed_weight = self._get_embed_weight(lm_name)
         if embed_weight is None:
-            _embed = self._make_embed_fn(lm_name, None, device, dtype)
+            _embed = self._make_disk_embed_fn(lm_name, device, dtype)
         else:
             def _embed(token_ids: List[int]) -> torch.Tensor:
-                out = gather_rows(embed_weight, [token_ids], device=device, dtype=dtype)
-                return out
+                return gather_rows(
+                    embed_weight, [token_ids], device=device, dtype=dtype)
 
         # --mode audio on a hidden_text_merge speech contract: the vendor
         # tts template ends the assistant prefix with the tts-bos marker
@@ -1431,11 +1431,11 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         self._ensure_weights_loaded(lm_name)
         embed_weight = self._get_embed_weight(lm_name)
         if embed_weight is None:
-            _embed = self._make_embed_fn(lm_name, None, device, dtype)
+            _embed = self._make_disk_embed_fn(lm_name, device, dtype)
         else:
             def _embed(token_ids: List[int]) -> torch.Tensor:
-                out = gather_rows(embed_weight, [token_ids], device=device, dtype=dtype)
-                return out
+                return gather_rows(
+                    embed_weight, [token_ids], device=device, dtype=dtype)
 
         # Placeholder rows are overwritten IN-GRAPH by masked_scatter —
         # the context embeds the full ids, placeholders included.
@@ -1861,17 +1861,16 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         from neurobrix.pytorch.core.flow.audio_utils import get_compute_dtype
         return get_compute_dtype(self.ctx)
 
-    def _make_embed_fn(self, lm_name: str, embed_weight: Optional[torch.Tensor],
-                       device: torch.device, dtype: torch.dtype):
-        """Return an embedding lookup callable using resident weights or disk-backed chunk streaming."""
-        if embed_weight is not None:
-            return lambda ids: gather_rows(embed_weight, [ids], device=device, dtype=dtype)
+    def _make_disk_embed_fn(self, lm_name: str, device: torch.device, dtype: torch.dtype):
+        """Return a disk-streamed embedding lookup callable, or refuse if no disk source is wired."""
         lm_exec = self.ctx.executors.get(lm_name)
         stream_strat = getattr(lm_exec, "disk_stream_strategy", None) if lm_exec is not None else None
         comp_name = getattr(lm_exec, "disk_stream_component", None) if lm_exec is not None else None
         stream_src = getattr(lm_exec, "disk_stream_embed_source", None) if lm_exec is not None else None
+        embed_key = getattr(lm_exec, "disk_stream_embed_key", None) if lm_exec is not None else None
         if stream_strat is not None and comp_name is not None and stream_src is not None:
-            embed_key = getattr(lm_exec, "disk_stream_embed_key", "embed_tokens.weight")
+            if not embed_key:
+                raise RuntimeError(f"ZERO FALLBACK: vlm stage '{lm_name}' missing disk_stream_embed_key.")
             self._disk_stream_lm_exec = lm_exec
 
             def _embed_disk(ids: List[int]) -> torch.Tensor:
@@ -1907,10 +1906,13 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             stream_strat = getattr(executor, "disk_stream_strategy", None)
             comp_name = getattr(executor, "disk_stream_component", None)
             stream_src = getattr(executor, "disk_stream_head_source", None)
+            head_key = getattr(executor, "disk_stream_head_key", None)
             if stream_strat is not None and comp_name is not None and stream_src is not None:
+                if not head_key:
+                    raise RuntimeError(f"ZERO FALLBACK: head component '{head_name}' missing disk_stream_head_key.")
                 stream_out = stream_strat.run_disk_stream_linear(
                     comp_name,
-                    getattr(executor, "disk_stream_head_key", "weight"),
+                    head_key,
                     last_hidden,
                     stream_src,
                     bias_source=getattr(executor, "disk_stream_head_bias_source", None),
@@ -1932,9 +1934,12 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             stream_strat = getattr(lm_exec, "disk_stream_strategy", None)
             comp_name = getattr(lm_exec, "disk_stream_component", None)
             stream_src = getattr(lm_exec, "disk_stream_embed_source", None)
+            embed_key = getattr(lm_exec, "disk_stream_embed_key", None)
             if stream_strat is not None and comp_name is not None and stream_src is not None:
+                if not embed_key:
+                    raise RuntimeError("ZERO FALLBACK: disk_stream_embed_key missing for tied VLM logits.")
                 stream_out = stream_strat.run_disk_stream_linear(
-                    comp_name, getattr(lm_exec, "disk_stream_embed_key", "embed_tokens.weight"), last_hidden, stream_src
+                    comp_name, embed_key, last_hidden, stream_src
                 )
                 if stream_out is not None:
                     return stream_out

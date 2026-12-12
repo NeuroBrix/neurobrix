@@ -444,8 +444,8 @@ def test_layer_streaming_wires_real_disk_sources_and_runs_autoregressive_flow(tm
     )
 
     tensors_meta = {
-        "embed_tokens.weight": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [128, 32], "size_bytes": 128 * 32 * 4},
-        "lm_head.weight": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [128, 32], "size_bytes": 128 * 32 * 4},
+        "embed_tokens.weight": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [128, 32], "size_bytes": 128 * 32 * 4, "semantic": {"module": "token", "block_type": "emb"}},
+        "lm_head.weight": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [128, 32], "size_bytes": 128 * 32 * 4, "semantic": {"block_type": "head"}},
         "lm_head.bias": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [128], "size_bytes": 128 * 4},
         "norm.weight": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [32], "size_bytes": 32 * 4},
     }
@@ -568,6 +568,7 @@ def test_is_fully_disk_streamed_and_vlm_flow_disk_streaming(tmp_path):
                 "dtype": "float32",
                 "shape": [128, 32],
                 "size_bytes": 128 * 32 * 4,
+                "semantic": {"module": "token", "block_type": "emb"} if comp == "llm.model" else {},
             }
         }
         (nbx_dir / "components" / comp / "weights_index.json").write_text(
@@ -600,7 +601,7 @@ def test_is_fully_disk_streamed_and_vlm_flow_disk_streaming(tmp_path):
     ctx = StrategyContext(
         strategy_name="layer_streaming",
         allocations={"llm.model": ("cpu", None), "llm.lm_head": ("cpu", None)},
-        topology={},
+        topology={"flow": {"vlm": {"head_component": "llm.lm_head"}}},
         disk_stream_tensors=disk_plan,
     )
     strat = LayerStreamingStrategy(ctx, "layer_streaming")
@@ -619,7 +620,7 @@ def test_is_fully_disk_streamed_and_vlm_flow_disk_streaming(tmp_path):
     flow.ctx = _FlowCtx({"llm.model": lm_exec, "llm.lm_head": head_exec})
     flow._ensure_weights_loaded = lambda _name: None
 
-    embed_fn = flow._make_embed_fn("llm.model", None, torch.device("cpu"), torch.float32)
+    embed_fn = flow._make_disk_embed_fn("llm.model", torch.device("cpu"), torch.float32)
     embedded = embed_fn([0, 7, 127])
     assert torch.allclose(embedded, F.embedding(torch.tensor([[0, 7, 127]]), emb_ref), atol=1e-5, rtol=1e-5)
 

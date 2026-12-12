@@ -156,13 +156,9 @@ class InferenceEngine:
 
     def _plan_and_gate_slow(self, hw_profile, input_config):
         from neurobrix.core.slow_consent import SlowPlanConsentRequired
-        import inspect
+        from neurobrix.cli.commands.run import require_ssd_stream_support
         solve_served = _branch_door.names("prism", "served_prefill", "solve_served")[0]
-        kw = {"ssd_stream_budget_mb": self.ssd_stream_budget_mb} if self.ssd_stream_budget_mb > 0 else {}
-        if kw and "ssd_stream_budget_mb" not in inspect.signature(solve_served).parameters:
-            raise ValueError(
-                f"--ssd-stream-budget-mb is not supported by mode {self.mode!r} on this branch yet"
-            )
+        kw = require_ssd_stream_support(solve_served, self.mode, self.ssd_stream_budget_mb)
         plan, resolved_cfg = solve_served(self._container, hw_profile, input_config, mode=self.mode, **kw)
         try:
             self._plan_loaded(self._gate_slow(plan, hw_profile))

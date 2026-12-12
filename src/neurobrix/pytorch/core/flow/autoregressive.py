@@ -470,10 +470,13 @@ class GraphLMSession:
             comp_name = getattr(self.executor, "disk_stream_component", None)
             if stream_strat is not None and comp_name is not None:
                 stream_src = getattr(self.executor, "disk_stream_embed_source", None)
+                embed_key = getattr(self.executor, "disk_stream_embed_key", None)
                 if stream_src is not None:
+                    if not embed_key:
+                        raise RuntimeError("ZERO FALLBACK: disk_stream_embed_key missing on disk-streamed executor.")
                     stream_out = stream_strat.run_disk_stream_embedding(
                         comp_name,
-                        getattr(self.executor, "disk_stream_embed_key", "embed_tokens.weight"),
+                        embed_key,
                         input_ids,
                         stream_src,
                     )
@@ -534,10 +537,13 @@ class TextStrategy(GenerationStrategy):
         comp_name = getattr(self._lm_head_executor, "disk_stream_component", None)
         if stream_strat is not None and comp_name is not None:
             stream_src = getattr(self._lm_head_executor, "disk_stream_head_source", None)
+            head_key = getattr(self._lm_head_executor, "disk_stream_head_key", None)
             if stream_src is not None:
+                if not head_key:
+                    raise RuntimeError("ZERO FALLBACK: disk_stream_head_key missing on disk-streamed head executor.")
                 stream_out = stream_strat.run_disk_stream_linear(
                     comp_name,
-                    getattr(self._lm_head_executor, "disk_stream_head_key", "lm_head.weight"),
+                    head_key,
                     last_hidden,
                     stream_src,
                     bias_source=getattr(self._lm_head_executor, "disk_stream_head_bias_source", None),
