@@ -122,6 +122,7 @@ class RuntimeExecutor:
         self.speculative = "none"
         self.quantize_weights = "none"
         self.drop_original_weights = False
+        self.purge_other_quant_caches = False
 
         # the recovery from a device out-of-memory at a component (core/runtime/replan.py), armed by the entry point
         self.replan, self._completed, self._replanned, self._flow_ctx = None, set(), set(), None
@@ -897,6 +898,7 @@ class RuntimeExecutor:
         executor._persistent = self._persistent_mode
         executor.quantize_weights = self.quantize_weights
         executor.drop_original_weights = self.drop_original_weights
+        executor.purge_other_quant_caches = self.purge_other_quant_caches
         return executor
 
     def _get_allocation(self, comp_name: str) -> Optional[Any]:

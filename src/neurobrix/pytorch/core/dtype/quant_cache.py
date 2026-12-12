@@ -22,6 +22,7 @@ from neurobrix.core.state.quant_cache_layout import (
     cache_key_path,
     dropped_marker_path,
     exclusive_component_lock_nonblocking,
+    purge_other_quant_caches as _purge_other_quant_caches,
     quant_cache_dir,
     refuse_if_shards_dropped,
     shared_component_lock,
@@ -368,6 +369,7 @@ def quantize_loaded_linear_weights(
     fingerprint: str,
     shard_map: Optional[dict] = None,
     drop_original_weights: bool = False,
+    purge_other_quant_caches: bool = False,
     nbx_path: Optional[str] = None,
     component: Optional[str] = None,
     torch_dtype_label: Optional[str] = None,
@@ -420,6 +422,8 @@ def quantize_loaded_linear_weights(
 
     if drop_original_weights and nbx_path and component:
         _drop_extracted_shards_safely(cdir, fingerprint, norm_mode, nbx_path=nbx_path, component=component, quantized_keys=quantized_keys, native_cpu=native_cpu, torch_dtype_label=torch_dtype_label)
+    if purge_other_quant_caches:
+        _purge_other_quant_caches(norm_mode)
     return out
 
 
@@ -460,8 +464,11 @@ def load_native_or_quantized(executor, read_fn, held_weights_fn, nbx_path: str, 
     """Load native weights via `quant_cache` when `--quantize-weights` is active, else normal path."""
     qmode = str(getattr(executor, "quantize_weights", "none") or "none")
     drop_orig = bool(getattr(executor, "drop_original_weights", False))
+    purge_other = bool(getattr(executor, "purge_other_quant_caches", False))
     if drop_orig and qmode == "none":
         raise ValueError("ZERO FALLBACK: --drop-original-weights requires --quantize-weights (e.g. int8)")
+    if purge_other and qmode == "none":
+        raise ValueError("ZERO FALLBACK: --purge-other-quant-caches requires --quantize-weights (e.g. int8)")
     if qmode == "none":
         with shared_component_lock(nbx_path, component):
             refuse_if_shards_dropped(nbx_path, component, requested_mode="none", requested_dtype=str(torch_dtype))
@@ -478,6 +485,8 @@ def load_native_or_quantized(executor, read_fn, held_weights_fn, nbx_path: str, 
             idx_path = cdir / "component_index.json"
             idx_payload = json.loads(idx_path.read_text(encoding="utf-8"))
             _unlink_shards_under_lock(idx_path, idx_payload, fp, qmode, nbx_path, component, str(torch_dtype))
+        if purge_other:
+            _purge_other_quant_caches(qmode)
         return cached_full
 
     refuse_if_shards_dropped(nbx_path, component, requested_mode=qmode, requested_dtype=str(torch_dtype))
@@ -493,6 +502,7 @@ def load_native_or_quantized(executor, read_fn, held_weights_fn, nbx_path: str, 
         fingerprint=fp,
         shard_map=shard_map,
         drop_original_weights=drop_orig,
+        purge_other_quant_caches=purge_other,
         nbx_path=nbx_path,
         component=component,
         torch_dtype_label=str(torch_dtype),

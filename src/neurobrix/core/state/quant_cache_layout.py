@@ -7,7 +7,8 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Optional, Union
+import shutil
+from typing import Any, Dict, Iterable, List, Optional, Union
 
 from neurobrix.core.paths import engine_home
 
@@ -148,3 +149,106 @@ def exclusive_component_lock_nonblocking(nbx_path: str, component: str):
             yield
         finally:
             _release_file_lock(fh)
+
+
+_SHARD_SUFFIXES = (".safetensors", ".bin", ".pt")
+
+
+def _dir_size_bytes(path: Path) -> int:
+    total = 0
+    if not path.exists():
+        return 0
+    for item in path.rglob("*"):
+        if item.is_file():
+            try:
+                total += item.stat().st_size
+            except OSError:
+                pass
+    return total
+
+
+def _scan_original_shards(nbx_path: str) -> tuple[bool, int, Dict[str, dict]]:
+    comp_root = Path(nbx_path) / "components"
+    orig_bytes, has_orig, dropped = 0, False, {}
+    if not comp_root.is_dir():
+        return has_orig, orig_bytes, dropped
+    for comp_dir in sorted(p for p in comp_root.iterdir() if p.is_dir()):
+        marker = read_dropped_marker(nbx_path, comp_dir.name)
+        if marker is not None:
+            dropped[comp_dir.name] = marker
+        for f in comp_dir.iterdir():
+            if f.is_file() and f.suffix in _SHARD_SUFFIXES:
+                has_orig = True
+                orig_bytes += f.stat().st_size
+    return has_orig, orig_bytes, dropped
+
+
+def _scan_quant_caches(fingerprints: Optional[Iterable[str]]) -> Dict[str, int]:
+    q_root = engine_home() / "cache" / "quant"
+    if not q_root.is_dir():
+        return {}
+    fp_filter = {str(fp) for fp in fingerprints} if fingerprints is not None else None
+    bytes_by_mode: Dict[str, int] = {}
+    for cdir in sorted(p for p in q_root.iterdir() if p.is_dir()):
+        if fp_filter is not None and cdir.name not in fp_filter:
+            continue
+        idx_path = cdir / "component_index.json"
+        if not idx_path.is_file():
+            continue
+        try:
+            mode = str(json.loads(idx_path.read_text(encoding="utf-8")).get("mode") or "").strip().lower()
+        except (OSError, ValueError):
+            continue
+        if mode:
+            bytes_by_mode[mode] = bytes_by_mode.get(mode, 0) + _dir_size_bytes(cdir)
+    return bytes_by_mode
+
+
+def inspect_quant_disk_cache(
+    nbx_path: str,
+    fingerprints: Optional[Iterable[str]] = None,
+) -> Dict[str, Any]:
+    """Inspect on-disk original weight shards and NBXQ1 quant caches for a model container."""
+    has_orig, orig_bytes, dropped = _scan_original_shards(nbx_path)
+    bytes_by_mode = _scan_quant_caches(fingerprints)
+    return {
+        "has_original_weights": has_orig,
+        "original_weights_bytes": orig_bytes,
+        "dropped_components": dropped,
+        "cached_quant_modes": sorted(bytes_by_mode),
+        "quant_cache_bytes_by_mode": bytes_by_mode,
+        "total_quant_cache_bytes": sum(bytes_by_mode.values()),
+    }
+
+
+def purge_other_quant_caches(
+    keep_mode: str,
+    *,
+    fingerprints: Optional[Iterable[str]] = None,
+) -> Dict[str, Any]:
+    """Delete persistent NBXQ1 cache directories whose mode differs from ``keep_mode``."""
+    norm_keep = str(keep_mode or "").strip().lower()
+    if norm_keep not in VALID_RUNTIME_QUANT_MODES:
+        expected = ", ".join(VALID_RUNTIME_QUANT_MODES)
+        raise ValueError(f"ZERO FALLBACK: unsupported quant cache mode {keep_mode!r}; expected one of {expected}")
+    q_root = engine_home() / "cache" / "quant"
+    fp_filter = {str(fp) for fp in fingerprints} if fingerprints is not None else None
+    purged: List[str] = []
+    freed = 0
+    if q_root.is_dir():
+        for cdir in sorted(p for p in q_root.iterdir() if p.is_dir()):
+            if fp_filter is not None and cdir.name not in fp_filter:
+                continue
+            idx_path = cdir / "component_index.json"
+            if not idx_path.is_file():
+                continue
+            try:
+                mode = str(json.loads(idx_path.read_text(encoding="utf-8")).get("mode") or "").strip().lower()
+            except (OSError, ValueError):
+                continue
+            if mode and mode != norm_keep:
+                sz = _dir_size_bytes(cdir)
+                shutil.rmtree(cdir)
+                purged.append(cdir.name)
+                freed += sz
+    return {"purged_dirs": purged, "freed_bytes": freed, "kept_mode": norm_keep}

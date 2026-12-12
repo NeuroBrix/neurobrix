@@ -194,6 +194,7 @@ class ServingDaemon:
         speculative: str = "none",
         quantize_weights: str = "none",
         drop_original_weights: bool = False,
+        purge_other_quant_caches: bool = False,
     ):
         from neurobrix.core.state.price import validate_max_context, validate_ssd_stream_budget_mb
         max_context = validate_max_context(max_context)
@@ -209,14 +210,7 @@ class ServingDaemon:
         from neurobrix.core.state.price import validate_speculative_option, validate_weight_quant_option
         _spec = validate_speculative_option(speculative)
         _qw = validate_weight_quant_option(quantize_weights)
-        if _spec != "none":
-            self._kv_runtime_kw["speculative"] = _spec
-        if _qw != "none":
-            self._kv_runtime_kw["quantize_weights"] = _qw
-        if drop_original_weights:
-            if _qw == "none":
-                raise ValueError("ZERO FALLBACK: --drop-original-weights requires --quantize-weights (e.g. int8)")
-            self._kv_runtime_kw["drop_original_weights"] = True
+        self._init_accel_runtime_kw(_spec, _qw, drop_original_weights, purge_other_quant_caches)
         self._http = http
         self._engine = (engine if engine is not None
                         else self._build_engine(InferenceEngine, model_name, hardware_id, mode, max_context))
@@ -400,6 +394,8 @@ class ServingDaemon:
                  if "quantize_weights" in getattr(self, "_kv_runtime_kw", {}) else []),
                *(["--drop-original-weights"]
                  if getattr(self, "_kv_runtime_kw", {}).get("drop_original_weights") else []),
+               *(["--purge-other-quant-caches"]
+                 if getattr(self, "_kv_runtime_kw", {}).get("purge_other_quant_caches") else []),
                "--foreground"]
         if self._http is not None:
             cmd.append("--http")
@@ -417,6 +413,20 @@ class ServingDaemon:
             return
         get_or_create_default_profile = _branch_door.names("prism", "autodetect", "get_or_create_default_profile")[0]
         self._engine.hardware_id = get_or_create_default_profile()
+
+    def _init_accel_runtime_kw(self, spec: str, qw: str, drop_orig: bool, purge_other: bool) -> None:
+        if spec != "none":
+            self._kv_runtime_kw["speculative"] = spec
+        if qw != "none":
+            self._kv_runtime_kw["quantize_weights"] = qw
+        if drop_orig:
+            if qw == "none":
+                raise ValueError("ZERO FALLBACK: --drop-original-weights requires --quantize-weights (e.g. int8)")
+            self._kv_runtime_kw["drop_original_weights"] = True
+        if purge_other:
+            if qw == "none":
+                raise ValueError("ZERO FALLBACK: --purge-other-quant-caches requires --quantize-weights (e.g. int8)")
+            self._kv_runtime_kw["purge_other_quant_caches"] = True
 
     def _build_engine(self, engine_cls, model_name: str, hardware_id: Optional[str], mode: str,
                       max_context: Optional[int]):

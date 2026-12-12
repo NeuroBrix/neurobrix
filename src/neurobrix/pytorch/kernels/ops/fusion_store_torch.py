@@ -9,6 +9,11 @@ import torch
 import torch.nn.functional as F
 
 from neurobrix.pytorch.core.dtype.engine import rms_norm_fp32
+from neurobrix.pytorch.kernels.ops.fusion_store_cuda import (
+    try_cuda_geglu,
+    try_cuda_residual_rms_norm,
+    try_cuda_swiglu,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -27,12 +32,18 @@ def _mul_after_act(act: torch.Tensor, up: torch.Tensor) -> torch.Tensor:
 
 
 def fused_swiglu(gate: torch.Tensor, up: torch.Tensor) -> torch.Tensor:
-    """Fused SwiGLU activation: ``silu(gate) * up`` with safe in-place multiply on the fresh activation buffer."""
+    """Fused SwiGLU activation: ``silu(gate) * up`` (single CUDA kernel when eligible, else eager PyTorch)."""
+    cuda_out = try_cuda_swiglu(gate, up)
+    if cuda_out is not None:
+        return cuda_out
     return _mul_after_act(F.silu(gate), up)
 
 
 def fused_geglu(gate: torch.Tensor, up: torch.Tensor, approximate: str = "none") -> torch.Tensor:
-    """Fused GeGLU activation: ``gelu(gate, approximate=...) * up`` with safe in-place multiply."""
+    """Fused GeGLU activation: ``gelu(gate, approximate=...) * up`` (single CUDA kernel when eligible)."""
+    cuda_out = try_cuda_geglu(gate, up, approximate=approximate)
+    if cuda_out is not None:
+        return cuda_out
     return _mul_after_act(F.gelu(gate, approximate=approximate), up)
 
 
@@ -42,7 +53,10 @@ def fused_residual_rms_norm(
     weight: torch.Tensor,
     eps: float = 1e-6,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
-    """Fused residual add + RMSNorm returning ``(normed, updated_residual)``."""
+    """Fused residual add + RMSNorm returning ``(normed, updated_residual)`` (single CUDA kernel when eligible)."""
+    cuda_out = try_cuda_residual_rms_norm(x, residual, weight, eps)
+    if cuda_out is not None:
+        return cuda_out
     res = torch.add(x, residual)
     return rms_norm_fp32(res, weight, eps), res
 
