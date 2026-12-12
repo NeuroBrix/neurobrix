@@ -226,10 +226,7 @@ class GraphLMSession:
             chunk_ids = torch.tensor([ids_], dtype=torch.long, device=device)
             position_ids = torch.tensor([pos], dtype=torch.long, device=device)
             if self.uses_embeds:
-                embed_weight = self.executor.get_embed_tokens()
-                if embed_weight is None:
-                    raise RuntimeError("ZERO FALLBACK: Graph expects inputs_embeds but no embedding weight found.")
-                run_inputs = {"inputs_embeds": gather_rows(embed_weight, chunk_ids, device=device)}
+                run_inputs = {"inputs_embeds": self._embed_from_ids(chunk_ids)}
                 if 'position_ids' in self.graph_inputs:
                     run_inputs["position_ids"] = self._shape_positions(position_ids)
             elif 'position_ids' in self.graph_inputs:
@@ -292,14 +289,7 @@ class GraphLMSession:
 
         # Build run inputs
         if self.uses_embeds:
-            embed_weight = self.executor.get_embed_tokens()
-            if embed_weight is None:
-                raise RuntimeError(
-                    "ZERO FALLBACK: Graph expects inputs_embeds but no embedding weight found."
-                )
-            # The one lookup rule (`gather_rows`): the rows are delivered on
-            # the device this session feeds its graph from.
-            inputs_embeds = gather_rows(embed_weight, input_ids, device=device)
+            inputs_embeds = self._embed_from_ids(input_ids)
             run_inputs = {"inputs_embeds": inputs_embeds}
             if 'position_ids' in self.graph_inputs:
                 run_inputs["position_ids"] = self._shape_positions(position_ids)
@@ -334,9 +324,9 @@ class GraphLMSession:
         if self.kv_wrapper is None and self.recurrent_state is None:
             # Init O(n) fallback accumulation
             if self.uses_embeds:
-                embed_weight = self.executor.get_embed_tokens()
-                if embed_weight is not None:
-                    self._accumulated_embeds = gather_rows(embed_weight, input_ids, device=device)
+                if (self.executor.get_embed_tokens() is not None
+                        or getattr(self.executor, "disk_stream_embed_source", None) is not None):
+                    self._accumulated_embeds = self._embed_from_ids(input_ids)
             else:
                 self._accumulated_ids = input_ids.clone()
 
@@ -476,6 +466,22 @@ class GraphLMSession:
         """Embed token IDs via executor's embed_tokens weight."""
         embed_weight = self.executor.get_embed_tokens()
         if embed_weight is None:
+            stream_strat = getattr(self.executor, "disk_stream_strategy", None)
+            comp_name = getattr(self.executor, "disk_stream_component", None)
+            if stream_strat is not None and comp_name is not None:
+                stream_src = getattr(self.executor, "disk_stream_embed_source", None)
+                embed_key = getattr(self.executor, "disk_stream_embed_key", None)
+                if stream_src is not None:
+                    if not embed_key:
+                        raise RuntimeError("ZERO FALLBACK: disk_stream_embed_key missing on disk-streamed executor.")
+                    stream_out = stream_strat.run_disk_stream_embedding(
+                        comp_name,
+                        embed_key,
+                        input_ids,
+                        stream_src,
+                    )
+                    if stream_out is not None:
+                        return stream_out
             raise RuntimeError("ZERO FALLBACK: Graph expects inputs_embeds but no embedding weight found.")
         return gather_rows(embed_weight, input_ids, device=input_ids.device)
 
@@ -527,6 +533,23 @@ class TextStrategy(GenerationStrategy):
         return AutoregressiveGenerator(config)
 
     def get_logits(self, last_hidden: torch.Tensor, step_idx: int) -> torch.Tensor:
+        stream_strat = getattr(self._lm_head_executor, "disk_stream_strategy", None)
+        comp_name = getattr(self._lm_head_executor, "disk_stream_component", None)
+        if stream_strat is not None and comp_name is not None:
+            stream_src = getattr(self._lm_head_executor, "disk_stream_head_source", None)
+            head_key = getattr(self._lm_head_executor, "disk_stream_head_key", None)
+            if stream_src is not None:
+                if not head_key:
+                    raise RuntimeError("ZERO FALLBACK: disk_stream_head_key missing on disk-streamed head executor.")
+                stream_out = stream_strat.run_disk_stream_linear(
+                    comp_name,
+                    head_key,
+                    last_hidden,
+                    stream_src,
+                    bias_source=getattr(self._lm_head_executor, "disk_stream_head_bias_source", None),
+                )
+                if stream_out is not None:
+                    return stream_out
         outputs = self._lm_head_executor.run({"input": last_hidden})
         return outputs["output"]
 

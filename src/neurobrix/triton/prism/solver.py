@@ -43,9 +43,9 @@ from neurobrix.triton.prism.per_card_kv import (
 )
 from neurobrix.triton.prism import owed_facts as OF
 from neurobrix.triton.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
-from neurobrix.triton.prism import load_ceiling
-from neurobrix.triton.prism import slow_plan as SP
-from neurobrix.triton.prism.disk_stream_plan import attach_disk_stream_to_plan, resolve_flow_read_budget, validate_ssd_stream_budget_mb
+from neurobrix.triton.prism import load_ceiling, slow_plan as SP
+from neurobrix.triton.disk_stream_specs import attach_disk_stream_to_plan
+from neurobrix.triton.prism.disk_stream_plan import resolve_flow_read_budget, validate_ssd_stream_budget_mb
 from neurobrix.triton.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
 from nbxtensor.memory import host_memory_state as memory_state
 from neurobrix.triton.prism.memory_budget import (DeviceReading, budget_mb as _budget_mb, tile_rung_mb as _tile_rung_mb,

@@ -108,7 +108,7 @@ def _build_plan_args(overrides: Dict[str, Any], hardware: Optional[str] = None) 
         mode=overrides.get("mode"),
         no_resolution_binning=bool(overrides.get("no_resolution_binning", False)),
         scoring=overrides.get("scoring"),
-        ssd_stream_budget_mb=int(overrides.get("ssd_stream_budget_mb") or 0),
+        ssd_stream_budget_mb=int(overrides.get("ssd_stream_budget_mb", 0) or 0),
     )
 
 

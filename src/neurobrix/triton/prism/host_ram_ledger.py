@@ -197,24 +197,6 @@ def discrete_entry_host_mb(
     return ops["host_held"](floor, mem.weight_mb, None)
 
 
-def _disk_stream_saved_mb(container, comp_name: str, disk_stream_tensors: Optional[Mapping[str, Any]]) -> float:
-    streamed = (disk_stream_tensors or {}).get(comp_name) or {}
-    base = getattr(container, "cache_path", None)
-    if not streamed or base is None:
-        return 0.0
-    import json as _json
-    from pathlib import Path as _P
-    from neurobrix.triton.prism.disk_stream_plan import effective_key_sizes
-    wi = _P(base) / "components" / comp_name / "weights_index.json"
-    if not wi.is_file():
-        return 0.0
-    tensors = _json.loads(wi.read_text(encoding="utf-8")).get("tensors") or {}
-    full_map = {comp_name: {k: int((tensors.get(k) or {}).get("size_bytes") or 0) for k in streamed}}
-    eff_map = effective_key_sizes(full_map, disk_stream_tensors)
-    saved = sum(full_map[comp_name].values()) - sum(eff_map[comp_name].values())
-    return max(0, saved) / (1024 * 1024)
-
-
 def solver_host_ram_ledger(
     allocations, comp_mem, devices, profile, container, *,
     strategy: str, ops: Mapping[str, Callable], topologies: Mapping, mode: str,
@@ -231,6 +213,7 @@ def solver_host_ram_ledger(
     `layer_streaming` plan's streamed pieces held in host RAM (`layer_stream_host_held`) and the constants they keep
     decoded (`decoded_constants_mb` over `stream_partitions`, on the graphs they were cut on: `stream_graphs`) beside
     the components' holders."""
+    from neurobrix.triton.disk_stream_specs import disk_stream_saved_mb as _disk_stream_saved_mb
     per_comp = {
         name: max(0.0, discrete_entry_host_mb(
             allocations, comp_mem, devices, profile, container, strategy, name, alloc,

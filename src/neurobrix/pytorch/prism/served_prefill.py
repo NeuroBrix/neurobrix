@@ -71,12 +71,13 @@ def price_chunk_mask(component_memory, declared, input_config, mode: str, overhe
     mem.overhead_bytes = overhead(mem.weight_bytes, mem.activation_bytes, mem.activation_profiled)
 
 
-def solve_served(container, profile, input_config, mode: str = "compiled", replan: bool = True) -> Tuple[Any, Any]:
+def solve_served(container, profile, input_config, mode: str = "compiled", replan: bool = True,
+                 *, ssd_stream_budget_mb: int = 0) -> Tuple[Any, Any]:
     """(plan, input config) of a serving session — what the daemon calls: Prism's served plan, the prefill chunk
     raised while the plan holds. `replan=False`: the plan of the pool's facts, never re-solved on what is free now (a
     prompt-less --explain-plan, as `solve_smart`'s)."""
     from neurobrix.pytorch.prism.solver import PrismSolver
-    solver = PrismSolver()
+    solver = PrismSolver(ssd_stream_budget_mb=ssd_stream_budget_mb)
     # every solve of the raise reads one fused copy of a MoE graph: each copied and fused it again, Qwen3-Coder-30B-A3B
     # served --compiled spent 10+ minutes of one core before its card was touched (py-spy, 2026-11-13)
     solver.keeps_fusions = True

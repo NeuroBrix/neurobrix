@@ -64,12 +64,12 @@ neurobrix run [options]
 | `--model` `MODEL` | — | Model name (auto-detected from running daemon if omitted) |
 | `--hardware` `HARDWARE` | — | Hardware profile ID (e.g., "v100-32g"). Auto-detected if omitted. |
 | `--explain-plan` | off | Print the placement plan — the strategy, why it won and what it beat, every component with its device and memory — then exit without loading anything |
-| `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--json` | off | with --explain-plan: the plan as one JSON record on stdout |
 | `--prompt` `PROMPT` | — | Text prompt for generation |
 | `--audio` `AUDIO` | — | Input audio file path (for speech-to-text models) |
 | `--steps` `STEPS` | — | Number of inference steps |
 | `--cfg` `CFG` | — | Guidance scale |
+| `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--height` `HEIGHT` | — | Output height in pixels |
 | `--width` `WIDTH` | — | Output width in pixels |
 | `--no-resolution-binning` | off | Generate at the size asked. A model whose vendor bins its sizes (the container records it) otherwise generates at its nearest trained size and resizes back, said on the launch line |
@@ -352,8 +352,8 @@ neurobrix serve [options]
 | `--timeout` `TIMEOUT` | `1800` | Idle timeout in seconds (default: 1800) |
 | `--keep-alive` `KEEP_ALIVE` | — | Idle VRAM auto-unload TTL in seconds (0 = unload after each request, -1 = stay resident until --timeout/stop) |
 | `--max-context` `MAX_CONTEXT` | — | Cap the serving KV cache context window in tokens (e.g. 4096; clamped to model max_position_embeddings) |
-| `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
+| `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--foreground` | off | Run in foreground (block terminal, for debugging) |
 | `--ready-fd` `READY_FD` | — | POSIX: an inherited pipe fd; the ready record (one JSON line) is written there once the daemon accepts, then the fd is closed |
 | `--http` | off | Also serve the OpenAI-compatible HTTP API (/v1/...) on this daemon (default address: serving.http_host:http_port in config/system.yml) |
@@ -393,8 +393,8 @@ neurobrix chat [options]
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
 | `--max-tokens` `MAX_TOKENS` | — | Max tokens per response (default: from model config) |
 | `--max-context` `MAX_CONTEXT` | — | Cap the serving KV cache context window when auto-starting or swapping the daemon (e.g. 4096) |
-| `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
+| `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--temperature` `TEMPERATURE` | — | Sampling temperature |
 | `--repetition-penalty` `REPETITION_PENALTY` | — | Repetition penalty (1.0 = none) |
 | `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
@@ -508,6 +508,7 @@ neurobrix plan [options] [target]
 | `--triton` | off | Triton-pure compiled mode: every op runs on NeuroBrix's own Triton kernels, with no cuDNN or cuBLAS, through a preallocated memory arena and fused kernels (TritonSequence). The default when no execution flag is passed. Needs the triton package. |
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
+| `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--height` `HEIGHT` | — | Planned output height in pixels |
 | `--width` `WIDTH` | — | Planned output width in pixels |
 | `--steps` `STEPS` | — | Planned denoising/inference steps |
@@ -522,7 +523,6 @@ neurobrix plan [options] [target]
 | `--input-image` `INPUT_IMAGE` | — | Optional input image path |
 | `--audio` `AUDIO` | — | Optional input audio path |
 | `--no-resolution-binning` | off | Disable vendor resolution binning when sizing |
-| `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--json` | off | Emit one neurobrix.plan/1 JSON record on stdout; diagnostics on stderr |
 | `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
@@ -567,12 +567,12 @@ neurobrix calibrate [options]
 | `--model` `MODEL` | — | Model name (auto-detected from running daemon if omitted) |
 | `--hardware` `HARDWARE` | — | Hardware profile ID (e.g., "v100-32g"). Auto-detected if omitted. |
 | `--explain-plan` | off | Print the placement plan — the strategy, why it won and what it beat, every component with its device and memory — then exit without loading anything |
-| `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--json` | off | with --explain-plan: the plan as one JSON record on stdout |
 | `--prompt` `PROMPT` | — | Text prompt for generation |
 | `--audio` `AUDIO` | — | Input audio file path (for speech-to-text models) |
 | `--steps` `STEPS` | — | Number of inference steps |
 | `--cfg` `CFG` | — | Guidance scale |
+| `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--height` `HEIGHT` | — | Output height in pixels |
 | `--width` `WIDTH` | — | Output width in pixels |
 | `--no-resolution-binning` | off | Generate at the size asked. A model whose vendor bins its sizes (the container records it) otherwise generates at its nearest trained size and resizes back, said on the launch line |
@@ -703,12 +703,12 @@ neurobrix drift [options]
 | `--model` `MODEL` | — | Model name (auto-detected from running daemon if omitted) |
 | `--hardware` `HARDWARE` | — | Hardware profile ID (e.g., "v100-32g"). Auto-detected if omitted. |
 | `--explain-plan` | off | Print the placement plan — the strategy, why it won and what it beat, every component with its device and memory — then exit without loading anything |
-| `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--json` | off | with --explain-plan: the plan as one JSON record on stdout |
 | `--prompt` `PROMPT` | — | Text prompt for generation |
 | `--audio` `AUDIO` | — | Input audio file path (for speech-to-text models) |
 | `--steps` `STEPS` | — | Number of inference steps |
 | `--cfg` `CFG` | — | Guidance scale |
+| `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--height` `HEIGHT` | — | Output height in pixels |
 | `--width` `WIDTH` | — | Output width in pixels |
 | `--no-resolution-binning` | off | Generate at the size asked. A model whose vendor bins its sizes (the container records it) otherwise generates at its nearest trained size and resizes back, said on the launch line |

@@ -392,7 +392,7 @@ def test_read_mapped_tensor_transfers_to_named_device_not_dtype_noop(tmp_path: P
 
 def test_coderabbit_guards_unaligned_row_budget_negative_cli_and_weight_free_plan(tmp_path: Path):
     from neurobrix.cli.commands.run import _solve
-    from neurobrix.triton.prism.disk_stream_plan import build_disk_stream_specs
+    from neurobrix.triton.disk_stream_specs import build_disk_stream_specs
 
     shard = tmp_path / "m.safetensors"
     arr = np.arange(8, dtype=np.float32).reshape(2, 4)
@@ -424,7 +424,7 @@ def test_coderabbit_guards_unaligned_row_budget_negative_cli_and_weight_free_pla
     assert specs["model"]["token_embed.weight"]["sf_dtype"] == "BF16"
     assert specs["model"]["token_embed.weight"]["shape"] == [100, 64]
 def test_head_component_from_topology_supports_vlm_and_generation(tmp_path: Path):
-    from neurobrix.triton.prism.disk_stream_plan import _head_component_from_topology
+    from neurobrix.triton.disk_stream_specs import _head_component_from_topology
 
     vlm_dir = tmp_path / "vlm"
     vlm_dir.mkdir()

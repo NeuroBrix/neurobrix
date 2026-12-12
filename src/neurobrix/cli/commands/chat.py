@@ -42,6 +42,7 @@ def _ensure_chat_daemon(args) -> None:
                 mode=explicit_engine_mode(args),
                 max_context=getattr(args, "max_context", None),
                 accept_slow=bool(getattr(args, "accept_slow", False)),
+                ssd_stream_budget_mb=int(getattr(args, "ssd_stream_budget_mb", 0) or 0),
             )
         except Exception as exc:
             from neurobrix.cli.slow_consent import (EXIT_SLOW_PLAN_CONSENT_REQUIRED, SlowPlanConsentRequired,
