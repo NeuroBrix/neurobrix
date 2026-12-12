@@ -65,7 +65,19 @@ from typing import Any, Dict, Optional, Set
 from neurobrix.core.optim.passes.normalize import sequence_rewrites_graph, graph_copy  # this file's pure names: one object, shared state
 
 
+def skip_fusion_store_for_component(component_name: Optional[str]) -> bool:
+    """Return True when a calibration census is active for `component_name`."""
+    from neurobrix.core.dtype import calibration as _cal
+    return _cal.active_census(component_name) is not None
+
+
 def _triton_pure_passes(fp32_op_uids: Optional[Set[str]] = None, skip_fusion_store: bool = False):
+    """The triton branch's graph-pure rewrites, in the order `sequence.py` applies them.
+
+    Imported lazily: `normalize.py` is shared across branches (`pytorch/prism` plans for PyTorch
+    modes, `triton/prism` plans for Triton modes), and a module-level import of `neurobrix.triton`
+    here would pull the Triton branch onto the compiled path's import graph for no reason.
+    """
     from neurobrix.triton.fusion_store import elide_norm_casts, fuse_geglu_ops, fuse_residual_rms_norm_ops
     from neurobrix.triton.sequence import TritonSequence as _TS
     passes = [
@@ -178,6 +190,6 @@ def normalize_for_container(
         from neurobrix.triton.prism.runtime_widths import plan_time_contract
 
         fp32_uids = plan_time_contract(cache_path, component_name, graph, compute_dtype).fp32_op_uids
-    from neurobrix.core.dtype import calibration as _cal
-    skip_fusion_store = _cal.active_census(component_name) is not None
-    return normalize_for_branch(graph, mode, family, fp32_op_uids=fp32_uids, skip_fusion_store=skip_fusion_store)
+    return normalize_for_branch(
+        graph, mode, family, fp32_op_uids=fp32_uids,
+        skip_fusion_store=skip_fusion_store_for_component(component_name))
