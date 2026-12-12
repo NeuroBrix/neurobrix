@@ -1099,16 +1099,51 @@ def cmd_remove(args):
                 emit("remove", record)
 
 
+def _purge_model_quant_cache(model_name: str, cache_path: Path, record: dict, *, standalone: bool) -> None:
+    from neurobrix.core.state.quant_cache_layout import purge_quant_caches
+
+    if not cache_path.exists():
+        if standalone:
+            log.error(f"Error: model '{model_name}' is not installed in cache.")
+            sys.exit(1)
+        return
+    try:
+        res = purge_quant_caches(str(cache_path))
+    except RuntimeError as exc:
+        if standalone:
+            raise
+        print(f"Skipped quant cache purge for {model_name}: {exc}")
+        record.setdefault("skipped_quant_caches", []).append(
+            {"model": model_name, "path": str(cache_path), "error": str(exc)}
+        )
+        return
+    for entry in res["removed_entries"]:
+        record["removed"].append({"kind": "quant_cache", "path": entry["path"], "bytes": entry["bytes"]})
+    if standalone:
+        if res["removed_dirs"]:
+            print(f"Purged quant cache for {model_name} ({format_size(res['bytes_freed'])} freed).")
+        else:
+            print(f"No quant cache found for {model_name}.")
+
+
 def _remove_body(args, record):
     import shutil
 
     from neurobrix.cli.utils import resolve_model_arg
     model_name = resolve_model_arg(args.model_name)   # the one name -> its cache entry
     cache_path = _cache_dir() / model_name
-    do_store = args.store or getattr(args, 'all', False)
-    do_cache = not args.store or getattr(args, 'all', False)
+    do_purge = bool(getattr(args, 'purge_quant_cache', False))
+    do_all = bool(getattr(args, 'all', False))
+    do_store = bool(args.store) or do_all
+    do_cache = (not bool(args.store) and not do_purge) or do_all
 
     removed = False
+
+    if do_purge and not do_all:
+        _purge_model_quant_cache(model_name, cache_path, record, standalone=True)
+        return
+    if do_all:
+        _purge_model_quant_cache(model_name, cache_path, record, standalone=False)
 
     # Remove from cache
     if do_cache and cache_path.exists():

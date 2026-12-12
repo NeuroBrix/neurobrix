@@ -259,6 +259,7 @@ neurobrix remove [options] model_name
 | `model_name` | required | Model name to remove (e.g., Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers) |
 | `--store` | off | Remove only its kept .nbx archive from the store (the model stays installed) |
 | `--all` | off | Remove the model and its kept .nbx archive |
+| `--purge-quant-cache` | off | Remove cached runtime-quantized NBXQ1 weights for this model (refused if original shards were dropped) |
 | `--json` | off | One JSON record of what was removed on stdout; human lines on stderr |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
