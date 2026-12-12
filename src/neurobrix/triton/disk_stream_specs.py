@@ -9,11 +9,6 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 
 from nbxtensor.io import SF_DTYPE_INFO
 
-_DTYPE_TO_SF = {
-    "float32": "F32", "float16": "F16", "bfloat16": "BF16", "float64": "F64",
-    "int32": "I32", "int64": "I64", "int16": "I16", "int8": "I8", "uint8": "U8",
-}
-
 
 def _read_safetensors_header(shard_path: Path) -> Tuple[int, Dict[str, Any]]:
     with open(shard_path, "rb") as f:
@@ -27,9 +22,10 @@ def _head_component_from_topology(base_dir: Path) -> Optional[str]:
     if not topo_path.is_file():
         return None
     topo = json.loads(topo_path.read_text(encoding="utf-8"))
-    hc = ((topo.get("flow") or {}).get("vlm") or {}).get("head_component")
+    flow = topo.get("flow") or {}
+    hc = (flow.get("vlm") or {}).get("head_component")
     if not hc:
-        hc = (topo.get("generation") or {}).get("head_component")
+        hc = (flow.get("generation") or {}).get("head_component")
     return str(hc) if hc else None
 
 
@@ -37,7 +33,7 @@ def _role_from_facts(comp: str, entry: Mapping[str, Any], head_component: Option
     sem = entry.get("semantic") or {}
     block_type = sem.get("block_type")
     module = sem.get("module")
-    if block_type == "emb" and module in (None, "", "token"):
+    if block_type == "emb" and module == "token":
         return "embed"
     if block_type == "head" or (head_component and comp == head_component):
         return "lm_head"
@@ -54,35 +50,40 @@ def _spec_for_entry(
     head_component: Optional[str],
 ) -> Optional[Dict[str, Any]]:
     kind = _role_from_facts(comp, entry, head_component)
-    if kind is None:
+    if kind is None or shard_path is None or not shard_path.is_file():
         return None
-    if shard_path is None or not shard_path.is_file():
-        shape = entry.get("shape") or ()
-        raw_dt = str(entry.get("dtype", ""))
-        sf_dtype = _DTYPE_TO_SF.get(raw_dt, raw_dt)
-        if len(shape) != 2 or sf_dtype not in SF_DTYPE_INFO:
-            return None
-        base_offset = 0
-    else:
-        if shard_path not in header_cache:
-            header_cache[shard_path] = _read_safetensors_header(shard_path)
-        header_len, header = header_cache[shard_path]
-        meta = header.get(key)
-        if not isinstance(meta, dict):
-            return None
-        shape = meta.get("shape") or ()
-        sf_dtype = str(meta.get("dtype", ""))
-        offsets = meta.get("data_offsets") or ()
-        if len(shape) != 2 or sf_dtype not in SF_DTYPE_INFO or len(offsets) != 2:
-            return None
-        base_offset = int(8 + header_len + offsets[0])
+    if shard_path not in header_cache:
+        header_cache[shard_path] = _read_safetensors_header(shard_path)
+    header_len, header = header_cache[shard_path]
+    meta = header.get(key)
+    if not isinstance(meta, dict):
+        return None
+    shape = meta.get("shape") or ()
+    sf_dtype = str(meta.get("dtype", ""))
+    offsets = meta.get("data_offsets") or ()
+    if len(shape) != 2 or sf_dtype not in SF_DTYPE_INFO or len(offsets) != 2:
+        return None
+    rows, cols = int(shape[0]), int(shape[1])
+    start, end = int(offsets[0]), int(offsets[1])
+    expected_bytes = rows * cols * SF_DTYPE_INFO[sf_dtype][2]
+    if rows < 0 or cols < 0 or start < 0 or end < start or (end - start) != expected_bytes:
+        raise ValueError(
+            f"ZERO FALLBACK: invalid safetensors byte span for {comp}:{key} in {shard_path}: "
+            f"shape={(rows, cols)} dtype={sf_dtype} offsets={(start, end)} expected={expected_bytes}"
+        )
+    base_offset = int(8 + header_len + start)
+    file_size = shard_path.stat().st_size
+    if (8 + header_len + end) > file_size:
+        raise ValueError(
+            f"ZERO FALLBACK: safetensors span for {comp}:{key} exceeds {shard_path} ({8 + header_len + end} > {file_size})"
+        )
     return {
         "kind": kind,
         "weight_key": key,
         "chunk_bytes": int(chunk_bytes),
-        "shard_path": str(shard_path) if shard_path is not None else "",
+        "shard_path": str(shard_path),
         "base_offset": base_offset,
-        "shape": [int(shape[0]), int(shape[1])],
+        "shape": [rows, cols],
         "sf_dtype": sf_dtype,
     }
 
@@ -141,6 +142,8 @@ def attach_disk_stream_to_plan(
     if plan.disk_stream_tensors:
         names = ", ".join(f"{c}:{k}" for c, ks in sorted(plan.disk_stream_tensors.items()) for k in sorted(ks))
         plan.selection_reason = f"{plan.selection_reason} — disk-streamed: {names}"
+
+
 def disk_stream_saved_mb(container: Any, comp_name: str, disk_stream_tensors: Optional[Mapping[str, Any]]) -> float:
     """Return host-RAM MB saved for `comp_name` by streaming `disk_stream_tensors` at their chunk budget."""
     streamed = (disk_stream_tensors or {}).get(comp_name) or {}
@@ -156,3 +159,13 @@ def disk_stream_saved_mb(container: Any, comp_name: str, disk_stream_tensors: Op
     eff_map = effective_key_sizes(full_map, disk_stream_tensors)
     saved = sum(full_map[comp_name].values()) - sum(eff_map[comp_name].values())
     return max(0, saved) / (1024 * 1024)
+
+
+def subtract_disk_stream_saved_mb(entry_mb: float, saved_mb: float, comp_name: str) -> float:
+    """Subtract `saved_mb` from `entry_mb`, refusing over-subtraction rather than clamping silently."""
+    if saved_mb > entry_mb + 1e-3:
+        raise ValueError(
+            f"ZERO FALLBACK: disk_stream_saved_mb ({saved_mb:.2f} MB) exceeds host ledger entry "
+            f"({entry_mb:.2f} MB) for component {comp_name!r}"
+        )
+    return max(0.0, float(entry_mb) - float(saved_mb))

@@ -420,9 +420,8 @@ def test_coderabbit_guards_unaligned_row_budget_negative_cli_and_weight_free_pla
         {"model": {"token_embed.weight": 4096, "unknown.weight": 4096}},
         sizes_by_comp={"model": {"token_embed.weight": 12800, "unknown.weight": 200}},
     )
-    assert skipped == 200 and "unknown.weight" not in specs["model"]
-    assert specs["model"]["token_embed.weight"]["sf_dtype"] == "BF16"
-    assert specs["model"]["token_embed.weight"]["shape"] == [100, 64]
+    # 2903-r3-2: missing shard files must return None (priced whole via skipped_bytes), never invent offset 0.
+    assert specs == {} and skipped == 13000
 def test_head_component_from_topology_supports_vlm_and_generation(tmp_path: Path):
     from neurobrix.triton.disk_stream_specs import _head_component_from_topology
 
@@ -437,7 +436,86 @@ def test_head_component_from_topology_supports_vlm_and_generation(tmp_path: Path
     text_dir = tmp_path / "text"
     text_dir.mkdir()
     (text_dir / "topology.json").write_text(
-        json.dumps({"generation": {"head_component": "model"}}),
+        json.dumps({"flow": {"generation": {"head_component": "model"}}}),
         encoding="utf-8",
     )
     assert _head_component_from_topology(text_dir) == "model"
+def test_disk_stream_applies_resident_compute_dtype_rule(tmp_path: Path, monkeypatch):
+    import struct
+    from neurobrix.triton.disk_stream_specs import build_disk_stream_specs
+
+    # Store BF16 bytes (1.5 in bf16 = 0x3FC0, 2.0 in bf16 = 0x4000) in a real safetensors shard
+    raw_u16 = np.array([[0x3FC0, 0x4000], [0x4040, 0x4080]], dtype=np.uint16)
+    header_bytes = json.dumps({
+        "token_embed.weight": {"dtype": "BF16", "shape": [2, 2], "data_offsets": [0, 8]}
+    }).encode("utf-8")
+    shard = tmp_path / "comp" / "components" / "llm.model" / "weights" / "model.safetensors"
+    shard.parent.mkdir(parents=True)
+    shard.write_bytes(struct.pack("<Q", len(header_bytes)) + header_bytes + raw_u16.tobytes())
+    (tmp_path / "comp" / "components" / "llm.model" / "weights_index.json").write_text(
+        json.dumps({"tensors": {"token_embed.weight": {"shard": "model.safetensors", "semantic": {"block_type": "emb", "module": "token"}}}}),
+        encoding="utf-8",
+    )
+    specs, skipped = build_disk_stream_specs(
+        SimpleNamespace(cache_path=str(tmp_path / "comp")),
+        {"llm.model": {"token_embed.weight": 4096}},
+        sizes_by_comp={"llm.model": {"token_embed.weight": 8}},
+    )
+    assert skipped == 0
+    spec = specs["llm.model"]["token_embed.weight"]
+    maps = ShardMaps(access=mmap.ACCESS_READ, no_cache=True)
+
+    monkeypatch.setattr(nbxtensor, "cat", lambda ts, dim=0: nbxtensor.from_numpy(np.concatenate([t.numpy() for t in ts], axis=dim).view(np.uint16), dtype=ts[0].dtype, device="cpu"))
+    monkeypatch.setattr(nbxtensor, "transpose", lambda t, d0, d1: nbxtensor.from_numpy(np.swapaxes(t.numpy(), d0, d1), device="cpu"))
+    monkeypatch.setattr(nbxtensor, "matmul", lambda a, b: nbxtensor.from_numpy(a.numpy() @ b.numpy(), device="cpu"))
+
+    out = stream_embedding_rows(
+        maps, spec["shard_path"], spec["base_offset"], [0, 1], 2, 2, spec["sf_dtype"],
+        device="cpu", compute_dtype="float16",
+    )
+    assert out.numpy().dtype == np.float16 and "fp16" in str(out.dtype)
+    np.testing.assert_allclose(out.numpy(), np.array([[1.5, 2.0], [3.0, 4.0]], dtype=np.float16))
+
+    hidden = nbxtensor.from_numpy(np.array([[1.0, 1.0]], dtype=np.float16), device="cpu")
+    proj = stream_linear_chunks(
+        maps, spec["shard_path"], spec["base_offset"], hidden, 2, 2, spec["sf_dtype"],
+        chunk_bytes=4096, compute_dtype="float16",
+    )
+    assert proj.numpy().dtype == np.float16 and "fp16" in str(proj.dtype)
+    np.testing.assert_allclose(proj.numpy(), np.array([[3.5, 7.0]], dtype=np.float16))
+
+
+def test_session_embed_from_ids_prefers_disk_stream_over_resident_positional_and_guards(tmp_path: Path):
+    import struct
+    from neurobrix.triton.disk_stream_specs import build_disk_stream_specs, subtract_disk_stream_saved_mb
+    from neurobrix.triton.session import TritonLMSession
+
+    called = []
+    sess = object.__new__(TritonLMSession)
+    sess.executor = SimpleNamespace(
+        device="cpu",
+        dtype="float16",
+        disk_stream_specs={"token_embed.weight": {"kind": "embed"}},
+        disk_stream_strategy=SimpleNamespace(
+            run_disk_stream_embed=lambda specs, ids, *, device, compute_dtype=None: called.append((device, compute_dtype)) or "STREAMED"
+        ),
+        get_embed_tokens=lambda: (_ for _ in ()).throw(AssertionError("positional table must not shadow disk stream")),
+    )
+    assert sess._embed_from_ids([1, 2]) == "STREAMED"
+    assert called == [("cpu", "float16")]
+
+    # Corrupt byte span in safetensors must raise ValueError
+    shard = tmp_path / "bad" / "components" / "m" / "weights" / "bad.safetensors"
+    shard.parent.mkdir(parents=True)
+    bad_hdr = json.dumps({"token_embed.weight": {"dtype": "F16", "shape": [2, 2], "data_offsets": [0, 4]}}).encode("utf-8")
+    shard.write_bytes(struct.pack("<Q", len(bad_hdr)) + bad_hdr + b"\x00" * 8)
+    (tmp_path / "bad" / "components" / "m" / "weights_index.json").write_text(
+        json.dumps({"tensors": {"token_embed.weight": {"shard": "bad.safetensors", "semantic": {"block_type": "emb", "module": "token"}}}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="invalid safetensors byte span"):
+        build_disk_stream_specs(SimpleNamespace(cache_path=str(tmp_path / "bad")), {"m": {"token_embed.weight": 4096}})
+
+    # Over-subtraction in host_ram_ledger must raise ValueError instead of silent clamp
+    with pytest.raises(ValueError, match="exceeds host ledger entry"):
+        subtract_disk_stream_saved_mb(10.0, 20.0, "m")

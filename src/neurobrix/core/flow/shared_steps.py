@@ -111,7 +111,7 @@ def _disk_stream_embed_ref(executor):
     specs = getattr(executor, "disk_stream_specs", None) or {}
     strat = getattr(executor, "disk_stream_strategy", None)
     if strat is not None and any(s.get("kind") == "embed" for s in specs.values()):
-        return strat.make_disk_stream_embed_ref(specs, device=getattr(executor, "device", "cpu"))
+        return strat.make_disk_stream_embed_ref(specs, device=getattr(executor, "device", "cpu"), compute_dtype=getattr(executor, "dtype", None))
     return None
 
 

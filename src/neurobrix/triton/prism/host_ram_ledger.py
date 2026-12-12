@@ -213,13 +213,13 @@ def solver_host_ram_ledger(
     `layer_streaming` plan's streamed pieces held in host RAM (`layer_stream_host_held`) and the constants they keep
     decoded (`decoded_constants_mb` over `stream_partitions`, on the graphs they were cut on: `stream_graphs`) beside
     the components' holders."""
-    from neurobrix.triton.disk_stream_specs import disk_stream_saved_mb as _disk_stream_saved_mb
+    from neurobrix.triton.disk_stream_specs import disk_stream_saved_mb as _disk_stream_saved_mb, subtract_disk_stream_saved_mb as _subtract_saved_mb
     per_comp = {
-        name: max(0.0, discrete_entry_host_mb(
+        name: _subtract_saved_mb(discrete_entry_host_mb(
             allocations, comp_mem, devices, profile, container, strategy, name, alloc,
             ops=ops, topologies=topologies, mode=mode,
             component_dtypes=component_dtypes, target_dtype=target_dtype,
-        ) - (_disk_stream_saved_mb(container, name, disk_stream_tensors) if strategy == "layer_streaming" else 0.0))
+        ), _disk_stream_saved_mb(container, name, disk_stream_tensors) if strategy == "layer_streaming" else 0.0, name)
         for name, alloc in allocations.items()
         if name in comp_mem
     }

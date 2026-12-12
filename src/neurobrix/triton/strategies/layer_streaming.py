@@ -698,7 +698,7 @@ class LayerStreamingStrategy(TritonStrategy):
             return False
         executor.strategy_uninstall = lambda: self.uninstall_for_executor(component_name, None)
         executor.run = lambda inputs=None, *args, **kwargs: self.run_disk_stream_tensors(
-            component_name, inputs or {}, device=getattr(executor, "device", "cpu")
+            component_name, inputs or {}, device=getattr(executor, "device", "cpu"), compute_dtype=getattr(executor, "dtype", None)
         )
         return True
 
@@ -841,20 +841,20 @@ class LayerStreamingStrategy(TritonStrategy):
         return self._disk_shard_maps
 
     def run_disk_stream_tensors(
-        self, component_name: str, inputs: Dict[str, Any], shard_maps=None, *, device: str = "cpu"
+        self, component_name: str, inputs: Dict[str, Any], shard_maps=None, *, device: str = "cpu", compute_dtype: Any = None
     ) -> Dict[str, Any]:
         """Execute `plan.disk_stream_tensors` for `component_name` when non-empty."""
         specs = (getattr(self.context, "disk_stream_tensors", None) or {}).get(component_name) or {}
         if not specs:
             return {}
         from neurobrix.triton.strategies.disk_tensor_stream import execute_disk_stream_tensors
-        return execute_disk_stream_tensors(self.get_disk_shard_maps(shard_maps), specs, inputs, device=device)
+        return execute_disk_stream_tensors(self.get_disk_shard_maps(shard_maps), specs, inputs, device=device, compute_dtype=compute_dtype)
 
-    def make_disk_stream_embed_ref(self, specs: Dict[str, Any], *, device: str):
+    def make_disk_stream_embed_ref(self, specs: Dict[str, Any], *, device: str, compute_dtype: Any = None):
         from neurobrix.triton.strategies.disk_tensor_stream import DiskStreamEmbedRef
-        return DiskStreamEmbedRef(self, specs, device)
+        return DiskStreamEmbedRef(self, specs, device, compute_dtype=compute_dtype)
 
-    def run_disk_stream_embed(self, specs: Dict[str, Any], input_ids, *, device: str):
+    def run_disk_stream_embed(self, specs: Dict[str, Any], input_ids, *, device: str, compute_dtype: Any = None):
         """Stream embedding rows for `input_ids` from `specs` without loading the full table."""
         from neurobrix.triton.strategies.disk_tensor_stream import stream_embedding_rows
         embed_candidates = [s for s in specs.values() if s.get("kind") == "embed"]
@@ -874,6 +874,7 @@ class LayerStreamingStrategy(TritonStrategy):
             hidden_dim,
             embed_spec["sf_dtype"],
             device=str(device),
+            compute_dtype=compute_dtype,
         )
         if hasattr(input_ids, "shape") and len(input_ids.shape) == 2:
             return out.reshape(int(input_ids.shape[0]), int(input_ids.shape[1]), int(hidden_dim))

@@ -1834,7 +1834,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             ds_strat = getattr(executor, "disk_stream_strategy", None)
             if ds_specs and ds_strat is not None:
                 B, S, H = last_hidden.shape
-                out = ds_strat.run_disk_stream_tensors(head_name, {"input": last_hidden.reshape(B * S, H)}, device=getattr(executor, "device", "cpu"))
+                out = ds_strat.run_disk_stream_tensors(head_name, {"input": last_hidden.reshape(B * S, H)}, device=getattr(executor, "device", "cpu"), compute_dtype=getattr(executor, "dtype", None))
                 return next(iter(out.values())).to(last_hidden.dtype).reshape(B, S, -1)
             # ZERO FALLBACK: the flow names this head as the logits' source; a head executor that
             # holds no 2-D weight is a load defect, not a tied model. Falling through to the token

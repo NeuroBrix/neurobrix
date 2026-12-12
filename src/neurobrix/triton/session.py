@@ -438,15 +438,18 @@ class TritonLMSession:
 
     def _embed_from_ids(self, input_ids: Tensor) -> Tensor:
         """Lookup embedding for token IDs (or stream rows from disk when planned)."""
-        embed_weight = self.executor.get_embed_tokens()
-        if embed_weight is not None:
-            return _nt_F.embedding(input_ids, embed_weight)
         specs = getattr(self.executor, "disk_stream_specs", None)
         strat = getattr(self.executor, "disk_stream_strategy", None)
         if specs and strat is not None:
-            streamed = strat.run_disk_stream_embed(specs, input_ids, device=getattr(self.executor, "device", "cpu"))
+            streamed = strat.run_disk_stream_embed(
+                specs, input_ids, device=getattr(self.executor, "device", "cpu"),
+                compute_dtype=getattr(self.executor, "dtype", None),
+            )
             if streamed is not None:
                 return streamed
+        embed_weight = self.executor.get_embed_tokens()
+        if embed_weight is not None:
+            return _nt_F.embedding(input_ids, embed_weight)
         raise RuntimeError("No embedding weight found for embed lookup.")
 
     # ── decode branches (two contexts on one LM, see kv_cache.KVBranch) ──
