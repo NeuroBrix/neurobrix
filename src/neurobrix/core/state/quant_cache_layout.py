@@ -6,8 +6,9 @@ import hashlib
 import json
 import logging
 import os
+import shutil
 from pathlib import Path
-from typing import Any, Dict, Optional, Set, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
 from neurobrix.core.paths import engine_home
 
@@ -175,6 +176,70 @@ def exclusive_component_lock_nonblocking(nbx_path: str, component: str):
 _SHARD_SUFFIXES = (".safetensors", ".bin", ".pt")
 
 
+def atomic_write_bytes(path: Path, data: bytes) -> None:
+    """Write `data` to `path` via a same-directory temp file and `os.replace`."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.{os.getpid()}.tmp"
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def extracted_shard_files(nbx_path: str, component: str) -> List[Path]:
+    """Return extracted weight shard files for `component` under `components/<component>`."""
+    root = Path(nbx_path)
+    if not root.is_dir():
+        return []
+    comp_dir = root / "components" / component
+    found: List[Path] = []
+    for search_dir in (comp_dir / "weights", comp_dir):
+        if not search_dir.is_dir():
+            continue
+        for f in search_dir.iterdir():
+            if f.is_file() and f.suffix in _SHARD_SUFFIXES:
+                found.append(f)
+    return sorted(set(found))
+
+
+def unlink_extracted_shards_under_lock(
+    nbx_path: str,
+    component: str,
+    *,
+    fingerprint: str,
+    mode: str,
+    dtype_label: Optional[str],
+    on_locked_write: Optional[Callable[[], None]] = None,
+) -> int:
+    """Acquire exclusive component lock, write `.shards_dropped.json`, and unlink extracted shards."""
+    shards = extracted_shard_files(nbx_path, component)
+    if not shards:
+        return 0
+    try:
+        with exclusive_component_lock_nonblocking(nbx_path, component):
+            marker = {
+                "component": component,
+                "fingerprint": fingerprint,
+                "mode": mode,
+                "torch_dtype": dtype_label,
+                "dropped_count": len(shards),
+            }
+            atomic_write_bytes(
+                dropped_marker_path(nbx_path, component),
+                json.dumps(marker, indent=2).encode("utf-8"),
+            )
+            if on_locked_write is not None:
+                on_locked_write()
+            for shard in shards:
+                shard.unlink()
+            _log.info(f"[RuntimeQuant] dropped {len(shards)} extracted shard(s) for component={component!r}")
+            return len(shards)
+    except BlockingIOError:
+        _log.warning(
+            f"[RuntimeQuant] skipped --drop-original-weights for component={component!r}: "
+            "component lock held by another process"
+        )
+        return 0
+
+
 def _dir_size_bytes(path: Path) -> int:
     return sum(item.stat().st_size for item in path.rglob("*") if item.is_file())
 
@@ -196,10 +261,9 @@ def _scan_original_shards(extracted_root: Path) -> Tuple[bool, int, Dict[str, di
         marker = read_dropped_marker(str(extracted_root), comp_dir.name)
         if marker is not None:
             dropped[comp_dir.name] = marker
-        for f in comp_dir.iterdir():
-            if f.is_file() and f.suffix in _SHARD_SUFFIXES:
-                has_orig = True
-                orig_bytes += f.stat().st_size
+        for f in extracted_shard_files(str(extracted_root), comp_dir.name):
+            has_orig = True
+            orig_bytes += f.stat().st_size
     return has_orig, orig_bytes, dropped
 
 
@@ -208,15 +272,17 @@ def _matches_model_cache(payload: dict, targets: Set[str]) -> bool:
     return isinstance(idx_nbx, str) and bool(idx_nbx.strip()) and str(Path(idx_nbx).resolve()) in targets
 
 
-def _scan_quant_caches(extracted_root: Path, raw_path: Path) -> Dict[str, int]:
-    q_root = engine_home() / "cache" / "quant"
+def _iter_matching_cache_dirs(
+    q_root: Path,
+    index_filename: str,
+    targets: Set[str],
+    model_prefix: str,
+) -> List[Tuple[Path, str]]:
     if not q_root.is_dir():
-        return {}
-    targets = {str(extracted_root.resolve()), str(raw_path.resolve())}
-    model_prefix = f"{extracted_root.name}_"
-    bytes_by_mode: Dict[str, int] = {}
+        return []
+    matches: List[Tuple[Path, str]] = []
     for cdir in sorted(p for p in q_root.iterdir() if p.is_dir()):
-        idx_path = cdir / "component_index.json"
+        idx_path = cdir / index_filename
         if not idx_path.is_file():
             continue
         try:
@@ -235,7 +301,18 @@ def _scan_quant_caches(extracted_root: Path, raw_path: Path) -> Dict[str, int]:
         mode = str(payload.get("mode") or "").strip().lower()
         if not mode:
             raise RuntimeError(f"ZERO FALLBACK: incomplete quant cache index at {idx_path} (missing mode)")
-        bytes_by_mode[mode] = bytes_by_mode.get(mode, 0) + _dir_size_bytes(cdir)
+        matches.append((cdir, mode))
+    return matches
+
+
+def _scan_quant_caches(extracted_root: Path, raw_path: Path) -> Dict[str, int]:
+    q_root = engine_home() / "cache" / "quant"
+    targets = {str(extracted_root.resolve()), str(raw_path.resolve())}
+    model_prefix = f"{extracted_root.name}_"
+    bytes_by_mode: Dict[str, int] = {}
+    for root, fname in ((q_root, "component_index.json"), (q_root / "triton", "manifest.json")):
+        for cdir, mode in _iter_matching_cache_dirs(root, fname, targets, model_prefix):
+            bytes_by_mode[mode] = bytes_by_mode.get(mode, 0) + _dir_size_bytes(cdir)
     return bytes_by_mode
 
 
@@ -252,4 +329,53 @@ def inspect_quant_disk_cache(nbx_path: str) -> Dict[str, Any]:
         "cached_quant_modes": sorted(bytes_by_mode),
         "quant_cache_bytes_by_mode": bytes_by_mode,
         "total_quant_cache_bytes": sum(bytes_by_mode.values()),
+    }
+
+
+def _purge_under_component_locks(
+    extracted_root: Path, dirs: List[Path], dry_run: bool,
+) -> Tuple[int, List[Dict[str, Any]]]:
+    from contextlib import ExitStack
+
+    bytes_freed = 0
+    entries: List[Dict[str, Any]] = []
+    comp_root = extracted_root / "components"
+    comp_names = sorted(p.name for p in comp_root.iterdir() if p.is_dir()) if comp_root.is_dir() else []
+    with ExitStack() as stack:
+        for cname in comp_names:
+            stack.enter_context(exclusive_component_lock_nonblocking(str(extracted_root), cname))
+        for cdir in dirs:
+            sz = _dir_size_bytes(cdir)
+            bytes_freed += sz
+            entries.append({"path": str(cdir), "bytes": sz})
+            if not dry_run:
+                shutil.rmtree(cdir)
+    return bytes_freed, entries
+
+
+def purge_quant_caches(nbx_path: str, *, dry_run: bool = False) -> Dict[str, Any]:
+    """Purge NBXQ1 quant caches scoped to `nbx_path` under component locks."""
+    raw_path = Path(nbx_path)
+    extracted_root = _resolve_extracted_root(nbx_path)
+    _, _, dropped = _scan_original_shards(extracted_root)
+    if dropped:
+        comps = ", ".join(sorted(dropped))
+        raise RuntimeError(
+            f"ZERO FALLBACK: cannot --purge-quant-cache for {extracted_root.name!r}: "
+            f"original weight shards were dropped for component(s) ({comps}); "
+            "re-import the model first (neurobrix remove ... && neurobrix import ...)"
+        )
+    q_root = engine_home() / "cache" / "quant"
+    targets = {str(extracted_root.resolve()), str(raw_path.resolve())}
+    model_prefix = f"{extracted_root.name}_"
+    matched: List[Tuple[Path, str]] = []
+    for root, fname in ((q_root, "component_index.json"), (q_root / "triton", "manifest.json")):
+        matched.extend(_iter_matching_cache_dirs(root, fname, targets, model_prefix))
+    dirs = [d for d, _ in matched]
+    bytes_freed, entries = _purge_under_component_locks(extracted_root, dirs, dry_run) if dirs else (0, [])
+    return {
+        "removed_dirs": [str(d) for d in dirs],
+        "removed_entries": entries,
+        "bytes_freed": bytes_freed,
+        "modes": sorted({m for _, m in matched}),
     }

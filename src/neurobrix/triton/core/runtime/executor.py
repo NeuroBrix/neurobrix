@@ -71,6 +71,7 @@ class RuntimeExecutor:
     chunked_prefill_tokens = 0
     speculative = "none"
     quantize_weights = "none"
+    drop_original_weights = False
 
     def __init__(self, runtime_package: RuntimePackage, execution_plan: Any, mode: str = "triton",
                  keep_host_tier: bool = False):
@@ -922,6 +923,7 @@ class RuntimeExecutor:
         # access at the first cross-device fused-MoE; D9 layer 2).
         executor._persistent = self._persistent_mode
         executor.quantize_weights = self.quantize_weights
+        executor.drop_original_weights = self.drop_original_weights
         return executor
 
     def _get_allocation(self, comp_name: str) -> Optional[Any]:

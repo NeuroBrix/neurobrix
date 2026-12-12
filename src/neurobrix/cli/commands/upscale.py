@@ -1,4 +1,4 @@
-"""`nbx upscale` — image super-resolution subcommand.
+"""`nbx upscale` - image super-resolution subcommand.
 
 Loads an input image, runs it through an upscaler container
 (family=upscaler) on the chosen execution mode, and writes the
@@ -68,7 +68,7 @@ def mode_as_flag(args):
 
 # Input-variable discovery and image preprocessing moved to the shared
 # CLI/daemon brick (core/module/vision/input_processor.py) so the
-# serving warm path takes the IDENTICAL preparation — the warm path
+# serving warm path takes the IDENTICAL preparation - the warm path
 # previously fell through to the video contract and the family broke
 # on serve warm, both engines (S3_FINDING_SERVE_UPSCALER_WARM,
 # 2026-08-26). Thin aliases keep this module's call sites readable.

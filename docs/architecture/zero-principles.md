@@ -4,7 +4,7 @@
 
 ## Overview
 
-NeuroBrix is built on three absolute principles that govern every line of code in the runtime. These are not guidelines — they are **invariants** that must never be violated.
+NeuroBrix is built on three absolute principles that govern every line of code in the runtime. These are not guidelines - they are **invariants** that must never be violated.
 
 ---
 

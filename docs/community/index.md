@@ -4,9 +4,9 @@ NeuroBrix is an open-source project and welcomes contributions from the communit
 
 ## Get Involved
 
-- **[Contributing](contributing.md)** — How to contribute code, docs, and bug reports
-- **[Hardware Integration](hardware-integration.md)** — Program for adding new GPU support
-- **[Model Registry](model-registry.md)** — Program for contributing new models
+- **[Contributing](contributing.md)** - How to contribute code, docs, and bug reports
+- **[Hardware Integration](hardware-integration.md)** - Program for adding new GPU support
+- **[Model Registry](model-registry.md)** - Program for contributing new models
 
 ## Links
 

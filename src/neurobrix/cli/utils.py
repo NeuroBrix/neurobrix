@@ -1,7 +1,7 @@
 """
 CLI shared constants and utilities.
 
-All command modules import from here — single source of truth for paths.
+All command modules import from here - single source of truth for paths.
 """
 
 from pathlib import Path
@@ -78,8 +78,8 @@ IMPORT_EXAMPLES = (
 
 
 def resolve_model_arg(asked: str) -> str:
-    """The cache entry a user's `--model` designates (neurobrix/nbx/names.py): the recorded hub name, or — for an
-    entry installed before 0.6.3, with no record — its directory name, said with the one-line migration note. A
+    """The cache entry a user's `--model` designates (neurobrix/nbx/names.py): the recorded hub name, or - for an
+    entry installed before 0.6.3, with no record - its directory name, said with the one-line migration note. A
     recorded entry asked by its directory name is refused naming its hub name (exit 1)."""
     import logging
     import sys
@@ -121,7 +121,7 @@ def find_model(model_name: str) -> Path:
         # Extracted directory (no .nbx, just manifest + components)
         return cache_model
 
-    # Not found — provide helpful error
+    # Not found - provide helpful error
     from neurobrix.nbx.names import accepted_names
     available = [f"  - {name}" for name in accepted_names(cache_dir)]     # the names --model accepts, never folders
 
@@ -132,7 +132,7 @@ def find_model(model_name: str) -> Path:
         # Name the directory that was searched. Models live under the
         # INVOKING user's home, so running the same command under sudo finds
         # an empty cache and reports "no models installed" about a machine
-        # that has them — someone reaching for sudo over a permissions hunch
+        # that has them - someone reaching for sudo over a permissions hunch
         # then has no way to see why (hub walkthrough, 2026-09-03).
         error_msg += (
             f"No models installed in {cache_dir}\n"

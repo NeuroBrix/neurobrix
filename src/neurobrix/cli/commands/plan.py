@@ -1,4 +1,4 @@
-"""neurobrix plan — Pre-download execution plan & memory estimation command.
+"""neurobrix plan - Pre-download execution plan & memory estimation command.
 
 Computes a Prism execution plan from a local `.nbx` archive, an installed model,
 a compact `plan-inputs` JSON file/URL, or a Hub `<org>/<name>` slug without
@@ -418,5 +418,5 @@ def cmd_plan(args: Any) -> int:
     print(f"  Strategy: {rec['strategy']} ({rec['strategy_tier']}: {rec['strategy_label']})")
     if rec["needs_consent"]:
         est = f" ({rec['estimate_display']})" if rec["estimate_display"] else ""
-        print(f"  Consent:  slow plan — requires user confirmation{est}")
+        print(f"  Consent:  slow plan - requires user confirmation{est}")
     return 0

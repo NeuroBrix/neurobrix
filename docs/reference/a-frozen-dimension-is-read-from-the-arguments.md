@@ -1,7 +1,7 @@
 # A claim about a frozen dimension is read from the operation's ARGUMENTS
 
-**Rule.** A claim that a dimension is frozen is read from the operation's arguments —
-`attributes.args` in `graph.json` — and **never** from `output_shapes`. Whoever makes the claim
+**Rule.** A claim that a dimension is frozen is read from the operation's arguments -
+`attributes.args` in `graph.json` - and **never** from `output_shapes`. Whoever makes the claim
 **names the field they read**, in the sentence that makes it.
 
 ## Why, with the instance that cost the most
@@ -18,11 +18,11 @@ aten._unsafe_view::1  attributes.args[1] =
 ```
 
 The literals are real. They are in `output_shapes`, **which records what the shapes WERE at build
-time** — that is the field's entire job. The argument the runtime evaluates is `s1*3`, and it is
+time** - that is the field's entire job. The argument the runtime evaluates is `s1*3`, and it is
 symbolic. The **07-07 container carries the same expression**, so the op was never frozen, in either
 container.
 
-The cost: mochi was rebuilt on that premise — 2.7 h of two 32 GB cards plus hours of NFS reads —
+The cost: mochi was rebuilt on that premise - 2.7 h of two 32 GB cards plus hours of NFS reads -
 and the rebuild could not have changed anything, because there was nothing at that op to change.
 A thirty-second look at `attributes` would have refused the premise. The engine rule that forces
 that check (*establish the smallest remedy before rebuilding a validated container*) was followed,
@@ -41,7 +41,7 @@ frozen  : {"type": "list", "value": [1, 27, 28, 44, 2048]}
 symbolic: {"type": "list", "value": [1, {"type":"mul","left":{"type":"symbol","id":"s1"},"right":3}, ...]}
 ```
 
-Ops that take no sizes carry no symbols by construction and prove nothing either way —
+Ops that take no sizes carry no symbols by construction and prove nothing either way -
 `aten::permute` takes a permutation order, and a scan that flags it produces false positives (87 of
 them on mochi's VAE the first time this was measured).
 
