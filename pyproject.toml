@@ -41,7 +41,7 @@ classifiers = [
 ]
 dependencies = [
     # Zero Outsider / R34: the runtime engine needs ONLY these to RUN any model
-    # from its .nbx on the Triton branch — nbxtensor and triton for compute,
+    # from its .nbx on the Triton branch - nbxtensor and triton for compute,
     # numpy as CPU glue, and pure container / config / file-I/O infra. torch is
     # NOT among them: it is the PyTorch branch (compiled / sequential), the
     # `pytorch` extra below; asking for that branch without it is refused by
@@ -52,7 +52,7 @@ dependencies = [
     # between releases (maintainer 23/11 01:01: engine main never imports what its pinned library lacks; a version
     # string does not move between commits) and, in a release, by a FLOOR on the published version: the oldest release
     # the engine is proven with, so pip pulls the latest library (owner 03/12) (tools/library_pin.py reads both forms).
-    "nbxtensor @ git+https://github.com/NeuroBrix/nbxtensor.git@831d0a366ec656a173010175643b3e071dea97df",
+    "nbxtensor @ git+https://github.com/NeuroBrix/nbxtensor.git@04a78ea96e243ba8e89b635de9c0d9150dbd8eac",
     # The grammar engine of constrained decoding (its own package, github.com/NeuroBrix/nbxgrammar): a floor on the
     # latest release (the ecosystem's dependency floors follow its latest releases), and only where a wheel of that release is published on PyPI (recorded and checked by tests/unit/packaging). Elsewhere pip installs nothing for it (no Rust build) and a
     # constrained request answers 501 constrained_decoding_not_installed, by name.
@@ -76,7 +76,7 @@ dependencies = [
     "pydantic>=2.0.0",
     "packaging>=21.0",
     "jinja2>=3.0.0",          # chat-template rendering (prompt string only)
-    # Media file I/O at the CLI boundary (read input / write output — not compute)
+    # Media file I/O at the CLI boundary (read input / write output - not compute)
     "Pillow>=10.0.0",
     "soundfile>=0.12.0",
     "imageio-ffmpeg>=0.4.0",
@@ -100,7 +100,7 @@ pytorch = ["torch==2.14.0"]
 # imageio: the harness's judge reads a video's size and frames with it (tools/judge_artefact.video_degeneracy);
 # the runtime writes video through imageio-ffmpeg alone.
 dev = ["pytest>=7.0.0", "ruff>=0.1.0", "psutil>=5.9.0", "imageio>=2.30.0"]
-# Vendor adapter libraries — used by the OFFLINE build pipeline and by the
+# Vendor adapter libraries - used by the OFFLINE build pipeline and by the
 # legacy pre-Zero-Outsider runtime fallbacks, NOT by the Zero Outsider runtime
 # engine. Installing NeuroBrix to RUN models does NOT require these (R34): the
 # runtime reads tokenizers / mel / g2p / codecs from the .nbx and NeuroBrix-
