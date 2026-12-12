@@ -730,8 +730,7 @@ class DtypeEngine:
                     # torch_dtype=float16 forward keeps matmul in fp16, only
                     # layer_norm/softmax get torch-internal fp32). Isolates whether
                     # the matmul fp32 upcast (not the norm fp32) drives a divergence.
-                    import os as _os_mm
-                    if _os_mm.environ.get("NBX_DISABLE_MATMUL_FP32") == "1":
+                    if self._use_fp16_for_uncontracted_op(op_name):
                         return self._make_lower_precision_wrapper(func)
                     return self._make_fp32_wrapper(func)
                 return self._make_lower_precision_wrapper(func)
@@ -760,6 +759,15 @@ class DtypeEngine:
     # ========================================================================
     # AMP WRAPPERS
     # ========================================================================
+
+    def _use_fp16_for_uncontracted_op(self, op_name: str) -> bool:
+        """Allow fp16 GEMMs when the container itself declares a half-precision torch_dtype (or diagnostic override)."""
+        import os as _os_half
+        if _os_half.environ.get("NBX_DISABLE_MATMUL_FP32") == "1":
+            return True
+        if op_name not in _FP16_GEMM_OPS or self.graph_dtype not in (torch.float16, torch.bfloat16):
+            return False
+        return _os_half.environ.get("NBX_ACTIVATIONS_FP16_SAFE", "").strip().lower() not in ("0", "false", "no", "off")
 
     def fp64_ceiling(self, func: Callable, attrs: Dict[str, Any]) -> Callable:
         """`func` with its dtype request narrowed when this device has no fp64 and the build saw the op produce
