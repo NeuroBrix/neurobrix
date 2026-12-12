@@ -52,7 +52,7 @@ dependencies = [
     # between releases (maintainer 23/11 01:01: engine main never imports what its pinned library lacks; a version
     # string does not move between commits) and, in a release, by a FLOOR on the published version: the oldest release
     # the engine is proven with, so pip pulls the latest library (owner 03/12) (tools/library_pin.py reads both forms).
-    "nbxtensor>=0.2.0",
+    "nbxtensor @ git+https://github.com/NeuroBrix/nbxtensor.git@c40dbd0c902ec442c640b48f0f7c1a6ac2a3398a",
     # The grammar engine of constrained decoding (its own package, github.com/NeuroBrix/nbxgrammar): a floor on the
     # latest release (the ecosystem's dependency floors follow its latest releases), and only where a wheel of that release is published on PyPI (recorded and checked by tests/unit/packaging). Elsewhere pip installs nothing for it (no Rust build) and a
     # constrained request answers 501 constrained_decoding_not_installed, by name.
@@ -161,6 +161,9 @@ exclude = [
     "**/*.log",
     "/src/neurobrix/processors/*/",
 ]
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.metadata.hooks.fancy-pypi-readme]
 content-type = "text/markdown"
