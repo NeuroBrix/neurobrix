@@ -15,7 +15,7 @@
     0
    ],
    "src/neurobrix/cli/__init__.py::create_parser": [
-    318,
+    301,
     2
    ],
    "src/neurobrix/cli/__init__.py::main": [

@@ -338,6 +338,29 @@ def _add_setup_subparser(subparsers):
     p.add_argument('--force-detect', action='store_true', dest='force_detect', help='Re-probe hardware and refresh cache')
 
 
+def _add_remove_subparser(subparsers):
+    remove_parser = subparsers.add_parser(
+        'remove',
+        help='Remove a model (cache, store, or both)',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description='Remove a model from the cache; --store or --all: its .nbx archive too, when one was kept.',
+        epilog="""
+Examples:
+  neurobrix remove Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers             # Cache only (default)
+  neurobrix remove Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers --store     # Its kept .nbx archive only
+  neurobrix remove Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers --all       # The model and its kept archive
+        """
+    )
+    remove_parser.add_argument('model_name', help='Model name to remove (e.g., Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers)')
+    remove_parser.add_argument('--store', action='store_true',
+                               help='Remove only its kept .nbx archive from the store (the model stays installed)')
+    remove_parser.add_argument('--all', action='store_true',
+                               help='Remove the model and its kept .nbx archive')
+    remove_parser.add_argument('--purge-quant-cache', action='store_true', dest='purge_quant_cache',
+                               help='Remove cached runtime-quantized NBXQ1 weights for this model (refused if original shards were dropped)')
+    remove_parser.add_argument('--json', action='store_true', help='One JSON record of what was removed on stdout; human lines on stderr')
+
+
 def _add_clean_subparser(subparsers):
     # ========================================
     # CLEAN command
@@ -600,24 +623,7 @@ def create_parser(show_dev: bool = False):
     # ========================================
     # REMOVE command
     # ========================================
-    remove_parser = subparsers.add_parser(
-        'remove',
-        help='Remove a model (cache, store, or both)',
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        description='Remove a model from the cache; --store or --all: its .nbx archive too, when one was kept.',
-        epilog="""
-Examples:
-  neurobrix remove Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers             # Cache only (default)
-  neurobrix remove Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers --store     # Its kept .nbx archive only
-  neurobrix remove Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers --all       # The model and its kept archive
-        """
-    )
-    remove_parser.add_argument('model_name', help='Model name to remove (e.g., Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers)')
-    remove_parser.add_argument('--store', action='store_true',
-                               help='Remove only its kept .nbx archive from the store (the model stays installed)')
-    remove_parser.add_argument('--all', action='store_true',
-                               help='Remove the model and its kept .nbx archive')
-    remove_parser.add_argument('--json', action='store_true', help='One JSON record of what was removed on stdout; human lines on stderr')
+    _add_remove_subparser(subparsers)
 
     _add_clean_subparser(subparsers)
 
