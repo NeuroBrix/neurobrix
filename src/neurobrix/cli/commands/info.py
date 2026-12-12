@@ -118,6 +118,28 @@ def cmd_info(args):
             print(f"    [{d['index']}] {d['name']}: {d['memory_bytes'] / (1024**3):.1f} GB")
 
 
+def _emit_inspect_json(nbx_cls, nbx_path: Path) -> None:
+    from neurobrix.cli.json_out import emit
+    from neurobrix.core.state.quant_cache_layout import inspect_quant_disk_cache
+    container = nbx_cls.load(str(nbx_path))
+    manifest = container.get_manifest() or {}
+    comps = []
+    for comp_name in container.list_components():
+        comp = container.get_component(comp_name)
+        entry = {"name": comp_name, "category": comp.category, "neural": bool(comp.is_neural)}
+        if comp.graph:
+            nodes = comp.graph.get("nodes", comp.graph.get("operations", comp.graph.get("ops", [])))
+            entry["ops"] = len(nodes)
+        if getattr(comp, "weight_paths", None):
+            entry["shards"] = len(comp.weight_paths)
+        comps.append(entry)
+    emit("inspect", {
+        "path": str(nbx_path), "model": manifest.get("model_name"),
+        "nbx_container_version": manifest.get("nbx_container_version"), "family": manifest.get("family"),
+        "components": comps, "quant_disk_cache": inspect_quant_disk_cache(str(container.cache_path or nbx_path)),
+    })
+
+
 def cmd_inspect(args):
     """Inspect a .nbx file."""
     from neurobrix.nbx import NBXContainer
@@ -139,23 +161,9 @@ def cmd_inspect(args):
             print(f"  {exc}")
             sys.exit(1)
 
-    from neurobrix.cli.json_out import wants_json, emit
+    from neurobrix.cli.json_out import wants_json
     if wants_json(args):
-        container = NBXContainer.load(str(nbx_path))
-        manifest = container.get_manifest() or {}
-        comps = []
-        for comp_name in container.list_components():
-            comp = container.get_component(comp_name)
-            entry = {"name": comp_name, "category": comp.category, "neural": bool(comp.is_neural)}
-            if comp.graph:
-                nodes = comp.graph.get("nodes", comp.graph.get("operations", comp.graph.get("ops", [])))
-                entry["ops"] = len(nodes)
-            if getattr(comp, "weight_paths", None):
-                entry["shards"] = len(comp.weight_paths)
-            comps.append(entry)
-        emit("inspect", {"path": str(nbx_path), "model": manifest.get("model_name"),
-                         "nbx_container_version": manifest.get("nbx_container_version"), "family": manifest.get("family"),
-                         "components": comps})
+        _emit_inspect_json(NBXContainer, nbx_path)
         return
     print(f"NBX Inspect: {nbx_path.name}")
 

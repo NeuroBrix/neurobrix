@@ -1,4 +1,4 @@
-"""PyTorch Kernel Fusion Store — fused ops and DAG-level fusion pass for CompiledSequence."""
+"""PyTorch Kernel Fusion Store : fused ops and DAG-level fusion pass for CompiledSequence."""
 from __future__ import annotations
 
 import logging
