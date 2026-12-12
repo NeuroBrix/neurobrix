@@ -81,6 +81,8 @@ def test_inspect_quant_disk_cache_two_model_isolation_and_cli_json(tmp_path, mon
 
 def test_inspect_quant_disk_cache_via_nbx_archive_file(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "home"))
+    from neurobrix.nbx import cache as nbx_cache
+    monkeypatch.setattr(nbx_cache, "_cache", nbx_cache.NBXCache(tmp_path / "cache"))
     nbx_file = tmp_path / "TinyLlama" / "model.nbx"
     nbx_file.parent.mkdir(parents=True)
     with zipfile.ZipFile(nbx_file, "w") as zf:
