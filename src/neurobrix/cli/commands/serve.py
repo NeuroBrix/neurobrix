@@ -171,6 +171,7 @@ def cmd_serve(args):
                 model_name=args.model, hardware_id=hardware_id, mode=mode,
                 idle_timeout=float(timeout), http=http, max_context=max_context,
                 keep_alive=keep_alive, accept_slow=allow_slow,
+                ssd_stream_budget_mb=int(getattr(args, "ssd_stream_budget_mb", 0) or 0),
             ),
             lambda daemon: daemon.start(
                 foreground=foreground, ready_fd=getattr(args, 'ready_fd', None),
@@ -265,6 +266,13 @@ def stop_daemon(quiet: bool = False) -> bool:
     return True
 
 
+def _build_daemon_kwargs(max_context, ssd_stream_budget_mb: int) -> dict:
+    kw = {"max_context": max_context} if max_context is not None else {}
+    if int(ssd_stream_budget_mb or 0) > 0:
+        kw["ssd_stream_budget_mb"] = int(ssd_stream_budget_mb)
+    return kw
+
+
 def ensure_serving(
     model_name: str,
     *,
@@ -272,6 +280,7 @@ def ensure_serving(
     mode=None,
     max_context=None,
     accept_slow: bool = False,
+    ssd_stream_budget_mb: int = 0,
 ) -> str:
     """Ensure a serving daemon is running with `model_name` (and `mode`/`hardware_id` if explicitly requested).
 
@@ -330,7 +339,7 @@ def ensure_serving(
         action = "swapped"
 
     log.info(f"[Serve] Auto-starting daemon for {model_name} (mode={resolved_mode})...")
-    daemon_kwargs = {"max_context": max_context} if max_context is not None else {}
+    daemon_kwargs = _build_daemon_kwargs(max_context, ssd_stream_budget_mb)
 
     _start_with_slow_consent(
         lambda allow_slow: ServingDaemon(

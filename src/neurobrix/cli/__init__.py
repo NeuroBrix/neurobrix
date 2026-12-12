@@ -42,8 +42,8 @@ def _add_run_command_arguments(p):
 
 
 def _add_size_arguments(p):
-    _add_ssd_stream_argument(p)
     """The output size a request asks, and whether the vendor's resolution binning applies to it."""
+    _add_ssd_stream_argument(p)
     p.add_argument('--height', type=int, default=None, help='Output height in pixels')
     p.add_argument('--width', type=int, default=None, help='Output width in pixels')
     p.add_argument('--no-resolution-binning', action='store_true', dest='no_resolution_binning',
@@ -91,6 +91,7 @@ def _add_chat_serving_flags(chat_parser):
                              help='Cap the serving KV cache context window when auto-starting or swapping the daemon (e.g. 4096)')
     from neurobrix.cli.slow_consent import add_accept_slow_argument
     add_accept_slow_argument(chat_parser)
+    _add_ssd_stream_argument(chat_parser)
 
 
 def _add_ssd_stream_argument(p):

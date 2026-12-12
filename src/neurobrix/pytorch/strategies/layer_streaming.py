@@ -23,9 +23,10 @@ here is refused by name.
 
 from __future__ import annotations
 
+import json
 import os
 
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from neurobrix.core.runtime.graph_executor import output_key
 from neurobrix.pytorch.strategies.base import ExecutionStrategy
@@ -230,13 +231,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
                                   getattr(self.context, "topology", None)):
             return                    # no flow reads this component by name: nothing to hold
         nbx_path = self._nbx_path(component_name)
-        streamed_keys = self.disk_stream_plan_for(component_name)
-        if streamed_keys:
-            base.disk_stream_strategy = self
-            base.disk_stream_component = component_name
-            loader = getattr(base, "weight_loader", None)
-            if loader is not None:
-                loader.evict_streamed_pages = True
+        streamed_keys = self._wire_disk_stream_sources(component_name, base)
         if component_name not in self._non_block:            # read once, not per step
             all_keys = base.non_block_keys(nbx_path, component_name)
             self._non_block[component_name] = [k for k in all_keys if k not in streamed_keys]
@@ -696,6 +691,110 @@ class LayerStreamingStrategy(ExecutionStrategy):
         """Return `{tensor_name: chunk_bytes}` planned for disk-backed chunk streaming of `component_name`."""
         return dict((getattr(self.context, "disk_stream_tensors", None) or {}).get(component_name) or {})
 
+    @staticmethod
+    def _resolve_shard_file(nbx_path: str, component_name: str, shard: str) -> str:
+        direct = os.path.join(str(nbx_path), shard)
+        if os.path.isfile(direct):
+            return direct
+        comp_path = os.path.join(str(nbx_path), "components", component_name, "weights", os.path.basename(shard))
+        if os.path.isfile(comp_path):
+            return comp_path
+        raise FileNotFoundError(
+            f"Disk-stream shard {shard!r} for component {component_name!r} not found under {nbx_path!r}"
+        )
+
+    def _build_disk_tensor_source(self, nbx_path: str, component_name: str, key: str, meta: Mapping[str, Any]):
+        from neurobrix.pytorch.strategies.disk_tensor_stream import DiskTensorSource
+        shard = meta.get("shard")
+        if not shard:
+            raise KeyError(
+                f"Disk-stream tensor {key!r} in component {component_name!r} is missing shard in weights_index.json"
+            )
+        file_path = self._resolve_shard_file(nbx_path, component_name, str(shard))
+        shape = tuple(int(d) for d in (meta.get("shape") or ()))
+        dtype = meta.get("dtype")
+        if not shape or dtype is None:
+            raise ValueError(
+                f"Disk-stream tensor {key!r} in component {component_name!r} has incomplete shape/dtype metadata"
+            )
+        return DiskTensorSource(file_path=file_path, tensor_name=key, shape=shape, dtype=dtype)
+
+    @staticmethod
+    def _pick_streamed_key(
+        streamed_keys: Mapping[str, int],
+        tensors_meta: Mapping[str, Mapping[str, Any]],
+        exact_candidates: Tuple[str, ...],
+        tokens: Tuple[str, ...],
+    ) -> Optional[str]:
+        for cand in exact_candidates:
+            if cand in streamed_keys and cand in tensors_meta:
+                return cand
+        for key in sorted(streamed_keys):
+            meta = tensors_meta.get(key) or {}
+            shape = meta.get("shape") or ()
+            low = key.lower()
+            if len(shape) == 2 and any(tok in low for tok in tokens) and (key.endswith(".weight") or key == "weight"):
+                return key
+        return None
+
+    def _wire_disk_stream_sources(self, component_name: str, executor: Any) -> Dict[str, int]:
+        """Populate disk-stream attributes and `DiskTensorSource` descriptors on `executor`."""
+        streamed_keys = self.disk_stream_plan_for(component_name)
+        if not streamed_keys:
+            return {}
+        executor.disk_stream_strategy = self
+        executor.disk_stream_component = component_name
+        loader = getattr(executor, "weight_loader", None)
+        if loader is not None:
+            loader.evict_streamed_pages = True
+
+        nbx_path = self._nbx_path(component_name)
+        index_path = os.path.join(str(nbx_path), "components", component_name, "weights_index.json")
+        if not os.path.isfile(index_path):
+            return streamed_keys
+        with open(index_path, encoding="utf-8") as f:
+            tensors_meta = (json.load(f).get("tensors") or {})
+
+        embed_key = self._pick_streamed_key(
+            streamed_keys,
+            tensors_meta,
+            ("token_embed.weight", "model.token_embed.weight", "embed_tokens.weight", "model.embed_tokens.weight", "embed.weight", "weight"),
+            ("embed",),
+        )
+        head_key = self._pick_streamed_key(
+            streamed_keys,
+            tensors_meta,
+            ("lm_head.weight", "model.lm_head.weight", "output.weight", "head.weight", "weight"),
+            ("lm_head", "head"),
+        )
+        if embed_key == "weight" and head_key == "weight":
+            if "head" in component_name.lower():
+                embed_key = None
+            else:
+                head_key = None
+
+        if embed_key is not None:
+            executor.disk_stream_embed_key = embed_key
+            executor.disk_stream_embed_source = self._build_disk_tensor_source(
+                nbx_path, component_name, embed_key, tensors_meta[embed_key]
+            )
+        if head_key is not None:
+            executor.disk_stream_head_key = head_key
+            executor.disk_stream_head_source = self._build_disk_tensor_source(
+                nbx_path, component_name, head_key, tensors_meta[head_key]
+            )
+            bias_candidates = (
+                head_key[:-len(".weight")] + ".bias" if head_key.endswith(".weight") else "bias",
+                "lm_head.bias",
+                "bias",
+            )
+            bias_key = next((bk for bk in bias_candidates if bk in tensors_meta), None)
+            executor.disk_stream_head_bias_source = (
+                self._build_disk_tensor_source(nbx_path, component_name, bias_key, tensors_meta[bias_key])
+                if bias_key is not None else None
+            )
+        return streamed_keys
+
     def run_disk_stream_embedding(self, component_name: str, tensor_name: str, indices, source,
                                   *, target_dtype=None, device=None):
         plan = self.disk_stream_plan_for(component_name)
@@ -738,6 +837,11 @@ class LayerStreamingStrategy(ExecutionStrategy):
         exactly as it was.
         """
         if not self._segments_for(component_name):
+            streamed_keys = self._wire_disk_stream_sources(component_name, executor)
+            if streamed_keys:
+                all_keys = executor.non_block_keys(self._nbx_path(component_name), component_name)
+                if all_keys and all(k in streamed_keys for k in all_keys):
+                    return True
             # Not a streamed component — it stays whole and the runtime must load it.
             # Saying so is the caller's only way to tell the two apart.
             return False

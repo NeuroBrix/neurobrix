@@ -186,6 +186,7 @@ class ServingDaemon:
         keep_alive: Optional[float] = None,
         watchdog_exit_fn=None,
         accept_slow: bool = False,
+        ssd_stream_budget_mb: int = 0,
     ):
         from neurobrix.core.state.price import validate_max_context
         max_context = validate_max_context(max_context)
@@ -194,6 +195,7 @@ class ServingDaemon:
         # `engine` is injected only by a test (a fake engine that yields tokens
         # without a model); the daemon builds its InferenceEngine.
         self._accept_slow = bool(accept_slow)
+        self._ssd_stream_budget_mb = int(ssd_stream_budget_mb or 0)
         self._http = http
         self._engine = (engine if engine is not None
                         else self._build_engine(InferenceEngine, model_name, hardware_id, mode, max_context))
@@ -361,6 +363,8 @@ class ServingDaemon:
                *(["--keep-alive", str(self._keep_alive)]
                  if self._keep_alive is not None else []),
                *(["--accept-slow"] if getattr(self, "_accept_slow", False) else []),
+               *(["--ssd-stream-budget-mb", str(self._ssd_stream_budget_mb)]
+                 if getattr(self, "_ssd_stream_budget_mb", 0) > 0 else []),
                "--foreground"]
         if self._http is not None:
             cmd.append("--http")
@@ -385,8 +389,9 @@ class ServingDaemon:
         profile, mode and context window, with the daemon's slow-plan consent (`--accept-slow`) and, behind an HTTP
         door, the slow-plan question deferred to the door's 409 (`defer_slow_consent`). The reload built it with its
         name, profile and mode alone, so a daemon started with `--accept-slow` lost that consent after it."""
+        kw = {"ssd_stream_budget_mb": self._ssd_stream_budget_mb} if getattr(self, "_ssd_stream_budget_mb", 0) > 0 else {}
         return engine_cls(model_name, hardware_id, mode, max_context=max_context, accept_slow=self._accept_slow,
-                          defer_slow_consent=(self._http is not None))
+                          defer_slow_consent=(self._http is not None), **kw)
 
     def _reload_after_intel_refusal(self, exc: BaseException) -> Optional[str]:
         """An Intel GPU's refusal (pytorch/prism/intel_refusal.py: nbxtensor's IntelDeviceError in `exc`'s chain, with a

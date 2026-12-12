@@ -408,3 +408,135 @@ def test_pytorch_solver_and_mapped_pages_import_without_fcntl(monkeypatch):
     assert reloaded.evict_file_pages(0) in (True, False)
     import neurobrix.pytorch.prism.solver as solver_mod
     assert hasattr(solver_mod, "PrismSolver")
+
+
+
+def test_layer_streaming_wires_real_disk_sources_and_runs_autoregressive_flow(tmp_path, monkeypatch):
+    import json
+    from safetensors.torch import save_file
+    import torch.nn.functional as F
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    from neurobrix.nbx.weight_presence import is_block_key
+    from neurobrix.pytorch.core.flow.autoregressive import GraphLMSession, TextStrategy
+    from neurobrix.pytorch.prism.disk_stream_plan import effective_key_sizes, plan_disk_stream_for_components
+    from neurobrix.pytorch.strategies.base import StrategyContext
+    from neurobrix.pytorch.strategies.disk_tensor_stream import DiskTensorSource
+    from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
+    import neurobrix.pytorch.prism.layer_partition as lp
+
+    nbx_dir = tmp_path / "model.nbx"
+    weights_dir = nbx_dir / "components" / "model" / "weights"
+    weights_dir.mkdir(parents=True)
+    shard_path = weights_dir / "shard_000.safetensors"
+
+    emb = torch.randn(128, 32, dtype=torch.float32)
+    head_w = torch.randn(128, 32, dtype=torch.float32)
+    head_b = torch.randn(128, dtype=torch.float32)
+    norm_w = torch.randn(32, dtype=torch.float32)
+    save_file(
+        {
+            "embed_tokens.weight": emb,
+            "lm_head.weight": head_w,
+            "lm_head.bias": head_b,
+            "norm.weight": norm_w,
+        },
+        str(shard_path),
+    )
+
+    tensors_meta = {
+        "embed_tokens.weight": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [128, 32], "size_bytes": 128 * 32 * 4},
+        "lm_head.weight": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [128, 32], "size_bytes": 128 * 32 * 4},
+        "lm_head.bias": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [128], "size_bytes": 128 * 4},
+        "norm.weight": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [32], "size_bytes": 32 * 4},
+    }
+    (nbx_dir / "components" / "model" / "weights_index.json").write_text(
+        json.dumps({"version": "0.2.0", "tensors": tensors_meta}), encoding="utf-8"
+    )
+
+    sizes_by_comp = {"model": {k: v["size_bytes"] for k, v in tensors_meta.items()}}
+    disk_plan, eff_bytes = plan_disk_stream_for_components(
+        ["model"], sizes_by_comp, is_block_key, available_bytes=8192, budget_fraction=0.5, budget_mb=1
+    )
+    assert "embed_tokens.weight" in disk_plan["model"]
+    assert "lm_head.weight" in disk_plan["model"]
+    priced = effective_key_sizes(sizes_by_comp, disk_plan)
+    assert priced["model"]["embed_tokens.weight"] == disk_plan["model"]["embed_tokens.weight"]
+    assert priced["model"]["lm_head.weight"] == disk_plan["model"]["lm_head.weight"]
+    assert eff_bytes < sum(sizes_by_comp["model"].values())
+
+    loaded_calls = []
+
+    class _RealIndexBase:
+        def __init__(self):
+            self._weights = {}
+            self.weight_loader = None
+
+        @staticmethod
+        def non_block_keys(nbx_path, component):
+            return GraphExecutor.non_block_keys(nbx_path, component)
+
+        def load_flow_read_weights(self, _path, _comp, keys=None):
+            loaded_calls.append(sorted(keys or []))
+            return len(keys or [])
+
+        def get_embed_tokens(self):
+            return None
+
+    monkeypatch.setattr(lp, "flow_reads_by_name", lambda *_a, **_kw: True)
+    base_exec = _RealIndexBase()
+    ctx = StrategyContext(
+        strategy_name="layer_streaming",
+        allocations={"model": ("cpu", None)},
+        topology={},
+        disk_stream_tensors=disk_plan,
+    )
+    strat = LayerStreamingStrategy(ctx, "layer_streaming")
+    strat._nbx_path = lambda _comp: str(nbx_dir)
+    strat._ensure_flow_reads("model", base_exec)
+
+    assert loaded_calls == [["lm_head.bias", "norm.weight"]]
+    assert base_exec.disk_stream_strategy is strat
+    assert base_exec.disk_stream_component == "model"
+    assert base_exec.disk_stream_embed_key == "embed_tokens.weight"
+    assert base_exec.disk_stream_head_key == "lm_head.weight"
+    assert isinstance(base_exec.disk_stream_embed_source, DiskTensorSource)
+    assert isinstance(base_exec.disk_stream_head_source, DiskTensorSource)
+    assert isinstance(base_exec.disk_stream_head_bias_source, DiskTensorSource)
+
+    session = GraphLMSession.__new__(GraphLMSession)
+    session.executor = base_exec
+    idx = torch.tensor([[1, 5, 31]], dtype=torch.long)
+    embedded = session._embed_from_ids(idx)
+    assert torch.allclose(embedded, F.embedding(idx, emb), atol=1e-5, rtol=1e-5)
+
+    logits = TextStrategy(base_exec, session).get_logits(embedded, step_idx=0)
+    assert torch.allclose(logits, F.linear(embedded, head_w, head_b), atol=1e-5, rtol=1e-5)
+
+
+def test_cli_ssd_stream_parsers_and_solve_unsupported_mode_guard(monkeypatch):
+    from types import SimpleNamespace
+    from neurobrix.cli import create_parser
+    import neurobrix.cli.commands.run as run_cmd
+
+    parser = create_parser()
+    for sub in ("run", "serve", "chat", "plan"):
+        argv = [sub, "dummy", "--ssd-stream-budget-mb", "64"] if sub == "plan" else [sub, "--model", "dummy", "--ssd-stream-budget-mb", "64"]
+        parsed = parser.parse_args(argv)
+        assert parsed.ssd_stream_budget_mb == 64
+
+    class _NoStreamSolver:
+        def __init__(self, overhead_factor: float = 0.05):
+            pass
+
+    def _no_stream_solve_served(container, hw_profile, input_config, mode="compiled", replan=True):
+        raise AssertionError("should not be called")
+
+    monkeypatch.setattr(
+        run_cmd._branch_door,
+        "names",
+        lambda *_parts: (_no_stream_solve_served,) if "solve_served" in _parts else (_NoStreamSolver,),
+    )
+    with pytest.raises(ValueError, match="--ssd-stream-budget-mb is not supported"):
+        run_cmd._solve(None, None, SimpleNamespace(), "triton", False, None, ssd_stream_budget_mb=64)
+    with pytest.raises(ValueError, match="--ssd-stream-budget-mb is not supported"):
+        run_cmd._solve(None, None, SimpleNamespace(), "triton", False, 2048, ssd_stream_budget_mb=64)

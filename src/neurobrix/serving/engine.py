@@ -121,12 +121,15 @@ class InferenceEngine:
 
     def __init__(self, model_name: str, hardware_id: str, mode: str = "compiled",
                  max_context: Optional[int] = None, accept_slow: bool = False,
-                 defer_slow_consent: bool = False):
+                 defer_slow_consent: bool = False, ssd_stream_budget_mb: int = 0):
         from neurobrix.core.state.price import validate_max_context
         self.model_name = model_name
         self.hardware_id = hardware_id
         self.mode = mode
         self.max_context = validate_max_context(max_context)
+        self.ssd_stream_budget_mb = int(ssd_stream_budget_mb or 0)
+        if self.ssd_stream_budget_mb < 0:
+            raise ValueError(f"--ssd-stream-budget-mb must be >= 0, got {self.ssd_stream_budget_mb}")
         _branch_door.choose(mode)               # the daemon runs one branch: common code asks the door for its side
 
         self._pkg = None           # RuntimePackage (immutable)
@@ -153,8 +156,14 @@ class InferenceEngine:
 
     def _plan_and_gate_slow(self, hw_profile, input_config):
         from neurobrix.core.slow_consent import SlowPlanConsentRequired
+        import inspect
         solve_served = _branch_door.names("prism", "served_prefill", "solve_served")[0]
-        plan, resolved_cfg = solve_served(self._container, hw_profile, input_config, mode=self.mode)
+        kw = {"ssd_stream_budget_mb": self.ssd_stream_budget_mb} if self.ssd_stream_budget_mb > 0 else {}
+        if kw and "ssd_stream_budget_mb" not in inspect.signature(solve_served).parameters:
+            raise ValueError(
+                f"--ssd-stream-budget-mb is not supported by mode {self.mode!r} on this branch yet"
+            )
+        plan, resolved_cfg = solve_served(self._container, hw_profile, input_config, mode=self.mode, **kw)
         try:
             self._plan_loaded(self._gate_slow(plan, hw_profile))
         except SlowPlanConsentRequired as asked:

@@ -10,6 +10,7 @@ DATA-DRIVEN DESIGN:
 ZERO HARDCODE: Defaults cascade from CLI > runtime/defaults.json > family config
 """
 
+import inspect
 import os as _os_dbg
 import sys
 import json
@@ -132,6 +133,7 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
                 mode=explicit_engine_mode(args),
                 max_context=getattr(args, "max_context", None),
                 accept_slow=bool(getattr(args, "accept_slow", False)),
+                ssd_stream_budget_mb=int(getattr(args, "ssd_stream_budget_mb", 0) or 0),
             )
         except Exception as exc:
             from neurobrix.cli.slow_consent import (EXIT_SLOW_PLAN_CONSENT_REQUIRED, SlowPlanConsentRequired,
@@ -799,11 +801,22 @@ def _say_the_plan(args, planned: dict) -> int:
 def _solve(container, hw_profile, input_config, execution_mode: str, replan: bool, context,
            *, ssd_stream_budget_mb: int = 0):
     """(plan, input config): a serving session's plan at `context` (the prism's `solve_served`), else the request's."""
-    kw = {"ssd_stream_budget_mb": int(ssd_stream_budget_mb)} if ssd_stream_budget_mb else {}
+    budget_mb = int(ssd_stream_budget_mb or 0)
+    if budget_mb < 0:
+        raise ValueError(f"--ssd-stream-budget-mb must be >= 0, got {budget_mb}")
+    kw = {"ssd_stream_budget_mb": budget_mb} if budget_mb > 0 else {}
     if context is not None:
         solve_served = _branch_door.names("prism", "served_prefill", "solve_served")[0]
+        if kw and "ssd_stream_budget_mb" not in inspect.signature(solve_served).parameters:
+            raise ValueError(
+                f"--ssd-stream-budget-mb is not supported by mode {execution_mode!r} on this branch yet"
+            )
         return solve_served(container, hw_profile, input_config, mode=execution_mode, replan=replan, **kw)
     PrismSolver = _branch_door.names("prism", "", "PrismSolver")[0]
+    if kw and "ssd_stream_budget_mb" not in inspect.signature(PrismSolver.__init__).parameters:
+        raise ValueError(
+            f"--ssd-stream-budget-mb is not supported by mode {execution_mode!r} on this branch yet"
+        )
     return PrismSolver(**kw).solve_smart(container, hw_profile, input_config, mode=execution_mode,
                                          replan=replan), input_config
 

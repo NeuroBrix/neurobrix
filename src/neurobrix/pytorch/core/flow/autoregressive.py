@@ -226,10 +226,7 @@ class GraphLMSession:
             chunk_ids = torch.tensor([ids_], dtype=torch.long, device=device)
             position_ids = torch.tensor([pos], dtype=torch.long, device=device)
             if self.uses_embeds:
-                embed_weight = self.executor.get_embed_tokens()
-                if embed_weight is None:
-                    raise RuntimeError("ZERO FALLBACK: Graph expects inputs_embeds but no embedding weight found.")
-                run_inputs = {"inputs_embeds": gather_rows(embed_weight, chunk_ids, device=device)}
+                run_inputs = {"inputs_embeds": self._embed_from_ids(chunk_ids)}
                 if 'position_ids' in self.graph_inputs:
                     run_inputs["position_ids"] = self._shape_positions(position_ids)
             elif 'position_ids' in self.graph_inputs:
@@ -292,14 +289,7 @@ class GraphLMSession:
 
         # Build run inputs
         if self.uses_embeds:
-            embed_weight = self.executor.get_embed_tokens()
-            if embed_weight is None:
-                raise RuntimeError(
-                    "ZERO FALLBACK: Graph expects inputs_embeds but no embedding weight found."
-                )
-            # The one lookup rule (`gather_rows`): the rows are delivered on
-            # the device this session feeds its graph from.
-            inputs_embeds = gather_rows(embed_weight, input_ids, device=device)
+            inputs_embeds = self._embed_from_ids(input_ids)
             run_inputs = {"inputs_embeds": inputs_embeds}
             if 'position_ids' in self.graph_inputs:
                 run_inputs["position_ids"] = self._shape_positions(position_ids)
@@ -334,9 +324,9 @@ class GraphLMSession:
         if self.kv_wrapper is None and self.recurrent_state is None:
             # Init O(n) fallback accumulation
             if self.uses_embeds:
-                embed_weight = self.executor.get_embed_tokens()
-                if embed_weight is not None:
-                    self._accumulated_embeds = gather_rows(embed_weight, input_ids, device=device)
+                if (self.executor.get_embed_tokens() is not None
+                        or getattr(self.executor, "disk_stream_embed_source", None) is not None):
+                    self._accumulated_embeds = self._embed_from_ids(input_ids)
             else:
                 self._accumulated_ids = input_ids.clone()
 
