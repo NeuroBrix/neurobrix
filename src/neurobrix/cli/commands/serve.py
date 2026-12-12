@@ -307,19 +307,22 @@ def _build_daemon_kwargs(max_context, ssd_stream_budget_mb: int, kv_kwargs=None)
     return kw
 
 
-def _daemon_swap_reason(st: dict, current_model: str | None, model_name: str, resolved_mode: str, kv_kwargs: dict) -> str:
+def _daemon_swap_reason(
+    st: dict, current_model: str | None, model_name: str, resolved_mode: str,
+    hardware_id, max_context, kv_kwargs: dict,
+) -> str:
     """Summarize why an already-running daemon is being replaced."""
     reasons = []
     if current_model != model_name:
         reasons.append(f"model {current_model or 'unknown'} -> {model_name}")
-    cur_qw = st.get("quantize_weights") or "none"
-    req_qw = kv_kwargs.get("quantize_weights") or "none"
-    if cur_qw != req_qw:
-        reasons.append(f"quantize_weights {cur_qw} -> {req_qw}")
-    cur_spec = st.get("speculative") or "none"
-    req_spec = kv_kwargs.get("speculative") or "none"
-    if cur_spec != req_spec:
-        reasons.append(f"speculative {cur_spec} -> {req_spec}")
+    if hardware_id is not None and st.get("hardware") != hardware_id:
+        reasons.append(f"hardware {st.get('hardware')} -> {hardware_id}")
+    if max_context is not None and st.get("max_context") != max_context:
+        reasons.append(f"max_context {st.get('max_context')} -> {max_context}")
+    for key in ("quantize_weights", "speculative"):
+        cur_v, req_v = st.get(key) or "none", kv_kwargs.get(key) or "none"
+        if cur_v != req_v:
+            reasons.append(f"{key} {cur_v} -> {req_v}")
     if bool(st.get("drop_original_weights", False)) != bool(kv_kwargs.get("drop_original_weights", False)):
         reasons.append("drop_original_weights changed")
     if st.get("mode") != resolved_mode:
@@ -395,7 +398,7 @@ def ensure_serving(
 
     action = "started"
     if daemon_running:
-        reason_str = _daemon_swap_reason(st, current_model, model_name, resolved_mode, kv_kwargs)
+        reason_str = _daemon_swap_reason(st, current_model, model_name, resolved_mode, hardware_id, max_context, kv_kwargs)
         log.info(
             f"[Serve] Auto-swapping daemon from {current_model or 'unknown'} to {model_name} "
             f"({reason_str}; unloading VRAM cleanly)..."
