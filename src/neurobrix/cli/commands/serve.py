@@ -307,6 +307,26 @@ def _build_daemon_kwargs(max_context, ssd_stream_budget_mb: int, kv_kwargs=None)
     return kw
 
 
+def _daemon_swap_reason(st: dict, current_model: str | None, model_name: str, resolved_mode: str, kv_kwargs: dict) -> str:
+    """Summarize why an already-running daemon is being replaced."""
+    reasons = []
+    if current_model != model_name:
+        reasons.append(f"model {current_model or 'unknown'} -> {model_name}")
+    cur_qw = st.get("quantize_weights") or "none"
+    req_qw = kv_kwargs.get("quantize_weights") or "none"
+    if cur_qw != req_qw:
+        reasons.append(f"quantize_weights {cur_qw} -> {req_qw}")
+    cur_spec = st.get("speculative") or "none"
+    req_spec = kv_kwargs.get("speculative") or "none"
+    if cur_spec != req_spec:
+        reasons.append(f"speculative {cur_spec} -> {req_spec}")
+    if bool(st.get("drop_original_weights", False)) != bool(kv_kwargs.get("drop_original_weights", False)):
+        reasons.append("drop_original_weights changed")
+    if st.get("mode") != resolved_mode:
+        reasons.append(f"mode {st.get('mode')} -> {resolved_mode}")
+    return ", ".join(reasons) or "configuration changed"
+
+
 def _can_reuse_daemon(st: dict, model_name: str, mode, hardware_id, max_context, kv_kwargs: dict) -> bool:
     """True when the running daemon matches model, mode, hardware, context, and accel flags in both directions."""
     req_qw = kv_kwargs.get("quantize_weights") or "none"
@@ -375,22 +395,7 @@ def ensure_serving(
 
     action = "started"
     if daemon_running:
-        reasons = []
-        if current_model != model_name:
-            reasons.append(f"model {current_model or 'unknown'} -> {model_name}")
-        cur_qw = st.get("quantize_weights") or "none"
-        req_qw = kv_kwargs.get("quantize_weights") or "none"
-        if cur_qw != req_qw:
-            reasons.append(f"quantize_weights {cur_qw} -> {req_qw}")
-        cur_spec = st.get("speculative") or "none"
-        req_spec = kv_kwargs.get("speculative") or "none"
-        if cur_spec != req_spec:
-            reasons.append(f"speculative {cur_spec} -> {req_spec}")
-        if bool(st.get("drop_original_weights", False)) != bool(kv_kwargs.get("drop_original_weights", False)):
-            reasons.append("drop_original_weights changed")
-        if st.get("mode") != resolved_mode:
-            reasons.append(f"mode {st.get('mode')} -> {resolved_mode}")
-        reason_str = ", ".join(reasons) or "configuration changed"
+        reason_str = _daemon_swap_reason(st, current_model, model_name, resolved_mode, kv_kwargs)
         log.info(
             f"[Serve] Auto-swapping daemon from {current_model or 'unknown'} to {model_name} "
             f"({reason_str}; unloading VRAM cleanly)..."
