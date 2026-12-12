@@ -1,10 +1,10 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it using the metadata from this file."
 type: software
-title: "NeuroBrix"
+title: "NeuroBrix Engine"
 abstract: "Universal inference engine and CLI that runs language, speech, image, and video models from one open .nbx container format across NVIDIA, AMD, Intel and Apple GPUs, and CPU, without requiring PyTorch."
-version: "0.8.0"
-date-released: "2026-12-11"
+version: "0.8.1"
+date-released: "2026-12-12"
 license: Apache-2.0
 repository-code: "https://github.com/NeuroBrix/neurobrix"
 url: "https://neurobrix.org"

@@ -2,7 +2,7 @@
   <img src="./assets/logo_NeuroBrix.png" alt="NeuroBrix logo" width="140"/>
 </p>
 
-<h1 align="center">NeuroBrix</h1>
+<h1 align="center">NeuroBrix Engine</h1>
 
 <p align="center">
   <b>Run real AI models on the GPU you already own. No PyTorch required.</b><br/>
@@ -35,7 +35,7 @@ neurobrix run --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --prompt "Write a Pytho
 - **One engine for every family.** A mixture-of-experts language model, a speech recognizer and a video diffusion model
   run through the same engine from the same `.nbx` container: 54 models on the
   [hub](https://neurobrix.org/models), no pipeline per model.
-- **No PyTorch underneath, if you want.** NeuroBrix 0.8.0 runs its Triton engine on [nbxtensor](https://github.com/NeuroBrix/nbxtensor) (>=0.2.0),
+- **No PyTorch underneath, if you want.** NeuroBrix Engine 0.8 (part of the [NeuroBrix AI Ecosystem](https://neurobrix.org)) runs its Triton engine on [nbxtensor](https://github.com/NeuroBrix/nbxtensor) (>=0.2.0),
   our tensor library, and uses [nbxgrammar](https://github.com/NeuroBrix/nbxgrammar) (>=0.1.2) for
   constrained decoding, with kernel settings certified per GPU class against a float64 reference. The PyTorch engine runs
   the same container, so each can be checked against the other.
