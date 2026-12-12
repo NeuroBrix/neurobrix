@@ -76,8 +76,8 @@ def save_quantized_tensor(path: Union[str, os.PathLike], qw: QuantizedWeight) ->
     header = qw.header_bytes()
     data_cpu = qw.data.detach().cpu().contiguous()
     scale_cpu = qw.scale.detach().to(device="cpu", dtype=torch.float32).contiguous()
-    data_raw = bytes(data_cpu.untyped_storage())
-    scale_raw = bytes(scale_cpu.untyped_storage())
+    data_raw = data_cpu.view(torch.uint8).numpy().tobytes()
+    scale_raw = scale_cpu.numpy().tobytes()
     meta = struct.pack(
         "<BBQQ",
         _DTYPE_CODES[qw.orig_dtype],
@@ -202,8 +202,6 @@ def quantize_loaded_linear_weights(
     return out
 
 
-save_nbxq1 = save_quantized_tensor
-load_nbxq1 = load_quantized_tensor
 
 
 def eligible_linear_weight_ids(dag) -> set:
