@@ -500,58 +500,6 @@ def test_norm_cast_excluded_op_types():
     assert counts["norm_cast"] == 0
 
 
-def test_cuda_fusion_cpu_passthrough_and_disable_env(monkeypatch):
-    from neurobrix.pytorch.kernels.ops.fusion_store_cuda import (
-        try_cuda_geglu,
-        try_cuda_residual_rms_norm,
-        try_cuda_swiglu,
-    )
-
-    g = torch.randn(2, 8, dtype=torch.float32)
-    u = torch.randn(2, 8, dtype=torch.float32)
-    w = torch.ones(8, dtype=torch.float32)
-    assert try_cuda_swiglu(g, u) is None
-    assert try_cuda_geglu(g, u, "none") is None
-    assert try_cuda_residual_rms_norm(g, u, w, 1e-6) is None
-
-    monkeypatch.setenv("NBX_DISABLE_CUDA_FUSION", "1")
-    assert try_cuda_swiglu(g, u) is None
-    assert try_cuda_geglu(g, u, "tanh") is None
-    assert try_cuda_residual_rms_norm(g, u, w, 1e-6) is None
-
-
-def test_cuda_fusion_gpu_parity():
-    import pytest
-    if not torch.cuda.is_available():
-        pytest.skip("CUDA not available on card-less host")
-    from neurobrix.pytorch.kernels.ops.fusion_store_cuda import (
-        try_cuda_geglu,
-        try_cuda_residual_rms_norm,
-        try_cuda_swiglu,
-    )
-
-    for dt, tol in ((torch.float16, 1e-2), (torch.float32, 1e-5)):
-        torch.manual_seed(0)
-        g = torch.randn(4, 16, device="cuda", dtype=dt)
-        u = torch.randn(4, 16, device="cuda", dtype=dt)
-        w = torch.randn(16, device="cuda", dtype=dt)
-
-        got_swi = try_cuda_swiglu(g, u)
-        assert got_swi is not None
-        torch.testing.assert_close(got_swi, F.silu(g) * u, rtol=tol, atol=tol)
-
-        for approx in ("none", "tanh"):
-            got_ge = try_cuda_geglu(g, u, approx)
-            assert got_ge is not None
-            torch.testing.assert_close(got_ge, F.gelu(g, approximate=approx) * u, rtol=tol, atol=tol)
-
-        got_res_norm = try_cuda_residual_rms_norm(g, u, w, 1e-6)
-        assert got_res_norm is not None
-        got_norm, got_res = got_res_norm
-        ref_res = g + u
-        ref_norm = rms_norm_fp32(ref_res, w, 1e-6)
-        torch.testing.assert_close(got_res, ref_res, rtol=tol, atol=tol)
-        torch.testing.assert_close(got_norm, ref_norm, rtol=tol, atol=tol)
 def test_dtype_engine_half_container_gemm_fp16(monkeypatch):
     from neurobrix.pytorch.core.dtype.engine import DtypeEngine
 

@@ -7,8 +7,7 @@ import json
 import logging
 import os
 from pathlib import Path
-import shutil
-from typing import Any, Dict, Iterable, List, Optional, Union
+from typing import Any, Dict, Iterable, Optional, Tuple, Union
 
 from neurobrix.core.paths import engine_home
 
@@ -155,19 +154,10 @@ _SHARD_SUFFIXES = (".safetensors", ".bin", ".pt")
 
 
 def _dir_size_bytes(path: Path) -> int:
-    total = 0
-    if not path.exists():
-        return 0
-    for item in path.rglob("*"):
-        if item.is_file():
-            try:
-                total += item.stat().st_size
-            except OSError:
-                pass
-    return total
+    return sum(item.stat().st_size for item in path.rglob("*") if item.is_file())
 
 
-def _scan_original_shards(nbx_path: str) -> tuple[bool, int, Dict[str, dict]]:
+def _scan_original_shards(nbx_path: str) -> Tuple[bool, int, Dict[str, dict]]:
     comp_root = Path(nbx_path) / "components"
     orig_bytes, has_orig, dropped = 0, False, {}
     if not comp_root.is_dir():
@@ -196,11 +186,13 @@ def _scan_quant_caches(fingerprints: Optional[Iterable[str]]) -> Dict[str, int]:
         if not idx_path.is_file():
             continue
         try:
-            mode = str(json.loads(idx_path.read_text(encoding="utf-8")).get("mode") or "").strip().lower()
-        except (OSError, ValueError):
-            continue
-        if mode:
-            bytes_by_mode[mode] = bytes_by_mode.get(mode, 0) + _dir_size_bytes(cdir)
+            payload = json.loads(idx_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(f"ZERO FALLBACK: unreadable quant cache index at {idx_path}: {exc}") from exc
+        mode = str((payload if isinstance(payload, dict) else {}).get("mode") or "").strip().lower()
+        if not mode:
+            raise RuntimeError(f"ZERO FALLBACK: incomplete quant cache index at {idx_path} (missing mode)")
+        bytes_by_mode[mode] = bytes_by_mode.get(mode, 0) + _dir_size_bytes(cdir)
     return bytes_by_mode
 
 
@@ -219,36 +211,3 @@ def inspect_quant_disk_cache(
         "quant_cache_bytes_by_mode": bytes_by_mode,
         "total_quant_cache_bytes": sum(bytes_by_mode.values()),
     }
-
-
-def purge_other_quant_caches(
-    keep_mode: str,
-    *,
-    fingerprints: Optional[Iterable[str]] = None,
-) -> Dict[str, Any]:
-    """Delete persistent NBXQ1 cache directories whose mode differs from ``keep_mode``."""
-    norm_keep = str(keep_mode or "").strip().lower()
-    if norm_keep not in VALID_RUNTIME_QUANT_MODES:
-        expected = ", ".join(VALID_RUNTIME_QUANT_MODES)
-        raise ValueError(f"ZERO FALLBACK: unsupported quant cache mode {keep_mode!r}; expected one of {expected}")
-    q_root = engine_home() / "cache" / "quant"
-    fp_filter = {str(fp) for fp in fingerprints} if fingerprints is not None else None
-    purged: List[str] = []
-    freed = 0
-    if q_root.is_dir():
-        for cdir in sorted(p for p in q_root.iterdir() if p.is_dir()):
-            if fp_filter is not None and cdir.name not in fp_filter:
-                continue
-            idx_path = cdir / "component_index.json"
-            if not idx_path.is_file():
-                continue
-            try:
-                mode = str(json.loads(idx_path.read_text(encoding="utf-8")).get("mode") or "").strip().lower()
-            except (OSError, ValueError):
-                continue
-            if mode and mode != norm_keep:
-                sz = _dir_size_bytes(cdir)
-                shutil.rmtree(cdir)
-                purged.append(cdir.name)
-                freed += sz
-    return {"purged_dirs": purged, "freed_bytes": freed, "kept_mode": norm_keep}

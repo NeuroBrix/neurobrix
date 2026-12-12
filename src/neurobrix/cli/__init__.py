@@ -124,9 +124,6 @@ def _add_accel_flags(p):
     p.add_argument("--drop-original-weights", action="store_true", default=False,
                    dest="drop_original_weights",
                    help="Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights)")
-    p.add_argument("--purge-other-quant-caches", action="store_true", default=False,
-                   dest="purge_other_quant_caches",
-                   help="Remove persistent NBXQ1 caches for other quant modes (requires --quantize-weights)")
 
 
 def _add_run_arguments(p):

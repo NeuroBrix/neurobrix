@@ -284,11 +284,8 @@ def accel_runtime_kwargs_from(obj) -> dict:
     spec = validate_speculative_option(getattr(obj, "speculative", "none"))
     qw = validate_weight_quant_option(getattr(obj, "quantize_weights", "none"))
     drop = bool(getattr(obj, "drop_original_weights", False))
-    purge = bool(getattr(obj, "purge_other_quant_caches", False))
     if drop and qw == "none":
         raise ValueError("ZERO FALLBACK: --drop-original-weights requires --quantize-weights (e.g. int8)")
-    if purge and qw == "none":
-        raise ValueError("ZERO FALLBACK: --purge-other-quant-caches requires --quantize-weights (e.g. int8)")
     out = {}
     if spec != "none":
         out["speculative"] = spec
@@ -296,8 +293,6 @@ def accel_runtime_kwargs_from(obj) -> dict:
         out["quantize_weights"] = qw
     if drop:
         out["drop_original_weights"] = True
-    if purge:
-        out["purge_other_quant_caches"] = True
     return out
 
 
