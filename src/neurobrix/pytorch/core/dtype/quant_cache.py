@@ -193,6 +193,8 @@ def _try_load_from_nbxq1(
     n_quant, cache_hits, saved_bytes = 0, 0, 0
     for k in keys:
         target_dev = shard_map.get(k, device) if shard_map else device
+        if isinstance(target_dev, str) and not (target_dev == "cpu" or target_dev.startswith(("cuda", "mps"))):
+            raise RuntimeError(f"ZERO FALLBACK: --quantize-weights does not support shard target {target_dev!r} for {k!r}")
         if k in eligible_tids:
             cpath = cache_key_path(cdir, fingerprint, k, base_mode, group_size=group_size, hadamard=use_hadamard)
             if not cpath.is_file():
@@ -256,6 +258,8 @@ def quantize_loaded_linear_weights(
 
     for k, t in loaded.items():
         target_dev = shard_map.get(k, device) if shard_map else device
+        if isinstance(target_dev, str) and not (target_dev == "cpu" or target_dev.startswith(("cuda", "mps"))):
+            raise RuntimeError(f"ZERO FALLBACK: --quantize-weights does not support shard target {target_dev!r} for {k!r}")
         can_quant = (
             k in eligible_tids
             and isinstance(t, torch.Tensor)

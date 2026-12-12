@@ -57,6 +57,10 @@ class QuantizedWeight:
     pretransposed: bool = False
 
     @property
+    def dtype(self) -> torch.dtype:
+        return self.orig_dtype
+
+    @property
     def device(self) -> torch.device:
         return self.data.device
 

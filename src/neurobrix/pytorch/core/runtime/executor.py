@@ -119,8 +119,9 @@ class RuntimeExecutor:
         self.keep_host_tier = keep_host_tier
         self.kv_quant = "none"
         self.chunked_prefill_tokens = 0
-        self.speculative = str(speculative or "none")
-        self.quantize_weights = str(quantize_weights or "none")
+        from neurobrix.core.state.price import validate_speculative_option, validate_weight_quant_option
+        self.speculative = validate_speculative_option(speculative)
+        self.quantize_weights = validate_weight_quant_option(quantize_weights)
         self.drop_original_weights = bool(drop_original_weights)
 
         # the recovery from a device out-of-memory at a component (core/runtime/replan.py), armed by the entry point

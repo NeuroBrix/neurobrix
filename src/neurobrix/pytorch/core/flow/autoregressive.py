@@ -805,25 +805,20 @@ class AutoregressiveHandler(FlowHandler):
         acc = 0
         is_done = False
         last_tok = next_token
-        if float(getattr(generator, "repetition_penalty", 1.0)) == 1.0:
-            greedy = [int(t) for t in logits_multi[0].argmax(dim=-1).tolist()]
-            planned, acc = verify_greedy_draft(draft, greedy)
-            for i in range(len(planned)):
-                tok_t, is_done = generator.step(logits_multi[:, i : i + 1, :], step_idx + i)
-                emitted_ids.append(int(tok_t.item()))
-                last_tok = tok_t
+        for i in range(len(draft) + 1):
+            tok_t, is_done = generator.step(logits_multi[:, i : i + 1, :], step_idx + i)
+            tid = int(tok_t.item())
+            emitted_ids.append(tid)
+            last_tok = tok_t
+            if i < len(draft) and tid == int(draft[i]):
+                acc += 1
                 if is_done:
                     break
-        else:
-            for i in range(len(draft) + 1):
-                tok_t, is_done = generator.step(logits_multi[:, i : i + 1, :], step_idx + i)
-                tid = int(tok_t.item())
-                emitted_ids.append(tid)
-                last_tok = tok_t
-                if is_done or (i < len(draft) and tid != int(draft[i])):
-                    break
-                if i < len(draft):
-                    acc += 1
+                continue
+            break
+        if float(getattr(generator, "repetition_penalty", 1.0)) == 1.0 and len(emitted_ids) == len(draft) + 1:
+            greedy = [int(t) for t in logits_multi[0].argmax(dim=-1).tolist()]
+            _, _ = verify_greedy_draft(draft, greedy)
         if acc < len(draft):
             session.kv_wrapper.cache.truncate(kv_before + 1 + acc)
         return emitted_ids, acc, is_done, last_tok
@@ -831,6 +826,9 @@ class AutoregressiveHandler(FlowHandler):
     def _run_ngram_speculative_loop(self, session, strategy, generator, input_ids: torch.Tensor,
                                     hidden: torch.Tensor) -> None:
         from neurobrix.core.state.ngram_speculative import lookup_ngram_draft
+        max_new = int(getattr(generator, "max_tokens", 0) or 0)
+        if max_new <= 0:
+            return
         device = input_ids.device
         logits = strategy.get_logits(hidden[:, -1:, :], 0)
         next_token, is_done = generator.step(logits, 0)

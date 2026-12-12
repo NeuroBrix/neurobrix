@@ -825,7 +825,7 @@ def _attach_serving_kv_runtime(executor, args, execution_mode: str) -> None:
             )
         executor.speculative = str(accel_kw["speculative"])
     if "quantize_weights" in accel_kw:
-        if not hasattr(executor, "quantize_weights"):
+        if execution_mode == "sequential" or not hasattr(executor, "quantize_weights"):
             raise ValueError(
                 f"--quantize-weights is not supported by mode {execution_mode!r} on this branch yet"
             )

@@ -30,6 +30,8 @@ def _ensure_chat_daemon(args) -> None:
     """Ensure a serving daemon is ready for chat, auto-starting or swapping when --model is passed."""
     from neurobrix.serving.client import DaemonClient
 
+    from neurobrix.cli.commands.serve import accel_runtime_kwargs_from
+    accel_runtime_kwargs_from(args)
     requested_model = getattr(args, "model", None)
     if requested_model is not None:
         from neurobrix.cli.utils import resolve_model_arg
