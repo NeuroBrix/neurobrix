@@ -8704,9 +8704,7 @@ class PrismSolver:
         _usable_whole_mb = self._whole_usable_mb(target)
         # A component the request never loads (`_unloaded_by_request`) is neither tiled nor streamed:
         # it stays whole, never loaded, and is priced nowhere.
-        held_whole = {name for name, mem in sorted_comps
-                      if self._holds_whole(container, name, mem, target, usable_mb=_usable_whole_mb)
-                      } | self._unloaded_by_request(container)
+        held_whole = {name for name, mem in sorted_comps if self._holds_whole(container, name, mem, target, usable_mb=_usable_whole_mb)} | self._unloaded_by_request(container)
         for name, mem in sorted_comps:
             cost[name] = int(mem.total_bytes)
             if name in held_whole:
@@ -8739,9 +8737,7 @@ class PrismSolver:
             from neurobrix.core.runtime.lm_facts import decode_lm_component, session_lm_name
             _topo = self._flow_topology(container)
             _gen = (_topo.get("flow") or {}).get("generation") or {}
-            _lm_kv = (decode_lm_component(_topo, list(graphs))
-                      or (session_lm_name(_gen, list(graphs)) if _gen.get("lm_component") in graphs else None)
-                      or self._lm_component_name)
+            _lm_kv = (decode_lm_component(_topo, list(graphs)) or (session_lm_name(_gen, list(graphs)) if _gen.get("lm_component") in graphs else None) or self._lm_component_name)
         if not streamed and _lm_kv in graphs and _lm_kv not in tiled:
             # Every component fits the rung ALONE, yet this rung is being asked: the whole-component
             # strategies were refused because the language model's KV cache does not fit beside it whole.
@@ -8751,6 +8747,10 @@ class PrismSolver:
             # owner: a component that fits whole is never the one streamed otherwise
             # (test_no_component_falls_between_placing_whole_and_streaming).
             streamed = {_lm_kv}
+        from neurobrix.pytorch.prism.layer_partition import flow_reads_by_name
+        from neurobrix.nbx.weight_presence import is_block_key   # torch-free
+        if streamed and self.ssd_stream_budget_mb > 0:
+            streamed |= _dsp.oversized_flow_read_components([n for n, _ in sorted_comps if n not in tiled and n not in self._unloaded_by_request(container)], graphs, sizes_by_comp, is_block_key, flow_reads_by_name, self._flow_topology(container), self.ssd_stream_budget_mb)
         # But only what is live AT THE SAME TIME as the streamed component's segments.
         # A whole component of another phase holds nothing beside it (this plan is lazy:
         # `_resident_beside_streamed`); its ACTIVATIONS are live only while it runs, and

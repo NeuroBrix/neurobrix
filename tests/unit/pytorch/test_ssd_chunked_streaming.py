@@ -627,3 +627,107 @@ def test_is_fully_disk_streamed_and_vlm_flow_disk_streaming(tmp_path):
 
     logits = flow._compute_logits(embedded, None, "lm_head", "llm.lm_head")
     assert torch.allclose(logits, F.linear(embedded[:, -1:, :], head_ref), atol=1e-5, rtol=1e-5)
+
+
+def test_streamed_head_component_is_not_loaded_whole_under_layer_streaming(tmp_path):
+    import json
+    from types import SimpleNamespace
+    from safetensors.torch import save_file
+    import torch.nn.functional as F
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    from neurobrix.nbx.weight_presence import is_block_key
+    from neurobrix.pytorch.core.flow.vlm import VLMEngine
+    from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
+    from neurobrix.pytorch.prism.disk_stream_plan import (
+        is_fully_disk_streamed,
+        oversized_flow_read_components,
+        resolve_flow_read_budget,
+    )
+    from neurobrix.pytorch.prism.layer_partition import flow_reads_by_name
+    from neurobrix.pytorch.strategies.base import StrategyContext
+    from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
+
+    gib = 1024 * 1024 * 1024
+    mb64 = 64 * 1024 * 1024
+    sizes_by_comp = {
+        "llm.model": {"token_embed.weight": int(1.16 * gib), "norm.weight": 8192},
+        "llm.lm_head": {"weight": int(1.16 * gib)},
+    }
+    graphs = {
+        "llm.model": {"input_tensor_ids": ["input::inputs_embeds"], "tensors": {}},
+        "llm.lm_head": {"inputs": ["hidden_states"], "tensors": {"param::weight": {}}},
+    }
+    topo = {"flow": {"vlm": {"head_component": "llm.lm_head"}}}
+    oversized = oversized_flow_read_components(
+        ["llm.model", "llm.lm_head"], graphs, sizes_by_comp, is_block_key, flow_reads_by_name, topo, 64
+    )
+    assert oversized == {"llm.model", "llm.lm_head"}
+    flow_read_bytes, disk_plan, seg_budget = resolve_flow_read_budget(
+        sorted(oversized), sizes_by_comp, is_block_key, avail_for_flow=int(1.68 * gib), ssd_stream_budget_mb=64
+    )
+    assert "token_embed.weight" in disk_plan["llm.model"]
+    assert "norm.weight" not in disk_plan["llm.model"]
+    assert "weight" in disk_plan["llm.lm_head"]
+    assert is_fully_disk_streamed("llm.lm_head", sizes_by_comp, disk_plan, is_block_key)
+    assert seg_budget > 0 and flow_read_bytes == mb64 + 8192
+
+    nbx_dir = tmp_path / "vlm_head_stream.nbx"
+    wdir = nbx_dir / "components" / "llm.lm_head" / "weights"
+    wdir.mkdir(parents=True)
+    head_w = torch.randn(64, 16, dtype=torch.float32)
+    save_file({"weight": head_w}, str(wdir / "shard_000.safetensors"))
+    (nbx_dir / "components" / "llm.lm_head" / "weights_index.json").write_text(
+        json.dumps({
+            "version": "0.2.0",
+            "tensors": {
+                "weight": {
+                    "shard": "shard_000.safetensors",
+                    "dtype": "float32",
+                    "shape": [64, 16],
+                    "size_bytes": 64 * 16 * 4,
+                    "semantic": {},
+                }
+            },
+        }),
+        encoding="utf-8",
+    )
+
+    class _HeadExec:
+        def __init__(self):
+            self._weights = {}
+            self._weights_loaded = False
+            self.weight_loader = None
+            self._dag = {"tensors": {"param::weight": {}}}
+            self._weight_loading_params = {"nbx_path": str(nbx_dir), "component": "llm.lm_head"}
+
+        @staticmethod
+        def non_block_keys(nbx_path, component):
+            return GraphExecutor.non_block_keys(nbx_path, component)
+
+        def load_weights(self, *_a, **_kw):
+            raise AssertionError("disk-streamed head component must not load its weight whole onto the device")
+
+    ctx = StrategyContext(
+        strategy_name="layer_streaming",
+        allocations={"llm.lm_head": ("cpu", None)},
+        topology=topo,
+        disk_stream_tensors={"llm.lm_head": {"weight": 4096}},
+    )
+    strat = LayerStreamingStrategy(ctx, "layer_streaming")
+    strat._nbx_path = lambda _comp: str(nbx_dir)
+
+    rt = RuntimeExecutor.__new__(RuntimeExecutor)
+    rt.strategy = strat
+    rt.plan = SimpleNamespace(components={"llm.lm_head": SimpleNamespace(strategy="single_gpu")})
+    head_exec = _HeadExec()
+
+    rt._load_component_weights_now("llm.lm_head", head_exec)
+    assert head_exec._weights_loaded is True
+    assert head_exec._weights == {}
+
+    flow = VLMEngine.__new__(VLMEngine)
+    flow.ctx = SimpleNamespace(executors={"llm.lm_head": head_exec})
+    flow._ensure_weights_loaded = lambda _name: None
+    hidden = torch.randn(1, 2, 16, dtype=torch.float32)
+    logits = flow._compute_logits(hidden, None, "lm_head", "llm.lm_head")
+    assert torch.allclose(logits, F.linear(hidden[:, -1:, :], head_w), atol=1e-5, rtol=1e-5)
