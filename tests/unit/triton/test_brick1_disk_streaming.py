@@ -388,6 +388,6 @@ def test_read_mapped_tensor_transfers_to_named_device_not_dtype_noop(tmp_path: P
         seen.append((str(tensor.device), dev_str, tensor.shape))
         return tensor
 
-    monkeypatch.setattr(mp_mod, "to_named_device", fake_to_named_device)
+    monkeypatch.setattr(mp_mod, "_device_names", lambda: SimpleNamespace(to_named_device=fake_to_named_device))
     read_mapped_tensor(maps, str(shard), offsets["w"], (2, 4), "F32", device="cuda:0")
     assert seen == [("cpu:0", "cuda:0", (2, 4))]

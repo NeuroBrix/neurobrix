@@ -7,7 +7,7 @@ from typing import Tuple
 import numpy as np
 
 import nbxtensor
-from nbxtensor.backend.device_names import to_named_device
+from nbxtensor.device import device_names as _device_names
 from nbxtensor.io import SF_DTYPE_INFO, ShardMaps, can_drop_pages, mapped_view
 
 _SF_DTYPE_BY_NP = {
@@ -64,13 +64,13 @@ def read_mapped_tensor(
     dev_str = str(device)
     if nbytes <= 0:
         empty = nbxtensor.from_numpy(np.empty(shape, dtype=np.float32), device="cpu").to(dtype=info[1])
-        return empty if dev_str.startswith("cpu") else to_named_device(empty, dev_str)
+        return empty if dev_str.startswith("cpu") else _device_names().to_named_device(empty, dev_str)
     mapping = shard_maps.map(shard_path)
     host_tensor = mapped_view(mapping, offset, shape, sf_dtype)
     shard_maps.note(host_tensor, shard_path, offset, nbytes)
     try:
         if not dev_str.startswith("cpu"):
-            return to_named_device(host_tensor, dev_str)
+            return _device_names().to_named_device(host_tensor, dev_str)
         if sf_dtype == "BF16":
             return host_tensor.to(dtype=nbxtensor.DType.float32).to(dtype=nbxtensor.DType.bfloat16)
         return nbxtensor.from_numpy(host_tensor.numpy().copy(), device="cpu")
