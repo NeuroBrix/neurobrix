@@ -459,7 +459,7 @@ platform it has no wheel for). A parameter the engine does
 not honour is refused by name (400, `param` names it) — `stop`, `logprobs`, `n` > 1, `frequency_penalty` /
 `presence_penalty` other than 0, `logit_bias`, `response_format` `json_object` (no schema to enforce). Their neutral
 values (`n: 1`, `stop: null`, ...) are
-accepted. A request that finds `serving.http_max_queued` others already waiting gets 429 `server_busy`. An engine
+accepted. A request that finds `serving.http_max_queued` others already waiting gets 429 `server_busy`. Among queued text-generation requests ahead of any lifecycle barrier (`load`, `unload`, `new_chat`), the inference worker prefers requests sharing the longest prompt/message prefix with the previous request, bounded by `max_skips=4` to prevent starvation. An engine
 failure — a device out of memory, a named refusal — answers 500 with its message, and the daemon serves on.
 
 Errors are always the OpenAI error object: `{"error": {"message", "type", "param", "code"}}`.

@@ -23,8 +23,6 @@ import base64
 import binascii
 import json
 import logging
-
-from neurobrix.serving.worker import request_prefix_key
 import shutil
 import struct
 import time
@@ -32,6 +30,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from neurobrix.serving.openai_api import constraint_policy as policy, errors
+from neurobrix.serving.worker import request_prefix_key
 
 _log = logging.getLogger(__name__)
 from neurobrix.serving.openai_api.turn import TurnReader, reasoning_gap, select_reasoning, typed_arguments

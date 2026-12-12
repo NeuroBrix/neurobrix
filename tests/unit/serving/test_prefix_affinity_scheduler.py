@@ -77,3 +77,10 @@ def test_worker_starvation_guard_and_barrier_discipline():
     # After A2 and A3 skip B1 (max_skips=2), B1 must run before A4, and A5 cannot jump BARRIER.
     assert order.index("B1") < order.index("A4")
     assert order.index("BARRIER") < order.index("A5")
+
+
+def test_worker_refuses_max_skips_below_one():
+    import pytest
+
+    with pytest.raises(ValueError, match="max_skips must be >= 1"):
+        InferenceWorker("bad", max_skips=0)

@@ -100,7 +100,9 @@ class InferenceWorker:
 
     def __init__(self, name: str = "nbx-inference", *, max_skips: int = 4) -> None:
         self._name = name
-        self._max_skips = max(1, int(max_skips))
+        if int(max_skips) < 1:
+            raise ValueError(f"max_skips must be >= 1, got {max_skips}")
+        self._max_skips = int(max_skips)
         self._jobs: Deque[Any] = deque()
         self._cv = threading.Condition()
         self._thread: Optional[threading.Thread] = None

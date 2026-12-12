@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
-- **Triton ContinuousBatchScheduler and prefix-affinity serving worker**: add ContinuousBatchScheduler (chunked prefill, radix prefix trie, starvation guard, and L3 spill hook) in triton/flow/continuous_scheduler.py and wire bounded prefix-affinity scheduling with strict FIFO barriers into InferenceWorker across socket and HTTP serving doors.
+- **Bounded prefix-affinity job ordering in InferenceWorker**: prefer queued text-generation requests sharing the longest prompt/message prefix ahead of strict FIFO lifecycle barriers (`max_skips=4` starvation bound) across socket and HTTP serving doors.
 
 ## [0.8.1] - 2026-12-12
 ### Fixed
