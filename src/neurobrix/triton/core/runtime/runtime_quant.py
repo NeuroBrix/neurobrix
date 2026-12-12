@@ -30,14 +30,15 @@ from nbxtensor.dtype import parse_dtype
 
 from neurobrix.core.paths import engine_home
 from neurobrix.core.state.price import validate_weight_quant_option
+from neurobrix.core.state.quant_cache_layout import (
+    acquire_file_lock,
+    release_file_lock,
+    triton_quant_cache_limits,
+)
 
 _log = logging.getLogger("neurobrix.triton.runtime_quant")
 
 _FLOAT_DTYPES = (DType.float16, DType.bfloat16, DType.float32)
-try:
-    import fcntl as _fcntl
-except ImportError:
-    _fcntl = None
 
 
 def _quant_cache_root() -> Path:
@@ -57,6 +58,13 @@ def triton_tensor_nbytes(tensor: Any) -> int:
     if isinstance(tensor, QuantizedWeight):
         return int(tensor.nbytes_total())
     return int(tensor.nbytes())
+
+
+def needs_pretranspose(tensor_id: str, tensor: Any, pretranspose_ids: Set[str]) -> bool:
+    """Return True when `tensor_id` requires pre-transposed binding."""
+    return tensor_id in pretranspose_ids and (
+        getattr(tensor, "ndim", None) == 2 or hasattr(tensor, "with_pretransposed")
+    )
 
 
 def _is_eligible_linear(tensor: Any, norm_mode: str, group_size: int) -> bool:
@@ -141,9 +149,55 @@ def collect_pretransposed_linear_ids(dag: Optional[dict], component: str = "") -
     return out
 
 
+def _load_shard_digest_cache(cache_file: Path) -> Dict[str, dict]:
+    if not cache_file.is_file():
+        return {}
+    try:
+        data = json.loads(cache_file.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_shard_digest_cache(cache_file: Path, data: Dict[str, dict]) -> None:
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp = cache_file.parent / f".shard_digests.{os.getpid()}.tmp"
+    tmp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, cache_file)
+
+
+def _hash_shard_with_stat_cache(shard_path: Path, stat_cache: Dict[str, dict]) -> Tuple[int, str, bool]:
+    st = shard_path.stat()
+    cache_key = str(shard_path.resolve())
+    cached = stat_cache.get(cache_key)
+    if (
+        isinstance(cached, dict)
+        and cached.get("size") == st.st_size
+        and cached.get("mtime_ns") == st.st_mtime_ns
+        and cached.get("ino") == st.st_ino
+        and isinstance(cached.get("sha256"), str)
+    ):
+        return st.st_size, cached["sha256"], False
+    sh = hashlib.sha256()
+    with shard_path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(4 * 1024 * 1024), b""):
+            sh.update(chunk)
+    shard_hex = sh.hexdigest()
+    stat_cache[cache_key] = {
+        "size": st.st_size,
+        "mtime_ns": st.st_mtime_ns,
+        "ino": st.st_ino,
+        "sha256": shard_hex,
+    }
+    return st.st_size, shard_hex, True
+
+
 def _shard_content_digest(nbx_path: str, component: str, index_tensors: dict, keys: Set[str]) -> str:
     h = hashlib.sha256()
     weights_dir = Path(nbx_path) / "components" / component / "weights"
+    cache_file = _quant_cache_root() / ".shard_digests.json"
+    stat_cache = _load_shard_digest_cache(cache_file)
+    cache_dirty = False
     seen_shards: Set[str] = set()
     for k in sorted(keys):
         info = index_tensors.get(k) or {}
@@ -152,15 +206,13 @@ def _shard_content_digest(nbx_path: str, component: str, index_tensors: dict, ke
             seen_shards.add(shard_name)
             shard_path = weights_dir / shard_name
             if shard_path.is_file():
-                st = shard_path.stat()
-                h.update(f"shard:{shard_name}:{st.st_size}:".encode("utf-8"))
-                sh = hashlib.sha256()
-                with shard_path.open("rb") as fh:
-                    for chunk in iter(lambda: fh.read(4 * 1024 * 1024), b""):
-                        sh.update(chunk)
-                h.update(sh.digest())
+                sz, shard_hex, dirty = _hash_shard_with_stat_cache(shard_path, stat_cache)
+                cache_dirty = cache_dirty or dirty
+                h.update(f"shard:{shard_name}:{sz}:{shard_hex}".encode("utf-8"))
                 continue
         h.update(json.dumps(info, sort_keys=True).encode("utf-8"))
+    if cache_dirty:
+        _save_shard_digest_cache(cache_file, stat_cache)
     return h.hexdigest()[:16]
 
 
@@ -217,23 +269,17 @@ def _quant_cache_lock(cache_root: Path, *, exclusive: bool):
     cache_root.mkdir(parents=True, exist_ok=True)
     lock_path = cache_root / ".triton_quant_cache.lock"
     with lock_path.open("a+", encoding="utf-8") as fh:
-        if _fcntl is not None:
-            _fcntl.flock(fh.fileno(), _fcntl.LOCK_EX if exclusive else _fcntl.LOCK_SH)
+        acquire_file_lock(fh, exclusive=exclusive, nonblocking=False)
         try:
             yield
         finally:
-            if _fcntl is not None:
-                _fcntl.flock(fh.fileno(), _fcntl.LOCK_UN)
+            release_file_lock(fh)
 
 
 def _configured_cache_limits(
     max_entries: Optional[int], max_bytes: Optional[int]
-) -> Tuple[Optional[int], Optional[int]]:
-    if max_entries is None and "NBX_QUANT_CACHE_MAX_ENTRIES" in os.environ:
-        max_entries = int(os.environ["NBX_QUANT_CACHE_MAX_ENTRIES"])
-    if max_bytes is None and "NBX_QUANT_CACHE_MAX_BYTES" in os.environ:
-        max_bytes = int(os.environ["NBX_QUANT_CACHE_MAX_BYTES"])
-    return max_entries, max_bytes
+) -> Tuple[int, int]:
+    return triton_quant_cache_limits(max_entries=max_entries, max_bytes=max_bytes)
 
 
 def _evict_quant_cache(

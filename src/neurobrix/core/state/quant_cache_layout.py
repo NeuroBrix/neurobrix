@@ -19,6 +19,22 @@ except ImportError:
 _log = logging.getLogger(__name__)
 
 VALID_RUNTIME_QUANT_MODES = ("int8",)
+DEFAULT_QUANT_CACHE_MAX_ENTRIES = 16
+DEFAULT_QUANT_CACHE_MAX_BYTES = 32 * 1024 * 1024 * 1024  # 32 GiB
+
+
+def triton_quant_cache_limits(
+    max_entries: Optional[int] = None,
+    max_bytes: Optional[int] = None,
+) -> tuple[int, int]:
+    """Return `(max_entries, max_bytes)` for Triton NBXQ1 cache eviction, honoring declared env overrides."""
+    if max_entries is None:
+        raw_entries = os.environ.get("NBX_QUANT_CACHE_MAX_ENTRIES")
+        max_entries = int(raw_entries) if raw_entries is not None else DEFAULT_QUANT_CACHE_MAX_ENTRIES
+    if max_bytes is None:
+        raw_bytes = os.environ.get("NBX_QUANT_CACHE_MAX_BYTES")
+        max_bytes = int(raw_bytes) if raw_bytes is not None else DEFAULT_QUANT_CACHE_MAX_BYTES
+    return max(1, int(max_entries)), max(1, int(max_bytes))
 
 
 def quant_cache_dir(fingerprint: str) -> Path:
@@ -98,7 +114,7 @@ def refuse_if_shards_dropped(
     )
 
 
-def _acquire_file_lock(fh, *, exclusive: bool, nonblocking: bool) -> None:
+def acquire_file_lock(fh, *, exclusive: bool, nonblocking: bool) -> None:
     """Acquire an OS file lock on `fh`, refusing by name if locking is unavailable."""
     if _fcntl is None:
         raise RuntimeError(
@@ -110,7 +126,7 @@ def _acquire_file_lock(fh, *, exclusive: bool, nonblocking: bool) -> None:
     _fcntl.flock(fh.fileno(), flags)
 
 
-def _release_file_lock(fh) -> None:
+def release_file_lock(fh) -> None:
     """Release an OS file lock on `fh`, logging any `OSError`."""
     if _fcntl is None:
         return
@@ -118,6 +134,9 @@ def _release_file_lock(fh) -> None:
         _fcntl.flock(fh.fileno(), _fcntl.LOCK_UN)
     except OSError as exc:
         _log.warning(f"[RuntimeQuant] failed to release component lock: {exc}")
+
+
+_acquire_file_lock = acquire_file_lock
 
 
 @contextmanager
@@ -130,11 +149,11 @@ def shared_component_lock(nbx_path: str, component: str):
     lock_path = component_lock_path(nbx_path, component)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with open(lock_path, "a+", encoding="utf-8") as fh:
-        _acquire_file_lock(fh, exclusive=False, nonblocking=False)
+        acquire_file_lock(fh, exclusive=False, nonblocking=False)
         try:
             yield
         finally:
-            _release_file_lock(fh)
+            release_file_lock(fh)
 
 
 @contextmanager
@@ -143,8 +162,8 @@ def exclusive_component_lock_nonblocking(nbx_path: str, component: str):
     lock_path = component_lock_path(nbx_path, component)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with open(lock_path, "a+", encoding="utf-8") as fh:
-        _acquire_file_lock(fh, exclusive=True, nonblocking=True)
+        acquire_file_lock(fh, exclusive=True, nonblocking=True)
         try:
             yield
         finally:
-            _release_file_lock(fh)
+            release_file_lock(fh)

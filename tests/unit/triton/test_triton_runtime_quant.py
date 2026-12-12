@@ -338,3 +338,38 @@ def test_serving_refuses_drop_original_weights_on_triton():
     ex = SimpleNamespace(kv_quant="none", chunked_prefill_tokens=0, speculative="none", quantize_weights="none")
     with pytest.raises(ValueError, match="ZERO FALLBACK"):
         eng._build_serving_executor(lambda *_a, **_kw: ex)
+
+def test_quant_cache_lock_refuses_without_fcntl(tmp_path, monkeypatch):
+    import neurobrix.core.state.quant_cache_layout as qcl
+    import neurobrix.triton.core.runtime.runtime_quant as rq
+
+    monkeypatch.setattr(qcl, "_fcntl", None)
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        with rq._quant_cache_lock(tmp_path / "cache", exclusive=True):
+            pass
+
+
+def test_shard_content_digest_uses_stat_cache_on_warm_load(tmp_path, monkeypatch):
+    from pathlib import Path
+    import neurobrix.triton.core.runtime.runtime_quant as rq
+
+    monkeypatch.setenv("NBX_HOME", str(tmp_path / "nbx_home"))
+    nbx_dir = tmp_path / "model.nbx"
+    weights_dir = nbx_dir / "components" / "transformer" / "weights"
+    weights_dir.mkdir(parents=True)
+    shard = weights_dir / "model-00001-of-00001.safetensors"
+    shard.write_bytes(b"abc123" * 64)
+    index_tensors = {"w": {"shard": shard.name, "shape": [4, 4], "dtype": "float16"}}
+
+    d1 = rq._shard_content_digest(str(nbx_dir), "transformer", index_tensors, {"w"})
+
+    orig_open = Path.open
+
+    def _forbid_shard_open(self, *args, **kwargs):
+        if self == shard:
+            raise AssertionError("warm shard digest should use stat cache without re-reading shard")
+        return orig_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", _forbid_shard_open)
+    d2 = rq._shard_content_digest(str(nbx_dir), "transformer", index_tensors, {"w"})
+    assert d1 == d2

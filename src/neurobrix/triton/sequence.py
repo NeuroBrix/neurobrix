@@ -33,7 +33,7 @@ from neurobrix.triton.prism.memory_budget import DEFERRED_DRAIN_COUNT, deferred_
 from .symbols import SymbolResolver, impossible_extent_context
 from .dtype import TritonDtypeEngine
 from . import replay as _replay
-from neurobrix.triton.core.runtime.runtime_quant import triton_tensor_nbytes, wrap_compiled_op
+from neurobrix.triton.core.runtime.runtime_quant import needs_pretranspose, triton_tensor_nbytes, wrap_compiled_op
 import logging
 _log = logging.getLogger(__name__)
 
@@ -1828,7 +1828,8 @@ class TritonSequence(SequenceSteps):
             # Wrap with AMP dtype rules (alias-canonical — the AMP sets
             # key on canonical names, aten::multiply behaves as mul).
             from neurobrix.kernels.classification import canonical_aten
-            func = wrap_compiled_op(self._dtype_engine, self.use_quantized_weights, canonical_aten(op_type.split("::")[-1] if "::" in op_type else op_type), func, op_uid, op_data)
+            bare = canonical_aten(op_type.split("::")[-1] if "::" in op_type else op_type)
+            func = wrap_compiled_op(self._dtype_engine, self.use_quantized_weights, bare, func, op_uid, op_data)
 
         # The graph's recorded K layout for attention ops travels with the
         # call rather than being re-derived from shapes: at seq_len ==
@@ -2244,7 +2245,7 @@ class TritonSequence(SequenceSteps):
             slot = self._tid_to_slot.get(tensor_id)
             if slot is None:
                 continue
-            if tensor_id in self._pretranspose_weights and (getattr(tensor, "ndim", None) == 2 or hasattr(tensor, "with_pretransposed")):
+            if needs_pretranspose(tensor_id, tensor, self._pretranspose_weights):
                 tensor = self._transposed_view(tensor_id, tensor)
             self._arena[slot] = tensor
             modified.append(slot)
@@ -2797,7 +2798,7 @@ class TritonSequence(SequenceSteps):
             if tensor is not None:
                 # Pre-transpose weights whose aten::t was eliminated.
                 # .t() is a stride-only view (no copy) on Tensor.
-                if tid in self._pretranspose_weights and (getattr(tensor, "ndim", None) == 2 or hasattr(tensor, "with_pretransposed")):
+                if needs_pretranspose(tid, tensor, self._pretranspose_weights):
                     tensor = self._transposed_view(tid, tensor)
                 self._arena[self._tid_to_slot[tid]] = tensor
             elif tid in consumers:
@@ -3319,7 +3320,8 @@ class TritonSequence(SequenceSteps):
                     continue
                 # The whole tensor unless a cap is asked for by name (core/runtime/fingerprint.py, the one door of
                 # both engines): a prefix named the wrong first differing op for Kokoro (2026-09-20)
-                hb = hashed_span(nb := triton_tensor_nbytes(t))
+                nb = triton_tensor_nbytes(t)
+                hb = hashed_span(nb)
                 recs.append({
                     "i": self._fp_idx, "op_uid": op.op_uid,
                     "op_type": op.op_type, "tid": tid,

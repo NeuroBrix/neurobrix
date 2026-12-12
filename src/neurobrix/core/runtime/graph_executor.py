@@ -243,8 +243,13 @@ class GraphExecutor:
     decoded_constants: Optional[Dict[str, Any]] = None
 
     def __init__(
-        self, family: str, vendor: str, arch: str, device: str,
-        dtype: str = "float32", mode: str = "compiled",
+        self,
+        family: str,
+        vendor: str,
+        arch: str,
+        device: str,
+        dtype: str = "float32",
+        mode: str = "compiled",
     ):
         """
         Initialize GraphExecutor.
