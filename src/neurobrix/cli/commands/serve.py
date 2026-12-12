@@ -1,8 +1,8 @@
 """
-neurobrix serve — Start persistent model serving daemon.
+neurobrix serve - Start persistent model serving daemon.
 
 Loads model weights into VRAM once, keeps them warm.
-Runs in background by default — terminal returns immediately after model loads.
+Runs in background by default - terminal returns immediately after model loads.
 
 Usage:
     neurobrix serve --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --hardware v100-32g
@@ -215,7 +215,7 @@ def stop_daemon(quiet: bool = False) -> bool:
         if not quiet:
             if dead is not None:
                 from neurobrix.serving.protocol import LOG_PATH
-                print(f"No daemon is running: the daemon (PID {dead}) ended without its shutdown — it was killed "
+                print(f"No daemon is running: the daemon (PID {dead}) ended without its shutdown - it was killed "
                       f"(a SIGKILL leaves no line in its log; the kernel's out-of-memory killer is the usual sender). "
                       f"Its last lines: {LOG_PATH}")
             else:
@@ -369,9 +369,9 @@ def ensure_serving(
     """Ensure a serving daemon is running with `model_name` (and `mode`/`hardware_id` if explicitly requested).
 
     Returns:
-      * "reused"  — daemon already serves `model_name` (warm reuse, zero reload);
-      * "swapped" — previous daemon cleanly shut down (VRAM unloaded) and new daemon started;
-      * "started" — no daemon was running; new background daemon auto-started.
+      * "reused"  - daemon already serves `model_name` (warm reuse, zero reload);
+      * "swapped" - previous daemon cleanly shut down (VRAM unloaded) and new daemon started;
+      * "started" - no daemon was running; new background daemon auto-started.
     """
     from neurobrix.serving.client import DaemonClient
     from neurobrix.serving.server import ServingDaemon

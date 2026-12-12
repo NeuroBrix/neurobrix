@@ -11,7 +11,7 @@ and ends by itself at TIMEOUT_S. The command never waits for it and it outlives 
 once still gets the answer, shown by the next one. A failed or wrong answer is silence and a debug line, never a guess.
 Nothing at all in a census shadow process, nor in a `serve` child another neurobrix launched (its launcher said it).
 Cache: `<engine home>/update_check.json`, {"checked_at": unix seconds, "latest": {"neurobrix": "x.y.z", ...}}.
-Switch: NEUROBRIX_NO_UPDATE_CHECK=1 — no call, no notice. Under --json no notice either (a machine reads it)."""
+Switch: NEUROBRIX_NO_UPDATE_CHECK=1 - no call, no notice. Under --json no notice either (a machine reads it)."""
 from __future__ import annotations
 
 import json

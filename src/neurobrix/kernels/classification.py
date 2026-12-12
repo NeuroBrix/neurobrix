@@ -112,6 +112,8 @@ for op in _TRITON_OPS:
 # Also classify custom ops
 ATEN_CLASSIFICATION["custom::rms_norm"] = OpExecution.TRITON
 ATEN_CLASSIFICATION["custom::swiglu_fused"] = OpExecution.TRITON
+ATEN_CLASSIFICATION["custom::geglu_fused"] = OpExecution.TRITON
+ATEN_CLASSIFICATION["custom::residual_rms_norm_fused"] = OpExecution.TRITON
 ATEN_CLASSIFICATION["custom::rope_fused"] = OpExecution.TRITON
 ATEN_CLASSIFICATION["custom::mm_epilogue"] = OpExecution.TRITON
 ATEN_CLASSIFICATION["custom::addmm_epilogue"] = OpExecution.TRITON

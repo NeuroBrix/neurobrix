@@ -232,7 +232,8 @@ def _load_weights_triton(self, nbx_path, component, shard_map, only=None):
     loaded = load_triton_weights_entry(
         _qw, self.host_held, getattr(self, "_dag", None), _mid, self._consumed_in_loader_space,
         nbx_path, component, device_idx, compute_dtype, shard_map, only, _only, _krsc,
-        held_component_weights, load_component_weights, join_weights)
+        held_component_weights, load_component_weights, join_weights,
+        drop_original_weights=bool(getattr(self, "drop_original_weights", False)))
     if only is None and self.host_held is None:
         # the loader measures itself (S2): the bytes it landed and the time, written into a generated profile
         _nbx_device.synchronize()

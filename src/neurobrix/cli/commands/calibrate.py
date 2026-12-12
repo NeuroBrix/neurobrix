@@ -1,7 +1,7 @@
-"""`neurobrix calibrate` — measure a model's precision calibration record.
+"""`neurobrix calibrate` - measure a model's precision calibration record.
 
 One request on the conservative reference path (every matmul stored fp32
-on fp16 hardware — the engine's default for an uncalibrated component) with
+on fp16 hardware - the engine's default for an uncalibrated component) with
 the DtypeEngine's per-op magnitude census installed; at the end, one record
 per component (core/dtype/calibration.py) in the engine store, from which
 every later run derives its fp32 islands for the compute dtype at hand.
@@ -31,7 +31,7 @@ _FILE_FIELDS = ("audio", "input_image", "input_video", "reference_audio", "refer
 
 @contextlib.contextmanager
 def _arm(flag: str):
-    """`NBX_ACTIVATIONS_FP16_SAFE` set to `flag` for the run inside, the process environment restored after it — on
+    """`NBX_ACTIVATIONS_FP16_SAFE` set to `flag` for the run inside, the process environment restored after it - on
     success and on error. The command used to set it and restore nothing on its main path: every later plan of the same
     process (a daemon, a test suite) read a forced conservative contract (2026-10-18)."""
     from neurobrix.core.runtime.precision_contract import FLAG_ENV
@@ -47,7 +47,7 @@ def _arm(flag: str):
 
 
 def _identity_of(model: str):
-    """(family, manifest model_name) of a cached model — the record key is the
+    """(family, manifest model_name) of a cached model - the record key is the
     manifest's name, never the directory name (hub-slug installs differ)."""
     from neurobrix.cli.commands.run import find_model
     from neurobrix.nbx import NBXContainer
@@ -102,7 +102,7 @@ def cmd_calibrate(args) -> int:
     from neurobrix.cli.utils import resolve_model_arg
     model_entry = resolve_model_arg(args.model)     # the one name -> its cache entry (nbx/names.py)
     if DaemonClient.is_running():
-        print("ERROR: a serving daemon is running — the census must run in this process. "
+        print("ERROR: a serving daemon is running - the census must run in this process. "
               "Stop it first (neurobrix stop).")
         return 2
     if (engine := _engine_of(args)) is None:    # the engine the census runs on, and the one its record names
@@ -121,7 +121,7 @@ def cmd_calibrate(args) -> int:
         args.output = resolve_output_path(args.output, model_entry, family, getattr(args, "mode", None))
 
     print("=" * 70)
-    print(f"NeuroBrix Calibrate — precision census on the {policy['reference']} path, {engine} engine")
+    print(f"NeuroBrix Calibrate - precision census on the {policy['reference']} path, {engine} engine")
     print(f"   stimulus: {stimulus}")
     print("=" * 70)
     session = cal.begin_calibration()
@@ -141,7 +141,7 @@ def cmd_calibrate(args) -> int:
     written = []
     for component, census in session.items():
         if census.dag is None:
-            print(f"[calibrate] {component}: census never bound to a graph — skipped")
+            print(f"[calibrate] {component}: census never bound to a graph - skipped")
             continue
         record = cal.CalibrationRecord.build(
             model_name, component, census.dag, census.finalize(),
@@ -156,7 +156,7 @@ def cmd_calibrate(args) -> int:
               f"non-finite value on the reference → {path}")
         written.append(path)
     if not written:
-        print("[calibrate] no component was measured — nothing written")
+        print("[calibrate] no component was measured - nothing written")
         return 0
     reps = int(getattr(args, "time_arms", 0) or 0)
     if reps:
@@ -170,7 +170,7 @@ def _time_arms(args, model_name: str, family: str, record_paths: list, reps: int
     calibrated arm is byte-identical and not faster, the record says so for
     this hardware profile (`prefer[arch] = "conservative"`) and the resolver
     keeps the conservative path there: a record that changes nothing must
-    not cost (D-PRECISION-LEVER-NOOP-COST — real-esrgan x4/x8, parakeet).
+    not cost (D-PRECISION-LEVER-NOOP-COST - real-esrgan x4/x8, parakeet).
     A calibrated arm whose output differs is never demoted here: that is a
     precision question, judged by the family gate, not a timing one."""
     import io
@@ -182,7 +182,7 @@ def _time_arms(args, model_name: str, family: str, record_paths: list, reps: int
     except (ImportError, RuntimeError, OSError):
         arch = None
     if not arch:
-        print("[calibrate] --time-arms: no hardware profile fingerprint — arms not timed")
+        print("[calibrate] --time-arms: no hardware profile fingerprint - arms not timed")
         return
     base_out = Path(args.output)
     results = {}
@@ -212,7 +212,7 @@ def _time_arms(args, model_name: str, family: str, record_paths: list, reps: int
                 if rc or not m:
                     tail = [ln.strip() for ln in text.splitlines() if ln.strip()]
                     detail = f" ({tail[-1]})" if tail else ""
-                    print(f"[calibrate] --time-arms: the {arm} arm failed ({rc}){detail} — arms not timed")
+                    print(f"[calibrate] --time-arms: the {arm} arm failed ({rc}){detail} - arms not timed")
                     return
                 t = float(m[-1])
                 best = t if best is None else min(best, t)

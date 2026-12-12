@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write docs/reference/cli.md from the `neurobrix` argument parser — the CLI reference is generated, never hand-kept.
+"""Write docs/reference/cli.md from the `neurobrix` argument parser - the CLI reference is generated, never hand-kept.
 
 Every subcommand (the developer ones that `--help` hides included, marked as such), every nested action
 (`autotune certify`, ...), every flag with its value, its default and its help, the description and the epilog
@@ -55,7 +55,7 @@ def _default(action: argparse.Action) -> str:
         return "required"
     d = action.default
     if d is None or d is argparse.SUPPRESS:
-        return "—"
+        return "-"
     if isinstance(action, (argparse._StoreTrueAction, argparse._StoreFalseAction)):
         return "off"
     if isinstance(action, argparse._CountAction):
@@ -127,7 +127,7 @@ def render_here() -> str:
     parser = create_parser(show_dev=True)
     sub = _subparsers(parser)
     if sub is None or not sub.choices:
-        raise SystemExit("cli_reference: the neurobrix parser has no subcommands — nothing to document")
+        raise SystemExit("cli_reference: the neurobrix parser has no subcommands - nothing to document")
     helps = {a.dest: a.help for a in sub._choices_actions}
     user = [n for n in sub.choices if n not in DEV_COMMANDS]
     dev = [n for n in sub.choices if n in DEV_COMMANDS]
@@ -142,7 +142,7 @@ def render_here() -> str:
         "commands are used, family by family, is in [CLI usage](../cli_usage.md); serving, chat and the HTTP API "
         "in [Serving and chat](../serving.md).",
         "",
-        "A default of `—` means the value comes from elsewhere: the model's container, its family's defaults, "
+        "A default of `-` means the value comes from elsewhere: the model's container, its family's defaults, "
         "the hardware profile, or the command's own behaviour described in the flag's text.",
         "",
         "## Commands",
