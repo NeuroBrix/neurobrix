@@ -681,7 +681,7 @@ def _save_triton_nonquant_cache(root: Path, dense_weights: Dict[str, Any]) -> No
         dt = parse_dtype(t.dtype)
         meta[k] = dt.name
         t_cpu = t.to("cpu")
-        arrays[k] = t_cpu.view(DType.uint16).numpy() if dt == DType.bfloat16 else t_cpu.numpy()
+        arrays[k] = t_cpu.view(DType.int16).numpy() if dt == DType.bfloat16 else t_cpu.numpy()
     if not meta:
         return
     root.mkdir(parents=True, exist_ok=True)
