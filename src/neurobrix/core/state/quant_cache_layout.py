@@ -142,7 +142,6 @@ def release_file_lock(fh) -> None:
         _log.warning(f"[RuntimeQuant] failed to release component lock: {exc}")
 
 
-
 @contextmanager
 def shared_component_lock(nbx_path: str, component: str):
     """Hold a shared `flock` while reading extracted shards when `nbx_path` is a directory."""
