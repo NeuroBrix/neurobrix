@@ -430,14 +430,10 @@ class CompiledSequence(SequenceSteps):
         graph_dtype = _cfg_parse_dtype(graph_dtype_str) if graph_dtype_str else None
 
         # 100% Autonomous op resolution - no sequential_dispatcher dependency
-        self.op_resolver = CompiledOpResolver(device, dtype, graph_dtype=graph_dtype,
-                                              amp_enabled=amp_enabled,
-                                              use_triton=use_triton,
-                                              activations_fp16_safe=activations_fp16_safe,
-                                              fp32_op_uids=fp32_op_uids,
-                                              narrow_op_uids=narrow_op_uids,
-                                              hardware=hardware,
-                                              attention_budget=attention_budget)
+        self.op_resolver = CompiledOpResolver(
+            device, dtype, graph_dtype=graph_dtype, amp_enabled=amp_enabled, use_triton=use_triton,
+            activations_fp16_safe=activations_fp16_safe, fp32_op_uids=fp32_op_uids,
+            narrow_op_uids=narrow_op_uids, hardware=hardware, attention_budget=attention_budget)
 
         # The device allocator's retention (`memory.compiled_allocator_retention` of its vendor file): a tensor of at
         # least this many bytes holds a heap of its own that the allocator keeps cached once freed and reuses only for
@@ -647,20 +643,8 @@ class CompiledSequence(SequenceSteps):
         self._apply_cse_plan(tensors, execution_order)
 
         # Phase -0.35: PyTorch Kernel Fusion Store (SwiGLU, GeGLU, residual+RMSNorm)
-        from neurobrix.pytorch.kernels.ops.fusion_store_torch import apply_pytorch_fusion_store
-        _fp32_uids = frozenset(getattr(self.op_resolver.dtype_engine, "fp32_op_uids", ()) or ())
-        _f_counts = apply_pytorch_fusion_store(
-            self.dag,
-            tensors,
-            ops_metadata,
-            execution_order,
-            set(self.dag.get("output_tensor_ids") or ()),
-            fp32_op_uids=_fp32_uids,
-            excluded_op_uids=frozenset(self._op_uid_interceptors),
-            excluded_op_types=frozenset(self._op_interceptors),
-        )
-        if any(_f_counts.values()):
-            _log.debug(f"[FusionStore:pytorch] {_f_counts}")
+        from neurobrix.pytorch.kernels.ops.fusion_store_torch import apply_sequence_fusion_store
+        apply_sequence_fusion_store(self.dag, tensors, ops_metadata, execution_order, self.op_resolver.dtype_engine.fp32_op_uids, self._op_uid_interceptors, self._op_interceptors)
 
         # Phase -0.25: (retired) Windowing symbolization — pad→view num_blocks
         # = ceil(seq/W) — is now emitted at build time, so the graph

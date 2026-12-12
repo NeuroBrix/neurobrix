@@ -303,17 +303,9 @@ class CompiledOpResolver:
             return self._make_scatter_ops(op_name)
         if op_name == "custom::rms_norm" or op_name == "rms_norm":
             return self._make_rms_norm(attrs)
-        if op_name == "custom::swiglu" or op_name == "swiglu":
-            from neurobrix.pytorch.kernels.ops.fusion_store_torch import fused_swiglu
-            return fused_swiglu
-        if op_name == "custom::geglu" or op_name == "geglu":
-            from neurobrix.pytorch.kernels.ops.fusion_store_torch import fused_geglu
-            approx = attrs.get("approximate", "none")
-            return lambda gate, up, _a=approx: fused_geglu(gate, up, approximate=_a)
-        if op_name == "custom::residual_rms_norm" or op_name == "residual_rms_norm":
-            from neurobrix.pytorch.kernels.ops.fusion_store_torch import fused_residual_rms_norm
-            eps = float(attrs.get("epsilon", attrs.get("kwargs", {}).get("epsilon", 1e-6)))
-            return lambda x, residual, weight, _e=eps: fused_residual_rms_norm(x, residual, weight, _e)
+        if op_name in ("custom::swiglu", "swiglu", "custom::geglu", "geglu", "custom::residual_rms_norm", "residual_rms_norm"):
+            from neurobrix.pytorch.kernels.ops.fusion_store_torch import resolve_fused_op
+            return resolve_fused_op(op_name, attrs)
         if op_name == "custom::gated_delta_rule" or op_name == "gated_delta_rule":
             return self._make_gated_delta_rule(attrs)
         if "scaled_dot_product" in op_name and "attention" in op_name:

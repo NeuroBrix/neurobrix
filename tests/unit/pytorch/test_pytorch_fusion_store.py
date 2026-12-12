@@ -368,3 +368,119 @@ def test_fusion_store_respects_interceptors_and_intervening_mutation():
         d_mut, d_mut["tensors"], d_mut["ops"], d_mut["execution_order"], {"y"},
     )
     assert c_mut["swiglu"] == 0
+
+
+def test_compiled_sequence_fusion_wiring_guards():
+    # 1. fp32_op_uids passed to CompiledSequence must block SwiGLU fusion
+    swiglu_dag = _make_base_dag(
+        ops={
+            "op_silu": {
+                "op_type": "aten::silu",
+                "input_tensor_ids": ["g"],
+                "output_tensor_ids": ["s"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "g"}]},
+            },
+            "op_mul": {
+                "op_type": "aten::mul",
+                "input_tensor_ids": ["s", "u"],
+                "output_tensor_ids": ["y"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "s"}, {"type": "tensor", "tensor_id": "u"}]},
+            },
+        },
+        execution_order=["op_silu", "op_mul"],
+        tensors={
+            "g": {"shape": [2, 4], "dtype": "float32", "is_input": True},
+            "u": {"shape": [2, 4], "dtype": "float32", "is_input": True},
+            "s": {"shape": [2, 4], "dtype": "float32"},
+            "y": {"shape": [2, 4], "dtype": "float32", "is_output": True},
+        },
+        input_ids=["g", "u"],
+        output_ids=["y"],
+    )
+    seq_default = CompiledSequence(copy.deepcopy(swiglu_dag), torch.device("cpu"), torch.float32, amp_enabled=False)
+    seq_default.compile()
+    assert [op.op_type for op in seq_default._ops] == ["custom::swiglu"]
+
+    seq_fp32 = CompiledSequence(
+        copy.deepcopy(swiglu_dag), torch.device("cpu"), torch.float32,
+        amp_enabled=False, fp32_op_uids={"op_silu"},
+    )
+    seq_fp32.compile()
+    assert [op.op_type for op in seq_fp32._ops] == ["aten::silu", "aten::mul"]
+
+    # 2. register_op_uid_interceptor and register_op_interceptor must block residual_rms_norm fusion
+    res_dag = _make_base_dag(
+        ops={
+            "op_add": {
+                "op_type": "aten::add",
+                "input_tensor_ids": ["x", "res"],
+                "output_tensor_ids": ["sum"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "x"}, {"type": "tensor", "tensor_id": "res"}]},
+            },
+            "op_norm": {
+                "op_type": "custom::rms_norm",
+                "input_tensor_ids": ["sum", "param::w"],
+                "output_tensor_ids": ["y"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "sum"}, {"type": "tensor", "tensor_id": "param::w"}], "epsilon": 1e-6},
+            },
+        },
+        execution_order=["op_add", "op_norm"],
+        tensors={
+            "x": {"shape": [2, 4], "dtype": "float32", "is_input": True},
+            "res": {"shape": [2, 4], "dtype": "float32", "is_input": True},
+            "param::w": {"shape": [4], "dtype": "float32", "is_weight": True},
+            "sum": {"shape": [2, 4], "dtype": "float32"},
+            "y": {"shape": [2, 4], "dtype": "float32", "is_output": True},
+        },
+        input_ids=["x", "res"],
+        output_ids=["y"],
+    )
+    seq_res_default = CompiledSequence(copy.deepcopy(res_dag), torch.device("cpu"), torch.float32, amp_enabled=False)
+    seq_res_default.compile()
+    assert [op.op_type for op in seq_res_default._ops] == ["custom::residual_rms_norm"]
+
+    seq_uid_int = CompiledSequence(copy.deepcopy(res_dag), torch.device("cpu"), torch.float32, amp_enabled=False)
+    seq_uid_int.register_op_uid_interceptor("op_add", lambda x, y: x + y)
+    seq_uid_int.compile()
+    assert [op.op_type for op in seq_uid_int._ops] == ["aten::add", "custom::rms_norm"]
+
+    seq_type_int = CompiledSequence(copy.deepcopy(res_dag), torch.device("cpu"), torch.float32, amp_enabled=False)
+    seq_type_int.register_op_interceptor("aten::add", lambda x, y: x + y)
+    seq_type_int.compile()
+    assert [op.op_type for op in seq_type_int._ops] == ["aten::add", "custom::rms_norm"]
+
+
+def test_norm_cast_excluded_op_types():
+    dag = _make_base_dag(
+        ops={
+            "op_cast": {
+                "op_type": "aten::_to_copy",
+                "input_tensor_ids": ["x"],
+                "output_tensor_ids": ["x_fp32"],
+                "attributes": {
+                    "args": [{"type": "tensor", "tensor_id": "x"}],
+                    "kwargs": {"dtype": {"type": "dtype", "value": "torch.float32"}},
+                },
+            },
+            "op_norm": {
+                "op_type": "custom::rms_norm",
+                "input_tensor_ids": ["x_fp32", "param::w"],
+                "output_tensor_ids": ["y"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "x_fp32"}, {"type": "tensor", "tensor_id": "param::w"}], "epsilon": 1e-6},
+            },
+        },
+        execution_order=["op_cast", "op_norm"],
+        tensors={
+            "x": {"shape": [2, 4], "dtype": "float16", "is_input": True},
+            "param::w": {"shape": [4], "dtype": "float16", "is_weight": True},
+            "x_fp32": {"shape": [2, 4], "dtype": "float32"},
+            "y": {"shape": [2, 4], "dtype": "float16", "is_output": True},
+        },
+        input_ids=["x"],
+        output_ids=["y"],
+    )
+    counts = apply_pytorch_fusion_store(
+        dag, dag["tensors"], dag["ops"], dag["execution_order"], {"y"},
+        excluded_op_types=frozenset({"aten::_to_copy"}),
+    )
+    assert counts["norm_cast"] == 0
