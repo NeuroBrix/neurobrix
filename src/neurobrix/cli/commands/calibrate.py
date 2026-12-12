@@ -91,6 +91,15 @@ def _engine_of(args):
     return choose_engine(args, _run_log)
 
 
+def _in_process(args):
+    """The reference run's arguments with --ephemeral forced: the census lives in THIS process, and `run` without
+    --ephemeral hands the request to a serving daemon (auto-started when none runs), which would spend a whole
+    reference run and measure nothing."""
+    own = copy.copy(args)
+    own.ephemeral = True
+    return own
+
+
 def cmd_calibrate(args) -> int:
     from neurobrix.core.dtype import calibration as cal
     from neurobrix.core.config.loader import get_precision_calibration_policy
@@ -129,7 +138,7 @@ def cmd_calibrate(args) -> int:
         from neurobrix.cli.commands.run import cmd_run
         with _arm("0"):
             try:
-                rc = cmd_run(copy.copy(args))
+                rc = cmd_run(_in_process(args))
             except SystemExit as e:          # the run command ends some families with an exit
                 rc = int(e.code or 0)
     finally:
