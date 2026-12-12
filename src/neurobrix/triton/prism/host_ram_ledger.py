@@ -204,17 +204,15 @@ def _disk_stream_saved_mb(container, comp_name: str, disk_stream_tensors: Option
         return 0.0
     import json as _json
     from pathlib import Path as _P
+    from neurobrix.triton.prism.disk_stream_plan import effective_key_sizes
     wi = _P(base) / "components" / comp_name / "weights_index.json"
     if not wi.is_file():
         return 0.0
     tensors = _json.loads(wi.read_text(encoding="utf-8")).get("tensors") or {}
-    saved = 0
-    for key, spec in streamed.items():
-        full_sz = int((tensors.get(key) or {}).get("size_bytes") or 0)
-        cap = int(spec["chunk_bytes"]) if isinstance(spec, Mapping) else int(spec)
-        if full_sz > cap:
-            saved += full_sz - cap
-    return saved / (1024 * 1024)
+    full_map = {comp_name: {k: int((tensors.get(k) or {}).get("size_bytes") or 0) for k in streamed}}
+    eff_map = effective_key_sizes(full_map, disk_stream_tensors)
+    saved = sum(full_map[comp_name].values()) - sum(eff_map[comp_name].values())
+    return max(0, saved) / (1024 * 1024)
 
 
 def solver_host_ram_ledger(

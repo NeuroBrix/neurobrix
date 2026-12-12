@@ -959,7 +959,7 @@
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._solve_at_rung": [
-    568,
+    573,
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._spatial_component_tiling": [
@@ -975,11 +975,11 @@
     5
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._try_layer_streaming_against": [
-    260,
+    261,
     3
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._try_layer_streaming_against._cut": [
-    132,
+    133,
     5
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._try_op_level_tiling": [

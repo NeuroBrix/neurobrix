@@ -60,8 +60,6 @@ def _add_run_engine_and_context_flags(p):
                    help='Maximum number of tokens to generate (LLM only)')
     p.add_argument('--max-context', type=int, default=None, dest='max_context',
                    help='Cap the serving KV cache context window in tokens (e.g. 4096)')
-    p.add_argument('--ssd-stream-budget-mb', type=int, default=0, dest='ssd_stream_budget_mb',
-                   help='Maximum host RAM chunk budget (MB) for SSD mmap streaming of oversized non-block weights (0 = off)')
     from neurobrix.cli.slow_consent import add_accept_slow_argument
     add_accept_slow_argument(p)
 
@@ -73,8 +71,7 @@ def _add_serve_tuning_flags(serve_parser):
                                    '-1 = stay resident until --timeout/stop)')
     serve_parser.add_argument('--max-context', type=int, default=None, dest='max_context',
                               help='Cap the serving KV cache context window in tokens (e.g. 4096; clamped to model max_position_embeddings)')
-    serve_parser.add_argument('--ssd-stream-budget-mb', type=int, default=0, dest='ssd_stream_budget_mb',
-                   help='Maximum host RAM chunk budget (MB) for SSD mmap streaming of oversized non-block weights (0 = off)')
+    _add_ssd_stream_budget_flag(serve_parser)
     from neurobrix.cli.slow_consent import add_accept_slow_argument
     add_accept_slow_argument(serve_parser)
 
@@ -91,10 +88,22 @@ def _add_chat_serving_flags(chat_parser):
                              help='Max tokens per response (default: from model config)')
     chat_parser.add_argument('--max-context', type=int, default=None, dest='max_context',
                              help='Cap the serving KV cache context window when auto-starting or swapping the daemon (e.g. 4096)')
-    chat_parser.add_argument('--ssd-stream-budget-mb', type=int, default=0, dest='ssd_stream_budget_mb',
-                   help='Maximum host RAM chunk budget (MB) for SSD mmap streaming of oversized non-block weights (0 = off)')
+    _add_ssd_stream_budget_flag(chat_parser)
     from neurobrix.cli.slow_consent import add_accept_slow_argument
     add_accept_slow_argument(chat_parser)
+
+
+def _add_ssd_stream_budget_flag(p):
+    p.add_argument("--ssd-stream-budget-mb", type=int, default=0, dest="ssd_stream_budget_mb",
+                   help="Chunk buffer budget in MB for disk-backed tensor streaming (0 = off)")
+
+
+def _add_chat_mode_flags(p):
+    chat_group = p.add_mutually_exclusive_group()
+    chat_group.add_argument("--chat", action="store_true", default=None, dest="chat_mode",
+                            help="Force chat template formatting")
+    chat_group.add_argument("--no-chat", action="store_false", dest="chat_mode",
+                            help="Force raw text completion")
 
 
 def _add_run_arguments(p):
@@ -103,6 +112,7 @@ def _add_run_arguments(p):
     p.add_argument('--hardware', default=None, help='Hardware profile ID (e.g., "v100-32g"). Auto-detected if omitted.')
     p.add_argument('--explain-plan', action='store_true', dest='explain_plan',
                    help='Print the placement plan — the strategy, why it won and what it beat, every component with its device and memory — then exit without loading anything')
+    _add_ssd_stream_budget_flag(p)
     p.add_argument('--json', action='store_true', help='with --explain-plan: the plan as one JSON record on stdout')
     p.add_argument('--prompt', default=None, help='Text prompt for generation')
     p.add_argument('--audio', default=None, help='Input audio file path (for speech-to-text models)')
@@ -168,11 +178,7 @@ def _add_run_arguments(p):
                             help='Execution mode. Required for multimodal (text|image). '
                                  'Auto-deduced for other families from inputs provided.')
 
-    chat_group = p.add_mutually_exclusive_group()
-    chat_group.add_argument('--chat', action='store_true', default=None, dest='chat_mode',
-                            help='Force chat template formatting')
-    chat_group.add_argument('--no-chat', action='store_false', dest='chat_mode',
-                            help='Force raw text completion')
+    _add_chat_mode_flags(p)
 
 
 #: Developer commands: listed by `neurobrix --help -v`, hidden from the user's `--help` (they still run).
@@ -283,6 +289,7 @@ def _add_plan_subparser(subparsers):
     p.add_argument('--audio', default=None, help='Optional input audio path')
     p.add_argument('--no-resolution-binning', action='store_true', dest='no_resolution_binning',
                    help='Disable vendor resolution binning when sizing')
+    _add_ssd_stream_budget_flag(p)
     p.add_argument('--json', action='store_true',
                    help='Emit one neurobrix.plan/1 JSON record on stdout; diagnostics on stderr')
 

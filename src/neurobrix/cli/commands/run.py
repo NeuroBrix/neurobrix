@@ -797,13 +797,19 @@ def _say_the_plan(args, planned: dict) -> int:
 
 
 def _solve(container, hw_profile, input_config, execution_mode: str, replan: bool, context,
-           ssd_stream_budget_mb: int = 0):
+           *, ssd_stream_budget_mb: int = 0):
     """(plan, input config): a serving session's plan at `context` (the prism's `solve_served`), else the request's."""
-    kw = {"ssd_stream_budget_mb": int(ssd_stream_budget_mb)} if int(ssd_stream_budget_mb or 0) > 0 else {}
+    import inspect
+    budget = int(ssd_stream_budget_mb or 0)
+    kw = {"ssd_stream_budget_mb": budget} if budget > 0 else {}
     if context is not None:
         solve_served = _branch_door.names("prism", "served_prefill", "solve_served")[0]
+        if budget > 0 and "ssd_stream_budget_mb" not in inspect.signature(solve_served).parameters:
+            raise RuntimeError(f"--ssd-stream-budget-mb is not supported by the {execution_mode!r} branch solver")
         return solve_served(container, hw_profile, input_config, mode=execution_mode, replan=replan, **kw)
     PrismSolver = _branch_door.names("prism", "", "PrismSolver")[0]
+    if budget > 0 and "ssd_stream_budget_mb" not in inspect.signature(PrismSolver.__init__).parameters:
+        raise RuntimeError(f"--ssd-stream-budget-mb is not supported by the {execution_mode!r} branch solver")
     return PrismSolver(**kw).solve_smart(container, hw_profile, input_config, mode=execution_mode,
                                          replan=replan), input_config
 
@@ -864,7 +870,7 @@ def plan_container(
     input_config = request_input_config(args, manifest, family, cache_path)
 
     ssd_budget = int(getattr(args, "ssd_stream_budget_mb", 0) or 0)
-    execution_plan, input_config = _solve(container, hw_profile, input_config, execution_mode, replan, context, ssd_budget)
+    execution_plan, input_config = _solve(container, hw_profile, input_config, execution_mode, replan, context, ssd_stream_budget_mb=ssd_budget)
     if check_execution_door and getattr(execution_plan, "execution_door", None):
         raise RuntimeError(execution_plan.execution_door)
     return {

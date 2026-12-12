@@ -312,7 +312,6 @@ def test_end_to_end_plan_context_layer_streaming_and_session_embed(tmp_path: Pat
 def test_cli_ssd_stream_budget_flag_defaults_zero():
     from neurobrix.cli import create_parser
     parser = create_parser()
-    args_run = parser.parse_args(["run", "--model", "m", "--triton"])
-    assert args_run.ssd_stream_budget_mb == 0
-    args_set = parser.parse_args(["run", "--model", "m", "--triton", "--ssd-stream-budget-mb", "128"])
-    assert args_set.ssd_stream_budget_mb == 128
+    for sub in (["run", "--model", "m"], ["serve", "--model", "m"], ["chat"], ["plan", "m"]):
+        assert parser.parse_args(sub).ssd_stream_budget_mb == 0
+        assert parser.parse_args([*sub, "--ssd-stream-budget-mb", "128"]).ssd_stream_budget_mb == 128
