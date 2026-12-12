@@ -44,6 +44,7 @@ from neurobrix.triton.prism import owed_facts as OF
 from neurobrix.triton.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
 from neurobrix.triton.prism import load_ceiling
 from neurobrix.triton.prism import slow_plan as SP
+from neurobrix.triton.prism.disk_stream_plan import resolve_flow_read_budget, validate_ssd_stream_budget_mb
 from neurobrix.triton.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
 from nbxtensor.memory import host_memory_state as memory_state
 from neurobrix.triton.prism.memory_budget import (DeviceReading, budget_mb as _budget_mb, tile_rung_mb as _tile_rung_mb,
@@ -546,6 +547,7 @@ class ExecutionPlan:
     # weight bytes, "pinned": the indices meant page-locked within the pinned-memory cap, "pinned_bytes"}; the rest of a
     # host-held component's pieces stays pageable. Priced as steady host bytes (`host_footprint`). Empty: none held.
     layer_stream_host_held: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    disk_stream_tensors: Dict[str, Dict[str, int]] = field(default_factory=dict)
     # Op-level tiling — per-component plan emitted when a single op's
     # output+workspace exceeds the assigned GPU's safe VRAM budget. Picked
     # up by RuntimeExecutor to wire op_uid interceptors on the component's
@@ -926,14 +928,13 @@ class PrismSolver:
     - Automatic strategy selection with fallbacks
     """
 
-    def __init__(self, overhead_factor: float = 0.05):
-        prism_defaults = get_prism_defaults()
+    def __init__(self, overhead_factor: float = 0.05, *, ssd_stream_budget_mb: int = 0):
         # `safety_margin` (0.95, config/system.yml) multiplied every device's capacity before the budget law and
         # its reserves — a coefficient hedging what the measured reserve (`_margin_mb`, the runtime's own context in
         # `memory_budget.budget_mb`) already hedges, 909 MB of Apple silicon's pool and 819 MB of a V100-16GB taken from
         # every plan (Apple silicon, 2026-10-25 18:10: 17 277 where the device declares 18 186). The budget is the pool's
         # declared figure less MEASURED facts (the owner, 15:16); the coefficient is gone.
-        self.overhead_factor = overhead_factor
+        self.overhead_factor, self.ssd_stream_budget_mb, self.oom_reserve_mb = overhead_factor, validate_ssd_stream_budget_mb(ssd_stream_budget_mb), get_prism_defaults()["oom_reserve_mb"]
         # Driver/library overhead reserve. Value + empirical derivation:
         # PRISM_DEFAULTS["oom_reserve_mb"] (config/system.py). Where it is READ today (2026-09-24):
         # the single-GPU KV-cache budget in the post-scoring check, and `_margin_mb` (the margin a
@@ -941,14 +942,9 @@ class PrismSolver:
         # _place_component — no longer subtract it: they hold a plan against the rung
         # (`_effective_capacity_mb`) under the 2026-09-21 memory law. No literal default here —
         # config/system.py is the single source (a missing key is a config regression and must crash).
-        self.oom_reserve_mb = prism_defaults["oom_reserve_mb"]
         #: Strategies whose host side overshot the free memory at the current rung (reset per solve).
-        self._host_declined: set = set()
-        #: MB the Triton loader's copies in flight hold of a unified pool, read from the container a solve plans
-        #: (`_solve_at_rung`); None outside a solve — `_rung_part_mb` refuses to read it then.
-        self._load_copies_mb: Optional[float] = None
-        #: Per-component runtime dtype map populated by `_resolve_component_dtypes` during `solve()`.
-        self._component_dtypes: Dict[str, str] = {}
+        #: `_host_declined` (reset per solve), `_load_copies_mb` (unified pool copies in flight), `_component_dtypes`.
+        self._host_declined, self._load_copies_mb, self._component_dtypes = set(), None, {}
         #: THE SPREAD OF THE DEVICE READING, measured, at a FIXED point in a
         #: FIXED computation — the same op of the same request, refused three
         #: times, and what the driver said free each time:
@@ -7755,7 +7751,7 @@ class PrismSolver:
         "_tiling_declined_by_rung", "_arena_declined", "_tiling_rung_figure", "_input_config",
         "_output_elements", "_op_tiling_declined", "_op_tiling_plans", "_op_tiling_from_rung", "_op_tiling_priced",
         "_layer_stream_partitions", "_layer_stream_cut_graphs", "_layer_stream_graphs", "_layer_stream_moe",
-        "_layer_stream_tilings", "_layer_stream_window_bytes", "_layer_stream_kv_reserve_bytes",
+        "_layer_stream_tilings", "_layer_stream_window_bytes", "_layer_stream_kv_reserve_bytes", "_layer_stream_disk_tensors",
         "_layer_stream_constant_bytes", "_lifecycle_transient", "_request_sizing",
         "_unified_rung_cap_mb", "_layer_stream_orders", "_layer_stream_cost",
     )
@@ -9018,9 +9014,6 @@ class PrismSolver:
                 return _no(
                     f"{_unsized} must be streamed and their weights index gives no sizes: the weights "
                     f"their flow reads by name, held beside the pieces, cannot be reserved")
-            flow_read_bytes = sum(int(size) for name in _read
-                                  for key, size in sizes_by_comp[name].items()
-                                  if not is_block_key(key))
             # The base's flow-read weights are themselves ONE arena per streamed component, held
             # beside every piece: over the device's largest allocation, no cut of the blocks helps.
             if _cap_mb is not None:
@@ -9063,7 +9056,10 @@ class PrismSolver:
                         "rather than sizing it at an invented one")
                 kv_bytes, kv_in_window = self._kv_reserve_beside(container, sorted_comps, streamed,
                                                                  resident_beside, cost)
-            segment_budget = budget_bytes - resident_beside - constant_bytes - flow_read_bytes - kv_bytes
+            _avail_flow = budget_bytes - resident_beside - constant_bytes - kv_bytes
+            flow_read_bytes, self._layer_stream_disk_tensors, segment_budget = resolve_flow_read_budget(
+                _read, sizes_by_comp, is_block_key, _avail_flow, ssd_stream_budget_mb=self.ssd_stream_budget_mb
+            )
             if segment_budget <= 0:
                 return _no(
                     f"no room for a single segment: the usable {budget_bytes / _mb:.0f} MB of the "
@@ -9493,11 +9489,13 @@ class PrismSolver:
         free). The user is told which strategy was chosen and why, so a slow
         run is a decision they can see rather than a surprise.
         """
-        allocations: Dict[str, Tuple[str, Dict[str, str]]] = {
-            comp_name: ("cpu", {sh: "cpu" for sh in shard_sizes.get(comp_name, {})})
-            for comp_name, _mem in sorted_comps
-        }
-        if not self._host_ram_ledger(allocations, dict(sorted_comps), devices, profile, container, strategy="cpu_streaming", single_component_only=True).fits:
+        allocations: Dict[str, Tuple[str, Dict[str, str]]] = {comp_name: ("cpu", {sh: "cpu" for sh in shard_sizes.get(comp_name, {})}) for comp_name, _mem in sorted_comps}
+        fits = self._host_ram_ledger(allocations, dict(sorted_comps), devices, profile, container, strategy="cpu_streaming", single_component_only=True).fits
+        self._ssd_disk_stream_fallback = False
+        if not fits and self.ssd_stream_budget_mb > 0:
+            from neurobrix.triton.strategies.disk_tensor_stream import disk_stream_supported
+            self._ssd_disk_stream_fallback = disk_stream_supported()
+        if not fits and not self._ssd_disk_stream_fallback:
             return None
         if not self._size_host_placement_on_device("cpu_streaming", sorted_comps, devices, container, profile):
             return None

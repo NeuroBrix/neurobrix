@@ -817,3 +817,15 @@ class LayerStreamingStrategy(TritonStrategy):
                        inputs: Dict[str, Any]) -> Dict[str, Any]:
         return self.transfer_dict(inputs, self.context.get_device(component_name))
 
+
+    def run_disk_stream_tensors(self, inputs: Dict[str, Any], shard_maps=None) -> Dict[str, Any]:
+        """Execute `plan.disk_stream_tensors` when non-empty; leaves default path untouched when empty."""
+        specs = getattr(self.context, "disk_stream_tensors", None) or ()
+        if not specs:
+            return {}
+        import mmap
+        from neurobrix.triton.mapped_pages import ShardMaps
+        from neurobrix.triton.strategies.disk_tensor_stream import execute_disk_stream_tensors
+
+        maps = ShardMaps(access=mmap.ACCESS_READ, no_cache=True) if shard_maps is None else shard_maps
+        return execute_disk_stream_tensors(maps, specs, inputs)
