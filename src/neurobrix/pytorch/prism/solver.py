@@ -7564,7 +7564,8 @@ class PrismSolver:
     #: declined split leaves the plan exactly as the guidance batch made it.
     _RUNG_STATE = (
         "_strategies_tried", "_layer_streaming_declined", "_rejected", "_component_tiling", "_component_stream",
-        "_stream_declined", "_host_device_tilings", "_host_device_overflow", "_host_device_card", "_tiling_declined",
+        "_stream_declined",
+        "_host_device_tilings", "_host_device_overflow", "_host_device_card", "_tiling_declined",
         "_tiling_declined_by_rung", "_arena_declined", "_tiling_rung_figure", "_input_config",
         "_output_elements", "_op_tiling_declined", "_op_tiling_plans", "_op_tiling_from_rung", "_op_tiling_priced",
         "_layer_stream_partitions", "_layer_stream_cut_graphs", "_layer_stream_graphs", "_layer_stream_moe",
@@ -8821,7 +8822,6 @@ class PrismSolver:
                 return _no(
                     f"{_unsized} must be streamed and their weights index gives no sizes: the weights "
                     f"their flow reads by name, held beside the pieces, cannot be reserved")
-
             # The base's flow-read weights are themselves ONE arena per streamed component, held
             # beside every piece: over the device's largest allocation, no cut of the blocks helps.
             if _cap_mb is not None:
@@ -9705,10 +9705,8 @@ class PrismSolver:
             # the door imposed a rung far enough below it.
             loading_mode = "lazy"
 
-        primary_dtype = "float16"
-        for dt in comp_dtypes.values():
-            if dt == "float32":
-                primary_dtype = "float32"; break
+        # Determine primary dtype
+        primary_dtype = "float32" if "float32" in comp_dtypes.values() else "float16"
 
         return ExecutionPlan(
             components=components,

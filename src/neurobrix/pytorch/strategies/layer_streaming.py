@@ -230,8 +230,18 @@ class LayerStreamingStrategy(ExecutionStrategy):
                                   getattr(self.context, "topology", None)):
             return                    # no flow reads this component by name: nothing to hold
         nbx_path = self._nbx_path(component_name)
+        streamed_keys = self.disk_stream_plan_for(component_name)
+        if streamed_keys:
+            base.disk_stream_strategy = self
+            base.disk_stream_component = component_name
+            loader = getattr(base, "weight_loader", None)
+            if loader is not None:
+                loader.evict_streamed_pages = True
         if component_name not in self._non_block:            # read once, not per step
-            self._non_block[component_name] = base.non_block_keys(nbx_path, component_name)
+            all_keys = base.non_block_keys(nbx_path, component_name)
+            self._non_block[component_name] = [k for k in all_keys if k not in streamed_keys]
+        if not self._non_block[component_name]:
+            return
         n = base.load_flow_read_weights(nbx_path, component_name,
                                         keys=self._non_block[component_name])
         if n and os.environ.get("NBX_LAYER_DIAG") == "1":
@@ -683,7 +693,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         return self._host_tiers[component_name]
 
     def disk_stream_plan_for(self, component_name: str) -> Dict[str, int]:
-        """Return  planned for disk-backed chunk streaming of ."""
+        """Return `{tensor_name: chunk_bytes}` planned for disk-backed chunk streaming of `component_name`."""
         return dict((getattr(self.context, "disk_stream_tensors", None) or {}).get(component_name) or {})
 
     def run_disk_stream_embedding(self, component_name: str, tensor_name: str, indices, source,

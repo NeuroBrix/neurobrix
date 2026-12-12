@@ -309,7 +309,8 @@ def test_evict_file_pages_darwin_uses_msync_invalidate(tmp_path, monkeypatch):
             self.munmap = self._Fn("munmap")
 
     monkeypatch.setattr(mapped_pages.sys, "platform", "darwin")
-    monkeypatch.setattr(mapped_pages.fcntl, "fcntl", lambda fd, cmd, arg: calls.append(("fcntl", (fd, cmd, arg))) or 0)
+    import fcntl
+    monkeypatch.setattr(fcntl, "fcntl", lambda fd, cmd, arg: calls.append(("fcntl", (fd, cmd, arg))) or 0)
     monkeypatch.setattr(ctypes, "CDLL", lambda _name: _FakeLibc())
 
     with open(blob, "rb") as fh:
@@ -317,3 +318,93 @@ def test_evict_file_pages_darwin_uses_msync_invalidate(tmp_path, monkeypatch):
     assert any(name == "fcntl" and args[1] == mapped_pages.F_NOCACHE for name, args in calls)
     assert any(name == "msync" and args[2] == mapped_pages._MS_INVALIDATE for name, args in calls)
     assert any(name == "munmap" for name, _ in calls)
+
+
+def test_disk_tensor_stream_bfloat16_parity(tmp_path):
+    blob = tmp_path / "bf16.safetensors"
+    emb = (torch.randn(24, 16) * 0.2).to(torch.bfloat16)
+    w = (torch.randn(20, 16) * 0.2).to(torch.bfloat16)
+    b = (torch.randn(20) * 0.1).to(torch.bfloat16)
+    safetensors_torch.save_file({"emb.weight": emb, "lm_head.weight": w, "lm_head.bias": b}, str(blob))
+
+    emb_src = DiskTensorSource(str(blob), "emb.weight", (24, 16), torch.bfloat16)
+    w_src = DiskTensorSource(str(blob), "lm_head.weight", (20, 16), "bf16")
+    b_src = DiskTensorSource(str(blob), "lm_head.bias", (20,), "bfloat16")
+
+    idx = torch.tensor([[1, 7, 23], [0, 12, 5]], dtype=torch.long)
+    out_emb = stream_embedding(idx, emb_src, chunk_bytes=5 * 16 * 2, target_dtype="bfloat16", evict_pages=False)
+    assert out_emb.dtype == torch.bfloat16
+    assert torch.equal(out_emb, F.embedding(idx, emb))
+
+    out_lin = stream_linear(out_emb, w_src, b_src, chunk_bytes=6 * 16 * 2, target_dtype=torch.bfloat16, evict_pages=False)
+    assert out_lin.dtype == torch.bfloat16
+    assert torch.allclose(out_lin, F.linear(out_emb, w, b), atol=1e-2, rtol=1e-2)
+
+
+def test_choose_disk_stream_keys_aligns_to_mmap_pagesize(monkeypatch):
+    import mmap
+    from neurobrix.pytorch.prism.disk_stream_plan import choose_disk_stream_keys
+
+    monkeypatch.setattr(mmap, "PAGESIZE", 16384)
+    promoted, effective = choose_disk_stream_keys(
+        {"lm_head.weight": 1_000_000, "small.bias": 1024},
+        available_bytes=200_000,
+        max_chunk_bytes=65536,
+    )
+    assert "lm_head.weight" in promoted
+    assert promoted["lm_head.weight"] % 16384 == 0
+    assert effective <= 200_000
+
+
+def test_layer_streaming_excludes_disk_streamed_keys_and_executes_chunks(tmp_path, monkeypatch):
+    from neurobrix.pytorch.prism import layer_partition
+    from neurobrix.pytorch.strategies.base import StrategyContext
+    from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
+
+    monkeypatch.setattr(layer_partition, "flow_reads_by_name", lambda *_a, **_kw: True)
+
+    blob = tmp_path / "model.safetensors"
+    emb = torch.randn(16, 8, dtype=torch.float32)
+    w = torch.randn(12, 8, dtype=torch.float32)
+    safetensors_torch.save_file({"embed_tokens.weight": emb, "lm_head.weight": w}, str(blob))
+
+    loaded_calls = []
+
+    class _FakeBase:
+        _dag = None
+        def non_block_keys(self, _path, _comp):
+            return ["embed_tokens.weight", "norm.weight"]
+        def load_flow_read_weights(self, _path, _comp, keys=None):
+            loaded_calls.append(list(keys or []))
+            return len(keys or [])
+
+    ctx = StrategyContext(
+        strategy_name="layer_streaming",
+        allocations={"lm": ("cuda:0", None)},
+        topology={},
+        disk_stream_tensors={"lm": {"embed_tokens.weight": 32 * 4, "lm_head.weight": 32 * 4}},
+    )
+    strat = LayerStreamingStrategy(ctx, "layer_streaming")
+    strat._nbx_path = lambda _comp: str(blob)
+    strat._ensure_flow_reads("lm", _FakeBase())
+    # embed_tokens.weight is excluded because it is disk-streamed; only norm.weight is loaded resident.
+    assert loaded_calls == [["norm.weight"]]
+
+    emb_src = DiskTensorSource(str(blob), "embed_tokens.weight", (16, 8), torch.float32)
+    w_src = DiskTensorSource(str(blob), "lm_head.weight", (12, 8), torch.float32)
+    idx = torch.tensor([0, 3, 15], dtype=torch.long)
+    h = strat.run_disk_stream_embedding("lm", "embed_tokens.weight", idx, emb_src)
+    assert torch.allclose(h, F.embedding(idx, emb))
+    logits = strat.run_disk_stream_linear("lm", "lm_head.weight", h, w_src)
+    assert torch.allclose(logits, F.linear(h, w), atol=1e-5, rtol=1e-5)
+
+
+def test_pytorch_solver_and_mapped_pages_import_without_fcntl(monkeypatch):
+    import importlib
+    import sys
+
+    monkeypatch.setitem(sys.modules, "fcntl", None)
+    reloaded = importlib.reload(mapped_pages)
+    assert reloaded.evict_file_pages(0) in (True, False)
+    import neurobrix.pytorch.prism.solver as solver_mod
+    assert hasattr(solver_mod, "PrismSolver")

@@ -6,6 +6,7 @@ by tight host/unified memory.
 """
 from __future__ import annotations
 
+import mmap
 from typing import Callable, Dict, Mapping, Optional, Sequence, Tuple
 
 
@@ -13,7 +14,7 @@ def choose_disk_stream_keys(
     non_block_sizes: Mapping[str, int],
     available_bytes: int,
     *,
-    budget_fraction: float = 0.25,
+    budget_fraction: float = 1.0,
     max_chunk_bytes: Optional[int] = None,
 ) -> Tuple[Dict[str, int], int]:
     """Promote oversized non-block keys to chunked disk streaming until resident bytes fit `available_bytes`.
@@ -31,12 +32,13 @@ def choose_disk_stream_keys(
     if not non_block_sizes or total_bytes <= available_bytes:
         return {}, total_bytes
 
-    raw_budget = int(max(available_bytes, 4096) * float(budget_fraction))
-    aligned_budget = max(4096, (raw_budget // 4096) * 4096)
+    page = max(1, int(mmap.PAGESIZE))
+    raw_budget = int(max(available_bytes, page) * float(budget_fraction))
+    aligned_budget = max(page, (raw_budget // page) * page)
     if max_chunk_bytes is not None:
         if int(max_chunk_bytes) <= 0:
             raise ValueError(f"ZERO FALLBACK: max_chunk_bytes must be > 0, got {max_chunk_bytes}")
-        aligned_budget = min(aligned_budget, max(4096, (int(max_chunk_bytes) // 4096) * 4096))
+        aligned_budget = min(aligned_budget, max(page, (int(max_chunk_bytes) // page) * page))
 
     promoted: Dict[str, int] = {}
     residual = total_bytes
@@ -61,7 +63,7 @@ def plan_disk_stream_for_components(
     is_block_key: Callable[[str], bool],
     available_bytes: int,
     *,
-    budget_fraction: float = 0.25,
+    budget_fraction: float = 1.0,
     budget_mb: Optional[int] = None,
 ) -> Tuple[Dict[str, Dict[str, int]], int]:
     """Plan disk-backed chunk streaming across `read_components` for non-block weights."""
@@ -125,7 +127,7 @@ def resolve_flow_read_budget(
     is_block_key: Callable[[str], bool],
     avail_for_flow: int,
     *,
-    budget_fraction: float = 0.25,
+    budget_fraction: float = 1.0,
     ssd_stream_budget_mb: int = 0,
 ) -> Tuple[int, Dict[str, Dict[str, int]], int]:
     """Compute `(flow_read_bytes, disk_stream_tensors, segment_budget)` for `layer_streaming`."""

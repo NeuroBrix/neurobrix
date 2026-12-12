@@ -796,14 +796,16 @@ def _say_the_plan(args, planned: dict) -> int:
     return 0
 
 
-def _solve(container, hw_profile, input_config, execution_mode: str, replan: bool, context):
+def _solve(container, hw_profile, input_config, execution_mode: str, replan: bool, context,
+           *, ssd_stream_budget_mb: int = 0):
     """(plan, input config): a serving session's plan at `context` (the prism's `solve_served`), else the request's."""
+    kw = {"ssd_stream_budget_mb": int(ssd_stream_budget_mb)} if ssd_stream_budget_mb else {}
     if context is not None:
         solve_served = _branch_door.names("prism", "served_prefill", "solve_served")[0]
-        return solve_served(container, hw_profile, input_config, mode=execution_mode, replan=replan)
+        return solve_served(container, hw_profile, input_config, mode=execution_mode, replan=replan, **kw)
     PrismSolver = _branch_door.names("prism", "", "PrismSolver")[0]
-    return PrismSolver().solve_smart(container, hw_profile, input_config, mode=execution_mode,
-                                     replan=replan), input_config
+    return PrismSolver(**kw).solve_smart(container, hw_profile, input_config, mode=execution_mode,
+                                         replan=replan), input_config
 
 
 def plan_container(
@@ -861,7 +863,7 @@ def plan_container(
     note_the_size(cached_defaults, args)
     input_config = request_input_config(args, manifest, family, cache_path)
 
-    execution_plan, input_config = _solve(container, hw_profile, input_config, execution_mode, replan, context)
+    execution_plan, input_config = _solve(container, hw_profile, input_config, execution_mode, replan, context, ssd_stream_budget_mb=int(getattr(args, "ssd_stream_budget_mb", 0) or 0))
     if check_execution_door and getattr(execution_plan, "execution_door", None):
         raise RuntimeError(execution_plan.execution_door)
     return {

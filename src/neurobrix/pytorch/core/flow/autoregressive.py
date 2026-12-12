@@ -476,6 +476,19 @@ class GraphLMSession:
         """Embed token IDs via executor's embed_tokens weight."""
         embed_weight = self.executor.get_embed_tokens()
         if embed_weight is None:
+            stream_strat = getattr(self.executor, "disk_stream_strategy", None)
+            comp_name = getattr(self.executor, "disk_stream_component", None)
+            if stream_strat is not None and comp_name is not None:
+                stream_src = getattr(self.executor, "disk_stream_embed_source", None)
+                if stream_src is not None:
+                    stream_out = stream_strat.run_disk_stream_embedding(
+                        comp_name,
+                        getattr(self.executor, "disk_stream_embed_key", "embed_tokens.weight"),
+                        input_ids,
+                        stream_src,
+                    )
+                    if stream_out is not None:
+                        return stream_out
             raise RuntimeError("ZERO FALLBACK: Graph expects inputs_embeds but no embedding weight found.")
         return gather_rows(embed_weight, input_ids, device=input_ids.device)
 
@@ -527,6 +540,20 @@ class TextStrategy(GenerationStrategy):
         return AutoregressiveGenerator(config)
 
     def get_logits(self, last_hidden: torch.Tensor, step_idx: int) -> torch.Tensor:
+        stream_strat = getattr(self._lm_head_executor, "disk_stream_strategy", None)
+        comp_name = getattr(self._lm_head_executor, "disk_stream_component", None)
+        if stream_strat is not None and comp_name is not None:
+            stream_src = getattr(self._lm_head_executor, "disk_stream_head_source", None)
+            if stream_src is not None:
+                stream_out = stream_strat.run_disk_stream_linear(
+                    comp_name,
+                    getattr(self._lm_head_executor, "disk_stream_head_key", "lm_head.weight"),
+                    last_hidden,
+                    stream_src,
+                    bias_source=getattr(self._lm_head_executor, "disk_stream_head_bias_source", None),
+                )
+                if stream_out is not None:
+                    return stream_out
         outputs = self._lm_head_executor.run({"input": last_hidden})
         return outputs["output"]
 

@@ -78,6 +78,7 @@ class StrategyContext:
     # "pinned" ...), read from the container once (`layer_streaming._host_tier`); and the plan's host RAM, whose
     # pinned-memory cap bounds the page-locked ones (`cpu_config.pinned_cap_mb`).
     layer_host_held: Dict[str, Any] = field(default_factory=dict)
+    disk_stream_tensors: Dict[str, Dict[str, int]] = field(default_factory=dict)
     cpu_ram_mb: int = 0
     # True in a serving daemon: those host-held pieces stay between requests, whatever the card keeps (warm or cold);
     # given back at the model's unload, the daemon's stop or a re-plan (`RuntimeExecutor.release_host_tiers`).

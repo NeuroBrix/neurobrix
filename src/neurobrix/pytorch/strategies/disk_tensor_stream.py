@@ -15,7 +15,8 @@ from typing import Any, Optional, Tuple, Union
 import torch
 import torch.nn.functional as F
 
-from neurobrix.pytorch.mapped_pages import evict_path_pages
+import os
+from neurobrix.pytorch.mapped_pages import advise_nocache_fd, evict_path_pages
 
 _DTYPE_ALIASES = {
     "float16": torch.float16,
@@ -70,6 +71,17 @@ class DiskTensorSource:
     @property
     def nbytes(self) -> int:
         return int(math.prod(int(d) for d in self.shape)) * self.element_size
+
+
+def _advise_path_nocache(path: str) -> None:
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        advise_nocache_fd(fd)
+    finally:
+        os.close(fd)
 
 
 def choose_chunk_bytes(free_bytes: int, row_bytes: int, budget_fraction: float = 0.25) -> int:
@@ -129,6 +141,8 @@ def stream_embedding(
 
     out_flat = torch.empty((flat_idx.numel(), embed_dim), dtype=out_dtype, device=out_device)
 
+    if evict_pages:
+        _advise_path_nocache(source.file_path)
     from safetensors import safe_open
 
     with safe_open(source.file_path, framework="pt", device="cpu") as f:
@@ -188,6 +202,8 @@ def stream_linear(
 
     out = torch.empty((*x.shape[:-1], out_features), dtype=compute_dtype, device=x.device)
 
+    if evict_pages:
+        _advise_path_nocache(weight_source.file_path)
     from safetensors import safe_open
 
     with safe_open(weight_source.file_path, framework="pt", device="cpu") as wf:

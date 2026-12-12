@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import ctypes
-import fcntl
 import mmap
 import os
 import sys
@@ -80,17 +79,18 @@ class ShardMaps:
 
 
 def advise_nocache_fd(fd: int) -> bool:
-    """Advise the OS kernel not to retain sequential file reads in page cache for `fd`.
+    """Advise the OS kernel not to retain file reads in page cache for `fd`.
 
-    Uses `fcntl(F_NOCACHE, 1)` on macOS and `os.posix_fadvise(..., POSIX_FADV_SEQUENTIAL)` on Linux.
+    Uses `fcntl(F_NOCACHE, 1)` on macOS and `os.posix_fadvise(..., POSIX_FADV_DONTNEED)` on Linux.
     Returns `True` when the kernel accepted the hint, `False` on unsupported platforms or `OSError`.
     """
     try:
         if sys.platform == "darwin":
+            import fcntl
             fcntl.fcntl(int(fd), F_NOCACHE, 1)
             return True
-        if hasattr(os, "posix_fadvise") and hasattr(os, "POSIX_FADV_SEQUENTIAL"):
-            os.posix_fadvise(int(fd), 0, 0, os.POSIX_FADV_SEQUENTIAL)
+        if hasattr(os, "posix_fadvise") and hasattr(os, "POSIX_FADV_DONTNEED"):
+            os.posix_fadvise(int(fd), 0, 0, os.POSIX_FADV_DONTNEED)
             return True
     except OSError:
         return False
@@ -98,12 +98,13 @@ def advise_nocache_fd(fd: int) -> bool:
 
 
 _MS_INVALIDATE = 0x0002
-_PROT_READ = 0x01
-_MAP_SHARED = 0x01
+_PROT_READ = getattr(mmap, "PROT_READ", 1)
+_MAP_SHARED = getattr(mmap, "MAP_SHARED", 1)
 
 
 def _evict_darwin_pages(fd: int, offset: int, nbytes: int) -> bool:
     """Evict already-resident pages on macOS via `F_NOCACHE` + `msync(MS_INVALIDATE)`."""
+    import fcntl
     fcntl.fcntl(fd, F_NOCACHE, 1)
     st_size = os.fstat(fd).st_size
     if st_size <= 0:
