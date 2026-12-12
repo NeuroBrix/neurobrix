@@ -115,8 +115,8 @@ static int grid_1d(int64_t n, int threads) {
   return static_cast<int>(b > 65535 ? 65535 : b);
 }
 
-torch::Tensor swiglu_cuda(const torch::Tensor& gate, const torch::Tensor& up) {
-  auto out = torch::empty_like(gate);
+at::Tensor swiglu_cuda(const at::Tensor& gate, const at::Tensor& up) {
+  auto out = at::empty_like(gate);
   int64_t n = gate.numel();
   if (n == 0) return out;
   auto stream = at::cuda::getCurrentCUDAStream(gate.device().index());
@@ -130,8 +130,8 @@ torch::Tensor swiglu_cuda(const torch::Tensor& gate, const torch::Tensor& up) {
   return out;
 }
 
-torch::Tensor geglu_cuda(const torch::Tensor& gate, const torch::Tensor& up, bool approx_tanh) {
-  auto out = torch::empty_like(gate);
+at::Tensor geglu_cuda(const at::Tensor& gate, const at::Tensor& up, bool approx_tanh) {
+  auto out = at::empty_like(gate);
   int64_t n = gate.numel();
   if (n == 0) return out;
   auto stream = at::cuda::getCurrentCUDAStream(gate.device().index());
@@ -145,15 +145,15 @@ torch::Tensor geglu_cuda(const torch::Tensor& gate, const torch::Tensor& up, boo
   return out;
 }
 
-std::vector<torch::Tensor> residual_rms_norm_cuda(
-    const torch::Tensor& x,
-    const torch::Tensor& residual,
-    const torch::Tensor& weight,
+std::vector<at::Tensor> residual_rms_norm_cuda(
+    const at::Tensor& x,
+    const at::Tensor& residual,
+    const at::Tensor& weight,
     double eps) {
   int64_t cols = x.size(-1);
   int64_t rows = cols > 0 ? (x.numel() / cols) : 0;
-  auto normed = torch::empty_like(x);
-  auto updated_res = torch::empty_like(x);
+  auto normed = at::empty_like(x);
+  auto updated_res = at::empty_like(x);
   if (rows == 0 || cols == 0) return {normed, updated_res};
   auto stream = at::cuda::getCurrentCUDAStream(x.device().index());
   const int threads = 256;
@@ -198,13 +198,13 @@ def _find_nvcc() -> str:
 def _build_nvcc_cmd(cu_path: Path, out_so: Path, sm: str) -> list[str]:
     from torch.utils.cpp_extension import include_paths, library_paths
     cmd = [
-        _find_nvcc(), "-O3", "-std=c++17", f"-arch={sm}", "--shared", "-Xcompiler", "-fPIC",
+        _find_nvcc(), "-O3", "-std=c++20", f"-arch={sm}", "--shared", "-Xcompiler", "-fPIC",
         f"-D_GLIBCXX_USE_CXX11_ABI={int(torch.compiled_with_cxx11_abi())}",
     ]
-    for inc in include_paths(cuda=True):
+    for inc in include_paths("cuda"):
         cmd.extend(["-I", inc])
     cmd.extend([str(cu_path), "-o", str(out_so)])
-    for lib_dir in library_paths(cuda=True):
+    for lib_dir in library_paths("cuda"):
         cmd.extend(["-L", lib_dir, "-Xlinker", f"-rpath={lib_dir}"])
     cmd.extend(["-lc10", "-lc10_cuda", "-ltorch_cpu", "-ltorch_cuda", "-ltorch"])
     return cmd
