@@ -12,8 +12,7 @@ import torch
 import torch.nn.functional as F
 
 from neurobrix.core.state.price import validate_weight_quant_option
-
-VALID_RUNTIME_QUANT_MODES = ("int8",)
+from neurobrix.core.state.quant_cache_layout import VALID_RUNTIME_QUANT_MODES as VALID_RUNTIME_QUANT_MODES
 _MODE_CODES = {"int8": 1}
 QUANT_CACHE_MAGIC = b"NBXQ1"
 

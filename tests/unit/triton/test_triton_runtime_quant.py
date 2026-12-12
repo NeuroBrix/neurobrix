@@ -36,6 +36,7 @@ def test_triton_executor_accepts_speculative_and_quantize_weights():
     eng._kv_opts = {"kv_quant": "none", "chunked_prefill_tokens": 0}
     eng._speculative = "ngram"
     eng._quantize_weights = "int4_hadamard"
+    eng._drop_original_weights = False
 
     ex = SimpleNamespace(kv_quant="none", chunked_prefill_tokens=0, speculative="none", quantize_weights="none")
     built = eng._build_serving_executor(lambda *_a, **_kw: ex)

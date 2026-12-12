@@ -293,11 +293,16 @@ def accel_runtime_kwargs_from(obj) -> dict:
             exec_mode = "sequential"
     spec = validate_speculative_option(getattr(obj, "speculative", "none"), execution_mode=exec_mode)
     qw = validate_weight_quant_option(getattr(obj, "quantize_weights", "none"), execution_mode=exec_mode)
+    drop = bool(getattr(obj, "drop_original_weights", False))
+    if drop and qw == "none":
+        raise ValueError("ZERO FALLBACK: --drop-original-weights requires --quantize-weights (e.g. int8)")
     out = {}
     if spec != "none":
         out["speculative"] = spec
     if qw != "none":
         out["quantize_weights"] = qw
+    if drop:
+        out["drop_original_weights"] = True
     return out
 
 
@@ -310,6 +315,45 @@ def _build_daemon_kwargs(max_context, ssd_stream_budget_mb: int, kv_kwargs=None)
     if kv_kwargs:
         kw.update(kv_kwargs)
     return kw
+
+
+def _daemon_swap_reason(
+    st: dict, current_model: str | None, model_name: str, resolved_mode: str,
+    hardware_id, max_context, kv_kwargs: dict,
+) -> str:
+    """Summarize why an already-running daemon is being replaced."""
+    reasons = []
+    if current_model != model_name:
+        reasons.append(f"model {current_model or 'unknown'} -> {model_name}")
+    if hardware_id is not None and st.get("hardware") != hardware_id:
+        reasons.append(f"hardware {st.get('hardware')} -> {hardware_id}")
+    if max_context is not None and st.get("max_context") != max_context:
+        reasons.append(f"max_context {st.get('max_context')} -> {max_context}")
+    for key in ("quantize_weights", "speculative"):
+        cur_v, req_v = st.get(key) or "none", kv_kwargs.get(key) or "none"
+        if cur_v != req_v:
+            reasons.append(f"{key} {cur_v} -> {req_v}")
+    if bool(st.get("drop_original_weights", False)) != bool(kv_kwargs.get("drop_original_weights", False)):
+        reasons.append("drop_original_weights changed")
+    if st.get("mode") != resolved_mode:
+        reasons.append(f"mode {st.get('mode')} -> {resolved_mode}")
+    return ", ".join(reasons) or "configuration changed"
+
+
+def _can_reuse_daemon(st: dict, model_name: str, mode, hardware_id, max_context, kv_kwargs: dict) -> bool:
+    """True when the running daemon matches model, mode, hardware, context, and accel flags in both directions."""
+    req_qw = kv_kwargs.get("quantize_weights") or "none"
+    req_spec = kv_kwargs.get("speculative") or "none"
+    req_drop = bool(kv_kwargs.get("drop_original_weights", False))
+    return (
+        st.get("model") == model_name
+        and (mode is None or st.get("mode") == mode)
+        and (hardware_id is None or st.get("hardware") == hardware_id)
+        and (max_context is None or st.get("max_context") == max_context)
+        and req_qw == (st.get("quantize_weights") or "none")
+        and req_spec == (st.get("speculative") or "none")
+        and req_drop == bool(st.get("drop_original_weights", False))
+    )
 
 
 def ensure_serving(
@@ -345,10 +389,7 @@ def ensure_serving(
     if daemon_running:
         st = _query_running_daemon()
         current_model = st.get("model")
-        if (current_model == model_name
-                and (mode is None or st.get("mode") == mode)
-                and (hardware_id is None or st.get("hardware") == hardware_id)
-                and (max_context is None or st.get("max_context") == max_context)):
+        if _can_reuse_daemon(st, model_name, mode, hardware_id, max_context, kv_kwargs):
             return "reused"
 
     if mode is None:
@@ -367,9 +408,10 @@ def ensure_serving(
 
     action = "started"
     if daemon_running:
+        reason_str = _daemon_swap_reason(st, current_model, model_name, resolved_mode, hardware_id, max_context, kv_kwargs)
         log.info(
             f"[Serve] Auto-swapping daemon from {current_model or 'unknown'} to {model_name} "
-            f"(unloading VRAM cleanly)..."
+            f"({reason_str}; unloading VRAM cleanly)..."
         )
         if not stop_daemon(quiet=True):
             raise RuntimeError(
