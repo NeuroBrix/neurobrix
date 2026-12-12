@@ -19,6 +19,7 @@ import torch
 
 from neurobrix.core.state.price import validate_weight_quant_option
 from neurobrix.core.state.quant_cache_layout import (
+    cache_key_path,
     dropped_marker_path,
     exclusive_component_lock_nonblocking,
     quant_cache_dir,
@@ -44,6 +45,15 @@ _DTYPE_CODES = {
 _CODE_TO_DTYPE = {v: k for k, v in _DTYPE_CODES.items()}
 
 
+def _fsync_dir(directory: Path) -> None:
+    """Flush directory entries to disk after atomic rename."""
+    dfd = os.open(str(directory), os.O_RDONLY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+
+
 def _atomic_write_bytes(target: Path, data: bytes) -> Path:
     """Atomically write `data` to `target` via a same-directory temp file."""
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -54,6 +64,7 @@ def _atomic_write_bytes(target: Path, data: bytes) -> Path:
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, target)
+        _fsync_dir(target.parent)
     finally:
         if tmp.exists():
             tmp.unlink(missing_ok=True)
@@ -70,6 +81,7 @@ def _atomic_torch_save(target: Path, obj: dict) -> Path:
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, target)
+        _fsync_dir(target.parent)
     finally:
         if tmp.exists():
             tmp.unlink(missing_ok=True)
@@ -93,20 +105,6 @@ def container_quant_fingerprint(nbx_path: str, component: str, torch_dtype) -> s
             "neither manifest.json nor weights_index.json exists"
         )
     return f"{root.name}_{component}_{h.hexdigest()[:16]}"
-
-
-def cache_key_path(
-    cache_dir: Union[str, os.PathLike],
-    fingerprint: str,
-    tensor_name: str,
-    mode: str = "int8",
-) -> Path:
-    """Return deterministic `.nbxq1` cache path for `(fingerprint, tensor_name, mode)`."""
-    norm_mode = str(mode).strip().lower()
-    if norm_mode not in VALID_RUNTIME_QUANT_MODES:
-        raise ValueError(f"ZERO FALLBACK: unsupported quant cache mode {mode!r}; expected {VALID_RUNTIME_QUANT_MODES}")
-    digest = hashlib.sha256(f"{fingerprint}|{tensor_name}|{norm_mode}".encode("utf-8")).hexdigest()[:24]
-    return Path(cache_dir) / f"{digest}.nbxq1"
 
 
 def save_quantized_tensor(path: Union[str, os.PathLike], qw: QuantizedWeight) -> Path:

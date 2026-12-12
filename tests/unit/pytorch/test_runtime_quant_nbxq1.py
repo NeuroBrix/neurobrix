@@ -340,7 +340,7 @@ def test_subsequent_none_dtype_triton_and_missing_lock_refusals(tmp_path, monkey
 
     # 2. Mismatched torch_dtype -> named refusal naming dtype
     ex_bf16 = SimpleNamespace(quantize_weights="int8", drop_original_weights=False, host_held=None, device="cpu")
-    with pytest.raises(RuntimeError, match="dtype=torch.bfloat16"):
+    with pytest.raises(RuntimeError, match="dtype=bfloat16"):
         load_native_or_quantized(
             ex_bf16, lambda dev: {}, lambda *a: {}, str(container), "model", None, None,
             weight_loader_cls=_StubLoader, torch_dtype=torch.bfloat16, only_keys=None,
@@ -505,3 +505,105 @@ def test_serving_foreground_command_and_sequential_refusal():
     eng._drop_original_weights = True
     with pytest.raises(ValueError, match="not supported in mode .sequential."):
         eng._build_serving_executor(lambda *a, **k: SimpleNamespace(speculative="none", quantize_weights="none"))
+
+
+def test_serve_reuse_uses_real_get_status_output():
+    """_can_reuse_daemon compares speculative, quantize_weights, and drop_original_weights from real get_status()."""
+    from neurobrix.cli.commands.serve import _can_reuse_daemon
+    from neurobrix.serving.engine import InferenceEngine
+
+    eng = object.__new__(InferenceEngine)
+    eng.model_name = "TinyLlama/TinyLlama-1.1B-Chat-v1.0"
+    eng.hardware_id = "v100-16g"
+    eng._family = "llm"
+    eng._is_loaded = True
+    eng._device = "cuda:0"
+    eng._kv_opts = {}
+    eng.mode = "compiled"
+    eng.max_context = 2048
+    eng._warm_serving = True
+    eng._speculative = "none"
+    eng._quantize_weights = "int8"
+    eng._drop_original_weights = False
+    eng._plan = None
+    eng.one_name = lambda: eng.model_name
+    eng.get_loaded_components = lambda: {}
+
+    # Monkeypatch daemon_identity in serving.engine to avoid filesystem probe
+    import neurobrix.serving.engine as _eng_mod
+    orig_di = _eng_mod.daemon_identity
+    _eng_mod.daemon_identity = lambda: {}
+    try:
+        st = eng.get_status()
+    finally:
+        _eng_mod.daemon_identity = orig_di
+
+    assert st["quantize_weights"] == "int8"
+    assert st["drop_original_weights"] is False
+    assert _can_reuse_daemon(st, eng.model_name, "compiled", None, None, {"quantize_weights": "int8"}) is True
+    assert _can_reuse_daemon(st, eng.model_name, "compiled", None, None, {"quantize_weights": "int8", "drop_original_weights": True}) is False
+    assert _can_reuse_daemon(st, eng.model_name, "compiled", None, None, {}) is False
+
+
+def test_triton_refusal_names_mode_not_dtype_when_dtypes_match(tmp_path):
+    """refuse_if_shards_dropped normalizes DType.float16 vs torch.float16 and names mode=triton."""
+    import json
+    from neurobrix.core.state.quant_cache_layout import dropped_marker_path, refuse_if_shards_dropped
+
+    container = tmp_path / "container"
+    marker = dropped_marker_path(str(container), "model")
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps({"component": "model", "mode": "int8", "torch_dtype": "torch.float16"}), encoding="utf-8")
+
+    with pytest.raises(RuntimeError) as exc_info:
+        refuse_if_shards_dropped(str(container), "model", requested_mode="triton", requested_dtype="DType.float16")
+    msg = str(exc_info.value)
+    assert "mode='triton'" in msg
+    assert "dtype=" not in msg
+
+
+def test_corrupt_and_missing_mode_dropped_marker_refuses_by_name(tmp_path):
+    """Corrupt or mode-less .shards_dropped.json must refuse by name, never silently return None."""
+    import json
+    from neurobrix.core.state.quant_cache_layout import dropped_marker_path, read_dropped_marker
+
+    container = tmp_path / "container"
+    marker = dropped_marker_path(str(container), "model")
+    marker.parent.mkdir(parents=True, exist_ok=True)
+
+    marker.write_text("{not-valid-json", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: corrupt .shards_dropped.json"):
+        read_dropped_marker(str(container), "model")
+
+    marker.write_text(json.dumps({"component": "model"}), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: incomplete .shards_dropped.json"):
+        read_dropped_marker(str(container), "model")
+
+
+def test_check_then_lock_race_refuses_inside_shared_lock(tmp_path, monkeypatch):
+    """A drop occurring right as shared_component_lock is entered must still trigger named refusal inside the lock."""
+    import json
+    from contextlib import contextmanager
+    from neurobrix.core.state.quant_cache_layout import dropped_marker_path
+    from neurobrix.pytorch.core.io import weight_loader as pwl_mod
+    from neurobrix.triton import weight_loader as twl_mod
+    from neurobrix.core.state import quant_cache_layout as _layout
+
+    container = tmp_path / "container"
+    _make_extracted_container(container)
+
+    @contextmanager
+    def _dropping_lock(nbx_path, component):
+        m = dropped_marker_path(nbx_path, component)
+        m.parent.mkdir(parents=True, exist_ok=True)
+        m.write_text(json.dumps({"component": component, "mode": "int8", "torch_dtype": "torch.float16"}), encoding="utf-8")
+        yield
+
+    monkeypatch.setattr(_layout, "shared_component_lock", _dropping_lock)
+
+    wl = pwl_mod.WeightLoader(str(container))
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: original weight shards.*dropped"):
+        wl.load_component("model", "cpu", torch.float16)
+
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: original weight shards.*dropped"):
+        twl_mod.load_component_weights(str(container), "model", 0)

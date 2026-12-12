@@ -897,6 +897,9 @@ class InferenceEngine:
             "mode": self.mode,
             "max_context": self.max_context,
             "warm_serving": self._warm_serving,
+            "speculative": getattr(self, "_speculative", "none"),
+            "quantize_weights": getattr(self, "_quantize_weights", "none"),
+            "drop_original_weights": bool(getattr(self, "_drop_original_weights", False)),
             **daemon_identity(),
         }
 

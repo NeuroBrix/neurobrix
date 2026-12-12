@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import hashlib
 import json
 import logging
+import os
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Union
 
 from neurobrix.core.paths import engine_home
 
@@ -23,6 +25,15 @@ def quant_cache_dir(fingerprint: str) -> Path:
     return engine_home() / "cache" / "quant" / safe_fp
 
 
+def cache_key_path(cache_dir: Union[str, os.PathLike], fingerprint: str, tensor_name: str, mode: str = "int8") -> Path:
+    """Return deterministic `.nbxq1` cache path for `(fingerprint, tensor_name, mode)`."""
+    norm_mode = str(mode).strip().lower()
+    if norm_mode != "int8":
+        raise ValueError(f"ZERO FALLBACK: unsupported quant cache mode {mode!r}; expected (\x27int8\x27,)")
+    digest = hashlib.sha256(f"{fingerprint}|{tensor_name}|{norm_mode}".encode("utf-8")).hexdigest()[:24]
+    return Path(cache_dir) / f"{digest}.nbxq1"
+
+
 def component_lock_path(nbx_path: str, component: str) -> Path:
     """Return the component-level lockfile path for extracted shard access."""
     return Path(nbx_path) / "components" / component / ".weights.lock"
@@ -33,16 +44,30 @@ def dropped_marker_path(nbx_path: str, component: str) -> Path:
     return Path(nbx_path) / "components" / component / ".shards_dropped.json"
 
 
+def _norm_dtype_name(dtype_val: Optional[str]) -> str:
+    """Normalize `torch.float16` / `DType.float16` / `float16` to a canonical lowercase dtype token."""
+    raw = str(dtype_val or "").strip().lower()
+    return raw.split(".")[-1] if raw else ""
+
+
 def read_dropped_marker(nbx_path: str, component: str) -> Optional[dict]:
-    """Read and parse `.shards_dropped.json` for `component`, or return None if absent."""
+    """Read `.shards_dropped.json` for `component`, raising `RuntimeError` if corrupt or missing `mode`."""
     marker = dropped_marker_path(nbx_path, component)
-    if not marker.is_file():
+    if not marker.exists():
         return None
     try:
         data = json.loads(marker.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else None
-    except (OSError, ValueError):
-        return None
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(
+            f"ZERO FALLBACK: corrupt .shards_dropped.json marker at {marker} ({exc}); "
+            "re-import the model (neurobrix remove ... && neurobrix import ...)"
+        ) from exc
+    if not isinstance(data, dict) or not str(data.get("mode") or "").strip():
+        raise RuntimeError(
+            f"ZERO FALLBACK: incomplete .shards_dropped.json marker at {marker} (missing mode); "
+            "re-import the model (neurobrix remove ... && neurobrix import ...)"
+        )
+    return data
 
 
 def refuse_if_shards_dropped(
@@ -56,11 +81,13 @@ def refuse_if_shards_dropped(
     info = read_dropped_marker(nbx_path, component)
     if info is None:
         return
-    dropped_mode = str(info.get("mode") or "int8")
-    dropped_dtype = str(info.get("torch_dtype") or "")
-    mismatch_detail = f"mode={requested_mode!r} (dropped for {dropped_mode!r})"
-    if requested_dtype and dropped_dtype and str(requested_dtype) != dropped_dtype:
-        mismatch_detail = f"dtype={requested_dtype} (dropped for dtype={dropped_dtype}, mode={dropped_mode!r})"
+    dropped_mode = str(info["mode"]).strip()
+    req_dt = _norm_dtype_name(requested_dtype)
+    drop_dt = _norm_dtype_name(info.get("torch_dtype"))
+    if req_dt and drop_dt and req_dt != drop_dt:
+        mismatch_detail = f"dtype={req_dt} (dropped for dtype={drop_dt}, mode={dropped_mode!r})"
+    else:
+        mismatch_detail = f"mode={requested_mode!r} (dropped for mode={dropped_mode!r})"
     raise RuntimeError(
         f"ZERO FALLBACK: original weight shards for component {component!r} were dropped by "
         f"--drop-original-weights and cannot serve {mismatch_detail}; "

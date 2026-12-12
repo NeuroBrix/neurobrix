@@ -308,15 +308,18 @@ def _build_daemon_kwargs(max_context, ssd_stream_budget_mb: int, kv_kwargs=None)
 
 
 def _can_reuse_daemon(st: dict, model_name: str, mode, hardware_id, max_context, kv_kwargs: dict) -> bool:
-    """True when the running daemon matches model, mode, hardware, context, and accel flags."""
+    """True when the running daemon matches model, mode, hardware, context, and accel flags in both directions."""
+    req_qw = kv_kwargs.get("quantize_weights") or "none"
+    req_spec = kv_kwargs.get("speculative") or "none"
+    req_drop = bool(kv_kwargs.get("drop_original_weights", False))
     return (
         st.get("model") == model_name
         and (mode is None or st.get("mode") == mode)
         and (hardware_id is None or st.get("hardware") == hardware_id)
         and (max_context is None or st.get("max_context") == max_context)
-        and not (kv_kwargs.get("drop_original_weights") and not st.get("drop_original_weights", False))
-        and kv_kwargs.get("quantize_weights") in (None, st.get("quantize_weights", "none"))
-        and kv_kwargs.get("speculative") in (None, st.get("speculative", "none"))
+        and req_qw == (st.get("quantize_weights") or "none")
+        and req_spec == (st.get("speculative") or "none")
+        and req_drop == bool(st.get("drop_original_weights", False))
     )
 
 
