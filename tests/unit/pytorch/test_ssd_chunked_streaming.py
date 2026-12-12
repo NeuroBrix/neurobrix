@@ -540,3 +540,88 @@ def test_cli_ssd_stream_parsers_and_solve_unsupported_mode_guard(monkeypatch):
         run_cmd._solve(None, None, SimpleNamespace(), "triton", False, None, ssd_stream_budget_mb=64)
     with pytest.raises(ValueError, match="--ssd-stream-budget-mb is not supported"):
         run_cmd._solve(None, None, SimpleNamespace(), "triton", False, 2048, ssd_stream_budget_mb=64)
+
+
+
+def test_is_fully_disk_streamed_and_vlm_flow_disk_streaming(tmp_path):
+    import json
+    from safetensors.torch import save_file
+    import torch.nn.functional as F
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    from neurobrix.nbx.weight_presence import is_block_key
+    from neurobrix.pytorch.core.flow.vlm import VLMEngine
+    from neurobrix.pytorch.prism.disk_stream_plan import is_fully_disk_streamed, plan_disk_stream_for_components
+    from neurobrix.pytorch.strategies.base import StrategyContext
+    from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
+
+    nbx_dir = tmp_path / "vlm.nbx"
+    for comp, tensor_name, tensor in [
+        ("llm.model", "token_embed.weight", torch.randn(128, 32, dtype=torch.float32)),
+        ("llm.lm_head", "weight", torch.randn(128, 32, dtype=torch.float32)),
+    ]:
+        wdir = nbx_dir / "components" / comp / "weights"
+        wdir.mkdir(parents=True)
+        save_file({tensor_name: tensor}, str(wdir / "shard_000.safetensors"))
+        meta = {
+            tensor_name: {
+                "shard": "shard_000.safetensors",
+                "dtype": "float32",
+                "shape": [128, 32],
+                "size_bytes": 128 * 32 * 4,
+            }
+        }
+        (nbx_dir / "components" / comp / "weights_index.json").write_text(
+            json.dumps({"version": "0.2.0", "tensors": meta}), encoding="utf-8"
+        )
+        if comp == "llm.model":
+            emb_ref = tensor
+        else:
+            head_ref = tensor
+
+    sizes_by_comp = {
+        "llm.model": {"token_embed.weight": 128 * 32 * 4},
+        "llm.lm_head": {"weight": 128 * 32 * 4},
+    }
+    disk_plan, _ = plan_disk_stream_for_components(
+        ["llm.model", "llm.lm_head"], sizes_by_comp, is_block_key, available_bytes=8192, budget_fraction=0.5, budget_mb=1
+    )
+    assert is_fully_disk_streamed("llm.lm_head", sizes_by_comp, disk_plan, is_block_key)
+    assert not is_fully_disk_streamed("missing", sizes_by_comp, disk_plan, is_block_key)
+
+    class _ExecStub:
+        def __init__(self):
+            self._weights = {}
+            self.weight_loader = None
+
+        @staticmethod
+        def non_block_keys(nbx_path, component):
+            return GraphExecutor.non_block_keys(nbx_path, component)
+
+    ctx = StrategyContext(
+        strategy_name="layer_streaming",
+        allocations={"llm.model": ("cpu", None), "llm.lm_head": ("cpu", None)},
+        topology={},
+        disk_stream_tensors=disk_plan,
+    )
+    strat = LayerStreamingStrategy(ctx, "layer_streaming")
+    strat._nbx_path = lambda _comp: str(nbx_dir)
+
+    lm_exec = _ExecStub()
+    head_exec = _ExecStub()
+    strat._wire_disk_stream_sources("llm.model", lm_exec)
+    assert strat.install_for_executor("llm.lm_head", head_exec) is True
+
+    class _FlowCtx:
+        def __init__(self, executors):
+            self.executors = executors
+
+    flow = VLMEngine.__new__(VLMEngine)
+    flow.ctx = _FlowCtx({"llm.model": lm_exec, "llm.lm_head": head_exec})
+    flow._ensure_weights_loaded = lambda _name: None
+
+    embed_fn = flow._make_embed_fn("llm.model", None, torch.device("cpu"), torch.float32)
+    embedded = embed_fn([0, 7, 127])
+    assert torch.allclose(embedded, F.embedding(torch.tensor([[0, 7, 127]]), emb_ref), atol=1e-5, rtol=1e-5)
+
+    logits = flow._compute_logits(embedded, None, "lm_head", "llm.lm_head")
+    assert torch.allclose(logits, F.linear(embedded[:, -1:, :], head_ref), atol=1e-5, rtol=1e-5)

@@ -146,3 +146,17 @@ def resolve_flow_read_budget(
         )
         segment_budget = avail_for_flow - flow_read_bytes
     return flow_read_bytes, disk_stream_tensors, segment_budget
+
+
+def is_fully_disk_streamed(
+    comp_name: str,
+    sizes_by_comp: Mapping[str, Mapping[str, int]],
+    disk_stream_tensors: Optional[Mapping[str, Mapping[str, int]]],
+    is_block_key: Callable[[str], bool],
+) -> bool:
+    """Return True when every key of `comp_name` is non-block and covered by `disk_stream_tensors`."""
+    streamed = (disk_stream_tensors or {}).get(comp_name) or {}
+    comp_sizes = (sizes_by_comp or {}).get(comp_name) or {}
+    if not streamed or not comp_sizes:
+        return False
+    return all((not is_block_key(k)) and (k in streamed) for k in comp_sizes)

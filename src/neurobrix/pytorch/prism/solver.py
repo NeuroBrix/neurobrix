@@ -8876,7 +8876,7 @@ class PrismSolver:
                     f"{flow_read_bytes / _mb:.0f} MB, KV reserve {kv_bytes / _mb:.0f} MB", crowded=True)
             partitions, fingerprints, moe_declared = {}, {}, {}
             for comp_name, mem in sorted_comps:
-                if comp_name not in streamed:
+                if comp_name not in streamed or _dsp.is_fully_disk_streamed(comp_name, sizes_by_comp, self._layer_stream_disk_tensors, is_block_key):
                     continue
                 graph = graphs.get(comp_name)
                 if graph is None:
@@ -9725,7 +9725,7 @@ class PrismSolver:
             time_estimates=dict(getattr(self, "_time_estimates", {}) or {}),
             cpu_ram_mb=profile.cpu.ram_mb if profile.cpu else 0,
             refused_devices=list(getattr(profile, "refused_devices", None) or []),
-            disk_stream_tensors=dict(getattr(self, "_layer_stream_disk_tensors", None) or {}),
+            disk_stream_tensors=(dict(getattr(self, "_layer_stream_disk_tensors", None) or {}) if strategy == "layer_streaming" else {}),
         )
 
     # =========================================================================
