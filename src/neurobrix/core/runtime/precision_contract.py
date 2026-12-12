@@ -269,16 +269,17 @@ def resolve(cache_path: Optional[str], component_name: str,
                    f"island(s) this engine cannot pin per op — conservative path "
                    f"(D-PRECISION-CONTRACT-TRITON-PARITY)")
         return False, frozenset(), frozenset()
-    narrow = narrowable_op_uids(dag)
+    pinned_set = frozenset(pinned)
+    narrow = narrowable_op_uids(dag) - pinned_set
     unrecorded = sum(1 for uid, op in ((dag or {}).get("ops") or {}).items()
                      if _cal.pinnable(op.get("op_type", "")) and uid not in record.max_abs)
     _log.debug(f"[DtypeEngine] {component_name}: precision contract from calibration "
                f"{record.graph_signature} ({record.passes} pass(es), reference "
-               f"{record.reference}): {len(pinned)} op(s) islanded fp32 above "
+               f"{record.reference}): {len(pinned_set)} op(s) islanded fp32 above "
                f"{bound:.6g}, {len(narrow)} narrowable, {unrecorded} compute op(s) "
-               f"without an observation (treated as in range)")
+               f"without an observation (pinned conservative fp32)")
     _dump_islands(component_name, dag or {}, record, pinned)
-    return True, frozenset(pinned), narrow
+    return True, pinned_set, narrow
 
 
 ISLANDS_ENV = "NBX_PRECISION_ISLANDS"

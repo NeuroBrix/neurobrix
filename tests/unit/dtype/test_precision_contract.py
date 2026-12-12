@@ -276,7 +276,7 @@ def test_an_engine_without_per_op_islands_takes_the_contract_only_when_none_is_n
                                 ).save(cal.store_path("ModelX", "text_encoder"))
     assert resolve(ex._cache_path, "text_encoder", dag, compute_dtype=torch.float16,
                    supports_op_pins=False)[0] is False
-    cal.CalibrationRecord.build("ModelX", "text_encoder", dag, {"aten.mm::0": 10.0},
+    cal.CalibrationRecord.build("ModelX", "text_encoder", dag, {u: 10.0 for u in dag["ops"]},
                                 stimulus={}, passes=1, reference="conservative"
                                 ).save(cal.store_path("ModelX", "text_encoder"))
     assert resolve(ex._cache_path, "text_encoder", dag, compute_dtype=torch.float16,
@@ -429,3 +429,30 @@ def test_calibrate_leaves_the_process_environment_as_it_found_it(monkeypatch, tm
     assert C.cmd_calibrate(args) == 0
     assert seen["flag"] == "0", "the census ran outside the reference arm"
     assert os.environ.get("NBX_ACTIVATIONS_FP16_SAFE") == before, "the command left the arm in the process environment"
+
+
+def test_resolve_precision_contract_pins_unobserved_compute_ops(tmp_path, monkeypatch):
+    from neurobrix.core.dtype import calibration as cal
+    from neurobrix.core.runtime.precision_contract import resolve
+
+    monkeypatch.delenv("NBX_ACTIVATIONS_FP16_SAFE", raising=False)
+    monkeypatch.setattr(cal, "STORE_ROOT", tmp_path / "store")
+    dag = {
+        "ops": {
+            "aten.exp::obs": {"op_type": "aten::exp", "input_tensor_ids": ["x"], "output_tensor_ids": ["e1"]},
+            "aten.exp::unobs": {"op_type": "aten::exp", "input_tensor_ids": ["x"], "output_tensor_ids": ["e2"]},
+            "aten.mm::0": {"op_type": "aten::mm", "input_tensor_ids": ["e1", "e2"], "output_tensor_ids": ["y"]},
+        },
+        "execution_order": ["aten.exp::obs", "aten.exp::unobs", "aten.mm::0"],
+        "output_tensor_ids": ["y"],
+    }
+    ex = _executor(tmp_path, "M", "model", dag)
+    cal.CalibrationRecord.build(
+        "M", "model", dag, {"aten.exp::obs": 2.0, "aten.mm::0": 4.0},
+        stimulus={}, passes=1, reference="conservative",
+    ).save(cal.store_path("M", "model"))
+    safe, fp32_uids, narrow_uids = resolve(ex._cache_path, "model", dag, compute_dtype="float16")
+    assert safe is True
+    assert "aten.exp::unobs" in fp32_uids
+    assert "aten.exp::obs" not in fp32_uids
+    assert "aten.exp::unobs" not in narrow_uids
