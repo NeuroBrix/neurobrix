@@ -121,6 +121,7 @@ class RadixPrefixCache:
             self._entries += 1
             self._maybe_evict()
             return leaf
+        return node
 
     def pin(self, node: Optional[RadixNode]) -> None:
         cur = node

@@ -26,7 +26,8 @@ class TritonLMSession:
                  device_idx: int = 0,
                  position_ids_rank: int = 2,
                  visual_stub_specs: Optional[Dict[str, list]] = None,
-                 recurrent_state=None):
+                 recurrent_state=None,
+                 kv_serving_runtime=None):
         self.executor = executor
         self.kv_wrapper = kv_wrapper
         self.recurrent_state = recurrent_state

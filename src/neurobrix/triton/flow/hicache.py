@@ -73,7 +73,8 @@ class HiCacheManager:
                 try:
                     path.unlink()
                 except OSError:
-                    pass
+                    # Best-effort cleanup of partial L3 cache file after write failure.
+                    self.l3_errors += 1
 
     def get(self, slot_id: str) -> Optional[np.ndarray]:
         """Retrieve `slot_id` payload from L1/L2/L3, promoting hits to L1 (None if absent)."""
