@@ -13,7 +13,10 @@ Imports neither `nbxtensor` nor `torch`; the caller hands its branch's `backend`
 """
 from __future__ import annotations
 
+import logging
 from typing import Any, List, Optional, Sequence
+
+_log = logging.getLogger(__name__)
 
 from neurobrix import branch_door as _branch_door
 
@@ -69,6 +72,7 @@ class KVTier:
             if self.l3_store is not None:
                 self.l3_store.put(self._node_prefix_ids(leaf), self.host.page_view(leaf.page))
                 self.l3_spilled_pages += 1
+                _log.info(f"[KVTier] L3 spill: l3_spilled={self.l3_spilled_pages}")
             self.pool.give(self.index.drop(leaf))
             break
 
@@ -153,6 +157,7 @@ class KVTier:
                 self.index.offloaded(new_chain[-1], hp)
                 chain = new_chain
                 self.l3_restored_pages += 1
+                _log.info(f"[KVTier] L3 restore: l3_restored={self.l3_restored_pages}")
         end = len(chain) * tpp
         if end <= common:
             return 0

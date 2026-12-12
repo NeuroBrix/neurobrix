@@ -260,9 +260,11 @@ class GraphLMSession:
         eff_chunk = max(pt, (cp_tokens // pt) * pt)
         if chunk is not None and int(chunk) > 0:
             eff_chunk = min(int(chunk), eff_chunk)
+        import logging
+        _ar_log = logging.getLogger(__name__)
+        _ar_log.info(f"[ChunkedPrefill] configured: requested={cp_tokens} page_tokens={pt} eff_chunk={eff_chunk} prompt_len={int(input_ids.shape[1])} start={start}")
         if int(input_ids.shape[1]) - int(start) > eff_chunk:
-            import logging
-            logging.getLogger(__name__).info(f"[ChunkedPrefill] active: chunk_tokens={eff_chunk} prompt_len={int(input_ids.shape[1])} start={start}")
+            _ar_log.info(f"[ChunkedPrefill] active: chunk_tokens={eff_chunk} prompt_len={int(input_ids.shape[1])} start={start}")
             return eff_chunk
         return chunk
 
