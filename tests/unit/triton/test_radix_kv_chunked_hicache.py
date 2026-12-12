@@ -39,6 +39,7 @@ def test_l3_page_store_put_has_get_mismatch_isolation_and_close(tmp_path: Path, 
     got_b = store_a.get((1, 2, 3), 24)
     assert got_b is not None
     np.testing.assert_array_equal(got_b, arr_b)
+    assert len(list(Path(store_a.root_dir).glob("*.kvpage"))) == 1
 
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         store_a.get((1, 2, 3), 16)
@@ -203,7 +204,7 @@ def test_runtime_executor_and_autoregressive_wiring_kills_mutants(monkeypatch):
     h_recomp = object.__new__(ar_mod.TritonAutoregressiveHandler)
     h_recomp.ctx = SimpleNamespace(kv_quant="int8", mode="triton", kv_session=None)
     with pytest.raises(ValueError, match="ZERO FALLBACK"):
-        h_recomp._setup_kv_interceptor(SimpleNamespace(), {}, {}, 8, True, False, set(), None)
+        h_recomp._setup_kv_interceptor(SimpleNamespace(), {}, 8, True, False, set(), None)
 
     seen_kv_params = {}
 
@@ -217,7 +218,7 @@ def test_runtime_executor_and_autoregressive_wiring_kills_mutants(monkeypatch):
     h_ok = object.__new__(ar_mod.TritonAutoregressiveHandler)
     h_ok.ctx = SimpleNamespace(kv_quant="int4_asymmetric", mode="triton", kv_session=None, kv_tier=None, plan=None, pkg=SimpleNamespace(defaults={}), variable_resolver=SimpleNamespace(resolved={}))
     fake_exec = SimpleNamespace(vendor=None, arch=None, register_triton_interceptors=lambda _i: None)
-    h_ok._setup_kv_interceptor(fake_exec, {}, {"max_position_embeddings": 128}, 8, True, True, {"aten::scaled_dot_product_attention"}, None)
+    h_ok._setup_kv_interceptor(fake_exec, {"max_position_embeddings": 128}, 8, True, True, {"aten::scaled_dot_product_attention"}, None)
     assert seen_kv_params["kv_quant"] == "int4_asymmetric"
 
     # M3: TritonAutoregressiveHandler._finalize_session forwards chunked_prefill_tokens to TritonLMSession

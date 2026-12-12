@@ -671,7 +671,7 @@ class TritonAutoregressiveHandler:
         # same-shape reference, the compiled flow's diagnostic, mirrored.
         kv_session = getattr(self.ctx, "kv_session", None)
         kv_interceptor = self._setup_kv_interceptor(
-            executor, dag, lm_config, num_heads, uses_abs_pos, has_sdpa, sdpa_types, kv_session
+            executor, lm_config, num_heads, uses_abs_pos, has_sdpa, sdpa_types, kv_session
         )
 
         return self._finalize_session(
@@ -682,7 +682,7 @@ class TritonAutoregressiveHandler:
         )
 
     def _setup_kv_interceptor(
-        self, executor, dag, lm_config, num_heads, uses_abs_pos, has_sdpa, sdpa_types, kv_session
+        self, executor, lm_config, num_heads, uses_abs_pos, has_sdpa, sdpa_types, kv_session
     ):
         """Validate KV cache mode and wire PagedKVCache + SDPA/RoPE interceptors."""
         import os as _os_kv
