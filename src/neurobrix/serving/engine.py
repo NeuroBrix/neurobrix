@@ -121,7 +121,9 @@ class InferenceEngine:
 
     def __init__(self, model_name: str, hardware_id: str, mode: str = "compiled",
                  max_context: Optional[int] = None, accept_slow: bool = False,
-                 defer_slow_consent: bool = False, ssd_stream_budget_mb: int = 0):
+                 defer_slow_consent: bool = False, ssd_stream_budget_mb: int = 0,
+                 kv_quant: str = "none", hicache_l2_mb: int = 0,
+                 hicache_l3_dir: Optional[str] = None, chunked_prefill_tokens: int = 0):
         from neurobrix.core.state.price import validate_max_context
         self.model_name = model_name
         self.hardware_id = hardware_id
@@ -131,6 +133,8 @@ class InferenceEngine:
         if self.ssd_stream_budget_mb < 0:
             raise ValueError(f"--ssd-stream-budget-mb must be >= 0, got {self.ssd_stream_budget_mb}")
         _branch_door.choose(mode)               # the daemon runs one branch: common code asks the door for its side
+        from neurobrix.core.state.price import validate_kv_runtime_options
+        self._kv_opts = validate_kv_runtime_options(kv_quant=kv_quant, hicache_l2_mb=hicache_l2_mb, hicache_l3_dir=hicache_l3_dir, chunked_prefill_tokens=chunked_prefill_tokens)
 
         self._pkg = None           # RuntimePackage (immutable)
         self._plan = None          # ExecutionPlan (immutable)
@@ -153,6 +157,12 @@ class InferenceEngine:
         self._slow_plan_assessment = None       # the loaded plan's slow-plan assessment (`_plan_loaded`)
         self._prewarm_deferred = False
 
+
+    def _build_serving_executor(self, RuntimeExecutor):
+        executor = RuntimeExecutor(self._pkg, self._plan, mode=self.mode, keep_host_tier=True)
+        executor.kv_quant = self._kv_opts["kv_quant"]
+        executor.chunked_prefill_tokens = self._kv_opts["chunked_prefill_tokens"]
+        return executor
 
     def _plan_and_gate_slow(self, hw_profile, input_config):
         from neurobrix.core.slow_consent import SlowPlanConsentRequired
@@ -322,9 +332,9 @@ class InferenceEngine:
             _branch_door.module("dtype", mode="triton").declare_hardware_profile(hw_profile)
         from neurobrix.cli.commands.run import growth_baseline
         self._growth = growth_baseline(self.mode, hw_profile)        # read before the executor exists, as `run` does
-        self._executor = RuntimeExecutor(self._pkg, self._plan, mode=self.mode, keep_host_tier=True)
+        self._executor = self._build_serving_executor(RuntimeExecutor)
         from neurobrix.core.state.kv_tier import kv_tier_for
-        self._executor.kv_tier, tier_note = kv_tier_for(self._plan, hw_profile, backend=_branch_door.module("kv_host_tier"))
+        self._executor.kv_tier, tier_note = kv_tier_for(self._plan, hw_profile, backend=_branch_door.module("kv_host_tier"), hicache_l2_mb=self._kv_opts["hicache_l2_mb"] or None, hicache_l3_dir=self._kv_opts["hicache_l3_dir"])
         _log.debug(f"[NeuroBrix] {tier_note}")
         if getattr(self._plan, "kv_cache_plan", None) is not None:
             reach, source = self.session_reach()
@@ -821,6 +831,8 @@ class InferenceEngine:
 
     def unload(self) -> None:
         """Release all VRAM. Engine can be re-loaded later."""
+        if self._executor is not None and getattr(self._executor, "kv_tier", None) is not None:
+            self._executor.kv_tier.close()
         # Clear persistent flags so weights can actually be freed
         if self._executor is not None:
             self._executor.hold_components(False)

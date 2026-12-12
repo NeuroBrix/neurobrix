@@ -8,9 +8,12 @@ from __future__ import annotations
 
 from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
+import logging
+
 import numpy as np
 import torch
 
+_log = logging.getLogger(__name__)
 DEVICE, HOST = "device", "host"
 
 
@@ -350,3 +353,67 @@ class HostSpill:
         self.k = [None] * self.num_layers
         self.v = [None] * self.num_layers
         self.held = [0] * self.num_layers
+
+
+class L3PageStore:
+    """Disk-backed L3 KV page store for evicted `KVTier` pages (`evict_path_pages` keeps OS cache clean)."""
+
+    def __init__(self, root_dir: str):
+        import os
+        self.root_dir = str(root_dir)
+        os.makedirs(self.root_dir, exist_ok=True)
+        self._files: dict = {}
+
+    @staticmethod
+    def _key(prefix_ids: Sequence[int]) -> str:
+        import hashlib
+        return hashlib.sha256((",".join(str(int(x)) for x in prefix_ids)).encode("utf-8")).hexdigest()
+
+    def put(self, prefix_ids: Sequence[int], page_bytes: np.ndarray) -> None:
+        import os
+        from neurobrix.pytorch.mapped_pages import evict_path_pages
+        key = self._key(prefix_ids)
+        path = os.path.join(self.root_dir, f"{key}.kvpage")
+        tmp = f"{path}.{os.getpid()}.tmp"
+        raw = np.ascontiguousarray(page_bytes, dtype=np.uint8).tobytes()
+        with open(tmp, "wb") as fh:
+            fh.write(raw)
+        os.replace(tmp, path)
+        evict_path_pages(path)
+        self._files[key] = path
+
+    def has(self, prefix_ids: Sequence[int]) -> bool:
+        import os
+        key = self._key(prefix_ids)
+        path = self._files.get(key)
+        return bool(path and os.path.isfile(path))
+
+    def get(self, prefix_ids: Sequence[int], expected_bytes: int) -> Optional[np.ndarray]:
+        import mmap
+        import os
+        from neurobrix.pytorch.mapped_pages import evict_path_pages
+        key = self._key(prefix_ids)
+        path = self._files.get(key)
+        if not path or not os.path.isfile(path):
+            return None
+        with open(path, "rb") as fh:
+            size = os.fstat(fh.fileno()).st_size
+            if size != int(expected_bytes):
+                _log.warning("[L3PageStore] size mismatch for %s: got=%d expected=%d", path, size, int(expected_bytes))
+                return None
+            if size == 0:
+                return np.empty((0,), dtype=np.uint8)
+            with mmap.mmap(fh.fileno(), size, access=mmap.ACCESS_READ) as mm:
+                arr = np.frombuffer(mm, dtype=np.uint8).copy()
+        evict_path_pages(path)
+        return arr
+
+    def close(self) -> None:
+        import os
+        for path in list(self._files.values()):
+            try:
+                if os.path.isfile(path):
+                    os.unlink(path)
+            except OSError as exc:
+                _log.warning("[L3PageStore] failed to unlink %s: %s", path, exc)
+        self._files.clear()

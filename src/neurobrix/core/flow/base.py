@@ -80,6 +80,8 @@ class FlowContext:
     kv_tier: Any = None
     # The request's decode constraint (core/state/constraint.Constraint), or None: both generators mask each step by it
     constraint: Any = None
+    kv_quant: str = "none"
+    chunked_prefill_tokens: int = 0
 
     def compute_dtype(self) -> 'Any':
         """Prism-RESOLVED compute dtype for flow-level tensor synthesis, as a torch.dtype — the

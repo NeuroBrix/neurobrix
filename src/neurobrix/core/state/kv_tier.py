@@ -13,23 +13,42 @@ Imports neither `nbxtensor` nor `torch`; the caller hands its branch's `backend`
 """
 from __future__ import annotations
 
+import logging
 from typing import Any, List, Optional, Sequence
+
+_log = logging.getLogger(__name__)
 
 from neurobrix import branch_door as _branch_door
 
 
 class KVTier:
-    def __init__(self, budget_mb: float, pinned: bool, source: str, slice_positions: int, *, backend: Any):
+    def __init__(self, budget_mb: float, pinned: bool, source: str, slice_positions: int, *, backend: Any,
+                 l3_store: Optional[Any] = None):
         self.budget_bytes = int(budget_mb * 2 ** 20)
         self.slice_positions = int(slice_positions)     # host memory grows by one conversation of the plan at a time
         self.pinned = bool(pinned)
         self.source = source
         self.backend = backend
+        self.l3_store = l3_store
         self.index: Optional[Any] = None
         self.pool: Optional[Any] = None
         self.host = None
         self.parked_pages = 0
         self.restored_pages = 0
+        self.l3_spilled_pages = 0
+        self.l3_restored_pages = 0
+
+    @staticmethod
+    def _node_prefix_ids(node) -> tuple:
+        blocks = []
+        cur = node
+        while cur is not None and getattr(cur, "parent", None) is not None:
+            blocks.append(cur.ids)
+            cur = cur.parent
+        out = []
+        for blk in reversed(blocks):
+            out.extend(blk)
+        return tuple(out)
 
     def _ready(self, cache) -> bool:
         """The host pages' shape from the cache's own layout at first use, NOTHING allocated: the budget is a ceiling and
@@ -46,6 +65,17 @@ class KVTier:
         self.host = backend.HostPages(slice_pages, pages, layers, kb, vb, self.pinned)
         return True
 
+    def _evict_victim(self, keep: Sequence) -> None:
+        for leaf in self.index.host_victims(self.pool.capacity):
+            if leaf in keep:
+                continue
+            if self.l3_store is not None:
+                self.l3_store.put(self._node_prefix_ids(leaf), self.host.page_view(leaf.page))
+                self.l3_spilled_pages += 1
+                _log.info(f"[KVTier] L3 spill: l3_spilled={self.l3_spilled_pages}")
+            self.pool.give(self.index.drop(leaf))
+            break
+
     def _host_page(self, keep: Sequence) -> Optional[int]:
         """A free host page: a new slice while under the ceiling, else the least recently used parked leaf not in `keep`
         dropped (a trailing slice left empty by drops is freed)."""
@@ -54,10 +84,7 @@ class KVTier:
             if added:
                 self.pool.grow(added)
             else:
-                for leaf in self.index.host_victims(self.pool.capacity):
-                    if leaf not in keep:
-                        self.pool.give(self.index.drop(leaf))
-                        break
+                self._evict_victim(keep)
         return self.pool.take() if self.pool.free_pages else None
 
     def host_bytes(self) -> int:
@@ -111,7 +138,26 @@ class KVTier:
         if self.index is None:
             return 0
         tpp = cache.page_tokens
-        chain = self.index.match(list(prompt_ids[:(len(prompt_ids) - 1) // tpp * tpp]))   # its last position prefills
+        max_whole = (len(prompt_ids) - 1) // tpp
+        chain = self.index.match(list(prompt_ids[:max_whole * tpp]))   # its last position prefills
+        if self.l3_store is not None and self._ready(cache):
+            for p_idx in range(len(chain), max_whole):
+                prefix_tuple = tuple(int(t) for t in prompt_ids[:(p_idx + 1) * tpp])
+                if not self.l3_store.has(prefix_tuple):
+                    break
+                hp = self._host_page(chain)
+                if hp is None:
+                    break
+                raw = self.l3_store.get(prefix_tuple, self.host.page_bytes)
+                if raw is None:
+                    self.pool.give(hp)
+                    break
+                self.host.page_view(hp)[:] = raw
+                new_chain = self.index.insert(list(prefix_tuple), [0] * (p_idx + 1))
+                self.index.offloaded(new_chain[-1], hp)
+                chain = new_chain
+                self.l3_restored_pages += 1
+                _log.info(f"[KVTier] L3 restore: l3_restored={self.l3_restored_pages}")
         end = len(chain) * tpp
         if end <= common:
             return 0
@@ -126,9 +172,15 @@ class KVTier:
 
     def status(self) -> dict:
         if self.host is None:
-            return {"pages": 0, "mb": 0, "source": self.source}
+            return {"pages": 0, "mb": 0, "l3_spilled": self.l3_spilled_pages,
+                    "l3_restored": self.l3_restored_pages, "source": self.source}
         return {"pages": self.pool.capacity, "free": self.pool.free_pages, "mb": round(self.budget_bytes / 2 ** 20),
-                "parked": self.parked_pages, "restored": self.restored_pages, "source": self.source}
+                "parked": self.parked_pages, "restored": self.restored_pages,
+                "l3_spilled": self.l3_spilled_pages, "l3_restored": self.l3_restored_pages, "source": self.source}
+
+    def close(self) -> None:
+        if self.l3_store is not None:
+            self.l3_store.close()
 
 
 def served_reach(kv_plan, tier: Optional[KVTier], window: int) -> "tuple[int, str]":
@@ -195,7 +247,8 @@ def host_pages_page_locked(profile) -> bool:
     return any(not getattr(d, "has_unified_memory", False) for d in (getattr(profile, "devices", None) or []))
 
 
-def kv_tier_for(plan, profile, *, backend: Any) -> "tuple[Optional[KVTier], str]":
+def kv_tier_for(plan, profile, *, backend: Any, hicache_l2_mb: Optional[int] = None,
+                hicache_l3_dir: Optional[str] = None) -> "tuple[Optional[KVTier], str]":
     """The serving daemon's tier for `plan` on `profile`, and the sentence that says it. The budget is the host law
     Prism plans by: the installed RAM less the system's measured share (PrismSolver._less_the_system_share), less the
     plan's whole host side (its host footprint, which on unified memory holds the device plan too); the user's
@@ -221,8 +274,19 @@ def kv_tier_for(plan, profile, *, backend: Any) -> "tuple[Optional[KVTier], str]
               + (f", capped by serving.kv_host_tier_mb = {cap}" if cap is not None else ""))
     if cap is not None:
         budget = min(budget, float(cap))
+    if hicache_l2_mb is not None:
+        l2_req = int(hicache_l2_mb)
+        if l2_req < 0:
+            raise ValueError(f"ZERO FALLBACK: hicache_l2_mb must be >= 0, got {hicache_l2_mb}")
+        if l2_req > 0:
+            budget = min(budget, float(l2_req))
+            source += f", capped by --hicache-l2-mb = {l2_req}"
     pinned = host_pages_page_locked(profile)
     if budget <= 0:
         return None, f"KV host tier: off ({source})"
-    return KVTier(budget, pinned, source, plan.kv_cache_plan.max_cache_len, backend=backend), (f"KV host tier: {budget:.0f} MB of {'page-locked' if pinned else 'pageable'}"
-                                            f" host memory ({source})")
+    l3_store = backend.L3PageStore(str(hicache_l3_dir)) if hicache_l3_dir else None
+    l3_note = f", L3={hicache_l3_dir}" if l3_store is not None else ""
+    tier_kind = "page-locked" if pinned else "pageable"
+    return KVTier(budget, pinned, source, plan.kv_cache_plan.max_cache_len, backend=backend, l3_store=l3_store), (
+        f"KV host tier: {budget:.0f} MB of {tier_kind} host memory ({source}{l3_note})"
+    )
