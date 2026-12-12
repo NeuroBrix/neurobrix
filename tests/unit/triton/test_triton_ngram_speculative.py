@@ -54,7 +54,7 @@ def test_triton_ngram_speculative_loop_greedy_parity(caplog, monkeypatch):
             self.seq_len = 4
             self.truncated_to = []
 
-        def get_seq_len(self):
+        def get_cache_len(self):
             return self.seq_len
 
         def truncate(self, n):
@@ -63,7 +63,7 @@ def test_triton_ngram_speculative_loop_greedy_parity(caplog, monkeypatch):
 
     class _FakeSession:
         def __init__(self, cache):
-            self.kv_wrapper = SimpleNamespace(cache=cache)
+            self.kv_wrapper = SimpleNamespace(cache=cache, get_cache_len=cache.get_cache_len)
             self.device_idx = 0
             self.calls = 1
 

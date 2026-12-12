@@ -906,7 +906,7 @@ class TritonAutoregressiveHandler:
 
     def _speculate_verify_step(self, session, strategy, generator, next_token: Tensor,
                                draft: List[int], step_idx: int) -> tuple:
-        kv_before = int(session.kv_wrapper.cache.get_seq_len())
+        kv_before = int(session.kv_wrapper.get_cache_len())
         first_id = int(next_token.numpy().reshape(-1)[0])
         verify_np = np.asarray([[first_id, *[int(t) for t in draft]]], dtype=np.int64)
         _nbx_device.select(session.device_idx)

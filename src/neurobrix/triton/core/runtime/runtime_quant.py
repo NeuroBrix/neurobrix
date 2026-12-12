@@ -49,7 +49,11 @@ def collect_linear_weight_ids(dag: Optional[dict]) -> Set[str]:
         return set()
     graph_inputs = set(dag.get("input_tensor_ids") or [])
     w_ids: Set[str] = set()
-    for op in dag.get("ops") or []:
+    raw_ops = dag.get("ops") or {}
+    ops_iter = raw_ops.values() if isinstance(raw_ops, dict) else raw_ops
+    for op in ops_iter:
+        if not isinstance(op, dict):
+            continue
         op_type = str(op.get("op_type", ""))
         bare = op_type.split("::")[-1] if "::" in op_type else op_type
         if bare not in _LINEAR_OP_NAMES:

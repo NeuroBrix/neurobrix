@@ -51,7 +51,7 @@ def test_triton_runtime_quant_nbxq1_cache_roundtrip_and_op_dispatch(tmp_path, ca
     w_t = Tensor.from_numpy(w_np, device="cpu")
     dag = {
         "input_tensor_ids": ["x"],
-        "ops": [{"op_type": "aten::linear", "input_tensor_ids": ["x", "w_0"]}],
+        "ops": {"aten::linear::0": {"op_type": "aten::linear", "input_tensor_ids": ["x", "w_0"]}},
     }
 
     with caplog.at_level(logging.INFO):
