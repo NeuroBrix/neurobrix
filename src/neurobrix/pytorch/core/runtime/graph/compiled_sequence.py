@@ -646,6 +646,19 @@ class CompiledSequence(SequenceSteps):
         # was already produced.
         self._apply_cse_plan(tensors, execution_order)
 
+        # Phase -0.35: PyTorch Kernel Fusion Store (SwiGLU, GeGLU, residual+RMSNorm)
+        from neurobrix.pytorch.kernels.ops.fusion_store_torch import apply_pytorch_fusion_store
+        _f_counts = apply_pytorch_fusion_store(
+            self.dag,
+            tensors,
+            ops_metadata,
+            execution_order,
+            set(self.dag.get("output_tensor_ids") or ()),
+            fp32_op_uids=frozenset(getattr(self, "_fp32_op_uids", None) or ()),
+        )
+        if any(_f_counts.values()):
+            _log.debug(f"[FusionStore:pytorch] {_f_counts}")
+
         # Phase -0.25: (retired) Windowing symbolization — pad→view num_blocks
         # = ceil(seq/W) — is now emitted at build time, so the graph
         # arrives with symbolic windowing dims and no runtime pre-compilation
