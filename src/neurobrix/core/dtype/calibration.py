@@ -117,10 +117,11 @@ def islands_from_calibration(dag: Dict[str, Any], max_abs: Dict[str, float],
         outs = op.get("output_tensor_ids") or []
         ins = op.get("input_tensor_ids") or []
         reads_over = any(t in over for t in ins)
+        unobserved = uid not in max_abs
         own = _exceeds(max_abs.get(uid), bound)
         if own or (reads_over and not pinnable(op_type)):
             over.update(outs)
-        if pinnable(op_type) and (own or reads_over):
+        if pinnable(op_type) and (own or reads_over or unobserved):
             pinned.add(uid)
     return frozenset(pinned)
 

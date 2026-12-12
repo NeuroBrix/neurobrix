@@ -73,9 +73,10 @@ def test_a_non_finite_reference_value_is_no_island():
     max_abs["aten.mm::0"] = math.nan
     assert cal.islands_from_calibration(_dag(), max_abs, bound=16376.0) == frozenset()
 
-def test_an_unrecorded_op_is_treated_as_in_range():
+def test_an_unrecorded_op_is_pinned_conservative_fp32():
     pinned = cal.islands_from_calibration(_dag(), {"aten.mm::1": 2e5}, bound=16376.0)
-    assert pinned == frozenset({"aten.mm::1", "aten.add::0"})
+    assert pinned == frozenset({"aten.mm::0", "aten.exp::0", "aten.mm::1", "aten.add::0"})
+    assert "aten.view::0" not in pinned and "aten.add_::0" not in pinned
 
 
 def test_graph_signature_changes_with_the_build_not_with_the_values():
