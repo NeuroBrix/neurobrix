@@ -8,9 +8,12 @@ from __future__ import annotations
 
 from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
+import logging
+
 import numpy as np
 import torch
 
+_log = logging.getLogger(__name__)
 DEVICE, HOST = "device", "host"
 
 
@@ -352,7 +355,6 @@ class HostSpill:
         self.held = [0] * self.num_layers
 
 
-
 class L3PageStore:
     """Disk-backed L3 KV page store for evicted `KVTier` pages (`evict_path_pages` keeps OS cache clean)."""
 
@@ -397,6 +399,7 @@ class L3PageStore:
         with open(path, "rb") as fh:
             size = os.fstat(fh.fileno()).st_size
             if size != int(expected_bytes):
+                _log.warning("[L3PageStore] size mismatch for %s: got=%d expected=%d", path, size, int(expected_bytes))
                 return None
             if size == 0:
                 return np.empty((0,), dtype=np.uint8)
@@ -411,6 +414,6 @@ class L3PageStore:
             try:
                 if os.path.isfile(path):
                     os.unlink(path)
-            except OSError:
-                pass
+            except OSError as exc:
+                _log.warning("[L3PageStore] failed to unlink %s: %s", path, exc)
         self._files.clear()

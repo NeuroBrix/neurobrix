@@ -4,7 +4,14 @@ from __future__ import annotations
 from typing import Optional, Tuple
 import torch
 
-from neurobrix.core.state.price import ALLOWED_KV_QUANT_MODES, validate_kv_runtime_options
+_VALID_MODES = ("none", "int8", "fp8", "int4_asymmetric")
+
+
+def _norm_mode(mode: str) -> str:
+    norm = str(mode or "none").strip().lower()
+    if norm not in _VALID_MODES:
+        raise ValueError(f"ZERO FALLBACK: unsupported kv_quant={mode!r}; expected one of {_VALID_MODES}")
+    return norm
 
 
 def quantize_kv_slot(
@@ -12,7 +19,7 @@ def quantize_kv_slot(
     mode: str,
 ) -> Tuple[torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor]]:
     """Quantize KV tensor `[..., D]` on `t.device` (`int8` | `fp8` | `int4_asymmetric`)."""
-    norm = validate_kv_runtime_options(kv_quant=mode)["kv_quant"]
+    norm = mode if mode in _VALID_MODES else _norm_mode(mode)
     if norm == "none":
         return t, None, None
     t_f = t.float()
@@ -48,14 +55,16 @@ def dequantize_kv_slot(
     out_dtype: torch.dtype,
 ) -> torch.Tensor:
     """Dequantize KV tensor back to `out_dtype` on `q.device`."""
-    norm = validate_kv_runtime_options(kv_quant=mode)["kv_quant"]
+    norm = mode if mode in _VALID_MODES else _norm_mode(mode)
     if norm == "none":
         return q.to(out_dtype) if q.dtype != out_dtype else q
-    assert scale is not None
+    if scale is None:
+        raise ValueError(f"ZERO FALLBACK: dequantize_kv_slot(mode={norm!r}) requires non-None scale")
     if norm in ("int8", "fp8"):
         return (q.float() * scale.unsqueeze(-1)).to(out_dtype)
     # int4_asymmetric
-    assert zp is not None
+    if zp is None:
+        raise ValueError("ZERO FALLBACK: dequantize_kv_slot(mode='int4_asymmetric') requires non-None zp")
     lo = (q & 0x0F).float()
     hi = ((q >> 4) & 0x0F).float()
     unpacked = torch.stack((lo, hi), dim=-1).flatten(-2)

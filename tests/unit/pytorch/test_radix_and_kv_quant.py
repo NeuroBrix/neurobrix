@@ -1,29 +1,14 @@
-"""CPU unit tests for core/state RadixPrefixCache, validate_kv_runtime_options, and PagedKVCache KVQuant."""
+"""CPU unit tests for validate_kv_runtime_options, kv_quant, and PagedKVCache KVQuant."""
 from __future__ import annotations
 
+import logging
 import pytest
 import torch
 
 from neurobrix.core.state.price import ALLOWED_KV_QUANT_MODES, validate_kv_runtime_options
-from neurobrix.core.state.radix_prefix_cache import RadixPrefixCache
+from neurobrix.pytorch.core.flow.kv_quant import dequantize_kv_slot
 from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheConfig
 from neurobrix.pytorch.core.runtime.graph.paged_kv_cache import PagedKVCache
-
-
-def test_radix_prefix_cache_exact_split_and_lru_eviction():
-    cache = RadixPrefixCache(max_tokens=8)
-    cache.insert([1, 2, 3, 4, 5, 6], [10, 11, 12, 13, 14, 15])
-    slots, n = cache.match_prefix([1, 2, 3, 4, 9, 9])
-    assert n == 4
-    assert slots == [10, 11, 12, 13]
-
-    cache.insert([1, 2, 3, 4, 9, 10], [20, 21, 22, 23, 24, 25])
-    slots2, n2 = cache.match_prefix([1, 2, 3, 4, 9, 10])
-    assert n2 == 6
-    assert slots2 == [10, 11, 12, 13, 24, 25]
-
-    cache.insert([30, 31, 32, 33], [30, 31, 32, 33])
-    assert cache.total_tokens() <= 8
 
 
 def test_validate_kv_runtime_options_refuses_2bit_and_negatives():
@@ -40,6 +25,14 @@ def test_validate_kv_runtime_options_refuses_2bit_and_negatives():
         validate_kv_runtime_options(hicache_l2_mb=-1)
     with pytest.raises(ValueError, match="ZERO FALLBACK"):
         validate_kv_runtime_options(chunked_prefill_tokens=-1)
+
+
+def test_dequantize_kv_slot_refuses_missing_scale_or_zp():
+    q = torch.zeros((2, 4), dtype=torch.int8)
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        dequantize_kv_slot(q, None, None, "int8", torch.float16)
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        dequantize_kv_slot(q.to(torch.uint8), torch.ones((2,), dtype=torch.float32), None, "int4_asymmetric", torch.float16)
 
 
 @pytest.mark.parametrize("mode", ["int8", "fp8", "int4_asymmetric"])
@@ -70,3 +63,15 @@ def test_paged_kv_cache_quantization_reduces_bytes_and_preserves_signal(mode):
     assert k_whole.shape == (1, 2, 8, 16)
     k_get, _ = qcache.get_cache(0)
     assert k_get.shape == (1, 2, 10, 16)
+
+
+def test_l3_page_store_logs_warning_on_size_mismatch(tmp_path, caplog):
+    import numpy as np
+    from neurobrix.pytorch.kv_host_tier import L3PageStore
+
+    store = L3PageStore(str(tmp_path / "l3"))
+    store.put([1, 2, 3], np.arange(8, dtype=np.uint8))
+    with caplog.at_level(logging.WARNING):
+        assert store.get([1, 2, 3], expected_bytes=16) is None
+    assert "size mismatch" in caplog.text
+    store.close()

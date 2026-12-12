@@ -160,49 +160,10 @@ class InferenceEngine:
 
 
     def _build_serving_executor(self, RuntimeExecutor):
-        from neurobrix.core.state.radix_prefix_cache import RadixPrefixCache
-        from neurobrix.core.state.continuous_scheduler import ContinuousBatchScheduler
         executor = RuntimeExecutor(self._pkg, self._plan, mode=self.mode, keep_host_tier=True)
         executor.kv_quant = self._kv_opts["kv_quant"]
         executor.chunked_prefill_tokens = self._kv_opts["chunked_prefill_tokens"]
-        kv_plan = getattr(self._plan, "kv_cache_plan", None)
-        if kv_plan is not None:
-            max_ctx = int(getattr(kv_plan, "max_cache_len", 0) or 0)
-            if max_ctx <= 0:
-                raise RuntimeError(f"ZERO FALLBACK: kv_cache_plan.max_cache_len must be > 0, got {max_ctx}")
-            chunk_toks = int(self._kv_opts["chunked_prefill_tokens"] or getattr(kv_plan, "prefill_chunk", 0) or max_ctx)
-            self._radix_cache = RadixPrefixCache(max_tokens=max_ctx)
-            self._batch_scheduler = ContinuousBatchScheduler(chunk_toks, max_ctx, radix_cache=self._radix_cache)
         return executor
-
-    def prefix_match_len(self, prompt_tokens) -> int:
-        """Return matched prefix token count for a queued LLM request."""
-        rc = getattr(self, "_radix_cache", None)
-        if rc is None or not prompt_tokens:
-            return 0
-        _, matched = rc.match_prefix(prompt_tokens)
-        return int(matched)
-
-    def record_served_prefix(self, token_ids) -> None:
-        """Record served prompt token sequence into `_radix_cache`."""
-        rc = getattr(self, "_radix_cache", None)
-        if rc is not None and token_ids:
-            seq = [int(t) for t in token_ids]
-            rc.insert(seq, list(range(len(seq))))
-
-    def clear_radix_cache(self) -> None:
-        """Reset `_radix_cache` and `_batch_scheduler` state."""
-        rc = getattr(self, "_radix_cache", None)
-        if rc is not None:
-            from neurobrix.core.state.radix_prefix_cache import RadixPrefixCache
-            self._radix_cache = RadixPrefixCache(max_tokens=rc.max_tokens)
-            sched = getattr(self, "_batch_scheduler", None)
-            if sched is not None:
-                sched.radix_cache = self._radix_cache
-
-    def _finish_generate_request(self, token_ids) -> None:
-        self._release_cold_request()
-        self.record_served_prefix(token_ids)
 
     def _plan_and_gate_slow(self, hw_profile, input_config):
         from neurobrix.core.slow_consent import SlowPlanConsentRequired
@@ -576,7 +537,7 @@ class InferenceEngine:
             outputs = self._execute(inputs, kv_session=kv_session,
                                     **({"constraint": constraint} if constraint is not None else {}))
         finally:
-            self._finish_generate_request(token_ids)
+            self._release_cold_request()
 
         device_sync(self._device)
         _phase_mark("engine.execute.end")
@@ -868,12 +829,10 @@ class InferenceEngine:
         """Start a new conversation, clearing history."""
         if self._session is not None:
             self._session.clear()
-        self.clear_radix_cache()
 
     def unload(self) -> None:
         if self._executor is not None and getattr(self._executor, "kv_tier", None) is not None:
             self._executor.kv_tier.close()
-        self.clear_radix_cache()
         """Release all VRAM. Engine can be re-loaded later."""
         # Clear persistent flags so weights can actually be freed
         if self._executor is not None:

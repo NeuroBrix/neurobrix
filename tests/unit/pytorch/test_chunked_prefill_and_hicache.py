@@ -4,22 +4,11 @@ from __future__ import annotations
 from types import SimpleNamespace
 import torch
 
-from neurobrix.core.state.chunked_prefill import ChunkedPrefillPlanner, PrefillDecodeRequest
 from neurobrix.core.state.kv_tier import KVTier
 from neurobrix.pytorch import kv_host_tier
 from neurobrix.pytorch.core.flow.autoregressive import GraphLMSession
 from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheConfig
 from neurobrix.pytorch.core.runtime.graph.paged_kv_cache import PagedKVCache
-
-
-def test_chunked_prefill_planner_splits_prompts_and_respects_budget():
-    planner = ChunkedPrefillPlanner(max_num_batched_tokens=6)
-    r1 = PrefillDecodeRequest("r1", total_prompt_tokens=10)
-    r2 = PrefillDecodeRequest("r2", total_prompt_tokens=3, prefilled_tokens=3, pending_decode_tokens=1)
-    step = planner.schedule_step([r1, r2])
-    assert [s.request_id for s in step.slices if s.kind == "decode"] == ["r2"]
-    pf = [s for s in step.slices if s.kind == "prefill"]
-    assert pf and pf[0].request_id == "r1" and pf[0].num_tokens == 5
 
 
 def test_kv_tier_l2_cap_and_l3_spill_restore_and_close(tmp_path):

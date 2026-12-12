@@ -257,8 +257,8 @@ class PagedKVCache:
                                f"{self.spilled} positions spilled to the host")
         if layer_idx not in self.k_pools or not self.lens.get(layer_idx):
             return None, None
-        end, tpp = self.lens[layer_idx], self.page_tokens
-        kp, vp = self.k_pools[layer_idx], self.v_pools[layer_idx]
+        end = self.lens[layer_idx]
+        kp = self.k_pools[layer_idx]
         n = self._pages_for(end)
         out_dtype = get_torch_dtype(self.config.dtype)
         ks, vs = [], []
@@ -299,7 +299,7 @@ class PagedKVCache:
         if positions % tpp or positions > len(self.tables[0].pages) * tpp:
             raise RuntimeError(f"ZERO FALLBACK: gathering {positions} positions of layer {layer_idx} as whole pages of "
                                f"{tpp}; the sequence holds {len(self.tables[0].pages)} pages")
-        kp, vp = self.k_pools[layer_idx], self.v_pools[layer_idx]
+        kp = self.k_pools[layer_idx]
         n = positions // tpp
         out_dtype = get_torch_dtype(self.config.dtype)
         ks, vs = [], []
