@@ -76,6 +76,7 @@ neurobrix run [options]
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
 | `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none or int8 (default: none) |
+| `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |
 | `--height` `HEIGHT` | — | Output height in pixels |
 | `--width` `WIDTH` | — | Output width in pixels |
 | `--no-resolution-binning` | off | Generate at the size asked. A model whose vendor bins its sizes (the container records it) otherwise generates at its nearest trained size and resizes back, said on the launch line |
@@ -366,6 +367,7 @@ neurobrix serve [options]
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
 | `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none or int8 (default: none) |
+| `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |
 | `--foreground` | off | Run in foreground (block terminal, for debugging) |
 | `--ready-fd` `READY_FD` | — | POSIX: an inherited pipe fd; the ready record (one JSON line) is written there once the daemon accepts, then the fd is closed |
 | `--http` | off | Also serve the OpenAI-compatible HTTP API (/v1/...) on this daemon (default address: serving.http_host:http_port in config/system.yml) |
@@ -413,6 +415,7 @@ neurobrix chat [options]
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
 | `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none or int8 (default: none) |
+| `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |
 | `--temperature` `TEMPERATURE` | — | Sampling temperature |
 | `--repetition-penalty` `REPETITION_PENALTY` | — | Repetition penalty (1.0 = none) |
 | `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
@@ -597,6 +600,7 @@ neurobrix calibrate [options]
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
 | `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none or int8 (default: none) |
+| `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |
 | `--height` `HEIGHT` | — | Output height in pixels |
 | `--width` `WIDTH` | — | Output width in pixels |
 | `--no-resolution-binning` | off | Generate at the size asked. A model whose vendor bins its sizes (the container records it) otherwise generates at its nearest trained size and resizes back, said on the launch line |
@@ -739,6 +743,7 @@ neurobrix drift [options]
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
 | `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none or int8 (default: none) |
+| `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |
 | `--height` `HEIGHT` | — | Output height in pixels |
 | `--width` `WIDTH` | — | Output width in pixels |
 | `--no-resolution-binning` | off | Generate at the size asked. A model whose vendor bins its sizes (the container records it) otherwise generates at its nearest trained size and resizes back, said on the launch line |
