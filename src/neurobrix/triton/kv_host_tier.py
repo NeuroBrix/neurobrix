@@ -28,6 +28,7 @@ class L3PageStore:
         os.makedirs(self.root_dir, exist_ok=False)
         self._shard_maps = ShardMaps(access=mmap.ACCESS_READ, no_cache=True)
         self._files: Dict[str, str] = {}
+        self._gen: int = 0
 
     @staticmethod
     def _key(prefix_ids: Sequence[int]) -> str:
@@ -37,7 +38,9 @@ class L3PageStore:
     def put(self, prefix_ids: Sequence[int], page_bytes: np.ndarray) -> None:
         """Persist `page_bytes` to an L3 page file and drop OS page cache via `advise_no_cache`."""
         key = self._key(prefix_ids)
-        path = os.path.join(self.root_dir, f"{key}.kvpage")
+        self._gen += 1
+        old_path = self._files.get(key)
+        path = os.path.join(self.root_dir, f"{key}.v{self._gen}.kvpage")
         tmp = f"{path}.{os.getpid()}.tmp"
         raw = np.ascontiguousarray(page_bytes, dtype=np.uint8).tobytes()
         try:
@@ -47,6 +50,11 @@ class L3PageStore:
                 advise_no_cache(fh.fileno())
             os.replace(tmp, path)
             self._files[key] = path
+            if old_path and old_path != path and os.path.isfile(old_path):
+                try:
+                    os.unlink(old_path)
+                except OSError:
+                    pass
         finally:
             if os.path.exists(tmp):
                 try:

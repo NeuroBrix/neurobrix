@@ -31,6 +31,12 @@ def test_l3_page_store_put_has_get_mismatch_isolation_and_close(tmp_path: Path, 
     got = store_a.get((1, 2, 3), 24)
     assert got is not None and got.shape == (24,) and got.dtype == np.uint8
     np.testing.assert_array_equal(got, arr)
+    # Overwrite same prefix with same-sized B and verify ShardMaps does not serve stale A
+    arr_b = (arr + 1).astype(np.uint8)
+    store_a.put((1, 2, 3), arr_b)
+    got_b = store_a.get((1, 2, 3), 24)
+    assert got_b is not None
+    np.testing.assert_array_equal(got_b, arr_b)
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         store_a.get((1, 2, 3), 16)
 
