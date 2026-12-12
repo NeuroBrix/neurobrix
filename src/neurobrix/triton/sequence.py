@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
 from neurobrix.core.runtime.fingerprint import hashed_span
-from neurobrix.core.runtime.sequence_steps import SequenceSteps   # the steps both sequences share
+from neurobrix.core.runtime.sequence_steps import SequenceSteps, needs_pretranspose   # the steps both sequences share
 from neurobrix.triton.kernels.classification import kernel_for as _kernel_for
 from neurobrix.triton.range_census import observe as _observe_census
 # When the cause is the allocator refusing, say what would have made it fit.
@@ -33,7 +33,7 @@ from neurobrix.triton.prism.memory_budget import DEFERRED_DRAIN_COUNT, deferred_
 from .symbols import SymbolResolver, impossible_extent_context
 from .dtype import TritonDtypeEngine
 from . import replay as _replay
-from neurobrix.triton.core.runtime.runtime_quant import needs_pretranspose, triton_tensor_nbytes, wrap_compiled_op
+from neurobrix.triton.core.runtime.runtime_quant import triton_tensor_nbytes, wrap_compiled_op
 import logging
 _log = logging.getLogger(__name__)
 

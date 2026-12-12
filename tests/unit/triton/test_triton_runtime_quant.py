@@ -227,7 +227,8 @@ def test_load_or_quantize_keeps_arenas_alive_until_quantized(tmp_path, monkeypat
     assert events == ["quantize", "arena_freed"]
 
 
-def test_fingerprint_distinguishes_model_and_shard_content(tmp_path):
+def test_fingerprint_distinguishes_model_and_shard_content(tmp_path, monkeypatch):
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
     from neurobrix.triton.core.runtime.runtime_quant import _fingerprint_from_index
 
     def _make_nbx(name: str, payload: bytes) -> str:
@@ -307,7 +308,8 @@ def test_load_triton_weights_entry_refuses_host_held_and_partial_loads():
             )
 
 
-def test_fingerprint_detects_same_path_different_middle_bytes(tmp_path):
+def test_fingerprint_detects_same_path_different_middle_bytes(tmp_path, monkeypatch):
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
     from neurobrix.triton.core.runtime.runtime_quant import _fingerprint_from_index
 
     wdir = tmp_path / "same_nbx" / "components" / "model" / "weights"
@@ -344,7 +346,7 @@ def test_quant_cache_lock_refuses_without_fcntl(tmp_path, monkeypatch):
     import neurobrix.triton.core.runtime.runtime_quant as rq
 
     monkeypatch.setattr(qcl, "_fcntl", None)
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: --quantize-weights requires POSIX fcntl.flock"):
         with rq._quant_cache_lock(tmp_path / "cache", exclusive=True):
             pass
 
@@ -353,12 +355,14 @@ def test_shard_content_digest_uses_stat_cache_on_warm_load(tmp_path, monkeypatch
     from pathlib import Path
     import neurobrix.triton.core.runtime.runtime_quant as rq
 
-    monkeypatch.setenv("NBX_HOME", str(tmp_path / "nbx_home"))
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
     nbx_dir = tmp_path / "model.nbx"
     weights_dir = nbx_dir / "components" / "transformer" / "weights"
     weights_dir.mkdir(parents=True)
     shard = weights_dir / "model-00001-of-00001.safetensors"
     shard.write_bytes(b"abc123" * 64)
+    st = shard.stat()
+    monkeypatch.setattr(rq.time, "time_ns", lambda: max(st.st_mtime_ns, st.st_ctime_ns) + 100_000_000)
     index_tensors = {"w": {"shard": shard.name, "shape": [4, 4], "dtype": "float16"}}
 
     d1 = rq._shard_content_digest(str(nbx_dir), "transformer", index_tensors, {"w"})

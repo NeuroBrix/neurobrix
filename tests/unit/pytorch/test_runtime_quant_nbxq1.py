@@ -358,7 +358,7 @@ def test_subsequent_none_dtype_triton_and_missing_lock_refusals(tmp_path, monkey
     # 5. Missing fcntl lock API -> named ZERO FALLBACK refusal (never silent no-op)
     monkeypatch.setattr(_layout, "_fcntl", None)
     with pytest.raises(RuntimeError, match="ZERO FALLBACK:.*fcntl"):
-        _layout._acquire_file_lock(None, exclusive=True, nonblocking=True)
+        _layout.acquire_file_lock(None, exclusive=True, nonblocking=True)
 
 
 def test_drop_original_weights_cli_and_serving_refusals():

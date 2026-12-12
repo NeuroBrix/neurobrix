@@ -60,13 +60,6 @@ def triton_tensor_nbytes(tensor: Any) -> int:
     return int(tensor.nbytes())
 
 
-def needs_pretranspose(tensor_id: str, tensor: Any, pretranspose_ids: Set[str]) -> bool:
-    """Return True when `tensor_id` requires pre-transposed binding."""
-    return tensor_id in pretranspose_ids and (
-        getattr(tensor, "ndim", None) == 2 or hasattr(tensor, "with_pretransposed")
-    )
-
-
 def _is_eligible_linear(tensor: Any, norm_mode: str, group_size: int) -> bool:
     if not isinstance(tensor, Tensor) or tensor.ndim != 2:
         return False
@@ -159,25 +152,39 @@ def _load_shard_digest_cache(cache_file: Path) -> Dict[str, dict]:
         return {}
 
 
-def _save_shard_digest_cache(cache_file: Path, data: Dict[str, dict]) -> None:
-    cache_file.parent.mkdir(parents=True, exist_ok=True)
-    tmp = cache_file.parent / f".shard_digests.{os.getpid()}.tmp"
-    tmp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, cache_file)
+def _save_shard_digest_cache(cache_file: Path, updates: Dict[str, dict]) -> None:
+    with _quant_cache_lock(cache_file.parent, exclusive=True):
+        merged = _load_shard_digest_cache(cache_file)
+        merged.update(updates)
+        tmp = cache_file.parent / f".shard_digests.{os.getpid()}.tmp"
+        tmp.write_text(json.dumps(merged, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, cache_file)
+
+
+def _stat_entry_is_fresh(cached: Any, st: os.stat_result) -> bool:
+    if not isinstance(cached, dict) or not isinstance(cached.get("sha256"), str):
+        return False
+    if (
+        cached.get("size") != st.st_size
+        or cached.get("mtime_ns") != st.st_mtime_ns
+        or cached.get("ctime_ns") != st.st_ctime_ns
+        or cached.get("ino") != st.st_ino
+    ):
+        return False
+    hashed_at_ns = cached.get("hashed_at_ns")
+    if not isinstance(hashed_at_ns, int):
+        return False
+    racy_cutoff = hashed_at_ns - 10_000_000
+    return st.st_mtime_ns < racy_cutoff and st.st_ctime_ns < racy_cutoff
 
 
 def _hash_shard_with_stat_cache(shard_path: Path, stat_cache: Dict[str, dict]) -> Tuple[int, str, bool]:
     st = shard_path.stat()
     cache_key = str(shard_path.resolve())
     cached = stat_cache.get(cache_key)
-    if (
-        isinstance(cached, dict)
-        and cached.get("size") == st.st_size
-        and cached.get("mtime_ns") == st.st_mtime_ns
-        and cached.get("ino") == st.st_ino
-        and isinstance(cached.get("sha256"), str)
-    ):
+    if _stat_entry_is_fresh(cached, st):
         return st.st_size, cached["sha256"], False
+    hashed_at_ns = time.time_ns()
     sh = hashlib.sha256()
     with shard_path.open("rb") as fh:
         for chunk in iter(lambda: fh.read(4 * 1024 * 1024), b""):
@@ -186,7 +193,9 @@ def _hash_shard_with_stat_cache(shard_path: Path, stat_cache: Dict[str, dict]) -
     stat_cache[cache_key] = {
         "size": st.st_size,
         "mtime_ns": st.st_mtime_ns,
+        "ctime_ns": st.st_ctime_ns,
         "ino": st.st_ino,
+        "hashed_at_ns": hashed_at_ns,
         "sha256": shard_hex,
     }
     return st.st_size, shard_hex, True
@@ -212,7 +221,8 @@ def _shard_content_digest(nbx_path: str, component: str, index_tensors: dict, ke
                 continue
         h.update(json.dumps(info, sort_keys=True).encode("utf-8"))
     if cache_dirty:
-        _save_shard_digest_cache(cache_file, stat_cache)
+        updates = {k: v for k, v in stat_cache.items() if isinstance(v, dict)}
+        _save_shard_digest_cache(cache_file, updates)
     return h.hexdigest()[:16]
 
 
@@ -269,7 +279,9 @@ def _quant_cache_lock(cache_root: Path, *, exclusive: bool):
     cache_root.mkdir(parents=True, exist_ok=True)
     lock_path = cache_root / ".triton_quant_cache.lock"
     with lock_path.open("a+", encoding="utf-8") as fh:
-        acquire_file_lock(fh, exclusive=exclusive, nonblocking=False)
+        acquire_file_lock(
+            fh, exclusive=exclusive, nonblocking=False, operation="--quantize-weights"
+        )
         try:
             yield
         finally:

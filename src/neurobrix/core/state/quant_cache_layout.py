@@ -114,11 +114,17 @@ def refuse_if_shards_dropped(
     )
 
 
-def acquire_file_lock(fh, *, exclusive: bool, nonblocking: bool) -> None:
+def acquire_file_lock(
+    fh,
+    *,
+    exclusive: bool,
+    nonblocking: bool,
+    operation: str = "--drop-original-weights",
+) -> None:
     """Acquire an OS file lock on `fh`, refusing by name if locking is unavailable."""
     if _fcntl is None:
         raise RuntimeError(
-            "ZERO FALLBACK: --drop-original-weights requires POSIX fcntl.flock file locking for safe reader/dropper coordination"
+            f"ZERO FALLBACK: {operation} requires POSIX fcntl.flock file locking for safe coordination"
         )
     flags = _fcntl.LOCK_EX if exclusive else _fcntl.LOCK_SH
     if nonblocking:
@@ -135,8 +141,6 @@ def release_file_lock(fh) -> None:
     except OSError as exc:
         _log.warning(f"[RuntimeQuant] failed to release component lock: {exc}")
 
-
-_acquire_file_lock = acquire_file_lock
 
 
 @contextmanager
