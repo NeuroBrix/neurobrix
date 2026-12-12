@@ -135,7 +135,6 @@ class InferenceEngine:
         _branch_door.choose(mode)               # the daemon runs one branch: common code asks the door for its side
         from neurobrix.core.state.price import validate_kv_runtime_options
         self._kv_opts = validate_kv_runtime_options(kv_quant=kv_quant, hicache_l2_mb=hicache_l2_mb, hicache_l3_dir=hicache_l3_dir, chunked_prefill_tokens=chunked_prefill_tokens)
-        self._kv_runtime = None
 
         self._pkg = None           # RuntimePackage (immutable)
         self._plan = None          # ExecutionPlan (immutable)
@@ -831,9 +830,9 @@ class InferenceEngine:
             self._session.clear()
 
     def unload(self) -> None:
+        """Release all VRAM. Engine can be re-loaded later."""
         if self._executor is not None and getattr(self._executor, "kv_tier", None) is not None:
             self._executor.kv_tier.close()
-        """Release all VRAM. Engine can be re-loaded later."""
         # Clear persistent flags so weights can actually be freed
         if self._executor is not None:
             self._executor.hold_components(False)
