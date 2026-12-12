@@ -15,19 +15,19 @@ from neurobrix.triton.kv_host_tier import L3PageStore
 from neurobrix.triton.session import TritonLMSession
 
 
-def test_l3_page_store_write_read_evict_and_close(tmp_path: Path):
+def test_l3_page_store_put_has_get_mismatch_and_close(tmp_path: Path):
     store = L3PageStore(tmp_path / "l3")
-    arr = np.arange(12, dtype=np.float16).reshape(3, 4)
-    path = store.write_page("seq0/page_0", arr)
-    assert path.is_file()
-    got = store.read_page("seq0/page_0")
-    assert got is not None and got.shape == (3, 4) and got.dtype == np.float16
-    np.testing.assert_allclose(got, arr)
-    assert store.evict_page("seq0/page_0") is True
-    assert not path.exists()
-    assert store.read_page("seq0/page_0") is None
-    assert store.writes == 1 and store.reads == 1 and store.evictions == 1
+    arr = np.arange(24, dtype=np.uint8)
+    store.put((1, 2, 3), arr)
+    assert store.has((1, 2, 3)) is True
+    assert store.has((4, 5, 6)) is False
+    got = store.get((1, 2, 3), 24)
+    assert got is not None and got.shape == (24,) and got.dtype == np.uint8
+    np.testing.assert_array_equal(got, arr)
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        store.get((1, 2, 3), 16)
     store.close()
+    assert store.has((1, 2, 3)) is False
 
 
 def test_kv_quant_adapter_has_zero_numpy_calls_and_refuses_2bit():

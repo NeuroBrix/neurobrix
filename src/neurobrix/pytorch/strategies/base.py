@@ -88,6 +88,8 @@ class StrategyContext:
     # Execution mode: "compiled" | "sequential" on this branch (`get_strategy` refuses a Triton mode by name:
     # the Triton branch's strategies are neurobrix.triton.strategies).
     mode: str = "compiled"
+    kv_quant: str = "none"
+    chunked_prefill_tokens: int = 0
 
     # Prism 4-tier residency plan (ResidencyPlan or dict, None for legacy plans).
     residency_plan: Any = None

@@ -46,6 +46,7 @@ class KVCacheConfig:
     ceiling_is_window: bool = False  # True when max_cache_len is the MODEL's context window (prompt-aware sizing) — the overflow message names the right authority
     page_tokens: int = 0             # positions per state page (core/state/price.paged_cache_params); the paged cache
     async_release: bool = False      # the vendor file's memory.async_release (read with page_tokens, never assumed)
+    kv_quant: str = "none"           # KV cache quantization mode (none|int8|fp8|int4_asymmetric)
 
     @property
     def head_dim(self) -> int:

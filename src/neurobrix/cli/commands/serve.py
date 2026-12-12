@@ -141,11 +141,6 @@ def cmd_serve(args):
     try:
         max_context = validate_max_context(getattr(args, 'max_context', None))
         keep_alive = validate_keep_alive(getattr(args, 'keep_alive', None))
-        kv_runtime = None
-        from neurobrix import branch_door as _branch_door
-        if mode in _branch_door.TRITON_MODES:
-            build_fn = _branch_door.names("flow", "kv_serving_runtime", "build_kv_serving_runtime_from_args", mode=mode)[0]
-            kv_runtime = build_fn(args)
     except ValueError as exc:
         log.error(f"Error: {exc}")
         sys.exit(1)
@@ -177,7 +172,7 @@ def cmd_serve(args):
                 model_name=args.model, hardware_id=hardware_id, mode=mode,
                 idle_timeout=float(timeout), http=http,
                 keep_alive=keep_alive, accept_slow=allow_slow,
-                kv_serving_runtime=kv_runtime, **extra_kw,
+                **extra_kw, **kv_runtime_kwargs_from(args),
             ),
             lambda daemon: daemon.start(
                 foreground=foreground, ready_fd=getattr(args, 'ready_fd', None),
@@ -272,12 +267,25 @@ def stop_daemon(quiet: bool = False) -> bool:
     return True
 
 
-def _build_daemon_kwargs(max_context, ssd_stream_budget_mb: int) -> dict:
+def kv_runtime_kwargs_from(obj) -> dict:
+    from neurobrix.core.state.price import validate_kv_runtime_options
+    opts = validate_kv_runtime_options(
+        kv_quant=getattr(obj, "kv_quant", "none"),
+        hicache_l2_mb=getattr(obj, "hicache_l2_mb", 0),
+        hicache_l3_dir=getattr(obj, "hicache_l3_dir", None),
+        chunked_prefill_tokens=getattr(obj, "chunked_prefill_tokens", 0),
+    )
+    return {k: v for k, v in opts.items() if v not in ("none", 0, None, "")}
+
+
+def _build_daemon_kwargs(max_context, ssd_stream_budget_mb: int, kv_kwargs=None) -> dict:
     from neurobrix.core.state.price import validate_ssd_stream_budget_mb
     kw = {"max_context": max_context} if max_context is not None else {}
     budget = validate_ssd_stream_budget_mb(ssd_stream_budget_mb)
     if budget > 0:
         kw["ssd_stream_budget_mb"] = budget
+    if kv_kwargs:
+        kw.update(kv_kwargs)
     return kw
 
 
@@ -289,6 +297,7 @@ def ensure_serving(
     max_context=None,
     accept_slow: bool = False,
     ssd_stream_budget_mb: int = 0,
+    **kv_kwargs,
 ) -> str:
     """Ensure a serving daemon is running with `model_name` (and `mode`/`hardware_id` if explicitly requested).
 
@@ -347,7 +356,7 @@ def ensure_serving(
         action = "swapped"
 
     log.info(f"[Serve] Auto-starting daemon for {model_name} (mode={resolved_mode})...")
-    daemon_kwargs = _build_daemon_kwargs(max_context, ssd_stream_budget_mb)
+    daemon_kwargs = _build_daemon_kwargs(max_context, ssd_stream_budget_mb, kv_kwargs)
 
     _start_with_slow_consent(
         lambda allow_slow: ServingDaemon(

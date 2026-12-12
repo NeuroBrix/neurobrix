@@ -215,6 +215,41 @@ def validate_ssd_stream_budget_mb(ssd_stream_budget_mb: int) -> int:
     return val
 
 
+ALLOWED_KV_QUANT_MODES = ("none", "int8", "fp8", "int4_asymmetric")
+
+
+def validate_kv_runtime_options(
+    *,
+    kv_quant: str = "none",
+    hicache_l2_mb: int = 0,
+    hicache_l3_dir: object = None,
+    chunked_prefill_tokens: int = 0,
+) -> dict:
+    """Validate KV quantization, HiCache L2/L3, and chunked prefill options (`ZERO FALLBACK`)."""
+    norm_q = str(kv_quant or "none").strip().lower()
+    if "2" in norm_q and ("bit" in norm_q or norm_q == "int2"):
+        raise ValueError(f"ZERO FALLBACK: 2-bit/int2 kv_quant mode {kv_quant!r} is refused")
+    if norm_q not in ALLOWED_KV_QUANT_MODES:
+        raise ValueError(
+            f"ZERO FALLBACK: unsupported kv_quant mode {kv_quant!r}; allowed={ALLOWED_KV_QUANT_MODES}"
+        )
+    l2_mb = int(hicache_l2_mb or 0)
+    if l2_mb < 0:
+        raise ValueError(f"ZERO FALLBACK: hicache_l2_mb must be >= 0, got {hicache_l2_mb}")
+    cp_tokens = int(chunked_prefill_tokens or 0)
+    if cp_tokens < 0:
+        raise ValueError(
+            f"ZERO FALLBACK: chunked_prefill_tokens must be >= 0, got {chunked_prefill_tokens}"
+        )
+    l3_dir = str(hicache_l3_dir).strip() if hicache_l3_dir is not None and str(hicache_l3_dir).strip() else None
+    return {
+        "kv_quant": norm_q,
+        "hicache_l2_mb": l2_mb,
+        "hicache_l3_dir": l3_dir,
+        "chunked_prefill_tokens": cp_tokens,
+    }
+
+
 def require_ssd_stream_support(target, execution_mode: str, ssd_stream_budget_mb: int) -> dict:
     """Validate `ssd_stream_budget_mb` and return kwargs if positive, refusing unsupported targets cleanly."""
     import inspect

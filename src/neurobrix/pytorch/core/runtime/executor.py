@@ -117,6 +117,8 @@ class RuntimeExecutor:
         # alike, until `release_host_tiers` (the model's unload, the daemon's stop, a re-plan). False: a one-shot run
         # gives them back with their component.
         self.keep_host_tier = keep_host_tier
+        self.kv_quant = "none"
+        self.chunked_prefill_tokens = 0
 
         # the recovery from a device out-of-memory at a component (core/runtime/replan.py), armed by the entry point
         self.replan, self._completed, self._replanned, self._flow_ctx = None, set(), set(), None
@@ -392,6 +394,8 @@ class RuntimeExecutor:
             executors=self.executors,
             modules=self.modules,
             strategy=self.strategy,
+            kv_quant=getattr(self, "kv_quant", "none"),
+            chunked_prefill_tokens=int(getattr(self, "chunked_prefill_tokens", 0) or 0),
             connections_index=self._connections_index,
             loop_id=self._loop_id,
             nbx_path_str=self._nbx_path_str,
@@ -943,6 +947,8 @@ class RuntimeExecutor:
             variable_resolver=self.variable_resolver,
             topology=self.pkg.topology,
             runtime_package=self.pkg,
+            kv_quant=getattr(self, "kv_quant", "none"),
+            chunked_prefill_tokens=int(getattr(self, "chunked_prefill_tokens", 0) or 0),
             loading_mode=getattr(self.plan, 'loading_mode', 'lazy'),
             transient_components=frozenset(getattr(self.plan, "transient_components", None) or ()),
             layer_segments=dict(getattr(self.plan, "layer_stream_plan", None) or {}),
