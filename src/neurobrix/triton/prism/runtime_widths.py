@@ -250,7 +250,8 @@ def plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, 
     bound = _cal.island_bound(c, int(headroom) if headroom
                               else get_precision_calibration_policy()["headroom_bits"])
     pinned = _cal.islands_from_calibration(dag or {}, record.max_abs, bound)
-    return PrecisionContract(True, frozenset(pinned), _pc.narrowable_op_uids(dag),
+    pinned_set = frozenset(pinned)
+    return PrecisionContract(True, pinned_set, _pc.narrowable_op_uids(dag) - pinned_set,
                              f"calibration {record.graph_signature}")
 
 

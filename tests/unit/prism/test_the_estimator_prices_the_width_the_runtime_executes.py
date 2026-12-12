@@ -396,6 +396,39 @@ def test_the_plan_time_contract_is_the_runtime_s_triple():
     assert plan_time_contract(cache, "vae", other, "float16").safe is False   # not this graph
 
 
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_plan_time_contract_pins_unobserved_compute_ops_on_both_twins(tmp_path, monkeypatch, branch):
+    """Unobserved pinnable compute ops must be pinned in fp32_op_uids and excluded from
+    narrow_op_uids at plan time on both prism twins."""
+    import importlib
+    from neurobrix.core.dtype import calibration as _cal
+    from neurobrix.core.runtime import precision_contract as _pc
+
+    rw = importlib.import_module(f"neurobrix.{branch}.prism.runtime_widths")
+    monkeypatch.setattr(_cal, "STORE_ROOT", tmp_path / "store")
+    monkeypatch.delenv(_pc.FLAG_ENV, raising=False)
+    dag = {
+        "execution_order": ["op_seen", "op_unseen", "op_tail"],
+        "ops": {
+            "op_seen": {"op_type": "aten::mm", "input_tensor_ids": ["x", "w1"], "output_tensor_ids": ["y1"]},
+            "op_unseen": {"op_type": "aten::linear", "input_tensor_ids": ["x", "w2"], "output_tensor_ids": ["y2"]},
+            "op_tail": {"op_type": "aten::mm", "input_tensor_ids": ["y1", "y2"], "output_tensor_ids": ["out"]},
+        },
+    }
+    record = _cal.CalibrationRecord.build(
+        "ModelX", "model", dag, {"op_seen": 1.0, "op_tail": 1.0},
+        stimulus={}, passes=1, reference="conservative",
+    )
+    monkeypatch.setattr(_pc, "load_calibration", lambda *a, **k: record)
+
+    contract = rw.plan_time_contract(tmp_path, "model", dag, "float16")
+    assert contract.safe is True
+    assert "op_unseen" in contract.fp32_op_uids
+    assert "op_unseen" not in contract.narrow_op_uids
+    assert "op_seen" in contract.narrow_op_uids
+    assert "op_seen" not in contract.fp32_op_uids
+
+
 def test_an_nbx_dtype_is_named_by_its_member_not_its_string(monkeypatch):
     """IntEnum.__str__ is int.__str__ on Python 3.11+ (the Mac's): str(DType.bfloat16) == "1" there,
     and the pass refused Sana-4K's text encoder at plan time ("unknown dtype name '1'", 2026-09-28 12:16).
