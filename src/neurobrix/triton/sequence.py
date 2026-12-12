@@ -386,6 +386,7 @@ class TritonSequence(SequenceSteps):
         # Weight tensor IDs that need .t() at bind time (from
         # _eliminate_weight_transpose_ops pass).
         self._pretranspose_weights: set = set()
+        self.use_quantized_weights: bool = False
 
         # Cache for get_op_blocks — lazy populated on first call, safe
         # because the compiled op list is immutable after compile().
@@ -1829,6 +1830,9 @@ class TritonSequence(SequenceSteps):
             bare_name = canonical_aten(bare_name)
             func = self._dtype_engine.wrap_op(bare_name, func, op_uid=op_uid,
                                               op_record=op_data)
+            if self.use_quantized_weights and bare_name in ("mm", "addmm", "matmul", "linear"):
+                from neurobrix.triton.core.runtime.runtime_quant import resolve_triton_quantized_linear_op
+                func = resolve_triton_quantized_linear_op(bare_name, func)
 
         # The graph's recorded K layout for attention ops travels with the
         # call rather than being re-derived from shapes: at seq_len ==
@@ -2244,7 +2248,7 @@ class TritonSequence(SequenceSteps):
             slot = self._tid_to_slot.get(tensor_id)
             if slot is None:
                 continue
-            if tensor_id in self._pretranspose_weights and tensor.ndim == 2:
+            if tensor_id in self._pretranspose_weights and (getattr(tensor, "ndim", None) == 2 or hasattr(tensor, "with_pretransposed")):
                 tensor = self._transposed_view(tensor_id, tensor)
             self._arena[slot] = tensor
             modified.append(slot)
@@ -2258,7 +2262,8 @@ class TritonSequence(SequenceSteps):
         views = self._arena.views
         held = views.get(tid)
         if held is None or held[0] is not tensor:
-            held = views[tid] = (tensor, tensor.t())
+            t_view = tensor.with_pretransposed(True) if hasattr(tensor, "with_pretransposed") else tensor.t()
+            held = views[tid] = (tensor, t_view)
         return held[1]
 
     def recompute_op_devices_for_slots(self, modified_slots: List[int]) -> None:
@@ -2797,7 +2802,7 @@ class TritonSequence(SequenceSteps):
             if tensor is not None:
                 # Pre-transpose weights whose aten::t was eliminated.
                 # .t() is a stride-only view (no copy) on Tensor.
-                if tid in self._pretranspose_weights and tensor.ndim == 2:
+                if tid in self._pretranspose_weights and (getattr(tensor, "ndim", None) == 2 or hasattr(tensor, "with_pretransposed")):
                     tensor = self._transposed_view(tid, tensor)
                 self._arena[self._tid_to_slot[tid]] = tensor
             elif tid in consumers:

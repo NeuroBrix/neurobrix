@@ -274,67 +274,69 @@ class TritonAutoregressiveHandler:
                         "global.transcription": rv["global.transcription"],
                         "output_tokens": []}
 
-            # Decode loop
-            import os as _os_dl
-            _dump_path = _os_dl.environ.get("NBX_DUMP_LOGITS")
-            for step_idx in generator:
-                logits = strategy.get_logits(hidden, step_idx)
-                if _dump_path and step_idx == 0:
-                    import json as _json_dl
-                    # logits shape may be (B, V) or (B, S, V); flatten to (V,)
-                    arr = logits
-                    if hasattr(arr, '_shape'):
-                        flat = arr
-                        while flat.ndim > 1:
-                            flat = flat[0]
-                        vals = flat.to(DType.float32).numpy().reshape(-1).tolist()
-                    else:
-                        # Triton logits are always Tensor (the branch above). A
-                        # non-NBX tensor here would mean a wiring bug, not a torch
-                        # path — skip the diagnostic rather than import torch (R33).
-                        vals = []
-                    # top-10
-                    idx_sorted = sorted(range(len(vals)), key=lambda i: -vals[i])[:10]
-                    top10 = [(i, vals[i]) for i in idx_sorted]
-                    with open(_dump_path, 'w', encoding="utf-8") as _f:
-                        # the whole first-token logits too: the identity proof of a prefill class (a row count
-                        # keyed by its bucket vs exactly) compares them bit for bit (2026-10-19)
-                        _json_dl.dump({"engine": "triton", "vocab_size": len(vals),
-                                       "top10": top10,
-                                       "argmax": idx_sorted[0],
-                                       "logits": vals}, _f)
-                    _log.debug(f"[NBX_DUMP_LOGITS] triton dumped top10 to {_dump_path}")
-                # `flow.first_token` is stamped inside the step, at the per-token
-                # emit site every decoding flow shares (decode_progress.emit).
-                next_token, is_done = generator.step(logits, step_idx)
-                # A census shadow walks the decode by bucket classes of the cache length, not by
-                # tokens (triton/census.py::pace, 0 on a live run): the positions up to the
-                # current bucket's top would produce this step's keys, so the cache's counters
-                # move past them at once and the sampled token stands for them.
-                _kvw = getattr(session, "kv_wrapper", None)
-                if _kvw is not None and not is_done:
-                    _skip = _triton_census.pace(int(_kvw.get_cache_len()) + 1)
-                    _gen_n = len(getattr(getattr(generator, "_state", None), "generated_tokens", None) or [])
-                    _skip = min(_skip, max(0, int(getattr(generator, "max_tokens", _gen_n + _skip)) - _gen_n))
-                    if _skip:
-                        _kvw.skip_positions(_skip)
-                        _gen = getattr(getattr(generator, "_state", None), "generated_tokens", None)
-                        if _gen:
-                            _gen.extend([_gen[-1]] * _skip)
+            if self._can_speculate_ngram(session, strategy, generator, batch_size):
+                self._run_ngram_speculative_loop(session, strategy, generator, input_ids, hidden)
+            else:
+                # Decode loop
+                import os as _os_dl
+                _dump_path = _os_dl.environ.get("NBX_DUMP_LOGITS")
+                for step_idx in generator:
+                    logits = strategy.get_logits(hidden, step_idx)
+                    if _dump_path and step_idx == 0:
+                        import json as _json_dl
+                        # logits shape may be (B, V) or (B, S, V); flatten to (V,)
+                        arr = logits
+                        if hasattr(arr, '_shape'):
+                            flat = arr
+                            while flat.ndim > 1:
+                                flat = flat[0]
+                            vals = flat.to(DType.float32).numpy().reshape(-1).tolist()
+                        else:
+                            # Triton logits are always Tensor (the branch above). A
+                            # non-NBX tensor here would mean a wiring bug, not a torch
+                            # path — skip the diagnostic rather than import torch (R33).
+                            vals = []
+                        # top-10
+                        idx_sorted = sorted(range(len(vals)), key=lambda i: -vals[i])[:10]
+                        top10 = [(i, vals[i]) for i in idx_sorted]
+                        with open(_dump_path, 'w', encoding="utf-8") as _f:
+                            # the whole first-token logits too: the identity proof of a prefill class (a row count
+                            # keyed by its bucket vs exactly) compares them bit for bit (2026-10-19)
+                            _json_dl.dump({"engine": "triton", "vocab_size": len(vals),
+                                           "top10": top10,
+                                           "argmax": idx_sorted[0],
+                                           "logits": vals}, _f)
+                        _log.debug(f"[NBX_DUMP_LOGITS] triton dumped top10 to {_dump_path}")
+                    # `flow.first_token` is stamped inside the step, at the per-token
+                    # emit site every decoding flow shares (decode_progress.emit).
+                    next_token, is_done = generator.step(logits, step_idx)
+                    # A census shadow walks the decode by bucket classes of the cache length, not by
+                    # tokens (triton/census.py::pace, 0 on a live run): the positions up to the
+                    # current bucket's top would produce this step's keys, so the cache's counters
+                    # move past them at once and the sampled token stands for them.
+                    _kvw = getattr(session, "kv_wrapper", None)
+                    if _kvw is not None and not is_done:
+                        _skip = _triton_census.pace(int(_kvw.get_cache_len()) + 1)
+                        _gen_n = len(getattr(getattr(generator, "_state", None), "generated_tokens", None) or [])
+                        _skip = min(_skip, max(0, int(getattr(generator, "max_tokens", _gen_n + _skip)) - _gen_n))
+                        if _skip:
+                            _kvw.skip_positions(_skip)
+                            _gen = getattr(getattr(generator, "_state", None), "generated_tokens", None)
+                            if _gen:
+                                _gen.extend([_gen[-1]] * _skip)
 
-                # Per-step token diagnostic (mirrors the compiled flow's NBX_DEBUG_DECODE)
-                # for triton-seq-vs-sequential decode parity: the first id, read through the library.
-                if _os_dl.environ.get("NBX_DEBUG_DECODE") == "1" and step_idx < 15:
-                    _log.debug(f"  [DBG-TRITON] step={step_idx} token={int(next_token.numpy().reshape(-1)[0])}")
+                    # Per-step token diagnostic (mirrors the compiled flow's NBX_DEBUG_DECODE)
+                    # for triton-seq-vs-sequential decode parity: the first id, read through the library.
+                    if _os_dl.environ.get("NBX_DEBUG_DECODE") == "1" and step_idx < 15:
+                        _log.debug(f"  [DBG-TRITON] step={step_idx} token={int(next_token.numpy().reshape(-1)[0])}")
 
-                if is_done:
-                    break
+                    if is_done:
+                        break
 
-                token_embed = strategy.embed_token(next_token, step_idx)
-                decode_ids, decode_embeds = strategy.prepare_decode_input(
-                    next_token, token_embed, batch_size)
-                hidden = session.decode_step(decode_ids, inputs_embeds=decode_embeds)
-
+                    token_embed = strategy.embed_token(next_token, step_idx)
+                    decode_ids, decode_embeds = strategy.prepare_decode_input(
+                        next_token, token_embed, batch_size)
+                    hidden = session.decode_step(decode_ids, inputs_embeds=decode_embeds)
         # Free LM + KV cache VRAM before the VQ decoder runs.  Janus's
         # language_model alone is ~13 GB bf16; adding the 249-op conv
         # decoder on top OOMs a 32 GB V100 unless the LM's arena is
@@ -888,6 +890,79 @@ class TritonAutoregressiveHandler:
         self._ensure_weights_loaded(head_name)
         head_executor = self.ctx.executors.get(head_name)
         return TritonTextStrategy(head_executor, session)
+
+    def _can_speculate_ngram(self, session, strategy, generator, batch_size: int) -> bool:
+        if getattr(self.ctx, "speculative", "none") != "ngram":
+            return False
+        if batch_size != 1 or float(getattr(generator, "temperature", 1.0)) != 0.0:
+            raise RuntimeError("ZERO FALLBACK: --speculative ngram requires batch_size == 1 and temperature == 0.0")
+        if getattr(generator, "constraint", None) is not None:
+            raise RuntimeError("ZERO FALLBACK: --speculative ngram is not supported with grammar constraints")
+        if session.kv_wrapper is None or getattr(session.kv_wrapper, "cache", None) is None:
+            raise RuntimeError("ZERO FALLBACK: --speculative ngram requires a paged KV cache")
+        if session.recurrent_state is not None or not isinstance(strategy, TritonTextStrategy):
+            raise RuntimeError("ZERO FALLBACK: --speculative ngram requires a non-recurrent TritonTextStrategy")
+        return True
+
+    def _speculate_verify_step(self, session, strategy, generator, next_token: Tensor,
+                               draft: List[int], step_idx: int) -> tuple:
+        kv_before = int(session.kv_wrapper.get_cache_len())
+        first_id = int(next_token.numpy().reshape(-1)[0])
+        verify_np = np.asarray([[first_id, *[int(t) for t in draft]]], dtype=np.int64)
+        _nbx_device.select(session.device_idx)
+        verify_ids = Tensor.from_numpy(verify_np)
+        hidden_multi = session.decode_multi_step(verify_ids)
+        logits_multi = strategy.get_logits_all(hidden_multi) if hasattr(strategy, "get_logits_all") else strategy.get_logits(hidden_multi, step_idx)
+        emitted_ids: List[int] = []
+        acc = 0
+        is_done = False
+        last_tok = next_token
+        for i in range(len(draft) + 1):
+            tok_t, is_done = generator.step(logits_multi[:, i : i + 1, :], step_idx + i)
+            tid = int(tok_t.numpy().reshape(-1)[0])
+            emitted_ids.append(tid)
+            last_tok = tok_t
+            if i < len(draft) and tid == int(draft[i]):
+                acc += 1
+                if is_done:
+                    break
+                continue
+            break
+        if acc < len(draft):
+            session.kv_wrapper.cache.truncate(kv_before + 1 + acc)
+        return emitted_ids, acc, is_done, last_tok
+
+    def _run_ngram_speculative_loop(self, session, strategy, generator, input_ids: Tensor,
+                                    hidden: Tensor) -> None:
+        from neurobrix.core.state.ngram_speculative import lookup_ngram_draft
+        max_new = int(getattr(generator, "max_tokens", 0) or 0)
+        if max_new <= 0:
+            return
+        logits = strategy.get_logits(hidden[:, -1:, :] if hidden.ndim == 3 and int(hidden.shape[1]) > 1 else hidden, 0)
+        next_token, is_done = generator.step(logits, 0)
+        prompt_list = [int(t) for t in input_ids.numpy().reshape(-1).tolist()]
+        first_tok = int(next_token.numpy().reshape(-1)[0])
+        context_tokens = prompt_list + [first_tok]
+        step_idx, drafted, accepted_total = 1, 0, 0
+        while not is_done and len(generator.get_generated_tokens()) < max_new:
+            remaining = max_new - len(generator.get_generated_tokens())
+            draft = lookup_ngram_draft(context_tokens, max_draft_tokens=min(4, remaining - 1)) if remaining > 1 else []
+            if not draft:
+                _nbx_device.select(session.device_idx)
+                decode_ids = Tensor.from_numpy(np.asarray([[int(next_token.numpy().reshape(-1)[0])]], dtype=np.int64))
+                h_step = session.decode_step(decode_ids)
+                next_token, is_done = generator.step(strategy.get_logits(h_step, step_idx), step_idx)
+                context_tokens.append(int(next_token.numpy().reshape(-1)[0]))
+                step_idx += 1
+                continue
+            emitted, acc, is_done, next_token = self._speculate_verify_step(
+                session, strategy, generator, next_token, draft, step_idx,
+            )
+            drafted += len(draft)
+            accepted_total += acc
+            context_tokens.extend(emitted)
+            step_idx += len(emitted)
+        _log.info(f"[TritonSpeculative] ngram: drafted={drafted} accepted={accepted_total} emitted={len(generator.get_generated_tokens())}")
 
     def _unload_non_lm_weights(self, gen_info: Dict):
         """Unload non-persistent component weights after generation."""

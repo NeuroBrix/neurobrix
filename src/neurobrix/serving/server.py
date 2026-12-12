@@ -207,7 +207,7 @@ class ServingDaemon:
         self._kv_runtime_kw = {k: v for k, v in _kv_opts.items() if v not in ("none", 0, None, "")}
         from neurobrix.core.state.price import validate_speculative_option, validate_weight_quant_option
         _spec = validate_speculative_option(speculative)
-        _qw = validate_weight_quant_option(quantize_weights)
+        _qw = validate_weight_quant_option(quantize_weights, execution_mode=mode)
         if _spec != "none":
             self._kv_runtime_kw["speculative"] = _spec
         if _qw != "none":

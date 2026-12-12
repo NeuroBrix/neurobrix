@@ -138,7 +138,7 @@ class InferenceEngine:
         self._kv_opts = validate_kv_runtime_options(kv_quant=kv_quant, hicache_l2_mb=hicache_l2_mb, hicache_l3_dir=hicache_l3_dir, chunked_prefill_tokens=chunked_prefill_tokens)
         from neurobrix.core.state.price import validate_speculative_option, validate_weight_quant_option
         self._speculative = validate_speculative_option(speculative)
-        self._quantize_weights = validate_weight_quant_option(quantize_weights)
+        self._quantize_weights = validate_weight_quant_option(quantize_weights, execution_mode=mode)
 
         self._pkg = None           # RuntimePackage (immutable)
         self._plan = None          # ExecutionPlan (immutable)

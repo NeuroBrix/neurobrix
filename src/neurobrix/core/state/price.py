@@ -278,22 +278,27 @@ def validate_speculative_option(mode: Optional[str]) -> str:
     return norm
 
 
-def validate_weight_quant_option(mode: Optional[str]) -> str:
-    """Validate `--quantize-weights` option (`none` or `int8`; refuses 2-bit and PyTorch-slow int4/int4_hadamard)."""
+ALLOWED_TRITON_WEIGHT_QUANT_MODES = ("none", "int8", "int4", "int4_hadamard")
+
+
+def validate_weight_quant_option(mode: Optional[str], *, execution_mode: Optional[str] = None) -> str:
+    """Validate `--quantize-weights` option (`none`/`int8` on PyTorch; `none`/`int8`/`int4`/`int4_hadamard` on Triton)."""
     norm = str("none" if mode is None else mode).strip().lower()
+    is_triton = execution_mode in ("triton", "triton-sequential")
+    allowed = ALLOWED_TRITON_WEIGHT_QUANT_MODES if is_triton else ALLOWED_WEIGHT_QUANT_MODES
     if norm in ("2-bit", "2bit", "int2") or "2bit" in norm or "2-bit" in norm:
         raise ValueError(
             f"ZERO FALLBACK: 2-bit weight quantization ({mode!r}) is explicitly refused; "
-            f"expected one of {ALLOWED_WEIGHT_QUANT_MODES}"
+            f"expected one of {allowed}"
         )
-    if norm in ("int4", "int4_hadamard"):
+    if norm in ("int4", "int4_hadamard") and not is_triton:
         raise ValueError(
             f"ZERO FALLBACK: --quantize-weights={mode!r} is excluded on PyTorch (0.60x vs baseline without fused int4 GEMM); "
             f"expected one of {ALLOWED_WEIGHT_QUANT_MODES}"
         )
-    if norm not in ALLOWED_WEIGHT_QUANT_MODES:
+    if norm not in allowed:
         raise ValueError(
             f"ZERO FALLBACK: unsupported --quantize-weights={mode!r}; "
-            f"expected one of {ALLOWED_WEIGHT_QUANT_MODES}"
+            f"expected one of {allowed}"
         )
     return norm

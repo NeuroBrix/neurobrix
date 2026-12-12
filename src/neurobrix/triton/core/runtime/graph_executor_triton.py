@@ -267,6 +267,18 @@ def _load_weights_triton(self, nbx_path, component, shard_map, only=None):
         _log.debug(f"   [Triton] '{component}': {n_q} encoded weights "
                    f"assembled (int4-g128-asym)")
 
+    _qw_mode = str(getattr(self, "quantize_weights", "none") or "none").strip().lower()
+    if _qw_mode != "none":
+        from neurobrix.triton.core.runtime.runtime_quant import quantize_loaded_linear_weights_triton
+        self._weights, _n_rq, _rq_s = quantize_loaded_linear_weights_triton(
+            self._weights,
+            getattr(self, "_dag", None),
+            _qw_mode,
+            device=str(self.device),
+            model_name=str(getattr(self, "model_name", "") or ""),
+            component=str(component),
+        )
+
     # Load → forward boundary: return the load phase's temporaries
     # (per-tensor staging, dtype casts, the int4 assembly) from the
     # allocator pool to the driver, so the first forward starts with
@@ -1397,6 +1409,7 @@ def _ensure_triton_compiled(self, device_idx: int):
     self._triton_seq.set_precision_contract(bool(_safe), _pins, _narrow)
 
     self._triton_seq._consumed_input_tids = self._consumed_input_tids
+    self._triton_seq.use_quantized_weights = (str(getattr(self, "quantize_weights", "none") or "none").lower() != "none")
     self._triton_seq.compile()
 
     # Weights already loaded as NBXTensor by load_weights(). The constants
