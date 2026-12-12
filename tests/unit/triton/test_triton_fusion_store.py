@@ -497,14 +497,12 @@ def test_normalize_for_container_skips_fusion_store_during_active_calibration(tm
 
 
 def test_layer_streaming_normalize_matches_plan_normalize_under_active_calibration(tmp_path):
+    import copy
     from types import SimpleNamespace
     from neurobrix.core.dtype import calibration as cal
     from neurobrix.core.optim.passes.normalize import graph_fingerprint
-    from neurobrix.triton.core.optim.passes.normalize import (
-        normalize_for_branch,
-        normalize_for_container,
-        skip_fusion_store_for_component,
-    )
+    from neurobrix.triton.core.optim.passes.normalize import normalize_for_container
+    from neurobrix.triton.strategies.layer_streaming import LayerStreamingStrategy
 
     graph = {
         "tensors": {
@@ -531,10 +529,17 @@ def test_layer_streaming_normalize_matches_plan_normalize_under_active_calibrati
     cal.begin_calibration()
     try:
         plan_dag = normalize_for_container(graph, "triton", "", container, "lm", compute_dtype="bfloat16")
-        cut_dag = normalize_for_branch(
-            graph, "triton", "",
-            skip_fusion_store=skip_fusion_store_for_component("lm"),
+        me = SimpleNamespace(context=SimpleNamespace(
+            layer_moe={},
+            layer_graphs={"lm": graph_fingerprint(plan_dag)},
+        ))
+        base = SimpleNamespace(
+            _dag=copy.deepcopy(graph),
+            mode="triton",
+            family="",
+            _dtype_engine=SimpleNamespace(fp32_op_uids=set()),
         )
+        cut_dag = LayerStreamingStrategy._graph_prism_cut(me, "lm", base)
         assert cut_dag["execution_order"] == ["add0", "rms0", "gelu0", "mul0"]
         assert graph_fingerprint(cut_dag) == graph_fingerprint(plan_dag)
     finally:
