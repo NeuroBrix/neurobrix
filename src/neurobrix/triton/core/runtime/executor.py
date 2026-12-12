@@ -67,6 +67,8 @@ class RuntimeExecutor:
     Helper classes handle input resolution, synthesis, output extraction, and CFG.
     """
     kv_tier = None      # the serving daemon's KV host tier (core/state/kv_tier.py), set by serving per instance
+    kv_quant = "none"
+    chunked_prefill_tokens = 0
 
     def __init__(self, runtime_package: RuntimePackage, execution_plan: Any, mode: str = "triton",
                  keep_host_tier: bool = False):
@@ -423,8 +425,8 @@ class RuntimeExecutor:
             persistent_mode=self._persistent_mode,
             binned_request=self._binned_request,
             kv_session=kv_session,
-            kv_tier=self.kv_tier,
-            constraint=constraint,
+            kv_tier=self.kv_tier, constraint=constraint,
+            kv_quant=self.kv_quant, chunked_prefill_tokens=int(self.chunked_prefill_tokens or 0),
         )
 
         self._arm_random_streams(inputs, merged_defaults)
@@ -985,6 +987,7 @@ class RuntimeExecutor:
             layer_host_held=dict(getattr(self.plan, "layer_stream_host_held", None) or {}),
             cpu_ram_mb=int(getattr(self.plan, "cpu_ram_mb", 0) or 0), keep_host_tier=self.keep_host_tier,
             disk_stream_tensors=dict(getattr(self.plan, "disk_stream_tensors", None) or {}),
+            kv_quant=self.kv_quant, chunked_prefill_tokens=int(self.chunked_prefill_tokens or 0),
             mode=self.mode,
             residency_plan=getattr(self.plan, "residency_plan", None),
         )
