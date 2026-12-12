@@ -122,6 +122,18 @@ def _note_reload(executor, nbx_path, component: str, reloaded_bytes: int, second
         return
     _ad.note_reload_rate(_ad.ACTIVE_HARDWARE_ID, engine, stored, b, b / med, f"{where}, median of 3 steady runs")
 
+def _resolve_layer_fp32_op_uids(base: Any, component_name: str, dag: Dict[str, Any]):
+    fp32_uids = getattr(getattr(base, "_dtype_engine", None), "fp32_op_uids", None)
+    if fp32_uids is not None:
+        return fp32_uids
+    cache_path = getattr(base, "_cache_path", None)
+    if not cache_path:
+        return None
+    from neurobrix.triton.prism.runtime_widths import plan_time_contract
+
+    return plan_time_contract(cache_path, component_name, dag, str(getattr(base, "dtype", "float32"))).fp32_op_uids
+
+
 class LayerStreamingStrategy(TritonStrategy):
     """One segment resident at a time, inside a single component.
 
@@ -199,7 +211,8 @@ class LayerStreamingStrategy(TritonStrategy):
                 f"layer_streaming: '{component_name}' has no graph to cut")
         dag = normalize_for_branch(dag, base.mode, base.family,
                                    declared_moe=(getattr(self.context, "layer_moe", None) or {})
-                                   .get(component_name))
+                                   .get(component_name),
+                                   fp32_op_uids=_resolve_layer_fp32_op_uids(base, component_name, dag))
         planned = (getattr(self.context, "layer_graphs", None) or {}).get(component_name)
         here = graph_fingerprint(dag)
         if planned is None:
