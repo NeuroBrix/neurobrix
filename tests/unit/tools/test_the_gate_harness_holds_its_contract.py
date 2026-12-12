@@ -38,7 +38,7 @@ with the_workshop_configuration():
 
 KERNEL = "kernels.ops.mm._mm_kernel"
 REFUSED_MISS = (f"CERTIFIED-ONLY: no certified setting for _mm_kernel fp16 (M=64 N=128 K=256 fp16,fp16,fp16) "
-                f"on nvidia/v100-sxm2. ABSENT from the census table census/nvidia/v100-sxm2.16.jsonl \u2014 a CENSUS "
+                f"on nvidia/v100-sxm2. ABSENT from the census table census/nvidia/v100-sxm2.16.jsonl - a CENSUS "
                 f"defect: fix the census tool so the shadow forms it, certify it, re-run the cell. A "
                 f"confirmation run never sweeps.")
 LOOKUP_MISS = f"CERTIFIED-ONLY: the certified lookup failed for {KERNEL} at (64, 128, 'torch.float8'): 'float8'"

@@ -53,7 +53,7 @@ def test_the_reading_after_a_large_copy_holds_the_file_cache():
     available = H._available_mb_from_vm_stat(VM_STAT_AFTER_THE_COPY)
     file_backed_mb = 924473 * PAGE // MB          # 14 445 MB
     assert available >= file_backed_mb, (
-        f"{available} MB available but {file_backed_mb} MB of file cache is reclaimable \u2014 the reading subtracts it")
+        f"{available} MB available but {file_backed_mb} MB of file cache is reclaimable - the reading subtracts it")
     # and not the anonymous pages the compressor would have to take back
     assert available <= (21203 + 5893 + 924473) * PAGE // MB
 

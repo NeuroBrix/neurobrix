@@ -139,7 +139,7 @@ def test_upscale_two_sizes(model: str, size: str, mode: str,
     hw = {"build": None, "offbuild": OFF_BUILD_HW,
           "offbuild_unaligned": OFF_BUILD_UNALIGNED_HW}[size] or _build_hw(model)
     if size != "build" and hw == _build_hw(model):
-        pytest.skip("off-build size coincides with the build size \u2014 "
+        pytest.skip("off-build size coincides with the build size - "
                     "pick a different off-build size")
     if mode == "triton" and model == "hat-l-x4":
         pytest.skip("hat triton support in progress (docs/upscalers)")

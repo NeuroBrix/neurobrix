@@ -91,7 +91,7 @@ def test_symbol_end_forced_to_full_table():
     assert end.get("type") == "scalar", f"end must be a concrete scalar: {end}"
     assert end["value"] == TABLE_LEN, (
         f"RoPE cache-slice end must be the full table dim {TABLE_LEN}, not the "
-        f"runtime seq_len \u2014 else absolute position_ids index out of bounds "
+        f"runtime seq_len - else absolute position_ids index out of bounds "
         f"during decode. Got {end['value']}."
     )
 

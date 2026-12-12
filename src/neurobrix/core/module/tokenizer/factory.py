@@ -283,7 +283,7 @@ class TokenizerFactory:
             if (Path(tokenizer_path) / "tokenizer.json").exists():
                 # Substitution must be LOUD (doctrine): name both sides.
                 logging.getLogger(__name__).debug(f"   [Tokenizer] Vendor class '{class_name}' not in "
-                           f"transformers \u2014 loading the embedded tokenizer.json "
+                           f"transformers - loading the embedded tokenizer.json "
                            f"through PreTrainedTokenizerFast (universal fast "
                            f"runner)")
                 tokenizer_cls = transformers.PreTrainedTokenizerFast

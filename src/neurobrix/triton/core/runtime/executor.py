@@ -1081,11 +1081,11 @@ class RuntimeExecutor:
         if same:
             raise RuntimeError(
                 f"{said}; re-planned with it, Prism gives the same plan ({new_plan.strategy}) for the components left "
-                f"({', '.join(left)}): nothing else to try in this run \u2014 that plan needs more device memory than is free"
+                f"({', '.join(left)}): nothing else to try in this run - that plan needs more device memory than is free"
                 + ("" if self._slow_consented() else DESCENT_NEEDS_CONSENT))
         if any(c in held for c in changed):
             raise RuntimeError(f"{said}; re-planned with it, Prism moves {', '.join(c for c in changed if c in held)}, "
-                               f"which holds state between its calls: not rebuilt mid-run \u2014 the next run plans with it")
+                               f"which holds state between its calls: not rebuilt mid-run - the next run plans with it")
         if self.replan.consent is not None:
             self.replan.consent(new_plan)       # a slower plan runs only with the user's consent, as a planned one does
         return new_plan, changed

@@ -88,7 +88,7 @@ class LazySequentialStrategy(LazySequentialSteps, TritonStrategy):
         raise RuntimeError(
             f"ZERO FALLBACK: '{component_name}' resolved no GPU execution "
             f"device (plan device {device!r} carries no GPU index and "
-            f"executor.device={ex_device!r}) \u2014 NBX kernels are GPU-only; "
+            f"executor.device={ex_device!r}) - NBX kernels are GPU-only; "
             f"the weight loader must resolve the GPU before inputs can "
             f"be placed.")
 

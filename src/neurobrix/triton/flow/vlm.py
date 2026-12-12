@@ -131,13 +131,13 @@ def tokenize_around_span(tokenizer, prompt: str, span_token_id: int,
     if not positions:
         raise RuntimeError(
             f"ZERO FALLBACK: chat template produced no {content_type} "
-            f"placeholder (token id {span_token_id}) \u2014 cannot merge "
+            f"placeholder (token id {span_token_id}) - cannot merge "
             f"modality embeddings.")
     first, last = positions[0], positions[-1]
     if positions != list(range(first, last + 1)):
         raise RuntimeError(
             f"ZERO FALLBACK: {content_type} placeholder span is not "
-            "contiguous \u2014 concat-merge equivalence does not hold.")
+            "contiguous - concat-merge equivalence does not hold.")
     return ids[:first], ids[last + 1:]
 
 
@@ -146,7 +146,7 @@ def _joined_tap(rows, cat):
     if not rows:
         raise RuntimeError(
             "ZERO FALLBACK: the LM graph exposes no hidden_tap "
-            "output \u2014 rebuild the container with the speech contract (R15 "
+            "output - rebuild the container with the speech contract (R15 "
             "registry-driven tap).")
     return rows.joined(cat)
 
@@ -274,7 +274,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         has_video = pixel_values_videos is not None
         if has_image and has_video:
             raise RuntimeError(
-                "ZERO FALLBACK: one visual modality per request \u2014 provide "
+                "ZERO FALLBACK: one visual modality per request - provide "
                 "--input-image or --input-video, not both.")
         if has_image and grid_thw is None:
             raise RuntimeError(
@@ -295,7 +295,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         text_only = self._text_only_request(has_visual, audio_path)
         if not has_visual and not text_only and not audio_name:
             raise RuntimeError(
-                "ZERO FALLBACK: this build declares no audio_component \u2014 "
+                "ZERO FALLBACK: this build declares no audio_component - "
                 "audio understanding needs a container built with the audio "
                 "tower.")
 
@@ -316,14 +316,14 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         if has_deepstack and not ds_input_names:
             raise RuntimeError(
                 "ZERO FALLBACK: LM graph declares visual_pos_masks but no "
-                "deepstack_visual_embeds.N inputs \u2014 inconsistent container graph.")
+                "deepstack_visual_embeds.N inputs - inconsistent container graph.")
 
         deepstack_embeds: List[Tensor] = []
         if text_only:
             # ── Step 2 (text-only→speech): no modality tower runs; the
             # deepstack injection rides the empty-stub form built in
             # the decode loop below. R30 mirror. ──
-            _log.debug("   [vlm] text-only\u2192speech form engaged \u2014 "
+            _log.debug("   [vlm] text-only\u2192speech form engaged - "
                        "no modality input; deepstack rides the empty stubs")
             n_modal = 0
             modal_embeds = None
@@ -386,7 +386,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 if span_token_id is None:
                     raise RuntimeError(
                         "ZERO FALLBACK: topology.flow.vlm carries no "
-                        "video_token_id \u2014 video understanding needs it.")
+                        "video_token_id - video understanding needs it.")
                 span_content_type = "video"
         else:
             # ── Step 2 (audio): mel features → audio tower forward ──
@@ -421,7 +421,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             if _n_window is None:
                 raise RuntimeError(
                     "ZERO FALLBACK: audio_n_window missing from lm_config "
-                    "\u2014 the registry must map it for audio understanding.")
+                    "- the registry must map it for audio understanding.")
             _W = 2 * int(_n_window)
 
             def _aftercnn(x: int) -> int:
@@ -465,7 +465,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             if span_token_id is None:
                 raise RuntimeError(
                     "ZERO FALLBACK: topology.flow.vlm carries no "
-                    "audio_token_id \u2014 audio understanding needs it.")
+                    "audio_token_id - audio understanding needs it.")
             span_content_type = "audio"
 
         # ── Step 3: tokenize prompt around the modality span ──
@@ -511,7 +511,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             if _norm_topk is None:
                 raise RuntimeError(
                     "ZERO FALLBACK: norm_topk_prob missing from lm_config "
-                    "for MoE model \u2014 add moe.norm_topk_prob to the registry.")
+                    "for MoE model - add moe.norm_topk_prob to the registry.")
             _lm_exec.set_moe_config(norm_topk_prob=_norm_topk)
         # The MoE is declared first: the load reads the graph that runs (an expert-files plan reads the routed
         # experts off the FUSED graph - Qwen3-Omni on unified memory, 2026-10-14).
@@ -751,7 +751,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         if str(_sp_c.get("condition_type") or "") != "hidden_text_merge":
             raise RuntimeError(
                 "ZERO FALLBACK: this splice class has no leg for "
-                f"condition_type={_sp_c.get('condition_type')!r} \u2014 "
+                f"condition_type={_sp_c.get('condition_type')!r} - "
                 "the tap+chatml class rides the M-RoPE branch.")
         if not kept_rows:
             raise RuntimeError(
@@ -807,7 +807,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: staged splice expects plain 1-D positions "
                 f"(position_ids rank 2 [B, S]); this LM graph declares rank "
-                f"{_pos_rank} \u2014 an M-RoPE staged variant needs its own "
+                f"{_pos_rank} - an M-RoPE staged variant needs its own "
                 "position builder.")
 
         in_cfg = vlm.get("input", {})
@@ -824,12 +824,12 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         if has_image and has_audio:
             raise RuntimeError(
                 "ZERO FALLBACK: staged vlm v1 accepts one modality per "
-                "request \u2014 image XOR audio (mixed-modality lands with a "
+                "request - image XOR audio (mixed-modality lands with a "
                 "multi-span splice extension).")
         if has_image and (patch_mask is None or tgt_sizes is None):
             raise RuntimeError(
                 "ZERO FALLBACK: image request missing patch_attention_mask "
-                "/ tgt_sizes \u2014 the declared image preprocessing emits all "
+                "/ tgt_sizes - the declared image preprocessing emits all "
                 "three vision inputs.")
 
         # ── Stage 1 (image): vision tower → projection ──
@@ -919,7 +919,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 raise RuntimeError(
                     "ZERO FALLBACK: audio chain needs "
                     "lm_config.audio_chunk_length + audio_pool_step and "
-                    "audio_preprocessing.sample_rate/hop_length \u2014 "
+                    "audio_preprocessing.sample_rate/hop_length - "
                     "registry-emitted, missing from this build.")
             chunk = int(float(chunk_len) * ((int(sr_a) // int(hop_a)) // 2))
             idx = np.arange(s_cnn)
@@ -1010,7 +1010,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             if _norm_topk is None:
                 raise RuntimeError(
                     "ZERO FALLBACK: norm_topk_prob missing from lm_config "
-                    "for MoE model \u2014 add moe.norm_topk_prob to the registry.")
+                    "for MoE model - add moe.norm_topk_prob to the registry.")
             _lm_exec.set_moe_config(norm_topk_prob=_norm_topk)
         # The MoE is declared first: the load reads the graph that runs (an expert-files plan reads the routed
         # experts off the FUSED graph - Qwen3-Omni on unified memory, 2026-10-14).
@@ -1180,7 +1180,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         except Exception as e:
             raise RuntimeError(
                 "ZERO FALLBACK: the embedded tokenizer could not apply its "
-                "chat template \u2014 the staged vlm flow requires a text chat "
+                "chat template - the staged vlm flow requires a text chat "
                 "template.") from e
         if hasattr(ids, "input_ids"):
             ids = ids.input_ids
@@ -1195,7 +1195,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: placeholder run not recovered after "
                 f"templating ({len(positions)} unk positions, expected a "
-                f"contiguous run of {n_modal}) \u2014 the embedded tokenizer "
+                f"contiguous run of {n_modal}) - the embedded tokenizer "
                 "did not round-trip the placeholder tokens.")
         return ids, first, last + 1
 
@@ -1239,7 +1239,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         if _missing:
             raise RuntimeError(
                 "ZERO FALLBACK: the M-RoPE masked-splice LM graph must "
-                f"declare all six splice inputs \u2014 missing {_missing}.")
+                f"declare all six splice inputs - missing {_missing}.")
         _pos_rank = len((lm_tensors["input::position_ids"].get("shape")) or [])
         if _pos_rank != 3:
             raise RuntimeError(
@@ -1264,7 +1264,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         has_audio = audio_path is not None
         if has_image and has_video:
             raise RuntimeError(
-                "ZERO FALLBACK: one visual modality per request \u2014 provide "
+                "ZERO FALLBACK: one visual modality per request - provide "
                 "--input-image or --input-video, not both.")
         if has_image and grid_thw is None:
             raise RuntimeError(
@@ -1359,7 +1359,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             if _k is None or _s is None:
                 raise RuntimeError(
                     "ZERO FALLBACK: audio_ds_kernel_size / audio_ds_stride "
-                    "missing from lm_config \u2014 the registry must map them "
+                    "missing from lm_config - the registry must map them "
                     "for audio understanding.")
             _l1 = (L - 1) // 2 + 1
             _l2 = (_l1 - int(_k) + 2 * (int(_k) // 2)) // int(_s) + 1
@@ -1440,7 +1440,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             if _norm_topk is None:
                 raise RuntimeError(
                     "ZERO FALLBACK: norm_topk_prob missing from lm_config "
-                    "for MoE model \u2014 add moe.norm_topk_prob to the registry.")
+                    "for MoE model - add moe.norm_topk_prob to the registry.")
             _lm_exec.set_moe_config(norm_topk_prob=_norm_topk)
         # The MoE is declared first: the load reads the graph that runs (an expert-files plan reads the routed
         # experts off the FUSED graph - Qwen3-Omni on unified memory, 2026-10-14).
@@ -1650,7 +1650,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             if tid is None:
                 raise RuntimeError(
                     f"ZERO FALLBACK: {what} missing from the topology "
-                    "preprocessing block \u2014 the registry must emit it.")
+                    "preprocessing block - the registry must emit it.")
             return tokenizer.decode([int(tid)], skip_special_tokens=False)
 
         blocks = ""
@@ -1683,7 +1683,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         if not template:
             raise RuntimeError(
                 "ZERO FALLBACK: this build declares no prompt template and "
-                "its tokenizer embeds no chat template \u2014 the masked-splice "
+                "its tokenizer embeds no chat template - the masked-splice "
                 "contract cannot invent role markers. Provide "
                 "topology.flow.vlm.prompt_template (registry-emitted) or "
                 "the request input global.prompt_template "
@@ -1715,7 +1715,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 raise RuntimeError(
                     f"ZERO FALLBACK: the {kind} placeholder run was not "
                     f"recovered after templating ({len(positions)} "
-                    f"positions, expected a contiguous run of {n}) \u2014 the "
+                    f"positions, expected a contiguous run of {n}) - the "
                     "embedded tokenizer did not round-trip the placeholder "
                     "token.")
             return (first, last + 1)
@@ -1729,7 +1729,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                          or aud_span[1] <= img_span[0])):
             raise RuntimeError(
                 "ZERO FALLBACK: the image and audio placeholder runs "
-                f"overlap ({img_span} vs {aud_span}) \u2014 the two masks must "
+                f"overlap ({img_span} vs {aud_span}) - the two masks must "
                 "be disjoint (the vendor asserts the same).")
         return ids, img_span, aud_span
 
@@ -1847,5 +1847,5 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         if embed_weight is not None:
             return embed_weight.stream_logits(last_hidden) if hasattr(embed_weight, "stream_logits") else _proj(embed_weight)
         raise RuntimeError(
-            "ZERO FALLBACK: no lm_head weight and no embed weight \u2014 "
+            "ZERO FALLBACK: no lm_head weight and no embed weight - "
             "cannot project hidden states to logits.")

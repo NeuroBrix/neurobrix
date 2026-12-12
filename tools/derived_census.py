@@ -136,7 +136,7 @@ def derive_component(model: str, comp: str, cdtype: str, mode: str, symbols: dic
     except (ValueDerivedAxisRefused, AnnotationContradiction) as e:
         # an axis with no derivable envelope: the component is derived at the build's extents
         # and the model refused by name (a partial table would certify a partial model)
-        unhandled[f"{comp}: value-derived axis not classed \u2014 {e}"] += 1
+        unhandled[f"{comp}: value-derived axis not classed - {e}"] += 1
         return _derive_at(*args, out_dtypes=out_dtypes)
     cone_ops = set().union(*(ax.cone_ops for grp in axes for ax in grp))
     out = set(_derive_at(*args, skip=cone_ops, out_dtypes=out_dtypes))
@@ -413,7 +413,7 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
     except AnnotationContradiction as e:
         # The width pass reads the shapes too (the matmul store rule reads M): a component whose
         # annotation contradicts itself is not derivable as a whole - named, never guessed.
-        unhandled[f"component not derivable, annotation contradicts its build \u2014 {e}"] += 1
+        unhandled[f"component not derivable, annotation contradicts its build - {e}"] += 1
         return []
     if out_dtypes is not None:
         out_dtypes.update(rt)          # every tensor's runtime dtype at this binding: what a flow reads after it
@@ -477,10 +477,10 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
                                     sdpa_budget_bytes, sdpa_min_rows, sdpa_max_chunks, conv_band_bytes,
                                     unhandled, tf_u, decode_kv, loaded_dt=dt0)
         except AnnotationContradiction as e:
-            unhandled[f"annotation contradicts its build \u2014 {str(e).split(' dim ')[0]}"] += 1
+            unhandled[f"annotation contradicts its build - {str(e).split(' dim ')[0]}"] += 1
             continue
         except LK.ConvRowOverBand as e:
-            unhandled[f"conv row over the band budget \u2014 {e}"] += 1
+            unhandled[f"conv row over the band budget - {e}"] += 1
             continue
         if launches is None:
             continue
@@ -594,7 +594,7 @@ def _contraction(k_act: int, k_weight: int, ins, o, uid, unhandled) -> int:
     if k_act == k_weight:
         return k_act
     unhandled[f"NOTE matmul contraction from the weight ({k_weight}), the activation's annotation "
-              f"says {k_act} \u2014 an extent collision in the container"] += 1
+              f"says {k_act} - an extent collision in the container"] += 1
     return k_weight
 
 
@@ -665,7 +665,7 @@ def runtime_graph(model: str, comp: str) -> dict:
             dp = CACHE / model / "runtime" / "defaults.json"
             lmc = (json.loads(dp.read_text()) if dp.exists() else {}).get("lm_config") or {}
             if lmc.get("norm_topk_prob") is None:
-                raise SystemExit(f"{model}: lm_config declares a MoE without norm_topk_prob \u2014 "
+                raise SystemExit(f"{model}: lm_config declares a MoE without norm_topk_prob - "
                                  "the flows refuse it, so the derivation does")
             g = detect_and_fuse_moe(g, manifest.get("family"),
                                     norm_topk_prob=bool(lmc["norm_topk_prob"]), declared=True,
@@ -1323,7 +1323,7 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
             g_ = g_.get("value") if isinstance(g_, dict) else g_
             w_t, b_t = _tensor_arg(args, 1 if native else 2), _tensor_arg(args, 2 if native else 3)
             if not isinstance(g_, int):
-                unhandled[f"group norm with no literal group count \u2014 {uid}"] += 1
+                unhandled[f"group norm with no literal group count - {uid}"] += 1
                 return []
             launches = LK.group_norm_launches(x_s[0], x_s[1], _prod(x_s[2:]), g_, w_t is not None, b_t is not None,
                                               dt(ins[0]), dt(w_t) if w_t else None, dt(b_t) if b_t else None)
@@ -1383,7 +1383,7 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
                 # build value (real-esrgan-x4: 192 channels annotated as an expression that
                 # gives 896 at 448 px). Derived from the contract; the collision is named.
                 unhandled[f"NOTE conv input channels from the weight ({w_s[1] * groups_}), the "
-                          f"annotation says {x_s[1]} \u2014 a channel/extent collision in the container"] += 1
+                          f"annotation says {x_s[1]} - a channel/extent collision in the container"] += 1
                 x_s = [x_s[0], w_s[1] * groups_, *x_s[2:]]
             stride = at.get("stride", [1] * nd)
             padding = at.get("padding", [0] * nd)
@@ -1732,7 +1732,7 @@ def run_at_inputs(model: str, comp: str, cdtype: str, mode: str, inputs: dict, h
             # the next stage would be fed this output at the build's extent: a value-derived
             # extent crossing a stage boundary is not derived yet - named, never fed as built
             unhandled[f"{comp}: value-derived axis {ax.uid} reaches its outputs "
-                      f"{', '.join(ax.outputs)} \u2014 a later stage fed from it is not derived"] += 1
+                      f"{', '.join(ax.outputs)} - a later stage fed from it is not derived"] += 1
     for i, tid in enumerate(g.get("output_tensor_ids") or []):
         meta = g["tensors"].get(tid) or {}
         ss = meta.get("symbolic_shape")
@@ -1872,7 +1872,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         # own function, named here as the census row that should hold its keys).
         lmc = session_lm_config(defaults, topo, lm)
         if not plan.get("kv_cache"):
-            raise SystemExit(f"{model}: the plan carries no KV cache for {lm} \u2014 the session refuses "
+            raise SystemExit(f"{model}: the plan carries no KV cache for {lm} - the session refuses "
                              f"it; the census cannot key a decode the run would not reach")
         kvp = session_kv_params(SimpleNamespace(**plan["kv_cache"]),
                                 int(lmc.get("max_position_embeddings") or 0), decode_bound(mt))
@@ -1914,7 +1914,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         # embedding, which no container here does: refused by name rather than guessed
         _v = topo["flow"]["vlm"]
         if not _v.get("head_component"):
-            raise SystemExit(f"{model}: a VLM with no head component \u2014 the tied-embedding logits are not derived")
+            raise SystemExit(f"{model}: a VLM with no head component - the tied-embedding logits are not derived")
         _rows = _head_rows(model, None, _v["head_component"])
         _fl = _flow_logits(model, _v["lm_component"], (_rows[0], _rows[1], None), has_native_bf16)
         for _site in _new:
@@ -1955,7 +1955,7 @@ def _tts_llm_sites(model, topo, defaults, plan, prompt, max_tokens_req):
     out = gc["tensors"][gc["output_tensor_ids"][0]]
     ss = out.get("symbolic_shape") or {}
     if isinstance(ss, dict) and ss.get("dims") and not isinstance(ss["dims"][1], int):
-        raise SystemExit(f"{model}: {COND_ENCODER}'s output length is symbolic ({ss['dims'][1]!r}) \u2014 "
+        raise SystemExit(f"{model}: {COND_ENCODER}'s output length is symbolic ({ss['dims'][1]!r}) - "
                          f"the census cannot read the speech LM's context start from its graph")
     cond_len = int(out["shape"][1])
     text_len = len(tts_llm_text_ids(container_tokenizer(model), prompt, defaults))
@@ -2018,7 +2018,7 @@ def _head_rows(model, _unused, head):
         shp = m.get("shape") or []
         if t.startswith("param::") and len(shp) == 2:
             return int(shp[0]), int(shp[1])
-    raise SystemExit(f"{model}: {head} holds no 2-D weight \u2014 the flow's logits have nothing to read")
+    raise SystemExit(f"{model}: {head} holds no 2-D weight - the flow's logits have nothing to read")
 
 
 def _encoder_decoder_sites(model, topo, defaults, plan, has_native_bf16):
@@ -2181,7 +2181,7 @@ def _cache_reach(model, lm, plan, L0):
     kv = plan.get("kv_cache") or {}
     reach = int(kv.get("session_reach") or 0) or int(kv.get("max_cache_len") or 0)
     if reach <= 0:
-        raise SystemExit(f"{model}: the plan's KV cache for {lm} names neither a session reach nor a max_cache_len \u2014 "
+        raise SystemExit(f"{model}: the plan's KV cache for {lm} names neither a session reach nor a max_cache_len - "
                          f"the census cannot bound the prompt lengths it keys")
     if not kv.get("session_reach"):
         print(f"[census] {model}: {lm}'s KV state declares no window (no session reach): prompt lengths keyed up to "
@@ -2200,7 +2200,7 @@ def _decoder_sites(model, lm, plan, L0, mt, feed, batch=1):
     reach."""
     kv = plan.get("kv_cache")
     if not kv:
-        raise SystemExit(f"{model}: the plan carries no KV cache for {lm} \u2014 the flow refuses it "
+        raise SystemExit(f"{model}: the plan carries no KV cache for {lm} - the flow refuses it "
                          f"(lm_facts.decoder_cache_from_plan); the census cannot key its decode")
     reach = _cache_reach(model, lm, plan, L0)
     def prefill(n, lm=lm, feed=feed):
@@ -2314,7 +2314,7 @@ def _vlm_staged_sites(model, topo, defaults, plan, image_path, prompt, max_token
     names = ("all_pixel_values", "patch_attention_mask", "tgt_sizes")     # the flow's own feeds
     missing = [n for n in names if f"global.{n}" not in ins]
     if missing:
-        raise SystemExit(f"{model}: the image processor produced no {missing} \u2014 the staged "
+        raise SystemExit(f"{model}: the image processor produced no {missing} - the staged "
                          f"flow refuses the request")
     tgt = np.asarray(ins["global.tgt_sizes"])
     dtypes = {c["name"]: c["dtype"] for c in plan["components"]}
@@ -2993,7 +2993,7 @@ def _machine_cores(hw: str) -> int:
     cpu = getattr(load_profile(hw), "cpu", None)
     if cpu is None:
         raise RuntimeError("derived census: this machine's hardware profile declares no cpu: section, so the workers "
-                           "have no core count \u2014 regenerate the profile (rule 1: no count read from the machine)")
+                           "have no core count - regenerate the profile (rule 1: no count read from the machine)")
     return int(cpu.compute_threads)
 
 
@@ -3173,7 +3173,7 @@ def table(a) -> int:
     # --modes or --rungs derived no row and wrote each named model's rows as none.
     for what, got in (("--modes", modes), ("--rungs", rungs)):
         if not got:
-            raise SystemExit(f"{what} {getattr(a, what[2:])!r}: nothing \u2014 a derivation over no {what[2:]} "
+            raise SystemExit(f"{what} {getattr(a, what[2:])!r}: nothing - a derivation over no {what[2:]} "
                              f"forms no key")
     if not a.models.strip() or any(not m for m in models):
         raise SystemExit(f"--models {a.models!r}: an empty name")
@@ -3188,7 +3188,7 @@ def table(a) -> int:
         from neurobrix.triton.prism.loader import load_profile
         load_profile(hw)
     except Exception as e:
-        raise SystemExit(f"--hardware {hw!r}: the hardware profile cannot be loaded ({e}) \u2014 a fresh worktree carries "
+        raise SystemExit(f"--hardware {hw!r}: the hardware profile cannot be loaded ({e}) - a fresh worktree carries "
                          f"none (config/hardware/ is machine-generated); nothing derived")
     rev = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"], capture_output=True,
                          text=True).stdout.strip() or "unknown"
@@ -3217,11 +3217,11 @@ def table(a) -> int:
             why = _moved(model, hw, recs.get(model), container, jobs)
             if not why:
                 r_ = recs[model]
-                print(f"[derived table] {model}: unchanged, its rows kept \u2014 the {len(r_['jobs'])} plan(s), "
+                print(f"[derived table] {model}: unchanged, its rows kept - the {len(r_['jobs'])} plan(s), "
                       f"{len(r_['units'])} unit(s) of code executed and {len(r_['files'])} file(s) read that they "
                       f"were derived from are this tree's", flush=True)
                 continue
-            print(f"[derived scope] {model}: derived again \u2014 {why}", flush=True)
+            print(f"[derived scope] {model}: derived again - {why}", flush=True)
         measured, plans = [], {}
         for (mode, ri, req, rung), res in zip(jobs, _derive_jobs(model, hw, jobs)):
                     kind_, payload, inp = res
@@ -3257,12 +3257,12 @@ def table(a) -> int:
                                      "rungs_mb": [int(rung)] if rung is not None else None, "ops": [uid], "kernel": q_, "key": key,
                                      "dtype": T.dtypes_of(key), "tool": f"derived_census {rev}"})
         if not rows and not refused and not keyless and not unrunnable:
-            refused.append("every request, mode and rung derived no key and placed no keyless op \u2014 not the "
+            refused.append("every request, mode and rung derived no key and placed no keyless op - not the "
                            "knowledge that the model forms none")
         if refused:
             worst = 1
             kept = sorted({r.get("tool") for r in (T.read(path) if path.exists() else []) if r["model"] == model} - {None})
-            print(f"[derived table] {model}: NOT written \u2014 the derivation cannot place it completely; the "
+            print(f"[derived table] {model}: NOT written - the derivation cannot place it completely; the "
                   f"table KEEPS its existing rows for this model (tool {', '.join(kept) or 'none: no rows'}):")
             for line in refused[:30]:
                 print(f"   {line}")
@@ -3282,7 +3282,7 @@ def table(a) -> int:
               f"({len(reqs)} request(s) x {len(modes)} mode(s) x {len(rungs)} rung(s))", flush=True)
         _note(f"{model}: {written} row(s) written ({models.index(model) + 1}/{len(models)} model(s))", force=True)
         for line in unrunnable:
-            print(f"   does not run on this class, by Prism's own refusal \u2014 no key: {line}")
+            print(f"   does not run on this class, by Prism's own refusal - no key: {line}")
         for why, n in notes.most_common():
             print(f"   derived from the op's contract, the annotation named: {n} x {why}")
     _note(f"DONE {len(models)} model(s), worst rc {worst}", force=True)

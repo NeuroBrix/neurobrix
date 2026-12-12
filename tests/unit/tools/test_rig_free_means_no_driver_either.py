@@ -63,7 +63,7 @@ def test_a_campaign_between_two_runs_is_still_busy(monkeypatch):
     monkeypatch.setattr(subprocess, "run", _fake_run("", ps))
     assert C._rig_busy() == 1, (
         "an empty compute-app list during a campaign's gap between runs read as "
-        "'free' \u2014 which is exactly how a second instance lands on a live "
+        "'free' - which is exactly how a second instance lands on a live "
         "measurement")
 
 

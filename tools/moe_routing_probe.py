@@ -122,7 +122,7 @@ def probe(graph_path: str, family: str, norm_topk_prob: bool) -> Dict[str, Any]:
                 "ops_after": len(dag.get("ops", {})), "order_before": 0,
                 "order_after": 0, "aten_sum": {"sum_ops": 0, "sum_outputs_unconsumed": 0},
                 "surviving_examples": [], "removed_examples": [],
-                "note": "no seq_len symbol \u2014 not a sequence component"}
+                "note": "no seq_len symbol - not a sequence component"}
 
     ops = dag.get("ops", {})
     topk_k = Counter()

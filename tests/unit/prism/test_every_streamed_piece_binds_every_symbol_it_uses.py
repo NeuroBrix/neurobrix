@@ -267,4 +267,4 @@ def test_every_streamed_plan_in_the_catalogue_binds_every_symbol(monkeypatch, mo
         streamed += 1
         for size in SCALES:
             _check_every_piece(f"{model}@{rung}", root, plan, family, size)
-    assert streamed, f"{model}: no rung in {RUNGS} streams it \u2014 this cell proved nothing"
+    assert streamed, f"{model}: no rung in {RUNGS} streams it - this cell proved nothing"

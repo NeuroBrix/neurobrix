@@ -37,7 +37,7 @@ def test_the_popped_size_reaches_the_save_in_every_module_that_pops_it():
             if isinstance(stmt, ast.keyword) and stmt.arg == "orig_hw":
                 continue                       # popped straight into the save's crop (the server)
             assert isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name), \
-                f"{path.relative_to(SRC)}:{call.lineno} pops {KEY} and keeps nothing \u2014 the crop never sees the size"
+                f"{path.relative_to(SRC)}:{call.lineno} pops {KEY} and keeps nothing - the crop never sees the size"
             name = stmt.targets[0].id
             uses = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Load)]
             assert uses, f"{path.relative_to(SRC)}:{call.lineno} keeps {KEY} as {name!r} and never reads it"

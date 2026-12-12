@@ -176,7 +176,7 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
                 # compiled flow): built-in NeMo values on a legacy build,
                 # announced, never silent (D-PARAKEET-SYMBOLIC-T).
                 _log.debug(f"   [Audio] NeMo preprocessor params: built-in values "
-                           f"(no embedded config in this build) \u2014 "
+                           f"(no embedded config in this build) - "
                            f"sr={_mp_params['sr']} hop={_mp_params['hop']}")
             self._stt_overlap_mel = int(round(
                 float(_lf["rnnt_overlap_seconds"]) * _mp_params["sr"] / _mp_params["hop"]))

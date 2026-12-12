@@ -176,7 +176,7 @@ def hold_on_host(plan, partitions: Optional[Dict[str, Partition]], reentered: Ca
         part = partitions[name]
         on_card = sum(part.segments[i].weight_bytes for i in part.resident)
         plan.selection_reason = (
-            f"{plan.selection_reason} \u2014 {name}: {len(entry['pieces'])} streamed piece(s) ({entry['bytes'] / 2 ** 20:,.0f}"
+            f"{plan.selection_reason} - {name}: {len(entry['pieces'])} streamed piece(s) ({entry['bytes'] / 2 ** 20:,.0f}"
             f" MB) held in host RAM between runs, {(part.total_weight_bytes - on_card - entry['bytes']) / 2 ** 20:,.0f}"
             f" MB read from the disk per run")
     return bool(held)
@@ -1004,7 +1004,7 @@ class LayerPartitioner:
                     break
             if best is None:
                 return None, (f"{self.order[h]!r} holds {eff[h] / _MB:.1f} MB of activations "
-                              f"against {target / _MB:.1f} MB \u2014 " + "; ".join(whys))
+                              f"against {target / _MB:.1f} MB - " + "; ".join(whys))
             # a neighbour the new stretch contains whole is absorbed (`_new_region`): its ops run in the new one's slices
             regions[:] = [r for r in regions if not (best.first <= r.first and r.last <= best.last)]
             regions.append(best)

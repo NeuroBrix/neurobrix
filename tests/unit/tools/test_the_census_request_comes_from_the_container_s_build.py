@@ -109,7 +109,7 @@ def test_the_default_request_is_derived(census):
     ords = _ordinary(calls)
     assert ords, f"no ordinary shadow ran: {row}"
     assert _size(ords[0]) == DERIVED, (
-        f"the census shadowed {ords[0]} \u2014 not the size derived from the container's build {DERIVED}")
+        f"the census shadowed {ords[0]} - not the size derived from the container's build {DERIVED}")
     assert row["status"] == "ok", row
 
 

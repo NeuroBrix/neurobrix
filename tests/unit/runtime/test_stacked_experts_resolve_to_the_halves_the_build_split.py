@@ -59,7 +59,7 @@ for g_off in (0, F):
     gate, up, down = expert_weight_lists(attrs(0, g_off, 0), {"in": w_in, "out": w_out}.get)
     for e in range(E):
         base = w_in.data_ptr() + e * (H * 2 * F) * elem
-        # (out x in) = [F, H]: a transposed view of W_in[e][:, g:g+F] \u2014 n is the
+        # (out x in) = [F, H]: a transposed view of W_in[e][:, g:g+F] - n is the
         # contiguous axis, k strides by the slab's 2F row
         assert tuple(gate[e].shape) == (F, H) and tuple(up[e].shape) == (F, H), gate[e].shape
         assert (gate[e].stride(0), gate[e].stride(1)) == (1, 2 * F), (gate[e].stride(0), gate[e].stride(1))

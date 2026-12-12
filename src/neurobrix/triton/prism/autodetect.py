@@ -1275,14 +1275,14 @@ def _parse_xpu() -> List[Dict[str, Any]]:
             continue
         if facts is None:
             out.append(_refused(gpu, f"the Level Zero loader ({', '.join(level_zero.LIBS)}), through which Intel GPUs "
-                                     f"are driven, is not installed \u2014 `neurobrix doctor` names the packages; then "
+                                     f"are driven, is not installed - `neurobrix doctor` names the packages; then "
                                      f"delete the generated hardware profile to detect the machine again"))
             continue
         index = next((i for i, f in enumerate(facts) if f["pci_device_id"] == gpu["device_id"] and i not in taken),
                      None)
         if index is None:
             out.append(_refused(gpu, "the Level Zero loader reports no such GPU (the Intel compute runtime is not "
-                                     "installed for it) \u2014 `neurobrix doctor` names the packages"))
+                                     "installed for it) - `neurobrix doctor` names the packages"))
             continue
         taken.add(index)
         from neurobrix.triton.prism import intel_refusal
@@ -1625,7 +1625,7 @@ def _parse_listed() -> Tuple[List[Dict[str, Any]], str]:
             continue                 # no GPU vendor this engine knows: a server's management display, not a compute device
         own = intel.get((f"{gpu['vendor_id']:04x}:{gpu['device_id']:04x}", gpu.get("bus")))
         out.append(own if own is not None and "refused" in own else _refused(
-            gpu, f"no {vendor} runtime answered on this machine (its driver or compute runtime is not installed) \u2014 "
+            gpu, f"no {vendor} runtime answered on this machine (its driver or compute runtime is not installed) - "
                  f"`neurobrix doctor` names the packages"))
     return out, "none"
 

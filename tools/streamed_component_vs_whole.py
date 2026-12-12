@@ -156,7 +156,7 @@ def main():
     if sorted(wanted) == ["attention_mask", "input_ids"]:
         if seq == "build":
             raise SystemExit("SEQ `build` binds a component's declared inputs; a token component "
-                             "takes BATCH x SEQ ids \u2014 give SEQ a number")
+                             "takes BATCH x SEQ ids - give SEQ a number")
         arrays = {"input_ids": rng.integers(0, 32000, size=(batch, seq), dtype=np.int64),
                   "attention_mask": np.ones((batch, seq), dtype=np.int64)}
     else:

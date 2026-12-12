@@ -80,7 +80,7 @@ def main(argv=None) -> int:
     by = {}
     for (m, mode, cls, _e, _w), r in meas.items():
         by.setdefault((m, mode, cls), []).append(r)
-    head = [f"# Benchmarks \u2014 gate measurements, not a benchmark",
+    head = [f"# Benchmarks - gate measurements, not a benchmark",
            "",
            "Every figure below is a gate cell's own measurement: the gate request (the model's floor, certified-only), one run,",
            "on a rack shared by other cells. It says how long a model takes at that request on that engine commit; it is not a",

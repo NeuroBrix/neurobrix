@@ -19,7 +19,7 @@ import traceback
 class _Blocker(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
         if fullname == "torch" or fullname.startswith("torch."):
-            raise ImportError(f"R33: {fullname!r} is blocked in this process \u2014 the ATen branch is not loaded")
+            raise ImportError(f"R33: {fullname!r} is blocked in this process - the ATen branch is not loaded")
         return None
 
 

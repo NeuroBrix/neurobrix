@@ -57,7 +57,7 @@ def test_no_engine_or_torch_import_joined_the_record():
     new = boundary_imports() - RECORDED
     assert not new, (
         "nbx_tensor.py gained an import of the engine or of torch: " + ", ".join(f"{s}: {m}" for s, m in sorted(new))
-        + " \u2014 nbx_tensor is a library the engine imports, never the reverse (owner, 2026-09-14). "
+        + " - nbx_tensor is a library the engine imports, never the reverse (owner, 2026-09-14). "
           "Give the missing capability to nbx_tensor itself; do not fetch it from the engine or from torch.")
 
 
@@ -66,7 +66,7 @@ def test_the_record_only_shrinks():
     line, so the ratchet stays tight (a record wider than the file lets an
     import come back unnoticed)."""
     gone = RECORDED - boundary_imports()
-    assert not gone, ("these recorded imports no longer exist \u2014 remove them from RECORDED so the ratchet "
+    assert not gone, ("these recorded imports no longer exist - remove them from RECORDED so the ratchet "
                       "tightens: " + ", ".join(f"{s}: {m}" for s, m in sorted(gone)))
 
 

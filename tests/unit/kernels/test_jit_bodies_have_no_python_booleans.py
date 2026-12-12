@@ -91,12 +91,12 @@ def test_no_boolean_operator_produces_a_value_in_a_kernel():
             for node in ast.walk(fn):
                 if isinstance(node, ast.BoolOp) and id(node) not in in_test:
                     op = "and" if isinstance(node.op, ast.And) else "or"
-                    offenders.append(f"{path.name}:{node.lineno} in {fn.name}() \u2014 `{op}`")
+                    offenders.append(f"{path.name}:{node.lineno} in {fn.name}() - `{op}`")
     assert not offenders, (
         "Python boolean operators producing a value inside a @triton.jit body. "
         "Triton will raise on them in a future version, and on a `constexpr` "
         "operand it silently drops the other one today. Use `&` / `|`, and "
-        "parenthesise every comparison operand \u2014 `&` binds tighter than `<`:"
+        "parenthesise every comparison operand - `&` binds tighter than `<`:"
         "\n  " + "\n  ".join(offenders))
 
 
@@ -113,7 +113,7 @@ def test_the_scalar_constexpr_tests_are_left_alone():
                     kept += sum(1 for s in ast.walk(node.test)
                                 if isinstance(s, ast.BoolOp))
     assert kept > 0, (
-        "no scalar constexpr boolean remains in any kernel \u2014 the value-rule has "
+        "no scalar constexpr boolean remains in any kernel - the value-rule has "
         "probably been applied to `if` tests it does not govern")
 
 

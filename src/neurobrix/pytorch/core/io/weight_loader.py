@@ -299,7 +299,7 @@ class WeightLoader:
             # presence is then unverifiable. Refused by name (was a warning and None).
             raise AbsentWeightError(
                 f"component '{component_name}': its weights index {index_path} in "
-                f"{self.nbx_path} cannot be read ({e}) \u2014 refused: without it no weight can "
+                f"{self.nbx_path} cannot be read ({e}) - refused: without it no weight can "
                 f"be verified present.") from e
 
     def _shard_header(self, rel_path: str):
@@ -364,14 +364,14 @@ class WeightLoader:
             if files:
                 raise AbsentWeightError(
                     f"component '{component_name}': {len(files)} weight file(s) in "
-                    f"{self.nbx_path} (e.g. {files[0]}) but no weights_index.json \u2014 refused: "
+                    f"{self.nbx_path} (e.g. {files[0]}) but no weights_index.json - refused: "
                     f"without the index no weight the graph binds can be verified present.")
             return None
         tensors = index.get("tensors")
         if not isinstance(tensors, dict):
             raise AbsentWeightError(
                 f"component '{component_name}': its weights index in {self.nbx_path} carries "
-                f"no `tensors` table \u2014 refused: without it no weight can be verified present.")
+                f"no `tensors` table - refused: without it no weight can be verified present.")
         prefix = self._weights_prefix(component_name)
         refuse_absent_weights(
             component_name, self._where(prefix),
@@ -574,7 +574,7 @@ class WeightLoader:
         # Collect unique devices + determine default device for non-block weights
         devices = set(shard_map.values())
         if not devices:
-            raise RuntimeError("ZERO FALLBACK: shard_map has no devices \u2014 Prism allocation missing")
+            raise RuntimeError("ZERO FALLBACK: shard_map has no devices - Prism allocation missing")
         default_device = sorted(devices)[0]
 
         # ── Phase 1: Pre-read metadata to classify files ──

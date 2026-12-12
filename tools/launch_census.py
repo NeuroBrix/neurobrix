@@ -240,7 +240,7 @@ def main() -> int:
     total = sum(census.counts.values())
     torch_total = sum(census.torch_ops.values())
     print("\n" + "=" * 78)
-    print(f"LAUNCH CENSUS \u2014 {args.model}  engine={args.engine}"
+    print(f"LAUNCH CENSUS - {args.model}  engine={args.engine}"
           f"{'  COLD autotune' if args.cold_autotune else '  warm autotune'}")
     print("=" * 78)
     print(f"wall (instrumented, no profiler) : {wall:8.2f} s")

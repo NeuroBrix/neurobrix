@@ -122,13 +122,13 @@ def test_a_listed_offender_that_grows_is_refused_and_one_that_shrinks_asks_for_u
 
 def test_a_private_name_taken_from_another_module_is_refused(tmp_path):
     out = _refusals(tmp_path, {"pkg/core/b.py": CLEAN["pkg/core/b.py"] + "\nfrom .a import _HIDDEN\n"})
-    assert out == ["pkg private: pkg/core/b.py <- pkg.core.a._HIDDEN \u2014 a private name taken from another module"], out
+    assert out == ["pkg private: pkg/core/b.py <- pkg.core.a._HIDDEN - a private name taken from another module"], out
 
 
 def test_an_import_against_the_direction_is_refused_relative_or_absolute(tmp_path):
     for line in ("from pkg.door import open_", "from ..door import open_", "import pkg.door"):
         out = _refusals(tmp_path, {"pkg/core/b.py": CLEAN["pkg/core/b.py"] + "\n" + line + "\n"})
-        assert out == ["pkg direction: pkg/core/b.py -> pkg.door \u2014 an import against the declared direction"], (line, out)
+        assert out == ["pkg direction: pkg/core/b.py -> pkg.door - an import against the declared direction"], (line, out)
     assert _refusals(tmp_path, {"pkg/door.py": CLEAN["pkg/door.py"] + "\nfrom pkg.core.a import small\n"}) == []
 
 
@@ -144,7 +144,7 @@ def test_a_new_long_module_and_a_mute_module_are_refused(tmp_path):
     out = _refusals(tmp_path, {"pkg/core/c.py": long})
     assert len(out) == 1 and "pkg/core/c.py is new and over the limit (31 code lines)" in out[0], out
     out = _refusals(tmp_path, {"pkg/core/d.py": "X = 1\n"})
-    assert out == ["pkg mute: pkg/core/d.py \u2014 a module that states no responsibility (no docstring)"], out
+    assert out == ["pkg mute: pkg/core/d.py - a module that states no responsibility (no docstring)"], out
 
 
 def _hits(source):
@@ -265,7 +265,7 @@ def test_a_justified_entry_without_its_reason_is_refused(tmp_path):
 
 def test_an_import_of_a_name_out_of_a_forbidden_package_is_against_direction(tmp_path):
     out = _refusals(tmp_path, {"pkg/core/b.py": CLEAN["pkg/core/b.py"] + "\nfrom nbxtensor.backend import launcher\n"})
-    assert out == ["pkg direction: pkg/core/b.py -> nbxtensor.backend.launcher \u2014 an import against the declared "
+    assert out == ["pkg direction: pkg/core/b.py -> nbxtensor.backend.launcher - an import against the declared "
                    "direction"], out
 
 
@@ -404,7 +404,7 @@ def test_a_sep_c_copy_entry_is_accepted_like_a_baseline_entry(tmp_path):
     baseline, found = _copy_section(tmp_path)
     assert B.check(found, baseline) == []
     del baseline["pkg"][B.SEP_C_COPY]["direction"]
-    assert B.check(found, baseline) == ["pkg direction: pkg/core/b.py -> pkg.door \u2014 an import against the declared direction"]
+    assert B.check(found, baseline) == ["pkg direction: pkg/core/b.py -> pkg.door - an import against the declared direction"]
 
 
 def test_update_keeps_the_sep_c_copy_section_apart(tmp_path):

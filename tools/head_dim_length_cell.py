@@ -156,7 +156,7 @@ def decoder_of(model_dir: Path) -> dict | None:
         return {"skip": f"no generation loop (flow {flow.get('type')!r})"}
     if not candidates:
         return {"skip": "it steps a decoder, but no component profile declares "
-                        "both a head dimension and a vocabulary \u2014 this cell "
+                        "both a head dimension and a vocabulary - this cell "
                         "cannot compute the length from its config"}
     named = (flow.get("generation") or {}).get("lm_component")
     chosen = next((c for c in candidates if c["component"] == named), None)
@@ -337,7 +337,7 @@ def run(args) -> int:
         if info is None or "skip" in (info or {}):
             skipped.append({"model": model,
                             "why": (info or {}).get("skip", "no topology.json")})
-            print(f"[{args.label}] {model}: skipped \u2014 "
+            print(f"[{args.label}] {model}: skipped - "
                   f"{(info or {}).get('skip')}", flush=True)
             continue
         head_dim = info["head_dim"]
@@ -377,7 +377,7 @@ def run(args) -> int:
                 and base["sha256"] != control["sha256"])
             if base is None or base["rc"] != 0 or control["rc"] != 0:
                 control["distinguishes"] = None
-                verdict_word = "no verdict \u2014 the arm it compares against did not run"
+                verdict_word = "no verdict - the arm it compares against did not run"
             else:
                 verdict_word = ("ids are used" if control["distinguishes"]
                                 else "IDS IGNORED")
@@ -393,7 +393,7 @@ def run(args) -> int:
                     "this row cannot choose between them: the engine did not "
                     "run on the ids given, or its answer at this length does "
                     "not depend on that token. Decide it by comparing a tree "
-                    "or a rig where the same control DOES move \u2014 measured "
+                    "or a rig where the same control DOES move - measured "
                     "2026-09-07, the same before-engine left the answer "
                     "unmoved on Apple and moved on V100, so an unmoved "
                     "control is not a signature of the defect, only a reason "
@@ -487,7 +487,7 @@ def table(args) -> int:
     if not docs:
         raise RuntimeError(f"refusing to render a table: no cell_*.json under {outdir}")
 
-    lines = ["# The head_dim cell \u2014 every decoder at a context length equal to its head dimension",
+    lines = ["# The head_dim cell - every decoder at a context length equal to its head dimension",
              ""]
     any_doc = next(iter(docs.values()))
     lines += [f"Generated **{any_doc['generated']}** by `tools/head_dim_length_cell.py` "
@@ -495,13 +495,13 @@ def table(args) -> int:
               "The length is computed from each model's own config, not chosen: it is the one "
               "length at which a K in (b, h, head_dim, seq) and a K in (b, h, seq, head_dim) "
               "have the same shape, so an engine that reads the layout off the shape has no "
-              "answer there \u2014 and gave a wrong one, in silence, on every model.", "",
+              "answer there - and gave a wrong one, in silence, on every model.", "",
               f"Every arm is compared against the **sequential oracle** (`--{ORACLE_ARM}`, the "
               f"ATen op-by-op path) on the same exact token ids; llama-like decoders are also "
               f"compared against `tools/llama_fp64_oracle.py`.", ""]
 
     for label, doc in docs.items():
-        lines += [f"## `{label}` \u2014 source tree `{doc['source_rev']}`", "",
+        lines += [f"## `{label}` - source tree `{doc['source_rev']}`", "",
                   "| model | head_dim | " + " | ".join(f"`--{a}`" for a in ARMS)
                   + " | float64 oracle |",
                   "|---|---:|" + "---|" * (len(ARMS) + 1)]
@@ -510,7 +510,7 @@ def table(args) -> int:
             for arm in ARMS:
                 rec = row["arms"].get(arm)
                 if rec is None:
-                    cells.append("\u2014")
+                    cells.append("-")
                 elif rec["rc"] != 0:
                     cells.append("**refused**")
                 else:
@@ -525,12 +525,12 @@ def table(args) -> int:
                          if (row["arms"].get(a) or {}).get("matches_fp64") is True]
                 disagree = [a for a in ARMS
                             if (row["arms"].get(a) or {}).get("matches_fp64") is False]
-                oracle_cell = (f"argmax {orc['argmax']} @ {orc['top1']:.3f} \u2014 "
+                oracle_cell = (f"argmax {orc['argmax']} @ {orc['top1']:.3f} - "
                                + (f"{len(agree)} arms agree" if agree else "no arm agrees")
                                + (f", {len(disagree)} disagree" if disagree else ""))
             void = (row.get("control") or {}).get("void_reason")
             if void:
-                cells = [f"**void** \u2014 {void}"] + ["\u2014"] * (len(ARMS) - 1)
+                cells = [f"**void** - {void}"] + ["-"] * (len(ARMS) - 1)
             lines.append(f"| {row['model']} | {row['head_dim']} | "
                          + " | ".join(cells) + f" | {oracle_cell} |")
         if doc["skipped"]:
@@ -557,13 +557,13 @@ def table(args) -> int:
                     if a is None or b is None:
                         continue
                     if a["rc"] != 0 or b["rc"] != 0:
-                        verdict = ("no comparison \u2014 "
+                        verdict = ("no comparison - "
                                    + ("both arms refused" if a["rc"] and b["rc"]
                                       else f"the {base if a['rc'] else other} arm refused"))
                     elif a["sha256"] == b["sha256"]:
                         verdict = "unchanged"
                     else:
-                        verdict = "**changed \u2014 it was wrong at this length**"
+                        verdict = "**changed - it was wrong at this length**"
                     lines.append(
                         f"| {row['model']} | `--{arm}` | `{a['sha256'][:8]}` | "
                         f"`{b['sha256'][:8]}` | {verdict} |")

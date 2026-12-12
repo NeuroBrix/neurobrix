@@ -80,7 +80,7 @@ def test_a_silent_detector_control_makes_the_table_unproven_not_green():
     assert "UNPROVEN" in text
     assert "TORCH-FREE" not in text
     assert code == 1
-    assert "NO \u2014 this table proves nothing" in text
+    assert "NO - this table proves nothing" in text
 
 
 def test_a_torch_sighting_outranks_an_unrun_step():

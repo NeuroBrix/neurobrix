@@ -131,7 +131,7 @@ def cached(cache: Path, model: str, store: Path):
             if rec.get("version") == RECORD_VERSION:
                 return dict(rec, gone=True)
         raise SystemExit(f"REFUSED: the container {model} is not in {cache} and no record of it was indexed "
-                         f"\u2014 a cell's scope is computed from the container it runs")
+                         f"- a cell's scope is computed from the container it runs")
     stamp = _stamp(d)
     if not stamp:
         raise SystemExit(f"REFUSED: {d} holds no components/*/graph.json")

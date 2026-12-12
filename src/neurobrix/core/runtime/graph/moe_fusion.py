@@ -91,7 +91,7 @@ def _fuse_plain_router_layer(
             if refusals is not None:
                 refusals[topk_uid] = result.reason
             if os.environ.get("NBX_DEBUG") or os.environ.get("NBX_MOE_FUSION_LOG"):
-                _log.debug(f"[MoE Fusion] {topk_uid}: not fused \u2014 {result.reason}")
+                _log.debug(f"[MoE Fusion] {topk_uid}: not fused - {result.reason}")
             result = None
     return result, swept_whole
 
@@ -215,7 +215,7 @@ def detect_and_fuse_moe(dag: Dict[str, Any], family: str, norm_topk_prob: bool =
                 for u in left[:3])
             raise RuntimeError(
                 f"ZERO FALLBACK: [MoE Fusion] {len(left)} router(s) of a declared MoE "
-                f"left unfused \u2014 {named}. Extend the matcher to this block rather "
+                f"left unfused - {named}. Extend the matcher to this block rather "
                 "than letting the graph's unfused routing run.")
 
     # Update DAG
@@ -957,7 +957,7 @@ def _detect_gate_blends(
                 f"{members} does not resolve to exactly one blended index "
                 f"tensor and one blended weight tensor "
                 f"(int={sorted(int_terms)}, float={sorted(float_terms)}). "
-                "The blend topology is unsupported \u2014 extend "
+                "The blend topology is unsupported - extend "
                 "_detect_gate_blends (workstream P-MOE-MULTIGATE) rather than "
                 "letting the routing frozen at build time run."
             )
@@ -1501,7 +1501,7 @@ def expert_weight_lists(attrs: Dict[str, Any], fetch):
     missing = [f for f in _STACKED_SPEC_FIELDS if f not in st]
     if missing:
         raise RuntimeError(
-            f"ZERO FALLBACK: stacked expert spec lacks {missing} \u2014 the slab "
+            f"ZERO FALLBACK: stacked expert spec lacks {missing} - the slab "
             "geometry is read from the graph by the matcher, never assumed "
             "by the reader.")
     w_in = fetch(st["input_linear_tid"])
@@ -1510,7 +1510,7 @@ def expert_weight_lists(attrs: Dict[str, Any], fetch):
         raise RuntimeError(
             "ZERO FALLBACK: stacked expert parameters "
             f"{st['input_linear_tid']!r} / {st['output_linear_tid']!r} not "
-            "loaded \u2014 the fused op declared them as inputs; a loader that "
+            "loaded - the fused op declared them as inputs; a loader that "
             "dropped them is a defect, not a fallback.")
     F = int(st["ffn_dim"])
     E = int(attrs["num_experts"])
@@ -2162,7 +2162,7 @@ def _fuse_softmax_first_dense_layer(dag, ops, execution_order, tensors,
             f"ZERO FALLBACK: [MoE Fusion] {topk_uid}: the registry declares "
             f"norm_topk_prob={bool(declared_norm)} but the container's graph computes "
             f"norm_topk_prob={renorm} (it {'divides' if renorm else 'does not divide'} "
-            "the top-k scores by their sum) \u2014 fix the data at its source.")
+            "the top-k scores by their sum) - fix the data at its source.")
 
     # --- the fused op -------------------------------------------------------
     parent = topk.get("parent_module", "") or ""

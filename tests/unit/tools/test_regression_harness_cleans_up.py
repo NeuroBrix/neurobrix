@@ -124,7 +124,7 @@ def test_writes_then_fails():
 ''')
         result.assert_outcomes(failed=1)
         assert made.exists(), (
-            "the output of a FAILED cell was deleted \u2014 that is the artefact "
+            "the output of a FAILED cell was deleted - that is the artefact "
             "the failure has to be instructed from")
         result.stdout.fnmatch_lines([f"*{made.name}*"])
     finally:

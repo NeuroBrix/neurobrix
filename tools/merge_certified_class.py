@@ -174,7 +174,7 @@ def refuse_a_destination_that_holds_no_kernel_files(src: Path, dst: Path) -> Non
         f"and a side tree is flat, so pointing --into one level too high writes new flat files\n"
         f"that serve no card and reports them as a successful first merge.\n"
         + (f"   Meant one of: {', '.join(str(d) for d in nested)}\n" if nested else
-           f"   Nothing below it holds kernel files either \u2014 check the path.\n")
+           f"   Nothing below it holds kernel files either - check the path.\n")
         + f"   The source carries {len(names)} kernel file(s): {', '.join(names[:4])}"
         + (" ..." if len(names) > 4 else ""))
 

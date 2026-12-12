@@ -115,7 +115,7 @@ FAMILY_ROWS = [
                    "top_k/top_p on the audio_llm paths even at "
                    "temperature 0 (landed a9aab29; workstream "
                    "P-SAMPLING-CONSOLIDATION) and serving has no "
-                   "top-k/top-p plumb-through to neutralize them \u2014 "
+                   "top-k/top-p plumb-through to neutralize them - "
                    "warm-sweep finding 2026-08-26",
             strict=False)),
     pytest.param(
@@ -168,7 +168,7 @@ def test_family_serve_warm(model: str, gen_kwargs: dict, verify: str,
     import sys as _sys
 
     if model == "GLM-4.1V-9B-Thinking" and mode == "triton":
-        pytest.skip("GLM-4.1V triton generation exceeds budgets \u2014 open "
+        pytest.skip("GLM-4.1V triton generation exceeds budgets - open "
                     "cold finding (baseline-reproduced 2026-08-26, "
                     "antireg_2026_08_26_rope_fix verdict); unskip with "
                     "its fix")
@@ -244,7 +244,7 @@ def test_upscaler_serve_warm_unaligned_exact_size(mode: str,
     engine.load()
     try:
         result = engine.generate(image_path=str(src))
-        assert "outputs" in result, f"no outputs \u2014 keys {sorted(result)}"
+        assert "outputs" in result, f"no outputs - keys {sorted(result)}"
         out_path = tmp_path / f"warm_unaligned_{mode}.png"
         saved = engine.save_output(
             result["outputs"], str(out_path),
@@ -252,7 +252,7 @@ def test_upscaler_serve_warm_unaligned_exact_size(mode: str,
         im = Image.open(saved)
         assert im.size == (w * UPSCALE_FACTOR, h * UPSCALE_FACTOR), (
             f"({mode}): expected EXACTLY {w * UPSCALE_FACTOR}x"
-            f"{h * UPSCALE_FACTOR}, got {im.size} \u2014 a larger size means "
+            f"{h * UPSCALE_FACTOR}, got {im.size} - a larger size means "
             f"the window pad shipped in the user's image")
     finally:
         engine.unload()
@@ -282,7 +282,7 @@ def test_upscaler_serve_warm_output_shape(mode: str, tmp_path: Path) -> None:
             result = engine.generate(image_path=str(input_png))
             assert "outputs" in result, (
                 f"warm request {request_idx} ({mode}): no outputs in "
-                f"result \u2014 keys {sorted(result)}")
+                f"result - keys {sorted(result)}")
             out_path = tmp_path / f"warm_out_{mode}_{request_idx}.png"
             saved = engine.save_output(result["outputs"], str(out_path))
             im = Image.open(saved)

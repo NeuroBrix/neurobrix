@@ -39,7 +39,7 @@ def _probe(op_name: str, device: str, dtype: torch.dtype):
         x = torch.randn(1, 4, 16, device=device, dtype=dtype)
         return torch.nn.functional.pad(x, (2, 2), mode="reflect")
     raise AssertionError(
-        f"no probe for '{op_name}' \u2014 an entry in CPU_NO_HALF_OPS without a "
+        f"no probe for '{op_name}' - an entry in CPU_NO_HALF_OPS without a "
         f"probe here is an unverified claim, which is what this file exists "
         f"to prevent"
     )
@@ -49,7 +49,7 @@ def test_the_set_is_not_empty_by_accident():
     """If it empties, the branch in the engine is dead and should be removed
     deliberately rather than left as decoration."""
     assert CPU_NO_HALF_OPS, (
-        "CPU_NO_HALF_OPS is empty \u2014 either PyTorch fixed every entry (delete "
+        "CPU_NO_HALF_OPS is empty - either PyTorch fixed every entry (delete "
         "the branch in engine.py too) or an edit removed them silently"
     )
 

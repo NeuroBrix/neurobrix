@@ -64,7 +64,7 @@ def build_parser():
                     help="a gate matrix dir pattern with {cls} (e.g. .../mq23/gate/matrix_{cls}) whose rows' host_peak_rss "
                          "price a cell already measured there; this gate's own rows are always read and win")
     ap.add_argument("--adopt", action="append", default=[],
-                    help="card:pid:heavy:label \u2014 a cell started by an earlier scheduler instance, held and logged here; a label "
+                    help="card:pid:heavy:label - a cell started by an earlier scheduler instance, held and logged here; a label "
                          "starting tc= is a TC task")
     ap.add_argument("--state", required=True,
                     help="this instance's own directory: queue_<cls>.txt taken over, needs.jsonl, peaks.jsonl, tc_queue.txt, logs")

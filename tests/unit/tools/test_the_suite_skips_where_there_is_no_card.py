@@ -102,11 +102,11 @@ def test_with_a_card_visible_the_hook_is_disarmed(tmp_path):
          % str(ROOT / "src")],
         capture_output=True, text=True, timeout=180, env=env2)
     if have.returncode != 0 or int(have.stdout.strip() or 0) == 0:
-        pytest.skip("no GPU visible to this host \u2014 the disarmed half cannot be shown from here")
+        pytest.skip("no GPU visible to this host - the disarmed half cannot be shown from here")
     out = _run(tmp_path, None)
     tail = out.stdout.strip().splitlines()[-1]
     assert "2 failed" in tail, (
-        f"with a device visible BOTH failures must stand \u2014 the hook must not convert "
+        f"with a device visible BOTH failures must stand - the hook must not convert "
         f"anything on a real machine; got: {tail}")
 
 

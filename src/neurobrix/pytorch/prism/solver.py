@@ -855,8 +855,8 @@ def untiled_reason(blocking, components) -> str:
         comp = next((c for c in components if getattr(c, "name", None) == n), None)
         op = ((getattr(comp, "graph", None) or {}).get("ops") or {}).get(getattr(m, "peak_op_uid", ""), {}) if comp else {}
         kinds.append(f"{n}: peak at {getattr(m, 'peak_op_uid', '') or '?'} ({op.get('op_type', 'unknown op')})")
-    return ("the TilingEngine bands convolutions and rms_norm only and none of the overflowing ops is one \u2014 "
-            + "; ".join(kinds) + " \u2014 no tiled implementation exists for that op, so the rung cannot claim it")
+    return ("the TilingEngine bands convolutions and rms_norm only and none of the overflowing ops is one - "
+            + "; ".join(kinds) + " - no tiled implementation exists for that op, so the rung cannot claim it")
 
 
 def _spatial_input(graph) -> tuple:
@@ -2222,7 +2222,7 @@ class PrismSolver:
                 self._unified_rung_cap_mb = float(lower)
                 try:
                     plan = self._solve_at_rung(container, profile, input_config, serve_mode=serve_mode, mode=mode)
-                    log.warning("unified memory: no strategy fits rung %s (%s) \u2014 rung %s", int(rung),
+                    log.warning("unified memory: no strategy fits rung %s (%s) - rung %s", int(rung),
                                 str(last).splitlines()[0], lower)
                     break
                 except RuntimeError as below:
@@ -2259,7 +2259,7 @@ class PrismSolver:
             self._host_declined = set(self._host_declined) | {plan.strategy}
             try:
                 plan = self._solve_at_rung(container, profile, input_config, serve_mode=serve_mode, mode=mode)
-                log.debug("unified memory: %s's host side (%.0f MB) is over %.0f MB free at rung %s \u2014 %s",
+                log.debug("unified memory: %s's host side (%.0f MB) is over %.0f MB free at rung %s - %s",
                          tried[-1][1], need_mb, host.available_mb, int(rung), plan.strategy)
                 continue
             except RuntimeError:
@@ -2267,7 +2267,7 @@ class PrismSolver:
             lower = [r for r in memory_ladder_mb() if r < rung]
             if not lower:
                 log.warning("unified memory: the plan's host side (%.0f MB) exceeds the %.0f MB free even at "
-                            "the lowest rung (%s) \u2014 kept, the system may page; rungs tried %s",
+                            "the lowest rung (%s) - kept, the system may page; rungs tried %s",
                             need_mb, host.available_mb, int(rung), tried)
                 break
             self._unified_rung_cap_mb = float(lower[-1])
@@ -2275,12 +2275,12 @@ class PrismSolver:
                 below = self._solve_at_rung(container, profile, input_config, serve_mode=serve_mode, mode=mode)
             except RuntimeError as e:
                 log.warning("unified memory: the plan's host side (%.0f MB) exceeds the %.0f MB free at rung "
-                            "%s, and no strategy fits rung %s (%s) \u2014 the rung above is kept; rungs tried %s",
+                            "%s, and no strategy fits rung %s (%s) - the rung above is kept; rungs tried %s",
                             need_mb, host.available_mb, int(rung), lower[-1], str(e).splitlines()[0], tried)
                 self._unified_rung_cap_mb = float(rung)
                 plan = self._solve_at_rung(container, profile, input_config, serve_mode=serve_mode, mode=mode)
                 break
-            log.debug("unified memory: rung %s planned a host side of %.0f MB over %.0f MB free \u2014 rung %s",
+            log.debug("unified memory: rung %s planned a host side of %.0f MB over %.0f MB free - rung %s",
                      int(rung), need_mb, host.available_mb, lower[-1])
             plan = below
         plan.unified_rungs_tried = tried
@@ -2292,7 +2292,7 @@ class PrismSolver:
             plan.execution_door = (
                 f"ZERO FALLBACK: the plan ({plan.strategy}) needs {need_mb:.0f} MB of the unified pool and "
                 f"{float(host.available_mb):.0f} MB are free now ({getattr(host, 'source', '')}); the plan is sized by "
-                f"the pool's declared {pool_mb:.0f} MB and is not traded for a slower one \u2014 free the memory (another "
+                f"the pool's declared {pool_mb:.0f} MB and is not traded for a slower one - free the memory (another "
                 f"process holds it) or plan under a smaller profile")
         return plan
 
@@ -2438,7 +2438,7 @@ class PrismSolver:
             if _defaults is None or not _defaults.exists():
                 raise PlanNotComputable(
                     f"the container '{manifest.get('model_name', '?')}' (family {family!r}) runs a KV-cached decoder, "
-                    f"and its request facts cannot be read \u2014 {_defaults if _defaults else 'no cache path'} is absent: "
+                    f"and its request facts cannot be read - {_defaults if _defaults else 'no cache path'} is absent: "
                     f"the cache cannot be sized, so the plan cannot be computed. The package is incomplete.")
 
         # Step 1: Resolve target dtype (model-level - used for KV-cache sizing
@@ -2606,13 +2606,13 @@ class PrismSolver:
                     f"NBX_FORCE_STRATEGY='{forced}' not available for "
                     f"this device count (len(devices)={len(devices)}). "
                     f"The single-GPU shortcut excludes multi-GPU-only "
-                    f"strategies \u2014 run on a multi-GPU profile or pick "
+                    f"strategies - run on a multi-GPU profile or pick "
                     f"one of: "
                     f"{sorted(n for n, _ in strategies)}"
                 )
             strategies = filtered
             logging.getLogger(__name__).debug(
-                f"[Prism] NBX_FORCE_STRATEGY={forced} \u2014 forcing strategy, "
+                f"[Prism] NBX_FORCE_STRATEGY={forced} - forcing strategy, "
                 f"bypassing score cascade"
             )
 
@@ -2674,7 +2674,7 @@ class PrismSolver:
         # degrade gracefully to cold mode instead of crashing
         if not candidates and serve_mode:
             logging.getLogger(__name__).warning(
-                "[Prism] Serve mode: hot budget doesn't fit \u2014 falling back to cold mode.\n"
+                "[Prism] Serve mode: hot budget doesn't fit - falling back to cold mode.\n"
                 "The daemon will load/unload weights per request (not near-zero latency).\n"
                 "For hot serve, use a GPU with more VRAM or a multi-GPU setup."
             )
@@ -3053,7 +3053,7 @@ class PrismSolver:
         _sp = getattr(self, "_state_policy", None) if kv_cache_plan is not None else None
         if _sp is not None:
             plan.state_policy, plan.state_policy_reason = _sp.name, _sp.reason
-            plan.selection_reason = f"{plan.selection_reason} \u2014 state policy {_sp.reason}"
+            plan.selection_reason = f"{plan.selection_reason} - state policy {_sp.reason}"
         _held = {n: {b for c in a.expert_cards.values() for b in range(c["blocks"][0], c["blocks"][1] + 1)}
                  for n, a in plan.components.items() if a.expert_cards}
         _stores = {n: float(a.expert_cache_mb) for n, a in plan.components.items()
@@ -3068,11 +3068,11 @@ class PrismSolver:
                 # guessed - the estimate before the cache was sized is not this plan's
                 plan.estimated_s = None
                 plan.time_estimates = {**(plan.time_estimates or {}), plan.strategy: str(_again)}
-                plan.selection_reason = f"{plan.selection_reason} \u2014 {_again}"
+                plan.selection_reason = f"{plan.selection_reason} - {_again}"
             if isinstance(_again, float):
                 plan.estimated_s = _again
                 plan.time_estimates = {**(plan.time_estimates or {}), plan.strategy: _again}
-                plan.selection_reason = (f"{plan.selection_reason} \u2014 experts of {sum(len(v) for v in _held.values())} "
+                plan.selection_reason = (f"{plan.selection_reason} - experts of {sum(len(v) for v in _held.values())} "
                                          f"block(s) held whole on other cards: estimated {_again:.0f} s")
         # The guidance split the cascade was re-run under (`_split_guidance_batch`): the CFG engines
         # run these components' branches one pass each, the batch every figure above was priced at.
@@ -3083,7 +3083,7 @@ class PrismSolver:
         plan.batch_split_components = (_flow.split_batches(list(plan.components)) if _flow is not None else {})
         if self._cfg_split:
             plan.selection_reason = (
-                f"{plan.selection_reason} \u2014 guidance branches of {', '.join(self._cfg_split)} run one "
+                f"{plan.selection_reason} - guidance branches of {', '.join(self._cfg_split)} run one "
                 f"pass each: {self._cfg_split_reason}")
 
         # Component-level spatial tiling decided during placement (Strategy 3.5
@@ -3118,22 +3118,22 @@ class PrismSolver:
             plan.layer_stream_resident = {name: list(part.resident) for name, part in _parts.items() if part.resident}
             for _rn, _held in plan.layer_stream_resident.items():
                 _p, _kept = _parts[_rn], sum(_parts[_rn].segments[i].weight_bytes for i in _held)
-                plan.selection_reason = (f"{plan.selection_reason} \u2014 {_rn}: {len(_held)} of {len(_p.segments)} pieces "
+                plan.selection_reason = (f"{plan.selection_reason} - {_rn}: {len(_held)} of {len(_p.segments)} pieces "
                                          f"({_kept / 2 ** 20:,.0f} MB) held between runs, "
                                          f"{(_p.total_weight_bytes - _kept) / 2 ** 20:,.0f} MB streamed per run")
             if plan.layer_stream_swapped:
                 plan.selection_reason = (
-                    f"{plan.selection_reason} \u2014 {', '.join(plan.layer_stream_swapped)}: the values between "
+                    f"{plan.selection_reason} - {', '.join(plan.layer_stream_swapped)}: the values between "
                     f"pieces wait on the host, each piece holding only what it reads and makes")
             if plan.layer_stream_chunks:
                 plan.selection_reason = (
-                    f"{plan.selection_reason} \u2014 {', '.join(sorted(plan.layer_stream_chunks))} run "
+                    f"{plan.selection_reason} - {', '.join(sorted(plan.layer_stream_chunks))} run "
                     f"{sum(len(v) for v in plan.layer_stream_chunks.values())} stretch(es) in slices of "
                     f"a token axis: no plan held the request on the accelerator otherwise")
             plan.device_window_mb = int(self._layer_stream_window_bytes) / (1024 * 1024)
             if getattr(self, "_layer_stream_cut_against_floor", False):
                 plan.selection_reason = (
-                    f"{plan.selection_reason} \u2014 segments cut against the rung less the drain floor: "
+                    f"{plan.selection_reason} - segments cut against the rung less the drain floor: "
                     f"less the profile's drain cliff left no room for them, so the card drains its "
                     f"dead tensors at the room the window leaves (the plan's drain cliff)")
             # The components this rung kept resident by tiling them: their tiling is the plan's.
@@ -3270,7 +3270,7 @@ class PrismSolver:
                 if _cn in plan.component_tiling:
                     del plan.runtime_op_tiling[_cn]
                     _log.debug(f"   [OpTiling] {_cn}: dropped full-extent op-level "
-                               f"tiling (component-level tiling active \u2014 per-tile "
+                               f"tiling (component-level tiling active - per-tile "
                                f"extents fit without band streaming)")
 
         # The same coherence for a stretch the plan runs in slices of a token axis
@@ -3768,11 +3768,11 @@ class PrismSolver:
                 self._busy_caps, self._busy_host_pool_mb, self._settled_fp32 = None, None, False
             if getattr(busy, "execution_door", None):
                 raise RuntimeError(f"{door}\nRe-planned on the memory free now (machine busy: {held:.0f} MB taken by "
-                                   f"other applications) \u2014 the smaller plan does not fit either: {busy.execution_door}")
+                                   f"other applications) - the smaller plan does not fit either: {busy.execution_door}")
             # a time is said only where it is estimated: "(not estimated)" beside a figure read as the figure's caveat
             _t = lambda x: ((f" (~{x:,.0f} s)" if x < 3600 else f" (~{x / 3600:.1f} h)") if x is not None else "")
             _runs = SP.strategy_run(busy, engine_of(mode) == "triton")      # the plan that runs, as it runs
-            note = (f"machine busy: {held:.0f} MB taken by other applications \u2014 the fast plan {first[0]}"
+            note = (f"machine busy: {held:.0f} MB taken by other applications - the fast plan {first[0]}"
                     f"{_t(getattr(plan, 'estimated_s', None))} needs {_need:,.0f} MB {_where} and {_free:,.0f} MB are free now: "
                     f"it lacks {max(0.0, _need - _free):,.0f} MB; running {_runs} instead{_t(getattr(busy, 'estimated_s', None))}, "
                     f"which fits what is free; close an application to get the fast plan back")
@@ -4401,7 +4401,7 @@ class PrismSolver:
                     raise PlanNotComputable(
                         f"activation profiling failed for component "
                         f"{comp.name!r} ({type(exc).__name__}: {exc}). The plan "
-                        f"will not substitute a coefficient for a measurement \u2014 "
+                        f"will not substitute a coefficient for a measurement - "
                         f"the number would then be consulted by the memory gate "
                         f"as if it had been measured."
                     ) from exc
@@ -4607,7 +4607,7 @@ class PrismSolver:
             return None
         if lm.get("norm_topk_prob") is None:
             raise RuntimeError(
-                "ZERO FALLBACK: norm_topk_prob missing from lm_config for a MoE model \u2014 the "
+                "ZERO FALLBACK: norm_topk_prob missing from lm_config for a MoE model - the "
                 "flows refuse it at execute, and a plan cannot cut a fusion it cannot describe.")
         return bool(lm["norm_topk_prob"])
 
@@ -4833,7 +4833,7 @@ class PrismSolver:
                 # 9 frames while one ran and the other died.
                 logging.getLogger(__name__).debug(
                     "Prism: %s declares symbol %r (build-time value %s) that no request "
-                    "field answers for \u2014 the estimate does not follow it",
+                    "field answers for - the estimate does not follow it",
                     getattr(comp, "name", "?"), name, built)
                 continue
             actual = getattr(input_config, attr, None)
@@ -5203,7 +5203,7 @@ class PrismSolver:
                 # 2026-11-10).
                 raise ProfileFactMissing(
                     f"ZERO FALLBACK: the hardware profile declares no runtime_context_mb (nor runtime_total_mb) for "
-                    f"{dev.get_device_string()} \u2014 the runtime's own context on that card, which a plan for it must leave "
+                    f"{dev.get_device_string()} - the runtime's own context on that card, which a plan for it must leave "
                     f"free: {CONTEXT_REMEDY}")
             if ctx is not None and r.measured and r.own_context_mb < float(ctx):
                 missing = float(ctx) - r.own_context_mb
@@ -5366,14 +5366,14 @@ class PrismSolver:
                 if capacity < recommended:
                     # the budget's note (every unified run): the busy re-plan is the warning a user reads
                     logging.getLogger(__name__).debug(
-                        "%s: unified memory \u2014 planning against %.0f MB actually "
+                        "%s: unified memory - planning against %.0f MB actually "
                         "free, not the %.0f MB this device recommends (%s)",
                         dev.get_device_string(), capacity, recommended,
                         host.describe())
             elif dev.has_unified_memory and not host.measured:
                 logging.getLogger(__name__).warning(
                     "%s: unified memory, but the machine's real availability "
-                    "could not be measured (%s) \u2014 planning against the "
+                    "could not be measured (%s) - planning against the "
                     "device's recommendation alone, which is what gets a "
                     "render killed mid-execution when the machine is busy",
                     dev.get_device_string(), host.source)
@@ -5384,7 +5384,7 @@ class PrismSolver:
             # (no runtime, a CPU host) → the recommendation alone, as before.
             reading = self._device_reading(dev, capacity, host, profile)
             note = _describe_budget(reading)
-            logging.getLogger(__name__).debug("%s: memory budget \u2014 %s", dev.get_device_string(), note)
+            logging.getLogger(__name__).debug("%s: memory budget - %s", dev.get_device_string(), note)
             # ONE figure every rung plans against: the law's budget for this device (`memory_budget.budget_mb` -
             # a dedicated card less the runtime's own context, a unified pool's declared figure less the engine's
             # base, the census rung when the door imposes one), never above the capacity. `capacity_mb` and
@@ -5676,12 +5676,12 @@ class PrismSolver:
                 min_required = required * 1.20
                 target = self._find_pipeline_device(min_required, fresh, last_device, profile)
                 if target is None:
-                    return self._decline("component_placement", f"{comp_name} ({min_required:.0f} MB with its activation and the attention headroom) fits no card whole" + " \u2014 free per card: " + ", ".join(f"{d.device_string} {d.free_mb:.0f} MB" for d in fresh))
+                    return self._decline("component_placement", f"{comp_name} ({min_required:.0f} MB with its activation and the attention headroom) fits no card whole" + " - free per card: " + ", ".join(f"{d.device_string} {d.free_mb:.0f} MB" for d in fresh))
             else:
                 target = self._find_pipeline_device(required, fresh, last_device, profile)
 
             if target is None:
-                return self._decline("component_placement", f"{comp_name} ({required:.0f} MB with its activation) fits no card whole" + " \u2014 free per card: " + ", ".join(f"{d.device_string} {d.free_mb:.0f} MB" for d in fresh))
+                return self._decline("component_placement", f"{comp_name} ({required:.0f} MB with its activation) fits no card whole" + " - free per card: " + ", ".join(f"{d.device_string} {d.free_mb:.0f} MB" for d in fresh))
 
             target.allocate(comp_name, required)
             shard_map = {s: target.device_string for s in shard_sizes.get(comp_name, {})}
@@ -5703,7 +5703,7 @@ class PrismSolver:
             d = self._declined = {}
         if strategy not in d:
             d[strategy] = why
-            logging.getLogger(__name__).debug("Prism: %s declined \u2014 %s", strategy, why)
+            logging.getLogger(__name__).debug("Prism: %s declined - %s", strategy, why)
         return None
 
     def _try_block_scatter(
@@ -5781,7 +5781,7 @@ class PrismSolver:
                         break
                     current_dev_idx += 1
                 if current_dev_idx >= len(fresh):
-                    return self._decline("block_scatter", f"{comp_name}: its non-block weights ({blocks['non_block_mb']:.0f} MB) beside its activation ({act_reserve_mb:.0f} MB) fit no card" + " \u2014 free per card: " + ", ".join(f"{d.device_string} {d.free_mb:.0f} MB" for d in fresh))
+                    return self._decline("block_scatter", f"{comp_name}: its non-block weights ({blocks['non_block_mb']:.0f} MB) beside its activation ({act_reserve_mb:.0f} MB) fit no card" + " - free per card: " + ", ".join(f"{d.device_string} {d.free_mb:.0f} MB" for d in fresh))
 
             # Allocate blocks - best-fit across GPUs with topology preference
             last_dev = None
@@ -5800,7 +5800,7 @@ class PrismSolver:
                 fit_devs = [d for d in fresh
                             if d.can_fit(_block_cost(d) + max(reserve_by_dev.get(d.device_string, 0.0), act_reserve_mb))]
                 if not fit_devs:
-                    return self._decline("block_scatter", f"{comp_name}: block {block_num} ({_block_cost(fresh[0]):.0f} MB) beside the component's activation ({act_reserve_mb:.0f} MB) fits no card" + " \u2014 free per card: " + ", ".join(f"{d.device_string} {d.free_mb:.0f} MB" for d in fresh))
+                    return self._decline("block_scatter", f"{comp_name}: block {block_num} ({_block_cost(fresh[0]):.0f} MB) beside the component's activation ({act_reserve_mb:.0f} MB) fits no card" + " - free per card: " + ", ".join(f"{d.device_string} {d.free_mb:.0f} MB" for d in fresh))
 
                 # Topology-aware: prefer same group as last block (minimize cross-device transfers)
                 target = None
@@ -5848,7 +5848,7 @@ class PrismSolver:
                 (d for d in fresh if d.can_fit(required + reserve_by_dev.get(d.device_string, 0.0))),
                 None)
             if target is None:
-                return self._decline("block_scatter", f"{comp_name} whole ({required:.0f} MB with its activation) fits no card beside the scattered blocks" + " \u2014 free per card: " + ", ".join(f"{d.device_string} {d.free_mb:.0f} MB" for d in fresh))
+                return self._decline("block_scatter", f"{comp_name} whole ({required:.0f} MB with its activation) fits no card beside the scattered blocks" + " - free per card: " + ", ".join(f"{d.device_string} {d.free_mb:.0f} MB" for d in fresh))
             target.allocate(comp_name, required)
             shard_map = {s: target.device_string for s in shard_sizes.get(comp_name, {})}
             allocations[comp_name] = (target.device_string, shard_map)
@@ -5942,7 +5942,7 @@ class PrismSolver:
                         break
                     current_dev_idx += 1
                 if current_dev_idx >= len(fresh):
-                    return self._decline("pipeline_parallel", f"{comp_name}: its non-block weights fit no card in the order the cards were filled" + " \u2014 free per card: " + ", ".join(f"{d.device_string} {d.free_mb:.0f} MB" for d in fresh))
+                    return self._decline("pipeline_parallel", f"{comp_name}: its non-block weights fit no card in the order the cards were filled" + " - free per card: " + ", ".join(f"{d.device_string} {d.free_mb:.0f} MB" for d in fresh))
 
             # BALANCED PIPELINE FILL: contiguous layer ranges, spread EVENLY so
             # each GPU keeps headroom for runtime activations + triton autotune
@@ -5996,7 +5996,7 @@ class PrismSolver:
                     gpu_weight_mb = 0.0
                 else:
                     # No GPU can fit this block
-                    return self._decline("pipeline_parallel", f"{comp_name}: block {block_num} fits no card after the cards before it were filled in order (the pipeline keeps its blocks in sequence)" + " \u2014 free per card: " + ", ".join(f"{d.device_string} {d.free_mb:.0f} MB" for d in fresh))
+                    return self._decline("pipeline_parallel", f"{comp_name}: block {block_num} fits no card after the cards before it were filled in order (the pipeline keeps its blocks in sequence)" + " - free per card: " + ", ".join(f"{d.device_string} {d.free_mb:.0f} MB" for d in fresh))
 
             devices_used = set(shard_map.values())
             allocations[comp_name] = (f"fgp:{','.join(sorted(devices_used))}", shard_map)
@@ -6011,7 +6011,7 @@ class PrismSolver:
             required = mem.weight_mb + mem.activation_mb
             target = next((d for d in fresh if d.can_fit(required)), None)
             if target is None:
-                return self._decline("pipeline_parallel", f"{comp_name} whole ({required:.0f} MB with its activation) fits no card beside the pipelined blocks" + " \u2014 free per card: " + ", ".join(f"{d.device_string} {d.free_mb:.0f} MB" for d in fresh))
+                return self._decline("pipeline_parallel", f"{comp_name} whole ({required:.0f} MB with its activation) fits no card beside the pipelined blocks" + " - free per card: " + ", ".join(f"{d.device_string} {d.free_mb:.0f} MB" for d in fresh))
             target.allocate(comp_name, required)
             shard_map = {s: target.device_string for s in shard_sizes.get(comp_name, {})}
             allocations[comp_name] = (target.device_string, shard_map)
@@ -6572,7 +6572,7 @@ class PrismSolver:
             return None
         uid, what = coupled
         why = (f"a spatial tile is not the untiled component: {what}" + (f" at {uid}" if uid else "")
-               + " \u2014 every position of a tile would read the tile, not the whole extent")
+               + " - every position of a tile would read the tile, not the whole extent")
         self.__dict__.setdefault("_tiling_exactness", {})[comp_name] = {"exact": False, "op": uid or None, "why": why}
         return why
 
@@ -7943,22 +7943,22 @@ class PrismSolver:
         if card:
             # Under the Triton engine a host rung keeps the WEIGHTS on the host and computes on the
             # card it was sized on (`_size_host_placement_on_device`): say so - "WILL run" hid it.
-            parts.append(f"\u2014 no GPU strategy fitted: weights stay on the host and stream to "
+            parts.append(f"- no GPU strategy fitted: weights stay on the host and stream to "
                          f"{card}, which computes each component (slow)")
         elif chosen == "cpu_streaming":
             parts.append(
-                "\u2014 no GPU strategy fitted, so components stream from disk one "
+                "- no GPU strategy fitted, so components stream from disk one "
                 "at a time: this WILL run, and it will be slow (expect minutes "
                 "to hours rather than seconds)")
         elif chosen == "cpu_execution":
             threads = getattr(getattr(profile, "cpu", None), "compute_threads", None)
-            parts.append("\u2014 no GPU strategy fitted; running on CPU"
+            parts.append("- no GPU strategy fitted; running on CPU"
                          + (f" ({threads} compute threads of the profile's {profile.cpu.cores} cores)" if threads else ""))
         if chosen.startswith("cpu_") and getattr(profile, "refused_devices", None):
-            parts.append("\u2014 refused by name (device refused): " + ", ".join(
+            parts.append("- refused by name (device refused): " + ", ".join(
                 f"{d['model']} ({d.get('pci_id') or d.get('brand')})" for d in profile.refused_devices))
         elif chosen == "zero3":
-            parts.append("\u2014 weights offloaded to host RAM between uses")
+            parts.append("- weights offloaded to host RAM between uses")
         return " ".join(parts)
 
     def _score_strategy(self, strategy_name: str, allocations: Dict, profile: PrismProfile) -> float:
@@ -8010,7 +8010,7 @@ class PrismSolver:
         base = float(BASE_SCORES.get(strategy_name, 500))
         rank = STRATEGY_RANK.get(strategy_name)
         if rank is None:
-            raise RuntimeError(f"ZERO FALLBACK: strategy {strategy_name!r} has no rank in STRATEGY_RANK \u2014 "
+            raise RuntimeError(f"ZERO FALLBACK: strategy {strategy_name!r} has no rank in STRATEGY_RANK - "
                                "a strategy is placed in the physical order before it can be scored")
         _in_rank = [BASE_SCORES.get(n, 500) for n, r in STRATEGY_RANK.items() if r == rank]
         _span = float(max(_in_rank) - min(_in_rank))
@@ -8107,7 +8107,7 @@ class PrismSolver:
 
             # CPU cores adjustment: more cores = faster CPU-side compute
             if not profile.cpu:
-                raise RuntimeError("ZERO FALLBACK: the hardware profile declares no cpu: section \u2014 zero3's host "
+                raise RuntimeError("ZERO FALLBACK: the hardware profile declares no cpu: section - zero3's host "
                                    "side cannot be priced without its cores")
             cpu_cores = profile.cpu.cores
             core_factor = min(cpu_cores / 16.0, 2.0)  # Normalize to 16-core baseline, cap at 2x
@@ -8432,7 +8432,7 @@ class PrismSolver:
             if live / (1024 * 1024) > room_of(_n):
                 self._op_tiling_declined = (
                     f"{_n}: {live / (1024 * 1024):.0f} MB are live before {at} whatever its bands, over the "
-                    f"{room_of(_n):.0f} MB the card leaves beside the weights resident while it runs \u2014 an op-level "
+                    f"{room_of(_n):.0f} MB the card leaves beside the weights resident while it runs - an op-level "
                     f"tile cuts an op's own output and workspace, never what earlier ops hold")
                 return self._decline("op_level_tiling", str(self._op_tiling_declined))
 
@@ -8871,7 +8871,7 @@ class PrismSolver:
                 return _no(
                     f"no room for a single segment: the usable {budget_bytes / _mb:.0f} MB of the "
                     f"rung is filled by what stays resident beside the streamed "
-                    f"{sorted(streamed)} \u2014 whole components {resident_beside / _mb:.0f} MB, graph "
+                    f"{sorted(streamed)} - whole components {resident_beside / _mb:.0f} MB, graph "
                     f"constants {constant_bytes / _mb:.0f} MB, flow-read weights "
                     f"{flow_read_bytes / _mb:.0f} MB, KV reserve {kv_bytes / _mb:.0f} MB", crowded=True)
             partitions, fingerprints, moe_declared = {}, {}, {}
@@ -8932,7 +8932,7 @@ class PrismSolver:
                 if _sizing is None:
                     return _no(
                         f"'{comp_name}' has no activation profile at this request (_compute_memory could "
-                        f"not profile it) \u2014 a partition cut at the build's shapes would plan a run that "
+                        f"not profile it) - a partition cut at the build's shapes would plan a run that "
                         f"is not this one")
                 _extra = dict((getattr(self, "_conv_band_bytes", None) or {}).get(comp_name) or {})
                 # what each attention writes while it runs (`_attention_scratch`, the engine's own route), on the
@@ -9041,7 +9041,7 @@ class PrismSolver:
          kv_in_window) = got
         if promoted:
             logging.getLogger(__name__).warning(
-                "layer_streaming: %s streamed beside %s \u2014 kept whole they left no room for its segments",
+                "layer_streaming: %s streamed beside %s - kept whole they left no room for its segments",
                 promoted, sorted(set(streamed) - set(promoted)))
         for comp_name, _mem in sorted_comps:
             # The device string stays a plain device. A `layer_stream:` prefix
@@ -9053,7 +9053,7 @@ class PrismSolver:
             allocations[comp_name] = (dev_str, {})
 
         if not partitions:
-            return _decline("no component exceeds the usable part of the rung \u2014 a rung that "
+            return _decline("no component exceeds the usable part of the rung - a rung that "
                             "keeps components whole serves this plan")
 
         # What each streamed component actually holds, recorded so the
@@ -9792,7 +9792,7 @@ class PrismSolver:
                               + (f"no tile: {_why_untiled[c]}" if c in _why_untiled
                                  else "the tiling engine returned no tile") + ")"
                               for c, mb in _comps.items())
-                          + f" while {SP.room_said(_usable, _free.get(_card))} \u2014 `--compiled` computes it on the host")
+                          + f" while {SP.room_said(_usable, _free.get(_card))} - `--compiled` computes it on the host")
         # The rungs no Triton host line above carries: their components' tiling reasons, each rung's own,
         # beside the figure it held them to. Those lines exist only where a host placement is sized on
         # the card; under the compiled engine a component the tiling engine declined went to the host
@@ -9803,7 +9803,7 @@ class PrismSolver:
             if _rung in _host_rungs or not _whys or _rung not in _figure:
                 continue
             _card, _usable = _figure[_rung]
-            tried_str += (f"\n  {_rung}: no component tile on {_card} ({SP.room_said(_usable, _free.get(_card))}) \u2014 "
+            tried_str += (f"\n  {_rung}: no component tile on {_card} ({SP.room_said(_usable, _free.get(_card))}) - "
                           + "; ".join(f"{c}: {why}" for c, why in _whys.items()))
         # Reaching here now means REAL impossibility, not a gap in the
         # cascade. The ladder ends in `cpu_streaming`, which needs only the
@@ -9898,8 +9898,8 @@ class PrismSolver:
             f"Total GPU available: {total_avail:.0f}MB\n"
             + (f"Host RAM available to the last rung: {host_mb:.0f}MB\n\n" if host_mb is not None else "\n") +
             "What would make it run:\n"
-            + ("  1. More memory \u2014 the streaming path above says what it lacked\n" if (_unified or _triton) else
-               f"  1. More host RAM \u2014 the streaming path needs {peak_mb:.0f}MB for that one component\n") +
+            + ("  1. More memory - the streaming path above says what it lacked\n" if (_unified or _triton) else
+               f"  1. More host RAM - the streaming path needs {peak_mb:.0f}MB for that one component\n") +
             f"  2. A GPU with more memory\n"
             f"  3. A smaller input (resolution, batch, context)\n"
             f"  4. A smaller model"
@@ -10034,7 +10034,7 @@ def explain_plan(plan: "ExecutionPlan") -> str:
                      + (f", {d['platform']}" if d.get("platform") else "")
                      + (", integrated" if d.get("integrated") else "") + f"): {d['refused']}")
     if getattr(plan, "execution_door", None):
-        lines.append(f"door            the memory free NOW is below this plan \u2014 a run re-plans on it (refused only if "
+        lines.append(f"door            the memory free NOW is below this plan - a run re-plans on it (refused only if "
                      f"no plan fits): {plan.execution_door}")
     lines.append(f"planned memory  {plan.total_memory_mb:.0f} MB on the cards"
                  + (f", {plan.cpu_ram_mb} MB of host RAM budget" if plan.cpu_ram_mb else ""))
@@ -10081,12 +10081,12 @@ def explain_plan(plan: "ExecutionPlan") -> str:
         lines.append(f"working set     {_ews['working_set_mb']:.0f} MB of {_ews['dense_equivalent_mb']:.0f} MB dense: "
                      f"dense part {_ews['dense_mb']:.0f} + active experts {_ews['active_experts_mb']:.0f} + "
                      f"expert cache {_ews['expert_cache_mb']:.0f} ({_ews['cached_experts_per_layer']} more per "
-                     f"layer, on {_ews['rung_source']}) \u2014 stated, not used to place")
+                     f"layer, on {_ews['rung_source']}) - stated, not used to place")
     if plan.kv_cache_plan is not None:
         kv = plan.kv_cache_plan
         lines.append(f"kv cache        up to {kv.max_cache_len} tokens, {kv.memory_bytes / 2**20:.0f} MB, {kv.dtype}")
         lines.append(f"kv session      reach {kv.session_reach if kv.session_reach is not None else 'none stated'}, "
-                     f"prefill chunk {kv.prefill_chunk if kv.prefill_chunk else 'one per turn'} \u2014 "
+                     f"prefill chunk {kv.prefill_chunk if kv.prefill_chunk else 'one per turn'} - "
                      f"{kv.prefill_chunk_reason or 'no reason recorded'}")
     for _dev, _cliff in sorted((getattr(plan, "deferred_drain_cliffs", None) or {}).items()):
         lines.append(f"drain cliff     {_dev}: the Triton hot loop drains its dead tensors at "
@@ -10127,7 +10127,7 @@ def explain_plan(plan: "ExecutionPlan") -> str:
                      f"reference {spec.get('reference')}, {spec.get('states')} states"
                      + (" parked on the host between chunks" if spec.get("park_states") else ""))
     for name, why in (getattr(plan, "stream_declined", None) or {}).items():
-        lines.append(f"temporal stream {name}: not run \u2014 {why}")
+        lines.append(f"temporal stream {name}: not run - {why}")
     if not plan.runtime_op_tiling and not plan.component_tiling:
         lines.append("tiling          none planned")
         # WHY, not just "none". `_op_tiling_declined` was assigned in three

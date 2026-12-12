@@ -24,7 +24,7 @@ class VLMSteps:
         rank = len((decl or {}).get("shape") or [])
         if rank not in (2, 3):
             raise RuntimeError(
-                "ZERO FALLBACK: the vlm flow feeds the language model its positions as the graph declares them \u2014 "
+                "ZERO FALLBACK: the vlm flow feeds the language model its positions as the graph declares them - "
                 "rank 2 [B, S] or rank 3 [3, B, S]; this LM graph declares "
                 + ("no input::position_ids" if decl is None else f"position_ids of rank {rank}") + ".")
         return rank
@@ -294,7 +294,7 @@ def require_contract(flow: str, block: Dict[str, Any], key: str, where: str):
     if val is None:
         raise RuntimeError(
             f"ZERO FALLBACK: topology.flow.{flow} is missing '{key}' "
-            f"({where}) \u2014 re-emit the {flow} contract from the registry.")
+            f"({where}) - re-emit the {flow} contract from the registry.")
     return val
 
 
@@ -311,7 +311,7 @@ def _require_default(defaults: Dict[str, Any], key: str) -> Any:
     val = defaults.get(key)
     if val is None:
         raise RuntimeError(
-            f"ZERO FALLBACK: '{key}' missing from defaults.json \u2014 "
+            f"ZERO FALLBACK: '{key}' missing from defaults.json - "
             f"next_token_diffusion refuses to invent a value; rebuild the "
             f".nbx with '{key}' in its runtime defaults."
         )
@@ -384,7 +384,7 @@ def keep_hidden_tap(rows, resolved, lm_name, was_whole) -> None:
     if tap is None:
         raise RuntimeError(
             "ZERO FALLBACK: the LM graph exposes no hidden_tap "
-            "output \u2014 rebuild the container with the speech contract (R15 "
+            "output - rebuild the container with the speech contract (R15 "
             "registry-driven tap).")
     rows.keep(tap, was_whole)
 

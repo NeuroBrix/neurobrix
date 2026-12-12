@@ -64,7 +64,7 @@ def run_stt(row: dict, n: int, repo: Path, media_dir: Path) -> dict:
         if not text.strip():
             raise SystemExit(
                 "vendor_cell: STT request produced an EMPTY "
-                "transcription \u2014 refusing to record its wall as an "
+                "transcription - refusing to record its wall as an "
                 "STT number")
         return {"wall_s": wall, "rtf": wall / row["audio_duration_s"],
                 "text": text.strip()[:200]}
@@ -119,7 +119,7 @@ def run_omni_voice(row: dict, n: int, repo: Path,
     ref_wav = Path(src) / "assets" / "HT_ref_audio.wav"
     if not ref_wav.is_file():
         raise SystemExit(
-            f"vendor_cell: reference wav missing at {ref_wav} \u2014 the "
+            f"vendor_cell: reference wav missing at {ref_wav} - the "
             f"vendor speech leg cannot synthesize without it")
     sys_msg = model.get_sys_prompt(
         ref_audio=str(ref_wav), mode="audio_assistant", language="en")
@@ -145,7 +145,7 @@ def run_omni_voice(row: dict, n: int, repo: Path,
         if not out_wav.exists():
             raise SystemExit(
                 f"vendor_cell: request r{idx} produced no wav at "
-                f"{out_wav} \u2014 refusing to record a speech wall for a "
+                f"{out_wav} - refusing to record a speech wall for a "
                 f"run that synthesized no speech")
         return {"wall_s": wall,
                 "sha256": hashlib.sha256(
@@ -186,7 +186,7 @@ def main() -> int:
     else:
         raise SystemExit(
             f"vendor_cell: metric_class '{row['metric_class']}' not "
-            f"implemented yet \u2014 its venv+branch lands with its row")
+            f"implemented yet - its venv+branch lands with its row")
     print(json.dumps(out))
     return 0
 

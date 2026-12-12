@@ -91,7 +91,7 @@ def _run_once(cmd, timeout, env, cwd, runner=subprocess.run):
     except subprocess.TimeoutExpired as e:
         partial = (e.stdout or b"") + (e.stderr or b"")
         if _TUNING_NOTICE not in partial:
-            pytest.fail(f"TIMEOUT after {timeout}s and the engine was NOT autotuning \u2014 slow or broken, not cold. "
+            pytest.fail(f"TIMEOUT after {timeout}s and the engine was NOT autotuning - slow or broken, not cold. "
                         f"Partial stdout: {(e.stdout or b'')[-400:]!r}")
         print(f"\n[cold] budget spent autotuning; retrying once with the cache warm", flush=True)
         try:
@@ -105,7 +105,7 @@ def _run_once(cmd, timeout, env, cwd, runner=subprocess.run):
 def test_a_container_with_an_rng_op_runs_twice_and_matches(name, comps, mode):
     cmd, out, unreached = _request(name, comps, mode)
     assert not unreached, (f"{name}: the drawing component(s) {unreached} are reached by no request the "
-                           f"topology names \u2014 this guard cannot claim they ran; name the leg in the topology")
+                           f"topology names - this guard cannot claim they ran; name the leg in the topology")
     timeout = max(MODEL_TIMEOUT_S.get(name, FAMILY_TIMEOUT_S.get(_read_manifest(CACHE_ROOT / name)["family"], 300)), 900)
     env = {**os.environ, "PYTHONPATH": str(REPO / "src"), "PYTHONUNBUFFERED": "1"}
     env.pop("NBX_FORCE_RAND_SEED", None)           # the claim is the executor's stream, not a pinned draw
@@ -119,5 +119,5 @@ def test_a_container_with_an_rng_op_runs_twice_and_matches(name, comps, mode):
         assert out.exists(), f"{name} {mode} run {rep}: no artefact at {out}"
         shas.append(_sha(out))
     assert shas[0] == shas[1], (f"{name} {mode}: two runs of one request and one seed gave two artefacts "
-                                f"({shas[0][:16]} vs {shas[1][:16]}) \u2014 an RNG draw in {list(comps)} is not on "
+                                f"({shas[0][:16]} vs {shas[1][:16]}) - an RNG draw in {list(comps)} is not on "
                                 f"the executor's armed stream")

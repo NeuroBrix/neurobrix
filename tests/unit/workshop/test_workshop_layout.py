@@ -80,7 +80,7 @@ def _is_mount(p: Path) -> bool:
 
 
 pytestmark = pytest.mark.skipif(
-    not _installed(), reason=f"no workshop root at {WORKSHOP} \u2014 discipline not installed here")
+    not _installed(), reason=f"no workshop root at {WORKSHOP} - discipline not installed here")
 
 
 def test_no_loose_file_at_the_workshop_root():
@@ -89,7 +89,7 @@ def test_no_loose_file_at_the_workshop_root():
     loose = sorted(p.name for p in ROOT.iterdir()
                    if p.is_file() and not p.name.startswith("."))
     assert not loose, (
-        f"{len(loose)} loose file(s) at {ROOT} \u2014 they belong under nbx/logs/ or "
+        f"{len(loose)} loose file(s) at {ROOT} - they belong under nbx/logs/ or "
         f"the campaign directory that produced them: {loose[:12]}")
 
 
@@ -133,7 +133,7 @@ def test_each_workshop_directory_says_what_it_is_for(name):
     assert d.is_dir(), f"{d} is missing from the workshop root"
     readme = d / "README.md"
     assert readme.is_file(), (
-        f"{readme} is missing \u2014 every workshop directory states what it holds "
+        f"{readme} is missing - every workshop directory states what it holds "
         f"and the condition under which its content may be removed")
     text = readme.read_text()
     assert "Removal condition" in text or "removal condition" in text, (

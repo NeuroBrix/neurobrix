@@ -36,7 +36,7 @@ def the_row(rows: Path, model: str, mode: str) -> dict:
     """The cell's LAST row in the gate's matrix (a replay appends): refused by name when there is none."""
     files = sorted(rows.glob("rows_card*.jsonl")) if rows.is_dir() else [rows]
     if not files:
-        raise SystemExit(f"--rows {rows}: no rows_card*.jsonl \u2014 not a gate matrix")
+        raise SystemExit(f"--rows {rows}: no rows_card*.jsonl - not a gate matrix")
     found = []
     for f in files:
         for line in f.read_text().splitlines():

@@ -58,7 +58,7 @@ def test_the_machine_has_a_device_at_all():
     """The premise. Without it the rest is a test about nothing."""
     name, count = _ask(None)
     if name.startswith("raised") or count == 0:
-        pytest.skip("no GPU visible to this host \u2014 the asymmetry cannot be shown from here")
+        pytest.skip("no GPU visible to this host - the asymmetry cannot be shown from here")
     assert count > 0
 
 
@@ -108,7 +108,7 @@ def test_naming_a_backend_survives_what_finding_a_device_does_not():
     """The door that makes the two answers separable: no device visible, runtime still loadable."""
     if not _backend_has_a_visibility_mask():
         import pytest
-        pytest.skip("this backend has no device-visibility mask \u2014 "
+        pytest.skip("this backend has no device-visibility mask - "
                     "CUDA_VISIBLE_DEVICES is CUDA's, and Metal's device cannot "
                     "be hidden from a child, so the asymmetry cannot be shown "
                     "from here")
@@ -119,8 +119,8 @@ def test_naming_a_backend_survives_what_finding_a_device_does_not():
     assert count == 0, "with no device visible the driver must report none"
     assert not name.startswith("raised"), (
         "the backend probe answered by raising, which would make it a device probe after all "
-        "\u2014 if this ever becomes true the docstring and the callers must be revisited")
+        "- if this ever becomes true the docstring and the callers must be revisited")
     assert name == have, (
         f"the backend probe must still NAME the backend with no device visible "
-        f"(got {name!r} against {have!r}); that it does is the whole point \u2014 it reads the "
+        f"(got {name!r} against {have!r}); that it does is the whole point - it reads the "
         f"install, not the machine")

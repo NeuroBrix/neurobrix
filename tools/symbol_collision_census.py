@@ -63,8 +63,8 @@ from pathlib import Path
 #: otherwise have to re-derive.
 ARITHMETIC_COLLISIONS = {
     0: "every rule collapses (k*s, s+k, s**n all vanish or fix)",
-    1: "k*s == s+(k-1) == s**n == s \u2014 multiplication, addition, power, identity",
-    2: "2*s == s**2 == s+2 \u2014 doubling, squaring and a +2 offset",
+    1: "k*s == s+(k-1) == s**n == s - multiplication, addition, power, identity",
+    2: "2*s == s**2 == s+2 - doubling, squaring and a +2 offset",
 }
 
 
@@ -171,7 +171,7 @@ def main() -> int:
                           "clean": clean, "findings": findings}, indent=1))
         return 0
 
-    print(f"Symbol-collision census \u2014 {len(graphs)} component graph(s) under {root}")
+    print(f"Symbol-collision census - {len(graphs)} component graph(s) under {root}")
     print(f"{clean} carry no ACTIONABLE symbol at a collision value.")
     if accepted_total:
         print(f"{accepted_total} batch axis/axes built at 1 are excluded: that is a "
@@ -181,7 +181,7 @@ def main() -> int:
     if not findings:
         print("No axis is built at a value where two rules become "
               "indistinguishable. Nothing here is a clean bill of health for the "
-              "rules themselves \u2014 it says a defect in them would be VISIBLE.")
+              "rules themselves - it says a defect in them would be VISIBLE.")
         return 0
 
     for key in sorted(findings):
@@ -198,7 +198,7 @@ def main() -> int:
         print(f"  {cls}: {n} axis/axes")
     print("\n  This is where a defect would be INVISIBLE, not where one is. An axis "
           "listed here\n  needs its rule asserted structurally, or a rebuild at a "
-          "value outside the\n  collision \u2014 a test at the flagged value is green for "
+          "value outside the\n  collision - a test at the flagged value is green for "
           "the reason that blinds it.")
     return 0
 

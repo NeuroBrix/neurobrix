@@ -59,7 +59,7 @@ def profile_path(hardware_id: str) -> Path:
         if stale.exists():
             raise RuntimeError(
                 f"ZERO FALLBACK: a generated hardware profile sits in the package ({stale}); generated profiles live "
-                f"in {GENERATED_DIR}, one per machine \u2014 move it there (or delete it: the engine regenerates it at the "
+                f"in {GENERATED_DIR}, one per machine - move it there (or delete it: the engine regenerates it at the "
                 f"next launch without --hardware)")
         return GENERATED_DIR / f"{hardware_id}.yml"
     return HARDWARE_DIR / f"{hardware_id}.yml"

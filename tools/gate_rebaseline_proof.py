@@ -229,7 +229,7 @@ def cmd_table(args) -> int:
     (out / "proof.json").write_text(json.dumps(doc, indent=2) + "\n")
 
     md = [
-        "# Gate re-baseline \u2014 proved, not re-recorded",
+        "# Gate re-baseline - proved, not re-recorded",
         "",
         f"Generated **{doc['when']}** on {doc['machine']}.",
         "",
@@ -260,7 +260,7 @@ def cmd_table(args) -> int:
             "**The gate did not move.** Both trees produce the same bytes, so "
             "there is nothing to re-baseline: the anchor stands unchanged and "
             "the accuracy gain is invisible at the token level for this prompt "
-            "and length. That is a result, not a null one \u2014 it says the change "
+            "and length. That is a result, not a null one - it says the change "
             "is inert on the decode path while the reference bank shows it is "
             "not inert on the kernels it targets.",
             "",

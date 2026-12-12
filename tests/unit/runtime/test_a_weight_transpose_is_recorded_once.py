@@ -51,7 +51,7 @@ def test_the_recorded_shape_is_swapped_once(which):
         from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence as cls
     shapes, tensors = _compile_twice(cls)
     assert shapes == [[4096, 10240], [4096, 10240]], (
-        f"{which}: the recorded shape went {shapes} over two compiles \u2014 it flipped back on the second")
+        f"{which}: the recorded shape went {shapes} over two compiles - it flipped back on the second")
     assert tensors["param::w"]["pretransposed"] is True
 
 

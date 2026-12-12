@@ -112,5 +112,5 @@ def refuse_a_state_the_loop_cannot_keep(topology: Dict[str, Any], graphs, input_
             lines.append(f"{name} ({sym}, axis {axis}): the state is {va} and '{comp}' returns {vb}; the loop keeps "
                          f"{px(lo)} below and {px(hi)} above")
         raise ValueError(f"ZERO FALLBACK: {model or 'this model'}'s denoising loop cannot keep this request's state "
-                         f"\u2014 its output must return the shape it was given, step after step: " + "; ".join(lines)
+                         f"- its output must return the shape it was given, step after step: " + "; ".join(lines)
                          + ". Ask for a size the loop keeps.")

@@ -60,7 +60,7 @@ def allocate_nbx(
         elif defaults.get("seed") is not None:
             raise RuntimeError(
                 f"ZERO FALLBACK: '{name}' is a seeded run's initial draw (seed {defaults.get('seed')}) "
-                "and the run stream is not armed \u2014 the executor arms it for every mode before any "
+                "and the run stream is not armed - the executor arms it for every mode before any "
                 "variable resolves (one draw for both engines)."
             )
         else:

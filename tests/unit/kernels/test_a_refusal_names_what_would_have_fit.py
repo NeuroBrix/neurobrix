@@ -138,7 +138,7 @@ def test_EVERY_op_failure_seam_goes_through_it():
         # with "Failed at". Find them and require the annotate call in between.
         seams = [m.start() for m in re.finditer(r'raise RuntimeError\(', text)
                  if 'f"Failed at' in text[m.start():m.start() + 400]]
-        assert seams, f"no op-failure seam found in {path.name} \u2014 has it moved?"
+        assert seams, f"no op-failure seam found in {path.name} - has it moved?"
         for pos in seams:
             window = text[pos:pos + 400]
             assert "_oom_advice.annotate" in window, (

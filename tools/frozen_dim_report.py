@@ -82,11 +82,11 @@ def report(model: str, only: str | None = None) -> int:
                 lit += 1
                 frozen.append((uid, op.get("op_type"), op.get("output_shapes")))
         frozen_total += lit
-        print(f"  {model}/{comp_dir.name}: size-ops {sym + lit} \u2014 "
+        print(f"  {model}/{comp_dir.name}: size-ops {sym + lit} - "
               f"symbolic-or-dynamic {sym}, LITERAL {lit}")
         for uid, t, shapes in frozen[:5]:
             print(f"      frozen: {uid} [{t}] output_shapes={json.dumps(shapes)[:70]}")
-    print(f"  read from attributes.args, never from output_shapes \u2014 "
+    print(f"  read from attributes.args, never from output_shapes - "
           f"{frozen_total} literal size argument(s) in total")
     return 1 if frozen_total else 0
 

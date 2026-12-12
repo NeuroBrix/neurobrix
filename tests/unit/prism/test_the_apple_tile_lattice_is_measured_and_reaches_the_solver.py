@@ -26,7 +26,7 @@ def test_the_profile_declares_the_measured_unit():
     lattice = (prof.get("tiling") or {}).get("extent_lattice")
     assert lattice == 16, (
         f"apple_m4_pro.tiling.extent_lattice is {lattice!r}, not the measured "
-        f"16 \u2014 a change here moves how every tiled upscaler aligns; re-measure "
+        f"16 - a change here moves how every tiled upscaler aligns; re-measure "
         f"before editing (the two-band sweep is in the profile comment)")
 
 

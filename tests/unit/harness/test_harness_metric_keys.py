@@ -35,7 +35,7 @@ def test_no_harness_reads_a_key_its_brick_never_emits() -> None:
     r = subprocess.run([sys.executable, str(AUDIT)], cwd=str(REPO),
                        capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, (
-        "a harness metric reads a key its brick does not emit \u2014 it returns a "
+        "a harness metric reads a key its brick does not emit - it returns a "
         "verdict computed on a default:\n" + r.stdout[-3000:])
 
 

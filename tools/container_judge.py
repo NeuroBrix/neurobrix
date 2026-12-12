@@ -194,7 +194,7 @@ def swept_keys_refusal(stamp: dict):
     if count <= 0 and not missing:
         return None
     return (f"{count} kernel key(s) swept at run time on the gate's own request, a conventional size: a certificate "
-            f"missing for each \u2014 " + ", ".join(f"{m['key']} ({_arm_words(m['arm'])})" for m in missing)
+            f"missing for each - " + ", ".join(f"{m['key']} ({_arm_words(m['arm'])})" for m in missing)
             + "; whichever arm swept a key, the gate is red: any key swept during the judging of this container at "
             "its conventional size is a missing certificate; remedy: the census and certification of those keys at "
             "this conventional size")
@@ -227,9 +227,9 @@ def vendor_verdict(vendor: dict) -> str:
     old, new = vendor.get("old") or {}, vendor.get("new") or {}
     po, pn = old.get("psnr_db"), new.get("psnr_db")
     if not new.get("pass"):
-        return f"FAIL (vendor: the new container does not reproduce the vendor's render \u2014 {pn} dB; old {po} dB)"
+        return f"FAIL (vendor: the new container does not reproduce the vendor's render - {pn} dB; old {po} dB)"
     if not old.get("pass"):
-        return (f"PASS (corrected: the old container was wrong \u2014 new vs vendor {pn} dB, old {po} dB; "
+        return (f"PASS (corrected: the old container was wrong - new vs vendor {pn} dB, old {po} dB; "
                 f"the graph change is the correction)")
     if pn is not None and po is not None and pn >= po:
         return f"PASS (both within the vendor gate, the new arm closer: new {pn} dB, old {po} dB)"
@@ -245,7 +245,7 @@ def read_record(builder_dir: Path, name: str) -> dict:
     try:
         return json.loads(path.read_text())
     except FileNotFoundError:
-        raise Refused(f"{path}: absent \u2014 the builder has not recorded it; the judge does not guess it") from None
+        raise Refused(f"{path}: absent - the builder has not recorded it; the judge does not guess it") from None
     except (OSError, json.JSONDecodeError) as e:
         raise Refused(f"{path}: unreadable ({e})") from None
 
@@ -304,7 +304,7 @@ class Judge:
             raise Refused(f"{tag} arm: the cache holds no container {name} ({Path(CACHE) / name / 'manifest.json'})")
         if have != want:
             raise Refused(f"{tag} arm: the cached container {name} was created at {have}, {rec_name} names the one "
-                          f"created at {want} \u2014 another container, not judged in its place")
+                          f"created at {want} - another container, not judged in its place")
         return name, want
 
     def family(self, tag: str) -> str:
@@ -367,7 +367,7 @@ class Judge:
                 if not isinstance(have, int) or have < RULE_VERSION:
                     log(f"{self.model}: the stored verdict ({where}) carries rule_version {have!r}, this judge's rule "
                         f"is {RULE_VERSION} (a key swept during the gate turns it red, named with its arm): not "
-                        f"reused \u2014 the gate re-judges")
+                        f"reused - the gate re-judges")
                     return False
         return True
 
@@ -408,7 +408,7 @@ class Judge:
         st = {"snapshot": time.strftime("%Y-%m-%dT%H:%M:%S"), "entries": n, "directory": str(snap), "replay": str(self.dir / "autotune_replay")}
         self.state["autotune_freeze"] = st
         self.save()
-        log(f"{self.model}: autotune state frozen for both arms \u2014 {n} certified entries at {st['snapshot']}, one replay cache")
+        log(f"{self.model}: autotune state frozen for both arms - {n} certified entries at {st['snapshot']}, one replay cache")
         return st
 
     def outputs(self, tag: str) -> dict:
@@ -462,7 +462,7 @@ class Judge:
         for p in files:
             os.replace(p, dest / p.name)
         (dest / "why.txt").write_text(why + "\n")
-        log(f"{self.model}: {len(files)} file(s) {prefix}* set aside \u2014 {why}")
+        log(f"{self.model}: {len(files)} file(s) {prefix}* set aside - {why}")
 
     def vendor_reproduction(self, old: dict, new: dict) -> dict:
         """Render the request with the vendor's own pipeline at the exact prompt, seed, steps and
@@ -508,7 +508,7 @@ class Judge:
                 res[arm] = {k: g.get(k) for k in ("psnr_db", "ssim", "pass", "identical")}
             except Exception as e:  # noqa: BLE001
                 res[arm] = {"error": str(e), "pass": False}
-        log(f"{self.model}: vendor reproduction \u2014 old {res['old']} / new {res['new']}")
+        log(f"{self.model}: vendor reproduction - old {res['old']} / new {res['new']}")
         return res
 
     def snapshot(self):
@@ -554,7 +554,7 @@ class Judge:
             # judges the new container on its own two engines agreeing and on the graph diff.
             unrunnable = self._first_error("old_sequential.log") or self._first_error("old_triton.log") or "the runs exited non-zero"
             ok = True
-            log(f"{self.model}: the hub's previous object does not run on this engine \u2014 {unrunnable[:160]}; the gate judges the new container on its own engines")
+            log(f"{self.model}: the hub's previous object does not run on this engine - {unrunnable[:160]}; the gate judges the new container on its own engines")
         self.mark("old_outputs", ok, runs=res, policy=POLICY, autotune=freeze["snapshot"], unrunnable=unrunnable,
                   request=getattr(self, "request_key", None), created_at=created,
                   container="the hub's previous object" if on_hub_object else "the installed container")
@@ -578,7 +578,7 @@ class Judge:
     def _gate_refusal(self, so: dict, sn: dict):
         """Why the two arms cannot be compared, by name, or None."""
         if not so.get("ok") or not sn.get("ok"):
-            return (f"an arm is not green: old_outputs {so.get('ok')!r}, new_outputs {sn.get('ok')!r} \u2014 "
+            return (f"an arm is not green: old_outputs {so.get('ok')!r}, new_outputs {sn.get('ok')!r} - "
                     f"the gate judges two measured arms")
         _, old_created = container_of(self.record("previous.json"), "previous.json")
         _, new_created = container_of(self.record("build.json"), "build.json")
@@ -590,12 +590,12 @@ class Judge:
                     f"one created at {new_created}")
         if so.get("policy") != sn.get("policy"):
             return (f"the two arms ran under different precision policies: old '{so.get('policy') or 'default'}', "
-                    f"new '{sn.get('policy') or 'default'}' \u2014 a difference between them would not be the graph's")
+                    f"new '{sn.get('policy') or 'default'}' - a difference between them would not be the graph's")
         if so.get("autotune") != sn.get("autotune"):
             return (f"the two arms ran under different kernel-config states: old '{so.get('autotune') or 'unfrozen'}', "
-                    f"new '{sn.get('autotune') or 'unfrozen'}' \u2014 a Triton difference between them would be a config choice, not the graph's")
+                    f"new '{sn.get('autotune') or 'unfrozen'}' - a Triton difference between them would be a config choice, not the graph's")
         if so.get("request") != sn.get("request"):
-            return (f"the two arms ran on different requests: old '{so.get('request')}', new '{sn.get('request')}' \u2014 "
+            return (f"the two arms ran on different requests: old '{so.get('request')}', new '{sn.get('request')}' - "
                     f"a difference between them would be the request's")
         return None
 
@@ -679,7 +679,7 @@ class Judge:
             # BYTES did, and it says it here rather than hiding behind a number it cannot interpret.
             moved = "; ".join(f"{c}: " + ", ".join(f"{k} {v['old']} -> {v['new']}" for k, v in m.items())
                               for c, m in gd["stimulus_change"].items())
-            verdict = (f"NEEDS_EXPLANATION (the two graphs were built at DIFFERENT stimuli \u2014 {moved} \u2014 so "
+            verdict = (f"NEEDS_EXPLANATION (the two graphs were built at DIFFERENT stimuli - {moved} - so "
                        f"{gd['beyond_annotation']} shape changes cannot be classified by a diff that assumes "
                        f"a common stimulus; the bytes are the evidence here: {bytes_verdict}. Judge the artefacts.)")
         elif gd["beyond_annotation"]:
@@ -702,7 +702,7 @@ class Judge:
         want = build.get("nbx_sha256", build.get("sha256"))
         named = build.get("nbx_path")
         if not named:
-            return "build.json names no staged .nbx file (nbx_path) \u2014 the judge does not guess which file it judges", None
+            return "build.json names no staged .nbx file (nbx_path) - the judge does not guess which file it judges", None
         path = Path(named) if Path(named).is_absolute() else self.builder / named
         if not want:
             return f"build.json records no sha256 for the staged .nbx {path}", None
@@ -710,7 +710,7 @@ class Judge:
             return f"the staged .nbx {path} that build.json names is absent", None
         have, n = sha_streamed(path)
         if have != want:
-            return (f"the staged .nbx {path} has sha256 {have}, build.json records {want} \u2014 another file than the one "
+            return (f"the staged .nbx {path} has sha256 {have}, build.json records {want} - another file than the one "
                     f"the builder recorded, not judged in its place"), have
         want_bytes = build.get("nbx_bytes", build.get("bytes"))
         if want_bytes is not None and int(want_bytes) != n:
@@ -743,7 +743,7 @@ class Judge:
         self.mark("gate", False, verdict="FAIL", reason=reason, autotune=self.autotune_stamp(),
                   rule_version=RULE_VERSION)
         self.write_verdict(f"FAIL ({reason})", {}, None, nbx_sha256)
-        log(f"{self.model}: gate FAIL \u2014 {reason}")
+        log(f"{self.model}: gate FAIL - {reason}")
         return False
 
     def step_gate(self):
@@ -771,7 +771,7 @@ class Judge:
         self.mark("gate", verdict.startswith("PASS"), verdict=verdict, bytes=bytes_verdict, graph=gd, policy=POLICY,
                   autotune=stamp, vendor=vendor or None, request=self.current_request("new"), rule_version=RULE_VERSION)
         self.write_verdict(verdict, bytes_verdict, vendor, nbx_sha256)
-        log(f"{self.model}: gate {verdict} \u2014 both arms under {POLICY}; bytes {bytes_verdict}; " + graph_summary(gd)
+        log(f"{self.model}: gate {verdict} - both arms under {POLICY}; bytes {bytes_verdict}; " + graph_summary(gd)
             + f"; {autotune_summary(stamp)}")
         return verdict.startswith("PASS")
 

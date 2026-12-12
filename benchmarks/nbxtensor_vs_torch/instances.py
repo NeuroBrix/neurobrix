@@ -337,7 +337,7 @@ def main(argv=None) -> int:
             found, sk = instances_of(model, wanted.get(model, set()), has_native_bf16(), a.hardware)
         except Exception as e:
             skipped[model] = f"refused: {type(e).__name__}: {e}"
-            print(f"[instances] {model}: refused \u2014 {e}", flush=True)
+            print(f"[instances] {model}: refused - {e}", flush=True)
             continue
         for k, inst in found.items():
             merged.setdefault(k, {**inst, "sites": []})["sites"].extend(inst["sites"])

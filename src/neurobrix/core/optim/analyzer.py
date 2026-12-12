@@ -315,7 +315,7 @@ class GraphAnalyzer:
                             op_uids=[uid],
                             detail=(
                                 f"slice end {end} == build-time extent of a "
-                                f"SYMBOLIC dim \u2014 frozen-bound signature "
+                                f"SYMBOLIC dim - frozen-bound signature "
                                 f"(slice-attrs class); fix at the source"
                             ),
                         )

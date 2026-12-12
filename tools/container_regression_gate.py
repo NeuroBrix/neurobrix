@@ -86,7 +86,7 @@ def compare(nbx: Path, installed_root: Path, tolerance: float = TOLERANCE) -> di
         # build of a model has nothing to regress against, and that is a fact
         # about the check, not a verdict about the container.
         return {"baseline": False, "rows": [], "problems": [],
-                "note": f"no installed container at {installed_root} \u2014 this check "
+                "note": f"no installed container at {installed_root} - this check "
                         f"has no baseline and adjudicates nothing"}
     rows, problems = [], []
     for name in sorted(set(new) | set(old)):
@@ -142,7 +142,7 @@ def main() -> int:
         print(str(exc), file=sys.stderr)
         return 1
     if report["baseline"] and not report["problems"]:
-        print("   [regression gate] PASS \u2014 no component lost ground")
+        print("   [regression gate] PASS - no component lost ground")
     return 0
 
 

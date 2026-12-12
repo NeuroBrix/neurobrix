@@ -63,7 +63,7 @@ class StepCache:
             raise RuntimeError(
                 "ZERO FALLBACK: step_cache needs BOTH threshold and "
                 "max_consecutive_skips (registry defaults or --set "
-                "global.step_cache_*) \u2014 no engine-side constants for a "
+                "global.step_cache_*) - no engine-side constants for a "
                 "drift-tier pass")
         return cls(float(cfg["threshold"]),
                    int(cfg["max_consecutive_skips"]), int(num_steps))

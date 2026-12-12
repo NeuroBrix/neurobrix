@@ -325,7 +325,7 @@ def refusal_for_language(voice: Optional[str], phoneme_lang: str) -> Optional[st
     return (f"ZERO FALLBACK: voice '{voice}' speaks {spoken}, and this container's embedded "
             f"phoneme lexicon speaks {have or l} only (`phoneme_lang: {l}`, "
             f"modules/g2p/en_lexicon.txt.gz). Phonemising {spoken} text with "
-            f"{have or l} rules produces fluent-sounding speech that says other words \u2014 "
+            f"{have or l} rules produces fluent-sounding speech that says other words - "
             f"measured, not feared. Either ask for a {have or l} voice "
             f"(--speaker <{l}...>), or rebuild this container with a {spoken} lexicon "
             f"embedded (the build toolchain's g2p embed step, one lexicon per language "
@@ -343,7 +343,7 @@ def g2p_phonemes(prompt: str, nbx_path_str: str,
     left = unspeakable(said)
     if left:
         raise ValueError(f"the text holds characters the voice cannot say and nothing writes out: "
-                         f"{' '.join(repr(c) for c in left)} \u2014 write them as words (the voice never drops them silently)")
+                         f"{' '.join(repr(c) for c in left)} - write them as words (the voice never drops them silently)")
     return runner.convert(said)
 
 

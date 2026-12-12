@@ -70,7 +70,7 @@ def cli_name(entry: str, cache: Optional[Path] = None, catalogue: Optional[str] 
     if slug is None:
         return recorded                       # an entry outside the catalogue: its record is its one name
     if slug != recorded:
-        raise NamesDisagree(f"{entry}: the catalogue names it {slug}, its record {recorded} \u2014 fix the one that is "
+        raise NamesDisagree(f"{entry}: the catalogue names it {slug}, its record {recorded} - fix the one that is "
                             f"wrong (docs/internal/catalogue.tsv or `neurobrix import {slug}`)")
     return slug
 

@@ -154,7 +154,7 @@ def consolidate(a) -> int:
             raise SystemExit(f"--source {spec}: name the census tree's revision as <dir>@<rev>")
         by_model, unhashed = rows_of_source(Path(path), tool)
         for model in sorted(unhashed):
-            print(f"[census-table] {model}: key files in {path} but no graph sha recorded \u2014 left out", flush=True)
+            print(f"[census-table] {model}: key files in {path} but no graph sha recorded - left out", flush=True)
         for model, rows in by_model.items():
             chosen[model], origin[model] = rows, path       # a later source replaces, never adds
     stale = []
@@ -165,7 +165,7 @@ def consolidate(a) -> int:
             stale.append((model, f"rebuilt since its census (census {chosen[model][0]['container']}, "
                                  f"cache {graph_sha(model)})"))
     for model, why in stale:
-        print(f"[census-table] {model}: LEFT OUT \u2014 {why} (from {origin[model]})", flush=True)
+        print(f"[census-table] {model}: LEFT OUT - {why} (from {origin[model]})", flush=True)
         del chosen[model]
     out = T.table_path(a.vendor, a.profile, a.cls, Path(a.root) if a.root else None)
     with T.locked(out):                 # a rewrite of the whole table holds the writers' lock
@@ -206,7 +206,7 @@ def retire_absent(a) -> int:
     cache = Path(a.cache)
     present = {d.name for d in cache.iterdir() if (d / "manifest.json").exists()} if cache.is_dir() else set()
     if not present:
-        raise SystemExit(f"--cache {cache}: no container in it \u2014 an unmounted or mis-pointed cache would "
+        raise SystemExit(f"--cache {cache}: no container in it - an unmounted or mis-pointed cache would "
                          f"retire every row; refused")
     record = Path(a.record)
     stamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
@@ -218,7 +218,7 @@ def retire_absent(a) -> int:
             models = {r["model"] for r in rows}
             absent = sorted(models - present)
             if models and len(absent) == len(models):
-                raise SystemExit(f"{p}: every one of its {len(models)} models is absent from {cache} \u2014 "
+                raise SystemExit(f"{p}: every one of its {len(models)} models is absent from {cache} - "
                                  f"a mis-pointed cache, not a catalogue; refused")
             gone = [r for r in rows if r["model"] in absent]
             for m in absent:

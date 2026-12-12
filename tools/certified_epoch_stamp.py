@@ -215,7 +215,7 @@ def run(shipped, draft, table, recert_list, apply=False, say=print, retired=()):
                  and not v["re_proven"] else f"NOT READY: {len(v['pending'])} pending"
                  + (f", draft gate: {v['problems'][0]}" if v["problems"] else ""))
         say(f"{rel}: {v['keys']} owed, {v['re_proven']} re-proven, {len(v['failed'])} failed, "
-            f"{v['retired']} retired, {v['seconds']:.1f} s \u2014 {state}")
+            f"{v['retired']} retired, {v['seconds']:.1f} s - {state}")
         for ktext, cls, why in v["pending"][:3]:
             say(f"  pending {ktext} {cls}g: {why}")
         mine = []
@@ -310,7 +310,7 @@ def add(shipped, drafts, table, apply=False, say=print):
         rows.append(row)
         _upsert(table, ADD_COLS, [row], key=lambda r: r["file"])
         ok = not refused and not problems
-        say(f"{rel}: {n['added']} added, {n['variant']} beside the other class, {len(refused)} refused \u2014 "
+        say(f"{rel}: {n['added']} added, {n['variant']} beside the other class, {len(refused)} refused - "
             + ("READY" if ok else "NOT WRITTEN" + (f", gate: {problems[0]}" if problems else "")))
         if ok and apply:
             _write_doc(merged, target)

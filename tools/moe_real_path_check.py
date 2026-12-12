@@ -144,7 +144,7 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--timeout", type=int, default=3600)
     ap.add_argument("--diag", action="store_true",
-                    help="NBX_MOE_DIAG=1 \u2014 routing shapes on the real path")
+                    help="NBX_MOE_DIAG=1 - routing shapes on the real path")
     ap.add_argument("--only-lengths", default=None,
                     help="comma-separated rendered lengths to run")
     ap.add_argument("--skip-vendor", action="store_true")

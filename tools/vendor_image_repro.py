@@ -57,7 +57,7 @@ def main() -> int:
         extra["latents"] = torch.from_numpy(np.ascontiguousarray(arr)).to(
             device="cuda", dtype=dtype)
         print(f"[vendor] starting from our latent {tuple(arr.shape)} {arr.dtype}"
-              f" \u2014 the seed drives only the later stochastic draws")
+              f" - the seed drives only the later stochastic draws")
     t0 = time.time()
     img = pipe(prompt=a.prompt, num_inference_steps=a.steps, guidance_scale=a.guidance,
                height=a.height, width=a.width, generator=gen, **extra).images[0]

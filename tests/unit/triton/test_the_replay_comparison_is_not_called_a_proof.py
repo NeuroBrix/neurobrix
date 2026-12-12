@@ -8,7 +8,7 @@ from neurobrix.triton import replay
 
 def test_the_matched_line_says_it_is_not_a_proof():
     assert replay.PLAN_MATCHED_LINE.format(launches=12) == (
-        "[Replay] plan matches the normal path on this step (not a proof of the output) (12 launches) \u2014 replaying "
+        "[Replay] plan matches the normal path on this step (not a proof of the output) (12 launches) - replaying "
         "this bucket")
 
 

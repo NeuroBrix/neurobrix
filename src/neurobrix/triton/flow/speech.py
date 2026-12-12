@@ -117,7 +117,7 @@ class SpeechLeg(FlowLeg):
                           or default_speaker).lower()
         if req_speaker not in {k.lower(): None for k in speakers}:
             raise RuntimeError(
-                f"ZERO FALLBACK: unknown speaker '{req_speaker}' \u2014 "
+                f"ZERO FALLBACK: unknown speaker '{req_speaker}' - "
                 f"declared speakers: {sorted(speakers)}.")
         speaker_id = int({k.lower(): v for k, v in speakers.items()}[req_speaker])
         # Registry-driven seed (generation.seed → defaults.json at build);
@@ -128,7 +128,7 @@ class SpeechLeg(FlowLeg):
             _seed_v = self.ctx.pkg.defaults.get("seed")
         if _seed_v is None:
             raise RuntimeError(
-                "ZERO FALLBACK: no RNG seed \u2014 the build must emit "
+                "ZERO FALLBACK: no RNG seed - the build must emit "
                 "generation.seed into defaults.json (registry-driven); "
                 "re-import a current build or pass --set global.seed.")
         seed = int(_seed_v)
@@ -267,7 +267,7 @@ class SpeechLeg(FlowLeg):
         if trailing_text_hidden is None:
             raise RuntimeError(
                 "ZERO FALLBACK: no assistant segment found in the chatml "
-                "sequence \u2014 speech needs a chat-templated prompt "
+                "sequence - speech needs a chat-templated prompt "
                 "(global.chat_mode).")
         talker_context = nbxtensor.cat(talker_embeds, dim=1).to(dtype)
 
@@ -375,7 +375,7 @@ class SpeechLeg(FlowLeg):
         if not frames:
             raise RuntimeError(
                 "ZERO FALLBACK: talker produced zero codec frames "
-                "(eos at step 0) \u2014 inspect the prefill construction.")
+                "(eos at step 0) - inspect the prefill construction.")
         _log.debug(f"   [speech:triton] talker done: {len(frames)} frames, "
                    f"{stream.draws} draws")
 

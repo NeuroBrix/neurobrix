@@ -109,7 +109,7 @@ def build_scale(spec: dict, dev_idx: int) -> Tensor:
     # hints / injection; still gray => bug is in the main path's response to
     # the vace inputs (e.g. patch-embedding side effect).
     if _os.environ.get("NBX_VACE_SCALE_ZERO") == "1":
-        _log.debug("   [NBX-VACE-SCALE] forced to ZEROS (NBX_VACE_SCALE_ZERO=1) \u2014 "
+        _log.debug("   [NBX-VACE-SCALE] forced to ZEROS (NBX_VACE_SCALE_ZERO=1) - "
                    "vace injection disabled (pure-T2V differential)")
         return Tensor.from_numpy(np.zeros((int(spec["vace_layers"]),), dtype=np.float32), device=dev_idx)
     return Tensor.from_numpy(np.ones((int(spec["vace_layers"]),), dtype=np.float32), device=dev_idx)

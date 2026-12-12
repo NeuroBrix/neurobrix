@@ -50,7 +50,7 @@ def test_latent_frames_is_derived_without_height_or_width():
     ex = _executor()
     out = ex._inject_dynamic_latent_dimensions(dict(OPEN_SORA), comp_configs={})
     assert "latent_frames" in out, (
-        "no height/width, so the spatial derivation cannot run \u2014 but the "
+        "no height/width, so the spatial derivation cannot run - but the "
         "temporal one needs neither")
     assert out["latent_frames"] == (51 - 1) // 4 + 1 == 13
 

@@ -422,7 +422,7 @@ def apply_fusion_horizontal(dag: dict, plan: dict) -> int:
     if len(new_order) != len(ops):
         raise RuntimeError(
             f"ZERO FALLBACK: fusion_horizontal rebuilt an order of "
-            f"{len(new_order)} ops for {len(ops)} ops \u2014 the rewrite "
+            f"{len(new_order)} ops for {len(ops)} ops - the rewrite "
             f"introduced a cycle")
 
     order.clear()

@@ -223,7 +223,7 @@ def main():
     out_lines.append("|---|---|---|---|---|---|")
     for r in results:
         if "error" in r:
-            out_lines.append(f"| `{r['uid']}` | {r['kind']} | \u2014 | \u2014 | \u2014 | ERROR: {r['error']} |")
+            out_lines.append(f"| `{r['uid']}` | {r['kind']} | - | - | - | ERROR: {r['error']} |")
             continue
         verdict = "BIT-EXACT" if r["max_abs"] == 0 else (
             "fp16 ULP" if r["max_abs"] < 1e-2 and r["rel_max"] < 0.01
@@ -252,7 +252,7 @@ def main():
     out_lines.append(f"- errors: {len(errors)}")
     out_lines.append("")
     if divergent:
-        out_lines.append("### DIVERGENT ops (Cas A2 \u2014 kernel-level bug localized)")
+        out_lines.append("### DIVERGENT ops (Cas A2 - kernel-level bug localized)")
         out_lines.append("")
         for r in divergent:
             out_lines.append(f"- `{r['uid']}` ({r['kind']}): max_abs={r['max_abs']:.4g}, rel_max={r['rel_max']:.4g}")
@@ -260,7 +260,7 @@ def main():
             out_lines.append(f"  - nbx_samples = {r['nbx_samples']}")
         out_lines.append("")
     elif not errors:
-        out_lines.append("### Cas A1 \u2014 all ops bit-exact in isolation")
+        out_lines.append("### Cas A1 - all ops bit-exact in isolation")
         out_lines.append("")
         out_lines.append("Random fp16 inputs do not trigger the bug. Pivot to Phase 3a-bis: "
                          "instrument vae_isolation_probe.py to dump the actual runtime "

@@ -60,7 +60,7 @@ def test_the_mode_does_not_depend_on_the_importer_s_umask(tmp_path, umask):
     assert files, "nothing was extracted"
     for name, mode in files.items():
         assert mode == 0o644, (
-            f"under umask {umask:03o}, {name} came out {mode:o} \u2014 an artefact's "
+            f"under umask {umask:03o}, {name} came out {mode:o} - an artefact's "
             f"mode must not depend on the shell that imported it")
     for name, mode in dirs.items():
         assert mode == 0o755, f"under umask {umask:03o}, dir {name} came out {mode:o}"

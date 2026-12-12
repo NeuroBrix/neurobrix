@@ -271,7 +271,7 @@ def _cell(s: Optional[dict], name: str) -> str:
 def markdown(state: dict) -> str:
     sm, cmp_ = state["summary"], state["comparison"]
     names = state["scanner_names"]
-    lines = [f"# Symbolic zoo gate \u2014 {state['root']}", "",
+    lines = [f"# Symbolic zoo gate - {state['root']}", "",
              f"- containers found: {sm['containers_found']}; scanned: {sm['scanned']}; "
              f"not scanned: {sm['not_scanned']}; clean on every scanner: {sm['clean']}",
              f"- jobs: {state['jobs']}; wall time: {state['wall_seconds']} s"]
@@ -298,7 +298,7 @@ def markdown(state: dict) -> str:
             vs = "new"
         else:
             vs = "" if not state.get("baseline") else "held"
-        scanned = "yes" if r["scanned"] else f"no \u2014 {r['reason']}"
+        scanned = "yes" if r["scanned"] else f"no - {r['reason']}"
         cells = [_cell(r["scanners"].get(n), n) for n in names]
         lines.append(f"| `{key}` | {scanned} | {len(r['components'])} | " + " | ".join(cells)
                      + f" | {'yes' if r['clean'] else 'no'} | {vs} |")

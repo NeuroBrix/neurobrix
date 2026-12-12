@@ -96,7 +96,7 @@ def _reload_table(r) -> Optional[Mapping[str, Any]]:
     if r is None:
         return None
     if not isinstance(r, Mapping):
-        raise MissingFact(f"host: `weight_reload_gbps: {r}` names no engine and no stored dtype \u2014 it is "
+        raise MissingFact(f"host: `weight_reload_gbps: {r}` names no engine and no stored dtype - it is "
                           f"{{engine: {{stored: GB/s}}}}, as the engine measures it (autodetect.note_reload_rate)")
     return r
 
@@ -111,7 +111,7 @@ def reload_bps(host: Optional[HostFacts], engine: Optional[str], stored: Optiona
     try:
         return float(host.reload_gbps[eng][st]) * 1e9
     except (AttributeError, TypeError, KeyError) as exc:
-        raise MissingFact(f"host: no measured `weight_reload_gbps.{eng}.{st}` \u2014 the rate the {eng} loader reloads a "
+        raise MissingFact(f"host: no measured `weight_reload_gbps.{eng}.{st}` - the rate the {eng} loader reloads a "
                           f"streamed piece at every token, measured by the engine itself at a real reload (a run of the "
                           f"plan: NBX_FORCE_STRATEGY=layer_streaming neurobrix run ..., written into the generated "
                           f"profile)") from exc
@@ -150,7 +150,7 @@ def _loader_bps(f: DeviceFacts, engine: Optional[str], stored: Optional[str], wh
     try:
         return float(f.load_rates[eng][st][where][state]) * 1e9
     except (TypeError, KeyError) as exc:
-        raise MissingFact(f"{dev}: no measured `weight_load_gbps.{eng}.{st}.{where}.{state}` on the hardware profile \u2014 "
+        raise MissingFact(f"{dev}: no measured `weight_load_gbps.{eng}.{st}.{where}.{state}` on the hardware profile - "
                           f"a load is read + decode + convert + land, not a bare copy (tools/profile_facts.py "
                           f"--weights)") from exc
 
@@ -170,7 +170,7 @@ def decode_seconds(work: Work, facts: DeviceFacts, dtype: str, engine: Optional[
     try:
         gemv = float(facts.gemv_rates[eng][dtype]) * 1e9
     except (TypeError, KeyError) as exc:
-        raise MissingFact(f"{dev}: no measured `gemv_gbps.{eng}.{dtype}` on the hardware profile \u2014 a decode streams "
+        raise MissingFact(f"{dev}: no measured `gemv_gbps.{eng}.{dtype}` on the hardware profile - a decode streams "
                           f"its weights at what the engine's matrix-vector product reaches (tools/profile_facts.py)") from exc
     if dtype not in facts.matmul_flops:
         raise MissingFact(f"no measured matmul throughput at {dtype!r} (measured: {sorted(facts.matmul_flops)})")

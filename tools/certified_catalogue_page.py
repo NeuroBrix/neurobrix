@@ -31,7 +31,7 @@ for r in hub:
     r["known"] = c["cost_s"] if (c and not c.get("failed")) else None
 hub.sort(key=lambda r: (r["known"] is None, r["known"] or 0, r["gb"]))
 
-def nm(): return '<span class="nm" title="not measured \u2014 deliberately empty">\u2014</span>'
+def nm(): return '<span class="nm" title="not measured - deliberately empty">-</span>'
 
 
 def _blocker(r):
@@ -130,4 +130,4 @@ OUT.write_text(TPL
     .replace("{{NROWS}}", str(len(hub)))
     .replace("{{NUNMEAS}}", str(len(hub) - len(measured)))
     .replace("{{NFIND}}", str(n_findings)))
-print(f"wrote {OUT} \u2014 {len(rows)} rows, {len(findings)} findings")
+print(f"wrote {OUT} - {len(rows)} rows, {len(findings)} findings")

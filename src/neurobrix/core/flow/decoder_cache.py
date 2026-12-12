@@ -36,7 +36,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
         return None
     if not positions_are_offset_by(plan):
         _log.warning(f"[{dec_name}] KV cache REFUSED: the decoder graph takes no position_ids and carries no "
-                     f"positional arange, table slice or count the cache could offset \u2014 recompute path "
+                     f"positional arange, table slice or count the cache could offset - recompute path "
                      f"(D-STT-KV-WHISPER-LARGE)")
         return None
     from neurobrix import branch_door
@@ -96,7 +96,7 @@ def session_dag(executor, graph_path: Path, lm_name: str) -> Dict[str, Any]:
         if dag is None:
             raise RuntimeError(
                 f"ZERO FALLBACK: executor for '{lm_name}' holds no DAG "
-                f"(load_graph_from_dict never ran) \u2014 cannot create a session.")
+                f"(load_graph_from_dict never ran) - cannot create a session.")
         return dag
     if not graph_path.exists():
         raise RuntimeError(

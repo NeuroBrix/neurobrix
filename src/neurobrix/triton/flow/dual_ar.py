@@ -154,7 +154,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             # Codec-isolation diagnostic: skip slow+fast AR; codes injected in Step 3.
             # The codec path is then validated independently of the generation (the
             # 4-mode kernel-oracle method - verify each half against its own oracle).
-            _log.debug(f"   [{comp_name}] FIXED codes mode \u2014 generation skipped (codec isolation).")
+            _log.debug(f"   [{comp_name}] FIXED codes mode - generation skipped (codec isolation).")
         else:
             # The slow decoder decodes on its KV cache (triton/flow/decoder_cache): the whole code
             # grid at the prefill, the one new column afterwards, its position counted by the

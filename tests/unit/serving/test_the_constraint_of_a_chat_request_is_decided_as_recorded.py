@@ -85,7 +85,7 @@ def test_every_combination_is_decided_as_recorded(make, monkeypatch):  # noqa: F
         RECORD.write_text(json.dumps(got, indent=1, sort_keys=True) + "\n")
     want = json.loads(RECORD.read_text())
     assert sorted(got) == sorted(want), "the recorded cases and the table's differ: record again on the reference tree"
-    wrong = [f"{case}: recorded {want[case]} \u2014 now {got[case]}" for case in sorted(got) if got[case] != want[case]]
+    wrong = [f"{case}: recorded {want[case]} - now {got[case]}" for case in sorted(got) if got[case] != want[case]]
     assert not wrong, f"{len(wrong)} of {len(got)} decisions moved:\n" + "\n".join(wrong[:8])
 
 

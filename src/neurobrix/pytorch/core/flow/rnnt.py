@@ -246,7 +246,7 @@ class RNNTEngine(RNNTSteps, ComponentFlowHandler):
                 # values - said out loud, never silently (the rebuild
                 # that embeds model_config.yaml is D-PARAKEET-SYMBOLIC-T).
                 _log.debug(f"   [Audio] NeMo preprocessor params: built-in values "
-                           f"(no embedded config in this build) \u2014 sr={sr} hop={hop_length}")
+                           f"(no embedded config in this build) - sr={sr} hop={hop_length}")
             self._stt_overlap_mel = int(round(float(_lf["rnnt_overlap_seconds"]) * sr / hop_length))
             wins = []
             for _start, _valid in rnnt_window_plan(actual_frames, expected_frames,

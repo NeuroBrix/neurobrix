@@ -198,7 +198,7 @@ def test_vendorless_layer_does_not_branch_on_one_vendor():
             f"{rel}:{lineno}  names {sorted(named)}\n"
             f"      {line}\n"
             f"      excludes {both['prism']} if it reads a Prism device string, "
-            f"{both['kernel']} if a kernel one \u2014 declare which."
+            f"{both['kernel']} if a kernel one - declare which."
         )
 
     assert not findings, (
@@ -237,7 +237,7 @@ def test_every_known_open_site_still_excludes_the_hardware_it_claims():
             continue  # the staleness test owns that case
         _path, _lineno, named = live[key]
         if not excluded_vendors(layer, named):
-            fixed.append(f"{key}  names {sorted(named)} \u2014 excludes nobody now")
+            fixed.append(f"{key}  names {sorted(named)} - excludes nobody now")
     assert not fixed, (
         "these are listed as open but no longer exclude any vendor:\n  "
         + "\n  ".join(fixed)
@@ -249,7 +249,7 @@ def test_every_waiver_and_known_item_still_points_at_a_real_line():
     live = set(_live_sites())
     stale = sorted((set(ALLOWED) | set(KNOWN_OPEN)) - live)
     assert not stale, (
-        "these entries no longer match a flagged site \u2014 re-adjudicate them "
+        "these entries no longer match a flagged site - re-adjudicate them "
         "instead of leaving them to waive whatever moved there:\n  "
         + "\n  ".join(stale)
     )
@@ -269,4 +269,4 @@ def test_the_open_list_reports_what_it_excludes():
     # site sitting in the list while excluding nobody - that is a different
     # test, and it is what stops the list rotting into fiction.
     print("\n" + ("\n".join(rows) if rows
-                  else "open list empty \u2014 every flagged site adjudicated"))
+                  else "open list empty - every flagged site adjudicated"))

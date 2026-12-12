@@ -77,6 +77,6 @@ def vendor_snapshot(*names: str) -> Path:
         if p.is_dir():
             return p
     raise SnapshotNotPresent(
-        f"none of {list(names)} is in {root}. Download it THERE once \u2014 this tool "
+        f"none of {list(names)} is in {root}. Download it THERE once - this tool "
         f"reads snapshots in place and will not fetch a second copy into the "
         f"Hugging Face hub cache, which must stay empty.")

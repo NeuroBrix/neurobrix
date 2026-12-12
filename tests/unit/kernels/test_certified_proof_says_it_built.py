@@ -88,7 +88,7 @@ def test_every_apple_entry_records_that_it_built():
             built = entry["proof"].get("built")
             assert built is not None, f"{f.name} {ktext}: no `built`"
             assert built["gpu"] is True, (
-                f"{f.name} {ktext}: certified on a path that did NOT build \u2014 "
+                f"{f.name} {ktext}: certified on a path that did NOT build - "
                 f"{built.get('fallback')}")
             seen += 1
     assert seen, "the directory is empty"

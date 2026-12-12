@@ -72,7 +72,7 @@ def test_amp_fp32_ops_contains_load_bearing_entries():
     missing = [op for op in _FP32_SENTINELS if op not in AMP_FP32_OPS]
     assert not missing, (
         f"AMP_FP32_OPS lost load-bearing entries: {missing}. "
-        "Audit doc Section 3 / lesson 004 \u2014 removing FP32-precision "
+        "Audit doc Section 3 / lesson 004 - removing FP32-precision "
         "protection on these ops re-exposes fp16 numerical "
         "instability (NaN, marble effect)."
     )
@@ -90,7 +90,7 @@ def test_fp16_need_fp32_subset_is_exact():
     assert _FP16_NEED_FP32 == _EXPECTED_FP16_NEED_FP32, (
         f"_FP16_NEED_FP32 doctrine drift: got {set(_FP16_NEED_FP32)}, "
         f"expected {set(_EXPECTED_FP16_NEED_FP32)}. Any change here is "
-        "a doctrine change \u2014 requires its own workstream."
+        "a doctrine change - requires its own workstream."
     )
 
 
@@ -130,7 +130,7 @@ def test_to_copy_clamps_fp32_overflow_to_fp16_range_not_inf():
         f"_to_copy fp32→fp16 narrowing produced non-finite values: {out}. "
         "Audit Section 4: the clamp at the _to_copy site exists "
         "precisely to prevent the Inf-then-NaN cascade lesson 004 "
-        "described \u2014 under a different physics from the matmul-output "
+        "described - under a different physics from the matmul-output "
         "clamp lesson 004 prohibited."
     )
     # Overflow positions clamped to fp16 max; finite positions
@@ -171,7 +171,7 @@ def test_to_copy_no_clamp_when_target_not_fp16():
     # bf16 represents 1e6 exactly (or close to it); MUST NOT have been
     # clamped to 65504.
     assert out.item() > 65504.0, (
-        f"bf16 narrowing was clamped to fp16 range \u2014 bug: {out.item()}"
+        f"bf16 narrowing was clamped to fp16 range - bug: {out.item()}"
     )
 
 

@@ -102,7 +102,7 @@ def main() -> int:
     print()
     print(f"rows run            : {len(ok)}/{len(rows)}")
     print(f"exact match         : {len(ident)}/{len(ok)} "
-          f"(a Q4 vendor vs our fp16 \u2014 casing counts as a miss here)")
+          f"(a Q4 vendor vs our fp16 - casing counts as a miss here)")
     full = [r for r in ok if r["agree_ratio"] == 1.0]
     print(f"every word agrees   : {len(full)}/{len(ok)}")
     if off_build:

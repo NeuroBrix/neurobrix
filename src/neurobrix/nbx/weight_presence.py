@@ -76,7 +76,7 @@ def read_weights_index(component: str, comp_dir) -> Optional[dict]:
         if shards:
             raise AbsentWeightError(
                 f"component '{component}': {len(shards)} weight shard(s) in {weights_dir} "
-                f"(e.g. {shards[0]}) but no index at {index_path} \u2014 refused: without the index "
+                f"(e.g. {shards[0]}) but no index at {index_path} - refused: without the index "
                 f"no weight the graph binds can be verified present.")
         return None
     try:
@@ -84,13 +84,13 @@ def read_weights_index(component: str, comp_dir) -> Optional[dict]:
             index = json.load(f)
     except (OSError, ValueError) as e:
         raise AbsentWeightError(
-            f"component '{component}': its weights index {index_path} cannot be read ({e}) \u2014 "
+            f"component '{component}': its weights index {index_path} cannot be read ({e}) - "
             f"refused: without it no weight can be verified present.") from e
     tensors = index.get("tensors") if isinstance(index, dict) else None
     if not isinstance(tensors, dict):
         raise AbsentWeightError(
             f"component '{component}': its weights index {index_path} carries no `tensors` "
-            f"table \u2014 refused: without it no weight can be verified present.")
+            f"table - refused: without it no weight can be verified present.")
     return tensors
 
 
@@ -143,12 +143,12 @@ def refuse_absent_weights(component: str, weights_dir: str, index_path: str,
     lines = []
     for key, shard, reason in absent[:_SHOWN]:
         where = f"{weights_dir.rstrip('/')}/{shard}" if shard else index_path
-        lines.append(f"  {key}: expected in {where} \u2014 {reason}")
+        lines.append(f"  {key}: expected in {where} - {reason}")
     more = f"\n  ... and {len(absent) - _SHOWN} more" if len(absent) > _SHOWN else ""
     shards = sorted({s for _, s, _ in absent if s})
     raise AbsentWeightError(
         f"component '{component}': {len(absent)} weight(s) the load needs are absent from the "
-        f"container \u2014 refused before execution (index: {index_path}):\n"
+        f"container - refused before execution (index: {index_path}):\n"
         + "\n".join(lines) + more
         + (f"\nShard(s) involved: {', '.join(shards)}. A container whose files changed under "
            f"the run is restaged, never run partially." if shards else ""))
@@ -195,6 +195,6 @@ def refuse_unbound_weights(component, unbound: list, tensors: dict) -> None:
     more = f"\n  ... and {len(unbound) - _SHOWN} more" if len(unbound) > _SHOWN else ""
     raise AbsentWeightError(
         f"component '{component}': {len(unbound)} weight(s) the graph binds are absent at the "
-        f"weight bind \u2014 refused before the first op reads None:\n" + "\n".join(lines) + more
+        f"weight bind - refused before the first op reads None:\n" + "\n".join(lines) + more
         + "\nThe container's weights_index.json does not provide them, or their load did not "
           "deliver them.")

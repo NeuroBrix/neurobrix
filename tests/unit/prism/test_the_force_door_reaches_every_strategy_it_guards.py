@@ -62,7 +62,7 @@ def _the_door() -> tuple[str, ast.FunctionDef, str]:
         if reads:
             doors.append(fn)
     assert len(doors) == 1, (
-        f"NBX_FORCE_STRATEGY is read by {[d.name for d in doors]} in PrismSolver \u2014 the door is "
+        f"NBX_FORCE_STRATEGY is read by {[d.name for d in doors]} in PrismSolver - the door is "
         "ONE place; none means it left the solver, two means a second copy of it")
     door = doors[0]
     return door.name, door, ast.get_source_segment(text, door)
@@ -74,7 +74,7 @@ def test_the_door_does_not_carry_its_own_copy_of_the_strategy_names():
     i = src.find("NBX_FORCE_STRATEGY")
     window = src[i:i + 2500]
     assert "STRATEGY_REGISTRY" in window or "for n, _ in strategies" in window, (
-        f"{name}: the valid set is not derived from the registry or the cascade \u2014 it is a copy, "
+        f"{name}: the valid set is not derived from the registry or the cascade - it is a copy, "
         "and a copy is what let layer_streaming, op_level_tiling and cpu_streaming be rejected")
     # Any literal of strategy NAMES inside the door's block is a copy, whatever its formatting:
     # a set, list or tuple whose elements are all strings and at least two of them registry
@@ -91,13 +91,13 @@ def test_the_door_does_not_carry_its_own_copy_of_the_strategy_names():
             held = {e.value for e in node.elts} & names
             assert len(held) < 2, (
                 f"{name} line {node.lineno}: a hand-written literal of strategy names "
-                f"{sorted(held)} \u2014 the hardcoded copy is back")
+                f"{sorted(held)} - the hardcoded copy is back")
 
 
 def test_every_registry_strategy_is_an_accepted_name():
     """The registry is the set of names Prism can emit; the door must accept all of them."""
     names = sorted(STRATEGY_REGISTRY.keys())
-    assert names, "the registry is empty \u2014 this cell would pass vacuously"
+    assert names, "the registry is empty - this cell would pass vacuously"
     for missing in ("layer_streaming", "op_level_tiling", "cpu_streaming"):
         assert missing in names, (
             f"{missing} is not in the registry; if the cascade emits it, "

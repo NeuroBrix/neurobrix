@@ -70,7 +70,7 @@ def main(argv=None):
     models = sorted(p.name for p in CACHE.iterdir() if (p / "manifest.json").exists()) if CACHE.exists() else []
     single, whole = partition(models, int(a.fit_gb * 1024 ** 3))
     plan = round_robin(single, cards)
-    print(f"phase 1 \u2014 {len(single)} single-card cells pinned over cards {cards}; phase 2 \u2014 {len(whole)} whole-rig cells alone")
+    print(f"phase 1 - {len(single)} single-card cells pinned over cards {cards}; phase 2 - {len(whole)} whole-rig cells alone")
     for c in cards:
         print(f"  card {c}: {', '.join(plan[c]) or '-'}")
     print(f"  whole rig: {', '.join(whole) or '-'}")

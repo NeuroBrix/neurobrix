@@ -165,7 +165,7 @@ class _SSE:
         op_id = self._h.op_id
         if op_id is not None:
             self._h.door.daemon._ops.request_stop(op_id, "orphan")
-            _log.debug(f"[HTTP] Client of {op_id} vanished ({why}) \u2014 stopping it at the next token")
+            _log.debug(f"[HTTP] Client of {op_id} vanished ({why}) - stopping it at the next token")
 
     def done(self) -> None:
         if not self.gone:

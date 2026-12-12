@@ -101,7 +101,7 @@ def main() -> int:
     ours, theirs = load_frames(a.ours), load_frames(a.theirs)
     if ours.shape != theirs.shape:
         print(f"  frame stacks differ in shape: ours {ours.shape} vs theirs "
-              f"{theirs.shape} \u2014 that is itself the finding (a frame count or a "
+              f"{theirs.shape} - that is itself the finding (a frame count or a "
               f"resolution that does not match is not a numeric divergence)")
         if len(ours) != len(theirs):
             return 2
@@ -137,10 +137,10 @@ def main() -> int:
     print(f"  vertical HF ratio   min {min(vr):.2f} max {max(vr):.2f}")
     print(f"  horizontal HF ratio min {min(hr):.2f} max {max(hr):.2f}")
     if max(vr) > 1.25 >= max(hr):
-        print("  the excess is VERTICAL only \u2014 a horizontal-streak artifact, not a "
+        print("  the excess is VERTICAL only - a horizontal-streak artifact, not a "
               "different sample and not a diffuse numeric drift")
     trend = "constant across the clip" if (max(ps) - min(ps)) < 3.0 else \
-            "varies along the clip \u2014 look at the temporal path, not only the spatial one"
+            "varies along the clip - look at the temporal path, not only the spatial one"
     print(f"  per-frame PSNR spread {max(ps)-min(ps):.2f} dB: {trend}")
 
     if a.out:

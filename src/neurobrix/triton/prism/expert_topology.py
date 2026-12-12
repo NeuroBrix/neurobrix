@@ -122,7 +122,7 @@ def _tensor_bytes(tid: str, tensors: Dict[str, Any], sizes: Optional[Dict[str, A
     for d in t.get("shape") or []:
         if not isinstance(d, int) or d < 0:
             raise RuntimeError(f"ZERO FALLBACK: expert weight {tid!r} has a symbolic shape {t.get('shape')} "
-                               "and no weights_index entry \u2014 its bytes cannot be read")
+                               "and no weights_index entry - its bytes cannot be read")
         n *= d
     import nbxtensor.dtype.itemsize as _itemsize   # the one table (nbxtensor/dtype/dtypes.yml)
     try:

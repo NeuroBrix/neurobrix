@@ -261,7 +261,7 @@ def render(doc: dict) -> str:
     the component table is the deliverable and the per-model line is the
     index into it.
     """
-    L = [f"# Hub family `{doc['family']}` \u2014 both branches",
+    L = [f"# Hub family `{doc['family']}` - both branches",
          "",
          f"Generated **{doc['generated']}** by `{doc['tool']}` on {doc['machine']}.",
          "**No public claim is made from any number here.**",
@@ -274,7 +274,7 @@ def render(doc: dict) -> str:
          ""]
     if doc.get("manifest_unreadable"):
         L += ["## Models whose manifest could not be read", "",
-              "Not absent, and not skipped \u2014 listed so the family cannot look "
+              "Not absent, and not skipped - listed so the family cannot look "
               "complete while it is not.", "",
               "| model | error |", "|---|---|"]
         L += [f"| {u['model']} | {u['manifest_error']} |" for u in doc["manifest_unreadable"]]
@@ -289,7 +289,7 @@ def render(doc: dict) -> str:
         cells = []
         for a in doc["arms"]:
             r = runs.get(a)
-            cells.append("\u2014" if r is None else
+            cells.append("-" if r is None else
                          (f"ok {r['wall_s']}s" if r["rc"] == 0 else f"**rc={r['rc']}**"))
         L.append(f"| {m['model']} | {m.get('source', {}).get('gb', '?')} | {m.get('status')} | "
                  f"{m.get('cell', '-')} | " + " | ".join(cells) +
@@ -306,7 +306,7 @@ def render(doc: dict) -> str:
 
     unstaged = [m for m in doc["models"] if m.get("status") == "not_staged_disk_bound"]
     if unstaged:
-        L += ["", "## Not staged \u2014 the arithmetic, not a skipped line", "",
+        L += ["", "## Not staged - the arithmetic, not a skipped line", "",
               "| model | artefact GB | free GB | headroom | reason |",
               "|---|---:|---:|---:|---|"]
         for m in unstaged:
@@ -318,7 +318,7 @@ def render(doc: dict) -> str:
     if failed:
         L += ["", "## Failures, with what they said", ""]
         for m in failed:
-            L.append(f"**{m['model']}** \u2014 {m.get('status')}")
+            L.append(f"**{m['model']}** - {m.get('status')}")
             L.append("")
             for r in m.get("runs", []):
                 if r["rc"] != 0:
@@ -396,7 +396,7 @@ def main() -> int:
                 # Not a skip: measured where it can be, with the arithmetic.
                 rec["status"] = "not_staged_disk_bound"
                 rec["reason"] = (f"{src_id['gb']} GB artefact against {free_gb} GB free "
-                                 f"leaves {headroom:.2f} GB \u2014 under the 5 GB the run "
+                                 f"leaves {headroom:.2f} GB - under the 5 GB the run "
                                  f"itself needs for caches and output")
                 doc["models"].append(rec)
                 print(f"  {name}: NOT STAGED (disk) {src_id['gb']} GB vs {free_gb} GB free")
@@ -447,7 +447,7 @@ def main() -> int:
                     }
                     print(f"  {name}: local copy is {rec['staged']['gb']} GB / "
                           f"{rec['staged']['files']} files against the source's "
-                          f"{src_id['gb']} GB / {src_id['files']} \u2014 re-staging",
+                          f"{src_id['gb']} GB / {src_id['files']} - re-staging",
                           flush=True)
                     shutil.rmtree(dest, ignore_errors=True)
                     t0 = time.time()
@@ -463,7 +463,7 @@ def main() -> int:
                         doc["models"].append(rec)
                         shutil.rmtree(dest, ignore_errors=True)
                         (args.out / "records.json").write_text(json.dumps(doc, indent=2))
-                        print(f"  {name}: STAGE MISMATCH after a fresh copy \u2014 "
+                        print(f"  {name}: STAGE MISMATCH after a fresh copy - "
                               f"not measured, the source is suspect")
                         continue
 

@@ -170,7 +170,7 @@ def tally(a) -> int:
         base = latest_rows(f"{a.base}/{lay['rows'].format(cls=cls)}")
         if not base:
             # an empty or mis-named base compares nothing and every cell passes its time check: refused by name
-            print(f"{cls}: REFUSED \u2014 the base {a.base}/{lay['rows'].format(cls=cls)} holds no rows")
+            print(f"{cls}: REFUSED - the base {a.base}/{lay['rows'].format(cls=cls)} holds no rows")
             return 2
         kn = known(f"{a.tree}/docs/reference/known-cause-reds.{cls}.yml", cls)
         scope = scope_cells(f"{a.scope}/queue_{cls}.txt") if a.scope else None

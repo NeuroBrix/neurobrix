@@ -73,7 +73,7 @@ def whisper_forced_map(defaults: dict, ts_ids: Optional[Tuple[int, int]],
         if not forced:
             raise RuntimeError(
                 "ZERO FALLBACK: long-form decoding needs the model's prompt "
-                "(forced_decoder_ids: language/task tokens) in defaults.json \u2014 the "
+                "(forced_decoder_ids: language/task tokens) in defaults.json - the "
                 "vendor never decodes with timestamps from a bare start token.")
     return forced
 
@@ -180,7 +180,7 @@ def whisper_advance_samples(advance_index: int, mel_frames_window: int,
     if encoder_frames <= 0 or mel_frames_window % encoder_frames:
         raise RuntimeError(
             f"ZERO FALLBACK: {mel_frames_window} mel frames per window is not a whole "
-            f"multiple of the {encoder_frames} encoder frames \u2014 the vendor's input "
+            f"multiple of the {encoder_frames} encoder frames - the vendor's input "
             "stride is an integer by construction (conv strides).")
     input_stride = mel_frames_window // encoder_frames
     return advance_index * input_stride * hop

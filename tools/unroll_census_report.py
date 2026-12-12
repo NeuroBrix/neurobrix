@@ -59,7 +59,7 @@ def main() -> int:
     print("|---|---|---:|---:|---:|---|")
     for r in sorted(rows, key=lambda r: r["component"]):
         if "points" not in r:
-            print(f"| `{r['component']}` | \u2014 | \u2014 | \u2014 | \u2014 | {r['verdict']} |")
+            print(f"| `{r['component']}` | - | - | - | - | {r['verdict']} |")
             continue
         p = list(r["points"].values())
         print(f"| `{r['component']}` | MEASURED | {p[0]} | {p[1]} | "
@@ -69,7 +69,7 @@ def main() -> int:
     anchor = (_atelier.root("tmp") / "unroll_measure/T9/"
                   "Wan2.1-VACE-1.3B-diffusers/vae_encoder/graph.json")
     if not anchor.exists():
-        print("\n(no measured anchor graph at k=3 \u2014 inferred lines not rendered)")
+        print("\n(no measured anchor graph at k=3 - inferred lines not rendered)")
         return 0
     ref = chunk_groups(anchor, 3)
     print(f"\nThe measured anchor's chunk-loop groups at k=3 "

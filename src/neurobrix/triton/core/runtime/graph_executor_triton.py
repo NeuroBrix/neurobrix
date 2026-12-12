@@ -1252,7 +1252,7 @@ def _resolve_sequential_arg(self, arg, store, sym_resolver, dispatcher, slot=Non
                 raise RuntimeError(
                     f"ZERO FALLBACK: a tensor list argument names {missing} and no tensor "
                     f"is held under that id (a seam not aliased, or a producer that never "
-                    f"ran) \u2014 refused rather than passing a shorter list")
+                    f"ran) - refused rather than passing a shorter list")
             return items
         if atype == "symbol":
             # Delegate to the resolver's own symbol semantics (bindings +

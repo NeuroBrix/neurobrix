@@ -378,7 +378,7 @@ def _parse(p: Path) -> ast.Module:
     try:
         return ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
     except (SyntaxError, UnicodeDecodeError) as e:
-        raise ScanRefused(f"{p}: not readable as Python ({type(e).__name__}: {e}) \u2014 the scan reads every file of its "
+        raise ScanRefused(f"{p}: not readable as Python ({type(e).__name__}: {e}) - the scan reads every file of its "
                           f"roots, a skipped one would hide its findings") from None
 
 

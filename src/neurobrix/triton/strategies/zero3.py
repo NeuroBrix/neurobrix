@@ -544,7 +544,7 @@ class Zero3Strategy(TritonStrategy):
             # No transformer blocks - nothing to pipeline, everything to prime.
             if _z3d:
                 logger.debug(f"[Z3DIAG] build_state({component_name}): NO REAL "
-                             f"BLOCKS ({len(blocks)} raw) \u2014 prime only")
+                             f"BLOCKS ({len(blocks)} raw) - prime only")
             return self._prime_only_state(component_name, seq, is_triton, executor)
 
         op_to_block = self._build_op_to_block(real_blocks)
@@ -559,7 +559,7 @@ class Zero3Strategy(TritonStrategy):
         if not has_cpu_block_weights:
             if _z3d:
                 logger.debug(f"[Z3DIAG] build_state({component_name}): NO CPU "
-                             f"BLOCK WEIGHTS ({len(cpu_originals)} originals) \u2014 prime only")
+                             f"BLOCK WEIGHTS ({len(cpu_originals)} originals) - prime only")
             return self._prime_only_state(component_name, seq, is_triton, executor)
 
         # Stream setup driven by Prism's ResidencyPlan.prefetch_depth.
@@ -616,7 +616,7 @@ class Zero3Strategy(TritonStrategy):
             self._wait_for_block(state, -1, is_triton)
             self._install_block_on_arena(state, -1)
         n_res = len([b for b in resident if b >= 0])
-        logger.debug(f"[Zero3] {component_name}: ratchet built \u2014 {len(real_blocks)} blocks, "
+        logger.debug(f"[Zero3] {component_name}: ratchet built - {len(real_blocks)} blocks, "
             f"{n_res} resident + {'non-block weights + ' if -1 in resident else ''}"
             f"{resident_bytes / 2**20:.0f} MB kept on the card (plan: "
             f"{self._resident_budget_mb(component_name):.0f} MB), "

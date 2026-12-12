@@ -75,7 +75,7 @@ def test_every_shipped_profile_answers_without_refusing():
     from the vendor's tile documentation, so every shipped profile, as the engine reads it whole, answers."""
     import math
     profiles = accelerator_vendor_files()
-    assert profiles, "no vendor profiles found \u2014 the check would be vacuous"
+    assert profiles, "no vendor profiles found - the check would be vacuous"
     rounded = 0
     for p in profiles:
         profile = vendor_file(p) or {}

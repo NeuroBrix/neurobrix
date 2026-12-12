@@ -45,7 +45,7 @@ def rig_reason() -> str:
         return "nvidia-smi reported no device"
     busy = [line for line in out.stdout.splitlines() if line.strip()]
     if busy:
-        return (f"{len(busy)} compute process(es) hold the rig \u2014 a measurement "
+        return (f"{len(busy)} compute process(es) hold the rig - a measurement "
                 f"taken beside them is a different measurement, not a weaker one")
     return ""
 

@@ -25,7 +25,7 @@ for i in 1 2 3; do
 done
 echo "chain done" >> $M
 """
-INSERT = "  # a later edit inside the loop, as at 16:28 \u2014 it moves every byte after it\n" * 6
+INSERT = "  # a later edit inside the loop, as at 16:28 - it moves every byte after it\n" * 6
 
 
 def _edit_while_running(script: Path):

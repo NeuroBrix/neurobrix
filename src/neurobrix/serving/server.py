@@ -737,7 +737,7 @@ class ServingDaemon:
             return False   # a client is connected (maybe generating): not idle
         idle = self._idle_for()
         if idle >= self._idle_timeout:
-            _log.debug(f"[Daemon] Idle timeout ({self._idle_timeout}s) \u2014 shutting down")
+            _log.debug(f"[Daemon] Idle timeout ({self._idle_timeout}s) - shutting down")
             return True
         if self._keep_alive is not None and self._keep_alive > 0.0 and idle >= self._keep_alive:
             self._schedule_idle_unload()
@@ -785,7 +785,7 @@ class ServingDaemon:
         self._ops.stop_all("shutdown")
         deadline = time.monotonic() + self._settings["drain_timeout_s"]
         if not self._worker.idle.wait(self._settings["drain_timeout_s"]):
-            _log.debug("[Daemon] A generation did not stop within drain_timeout_s \u2014 exiting beside it")
+            _log.debug("[Daemon] A generation did not stop within drain_timeout_s - exiting beside it")
         with self._conn_lock:
             items = list(self._connections.items())
         for conn, _ in items:
@@ -1020,7 +1020,7 @@ class ServingDaemon:
     def _orphan(self, op: Operation, why) -> None:
         _, prior = self._ops.request_stop(op.op_id, "orphan")
         if prior is None:
-            _log.debug(f"[Daemon] Client of {op.op_id} vanished ({why}) \u2014 stopping it at the next token")
+            _log.debug(f"[Daemon] Client of {op.op_id} vanished ({why}) - stopping it at the next token")
 
     def _call_engine(self, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
         if method == "generate":
@@ -1153,7 +1153,7 @@ class ServingDaemon:
         """Shutdown on SIGTERM/SIGINT: while serving, the operations stop and the accept loop ends; while loading, the
         main thread's wait on the load is interrupted (StoppedWhileLoading) and the process ends."""
         sig_name = signal.Signals(signum).name
-        _log.debug(f"[Daemon] Received {sig_name} \u2014 shutting down")
+        _log.debug(f"[Daemon] Received {sig_name} - shutting down")
         self._stop_signal = signum
         if self._loading:
             raise StoppedWhileLoading(signum)
@@ -1320,7 +1320,7 @@ def _announce(record: Dict[str, Any]) -> bool:
     if record.get("state") != "ready":
         _log.error(f"Error: the daemon did not start: {record.get('error')}")
         return False
-    _log.info(f"Serving {record['name']} ({record['family']}, {record['serving']} serving) \u2014 neurobrix chat to talk, "
+    _log.info(f"Serving {record['name']} ({record['family']}, {record['serving']} serving) - neurobrix chat to talk, "
               f"neurobrix stop to end.")
     if record.get("http"):
         _log.info(f"OpenAI-compatible API: {record['http']['base_url']}")

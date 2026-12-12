@@ -129,7 +129,7 @@ def apply_thread_config(cpu: CPUConfig, involves_cpu: bool, mode: str = "compile
     for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "TRITON_CPU_MAX_THREADS"):
         os.environ[var] = str(intra_threads)
     if mode in ("triton", "triton_sequential"):
-        logger.debug(f"[CPU] Threads: {intra_threads} from the profile for the Triton CPU backend \u2014 {cpu.model}")
+        logger.debug(f"[CPU] Threads: {intra_threads} from the profile for the Triton CPU backend - {cpu.model}")
         return
     import torch  # the ATen branch's thread pool
     torch.set_num_threads(intra_threads)
@@ -138,7 +138,7 @@ def apply_thread_config(cpu: CPUConfig, involves_cpu: bool, mode: str = "compile
     except RuntimeError:
         # torch refuses a second interop setting once its pool has run (a process that already computed)
         logger.debug(f"torch.set_num_interop_threads({inter_threads}) refused: the interop pool already ran")
-    logger.debug(f"[CPU] Threads: intra={intra_threads}, inter={inter_threads} from the profile \u2014 {cpu.model}")
+    logger.debug(f"[CPU] Threads: intra={intra_threads}, inter={inter_threads} from the profile - {cpu.model}")
 
 
 def _features_the_source_sees(source: Optional[str]) -> Optional[set]:
@@ -209,7 +209,7 @@ def validate_dtype_isa(cpu: CPUConfig, preferred_dtype: Optional[str]) -> None:
         )
     elif not has_recommended:
         logger.debug(
-            f"[CPU] preferred_dtype={preferred_dtype} \u2014 works but CPU lacks "
+            f"[CPU] preferred_dtype={preferred_dtype} - works but CPU lacks "
             f"optimal features {requirements['recommended']}"
         )
 

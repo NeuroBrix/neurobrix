@@ -66,11 +66,11 @@ def main() -> int:
 
     start = available_mb()
     if start is None:
-        print("[floor] cannot read available memory on this platform \u2014 "
+        print("[floor] cannot read available memory on this platform - "
               "REFUSING to start, because the floor could not be enforced")
         return 2
     if start < a.floor_mb:
-        print(f"[floor] {a.label}: NOT STARTED \u2014 available {start} MB is already "
+        print(f"[floor] {a.label}: NOT STARTED - available {start} MB is already "
               f"below the {a.floor_mb} MB floor")
         return FLOOR_STOPPED
 
@@ -86,7 +86,7 @@ def main() -> int:
                 state["low"] = min(state["low"], v)
                 if v < a.floor_mb:
                     state["stopped"] = True
-                    print(f"[floor] {a.label}: STOPPING \u2014 available {v} MB "
+                    print(f"[floor] {a.label}: STOPPING - available {v} MB "
                           f"below the {a.floor_mb} MB floor", flush=True)
                     try:
                         os.killpg(os.getpgid(proc.pid), signal.SIGTERM)

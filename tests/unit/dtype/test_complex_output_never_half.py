@@ -334,7 +334,7 @@ def test_compiled_sequence_hands_the_resolver_the_output_dtypes():
     ]
     assert merged, (
         f"{path.name} no longer copies op_data['output_dtypes'] into the attrs "
-        "it hands the op resolver \u2014 compiled mode cannot see that an op "
+        "it hands the op resolver - compiled mode cannot see that an op "
         "produces a complex, and narrows its inputs to half with no error")
 
 

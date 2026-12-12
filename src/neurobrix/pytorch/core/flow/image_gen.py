@@ -52,7 +52,7 @@ class ImageGenLeg(FlowLeg):
         if not asset.exists():
             raise RuntimeError(
                 "ZERO FALLBACK: runtime/image_gen_constants.safetensors "
-                "absent from the container \u2014 rebuild with the image_gen "
+                "absent from the container - rebuild with the image_gen "
                 "contract (query-token constants).")
         out: Dict[str, torch.Tensor] = {}
         with safe_open(str(asset), framework="pt", device="cpu") as f:
@@ -91,7 +91,7 @@ class ImageGenLeg(FlowLeg):
         if seed_v is None:
             seed_v = self.ctx.pkg.defaults.get("seed")
         if seed_v is None:
-            raise RuntimeError("ZERO FALLBACK: no RNG seed \u2014 the build must emit generation.seed into defaults.json; re-import a current build or pass --set global.seed.")
+            raise RuntimeError("ZERO FALLBACK: no RNG seed - the build must emit generation.seed into defaults.json; re-import a current build or pass --set global.seed.")
         return c_conn, c_den, c_vae, sched_c, ts_scale, vae_scale, lat_ch, vae_scaling, vae_shift, steps, gscale, height, width, int(seed_v)
 
     def _denoise_image_latents(self, c_den, sched_c, ts_scale, vae_scale, lat_ch, cond, steps, gscale, height, width, seed, device, dtype):

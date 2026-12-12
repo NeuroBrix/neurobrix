@@ -58,6 +58,6 @@ def test_resolution_and_install_use_the_same_set():
     code = "\n".join(l for l in body.splitlines()
                      if not l.lstrip().startswith("#"))
     assert 'self.exec_device.startswith("cuda")' not in code, (
-        "install_for_executor branches on cuda again \u2014 zero3 is a no-op on "
+        "install_for_executor branches on cuda again - zero3 is a no-op on "
         "every other GPU"
     )

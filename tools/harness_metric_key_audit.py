@@ -209,7 +209,7 @@ def main() -> int:
 
     for f in severe + absent:
         print(f"  {f['verdict']:15s} {f['harness']}:{f['line']}  {f['function']}()")
-        print(f"      reads {f['key']!r} via {f['how']} \u2014 {f['detail'][:120]}")
+        print(f"      reads {f['key']!r} via {f['how']} - {f['detail'][:120]}")
     print(f"\n{len(harnesses)} harness file(s) against {len(bricks)} brick(s): "
           f"{len(severe)} silent-default, {len(absent)} absent-key, "
           f"{len(unknown)} brick(s) whose emit set could not be read")

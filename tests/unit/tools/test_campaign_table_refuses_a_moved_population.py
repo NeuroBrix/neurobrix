@@ -62,7 +62,7 @@ def test_the_median_is_printed_with_every_model_of_its_population(tmp_path):
     assert "Median gain:" in out
     for name in ("alpha (8 keys)", "beta (203 keys)"):
         assert name in out, (
-            f"{name} missing from the population listing \u2014 a median detached "
+            f"{name} missing from the population listing - a median detached "
             f"from its population is the defect this tool was written after")
 
 
@@ -162,5 +162,5 @@ def test_the_law_column_is_the_sweep_to_base_ratio(tmp_path):
     few = next(l for l in out.splitlines()
                if l.startswith("|") and "few_keys_fast_base" in l)
     assert "x14." in many and "x16." in few, (
-        "the cell with MORE keys gains LESS \u2014 if this ever reverses, the key "
+        "the cell with MORE keys gains LESS - if this ever reverses, the key "
         "count became the law again and this test should be the one to say so")

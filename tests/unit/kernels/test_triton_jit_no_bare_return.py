@@ -46,7 +46,7 @@ def test_no_bare_return_in_any_triton_jit_body():
     found = {**bare_returns(SRC), **{f"nbxtensor/{k}": v for k, v in bare_returns(LIB).items()}}
     assert not found, (
         "bare `return` inside a @triton.jit body (unstructured control flow, no lowering "
-        "on every backend) \u2014 replace the exit by a mask on the loads and stores:\n"
+        "on every backend) - replace the exit by a mask on the loads and stores:\n"
         + "\n".join(f"  {f}: " + ", ".join(f"{k}@{l}" for k, l in hits) for f, hits in found.items())
     )
 

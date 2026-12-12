@@ -86,7 +86,7 @@ def test_the_budget_never_exceeds_the_profiles_declared_host():
     d = _unified_device(profile, host_available_mb=251_000)
     assert d.budget_mb <= declared, (
         f"the plan assumed {d.budget_mb:.0f} MB on a profile that declares {declared:.0f} MB "
-        f"of host memory \u2014 this rack's rung, not the profile's")
+        f"of host memory - this rack's rung, not the profile's")
 
 
 def test_the_budget_is_the_same_on_a_small_host_and_a_huge_one():
@@ -150,7 +150,7 @@ def test_the_budget_never_exceeds_the_devices_own_capacity():
     profile = _apple_profile()
     d = _unified_device(profile, host_available_mb=251_000)
     assert d.budget_mb <= d.capacity_mb, (
-        f"budget {d.budget_mb:.1f} exceeds the device's capacity {d.capacity_mb:.1f} \u2014 "
+        f"budget {d.budget_mb:.1f} exceeds the device's capacity {d.capacity_mb:.1f} - "
         f"a budget larger than the thing it budgets")
 
 
@@ -162,6 +162,6 @@ def test_both_bounds_are_needed_and_neither_alone_is_enough():
     cap = float(profile.devices[0].memory_mb)
     assert declared > cap, (
         "this profile no longer has more system RAM than GPU capacity, so it cannot "
-        "distinguish the two bounds \u2014 pick another fixture")
+        "distinguish the two bounds - pick another fixture")
     d = _unified_device(profile, host_available_mb=251_000)
     assert d.budget_mb <= min(declared, cap)

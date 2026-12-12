@@ -277,11 +277,11 @@ def cmd_status(args) -> int:
     for g in _gpus():
         print(f"{g['index']:4d} {g['total_gb']:6.0f} {g['used_gb']:6.1f} {g['util']:5d}%")
     print(f"\njobs that COMPUTE: {len(pids)}"
-          + (f" (pids {pids})" if pids else " \u2014 the rig is idle"))
+          + (f" (pids {pids})" if pids else " - the rig is idle"))
     waiting = subprocess.run(["bash", "-c",
                               "ps -eo pid,etime,cmd | grep -E 'tail -n 0 -F|sleep 60' "
                               "| grep -v grep | wc -l"], capture_output=True, text=True)
-    print(f"shells that WAIT:   {waiting.stdout.strip()} \u2014 not counted as work")
+    print(f"shells that WAIT:   {waiting.stdout.strip()} - not counted as work")
     return 0
 
 

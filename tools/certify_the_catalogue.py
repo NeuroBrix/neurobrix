@@ -195,7 +195,7 @@ def timeout_refusal(known_s, timeout: int, basis=None):
         return None
     need = int(float(known_s)) + 1
     return (f"its own recorded cost {float(known_s):.0f} s exceeds the {timeout} s "
-            f"it would be given \u2014 it would be killed at the wall having produced "
+            f"it would be given - it would be killed at the wall having produced "
             f"nothing. Run it with --timeout {need} or more."
             + (f" Basis: {basis}" if basis else ""))
 
@@ -280,7 +280,7 @@ def main() -> int:
     ap.add_argument("--budget", type=int, default=28800, help="seconds of rig time available")
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--src", default=None,
-                    help="a frozen worktree's src \u2014 required to run, for the same "
+                    help="a frozen worktree's src - required to run, for the same "
                          "reason every campaign needs one")
     import rig_clock as _rc
     _rc.add_argument(ap)
@@ -319,7 +319,7 @@ def main() -> int:
     if absent:
         gb = sum(r["gb"] for r in absent)
         free = shutil.disk_usage("/").free / 1e9
-        print(f"\n{len(absent)} not present locally \u2014 {gb:.1f} GB to fetch against "
+        print(f"\n{len(absent)} not present locally - {gb:.1f} GB to fetch against "
               f"{free:.1f} GB free on /. They are NOT part of tonight's pass, and "
               f"the report says `not measured` for them rather than a projection:")
         for r in absent:
@@ -370,7 +370,7 @@ def main() -> int:
     why = frozen_src_refusal(args.src, REPO)
     if why:
         print(f"\nREFUSED: the MEET phase runs the ENGINE, and a shape key "
-              f"depends on the engine version \u2014 a new constexpr in an autotune "
+              f"depends on the engine version - a new constexpr in an autotune "
               f"key unserves the whole directory. So it measures a frozen tree "
               f"like every other campaign: {why}", file=sys.stderr)
         return 1
@@ -462,7 +462,7 @@ def main() -> int:
     print("Next: `neurobrix autotune certify --profile "
           f"{args.profile} --only-missing`, then `autotune check`, then the "
           f"catalogue report. The census is the machine's replay cache and it "
-          f"ACCUMULATES \u2014 it already held 6,277 keys against 5,628 certified "
+          f"ACCUMULATES - it already held 6,277 keys against 5,628 certified "
           f"entries before this phase ran.")
     return 0
 

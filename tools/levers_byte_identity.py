@@ -82,7 +82,7 @@ def load_rows(tree: Path) -> tuple:
     except ImportError as exc:                       # pragma: no cover
         raise RuntimeError(
             f"reading the locked rows needs PyYAML ({exc}); it is not "
-            f"optional here \u2014 the lengths must come from the protocol, not "
+            f"optional here - the lengths must come from the protocol, not "
             f"from a list in this file.")
     doc = yaml.safe_load(rows_path.read_text())
     rows = doc["rows"] if isinstance(doc, dict) and "rows" in doc else doc
@@ -246,8 +246,8 @@ def table(args) -> int:
     lines = ["# Byte identity across the levers, at the locked protocol's lengths", "",
              f"Generated **{doc['generated']}** by `tools/levers_byte_identity.py` "
              f"on {doc['machine']}.", "",
-             f"* before: `{doc['before_rev']}` \u2014 {doc['before_tree']}",
-             f"* after:  `{doc['after_rev']}` \u2014 {doc['after_tree']}", "",
+             f"* before: `{doc['before_rev']}` - {doc['before_tree']}",
+             f"* after:  `{doc['after_rev']}` - {doc['after_tree']}", "",
              "The three caches are cleared before **every** run, so no artifact "
              "built by one tree can be read by the other.", "",
              "| model | length | tokens | arm | before | after | verdict |",

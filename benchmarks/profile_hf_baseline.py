@@ -32,7 +32,7 @@ import torch.cuda
 def run_sana_hf(steps: int, prompt: str, warmup: bool = True):
     """Run Sana through HuggingFace diffusers pipeline."""
     print(f"\n{'='*70}")
-    print(f"  HuggingFace Diffusers Baseline \u2014 Sana 1600M")
+    print(f"  HuggingFace Diffusers Baseline - Sana 1600M")
     print(f"{'='*70}")
     print(f"  Steps:  {steps}")
     print(f"  Prompt: {prompt[:50]}...")

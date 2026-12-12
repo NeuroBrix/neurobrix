@@ -60,7 +60,7 @@ def git(tree: Path, *args: str) -> str:
 
 def read_list(path: Path) -> set:
     if not path.is_file():
-        raise Refused(f"{path}: the plan-identical list is not there \u2014 tools/plan_listing.py writes it; nothing scheduled")
+        raise Refused(f"{path}: the plan-identical list is not there - tools/plan_listing.py writes it; nothing scheduled")
     return {l.split()[0] for l in path.read_text().splitlines() if l.strip() and not l.startswith("#")}
 
 
@@ -138,7 +138,7 @@ def check_carries(tree: Path, C: Path) -> int:
         # A carried record never stands in for a cell this lot reaches (supervisor 2026-10-20 07:25): Qwen3-VL's
         # long cells were carried from 2026-10-16 through every gate after, step 3 among them - which moved its
         # decoding flow to one token per step and broke its decode; no gate ran it for four days.
-        raise Refused(f"the carry record {f} names {len(reached)} cell(s) this lot's computed scope reaches \u2014 "
+        raise Refused(f"the carry record {f} names {len(reached)} cell(s) this lot's computed scope reaches - "
                       f"a carry never survives a lot that reaches the run: "
                       f"{', '.join(f'{m}/{mo}' for m, mo in reached[:8])}{' ...' if len(reached) > 8 else ''}")
     spec = importlib.util.spec_from_file_location("_gate_harness", tree / "tools" / "regression_matrix.py")
@@ -158,7 +158,7 @@ def steps(a) -> list:
     for p, what in ((W / "tools" / "gate_scope.py", "the scope tool"), (B / lay["lists"].format(cls=a.cls), "the base gate's list"),
                     (B / lay["rows"].format(cls=a.cls), "the base gate's rows"),
                     (B / lay["timeouts"], "the base gate's per-model timeouts (the scope tool refuses a gate without them, "
-                                         "after computing \u2014 27 min lost on 2026-10-14)")):
+                                         "after computing - 27 min lost on 2026-10-14)")):
         if not p.exists():
             raise Refused(f"{p}: {what} is not there; nothing scheduled")
     identical = read_list(Path(a.plan_identical))
@@ -214,7 +214,7 @@ def run(a) -> int:
         # the scope and the split are already on disk (a stopped run): the two instances take their own queues back
         for d in ("sched", "sched_any"):
             if not (C / d).is_dir():
-                raise Refused(f"--resume: {C / d} is not there \u2014 the gate never split; run it without --resume")
+                raise Refused(f"--resume: {C / d} is not there - the gate never split; run it without --resume")
         say(run_md, f"{label} GATE RESUME tree {head} class {a.cls}: the scope and the split on disk are kept")
         say(run_md, f"{label} carry record checked by the harness: {check_carries(W, C)} entries")
         return _schedule_and_tally(a, C, B, run_md, plan, label, any_lines=True)

@@ -119,7 +119,7 @@ def test_on_windows_the_child_s_status_is_the_run_s(home, monkeypatch, capsys):
 def test_the_process_started_again_says_why_first(monkeypatch, capsys):
     monkeypatch.setenv(R.ENV, "Intel GPU Arc refused at run time: ...")
     R.announce()
-    assert capsys.readouterr().err.startswith("Running again \u2014 Intel GPU Arc refused")
+    assert capsys.readouterr().err.startswith("Running again - Intel GPU Arc refused")
 
 
 def test_another_driver_or_nbxtensor_version_or_a_loader_gone_tries_the_chip_again(home):

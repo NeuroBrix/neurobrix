@@ -285,7 +285,7 @@ def _results_markdown(document, args) -> str:
     shas = sorted({r["sha256"] for r in records})
 
     lines = []
-    title = args.title or f"{document['model']} \u2014 {', '.join(document['arms'])}"
+    title = args.title or f"{document['model']} - {', '.join(document['arms'])}"
     lines.append(f"# {title}")
     lines.append("")
     lines.append(f"Generated **{document['generated']}** by "
@@ -297,7 +297,7 @@ def _results_markdown(document, args) -> str:
     lines.append(f"* prompt (verbatim): `{document['prompt']}`")
     lines.append(f"* max-tokens **{document['max_tokens']}**, temperature "
                  f"**{document['temperature']}**, seed 1234")
-    lines.append(f"* **{document['reps']} reps, arms interleaved** \u2014 every arm "
+    lines.append(f"* **{document['reps']} reps, arms interleaved** - every arm "
                  f"runs once per rep before any arm runs twice")
     lines.append("* one fresh process per run, so every run pays a cold load")
     lines.append("* the three caches are cleared by this tool before **every** "
@@ -318,17 +318,17 @@ def _results_markdown(document, args) -> str:
         lines.append(f"| `--{arm}` | {len(rows)} | {len(arm_shas)} | "
                      f"{', '.join('`%s`' % s for s in arm_shas)} |")
     for label, sha in document.get("references", {}).items():
-        lines.append(f"| {label} (earlier campaign) | \u2014 | 1 | `{sha}` |")
+        lines.append(f"| {label} (earlier campaign) | - | 1 | `{sha}` |")
     lines.append("")
     everything = set(shas) | set(document.get("references", {}).values())
     if len(everything) == 1:
         lines.append(f"**All {len(records)} runs and every reference carry the "
-                     f"same sha256, `{shas[0]}`** \u2014 the arms agree with each "
+                     f"same sha256, `{shas[0]}`** - the arms agree with each "
                      f"other and with the earlier campaign, byte for byte.")
     else:
         lines.append(f"**The outputs are NOT all identical**: "
                      f"{len(everything)} distinct sha256 across the runs and "
-                     f"references \u2014 {sorted(everything)}.")
+                     f"references - {sorted(everything)}.")
     lines.append("")
     lines.append("## Timing")
     lines.append("")
@@ -337,14 +337,14 @@ def _results_markdown(document, args) -> str:
     for arm in document["arms"]:
         rows = [r for r in by_arm.get(arm, []) if r["rc"] == 0]
         if not rows:
-            lines.append(f"| `--{arm}` | \u2014 | (no successful run) | \u2014 |")
+            lines.append(f"| `--{arm}` | - | (no successful run) | - |")
             continue
         cold = sorted(r["cold_wall_s"] for r in rows)
         warm = sorted(r["warm_decode_tok_s"] for r in rows
                       if r["warm_decode_tok_s"] is not None)
         med = lambda v: v[len(v) // 2]
         warm_txt = (f"median **{med(warm):.2f}** (min {warm[0]:.2f}, "
-                    f"max {warm[-1]:.2f})") if warm else "\u2014"
+                    f"max {warm[-1]:.2f})") if warm else "-"
         lines.append(f"| `--{arm}` | {rows[0]['engine'] or '-'} | "
                      f"median **{med(cold):.2f}** (min {cold[0]:.2f}, "
                      f"max {cold[-1]:.2f}) | {warm_txt} |")

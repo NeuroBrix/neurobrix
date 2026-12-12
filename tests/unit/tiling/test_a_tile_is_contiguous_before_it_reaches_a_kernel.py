@@ -74,7 +74,7 @@ def test_an_interior_tile_was_the_broken_one_and_an_edge_tile_was_not():
     x = torch.randn(1, 4, 64, 64)
     raw_interior = x[(slice(None), slice(None), slice(16, 48), slice(16, 48))]
     assert not raw_interior.is_contiguous(), (
-        "an interior slice is contiguous on this torch \u2014 the premise of the defect is gone "
+        "an interior slice is contiguous on this torch - the premise of the defect is gone "
         "and this gate no longer describes anything")
     padded_edge = torch.nn.functional.pad(
         x[(slice(None), slice(None), slice(48, 64), slice(48, 64))],

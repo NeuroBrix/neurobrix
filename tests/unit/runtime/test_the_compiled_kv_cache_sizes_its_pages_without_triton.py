@@ -14,7 +14,7 @@ def test_the_compiled_paged_cache_params_import_no_triton():
     script = textwrap.dedent("""
         import sys
         # triton absent, as the import system sees an absent package: `import triton` (and any triton.*) raises
-        # ImportError, `importlib.util.find_spec("triton")` answers None \u2014 torch 2.14 probes that at import
+        # ImportError, `importlib.util.find_spec("triton")` answers None - torch 2.14 probes that at import
         # (torch._native's triton overrides) and a finder that RAISES there was a simulation no real environment
         # produces (the test failed in torch's own import, before the code under test ran).
         sys.modules["triton"] = None

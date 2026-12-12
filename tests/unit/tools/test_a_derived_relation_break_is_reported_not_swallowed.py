@@ -87,7 +87,7 @@ def subject():
             continue
         if _derived(rows):
             return name, rows
-    pytest.skip("no container in this cache reports a derived spatial break any more \u2014 if that "
+    pytest.skip("no container in this cache reports a derived spatial break any more - if that "
                 "is real, every one has been rebuilt and this cell has done its job")
 
 

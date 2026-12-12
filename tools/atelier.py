@@ -62,7 +62,7 @@ def python(name: str) -> str:
         return env
     py = (_load().get("python") or {}).get(name)
     if not py:
-        raise AtelierUndeclared(f"{config_path()}: no python {name!r} \u2014 the environments are those its `python` table declares")
+        raise AtelierUndeclared(f"{config_path()}: no python {name!r} - the environments are those its `python` table declares")
     return py
 
 
@@ -78,7 +78,7 @@ def writable(path) -> Path:
             continue
     if any(p == r or p.is_relative_to(r) for r in roots):
         return p
-    raise OutsideTheAtelier(f"{p}: outside the workshop's writable roots ({', '.join(str(r) for r in roots)}) \u2014 "
+    raise OutsideTheAtelier(f"{p}: outside the workshop's writable roots ({', '.join(str(r) for r in roots)}) - "
                             f"the workshop configuration's `_writable` roles: a tool writes in its campaign, the registers, tmp or the repo")
 
 

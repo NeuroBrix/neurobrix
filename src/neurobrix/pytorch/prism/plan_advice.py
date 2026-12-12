@@ -90,7 +90,7 @@ def assess(component: str, weight_bytes: int, activation_bytes: int,
             component, weight_bytes, activation_bytes, overhead_bytes, budget, None,
             refusal_reason=(
                 f"its weights and overhead alone are {_mb(fixed)} against a "
-                f"{_mb(budget)} budget, and every band pays those in full \u2014 no "
+                f"{_mb(budget)} budget, and every band pays those in full - no "
                 f"number of bands reaches it"))
 
     room_for_activations = budget - fixed
@@ -150,7 +150,7 @@ def what_would_have_fit(verdicts: Sequence[TilingVerdict],
     lines: List[str] = []
     for v in verdicts:
         if v.component in tiled:
-            lines.append(f"  {v.component}: {tiled[v.component]} \u2014 not what binds")
+            lines.append(f"  {v.component}: {tiled[v.component]} - not what binds")
             continue
         if v.refusal_reason:
             lines.append(f"  {v.component}: {v.refusal_reason}")
@@ -164,7 +164,7 @@ def what_would_have_fit(verdicts: Sequence[TilingVerdict],
                     f"({untileable[v.component]})")
         else:
             line = (f"  {v.component}: {_mb(v.activation_bytes)} of activations against "
-                    f"{_mb(v.weight_bytes)} of weights \u2014 it fits in {v.bands} tiles of "
+                    f"{_mb(v.weight_bytes)} of weights - it fits in {v.bands} tiles of "
                     f"about {_mb(piece)} each, inside a {_mb(v.budget_bytes)} budget "
                     f"(a floor: a real tiling's halo costs more, and the same case took "
                     f"four tiles by hand on Apple where this arithmetic says two)")

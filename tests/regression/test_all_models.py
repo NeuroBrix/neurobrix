@@ -457,7 +457,7 @@ def test_model_runs(model_meta: Dict[str, str | int], mode: str) -> None:
         else:
             pytest.fail(
                 f"{name} / {mode}: TIMEOUT after {timeout_s}s, and the engine "
-                f"was NOT autotuning \u2014 so this is slow or broken, not cold. "
+                f"was NOT autotuning - so this is slow or broken, not cold. "
                 f"Re-run it without a limit before calling it contention: a "
                 f"timeout is not a diagnosis.\n"
                 f"Partial stdout: {(e.stdout or b'')[-400:]!r}"
@@ -513,7 +513,7 @@ def test_model_runs(model_meta: Dict[str, str | int], mode: str) -> None:
         if not _update_golden():
             pytest.skip(
                 f"{name} / {mode}: no golden on record, captured "
-                f"{gp.relative_to(REPO)} \u2014 re-run to compare")
+                f"{gp.relative_to(REPO)} - re-run to compare")
         return
 
     expected = gp.read_text(encoding="utf-8")

@@ -140,7 +140,7 @@ def main(argv=None) -> int:
                            capture_output=True, text=True, env={k: v for k, v in os.environ.items()
                                                                 if k != "PYTHONPATH"})
     if probe.stdout.strip() != "None":
-        raise SystemExit(f"{a.python}: torch is installed or reachable there ({probe.stdout.strip()}) \u2014 the proof "
+        raise SystemExit(f"{a.python}: torch is installed or reachable there ({probe.stdout.strip()}) - the proof "
                          f"needs an environment where it is ABSENT, not masked")
     rec = subprocess.run([a.python, "-c", "import sys; print(any(type(f).__name__ == '_TorchAttempts' "
                           "for f in sys.meta_path))"], capture_output=True, text=True, env=_env(tree, out))
@@ -174,7 +174,7 @@ def main(argv=None) -> int:
         empty = out / "replay_cache_empty"
         empty.mkdir(exist_ok=True)
         if any(empty.iterdir()):
-            raise SystemExit(f"{empty}: not empty \u2014 a sweep from an earlier proof would be replayed, not swept")
+            raise SystemExit(f"{empty}: not empty - a sweep from an earlier proof would be replayed, not swept")
         rc, sha, secs, log = _model_run(a.python, tree, out, a.sweep_model, "sweep",
                                         {"NBX_AUTOTUNE_CERTIFIED": "off", "NEUROBRIX_REPLAY_CACHE": str(empty)})
         m = re.search(r"(\d+) swept at runtime", log.read_text())

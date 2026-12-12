@@ -862,7 +862,7 @@ class _ChainNode:
             raise RuntimeError(
                 f"Residual-chain weight resolution failed for chain '{cid}' at op '{self.uid}': "
                 f"resolve_chain_weights could not resolve a required param:: weight from the DAG/executor weights. "
-                f"Refusing to substitute the un-merged base tensor \u2014 the chain ops are intercepted and would be "
+                f"Refusing to substitute the un-merged base tensor - the chain ops are intercepted and would be "
                 f"silently dropped.")
         try:
             pre = torch.cuda.memory_allocated() / 1024**2
@@ -875,7 +875,7 @@ class _ChainNode:
         except Exception as e:
             raise RuntimeError(
                 f"Band-streamed residual-chain merge failed for chain '{cid}' at op '{self.uid}' "
-                f"({type(e).__name__}: {e}). Refusing to substitute the un-merged base tensor \u2014 that continues the "
+                f"({type(e).__name__}: {e}). Refusing to substitute the un-merged base tensor - that continues the "
                 f"run to a silently corrupt output. Fix the chain wrapper / kernel failure at its source.") from e
 
     def _natural_add(self, args, kwargs):
@@ -1132,7 +1132,7 @@ class OpLevelTilingEngine:
         if mode in _TRITON_MODES:
             raise RuntimeError(
                 f"ZERO FALLBACK: [OpLevelTilingEngine] '{self.plan.component_name}': mode {mode!r} is the Triton "
-                f"engine's \u2014 this is the PyTorch engine's op-level tiling (compiled / sequential)")
+                f"engine's - this is the PyTorch engine's op-level tiling (compiled / sequential)")
         self._take_decisions(graph_executor)
         interceptors: Dict[str, Callable] = {}
         self._wire_fusion_pairs(interceptors)
@@ -1161,7 +1161,7 @@ class OpLevelTilingEngine:
         if self.plan.inplace_adds is None:
             raise RuntimeError(
                 f"[OpLevelTilingEngine] '{self.plan.component_name}': the plan carries no "
-                f"in-place-add decision (inplace_adds is None) \u2014 Prism decides them at the "
+                f"in-place-add decision (inplace_adds is None) - Prism decides them at the "
                 f"request it prices and hands them over with the plan; the runtime does not "
                 f"re-detect them at the build's extents")
         if not self.plan.inplace_unary:
@@ -1189,7 +1189,7 @@ class OpLevelTilingEngine:
             else:
                 raise RuntimeError(
                     f"[OpLevelTilingEngine] '{self.plan.component_name}': the plan tiles "
-                    f"{op_uid} ({op_type}) and no tiled implementation of {cl!r} exists \u2014 the "
+                    f"{op_uid} ({op_type}) and no tiled implementation of {cl!r} exists - the "
                     f"budget was accepted with it banded, so it is never run whole instead")
 
     def _wire_pixel_shuffle_chains(self, interceptors: Dict[str, Callable], graph_executor) -> List[Dict[str, Any]]:
@@ -1250,7 +1250,7 @@ class OpLevelTilingEngine:
         if unwired:
             raise RuntimeError(
                 f"[OpLevelTilingEngine] '{self.plan.component_name}': the plan tiles "
-                f"{len(unwired)} op(s) no interceptor runs in mode {mode!r} \u2014 {unwired[:5]}"
+                f"{len(unwired)} op(s) no interceptor runs in mode {mode!r} - {unwired[:5]}"
                 f"{' (residual chains: a mode without the chain wrapper)' if chains and not chains_active else ''}")
         if not interceptors:
             return 0
@@ -1258,7 +1258,7 @@ class OpLevelTilingEngine:
         if partial:
             raise RuntimeError(
                 f"[OpLevelTilingEngine] '{self.plan.component_name}': the interceptor group(s) "
-                f"{partial[:3]} are wired in part \u2014 a proxy would reach an op that cannot read it")
+                f"{partial[:3]} are wired in part - a proxy would reach an op that cannot read it")
         graph_executor.register_op_uid_interceptors(interceptors, groups=groups, planned=list(dict.fromkeys(planned)))
         logger.debug(
             f"[OpLevelTilingEngine] Registered {len(interceptors)} op_uid "

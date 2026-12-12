@@ -96,7 +96,7 @@ def test_a_page_a_running_kernel_reads_is_rewritten_only_after_it():
     got = out.to_cpu().numpy()
     assert int((got == 7.0).sum()) == _N, (
         f"{int((got == 7.0).sum())} of {_N} values read the page's old contents: the host rewrote a page a kernel was "
-        f"still reading, so memory.async_release: false on Apple is false \u2014 release pages past the backend's fence "
+        f"still reading, so memory.async_release: false on Apple is false - release pages past the backend's fence "
         f"(nbxtensor.memory.pages.MetalStateFence)")
 
 

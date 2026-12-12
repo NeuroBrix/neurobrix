@@ -114,7 +114,7 @@ def refused_devices(devices: List[Dict[str, Any]], err) -> List[Dict[str, Any]]:
 def sentence(devices: List[Dict[str, Any]], err, then: str) -> str:
     names = ", ".join(f"{d.get('model') or 'Intel GPU'} ({d['pci_id']})" for d in devices) or "the Intel GPU"
     log = f" [{err.log[:LOG_CHARS]}]" if getattr(err, "log", "") else ""
-    return (f"Intel GPU {names} refused at run time: {err.call}: {err.result}{log} \u2014 {LABEL}; {then} "
+    return (f"Intel GPU {names} refused at run time: {err.call}: {err.result}{log} - {LABEL}; {then} "
             f"Please report it: {REPORT_URL} with the output of `neurobrix doctor`.")
 
 
@@ -194,7 +194,7 @@ def announce() -> None:
     """The first line of a process started again after a refusal: why it runs again."""
     said = os.environ.get(ENV)
     if said:
-        print(f"Running again \u2014 {said}", file=sys.stderr, flush=True)
+        print(f"Running again - {said}", file=sys.stderr, flush=True)
 
 
 def doctor_lines() -> List[str]:
@@ -205,9 +205,9 @@ def doctor_lines() -> List[str]:
     planned = [d for p in sorted(Path(HARDWARE_DIR).glob("default*.yml")) for d in planned_devices(p.stem)]
     if planned:
         names = sorted({f"{d.get('model')} ({d.get('pci_id')})" for d in planned})
-        out.append(f"Intel GPU:      {', '.join(names)} \u2014 {LABEL}; reports welcome: {REPORT_URL}")
+        out.append(f"Intel GPU:      {', '.join(names)} - {LABEL}; reports welcome: {REPORT_URL}")
     for pci, entry in sorted(_read().items()):
         out.append(f"Intel GPU:      {pci} {entry['reason']} under Level Zero driver {entry['driver']}, nbxtensor "
-                   f"{entry['nbxtensor']} \u2014 planned without it until either version changes; please report it: "
+                   f"{entry['nbxtensor']} - planned without it until either version changes; please report it: "
                    f"{REPORT_URL}")
     return out

@@ -100,11 +100,11 @@ def raise_while_the_plan_holds(solve: Callable[[Any], Any], input_config) -> Tup
         try:
             trial = solve(trial_cfg)
         except RuntimeError as exc:
-            log.info("Prism: the served prefill chunk stays at %d rows \u2014 no plan at %d rows (%s)",
+            log.info("Prism: the served prefill chunk stays at %d rows - no plan at %d rows (%s)",
                      rows // 2, rows, (str(exc).splitlines() or [""])[0])
             break
         if held is not None and resident_signature(trial) != held:
-            log.info("Prism: the served prefill chunk stays at %d rows \u2014 at %d the plan gives up a resident",
+            log.info("Prism: the served prefill chunk stays at %d rows - at %d the plan gives up a resident",
                      rows // 2, rows)
             break
         held, plan, cfg, rows = (resident_signature(trial) if held is None else held), trial, trial_cfg, rows * 2

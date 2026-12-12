@@ -322,7 +322,7 @@ def _placement_of(op, args, ops=()) -> str:
     for s in slots:
         p = next((o for o in ops if s in (o.output_slots or ())), None)
         producers.append(f"{s}<-{p.op_uid}@{p.device}" if p is not None else f"{s}<-(weight or input)")
-    return (f" \u2014 op device {op.device}, marked as a device boundary: {bool(op.needs_transfer)}, "
+    return (f" - op device {op.device}, marked as a device boundary: {bool(op.needs_transfer)}, "
             f"tensor inputs on {devs}, produced by {producers}")
 
 
@@ -449,7 +449,7 @@ class CompiledSequence(SequenceSteps):
             _mem = vendor_memory_of(*hardware)
             if "compiled_allocator_retention" not in _mem:
                 raise KeyError(f"ZERO FALLBACK: {hardware[0]}/{hardware[1]}'s vendor file states no "
-                               f"memory.compiled_allocator_retention \u2014 whether its allocator keeps the heaps it frees "
+                               f"memory.compiled_allocator_retention - whether its allocator keeps the heaps it frees "
                                f"(null when it reuses freed memory for any request)")
             _ret = _mem["compiled_allocator_retention"]
             self._release_from = int(_ret["dedicated_heap_min_bytes"]) if _ret else None
@@ -909,7 +909,7 @@ class CompiledSequence(SequenceSteps):
             if tid in rename:
                 raise RuntimeError(
                     f"ZERO FALLBACK: cse plan would alias graph output "
-                    f"{tid!r} \u2014 the positional output contract is frozen")
+                    f"{tid!r} - the positional output contract is frozen")
 
         new_order = [u for u in execution_order if u not in drop_uids]
         removed = len(execution_order) - len(new_order)
@@ -958,7 +958,7 @@ class CompiledSequence(SequenceSteps):
             # hold there. Name the real cause.
             raise RuntimeError(
                 f"const_fold: {len(ext_missing)} partition inputs unbound "
-                f"at bind time (e.g. {ext_missing[:3]}) \u2014 streaming "
+                f"at bind time (e.g. {ext_missing[:3]}) - streaming "
                 f"placement (zero3/lazy) provides weights per block, which "
                 f"this fold does not support yet. Run this placement with "
                 f"NBX_OPTIM_CONST_FOLD=0 (named limitation, scoping doc).")
@@ -1003,7 +1003,7 @@ class CompiledSequence(SequenceSteps):
         if missing:
             raise RuntimeError(
                 f"ZERO FALLBACK: const_fold produced no value for "
-                f"{len(missing)} frontier tensors (e.g. {missing[:3]}) \u2014 "
+                f"{len(missing)} frontier tensors (e.g. {missing[:3]}) - "
                 f"plan/graph mismatch, refusing to serve garbage.")
         for tid, value in folded.items():
             slot = self._tensor_id_to_slot.get(tid)
@@ -2578,7 +2578,7 @@ class CompiledSequence(SequenceSteps):
                         raise RuntimeError(
                             f"ZERO FALLBACK: a tensor list argument names {tid!r}, which no slot "
                             f"of this sequence holds (a seam not aliased, or a producer that never "
-                            f"ran) \u2014 refused rather than passing its name as a tensor")
+                            f"ran) - refused rather than passing its name as a tensor")
                     slots.append(TensorSlot(self._tensor_id_to_slot[tid]))
                 return ListArg(tuple(slots))
 

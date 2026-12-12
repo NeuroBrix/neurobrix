@@ -235,7 +235,7 @@ class TritonCFGEngine(CFGSteps):
         if neg_hidden is None:
             raise RuntimeError(
                 "ZERO FALLBACK: CFG enabled but negative embeddings not found.\n"
-                f"Expected '{negative_key}' \u2014 ensure pre_loop ran with CFG negative encoding."
+                f"Expected '{negative_key}' - ensure pre_loop ran with CFG negative encoding."
             )
 
         state_key = self._ctx.pkg.topology.get("flow", {}).get("loop", {}).get("state_variable")

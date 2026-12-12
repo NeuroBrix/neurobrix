@@ -160,7 +160,7 @@ def test_every_entry_on_disk_is_served_under_each_pinned_generator():
                 for gen in pinned:
                     if C.entry_for_generator(v, gen) is None:
                         unserved[gen].append(f"{f.name} {k}")
-    assert primary, "no NVIDIA certified entries found \u2014 this cell would pass vacuously"
+    assert primary, "no NVIDIA certified entries found - this cell would pass vacuously"
     assert set(primary) <= pinned, f"primary proofs name a generator the engine does not ship: {dict(primary)}"
     for gen, keys in sorted(unserved.items()):
         assert not keys, (f"{len(keys)} NVIDIA entries not served under {gen} (primary proofs: {dict(primary)}):\n"

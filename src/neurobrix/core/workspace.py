@@ -209,7 +209,7 @@ def snapshots_root() -> Path:
             raise SnapshotNotPresent(
                 f"no snapshots root is configured: looked at "
                 f"$NEUROBRIX_HF_SNAPSHOTS and {SYSTEM_YML} under "
-                f"`paths.snapshots`. There is deliberately no default \u2014 a "
+                f"`paths.snapshots`. There is deliberately no default - a "
                 f"default here downloads model data onto whichever disk the "
                 f"process happens to run on.")
         _root = Path(declared).expanduser()      # `~/...`: the shipped value names no machine's home

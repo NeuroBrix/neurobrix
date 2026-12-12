@@ -110,7 +110,7 @@ def test_the_engine_table_matches_fp64_through_the_wrapper():
     live = int((np.abs(got) > 0).sum())
     assert live == TOP_K * N, (
         f"only {live}/{TOP_K * N} outputs nonzero: the ENGINE's table did not "
-        f"resolve \u2014 the silent-zeros defect through build_ptr_tables")
+        f"resolve - the silent-zeros defect through build_ptr_tables")
     rel = np.abs(got - oracle) / np.maximum(np.abs(oracle), 1e-3)
     assert float(rel.max()) < 5e-2, (
         f"engine table diverges from fp64 oracle: max rel {rel.max():.3e}")
@@ -125,7 +125,7 @@ def test_the_capability_answers_from_the_selected_driver():
     from nbxtensor.backend.metal_backend import selected_metal_backend
     assert selected_metal_backend() == "triton_ext"
     assert backend_loads_pointers_from_memory() is True, (
-        "on triton_ext the capability must now say True \u2014 the refusal in "
+        "on triton_ext the capability must now say True - the refusal in "
         "execute_moe_fused lifts through this door and no other")
 
 

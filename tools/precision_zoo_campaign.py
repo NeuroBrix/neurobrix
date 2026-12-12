@@ -550,7 +550,7 @@ def launcher_ab(model: str, gpu, out: Path, extra: list, timeout: int) -> dict:
     if _vacuous:
         res["lever_vacuous"] = _vacuous
         res["speedup"] = None
-        print(f"[zoo] {model}: LEVER NOT MEASURED \u2014 {_vacuous}", flush=True)
+        print(f"[zoo] {model}: LEVER NOT MEASURED - {_vacuous}", flush=True)
 
     (d / "result.json").write_text(json.dumps(res, indent=1))
     return res
@@ -698,7 +698,7 @@ def tree_ab(model: str, gpu, out: Path, extra: list, timeout: int, trees: list, 
                     + (", timed out" if rc == -9 else "")
                     + f"); the byte gate needs every arm, so {', '.join(skipped)} "
                       f"could not change the verdict")
-                print(f"[zoo] {model}: arm {label} produced no output \u2014 skipping "
+                print(f"[zoo] {model}: arm {label} produced no output - skipping "
                       f"{', '.join(skipped)}, the verdict cannot change", flush=True)
             break
     first = trees[0][0]
@@ -750,7 +750,7 @@ def tree_ab(model: str, gpu, out: Path, extra: list, timeout: int, trees: list, 
     if _vacuous:
         res["lever_vacuous"] = _vacuous
         res["speedup"] = None
-        print(f"[zoo] {model}: LEVER NOT MEASURED \u2014 {_vacuous}", flush=True)
+        print(f"[zoo] {model}: LEVER NOT MEASURED - {_vacuous}", flush=True)
 
     (d / "result.json").write_text(json.dumps(res, indent=1))
     return res
@@ -1102,7 +1102,7 @@ def env_ab(model: str, gpu, out: Path, extra: list, timeout: int, env_b: dict, l
     if _vacuous:
         res["lever_vacuous"] = _vacuous
         res["speedup"] = None
-        print(f"[zoo] {model}: LEVER NOT MEASURED \u2014 {_vacuous}", flush=True)
+        print(f"[zoo] {model}: LEVER NOT MEASURED - {_vacuous}", flush=True)
 
     (d / "result.json").write_text(json.dumps(res, indent=1))
     return res
@@ -1178,7 +1178,7 @@ def verdict(r: dict) -> str:
                          + (f"; largest float deviation before it {r.get('float_before')} {r.get('float_before_dev') or 0:.3f}" if r.get("float_before") else ""))
             elif oc == "scale":
                 where = (f"origin a SCALE crossing at {r['site']} ({r.get('site_type')}): abs deviation {r.get('site_abs') or 0:.3g} vs "
-                         f"{r.get('abs_before') or 0:.3g} before it \u2014 no new error here, inherited; largest float deviation before it "
+                         f"{r.get('abs_before') or 0:.3g} before it - no new error here, inherited; largest float deviation before it "
                          f"{r.get('float_before')} {r.get('float_before_dev') or 0:.3f}")
             elif oc == "policy":
                 where = (f"origin a POLICY site (dtypes differ); first same-dtype site after it "
@@ -1191,8 +1191,8 @@ def verdict(r: dict) -> str:
                 where = (f"kernel site {r['kernel_site']} ({r.get('kernel_site_type')}, {r.get('kernel_site_dev', 0):.3f}, op #{r.get('kernel_site_index')})"
                          if r.get("kernel_site") else f"no kernel site: policy only ({r.get('policy_sites')} dtype-policy sites)")
             if r.get("producer_missing"):
-                where += "; its PRODUCER has no record on the engine side (fused or skipped there \u2014 read the fusion)"
-            return f"DRIFT first at {r['site']} ({r.get('site_type')}, {r.get('site_dev', 0):.3f}, op #{r.get('site_index')}; {r.get('over_bound')} over) \u2014 {where}"
+                where += "; its PRODUCER has no record on the engine side (fused or skipped there - read the fusion)"
+            return f"DRIFT first at {r['site']} ({r.get('site_type')}, {r.get('site_dev', 0):.3f}, op #{r.get('site_index')}; {r.get('over_bound')} over) - {where}"
         return f"NO DRIFT ({r.get('matched')} ops within {r.get('bound')})"
     if r.get("lever") == "sweep":
         if r.get("A", {}).get("rc"):
@@ -1224,7 +1224,7 @@ def verdict(r: dict) -> str:
                 tail += "; NOT PROVEN (screen on but checked 0 keys in " + ", ".join(idle) + ")"
             excl = {k: v.get("exclusions", 0) for k, v in at.items() if v.get("exclusions")}
             if excl:
-                tail += "; SCREEN EXCLUDED " + ", ".join(f"{k}: {n} config(s)" for k, n in excl.items()) + " \u2014 a finding to close"
+                tail += "; SCREEN EXCLUDED " + ", ".join(f"{k}: {n} config(s)" for k, n in excl.items()) + " - a finding to close"
         if g.get("identical"):
             return "IDENTICAL" + tail
         diff = [k for k, v in g.get("arms", {}).items() if not v.get("identical")]
@@ -1254,7 +1254,7 @@ def verdict(r: dict) -> str:
         # The verdict says which question it answered. Running one side twice is
         # what turns it into an attribution, and it costs one run.
         if int(r.get("paired") or 1) < 2:
-            return ("DIFFERENT (" + ", ".join(diff) + "; UNADJUDICATED \u2014 one run "
+            return ("DIFFERENT (" + ", ".join(diff) + "; UNADJUDICATED - one run "
                     "per arm cannot separate the change from the model's own "
                     "nondeterminism: run one side twice)" + tail)
         return "DIFFERENT (" + ", ".join(diff) + ")" + tail
@@ -1271,7 +1271,7 @@ def verdict(r: dict) -> str:
             tag += f"; paired ×{r['paired']}, medians"
             nd = g.get("nondeterministic")
             if nd:
-                tag += f"; NONDETERMINISTIC repeats on arm(s) {', '.join(nd)} \u2014 the model's own, not the lever's"
+                tag += f"; NONDETERMINISTIC repeats on arm(s) {', '.join(nd)} - the model's own, not the lever's"
         if A.get("certified_served") is not None or B.get("certified_served") is not None:
             tag += (f"; A certified {A.get('certified_served', 0)} / swept {A.get('swept', 0)}"
                     f", B certified {B.get('certified_served', 0)} / swept {B.get('swept', 0)}")
@@ -1279,10 +1279,10 @@ def verdict(r: dict) -> str:
                 tag += f"; cold start A {A['exec_s']:.1f} s vs B {B['exec_s']:.1f} s"
             c = (A.get("contradictions") or 0) + (B.get("contradictions") or 0)
             if c:
-                tag += f"; {c} CONTRADICTION(S) \u2014 a finding"
+                tag += f"; {c} CONTRADICTION(S) - a finding"
             x = (A.get("screen_excluded") or 0) + (B.get("screen_excluded") or 0)
             if x:
-                tag += f"; the screen excluded {x} config(s) \u2014 a finding to close"
+                tag += f"; the screen excluded {x} config(s) - a finding to close"
         ch = r.get("choices") or {}
         if ch:
             if not ch.get("differ"):
@@ -1290,14 +1290,14 @@ def verdict(r: dict) -> str:
             else:
                 parts = [f"choices differ on {ch['differ']} of {ch['keys']} keys ({ch['certified']} certified)"]
                 if ch.get("excluded_picked_count"):
-                    parts.append(f"EXCLUDED SETTING PICKED AT RUNTIME on {ch['excluded_picked_count']} key(s) \u2014 a finding: {ch['excluded_picked'][0]}")
+                    parts.append(f"EXCLUDED SETTING PICKED AT RUNTIME on {ch['excluded_picked_count']} key(s) - a finding: {ch['excluded_picked'][0]}")
                 if ch.get("contradicted_count"):
                     c0 = ch["contradicted"][0]
                     scale = ""
                     if isinstance(c0, dict) and c0.get("best_ms") is not None:
                         # the scale of the certifier's margin: a 15 % margin on a 21 µs kernel is 3 µs
                         scale = f" (the certifier's margin {c0['margin'] * 100:.0f} % = {c0['delta_ms'] * 1000:.1f} µs on a {c0['best_ms'] * 1000:.1f} µs kernel)"
-                    parts.append(f"CERTIFIED CHOICE CONTRADICTED on {ch['contradicted_count']} key(s) \u2014 a finding: "
+                    parts.append(f"CERTIFIED CHOICE CONTRADICTED on {ch['contradicted_count']} key(s) - a finding: "
                                  f"{c0['key'] if isinstance(c0, dict) else c0}{scale}")
                 if ch.get("near_tie_count"):
                     ms = [x["margin"] for x in ch["near_tie"] if isinstance(x, dict) and x.get("margin") is not None]
@@ -1379,7 +1379,7 @@ def table(out: Path) -> str:
                 "|---|---|---|---|---|---|---|---|---|---|\n")
         for r in results:
             ks = r.get("kernel_site")
-            kcell = f"{ks} ({r.get('kernel_site_type')}, {r.get('kernel_site_dev', 0):.3f}, op #{r.get('kernel_site_index')})" if ks else ("none" if r.get("site") else "\u2014")
+            kcell = f"{ks} ({r.get('kernel_site_type')}, {r.get('kernel_site_dev', 0):.3f}, op #{r.get('kernel_site_index')})" if ks else ("none" if r.get("site") else "-")
             rows.append(f"| {r['model']} | {r['family']} | {r.get('weight_gb', '?')} GB, {r.get('config', '?')} | "
                         f"{r.get('ops') if r.get('ops') is not None else '-'} | {r.get('matched') if r.get('matched') is not None else '-'} | "
                         f"{r.get('missing') if r.get('missing') is not None else '-'} | "
@@ -1409,7 +1409,7 @@ def table(out: Path) -> str:
                 for l in labels:
                     a = at.get(l)
                     if not a:
-                        parts.append(f"{l}: \u2014"); continue
+                        parts.append(f"{l}: -"); continue
                     ch = "" if "identical" not in a else (" / identical" if a["identical"] else (" / within noise" if a.get("within_noise") else f" / DIFFER at {(a.get('beyond_noise_keys') or [a.get('first_diff')])[0]}"))
                     sc = a.get("screen", "absent")
                     sc = f"screen {sc}" + (f" ({a['screened_keys']} checked)" if a.get("screened_keys") is not None else "")
@@ -1424,8 +1424,8 @@ def table(out: Path) -> str:
                     if l == ctrl:
                         continue
                     e1 = ((r.get("arms") or {}).get(l) or {}).get("exec_s")
-                    ov.append(f"{l} − {ctrl}: {e1 - e0:+.2f}" if e0 is not None and e1 is not None else f"{l}: \u2014")
-                cells.append("; ".join(ov) or "\u2014")
+                    ov.append(f"{l} − {ctrl}: {e1 - e0:+.2f}" if e0 is not None and e1 is not None else f"{l}: -")
+                cells.append("; ".join(ov) or "-")
             g = (r.get("gate") or {}).get("arms") or {}
             gs = []
             for l, c in g.items():
@@ -1447,7 +1447,7 @@ def table(out: Path) -> str:
                         " | ".join(cells) + f" | {'; '.join(gs) or '-'} | {verdict(r)} |")
         return head + "\n".join(rows) + "\n"
     for r in results:
-        isl = ", ".join(f"{c}:{v.get('islands')}" for c, v in (r.get("islands") or {}).items()) or "\u2014"
+        isl = ", ".join(f"{c}:{v.get('islands')}" for c, v in (r.get("islands") or {}).items()) or "-"
         g = r.get("gate") or {}
         if g.get("kind") == "image":
             gs = f"{g.get('psnr_db', 0):.1f} dB / {g.get('ssim', 0):.3f}"
@@ -1542,7 +1542,7 @@ def flightrec_refusal(allow_unrecorded: bool = False):
         return None
     return ("this campaign is not under the flight recorder, and this machine has "
             "no UPS. A power cut would leave no record, no resume block, and "
-            "nothing saying what was lost \u2014 which is what happened to the "
+            "nothing saying what was lost - which is what happened to the "
             "2026-09-11 MEET pass.\n\n  Run it as:\n"
             "      python3 tools/flightrec.py run --label '<what this measures>' "
             "--gpu <n> -- <the command>\n\n"
@@ -1571,9 +1571,9 @@ def empty_selection_refusal(models, models_arg, family):
     if models_arg:
         return f"REFUSED: --models {models_arg!r} names no model"
     if family:
-        return (f"REFUSED: no cached model of family {family!r} \u2014 name the models "
+        return (f"REFUSED: no cached model of family {family!r} - name the models "
                 f"with --models, or a family that has some with --family")
-    return ("REFUSED: nothing selected \u2014 the campaign runs the models named with "
+    return ("REFUSED: nothing selected - the campaign runs the models named with "
             "--models, or every cached model of the family named with --family; "
             "without either it would measure nothing and print an empty table")
 
@@ -1690,7 +1690,7 @@ def vacuous_lever_reason(record: dict):
         f"swept {arms[a].get('swept') or 0}, "
         f"{arms[a].get('from_replay') or 0} from the replay cache"
         for a in told)
-    return (f"arm {lever_arm} exercised nothing of the lever {record['lever']} \u2014 {detail}. "
+    return (f"arm {lever_arm} exercised nothing of the lever {record['lever']} - {detail}. "
             f"The ratio this cell would report is one because both arms did "
             f"the same work, not because the lever is worth one"
             + (f" (paired={record['paired']}: a repetition after the first "
@@ -1793,7 +1793,7 @@ def cell_cost_estimate(model_out: Path, timeout: int, arms=None, narrowest=False
     # - but a reader must never take it for the price of a finished run. On
     # 2026-09-11 a MEET planner accepted 6 962 s for Wan2.1-T2V-1.3B, summed from
     # two arms that had both exited rc=1, and the number read as a measurement.
-    note = (f"; arm(s) {', '.join(failed)} EXITED NON-ZERO \u2014 this is the cost of "
+    note = (f"; arm(s) {', '.join(failed)} EXITED NON-ZERO - this is the cost of "
             f"failing, not of finishing" if failed else "")
     n = len(ARM_LABELS) if arms is None else int(arms)
     pick, word = ((min, "narrowest") if narrowest else (max, "widest"))
@@ -1801,22 +1801,22 @@ def cell_cost_estimate(model_out: Path, timeout: int, arms=None, narrowest=False
         if killed:
             est = float(timeout) * max(len(walls), n)
             return est, (f"arm(s) {', '.join(killed)} were killed at the wall "
-                         f"({max(walls):.0f} s, timeout {timeout} s) \u2014 the cost is "
+                         f"({max(walls):.0f} s, timeout {timeout} s) - the cost is "
                          f"a lower bound, at least {est:.0f} s for the arms{note}")
         est = sum(walls)
         return est, (f"{len(walls)} measured arm(s), "
-                     f"{', '.join(f'{w:.0f} s' for w in walls)} \u2014 {est:.0f} s{note}")
+                     f"{', '.join(f'{w:.0f} s' for w in walls)} - {est:.0f} s{note}")
     # Per run. One run does the work of ONE arm, so the cell's SUM over-counts it.
     # An arm that was KILLED never reached its own end, so its wall is a floor and
     # not a cost; only the arms that ended can answer "how long does this take".
     if not ended:
         est = float(timeout) * n
         return est, (f"every arm was killed at the wall ({max(walls):.0f} s, "
-                     f"timeout {timeout} s) \u2014 the cost is a lower bound, at "
+                     f"timeout {timeout} s) - the cost is a lower bound, at "
                      f"least {est:.0f} s for {n} run(s){note}")
     est = pick(ended) * n
     return est, (f"{n} run(s) at the {word} of {len(ended)} arm(s) that ended, "
-                 f"{', '.join(f'{w:.0f} s' for w in ended)} \u2014 {est:.0f} s{note}")
+                 f"{', '.join(f'{w:.0f} s' for w in ended)} - {est:.0f} s{note}")
 
 
 def budget_refusal(model_out: Path, budget_s, timeout: int):
@@ -1836,7 +1836,7 @@ def budget_refusal(model_out: Path, budget_s, timeout: int):
     if est <= float(budget_s):
         return None
     return (f"estimated {est:.0f} s against a campaign budget of "
-            f"{float(budget_s):.0f} s \u2014 {basis}")
+            f"{float(budget_s):.0f} s - {basis}")
 
 
 def has_verdict(model_out: Path) -> bool:
@@ -1902,7 +1902,7 @@ def main():
                                                 "omit for the whole rig (--machine)")
     r.add_argument("--machine", action="store_true", help="whole rig visible, Prism free (models that do not fit one card)")
     r.add_argument("--max-weight-gb", type=float, default=None,
-                   help="pinned stage: skip (and list) models whose weights exceed this \u2014 they belong to the machine stage")
+                   help="pinned stage: skip (and list) models whose weights exceed this - they belong to the machine stage")
     r.add_argument("--min-weight-gb", type=float, default=None, help="machine stage: only models above this")
     r.add_argument("--out", default=str(OUT_DEFAULT))
     r.add_argument("--timeout", type=int, default=7200)
@@ -1920,11 +1920,11 @@ def main():
                    help="the R33 lever: one complete --triton request per model under the sys.modules probe")
     r.add_argument("--src", default=None, help="a frozen worktree's src for the probe's PYTHONPATH (default: this repo)")
     r.add_argument("--trees", default=None,
-                   help="tree gate: label=path/to/src,label=path/to/src[,...] \u2014 the same --triton request from each "
+                   help="tree gate: label=path/to/src,label=path/to/src[,...] - the same --triton request from each "
                         "frozen tree, bytes compared against the first (a port's kernel change must be inert on CUDA)")
     r.add_argument("--oracle-on-diff", action="store_true",
                    help="when the arms' outputs differ, run the sequential oracle (no lever) from the tree and measure the "
-                        "arms against it \u2014 with --trees the last tree's output must land on the oracle (a fix that changes "
+                        "arms against it - with --trees the last tree's output must land on the oracle (a fix that changes "
                         "an output); with --env-ab both arms are measured (which one the oracle stands on, how far the other)")
     r.add_argument("--sweep-arms", action="store_true",
                    help="with --trees: every arm sweeps cold into its own store (NBX_AUTOTUNE=sweep) and the chosen "
@@ -1938,7 +1938,7 @@ def main():
     r.add_argument("--cold-arms", action="store_true",
                    help="every arm of every repetition starts cold on THREE things, "
                         "each named: (1) the model's weights and the host page "
-                        "cache; (2) the engine's replay cache \u2014 the arm runs "
+                        "cache; (2) the engine's replay cache - the arm runs "
                         "with NEUROBRIX_REPLAY_CACHE pointed at a directory of "
                         "its own, so it sweeps instead of reading back, and the "
                         "machine's own cache at ~/.neurobrix/replay_cache is "
@@ -1996,7 +1996,7 @@ def main():
     _frozen = (frozen_trees_refusal(args.trees, _root) if args.trees
                else frozen_src_refusal(args.src, _root))
     if _frozen:
-        ap.error(f"this campaign would not measure a frozen tree \u2014 {_frozen}")
+        ap.error(f"this campaign would not measure a frozen tree - {_frozen}")
 
     # The second door, same class and same moment: a campaign measures at the
     # protocol clock or it does not measure. Application clocks are lost at every
@@ -2018,7 +2018,7 @@ def main():
             if (out / m / "result.json").exists():
                 # A record without a gate that ran: the arms crashed. Say so and
                 # measure again - see has_verdict.
-                print(f"[zoo] {m}: a record with no verdict (the arms did not run) \u2014 measured again",
+                print(f"[zoo] {m}: a record with no verdict (the arms did not run) - measured again",
                       flush=True)
         # The guard at the door. There is already one INSIDE the cell (an arm
         # that produces no output ends the container); this is the one that
@@ -2028,7 +2028,7 @@ def main():
         # learnt after the spend rather than before it.
         _refusal = budget_refusal(out / m, args.budget, args.timeout)
         if _refusal:
-            print(f"[zoo] {m}: REFUSED at the door \u2014 {_refusal}", flush=True)
+            print(f"[zoo] {m}: REFUSED at the door - {_refusal}", flush=True)
             (out / m).mkdir(parents=True, exist_ok=True)
             (out / m / "refused_budget.txt").write_text(
                 f"{time.strftime('%Y-%m-%d %H:%M:%S')} refused before any arm ran\n{_refusal}\n")
@@ -2046,9 +2046,9 @@ def main():
             print(f"[zoo] {m}: stale lock of a dead run ({held}), removed", flush=True); lock.unlink()
         wgb = weight_gb(m)
         if args.max_weight_gb is not None and wgb > args.max_weight_gb:
-            print(f"[zoo] {m}: {wgb:.1f} GB of weights > {args.max_weight_gb} GB \u2014 machine stage", flush=True); continue
+            print(f"[zoo] {m}: {wgb:.1f} GB of weights > {args.max_weight_gb} GB - machine stage", flush=True); continue
         if args.min_weight_gb is not None and wgb < args.min_weight_gb:
-            print(f"[zoo] {m}: {wgb:.1f} GB of weights < {args.min_weight_gb} GB \u2014 pinned stage", flush=True); continue
+            print(f"[zoo] {m}: {wgb:.1f} GB of weights < {args.min_weight_gb} GB - pinned stage", flush=True); continue
         print(f"[zoo] {m} ({family_of(m)}, {wgb:.1f} GB) on {'the whole rig' if gpu is None else f'GPU {gpu}'} …", flush=True)
         lock.parent.mkdir(parents=True, exist_ok=True)
         lock.write_text(f"gpu={gpu} pid={os.getpid()} {time.strftime('%H:%M:%S')}\n")
@@ -2101,7 +2101,7 @@ def main():
         if r.get("error") or not (r.get("gate") or {}).get("ran", True):
             unmeasured.append(f"{m}: {r.get('error') or r.get('skip_reason') or 'the gate did not run'}")
     if unmeasured:
-        print(f"[zoo] {len(unmeasured)} cell(s) without a verdict \u2014 not a green:\n  " + "\n  ".join(unmeasured), flush=True)
+        print(f"[zoo] {len(unmeasured)} cell(s) without a verdict - not a green:\n  " + "\n  ".join(unmeasured), flush=True)
         return 1
     return 0
 

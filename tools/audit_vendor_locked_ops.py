@@ -160,7 +160,7 @@ def main() -> int:
     print()
     print("Each of these is a BUILD-side defect (R19 pure ATen identity, R23")
     print("hardware universality). Fix in the builder and rebuild the artifact;")
-    print("do NOT map it to a generic op in the engine \u2014 that hides a graph that")
+    print("do NOT map it to a generic op in the engine - that hides a graph that")
     print("is not portable behind an engine pretending it is.")
 
     if args.json_out:

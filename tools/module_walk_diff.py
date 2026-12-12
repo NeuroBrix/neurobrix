@@ -122,7 +122,7 @@ def main() -> int:
           f"vendor: {len(theirs['per'])} on call {a.call}; "
           f"{len(common)} join by name\n")
     if not common:
-        print("  NOTHING JOINS \u2014 the two sides do not share module names. That is "
+        print("  NOTHING JOINS - the two sides do not share module names. That is "
               "the finding: the walk cannot be aligned, and no deviation printed "
               "here would mean anything.")
         return 2
@@ -154,13 +154,13 @@ def main() -> int:
     mism = [r for r in rows if not r["same_shape"]]
     if mism:
         print(f"\n  {len(mism)} module(s) compared different shapes and were NOT "
-              f"scored \u2014 e.g. {mism[0]['module']}: ours {mism[0]['ours_shape']} "
+              f"scored - e.g. {mism[0]['module']}: ours {mism[0]['ours_shape']} "
               f"vs vendor {mism[0]['theirs_shape']}")
     if first:
         print(f"\n  FIRST DEPARTURE beyond {a.bound*100:.0f}%: {first['module']}")
         print(f"     our op {first['op_uid']} ({first['op_type']}), shape "
               f"{first['ours_shape']}, l2 {first['ours_l2']:.3f} vs "
-              f"{first['theirs_l2']:.3f} \u2014 {first['rel_dev']*100:.2f}%")
+              f"{first['theirs_l2']:.3f} - {first['rel_dev']*100:.2f}%")
         print("     everything after it is cascade until proven otherwise")
     else:
         print(f"\n  no module departs beyond {a.bound*100:.0f}% on the compared set")

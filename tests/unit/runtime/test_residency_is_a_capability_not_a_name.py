@@ -102,7 +102,7 @@ def test_only_strategies_that_manage_residency_say_so():
     # weights exactly as zero3 does.
     assert claimed == {"zero3", "layer_streaming", "expert_store"}, (
         f"strategies claiming to manage their own weight residency: "
-        f"{sorted(claimed)}. Adding one is a deliberate act \u2014 it changes how "
+        f"{sorted(claimed)}. Adding one is a deliberate act - it changes how "
         f"the runtime drives that strategy's components.")
 
 

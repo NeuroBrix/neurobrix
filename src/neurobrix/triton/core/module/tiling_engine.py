@@ -1168,7 +1168,7 @@ class OpLevelTilingEngine:
         if self.plan.inplace_adds is None:
             raise RuntimeError(
                 f"[OpLevelTilingEngine] '{self.plan.component_name}': the plan carries no "
-                f"in-place-add decision (inplace_adds is None) \u2014 Prism decides them at the "
+                f"in-place-add decision (inplace_adds is None) - Prism decides them at the "
                 f"request it prices and hands them over with the plan; the runtime does not "
                 f"re-detect them at the build's extents")
         # The same liveness question asked of element-wise activations, which
@@ -1232,7 +1232,7 @@ class OpLevelTilingEngine:
             else:
                 raise RuntimeError(
                     f"[OpLevelTilingEngine] '{self.plan.component_name}': the plan tiles "
-                    f"{op_uid} ({op_type}) and no tiled implementation of {cl!r} exists \u2014 the "
+                    f"{op_uid} ({op_type}) and no tiled implementation of {cl!r} exists - the "
                     f"budget was accepted with it banded, so it is never run whole instead")
 
         # In-place residual adds (multi-branch fusion fix vector B).
@@ -1496,7 +1496,7 @@ class OpLevelTilingEngine:
                                     f"param:: weight from the DAG/"
                                     f"executor weights. Refusing "
                                     f"to substitute the un-merged "
-                                    f"base tensor \u2014 the chain ops "
+                                    f"base tensor - the chain ops "
                                     f"are intercepted and would be "
                                     f"silently dropped."
                                 )
@@ -1531,7 +1531,7 @@ class OpLevelTilingEngine:
                                         f"'{cid}' at op '{_uid}' "
                                         f"({type(e).__name__}: {e}). "
                                         f"Refusing to substitute the "
-                                        f"un-merged base tensor \u2014 "
+                                        f"un-merged base tensor - "
                                         f"that continues the run to "
                                         f"a silently corrupt output. "
                                         f"Fix the chain wrapper / "
@@ -1627,7 +1627,7 @@ class OpLevelTilingEngine:
         if unwired:
             raise RuntimeError(
                 f"[OpLevelTilingEngine] '{self.plan.component_name}': the plan tiles "
-                f"{len(unwired)} op(s) no interceptor runs in mode {_mode!r} \u2014 {unwired[:5]}"
+                f"{len(unwired)} op(s) no interceptor runs in mode {_mode!r} - {unwired[:5]}"
                 f"{' (residual chains: a mode without the chain wrapper)' if chains and not _residual_chains_active else ''}")
         if not interceptors:
             return 0
@@ -1635,7 +1635,7 @@ class OpLevelTilingEngine:
         if partial:
             raise RuntimeError(
                 f"[OpLevelTilingEngine] '{self.plan.component_name}': the interceptor group(s) "
-                f"{partial[:3]} are wired in part \u2014 a proxy would reach an op that cannot read it")
+                f"{partial[:3]} are wired in part - a proxy would reach an op that cannot read it")
         graph_executor.register_op_uid_interceptors(
             interceptors, groups=groups, planned=list(dict.fromkeys(planned)))
         logger.debug(

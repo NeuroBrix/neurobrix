@@ -243,7 +243,7 @@ def bind_views(spans: Dict[str, ExpertFileSpan], held_as: Callable[[str], str],
         if want != span.dtype:
             raise RuntimeError(
                 f"ZERO FALLBACK: routed expert {key!r} is stored {span.dtype} and this engine computes it "
-                f"as {want}; the expert store copies stored bytes into its slots and converts none \u2014 "
+                f"as {want}; the expert store copies stored bytes into its slots and converts none - "
                 f"a file-backed expert must be stored in its compute dtype")
         views[key] = build(maps.map(span.shard), span, key)
     return views, maps
@@ -299,5 +299,5 @@ def refuse_unheld_expert_files(names: Iterable[str], container, component: str, 
             f"ZERO FALLBACK: '{component}' is planned as an expert store on {device} under the {engine} "
             f"engine at the plan's dtype {dtype_reader.name(compute)}, and its routed experts are not stored in the "
             f"dtype that engine computes them in: {pairs}. The store maps stored bytes and converts "
-            f"none (core/runtime/expert_files.py) \u2014 the load would refuse it; a file-backed expert "
+            f"none (core/runtime/expert_files.py) - the load would refuse it; a file-backed expert "
             f"must be stored in its compute dtype")

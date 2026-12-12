@@ -45,7 +45,7 @@ def _refuse(message: str) -> None:
 
 # The remedy, in the engine's own wording for a container whose data is incomplete (core/module/cache/factory.py):
 # the value is the container's, so the fix is the corrected container, never a value supplied here.
-REMEDY = (" \u2014 this container predates the declared size policy: install the corrected container "
+REMEDY = (" - this container predates the declared size policy: install the corrected container "
           "(neurobrix remove <model> && neurobrix import <org>/<model>)")
 
 

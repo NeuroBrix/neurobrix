@@ -145,7 +145,7 @@ def test_a_component_leaving_less_than_the_floor_is_not_held_whole_under_triton(
     assert placed is not None
     assert placed[0] == f"zero3:{dev_t.device_string}", (
         f"a component leaving {floor / 2:,.0f} MB beside it, under the {floor:,.0f} MB drain floor, "
-        f"placed {placed[0]} \u2014 the plan the allocator had to rescue")
+        f"placed {placed[0]} - the plan the allocator had to rescue")
     # Its plan, held off the card, drains at the profile's cliff.
     assert _plan_cliff(s_t, dev_t, mem, placed[0]) == int(_cliff_mb(dev_t) * MB)
     # The control: the compiled engine has no queue, and holds whole the component leaving half the floor of ITS part.

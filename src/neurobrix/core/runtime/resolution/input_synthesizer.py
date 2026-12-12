@@ -536,7 +536,7 @@ class InputSynthesizer:
                     continue
                 if needs_slice:
                     _log.debug(f"[InputSynthesizer] {comp_name}.{input_name}: {actual_shape} cut to the build-time "
-                               f"{expected_shape} \u2014 the graph carries this extent as a literal (a frozen dimension, "
+                               f"{expected_shape} - the graph carries this extent as a literal (a frozen dimension, "
                                f"a container defect to fix at the source)")
                     # Check for Sana-style complex_human_instruction pattern
                     tokenizer_vals = self._topology.get("extracted_values", {}).get("tokenizer", {})

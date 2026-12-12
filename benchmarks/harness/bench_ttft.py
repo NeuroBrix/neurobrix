@@ -222,13 +222,13 @@ def run_ollama_arm(args, env_spec: dict, outdir: Path) -> list:
         pec = r.get("prompt_eval_count") or 0
         if pec < max(8, 0.5 * (args.expect_prompt_tokens or 0)):
             raise SystemExit(
-                f"REFUSED: ollama rep{rep} prompt_eval_count={pec} \u2014 "
+                f"REFUSED: ollama rep{rep} prompt_eval_count={pec} - "
                 f"prompt-cache hit (cold-prompt rule violated); the "
                 f"variant generator failed, the campaign stops")
         ld = (r.get("load_duration_ns") or 0) / 1e9
         if ld > 2.0:
             raise SystemExit(
-                f"REFUSED: ollama rep{rep} load_duration={ld:.1f}s \u2014 "
+                f"REFUSED: ollama rep{rep} load_duration={ld:.1f}s - "
                 f"weights were NOT warm; keep_alive failed")
         recs.append(r)
         print(f"  ollama rep{rep} ttft={r['ttft_s'] and round(r['ttft_s'], 3)}s "
@@ -301,7 +301,7 @@ def main() -> int:
                         recs = run_nbx_arm(args, env, outdir)
                 if watch.violations:
                     raise SystemExit(
-                        f"REFUSED: clock lock broke during arm {name} \u2014 "
+                        f"REFUSED: clock lock broke during arm {name} - "
                         f"sampled {watch.violations[:5]}")
             else:
                 if env.get("ARM_ENGINE") == "ollama-serve":

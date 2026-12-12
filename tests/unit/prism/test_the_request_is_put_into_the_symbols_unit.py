@@ -141,7 +141,7 @@ def test_the_scaler_is_CALLED_by_the_planner_not_merely_defined():
 
     src = inspect.getsource(solver_mod)
     calls = src.count("self._scale_activations_to_request(")
-    assert calls >= 1, "the scaler is defined but never called \u2014 the plan will not scale"
+    assert calls >= 1, "the scaler is defined but never called - the plan will not scale"
 
 
 # ---------------------------------------------------------------------------

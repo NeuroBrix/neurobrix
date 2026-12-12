@@ -141,9 +141,9 @@ def run_gate(repo: str, abs_dir: str, gate_cmd: List[str], env_extra: Optional[D
     if r.returncode not in (GATE_ALL_OK, GATE_SOME_REFUSED):
         raise GateFault(f"the gate failed to run (rc={r.returncode}): {tail}")
     if r.returncode == GATE_SOME_REFUSED and not refused:
-        raise GateFault(f"the gate exited 1 and named no refused file \u2014 a failure, not a refusal: {tail or 'no output'}")
+        raise GateFault(f"the gate exited 1 and named no refused file - a failure, not a refusal: {tail or 'no output'}")
     if r.returncode == GATE_ALL_OK and refused:
-        raise GateFault(f"the gate exited 0 yet named {len(refused)} refused file(s) \u2014 its status contradicts its lines")
+        raise GateFault(f"the gate exited 0 yet named {len(refused)} refused file(s) - its status contradicts its lines")
     return {"refused": refused, "ok": ok}
 
 
@@ -362,7 +362,7 @@ def checkpoint(repo: str, rel_dir: str, remotes: List[str], gate_cmd: List[str],
     deltas = {f: entry_delta(repo, f, snap[f]) for f in to_commit}   # measured on the committed bytes
     added = sum(d["added"] for d in deltas.values()); changed = sum(d["changed"] for d in deltas.values())
     dropped = sum(d["removed"] for d in deltas.values())   # said in the headline: a filing that drops 3 904 entries
-    lines = [f"certified: checkpoint{(' ' + label) if label else ''} \u2014 {added} entries added, {changed} changed, "
+    lines = [f"certified: checkpoint{(' ' + label) if label else ''} - {added} entries added, {changed} changed, "
              f"{dropped} dropped, {len(to_commit)} file(s), written while the certifier runs", ""]
     for f, d in deltas.items():
         lines.append(f"- {Path(f).name}: +{d['added']} ~{d['changed']} -{d['removed']}")
@@ -374,7 +374,7 @@ def checkpoint(repo: str, rel_dir: str, remotes: List[str], gate_cmd: List[str],
     rr = _commit_blobs(repo, {f: snap[f] for f in to_commit}, "\n".join(lines))
     if rr.returncode != 0:
         # the commit itself failed - a moved HEAD, a hook - said, retried at the next tick
-        _record(record, f"== checkpoint {stamp}: commit FAILED \u2014 {(rr.stderr or rr.stdout).strip()[-300:]}", say)
+        _record(record, f"== checkpoint {stamp}: commit FAILED - {(rr.stderr or rr.stdout).strip()[-300:]}", say)
         return result
     sha = _git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
     result["sha"] = sha; result["committed"] = to_commit
@@ -418,11 +418,11 @@ def run(repo: str, rel_dir: str, producers: List[int], interval: float, remotes:
     rather than leave a proof only where it was written."""
     holder = hold_the_repository(repo)
     if holder is None:
-        say(f"[checkpoint] REFUSED: another checkpointer holds {repo} ({_holder_line(repo)}) \u2014 one per repository")
+        say(f"[checkpoint] REFUSED: another checkpointer holds {repo} ({_holder_line(repo)}) - one per repository")
         return 2
     for pid in producers:
         if not producer_alive(pid):
-            say(f"[checkpoint] producer {pid} ({producer_name(pid)}) is already gone at start \u2014 one last checkpoint, then exit")
+            say(f"[checkpoint] producer {pid} ({producer_name(pid)}) is already gone at start - one last checkpoint, then exit")
     stop = {"now": False}
     signal.signal(signal.SIGTERM, lambda *_: stop.__setitem__("now", True))
     # A checkpointer outlives the terminal that launched it: a tmux window closing when its chain
@@ -459,11 +459,11 @@ def run(repo: str, rel_dir: str, producers: List[int], interval: float, remotes:
                                     f"{seconds_until_push_window():.0f} s)", say)
             if final:
                 if res.get("gate_failed"):
-                    say(f"[checkpoint] final checkpoint: {res['gate_failed']} \u2014 rc {RC_GATE_DID_NOT_JUDGE}")
+                    say(f"[checkpoint] final checkpoint: {res['gate_failed']} - rc {RC_GATE_DID_NOT_JUDGE}")
                     return RC_GATE_DID_NOT_JUDGE
                 failed = [r for r, why in (res.get("remotes") or {}).items() if why]
                 if failed:
-                    say(f"[checkpoint] final checkpoint did not reach: {', '.join(failed)} \u2014 rc 3")
+                    say(f"[checkpoint] final checkpoint did not reach: {', '.join(failed)} - rc 3")
                     return 3
                 return 0
         time.sleep(poll)
@@ -530,7 +530,7 @@ def refuse_a_repo_this_tool_is_not_from(repo: str, tool: Optional[str] = None) -
     if own is None or not own.exists() or own.resolve() == me or own.read_bytes() == me.read_bytes():
         return ""
     return (f"REFUSED: --repo {top} carries its own checkpointer ({own}), different from this one ({me});\n"
-            f"  the tree's rules live in its own copy \u2014 run {own}.")
+            f"  the tree's rules live in its own copy - run {own}.")
 
 
 def refuse_a_producer_that_will_wait_for_us(producer_pids, parent_pid) -> str:
@@ -607,12 +607,12 @@ def main(argv=None) -> int:
     branch = _git(a.repo, "rev-parse", "--abbrev-ref", "HEAD", check=False).stdout.strip()
     if branch == "main" and [r for r in a.remotes.split(",") if r]:
         # an unattended process never pushes main (the supervisor, 2026-09-28 06:16)
-        print("REFUSED: an unattended checkpointer never pushes main \u2014 run it on a working branch", file=sys.stderr)
+        print("REFUSED: an unattended checkpointer never pushes main - run it on a working branch", file=sys.stderr)
         return 2
     gate = json.loads(a.gate_cmd) if a.gate_cmd else DEFAULT_GATE
     d = Path(a.repo) / a.dir
     if not a.touch_push and not d.is_dir():
-        print(f"REFUSED: --dir {a.dir}: no such directory under {a.repo} \u2014 a checkpointer over nothing "
+        print(f"REFUSED: --dir {a.dir}: no such directory under {a.repo} - a checkpointer over nothing "
               f"commits nothing forever", file=sys.stderr)
         return 2
     if a.touch_push:

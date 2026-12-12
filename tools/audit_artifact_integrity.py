@@ -105,7 +105,7 @@ def scan_store(root: Path, hub: dict[str, dict], boots: list[datetime]) -> tuple
                 "WRITTEN-AT-A-CUT", str(nbx),
                 f"mtime {datetime.fromtimestamp(stat.st_mtime):%Y-%m-%d %H:%M:%S} "
                 f"is within {CUT_PROXIMITY} of the boot at {boot:%Y-%m-%d %H:%M:%S} "
-                f"\u2014 verify by checksum before trusting it",
+                f"- verify by checksum before trusting it",
             ))
         if size == 0:
             findings.append(("EMPTY", str(nbx), "0 bytes"))
@@ -113,7 +113,7 @@ def scan_store(root: Path, hub: dict[str, dict], boots: list[datetime]) -> tuple
         # the store names a container by its parent directory, the hub by `name`
         record = hub.get(normalise(nbx.parent.name))
         if record is None:
-            findings.append(("UNMATCHED", str(nbx), f"{size:,} bytes \u2014 no hub artifact of this name"))
+            findings.append(("UNMATCHED", str(nbx), f"{size:,} bytes - no hub artifact of this name"))
             continue
         matched += 1
         expected = record.get("fileSize")
@@ -183,7 +183,7 @@ def main() -> int:
     incomplete = [f for f in cache if f[0] != "CACHE-OK"]
     print(f"  {len(cache) - len(incomplete)} complete, {len(incomplete)} incomplete")
     for kind, path, detail in incomplete:
-        print(f"  {kind:18s} {path}  \u2014 {detail}")
+        print(f"  {kind:18s} {path}  - {detail}")
 
     return 1 if (store or incomplete) else 0
 

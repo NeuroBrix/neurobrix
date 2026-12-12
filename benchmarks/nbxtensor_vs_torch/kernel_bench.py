@@ -340,7 +340,7 @@ def _engine_dtype_facts(inst) -> dict:
     of the first 13 instances, 03/11 00:43). An instance file without them is refused, never guessed."""
     missing = [k for k in ("compute_dtype", "graph_dtype", "contract", "op_uid") if k not in inst]
     if missing:
-        raise KeyError(f"instance {inst.get('key')}: no {', '.join(missing)} \u2014 an instances file from before "
+        raise KeyError(f"instance {inst.get('key')}: no {', '.join(missing)} - an instances file from before "
                        f"03/11; rebuild it with instances.py")
     c = inst["contract"]
     uid = inst["op_uid"]
@@ -439,7 +439,7 @@ def instance_bytes(inst) -> int:
     instance without its output shapes is refused by name, never guessed."""
     if "output_shapes" not in inst:
         raise KeyError(f"instance {inst.get('key')!r} carries no output_shapes: derive the instances again "
-                       f"(instances.py writes them) \u2014 the guard does not guess an output's size")
+                       f"(instances.py writes them) - the guard does not guess an output's size")
     els = [_elems(s) for s in inst["shapes"]]
     inputs = sum(e * (4 + 8 + _ITEMSIZE.get(d, 8)) for e, d in zip(els, inst["dtypes"]))
     widest = max((_ITEMSIZE.get(d, 8) for d in inst["dtypes"]), default=8)

@@ -63,7 +63,7 @@ class SpeechLeg(FlowLeg):
         req_speaker = str(self.resolved.get("global.speaker") or default_speaker).lower()
         speaker_map = {k.lower(): v for k, v in speakers.items()}
         if req_speaker not in speaker_map:
-            raise RuntimeError(f"ZERO FALLBACK: unknown speaker '{req_speaker}' \u2014 declared speakers: {sorted(speakers)}.")
+            raise RuntimeError(f"ZERO FALLBACK: unknown speaker '{req_speaker}' - declared speakers: {sorted(speakers)}.")
         # Registry-driven seed (generation.seed → defaults.json at build);
         # CLI `--set global.seed` overrides per request. `is None` checks -
         # seed 0 is a legitimate value, never a missing one.
@@ -71,7 +71,7 @@ class SpeechLeg(FlowLeg):
         if seed_v is None:
             seed_v = self.ctx.pkg.defaults.get("seed")
         if seed_v is None:
-            raise RuntimeError("ZERO FALLBACK: no RNG seed \u2014 the build must emit generation.seed into defaults.json (registry-driven); re-import a current build or pass --set global.seed.")
+            raise RuntimeError("ZERO FALLBACK: no RNG seed - the build must emit generation.seed into defaults.json (registry-driven); re-import a current build or pass --set global.seed.")
         max_frames = int(self.resolved.get("global.max_audio_frames") or require(talker_s, "max_new_tokens", "talker sampling contract"))
         tts_ids = [int(require(sp, k, "tts specials")) for k in ("tts_bos_token_id", "tts_eos_token_id", "tts_pad_token_id")]
         chatml_ids = tuple(int(require(sp, k, "chatml")) for k in ("im_start_token_id", "system_token_id", "user_token_id", "assistant_token_id"))
@@ -159,7 +159,7 @@ class SpeechLeg(FlowLeg):
                 talker_ids.extend([tts_ids[2]] * a_txt.shape[1])
             # history assistant parts: vendor skips them
         if trailing_text_hidden is None:
-            raise RuntimeError("ZERO FALLBACK: no assistant segment found in the chatml sequence \u2014 speech needs a chat-templated prompt (global.chat_mode).")
+            raise RuntimeError("ZERO FALLBACK: no assistant segment found in the chatml sequence - speech needs a chat-templated prompt (global.chat_mode).")
         return torch.cat(talker_embeds, dim=1).to(dtype), talker_ids, trailing_text_hidden
 
     def _run_mtp_step(self, c_pred, c_pemb, last_hidden, last_id_embed, c0: int, num_groups: int, stream, p_temp, p_topk, p_topp, device, dtype):
@@ -221,7 +221,7 @@ class SpeechLeg(FlowLeg):
             if gen_step % 25 == 0:
                 log.debug(f"   [speech] {gen_step} codec frames ({stream.draws} draws)")
         if not frames:
-            raise RuntimeError("ZERO FALLBACK: talker produced zero codec frames (eos at step 0) \u2014 inspect the prefill construction.")
+            raise RuntimeError("ZERO FALLBACK: talker produced zero codec frames (eos at step 0) - inspect the prefill construction.")
         log.debug(f"   [speech] talker done: {len(frames)} frames, {stream.draws} draws")
         return frames
 

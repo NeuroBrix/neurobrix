@@ -364,7 +364,7 @@ def native_patch_grid_video_np(video_path: str, preprocessing_cfg: dict,
     video_fps = float(meta.get("fps") or 0.0)
     if video_fps <= 0:
         raise RuntimeError(
-            f"ZERO FALLBACK: no fps metadata in {video_path} \u2014 fps-based "
+            f"ZERO FALLBACK: no fps metadata in {video_path} - fps-based "
             "frame sampling needs the container frame rate.")
     frames_raw = [np.asarray(f) for f in reader]
     reader.close()
@@ -381,7 +381,7 @@ def native_patch_grid_video_np(video_path: str, preprocessing_cfg: dict,
     n = math.floor(n / tp) * tp
     if n <= 0 or n > total:
         raise RuntimeError(
-            f"ZERO FALLBACK: video can't be sampled \u2014 inferred "
+            f"ZERO FALLBACK: video can't be sampled - inferred "
             f"num_frames={n} from total={total} fps={video_fps} "
             f"target_fps={tgt_fps}.")
     # torch.arange(0, total, step).int() with a python-float step runs in
@@ -511,7 +511,7 @@ def minicpm_adaptive_slice_np(image_path: str, preprocessing_cfg: dict) -> dict:
     if missing:
         raise RuntimeError(
             "ZERO FALLBACK: minicpm_adaptive_slice preprocessing block is "
-            f"missing {missing} \u2014 the build's topology.flow.vlm.preprocessing "
+            f"missing {missing} - the build's topology.flow.vlm.preprocessing "
             "must carry them (registry-emitted).")
     p = int(cfg["patch_size"])
     scale_resolution = int(cfg["scale_resolution"])

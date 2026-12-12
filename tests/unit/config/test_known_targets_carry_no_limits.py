@@ -44,7 +44,7 @@ def test_the_file_exists_and_states_its_purpose():
     text = DOC.read_text()
     assert "carries no hard limit" in text, (
         "the file must state, in its first lines, that no hard limit is read "
-        "from it \u2014 otherwise the next reader will add one")
+        "from it - otherwise the next reader will add one")
     assert "false by construction" in text
 
 
@@ -97,7 +97,7 @@ def test_every_axis_names_its_source_and_when_it_was_read():
         section = text[i:text.find("\n## ", i + 1)]
         assert "Source" in section or "source" in section, f"{vendor}: no source cited"
         assert re.search(r"20\d\d-\d\d-\d\d", section), (
-            f"{vendor}: no date on the source \u2014 a table read once and never "
+            f"{vendor}: no date on the source - a table read once and never "
             f"dated cannot be re-checked")
 
 

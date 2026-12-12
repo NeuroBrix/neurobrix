@@ -57,7 +57,7 @@ def _whisper_snapshot(model: str) -> str:
         snaps = sorted((root / f"models--{org}--faster-whisper-{model}" / "snapshots").glob("*"))
         if snaps:
             return str(snaps[-1])
-    raise SystemExit(f"ZERO FALLBACK: faster-whisper '{model}' is not in the snapshots root {root} \u2014 download it there "
+    raise SystemExit(f"ZERO FALLBACK: faster-whisper '{model}' is not in the snapshots root {root} - download it there "
                      f"once (huggingface-cli download --cache-dir {root} Systran/faster-whisper-{model}), never into the "
                      f"Hugging Face cache")
 

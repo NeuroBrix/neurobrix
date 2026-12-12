@@ -72,7 +72,7 @@ PASS_REGISTRY: dict[str, PassPolicy] = {
             version=1,
             default_on=False,
             summary=(
-                "Cancelling motifs on floating-point values \u2014 "
+                "Cancelling motifs on floating-point values - "
                 "mathematically exact, numerically reassociating; "
                 "separated from `algebraic` because the gate differs."
             ),
@@ -91,7 +91,7 @@ PASS_REGISTRY: dict[str, PassPolicy] = {
             summary=(
                 "Values known in advance: ops whose inputs are all "
                 "parameters/constants folded once at bind instead of "
-                "every forward (transpose class excluded \u2014 view-owned "
+                "every forward (transpose class excluded - view-owned "
                 "by the per-engine pretranspose passes)."
             ),
         ),
@@ -168,7 +168,7 @@ PASS_REGISTRY: dict[str, PassPolicy] = {
             version=1,
             default_on=False,  # lands with its measured benchmark delta
             summary=(
-                "Frozen execution plan per shape bucket \u2014 kills the "
+                "Frozen execution plan per shape bucket - kills the "
                 "per-op launch tax; CUDA-Graph capture evaluated on the "
                 "compiled branch."
             ),

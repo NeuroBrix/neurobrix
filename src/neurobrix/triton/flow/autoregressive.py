@@ -101,7 +101,7 @@ def session_kv_params(kv_plan, window: int, decode_budget: int) -> Dict[str, Any
         raise RuntimeError(
             "ZERO FALLBACK: the plan carries no KV cache for this decode session. Prism plans the "
             "cache of every flow that decodes (core/runtime/lm_facts.decode_lm_component); a plan "
-            "without one did not see this flow \u2014 re-plan, never size the cache from constants.")
+            "without one did not see this flow - re-plan, never size the cache from constants.")
     from neurobrix.core.state.price import effective_kv_window
     return dict(
         num_layers=kv_plan.num_layers,
@@ -453,7 +453,7 @@ class TritonAutoregressiveHandler:
             token_ids = _flatten_tokenizer_output(pre_tokenized)
             if not token_ids:
                 raise RuntimeError(
-                    "ZERO FALLBACK: 'global.input_token_ids' is empty \u2014 "
+                    "ZERO FALLBACK: 'global.input_token_ids' is empty - "
                     "a zero-length prefill is never valid.")
             ids_np = np.array([token_ids], dtype=np.int64)
             _nbx_device.select(device_idx)

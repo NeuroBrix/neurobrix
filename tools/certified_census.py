@@ -329,7 +329,7 @@ def census_requests(model: str, fam: str, extra: list, table) -> list:
     try:
         derived = _request.derived_request(model, fam)
     except Exception as e:                    # said by name, never replaced by another request
-        raise RequestRefused(f"{model}: the request cannot be derived from the container's build \u2014 "
+        raise RequestRefused(f"{model}: the request cannot be derived from the container's build - "
                              f"{type(e).__name__}: {e}") from e
     want = _request.requested_size(derived)
     regen = (f"regenerate the table from the containers as they are now (`python tools/container_request.py "
@@ -337,7 +337,7 @@ def census_requests(model: str, fam: str, extra: list, table) -> list:
     stray = [f for f in _request.SIZE_FLAGS if f in extra]
     if stray:
         raise RequestRefused(
-            f"{model}: --extra carries {', '.join(stray)} \u2014 a size is the container build's "
+            f"{model}: --extra carries {', '.join(stray)} - a size is the container build's "
             f"({_request.size_text(want)}), never a flag appended to every request; drop it from --extra")
     if not table:
         # the gate cell's request too, when the model's container states gate values (container_request.gate_request):
@@ -345,7 +345,7 @@ def census_requests(model: str, fam: str, extra: list, table) -> list:
         gate = _request.gate_request(model, fam)
         if _request.requested_size(gate) != want:
             raise RequestRefused(f"{model}: the gate request asks for {_request.size_text(_request.requested_size(gate))}, "
-                                 f"the judging request for {_request.size_text(want)} \u2014 a census table is taken for one "
+                                 f"the judging request for {_request.size_text(want)} - a census table is taken for one "
                                  f"size per model; state the gate's frames and steps, not another size")
         return [derived + list(extra)] + ([gate + list(extra)] if gate != derived else [])
     reqs = []
@@ -355,7 +355,7 @@ def census_requests(model: str, fam: str, extra: list, table) -> list:
         if got != want:
             raise RequestRefused(
                 f"{model}: the request table asks for size {_request.size_text(got)} (request {i}) but the "
-                f"current container's build gives {_request.size_text(want)} \u2014 the table was not derived from "
+                f"current container's build gives {_request.size_text(want)} - the table was not derived from "
                 f"this container (a rebuild since it was written?). A census at a size the verification "
                 f"never runs certifies keys nobody asks for; {regen}.")
         reqs.append(req)
@@ -474,7 +474,7 @@ def census_memory_class(hardware: str) -> int:
     classes = {memory_class_gb(d.memory_mb) for d in load_profile(hardware).devices}
     if len(classes) != 1 or None in classes:
         raise SystemExit(f"profile {hardware!r} spans memory classes {sorted(map(str, classes))}: "
-                         "a census's coverage is per class \u2014 take it on a single-class profile")
+                         "a census's coverage is per class - take it on a single-class profile")
     return classes.pop()
 
 
@@ -538,7 +538,7 @@ def main() -> int:
     ap.add_argument("--rungs", default="ladder", help="'ladder' (default): every rung up to the profile's capacity; 'none': the profile's own budget only; or a comma-separated list of MB")
     ap.add_argument("--modes", default="triton", help="comma-separated served modes: triton, triton-sequential")
     ap.add_argument("--extra", nargs="*", default=[], help="flags appended to every request")
-    ap.add_argument("--requests-json", default=None, help='{"<model>": [[flags...], ...]} \u2014 whole requests per model; each must ask for the size '
+    ap.add_argument("--requests-json", default=None, help='{"<model>": [[flags...], ...]} - whole requests per model; each must ask for the size '
                          'the current container\'s build gives (tools/container_request.py writes such a table)')
     ap.add_argument("--timeout", type=int, default=3600, help="per shadow run, seconds")
     ap.add_argument("--jobs", type=int, default=2, help="shadow runs in flight (CPU-bound, no card)")
@@ -568,7 +568,7 @@ def main() -> int:
     if a.models is not None:
         models = [m.strip() for m in a.models.split(",")]
         if not a.models.strip() or any(not m for m in models):
-            print(f"--models {a.models!r}: an empty name \u2014 name each model, or leave --models out for "
+            print(f"--models {a.models!r}: an empty name - name each model, or leave --models out for "
                   f"every container in the cache", file=sys.stderr)
             return 2
         absent = [m for m in models if not (CACHE / m / "manifest.json").exists()]
@@ -578,11 +578,11 @@ def main() -> int:
     else:
         models = sorted(p.name for p in CACHE.iterdir() if (p / "manifest.json").exists())
         if not models:
-            print(f"the cache {CACHE} holds no container \u2014 a census of nothing is refused", file=sys.stderr)
+            print(f"the cache {CACHE} holds no container - a census of nothing is refused", file=sys.stderr)
             return 2
     modes = [m.strip() for m in a.modes.split(",") if m.strip()]
     if not modes:
-        print(f"--modes {a.modes!r}: no mode \u2014 a census that runs no shadow forms no key", file=sys.stderr)
+        print(f"--modes {a.modes!r}: no mode - a census that runs no shadow forms no key", file=sys.stderr)
         return 2
     for m in modes:
         if m not in MODES:
@@ -636,13 +636,13 @@ def main() -> int:
                 if r["status"] in ("ok", "rebuild", "probe_failed", "rebuild+probe_failed") and not trows:
                     # every shadow ran and none formed a key: not the knowledge that the model forms none
                     r["status"] = "no_keys"
-                    print(f"[census] table {table.name}: {m} \u2014 no key formed by any shadow, its previous rows kept",
+                    print(f"[census] table {table.name}: {m} - no key formed by any shadow, its previous rows kept",
                           flush=True)
                 elif r["status"] in ("ok", "rebuild", "probe_failed", "rebuild+probe_failed"):
                     removed, written = _T.replace_model(table, m, trows)
-                    print(f"[census] table {table.name}: {m} \u2014 {removed} row(s) replaced by {written}", flush=True)
+                    print(f"[census] table {table.name}: {m} - {removed} row(s) replaced by {written}", flush=True)
                 else:
-                    print(f"[census] table {table.name}: {m} \u2014 census {r['status']}, its previous rows kept", flush=True)
+                    print(f"[census] table {table.name}: {m} - census {r['status']}, its previous rows kept", flush=True)
 
     except BaseException as e:
         # an exit through an exception still leaves a readable report that SAYS it was cut, so an
@@ -688,7 +688,7 @@ def main() -> int:
               f"{len(c['to_certify'])} to certify")
     if a.prove:
         p = census["proof"]
-        print(f"[census] proof against {p['reference']}: {'IDENTICAL' if p['identical'] else 'DIFFERS'} \u2014 "
+        print(f"[census] proof against {p['reference']}: {'IDENTICAL' if p['identical'] else 'DIFFERS'} - "
               f"{len(p['missing_from_census'])} missing from the census, {len(p['beyond_reference'])} beyond the reference")
         return 0 if p["identical"] else 1
     return 0 if not census["failed"] else 1

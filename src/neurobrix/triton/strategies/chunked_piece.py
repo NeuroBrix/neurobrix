@@ -210,7 +210,7 @@ class ChunkedPiece:
             raise RuntimeError(
                 f"chunked piece: the plan priced {self._chunk['passes']} pass(es) for "
                 f"{self._chunk['first_op']}..{self._chunk['last_op']}, this graph needs "
-                f"{len(plan.passes)} \u2014 not the stretch the budget was accepted under")
+                f"{len(plan.passes)} - not the stretch the budget was accepted under")
         seg = _layer_partition.Segment(index=int(self._dag["segment_index"]), first_op=plan.first_op,
                       last_op=plan.last_op, op_count=plan.last - plan.first + 1)
         passes = []
@@ -291,7 +291,7 @@ class ChunkedPiece:
         total, rest = divmod(rows, self._unit)
         if rest:
             raise RuntimeError(f"chunked piece: {self._sym} = {rows} is not a whole number of its units of "
-                               f"{self._unit} \u2014 the graph's own views of it in units would not hold either")
+                               f"{self._unit} - the graph's own views of it in units would not hold either")
         count = -(-total // self._slice)
         inner = {t: (lay.inner.evaluate(self._axis.scaled(value)) if lay.inner is not None else None)
                  for t, lay in plan.layouts.items()}

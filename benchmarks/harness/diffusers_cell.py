@@ -112,7 +112,7 @@ def load_pipeline(row: dict):
         elif recipe.get("cpu_offload"):
             pipe.enable_model_cpu_offload()
             offloaded = True
-            fixes.append("enable_model_cpu_offload() (vendor card \u2014 "
+            fixes.append("enable_model_cpu_offload() (vendor card - "
                          "weights exceed one-card residency)")
     if not offloaded:
         pipe = pipe.to("cuda")

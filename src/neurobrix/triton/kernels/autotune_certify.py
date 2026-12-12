@@ -110,7 +110,7 @@ def witnessed_bench(contenders, time_one, witness_ms, spec: Dict[str, Any], labe
         raise WitnessDrift(
             f"{label}: the witness drifted past {tol*100:.0f}% on every one of {attempts} timings of "
             f"{what} ({len(rows)} contenders; drifts {', '.join(f'{d*100:.1f}%' for d in drifts)}): the "
-            f"GPU regime moved while those candidates were being compared. Refused \u2014 not a measurement.")
+            f"GPU regime moved while those candidates were being compared. Refused - not a measurement.")
 
     rows = list(contenders)
     ranked = []                                   # (ratio to the chunk's witness, cfg, dev, ms)
@@ -147,7 +147,7 @@ def keys_file(path: str) -> Dict[str, List[tuple]]:
     lines = ([str(k) for k in json.loads(Path(path).read_text(encoding="utf-8"))] if str(path).endswith(".json")   # the sweep store
              else [l.strip() for l in open(path, encoding="utf-8") if l.strip()])
     if not lines:
-        raise RuntimeError(f"--keys {path}: the file names no key \u2014 nothing would be certified")
+        raise RuntimeError(f"--keys {path}: the file names no key - nothing would be certified")
     for n, line in enumerate(lines, 1):
         qual, sep, key = line.partition("::")
         if not sep or not qual or not key:
@@ -173,7 +173,7 @@ def census(vendor: str, profile: str, memory_class: int, models: Optional[List[s
     path = T.table_path(vendor, profile, memory_class)
     if not path.exists():
         raise RuntimeError(f"there is no census table {path}: the certifier certifies the table and nothing "
-                           f"else \u2014 take the census for {vendor}/{profile} {memory_class} GB first")
+                           f"else - take the census for {vendor}/{profile} {memory_class} GB first")
     out: Dict[str, List[tuple]] = {}
     seen = set()
     want = set(models) if models else None
@@ -781,7 +781,7 @@ def rig_protocol_refusal(allow_off_protocol: bool = False, say=print) -> None:
         be = _current_backend()
         say(f"[certify] this machine declares no measurement protocol for backend "
             f"{be!r} (no {_PROTOCOL_ENV}, no tools/rig_protocol.{be}.json, no "
-            f"~/.neurobrix/rig_protocol.{be}.json) \u2014 the regime is RECORDED in "
+            f"~/.neurobrix/rig_protocol.{be}.json) - the regime is RECORDED in "
             f"every proof but checked against nothing.")
         return
 
@@ -863,7 +863,7 @@ def rig_protocol_refusal(allow_off_protocol: bool = False, say=print) -> None:
 
     raise RuntimeError("\n".join(lines) +
                        f"\n\n  To certify off protocol deliberately, pass "
-                       f"{OFF_PROTOCOL_OPT} \u2014 the run then says so in its own output.")
+                       f"{OFF_PROTOCOL_OPT} - the run then says so in its own output.")
 
 
 _REGIME = _UNREAD
@@ -919,7 +919,7 @@ def _witness_entry_refusal(proto: Dict[str, Any], path: Path, say) -> None:
         raise RuntimeError(
             f"the witness kernel from {path} could not be timed ({exc}). A "
             f"certification whose stability cannot be measured is not a "
-            f"measurement \u2014 the same rule the clock lock enforces, by its own "
+            f"measurement - the same rule the clock lock enforces, by its own "
             f"means on this backend.")
     spec = proto["witness"]
     say(f"[certify] regime WITNESS ({path}): reference {spec.get('kernel','matmul')} "
@@ -1001,7 +1001,7 @@ def shipped_unit_runs(runs: list, shipped: Optional[Dict[str, Any]], what: str) 
     if shipped is None:
         if runs:
             raise RuntimeError(f"{what}: the rule gives this launch to the matrix unit and the shipped certification "
-                               f"names no unit tile \u2014 a re-proof would choose one; not re-proven")
+                               f"names no unit tile - a re-proof would choose one; not re-proven")
         return []
     if not runs:
         raise RuntimeError(f"{what}: the shipped certification names the unit tile {shipped} and the rule gives this "
@@ -1049,7 +1049,7 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
         if tuple(seen) != tuple(key):
             raise UnreachableCensusKey(
                 f"the wrapper computed key {seen!r} for inputs synthesized from {key!r}: the census "
-                f"and the kernel disagree \u2014 nothing certified for this key")
+                f"and the kernel disagree - nothing certified for this key")
         names0 = list(tuner.arg_names)
         out_idx0 = next((i for i, n in enumerate(names0) if n == out_name), None)
         out0 = args[out_idx0] if out_idx0 is not None and out_idx0 < len(args) else None
@@ -1063,7 +1063,7 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
             oracle_k = H.launch_oracle(qual, tuner, kwargs, out0)
             if oracle_k is None:
                 raise RuntimeError(f"{qual} at {key!r}: a second launch of this key inside one "
-                                   f"wrapper call, and no launch oracle covers it \u2014 nothing can "
+                                   f"wrapper call, and no launch oracle covers it - nothing can "
                                    f"vouch for that band; not certified")
             ret, dev_k = H.launch_and_measure(tuner, args, kwargs, state["best_config"], out0, oracle_k)
             state["launches"] = int(state.get("launches", 1)) + 1
@@ -1071,7 +1071,7 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
             if not (dev_k <= state["tolerance"]):
                 raise RuntimeError(f"{qual} at {key!r}: launch {state['launches']} of this key "
                                    f"({oracle_k.describe}) diverges from the fp64 oracle: "
-                                   f"{dev_k:.3g} against {state['tolerance']:g} \u2014 the chosen "
+                                   f"{dev_k:.3g} against {state['tolerance']:g} - the chosen "
                                    f"configuration does not hold on every band; not certified")
             state["deviation"] = max(float(state["deviation"]), float(dev_k))
             return ret
@@ -1495,7 +1495,7 @@ def _after_failed_key(exc, summary, log, note, path, ktext, t0, qual, dtype, tun
     no traceback): its memory given back first (`_release_after_failure`), then said, noted, its size refusal recorded
     when it is one; True when the run must stop (`after_key_failure`)."""
     _release_after_failure(exc)
-    log(f"[certify] {qual} {dtype} {C.describe_key(tuner, key)}: FAILED \u2014 {exc}")
+    log(f"[certify] {qual} {dtype} {C.describe_key(tuner, key)}: FAILED - {exc}")
     note(path, ktext, "failed", t0, f"{type(exc).__name__}: {exc}")
     big = oversize_for_class(exc)
     if big is not None:
@@ -1516,14 +1516,14 @@ def after_key_failure(exc: BaseException, summary: Dict[str, Any], key_text: str
         usable = getattr(exc, "usable", card)
         log(f"[certify] TOO LARGE FOR THIS CLASS at {key_text}: the key's tensors ask "
             f"{asked / 2**30:.1f} GiB of the {usable / 2**30:.1f} GiB a {card / 2**30:.1f} GiB card plans against. "
-            f"No entry is owed \u2014 a run "
+            f"No entry is owed - a run "
             f"of this class never forms this key, because the plan tiles before it. The CENSUS "
             f"recorded a shape this class cannot reach; that is where it is fixed.")
         return False
     summary["failed"] = summary.get("failed", 0) + 1
     if sticky_cuda_error(exc):
         summary["aborted"] = {"key": key_text, "reason": str(exc)[:300]}
-        log(f"[certify] ABORTED at {key_text}: the CUDA context is poisoned ({str(exc)[:160]}) \u2014 "
+        log(f"[certify] ABORTED at {key_text}: the CUDA context is poisoned ({str(exc)[:160]}) - "
             f"every launch after this would fail the same way; nothing after it is a measurement. "
             f"Re-run from this key once the cause is fixed.")
         return True
@@ -1640,7 +1640,7 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
                            f"certification is measured on the profile it names")
     root = Path(out) if out else C.directory()
     hw_id = _bind_hardware_profile()
-    log(f"[certify] hardware profile {hw_id}: has_native_bf16={_policy.has_native_bf16()} \u2014 the wrappers' dtype policy in force")
+    log(f"[certify] hardware profile {hw_id}: has_native_bf16={_policy.has_native_bf16()} - the wrappers' dtype policy in force")
     atc = _tuning.autotune_cache()
     tuners = {qual: t for qual, t in atc._autotuners()}
     # The card this run certifies on, read once: every proof names the class
@@ -1661,12 +1661,12 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
             f"phases before any draw")
     if certifying_class is None:
         raise RuntimeError("the certifying card is not described by the hardware profile in force "
-                           f"(device {certifying_device}): refused \u2014 a proof must say which card's memory it was made on")
+                           f"(device {certifying_device}): refused - a proof must say which card's memory it was made on")
     log(f"[certify] certifying on {certifying_device['name']} ordinal {certifying_device['ordinal']} "
         f"(CUDA_VISIBLE_DEVICES={certifying_device['visible_devices']}), "
         f"{certifying_device['memory_mb']} MB = memory class {certifying_class} GB; entries serve that class only")
     if census_path:
-        raise RuntimeError(f"--census {census_path}: REFUSED \u2014 the certifier certifies the committed census table of "
+        raise RuntimeError(f"--census {census_path}: REFUSED - the certifier certifies the committed census table of "
                            f"the profile and the card's memory class, and nothing else (the owner's method, 2026-09-28)")
     _refuse_unknown_models(vendor, profile, certifying_class, models)
     shapes, reprove_from, ledger, key_source = _key_source(vendor, profile, certifying_class, models, keys_path,
@@ -1753,7 +1753,7 @@ def _refuse_unknown_models(vendor: str, profile: str, certifying_class, models) 
     from neurobrix.kernels import census_table as _T
     unknown = sorted(set(models) - {r.get("model") for r in _T.read(_T.table_path(vendor, profile, certifying_class))})
     if unknown:
-        raise RuntimeError(f"--models {', '.join(unknown)}: no row of the census table names it \u2014 a filter that "
+        raise RuntimeError(f"--models {', '.join(unknown)}: no row of the census table names it - a filter that "
                            f"matched nothing would certify nothing and report success")
 
 
@@ -1882,7 +1882,7 @@ def _count_certified(summary, qual, entry, tuner, key, dtype, tol, t0, log) -> N
     k["certified"] += 1; k["excluded_configs"] += len(entry["excluded"])
     p = entry["proof"]
     log(f"[certify] {qual} {dtype} {C.describe_key(tuner, key)}: {entry['config']['kwargs']} "
-        f"warps={entry['config']['num_warps']} stages={entry['config']['num_stages']} \u2014 deviation {p['deviation']:.2e} "
+        f"warps={entry['config']['num_warps']} stages={entry['config']['num_stages']} - deviation {p['deviation']:.2e} "
         f"(tol {tol:g}), {p['best_ms']:.4f} ms, {p['accepted']}/{p['candidates']} accepted, "
         f"{len(entry['excluded'])} excluded, {time.time() - t0:.1f} s "
         f"(oracle {p['seconds']['oracle']}, runs {p['seconds']['runs']}, bench {p['seconds']['bench']}; "
@@ -1925,7 +1925,7 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
     for qual, keys in shapes.items():
         tuner = tuners.get(qual)
         if tuner is None:
-            log(f"[certify] {qual}: not an autotuner in this engine \u2014 skipped ({len(keys)} shapes)")
+            log(f"[certify] {qual}: not an autotuner in this engine - skipped ({len(keys)} shapes)")
             summary["skipped"] += len(keys)
             continue
         per_dtype: Dict[str, Dict[str, Dict]] = {}
@@ -2001,7 +2001,7 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                 # Known debt, not a break: no run will ever present this key
                 # again. Counted apart so the exit code can still mean something.
                 summary["unreachable"] += 1
-                log(f"[certify] {qual} {dtype} {C.describe_key(tuner, key)}: UNREACHABLE \u2014 {exc}")
+                log(f"[certify] {qual} {dtype} {C.describe_key(tuner, key)}: UNREACHABLE - {exc}")
                 note(path, ktext, "failed", t0, f"unreachable: {exc}")
                 continue
             except Exception as exc:
@@ -2016,7 +2016,7 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                 C.file_certification(entries, ktext, mark_key_source(entry, summary.get("key_source")))   # by its class
             except ValueError as exc:
                 summary["failed"] += 1
-                log(f"[certify] {qual} {dtype} {C.describe_key(tuner, key)}: REFUSED \u2014 {exc}")
+                log(f"[certify] {qual} {dtype} {C.describe_key(tuner, key)}: REFUSED - {exc}")
                 note(path, ktext, "failed", t0, f"refused at filing: {exc}")
                 continue
             writer.add(path, qual, dtype, entries, ktext, entry)

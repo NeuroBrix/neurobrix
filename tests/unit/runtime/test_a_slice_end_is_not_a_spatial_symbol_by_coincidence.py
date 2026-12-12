@@ -108,7 +108,7 @@ def test_the_timestep_slice_keeps_its_own_extent(resolved):
     """The half-split of a sinusoidal embedding does not grow with the image."""
     got = resolved("aten.slice::5")
     assert got == BUILD_LATENT, (
-        f"the embedding half was resolved to {got} \u2014 it followed the image height, "
+        f"the embedding half was resolved to {got} - it followed the image height, "
         "so cat() returns 384 instead of 256 and addmm::0 dies")
 
 

@@ -23,7 +23,7 @@ def conditioning_spec(ctx: Any, loop_comp: str) -> Optional[dict]:
     missing = [k for k in SPEC_KEYS if spec.get(k) is None]
     if missing:
         raise RuntimeError(
-            f"ZERO FALLBACK: {loop_comp}.vace_control_conditioning lacks {', '.join(missing)} \u2014 "
+            f"ZERO FALLBACK: {loop_comp}.vace_control_conditioning lacks {', '.join(missing)} - "
             f"the container must declare its VACE spec, never a model's constants.")
     return spec
 

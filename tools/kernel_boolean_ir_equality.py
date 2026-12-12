@@ -308,7 +308,7 @@ def main() -> int:
             ).stdout
             after_src = _op_path(filename).read_text()
             if before_src == after_src:
-                failures.append(f"{filename}: before and after are the SAME TEXT \u2014 "
+                failures.append(f"{filename}: before and after are the SAME TEXT - "
                                 f"{EDIT_COMMIT} did not touch this file, the spec is wrong")
                 continue
 
@@ -321,13 +321,13 @@ def main() -> int:
                     ir_before = _ttir(mod_before, kernel, signature, constexprs, target)
                     ir_after = _ttir(mod_after, kernel, signature, constexprs, target)
                 except Exception as exc:  # a signature that does not compile is a FAILURE
-                    failures.append(f"{filename}::{kernel} did not compile \u2014 {type(exc).__name__}: {exc}")
+                    failures.append(f"{filename}::{kernel} did not compile - {type(exc).__name__}: {exc}")
                     continue
                 compiled += 1
                 covered_sites.extend(sites)
                 if ir_before != ir_after:
                     failures.append(
-                        f"{filename}::{kernel} \u2014 TTIR DIFFERS before/after. The edit was NOT "
+                        f"{filename}::{kernel} - TTIR DIFFERS before/after. The edit was NOT "
                         f"neutral on this Triton; sites {', '.join(sites)} need a numerical "
                         f"verdict against the oracle before main is measured.")
                 else:
@@ -344,7 +344,7 @@ def main() -> int:
             "mask = col_offset < N & row_mask",
         )
         if "mask = col_offset < N & row_mask" not in botched:
-            failures.append("cell B: could not build the unparenthesised variant \u2014 the line "
+            failures.append("cell B: could not build the unparenthesised variant - the line "
                             "weight_norm.py:43 no longer reads as this cell expects")
         else:
             mod_botched = _load(botched, "_botched_weight_norm", tmp)
@@ -355,7 +355,7 @@ def main() -> int:
                                       "_good_weight_norm", tmp),
                                 spec[0], spec[1], spec[2], target)
             except Exception as exc:
-                failures.append(f"cell B did not compile \u2014 {type(exc).__name__}: {exc}")
+                failures.append(f"cell B did not compile - {type(exc).__name__}: {exc}")
             else:
                 if ir_botched == ir_good:
                     failures.append(
@@ -363,7 +363,7 @@ def main() -> int:
                         "instrument cannot see the precedence trap, so cell A's greens prove "
                         "nothing. Do not report cell A until this is understood.")
                 else:
-                    print("  B  weight_norm.py unparenthesised   TTIR DIFFERS \u2014 the gate bites")
+                    print("  B  weight_norm.py unparenthesised   TTIR DIFFERS - the gate bites")
 
     if args.census:
         _census("after")
@@ -373,7 +373,7 @@ def main() -> int:
     print(f"sites covered    : {len(covered_sites)} / {EXPECTED_SITES} expected")
 
     if compiled != EXPECTED_KERNELS:
-        failures.append(f"only {compiled} of {EXPECTED_KERNELS} kernels compiled \u2014 a green "
+        failures.append(f"only {compiled} of {EXPECTED_KERNELS} kernels compiled - a green "
                         f"verdict here would be a gate that measured nothing")
 
     if failures:

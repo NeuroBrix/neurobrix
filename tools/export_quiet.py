@@ -130,7 +130,7 @@ def throughput_mb_s(path: Path, megabytes: int = PROBE_MB,
         return 0.0, "buffered at offset (timed out)"
     elapsed = time.time() - t0
     return ((megabytes / elapsed) if elapsed > 0 else 0.0), \
-        f"buffered at offset {skip} MiB \u2014 cached-read possible"
+        f"buffered at offset {skip} MiB - cached-read possible"
 
 
 def refuse_busy_export(root, floor: float = FLOOR_MB_S,

@@ -163,7 +163,7 @@ def test_lazy_bind_is_byte_exact_across_a_bucket_boundary() -> None:
 
         assert sha_on == sha_off, (
             f"outputs differ across a bucket boundary: lazy={sha_on[:12]} "
-            f"vs eager={sha_off[:12]} \u2014 the parked-bind path corrupted "
+            f"vs eager={sha_off[:12]} - the parked-bind path corrupted "
             f"the op-by-op fallback")
 
         # ACTIVATION PROOF - what the boundary ACTUALLY exercises.
@@ -186,7 +186,7 @@ def test_lazy_bind_is_byte_exact_across_a_bucket_boundary() -> None:
         # skip/eager transitions corrupted nothing.
         frozen = log_on.count("plan frozen")
         assert frozen >= 2, (
-            f"only {frozen} 'plan frozen' recording(s) in the run \u2014 the "
+            f"only {frozen} 'plan frozen' recording(s) in the run - the "
             f"generation did not cross a bucket boundary, so the "
             f"skip->eager->re-record->skip cycle was never exercised; "
             f"lengthen the prompt or the generation")

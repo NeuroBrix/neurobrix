@@ -27,7 +27,7 @@ def test_an_ordinary_failure_is_counted_and_the_run_goes_on():
 
 
 def test_the_marks_are_the_ones_the_runtime_writes():
-    for text in ("cudaMemcpy failed rc=700 (kind=2, nbytes=4096) \u2014 CUDA errors are STICKY",
+    for text in ("cudaMemcpy failed rc=700 (kind=2, nbytes=4096) - CUDA errors are STICKY",
                  "NeuroBrix launcher: cuLaunchKernel failed (700: an illegal memory access was encountered)",
                  "GPU malloc failed (error 700) for 1024 bytes"):
         assert sticky_cuda_error(RuntimeError(text)), text

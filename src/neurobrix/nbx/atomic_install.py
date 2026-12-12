@@ -310,8 +310,8 @@ def installing(cache_path, *, label: str = "install",
         f"{cache_path.name} is being installed by {{holder}}.\n"
         f"   Two installs into one cache overwrite each other's files and can "
         f"destroy the copy a run on the other machine is reading.\n"
-        f"   Wait for it to finish, or \u2014 only if you know that installer is "
-        f"dead \u2014 remove {lock} by hand."))
+        f"   Wait for it to finish, or - only if you know that installer is "
+        f"dead - remove {lock} by hand."))
 
     staging = staging_path(cache_path)
     shutil.rmtree(staging, ignore_errors=True)   # ours alone: the tag says so

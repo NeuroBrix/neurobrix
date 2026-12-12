@@ -239,24 +239,24 @@ def describe(report: DriftReport) -> str:
         lines.append(f"   engine {s.field}: {[round(v, 5) for v in s.window_b]}")
         if report.origin_class == "discrete":
             fb = report.float_before
-            lines.append("ORIGIN: a DISCRETE decision (an integer tensor: indices, codes or tokens) \u2014 the flip came from a float "
+            lines.append("ORIGIN: a DISCRETE decision (an integer tensor: indices, codes or tokens) - the flip came from a float "
                          "deviation below the bound"
                          + (f", largest before it {fb.component}/{fb.op_uid or fb.tid} ({fb.op_type}) rel_dev={fb.rel_dev:.4f} at op #{fb.index}"
                             if fb else ""))
         elif report.origin_class == "carrier":
             fb = report.float_before
-            lines.append("ORIGIN: a carrier op (view/cast/slice/copy) \u2014 its deviation is its input's"
+            lines.append("ORIGIN: a carrier op (view/cast/slice/copy) - its deviation is its input's"
                          + (f"; largest float deviation before it {fb.component}/{fb.op_uid or fb.tid} ({fb.op_type}) rel_dev={fb.rel_dev:.4f}" if fb else ""))
         if report.origin_class == "scale":
-            lines.append(f"ORIGIN: the values SHRANK here (abs deviation {s.abs_dev:.4g} vs {report.abs_before:.4g} before it) \u2014 "
+            lines.append(f"ORIGIN: the values SHRANK here (abs deviation {s.abs_dev:.4g} vs {report.abs_before:.4g} before it) - "
                          "no new error at this op, the relative bound was crossed by an inherited one; read the largest deviation before it")
         if report.producer_missing:
             lines.append("   the oracle's op just before the origin has NO record on the engine side: the engine fused or "
-                         "skipped it, so the origin shows its producer's deviation \u2014 read the fusion")
+                         "skipped it, so the origin shows its producer's deviation - read the fusion")
         k = report.first_same_dtype
         if k is None:
             lines.append(f"no KERNEL drift site: every over-bound op ({report.policy_sites}) carries different "
-                         f"dtypes on the two sides \u2014 the engines' precision policies, not a kernel")
+                         f"dtypes on the two sides - the engines' precision policies, not a kernel")
         else:
             lines.append(f"KERNEL DRIFT SITE {k.component}/{k.op_uid or k.tid} ({k.op_type}) shape={k.shape} "
                          f"dtype {k.dtype_b} {k.field} rel_dev={k.rel_dev:.4f} at op #{k.index} "

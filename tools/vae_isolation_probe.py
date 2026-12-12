@@ -372,7 +372,7 @@ def main():
 
     if args.capture:
         print("=" * 60)
-        print("PHASE A \u2014 capture sequential VAE inputs")
+        print("PHASE A - capture sequential VAE inputs")
         print("=" * 60)
         rc = _capture_phase(args.model, SEQ_PNG, DUMP_PATH)
         if rc != 0 or not DUMP_PATH.exists():
@@ -382,7 +382,7 @@ def main():
 
     if args.vae_only_decode:
         print("=" * 60)
-        print("PHASE B' \u2014 VAE-only decode of saved latent (triton)")
+        print("PHASE B' - VAE-only decode of saved latent (triton)")
         print("=" * 60)
         if not DUMP_PATH.exists():
             print(f"[FAIL] need {DUMP_PATH} (run --capture first)")
@@ -395,7 +395,7 @@ def main():
 
     print()
     print("=" * 60)
-    print("DISCRIMINANT \u2014 visual R29")
+    print("DISCRIMINANT - visual R29")
     print("=" * 60)
     print(f"  oracle (sequential): {SEQ_PNG}")
     print(f"  triton VAE only:    {TRI_PNG}")

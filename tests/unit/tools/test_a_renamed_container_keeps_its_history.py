@@ -41,7 +41,7 @@ def test_a_rerun_under_the_new_name_supersedes_the_row_under_the_old_one(tmp_pat
     (tmp_path / "judgments.jsonl").write_text(json.dumps(
         {"model": OLD, "mode": "native", "judged": "old", "verdict": "broken", "date": "2026-09-27 23:30 CEST"}) + "\n")
     rows = R.load_rows(tmp_path)
-    assert len(rows) == 1, "one container, one cell \u2014 not a second model beside the old one"
+    assert len(rows) == 1, "one container, one cell - not a second model beside the old one"
     assert rows[0]["model"] == NEW and rows[0]["rc"] == 0
     assert rows[0]["superseded"][0]["recorded_as"] == OLD
     assert "verdict" not in rows[0], "the judgment of the run before the re-run judged the re-run"

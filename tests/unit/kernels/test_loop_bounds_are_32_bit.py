@@ -74,7 +74,7 @@ def test_no_loop_bound_is_a_64_bit_program_id_value():
     for f in _ops_files():
         for first, body in kernel_bodies(f.read_text(encoding="utf-8")):
             for line, args, bad in loop_bounds_from_program_ids(body):
-                hits.append(f"{f.name}:{first + line - 1}: {args} \u2014 {bad}")
+                hits.append(f"{f.name}:{first + line - 1}: {args} - {bad}")
     assert not hits, ("loop bounds derived from a 64-bit program id (the Metal lowering refuses them): narrow the "
                       "bound scalar with .to(tl.int32) where it is defined:\n  " + "\n  ".join(hits))
 

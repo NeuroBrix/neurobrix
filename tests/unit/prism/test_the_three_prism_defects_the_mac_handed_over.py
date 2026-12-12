@@ -78,7 +78,7 @@ def test_zero3_still_reaches_its_own_body_on_a_discrete_card():
     assert _device_is_unified("cuda:0", _profile(False)) is False
     # It gets past the guard; with no components it returns an empty allocation, not None.
     out = _zero3("cuda:0", unified=False)
-    assert out is not None, "the discrete path was refused too \u2014 the guard is too wide"
+    assert out is not None, "the discrete path was refused too - the guard is too wide"
 
 
 def test_the_guard_sits_in_try_zero3_and_not_only_in_the_component_path():
@@ -164,7 +164,7 @@ def test_no_comment_in_the_solver_claims_a_fraction_of_installed_ram():
             offenders.append(f"{n}: {line.strip()[:100]}")
     assert not offenders, (
         "a comment still claims a 0.7 fraction of installed RAM as the host budget, which the "
-        "code does not compute \u2014 it uses _host_budget_mb (the free reading on the ladder):\n  "
+        "code does not compute - it uses _host_budget_mb (the free reading on the ladder):\n  "
         + "\n  ".join(offenders))
 
 

@@ -73,7 +73,7 @@ def resolve(name: str,
         f"Looked in: {looked}."
         + (f" {why}" if why else "")
         + " Declare it in the container's runtime/defaults.json or the family "
-          "config, or pass it with the request \u2014 the engine will not invent a "
+          "config, or pass it with the request - the engine will not invent a "
           "value for it.")
 
 

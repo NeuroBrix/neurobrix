@@ -56,7 +56,7 @@ def pytest_configure(config):
         return
     raise pytest.UsageError(
         "tests/regression refuses to start: NEUROBRIX_PYTHON is not set. The engine "
-        "python the cells spawn is named, never guessed from VIRTUAL_ENV \u2014 export it: "
+        "python the cells spawn is named, never guessed from VIRTUAL_ENV - export it: "
         "NEUROBRIX_PYTHON=/path/to/venv/bin/python pytest tests/regression/ ..."
     )
 
@@ -174,8 +174,8 @@ KNOWN_FAILURES: List[Tuple[str, str | None, str]] = [
     # granite-speech reach the new handler but hit pre-existing
     # triton kernel-op gaps (NOT the flow port) - xfail kept,
     # residual blockers named for follow-up.
-    ("canary-qwen-2.5b",       "triton", "P-TRITON-NBXTENSOR-REPEAT-MISSING \u2014 flow ported; encoder aten::repeat → Tensor has no .repeat (dispatch.py:161 _meta_repeat)"),
-    ("granite-speech-3.3-8b",  "triton", "P-TRITON-SAFE-SOFTMAX-MISSING \u2014 flow ported; encoder triton compile aborts on missing op aten::_safe_softmax (sequence.py:1526) + prior CFormer projector note"),
+    ("canary-qwen-2.5b",       "triton", "P-TRITON-NBXTENSOR-REPEAT-MISSING - flow ported; encoder aten::repeat → Tensor has no .repeat (dispatch.py:161 _meta_repeat)"),
+    ("granite-speech-3.3-8b",  "triton", "P-TRITON-SAFE-SOFTMAX-MISSING - flow ported; encoder triton compile aborts on missing op aten::_safe_softmax (sequence.py:1526) + prior CFormer projector note"),
 
     # ------------------------------------------------------------------
     # TTS models that work in --native but need reference-voice plumbing
@@ -210,8 +210,8 @@ KNOWN_FAILURES: List[Tuple[str, str | None, str]] = [
     # docs/follow-ups/ (Dette F P-VERDICTS-HYGIENE). Listed here so a
     # clean run does not report them as FAILED.
     # ------------------------------------------------------------------
-    ("Flex.1-alpha",                   "triton", "P-FLEX1-VAE-FP32-GATE \u2014 Flex.1-alpha VAE does not satisfy the Ch8 conv-dominance auto-fp32 gate; triton path was already failing pre-Ch8. Diagnose VAE structure vs gate thresholds."),
-    ("SANA-Video_2B_720p",             None,     "P-PRISM-VIDEO-5D-UNPACK \u2014 `too many values to unpack (expected 4)` in the Prism video allocator (reproduces with NBX_DISABLE_AUTO_FP32=1, i.e. not the Ch8 auto-fp32). 5D [B,C,T,H,W] tensors hit a hardcoded 4-tuple unpack."),
+    ("Flex.1-alpha",                   "triton", "P-FLEX1-VAE-FP32-GATE - Flex.1-alpha VAE does not satisfy the Ch8 conv-dominance auto-fp32 gate; triton path was already failing pre-Ch8. Diagnose VAE structure vs gate thresholds."),
+    ("SANA-Video_2B_720p",             None,     "P-PRISM-VIDEO-5D-UNPACK - `too many values to unpack (expected 4)` in the Prism video allocator (reproduces with NBX_DISABLE_AUTO_FP32=1, i.e. not the Ch8 auto-fp32). 5D [B,C,T,H,W] tensors hit a hardcoded 4-tuple unpack."),
 
     # ------------------------------------------------------------------
     # Sana 4Kpx - standing INDETERMINATE per project memory
@@ -233,7 +233,7 @@ KNOWN_FAILURES: List[Tuple[str, str | None, str]] = [
     # `project_sana_4kpx_triton_indeterminate_2026_05.md` (SIGTERM at
     # >3h budget). Triton-only xfail keeps the harness honest about
     # which mode is unblocked vs which is open debt.
-    ("Sana_1600M_4Kpx_BF16", "triton", "P-SANA-4KPX-TRITON \u2014 `project_sana_4kpx_triton_indeterminate_2026_05.md`: triton path SIGTERMs at >3h budget. Compiled path is green (P-SANA-4KPX-RUNTIME closed 2026-05-13)."),
+    ("Sana_1600M_4Kpx_BF16", "triton", "P-SANA-4KPX-TRITON - `project_sana_4kpx_triton_indeterminate_2026_05.md`: triton path SIGTERMs at >3h budget. Compiled path is green (P-SANA-4KPX-RUNTIME closed 2026-05-13)."),
 ]
 
 
@@ -252,7 +252,7 @@ TARGET_MATRIX_NOT_BUILT: List[Tuple[str, str, str]] = [
     ("gemma-4-26B-A4B-it", "llm",
      "Gemma sub-family: snapshot present, not built (no graphs, no .nbx)."),
     ("gemma-4-E4B-it", "llm",
-     "Gemma sub-family: BUILT (graphs in .cache/graphs) but never built/installed \u2014 build + install to turn this into a real cell."),
+     "Gemma sub-family: BUILT (graphs in .cache/graphs) but never built/installed - build + install to turn this into a real cell."),
     #
     # FRESHNESS PASS 2026-08-19: the video family and the VLM family were
     # opened and closed since this list was written - Allegro,

@@ -181,7 +181,7 @@ class KVCacheAttentionWrapper:
         """The state engine's paged cache (step 2) over the plan's cache: its page size is derived by the factory from
         the vendor file and carried by the config. A config without one is refused by name."""
         if not self.config.page_tokens:
-            raise RuntimeError("ZERO FALLBACK: the KV cache config carries no page size \u2014 the factory derives it "
+            raise RuntimeError("ZERO FALLBACK: the KV cache config carries no page size - the factory derives it "
                                "(core/state/price.paged_cache_params) from the executing card's vendor file")
         from neurobrix.pytorch.core.runtime.graph.paged_kv_cache import PagedKVCache
         return PagedKVCache(self.config, self.config.page_tokens, self.config.async_release)

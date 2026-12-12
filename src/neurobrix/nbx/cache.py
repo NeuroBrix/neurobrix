@@ -432,7 +432,7 @@ def refuse_misnamed(cache_path, manifest: dict) -> None:
         raise RuntimeError(
             f"NeuroBrix refuses the container at {cache_path}: its directory is named "
             f"{actual!r} but its manifest declares model_name {declared!r}. A container carries "
-            f"its model's name \u2014 the Hugging Face repository's \u2014 and one repository under two "
+            f"its model's name - the Hugging Face repository's - and one repository under two "
             f"names is a duplicate, not two models. Rename the directory to {declared!r}, or "
             f"remove it if {declared!r} already exists (`neurobrix remove {actual}`).")
 

@@ -173,7 +173,7 @@ def _checked(path: Path, said_by: str) -> Path:
         raise PathNotConfigured(
             f"{said_by} says {path}, which does not exist. If that is a mount, "
             f"it is not mounted. Refusing rather than falling back to "
-            f"~/.neurobrix \u2014 a fallback here re-extracts every model onto the "
+            f"~/.neurobrix - a fallback here re-extracts every model onto the "
             f"local disk and calls it normal.")
     if not path.is_dir():
         if path.is_symlink():

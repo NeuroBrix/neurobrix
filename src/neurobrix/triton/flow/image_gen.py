@@ -67,7 +67,7 @@ class ImageGenLeg(FlowLeg):
         if not asset.exists():
             raise RuntimeError(
                 "ZERO FALLBACK: runtime/image_gen_constants.safetensors "
-                "absent from the container \u2014 rebuild with the image_gen "
+                "absent from the container - rebuild with the image_gen "
                 "contract (query-token constants).")
         out: Dict[str, np.ndarray] = {}
         with safe_open(str(asset), framework="np", device="cpu") as f:
@@ -115,7 +115,7 @@ class ImageGenLeg(FlowLeg):
             _seed_v = self.ctx.pkg.defaults.get("seed")
         if _seed_v is None:
             raise RuntimeError(
-                "ZERO FALLBACK: no RNG seed \u2014 the build must emit "
+                "ZERO FALLBACK: no RNG seed - the build must emit "
                 "generation.seed into defaults.json; re-import a current "
                 "build or pass --set global.seed.")
         seed = int(_seed_v)

@@ -144,7 +144,7 @@ def test_a_cross_device_transfer_is_byte_identical_either_way():
     staged, direct = move(False), move(True)
     assert staged.tobytes() == expected.tobytes()
     assert direct.tobytes() == staged.tobytes(), (
-        "enabling peer access changed the transferred bytes \u2014 it must only "
+        "enabling peer access changed the transferred bytes - it must only "
         "change the route")
 
 
@@ -197,5 +197,5 @@ def test_the_engine_creates_no_timing_events_for_ordering():
             if re.search(r"create_event\(\s*\)", line):
                 offenders.append(f"{path.relative_to(root)}:{number}")
     assert not offenders, (
-        "create_event() with default timing, used for ordering only \u2014 pass "
+        "create_event() with default timing, used for ordering only - pass "
         "timing=False (9.5 us -> 1.6 us per record):\n  " + "\n  ".join(offenders))

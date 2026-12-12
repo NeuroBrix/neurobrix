@@ -162,14 +162,14 @@ def scan(roots: list, verbose: bool) -> int:
     for kind in ("DETECTS ONLY", "UNCLEAR", "DELEGATES"):
         if not findings[kind]:
             continue
-        print(f"### {kind} \u2014 read each one; the name says it decides a capability")
+        print(f"### {kind} - read each one; the name says it decides a capability")
         for rel, line, name, names in findings[kind]:
             print(f"  {rel}:{line}  {name}()")
             print(f"      calls: {', '.join(names) or '(none)'}")
         print()
     if verbose:
         for rel, line, name, names in findings["EXECUTES"]:
-            print(f"  ok  {rel}:{line} {name}() \u2014 {', '.join(names[:4])}")
+            print(f"  ok  {rel}:{line} {name}() - {', '.join(names[:4])}")
     return len(findings["DETECTS ONLY"])
 
 

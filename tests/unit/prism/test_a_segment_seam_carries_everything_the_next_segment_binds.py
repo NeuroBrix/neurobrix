@@ -102,7 +102,7 @@ def seg1():
 
 def _alias(seg):
     a = [t for t in seg["input_tensor_ids"] if t.startswith("input::")]
-    assert a, "the segment received nothing across the seam \u2014 the fixture is vacuous"
+    assert a, "the segment received nothing across the seam - the fixture is vacuous"
     return a[0]
 
 

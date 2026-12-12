@@ -275,7 +275,7 @@ def cpu_lacks_half_kernel(op_name: str) -> bool:
         probe()
         lacks = False
         _log.debug(f"[dtype] {op_name}: this torch ({torch.__version__}) HAS a CPU half "
-                   f"kernel \u2014 the fp32 wrapper is not applied")
+                   f"kernel - the fp32 wrapper is not applied")
     except (RuntimeError, NotImplementedError):
         lacks = True
     except Exception:

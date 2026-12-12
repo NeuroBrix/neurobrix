@@ -41,7 +41,7 @@ def main() -> int:
     off_dir = REPO / "benchmarks" / "results" / args.off
     on_dir = REPO / "benchmarks" / "results" / args.on
 
-    print(f"# fusion_vertical paired delta \u2014 OFF={args.off} ON={args.on}")
+    print(f"# fusion_vertical paired delta - OFF={args.off} ON={args.on}")
     print(f"| cell | metric | OFF | ON | delta |")
     print(f"|---|---|---|---|---|")
     rows_seen = 0
@@ -58,7 +58,7 @@ def main() -> int:
             continue
         if don.get("status") != "ok" or doff.get("status") != "ok":
             print(f"| {on_path.stem} | status | {doff.get('status')} "
-                  f"| {don.get('status')} | \u2014 |")
+                  f"| {don.get('status')} | - |")
             continue
         mon = _cell_metrics(don.get("result", don))
         moff = _cell_metrics(doff.get("result", doff))

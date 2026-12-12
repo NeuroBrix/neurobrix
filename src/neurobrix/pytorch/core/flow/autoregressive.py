@@ -1329,7 +1329,7 @@ class AutoregressiveHandler(FlowHandler):
                 input_ids = input_ids.unsqueeze(0)
             if input_ids.numel() == 0:
                 raise RuntimeError(
-                    "ZERO FALLBACK: 'global.input_token_ids' is empty \u2014 "
+                    "ZERO FALLBACK: 'global.input_token_ids' is empty - "
                     "a zero-length prefill is never valid.")
             return input_ids
 

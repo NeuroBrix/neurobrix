@@ -82,7 +82,7 @@ from benchmarks.vendor_snapshot import FASTER_WHISPER_LOCAL, snapshots_root  # n
 #: The --help note on where the vendor arms read their models (the module docstring says why).
 VENDOR_MODELS_HELP = ("vendor models: the fwhisper and transformers arms read FW_MODEL / TF_MODEL from the snapshots "
                       "root ($NEUROBRIX_HF_SNAPSHOTS, else paths.snapshots in src/neurobrix/config/system.yml), local "
-                      "files only \u2014 never from or into the Hugging Face hub cache")
+                      "files only - never from or into the Hugging Face hub cache")
 
 
 def clip_seconds(path: str) -> float:
@@ -151,7 +151,7 @@ def _locked(args, fn):
         r = fn()
     if watch.violations:
         raise SystemExit(
-            f"REFUSED: clock lock broke during a rep \u2014 sampled "
+            f"REFUSED: clock lock broke during a rep - sampled "
             f"{watch.violations[:5]} against the {args.lock_clock} MHz lock")
     return r
 
@@ -379,7 +379,7 @@ def main() -> int:
     ap.add_argument("--hardware", default="v100-32g")
     ap.add_argument("--temperature", default="0",
                     help="nbx arms only; 0 = greedy (the S2 determinism "
-                         "contract \u2014 audio_llm paths REFUSE the vendor "
+                         "contract - audio_llm paths REFUSE the vendor "
                          "top_k/top_p defaults by capability gate)")
     ap.add_argument("--reps", type=int, default=5)
     ap.add_argument("--expect", default=None,
@@ -391,7 +391,7 @@ def main() -> int:
                          "transcript must CONTAIN this normalized word "
                          "sequence. For clips whose full canonical text is "
                          "ambiguous (scribe variance: schoolrooms vs "
-                         "school rooms) \u2014 the historical audio-closure "
+                         "school rooms) - the historical audio-closure "
                          "phrase gate, hardened word-wise.")
     ap.add_argument("--arm", nargs=2, action="append", required=True,
                     metavar=("NAME", "ENV"),
@@ -440,7 +440,7 @@ def main() -> int:
                     args, env, f"{name}_{rep}", outdir)
                 if res.get("rc") == 124:
                     dead_arms.add(name)
-                    print(f"  ARM {name} TIMED OUT \u2014 recorded, skipped "
+                    print(f"  ARM {name} TIMED OUT - recorded, skipped "
                           f"for the rest of the campaign", flush=True)
                 res["rtfx"] = (round(clip_s / res["transcribe_s"], 3)
                                if res.get("transcribe_s") else None)
@@ -522,7 +522,7 @@ def main() -> int:
     (outdir / "report.json").write_text(json.dumps(report, indent=1))
     print(f"\nreport -> {outdir}/report.json")
     if gate_fail:
-        print("ACCURACY GATE: FAIL \u2014 at least one rep's words differ "
+        print("ACCURACY GATE: FAIL - at least one rep's words differ "
               "from the expected text. The campaign is RED.")
         return 1
     return 0

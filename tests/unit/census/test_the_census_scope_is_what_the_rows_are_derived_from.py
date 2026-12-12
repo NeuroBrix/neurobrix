@@ -184,5 +184,5 @@ def test_only_moved_keeps_what_did_not_move_and_derives_a_moved_plan(tmp_path):
     rec["jobs"][jid] = "0" * 16
     rec_path.write_text(json.dumps(rec, sort_keys=True) + "\n")
     out = _table(tmp_path, "--only-moved")
-    assert f"[derived scope] {MODEL}: derived again \u2014 plan {jid.rsplit('|', 1)[0]} moved" in out, out[-2000:]
+    assert f"[derived scope] {MODEL}: derived again - plan {jid.rsplit('|', 1)[0]} moved" in out, out[-2000:]
     assert "row(s) written" in out

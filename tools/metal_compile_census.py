@@ -523,7 +523,7 @@ def write_report(records, import_failures, meta, out_dir: Path):
     md_path = out_dir / f"metal_compile_census_{stamp}.md"
     with open(md_path, "w") as fh:
         w = fh.write
-        w(f"# Metal compile census \u2014 {stamp}\n\n")
+        w(f"# Metal compile census - {stamp}\n\n")
         w(f"**{meta['machine']}**, macOS {meta['macos']}, "
           f"triton {meta['triton_version']}, "
           f"Metal backend {meta['metal_backend']} ({meta['metal_backend_version']}), "
@@ -532,7 +532,7 @@ def write_report(records, import_failures, meta, out_dir: Path):
         w(f"Pipeline run through stage **`{meta['through']}`** "
           f"of `{' -> '.join(_STAGE_ORDER)}`. "
           f"Compile only; no kernel was executed.\n\n")
-        w(f"Scope: `src/neurobrix/kernels/ops/` \u2014 "
+        w(f"Scope: `src/neurobrix/kernels/ops/` - "
           f"{meta['kernels_found']} `@triton.jit` objects discovered across "
           f"{meta['modules_with_kernels']} modules "
           f"({meta['py_files_scanned']} .py files scanned).\n\n")
@@ -540,9 +540,9 @@ def write_report(records, import_failures, meta, out_dir: Path):
         w("## Result\n\n")
         w("| outcome | kernels |\n|---|---:|\n")
         w(f"| compiled through `{meta['through']}` | **{len(compiled)}** |\n")
-        w(f"| refused \u2014 at tile sizes the **engine itself** uses "
+        w(f"| refused - at tile sizes the **engine itself** uses "
           f"| **{len(refused_engine)}** |\n")
-        w(f"| refused \u2014 at tile sizes the **census invented** "
+        w(f"| refused - at tile sizes the **census invented** "
           f"| {len(refused_invented)} |\n")
         w(f"| `@triton.jit` device helpers, not launchable kernels "
           f"| {len(device_fns)} |\n")
@@ -552,7 +552,7 @@ def write_report(records, import_failures, meta, out_dir: Path):
         w("The two refusal rows are kept apart deliberately. A kernel that "
           "the backend refuses at a tile the engine actually launches is a "
           "gap in our path. A kernel refused at a tile this census invented "
-          "is a true statement about that tile and nothing more \u2014 the "
+          "is a true statement about that tile and nothing more - the "
           "engine's own tile comes from `@triton.heuristics` evaluated on "
           "runtime shapes, which a compile-only census cannot evaluate. "
           "Every refusal below prints the exact `tl.constexpr` values that "
@@ -569,13 +569,13 @@ def write_report(records, import_failures, meta, out_dir: Path):
             w("\n## Every refusal, by kernel\n\n")
             for cat, rows in sorted(by_category.items(),
                                     key=lambda kv: -len(kv[1])):
-                w(f"### `{cat}` \u2014 {len(rows)} kernel(s)\n\n")
+                w(f"### `{cat}` - {len(rows)} kernel(s)\n\n")
                 for r in sorted(rows, key=lambda x: (x["module"], x["kernel"])):
                     origin = ("engine-sourced tile" if _engine_sourced(r)
                               else "census-invented tile")
-                    w(f"**`{r['module']}::{r['kernel']}`** \u2014 "
+                    w(f"**`{r['module']}::{r['kernel']}`** - "
                       f"failed at stage `{r['stage']}` "
-                      f"(`{r.get('exception', '?')}`) \u2014 {origin}\n\n")
+                      f"(`{r.get('exception', '?')}`) - {origin}\n\n")
                     cx = r.get("constexprs") or {}
                     prov = r.get("constexpr_provenance") or {}
                     if cx:
@@ -585,7 +585,7 @@ def write_report(records, import_failures, meta, out_dir: Path):
                     w("```\n" + r["reason"].strip() + "\n```\n\n")
 
         if device_fns:
-            w("## `@triton.jit` device helpers \u2014 outside the census\n\n")
+            w("## `@triton.jit` device helpers - outside the census\n\n")
             w("These carry the decorator but are not kernels: they take a "
               "value and return one, are inlined into the kernels that call "
               "them, and are never launched. Compiling one as a kernel is "
@@ -597,7 +597,7 @@ def write_report(records, import_failures, meta, out_dir: Path):
             w("\n")
 
         if harness:
-            w("## Not censused \u2014 the harness, not the backend\n\n")
+            w("## Not censused - the harness, not the backend\n\n")
             w("These kernels were rejected by Triton's own frontend before "
               "any Metal stage ran, because this tool had to invent a "
               "signature or a `tl.constexpr` value and the kernel rejected "
@@ -637,8 +637,8 @@ def write_report(records, import_failures, meta, out_dir: Path):
         for k, v in sorted(cx_counts.items(), key=lambda kv: -kv[1]):
             w(f"| `{k}` | {v} |\n")
         w("\n**Runtime parameter types.** `annotation` is the kernel's own; "
-          "`source` means pointer-ness was read from the kernel's AST \u2014 the "
-          "parameter appears inside a `tl.load` / `tl.store` address \u2014 which "
+          "`source` means pointer-ness was read from the kernel's AST - the "
+          "parameter appears inside a `tl.load` / `tl.store` address - which "
           "is how 56 kernels stopped being harness noise; `heuristic` is the "
           "name test or the i32/fp32 fallback.\n\n")
         w("| source | parameters |\n|---|---:|\n")
@@ -664,7 +664,7 @@ def resolve_target():
     probe imports torch."""
     try:
         from nbxtensor.backend.metal_backend import metal_target, selected_metal_backend
-        return metal_target(), f"nbxtensor metal_target() \u2014 backend in force: {selected_metal_backend()}"
+        return metal_target(), f"nbxtensor metal_target() - backend in force: {selected_metal_backend()}"
     except Exception as exc:  # noqa: BLE001 - no Metal device or no backend: said, not guessed around
         print(f"REFUSING: no Metal target on this machine: {type(exc).__name__}: {exc}", file=sys.stderr)
         return None, "unresolved"

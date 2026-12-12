@@ -18,7 +18,7 @@ ap.add_argument("--out", required=True)
 ap.add_argument("--merge", default=None)
 ap.add_argument("--matrix-judgments", nargs="*", default=[],
                 help="judgments.jsonl files written beside gate rows (regression_matrix.py judge): each judgment is the "
-                     "verdict of its cell's artefact \u2014 the latest row of that model and mode in the same directory at or "
+                     "verdict of its cell's artefact - the latest row of that model and mode in the same directory at or "
                      "before the judgment's date")
 a = ap.parse_args()
 verdict = {}

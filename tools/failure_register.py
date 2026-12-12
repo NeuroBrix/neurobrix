@@ -103,16 +103,16 @@ def main() -> int:
 
     print(f"failing now: {len(seen)}    known: {len(known)}")
     if new:
-        print(f"\nNEW ({len(new)}) \u2014 not in the register:")
+        print(f"\nNEW ({len(new)}) - not in the register:")
         for n in new:
             print(f"  + {n}")
     if fixed:
-        print(f"\nFIXED ({len(fixed)}) \u2014 in the register, no longer failing:")
+        print(f"\nFIXED ({len(fixed)}) - in the register, no longer failing:")
         for n in fixed:
             print(f"  - {n}")
         print("  run --update once these are believed repaired")
     if unrun:
-        print(f"\nUNRUN ({len(unrun)}) \u2014 known, but no log covered them:")
+        print(f"\nUNRUN ({len(unrun)}) - known, but no log covered them:")
         for n in unrun:
             print(f"  ? {n}")
         print("  not counted as repairs")

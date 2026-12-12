@@ -66,13 +66,13 @@ def test_the_triton_branch_imports_no_metal_or_native_binding():
 
 def test_no_new_private_name_of_the_library_is_reached():
     new = sorted(private_sites() - PRIVATE_SITES)
-    assert not new, ("the engine reaches a PRIVATE name of nbxtensor \u2014 give the library the public API it lacks "
+    assert not new, ("the engine reaches a PRIVATE name of nbxtensor - give the library the public API it lacks "
                      "(README, API.md) and call that:\n  " + "\n  ".join(f"{f}: {n}" for f, n in new))
 
 
 def test_the_list_of_private_sites_only_shrinks():
     gone = sorted(PRIVATE_SITES - private_sites())
-    assert not gone, "these sites now call public API \u2014 delete them from PRIVATE_SITES:\n  " + "\n  ".join(map(str, gone))
+    assert not gone, "these sites now call public API - delete them from PRIVATE_SITES:\n  " + "\n  ".join(map(str, gone))
 
 
 def test_the_guard_sees_what_it_refuses(tmp_path):

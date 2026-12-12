@@ -66,7 +66,7 @@ def migrate_directory(directory: Path, dry: bool) -> int:
                         continue
                     ntext = C.key_repr(new)
                     if ntext in entries:
-                        raise SystemExit(f"{path}: {ntext} already exists beside {ktext} \u2014 refused, nothing written")
+                        raise SystemExit(f"{path}: {ntext} already exists beside {ktext} - refused, nothing written")
                     _rekey_proof(entry, new)
                     entries[ntext] = entries.pop(ktext)
                     moved += 1

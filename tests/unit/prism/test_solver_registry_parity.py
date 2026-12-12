@@ -57,7 +57,7 @@ def _solver_strategy_names() -> set[str]:
 def test_the_solver_declares_strategies_at_all():
     """If the parse breaks, every other test here passes vacuously."""
     found = _solver_strategy_names()
-    assert len(found) >= 8, f"parsed only {sorted(found)} \u2014 the extractor is broken"
+    assert len(found) >= 8, f"parsed only {sorted(found)} - the extractor is broken"
     assert "single_gpu" in found and "cpu_streaming" in found
 
 
@@ -158,7 +158,7 @@ def test_the_solver_writes_component_strategies_at_all():
     """If the extractor breaks, the two component cells below pass vacuously."""
     found = _solver_component_strategy_names()
     assert {"single_gpu", "zero3", "expert_store", "block_scatter", "pipeline_parallel",
-            "weight_sharding"} <= found, f"parsed only {sorted(found)} \u2014 the extractor is broken"
+            "weight_sharding"} <= found, f"parsed only {sorted(found)} - the extractor is broken"
 
 
 @pytest.mark.parametrize("name", sorted(_solver_component_strategy_names()))

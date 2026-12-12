@@ -78,7 +78,7 @@ def test_no_literal_default_for_a_runtime_dimension():
     assert not offenders, (
         "a literal default for a runtime dimension or parameter is back:\n  "
         + "\n  ".join(offenders)
-        + "\n\nUse core.runtime_values.resolve \u2014 request, then container, then "
+        + "\n\nUse core.runtime_values.resolve - request, then container, then "
           "family config, then a refusal naming what was missing.")
 
 

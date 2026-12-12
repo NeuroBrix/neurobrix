@@ -60,7 +60,7 @@ def neurobrix_names() -> set:
 
 def test_no_new_neurobrix_name_enters_the_public_api():
     new = sorted(neurobrix_names() - OFFENDERS)
-    assert not new, ("a NeuroBrix name entered nbxtensor's public API \u2014 make it generic (a measured fact, an optional "
+    assert not new, ("a NeuroBrix name entered nbxtensor's public API - make it generic (a measured fact, an optional "
                      "setting) or keep it in the engine (API.md section 11):\n  " + "\n  ".join(new))
 
 

@@ -82,7 +82,7 @@ def container_topology(model: str) -> dict:
     from neurobrix.core.paths import cache_dir
     path = cache_dir() / model / "topology.json"
     if not path.exists():
-        raise FileNotFoundError(f"{model}: no container at {path.parent} \u2014 a request is derived from the "
+        raise FileNotFoundError(f"{model}: no container at {path.parent} - a request is derived from the "
                                 f"container the run will read")
     return json.loads(path.read_text())
 
@@ -104,7 +104,7 @@ def model_confirmation(family: str, topology: dict) -> dict:
     unknown = sorted(set(values) - set(fam))
     if unknown:
         raise ValueError(f"the container's _global.confirmation names {unknown}: the {family} family's "
-                         f"confirmation section knows {sorted(fam)} (config/families/{family}.yml) \u2014 a "
+                         f"confirmation section knows {sorted(fam)} (config/families/{family}.yml) - a "
                          f"request value is named there first")
     return {**fam, **values}
 
@@ -146,7 +146,7 @@ def gate_request(model: str, family: Optional[str] = None) -> list:
     size = (values.get("height"), values.get("width"))
     if any(v is not None for v in size):
         if not all(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in size):
-            raise ValueError(f"{model}: the container's gate states height {size[0]!r} and width {size[1]!r} \u2014 a "
+            raise ValueError(f"{model}: the container's gate states height {size[0]!r} and width {size[1]!r} - a "
                              "gate size names both, as positive integers")
         req = _with_flags(req, {"height": size[0], "width": size[1]})
     return req
@@ -232,7 +232,7 @@ def derived_request(model: str, family: Optional[str] = None) -> list:
         # mochi-1-preview at 480x848 (2026-10-13) - so it replaces the off-build size; its frame
         # count (or step count) is what keeps the request away from the build. Half a size is refused.
         if not all(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in own):
-            raise ValueError(f"{model}: the container's confirmation states height {own[0]!r} and width {own[1]!r} \u2014 "
+            raise ValueError(f"{model}: the container's confirmation states height {own[0]!r} and width {own[1]!r} - "
                              "a judging size names both, as positive integers")
         return req + ["--height", str(own[0]), "--width", str(own[1])]
     size = off_build_size(model, family)

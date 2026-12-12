@@ -239,7 +239,7 @@ def main() -> int:
     logs = a.logs or sorted(set(glob.glob(str(_atelier.root("campaigns") / "**" / "scheduler*.log"),
                                           recursive=True)))
     if not logs:
-        print("no scheduler log found \u2014 nothing to audit", file=sys.stderr)
+        print("no scheduler log found - nothing to audit", file=sys.stderr)
         return 1
 
     rows = []
@@ -260,7 +260,7 @@ def main() -> int:
                 print(f"      beside: {str(n['label'])[:64]}  cards {n['gpu']}")
             if len(r["neighbours"]) > 3:
                 print(f"      ... and {len(r['neighbours'])-3} more")
-        print(f"\n  recorder: {len(fr)} timed run(s) \u2014 "
+        print(f"\n  recorder: {len(fr)} timed run(s) - "
               f"{len([r for r in fr if r['verdict']=='CLEAN'])} clean, "
               f"{len(dirty_fr)} measured beside a neighbour, "
               f"{len(nomeas)} produced no measurement\n")
@@ -274,7 +274,7 @@ def main() -> int:
         print(f"      window {r['window']}{dur} on card {r['card']}"
               f"  ·  {Path(r['log']).name}")
         for n in r["neighbours"]:
-            whole = " \u2014 covers the WHOLE row" if n["covers_whole_row"] else ""
+            whole = " - covers the WHOLE row" if n["covers_whole_row"] else ""
             print(f"      beside: {n['name']} on card(s) {n['cards']}, "
                   f"{n['started']}-{n['ended']}, overlap {n['overlap_s']}s{whole}")
 

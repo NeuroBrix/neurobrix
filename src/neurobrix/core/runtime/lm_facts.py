@@ -33,7 +33,7 @@ def lm_config_of(defaults: Optional[Mapping[str, Any]], topology: Optional[Mappi
         if kv is None:
             raise RuntimeError(
                 f"ZERO FALLBACK: the decoder '{lm_name}' has no lm_config, its extracted values lack "
-                f"{', '.join(missing)} and the container declares no KV state for it \u2014 its decode cache cannot "
+                f"{', '.join(missing)} and the container declares no KV state for it - its decode cache cannot "
                 f"be sized; the build must record them.")
         return {
             "num_layers": int(kv["layers"]),
@@ -143,7 +143,7 @@ def decode_sequences(topology: Mapping[str, Any], defaults: Mapping[str, Any],
         from neurobrix.core.guidance_cascade import guidance_cascade
         if family is None:
             raise RuntimeError("ZERO FALLBACK: a tts_llm decode counts its sequences through the CFG cascade, "
-                               "which needs the container's family (manifest) \u2014 none was given.")
+                               "which needs the container's family (manifest) - none was given.")
         scale, threshold = guidance_cascade(family, topology, defaults, resolved)
         return 2 if scale is not None and scale > threshold else 1
     if kind == "autoregressive_generation" and \
@@ -153,7 +153,7 @@ def decode_sequences(topology: Mapping[str, Any], defaults: Mapping[str, Any],
         cli = (resolved or {}).get("global.guidance_scale")
         scale = float(cli) if cli is not None else defaults.get("cfg_scale")
         if scale is None:
-            raise RuntimeError("ZERO FALLBACK: 'cfg_scale' missing from defaults.json \u2014 "
+            raise RuntimeError("ZERO FALLBACK: 'cfg_scale' missing from defaults.json - "
                                "next_token_diffusion refuses to invent a value.")
         return 2 if float(scale) != 1.0 else 1
     return 1
@@ -194,7 +194,7 @@ def decoder_cache_from_plan(kv_plan, facts: Mapping[str, Any], max_tokens: int, 
         raise RuntimeError(
             f"ZERO FALLBACK: the plan carries no KV cache for the decoder '{decoder}'. Prism prices the "
             f"cache of every decoding flow (core/runtime/lm_facts.decode_lm_component, the encoder-decoder "
-            f"stage included); a plan without one did not see this flow \u2014 re-plan, never size it here.")
+            f"stage included); a plan without one did not see this flow - re-plan, never size it here.")
     # The plan's cache keeps the KEY-VALUE heads the build declared (unexpanded); the graph may hand the op
     # its keys grouped (the same count) or already expanded to the query heads (a multiple: the wrappers
     # un-expand by that ratio) - GLM-4.1V's 2 key-value heads under 32 query heads, 2026-10-18.
@@ -206,10 +206,10 @@ def decoder_cache_from_plan(kv_plan, facts: Mapping[str, Any], max_tokens: int, 
         raise RuntimeError(
             f"ZERO FALLBACK: the plan's KV cache for '{decoder}' is {got[0]} layers, {kv_heads} key-value heads, "
             f"k/v head dims {got[1]}/{got[2]}, and the decoder graph's self-attention is {want[0]} layers, "
-            f"{at_op} heads at the op ({q_heads} query heads), head dims {want[1]}/{want[2]} \u2014 the plan priced "
+            f"{at_op} heads at the op ({q_heads} query heads), head dims {want[1]}/{want[2]} - the plan priced "
             f"another decoder.")
     if int(kv_plan.max_cache_len) < int(max_tokens):
         raise RuntimeError(
             f"ZERO FALLBACK: the plan's KV cache for '{decoder}' holds {kv_plan.max_cache_len} positions "
-            f"and the flow decodes up to {max_tokens} \u2014 re-plan at this request.")
+            f"and the flow decodes up to {max_tokens} - re-plan at this request.")
     return kv_plan

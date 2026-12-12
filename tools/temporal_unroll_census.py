@@ -192,20 +192,20 @@ def main() -> int:
 
     suspect = [r for r in rows if r.get("share_explained", 0) >= args.threshold
                and r.get("k_trace", 0) >= 2]
-    print(f"Temporal-unroll census \u2014 {len(rows)} component(s) declaring a temporal "
+    print(f"Temporal-unroll census - {len(rows)} component(s) declaring a temporal "
           f"axis, under {root}\n")
     print(f"{'component':52s} {'kind':9s} {'T':>4s} {'k_tr':>5s} {'k_run':>6s} "
           f"{'ops':>6s} {'share':>6s}  verdict")
     print("-" * 118)
     for r in sorted(rows, key=lambda r: (-r.get("share_explained", 0), r["component"])):
         if "error" in r:
-            print(f"{r['component']:52s} UNREADABLE \u2014 {r['error'][:40]}")
+            print(f"{r['component']:52s} UNREADABLE - {r['error'][:40]}")
             continue
         unrolled = r["share_explained"] >= args.threshold and r["k_trace"] >= 2
         live = (unrolled and r["k_runtime"] is not None
                 and r["k_runtime"] != r["k_trace"])
         verdict = ("unrolled, LIVE" if live else
-                   "unrolled, theoretical" if unrolled else "\u2014")
+                   "unrolled, theoretical" if unrolled else "-")
         print(f"{r['component']:52s} {r['kind']:9s} {r['built_extent']:>4} "
               f"{r['k_trace']:>5} {str(r['k_runtime']):>6} {r['ops']:>6} "
               f"{r['share_explained']:>6.2f}  {verdict}")

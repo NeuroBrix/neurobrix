@@ -66,7 +66,7 @@ def _required(path: Path) -> Path:
     """`path`, or FileNotFoundError naming it - never read as an empty table (0.6.10 shipped without its tables and
     Prism planned as if no model had a chunk record, in silence)."""
     if not path.exists():
-        raise FileNotFoundError(f"census file missing: {path} \u2014 the package carries every census table of the "
+        raise FileNotFoundError(f"census file missing: {path} - the package carries every census table of the "
                                  f"hardware it names; a missing one is a broken install (reinstall neurobrix) or a "
                                  f"census not taken yet (python tools/derived_census.py table)")
     return path
@@ -93,7 +93,7 @@ def read(path: Path) -> List[Dict]:
         except json.JSONDecodeError as exc:
             raise ValueError(f"{path}:{n}: not a table row ({exc})") from exc
         if "op" in row and "ops" not in row:
-            raise ValueError(f"{path}:{n}: a row of the one-row-per-op schema \u2014 convert the table once with "
+            raise ValueError(f"{path}:{n}: a row of the one-row-per-op schema - convert the table once with "
                              f"`python tools/census_table.py migrate {path}`")
         missing = [c for c in COLUMNS if c not in row]
         if missing:
@@ -188,7 +188,7 @@ def replace_model(path: Path, model: str, rows: Iterable[Dict], keyless_ops: int
         # A door, not a census: a census that formed no key (no mode asked, an empty key record, a
         # shadow that ran nothing) is not the knowledge that the model forms none - replacing its
         # rows by nothing unserved it silently (the tools audit, 2026-09-29).
-        raise EmptyCensus(f"replace_model({model!r}): no rows \u2014 a census that formed no key is not the "
+        raise EmptyCensus(f"replace_model({model!r}): no rows - a census that formed no key is not the "
                           f"knowledge that the model forms none (no keyless op placed); its rows in {path.name} "
                           f"are kept")
     with locked(path):

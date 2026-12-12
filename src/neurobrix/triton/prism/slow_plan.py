@@ -221,7 +221,7 @@ def busy_refusal(door: str, held_mb: float, fast: str, need: tuple, refusal: Bas
     # the engine switch only where the failed solve established the CPU plan (its capacity refusal, typed): a refusal
     # that found the CPU plan over the host RAM, or any other, stays what it is
     if not on_card or first_in_chain(refusal, lambda e: isinstance(e, CpuPlanUnderPyTorch)) is None:
-        return RuntimeError(f"{door}\n{said} \u2014 no plan fits it either:\n{str(refusal).splitlines()[0]}")
+        return RuntimeError(f"{door}\n{said} - no plan fits it either:\n{str(refusal).splitlines()[0]}")
     _log.debug(f"   [Prism] the plan's door before the re-plan: {door}")
     return cpu_plan_refusal(
         f"{said}: the Triton engine computes on the card in every plan, and its plan {fast} needs {need[0]:,.0f} MB "

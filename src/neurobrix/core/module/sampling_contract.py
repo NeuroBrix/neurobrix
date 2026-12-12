@@ -96,7 +96,7 @@ def enforce_sampling_support(site: str, supported, config,
 
     if hard:
         raise RuntimeError(
-            f"sampling: {site} does not implement {', '.join(hard)} \u2014 you "
+            f"sampling: {site} does not implement {', '.join(hard)} - you "
             f"asked for it explicitly and this path would ignore it, "
             f"silently changing output quality with no error. Sampling is "
             f"implemented in six places and only the engine's "
@@ -110,7 +110,7 @@ def enforce_sampling_support(site: str, supported, config,
         if key not in _WARNED:
             _WARNED.add(key)
             logging.getLogger(__name__).warning(f"[NeuroBrix] sampling: {site} ignores {', '.join(soft)} "
-                         f"inherited from the model registry \u2014 that path does not "
+                         f"inherited from the model registry - that path does not "
                          f"implement it. Not an error (the value was not requested "
                          f"for this path), but the divergence is real and is "
                          f"tracked as {_CHANTIER}.")
@@ -156,7 +156,7 @@ def resolve_sampling(resolver, container_defaults, site: str) -> dict:
         out[key] = _CASTS[key](value)
     if missing:
         raise RuntimeError(
-            f"ZERO FALLBACK: sampling: {site} has no value for {', '.join(missing)} \u2014 neither the request "
+            f"ZERO FALLBACK: sampling: {site} has no value for {', '.join(missing)} - neither the request "
             f"(--{missing[0].replace('_', '-')}), the container's runtime/defaults.json nor the family file "
             f"(config/families/<family>.yml `defaults:`) declares it.")
     return out

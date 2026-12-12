@@ -208,7 +208,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: next_token_diffusion produced no audio "
                 f"(emitted {len(emitted_tokens)} tokens, {n_diffusion} diffusion). "
-                "The LM did not emit speech_diffusion tokens \u2014 check prompt format / embed weight."
+                "The LM did not emit speech_diffusion tokens - check prompt format / embed weight."
             )
 
         # ── Final audio = concatenation of per-step 3200-sample chunks (24 kHz) ──

@@ -167,7 +167,7 @@ def evaluate(node: Any, symbol: Callable[[str, Any], Any], slot: str):
     value = _eval(node, symbol)
     if slot == SHAPE and (isinstance(value, bool) or not isinstance(value, int)):
         raise RealInShapeSlot(
-            f"ZERO FALLBACK: a shape slot evaluated to {value!r} ({type(value).__name__}) \u2014 the "
+            f"ZERO FALLBACK: a shape slot evaluated to {value!r} ({type(value).__name__}) - the "
             f"expression carries a real node ({real_node(node) or type(value).__name__}); an extent "
             f"is an integer, never a float: {_show(node)}")
     return value

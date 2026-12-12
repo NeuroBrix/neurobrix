@@ -264,7 +264,7 @@ class ExecutionStrategy(ABC):
         raise RuntimeError(
             f"ZERO FALLBACK: '{component_name}' needs its weights loaded but "
             f"the runtime package ({type(package).__name__}) names no artefact "
-            f"path \u2014 tried {', '.join(self._ARTIFACT_PATH_ATTRS)}. It carries "
+            f"path - tried {', '.join(self._ARTIFACT_PATH_ATTRS)}. It carries "
             f"{sorted(a for a in dir(package) if 'path' in a.lower())}.")
 
     def load_weights(self, component_name: str) -> None:

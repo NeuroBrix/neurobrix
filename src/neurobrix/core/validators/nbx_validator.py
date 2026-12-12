@@ -429,7 +429,7 @@ class NBXValidator:
                     level=ValidationLevel.COHERENCE,
                     component=comp_name,
                     file=f"weights/{shard}" if shard else "weights_index.json",
-                    message=f"{len(keys)} weight(s) absent \u2014 {reason}: {shown}"
+                    message=f"{len(keys)} weight(s) absent - {reason}: {shown}"
                 ))
 
             # A shard the `shards` table lists that no tensor names, missing from the container.

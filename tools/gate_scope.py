@@ -1916,7 +1916,7 @@ def compute(pairs: list, gate_dir: Path, cfg: dict, prunes=(), log=print) -> dic
     report["gated_classes"] = sorted(cells.gated)
     for cls in cfg["classes"]:
         if cls not in cells.gated:
-            log(f"class {cls}: the gate {cells.dir} holds no rows for it \u2014 not gated here, no cell of it is queued")
+            log(f"class {cls}: the gate {cells.dir} holds no rows for it - not gated here, no cell of it is queued")
     for m, why in sorted(cells.rebuilt.items()):
         log(f"container changed since the gate ran: {m} ({why}): every cell of it")
         for cls in sorted(cells.gated):
@@ -2047,7 +2047,7 @@ def _only_gated(sel: dict, cells, log=print) -> dict:
     from the queues, said once per class - the one-class gate of the validation regime (2026-10-13)."""
     for cls in list(sel):
         if cls not in cells.gated and sel[cls]:
-            log(f"class {cls}: {len(sel[cls])} reached cell(s) dropped \u2014 the gate {cells.dir} holds no rows for "
+            log(f"class {cls}: {len(sel[cls])} reached cell(s) dropped - the gate {cells.dir} holds no rows for "
                 f"{cls}, it is not gated here")
             sel[cls] = {}
     return sel
@@ -2095,7 +2095,7 @@ def main(argv=None) -> int:
     ap.add_argument("--gate-dir", required=True, help="the gate the unreached cells are carried from")
     ap.add_argument("--out", required=True)
     ap.add_argument("--prune", action="append", default=[],
-                    help="cls:model:mode:reason \u2014 a manual prune, its reason written in scope.json and carried.tsv")
+                    help="cls:model:mode:reason - a manual prune, its reason written in scope.json and carried.tsv")
     ap.add_argument("--config", default=str(CFG_PATH))
     a = ap.parse_args(argv)
     if os.environ.get("CUDA_VISIBLE_DEVICES", "") != "":

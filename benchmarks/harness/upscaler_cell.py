@@ -254,7 +254,7 @@ def main() -> int:
     stack = row.get("upscaler_stack", "")
     fn = STACKS.get(stack)
     if fn is None:
-        print(f"upscaler_cell: stack '{stack}' not implemented yet \u2014 "
+        print(f"upscaler_cell: stack '{stack}' not implemented yet - "
               f"swinir needs the official repo vendored into the bench "
               f"assets; hat needs the basicsr==1.3.4.9 venv plus the "
               f"Drive-hosted weights (see the S3 R16 synthesis). The "

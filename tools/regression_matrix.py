@@ -207,14 +207,14 @@ def read_jsonl(path: Path) -> list:
     lines = path.read_text().split("\n")
     tail = lines.pop()                                 # "" when the file ends in a newline
     if tail:
-        print(f"[matrix] {path}: the last line ({len(tail)} bytes) has no newline \u2014 a write cut mid-append; "
+        print(f"[matrix] {path}: the last line ({len(tail)} bytes) has no newline - a write cut mid-append; "
               f"skipped, never read as a row", file=sys.stderr, flush=True)
     recs = []
     for n, line in enumerate(lines, 1):
         try:
             recs.append(json.loads(line))
         except ValueError as exc:
-            raise SystemExit(f"REFUSED: {path}:{n} is not a row ({exc}): {line[:120]!r} \u2014 only a cut LAST "
+            raise SystemExit(f"REFUSED: {path}:{n} is not a row ({exc}): {line[:120]!r} - only a cut LAST "
                              f"line is skipped")
     return recs
 
@@ -548,7 +548,7 @@ def plan_host_need(model: str, mode: str, gpu: str, src: Path):
     profile's rung - the plan a certified-only cell must form, its keys being the census's."""
     def _none(why):
         # Said, never silent: the cell then reserves the static estimate and the reason is in its log.
-        print(f"[matrix] {model} {mode}: no plan host figure ({why}) \u2014 the static estimate is reserved", flush=True)
+        print(f"[matrix] {model} {mode}: no plan host figure ({why}) - the static estimate is reserved", flush=True)
         return None
     try:
         hw = cell_profile(gpu, src)
@@ -653,7 +653,7 @@ def keep_superseded(d: Path, mode: str) -> list:
     for f in olds:
         target = dest / f.name
         if target.exists():
-            raise FileExistsError(f"the superseded {f.name} of {d.name} would overwrite {target} \u2014 two runs, one second")
+            raise FileExistsError(f"the superseded {f.name} of {d.name} would overwrite {target} - two runs, one second")
         f.rename(target)
         kept.append(str(target))
     return kept
@@ -745,12 +745,12 @@ def refuse_a_partial_gate(lists, cache: Path = None) -> None:
     full, named = full_matrix(cache), cells_of_lists(lists)
     if not full:
         # An empty cache is an empty matrix, and empty lists "cover" it: a gate over no cell proves nothing.
-        raise SystemExit(f"REFUSED: the cache {cache or CACHE} holds no container \u2014 a gate over an empty "
+        raise SystemExit(f"REFUSED: the cache {cache or CACHE} holds no container - a gate over an empty "
                          f"matrix proves nothing.")
     missing, unknown = sorted(full - named), sorted(named - full)
     if missing or unknown:
         raise SystemExit(
-            f"REFUSED: this gate's cell lists are not the matrix's full list \u2014 {len(missing)} of "
+            f"REFUSED: this gate's cell lists are not the matrix's full list - {len(missing)} of "
             f"{len(full)} cells missing{': ' + ', '.join(f'{m}/{mo}' for m, mo in missing[:8]) if missing else ''}"
             f"{'; unknown: ' + ', '.join(f'{m}/{mo}' for m, mo in unknown[:8]) if unknown else ''}. "
             f"A gate spares no cell.")
@@ -801,7 +801,7 @@ def _read_records(path, key: str, fields: tuple) -> list:
     for n, e in enumerate(doc[key], 1):
         absent = [f for f in fields if not (isinstance(e, dict) and str(e.get(f) or "").strip())]
         if absent:
-            raise SystemExit(f"REFUSED: {p} `{key}` entry {n} names no {', '.join(absent)} \u2014 a carried verdict "
+            raise SystemExit(f"REFUSED: {p} `{key}` entry {n} names no {', '.join(absent)} - a carried verdict "
                              f"names its source gate, date, engine sha and reason")
         if e["mode"] not in MODES:
             raise SystemExit(f"REFUSED: {p} `{key}` entry {n}: {e['mode']!r} is not a mode of the matrix")
@@ -853,7 +853,7 @@ def record_carries(path, asked, here: str) -> dict:
         src = source_row(e["source_gate"], cell)
         if not same_sha(src.get("engine"), str(e["engine"])) or src.get("date") != str(e["date"]):
             raise SystemExit(f"REFUSED: {path}: {cell[0]}/{cell[1]} names engine {e['engine']} at {e['date']}, the "
-                             f"source gate's row is engine {src.get('engine')} at {src.get('date')} \u2014 not the "
+                             f"source gate's row is engine {src.get('engine')} at {src.get('date')} - not the "
                              f"measurement the record names")
         out[cell] = carried_row(cell, src, "record", e["source_gate"], str(e["reason"]), here)
     return out
@@ -867,7 +867,7 @@ def known_red_carries(path, claims, asked, here: str) -> dict:
     known = {(e["model"], e["mode"]) for e in reds}
     stray = sorted(set(claims) - known)
     if stray:
-        raise SystemExit(f"REFUSED: --claims-fix names {', '.join(f'{m}/{mo}' for m, mo in stray)} \u2014 no known-cause "
+        raise SystemExit(f"REFUSED: --claims-fix names {', '.join(f'{m}/{mo}' for m, mo in stray)} - no known-cause "
                          f"red in {path}; a batch claims only a recorded red")
     out = {}
     for e in reds:
@@ -875,7 +875,7 @@ def known_red_carries(path, claims, asked, here: str) -> dict:
         if cell not in asked:
             continue
         if cell in claims:
-            print(f"[matrix] {cell[0]} {cell[1]}: a known-cause red this batch claims to fix \u2014 it runs", flush=True)
+            print(f"[matrix] {cell[0]} {cell[1]}: a known-cause red this batch claims to fix - it runs", flush=True)
             continue
         src = source_row(e["source_gate"], cell)
         if not same_sha(src.get("engine"), str(e["engine"])) or src.get("date") != str(e["date"]):
@@ -883,7 +883,7 @@ def known_red_carries(path, claims, asked, here: str) -> dict:
                              f"source gate's row is engine {src.get('engine')} at {src.get('date')}")
         if not is_red(src):
             raise SystemExit(f"REFUSED: {path}: {cell[0]}/{cell[1]} is recorded as a known-cause red but its source "
-                             f"row (rc {src.get('rc')}, verdict {src.get('verdict', 'pending')}) is not red \u2014 the "
+                             f"row (rc {src.get('rc')}, verdict {src.get('verdict', 'pending')}) is not red - the "
                              f"record is stale: remove the entry, the cell runs")
         out[cell] = carried_row(cell, src, "known-red", e["source_gate"], str(e["cause"]), here,
                                 red_cells=str(e["red_cells"]))
@@ -974,7 +974,7 @@ def classify_paths(repo: Path, paths, mapping: dict) -> dict:
             closures[key] = _closure_from(src, starts)
         out[path] = "shared" if (repo / path).resolve() in closures[key] else name
     if unknown:
-        raise SystemExit(f"REFUSED: the diff touches {', '.join(unknown[:8])}{' ...' if len(unknown) > 8 else ''} \u2014 "
+        raise SystemExit(f"REFUSED: the diff touches {', '.join(unknown[:8])}{' ...' if len(unknown) > 8 else ''} - "
                          f"no prefix of {GATE_BRANCHES.name} classifies it; name it there (branch, shared or inert)")
     return out
 
@@ -997,7 +997,7 @@ def branch_diff(tree: Path, base: str) -> tuple:
         raise SystemExit(f"REFUSED: git status in {tree} failed: {st.stderr.strip()[:160]}")
     if st.stdout.strip():
         raise SystemExit(f"REFUSED: the engine tree {tree} has uncommitted changes "
-                         f"({len(st.stdout.splitlines())} paths) \u2014 a per-branch gate proves its reach on a commit")
+                         f"({len(st.stdout.splitlines())} paths) - a per-branch gate proves its reach on a commit")
     d = subprocess.run(["git", "-C", str(tree), "diff", "--name-only", "--no-renames", base, "HEAD"],
                        capture_output=True, text=True)
     if d.returncode != 0:
@@ -1018,14 +1018,14 @@ def branch_carries(tree: Path, base_sha: str, base_gate, asked, here: str, mappi
     if "shared" in touched or len(touched) != 1:
         why = ("shared paths: " + ", ".join(p for p, c in cls.items() if c == "shared")[:300]) if "shared" in touched \
             else (f"{len(touched)} engine branches" if touched else "no engine branch")
-        print(f"[matrix] per-branch gate: base {base_sha}..HEAD touches {why} \u2014 every branch runs", flush=True)
+        print(f"[matrix] per-branch gate: base {base_sha}..HEAD touches {why} - every branch runs", flush=True)
         return {}
     (branch,) = touched
     moved = set(mapping["branches"][branch]["modes"])
     still = {m for n, b in mapping["branches"].items() if n != branch for m in b["modes"]} - moved
     reason = (f"the diff {base_sha}..{here} ({stat or 'empty'}) touches only the {branch} branch: "
               f"{sum(1 for c in cls.values() if c == branch)} path(s), {sum(1 for c in cls.values() if c == 'inert')} inert")
-    print(f"[matrix] per-branch gate: {reason} \u2014 the {', '.join(sorted(still))} cells are carried from {base_gate}",
+    print(f"[matrix] per-branch gate: {reason} - the {', '.join(sorted(still))} cells are carried from {base_gate}",
           flush=True)
     out = {}
     for cell in asked:
@@ -1035,7 +1035,7 @@ def branch_carries(tree: Path, base_sha: str, base_gate, asked, here: str, mappi
         measured_at = (src.get("carried") or {}).get("carried_by_engine") or src.get("engine")
         if not same_sha(measured_at, base_sha):
             raise SystemExit(f"REFUSED: the base gate {base_gate}'s row for {cell[0]}/{cell[1]} is engine "
-                             f"{measured_at} at {src.get('date')}, not the base {base_sha} \u2014 it is not the base gate")
+                             f"{measured_at} at {src.get('date')}, not the base {base_sha} - it is not the base gate")
         out[cell] = carried_row(cell, src, "branch", base_gate, reason, here,
                                 base=base_sha, diff_paths=sorted(cls)[:DIRTY_PATHS_CAP], branch=branch)
     return out
@@ -1061,13 +1061,13 @@ def cmd_run(a) -> int:
         refuse_a_partial_gate(a.gate_lists)
         off = [m.strip() for m in a.modes.split(",") if m.strip() and m.strip() not in GATE_MODES]
         if off:
-            return refuse(f"--modes: {', '.join(off)} in a gate \u2014 a gate runs {', '.join(GATE_MODES)}; "
+            return refuse(f"--modes: {', '.join(off)} in a gate - a gate runs {', '.join(GATE_MODES)}; "
                           f"triton-sequential runs only on order, to diagnose a red cell")
         if not getattr(a, "known_reds", None):
             return refuse("a gate names its known-cause record (--known-reds FILE; `reds: []` when it holds none): "
                           "a red with an identified cause is carried, never replayed, until a batch claims it")
     if getattr(a, "gate_lists", None) and getattr(a, "request", "gate") != "gate":
-        return refuse(f"--request {a.request} in a gate \u2014 a gate runs every cell at its gate request; quality is judged "
+        return refuse(f"--request {a.request} in a gate - a gate runs every cell at its gate request; quality is judged "
                       f"in a run of its own (--request judging, its own --out)")
     if getattr(a, "claims_fix", None) and not getattr(a, "known_reds", None):
         return refuse("--claims-fix without --known-reds: a claim is checked against the known-cause record")
@@ -1082,13 +1082,13 @@ def cmd_run(a) -> int:
         return refuse(f"--models {a.models!r}: entry {', '.join(map(str, blank))} names no model")
     absent = [m for m in models if not (CACHE / m / "manifest.json").exists()]
     if absent:
-        return refuse(f"--models: {', '.join(absent)} \u2014 no container of that name in the cache {CACHE}")
+        return refuse(f"--models: {', '.join(absent)} - no container of that name in the cache {CACHE}")
     blank = [i for i, m in enumerate(modes, 1) if not m]
     if blank:
         return refuse(f"--modes {a.modes!r}: entry {', '.join(map(str, blank))} names no mode")
     unknown = [m for m in modes if m not in MODES]
     if unknown:
-        return refuse(f"--modes: {', '.join(unknown)} \u2014 not a mode of the matrix ({', '.join(MODES)})")
+        return refuse(f"--modes: {', '.join(unknown)} - not a mode of the matrix ({', '.join(MODES)})")
     override = os.environ.get(CERTIFIED_DIR_ENV) or None
     if override and not getattr(a, "allow_certified_dir_override", False):
         return refuse(f"{CERTIFIED_DIR_ENV}={override} is set: every cell would read that directory, not the "
@@ -1105,7 +1105,7 @@ def cmd_run(a) -> int:
                    - {getattr(a, "request", "gate")})
     if other:
         return refuse(f"--out {out} holds {', '.join(other)} rows and this run makes the {getattr(a, 'request', 'gate')} request: one "
-                      f"kind per matrix directory (a cell's row is keyed by model and mode) \u2014 give it its own --out")
+                      f"kind per matrix directory (a cell's row is keyed by model and mode) - give it its own --out")
     global REQUEST_KIND
     REQUEST_KIND = getattr(a, "request", "gate")
     # The matrix is one: a cell with a row on ANY card is done, so a model's remaining cells can be
@@ -1133,14 +1133,14 @@ def cmd_run(a) -> int:
     for cell, row in carries.items():
         prev = latest.get(cell)
         if prev is not None and prev.get("carried") == row["carried"]:
-            print(f"[matrix] {cell[0]} {cell[1]}: carried already ({row['carried']['kind']}) \u2014 row kept", flush=True)
+            print(f"[matrix] {cell[0]} {cell[1]}: carried already ({row['carried']['kind']}) - row kept", flush=True)
             continue                                    # idempotent: the same carry is written once
         if prev is not None:
             row["supersedes"] = {k: prev.get(k) for k in ("date", "gpu", "rc", "wall_s", "error", "engine", "sha256")}
         append_jsonl(rows_path, row)
         c = row["carried"]
         print(f"[matrix] {cell[0]} {cell[1]}: CARRIED ({c['kind']}) rc={row.get('rc')} from {c['source_gate']} "
-              f"@{c['engine']} {c['date']} \u2014 {c['reason'][:160]}", flush=True)
+              f"@{c['engine']} {c['date']} - {c['reason'][:160]}", flush=True)
     done = set(carries)
     for cell in asked:
         prev = latest.get(cell)
@@ -1149,7 +1149,7 @@ def cmd_run(a) -> int:
         if prev.get("carried"):
             # a carried row is not a measurement of this engine: it is reused only by carrying it again
             print(f"[matrix] {cell[0]} {cell[1]}: the earlier row is CARRIED ({prev['carried'].get('kind')}), not "
-                  f"measured, and no carry names it now \u2014 the cell runs", flush=True)
+                  f"measured, and no carry names it now - the cell runs", flush=True)
             continue
         if not here:
             why = "this run's engine sha is unknown"
@@ -1162,7 +1162,7 @@ def cmd_run(a) -> int:
         else:
             done.add(cell)
             continue
-        print(f"[matrix] {cell[0]} {cell[1]}: the earlier row ({prev.get('date')}) is not reused \u2014 {why}; "
+        print(f"[matrix] {cell[0]} {cell[1]}: the earlier row ({prev.get('date')}) is not reused - {why}; "
                   f"the cell runs again", flush=True)
     todo = [cell for cell in asked if cell not in done]
     # The queue never blocks at its head on memory (the supervisor, 2026-10-04 17:23: VALIDATE 49 waited
@@ -1188,7 +1188,7 @@ def cmd_run(a) -> int:
         old = needs.pop(cell)[0]
         need_of(cell)
         if needs[cell][0] != old:
-            print(f"[matrix] {cell[0]} {cell[1]}: planned again at {_mem_available() / GIB:.1f} GiB available \u2014 need "
+            print(f"[matrix] {cell[0]} {cell[1]}: planned again at {_mem_available() / GIB:.1f} GiB available - need "
                   f"{old / GIB:.1f} GiB -> {needs[cell][0] / GIB:.1f} GiB ({needs[cell][1]})", flush=True)
 
     def try_cell(cell):
@@ -1198,7 +1198,7 @@ def cmd_run(a) -> int:
         if row is None and cell not in skipped_at:
             skipped_at[cell] = time.time()
             need_of(cell)
-            print(f"[matrix] {cell[0]} {cell[1]}: skipped \u2014 need {needs[cell][0] / GIB:.1f} GiB ({needs[cell][1]}), "
+            print(f"[matrix] {cell[0]} {cell[1]}: skipped - need {needs[cell][0] / GIB:.1f} GiB ({needs[cell][1]}), "
                   f"available {_mem_available() / GIB:.1f} GiB; the cells that fit go first, smallest first, and it "
                   f"is retried after each of them", flush=True)
         return row
@@ -1226,7 +1226,7 @@ def cmd_run(a) -> int:
         # none fits now: the waiting ones are retried smallest first; past --defer-after, each is named and left
         if defer_after is not None:
             for c in [c for c in todo if time.time() - skipped_at[c] >= defer_after]:
-                print(f"[matrix] {c[0]} {c[1]}: DEFERRED after {time.time() - skipped_at[c]:.0f} s \u2014 need "
+                print(f"[matrix] {c[0]} {c[1]}: DEFERRED after {time.time() - skipped_at[c]:.0f} s - need "
                       f"{needs[c][0] / GIB:.1f} GiB, available {_mem_available() / GIB:.1f} GiB; no row, the caller "
                       f"comes back to it", flush=True)
                 deferred_named.append(c)
@@ -1313,7 +1313,7 @@ def cmd_judge(a) -> int:
     # once does not judge the next output of that pair - the supervisor, 2026-10-26 23:20).
     row = next((r for r in load_rows(Path(a.out)) if r["model"] == current_name(a.model) and r["mode"] == a.mode), None)
     if row is None or not row.get("sha256"):
-        raise SystemExit(f"judge: no row with an output sha256 for {a.model}:{a.mode} under {a.out} \u2014 nothing to judge")
+        raise SystemExit(f"judge: no row with an output sha256 for {a.model}:{a.mode} under {a.out} - nothing to judge")
     rec = {"model": a.model, "mode": a.mode, "sha256": row["sha256"], "judged": a.judged, "verdict": a.verdict,
            "date": time.strftime("%Y-%m-%d %H:%M %Z")}
     append_jsonl(Path(a.out) / "judgments.jsonl", rec)

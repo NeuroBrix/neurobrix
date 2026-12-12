@@ -82,7 +82,7 @@ def test_the_esrgan_case_is_now_sized():
     """The case that has refused four times tonight."""
     spec = _size()
     assert spec is not None, (
-        "the rung still refuses real-esrgan-x8 at 1024x1024 \u2014 the request goes to "
+        "the rung still refuses real-esrgan-x8 at 1024x1024 - the request goes to "
         "the host instead of being cut into pieces it fits in")
     assert spec["scale_factor"] == 8, spec
     assert spec["tile_size"] > 0 and spec["overlap"] > 0, spec

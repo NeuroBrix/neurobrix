@@ -96,7 +96,7 @@ def test_a_compiled_placement_rung_names_the_encoders_decline_and_its_figure(tmp
     s._record_rung_tiling_decline("a component's placement", "cuda:0", 28_639.0, "enc")
     s._tiling_declined["enc"] = "a later rung's reason"            # the last write must not be the one printed
     msg = _refusal(s)
-    assert "a component's placement: no component tile on cuda:0 (28,639 MB are usable there) \u2014 enc: no axis" in msg, msg
+    assert "a component's placement: no component tile on cuda:0 (28,639 MB are usable there) - enc: no axis" in msg, msg
     assert "(s0*s1)" in msg and "a later rung's reason" not in msg, msg
 
 

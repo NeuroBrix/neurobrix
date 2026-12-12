@@ -32,7 +32,7 @@ def _subproc_env_cp1252() -> dict:
 
 def test_cli_console_utf8_under_cp1252_subprocess():
     """Printing non-cp1252 characters fails under cp1252 without _utf8_streams, and succeeds with it."""
-    sample = "deepseek-moe \u2014 € é ā 端 ★"
+    sample = "deepseek-moe - € é ā 端 ★"
     without = subprocess.run(
         [sys.executable, "-c", f"print({sample!r})"],
         env=_subproc_env_cp1252(),
@@ -99,11 +99,11 @@ def test_utf8_streams_reconfigures_and_handles_non_reconfigurable(monkeypatch):
     monkeypatch.setattr(sys, "stdout", out)
     monkeypatch.setattr(sys, "stderr", err)
     _utf8_streams(sys.stdout, sys.stderr)
-    out.write("\u2014 € 端")
+    out.write("- € 端")
     err.write("★")
     out.flush()
     err.flush()
-    assert raw_out.getvalue() == "\u2014 € 端".encode("utf-8")
+    assert raw_out.getvalue() == "- € 端".encode("utf-8")
     assert raw_err.getvalue() == "★".encode("utf-8")
 
     # Non-reconfigurable stream must not raise
@@ -117,7 +117,7 @@ def test_tokenizer_config_with_0x81_reads_under_cp1252_default(tmp_path, monkeyp
     from neurobrix.core.runtime.loader import NBXRuntimeLoader
 
     tok_cfg = tmp_path / "tokenizer_config.json"
-    payload = {"tokenizer_class": "LlamaTokenizer", "model_max_length": 2048, "note": "café ā \u2014 😀 端"}
+    payload = {"tokenizer_class": "LlamaTokenizer", "model_max_length": 2048, "note": "café ā - 😀 端"}
     raw_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     assert b"\x81" in raw_bytes, "expected UTF-8 byte 0x81 in test payload"
     tok_cfg.write_bytes(raw_bytes)

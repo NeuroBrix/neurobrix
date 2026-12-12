@@ -44,6 +44,6 @@ def _sites(path):
 @pytest.mark.parametrize("path", FLOWS)
 def test_every_language_model_load_follows_its_moe_declaration(path):
     sites = list(_sites(path))
-    assert sites, f"{path}: no method both loads the language model and declares its MoE \u2014 the test would be empty"
+    assert sites, f"{path}: no method both loads the language model and declares its MoE - the test would be empty"
     early = [f"{name} (load line {ld}, declaration line {dc})" for name, ld, dc in sites if ld < dc]
     assert not early, f"{path}: the weights load before the MoE is declared in {early}"

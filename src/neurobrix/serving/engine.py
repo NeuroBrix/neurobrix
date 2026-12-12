@@ -381,7 +381,7 @@ class InferenceEngine:
         _log.debug(f"[NeuroBrix] {self.model_name} | {self.hardware_id} | {self._plan.strategy} | Ready in {t_load:.2f}s")
 
         if not self._warm_serving:
-            _log.debug("[NeuroBrix] Cold serving \u2014 weights reload per request, setup/context persists")
+            _log.debug("[NeuroBrix] Cold serving - weights reload per request, setup/context persists")
 
     def _prewarm(self) -> None:
         """Step 7 of `load`: a warm strategy loads its weights into VRAM now, not on the first request."""

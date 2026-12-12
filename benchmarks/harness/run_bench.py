@@ -129,7 +129,7 @@ def wait_for(probe, timeout_s: float, label: str,
     while time.perf_counter() - t0 < timeout_s:
         if proc is not None and proc.poll() is not None:
             raise RuntimeError(
-                f"{label}: server process died (rc={proc.returncode}) \u2014 "
+                f"{label}: server process died (rc={proc.returncode}) - "
                 f"see its cell log")
         try:
             if probe():
@@ -506,7 +506,7 @@ def cell_subprocess_venv(row: dict, gpu: int | None, n: int, script: str,
     """
     if not python_bin.exists():
         raise FileNotFoundError(
-            f"pinned venv python missing: {python_bin} \u2014 install per "
+            f"pinned venv python missing: {python_bin} - install per "
             f"benchmarks/config/backends.yml before running this column")
     media_dir = (_atelier.root("campaigns") /
                  f"bench_reference_{log_dir.name}" / row["id"])
@@ -629,7 +629,7 @@ def main() -> int:
                     help="KEY=VALUE applied AFTER the row's env pins (a "
                          "campaign weapon or its removal, e.g. "
                          "NBX_STEP_CACHE_THRESHOLD=). Recorded in the "
-                         "artifact as env_overrides \u2014 never silent.")
+                         "artifact as env_overrides - never silent.")
     ap.add_argument("--force", action="store_true",
                     help="re-run cells whose result JSON is already ok")
     args = ap.parse_args()

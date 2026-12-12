@@ -105,7 +105,7 @@ def scan(verbose: bool = False) -> int:
     print("differ; `offs_m[:, None]` with `offs_n[None, :]` is two broadcasts")
     print("from DIFFERENT source shapes and is the ordinary, correct case that")
     print("almost every 2-D kernel here contains. Shapes are constexpr-")
-    print("dependent, so the source cannot settle it \u2014 only the compiled IR")
+    print("dependent, so the source cannot settle it - only the compiled IR")
     print("can. Use --census.")
     if verbose:
         print()

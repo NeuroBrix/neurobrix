@@ -942,7 +942,7 @@ class ActivationProfiler:
         v = self._resolve_shape(self.tensors.get(ins[2], {}), symbol_map) if len(ins) >= 3 else []
         if len(q) < 3 or len(v) < 3:
             raise ValueError(f"ZERO FALLBACK: attention op {op.get('op_uid') or op.get('op_type')} has no query and value "
-                             f"shapes at the request (inputs {list(ins)[:3]}: query {q}, value {v}) \u2014 its scores cannot "
+                             f"shapes at the request (inputs {list(ins)[:3]}: query {q}, value {v}) - its scores cannot "
                              f"be priced")
         heads = int(q[-3]) if len(q) >= 4 else 1          # [B, H, T, D], or [B, T, D]: one head
         batch = 1

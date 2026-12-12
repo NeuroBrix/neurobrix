@@ -161,7 +161,7 @@ class TorchExpertStore:
                 raise RuntimeError(
                     f"ZERO FALLBACK: expert {e} of {layer!r} projection {i} is "
                     f"{tuple(s.shape)} {s.dtype} contiguous={s.is_contiguous()}; the store's "
-                    f"slots are {self._shape[i]} contiguous \u2014 one geometry per component")
+                    f"slots are {self._shape[i]} contiguous - one geometry per component")
             if self._stream is None:
                 if self._staging is None:
                     self._staging = tuple(torch.empty(sh, dtype=dt) for sh, dt in self._shape)

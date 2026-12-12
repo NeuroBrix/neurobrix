@@ -60,7 +60,7 @@ def test_the_budget_carries_the_measured_reading_volatility():
     avail = 12598 * _MB
     v = pa.assess("m", 32 * _MB, 16 * _GB, 64 * _MB, avail)
     assert v.budget_bytes == int(avail * (1.0 - pa.READING_VOLATILITY))
-    assert v.budget_bytes < avail, "the budget is the reading itself \u2014 no margin"
+    assert v.budget_bytes < avail, "the budget is the reading itself - no margin"
     # And the margin is big enough to cover the measured swing between the two
     # readings, which is what it is for.
     assert (15248 - 12598) / 12598 <= pa.READING_VOLATILITY + 0.01

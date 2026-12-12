@@ -165,7 +165,7 @@ def main() -> int:
                       "not that the container is clean. Fix the probe.")
                 return 2
         else:
-            print(f"[positive control] {CONTROL[0]} not cached \u2014 "
+            print(f"[positive control] {CONTROL[0]} not cached - "
                   f"a zero below is UNVERIFIED")
         print()
 

@@ -71,7 +71,7 @@ ENABLED = True
 # Its line therefore says what it observed and no more; no report, register or gate cites it as proof that an output is
 # right - that proof is the entry point's run and its output looked at.
 PLAN_MATCHED_LINE = ("[Replay] plan matches the normal path on this step (not a proof of the output) "
-                     "({launches} launches) \u2014 replaying this bucket")
+                     "({launches} launches) - replaying this bucket")
 
 # A RECORDED PLAN DOES NOT OUTLIVE ITS PROCESS: plans live on the sequence object (`seq.__dict__["_replay_plans"]`),
 # reused across the steps of one generation and discarded with the sequence (`retire_sequence_plans`). The only thing
@@ -87,7 +87,7 @@ def _decline(seq, reason: str) -> None:
         return None
     said.add(reason)
     comp = str((getattr(seq, "dag", None) or {}).get("component_name", "?"))
-    _log.debug(f"[Replay] {comp}: not replayed \u2014 {reason}; the normal path runs")
+    _log.debug(f"[Replay] {comp}: not replayed - {reason}; the normal path runs")
     return None
 
 # Multi-device replay is LOCKED by default and this flag is how the lock is
@@ -266,7 +266,7 @@ def release_idle_slabs(dev: int) -> int:
             _drop_plan(plans, sig)
             freed += now
             comp = str((getattr(seq, "dag", None) or {}).get("component_name", "?"))
-            _log.debug(f"[Replay] {comp}: a recorded plan's slab released on device {dev} ({now / 2**20:.0f} MB at once) \u2014 "
+            _log.debug(f"[Replay] {comp}: a recorded plan's slab released on device {dev} ({now / 2**20:.0f} MB at once) - "
                        f"an allocation there needed the room; it records again at its next run")
     return freed
 
@@ -536,7 +536,7 @@ def _census_report(seq) -> None:
     comp = str((seq.dag or {}).get("component_name", "?"))
     if len(a) != len(b):
         _log.debug(f"[TupleCensus] {comp}: launch COUNT varies "
-                   f"({len(a)} vs {len(b)}) \u2014 structural per-step change")
+                   f"({len(a)} vs {len(b)}) - structural per-step change")
         seq.__dict__["_census_printed"] = True
         return
     varying = []
@@ -762,7 +762,7 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
             FP.retire(plan)
             plans[sig] = "UNREPLAYABLE"
             _log.debug("[Replay] plan REJECTED at verify (outputs differ "
-                       "from the normal path) \u2014 normal path keeps this "
+                       "from the normal path) - normal path keeps this "
                        "graph")
         return True
     if state == "UNREPLAYABLE":
@@ -804,7 +804,7 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
     _fits, _free = FP.room_for(_dev, slab_bytes, _verify)
     if not _fits:
         comp = str((getattr(seq, "dag", None) or {}).get("component_name", "?"))
-        _log.debug(f"[Replay] {comp}: not recorded \u2014 its slab ({slab_bytes / 2**20:.0f} MB) and the verify pass beside it "
+        _log.debug(f"[Replay] {comp}: not recorded - its slab ({slab_bytes / 2**20:.0f} MB) and the verify pass beside it "
                    f"({_verify / 2**20:.0f} MB) need more than the {_free / 2**20:.0f} MB free on device {_dev}; the normal "
                    f"path keeps this graph")
         plans[sig] = "UNREPLAYABLE"
@@ -813,7 +813,7 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
         slab, others = FP.slabs(slab_bytes, seq.device_idx, seq.__dict__.get("_replay_dev_hw", {}).get(sig) or {})
     except Exception as e:
         _log.debug(f"[Replay] slab alloc failed ({slab_bytes/1e6:.0f} MB, or on another card): "
-                   f"{e} \u2014 bucket keeps the normal path")
+                   f"{e} - bucket keeps the normal path")
         plans[sig] = "UNREPLAYABLE"
         return False
     _marks = [o.replay_host_mark() for o in owners]
@@ -835,11 +835,11 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
             # Data-driven retry: the failed attempt measured the exact
             # extra bytes needed.
             plans[sig] = ("MEASURED", slab_bytes + shortfall, attempt + 1)
-            _log.debug(f"[Replay] slab undersized by {shortfall/1e6:.0f} MB \u2014 "
+            _log.debug(f"[Replay] slab undersized by {shortfall/1e6:.0f} MB - "
                        f"will re-record at {(slab_bytes+shortfall)/1e6:.0f} MB")
             return True  # the recording run still executed correctly
         plans[sig] = "UNREPLAYABLE"
-        _log.debug(f"[Replay] bucket UNREPLAYABLE ({reason}) \u2014 normal path "
+        _log.debug(f"[Replay] bucket UNREPLAYABLE ({reason}) - normal path "
                    f"keeps this graph")
         if failed is not None:
             # The failed partial run may have left the arena mid-state:

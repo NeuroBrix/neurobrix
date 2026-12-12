@@ -233,7 +233,7 @@ def main() -> int:
         try:
             graph = json.loads(path.read_text())
         except (OSError, ValueError) as exc:
-            print(f"  {key}: UNREADABLE \u2014 {exc}", file=sys.stderr)
+            print(f"  {key}: UNREADABLE - {exc}", file=sys.stderr)
             continue
         for row in _rows(graph, args.symbol):
             row["component"] = key
@@ -248,7 +248,7 @@ def main() -> int:
         return 0
 
     need = [r for r in out if not r["trace_value_is_clear"] or r["plateau_dims"]]
-    print(f"Stimulus from depth \u2014 {len(paths)} graph(s), {len(out)} symbol(s)\n")
+    print(f"Stimulus from depth - {len(paths)} graph(s), {len(out)} symbol(s)\n")
     for r in sorted(need, key=lambda r: -r["plateau_dims"])[:40]:
         rec = r["recommended"]
         verdict = ("clear at its build value" if r["trace_value_is_clear"]
@@ -258,7 +258,7 @@ def main() -> int:
         print(f"      {verdict}   [{r['reachable_dims']} reachable dims]")
         if r["plateau_dims"]:
             print(f"      PLATEAU: {r['plateau_dims']} dim(s) in {ZONE} that read no "
-                  f"symbol at all \u2014 no stimulus of any axis reaches them")
+                  f"symbol at all - no stimulus of any axis reaches them")
             for s in r["plateau_sample"]:
                 print(f"         {s}")
     print(f"\n  symbols whose own build value sits in the zone at some depth: {moved}")

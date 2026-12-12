@@ -71,7 +71,7 @@ def announce() -> None:
     """The first line of a process started again after a refusal: why it runs again."""
     said = os.environ.get(ENV)
     if said:
-        print(f"Running again \u2014 {said}", file=sys.stderr, flush=True)
+        print(f"Running again - {said}", file=sys.stderr, flush=True)
 
 
 def doctor_lines() -> List[str]:
@@ -82,9 +82,9 @@ def doctor_lines() -> List[str]:
     planned = [d for p in sorted(Path(HARDWARE_DIR).glob("default*.yml")) for d in planned_devices(p.stem)]
     if planned:
         names = sorted({f"{d.get('model')} ({d.get('pci_id')})" for d in planned})
-        out.append(f"Intel GPU:      {', '.join(names)} \u2014 {LABEL}; reports welcome: {REPORT_URL}")
+        out.append(f"Intel GPU:      {', '.join(names)} - {LABEL}; reports welcome: {REPORT_URL}")
     for pci, entry in sorted(_read().items()):
         out.append(f"Intel GPU:      {pci} {entry['reason']} under Level Zero driver {entry['driver']}, nbxtensor "
-                   f"{entry['nbxtensor']} \u2014 the Triton engine plans without it until either version changes; please report it: "
+                   f"{entry['nbxtensor']} - the Triton engine plans without it until either version changes; please report it: "
                    f"{REPORT_URL}")
     return out

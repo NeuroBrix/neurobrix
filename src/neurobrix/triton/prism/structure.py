@@ -477,7 +477,7 @@ class PrismProfile:
         missing = sorted({d.index for d in self.devices} - set(seen))
         twice = sorted({i for i in seen if seen.count(i) > 1})
         if missing or twice:
-            raise ValueError(f"ZERO FALLBACK: profile {self.id!r}: every device belongs to exactly one node \u2014 "
+            raise ValueError(f"ZERO FALLBACK: profile {self.id!r}: every device belongs to exactly one node - "
                              f"unplaced {missing}, in two nodes {twice}")
         names = {n.id for n in self.nodes}
         for link in self.node_links:
@@ -563,7 +563,7 @@ class PrismProfile:
             return 0
         if len(said) != 1:
             raise ValueError(f"hardware profile {self.id!r}: its devices declare tile extent "
-                             f"lattices {sorted(said)} \u2014 one plan tiles on one")
+                             f"lattices {sorted(said)} - one plan tiles on one")
         return said.pop()
 
 

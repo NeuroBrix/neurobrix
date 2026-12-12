@@ -97,7 +97,7 @@ def test_every_dtype_in_this_cache_resolves():
         for _c, ci in (man.get("components") or {}).items():
             if isinstance(ci, dict) and ci.get("dtype"):
                 seen.add(str(ci["dtype"]))
-    assert seen, "the census read no dtype at all \u2014 it proves nothing"
+    assert seen, "the census read no dtype at all - it proves nothing"
     unknown = sorted(s for s in seen if s not in BYTES_MAP)
     assert not unknown, f"these would now refuse instead of halving: {unknown}"
 
@@ -168,7 +168,7 @@ def test_every_TENSOR_dtype_in_this_cache_resolves():
         for t in (d.get("tensors") or {}).values():
             if t.get("dtype"):
                 seen[str(t["dtype"])] += 1
-    assert seen, "no tensor dtype was read \u2014 this cell would pass on an empty cache"
+    assert seen, "no tensor dtype was read - this cell would pass on an empty cache"
     unknown = sorted(k for k in seen if k not in BYTES_MAP)
     assert not unknown, (
         f"these tensor dtypes appear in cached graphs and the byte map does not carry them, "

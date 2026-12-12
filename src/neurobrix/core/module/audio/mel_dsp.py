@@ -294,7 +294,7 @@ def whisper_seek_context(audio_path: str, model_path: Path,
     if not cp.exists():
         raise RuntimeError(
             "ZERO FALLBACK: long-form whisper needs the embedded "
-            f"preprocessor_config.json (sampling rate, hop, window) \u2014 missing at {cp}.")
+            f"preprocessor_config.json (sampling rate, hop, window) - missing at {cp}.")
     cfg = json.load(open(cp, encoding="utf-8"))
     sr = cfg.get("sampling_rate", cfg.get("sample_rate"))
     hop, n_fft, chunk_s = cfg.get("hop_length"), cfg.get("n_fft"), cfg.get("chunk_length")
@@ -344,7 +344,7 @@ def fixed_window_mels(audio_path: str, model_path: Path,
     if not cp.exists():
         raise RuntimeError(
             "ZERO FALLBACK: long-form audio_llm needs the embedded "
-            f"preprocessor_config.json (sampling rate, hop, window) \u2014 missing at {cp}.")
+            f"preprocessor_config.json (sampling rate, hop, window) - missing at {cp}.")
     cfg = json.load(open(cp, encoding="utf-8"))
     sr = cfg.get("sampling_rate", cfg.get("sample_rate"))
     hop, n_fft, chunk_s = cfg.get("hop_length"), cfg.get("n_fft"), cfg.get("chunk_length")

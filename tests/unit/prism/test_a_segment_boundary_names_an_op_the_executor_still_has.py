@@ -81,7 +81,7 @@ def test_boundaries_cut_on_the_RAW_graph_go_absent_once_the_graph_is_normalized(
     normalized = normalize_for_branch(raw, "triton", _family(MOE_MODEL))
     missing = boundaries_present(normalized, bounds)
     assert missing, (
-        "boundaries cut on the raw graph survived normalization \u2014 the defect this file "
+        "boundaries cut on the raw graph survived normalization - the defect this file "
         "gates would no longer reproduce, so the gate below proves nothing.")
 
 
@@ -92,7 +92,7 @@ def test_boundaries_cut_on_the_NORMALIZED_graph_are_all_present_in_it():
     raw = _graph(MOE_MODEL)
     normalized = normalize_for_branch(raw, "triton", _family(MOE_MODEL))
     bounds, part = _bounds(normalized)
-    assert part.fits and len(bounds) >= 2, "the normalized graph did not cut \u2014 nothing is gated"
+    assert part.fits and len(bounds) >= 2, "the normalized graph did not cut - nothing is gated"
     assert boundaries_present(normalized, bounds) == []
 
 
@@ -125,7 +125,7 @@ def test_the_moe_fusion_is_what_removes_the_second_boundary():
     without = normalize_for_branch(raw, "triton", "")
     with_moe = normalize_for_branch(raw, "triton", _family(MOE_MODEL))
     assert len(with_moe["execution_order"]) < len(without["execution_order"]), (
-        "the family made no difference, so the MoE fusion did not run \u2014 the most likely "
+        "the family made no difference, so the MoE fusion did not run - the most likely "
         "cause is reading `family` from the topology, where it does not live.")
 
 

@@ -165,7 +165,7 @@ def main() -> int:
                 rec["verdict_withheld"] = (
                     "over the budget on the UNTILED figure, but "
                     f"{', '.join(rec['tiled_components'])} is tiled and this "
-                    "tool does not model tiled residency \u2014 no verdict")
+                    "tool does not model tiled residency - no verdict")
             rec["sum_all_components_mb"] = round(sum(per_comp), 1)
             # On UNIFIED memory the offload rungs buy nothing: a component
             # placed on "cpu" sits in the same 24 GB the device is using. The
@@ -217,7 +217,7 @@ def main() -> int:
     md = ["# Prism on the Apple profile, at and over the memory budget", "",
           f"Generated **{doc['generated']}** by `{doc['tool']}` on {doc['machine']}.",
           "**No public claim is made from any number here.**", "",
-          f"* profile: `{prof.id}` \u2014 vendor {doc['profile']['vendor']}, "
+          f"* profile: `{prof.id}` - vendor {doc['profile']['vendor']}, "
           f"{prof.total_vram_gb:.1f} GB, {len(prof.devices)} device, unified with the host",
           f"* device budget: **{budget_mb} MB**",
           f"* {doc['note']}", "",
@@ -226,7 +226,7 @@ def main() -> int:
     for r in rows:
         if r["status"] != "planned":
             md.append(f"| {r['model']} | {r.get('cache_gb','?')} | {r.get('family','?')} | "
-                      f"**{r['status']}** | \u2014 | \u2014 | {r.get('error','')[:60]} |")
+                      f"**{r['status']}** | - | - | {r.get('error','')[:60]} |")
         else:
             ic = r.get("input_config", {})
             md.append(f"| {r['model']} | {r['cache_gb']} | {r['family']} | "
@@ -236,7 +236,7 @@ def main() -> int:
                       f"{r['offloaded_to_host_mb']} | "
                       f"{'not modelled' if r.get('fits_device_budget') is None else ('yes' if r['fits_unified_budget'] else '**NO**')} |")
     md += ["", "**resident MB** is the sum of device-resident components for an",
-           "eager plan and the largest one for a lazy plan \u2014 `total_memory_mb`",
+           "eager plan and the largest one for a lazy plan - `total_memory_mb`",
            "is a sum whatever the strategy, so comparing IT to the budget would",
            "condemn a lazy plan that is correct.", "",
            "## Where each component landed", ""]
@@ -246,10 +246,10 @@ def main() -> int:
             _t = r.get("tiled_components") or []
             if _d and not _t:
                 md.append(f"> Tiling was DECIDED for {', '.join(_d)} and then dropped "
-                          f"from the plan \u2014 `solver.py` keeps only components whose "
+                          f"from the plan - `solver.py` keeps only components whose "
                           f"device starts with `cuda`, and this one is on `mps:0`.")
                 md.append("")
-            md.append(f"**{r['model']}** \u2014 {r['resident_basis']}"
+            md.append(f"**{r['model']}** - {r['resident_basis']}"
                       + (f" · tiled: {', '.join(_t)}" if _t else " · no tiling planned"))
             md.append("")
             md.append("| component | devices | MB | strategy |")
@@ -261,7 +261,7 @@ def main() -> int:
     md += ["", "## Why each strategy was chosen", ""]
     for r in rows:
         if r["status"] == "planned":
-            md += [f"**{r['model']}** \u2014 `{r['strategy']}`, loading `{r['loading_mode']}`",
+            md += [f"**{r['model']}** - `{r['strategy']}`, loading `{r['loading_mode']}`",
                    "", f"> {r['selection_reason'] or '(the plan carried no reason)'}", ""]
     (args.out / "RESULTS.md").write_text("\n".join(md) + "\n")
     print(f"\n{len(rows)} models -> {args.out}/RESULTS.md")

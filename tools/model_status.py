@@ -137,11 +137,11 @@ def main(argv=None) -> int:
         j = json.loads(l)
         judgments[j["sha256"]] = j
     names = list(classes)
-    out = [f"# Model status \u2014 {a.machine}\n",
+    out = [f"# Model status - {a.machine}\n",
            f"Generated {time.strftime('%Y-%m-%d %H:%M %Z')} by `tools/model_status.py` from the artefacts named in each column: the committed "
            f"census tables and certified directory of the tree, the latest certified-only gate row per cell and memory class, the outside "
            f"judgments by artefact sha256, the catalogue table. A cell that says *not measured*, *no certified-only cell* or *not judged* has no "
-           f"artefact \u2014 it is the queue, never a number.\n",
+           f"artefact - it is the queue, never a number.\n",
            "| model | Hugging Face repo | container | census (" + " / ".join(names) + " rows) | keys served / in table (" + "; ".join(names) + ") | vendor oracle | "
            + " | ".join(f"{m} {c} (certified-only cell)" for m in ("native", "triton") for c in names) + " | R29 verdict per branch (outside instrument, artefact) | hub slug | status |",
            "|" + "---|" * (8 + 2 * len(names))]

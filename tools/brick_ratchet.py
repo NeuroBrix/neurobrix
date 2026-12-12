@@ -486,7 +486,7 @@ def _tensor_grown(name: str, now: dict, base: dict, twins: dict = None):
         was = base.get(_held(rel, base, twins or {}), 0)
         if n > was:
             yield (f"{name} tensor logic: {rel} holds {n} tensor-mechanism hits (baseline {was}"
-                   f"{'' if was else ': a file that had none'}) \u2014 this code belongs in nbxtensor, never in the engine "
+                   f"{'' if was else ': a file that had none'}) - this code belongs in nbxtensor, never in the engine "
                    f"(owner rule 2026-11-12); see them with tools/brick_ratchet.py --tensor-hits {rel}")
 
 
@@ -536,7 +536,7 @@ def check(found: dict, baseline: dict) -> list:
         base = _with_copies(base, base.get(SEP_C_COPY, {}))
         twins = now.get("twins", {})
         worse += _tensor_grown(name, now["tensor_logic"], base.get("tensor_logic", {}), twins)
-        worse += [f"{name} tensor logic: {m} \u2014 a JUSTIFIED entry must match its file exactly (remove it when its hits "
+        worse += [f"{name} tensor logic: {m} - a JUSTIFIED entry must match its file exactly (remove it when its hits "
                   f"are gone)" for m in now.get("justified_mismatch", [])]
         stale += [f"{name} tensor logic: {rel} {n} -> {now['tensor_logic'].get(rel, 0)}"
                   for rel, n in base.get("tensor_logic", {}).items() if now["tensor_logic"].get(rel, 0) < n]
@@ -545,7 +545,7 @@ def check(found: dict, baseline: dict) -> list:
         for kind, why in (("private", "a private name taken from another module"),
                           ("direction", "an import against the declared direction"),
                           ("mute", "a module that states no responsibility (no docstring)")):
-            worse += [f"{name} {kind}: {x} \u2014 {why}" for x in now[kind]
+            worse += [f"{name} {kind}: {x} - {why}" for x in now[kind]
                       if x not in base[kind] and _as_original(x, twins) not in base[kind]]
             stale += [f"{name} {kind}: {x}" for x in base[kind] if x not in now[kind]]
         if now["reach"] > base["reach"]:

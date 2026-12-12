@@ -91,7 +91,7 @@ def plan_invariant(
         for s in op.output_slots:
             if s in writer:
                 raise InvariantPlanRefused(
-                    f"slot {s} is written by two ops ({ops[writer[s]].op_uid}, {op.op_uid}) \u2014 the invariant "
+                    f"slot {s} is written by two ops ({ops[writer[s]].op_uid}, {op.op_uid}) - the invariant "
                     f"partition needs one writer per slot")
             writer[s] = i
 

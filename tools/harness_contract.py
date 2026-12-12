@@ -40,7 +40,7 @@ def require_key(payload: Mapping[str, Any], key: str, produced_by: str = "") -> 
         raise HarnessContractError(
             f"{produced_by or 'the brick'} emitted no {key!r}. It emitted "
             f"{sorted(payload)}. A metric reading an absent key returns a verdict "
-            f"about nothing \u2014 fix the key, or fix the brick, but do not default it."
+            f"about nothing - fix the key, or fix the brick, but do not default it."
         )
     return payload[key]
 

@@ -153,9 +153,9 @@ def resume_block(rec: dict, cause: str) -> str:
         f"    started : {rec.get('started_iso', '?')}"
         + (f"  (GPU {rec['gpu']})" if rec.get("gpu") is not None else ""),
         f"    cause   : {cause}"
-        + (" \u2014 machine rebooted while the job was in flight"
+        + (" - machine rebooted while the job was in flight"
            if cause == "POWER_LOSS" else
-           " \u2014 process died on the same boot (crash or kill)"
+           " - process died on the same boot (crash or kill)"
            if cause == "DIED" else ""),
     ]
     if rec.get("note"):
@@ -207,7 +207,7 @@ def fsck_block(rec: dict) -> str:
         return (f"[flightrec] repository: git fsck --full clean "
                 f"(checked {rec['checked_iso']}, this boot)")
     lines = ["=" * 64,
-             "FLIGHT RECORDER \u2014 REPOSITORY CORRUPT: RESUME REFUSED",
+             "FLIGHT RECORDER - REPOSITORY CORRUPT: RESUME REFUSED",
              "=" * 64,
              f"git fsck --full failed (exit {rec['exit_code']}, checked {rec['checked_iso']}):"]
     lines += ["    " + l for l in rec["report"].splitlines()[:20]]
@@ -215,7 +215,7 @@ def fsck_block(rec: dict) -> str:
               "move the bad files out of .git/objects, `git fetch origin` and `git fetch gitlab`;",
               "what neither remote brings back is rebuilt from the working tree (blob: git",
               "hash-object -w, hash checked; tree/commit: recommitted, sha noted in the journal).",
-              "Then `python3 tools/flightrec.py fsck` \u2014 `run` launches again once it is clean."]
+              "Then `python3 tools/flightrec.py fsck` - `run` launches again once it is clean."]
     return "\n".join(lines)
 
 
@@ -297,7 +297,7 @@ def cmd_run(args) -> int:
 
         def _tee(stream, dest):
             with open(dest, "a", buffering=1, errors="replace") as fh:
-                fh.write(f"\n# ==== flightrec {rec_id} \u2014 {record['started_iso']} ====\n")
+                fh.write(f"\n# ==== flightrec {rec_id} - {record['started_iso']} ====\n")
                 for line in stream:
                     sys.stdout.write(line)
                     sys.stdout.flush()
@@ -358,13 +358,13 @@ def cmd_check(args) -> int:
         print()
     if stale:
         print("=" * 64)
-        print("FLIGHT RECORDER \u2014 UNCLEAN SHUTDOWN: WORK WAS IN FLIGHT")
+        print("FLIGHT RECORDER - UNCLEAN SHUTDOWN: WORK WAS IN FLIGHT")
         print("=" * 64)
         for rec, cause in stale:
             print(resume_block(rec, cause))
             print()
         print("Check `nvidia-smi` (GPUs must be idle) before resuming.")
-        print("Partial output files of the dead run may exist \u2014 the "
+        print("Partial output files of the dead run may exist - the "
               "resume command must be idempotent or re-run the cell.")
     if running:
         print(f"[flightrec] {len(running)} job(s) alive and in flight:")

@@ -58,7 +58,7 @@ def test_the_vae_that_died_whole_under_triton_is_tiled_by_the_plan(monkeypatch):
     # in spatial tiles its group norms would not see whole: either way not whole, and under what the card refused.
     tiling = getattr(plan, "component_tiling", None) or {}
     stream = getattr(plan, "component_stream", None) or {}
-    assert "vae" in tiling or "vae" in stream, f"the VAE is placed whole again \u2014 the plan the card refused: {tiling}"
+    assert "vae" in tiling or "vae" in stream, f"the VAE is placed whole again - the plan the card refused: {tiling}"
     cut = stream["vae"]["activation_bytes"] if "vae" in stream else tiling["vae"]["tiled_activation_bytes"]
     assert cut < 24_561 * 2 ** 20, (stream, tiling)
 

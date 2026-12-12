@@ -58,7 +58,7 @@ def test_no_engine_call_hands_the_hub_a_bare_id_or_downloads():
             if name in LOADERS and isinstance(first, ast.Constant) and isinstance(first.value, str)]
     downloads = [f"{p.relative_to(REPO)}:{ln} {name}" for p, cs in calls.items() for ln, name, _ in cs
                  if name in DOWNLOADERS]
-    assert not bare, ("a loader is handed a literal, which it resolves as a hub id into the hub cache \u2014 pass the "
+    assert not bare, ("a loader is handed a literal, which it resolves as a hub id into the hub cache - pass the "
                       "snapshot's path in the snapshots root (core.workspace.snapshot_path):\n  " + "\n  ".join(bare))
-    assert not downloads, ("the engine downloads from the hub \u2014 a snapshot is downloaded once, into the snapshots "
+    assert not downloads, ("the engine downloads from the hub - a snapshot is downloaded once, into the snapshots "
                            "root, outside the engine:\n  " + "\n  ".join(downloads))

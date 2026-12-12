@@ -192,8 +192,8 @@ def load_calibration(cache_path: Optional[str], component_name: str,
         # switch on blind. Refused loudly; the component stays conservative.
         _log.warning(f"[DtypeEngine] REFUSED RECORD {component_name}: calibration "
                      f"{record.graph_signature} observed no op ({record.passes} pass(es), "
-                     f"{len(record.max_abs)} op(s) recorded) \u2014 its execution path is not "
-                     f"observed by the census. Not applied \u2014 conservative path.")
+                     f"{len(record.max_abs)} op(s) recorded) - its execution path is not "
+                     f"observed by the census. Not applied - conservative path.")
         return None
     if not record.matches(dag):
         # Present-but-inconsistent: said loudly on stderr at every load, and
@@ -203,7 +203,7 @@ def load_calibration(cache_path: Optional[str], component_name: str,
         _log.warning(f"[DtypeEngine] REFUSED RECORD {component_name}: calibration "
                      f"{record.graph_signature} was measured on another graph than "
                      f"{_cal.graph_signature(dag)} (rebuilt container or engine "
-                     f"rewrite). Not applied \u2014 conservative path. Re-measure: "
+                     f"rewrite). Not applied - conservative path. Re-measure: "
                      f"`neurobrix calibrate --model {model_name}`")
         return None
     return record
@@ -236,10 +236,10 @@ def resolve(cache_path: Optional[str], component_name: str,
     record = load_calibration(cache_path, component_name, dag)
     if record is None:
         if forced is True:
-            _log.debug(f"[DtypeEngine] {component_name}: {FLAG_ENV}=1 \u2014 contract forced "
+            _log.debug(f"[DtypeEngine] {component_name}: {FLAG_ENV}=1 - contract forced "
                        f"with no island (no calibration record)")
             return True, frozenset(), narrowable_op_uids(dag)
-        _log.debug(f"[DtypeEngine] {component_name}: no calibration record \u2014 conservative "
+        _log.debug(f"[DtypeEngine] {component_name}: no calibration record - conservative "
                    f"path (fp32 matmul store); `neurobrix calibrate --model "
                    f"{Path(cache_path).name if cache_path else '<model>'}` measures one")
         return False, frozenset(), frozenset()
@@ -255,7 +255,7 @@ def resolve(cache_path: Optional[str], component_name: str,
         t = record.timing.get(arch) or {}
         _log.debug(f"[DtypeEngine] {component_name}: calibration {record.graph_signature} measured on "
                    f"{arch}: the calibrated arm is byte-identical and slower "
-                   f"({t.get('calibrated_s')} s vs {t.get('conservative_s')} s) \u2014 conservative path kept")
+                   f"({t.get('calibrated_s')} s vs {t.get('conservative_s')} s) - conservative path kept")
         return False, frozenset(), frozenset()
     policy = get_precision_calibration_policy()
     # Diagnostic (default off): NBX_PRECISION_HEADROOM_BITS=<n> overrides the
@@ -266,7 +266,7 @@ def resolve(cache_path: Optional[str], component_name: str,
     pinned = _cal.islands_from_calibration(dag or {}, record.max_abs, bound)
     if pinned and not supports_op_pins:
         _log.debug(f"[DtypeEngine] {component_name}: calibration needs {len(pinned)} fp32 "
-                   f"island(s) this engine cannot pin per op \u2014 conservative path "
+                   f"island(s) this engine cannot pin per op - conservative path "
                    f"(D-PRECISION-CONTRACT-TRITON-PARITY)")
         return False, frozenset(), frozenset()
     pinned_set = frozenset(pinned)

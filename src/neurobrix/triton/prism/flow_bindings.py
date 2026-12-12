@@ -277,13 +277,13 @@ class FlowBindings:
             missing = [n for n in names if f"global.{n}" not in ins]
             if missing:
                 raise ValueError(f"ZERO FALLBACK: the build's processor gave {sorted(ins)} for the request's "
-                                 f"image \u2014 no {missing} for the staged vision tower '{comp}'")
+                                 f"image - no {missing} for the staged vision tower '{comp}'")
             return {n: np.asarray(ins[f"global.{n}"].cpu().numpy() if hasattr(ins[f"global.{n}"], "cpu")
                                   else ins[f"global.{n}"]) for n in names}
         pix = ins.get(in_cfg.get("image_variable", "global.pixel_values"))
         grid = ins.get(in_cfg.get("grid_variable", "global.image_grid_thw"))
         if pix is None or grid is None:
-            raise ValueError(f"ZERO FALLBACK: the build's processor gave {sorted(ins)} for the request's image \u2014 "
+            raise ValueError(f"ZERO FALLBACK: the build's processor gave {sorted(ins)} for the request's image - "
                              f"no patch rows or grid for the vision tower '{comp}'")
         grid = np.asarray(grid.cpu().numpy() if hasattr(grid, "cpu") else grid)
         return {"hidden_states": tuple(int(d) for d in pix.shape), "grid_thw": grid}

@@ -498,7 +498,7 @@ def main(argv=None) -> int:
     try:
         system = default_system_message(template_of(cache / a.model), pinned)
     except DateCannotBePinned as e:
-        print(f"{a.model}: REFUSED \u2014 {e}")
+        print(f"{a.model}: REFUSED - {e}")
         return 2
     if a.check_question is not None:
         a.vendor_python = a.vendor_python or a.python

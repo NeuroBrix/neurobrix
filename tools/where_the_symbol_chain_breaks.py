@@ -270,7 +270,7 @@ def main() -> int:
            (r["first_break"]["relation"] != "v" or r["first_break"].get("literal_is_a_parameter_extent"))]
     print(f"  of those, the literal EQUALS the build value and is not a weight extent: {len(clean)}")
     print(f"  the rest ({len(amb)}) carry a derived relation or a literal that is also a weight")
-    print("  extent \u2014 an architecture constant can coincide with an arithmetic of the symbol,")
+    print("  extent - an architecture constant can coincide with an arithmetic of the symbol,")
     print("  so those rows are read one by one, never counted as a defect.")
     print()
     print("by the operator that broke the chain (count, components touched):")

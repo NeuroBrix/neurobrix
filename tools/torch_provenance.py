@@ -152,7 +152,7 @@ def main() -> int:
 
     total = sum(counts.values())
     print("\n" + "=" * 72)
-    print(f"TORCH PROVENANCE \u2014 engine={args.engine}  model={args.model}")
+    print(f"TORCH PROVENANCE - engine={args.engine}  model={args.model}")
     print("=" * 72)
     print(f"total torch operations intercepted: {total:,}\n")
     if not total:
@@ -179,7 +179,7 @@ def main() -> int:
         print(f"R33 VIOLATION: {violations:,} torch operations issued from the "
               f"triton branch.")
         print("A missing capability is added to NBXTensor and the house kernel "
-              "family \u2014 never imported back from torch.")
+              "family - never imported back from torch.")
         return 1
     print("No torch operation attributed to a triton-branch call site.")
     return rc

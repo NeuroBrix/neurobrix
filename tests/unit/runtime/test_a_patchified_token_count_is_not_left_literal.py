@@ -120,7 +120,7 @@ def _applied(target, in_shape):
         out[neg] = numel // known
     assert math.prod(out) == numel, (
         f"{target} against an input of {numel} elements gives {out} "
-        f"({math.prod(out)} elements) \u2014 the view silently changed the element count")
+        f"({math.prod(out)} elements) - the view silently changed the element count")
     return tuple(out)
 
 
@@ -145,7 +145,7 @@ def test_the_unflatten_keeps_the_batch_and_follows_the_request(promoted):
     dag, r = promoted
     got = _applied(_resolved_target(dag, "aten.view::22", r), (BATCH * RUN_TOKENS, 1152))
     assert got == (BATCH, RUN_TOKENS, 1152), (
-        f"{got} \u2014 the token count stayed at its build value and the overflow "
+        f"{got} - the token count stayed at its build value and the overflow "
         "was absorbed by the batch, which is the 2026-09-23 defect")
 
 

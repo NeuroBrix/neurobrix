@@ -62,7 +62,7 @@ def test_zero3_is_byte_identical_on_this_path():
     """The whole point of the narrower flag: zero3's route through
     `_ensure_weights_loaded` is unchanged, because it does not declare the new capability."""
     assert Zero3Strategy.loads_own_weights is False, (
-        "zero3 now claims to load its own weights \u2014 its blocks are partitioned INSIDE "
+        "zero3 now claims to load its own weights - its blocks are partitioned INSIDE "
         "load_component_weights, so skipping that load would leave it with nothing resident")
 
 
@@ -75,7 +75,7 @@ def test_the_load_is_gated_on_the_narrower_flag_not_the_wider_one():
     i_load = src.find("executor.load_weights(")
     assert i_skip > -1, "the load is no longer gated on loads_own_weights"
     assert i_skip < i_load, (
-        "the capability is consulted AFTER the load \u2014 which is the original defect, "
+        "the capability is consulted AFTER the load - which is the original defect, "
         "where the install was gated and the load was not")
 
 
@@ -128,7 +128,7 @@ def test_install_happens_before_the_skip_returns():
     i_return = block.find("return")
     assert i_install > -1, "install_for_executor is no longer called on the skip path"
     assert i_return > i_install, (
-        "the early return happens before install_for_executor \u2014 the component would run "
+        "the early return happens before install_for_executor - the component would run "
         "with no weights and no segmentation")
 
 
@@ -150,7 +150,7 @@ def test_the_skip_is_taken_only_when_the_strategy_SAYS_it_took_over():
     between = block[i_install:i_return]
     assert "if" in between, (
         "nothing stands between the install and the early return, so the skip is taken for "
-        "every component the strategy manages \u2014 including the ones it left whole")
+        "every component the strategy manages - including the ones it left whole")
 
 
 def test_a_strategy_that_takes_nothing_over_leaves_the_load_to_the_runtime():

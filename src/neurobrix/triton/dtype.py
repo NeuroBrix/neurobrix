@@ -238,7 +238,7 @@ def declare_hardware_profile(profile) -> None:
     # compute threads - the performance cores of a hybrid CPU, else the physical ones (Hocine Benkelaya 2026-10-29 18:11, rule 1)
     cpu = getattr(profile, "cpu", None)
     if cpu is None:
-        raise ValueError("declare_hardware_profile: the hardware profile declares no cpu: section \u2014 the library's CPU "
+        raise ValueError("declare_hardware_profile: the hardware profile declares no cpu: section - the library's CPU "
                          "pool is sized by the profile's compute threads (rule 1), never by a count read off the machine")
     from nbxtensor.device import set_cpu_threads
     set_cpu_threads(int(cpu.compute_threads))

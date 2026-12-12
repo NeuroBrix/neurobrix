@@ -213,7 +213,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         if planned != here:
             raise RuntimeError(
                 f"layer_streaming: '{component_name}'s graph is not the one Prism cut "
-                f"(planned {planned}, here {here} \u2014 op count first). A fusion or rewrite ran "
+                f"(planned {planned}, here {here} - op count first). A fusion or rewrite ran "
                 f"on one side only; executing its boundaries here would run pieces nothing "
                 f"budgeted.")
         return dag
@@ -346,7 +346,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
                 raise RuntimeError(
                     f"layer_streaming: '{component_name}'s plan tiles {nowhere[:4]}"
                     f"{'...' if len(nowhere) > 4 else ''}, which no piece of the streamed graph "
-                    f"holds \u2014 the band would never run")
+                    f"holds - the band would never run")
             for piece, ops in zip(pieces, held):
                 mine = {u: f for u, f in interceptors.items() if u in ops}
                 if mine:
@@ -376,7 +376,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         if takes:
             raise RuntimeError(
                 f"layer_streaming: '{component_name}'s executor takes {takes} without the "
-                f"follow_interceptor_registrations hook \u2014 a later registration would never reach "
+                f"follow_interceptor_registrations hook - a later registration would never reach "
                 f"the executors that run its ops")
 
     def _slice_stretches(self, component_name: str, base: Any, dag: Dict[str, Any],
@@ -896,7 +896,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
                 base_weights.pop(name, None)
         if released and os.environ.get("NBX_LAYER_DIAG") == "1":
             _log.debug(f"   [LAYERDIAG] released {released} base-executor constants of "
-                       f"'{component_name}' \u2014 the segment executors carry them")
+                       f"'{component_name}' - the segment executors carry them")
         # What the flow reads by name from this executor, which it holds like a whole one.
         self._ensure_flow_reads(component_name, executor)
 

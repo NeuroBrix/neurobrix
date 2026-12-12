@@ -233,7 +233,7 @@ def attach_spill(cache, tier: Optional[KVTier], kv_plan, window: int) -> str:
     cache.host_spill = HostSpill(kv_plan.num_layers, kv_plan.num_kv_heads, kv_plan.k_head_dim, kv_plan.v_head_dim,
                                  tier.spill_budget)
     on_card = cache.card_pages * cache.page_tokens
-    return (f"KV mid-decode spill: on \u2014 {on_card} positions on the card, then up to "
+    return (f"KV mid-decode spill: on - {on_card} positions on the card, then up to "
             f"{min(cache.host_spill.reach(), window - on_card)} in host memory ({cache.host_spill.position_bytes()} "
             f"bytes each, the tier's share of {tier.budget_bytes / 2 ** 20:.0f} MB), the model's window {window}")
 

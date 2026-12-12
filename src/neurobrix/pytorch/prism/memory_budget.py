@@ -133,7 +133,7 @@ def execution_door(r: DeviceReading, planned_mb: float) -> Optional[str]:
               else "the device's free memory is below its declared capacity")
     return (f"ZERO FALLBACK: the plan places {planned_mb:.0f} MB on this pool and {r.free_mb:.0f} MB are free now "
             f"({holder}); the plan is sized by the pool's declared {r.capacity_mb:.0f} MB and is not traded for a "
-            f"slower one \u2014 free the memory or plan under a smaller profile" + (f" [{r.source}]" if r.source else ""))
+            f"slower one - free the memory or plan under a smaller profile" + (f" [{r.source}]" if r.source else ""))
 
 
 def describe(r: DeviceReading) -> str:

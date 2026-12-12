@@ -73,6 +73,6 @@ def test_the_recorder_marks_its_child():
     """
     text = (TOOLS / "flightrec.py").read_text(encoding="utf-8")
     assert text.count('"NBX_FLIGHTREC": rec_id') == 2, (
-        "both Popen paths must mark the child \u2014 the tee'd one and the bare one; "
+        "both Popen paths must mark the child - the tee'd one and the bare one; "
         "a campaign launched through the unmarked path would be refused while "
         "actually being recorded")

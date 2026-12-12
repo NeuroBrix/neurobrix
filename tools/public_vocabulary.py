@@ -34,7 +34,7 @@ def allowed(allow_path: Path = ALLOW) -> list:
             continue
         cols = line.split("\t")
         if len(cols) != 3 or not all(c.strip() for c in cols):
-            raise ValueError(f"{allow_path.name}:{n}: a line is path<TAB>exact text<TAB>reason \u2014 got {line!r}")
+            raise ValueError(f"{allow_path.name}:{n}: a line is path<TAB>exact text<TAB>reason - got {line!r}")
         pairs.append((cols[0], cols[1]))
     return pairs
 

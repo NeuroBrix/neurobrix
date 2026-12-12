@@ -44,12 +44,12 @@ def main() -> int:
     if verify == "text":
         text = result.get("text")
         assert isinstance(text, str) and text.strip(), (
-            f"{tag}: empty/missing text in warm result \u2014 keys "
+            f"{tag}: empty/missing text in warm result - keys "
             f"{sorted(result)}")
     else:
         kind = verify.split(":", 1)[1]
         assert "outputs" in result, (
-            f"{tag}: no outputs in warm result \u2014 keys {sorted(result)}")
+            f"{tag}: no outputs in warm result - keys {sorted(result)}")
         with tempfile.TemporaryDirectory() as td:
             out_path = Path(td) / f"warm_{tag}.{kind}"
             saved = engine.save_output(result["outputs"], str(out_path),

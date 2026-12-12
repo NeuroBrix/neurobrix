@@ -24,7 +24,7 @@ def refuse_past_reach(what: str, rendered: int, max_tokens: int, holder: str, re
     (a run's prompt past TinyLlama's 2048 reached the GPU while the served one was refused: Apple silicon, 2026-11-12)."""
     if (need := rendered + max_tokens) > reach:
         raise ContextLengthExceeded(f"{what} {need} positions ({rendered} rendered + {max_tokens} to generate) and "
-                                    f"{holder} holds at most {reach} \u2014 {source}.")
+                                    f"{holder} holds at most {reach} - {source}.")
     return need
 
 
@@ -162,7 +162,7 @@ def container_tokenizer(root: Path):
     tok = (topo.get("modules") or {}).get("tokenizer")
     path = ((tok.get("path") if isinstance(tok, dict) else tok) or "modules/tokenizer")   # the executor's default
     if not (root / str(path).rstrip("/")).exists():
-        raise FileNotFoundError(f"ZERO FALLBACK: {root.name}: no tokenizer module at {path} \u2014 the prompt's length "
+        raise FileNotFoundError(f"ZERO FALLBACK: {root.name}: no tokenizer module at {path} - the prompt's length "
                                 f"cannot be counted the way the flow will count it")
     return load_tokenizer_from_path(root / str(path).rstrip("/"), None)
 

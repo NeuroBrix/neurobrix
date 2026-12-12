@@ -31,7 +31,7 @@ def kv_declaration(topology: Mapping[str, Any], component_names) -> Optional[Tup
     if not entries:
         raise StateUndeclared(
             f"ZERO FALLBACK: the flow decodes with '{decoder}' and the container declares no KV state for it "
-            f"(topology.json `state`, written by the build) \u2014 its cache cannot be priced; the container's single "
+            f"(topology.json `state`, written by the build) - its cache cannot be priced; the container's single "
             f"write declares it (done by the container builder)")
     entry = entries[0]
     missing = [k for k in ("layers", "kv_heads", "k_dim", "v_dim") if not entry.get(k)]
@@ -89,7 +89,7 @@ def kv_estimate_tokens(entry: Mapping[str, Any], max_tokens: int, prompt_margin:
     else:
         window = entry.get("window")
         if not window:
-            raise StateUndeclared("ZERO FALLBACK: no max_tokens and the KV state declares no window \u2014 nothing bounds it")
+            raise StateUndeclared("ZERO FALLBACK: no max_tokens and the KV state declares no window - nothing bounds it")
         est = int(window)
     eff = effective_kv_window(int(entry.get("window") or 0), cap)
     return min(est, eff) if eff else est
@@ -165,7 +165,7 @@ def paged_cache_params(num_kv_heads: int, k_head_dim: int, v_head_dim: int, dtyp
     missing = [k for k in ("state_page_granule_bytes", "async_release") if k not in memory]
     if missing:
         raise StateUndeclared(f"ZERO FALLBACK: the executing card's vendor file states no memory."
-                              f"{', memory.'.join(missing)} \u2014 the paged KV cache's page size and release rule are vendor "
+                              f"{', memory.'.join(missing)} - the paged KV cache's page size and release rule are vendor "
                               f"facts, never assumed")
     token_bytes = int(num_kv_heads) * (int(k_head_dim) + int(v_head_dim)) * itemsize(dtype)
     tokens = page_tokens(token_bytes, tile_candidates, int(memory["state_page_granule_bytes"]), int(cache_bytes))

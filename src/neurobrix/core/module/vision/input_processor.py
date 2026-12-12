@@ -75,7 +75,7 @@ class ImageInputProcessor:
             if not isinstance(preprocessor_config, dict):
                 raise RuntimeError(
                     "ZERO FALLBACK: minicpm_adaptive_slice requires the "
-                    "model's preprocessing config (dict) \u2014 the "
+                    "model's preprocessing config (dict) - the "
                     "topology.flow.vlm.preprocessing block."
                 )
             out = image_dsp.minicpm_adaptive_slice_np(
@@ -89,7 +89,7 @@ class ImageInputProcessor:
             if not isinstance(preprocessor_config, dict):
                 raise RuntimeError(
                     "ZERO FALLBACK: native_patch_grid requires the model's "
-                    "preprocessing config (dict) \u2014 registry/topology "
+                    "preprocessing config (dict) - registry/topology "
                     "preprocessing block or the embedded "
                     "preprocessor_config.json contents."
                 )
@@ -104,7 +104,7 @@ class ImageInputProcessor:
             if not isinstance(preprocessor_config, dict):
                 raise RuntimeError(
                     "ZERO FALLBACK: native_patch_grid_video requires the "
-                    "model's preprocessing config (dict) \u2014 registry/topology "
+                    "model's preprocessing config (dict) - registry/topology "
                     "preprocessing block."
                 )
             flat, grid, second_per_grid = image_dsp.native_patch_grid_video_np(

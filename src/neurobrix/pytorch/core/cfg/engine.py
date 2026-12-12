@@ -1,11 +1,11 @@
 import os
 """
-CFGEngine \u2014 Unified Classifier-Free Guidance
+CFGEngine - Unified Classifier-Free Guidance
 
 Consolidates CFGExecutor + CFGStrategy into a single brick.
 
 ZERO HARDCODE: guidance_scale from topology/defaults.
-ZERO SEMANTIC: Pure CFG protocol \u2014 no model-specific knowledge.
+ZERO SEMANTIC: Pure CFG protocol - no model-specific knowledge.
 
 Interface:
     engine = CFGEngine.from_topology(ctx)
@@ -245,7 +245,7 @@ class CFGEngine(CFGSteps):
         if neg_hidden is None:
             raise RuntimeError(
                 "ZERO FALLBACK: CFG enabled but negative embeddings not found.\n"
-                f"Expected '{negative_key}' \u2014 ensure pre_loop ran with CFG negative encoding."
+                f"Expected '{negative_key}' - ensure pre_loop ran with CFG negative encoding."
             )
 
         state_key = self._ctx.pkg.topology.get("flow", {}).get("loop", {}).get("state_variable")

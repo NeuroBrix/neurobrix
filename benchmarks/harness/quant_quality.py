@@ -118,7 +118,7 @@ def measure_ppl(model_name: str, gpu: str, hardware: str,
     return {"ppl": math.exp(total_nll / total_tok), "tokens": total_tok,
             "windows": len(windows), "chars_per_window": window_len * 4,
             "corpus_sha256": corpus_sha,
-            "note": "fixed text windows incl. model prompt template \u2014 "
+            "note": "fixed text windows incl. model prompt template - "
                     "the row clause reads the RELATIVE int4/fp16 delta"}
 
 

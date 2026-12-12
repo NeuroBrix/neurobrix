@@ -127,7 +127,7 @@ def test_the_compiled_flip_targets_the_execution_device():
     assert weight_only.needs_transfer is True
     assert weight_only.device == exec_dev, (
         f"a flipped op computes on the execution device, not on its weight's "
-        f"{weight_only.device} \u2014 an op whose only tensor is the weight has no "
+        f"{weight_only.device} - an op whose only tensor is the weight has no "
         f"other argument to take the device from")
 
 

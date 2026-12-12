@@ -281,7 +281,7 @@ class SymbolicShapeResolver:
             raise ShapeResolutionError(
                 f"Symbol {symbol_id} ({name}) = {value}, below the minimum "
                 f"extent the container declares ({min_val}); it binds from "
-                f"{source}. A dim at or below zero is not a memory condition \u2014 "
+                f"{source}. A dim at or below zero is not a memory condition - "
                 f"left unchecked it becomes a negative allocation further down "
                 f"the graph, far from the input that caused it."
             )

@@ -68,7 +68,7 @@ def gather(dirs: Iterable[Path]) -> List[dict]:
                             "verdict": j["verdict"], "judged": j["judged"], "date": j["date"], "source": str(f.parent)})
                 found += 1
         if not found:
-            raise Refused(f"{d}: no judgment under it (no judgments.jsonl with model, mode, verdict, judged, date) \u2014 "
+            raise Refused(f"{d}: no judgment under it (no judgments.jsonl with model, mode, verdict, judged, date) - "
                           f"an empty input is refused by name, never recorded as 'nothing to judge'")
     return out
 
@@ -138,7 +138,7 @@ def main(argv=None) -> int:
         return 0
     record = read_jsonl(rec)
     if not rec.is_file():
-        print(f"REFUSED: {rec} does not exist \u2014 the record is committed, never assumed empty", file=sys.stderr)
+        print(f"REFUSED: {rec} does not exist - the record is committed, never assumed empty", file=sys.stderr)
         return 2
     cells = wanted(Path(a.gate_list), a.modes.split(","))
     judged, missing = check(record, cells)

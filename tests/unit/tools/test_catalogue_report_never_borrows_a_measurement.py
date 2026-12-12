@@ -87,7 +87,7 @@ def test_a_campaign_its_author_voided_is_not_read(workshop_configuration, tmp_pa
     assert "x9.99" not in doc and "99" not in doc.split("| # |")[1][:400], (
         "a record from an invalidated campaign reached the table")
     assert "declared them void" in doc and "void_one" in doc, (
-        "the exclusion must be VISIBLE in the document \u2014 a silent skip is a "
+        "the exclusion must be VISIBLE in the document - a silent skip is a "
         "different kind of lie")
     assert "0 of 2 models have been measured" in doc
 

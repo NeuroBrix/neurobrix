@@ -164,7 +164,7 @@ def require_protocol_clock(allow_off_protocol: bool = False, say=print) -> dict:
 
     raise OffProtocol("REFUSED: " + "\n".join(lines) +
                       f"\n\n  To measure off protocol deliberately, pass "
-                      f"{OPT_OUT} \u2014 the run then says so in its own output.")
+                      f"{OPT_OUT} - the run then says so in its own output.")
 
 
 def restore_protocol_clock(say=print) -> dict:

@@ -147,7 +147,7 @@ def walk_extent(lo: int, hi: int, run, name: str = ""):
         # Every extent the graph took launched nothing: a stage that never ran at any length (the
         # flow's own filter kept it from running) would otherwise print a walk and certify no key.
         raise RuntimeError(f"census extent walk {name or ''} {lo}..{hi}: no extent recorded a key "
-                           f"in {len(seen)} run(s) \u2014 the stage never ran")
+                           f"in {len(seen)} run(s) - the stage never ran")
     classes = len(keyed)
     _log.debug("%s", f"[census] extent {name or 'walk'} {lo}..{hi}: {classes} key class(es) in {len(seen)} run(s), "
                      f"{_t.perf_counter() - t0:.1f} s" + (f"; refused at {len(refused)} extent(s) up to {refused[-1]}" if refused else ""))
@@ -190,7 +190,7 @@ def _shadow_params_for(executor, nbx_path, component) -> Dict[str, Any]:
             shape = (shape[1], shape[0])
         if not spec.get("dtype"):
             raise RuntimeError(
-                f"ZERO FALLBACK: {component}: the graph states no dtype for {tid} \u2014 a container "
+                f"ZERO FALLBACK: {component}: the graph states no dtype for {tid} - a container "
                 "defect; the census does not guess a weight's dtype.")
         dt = stored_dtype_in_compute(parse_dtype(spec["dtype"]), compute)
         if tid in krsc:
@@ -216,7 +216,7 @@ def install(hardware: Optional[str] = None) -> None:
         _nbx_inspect.enable_shadow_devices(int(os.environ.get("NBX_CENSUS_DEVICES", "1") or 1))
     except _nbx_inspect.DevicesVisible as e:
         raise RuntimeError(
-            f"census shadow refused: {e}. Run it with no card in sight \u2014 CUDA_VISIBLE_DEVICES= NBX_CENSUS=1 "
+            f"census shadow refused: {e}. Run it with no card in sight - CUDA_VISIBLE_DEVICES= NBX_CENSUS=1 "
             "NBX_CENSUS_DEVICES=<the profile's count> neurobrix run ... --hardware <profile>") from None
     _census.set_active()
     # the Triton branch's host services on the library, after its shadow (idempotent: installed already when this

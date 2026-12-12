@@ -187,7 +187,7 @@ def main() -> int:
     ap.add_argument("--dump", required=True, help="NBX_DUMP_TIDS jsonl of a run")
     ap.add_argument("--label", default="", help="what this run was")
     ap.add_argument("--planned", default="",
-                    help="NBX_DUMP_PLANNED_OPS jsonl \u2014 the op list AFTER the "
+                    help="NBX_DUMP_PLANNED_OPS jsonl - the op list AFTER the "
                          "passes. With it a gap is decidable; without it the "
                          "counts are an upper bound.")
     ap.add_argument("--out", default=None)
@@ -203,20 +203,20 @@ def main() -> int:
                  if r["verdict"] != "NOT-EXERCISED" else ""))
         if r.get("removed_by_a_pass"):
             print(f"      pass   {r['removed_by_a_pass']} op(s) in the built order "
-                  f"were removed before execution \u2014 honest silence, not a blind site")
+                  f"were removed before execution - honest silence, not a blind site")
         for t, n in sorted((r.get("systematic_classes") or {}).items()):
             print(f"      class  {t}: {n} op(s), and this type records NOWHERE in "
-                  f"this component \u2014 handled outside the recorder, not a blinded site")
+                  f"this component - handled outside the recorder, not a blinded site")
         for b in r["blind"]:
             blind_total += 1
             print(f"      BLIND {b['op_uid']}  {b['op_type']}")
             print(f"            shape {b['output_shape']}  module {b['parent_module']}")
             print(f"            {b['siblings_recorded']} sibling(s) of this type DID "
-                  f"record here \u2014 this site was replaced, not excluded")
+                  f"record here - this site was replaced, not excluded")
     decidable = all(r.get("decidable") for r in rows if r["verdict"] != "NOT-EXERCISED")
-    how = ("against the runtime's PLANNED op list \u2014 decidable"
+    how = ("against the runtime's PLANNED op list - decidable"
            if decidable else
-           "against the container's BUILT order \u2014 an UPPER BOUND, since a pass "
+           "against the container's BUILT order - an UPPER BOUND, since a pass "
            "may have removed some of these honestly (pass --planned to decide)")
     print(f"\n{blind_total} site(s) BLIND, {how}")
     if a.out:

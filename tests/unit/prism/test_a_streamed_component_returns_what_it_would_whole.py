@@ -194,7 +194,7 @@ def test_the_streamed_base_reads_the_hidden_the_whole_executor_reads(mode):
 
         assert whole_hidden is not None and tuple(whole_hidden.shape) == (B, seq_len, D)
         assert streamed_hidden is not None, (
-            f"{mode}, T={seq_len}: the streamed base read no hidden \u2014 the tid it protects lives "
+            f"{mode}, T={seq_len}: the streamed base read no hidden - the tid it protects lives "
             f"in a piece that never kept it. The torch session refuses here; the triton one "
             f"handed the head the logits (Janus-Pro-7B: gen_head addmm at M = 25).")
         assert tuple(streamed_hidden.shape) == (B, seq_len, D), streamed_hidden.shape
@@ -253,7 +253,7 @@ def test_the_triton_session_does_not_take_the_first_output_as_the_hidden():
     session.hidden_dim = 4096
     logits = SimpleNamespace(shape=(2, 23, 102400))
     assert session._extract_hidden({"logits": logits}) is None, (
-        "an output of the vocabulary's width was returned as the hidden \u2014 the head then views "
+        "an output of the vocabulary's width was returned as the hidden - the head then views "
         "(1, 1, 102400) as (25, 4096)")
     hidden = SimpleNamespace(shape=(2, 23, 4096))
     assert session._extract_hidden({"logits": logits, "h": hidden}) is hidden

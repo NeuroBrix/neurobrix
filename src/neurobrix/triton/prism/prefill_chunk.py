@@ -100,7 +100,7 @@ def chunk_record(cache_dir: Path, vendor: str, profile: str, memory_gb: int, mod
     if not T.chunks_path(table).exists():
         if T.census_declared(vendor, profile) and not any(table.parent.glob("*g.jsonl")):
             raise FileNotFoundError(f"no census file at all in {table.parent} for the certified hardware "
-                                    f"{vendor}/{profile} \u2014 a broken install (reinstall neurobrix)")
+                                    f"{vendor}/{profile} - a broken install (reinstall neurobrix)")
         return None                                      # no chunk record for this hardware / class: said by the plan
     rec = T.read_chunks(T.table_path(vendor, profile, memory_gb)).get((Path(cache_dir).name, mode))
     if rec is None or rec.get("container") != T.container_sha(cache_dir):

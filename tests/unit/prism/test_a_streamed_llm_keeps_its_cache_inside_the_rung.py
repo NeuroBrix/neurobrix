@@ -98,7 +98,7 @@ def test_segments_resident_constants_and_cache_fit_the_usable_rung(monkeypatch, 
         return
     assert p.strategy == "layer_streaming", (
         f"{model} ({'serve' if serve else 'run'}) planned {p.strategy!r}; this cell judges a "
-        f"streamed plan or an expert store \u2014 a refusal here is the second defect back")
+        f"streamed plan or an expert store - a refusal here is the second defect back")
     parts = s._layer_stream_partitions
     # Precondition, so this oracle never has to copy the solver's subtraction rule: the LM is the
     # streamed component, whose segment peak never held the cache; what stays beside it is whole.

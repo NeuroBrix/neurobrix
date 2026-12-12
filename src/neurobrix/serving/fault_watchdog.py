@@ -139,7 +139,7 @@ def abort_on_sticky_fault(
         return False
 
     _log.error(
-        "[Watchdog] Unrecoverable sticky GPU fault detected (%s: %s) \u2014 "
+        "[Watchdog] Unrecoverable sticky GPU fault detected (%s: %s) - "
         "cleaning up daemon files and terminating immediately (exit 1) so the "
         "OS kernel reclaims 100%% of VRAM.",
         type(exc).__name__,

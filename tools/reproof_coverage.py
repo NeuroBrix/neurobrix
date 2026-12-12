@@ -151,7 +151,7 @@ def main() -> int:
     print(f"\nfully re-proven under {a.under}: {t['done']}/{t['entries']} = {t['percent_done']} %"
           + (f"   (+{t['partly']} partly: one class re-proven, the other not)" if t["partly"] else ""))
     print(f"generators seen: {', '.join(f'{k} ({v})' for k, v in rec['generators_seen'].items())}")
-    print("\nby memory class of the proofs \u2014 a proof serves both classes of the die, but each class's")
+    print("\nby memory class of the proofs - a proof serves both classes of the die, but each class's")
     print("proofs are re-proven on that class; an entry reads fully done only once EVERY class it")
     print("carries is at the target, which for a two-tree pass means after the merge:")
     for k, v in rec["by_memory_class"].items():

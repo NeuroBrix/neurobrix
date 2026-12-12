@@ -124,7 +124,7 @@ def test_the_triton_binder_has_exactly_one_write_site():
         and isinstance(tgt.value, ast.Attribute) and tgt.value.attr == "_bindings"
     ]
     assert len(writes) == 1, (
-        f"{len(writes)} writes to _bindings (lines {writes}) \u2014 every one but "
+        f"{len(writes)} writes to _bindings (lines {writes}) - every one but "
         "the store inside _bind skips the container's declared extent")
 
 

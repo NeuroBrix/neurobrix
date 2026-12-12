@@ -62,7 +62,7 @@ def test_a_synthesized_input_takes_the_named_dtype_of_an_nbx_input(np_dtype, wan
     res = out["resolution"]
     assert hasattr(res, "nbx_dtype"), f"synthesized a non-NBX input: {type(res)}"
     assert res.nbx_dtype.name == want, (
-        f"synthesized input dtype {res.nbx_dtype.name!r} != source {want!r} \u2014 "
+        f"synthesized input dtype {res.nbx_dtype.name!r} != source {want!r} - "
         f"the dtype was read from the IntEnum's value, not its name")
     # the resolution row is [height, width]
     assert tuple(res.shape) == (1, 2)

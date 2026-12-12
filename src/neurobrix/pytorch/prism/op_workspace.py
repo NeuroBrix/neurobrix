@@ -60,7 +60,7 @@ def op_workspace_fractions(memory: Dict[str, Any]) -> Dict[str, Any]:
     non-table, a key that is not an ATen op name or a negative fraction is refused by name. None stands for "declared,
     not measured" (`op_workspace_fraction` refuses to price that op)."""
     if "compiled_op_workspace" not in memory:
-        raise KeyError("ZERO FALLBACK: the vendor file states no memory.compiled_op_workspace \u2014 the table of what its "
+        raise KeyError("ZERO FALLBACK: the vendor file states no memory.compiled_op_workspace - the table of what its "
                        "compiled ops hold beside input, output and operand copies while they run ({} when none does); "
                        "a compiled plan cannot be priced on it")
     table = memory["compiled_op_workspace"]
@@ -87,6 +87,6 @@ def op_workspace_fraction(table: Dict[str, Any], op_type: str, device_name: str 
     f = table.get(op_type, 0.0)
     if f is None:
         raise RuntimeError(f"ZERO FALLBACK: {device_name}'s vendor file declares that its compiled {op_type} takes a workspace "
-                           f"it has not measured (memory.compiled_op_workspace[{op_type}]: null) \u2014 a plan holding it cannot be "
+                           f"it has not measured (memory.compiled_op_workspace[{op_type}]: null) - a plan holding it cannot be "
                            f"priced there until the value is written")
     return float(f)

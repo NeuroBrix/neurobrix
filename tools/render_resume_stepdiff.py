@@ -73,7 +73,7 @@ def compare(a: str, b: str) -> int:
     rb = {int(k): v for k, v in json.loads(fb.read_text()).items()}
     shared = sorted(set(ra) & set(rb))
     if not shared:
-        print("no overlapping steps \u2014 the resumed run starts after the "
+        print("no overlapping steps - the resumed run starts after the "
               "reference's last recorded step; lower the save interval")
         return 1
     print(f"  steps compared: {len(shared)}  "
@@ -87,7 +87,7 @@ def compare(a: str, b: str) -> int:
             print(f"    step {st:>3}  ref {ra[st][0]}  resumed {rb[st][0]}  "
                   f"{'same' if same else '<== DIFFERS'}")
     if first is None:
-        print("\n  every shared step is IDENTICAL \u2014 divergence is after the "
+        print("\n  every shared step is IDENTICAL - divergence is after the "
               "loop (decode/VAE/writer), not inside it.")
         return 0
     print(f"\n  FIRST DIVERGENCE AT STEP {first}.")

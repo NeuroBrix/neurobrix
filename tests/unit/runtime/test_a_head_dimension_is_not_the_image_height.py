@@ -110,7 +110,7 @@ def resolved():
 def test_the_head_dimension_stays_fixed(resolved):
     got = resolved()
     assert got[2] == HEAD_DIM, (
-        f"the head dim resolved to {got[2]} \u2014 it followed the image height, so the "
+        f"the head dim resolved to {got[2]} - it followed the image height, so the "
         f"reshape no longer matches the element count and a shape gets invented")
 
 
@@ -202,7 +202,7 @@ def lone_vs_pair():
 def test_a_lone_height_at_a_weight_extent_is_literalised(lone_vs_pair):
     got = lone_vs_pair("aten.view::6")
     assert got[2] == HEAD_DIM, (
-        f"the head dim resolved to {got[2]} \u2014 a lone height symbol standing in for "
+        f"the head dim resolved to {got[2]} - a lone height symbol standing in for "
         "an extent the weights fix")
 
 

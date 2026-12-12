@@ -105,7 +105,7 @@ def test_every_profile_declares_the_architectural_limits(path):
     missing = [name for name, doc in _profiles().items() if _dig(doc, path) is None]
     assert not missing, (
         f"{'.'.join(path)} is absent from {missing}. Each variant file is "
-        f"complete on its own \u2014 no pointer, no runtime inheritance \u2014 so an "
+        f"complete on its own - no pointer, no runtime inheritance - so an "
         f"absent hard limit is a hole, not a default.")
 
 
@@ -228,7 +228,7 @@ def test_the_reduced_extent_fits_the_threads_that_reduce_it(tile_name):
             f"the {ceiling} this device reports")
         assert extent <= threads, (
             f"{name}: block_sizes.{tile_name}.{extent_key} is {extent} but "
-            f"only {threads} threads reduce it \u2014 one element per thread is "
+            f"only {threads} threads reduce it - one element per thread is "
             f"what the kernel does, so this tile cannot be served")
 
 

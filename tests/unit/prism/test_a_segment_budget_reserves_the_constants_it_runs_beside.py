@@ -62,7 +62,7 @@ def _graph(model: str = MODEL, component: str = "model"):
 def test_the_constants_are_measured_and_they_are_not_small():
     """The figure the budget now subtracts, read from the container itself."""
     n = _graph_constant_bytes(_graph(), stores_fp64=False)
-    assert n > 0, "no constants measured \u2014 the budget would be unchanged and the fix inert"
+    assert n > 0, "no constants measured - the budget would be unchanged and the fix inert"
     assert n / 2**20 > 512, (
         f"{n / 2**20:.0f} MB of constants; the recorded measurement was 1080 MB. A figure "
         f"this much smaller means the tensor records no longer mark constants the same way.")

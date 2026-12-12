@@ -84,7 +84,7 @@ class ExpertResidency:
         if len(experts) > self.n_slots:
             raise RuntimeError(
                 f"ZERO FALLBACK: layer {layer!r} routes to {len(experts)} distinct experts in one call and "
-                f"the expert store holds {self.n_slots} slots \u2014 the dispatchers acquire a wider call in "
+                f"the expert store holds {self.n_slots} slots - the dispatchers acquire a wider call in "
                 f"runs of at most n_slots experts")
         self.note(layer)
         self.last_routed[layer] = experts
@@ -246,7 +246,7 @@ def routed_layers(dag: Dict[str, Any]) -> Dict[str, Tuple[List[str], List[str], 
         a = op.get("attributes") or {}
         if a.get("stacked_experts"):
             raise RuntimeError(
-                f"ZERO FALLBACK: fused MoE op {uid} stores its experts as a stacked slab \u2014 the expert "
+                f"ZERO FALLBACK: fused MoE op {uid} stores its experts as a stacked slab - the expert "
                 "store copies per-expert matrices and cannot serve it (Prism keeps it on zero3)")
         ids = tuple(list(a.get(f) or []) for f in
                     ("expert_gate_weight_ids", "expert_up_weight_ids", "expert_down_weight_ids"))

@@ -263,6 +263,6 @@ def test_no_compiled_flow_looks_rows_up_outside_the_brick():
                       for line in _embedding_calls(path.read_text())]
     assert scanned >= 15, f"mis-globbed: {scanned} flow modules under {_FLOWS}"
     assert not offenders, (
-        "a flow looks rows up in a table by itself \u2014 under a host placement of that table "
+        "a flow looks rows up in a table by itself - under a host placement of that table "
         "the index and the table sit on two devices. Use core/flow/table_gather.gather_rows: "
         + ", ".join(offenders))

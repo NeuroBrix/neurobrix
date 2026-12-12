@@ -39,7 +39,7 @@ def writes_full_scores(memory: Dict[str, Any]) -> bool:
     """Whether the vendor file states that the compiled attention writes its full scores. A vendor file that does not
     state it is refused by name (no default)."""
     if "compiled_sdpa_full_scores" not in memory:
-        raise KeyError("ZERO FALLBACK: the vendor file states no memory.compiled_sdpa_full_scores \u2014 whether this "
+        raise KeyError("ZERO FALLBACK: the vendor file states no memory.compiled_sdpa_full_scores - whether this "
                        "device's compiled attention writes its full scores is a stated fact, never a default")
     return bool(memory["compiled_sdpa_full_scores"])
 
@@ -58,7 +58,7 @@ def chunks_in_flight(memory: Dict[str, Any]) -> int:
     `memory.compiled_sdpa_chunks_in_flight`, refused by name when a device writing full scores does not state it)."""
     if "compiled_sdpa_chunks_in_flight" not in memory:
         raise KeyError("ZERO FALLBACK: the vendor file states compiled_sdpa_full_scores and no "
-                       "memory.compiled_sdpa_chunks_in_flight \u2014 how many chunks its device holds at once is stated")
+                       "memory.compiled_sdpa_chunks_in_flight - how many chunks its device holds at once is stated")
     n = int(memory["compiled_sdpa_chunks_in_flight"])
     if n < 1:
         raise ValueError(f"ZERO FALLBACK: memory.compiled_sdpa_chunks_in_flight is {n}; at least one chunk runs")

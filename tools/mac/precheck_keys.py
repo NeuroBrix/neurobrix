@@ -55,7 +55,7 @@ for mode in modes:
             and (not r.get("rungs_mb") or 16384 in (r.get("rungs_mb") or []))]
     missing = [r for r in mine if not covered(r)]
     print(f"PRECHECK {model} {mode}: {len(mine)} rows at the profile's budget, {len(mine)-len(missing)} served under "
-          f"{gen}, {len(missing)} missing" + (f" \u2014 first: {missing[0]['kernel'].split('.')[-1]} {missing[0]['key'][:120]}"
+          f"{gen}, {len(missing)} missing" + (f" - first: {missing[0]['kernel'].split('.')[-1]} {missing[0]['key'][:120]}"
                                               if missing else ""), flush=True)
     rc |= bool(missing)
 if rc:
@@ -72,7 +72,7 @@ for mode in modes:
         doc = json.loads(t[t.index("{"):]); plan = doc.get("plan", doc)
     except ValueError:
         tail = ((p.stderr or p.stdout).strip().splitlines() or ["no output"])[-1]
-        print(f"PLAN {model} {mode}: no plan JSON (rc {p.returncode}): {tail[:200]} \u2014 WITHHELD, a plan refusal is a "
+        print(f"PLAN {model} {mode}: no plan JSON (rc {p.returncode}): {tail[:200]} - WITHHELD, a plan refusal is a "
               f"Prism defect, named", flush=True)
         sys.exit(1)
     hf = plan.get("host_footprint") or {}
@@ -93,6 +93,6 @@ room = st.available_mb - (0 if "device_bytes" in hf else st.total_mb / 16)
 largest = ", ".join(f"{n} {mb} MB" for n, mb in (st.largest_residents or ())[:3])
 if need_mb > room:
     print(f"MEMORY {model}: needs {need_mb:.0f} MB, available {st.available_mb} MB - headroom {st.available_mb - room:.0f} = "
-          f"{room:.0f} MB ({largest}) \u2014 WITHHELD now, replayed when the memory is there", flush=True)
+          f"{room:.0f} MB ({largest}) - WITHHELD now, replayed when the memory is there", flush=True)
     sys.exit(2)
-print(f"MEMORY {model}: needs {need_mb:.0f} MB of {room:.0f} MB available after headroom ({largest}) \u2014 run", flush=True)
+print(f"MEMORY {model}: needs {need_mb:.0f} MB of {room:.0f} MB available after headroom ({largest}) - run", flush=True)

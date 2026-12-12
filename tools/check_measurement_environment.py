@@ -149,7 +149,7 @@ def check_on_the_measurement_network() -> list[str]:
             f"{', '.join(local) or 'no routable address'}, and none of them is "
             f"on the network of the server(s) it has mounted "
             f"({', '.join(f'{h} (expected {net24(h)}.0/24)' for h in off)}). "
-            f"A campaign that starts here reads nothing \u2014 check which network "
+            f"A campaign that starts here reads nothing - check which network "
             f"the machine joined before blaming the exports."]
 
 
@@ -176,7 +176,7 @@ def warn_servers_answer() -> list[str]:
     if not silent:
         return []
     return [f"mounted server(s) not answering on nfsd right now: "
-            f"{', '.join(silent)} \u2014 the machine is on their network, so this "
+            f"{', '.join(silent)} - the machine is on their network, so this "
             f"is a busy or absent server rather than a wrong subnet"]
 
 
@@ -271,8 +271,8 @@ def check_worktrees_are_durable() -> list[str]:
     if not bad:
         return []
     return [f"{len(bad)} git worktree(s) on a path the system clears: "
-            f"{', '.join(bad)}. Remove them with `git worktree remove` \u2014 never "
-            f"rm \u2014 and create them under a durable root."]
+            f"{', '.join(bad)}. Remove them with `git worktree remove` - never "
+            f"rm - and create them under a durable root."]
 
 
 def check_output_dirs_are_durable(paths) -> list[str]:
@@ -461,7 +461,7 @@ def main() -> int:
     for w in warnings:
         print(f"  ! {w}")
     if problems:
-        print("REFUSING TO MEASURE \u2014 the environment has degraded:")
+        print("REFUSING TO MEASURE - the environment has degraded:")
         for p in problems:
             print(f"  * {p}")
         return 1

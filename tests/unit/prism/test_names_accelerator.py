@@ -64,5 +64,5 @@ def test_executor_hybrid_detection_sees_every_gpu():
             "hybrid detection no longer uses the vendorless predicate"
         )
         assert "('cuda', 'hip', 'xpu')" not in code, (
-            "hybrid detection lists prefixes by hand again \u2014 it will miss a brand"
+            "hybrid detection lists prefixes by hand again - it will miss a brand"
         )

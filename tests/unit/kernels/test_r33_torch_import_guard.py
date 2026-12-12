@@ -113,14 +113,14 @@ def test_no_torch_import_anywhere_under_triton(rel):
         "torch imported under src/neurobrix/triton:\n"
         + "\n".join(f"  {f} (lines {n})" for f, n in unlisted.items())
         + "\n\nA missing capability is added to Tensor and the allocator in the seam, "
-          "never substituted with torch \u2014 on every backend."
+          "never substituted with torch - on every backend."
     )
 
 
 @pytest.mark.parametrize("filename", METAL_FILES)
 def test_the_metal_files_exist_and_carry_no_torch(filename):
     path = LIB / "backend" / filename
-    assert path.exists(), f"{filename} is not where the gate expects it \u2014 update METAL_FILES"
+    assert path.exists(), f"{filename} is not where the gate expects it - update METAL_FILES"
     assert f"backend/{filename}" not in _torch_importers(LIB)
 
 
@@ -135,7 +135,7 @@ def test_the_metal_allocator_files_exist_and_carry_no_torch(filename):
     """
     path = LIB / "backend" / filename
     assert path.exists(), (
-        f"{filename} is not where the gate expects it \u2014 update "
+        f"{filename} is not where the gate expects it - update "
         f"METAL_ALLOCATOR_FILES")
     assert f"backend/{filename}" not in _torch_importers(LIB)
 
@@ -157,7 +157,7 @@ def test_the_gate_is_seen_failing_on_an_injected_import(tmp_path):
 def test_the_runtime_probe_is_seen_failing_on_an_injected_import():
     pytest.importorskip("torch")
     """The dynamic half: the same subprocess probe, given a module that
-    imports torch, must report True \u2014 otherwise a False from it means nothing."""
+    imports torch, must report True - otherwise a False from it means nothing."""
     import subprocess
     import sys
     out = subprocess.run(
@@ -190,7 +190,7 @@ def test_no_unlisted_torch_import_under_kernels():
         "torch imported under kernels/ outside the R33 exception list:\n"
         + "\n".join(f"  {f} (lines {n})" for f, n in unlisted.items())
         + "\n\nA missing capability is added to Tensor and the house kernel "
-          "family \u2014 never imported back from torch. If this import is genuinely "
+          "family - never imported back from torch. If this import is genuinely "
           "compiled-only, split it into a companion module the way "
           "ops/residual_chain_torch.py was, and add it to ALLOWED with its "
           "reason and what would remove it."
@@ -205,7 +205,7 @@ def test_every_exception_is_still_needed(filename):
     here would let the list outlive its reasons and slowly become decoration."""
     found = _torch_importers()
     assert filename in found, (
-        f"'{filename}' no longer imports torch \u2014 the exception is obsolete.\n"
+        f"'{filename}' no longer imports torch - the exception is obsolete.\n"
         f"Delete its entry from ALLOWED in this file. The list is meant to "
         f"shrink; keeping a stale entry hides progress and invites new ones."
     )

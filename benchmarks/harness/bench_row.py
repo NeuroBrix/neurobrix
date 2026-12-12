@@ -93,7 +93,7 @@ def lock_clocks(gpu: str, mhz: int) -> None:
         if r.returncode != 0:
             raise SystemExit(
                 f"REFUSED: cannot lock GPU {g} clocks to {mhz} MHz "
-                f"({(r.stderr or r.stdout).strip()}) \u2014 pass "
+                f"({(r.stderr or r.stdout).strip()}) - pass "
                 f"--lock-clock 0 to measure unlocked (drift "
                 f"documented, not killed)")
         got = gpu_state(g).get("sm_clock", "")
@@ -160,7 +160,7 @@ def check_exclusive() -> None:
         ["nvidia-smi", "--query-compute-apps=pid", "--format=csv,noheader"],
         capture_output=True, text=True).stdout.strip()
     if out:
-        raise SystemExit(f"REFUSED: compute apps running ({out}) \u2014 the "
+        raise SystemExit(f"REFUSED: compute apps running ({out}) - the "
                          f"protocol requires machine exclusivity")
 
 
@@ -170,7 +170,7 @@ def rate_from_progress(path: str, warm: int):
     # and writes none (2026-09-08). The harness says so and reports no rate; it does not die on
     # a missing diagnostic file - the row's other arms and the campaign behind it deserve better.
     if not os.path.exists(path):
-        print(f"  no decode trajectory at {path} \u2014 this flow does not emit one; no rate", flush=True)
+        print(f"  no decode trajectory at {path} - this flow does not emit one; no rate", flush=True)
         return None
     ts = []
     for line in open(path):
@@ -218,7 +218,7 @@ def run_once(args, arm_env: dict, tag: str, outdir: Path) -> dict:
                 cmd, env=env, capture_output=True, text=True, timeout=2400)
         if watch.violations:
             raise SystemExit(
-                f"REFUSED: clock lock broke during rep {tag} \u2014 sampled "
+                f"REFUSED: clock lock broke during rep {tag} - sampled "
                 f"{watch.violations[:5]} against the {args.lock_clock} MHz "
                 f"lock; the rep is contaminated and the campaign stops "
                 f"(re-run, or lower --lock-clock to a frequency this "
@@ -261,7 +261,7 @@ def _wait_gpu_free(gpu: str, timeout_s: int = 180) -> None:
         time.sleep(2)
     raise SystemExit(
         f"REFUSED: GPU {gpu} still held by a compute app {timeout_s}s "
-        f"after an ollama rep \u2014 unload did not complete; the campaign "
+        f"after an ollama rep - unload did not complete; the campaign "
         f"cannot keep its exclusivity contract")
 
 
@@ -304,7 +304,7 @@ def run_once_ollama(args, arm_env: dict, tag: str, outdir: Path) -> dict:
                 r = _json.loads(resp.read())
         if watch.violations:
             raise SystemExit(
-                f"REFUSED: clock lock broke during ollama rep {tag} \u2014 "
+                f"REFUSED: clock lock broke during ollama rep {tag} - "
                 f"sampled {watch.violations[:5]} against "
                 f"{args.lock_clock} MHz")
     else:
@@ -388,7 +388,7 @@ print("VLLM_RESULT " + json.dumps({
             r = _run()
         if watch.violations:
             raise SystemExit(
-                f"REFUSED: clock lock broke during vllm rep {tag} \u2014 "
+                f"REFUSED: clock lock broke during vllm rep {tag} - "
                 f"sampled {watch.violations[:5]}")
     else:
         r = _run()
@@ -439,9 +439,9 @@ def main() -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--lock-clock", type=int, default=1380,
                     help="pin SM clocks to this MHz for the whole campaign "
-                         "(default 1380 \u2014 held with margin at decode-class "
+                         "(default 1380 - held with margin at decode-class "
                          "loads; 8k+ prefills draw harder and hold 1290, "
-                         "not 1380 \u2014 the watchdog refused a 1380 campaign "
+                         "not 1380 - the watchdog refused a 1380 campaign "
                          "on a 1335 MHz sample during an 8k prefill. The "
                          "max boost 1530 is never holdable. 0 = measure "
                          "unlocked (drift documented per rep, not killed).")
@@ -513,7 +513,7 @@ def main() -> int:
     print(f"\ncampaign {campaign_start_utc} -> "
           f"{report['campaign']['end_utc']}  "
           f"start T={start_state.get('temp_c', '?')}C  "
-          f"(provenance fields \u2014 not a planning constraint)")
+          f"(provenance fields - not a planning constraint)")
     for name, _ in arms:
         rates = [r["rate"] for r in results[name] if r["rate"]]
         shas = {r["sha"] for r in results[name] if r["sha"]}

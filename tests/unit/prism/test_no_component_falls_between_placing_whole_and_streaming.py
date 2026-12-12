@@ -106,7 +106,7 @@ def band(mode):
 def test_the_band_exists_for_this_component(band, mode):
     lo, hi = band
     assert hi - lo > 50, (f"the band [{lo:.1f}, {hi:.1f}) MB is too thin to put three rungs in; "
-                          f"the component or the fraction moved \u2014 re-derive the scenario")
+                          f"the component or the fraction moved - re-derive the scenario")
 
 
 @pytest.mark.parametrize("where", [0.1, 0.5, 0.9])

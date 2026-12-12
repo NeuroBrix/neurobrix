@@ -173,7 +173,7 @@ def test_no_attribute_is_assigned_that_the_class_cannot_hold(module):
     if module is None:
         pytest.skip("torch absent")
     """A `__slots__` class refuses an attribute that is not one of its slots,
-    and refuses it where the assignment happens \u2014 which for an engine is
+    and refuses it where the assignment happens - which for an engine is
     inside compile(), on every model of the hub at once.
 
     Measured 2026-09-07 on CUDA: a layout map created lazily on

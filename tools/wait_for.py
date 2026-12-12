@@ -143,7 +143,7 @@ def wait_for(path: str, marker: str, producer_pid: Optional[int], poll: float = 
                 return 0
             print(f"[wait_for] REFUSED: producer {producer_pid} ({name}) is gone and "
                   f"'{marker}' is not in {path}; last write to the file {last_sign_of_life(path)}. "
-                  f"Nothing will write it \u2014 the waiter stops instead of starving.", file=out, flush=True)
+                  f"Nothing will write it - the waiter stops instead of starving.", file=out, flush=True)
             return 3
         if heartbeat and stale_after is not None:
             try:

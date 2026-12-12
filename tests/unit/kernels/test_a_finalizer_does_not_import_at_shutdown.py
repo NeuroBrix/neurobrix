@@ -96,6 +96,6 @@ def test_a_live_tensor_at_teardown_leaves_stderr_clean():
                        text=True, env=env, timeout=300)
     assert "ALLOCATED" in p.stdout, f"the child never allocated:\n{p.stdout}\n{p.stderr}"
     assert "Exception ignored" not in p.stderr, (
-        "a finalizer raised during interpreter teardown \u2014 the accounting after "
+        "a finalizer raised during interpreter teardown - the accounting after "
         f"cudaFree did not run, and this noise can bury a real [NBX-CUDA-ERROR]:\n{p.stderr}")
     assert "sys.meta_path is None" not in p.stderr, p.stderr

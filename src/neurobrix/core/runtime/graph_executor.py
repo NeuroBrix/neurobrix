@@ -520,7 +520,7 @@ class GraphExecutor:
                 raise RuntimeError(
                     f"ZERO FALLBACK: [MoE Fusion] the component this piece was cut from holds "
                     f"{len(left)} unfused router(s) ({', '.join(left[:3])}) under a MoE declaration "
-                    f"\u2014 its own declaration must fuse or refuse them before a piece takes it.")
+                    f"- its own declaration must fuse or refuse them before a piece takes it.")
         elif self._dag and unfused_routers(self._dag):
             def _n_fused():
                 return sum(1 for op in self._dag.get("ops", {}).values()
@@ -560,7 +560,7 @@ class GraphExecutor:
                             raise RuntimeError(
                                 f"ZERO FALLBACK: {_uid}: the registry declares "
                                 f"norm_topk_prob={bool(norm_topk_prob)} but the container's graph "
-                                f"computes norm_topk_prob={bool(_a.get('norm_topk_prob'))} \u2014 "
+                                f"computes norm_topk_prob={bool(_a.get('norm_topk_prob'))} - "
                                 "fix the data at its source.")
                         continue
                     if _a.get("routing_rewritten"):
@@ -608,7 +608,7 @@ class GraphExecutor:
             self._load_weights_native(args["nbx_path"], args["component"],
                                       args["shard_map"], only=missing)
         _log.debug(f"   [{'Triton' if self.mode.startswith('triton') else 'Compiled'}] "
-                   f"'{args['component']}': {len(missing)} more weights loaded \u2014 the "
+                   f"'{args['component']}': {len(missing)} more weights loaded - the "
                    f"declared MoE fusion reads them")
 
     def set_runtime_resolution(self, height: int, width: int) -> None:
@@ -1924,7 +1924,7 @@ class GraphExecutor:
         maps = getattr(self, "_expert_maps", None)
         if maps is None:
             raise RuntimeError("ZERO FALLBACK: the expert store copied a host tensor and this executor mapped no "
-                               "expert file \u2014 nothing to give back, and nothing should have been copied from it")
+                               "expert file - nothing to give back, and nothing should have been copied from it")
         maps.give_back(view)
 
     def release_mapped_expert_pages(self, view) -> None:

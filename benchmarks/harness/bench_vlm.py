@@ -162,7 +162,7 @@ def main() -> int:
                 res = run_once_nbx(args, env, f"{name}_{rep}", outdir)
                 if res.get("rc") == 124:
                     dead_arms.add(name)
-                    print(f"  ARM {name} TIMED OUT \u2014 recorded, skipped "
+                    print(f"  ARM {name} TIMED OUT - recorded, skipped "
                           f"for the rest of the campaign", flush=True)
                 if rep == 0:
                     continue

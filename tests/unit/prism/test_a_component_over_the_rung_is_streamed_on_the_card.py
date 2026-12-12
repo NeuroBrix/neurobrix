@@ -139,7 +139,7 @@ def test_the_largest_component_sits_between_the_rung_and_the_capacity(monkeypatc
         cap_c = s_c._prepare_devices(profile(_spec(host_free)))[0].capacity_mb
         assert over > cap_c, (
             f"{model}: its compiled graph's largest component {over:.1f} MB is no longer over the compiled capacity "
-            f"{cap_c:.1f} \u2014 the compiled window is open again; WINDOW_MODE is stale")
+            f"{cap_c:.1f} - the compiled window is open again; WINDOW_MODE is stale")
     # Over what a WHOLE component may occupy at the rung (`_usable_mb`, the one authority for
     # "does it fit whole") and under the capacity. The bound was the rung itself until 2026-10-04:
     # granite-speech's language model read 16 4xx MB while the transposes of its weights were
@@ -153,7 +153,7 @@ def test_the_largest_component_sits_between_the_rung_and_the_capacity(monkeypatc
     usable = max(s._usable_mb(dev), s._whole_usable_mb(dev))
     assert usable < largest < dev.recommended_mb, (
         f"{model}: largest component {largest:.1f} MB is not strictly between the usable part "
-        f"{usable:.1f} of the rung {rung} and the device's figure {dev.recommended_mb:.1f} \u2014 the scenario "
+        f"{usable:.1f} of the rung {rung} and the device's figure {dev.recommended_mb:.1f} - the scenario "
         f"these cells judge is not the one planned")
 
 

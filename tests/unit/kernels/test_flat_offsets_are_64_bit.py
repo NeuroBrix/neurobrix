@@ -55,7 +55,7 @@ def test_no_flat_offset_is_computed_in_int32():
             if _pid_is_widened(text, m.start(), re.search(r"pid\w*", m.group(0)).group(0)):
                 continue
             hits.append(f"{f.name}: {m.group(0).strip()}")
-    assert not hits, ("flat offsets whose product is computed in int32 \u2014 it wraps past 2^31 elements; write "
+    assert not hits, ("flat offsets whose product is computed in int32 - it wraps past 2^31 elements; write "
                       "`pid.to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)` (widen the program id):\n  " + "\n  ".join(hits))
 
 
@@ -104,7 +104,7 @@ def test_every_program_id_is_widened_at_its_source():
             line = text.count("\n", 0, m.start()) + 1
             if line not in narrow:
                 hits.append(f"{f.name}:{line}: {m.group(0)}")
-    assert not hits, ("program ids read in int32 \u2014 every offset derived from them wraps past 2^31; write "
+    assert not hits, ("program ids read in int32 - every offset derived from them wraps past 2^31; write "
                       "`tl.program_id(k).to(tl.int64)`:\n  " + "\n  ".join(hits[:20]))
 
 

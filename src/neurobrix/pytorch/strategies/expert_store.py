@@ -118,7 +118,7 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
     if not layers:
         raise RuntimeError(
             f"ZERO FALLBACK: {component_name} is planned `expert_store` but its executed graph holds "
-            f"no fused routed layer (custom::moe_fused) \u2014 the plan and the graph disagree")
+            f"no fused routed layer (custom::moe_fused) - the plan and the graph disagree")
     expert_tids: Set[str] = {t for ids in layers.values() for x in ids for t in x}
     dense = [t for t in dict.fromkeys(t for e in blocks.values() for t in e.get('weight_tensor_ids', []))
              if t not in expert_tids]
@@ -130,7 +130,7 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
     if dense_bytes > resident_mb * _MIB:
         raise RuntimeError(
             f"ZERO FALLBACK: {component_name}'s dense part is {dense_bytes / _MIB:.1f} MB on the host and "
-            f"the plan keeps {resident_mb:.0f} MB resident \u2014 Prism priced a different dense part")
+            f"the plan keeps {resident_mb:.0f} MB resident - Prism priced a different dense part")
 
     # One expert's (gate, up, down) host triple sets the slot geometry; every layer must share it.
     layer0 = next(iter(layers))
@@ -142,7 +142,7 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
             if len(trip) != 3:
                 raise RuntimeError(
                     f"ZERO FALLBACK: expert {e} of {key!r} has {len(trip)} of its 3 weights in the "
-                    f"executor's weights \u2014 the store copies host experts")
+                    f"executor's weights - the store copies host experts")
             t3 = (trip[g[e]], trip[u[e]], trip[d[e]])
             geo = tuple((tuple(t.shape), str(getattr(t, 'dtype', None) if not hasattr(t, '_dtype')
                                              else t._dtype)) for t in t3)
@@ -151,7 +151,7 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
             elif geo != geometry:
                 raise RuntimeError(
                     f"ZERO FALLBACK: expert {e} of {key!r} is {geo}, expert 0 of {layer0!r} is {geometry} "
-                    f"\u2014 the store's slots hold one expert geometry per component")
+                    f"- the store's slots hold one expert geometry per component")
     slot_bytes = sum(z3._host_bytes({'weight_tensor_ids': ['x']}, {'x': t}) for t in like)
     cache_mb = expert_cache_mb(z3.context.allocations, component_name)
     n_slots = int(cache_mb * _MIB // slot_bytes) if slot_bytes else 0
@@ -162,7 +162,7 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
     if n_slots < top_k:
         raise RuntimeError(
             f"ZERO FALLBACK: {component_name}'s expert cache is {cache_mb:.0f} MB = {n_slots} slots of "
-            f"{slot_bytes / _MIB:.2f} MB, below the top_k={top_k} experts one token reads \u2014 Prism "
+            f"{slot_bytes / _MIB:.2f} MB, below the top_k={top_k} experts one token reads - Prism "
             f"selects expert_store only when the routed working set fits")
 
     residency = ExpertResidency(n_slots)
@@ -250,7 +250,7 @@ def _hold_experts_on_cards(z3: Any, component_name: str, executor: Any, seq: Any
     if missing:
         raise RuntimeError(
             f"ZERO FALLBACK: the plan holds blocks {missing} of {component_name} on "
-            f"{sorted({owner[b] for b in missing})} and its executed graph routes no layer of them \u2014 the plan and "
+            f"{sorted({owner[b] for b in missing})} and its executed graph routes no layer of them - the plan and "
             f"the graph disagree")
     held: Dict[str, Any] = {}
     holders = []
@@ -260,8 +260,8 @@ def _hold_experts_on_cards(z3: Any, component_name: str, executor: Any, seq: Any
         holders.append(holder)
         for key in lay:
             held[key] = (card, holder.layers[key])
-        _log.debug(f"[ExpertStore] {component_name}: blocks {cards[card]['blocks']} \u2014 {len(lay)} routed layers, every "
-                   f"expert \u2014 held on {card}: {holder.bytes / _MIB:.0f} MB (plan {cards[card]['cache_mb']:.0f} MB)")
+        _log.debug(f"[ExpertStore] {component_name}: blocks {cards[card]['blocks']} - {len(lay)} routed layers, every "
+                   f"expert - held on {card}: {holder.bytes / _MIB:.0f} MB (plan {cards[card]['cache_mb']:.0f} MB)")
     seq._expert_cards = executor._expert_cards = held
     return holders
 

@@ -45,7 +45,7 @@ def main() -> int:
     for h in hits:
         state = f"FREED at event {h['freed_event']}" if h["freed_event"] else "still live at the end"
         print(f"{addr:#x}: inside block {h['base']:#x} (+{h['offset']} of {h['nbytes']} bytes), "
-              f"allocated at event {h['alloc_event']} by {h['site']} \u2014 {state}")
+              f"allocated at event {h['alloc_event']} by {h['site']} - {state}")
     return 0
 
 

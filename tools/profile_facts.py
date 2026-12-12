@@ -119,7 +119,7 @@ def main(argv=None) -> int:
                     help="also measure the system's share of the RAM (30 calm readings, 5 min; unified-memory hosts)")
     ap.add_argument("--dtypes", default="float16,float32",
                     help="the GEMM dtypes measured; add bfloat16 on hardware that computes it natively (the profile's "
-                         "has_native_bf16: Apple M-series, Ampere and later) \u2014 the plan's compute dtype must be among them")
+                         "has_native_bf16: Apple M-series, Ampere and later) - the plan's compute dtype must be among them")
     a = ap.parse_args(argv)
     dtypes = tuple(d.strip() for d in a.dtypes.split(",") if d.strip())
     out = writable(a.out)
@@ -163,7 +163,7 @@ def main(argv=None) -> int:
         wl = facts["weight_load_gbps"]
         srcs = ", ".join(f"{r['model']}:{r['component']} {r['dtype']} {r['stored_bytes'] / 1e9:.1f} GB"
                          for r in facts["weight_load_sources"])
-        print(f"  weight_load_gbps:  # the engines' loaders, GB/s landed \u2014 {srcs}")
+        print(f"  weight_load_gbps:  # the engines' loaders, GB/s landed - {srcs}")
         for engine in ENGINES:
             print(f"    {engine}:")
             for dt, ws in wl[engine].items():

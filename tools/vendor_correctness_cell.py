@@ -54,7 +54,7 @@ from vendor_snapshot import FASTER_WHISPER_LOCAL, snapshots_root  # noqa: E402  
 #: The --help note on where the vendor models are read (the module docstring says why).
 VENDOR_MODELS_HELP = ("vendor models (faster_whisper kind): vendor.ref is the hub id, read from the snapshots root "
                       "($NEUROBRIX_HF_SNAPSHOTS, else paths.snapshots in src/neurobrix/config/system.yml), local files "
-                      "only \u2014 never from or into the Hugging Face hub cache")
+                      "only - never from or into the Hugging Face hub cache")
 
 
 def _whisper_in_snapshots_root(ref: str) -> str:
@@ -64,7 +64,7 @@ def _whisper_in_snapshots_root(ref: str) -> str:
     entry = "models--" + ref.replace("/", "--")
     if (root / entry).is_dir():
         return ""
-    return (f"vendor snapshot absent: {entry} is not in the snapshots root {root} \u2014 download it there once "
+    return (f"vendor snapshot absent: {entry} is not in the snapshots root {root} - download it there once "
             f"(hf download --cache-dir {root} {ref}), never into the Hugging Face hub cache")
 
 
@@ -195,7 +195,7 @@ def vendor_available(cell: Dict[str, Any]) -> str:
             return f"vendor snapshot absent: {cell['vendor']['ref']}"
         return ""
     return (f"no runner wired for vendor.kind={kind!r} "
-            f"({cell['vendor'].get('ref')}) \u2014 declared, not yet runnable")
+            f"({cell['vendor'].get('ref')}) - declared, not yet runnable")
 
 
 def vendor_diffusers(cell: Dict[str, Any], defaults: Dict[str, Any],
@@ -302,7 +302,7 @@ def vendor_diffusers_video(cell: Dict[str, Any], defaults: Dict[str, Any],
 def vendor_unavailable(cell: Dict[str, Any], *_args, **_kwargs) -> Dict[str, Any]:
     return {"output": None,
             "error": f"no runner wired for vendor.kind={cell['vendor']['kind']!r} "
-                     f"({cell['vendor'].get('ref')}) \u2014 declared, not yet runnable"}
+                     f"({cell['vendor'].get('ref')}) - declared, not yet runnable"}
 
 
 def _first_frame(clip: str, png: str) -> str:
@@ -497,7 +497,7 @@ def main() -> int:
                                   f"nothing to {latent_dir}); comparing independent "
                                   "samples would not be this gate")
                 results.append(row)
-                print(f"[cell] {cell['id']:32s} NOT-RUN  (no latent dumped \u2014 primary "
+                print(f"[cell] {cell['id']:32s} NOT-RUN  (no latent dumped - primary "
                       f"gate not runnable)", flush=True)
                 continue
             latents = dumped[0]

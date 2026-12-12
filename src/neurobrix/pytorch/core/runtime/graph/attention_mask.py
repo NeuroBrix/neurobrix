@@ -32,8 +32,8 @@ def require_causal_frozen_mask(mask, seq_q: int, seq_k: int, op_name: str,
     if why is not None:
         raise RuntimeError(
             f"{op_name}: the attention mask {tuple(mask.shape)} is shorter than the sequence it must cover (query "
-            f"{seq_q}, key {seq_k}) \u2014 its extent froze at the build-time length, a symbolic-coverage defect of the "
-            f"container \u2014 and {why}. Refusing to extend it: re-propagate the mask symbolically in the container builder.")
+            f"{seq_q}, key {seq_k}) - its extent froze at the build-time length, a symbolic-coverage defect of the "
+            f"container - and {why}. Refusing to extend it: re-propagate the mask symbolically in the container builder.")
 
 
 #: the proof's own boolean temporaries alive at once per element of a band (its triangle, a comparison, its negation, the

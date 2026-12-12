@@ -123,13 +123,13 @@ def main() -> int:
     tag = f"{rec['env']['torch']}_triton{rec['env']['triton']}".replace("+", "_")
     path = os.path.join(a.out, f"liger_probe_v100_{tag}.json")
     json.dump(rec, open(path, "w"), indent=1)
-    print(f"[liger probe] {rec['verdict']} on {rec['env']['driver_and_card']} \u2014 torch {rec['env']['torch']} triton {rec['env']['triton']}")
+    print(f"[liger probe] {rec['verdict']} on {rec['env']['driver_and_card']} - torch {rec['env']['torch']} triton {rec['env']['triton']}")
     for r in results:
         also = "" if r["meets_absolute_bound_of_the_other_machine"] else \
             f"; not under the other machine's absolute {r['tol_abs']:.0e}"
         print(f"   {r['kernel']:8s} {r['shape']} max|diff| {r['max_abs_diff']:.3e} (ref magnitude {r['max_abs_ref']:.2f}, "
               f"rel {r['max_rel_diff']:.2e}, {r['ulps_at_scale']:.1f} ulp of the magnitude) "
-              f"{r['verdict']} \u2014 {r['bound']}{also}")
+              f"{r['verdict']} - {r['bound']}{also}")
     print(f"   written: {path}")
     return 0 if rec["verdict"] == "PASS" else 1
 

@@ -345,7 +345,7 @@ def embedding_declaration(executor) -> Dict[str, Any]:
     missing = [k for k in EMBEDDING_KEYS if not isinstance(decl, dict) or k not in decl]
     if missing:
         raise RuntimeError(f"ZERO FALLBACK: this embedding container declares no {', '.join(missing)} in "
-                           f"runtime/defaults.json `embedding` \u2014 its pooling is the model's, never the engine's")
+                           f"runtime/defaults.json `embedding` - its pooling is the model's, never the engine's")
     return decl
 
 

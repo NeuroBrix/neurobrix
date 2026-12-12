@@ -63,7 +63,7 @@ def test_a_genuinely_varying_other_is_seen():
 
 def test_a_dense_splat_is_not_counted():
     assert "%b" not in _names(EMITTED), (
-        "`other=3.0` lowers to `arith.constant dense<3.0>` \u2014 one value in "
+        "`other=3.0` lowers to `arith.constant dense<3.0>` - one value in "
         "every element, which the staged fill emits without indexing anything. "
         "Counting it would inflate the refusal's reach.")
 
@@ -143,7 +143,7 @@ def test_the_scan_can_say_per_element():
 def test_the_scan_follows_a_name_to_its_value():
     assert _verdict(_TREE, "min_val") == "scalar", (
         "`other=min_val` must be resolved to `float('-inf')`, not reported as "
-        "an unknown name \u2014 reading where the value is named is the fourth "
+        "an unknown name - reading where the value is named is the fourth "
         "vacuous-guard form")
 
 

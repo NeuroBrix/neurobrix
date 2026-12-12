@@ -21,7 +21,7 @@ def paged_params(num_kv_heads, k_head_dim, v_head_dim, dtype, hardware, kv_plan)
     architecture): core/state/price.paged_cache_params with that card's vendor file and the plan's cache bytes. A cache
     placed on no hardware is refused by name."""
     if not hardware or not all(hardware):
-        raise RuntimeError("ZERO FALLBACK: the KV cache's executor names no hardware (vendor, architecture) \u2014 its page "
+        raise RuntimeError("ZERO FALLBACK: the KV cache's executor names no hardware (vendor, architecture) - its page "
                            "size and release rule are read from that card's vendor file")
     from neurobrix.core.config.loader import get_vendor_config
     from neurobrix.core.state.price import paged_cache_params
@@ -126,4 +126,4 @@ class StateCacheFactory:
         raise RuntimeError(
             "ZERO FALLBACK: the plan carries no KV cache for this decode session. Prism plans the "
             "cache of every flow that decodes (core/runtime/lm_facts.decode_lm_component); a plan "
-            "without one did not see this flow \u2014 re-plan, never size the cache from the request.")
+            "without one did not see this flow - re-plan, never size the cache from the request.")

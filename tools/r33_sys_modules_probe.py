@@ -63,7 +63,7 @@ def _report():
     torch_mods = sorted(m for m in sys.modules if m == "torch" or m.startswith("torch."))
     print(f"[R33 probe] {len(torch_mods)} torch modules loaded", flush=True)
     if _first["stack"]:
-        print(f"[R33 probe] first import of {_first['name']!r} \u2014 the stack that requested it:", flush=True)
+        print(f"[R33 probe] first import of {_first['name']!r} - the stack that requested it:", flush=True)
         frames = [l for l in _first["stack"] if "importlib" not in l and "frozen" not in l]
         for line in frames[-14:]:
             print("    " + line.rstrip().replace("\n", "\n    "), flush=True)
@@ -108,7 +108,7 @@ def _report():
     heads = sum(1 for items in ours.values() for _, k in items if "H" in k)
     total = sum(len(v) for v in ours.values())
     print(f"[R33 probe] {heads} NeuroBrix module(s) loaded by this run import torch at their HEAD "
-          f"({total} carry a torch import of any kind), by package \u2014 H head / L function-local / T TYPE_CHECKING:", flush=True)
+          f"({total} carry a torch import of any kind), by package - H head / L function-local / T TYPE_CHECKING:", flush=True)
     for pkg, items in sorted(ours.items(), key=lambda kv: -len(kv[1])):
         print(f"    {pkg}: {sum(1 for _, k in items if 'H' in k)} head, {len(items)} any", flush=True)
         for name, kinds in sorted(items, key=lambda it: ("H" not in it[1], it[0])):

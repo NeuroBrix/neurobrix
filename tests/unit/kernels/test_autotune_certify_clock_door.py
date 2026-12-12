@@ -245,7 +245,7 @@ def test_the_protocol_authority_is_the_workshops_own_backend_scoped_file():
     assert AC._protocol_backend(cuda) == "cuda"
     assert AC._protocol_backend(metal) == "metal"
     assert not (tools / "rig_protocol.json").exists(), (
-        "the un-suffixed protocol file is back \u2014 it leaks one machine's regime "
+        "the un-suffixed protocol file is back - it leaks one machine's regime "
         "to every other backend")
     clock = json.loads(cuda.read_text(encoding="utf-8"))["clock"]
     assert int(clock["application_graphics_mhz"]) == RC.protocol_clock()[0]

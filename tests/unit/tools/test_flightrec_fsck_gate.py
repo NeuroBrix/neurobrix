@@ -85,7 +85,7 @@ def test_hook_prints_the_corruption_first(repo, capsys):
     _empty_one_loose_object(repo)
     F.cmd_check(types.SimpleNamespace(hook=True))
     out = capsys.readouterr().out
-    assert out.startswith("=" * 64 + "\nFLIGHT RECORDER \u2014 REPOSITORY CORRUPT")
+    assert out.startswith("=" * 64 + "\nFLIGHT RECORDER - REPOSITORY CORRUPT")
 
 
 def _record(status, boot=None, pid=None):

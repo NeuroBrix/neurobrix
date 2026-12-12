@@ -98,7 +98,7 @@ def test_lazy_sequential_offers_no_host_placement_on_a_unified_device():
             dev = alloc[0] if isinstance(alloc, tuple) else alloc
             assert not str(dev).startswith("cpu"), (
                 f"lazy_sequential placed {name!r} on the HOST ({dev!r}) on a "
-                f"UNIFIED device \u2014 the offload frees nothing; the cascade must "
+                f"UNIFIED device - the offload frees nothing; the cascade must "
                 f"route the component to layer_streaming instead")
 
 

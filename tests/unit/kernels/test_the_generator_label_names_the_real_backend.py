@@ -89,7 +89,7 @@ def test_the_label_sees_a_pin_move_when_the_metadata_does():
     except md.PackageNotFoundError:
         pytest.skip("no distribution metadata for triton on this install")
     if ver == str(triton.__version__):
-        pytest.skip("this install's metadata adds nothing over __version__ \u2014 "
+        pytest.skip("this install's metadata adds nothing over __version__ - "
                     "the label cannot be finer than its sources")
     gen = running_generator()
     assert ver in gen, (

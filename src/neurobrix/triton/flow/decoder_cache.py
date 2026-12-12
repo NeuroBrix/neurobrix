@@ -31,7 +31,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
         return None
     if not positions_are_offset_by(plan):
         _log.warning(f"[{dec_name}] KV cache REFUSED: the decoder graph takes no position_ids and carries no "
-                     f"positional arange, table slice or count the cache could offset \u2014 recompute path "
+                     f"positional arange, table slice or count the cache could offset - recompute path "
                      f"(D-STT-KV-WHISPER-LARGE)")
         return None
     from neurobrix.triton.kv_cache import TritonAttentionInterceptor

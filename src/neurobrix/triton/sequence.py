@@ -764,7 +764,7 @@ class TritonSequence(SequenceSteps):
             if tid in rename:
                 raise RuntimeError(
                     f"ZERO FALLBACK: cse plan would alias graph output "
-                    f"{tid!r} \u2014 the positional output contract is frozen")
+                    f"{tid!r} - the positional output contract is frozen")
 
         new_order = [u for u in execution_order if u not in drop_uids]
         removed = len(execution_order) - len(new_order)
@@ -839,7 +839,7 @@ class TritonSequence(SequenceSteps):
             # unbound at bind time, instead of failing downstream.
             raise RuntimeError(
                 f"const_fold: {len(ext_missing)} partition inputs unbound "
-                f"at bind time (e.g. {ext_missing[:3]}) \u2014 streaming "
+                f"at bind time (e.g. {ext_missing[:3]}) - streaming "
                 f"placement (zero3/lazy) provides weights per block, which "
                 f"this fold does not support yet. Run this placement with "
                 f"NBX_OPTIM_CONST_FOLD=0 (named limitation, scoping doc).")
@@ -881,7 +881,7 @@ class TritonSequence(SequenceSteps):
         if missing:
             raise RuntimeError(
                 f"ZERO FALLBACK: const_fold produced no value for "
-                f"{len(missing)} frontier tensors (e.g. {missing[:3]}) \u2014 "
+                f"{len(missing)} frontier tensors (e.g. {missing[:3]}) - "
                 f"plan/graph mismatch, refusing to serve garbage.")
         for tid, value in folded.items():
             slot = self._tid_to_slot.get(tid)
@@ -1483,7 +1483,7 @@ class TritonSequence(SequenceSteps):
             if _max_in >= _min_con or _min_con >= len(execution_order):
                 # A consumer precedes an input, or no in-order consumer exists -
                 # unfusable as one op; leave the chain unfused (correct, slower).
-                _log.debug(f"[ROPE_SCHED] UNFUSABLE cos={cos_tid[:24]} max_in={_max_in} min_con={_min_con} \u2014 left unfused")
+                _log.debug(f"[ROPE_SCHED] UNFUSABLE cos={cos_tid[:24]} max_in={_max_in} min_con={_min_con} - left unfused")
                 continue
             anchor = execution_order[_min_con]  # insert fused op just before it
             fuse_idx += 1
@@ -2353,7 +2353,7 @@ class TritonSequence(SequenceSteps):
                         raise RuntimeError(
                             f"ZERO FALLBACK: a tensor list argument names {tid!r}, which no slot "
                             f"of this sequence holds (a seam not aliased, or a producer that never "
-                            f"ran) \u2014 refused rather than passing its name as a tensor")
+                            f"ran) - refused rather than passing its name as a tensor")
                     slots.append(TensorSlot(self._tid_to_slot[tid]))
                 return ListArg(tuple(slots))
 
@@ -2789,7 +2789,7 @@ class TritonSequence(SequenceSteps):
                     boundary = tuple(sorted(bnd))
                 res.append((kind, a, b, boundary, [not (a <= i < b) for i in range(n)]))
             res.append(("tail", cut, n, tail_boundary, [i < cut for i in range(n)]))
-            _log.debug(f"[Replay] {self.dag.get('component_name')}: the decode step in {len(res)} segments \u2014 "
+            _log.debug(f"[Replay] {self.dag.get('component_name')}: the decode step in {len(res)} segments - "
                        f"{sum(1 for r in res if r[0] == 'direct')} store-served MoE ops direct, "
                        f"{sum(1 for r in res if r[0] != 'direct')} replayed")
         self._segments_memo = res

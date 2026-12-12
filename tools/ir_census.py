@@ -119,5 +119,5 @@ def refuse_if_empty(seen: dict, model: str, arm: str, question: str) -> int | No
         return None
     print(f"NOTHING WAS COMPILED by {model} ({arm}): the run reached no Triton "
           f"compilation at all, so this says nothing about {question}. Check "
-          f"that the run started \u2014 a census over an empty set is not a result.")
+          f"that the run started - a census over an empty set is not a result.")
     return 2

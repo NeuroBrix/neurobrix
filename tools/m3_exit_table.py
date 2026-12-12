@@ -81,7 +81,7 @@ def gate_rows(paths: List[str]) -> List[dict]:
                 if str(r.get("mode", "")).startswith("triton"):
                     rows.append(r)
     if not rows:
-        raise ExitTableRefused(f"{files}: no Triton row \u2014 the table compares the Triton allocator's replay")
+        raise ExitTableRefused(f"{files}: no Triton row - the table compares the Triton allocator's replay")
     latest: Dict[tuple, dict] = {}
     for r in rows:                                    # a cell replayed in the gate: its last row is the gate's
         latest[(r["model"], r["mode"])] = r

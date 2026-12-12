@@ -1281,13 +1281,13 @@ def _parse_xpu() -> List[Dict[str, Any]]:
             continue
         if props is None:
             out.append(_refused(gpu, f"this torch {torch.__version__} drives no Intel GPU (torch.xpu.is_available() is "
-                                     f"False: it takes an XPU build of torch and Intel's GPU driver) \u2014 install them, "
+                                     f"False: it takes an XPU build of torch and Intel's GPU driver) - install them, "
                                      f"then delete the generated hardware profile to detect the machine again"))
             continue
         index = next((i for i, p in enumerate(props) if int(p.device_id) == gpu["device_id"] and i not in taken), None)
         if index is None:
             out.append(_refused(gpu, "torch.xpu reports no such GPU (the Intel compute runtime is not installed for "
-                                     "it) \u2014 `neurobrix doctor` names the packages"))
+                                     "it) - `neurobrix doctor` names the packages"))
             continue
         taken.add(index)
         out.append(_intel_device(index, props[index], row, gpu))
@@ -1624,7 +1624,7 @@ def _parse_listed() -> Tuple[List[Dict[str, Any]], str]:
             continue                 # no GPU vendor this engine knows: a server's management display, not a compute device
         own = intel.get((f"{gpu['vendor_id']:04x}:{gpu['device_id']:04x}", gpu.get("bus")))
         out.append(own if own is not None and "refused" in own else _refused(
-            gpu, f"no {vendor} runtime answered on this machine (its driver or compute runtime is not installed) \u2014 "
+            gpu, f"no {vendor} runtime answered on this machine (its driver or compute runtime is not installed) - "
                  f"`neurobrix doctor` names the packages"))
     return out, "none"
 

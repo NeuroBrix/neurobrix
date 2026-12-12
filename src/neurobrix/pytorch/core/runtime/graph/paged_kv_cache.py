@@ -177,7 +177,7 @@ class PagedKVCache:
         for the newest positions and the card's positions shift by the spilled count."""
         if self.host_spill is None:
             raise RuntimeError(f"ZERO FALLBACK: the sequence needs more than the card's {self.card_pages} pages of "
-                               f"{self.page_tokens} positions and this cache has no host spill \u2014 past the cache's reach")
+                               f"{self.page_tokens} positions and this cache has no host spill - past the cache's reach")
         if self.batch != 1:
             raise RuntimeError(f"ZERO FALLBACK: the mid-decode spill holds one sequence; this batch has {self.batch}")
         table = self.tables[0]
@@ -213,7 +213,7 @@ class PagedKVCache:
             self._reserve(end, None if real is None else start + int(real))
             if end - self.spilled > len(self.tables[0].pages) * self.page_tokens:
                 raise RuntimeError(f"ZERO FALLBACK: writing up to position {end} with {self.spilled} spilled and the "
-                                   f"card's {self.card_pages} pages of {self.page_tokens} \u2014 a prompt past the card's "
+                                   f"card's {self.card_pages} pages of {self.page_tokens} - a prompt past the card's "
                                    f"reach (its chunks would attend over spilled positions)")
         kp, vp = self._layer_pools(layer_idx, k.device)
         tpp = self.page_tokens
@@ -330,7 +330,7 @@ class PagedKVCache:
     def tier_length(self) -> int:
         if self.spilled:
             raise RuntimeError(f"ZERO FALLBACK: the KV host tier reads a sequence whose first {self.spilled} positions "
-                               f"spilled mid-decode \u2014 a spilled conversation is not parked")
+                               f"spilled mid-decode - a spilled conversation is not parked")
         return self._seq_len
 
     def _host_rows(self, host, host_pages) -> np.ndarray:

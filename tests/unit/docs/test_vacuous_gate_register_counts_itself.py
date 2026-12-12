@@ -52,7 +52,7 @@ def _entry_numbers() -> list[int]:
     """
     found: list[int] = []
     for line in REGISTER.read_text().splitlines():
-        m = re.match(r"^### (\d+)(?:[-–](\d+))?\s*(?:\(([^)]*)\))?\s*[\u2014-]", line)
+        m = re.match(r"^### (\d+)(?:[-–](\d+))?\s*(?:\(([^)]*)\))?\s*[-]", line)
         if not m:
             continue
         first = int(m.group(1))
@@ -117,10 +117,10 @@ def test_the_stated_count_matches_the_entries_present():
     entries = len(_entry_numbers())
     m = re.search(r"^([A-Za-z]+|\d+) entries,", text, re.M)
     assert m, ("the register no longer states its own count. That sentence is "
-               "what makes this a count rather than an impression \u2014 restore it.")
+               "what makes this a count rather than an impression - restore it.")
     token = m.group(1).lower()
     stated = _WORDS.get(token, int(token) if token.isdigit() else None)
     assert stated == entries, (
         f"the register says {m.group(1)!r} entries and holds {entries}. "
-        "Someone appended without updating the closing count \u2014 which is the "
+        "Someone appended without updating the closing count - which is the "
         "very defect this file catalogues, committed against the catalogue.")

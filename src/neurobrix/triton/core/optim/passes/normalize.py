@@ -140,7 +140,7 @@ def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
                 f"normalize_for_branch: the MoE fusion failed on this graph "
                 f"({type(exc).__name__}: {str(exc)[:160]}).\n"
                 f"  Planning on the un-fused graph would hand the executor boundaries it "
-                f"cannot find \u2014 a refusal rather than a silent fallback."
+                f"cannot find - a refusal rather than a silent fallback."
             ) from exc
 
     # Gated Delta Rule fusion runs in ALL modes (GraphExecutor.__init__),
@@ -168,7 +168,7 @@ def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
                 f"normalize_for_branch({mode!r}): the {name!r} rewrite failed on this graph "
                 f"({type(exc).__name__}: {str(exc)[:160]}).\n"
                 f"  Planning on an un-normalized graph would hand the executor boundaries it "
-                f"cannot find, which is the defect this pass exists to remove \u2014 so this is a "
+                f"cannot find, which is the defect this pass exists to remove - so this is a "
                 f"refusal rather than a silent fallback to the raw graph."
             ) from exc
     out["execution_order"] = order
