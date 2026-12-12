@@ -598,9 +598,7 @@ class GraphExecutor:
             return
         wanted = self._consumed_in_loader_space(
             self.consumed_weight_names(), args["nbx_path"], args["component"])
-        if wanted is None:
-            return
-        missing = set(wanted) - set(weights.keys())
+        missing = (set(wanted) - set(weights.keys())) if wanted is not None else None
         if not missing:
             return
         if self.mode in ("triton", "triton_sequential"):
