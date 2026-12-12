@@ -1,0 +1,133 @@
+"""CPU unit tests for validate_weight_quant_option, NBXQ1 persistent cache, and int8 linear ops."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+import pytest
+import torch
+import torch.nn.functional as F
+
+from neurobrix.core.state.price import ALLOWED_WEIGHT_QUANT_MODES, validate_weight_quant_option
+from neurobrix.pytorch.core.dtype.quant_cache import (
+    container_quant_fingerprint,
+    eligible_linear_weight_ids,
+    load_native_or_quantized,
+    load_quantized_tensor,
+    quant_cache_dir,
+    quantize_loaded_linear_weights,
+    save_quantized_tensor,
+)
+from neurobrix.pytorch.core.dtype.runtime_quant import (
+    quantize_tensor,
+    quantized_addmm,
+    quantized_linear,
+    quantized_mm,
+)
+
+
+def test_validate_weight_quant_option_refuses_2bit_int4_and_unknown():
+    assert ALLOWED_WEIGHT_QUANT_MODES == ("none", "int8")
+    assert validate_weight_quant_option("INT8") == "int8"
+    for bad in ("2-bit", "2bit", "int2", "int4", "int4_hadamard", "fp4", "unknown"):
+        with pytest.raises(ValueError, match="ZERO FALLBACK"):
+            validate_weight_quant_option(bad)
+
+
+def test_runtime_quant_int8_accuracy_and_nbxq1_roundtrip(tmp_path):
+    torch.manual_seed(0)
+    w = torch.randn(32, 64, dtype=torch.float16)
+    qw = quantize_tensor(w, "int8")
+    assert qw.nbytes_total() < w.numel() * w.element_size()
+
+    path = tmp_path / "test.nbxq1"
+    save_quantized_tensor(path, qw)
+    loaded = load_quantized_tensor(path)
+
+    x = torch.randn(4, 64, dtype=torch.float16)
+    y_ref = F.linear(x, w)
+    y_q = quantized_linear(x, loaded)
+    assert float(F.cosine_similarity(y_ref.float().reshape(-1), y_q.float().reshape(-1), dim=0).item()) > 0.99
+
+    qw_t = loaded.with_pretransposed(True)
+    assert torch.allclose(quantized_mm(x, qw_t), y_q, atol=1e-2, rtol=1e-2)
+    bias = torch.randn(32, dtype=torch.float16)
+    assert torch.allclose(quantized_addmm(bias, x, qw_t), y_q + bias, atol=1e-2, rtol=1e-2)
+
+
+def test_persistent_nbxq1_cache_hits_and_timing_logs(tmp_path, monkeypatch, caplog):
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    cdir = quant_cache_dir("tinyllama_test")
+    assert str(cdir).startswith(str(tmp_path / "nbx_home" / "cache" / "quant"))
+
+    loaded = {"param::w": torch.randn(16, 64, dtype=torch.float16)}
+    res1 = quantize_loaded_linear_weights(loaded, {"param::w"}, "int8", device="cpu", fingerprint="tinyllama_test")
+    assert res1["param::w"].nbytes_total() < loaded["param::w"].numel() * 2
+    assert list(cdir.glob("*.nbxq1"))
+
+    with caplog.at_level("INFO"):
+        quantize_loaded_linear_weights(loaded, {"param::w"}, "int8", device="cpu", fingerprint="tinyllama_test")
+    assert "cache_hits=1" in caplog.text and "quant_time_s=" in caplog.text and "load_s=" in caplog.text
+
+
+def test_nbxq1_cache_refuses_shape_mismatch_and_host_held(tmp_path, monkeypatch):
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    loaded_a = {"param::w": torch.randn(16, 64, dtype=torch.float16)}
+    quantize_loaded_linear_weights(loaded_a, {"param::w"}, "int8", device="cpu", fingerprint="fp_mismatch")
+
+    loaded_b = {"param::w": torch.randn(32, 64, dtype=torch.float16)}
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        quantize_loaded_linear_weights(loaded_b, {"param::w"}, "int8", device="cpu", fingerprint="fp_mismatch")
+
+    m1 = tmp_path / "m1"
+    (m1 / "components" / "model").mkdir(parents=True)
+    (m1 / "components" / "model" / "weights_index.json").write_text("{\"v\": 1}")
+    fp1 = container_quant_fingerprint(str(m1), "model", torch.float16)
+    (m1 / "components" / "model" / "weights_index.json").write_text("{\"v\": 2}")
+    fp2 = container_quant_fingerprint(str(m1), "model", torch.float16)
+    assert fp1 != fp2
+
+    ex = SimpleNamespace(quantize_weights="int8", host_held=object(), _dag={}, device="cpu")
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        load_native_or_quantized(
+            ex, lambda _d: {}, lambda *_a: {}, str(m1), "model",
+            None, None, weight_loader_cls=lambda _p: None, torch_dtype=torch.float16, only_keys=None,
+        )
+
+
+def test_dag_ops_and_nonempty_shard_map_quantize(tmp_path, monkeypatch, caplog):
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    dag = {
+        "ops": {
+            "t0": {"op_type": "aten.t", "input_tensor_ids": ["param::w_lin"], "output_tensor_ids": ["t0_out"]},
+            "mm0": {"op_type": "aten.mm", "input_tensor_ids": ["x", "t0_out"]},
+        }
+    }
+    assert "w_lin" in eligible_linear_weight_ids(dag)
+
+    class _Loader:
+        def __init__(self, _p):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *_a):
+            pass
+        def load_component(self, _c, dev, _dt, only=None):
+            assert dev == "cpu"
+            return {"w_lin": torch.randn(16, 64, dtype=torch.float16)}
+
+    (tmp_path / "m").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "m" / "manifest.json").write_text("{\"v\": 1}")
+    ex = SimpleNamespace(quantize_weights="int8", host_held=None, _dag=dag, device="cpu")
+    with caplog.at_level("INFO"):
+        res = load_native_or_quantized(
+            ex, lambda _d: {}, lambda *_a: {}, str(tmp_path / "m"), "model",
+            {"w_lin": "cpu"}, None, weight_loader_cls=_Loader, torch_dtype=torch.float16, only_keys=None,
+        )
+    assert "quantized_tensors=1" in caplog.text
+    assert res["w_lin"].nbytes_total() < 16 * 64 * 2
+
+
+def test_container_fingerprint_refuses_missing_manifest(tmp_path):
+    empty_dir = tmp_path / "empty_container"
+    empty_dir.mkdir()
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        container_quant_fingerprint(str(empty_dir), "model", torch.float16)

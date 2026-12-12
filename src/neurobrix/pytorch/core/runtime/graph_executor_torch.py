@@ -67,6 +67,9 @@ def held_line(loaded, device) -> str:
     seen, nbytes, on_host, n = set(), 0, 0, 0
     for t in (loaded or {}).values():
         if not isinstance(t, torch.Tensor):
+            if hasattr(t, "nbytes_total"):
+                n += 1
+                nbytes += int(t.nbytes_total())
             continue
         n += 1
         if t.device.type == "cpu":
@@ -170,6 +173,7 @@ def compile_execution_sequence(self) -> None:
         hardware=self._dtype_engine.hardware,
         attention_budget=self._attention_scores_budget_bytes,
     )
+    self._compiled_seq.op_resolver.use_quantized_weights = (getattr(self, "quantize_weights", "none") != "none")
 
     # Register any op interceptors BEFORE compilation (Phase 2.2: KV cache support)
     for op_type, interceptor in self._op_interceptors.items():

@@ -30,10 +30,12 @@ def _ensure_chat_daemon(args) -> None:
     """Ensure a serving daemon is ready for chat, auto-starting or swapping when --model is passed."""
     from neurobrix.serving.client import DaemonClient
 
+    from neurobrix.cli.commands.serve import accel_runtime_kwargs_from
+    accel_runtime_kwargs_from(args)
     requested_model = getattr(args, "model", None)
     if requested_model is not None:
         from neurobrix.cli.utils import resolve_model_arg
-        from neurobrix.cli.commands.serve import ensure_serving, kv_runtime_kwargs_from
+        from neurobrix.cli.commands.serve import accel_runtime_kwargs_from, ensure_serving, kv_runtime_kwargs_from
         from neurobrix.cli.commands.run import explicit_engine_mode
         try:
             ensure_serving(
@@ -44,6 +46,7 @@ def _ensure_chat_daemon(args) -> None:
                 accept_slow=bool(getattr(args, "accept_slow", False)),
                 ssd_stream_budget_mb=int(getattr(args, "ssd_stream_budget_mb", 0) or 0),
                 **kv_runtime_kwargs_from(args),
+                **accel_runtime_kwargs_from(args),
             )
         except Exception as exc:
             from neurobrix.cli.slow_consent import (EXIT_SLOW_PLAN_CONSENT_REQUIRED, SlowPlanConsentRequired,

@@ -123,7 +123,8 @@ class InferenceEngine:
                  max_context: Optional[int] = None, accept_slow: bool = False,
                  defer_slow_consent: bool = False, ssd_stream_budget_mb: int = 0,
                  kv_quant: str = "none", hicache_l2_mb: int = 0,
-                 hicache_l3_dir: Optional[str] = None, chunked_prefill_tokens: int = 0):
+                 hicache_l3_dir: Optional[str] = None, chunked_prefill_tokens: int = 0,
+                 speculative: str = "none", quantize_weights: str = "none"):
         from neurobrix.core.state.price import validate_max_context
         self.model_name = model_name
         self.hardware_id = hardware_id
@@ -135,6 +136,9 @@ class InferenceEngine:
         _branch_door.choose(mode)               # the daemon runs one branch: common code asks the door for its side
         from neurobrix.core.state.price import validate_kv_runtime_options
         self._kv_opts = validate_kv_runtime_options(kv_quant=kv_quant, hicache_l2_mb=hicache_l2_mb, hicache_l3_dir=hicache_l3_dir, chunked_prefill_tokens=chunked_prefill_tokens)
+        from neurobrix.core.state.price import validate_speculative_option, validate_weight_quant_option
+        self._speculative = validate_speculative_option(speculative)
+        self._quantize_weights = validate_weight_quant_option(quantize_weights)
 
         self._pkg = None           # RuntimePackage (immutable)
         self._plan = None          # ExecutionPlan (immutable)
@@ -162,6 +166,14 @@ class InferenceEngine:
         executor = RuntimeExecutor(self._pkg, self._plan, mode=self.mode, keep_host_tier=True)
         executor.kv_quant = self._kv_opts["kv_quant"]
         executor.chunked_prefill_tokens = self._kv_opts["chunked_prefill_tokens"]
+        if self._speculative != "none" or self._quantize_weights != "none":
+            if not hasattr(executor, "speculative"):
+                raise ValueError(
+                    f"ZERO FALLBACK: --speculative / --quantize-weights "
+                    f"are not supported in mode {self.mode!r}"
+                )
+            executor.speculative = self._speculative
+            executor.quantize_weights = self._quantize_weights
         return executor
 
     def _plan_and_gate_slow(self, hw_profile, input_config):

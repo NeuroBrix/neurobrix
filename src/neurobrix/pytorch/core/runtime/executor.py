@@ -119,6 +119,8 @@ class RuntimeExecutor:
         self.keep_host_tier = keep_host_tier
         self.kv_quant = "none"
         self.chunked_prefill_tokens = 0
+        self.speculative = "none"
+        self.quantize_weights = "none"
 
         # the recovery from a device out-of-memory at a component (core/runtime/replan.py), armed by the entry point
         self.replan, self._completed, self._replanned, self._flow_ctx = None, set(), set(), None
@@ -396,6 +398,7 @@ class RuntimeExecutor:
             strategy=self.strategy,
             kv_quant=getattr(self, "kv_quant", "none"),
             chunked_prefill_tokens=int(getattr(self, "chunked_prefill_tokens", 0) or 0),
+            speculative=str(getattr(self, "speculative", "none") or "none"),
             connections_index=self._connections_index,
             loop_id=self._loop_id,
             nbx_path_str=self._nbx_path_str,
@@ -891,6 +894,7 @@ class RuntimeExecutor:
         # concurrent deferred-free drains → layout-dependent illegal
         # access at the first cross-device fused-MoE; D9 layer 2).
         executor._persistent = self._persistent_mode
+        executor.quantize_weights = self.quantize_weights
         return executor
 
     def _get_allocation(self, comp_name: str) -> Optional[Any]:

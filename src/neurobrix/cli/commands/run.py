@@ -123,8 +123,9 @@ def _should_use_ephemeral(args, *, turns=None) -> bool:
 
 def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
     """Route through the serving daemon by default, or guard an ephemeral in-process run."""
+    from neurobrix.cli.commands.serve import accel_runtime_kwargs_from, ensure_serving, kv_runtime_kwargs_from
+    accel_kw = accel_runtime_kwargs_from(args)
     if not _should_use_ephemeral(args, turns=turns):
-        from neurobrix.cli.commands.serve import ensure_serving, kv_runtime_kwargs_from
         try:
             ensure_serving(
                 args.model,
@@ -134,6 +135,7 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
                 accept_slow=bool(getattr(args, "accept_slow", False)),
                 ssd_stream_budget_mb=int(getattr(args, "ssd_stream_budget_mb", 0) or 0),
                 **kv_runtime_kwargs_from(args),
+                **accel_kw,
             )
         except Exception as exc:
             from neurobrix.cli.slow_consent import (EXIT_SLOW_PLAN_CONSENT_REQUIRED, SlowPlanConsentRequired,
@@ -805,17 +807,29 @@ def _create_executor(RuntimeExecutor, pkg, execution_plan, execution_mode: str, 
 
 
 def _attach_serving_kv_runtime(executor, args, execution_mode: str) -> None:
-    """Validate and attach opt-in KV runtime options (`kv_quant`, `chunked_prefill_tokens`) onto `executor`."""
-    from neurobrix.cli.commands.serve import kv_runtime_kwargs_from
+    """Validate and attach opt-in KV & acceleration runtime options onto `executor`."""
+    from neurobrix.cli.commands.serve import accel_runtime_kwargs_from, kv_runtime_kwargs_from
     kv_kw = kv_runtime_kwargs_from(args)
-    if not kv_kw:
-        return
-    if not hasattr(executor, "kv_quant"):
-        raise ValueError(
-            f"KV runtime flags ({sorted(kv_kw)}) are not supported by mode {execution_mode!r} on this branch yet"
-        )
-    executor.kv_quant = str(kv_kw.get("kv_quant", "none"))
-    executor.chunked_prefill_tokens = int(kv_kw.get("chunked_prefill_tokens", 0) or 0)
+    accel_kw = accel_runtime_kwargs_from(args)
+    if kv_kw:
+        if not hasattr(executor, "kv_quant"):
+            raise ValueError(
+                f"KV runtime flags ({sorted(kv_kw)}) are not supported by mode {execution_mode!r} on this branch yet"
+            )
+        executor.kv_quant = str(kv_kw.get("kv_quant", "none"))
+        executor.chunked_prefill_tokens = int(kv_kw.get("chunked_prefill_tokens", 0) or 0)
+    if "speculative" in accel_kw:
+        if not hasattr(executor, "speculative"):
+            raise ValueError(
+                f"--speculative is not supported by mode {execution_mode!r} on this branch yet"
+            )
+        executor.speculative = str(accel_kw["speculative"])
+    if "quantize_weights" in accel_kw:
+        if execution_mode == "sequential" or not hasattr(executor, "quantize_weights"):
+            raise ValueError(
+                f"--quantize-weights is not supported by mode {execution_mode!r} on this branch yet"
+            )
+        executor.quantize_weights = str(accel_kw["quantize_weights"])
 
 
 def _solve(container, hw_profile, input_config, execution_mode: str, replan: bool, context,

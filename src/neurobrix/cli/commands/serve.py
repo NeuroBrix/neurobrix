@@ -173,6 +173,7 @@ def cmd_serve(args):
                 idle_timeout=float(timeout), http=http,
                 keep_alive=keep_alive, accept_slow=allow_slow,
                 **extra_kw, **kv_runtime_kwargs_from(args),
+                **accel_runtime_kwargs_from(args),
             ),
             lambda daemon: daemon.start(
                 foreground=foreground, ready_fd=getattr(args, 'ready_fd', None),
@@ -276,6 +277,18 @@ def kv_runtime_kwargs_from(obj) -> dict:
         chunked_prefill_tokens=getattr(obj, "chunked_prefill_tokens", 0),
     )
     return {k: v for k, v in opts.items() if v not in ("none", 0, None, "")}
+
+
+def accel_runtime_kwargs_from(obj) -> dict:
+    from neurobrix.core.state.price import validate_speculative_option, validate_weight_quant_option
+    spec = validate_speculative_option(getattr(obj, "speculative", "none"))
+    qw = validate_weight_quant_option(getattr(obj, "quantize_weights", "none"))
+    out = {}
+    if spec != "none":
+        out["speculative"] = spec
+    if qw != "none":
+        out["quantize_weights"] = qw
+    return out
 
 
 def _build_daemon_kwargs(max_context, ssd_stream_budget_mb: int, kv_kwargs=None) -> dict:

@@ -1980,8 +1980,7 @@ class GraphExecutor:
             with WeightLoader(nbx_path) as loader:
                 return (loader.load_component_with_shard_map(component, shard_map, torch_dtype, only=_only)
                         if shard_map else loader.load_component(component, device, torch_dtype, only=_only))
-        loaded = (held_weights(self.host_held, lambda: _read("cpu"), self.device)
-                  if self.host_held is not None and only is None else _read(self.device))
+        loaded = self._torch_side("core.dtype.quant_cache").load_native_or_quantized(self, _read, held_weights, nbx_path, component, shard_map, only, weight_loader_cls=WeightLoader, torch_dtype=torch_dtype, only_keys=_only)
         if only is None and self.host_held is None:
             # the loader measures itself (S2): the bytes it landed and the time, written into a generated profile
             from neurobrix.core.device_utils import device_sync as _device_sync_l
@@ -1991,7 +1990,7 @@ class GraphExecutor:
             _on_host = str(self.device).startswith("cpu") or (bool(shard_map) and all(
                 str(v).startswith("cpu") for v in shard_map.values()))
             self._note_loader_rate("compiled", nbx_path, component, "host" if _on_host else "device",
-                                   sum(t.numel() * t.element_size() for t in loaded.values() if hasattr(t, "numel")),
+                                   sum(t.nbytes_total() if hasattr(t, "nbytes_total") else t.numel() * t.element_size() for t in loaded.values() if hasattr(t, "numel") or hasattr(t, "nbytes_total")),
                                    time.perf_counter() - _t_load)
         if _mapped:
             loaded.update(self._expert_file_views(nbx_path, component, _mapped, torch_dtype))

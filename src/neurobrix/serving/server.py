@@ -191,6 +191,8 @@ class ServingDaemon:
         hicache_l2_mb: int = 0,
         hicache_l3_dir: Optional[str] = None,
         chunked_prefill_tokens: int = 0,
+        speculative: str = "none",
+        quantize_weights: str = "none",
     ):
         from neurobrix.core.state.price import validate_max_context, validate_ssd_stream_budget_mb
         max_context = validate_max_context(max_context)
@@ -203,6 +205,13 @@ class ServingDaemon:
         from neurobrix.core.state.price import validate_kv_runtime_options
         _kv_opts = validate_kv_runtime_options(kv_quant=kv_quant, hicache_l2_mb=hicache_l2_mb, hicache_l3_dir=hicache_l3_dir, chunked_prefill_tokens=chunked_prefill_tokens)
         self._kv_runtime_kw = {k: v for k, v in _kv_opts.items() if v not in ("none", 0, None, "")}
+        from neurobrix.core.state.price import validate_speculative_option, validate_weight_quant_option
+        _spec = validate_speculative_option(speculative)
+        _qw = validate_weight_quant_option(quantize_weights)
+        if _spec != "none":
+            self._kv_runtime_kw["speculative"] = _spec
+        if _qw != "none":
+            self._kv_runtime_kw["quantize_weights"] = _qw
         self._http = http
         self._engine = (engine if engine is not None
                         else self._build_engine(InferenceEngine, model_name, hardware_id, mode, max_context))
