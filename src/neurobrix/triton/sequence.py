@@ -9,7 +9,9 @@ Zero torch dependency in the hot loop.
 
 import os
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+
+from .fusion_store import apply_fusion_store_passes, fuse_swiglu_ops as _store_fuse_swiglu_ops
 
 from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
@@ -530,7 +532,6 @@ class TritonSequence(SequenceSteps):
         # unfused silu→fp16-store→mul chain the op-by-op path runs).
         if os.environ.get("NBX_DISABLE_SWIGLU_FUSION") != "1":
             self._fuse_swiglu_ops(tensors, ops_by_uid, exec_order, self._dtype_engine.fp32_op_uids)
-        from .fusion_store import apply_fusion_store_passes
         apply_fusion_store_passes(tensors, ops_by_uid, exec_order, self._dtype_engine.fp32_op_uids)
 
         # Phase -0.28: fusion_vertical lowering (optim Phase 3) — fold
@@ -1198,11 +1199,11 @@ class TritonSequence(SequenceSteps):
         self,
         tensors: Dict[str, Any],
         ops_metadata: Dict[str, Any],
-        execution_order: List[str], fp32_op_uids: Optional[Any] = None,
+        execution_order: List[str],
+        fp32_op_uids: Optional[Set[str]] = None,
     ) -> int:
         """Fuse aten::silu + aten::mul into custom::swiglu_fused."""
-        from .fusion_store import fuse_swiglu_ops
-        return fuse_swiglu_ops(tensors, ops_metadata, execution_order, fp32_op_uids)
+        return _store_fuse_swiglu_ops(tensors, ops_metadata, execution_order, fp32_op_uids)
 
     def _lower_fusion_vertical(
         self,

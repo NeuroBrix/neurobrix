@@ -280,3 +280,59 @@ def test_normalize_for_branch_matches_compiled_fusion_with_fp32_island():
 
     assert planned["execution_order"] == run_g["execution_order"] == ["add0", "rms0", "custom.geglu_fused::0"]
     assert set(planned["ops"].keys()) == set(run_g["ops"].keys())
+
+
+
+def test_normalize_for_container_matches_compiled_for_fp16_and_non_fp16(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from neurobrix.core.dtype import calibration as cal
+    from neurobrix.triton.core.optim.passes.normalize import normalize_for_container
+    from neurobrix.triton.prism.runtime_widths import plan_time_contract
+
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path))
+    monkeypatch.delenv("NBX_ACTIVATIONS_FP16_SAFE", raising=False)
+    cache_path = str(tmp_path / "ModelX")
+    graph = {
+        "tensors": {
+            "x": {"shape": [2, 16], "dtype": "float16"},
+            "r": {"shape": [2, 16], "dtype": "float16"},
+            "w": {"shape": [16], "dtype": "float16"},
+            "sum0": {"shape": [2, 16], "dtype": "float16"},
+            "norm0": {"shape": [2, 16], "dtype": "float16"},
+            "g": {"shape": [2, 8], "dtype": "float16"},
+            "u": {"shape": [2, 8], "dtype": "float16"},
+            "g_out": {"shape": [2, 8], "dtype": "float16"},
+            "out": {"shape": [2, 8], "dtype": "float16"},
+        },
+        "ops": {
+            "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"]},
+            "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum0", "w"], "output_tensor_ids": ["norm0"]},
+            "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"], "attributes": {"kwargs": {}}},
+            "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["g_out", "u"], "output_tensor_ids": ["out"]},
+        },
+        "execution_order": ["add0", "rms0", "gelu0", "mul0"],
+    }
+    rec = cal.CalibrationRecord.build(
+        "ModelX",
+        "lm",
+        graph,
+        {"add0": 1.41e5, "rms0": 4.0, "gelu0": 4.0, "mul0": 4.0},
+        stimulus={"prompt": "p"},
+        passes=2,
+        reference="fp16",
+    )
+    rec.save(cal.store_path("ModelX", "lm"))
+    container = SimpleNamespace(cache_path=cache_path)
+
+    import copy
+    for dt, expected_order in (
+        ("float16", ["add0", "rms0", "custom.geglu_fused::0"]),
+        ("bfloat16", ["custom.residual_rms_norm_fused::0", "custom.geglu_fused::0"]),
+    ):
+        planned = normalize_for_container(graph, "triton", "", container, "lm", compute_dtype=dt)
+        pins = plan_time_contract(cache_path, "lm", graph, dt).fp32_op_uids
+        compiled = copy.deepcopy(graph)
+        fuse_swiglu_ops(compiled["tensors"], compiled["ops"], compiled["execution_order"], fp32_op_uids=pins)
+        apply_fusion_store_passes(compiled["tensors"], compiled["ops"], compiled["execution_order"], fp32_op_uids=pins)
+        assert planned["execution_order"] == compiled["execution_order"] == expected_order
+        assert set(planned["ops"].keys()) == set(compiled["ops"].keys())

@@ -170,6 +170,7 @@ def normalize_for_container(
     family: str,
     container: Any,
     component_name: str,
+    compute_dtype: str = "float16",
 ) -> Dict[str, Any]:
     """Normalize `graph` for `mode` using `plan_time_contract` fp32 islands when available."""
     fp32_uids = None
@@ -177,5 +178,5 @@ def normalize_for_container(
     if cache_path:
         from neurobrix.triton.prism.runtime_widths import plan_time_contract
 
-        fp32_uids = plan_time_contract(cache_path, component_name, graph, "float16").fp32_op_uids
+        fp32_uids = plan_time_contract(cache_path, component_name, graph, compute_dtype).fp32_op_uids
     return normalize_for_branch(graph, mode, family, fp32_op_uids=fp32_uids)

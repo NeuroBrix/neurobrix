@@ -9113,9 +9113,11 @@ class PrismSolver:
                 if _moe is not None:
                     moe_declared[comp_name] = _moe
                 if comp_name not in _normalized:
+                    # a declared MoE is cut from the graph the weight sizing fused (`_fused_as_declared`, the same
+                    # declared fusion normalize_for_branch would apply): only the branch's rewrites are left
                     _normalized[comp_name] = (
-                        normalize_for_container(graph, getattr(self, "_mode", "compiled"), _family, container, comp_name) if _moe is None
-                        else normalize_for_container(self._fused_as_declared(graph, _moe), getattr(self, "_mode", "compiled"), "", container, comp_name))
+                        normalize_for_container(graph, getattr(self, "_mode", "compiled"), _family, container, comp_name, compute_dtype=((getattr(self, "_component_dtypes", None) or {}).get(comp_name) or getattr(self, "_target_dtype_str", "float32"))) if _moe is None
+                        else normalize_for_container(self._fused_as_declared(graph, _moe), getattr(self, "_mode", "compiled"), "", container, comp_name, compute_dtype=((getattr(self, "_component_dtypes", None) or {}).get(comp_name) or getattr(self, "_target_dtype_str", "float32"))))
                 graph = _normalized[comp_name]
                 # A piece borrows the non-block weights the base holds (reserved above), so it is
                 # sized over its block weights: a non-block weight counts 0 here, not its bytes a
