@@ -121,6 +121,9 @@ def _add_accel_flags(p):
                    help="Lossless speculative decoding mode: none or ngram (default: none)")
     p.add_argument("--quantize-weights", default="none", dest="quantize_weights",
                    help="Runtime 2D linear weight quantization: none or int8 (default: none)")
+    p.add_argument("--drop-original-weights", action="store_true", default=False,
+                   dest="drop_original_weights",
+                   help="Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights)")
 
 
 def _add_run_arguments(p):

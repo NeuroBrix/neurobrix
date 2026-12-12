@@ -131,3 +131,256 @@ def test_container_fingerprint_refuses_missing_manifest(tmp_path):
     empty_dir.mkdir()
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         container_quant_fingerprint(str(empty_dir), "model", torch.float16)
+
+
+def _make_extracted_container(root, component: str = "model", keys=("w_lin", "norm.weight")):
+    import json
+    comp_dir = root / "components" / component
+    weights_dir = comp_dir / "weights"
+    weights_dir.mkdir(parents=True, exist_ok=True)
+    shard = weights_dir / "shard_000.safetensors"
+    shard.write_bytes(b"stub-safetensors")
+    (root / "manifest.json").write_text(json.dumps({"format": "0.2", "name": "test"}), encoding="utf-8")
+    (comp_dir / "weights_index.json").write_text(
+        json.dumps({"weight_map": {k: "shard_000.safetensors" for k in keys}}),
+        encoding="utf-8",
+    )
+    return shard
+
+
+def test_drop_original_weights_real_layout_and_100pct_nbxq1_reload(tmp_path, monkeypatch, caplog):
+    """Run 1 unlinks components/<comp>/weights/shard_000.safetensors; Run 2 reloads 100% from NBXQ1."""
+    import logging
+    from types import SimpleNamespace
+    from neurobrix.pytorch.core.dtype.quant_cache import load_native_or_quantized
+
+    nbx_home = tmp_path / "nbx_home"
+    monkeypatch.setenv("NEUROBRIX_HOME", str(nbx_home))
+    container = tmp_path / "container"
+    shard = _make_extracted_container(container)
+
+    w_lin = torch.randn(32, 64, dtype=torch.float16)
+    norm_w = torch.ones(64, dtype=torch.float16)
+    calls = {"loader": 0, "read_fn": 0}
+
+    class _StubLoader:
+        def __init__(self, path):
+            self.path = path
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def load_component(self, component, device, torch_dtype, only=None):
+            calls["loader"] += 1
+            return {"w_lin": w_lin.clone(), "norm.weight": norm_w.clone()}
+
+    executor = SimpleNamespace(
+        quantize_weights="int8",
+        drop_original_weights=True,
+        host_held=None,
+        device="cpu",
+        _dag={"ops_metadata": {"0": {"op_type": "aten::linear", "input_tensor_ids": ["x", "param::w_lin"]}}},
+    )
+
+    with caplog.at_level(logging.INFO):
+        out1 = load_native_or_quantized(
+            executor,
+            lambda dev: (calls.__setitem__("read_fn", calls["read_fn"] + 1) or {}),
+            lambda *a: {},
+            str(container),
+            "model",
+            None,
+            None,
+            weight_loader_cls=_StubLoader,
+            torch_dtype=torch.float16,
+            only_keys=None,
+        )
+
+    assert not shard.exists(), "shard_000.safetensors must be unlinked after complete NBXQ1 write"
+    assert calls["loader"] == 1
+    assert any("dropped 1 extracted shard(s)" in r.message for r in caplog.records)
+
+    # Run 2: reload 100% from NBXQ1 without WeightLoader touching disk
+    caplog.clear()
+    executor2 = SimpleNamespace(
+        quantize_weights="int8",
+        drop_original_weights=False,
+        host_held=None,
+        device="cpu",
+        _dag=executor._dag,
+    )
+    with caplog.at_level(logging.INFO):
+        out2 = load_native_or_quantized(
+            executor2,
+            lambda dev: {},
+            lambda *a: {},
+            str(container),
+            "model",
+            None,
+            None,
+            weight_loader_cls=_StubLoader,
+            torch_dtype=torch.float16,
+            only_keys=None,
+        )
+
+    assert calls["loader"] == 1, "Run 2 must reload 100% from NBXQ1 without WeightLoader"
+    assert torch.equal(out2["w_lin"].data, out1["w_lin"].data)
+    assert torch.equal(out2["norm.weight"], norm_w)
+    assert any("cache_hits=1" in r.message and "quant_time_s=0.000" in r.message for r in caplog.records)
+
+
+def test_drop_original_weights_skips_when_component_locked(tmp_path, monkeypatch, caplog):
+    """Concurrent reader holding shared flock on .weights.lock must prevent shard unlink."""
+    import fcntl
+    import logging
+    from types import SimpleNamespace
+    from neurobrix.pytorch.core.dtype.quant_cache import load_native_or_quantized
+
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    container = tmp_path / "container"
+    shard = _make_extracted_container(container)
+    lock_path = container / "components" / "model" / ".weights.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+
+    class _StubLoader:
+        def __init__(self, path):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def load_component(self, component, device, torch_dtype, only=None):
+            return {"w_lin": torch.randn(16, 32, dtype=torch.float16), "norm.weight": torch.ones(32, dtype=torch.float16)}
+
+    executor = SimpleNamespace(
+        quantize_weights="int8",
+        drop_original_weights=True,
+        host_held=None,
+        device="cpu",
+        _dag={"ops_metadata": {"0": {"op_type": "aten::linear", "input_tensor_ids": ["x", "param::w_lin"]}}},
+    )
+
+    with open(lock_path, "a+") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_SH)
+        try:
+            with caplog.at_level(logging.WARNING):
+                load_native_or_quantized(
+                    executor,
+                    lambda dev: {},
+                    lambda *a: {},
+                    str(container),
+                    "model",
+                    None,
+                    None,
+                    weight_loader_cls=_StubLoader,
+                    torch_dtype=torch.float16,
+                    only_keys=None,
+                )
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+    assert shard.exists(), "Locked component shard must NOT be unlinked"
+    assert any("component lock held by another process" in r.message for r in caplog.records)
+
+
+def test_subsequent_none_run_refuses_or_reextracts_after_drop(tmp_path, monkeypatch):
+    """After shards are dropped, --quantize-weights none re-extracts if source_nbx exists, else refuses by name."""
+    import zipfile
+    from types import SimpleNamespace
+    from neurobrix.pytorch.core.dtype.quant_cache import load_native_or_quantized
+
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    container = tmp_path / "container"
+    shard = _make_extracted_container(container)
+
+    class _StubLoader:
+        def __init__(self, path):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def load_component(self, component, device, torch_dtype, only=None):
+            return {"w_lin": torch.randn(16, 32, dtype=torch.float16), "norm.weight": torch.ones(32, dtype=torch.float16)}
+
+    ex_drop = SimpleNamespace(
+        quantize_weights="int8",
+        drop_original_weights=True,
+        host_held=None,
+        device="cpu",
+        _dag={"ops_metadata": {"0": {"op_type": "aten::linear", "input_tensor_ids": ["x", "param::w_lin"]}}},
+    )
+    load_native_or_quantized(
+        ex_drop, lambda dev: {}, lambda *a: {}, str(container), "model", None, None,
+        weight_loader_cls=_StubLoader, torch_dtype=torch.float16, only_keys=None,
+    )
+    assert not shard.exists()
+
+    # Case A: no source .nbx archive -> ZERO FALLBACK named refusal
+    ex_none = SimpleNamespace(quantize_weights="none", drop_original_weights=False, host_held=None, device="cpu")
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: original weight shards.*dropped"):
+        load_native_or_quantized(
+            ex_none, lambda dev: {"ok": True}, lambda *a: {}, str(container), "model", None, None,
+            weight_loader_cls=_StubLoader, torch_dtype=torch.float16, only_keys=None,
+        )
+
+    # Case B: source .nbx archive recorded -> re-extracts shards cleanly
+    src_nbx = tmp_path / "source.nbx"
+    with zipfile.ZipFile(src_nbx, "w") as zf:
+        zf.writestr("components/model/weights/shard_000.safetensors", b"restored-bytes")
+    marker = container / "components" / "model" / ".shards_dropped.json"
+    import json
+    info = json.loads(marker.read_text(encoding="utf-8"))
+    info["source_nbx"] = str(src_nbx)
+    marker.write_text(json.dumps(info), encoding="utf-8")
+
+    res = load_native_or_quantized(
+        ex_none, lambda dev: {"ok": True}, lambda *a: {}, str(container), "model", None, None,
+        weight_loader_cls=_StubLoader, torch_dtype=torch.float16, only_keys=None,
+    )
+    assert res == {"ok": True}
+    assert shard.read_bytes() == b"restored-bytes"
+    assert not marker.exists()
+
+
+def test_drop_original_weights_cli_and_serving_refusals():
+    """--drop-original-weights without --quantize-weights or on Triton/sequential refuses by name."""
+    from types import SimpleNamespace
+    from neurobrix.cli.commands.serve import accel_runtime_kwargs_from
+    from neurobrix.cli.commands.run import _attach_serving_kv_runtime
+    from neurobrix.serving.engine import InferenceEngine
+
+    with pytest.raises(ValueError, match="--drop-original-weights requires --quantize-weights"):
+        accel_runtime_kwargs_from(SimpleNamespace(speculative="none", quantize_weights="none", drop_original_weights=True))
+
+    kw = accel_runtime_kwargs_from(SimpleNamespace(speculative="none", quantize_weights="int8", drop_original_weights=True))
+    assert kw == {"quantize_weights": "int8", "drop_original_weights": True}
+
+    with pytest.raises(ValueError, match="--quantize-weights is not supported by mode .triton."):
+        _attach_serving_kv_runtime(SimpleNamespace(), SimpleNamespace(quantize_weights="int8", drop_original_weights=True), "triton")
+
+    with pytest.raises(ValueError, match="ZERO FALLBACK: --drop-original-weights is not supported"):
+        _attach_serving_kv_runtime(SimpleNamespace(quantize_weights="none"), SimpleNamespace(quantize_weights="int8", drop_original_weights=True), "triton")
+
+    with pytest.raises(ValueError, match="--quantize-weights is not supported by mode .sequential."):
+        _attach_serving_kv_runtime(SimpleNamespace(quantize_weights="none", drop_original_weights=False), SimpleNamespace(quantize_weights="int8", drop_original_weights=True), "sequential")
+
+    eng = object.__new__(InferenceEngine)
+    eng.mode = "triton"
+    eng._pkg = None
+    eng._plan = None
+    eng._kv_opts = {"kv_quant": "none", "chunked_prefill_tokens": 0}
+    eng._speculative = "none"
+    eng._quantize_weights = "int8"
+    eng._drop_original_weights = True
+    with pytest.raises(ValueError, match="--drop-original-weights"):
+        eng._build_serving_executor(lambda *a, **k: SimpleNamespace(kv_quant="none", chunked_prefill_tokens=0))
