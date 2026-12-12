@@ -29,7 +29,7 @@ def choose_disk_stream_keys(
         raise ValueError(f"ZERO FALLBACK: available_bytes must be >= 0, got {available_bytes}")
 
     total_bytes = sum(int(v) for v in non_block_sizes.values())
-    if not non_block_sizes or (max_chunk_bytes is None and total_bytes <= available_bytes):
+    if not non_block_sizes or total_bytes <= available_bytes:
         return {}, total_bytes
 
     page = max(1, int(mmap.PAGESIZE))
@@ -134,6 +134,7 @@ def resolve_flow_read_budget(
     *,
     budget_fraction: float = 1.0,
     ssd_stream_budget_mb: int = 0,
+    defer_to_crowding: bool = False,
 ) -> Tuple[int, Dict[str, Dict[str, int]], int]:
     """Compute `(flow_read_bytes, disk_stream_tensors, segment_budget)` for `layer_streaming`."""
     budget_mb = validate_ssd_stream_budget_mb(ssd_stream_budget_mb)
@@ -144,7 +145,7 @@ def resolve_flow_read_budget(
     )
     segment_budget = avail_for_flow - flow_read_bytes
     disk_stream_tensors: Dict[str, Dict[str, int]] = {}
-    if budget_mb > 0 and flow_read_bytes > 0 and avail_for_flow > 0:
+    if budget_mb > 0 and segment_budget <= 0 and flow_read_bytes > 0 and avail_for_flow > 0 and not defer_to_crowding:
         disk_stream_tensors, flow_read_bytes = plan_disk_stream_for_components(
             read_components, sizes_by_comp, is_block_key, avail_for_flow,
             budget_fraction=budget_fraction, budget_mb=budget_mb,
@@ -167,25 +168,20 @@ def is_fully_disk_streamed(
     return all((not is_block_key(k)) and (k in streamed) for k in comp_sizes)
 
 
-def oversized_flow_read_components(
-    comp_names: Sequence[str],
+
+def has_promotable_beside(
+    resident_beside: int,
+    sorted_comps: Sequence[Tuple[str, object]],
+    streamed: set,
+    tiled: Mapping[str, object],
+    unstreamable: set,
     graphs: Mapping[str, object],
-    sizes_by_comp: Mapping[str, Mapping[str, int]],
-    is_block_key: Callable[[str], bool],
-    flow_reads_fn: Callable[[str, object, object], bool],
-    topology: object,
-    ssd_stream_budget_mb: int,
-) -> set:
-    """Return active flow-read components holding a non-block weight larger than `ssd_stream_budget_mb`."""
-    budget_mb = validate_ssd_stream_budget_mb(ssd_stream_budget_mb)
-    if budget_mb <= 0:
-        return set()
-    limit_bytes = budget_mb * 1024 * 1024
-    return {
-        name for name in comp_names
-        if flow_reads_fn(name, graphs.get(name), topology)
-        and any(
-            (not is_block_key(key)) and int(size) > limit_bytes
-            for key, size in (sizes_by_comp.get(name) or {}).items()
-        )
-    }
+    sized: Mapping[str, object],
+) -> bool:
+    """Return True when `resident_beside > 0` and at least one whole component can still be promoted."""
+    if resident_beside <= 0:
+        return False
+    return any(
+        n not in streamed and n not in tiled and n not in unstreamable and n in graphs and n in sized
+        for n, _ in sorted_comps
+    )

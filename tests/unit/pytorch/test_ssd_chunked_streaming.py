@@ -629,6 +629,40 @@ def test_is_fully_disk_streamed_and_vlm_flow_disk_streaming(tmp_path):
     assert torch.allclose(logits, F.linear(embedded[:, -1:, :], head_ref), atol=1e-5, rtol=1e-5)
 
 
+def test_ssd_stream_budget_stays_empty_when_everything_fits():
+    from neurobrix.nbx.weight_presence import is_block_key
+    from neurobrix.pytorch.prism.disk_stream_plan import resolve_flow_read_budget
+
+    gib = 1024 * 1024 * 1024
+    sizes_by_comp = {"llm": {"embed_tokens.weight": gib, "lm_head.weight": gib}}
+    flow_read_bytes, disk_plan, seg_budget = resolve_flow_read_budget(
+        ["llm"], sizes_by_comp, is_block_key, avail_for_flow=8 * gib, ssd_stream_budget_mb=64
+    )
+    assert disk_plan == {}
+    assert flow_read_bytes == 2 * gib
+    assert seg_budget == 6 * gib
+
+
+def test_stream_linear_matches_resident_linear_cold_and_hot(tmp_path):
+    from safetensors.torch import save_file
+    import torch.nn.functional as F
+    from neurobrix.pytorch.strategies.disk_tensor_stream import DiskTensorSource, stream_linear
+
+    blob = tmp_path / "head.safetensors"
+    w = torch.randn(40, 16, dtype=torch.bfloat16)
+    b = torch.randn(40, dtype=torch.bfloat16)
+    save_file({"weight": w, "bias": b}, str(blob))
+    w_src = DiskTensorSource(str(blob), "weight", (40, 16), "bfloat16")
+    b_src = DiskTensorSource(str(blob), "bias", (40,), "bfloat16")
+
+    x = torch.randn(1, 1, 16, dtype=torch.bfloat16)
+    ref = F.linear(x, w, b)
+    cold = stream_linear(x, w_src, b_src, chunk_bytes=7 * 16 * 2, target_dtype="bfloat16", evict_pages=True)
+    hot = stream_linear(x, w_src, b_src, chunk_bytes=7 * 16 * 2, target_dtype="bfloat16", evict_pages=False)
+    assert float((cold - hot).abs().max().item()) == 0.0
+    assert torch.allclose(cold, ref, atol=1e-2, rtol=1e-2)
+
+
 def test_streamed_head_component_is_not_loaded_whole_under_layer_streaming(tmp_path):
     import json
     from types import SimpleNamespace
@@ -639,11 +673,10 @@ def test_streamed_head_component_is_not_loaded_whole_under_layer_streaming(tmp_p
     from neurobrix.pytorch.core.flow.vlm import VLMEngine
     from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
     from neurobrix.pytorch.prism.disk_stream_plan import (
+        has_promotable_beside,
         is_fully_disk_streamed,
-        oversized_flow_read_components,
         resolve_flow_read_budget,
     )
-    from neurobrix.pytorch.prism.layer_partition import flow_reads_by_name
     from neurobrix.pytorch.strategies.base import StrategyContext
     from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
 
@@ -655,15 +688,27 @@ def test_streamed_head_component_is_not_loaded_whole_under_layer_streaming(tmp_p
     }
     graphs = {
         "llm.model": {"input_tensor_ids": ["input::inputs_embeds"], "tensors": {}},
-        "llm.lm_head": {"inputs": ["hidden_states"], "tensors": {"param::weight": {}}},
+        "llm.lm_head": {"input_tensor_ids": ["input::hidden_states"], "tensors": {"param::weight": {}}},
     }
-    topo = {"flow": {"vlm": {"head_component": "llm.lm_head"}}}
-    oversized = oversized_flow_read_components(
-        ["llm.model", "llm.lm_head"], graphs, sizes_by_comp, is_block_key, flow_reads_by_name, topo, 64
+    sized = {"llm.model": object(), "llm.lm_head": object()}
+    sorted_comps = [("llm.model", None), ("llm.lm_head", None)]
+
+    # Pass 1: llm.lm_head is still whole beside llm.model -> defer disk streaming so crowding promotes llm.lm_head
+    defer1 = has_promotable_beside(int(1.16 * gib), sorted_comps, {"llm.model"}, {}, set(), graphs, sized)
+    assert defer1 is True
+    _, disk_plan1, seg_budget1 = resolve_flow_read_budget(
+        ["llm.model"], sizes_by_comp, is_block_key,
+        avail_for_flow=int(0.52 * gib), ssd_stream_budget_mb=64, defer_to_crowding=defer1,
     )
-    assert oversized == {"llm.model", "llm.lm_head"}
+    assert disk_plan1 == {}
+    assert seg_budget1 <= 0
+
+    # Pass 2: llm.lm_head promoted to streamed -> resident_beside == 0 -> both oversized weights stream from disk
+    defer2 = has_promotable_beside(0, sorted_comps, {"llm.model", "llm.lm_head"}, {}, set(), graphs, sized)
+    assert defer2 is False
     flow_read_bytes, disk_plan, seg_budget = resolve_flow_read_budget(
-        sorted(oversized), sizes_by_comp, is_block_key, avail_for_flow=int(1.68 * gib), ssd_stream_budget_mb=64
+        ["llm.lm_head", "llm.model"], sizes_by_comp, is_block_key,
+        avail_for_flow=int(1.68 * gib), ssd_stream_budget_mb=64, defer_to_crowding=defer2,
     )
     assert "token_embed.weight" in disk_plan["llm.model"]
     assert "norm.weight" not in disk_plan["llm.model"]
@@ -710,7 +755,7 @@ def test_streamed_head_component_is_not_loaded_whole_under_layer_streaming(tmp_p
     ctx = StrategyContext(
         strategy_name="layer_streaming",
         allocations={"llm.lm_head": ("cpu", None)},
-        topology=topo,
+        topology={"flow": {"vlm": {"head_component": "llm.lm_head"}}},
         disk_stream_tensors={"llm.lm_head": {"weight": 4096}},
     )
     strat = LayerStreamingStrategy(ctx, "layer_streaming")
