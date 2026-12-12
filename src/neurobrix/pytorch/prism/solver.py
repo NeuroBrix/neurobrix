@@ -9721,11 +9721,11 @@ class PrismSolver:
             selection_reason=getattr(self, "_selection_reason", ""),
             candidates=list(getattr(self, "_candidates", [])),
             rejected=list(getattr(self, "_rejected", [])) + [(n, 0.0, "declined: " + why) for n, why in (getattr(self, "_declined", {}) or {}).items()],
-            estimated_s=(lambda t: t if isinstance(t, float) else None)(
-                dict(getattr(self, "_time_estimates", {}) or {}).get(strategy)),
+            estimated_s=(lambda t: t if isinstance(t, float) else None)(dict(getattr(self, "_time_estimates", {}) or {}).get(strategy)),
             time_estimates=dict(getattr(self, "_time_estimates", {}) or {}),
             cpu_ram_mb=profile.cpu.ram_mb if profile.cpu else 0,
-            refused_devices=list(getattr(profile, "refused_devices", None) or []), disk_stream_tensors=dict(getattr(self, "_layer_stream_disk_tensors", None) or {}),
+            refused_devices=list(getattr(profile, "refused_devices", None) or []),
+            disk_stream_tensors=dict(getattr(self, "_layer_stream_disk_tensors", None) or {}),
         )
 
     # =========================================================================

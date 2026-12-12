@@ -171,7 +171,8 @@ def cmd_serve(args):
                 model_name=args.model, hardware_id=hardware_id, mode=mode,
                 idle_timeout=float(timeout), http=http, max_context=max_context,
                 keep_alive=keep_alive, accept_slow=allow_slow,
-                ssd_stream_budget_mb=int(getattr(args, "ssd_stream_budget_mb", 0) or 0),
+                **({"ssd_stream_budget_mb": int(args.ssd_stream_budget_mb)}
+                   if int(getattr(args, "ssd_stream_budget_mb", 0) or 0) > 0 else {}),
             ),
             lambda daemon: daemon.start(
                 foreground=foreground, ready_fd=getattr(args, 'ready_fd', None),
