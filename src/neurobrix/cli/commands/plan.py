@@ -355,7 +355,7 @@ def plan_model(
 def _overrides_from_args(args: Any) -> Dict[str, Any]:
     keys = (
         "height", "width", "steps", "num_frames", "fps", "max_tokens", "max_context",
-        "batch_size", "mode", "dtype", "prompt", "input_image", "audio", "no_resolution_binning",
+        "batch_size", "mode", "dtype", "prompt", "input_image", "audio", "no_resolution_binning", "ssd_stream_budget_mb",
     )
     return {k: getattr(args, k, None) for k in keys if getattr(args, k, None) is not None}
 

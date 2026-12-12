@@ -793,11 +793,8 @@ class LayerStreamingStrategy(ExecutionStrategy):
             executor.disk_stream_head_source = self._build_disk_tensor_source(
                 nbx_path, component_name, head_key, tensors_meta[head_key]
             )
-            bias_key = (
-                head_key[:-len(".weight")] + ".bias"
-                if head_key.endswith(".weight") and (head_key[:-len(".weight")] + ".bias") in tensors_meta
-                else None
-            )
+            cand_bias = "bias" if head_key == "weight" else (head_key[:-len(".weight")] + ".bias" if head_key.endswith(".weight") else None)
+            bias_key = cand_bias if cand_bias and cand_bias in tensors_meta else None
             executor.disk_stream_head_bias_source = (
                 self._build_disk_tensor_source(nbx_path, component_name, bias_key, tensors_meta[bias_key])
                 if bias_key is not None else None

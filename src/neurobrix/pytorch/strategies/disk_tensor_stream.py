@@ -123,6 +123,8 @@ def stream_embedding(
     if chunk_bytes <= 0:
         raise ValueError(f"chunk_bytes must be > 0, got {chunk_bytes}")
 
+    if indices.is_floating_point() or indices.is_complex() or indices.dtype == torch.bool:
+        raise ValueError(f"stream_embedding requires integer indices, got {indices.dtype}")
     vocab_size, embed_dim = int(source.shape[0]), int(source.shape[1])
     if vocab_size <= 0 or embed_dim <= 0:
         raise ValueError(f"stream_embedding requires positive dimensions, got {source.shape}")
@@ -147,6 +149,8 @@ def stream_embedding(
 
     with safe_open(source.file_path, framework="pt", device="cpu") as f:
         sl = f.get_slice(source.tensor_name)
+        if tuple(int(d) for d in sl.get_shape()) != tuple(source.shape):
+            raise ValueError(f"stream_embedding shape mismatch for {source.tensor_name}: index={source.shape}, shard={tuple(sl.get_shape())}")
         for start in range(0, vocab_size, rows_per_chunk):
             end = min(vocab_size, start + rows_per_chunk)
             mask = (flat_idx >= start) & (flat_idx < end)
@@ -208,14 +212,20 @@ def stream_linear(
 
     with safe_open(weight_source.file_path, framework="pt", device="cpu") as wf:
         w_sl = wf.get_slice(weight_source.tensor_name)
+        if tuple(int(d) for d in w_sl.get_shape()) != tuple(weight_source.shape):
+            raise ValueError(f"stream_linear weight shape mismatch for {weight_source.tensor_name}: index={weight_source.shape}, shard={tuple(w_sl.get_shape())}")
         if bias_source is None:
             _stream_linear_loop(x_cast, w_sl, None, out, out_features, rows_per_chunk, compute_dtype)
         elif bias_source.file_path == weight_source.file_path:
             b_sl = wf.get_slice(bias_source.tensor_name)
+            if tuple(int(d) for d in b_sl.get_shape()) != tuple(bias_source.shape):
+                raise ValueError(f"stream_linear bias shape mismatch for {bias_source.tensor_name}: index={bias_source.shape}, shard={tuple(b_sl.get_shape())}")
             _stream_linear_loop(x_cast, w_sl, b_sl, out, out_features, rows_per_chunk, compute_dtype)
         else:
             with safe_open(bias_source.file_path, framework="pt", device="cpu") as bf:
                 b_sl = bf.get_slice(bias_source.tensor_name)
+                if tuple(int(d) for d in b_sl.get_shape()) != tuple(bias_source.shape):
+                    raise ValueError(f"stream_linear bias shape mismatch for {bias_source.tensor_name}: index={bias_source.shape}, shard={tuple(b_sl.get_shape())}")
                 _stream_linear_loop(x_cast, w_sl, b_sl, out, out_features, rows_per_chunk, compute_dtype)
 
     if evict_pages:

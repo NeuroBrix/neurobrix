@@ -195,7 +195,10 @@ class ServingDaemon:
         # `engine` is injected only by a test (a fake engine that yields tokens
         # without a model); the daemon builds its InferenceEngine.
         self._accept_slow = bool(accept_slow)
-        self._ssd_stream_budget_mb = int(ssd_stream_budget_mb or 0)
+        budget = int(ssd_stream_budget_mb or 0)
+        if budget < 0:
+            raise ValueError(f"ZERO FALLBACK: ssd_stream_budget_mb must be >= 0, got {ssd_stream_budget_mb}")
+        self._ssd_stream_budget_mb = budget
         self._http = http
         self._engine = (engine if engine is not None
                         else self._build_engine(InferenceEngine, model_name, hardware_id, mode, max_context))

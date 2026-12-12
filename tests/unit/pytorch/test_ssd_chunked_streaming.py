@@ -1,12 +1,12 @@
 """CPU unit tests for PyTorch disk-backed chunked streaming, page-cache eviction, and slow_plan estimates."""
 from __future__ import annotations
 
+import sys
 from types import SimpleNamespace
 import pytest
-
-torch = pytest.importorskip("torch")
-safetensors_torch = pytest.importorskip("safetensors.torch")
-import torch.nn.functional as F  # noqa: E402
+import torch
+import safetensors.torch as safetensors_torch
+import torch.nn.functional as F
 
 from neurobrix.pytorch import mapped_pages  # noqa: E402
 from neurobrix.pytorch.prism.slow_plan import (  # noqa: E402
@@ -59,6 +59,9 @@ def test_stream_embedding_bit_exact_and_bounded_slices(tmp_path, monkeypatch):
     class _TrackedSlice:
         def __init__(self, inner):
             self._inner = inner
+
+        def get_shape(self):
+            return self._inner.get_shape()
 
         def __getitem__(self, item):
             tensor = self._inner[item]
@@ -114,6 +117,9 @@ def test_stream_linear_bit_exact_and_bounded_slices(tmp_path, monkeypatch):
         def __init__(self, inner, is_weight: bool):
             self._inner = inner
             self._is_weight = is_weight
+
+        def get_shape(self):
+            return self._inner.get_shape()
 
         def __getitem__(self, item):
             tensor = self._inner[item]
@@ -183,6 +189,7 @@ def test_synthetic_lm_graph_end_to_end_bit_exact(tmp_path):
     assert torch.allclose(strm_logits, res_logits, atol=1e-5, rtol=1e-5)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX-only page eviction")
 def test_page_cache_eviction_helpers_and_stream_hook(tmp_path, monkeypatch):
     blob = tmp_path / "weights.safetensors"
     safetensors_torch.save_file({"w": torch.ones(16, 8, dtype=torch.float32)}, str(blob))
@@ -263,6 +270,7 @@ def _count_resident_pages(path) -> int:
     return sum(1 for b in vec if (int.from_bytes(b, "little") if isinstance(b, bytes) else b) & 1)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX-only mincore")
 def test_evict_path_pages_drops_resident_pages_via_mincore(tmp_path):
     import mmap
     import os
@@ -309,8 +317,8 @@ def test_evict_file_pages_darwin_uses_msync_invalidate(tmp_path, monkeypatch):
             self.munmap = self._Fn("munmap")
 
     monkeypatch.setattr(mapped_pages.sys, "platform", "darwin")
-    import fcntl
-    monkeypatch.setattr(fcntl, "fcntl", lambda fd, cmd, arg: calls.append(("fcntl", (fd, cmd, arg))) or 0)
+    fake_fcntl = SimpleNamespace(F_NOCACHE=mapped_pages.F_NOCACHE, fcntl=lambda fd, cmd, arg=0: calls.append(("fcntl", (fd, cmd, arg))) or 0)
+    monkeypatch.setitem(sys.modules, "fcntl", fake_fcntl)
     monkeypatch.setattr(ctypes, "CDLL", lambda _name: _FakeLibc())
 
     with open(blob, "rb") as fh:
@@ -776,3 +784,57 @@ def test_streamed_head_component_is_not_loaded_whole_under_layer_streaming(tmp_p
     hidden = torch.randn(1, 2, 16, dtype=torch.float32)
     logits = flow._compute_logits(hidden, None, "lm_head", "llm.lm_head")
     assert torch.allclose(logits, F.linear(hidden[:, -1:, :], head_w), atol=1e-5, rtol=1e-5)
+
+
+def test_coderabbit_validation_and_bare_bias_fixes(tmp_path):
+    import json
+    from safetensors.torch import save_file
+    from neurobrix.cli.commands.plan import _overrides_from_args
+    from neurobrix.cli.commands.serve import _build_daemon_kwargs
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    from neurobrix.pytorch.strategies.base import StrategyContext
+    from neurobrix.pytorch.strategies.disk_tensor_stream import DiskTensorSource, stream_embedding
+    from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
+    from neurobrix.serving.server import ServingDaemon
+
+    assert _overrides_from_args(SimpleNamespace(ssd_stream_budget_mb=64)) == {"ssd_stream_budget_mb": 64}
+    with pytest.raises(ValueError, match="ssd_stream_budget_mb"):
+        _build_daemon_kwargs(None, -1)
+    with pytest.raises(ValueError, match="ssd_stream_budget_mb"):
+        ServingDaemon("dummy", None, ssd_stream_budget_mb=-1, engine=object())
+
+    blob = tmp_path / "emb_head.safetensors"
+    w = torch.randn(16, 8, dtype=torch.float32)
+    b = torch.randn(16, dtype=torch.float32)
+    save_file({"weight": w, "bias": b}, str(blob))
+    src = DiskTensorSource(str(blob), "weight", (16, 8), "float32")
+    with pytest.raises(ValueError, match="integer indices"):
+        stream_embedding(torch.tensor([1.5]), src, chunk_bytes=1024, evict_pages=False)
+
+    nbx_dir = tmp_path / "bare.nbx"
+    wdir = nbx_dir / "components" / "llm.lm_head" / "weights"
+    wdir.mkdir(parents=True)
+    save_file({"weight": w, "bias": b}, str(wdir / "shard_000.safetensors"))
+    (nbx_dir / "components" / "llm.lm_head" / "weights_index.json").write_text(
+        json.dumps({
+            "version": "0.2.0",
+            "tensors": {
+                "weight": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [16, 8], "size_bytes": 512, "semantic": {}},
+                "bias": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [16], "size_bytes": 64, "semantic": {}},
+            },
+        }),
+        encoding="utf-8",
+    )
+    ctx = StrategyContext(
+        strategy_name="layer_streaming",
+        allocations={"llm.lm_head": ("cpu", None)},
+        topology={"flow": {"vlm": {"head_component": "llm.lm_head"}}},
+        disk_stream_tensors={"llm.lm_head": {"weight": 256}},
+    )
+    strat = LayerStreamingStrategy(ctx, "layer_streaming")
+    strat._nbx_path = lambda _comp: str(nbx_dir)
+    ex = SimpleNamespace(_weights={}, weight_loader=None, _dag={"tensors": {"param::weight": {}}}, non_block_keys=GraphExecutor.non_block_keys)
+    strat._wire_disk_stream_sources("llm.lm_head", ex)
+    assert ex.disk_stream_head_key == "weight"
+    assert ex.disk_stream_head_bias_source is not None
+    assert ex.disk_stream_head_bias_source.tensor_name == "bias"
