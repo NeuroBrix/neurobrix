@@ -1,4 +1,4 @@
-"""CPU unit tests for validate_speculative_option, lookup_ngram_draft, verify_greedy_draft, and AutoregressiveHandler ngram loop."""
+"""CPU unit tests for validate_speculative_option, lookup_ngram_draft, and AutoregressiveHandler ngram loop."""
 from __future__ import annotations
 
 import logging

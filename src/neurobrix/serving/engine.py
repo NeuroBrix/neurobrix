@@ -169,7 +169,7 @@ class InferenceEngine:
         if self._speculative != "none" or self._quantize_weights != "none":
             if not hasattr(executor, "speculative"):
                 raise ValueError(
-                    f"ZERO FALLBACK: --speculative / --quantize-weights / --drop-original-weights "
+                    f"ZERO FALLBACK: --speculative / --quantize-weights "
                     f"are not supported in mode {self.mode!r}"
                 )
             executor.speculative = self._speculative
