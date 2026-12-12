@@ -93,6 +93,7 @@ class StrategyContext:
     # given back at the model's unload, the daemon's stop or a re-plan (`RuntimeExecutor.release_host_tiers`).
     # False (a one-shot run): given back with the component (`uninstall_for_executor`).
     keep_host_tier: bool = False
+    disk_stream_tensors: Dict[str, Dict[str, Dict[str, Any]]] = field(default_factory=dict)
 
     # Execution mode: "triton" | "triton_sequential" on this branch (`get_strategy` refuses another by name).
     mode: str = "triton"

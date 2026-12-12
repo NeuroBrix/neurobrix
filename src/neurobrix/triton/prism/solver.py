@@ -32,7 +32,8 @@ from neurobrix.triton.prism.expert_topology import (
 )
 from neurobrix.triton.prism.host_ram_ledger import (
     apply_unified_expert_files, discrete_store_can_read_files, place_discrete_stores,
-    settle_candidate_host_budget, solver_host_ram_ledger, store_budget_with_peers,
+    settle_candidate_host_budget,
+    solver_host_ram_ledger, store_budget_with_peers,
     apply_zero3_residency, zero3_device_room, streaming_window_mb,
 )
 from neurobrix.triton.prism.per_card_kv import (
@@ -44,7 +45,7 @@ from neurobrix.triton.prism import owed_facts as OF
 from neurobrix.triton.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
 from neurobrix.triton.prism import load_ceiling
 from neurobrix.triton.prism import slow_plan as SP
-from neurobrix.triton.prism.disk_stream_plan import resolve_flow_read_budget, validate_ssd_stream_budget_mb
+from neurobrix.triton.prism.disk_stream_plan import attach_disk_stream_to_plan, resolve_flow_read_budget, validate_ssd_stream_budget_mb
 from neurobrix.triton.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
 from nbxtensor.memory import host_memory_state as memory_state
 from neurobrix.triton.prism.memory_budget import (DeviceReading, budget_mb as _budget_mb, tile_rung_mb as _tile_rung_mb,
@@ -547,7 +548,7 @@ class ExecutionPlan:
     # weight bytes, "pinned": the indices meant page-locked within the pinned-memory cap, "pinned_bytes"}; the rest of a
     # host-held component's pieces stays pageable. Priced as steady host bytes (`host_footprint`). Empty: none held.
     layer_stream_host_held: Dict[str, Dict[str, Any]] = field(default_factory=dict)
-    disk_stream_tensors: Dict[str, Dict[str, int]] = field(default_factory=dict)
+    disk_stream_tensors: Dict[str, Dict[str, Dict[str, Any]]] = field(default_factory=dict)
     # Op-level tiling — per-component plan emitted when a single op's
     # output+workspace exceeds the assigned GPU's safe VRAM budget. Picked
     # up by RuntimeExecutor to wire op_uid interceptors on the component's
@@ -934,7 +935,8 @@ class PrismSolver:
         # `memory_budget.budget_mb`) already hedges, 909 MB of Apple silicon's pool and 819 MB of a V100-16GB taken from
         # every plan (Apple silicon, 2026-10-25 18:10: 17 277 where the device declares 18 186). The budget is the pool's
         # declared figure less MEASURED facts (the owner, 15:16); the coefficient is gone.
-        self.overhead_factor, self.ssd_stream_budget_mb, self.oom_reserve_mb = overhead_factor, validate_ssd_stream_budget_mb(ssd_stream_budget_mb), get_prism_defaults()["oom_reserve_mb"]
+        self.overhead_factor = overhead_factor
+        self.ssd_stream_budget_mb = validate_ssd_stream_budget_mb(ssd_stream_budget_mb)
         # Driver/library overhead reserve. Value + empirical derivation:
         # PRISM_DEFAULTS["oom_reserve_mb"] (config/system.py). Where it is READ today (2026-09-24):
         # the single-GPU KV-cache budget in the post-scoring check, and `_margin_mb` (the margin a
@@ -942,9 +944,14 @@ class PrismSolver:
         # _place_component — no longer subtract it: they hold a plan against the rung
         # (`_effective_capacity_mb`) under the 2026-09-21 memory law. No literal default here —
         # config/system.py is the single source (a missing key is a config regression and must crash).
+        self.oom_reserve_mb = get_prism_defaults()["oom_reserve_mb"]
         #: Strategies whose host side overshot the free memory at the current rung (reset per solve).
-        #: `_host_declined` (reset per solve), `_load_copies_mb` (unified pool copies in flight), `_component_dtypes`.
-        self._host_declined, self._load_copies_mb, self._component_dtypes = set(), None, {}
+        self._host_declined: set = set()
+        #: MB the Triton loader's copies in flight hold of a unified pool, read from the container a solve plans
+        #: (`_solve_at_rung`); None outside a solve — `_rung_part_mb` refuses to read it then.
+        self._load_copies_mb: Optional[float] = None
+        #: Per-component runtime dtype map populated by `_resolve_component_dtypes` during `solve()`.
+        self._component_dtypes: Dict[str, str] = {}
         #: THE SPREAD OF THE DEVICE READING, measured, at a FIXED point in a
         #: FIXED computation — the same op of the same request, refused three
         #: times, and what the driver said free each time:
@@ -1536,19 +1543,22 @@ class PrismSolver:
 
     def _host_ram_ledger(self, allocations, comp_mem, devices, profile, container, *, strategy: str,
                          exclude: Optional[str] = None, holding: Optional[str] = None,
-                         single_component_only: bool = False, layer_stream_host_held: Optional[Dict[str, Any]] = None):
+                         single_component_only: bool = False, layer_stream_host_held: Optional[Dict[str, Any]] = None,
+                         disk_stream_tensors: Optional[Dict[str, Any]] = None):
         ops = {"is_unified": _device_is_unified, "engine_of": engine_of, "host_held": host_held_weight_mb,
                "can_read_files": can_read_discrete_expert_files, "floor": self._expert_store_floor,
                "whole_mb": self._whole_component_mb, "live_act_mb": self._live_activation_mb, "host_mb": self._host_budget_mb,
                "phase_peak": self._phase_peak, "loads_on_demand": self._loads_on_demand, "usable_mb": self._usable_mb,
                "comp_dtype": self._get_component_dtype, "store_budget": self._expert_store_budget, "run_dtype": self._run_dtype,
                "constant_bytes": _graph_constant_bytes, "stores_fp64": self._constants_store_fp64}
+        ds = disk_stream_tensors if disk_stream_tensors is not None else getattr(self, "_layer_stream_disk_tensors", None)
         return solver_host_ram_ledger(
             allocations, comp_mem, devices, profile, container, strategy=strategy, ops=ops,
             topologies=getattr(self, "_expert_topology", None) or {}, mode=getattr(self, "_mode", "compiled"),
             component_dtypes=getattr(self, "_component_dtypes", None), target_dtype=getattr(self, "_target_dtype_str", None),
             exclude=exclude, holding=holding, single_component_only=single_component_only, layer_stream_host_held=layer_stream_host_held,
-            stream_partitions=getattr(self, "_layer_stream_partitions", None), stream_graphs=getattr(self, "_layer_stream_cut_graphs", None))
+            stream_partitions=getattr(self, "_layer_stream_partitions", None), stream_graphs=getattr(self, "_layer_stream_cut_graphs", None),
+            disk_stream_tensors=ds)
 
     def _place_discrete_experts(self, container, plan, name: str, alloc, devices, mult: float, profile) -> None:
         topo = (getattr(self, "_expert_topology", None) or {}).get(name)
@@ -3248,15 +3258,10 @@ class PrismSolver:
             # rejected attempt's boundaries into another strategy's plan would
             # hand the executor segments nothing agreed to.
             _parts = getattr(self, "_layer_stream_partitions", None) or {}
-            plan.layer_stream_plan = {
-                name: [[seg.first_op, seg.last_op] for seg in part.segments]
-                for name, part in _parts.items()}
-            plan.layer_stream_graph = dict(getattr(self, "_layer_stream_graphs", None) or {})
-            plan.layer_stream_moe = dict(getattr(self, "_layer_stream_moe", None) or {})
-            plan.layer_stream_chunks = {name: [dict(c) for c in part.chunks]
-                                        for name, part in _parts.items() if part.chunks}
-            plan.layer_stream_swapped = sorted(name for name, part in _parts.items() if part.swapped)
-            plan.layer_stream_resident = {name: list(part.resident) for name, part in _parts.items() if part.resident}
+            attach_disk_stream_to_plan(
+                plan, _parts, getattr(self, "_layer_stream_graphs", None),
+                getattr(self, "_layer_stream_moe", None), getattr(self, "_layer_stream_disk_tensors", None),
+            )
             for _rn, _held in plan.layer_stream_resident.items():
                 _p, _kept = _parts[_rn], sum(_parts[_rn].segments[i].weight_bytes for i in _held)
                 plan.selection_reason = (f"{plan.selection_reason} — {_rn}: {len(_held)} of {len(_p.segments)} pieces "
@@ -9056,10 +9061,9 @@ class PrismSolver:
                         "rather than sizing it at an invented one")
                 kv_bytes, kv_in_window = self._kv_reserve_beside(container, sorted_comps, streamed,
                                                                  resident_beside, cost)
-            _avail_flow = budget_bytes - resident_beside - constant_bytes - kv_bytes
             flow_read_bytes, self._layer_stream_disk_tensors, segment_budget = resolve_flow_read_budget(
-                _read, sizes_by_comp, is_block_key, _avail_flow, ssd_stream_budget_mb=self.ssd_stream_budget_mb
-            )
+                _read, sizes_by_comp, is_block_key, budget_bytes - resident_beside - constant_bytes - kv_bytes,
+                ssd_stream_budget_mb=self.ssd_stream_budget_mb, container=container)
             if segment_budget <= 0:
                 return _no(
                     f"no room for a single segment: the usable {budget_bytes / _mb:.0f} MB of the "
@@ -9489,13 +9493,11 @@ class PrismSolver:
         free). The user is told which strategy was chosen and why, so a slow
         run is a decision they can see rather than a surprise.
         """
-        allocations: Dict[str, Tuple[str, Dict[str, str]]] = {comp_name: ("cpu", {sh: "cpu" for sh in shard_sizes.get(comp_name, {})}) for comp_name, _mem in sorted_comps}
-        fits = self._host_ram_ledger(allocations, dict(sorted_comps), devices, profile, container, strategy="cpu_streaming", single_component_only=True).fits
-        self._ssd_disk_stream_fallback = False
-        if not fits and self.ssd_stream_budget_mb > 0:
-            from neurobrix.triton.strategies.disk_tensor_stream import disk_stream_supported
-            self._ssd_disk_stream_fallback = disk_stream_supported()
-        if not fits and not self._ssd_disk_stream_fallback:
+        allocations: Dict[str, Tuple[str, Dict[str, str]]] = {
+            comp_name: ("cpu", {sh: "cpu" for sh in shard_sizes.get(comp_name, {})})
+            for comp_name, _mem in sorted_comps
+        }
+        if not self._host_ram_ledger(allocations, dict(sorted_comps), devices, profile, container, strategy="cpu_streaming", single_component_only=True).fits:
             return None
         if not self._size_host_placement_on_device("cpu_streaming", sorted_comps, devices, container, profile):
             return None
@@ -10207,7 +10209,7 @@ def plan_record(plan: "ExecutionPlan") -> dict:
         rec["cfg_split_components"] = list(plan.cfg_split_components)
     if getattr(plan, "batch_split_components", None):
         rec["batch_split_components"] = {k: dict(v) for k, v in plan.batch_split_components.items()}
-    for _key in ("layer_stream_chunks", "layer_stream_swapped", "layer_stream_resident", "layer_stream_host_held"):
+    for _key in ("layer_stream_chunks", "layer_stream_swapped", "layer_stream_resident", "layer_stream_host_held", "disk_stream_tensors"):
         if getattr(plan, _key, None):
             rec[_key] = copy.deepcopy(getattr(plan, _key))
     if plan.host_footprint:

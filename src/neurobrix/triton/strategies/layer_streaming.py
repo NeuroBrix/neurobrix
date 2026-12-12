@@ -158,6 +158,7 @@ class LayerStreamingStrategy(TritonStrategy):
         #: Per streamed component, the tids each piece's ops produce, in piece order.
         self._produced: Dict[str, List[set]] = {}
         self._last_read: Dict[str, Dict[str, int]] = {}   # component -> {input name: last piece reading it}
+        self._disk_shard_maps = None
         self._host_tiers: Dict[str, Any] = {}   # component -> its pieces held in host RAM (`_host_tier`)
 
     # -- segment executors -------------------------------------------------
@@ -227,10 +228,14 @@ class LayerStreamingStrategy(TritonStrategy):
                                   getattr(self.context, "topology", None)):
             return                    # no flow reads this component by name: nothing to hold
         nbx_path = self._nbx_path(component_name)
+        streamed_specs = (getattr(self.context, "disk_stream_tensors", None) or {}).get(component_name) or {}
         if component_name not in self._non_block:            # read once, not per step
             self._non_block[component_name] = base.non_block_keys(nbx_path, component_name)
-        n = base.load_flow_read_weights(nbx_path, component_name,
-                                        keys=self._non_block[component_name])
+        load_keys = self._non_block[component_name] - set(streamed_specs.keys())
+        n = base.load_flow_read_weights(nbx_path, component_name, keys=load_keys) if load_keys else 0
+        if streamed_specs:
+            base.disk_stream_specs = streamed_specs
+            base.disk_stream_strategy = self
         if n and os.environ.get("NBX_LAYER_DIAG") == "1":
             _log.debug(f"   [LAYERDIAG] '{component_name}': {n} non-block weights resident on the "
                        f"base for the flow's by-name reads")
@@ -686,6 +691,17 @@ class LayerStreamingStrategy(TritonStrategy):
         held = self._host_tier(component_name).pieces.get(index)
         seg_exec.load_weights(nbx_path, component_name, **({"host_held": held} if held is not None else {}))
 
+
+    def _install_disk_stream_head(self, component_name: str, executor) -> bool:
+        streamed_specs = (getattr(self.context, "disk_stream_tensors", None) or {}).get(component_name) or {}
+        if not any(s.get("kind") in ("linear", "lm_head") for s in streamed_specs.values()):
+            return False
+        executor.strategy_uninstall = lambda: self.uninstall_for_executor(component_name, None)
+        executor.run = lambda inputs=None, *args, **kwargs: self.run_disk_stream_tensors(
+            component_name, inputs or {}, device=getattr(executor, "device", "cpu")
+        )
+        return True
+
     def install_for_executor(self, component_name: str, executor) -> bool:
         """Make this component's own executor run segment by segment.
 
@@ -701,9 +717,7 @@ class LayerStreamingStrategy(TritonStrategy):
         exactly as it was.
         """
         if not self._segments_for(component_name):
-            # Not a streamed component — it stays whole and the runtime must load it.
-            # Saying so is the caller's only way to tell the two apart.
-            return False
+            return self._install_disk_stream_head(component_name, executor)
         # The executor's own `cleanup()` releases the held pieces too, before it frees the base they borrow from.
         executor.strategy_uninstall = lambda: self.uninstall_for_executor(component_name, None)
         if component_name in self._installed:
@@ -817,15 +831,43 @@ class LayerStreamingStrategy(TritonStrategy):
                        inputs: Dict[str, Any]) -> Dict[str, Any]:
         return self.transfer_dict(inputs, self.context.get_device(component_name))
 
+    def _get_disk_shard_maps(self, shard_maps=None):
+        if shard_maps is not None:
+            return shard_maps
+        if self._disk_shard_maps is None:
+            import mmap
+            from neurobrix.triton.mapped_pages import ShardMaps
+            self._disk_shard_maps = ShardMaps(access=mmap.ACCESS_READ, no_cache=True)
+        return self._disk_shard_maps
 
-    def run_disk_stream_tensors(self, inputs: Dict[str, Any], shard_maps=None) -> Dict[str, Any]:
-        """Execute `plan.disk_stream_tensors` when non-empty; leaves default path untouched when empty."""
-        specs = getattr(self.context, "disk_stream_tensors", None) or ()
+    def run_disk_stream_tensors(
+        self, component_name: str, inputs: Dict[str, Any], shard_maps=None, *, device: str = "cpu"
+    ) -> Dict[str, Any]:
+        """Execute `plan.disk_stream_tensors` for `component_name` when non-empty."""
+        specs = (getattr(self.context, "disk_stream_tensors", None) or {}).get(component_name) or {}
         if not specs:
             return {}
-        import mmap
-        from neurobrix.triton.mapped_pages import ShardMaps
         from neurobrix.triton.strategies.disk_tensor_stream import execute_disk_stream_tensors
+        return execute_disk_stream_tensors(self._get_disk_shard_maps(shard_maps), specs, inputs, device=device)
 
-        maps = ShardMaps(access=mmap.ACCESS_READ, no_cache=True) if shard_maps is None else shard_maps
-        return execute_disk_stream_tensors(maps, specs, inputs)
+    def run_disk_stream_embed(self, specs: Dict[str, Any], input_ids, *, device: str):
+        """Stream embedding rows for `input_ids` from `specs` without loading the full table."""
+        from neurobrix.triton.strategies.disk_tensor_stream import stream_embedding_rows
+        embed_spec = next((s for s in specs.values() if s.get("kind") == "embed"), None)
+        if embed_spec is None:
+            return None
+        ids = input_ids.numpy().reshape(-1).tolist() if hasattr(input_ids, "numpy") else list(input_ids)
+        rows, hidden_dim = embed_spec["shape"]
+        out = stream_embedding_rows(
+            self._get_disk_shard_maps(),
+            embed_spec["shard_path"],
+            embed_spec["base_offset"],
+            ids,
+            rows,
+            hidden_dim,
+            embed_spec["sf_dtype"],
+            device=str(device),
+        )
+        if hasattr(input_ids, "shape") and len(input_ids.shape) == 2:
+            return out.reshape(int(input_ids.shape[0]), int(input_ids.shape[1]), int(hidden_dim))
+        return out

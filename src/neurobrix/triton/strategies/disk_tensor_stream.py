@@ -2,32 +2,25 @@
 
 Streams `embed_tokens` rows or `[chunk_rows, in_features]` slices of `lm_head` / large linear
 layers from `ShardMaps(access=mmap.ACCESS_READ, no_cache=True)` and immediately reclaims
-mapped pages (`read_mapped_slice` -> `ShardMaps.give_back`) so host memory stays bounded to a
+mapped pages (`read_mapped_tensor` -> `ShardMaps.give_back`) so host memory stays bounded to a
 single chunk regardless of vocabulary or layer size.
 """
 from __future__ import annotations
 
-from typing import Sequence
+from typing import Iterable, Mapping, Sequence
 
 import numpy as np
 
 import nbxtensor
-from neurobrix.triton.mapped_pages import ShardMaps, can_drop_pages, read_mapped_slice
+from nbxtensor.io import SF_DTYPE_INFO
+from neurobrix.triton.mapped_pages import ShardMaps, can_drop_pages, read_mapped_tensor
 
 
-_NP_DTYPES = {
-    "float32": np.float32,
-    "float16": np.float16,
-    "int32": np.int32,
-    "int64": np.int64,
-}
-
-
-def _np_dtype(dtype_str: str):
-    dt = _NP_DTYPES.get(dtype_str)
-    if dt is None:
-        raise ValueError(f"Unsupported disk tensor stream dtype: {dtype_str!r}")
-    return dt
+def _require_sf_dtype(sf_dtype: str) -> tuple:
+    info = SF_DTYPE_INFO.get(sf_dtype)
+    if info is None:
+        raise ValueError(f"Unsupported disk tensor stream dtype: {sf_dtype!r}")
+    return info
 
 
 def stream_embedding_rows(
@@ -37,64 +30,52 @@ def stream_embedding_rows(
     token_ids: Sequence[int],
     vocab_size: int,
     hidden_dim: int,
-    dtype_str: str = "float32",
-    device: str = "cpu",
-):
+    sf_dtype: str,
+    *,
+    device: str,
+) -> nbxtensor.Tensor:
     """Gather only `token_ids` rows from an mmap-backed `[vocab_size, hidden_dim]` table."""
-    np_dt = _np_dtype(dtype_str)
-    elem_bytes = np.dtype(np_dt).itemsize
-    row_bytes = hidden_dim * elem_bytes
+    info = _require_sf_dtype(sf_dtype)
+    row_bytes = int(hidden_dim) * info[2]
+    dev_str = str(device)
     rows = []
     for tid in token_ids:
         idx = int(tid)
         if idx < 0 or idx >= vocab_size:
             raise IndexError(f"Token id {idx} out of range for vocab_size={vocab_size}")
-        offset = base_offset + idx * row_bytes
-        row = read_mapped_slice(shard_maps, shard_path, offset, row_bytes, np_dt).reshape(1, hidden_dim)
-        rows.append(row)
-    gathered = np.concatenate(rows, axis=0) if rows else np.empty((0, hidden_dim), dtype=np_dt)
-    if device == "cpu":
-        return nbxtensor.from_numpy(gathered, device="cpu")
-    return nbxtensor.from_numpy(gathered, device="cpu").to(device)
+        offset = int(base_offset) + idx * row_bytes
+        rows.append(
+            read_mapped_tensor(shard_maps, shard_path, offset, (1, hidden_dim), sf_dtype, device=dev_str)
+        )
+    if not rows:
+        empty = nbxtensor.from_numpy(np.empty((0, hidden_dim), dtype=np.float32), device="cpu").to(dtype=info[1])
+        return empty if dev_str.startswith("cpu") else empty.to(dev_str)
+    return nbxtensor.cat(rows, dim=0) if len(rows) > 1 else rows[0]
 
 
 def stream_linear_chunks(
     shard_maps: ShardMaps,
     shard_path: str,
     base_offset: int,
-    hidden,
+    hidden: nbxtensor.Tensor,
     out_features: int,
     in_features: int,
-    dtype_str: str = "float32",
-    chunk_rows: int = 4096,
-):
-    """Compute `hidden @ weight.T` by streaming `[chunk_rows, in_features]` slices from mmap."""
-    if chunk_rows <= 0:
-        raise ValueError(f"chunk_rows must be > 0, got {chunk_rows}")
-    np_dt = _np_dtype(dtype_str)
-    elem_bytes = np.dtype(np_dt).itemsize
-    row_bytes = in_features * elem_bytes
-    raw_dev = getattr(hidden, "device", "cpu")
-    dev = raw_dev.kind if hasattr(raw_dev, "kind") else str(raw_dev)
-    if dev == "cpu":
-        h_np = hidden.numpy() if hasattr(hidden, "numpy") else np.asarray(hidden)
-        out_chunks = []
-        for start_row in range(0, out_features, chunk_rows):
-            nrows = min(chunk_rows, out_features - start_row)
-            offset = base_offset + start_row * row_bytes
-            nbytes = nrows * row_bytes
-            w_np = read_mapped_slice(shard_maps, shard_path, offset, nbytes, np_dt).reshape(nrows, in_features)
-            out_chunks.append(np.matmul(h_np, w_np.T))
-        res_np = np.concatenate(out_chunks, axis=-1) if len(out_chunks) > 1 else out_chunks[0]
-        return nbxtensor.from_numpy(res_np, device="cpu")
-
+    sf_dtype: str,
+    *,
+    chunk_bytes: int,
+) -> nbxtensor.Tensor:
+    """Compute `hidden @ weight.T` via `nbxtensor` ops by streaming `[chunk_rows, in_features]` slices."""
+    if int(chunk_bytes) <= 0:
+        raise ValueError(f"chunk_bytes must be > 0, got {chunk_bytes}")
+    info = _require_sf_dtype(sf_dtype)
+    row_bytes = int(in_features) * info[2]
+    chunk_rows = max(1, int(chunk_bytes) // max(1, row_bytes))
+    dev = str(getattr(hidden, "device", "cpu"))
     dev_chunks = []
     for start_row in range(0, out_features, chunk_rows):
         nrows = min(chunk_rows, out_features - start_row)
-        offset = base_offset + start_row * row_bytes
-        nbytes = nrows * row_bytes
-        w_np = read_mapped_slice(shard_maps, shard_path, offset, nbytes, np_dt).reshape(nrows, in_features)
-        w_t = nbxtensor.from_numpy(w_np, device="cpu").to(dev)
+        offset = int(base_offset) + start_row * row_bytes
+        w_t = read_mapped_tensor(shard_maps, shard_path, offset, (nrows, in_features), sf_dtype, device=dev)
         dev_chunks.append(nbxtensor.matmul(hidden, nbxtensor.transpose(w_t, 0, 1)))
     return nbxtensor.cat(dev_chunks, dim=-1) if len(dev_chunks) > 1 else dev_chunks[0]
 
@@ -104,36 +85,44 @@ def disk_stream_supported() -> bool:
     return can_drop_pages()
 
 
-
-def execute_disk_stream_tensors(shard_maps: ShardMaps, specs, inputs: dict) -> dict:
-    """Execute opt-in `plan.disk_stream_tensors` entries (`embed` or `linear`/`lm_head`); no-op if empty."""
+def execute_disk_stream_tensors(
+    shard_maps: ShardMaps,
+    specs: Mapping[str, Mapping] | Iterable[Mapping],
+    inputs: dict,
+    *,
+    device: str,
+) -> dict:
+    """Execute `plan.disk_stream_tensors` entries (`embed` or `linear`/`lm_head`); no-op if empty."""
     if not specs:
         return {}
+    items = specs.values() if isinstance(specs, Mapping) else specs
     out = {}
-    for spec in specs:
+    for spec in items:
         kind = spec["kind"]
-        name = spec["name"]
+        name = spec.get("name") or spec.get("weight_key")
+        rows, cols = spec["shape"]
+        sf_dtype = spec["sf_dtype"]
         if kind == "embed":
             out[name] = stream_embedding_rows(
                 shard_maps,
                 spec["shard_path"],
-                spec.get("base_offset", 0),
+                spec["base_offset"],
                 inputs[spec.get("input_key", "token_ids")],
-                spec["vocab_size"],
-                spec["hidden_dim"],
-                dtype_str=spec.get("dtype", "float32"),
-                device=spec.get("device", "cpu"),
+                rows,
+                cols,
+                sf_dtype,
+                device=device,
             )
         elif kind in ("linear", "lm_head"):
             out[name] = stream_linear_chunks(
                 shard_maps,
                 spec["shard_path"],
-                spec.get("base_offset", 0),
-                inputs[spec.get("input_key", "hidden")],
-                spec["out_features"],
-                spec["in_features"],
-                dtype_str=spec.get("dtype", "float32"),
-                chunk_rows=spec.get("chunk_rows", 4096),
+                spec["base_offset"],
+                inputs[spec.get("input_key", "input")],
+                rows,
+                cols,
+                sf_dtype,
+                chunk_bytes=spec["chunk_bytes"],
             )
         else:
             raise ValueError(f"Unsupported disk_stream_tensors kind: {kind!r}")
