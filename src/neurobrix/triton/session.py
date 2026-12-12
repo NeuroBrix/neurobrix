@@ -27,12 +27,10 @@ class TritonLMSession:
                  position_ids_rank: int = 2,
                  visual_stub_specs: Optional[Dict[str, list]] = None,
                  recurrent_state=None,
-                 kv_serving_runtime=None,
                  chunked_prefill_tokens: int = 0):
         self.executor = executor
         self.kv_wrapper = kv_wrapper
         self.recurrent_state = recurrent_state
-        self.kv_serving_runtime = kv_serving_runtime
         self.chunked_prefill_tokens = int(chunked_prefill_tokens or 0)
         self.hidden_dim = hidden_dim
         self.graph_inputs = graph_inputs
@@ -127,6 +125,9 @@ class TritonLMSession:
         past_the_card = getattr(cache, "host_spill", None) is not None and \
             0 < int(getattr(cache, "card_pages", 0) or 0) * cache.page_tokens < int(input_ids.shape[1])
         chunk_needed = eff_chunk is not None and (int(input_ids.shape[1]) - int(start) > eff_chunk)
+        if chunk_needed:
+            import logging as _logging
+            _logging.getLogger(__name__).info("[ChunkedPrefill] active: chunk_tokens=%d prompt_len=%d start=%d", eff_chunk, int(input_ids.shape[1]), int(start))
         if start or chunk or past_the_card or chunk_needed:
             if ids is None and hasattr(input_ids, "numpy"):
                 ids = input_ids.numpy().reshape(-1).tolist()

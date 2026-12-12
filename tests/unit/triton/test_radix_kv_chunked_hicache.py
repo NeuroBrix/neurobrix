@@ -111,3 +111,30 @@ def test_triton_session_uses_init_chunked_prefill_tokens_and_executor_defaults()
     out = sess.prefill(input_ids, batch_size=1, start=0, chunk=None, ids=None)
     assert out == "CHUNKED"
     assert called == [(list(range(40)), 1, 0, 32)]
+
+
+def test_flow_context_kv_quant_and_chunked_prefill_integration(caplog):
+    import logging
+    from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
+    from neurobrix.triton.strategies.base import StrategyContext
+
+    assert StrategyContext.__dataclass_fields__["kv_quant"].default == "none"
+    assert StrategyContext.__dataclass_fields__["chunked_prefill_tokens"].default == 0
+
+    handler_fp8 = object.__new__(TritonAutoregressiveHandler)
+    handler_fp8.ctx = SimpleNamespace(kv_quant="fp8")
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        handler_fp8._kv_quant_adapter()
+
+    handler_i8 = object.__new__(TritonAutoregressiveHandler)
+    handler_i8.ctx = SimpleNamespace(kv_quant="int8")
+    assert handler_i8._kv_quant_adapter().mode == "int8"
+
+    with caplog.at_level(logging.INFO):
+        sess = object.__new__(TritonLMSession)
+        sess.chunked_prefill_tokens = 32
+        sess.kv_wrapper = SimpleNamespace(cache=SimpleNamespace(page_tokens=16, host_spill=None, card_pages=0))
+        sess._prefill_chunks = lambda ids, bs, start, chunk: "CHUNKED"
+        input_ids = nbxtensor.from_numpy(np.arange(40, dtype=np.int64).reshape(1, 40), device="cpu")
+        assert sess.prefill(input_ids, batch_size=1) == "CHUNKED"
+    assert "[ChunkedPrefill] active: chunk_tokens=32 prompt_len=40 start=0" in caplog.text

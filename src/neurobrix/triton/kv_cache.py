@@ -31,6 +31,9 @@ class TritonAttentionInterceptor:
     def __init__(self, cache, num_heads: int = 0, kv_quant=None):
         self.cache = cache
         self._kv_quant = kv_quant
+        if kv_quant is not None and getattr(kv_quant, "mode", "none") != "none":
+            import logging as _logging
+            _logging.getLogger(__name__).info("[KVQuant] TritonAttentionInterceptor active: mode=%s", kv_quant.mode)
         self._is_prefill = True
         self._call_count = 0
         self._num_heads = num_heads
