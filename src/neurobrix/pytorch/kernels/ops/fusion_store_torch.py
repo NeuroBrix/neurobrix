@@ -54,8 +54,10 @@ def resolve_fused_op(op_name: str, attrs: Dict[str, Any]) -> Callable[..., Any]:
     if op_name in ("custom::geglu", "geglu"):
         approx = attrs.get("approximate", "none")
         return lambda gate, up, _a=approx: fused_geglu(gate, up, approximate=_a)
-    eps = float(attrs.get("epsilon", attrs.get("kwargs", {}).get("epsilon", 1e-6)))
-    return lambda x, residual, weight, _e=eps: fused_residual_rms_norm(x, residual, weight, _e)
+    if op_name in ("custom::residual_rms_norm", "residual_rms_norm"):
+        eps = float(attrs.get("epsilon", attrs.get("kwargs", {}).get("epsilon", 1e-6)))
+        return lambda x, residual, weight, _e=eps: fused_residual_rms_norm(x, residual, weight, _e)
+    raise ValueError(f"Unsupported fused op: {op_name}")
 
 
 def _is_tensor_tid(tid: Any, tensors: Dict[str, Any]) -> bool:
@@ -344,7 +346,6 @@ def _fuse_glu_and_residual_norm(
 
 
 def apply_pytorch_fusion_store(
-    dag: Dict[str, Any],
     tensors: Dict[str, Any],
     ops_metadata: Dict[str, Any],
     execution_order: List[str],
@@ -386,7 +387,6 @@ def apply_sequence_fusion_store(
 ) -> Dict[str, int]:
     """Apply the PyTorch Kernel Fusion Store to a ``CompiledSequence`` during ``compile()``."""
     counts = apply_pytorch_fusion_store(
-        dag,
         tensors,
         ops_metadata,
         execution_order,

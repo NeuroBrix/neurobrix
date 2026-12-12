@@ -160,28 +160,25 @@ def test_fusion_store_safety_guards(monkeypatch):
         input_ids=["gate", "up"],
         output_ids=["y1", "y2"],
     )
-    c1 = apply_pytorch_fusion_store(dag, dag["tensors"], dag["ops"], dag["execution_order"], {"y1", "y2"})
+    c1 = apply_pytorch_fusion_store(dag["tensors"], dag["ops"], dag["execution_order"], {"y1", "y2"})
     assert c1 == {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
 
     # Single consumer but fp32_op_uids blocks fusion
     dag_fp32 = copy.deepcopy(dag)
     dag_fp32["execution_order"] = ["op_silu", "op_mul1"]
-    c2 = apply_pytorch_fusion_store(
-        dag_fp32, dag_fp32["tensors"], dag_fp32["ops"], dag_fp32["execution_order"], {"y1"},
+    c2 = apply_pytorch_fusion_store(dag_fp32["tensors"], dag_fp32["ops"], dag_fp32["execution_order"], {"y1"},
         fp32_op_uids=frozenset({"op_silu"}),
     )
     assert c2 == {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
 
     # Graph output blocks fusion
-    c3 = apply_pytorch_fusion_store(
-        dag_fp32, dag_fp32["tensors"], dag_fp32["ops"], dag_fp32["execution_order"], {"s_out", "y1"},
+    c3 = apply_pytorch_fusion_store(dag_fp32["tensors"], dag_fp32["ops"], dag_fp32["execution_order"], {"s_out", "y1"},
     )
     assert c3 == {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
 
     # NBX_DISABLE_FUSION=1 blocks fusion
     monkeypatch.setenv("NBX_DISABLE_FUSION", "1")
-    c4 = apply_pytorch_fusion_store(
-        dag_fp32, dag_fp32["tensors"], dag_fp32["ops"], dag_fp32["execution_order"], {"y1"},
+    c4 = apply_pytorch_fusion_store(dag_fp32["tensors"], dag_fp32["ops"], dag_fp32["execution_order"], {"y1"},
     )
     assert c4 == {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
 
@@ -279,17 +276,38 @@ def test_compiled_sequence_norm_cast_elision_and_residual_rms_norm(monkeypatch):
     # 3. _to_copy with device kwarg must NOT be elided
     dag_dev = copy.deepcopy(dag_cast_only)
     dag_dev["ops"]["op_cast"]["attributes"]["kwargs"]["device"] = "cuda:0"
-    c_dev = apply_pytorch_fusion_store(dag_dev, dag_dev["tensors"], dag_dev["ops"], dag_dev["execution_order"], {"y"})
+    c_dev = apply_pytorch_fusion_store(dag_dev["tensors"], dag_dev["ops"], dag_dev["execution_order"], {"y"})
     assert c_dev["norm_cast"] == 0
-def test_rms_norm_fp32_non_contiguous():
+def test_rms_norm_fp32_non_contiguous(monkeypatch):
     torch.manual_seed(0)
     base = torch.randn(8, 4, dtype=torch.float32)
     x_nc = base.t()  # non-contiguous (4, 8)
+    x_c = x_nc.contiguous()
     w = torch.randn(8, dtype=torch.float32)
+    ref = F.rms_norm(x_c, (8,), w, 1e-6)
+
+    calls = []
+    orig_rms_norm = F.rms_norm
+
+    def spy_rms_norm(*args, **kwargs):
+        calls.append(args[0].dtype)
+        return orig_rms_norm(*args, **kwargs)
+
+    monkeypatch.setattr(F, "rms_norm", spy_rms_norm)
+
     assert not x_nc.is_contiguous()
-    got = rms_norm_fp32(x_nc, w, 1e-6)
-    ref = F.rms_norm(x_nc.contiguous(), (8,), w, 1e-6)
-    torch.testing.assert_close(got, ref, rtol=1e-5, atol=1e-5)
+    got_nc = rms_norm_fp32(x_nc, w, 1e-6)
+    assert calls == []
+    torch.testing.assert_close(got_nc, ref, rtol=1e-5, atol=1e-5)
+
+    got_c = rms_norm_fp32(x_c, w, 1e-6)
+    assert calls == [torch.float32]
+    torch.testing.assert_close(got_c, ref, rtol=1e-5, atol=1e-5)
+
+    x_f16 = x_nc.to(torch.float16)
+    w_f16 = w.to(torch.float16)
+    rms_norm_fp32(x_f16, w_f16, 1e-6)
+    assert calls == [torch.float32, torch.float16]
 
 
 def test_fused_glu_broadcast_and_scalar_promotion():
@@ -343,15 +361,13 @@ def test_fusion_store_respects_interceptors_and_intervening_mutation():
     )
 
     d_uid = copy.deepcopy(base_dag)
-    c_uid = apply_pytorch_fusion_store(
-        d_uid, d_uid["tensors"], d_uid["ops"], d_uid["execution_order"], {"y"},
+    c_uid = apply_pytorch_fusion_store(d_uid["tensors"], d_uid["ops"], d_uid["execution_order"], {"y"},
         excluded_op_uids=frozenset({"op_mul"}),
     )
     assert c_uid["swiglu"] == 0
 
     d_type = copy.deepcopy(base_dag)
-    c_type = apply_pytorch_fusion_store(
-        d_type, d_type["tensors"], d_type["ops"], d_type["execution_order"], {"y"},
+    c_type = apply_pytorch_fusion_store(d_type["tensors"], d_type["ops"], d_type["execution_order"], {"y"},
         excluded_op_types=frozenset({"aten::silu"}),
     )
     assert c_type["swiglu"] == 0
@@ -364,8 +380,7 @@ def test_fusion_store_respects_interceptors_and_intervening_mutation():
         "attributes": {"args": [{"type": "tensor", "tensor_id": "u"}, {"type": "tensor", "tensor_id": "g"}]},
     }
     d_mut["execution_order"] = ["op_silu", "op_mut", "op_mul"]
-    c_mut = apply_pytorch_fusion_store(
-        d_mut, d_mut["tensors"], d_mut["ops"], d_mut["execution_order"], {"y"},
+    c_mut = apply_pytorch_fusion_store(d_mut["tensors"], d_mut["ops"], d_mut["execution_order"], {"y"},
     )
     assert c_mut["swiglu"] == 0
 
@@ -479,8 +494,7 @@ def test_norm_cast_excluded_op_types():
         input_ids=["x"],
         output_ids=["y"],
     )
-    counts = apply_pytorch_fusion_store(
-        dag, dag["tensors"], dag["ops"], dag["execution_order"], {"y"},
+    counts = apply_pytorch_fusion_store(dag["tensors"], dag["ops"], dag["execution_order"], {"y"},
         excluded_op_types=frozenset({"aten::_to_copy"}),
     )
     assert counts["norm_cast"] == 0
