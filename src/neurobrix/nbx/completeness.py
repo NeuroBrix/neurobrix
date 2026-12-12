@@ -38,6 +38,39 @@ def _shards(index_path: Path) -> List[str]:
     return list(shards) if isinstance(shards, dict) else [s if isinstance(s, str) else s.get("file") for s in shards]
 
 
+def _has_valid_dropped_quant_cache(cache_path: Path, component: str, index_path: Path) -> bool:
+    """True when shards were intentionally dropped by `--drop-original-weights` with a complete NBXQ1 index."""
+    from neurobrix.core.state.quant_cache_layout import cache_key_path, quant_cache_dir, read_dropped_marker
+    info = read_dropped_marker(str(cache_path), component)
+    if not info:
+        return False
+    fp = str(info.get("fingerprint") or "").strip()
+    if not fp:
+        return False
+    cdir = quant_cache_dir(fp)
+    idx_path = cdir / "component_index.json"
+    if not idx_path.is_file():
+        return False
+    try:
+        idx = json.loads(idx_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    mode = str(info.get("mode") or "")
+    if not (idx.get("shards_dropped") and idx.get("mode") == mode):
+        return False
+    q_keys = list(idx.get("quantized_keys") or [])
+    n_keys = list(idx.get("native_keys") or [])
+    if n_keys and not (cdir / "nonquant.pt").is_file():
+        return False
+    if any(not cache_key_path(cdir, fp, k, mode).is_file() for k in q_keys):
+        return False
+    widx = json.loads(index_path.read_text(encoding="utf-8"))
+    declared = widx.get("weight_map") or widx.get("tensors")
+    if isinstance(declared, dict) and not set(declared.keys()).issubset(set(q_keys) | set(n_keys)):
+        return False
+    return True
+
+
 def missing_files(cache_path: Path, manifest: Dict[str, Any]) -> List[str]:
     """Every file this container's records name that its directory does not hold, as relative POSIX paths."""
     root = Path(cache_path)
@@ -47,7 +80,7 @@ def missing_files(cache_path: Path, manifest: Dict[str, Any]) -> List[str]:
         if not (comp / "graph.json").is_file():
             missing.append(f"components/{name}/graph.json")
         index = comp / "weights_index.json"
-        if index.is_file():
+        if index.is_file() and not _has_valid_dropped_quant_cache(root, name, index):
             missing += [f"components/{name}/weights/{s}" for s in _shards(index)
                         if s and not (comp / "weights" / s).is_file()]
     for module in (manifest.get("modules") or {}).values():

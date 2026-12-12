@@ -283,11 +283,16 @@ def accel_runtime_kwargs_from(obj) -> dict:
     from neurobrix.core.state.price import validate_speculative_option, validate_weight_quant_option
     spec = validate_speculative_option(getattr(obj, "speculative", "none"))
     qw = validate_weight_quant_option(getattr(obj, "quantize_weights", "none"))
+    drop = bool(getattr(obj, "drop_original_weights", False))
+    if drop and qw == "none":
+        raise ValueError("ZERO FALLBACK: --drop-original-weights requires --quantize-weights (e.g. int8)")
     out = {}
     if spec != "none":
         out["speculative"] = spec
     if qw != "none":
         out["quantize_weights"] = qw
+    if drop:
+        out["drop_original_weights"] = True
     return out
 
 
@@ -300,6 +305,22 @@ def _build_daemon_kwargs(max_context, ssd_stream_budget_mb: int, kv_kwargs=None)
     if kv_kwargs:
         kw.update(kv_kwargs)
     return kw
+
+
+def _can_reuse_daemon(st: dict, model_name: str, mode, hardware_id, max_context, kv_kwargs: dict) -> bool:
+    """True when the running daemon matches model, mode, hardware, context, and accel flags in both directions."""
+    req_qw = kv_kwargs.get("quantize_weights") or "none"
+    req_spec = kv_kwargs.get("speculative") or "none"
+    req_drop = bool(kv_kwargs.get("drop_original_weights", False))
+    return (
+        st.get("model") == model_name
+        and (mode is None or st.get("mode") == mode)
+        and (hardware_id is None or st.get("hardware") == hardware_id)
+        and (max_context is None or st.get("max_context") == max_context)
+        and req_qw == (st.get("quantize_weights") or "none")
+        and req_spec == (st.get("speculative") or "none")
+        and req_drop == bool(st.get("drop_original_weights", False))
+    )
 
 
 def ensure_serving(
@@ -335,10 +356,7 @@ def ensure_serving(
     if daemon_running:
         st = _query_running_daemon()
         current_model = st.get("model")
-        if (current_model == model_name
-                and (mode is None or st.get("mode") == mode)
-                and (hardware_id is None or st.get("hardware") == hardware_id)
-                and (max_context is None or st.get("max_context") == max_context)):
+        if _can_reuse_daemon(st, model_name, mode, hardware_id, max_context, kv_kwargs):
             return "reused"
 
     if mode is None:

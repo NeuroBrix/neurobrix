@@ -830,6 +830,12 @@ def _attach_serving_kv_runtime(executor, args, execution_mode: str) -> None:
                 f"--quantize-weights is not supported by mode {execution_mode!r} on this branch yet"
             )
         executor.quantize_weights = str(accel_kw["quantize_weights"])
+    if accel_kw.get("drop_original_weights"):
+        if execution_mode == "sequential" or not hasattr(executor, "drop_original_weights"):
+            raise ValueError(
+                f"ZERO FALLBACK: --drop-original-weights is not supported by mode {execution_mode!r} on this branch yet"
+            )
+        executor.drop_original_weights = True
 
 
 def _solve(container, hw_profile, input_config, execution_mode: str, replan: bool, context,
