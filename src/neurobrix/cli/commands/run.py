@@ -801,7 +801,12 @@ def _say_the_plan(args, planned: dict) -> int:
 
 
 def _create_executor(RuntimeExecutor, pkg, execution_plan, execution_mode: str, args):
-    executor = RuntimeExecutor(pkg, execution_plan, mode=execution_mode)
+    from neurobrix.cli.commands.serve import accel_runtime_kwargs_from
+    accel_kw = accel_runtime_kwargs_from(args)
+    if accel_kw and "speculative" in RuntimeExecutor.__init__.__code__.co_varnames:
+        executor = RuntimeExecutor(pkg, execution_plan, mode=execution_mode, **accel_kw)
+    else:
+        executor = RuntimeExecutor(pkg, execution_plan, mode=execution_mode)
     _attach_serving_kv_runtime(executor, args, execution_mode)
     return executor
 

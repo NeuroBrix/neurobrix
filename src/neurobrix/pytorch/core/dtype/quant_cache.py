@@ -205,7 +205,7 @@ load_nbxq1 = load_quantized_tensor
 
 
 def eligible_linear_weight_ids(dag) -> set:
-    """Return `param::` tensor IDs consumed exclusively by linear / matmul / transpose ops."""
+    """Return linear-eligible weight IDs in both DAG (`param::...`) and loader key spaces."""
     if not isinstance(dag, dict):
         return set()
     ops_meta = dag.get("ops_metadata") or {}
@@ -214,6 +214,11 @@ def eligible_linear_weight_ids(dag) -> set:
     for op_data in ops_meta.values():
         op_type = str(op_data.get("op_type") or "")
         in_tids = list(op_data.get("input_tensor_ids") or [])
+        for arg in ((op_data.get("attributes") or {}).get("args") or []):
+            if isinstance(arg, dict) and arg.get("type") == "tensor" and arg.get("tensor_id"):
+                tid = arg["tensor_id"]
+                if tid not in in_tids:
+                    in_tids.append(tid)
         if op_type == "aten::t" and in_tids:
             for out_tid in (op_data.get("output_tensor_ids") or []):
                 t_map[out_tid] = in_tids[0]
@@ -222,7 +227,12 @@ def eligible_linear_weight_ids(dag) -> set:
     for out_tid, src_tid in t_map.items():
         consumers.setdefault(src_tid, set()).update(consumers.get(out_tid, ()))
     allowed = {"aten::t", "aten::mm", "aten::addmm", "aten::matmul", "aten::linear"}
-    return {tid for tid, ops in consumers.items() if tid.startswith("param::") and ops and ops.issubset(allowed)}
+    eligible = set()
+    for tid, ops in consumers.items():
+        if tid.startswith("param::") and ops and ops.issubset(allowed):
+            eligible.add(tid)
+            eligible.add(tid[len("param::"):])
+    return eligible
 
 
 def load_quantized_native(read_fn, dag, mode: str, device, nbx_path: str, component: str):

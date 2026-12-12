@@ -83,3 +83,19 @@ def test_runtime_executor_propagates_quantize_weights():
     ex.plan = SimpleNamespace(get_allocation=lambda _c: ("cuda:0", {}, "float16", "single_gpu"))
     ex._init_strategy()
     assert ex.executors["lm"].quantize_weights == "int4_hadamard"
+
+
+def test_eligible_linear_weight_ids_matches_loader_space():
+    from neurobrix.pytorch.core.dtype.quant_cache import eligible_linear_weight_ids
+
+    dag = {
+        "ops_metadata": {
+            "t0": {"op_type": "aten::t", "attributes": {"args": [{"type": "tensor", "tensor_id": "param::model.q_proj.weight"}]}, "output_tensor_ids": ["t0_out"]},
+            "mm0": {"op_type": "aten::mm", "input_tensor_ids": ["x", "t0_out"]},
+            "emb0": {"op_type": "aten::embedding", "input_tensor_ids": ["param::model.embed_tokens.weight", "ids"]},
+        }
+    }
+    eligible = eligible_linear_weight_ids(dag)
+    assert "model.q_proj.weight" in eligible
+    assert "param::model.q_proj.weight" in eligible
+    assert "model.embed_tokens.weight" not in eligible

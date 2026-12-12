@@ -414,7 +414,7 @@ class GraphLMSession:
         device = input_ids.device
         batch_size, n = int(input_ids.shape[0]), int(input_ids.shape[1])
         start = self.kv_wrapper.cache.get_seq_len()
-        self.kv_wrapper.begin_chunk(start, n, whole_pages=False)
+        self.kv_wrapper.begin_chunk(start, n, whole_pages=True)
         if self.uses_absolute_position:
             pos = torch.arange(start, start + n, dtype=torch.long, device=device).unsqueeze(0).expand(batch_size, -1)
         else:
