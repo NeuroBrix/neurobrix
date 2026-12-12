@@ -44,32 +44,37 @@ def _weight_nbytes(tensor: Any) -> int:
 
 
 def collect_linear_weight_ids(dag: Optional[dict]) -> Set[str]:
-    """Return tensor IDs used as 2D weight inputs to linear/matmul/addmm/mm ops in `dag`."""
+    """Return linear-eligible weight IDs in both DAG (`param::...`) and loader key spaces."""
     if not isinstance(dag, dict):
         return set()
-    graph_inputs = set(dag.get("input_tensor_ids") or [])
-    w_ids: Set[str] = set()
-    raw_ops = dag.get("ops") or {}
-    ops_iter = raw_ops.values() if isinstance(raw_ops, dict) else raw_ops
-    for op in ops_iter:
-        if not isinstance(op, dict):
+    ops_raw = dag.get("ops_metadata") or dag.get("ops") or {}
+    ops_iter = ops_raw.values() if isinstance(ops_raw, dict) else ops_raw
+    consumers: Dict[str, Set[str]] = {}
+    t_map: Dict[str, str] = {}
+    for op_data in ops_iter:
+        if not isinstance(op_data, dict):
             continue
-        op_type = str(op.get("op_type", ""))
-        bare = op_type.split("::")[-1] if "::" in op_type else op_type
-        if bare not in _LINEAR_OP_NAMES:
-            continue
-        args = op.get("input_tensor_ids") or []
-        if bare == "addmm" and len(args) >= 3:
-            tid = args[2]
-        elif bare == "linear" and len(args) >= 2:
-            tid = args[1]
-        elif bare in ("mm", "matmul") and len(args) >= 2:
-            tid = args[1]
-        else:
-            continue
-        if isinstance(tid, str) and tid not in graph_inputs:
-            w_ids.add(tid)
-    return w_ids
+        op_type = str(op_data.get("op_type") or "").replace("aten.", "aten::")
+        in_tids = list(op_data.get("input_tensor_ids") or [])
+        for arg in ((op_data.get("attributes") or {}).get("args") or []):
+            if isinstance(arg, dict) and arg.get("type") == "tensor" and arg.get("tensor_id"):
+                tid = arg["tensor_id"]
+                if tid not in in_tids:
+                    in_tids.append(tid)
+        if op_type == "aten::t" and in_tids:
+            for out_tid in (op_data.get("output_tensor_ids") or []):
+                t_map[out_tid] = in_tids[0]
+        for tid in in_tids:
+            consumers.setdefault(tid, set()).add(op_type)
+    for out_tid, src_tid in t_map.items():
+        consumers.setdefault(src_tid, set()).update(consumers.get(out_tid, ()))
+    allowed = {"aten::t", "aten::mm", "aten::addmm", "aten::matmul", "aten::linear"}
+    eligible: Set[str] = set()
+    for tid, ops in consumers.items():
+        if tid.startswith("param::") and ops and ops.issubset(allowed):
+            eligible.add(tid)
+            eligible.add(tid[len("param::"):])
+    return eligible
 
 
 def _quant_fingerprint(

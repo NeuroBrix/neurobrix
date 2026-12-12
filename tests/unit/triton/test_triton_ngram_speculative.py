@@ -133,8 +133,8 @@ def test_triton_lmsession_decode_multi_step_uses_whole_pages(monkeypatch):
             return 10
         def begin_chunk(self, start, real, whole_pages=False):
             events.append(("begin_chunk", start, real, whole_pages))
-        def end_chunk(self):
-            events.append("end_chunk")
+        def set_decode_mode(self):
+            events.append("set_decode_mode")
 
     class _FakeExec:
         def enable_hidden_states_capture(self):
@@ -160,4 +160,4 @@ def test_triton_lmsession_decode_multi_step_uses_whole_pages(monkeypatch):
     out = s.decode_multi_step(Tensor.from_numpy(np.asarray([[1, 2, 3]], dtype=np.int64)))
     assert tuple(int(d) for d in out.shape) == (1, 3, 8)
     assert ("begin_chunk", 10, 3, True) in events
-    assert "end_chunk" in events
+    assert "set_decode_mode" in events

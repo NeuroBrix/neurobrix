@@ -385,7 +385,7 @@ class TritonLMSession:
         try:
             outputs = self.executor.run(run_inputs, skip_kills=True)
         finally:
-            self.kv_wrapper.end_chunk()
+            self.kv_wrapper.set_decode_mode()
 
         hidden = None
         if hasattr(self.executor, "get_hidden_states"):

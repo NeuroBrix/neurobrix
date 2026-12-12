@@ -49,30 +49,42 @@ def test_triton_runtime_quant_nbxq1_cache_roundtrip_and_op_dispatch(tmp_path, ca
     rng = np.random.default_rng(7)
     w_np = rng.normal(0.0, 0.25, size=(16, 64)).astype(np.float16)
     w_t = Tensor.from_numpy(w_np, device="cpu")
+    w_key = "model.layers.0.self_attn.q_proj.weight"
     dag = {
         "input_tensor_ids": ["x"],
-        "ops": {"aten::linear::0": {"op_type": "aten::linear", "input_tensor_ids": ["x", "w_0"]}},
+        "ops": {
+            "aten.t::0": {
+                "op_type": "aten.t",
+                "input_tensor_ids": [f"param::{w_key}"],
+                "output_tensor_ids": ["w_t0"],
+            },
+            "aten.mm::0": {
+                "op_type": "aten.mm",
+                "input_tensor_ids": ["x", "w_t0"],
+                "output_tensor_ids": ["out_0"],
+            },
+        },
     }
 
     with caplog.at_level(logging.INFO):
         q1, n1, qt1 = quantize_loaded_linear_weights_triton(
-            {"w_0": w_t}, dag, "int4_hadamard", device="cpu", model_name="m", component="lm", cache_dir=tmp_path,
+            {w_key: w_t}, dag, "int4_hadamard", device="cpu", model_name="m", component="lm", cache_dir=tmp_path,
         )
     assert n1 == 1
     assert qt1 >= 0.0
-    assert isinstance(q1["w_0"], QuantizedWeight)
+    assert isinstance(q1[w_key], QuantizedWeight)
     assert "quant_time_s=" in caplog.text
 
     caplog.clear()
     with caplog.at_level(logging.INFO):
         q2, n2, _ = quantize_loaded_linear_weights_triton(
-            {"w_0": w_t}, dag, "int4_hadamard", device="cpu", model_name="m", component="lm", cache_dir=tmp_path,
+            {w_key: w_t}, dag, "int4_hadamard", device="cpu", model_name="m", component="lm", cache_dir=tmp_path,
         )
     assert n2 == 1
     assert "cache_hits=1" in caplog.text
 
     x_t = Tensor.from_numpy(rng.normal(0.0, 0.25, size=(4, 64)).astype(np.float16), device="cpu")
     lin_op = resolve_triton_quantized_linear_op("linear", lambda *_a: "FALLBACK")
-    out_q = lin_op(x_t, q2["w_0"], None)
+    out_q = lin_op(x_t, q2[w_key], None)
     assert tuple(int(d) for d in out_q.shape) == (4, 16)
     assert lin_op(x_t, w_t, None) == "FALLBACK"
