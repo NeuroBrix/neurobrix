@@ -142,11 +142,11 @@ the field is refused like any other out-of-range version.
 | `generate` | `prompt`; per family: `steps`, `height`, `width`, `num_frames`, `seed`, `cfg`, `max_tokens`, `temperature`, `repetition_penalty`, `speaker`, `mode`, `image_path`, `audio_path`, `chat_mode`; `stream` (bool); `output_path` (image, video and audio families: where to save) | `family`, `timing.total_s`, the family's output (text families: the text), `op_id`, `status` ∈ `completed`/`cancelled`/`orphaned`/`stopped`; when not `completed`, `steps` (tokens produced) and `detail` if any; `output_path` (the saved file) when `output_path` was given for an image, video or audio family. A params key the engine does not read is refused (section 4) |
 | `chat` | `message`, sampling params | `text`, `context` (session window), `summarized` (bool: `true` when this turn compacted the conversation before the session's ceiling), `compaction` (`null`, or `compacted_messages`, `summary`, `header`: what the model's own summary replaced, to show; `messages`: the compacted conversation's head, ready to send; `replaces`: how many leading non-system messages of the conversation that head stands for) |
 | `complete` | `messages` (list of role/content), `tools` (optional), sampling params | `text` |
-| `template` | — | `text`: the model's chat template |
-| `new_chat` | — | `{"status": "ok"}` |
+| `template` | - | `text`: the model's chat template |
+| `new_chat` | - | `{"status": "ok"}` |
 | `cancel` | `op_id` | `outcome` (below) |
-| `status` | — | `model`, `hardware`, `family`, `loaded`, `mode`, `warm_serving`; the identity `neurobrix info --json` prints (`engine`, `protocol`, `protocol_range`, `endpoint`, `operations` = method names) — then `operations` is replaced by the live operations (`op_id`, `method`, `state`, `steps`, `stop_reason`?, `detail`?); `strategy`, `vram_used_gb`, `context` when known |
-| `shutdown` | — | `{"status": "ok"}`; the daemon unloads and exits after answering |
+| `status` | - | `model`, `hardware`, `family`, `loaded`, `mode`, `warm_serving`; the identity `neurobrix info --json` prints (`engine`, `protocol`, `protocol_range`, `endpoint`, `operations` = method names) - then `operations` is replaced by the live operations (`op_id`, `method`, `state`, `steps`, `stop_reason`?, `detail`?); `strategy`, `vram_used_gb`, `context` when known |
+| `shutdown` | - | `{"status": "ok"}`; the daemon unloads and exits after answering |
 
 ### Cancel
 
@@ -192,6 +192,6 @@ record and to `status` (an addition: the protocol version is unchanged). The rec
 | `--ready-file PATH` | the record, written whole (written beside, then renamed) | a launcher that can pass no fd. `neurobrix serve` on Windows uses the instance's own file, `<stem>.ready` (named) or `~/.neurobrix/daemon.ready` (default), and looks for it every `serving.ready_poll_s` until it appears or the daemon exits |
 
 `neurobrix serve` without `--foreground` is itself such a launcher: it prints
-`[Serve] Model loaded — <model> (<family>, <warm|cold> serving)` or
+`[Serve] Model loaded - <model> (<family>, <warm|cold> serving)` or
 `[Serve] Failed: <error>` and exits 0 or 1. A record that cannot be delivered
 (the launcher is gone) is said in the daemon's log; the daemon serves on.

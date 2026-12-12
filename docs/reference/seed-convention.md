@@ -1,4 +1,4 @@
-# The seed convention — where a seed's noise comes from
+# The seed convention - where a seed's noise comes from
 
 **A NeuroBrix seed draws its initial noise from the stream of PyTorch's CPU generator**
 (`torch.Generator("cpu").manual_seed(seed)`: MT19937 + Box-Muller), in both engines. The run's initial noise comes

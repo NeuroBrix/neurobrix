@@ -65,13 +65,13 @@ The Triton mode runs a model with no PyTorch in the process.
 
 ```
 src/neurobrix/triton/
-  sequence.py      — compiled hot loop (arena + closures)
-  sequential.py    — op-by-op dispatcher
-  kv_cache.py      — KV cache
-  dtype.py         — TritonDtypeEngine
-  weight_loader.py — safetensors → NBXTensor (through nbxtensor)
-  replay.py        — frozen-plan replay of the hot loop
-  flow/            — flow handlers (autoregressive, diffusion, audio, ...)
+  sequence.py      - compiled hot loop (arena + closures)
+  sequential.py    - op-by-op dispatcher
+  kv_cache.py      - KV cache
+  dtype.py         - TritonDtypeEngine
+  weight_loader.py - safetensors → NBXTensor (through nbxtensor)
+  replay.py        - frozen-plan replay of the hot loop
+  flow/            - flow handlers (autoregressive, diffusion, audio, ...)
 ```
 
 ---

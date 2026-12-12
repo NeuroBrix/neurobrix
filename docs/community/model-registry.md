@@ -2,7 +2,7 @@
 
 ## Publish Your Model on NeuroBrix Hub
 
-The [NeuroBrix Hub](https://neurobrix.org/models) is the official model registry for the NeuroBrix runtime. It hosts AI models packaged in the universal `.nbx` container format — ready to run on any supported hardware.
+The [NeuroBrix Hub](https://neurobrix.org/models) is the official model registry for the NeuroBrix runtime. It hosts AI models packaged in the universal `.nbx` container format - ready to run on any supported hardware.
 
 We invite AI model developers, research labs, and organizations to publish their models in the NeuroBrix Hub.
 
@@ -12,10 +12,10 @@ We invite AI model developers, research labs, and organizations to publish their
 
 | Benefit | Description |
 |---------|-------------|
-| **Universal Execution** | Your model runs on any hardware supported by NeuroBrix — no porting needed |
+| **Universal Execution** | Your model runs on any hardware supported by NeuroBrix - no porting needed |
 | **Single Command Install** | Users download and run your model with `neurobrix import` + `neurobrix serve` |
 | **Planned per machine** | Prism plans each run from the user's hardware profile |
-| **No Framework Lock-in** | The `.nbx` format is framework-independent — your model is not tied to any specific runtime |
+| **No Framework Lock-in** | The `.nbx` format is framework-independent - your model is not tied to any specific runtime |
 | **Enterprise Distribution** | Reach enterprise users who deploy AI at scale across heterogeneous hardware |
 | **Hosted Distribution** | Your model is hosted and served from NeuroBrix infrastructure |
 
@@ -78,7 +78,7 @@ To build your model's container and publish it, we need:
 **For:** Organizations that want priority publishing and co-branding
 
 - Direct engineering collaboration for container building and optimization
-- Priority queue — faster turnaround
+- Priority queue - faster turnaround
 - Co-branded listing on the Hub
 - Joint announcements and case studies
 - Ongoing model updates and maintenance
@@ -127,13 +127,13 @@ The hub lists 49 models. Browse the full catalog, with each model's author and l
    - License type
    - Target family (image, LLM, audio, video)
 
-2. **Technical review** — We assess whether the engine can run your model's architecture.
+2. **Technical review** - We assess whether the engine can run your model's architecture.
 
-3. **Container build and validation** — We build the model's container and check its outputs against the vendor's reference.
+3. **Container build and validation** - We build the model's container and check its outputs against the vendor's reference.
 
-4. **Hub publication** — Model is listed on [neurobrix.org/models](https://neurobrix.org/models) with documentation and quick-start instructions.
+4. **Hub publication** - Model is listed on [neurobrix.org/models](https://neurobrix.org/models) with documentation and quick-start instructions.
 
-5. **Announcement** — Joint publication announcement (optional).
+5. **Announcement** - Joint publication announcement (optional).
 
 ---
 

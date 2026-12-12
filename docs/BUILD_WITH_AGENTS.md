@@ -137,7 +137,7 @@ an Apple M4 Pro with NeuroBrix 0.6.2 installed from PyPI (its model names writte
 
 ```python
 #!/usr/bin/env python3
-"""dictate — voice recording -> transcript -> short summary, with NeuroBrix as the inference engine.
+"""dictate - voice recording -> transcript -> short summary, with NeuroBrix as the inference engine.
 
     python dictate.py meeting.wav            # writes meeting.md
 """

@@ -1,6 +1,6 @@
 # Writing Hardware Profiles
 
-Hardware profiles tell NeuroBrix what your machine looks like — GPUs, CPU, memory, interconnects. The **Prism solver** reads the profile and picks the best execution strategy automatically.
+Hardware profiles tell NeuroBrix what your machine looks like - GPUs, CPU, memory, interconnects. The **Prism solver** reads the profile and picks the best execution strategy automatically.
 
 ## When Do You Need a Custom Profile?
 
@@ -13,10 +13,10 @@ neurobrix serve --model Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffus
 
 Write a custom profile when you want to:
 
-- **Target specific GPUs** — use only 1 of your 4 GPUs for a specific model
-- **Reserve resources** — keep some GPUs free for other workloads
-- **Test strategies** — force a particular allocation (e.g., single-GPU vs multi-GPU)
-- **Deploy to known hardware** — ship a profile matching your production servers
+- **Target specific GPUs** - use only 1 of your 4 GPUs for a specific model
+- **Reserve resources** - keep some GPUs free for other workloads
+- **Test strategies** - force a particular allocation (e.g., single-GPU vs multi-GPU)
+- **Deploy to known hardware** - ship a profile matching your production servers
 
 ## Profile Location
 
@@ -57,9 +57,9 @@ vendor: dell
 
 # Default compute dtype for this hardware
 # Prism assigns this dtype to models that don't override it
-#   float16  — Volta, Turing, Ampere (V100, T4, RTX 20/30/40, A100)
-#   bfloat16 — Hopper+ (H100, H200) and CPUs with AMX
-#   float32  — CPU fallback (no half-precision acceleration)
+#   float16  - Volta, Turing, Ampere (V100, T4, RTX 20/30/40, A100)
+#   bfloat16 - Hopper+ (H100, H200) and CPUs with AMX
+#   float32  - CPU fallback (no half-precision acceleration)
 preferred_dtype: float16
 
 # Quick summary of the hardware
@@ -215,7 +215,7 @@ For CPU-only machines:
 - `topology` is `CPU-Only`
 - `preferred_dtype` is typically `float32` (or `bfloat16` if the CPU has AMX)
 - Prism allocates everything to CPU memory
-- Models that fit in RAM will run — TinyLlama (1.1B), small diffusion models, etc.
+- Models that fit in RAM will run - TinyLlama (1.1B), small diffusion models, etc.
 - A model larger than that is planned with the `cpu_streaming` strategy: one component is loaded at a time, so only the largest component must fit in RAM (slower)
 
 !!! tip "CPU performance"
@@ -250,7 +250,7 @@ devices:
     supports_dtypes: [float32, float16]
     architecture: volta
     pcie_version: "3.0"
-notes: "Single V100 32GB — reserve other GPUs for training"
+notes: "Single V100 32GB - reserve other GPUs for training"
 ```
 
 ## Mixed-GPU Profiles
