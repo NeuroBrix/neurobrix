@@ -23,6 +23,8 @@ import base64
 import binascii
 import json
 import logging
+
+from neurobrix.serving.worker import request_prefix_key
 import shutil
 import struct
 import time
@@ -275,7 +277,7 @@ def _parse_chat_template_kwargs(body: Dict[str, Any], template_text: Optional[st
     return cleaned
 
 
-def _run(door, handler, method: str, work, deliver=None, on_op=None) -> Tuple[Any, Dict[str, Any]]:
+def _run(door, handler, method: str, work, deliver=None, on_op=None, *, prefix_key=None) -> Tuple[Any, Dict[str, Any]]:
     """One operation of the daemon for this HTTP request: admitted under the queue bound, run on the worker,
     watched for a vanished client; returns (op, the result) or raises the OpenAI error."""
     daemon = door.daemon
@@ -291,7 +293,7 @@ def _run(door, handler, method: str, work, deliver=None, on_op=None) -> Tuple[An
     if on_op is not None:
         on_op(op)
     door.watch(handler, op)
-    state, result = daemon.run_operation(op, work, deliver)
+    state, result = daemon.run_operation(op, work, deliver, prefix_key=prefix_key)
     snap = daemon._ops.snapshot(op)
     if snap["state"] == "failed":
         if snap.get("slow_consent"):    # a slower plan asked mid-request: the structured slow-plan answer (409)
@@ -613,8 +615,8 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
     method = "complete" if "agent" in served.supported else "generate"
     try:
         if stream:
-            return _stream_chat(door, handler, method, model, created, reader, work, tools, include_usage, stops, again)
-        op, result, turn, stopper = _run_nonstream(door, handler, method, reader, work, stops, again)
+            return _stream_chat(door, handler, method, model, created, reader, work, tools, include_usage, stops, again, prefix_key=request_prefix_key(method, body))
+        op, result, turn, stopper = _run_nonstream(door, handler, method, reader, work, stops, again, prefix_key=request_prefix_key(method, body))
     finally:
         if spool is not None:
             shutil.rmtree(spool, ignore_errors=True)
@@ -639,18 +641,18 @@ def _retry_of(constrained, body, engine, messages, tools, parser, reasoning, ope
     return again
 
 
-def _run_nonstream(door, handler, method, reader, work, stops, again):
+def _run_nonstream(door, handler, method, reader, work, stops, again, *, prefix_key=None):
     """A non-streamed chat operation, its caller stops matched as it runs, then its turn read; a turn `again` retries
     (an unparsed call block) runs once more. Returns (op, result, turn, stop matcher)."""
     from neurobrix.serving.openai_api.stop_buffer import make_nonstream_stopper
     stopper, stop_deliver, on_op = make_nonstream_stopper(stops, reader)
-    op, result = _run(door, handler, method, work, deliver=stop_deliver, on_op=on_op)
+    op, result = _run(door, handler, method, work, deliver=stop_deliver, on_op=on_op, prefix_key=prefix_key)
     turn = _read_turn(reader, result, stop_deliver)
     retried = again(turn) if (again is not None and turn is not None and not stopper.stopped) else None
     if retried is not None:                     # the unparsed block is not the answer: the turn, once more, forced
         reader, work = retried
         stopper, stop_deliver, on_op = make_nonstream_stopper(stops, reader)
-        op, result = _run(door, handler, method, work, deliver=stop_deliver, on_op=on_op)
+        op, result = _run(door, handler, method, work, deliver=stop_deliver, on_op=on_op, prefix_key=prefix_key)
         turn = _read_turn(reader, result, stop_deliver)
     return op, result, turn, stopper
 
@@ -732,7 +734,7 @@ def _emit_stream_deltas(sse, chunk, handler, state, tools, stopper, deltas):
 
 
 def _stream_chat(door, handler, method, model, created, reader, work, tools, include_usage,
-                 stops: Optional[List[str]] = None, again=None) -> None:
+                 stops: Optional[List[str]] = None, again=None, *, prefix_key=None) -> None:
     """`again`: the turn -> the reader and work of its one retry (an unparsed call block, chat_completions), or None."""
     from neurobrix.serving.openai_api.stop_buffer import StopBuffer
     stopper = StopBuffer(stops or [])
@@ -751,7 +753,7 @@ def _stream_chat(door, handler, method, model, created, reader, work, tools, inc
 
     last = None                                 # the finished turn's last deltas, once read before the end
     try:
-        op, result = _run(door, handler, method, work, deliver=lambda *a: sse.guard(deliver, *a), on_op=lambda o: state.__setitem__("op", o))
+        op, result = _run(door, handler, method, work, deliver=lambda *a: sse.guard(deliver, *a), on_op=lambda o: state.__setitem__("op", o), prefix_key=prefix_key)
         if reader is not None and again is not None and not stopper.stopped:
             last = reader.finish()
             retried = again(reader.turn)
@@ -762,7 +764,7 @@ def _stream_chat(door, handler, method, model, created, reader, work, tools, inc
                 last, (reader, work) = None, retried
                 state["reader"] = reader
                 op, result = _run(door, handler, method, work, deliver=lambda *a: sse.guard(deliver, *a),
-                                  on_op=lambda o: state.__setitem__("op", o))
+                                  on_op=lambda o: state.__setitem__("op", o), prefix_key=prefix_key)
     except errors.ApiError as e:
         if not sse.started:
             raise
