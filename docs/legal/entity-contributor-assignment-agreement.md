@@ -1,4 +1,4 @@
-# NeuroBrix Entity Contributor Assignment Agreement — version 1.0
+# NeuroBrix Entity Contributor Assignment Agreement - version 1.0
 
 Modelled on the Project Harmony Entity Contributor Assignment Agreement v1.0 (https://www.harmonyagreements.org),
 used under the Creative Commons Attribution 3.0 Unported license, modified for the NeuroBrix projects. This Agreement lets a legal entity (the "Entity") authorise contributions by its
@@ -29,7 +29,7 @@ authorised to Submit Contributions on Your behalf; that each Contribution is an 
 Employees or is marked and described as the Individual Agreement's section 6.2 requires; and that You will notify the
 Owner when a person ceases to be a Designated Employee or when any of these representations becomes inaccurate.
 
-## Schedule A — Designated Employees
+## Schedule A - Designated Employees
 
 | name | GitHub account | e-mail |
 |---|---|---|

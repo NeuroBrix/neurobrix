@@ -1,4 +1,4 @@
-# Benchmarks — gate measurements, not a benchmark
+# Benchmarks - gate measurements, not a benchmark
 
 Every figure below is a gate cell's own measurement: the gate request (the model's floor, certified-only), one run,
 on a rack shared by other cells. It says how long a model takes at that request on that engine commit; it is not a

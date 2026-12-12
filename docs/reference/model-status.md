@@ -1,4 +1,4 @@
-# Model status — Apple M4 Pro (`apple/apple_m4_pro`, 18 GB class)
+# Model status - Apple M4 Pro (`apple/apple_m4_pro`, 18 GB class)
 
 Generated 2026-10-14 13:32 CEST by the Mac from the artefacts named in each column (census table of the gate tree, the certified directory under the running generator `triton 3.8.0+git4a15f415 mps msl-v0.1-42e`, the certified-only confirmation rows, the outside judgements, the hub registry). The Dell's half covers its 49 models in the same columns. What a row shows missing is the queue, in this order: derivation, certification, the certified-only cells on both branches, then each branch's output judged from outside (R29). The criterion is the stable version (2026-10-12 18:40): a model is VALIDATED only with every key served and an R29 PASS on native AND triton, each verdict naming its outside instrument and its artefact (campaign-relative path); no gate carries an R29 judgement, so a harness PASS alone validates nothing. triton-sequential is a debug mode, out of the matrix.
 

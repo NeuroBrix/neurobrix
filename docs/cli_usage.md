@@ -1,8 +1,8 @@
-# NeuroBrix CLI — Usage by Family
+# NeuroBrix CLI - Usage by Family
 
 NeuroBrix runtime supports 9 model families with a uniform CLI. The
 required and optional flags per family are declared in
-`src/neurobrix/config/families/<family>.yml` and validated at runtime —
+`src/neurobrix/config/families/<family>.yml` and validated at runtime -
 the CLI itself stays small.
 
 This page lists canonical invocations per family with models from the
@@ -18,9 +18,9 @@ hub. Run `neurobrix run --help` for the full flag list, or read the
 | `--output <path>` | Save destination. Auto-extension if extension omitted; strict mismatch error otherwise |
 | `--seed <int>` | Seeds the sampler and any random initialisation |
 | `--compiled` / `--sequential` / `--triton` / `--triton-sequential` | Execution mode. No flag: `--compiled` where PyTorch is installed, `--triton` where it is not; the launch line says which |
-| `--explain-plan` | Print the placement plan — strategy, why it won and what it beat, every component with its device and memory — and exit without loading anything |
+| `--explain-plan` | Print the placement plan - strategy, why it won and what it beat, every component with its device and memory - and exit without loading anything |
 
-## Execution modes — two branches, four modes
+## Execution modes - two branches, four modes
 
 Every family runs through two independent compute branches, each in a
 sequential (op-by-op) and a compiled (fused hot-loop) variant. With no
@@ -39,7 +39,7 @@ PyTorch, and the two `*-sequential` modes op-by-op to debug a numerical
 discrepancy. Only one mode flag can be passed at a time. The flags are
 also accepted by `neurobrix serve` and `neurobrix upscale`.
 
-## llm — Text Generation
+## llm - Text Generation
 
 Examples on the hub: TinyLlama, DeepSeek-MoE, Granite (IBM), Qwen3 (Alibaba).
 
@@ -68,7 +68,7 @@ neurobrix run --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 \
 
 Output: `.txt`.
 
-## vlm — Vision-Language Models
+## vlm - Vision-Language Models
 
 Example on the hub: GLM-4.1V (Zhipu AI).
 
@@ -87,7 +87,7 @@ neurobrix run --model zai-org/GLM-4.1V-9B-Thinking \
 
 Output: `.txt`.
 
-## multimodal — Unified Models (text, image or audio output)
+## multimodal - Unified Models (text, image or audio output)
 
 Reference: DeepSeek Janus-Pro (`multimodal_understanding` ↔ `generate`).
 **`--mode` is mandatory** because the .nbx is built for one head.
@@ -116,12 +116,12 @@ a container built for --mode text serves that mode
 | Flag | Required | Notes |
 |------|----------|-------|
 | `--prompt` | yes | Always |
-| `--mode {text,image,audio}` | yes | Multimodal-strict — no auto-deduction |
+| `--mode {text,image,audio}` | yes | Multimodal-strict - no auto-deduction |
 | `--input-image` | only `--mode text` | Image to describe |
 
 Output: `.txt` (text mode), `.png` (image mode) or `.wav` (audio mode).
 
-## tts — Text-to-Speech
+## tts - Text-to-Speech
 
 References: Chatterbox, Orpheus, OpenAudio-S1, Kokoro, VibeVoice.
 
@@ -145,7 +145,7 @@ this version: it is refused by name.
 
 Output: `.wav` (24 kHz mono unless model overrides).
 
-## stt — Speech-to-Text
+## stt - Speech-to-Text
 
 References: Whisper (OpenAI), Parakeet TDT (NVIDIA).
 
@@ -162,7 +162,7 @@ neurobrix run --model openai/whisper-large-v3-turbo \
 
 Output: `.txt`.
 
-## audio_llm — Audio-Conditioned Language Models
+## audio_llm - Audio-Conditioned Language Models
 
 References: Voxtral (Mistral), Canary-Qwen (NVIDIA), Granite Speech (IBM).
 
@@ -181,7 +181,7 @@ neurobrix run --model mistralai/Voxtral-Mini-3B-2507 \
 
 Output: `.txt`.
 
-## image — Image Generation
+## image - Image Generation
 
 References: PixArt-XL, PixArt-Sigma, Sana (NVlabs), Flex.1.
 The family declares `t2i` (default), `img2img` and `inpainting`, chosen
@@ -205,7 +205,7 @@ it is refused by name.
 
 Output: `.png`.
 
-## upscaler — Image Super-Resolution
+## upscaler - Image Super-Resolution
 
 References: Swin2SR (classical = clean images, realworld = degraded
 photos), Real-ESRGAN, SwinIR, HAT.
@@ -239,7 +239,7 @@ Model guide:
 | swin2SR-classical-sr-x4-64 | 4× | clean source images |
 | swin2SR-realworld-sr-x4-64-bsrgan-psnr | 4× | degraded / real-world photos |
 
-## video — Video Generation
+## video - Video Generation
 
 References: Wan2.1/Wan2.2 (Alibaba), CogVideoX (Zhipu AI), Mochi (Genmo),
 Open-Sora, Allegro (Rhymes AI), SANA-Video (NVIDIA).
@@ -311,7 +311,7 @@ generated ones for a text decode, and the generated ones for a decode fed with i
 ## What a command prints
 
 stdout carries the command's result only: the generated text, the transcript, `SAVED: <path>` for a file, a table,
-or — with `--json` — one JSON record on one line. stderr carries a few status lines (the engine in use, the run
+or - with `--json` - one JSON record on one line. stderr carries a few status lines (the engine in use, the run
 time, a warning, an error with its remedy) and stays empty under `--json` unless something is wrong.
 
 On the first launch on a machine that has no hardware profile, NeuroBrix creates that profile once; every later
@@ -319,7 +319,7 @@ launch reads it. A profile given with `--hardware` is read as it is.
 
 | Option / variable | Effect |
 |----------|--------|
-| `-v`, `--verbose` (before or after the command) | Adds the engine's developer lines on stderr — the plan (strategy, devices, memory), the loaders, the replay, the kernel directory, the `[Timings]` / `[Peak]` lines |
+| `-v`, `--verbose` (before or after the command) | Adds the engine's developer lines on stderr - the plan (strategy, devices, memory), the loaders, the replay, the kernel directory, the `[Timings]` / `[Peak]` lines |
 | `-vv` | The developer lines and the full Python error detail of an error |
 | `NBX_LOG=debug\|info\|warning\|error` | The level from the environment (`debug` = `-vv`): the knob for scripts and daemons that parse the developer lines. A serving daemon's log (`daemon.log` in the engine's home) always holds every line. Every `NBX_*` diagnostic variable below logs at the debug level |
 
@@ -373,7 +373,7 @@ prints nothing under `--json`.
 
 ## Slow-plan consent (`--accept-slow`, exit code `75`)
 
-NeuroBrix never refuses a model on a supported device for lack of memory — when VRAM cannot hold a fast GPU plan, Prism falls back to CPU offload, layer streaming, or full CPU execution. Because these last-resort paths can take a very long time, NeuroBrix never starts them silently:
+NeuroBrix never refuses a model on a supported device for lack of memory - when VRAM cannot hold a fast GPU plan, Prism falls back to CPU offload, layer streaming, or full CPU execution. Because these last-resort paths can take a very long time, NeuroBrix never starts them silently:
 
 - **With `--accept-slow`** (`neurobrix run`, `neurobrix chat`, `neurobrix serve`): logs the slow-plan warning (model, plain-English strategy, and honest time/speed estimate, or "no estimate" when hardware facts are unavailable) and proceeds immediately.
 - **Interactive terminal (TTY) without `--accept-slow`**: prints the warning and prompts `Continue? [y/N]: ` (default No). Answering `y` or `yes` proceeds; any other input or EOF exits cleanly with exit code **`75`** (`EXIT_SLOW_PLAN_CONSENT_REQUIRED`).

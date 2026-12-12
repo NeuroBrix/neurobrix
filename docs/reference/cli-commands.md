@@ -1,4 +1,4 @@
-# CLI commands — the list the engine ships
+# CLI commands - the list the engine ships
 
 Generated from `neurobrix --help` and **pinned against it** by
 `tests/unit/cli/test_documented_commands_match_the_cli.py`.
@@ -31,7 +31,7 @@ Every command the engine offers is named here. The full options of each are in t
 | `plan` | Compute a Prism execution plan without downloading or loading weights |
 | `upscale` | Upscale an image using a super-resolution model |
 
-## `coverage` — the command that says whether a test can prove anything
+## `coverage` - the command that says whether a test can prove anything
 
 `coverage` says which installed containers carry an operation, a symbol or a
 request field, so you know whether a model run can reach the code you want to test.
@@ -45,7 +45,7 @@ neurobrix coverage --field temperature
 ```
 
 It reads the containers, so it answers questions about the **graph**. It cannot
-answer a question about a **runtime decision** — which attention branch ran,
+answer a question about a **runtime decision** - which attention branch ran,
 which autotune config was seated, whether a fallback fired. Those are chosen
 while running and are not nodes in any graph, so this command cannot answer
 about them.
