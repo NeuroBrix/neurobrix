@@ -123,3 +123,100 @@ def test_purge_quant_caches_scopes_by_model_and_refuses_dropped(tmp_path, monkey
     dropped_marker_path(str(m2), "model").write_text(json.dumps({"mode": "int8"}), encoding="utf-8")
     with pytest.raises(RuntimeError, match="ZERO FALLBACK: cannot --purge-quant-cache"):
         purge_quant_caches(str(m2))
+
+
+
+def test_drop_uses_current_fingerprint_not_stale_sorted_manifest(tmp_path, monkeypatch):
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path))
+    model_dir = tmp_path / "models" / "ModelStale"
+    comp_dir = model_dir / "components" / "lm"
+    comp_dir.mkdir(parents=True)
+    (comp_dir / "shard_0.safetensors").write_bytes(b"orig")
+    (comp_dir / "weights_index.json").write_text(json.dumps({"w": "shard_0.safetensors"}), encoding="utf-8")
+
+    # Stale cache dir that sorts alphabetically BEFORE any real fingerprint
+    q_triton = tmp_path / "cache" / "quant" / "triton"
+    stale_dir = q_triton / "000_stale_bfloat16"
+    stale_dir.mkdir(parents=True)
+    (stale_dir / "manifest.json").write_text(
+        json.dumps({"nbx_path": str(model_dir.resolve()), "component": "lm", "mode": "int8", "compute_dtype": "bfloat16"}),
+        encoding="utf-8",
+    )
+    (stale_dir / "weights_index.json").write_text(json.dumps({"w": "w.nbxq1"}), encoding="utf-8")
+    (stale_dir / "w.nbxq1").write_bytes(b"stale")
+
+    current_dir = q_triton / "zzz_current_float16"
+    current_dir.mkdir(parents=True)
+    (current_dir / "manifest.json").write_text(
+        json.dumps({"nbx_path": str(model_dir.resolve()), "component": "lm", "mode": "int8", "compute_dtype": "float16"}),
+        encoding="utf-8",
+    )
+    (current_dir / "weights_index.json").write_text(json.dumps({"w": "w.nbxq1"}), encoding="utf-8")
+    (current_dir / "w.nbxq1").write_bytes(b"curr")
+
+    import neurobrix.triton.core.runtime.runtime_quant as rq
+    from nbxtensor import DType, Tensor
+
+    def fake_split(*args, resolved_root_out=None, **kwargs):
+        if resolved_root_out is not None:
+            resolved_root_out.append(current_dir)
+        return {"norm.weight": Tensor.from_numpy(np.ones((4,), dtype=np.float16), device="cpu")}, {"w": "q"}
+
+    monkeypatch.setattr(rq, "load_triton_weights_split", fake_split)
+    rq.load_triton_component_or_quant(
+        "int8", {"ops": {}}, "ModelStale", lambda *a: set(),
+        str(model_dir), "lm", 0, DType.float16, None, None, None,
+        lambda *a, **kw: {}, lambda d, q: q,
+        drop_original_weights=True,
+    )
+    marker = json.loads((comp_dir / ".shards_dropped.json").read_text(encoding="utf-8"))
+    assert marker["fingerprint"] == "zzz_current_float16"
+    assert not (comp_dir / "shard_0.safetensors").exists()
+
+    # Incomplete cache dir must refuse loudly
+    incomplete = q_triton / "incomplete_dir"
+    incomplete.mkdir(parents=True)
+    with pytest.raises(RuntimeError, match="incomplete quant cache"):
+        rq._drop_triton_shards_if_ready(str(model_dir), "lm", "int8", DType.float16, {}, cache_dir=incomplete)
+
+
+def test_purge_per_dir_bytes_and_remove_all_reports_skipped(tmp_path, monkeypatch, capsys):
+    from neurobrix.core.state.quant_cache_layout import purge_quant_caches, unlink_extracted_shards_under_lock
+    from neurobrix.cli.commands.registry import _purge_model_quant_cache
+
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path))
+    model_dir = tmp_path / "cache" / "models" / "ModelPurgeBytes"
+    comp_dir = model_dir / "components" / "lm"
+    comp_dir.mkdir(parents=True)
+    (comp_dir / "shard_0.safetensors").write_bytes(b"orig")
+
+    d1 = tmp_path / "cache" / "quant" / "ModelPurgeBytes_lm_1"
+    d1.mkdir(parents=True)
+    (d1 / "component_index.json").write_text(json.dumps({"nbx_path": str(model_dir.resolve()), "mode": "int8"}), encoding="utf-8")
+    (d1 / "a.bin").write_bytes(b"1" * 100)
+
+    d2 = tmp_path / "cache" / "quant" / "triton" / "ModelPurgeBytes_lm_2"
+    d2.mkdir(parents=True)
+    (d2 / "manifest.json").write_text(json.dumps({"nbx_path": str(model_dir.resolve()), "mode": "int8"}), encoding="utf-8")
+    (d2 / "b.bin").write_bytes(b"2" * 250)
+
+    res = purge_quant_caches(str(model_dir), dry_run=True)
+    sizes = {e["path"]: e["bytes"] for e in res["removed_entries"]}
+    assert sizes[str(d1)] != sizes[str(d2)]
+    assert sum(sizes.values()) == res["bytes_freed"]
+
+    record = {"removed": []}
+    _purge_model_quant_cache("ModelPurgeBytes", model_dir, record, standalone=True)
+    assert [e["bytes"] for e in record["removed"]] == [sizes[str(d1)], sizes[str(d2)]]
+
+    # Missing cache_path refuses when standalone=True (no Path(model_name) fallback)
+    with pytest.raises(SystemExit):
+        _purge_model_quant_cache("MissingModel", tmp_path / "missing", {"removed": []}, standalone=True)
+
+    # Dropped shards under remove --all (standalone=False) emits and records skipped_quant_caches
+    unlink_extracted_shards_under_lock(str(model_dir), "lm", fingerprint="fp1", mode="int8", dtype_label="float16")
+    rec_all = {"removed": []}
+    _purge_model_quant_cache("ModelPurgeBytes", model_dir, rec_all, standalone=False)
+    out = capsys.readouterr().out
+    assert "Skipped quant cache purge for ModelPurgeBytes" in out
+    assert rec_all["skipped_quant_caches"][0]["model"] == "ModelPurgeBytes"

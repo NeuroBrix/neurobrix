@@ -1102,20 +1102,23 @@ def cmd_remove(args):
 def _purge_model_quant_cache(model_name: str, cache_path: Path, record: dict, *, standalone: bool) -> None:
     from neurobrix.core.state.quant_cache_layout import purge_quant_caches
 
-    target_path = cache_path if cache_path.exists() else Path(model_name)
-    if standalone and not target_path.exists():
-        log.error(f"Error: model '{model_name}' is not installed in cache.")
-        sys.exit(1)
-    if not target_path.exists():
+    if not cache_path.exists():
+        if standalone:
+            log.error(f"Error: model '{model_name}' is not installed in cache.")
+            sys.exit(1)
         return
     try:
-        res = purge_quant_caches(str(target_path))
-    except RuntimeError:
+        res = purge_quant_caches(str(cache_path))
+    except RuntimeError as exc:
         if standalone:
             raise
+        print(f"Skipped quant cache purge for {model_name}: {exc}")
+        record.setdefault("skipped_quant_caches", []).append(
+            {"model": model_name, "path": str(cache_path), "error": str(exc)}
+        )
         return
-    for d in res["removed_dirs"]:
-        record["removed"].append({"kind": "quant_cache", "path": d, "bytes": res["bytes_freed"]})
+    for entry in res["removed_entries"]:
+        record["removed"].append({"kind": "quant_cache", "path": entry["path"], "bytes": entry["bytes"]})
     if standalone:
         if res["removed_dirs"]:
             print(f"Purged quant cache for {model_name} ({format_size(res['bytes_freed'])} freed).")

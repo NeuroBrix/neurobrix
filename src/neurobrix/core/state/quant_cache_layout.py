@@ -6,9 +6,9 @@ import hashlib
 import json
 import logging
 import os
-from pathlib import Path
 import shutil
-from typing import Callable, List, Any, Dict, Optional, Set, Tuple, Union
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
 from neurobrix.core.paths import engine_home
 
@@ -288,6 +288,7 @@ def _iter_matching_cache_dirs(
         try:
             payload = json.loads(idx_path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
+            # Fingerprints are named <model_name>_<component>_<hash>; models sharing an underscore prefix (A / A_B) share refusal scope.
             if cdir.name.startswith(model_prefix):
                 raise RuntimeError(f"ZERO FALLBACK: unreadable quant cache index at {idx_path}: {exc}") from exc
             continue
@@ -331,20 +332,25 @@ def inspect_quant_disk_cache(nbx_path: str) -> Dict[str, Any]:
     }
 
 
-def _purge_under_component_locks(extracted_root: Path, dirs: List[Path], dry_run: bool) -> int:
+def _purge_under_component_locks(
+    extracted_root: Path, dirs: List[Path], dry_run: bool,
+) -> Tuple[int, List[Dict[str, Any]]]:
     from contextlib import ExitStack
 
     bytes_freed = 0
+    entries: List[Dict[str, Any]] = []
     comp_root = extracted_root / "components"
     comp_names = sorted(p.name for p in comp_root.iterdir() if p.is_dir()) if comp_root.is_dir() else []
     with ExitStack() as stack:
         for cname in comp_names:
             stack.enter_context(exclusive_component_lock_nonblocking(str(extracted_root), cname))
         for cdir in dirs:
-            bytes_freed += _dir_size_bytes(cdir)
+            sz = _dir_size_bytes(cdir)
+            bytes_freed += sz
+            entries.append({"path": str(cdir), "bytes": sz})
             if not dry_run:
                 shutil.rmtree(cdir)
-    return bytes_freed
+    return bytes_freed, entries
 
 
 def purge_quant_caches(nbx_path: str, *, dry_run: bool = False) -> Dict[str, Any]:
@@ -366,9 +372,10 @@ def purge_quant_caches(nbx_path: str, *, dry_run: bool = False) -> Dict[str, Any
     for root, fname in ((q_root, "component_index.json"), (q_root / "triton", "manifest.json")):
         matched.extend(_iter_matching_cache_dirs(root, fname, targets, model_prefix))
     dirs = [d for d, _ in matched]
-    bytes_freed = _purge_under_component_locks(extracted_root, dirs, dry_run) if dirs else 0
+    bytes_freed, entries = _purge_under_component_locks(extracted_root, dirs, dry_run) if dirs else (0, [])
     return {
         "removed_dirs": [str(d) for d in dirs],
+        "removed_entries": entries,
         "bytes_freed": bytes_freed,
         "modes": sorted({m for _, m in matched}),
     }
