@@ -44,11 +44,16 @@ def rms_norm_fp32(x: torch.Tensor, weight: torch.Tensor, eps: float = 1e-6) -> t
     is a dtype-protection decision, owned by the engine. This consolidates three
     formerly byte-duplicated copies (the compiled reassembled ``custom::rms_norm``
     op, the sequential dispatcher, and the VibeVoice stage handler) into one
-    source — an R30 divergence-by-copy risk removed. Currently an unconditional
-    fp32 upcast (numerically safe on all hardware); a hardware-aware variant
-    (skip the upcast on bf16, whose exponent range equals fp32's) is a future
-    refinement, not a behaviour change here.
+    source — an R30 divergence-by-copy risk removed.
+
+    Same-dtype inputs delegate to native ``torch.nn.functional.rms_norm``
+    (restricted to contiguous tensors for ``fp32`` so non-contiguous ``fp32``
+    inputs avoid an extra contiguity copy); mixed-dtype or non-contiguous
+    ``fp32`` inputs use the explicit ``fp32``-upcast fallback with in-place
+    weight multiply.
     """
+    if x.dtype == weight.dtype and (x.dtype != torch.float32 or x.is_contiguous()):
+        return torch.nn.functional.rms_norm(x, (x.shape[-1],), weight, eps)
     x_fp32 = x.to(torch.float32)
     variance = x_fp32.pow(2).mean(-1, keepdim=True)
     x_normed = x_fp32 * torch.rsqrt(variance + eps)
