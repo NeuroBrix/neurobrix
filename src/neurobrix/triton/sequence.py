@@ -32,6 +32,7 @@ from neurobrix.triton.prism.memory_budget import DEFERRED_DRAIN_COUNT, deferred_
 from .symbols import SymbolResolver, impossible_extent_context
 from .dtype import TritonDtypeEngine
 from . import replay as _replay
+from neurobrix.triton.core.runtime.runtime_quant import wrap_compiled_op
 import logging
 _log = logging.getLogger(__name__)
 
@@ -385,10 +386,7 @@ class TritonSequence(SequenceSteps):
 
         # Weight tensor IDs that need .t() at bind time (from
         # _eliminate_weight_transpose_ops pass).
-        self._pretranspose_weights: set = set()
-        self.use_quantized_weights: bool = False
-
-        # Cache for get_op_blocks — lazy populated on first call, safe
+        self._pretranspose_weights, self.use_quantized_weights = set(), False  # Cache for get_op_blocks below — lazy populated on first call, safe
         # because the compiled op list is immutable after compile().
         self._op_blocks_cache: Optional[Dict[int, Dict[str, Any]]] = None
 
@@ -1828,11 +1826,7 @@ class TritonSequence(SequenceSteps):
             from neurobrix.kernels.classification import canonical_aten
             bare_name = op_type.split("::")[-1] if "::" in op_type else op_type
             bare_name = canonical_aten(bare_name)
-            func = self._dtype_engine.wrap_op(bare_name, func, op_uid=op_uid,
-                                              op_record=op_data)
-            if self.use_quantized_weights and bare_name in ("mm", "addmm", "matmul", "linear"):
-                from neurobrix.triton.core.runtime.runtime_quant import resolve_triton_quantized_linear_op
-                func = resolve_triton_quantized_linear_op(bare_name, func)
+            func = wrap_compiled_op(self._dtype_engine, self.use_quantized_weights, bare_name, func, op_uid, op_data)
 
         # The graph's recorded K layout for attention ops travels with the
         # call rather than being re-derived from shapes: at seq_len ==
@@ -2262,8 +2256,7 @@ class TritonSequence(SequenceSteps):
         views = self._arena.views
         held = views.get(tid)
         if held is None or held[0] is not tensor:
-            t_view = tensor.with_pretransposed(True) if hasattr(tensor, "with_pretransposed") else tensor.t()
-            held = views[tid] = (tensor, t_view)
+            held = views[tid] = (tensor, tensor.with_pretransposed(True) if hasattr(tensor, "with_pretransposed") else tensor.t())
         return held[1]
 
     def recompute_op_devices_for_slots(self, modified_slots: List[int]) -> None:

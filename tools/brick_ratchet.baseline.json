@@ -711,8 +711,8 @@
     3
    ],
    "src/neurobrix/triton/flow/autoregressive.py::TritonAutoregressiveHandler.execute": [
-    107,
-    4
+    70,
+    2
    ],
    "src/neurobrix/triton/flow/dual_ar.py::TritonDualAREngine._try_chunked_forward": [
     72,
@@ -1100,7 +1100,7 @@
    ]
   },
   "modules": {
-   "src/neurobrix/core/runtime/graph_executor.py": 1967,
+   "src/neurobrix/core/runtime/graph_executor.py": 1966,
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2481,
    "src/neurobrix/pytorch/prism/autodetect.py": 1765,
    "src/neurobrix/pytorch/prism/solver.py": 5904,

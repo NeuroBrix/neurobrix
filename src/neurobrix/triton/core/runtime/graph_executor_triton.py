@@ -225,10 +225,10 @@ def _load_weights_triton(self, nbx_path, component, shard_map, only=None):
     if only is None:
         # what the component holds from its load to its release, said by the release line (`_cuda_peak_since_load`)
         self._held_window = (device_idx, _nbx_memory.open_window(device_idx))
+    _qw_mode = str(getattr(self, "quantize_weights", "none") or "none").strip().lower()
     _krsc = self._krsc_loader_keys(_only) if only is None else None
-    loaded = (held_component_weights(self.host_held, nbx_path, component, device_idx, compute_dtype, _only, _krsc)
-              if self.host_held is not None and only is None else load_component_weights(
-                  nbx_path, component, device_idx, compute_dtype, shard_map=shard_map, only=_only, krsc=_krsc))
+    from neurobrix.triton.core.runtime.runtime_quant import load_triton_component_or_quant
+    loaded = held_component_weights(self.host_held, nbx_path, component, device_idx, compute_dtype, _only, _krsc) if (self.host_held is not None and only is None) else load_triton_component_or_quant(_qw_mode, getattr(self, "_dag", None), getattr(self, "model_name", ""), self._consumed_in_loader_space, nbx_path, component, device_idx, compute_dtype, shard_map, _only if only is None else None, _krsc, load_component_weights, join_weights) if only is None else load_component_weights(nbx_path, component, device_idx, compute_dtype, shard_map=shard_map, only=_only, krsc=_krsc)
     if only is None and self.host_held is None:
         # the loader measures itself (S2): the bytes it landed and the time, written into a generated profile
         _nbx_device.synchronize()
@@ -267,17 +267,9 @@ def _load_weights_triton(self, nbx_path, component, shard_map, only=None):
         _log.debug(f"   [Triton] '{component}': {n_q} encoded weights "
                    f"assembled (int4-g128-asym)")
 
-    _qw_mode = str(getattr(self, "quantize_weights", "none") or "none").strip().lower()
-    if _qw_mode != "none":
+    if only is not None and _qw_mode != "none":
         from neurobrix.triton.core.runtime.runtime_quant import quantize_loaded_linear_weights_triton
-        self._weights, _n_rq, _rq_s = quantize_loaded_linear_weights_triton(
-            self._weights,
-            getattr(self, "_dag", None),
-            _qw_mode,
-            device=str(self.device),
-            model_name=str(getattr(self, "model_name", "") or ""),
-            component=str(component),
-        )
+        self._weights, _, _ = quantize_loaded_linear_weights_triton(self._weights, getattr(self, "_dag", None), _qw_mode, device=str(self.device), model_name=str(getattr(self, "model_name", "") or ""), component=str(component))
 
     # Load → forward boundary: return the load phase's temporaries
     # (per-tensor staging, dtype casts, the int4 assembly) from the

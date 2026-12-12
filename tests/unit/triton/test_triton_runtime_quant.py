@@ -88,3 +88,69 @@ def test_triton_runtime_quant_nbxq1_cache_roundtrip_and_op_dispatch(tmp_path, ca
     out_q = lin_op(x_t, q2[w_key], None)
     assert tuple(int(d) for d in out_q.shape) == (4, 16)
     assert lin_op(x_t, w_t, None) == "FALLBACK"
+
+
+def test_load_or_quantize_triton_linear_weights_cpu_staged_and_warm_skip(tmp_path, monkeypatch):
+    import numpy as np
+    from nbxtensor import DType, Tensor
+    from neurobrix.triton.core.runtime.runtime_quant import load_or_quantize_triton_linear_weights
+    import neurobrix.nbx.weight_presence as wp_mod
+
+    comp_dir = tmp_path / "model"
+    (comp_dir / "components" / "model").mkdir(parents=True)
+    monkeypatch.setattr(
+        wp_mod,
+        "read_weights_index",
+        lambda component, cdir: {
+            "layers.0.q.weight": {"shape": [16, 64], "dtype": "float16"},
+            "layers.0.bias": {"shape": [16], "dtype": "float16"},
+        },
+    )
+
+    calls = []
+
+    def _fake_load(_nbx_path, _component, _device_idx, _compute_dtype, shard_map=None, only=None, **_kwargs):
+        calls.append((shard_map, set(only or ())))
+        rng = np.random.default_rng(5)
+        out = {}
+        if "layers.0.q.weight" in (only or ()):
+            out["layers.0.q.weight"] = Tensor.from_numpy(rng.normal(0.0, 0.2, (16, 64)).astype(np.float16), device="cpu")
+        if "layers.0.bias" in (only or ()):
+            out["layers.0.bias"] = Tensor.from_numpy(np.zeros((16,), dtype=np.float16), device="cpu")
+        return out
+
+    qcache = tmp_path / "qcache"
+    res1, n1, _ = load_or_quantize_triton_linear_weights(
+        str(comp_dir),
+        "model",
+        0,
+        DType.float16,
+        {"layers.0.q.weight", "layers.0.bias"},
+        "int8",
+        model_name="tiny",
+        cache_dir=qcache,
+        load_fn=_fake_load,
+    )
+    assert n1 == 1
+    assert calls[0][0] == {"__all__": "cpu"}
+    assert "layers.0.q.weight" in res1 and "layers.0.bias" in res1
+
+    # Warm hit: must NOT reload dense FP16 linear weight!
+    calls.clear()
+    import neurobrix.triton.core.runtime.runtime_quant as rq_mod
+    orig_load_qw = rq_mod.load_quantized_weight
+    monkeypatch.setattr(rq_mod, "load_quantized_weight", lambda p, device="cpu": orig_load_qw(p, device="cpu"))
+    res2, n2, qt2 = load_or_quantize_triton_linear_weights(
+        str(comp_dir),
+        "model",
+        0,
+        DType.float16,
+        {"layers.0.q.weight", "layers.0.bias"},
+        "int8",
+        model_name="tiny",
+        cache_dir=qcache,
+        load_fn=_fake_load,
+    )
+    assert n2 == 1 and qt2 == 0.0
+    assert len(calls) == 1
+    assert calls[0][1] == {"layers.0.bias"}
