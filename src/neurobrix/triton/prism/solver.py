@@ -9086,7 +9086,7 @@ class PrismSolver:
                 # design-rejected (the Plan dataclass), so the graph is normalized HERE instead
                 # and both sides then speak about the same ops.
                 from neurobrix.core.optim.passes.normalize import graph_fingerprint
-                from neurobrix.triton.core.optim.passes.normalize import normalize_for_branch
+                from neurobrix.triton.core.optim.passes.normalize import normalize_for_container
                 # The family lives in the MANIFEST, not the topology — checked, because reading
                 # the wrong file returned "" and silently skipped the MoE fusion, which is the
                 # single largest rewrite (11 722 ops -> 2 678 on DeepSeek) and therefore the one
@@ -9113,11 +9113,9 @@ class PrismSolver:
                 if _moe is not None:
                     moe_declared[comp_name] = _moe
                 if comp_name not in _normalized:
-                    # a declared MoE is cut from the graph the weight sizing fused (`_fused_as_declared`, the same
-                    # declared fusion normalize_for_branch would apply): only the branch's rewrites are left
                     _normalized[comp_name] = (
-                        normalize_for_branch(graph, getattr(self, "_mode", "compiled"), _family) if _moe is None
-                        else normalize_for_branch(self._fused_as_declared(graph, _moe), getattr(self, "_mode", "compiled")))
+                        normalize_for_container(graph, getattr(self, "_mode", "compiled"), _family, container, comp_name) if _moe is None
+                        else normalize_for_container(self._fused_as_declared(graph, _moe), getattr(self, "_mode", "compiled"), "", container, comp_name))
                 graph = _normalized[comp_name]
                 # A piece borrows the non-block weights the base holds (reserved above), so it is
                 # sized over its block weights: a non-block weight counts 0 here, not its bytes a

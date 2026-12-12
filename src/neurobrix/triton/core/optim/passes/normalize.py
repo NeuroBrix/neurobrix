@@ -61,11 +61,11 @@ perform must not be performed here either, or the two disagree in the other dire
 """
 from __future__ import annotations
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Set
 from neurobrix.core.optim.passes.normalize import sequence_rewrites_graph, graph_copy  # this file's pure names: one object, shared state
 
 
-def _triton_pure_passes():
+def _triton_pure_passes(fp32_op_uids=None):
     """The triton branch's graph-pure rewrites, in the order `sequence.py` applies them.
 
     Imported lazily: `normalize.py` is shared across branches (`pytorch/prism` plans for PyTorch
@@ -79,17 +79,18 @@ def _triton_pure_passes():
         ("dead_causal_mask", _TS._eliminate_dead_causal_mask_ops, None),
         # Phase -0.3 — silu + mul -> custom::swiglu_fused. THIS is the one that takes the
         # boundaries in every case measured so far.
-        ("swiglu", _TS._fuse_swiglu_ops, "NBX_DISABLE_SWIGLU_FUSION"),
+        ("swiglu", lambda _s, t, o, e: _TS._fuse_swiglu_ops(_s, t, o, e, fp32_op_uids), "NBX_DISABLE_SWIGLU_FUSION"),
         # Phase -0.2 — the rotate_half chain -> custom::rope_fused.
-        ("geglu", lambda _s, t, o, e: fuse_geglu_ops(t, o, e), "NBX_DISABLE_GEGLU_FUSION"),
-        ("elide_norm_casts", lambda _s, t, o, e: elide_norm_casts(t, o, e), "NBX_DISABLE_RESIDUAL_RMSNORM_FUSION"),
-        ("residual_rms_norm", lambda _s, t, o, e: fuse_residual_rms_norm_ops(t, o, e), "NBX_DISABLE_RESIDUAL_RMSNORM_FUSION"),
+        ("geglu", lambda _s, t, o, e: fuse_geglu_ops(t, o, e, fp32_op_uids), "NBX_DISABLE_GEGLU_FUSION"),
+        ("elide_norm_casts", lambda _s, t, o, e: elide_norm_casts(t, o, e, fp32_op_uids), "NBX_DISABLE_RESIDUAL_RMSNORM_FUSION"),
+        ("residual_rms_norm", lambda _s, t, o, e: fuse_residual_rms_norm_ops(t, o, e, fp32_op_uids), "NBX_DISABLE_RESIDUAL_RMSNORM_FUSION"),
         ("rope", _TS._fuse_rope_ops, "NBX_DISABLE_ROPE_FUSION"),
     ]
 
 
 def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
-                         declared_moe: Optional[bool] = None) -> Dict[str, Any]:
+                         declared_moe: Optional[bool] = None,
+                         fp32_op_uids: Optional[Set[str]] = None) -> Dict[str, Any]:
     """A COPY of `graph` rewritten the way `mode`'s sequence will rewrite it.
 
     Never mutates the caller's graph: the container's graph is read by other components and
@@ -146,7 +147,7 @@ def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
     if not isinstance(tensors, dict) or not isinstance(ops, dict) or not isinstance(order, list):
         return out                      # not a shape we can normalize; the caller plans as before
 
-    for name, fn, gate in _triton_pure_passes():
+    for name, fn, gate in _triton_pure_passes(fp32_op_uids=fp32_op_uids):
         if gate and os.environ.get(gate) == "1":
             continue                    # the run will not do it, so neither does the plan
         try:
@@ -161,3 +162,20 @@ def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
             ) from exc
     out["execution_order"] = order
     return out
+
+
+def normalize_for_container(
+    graph: Dict[str, Any],
+    mode: str,
+    family: str,
+    container: Any,
+    component_name: str,
+) -> Dict[str, Any]:
+    """Normalize `graph` for `mode` using `plan_time_contract` fp32 islands when available."""
+    fp32_uids = None
+    cache_path = getattr(container, "cache_path", None)
+    if cache_path:
+        from neurobrix.triton.prism.runtime_widths import plan_time_contract
+
+        fp32_uids = plan_time_contract(cache_path, component_name, graph, "float16").fp32_op_uids
+    return normalize_for_branch(graph, mode, family, fp32_op_uids=fp32_uids)

@@ -199,7 +199,8 @@ class LayerStreamingStrategy(TritonStrategy):
                 f"layer_streaming: '{component_name}' has no graph to cut")
         dag = normalize_for_branch(dag, base.mode, base.family,
                                    declared_moe=(getattr(self.context, "layer_moe", None) or {})
-                                   .get(component_name))
+                                   .get(component_name),
+                                   fp32_op_uids=getattr(getattr(base, "_dtype_engine", None), "fp32_op_uids", None))
         planned = (getattr(self.context, "layer_graphs", None) or {}).get(component_name)
         here = graph_fingerprint(dag)
         if planned is None:

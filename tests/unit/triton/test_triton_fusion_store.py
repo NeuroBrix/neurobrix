@@ -199,3 +199,84 @@ def test_fuse_residual_rms_norm_elides_intervening_fp32_to_copy(caplog):
     assert order == ["custom.residual_rms_norm_fused::0"]
     assert "cast0" not in ops and "rms0" not in ops and "add0" not in ops
     assert "[FusionStore] triton: swiglu=0 geglu=0 residual_rms_norm=1 elided_norm_casts=1" in caplog.text
+
+def test_all_fusion_store_passes_respect_fp32_pins_on_every_removed_op():
+    from neurobrix.triton.fusion_store import elide_norm_casts
+
+    # 1. SwiGLU: silu pinned vs mul pinned
+    sw_tensors = {"g": {"shape": [2, 8], "dtype": "float16"}, "u": {"shape": [2, 8], "dtype": "float16"}}
+    for pin in ("silu0", "mul0"):
+        ops = {
+            "silu0": {"op_uid": "silu0", "op_type": "aten::silu", "input_tensor_ids": ["g"], "output_tensor_ids": ["s_out"]},
+            "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["s_out", "u"], "output_tensor_ids": ["out"]},
+        }
+        order = ["silu0", "mul0"]
+        assert fuse_swiglu_ops(sw_tensors, ops, order, fp32_op_uids={pin}) == 0
+        assert order == ["silu0", "mul0"]
+
+    # 2. GeGLU: gelu pinned vs mul pinned
+    for pin in ("gelu0", "mul0"):
+        ops = {
+            "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"], "attributes": {"kwargs": {}}},
+            "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["g_out", "u"], "output_tensor_ids": ["out"]},
+        }
+        order = ["gelu0", "mul0"]
+        assert fuse_geglu_ops(sw_tensors, ops, order, fp32_op_uids={pin}) == 0
+        assert order == ["gelu0", "mul0"]
+
+    # 3. elide_norm_casts: cast pinned vs rms_norm consumer pinned
+    c_tensors = {"sum0": {"shape": [2, 16], "dtype": "float16"}, "w": {"shape": [16], "dtype": "float16"}}
+    for pin in ("cast0", "rms0"):
+        ops = {
+            "cast0": {"op_uid": "cast0", "op_type": "aten::_to_copy", "input_tensor_ids": ["sum0"], "output_tensor_ids": ["sum_f32"], "attributes": {"kwargs": {"dtype": {"type": "scalar", "value": "torch.float32"}}}},
+            "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum_f32", "w"], "output_tensor_ids": ["norm0"]},
+        }
+        order = ["cast0", "rms0"]
+        assert elide_norm_casts(c_tensors, ops, order, fp32_op_uids={pin}) == 0
+        assert order == ["cast0", "rms0"]
+
+    # 4. residual_rms_norm: add pinned vs rms_norm pinned
+    r_tensors = {"x": {"shape": [2, 16], "dtype": "float16"}, "r": {"shape": [2, 16], "dtype": "float16"}, "w": {"shape": [16], "dtype": "float16"}}
+    for pin in ("add0", "rms0"):
+        ops = {
+            "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"]},
+            "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum0", "w"], "output_tensor_ids": ["norm0"]},
+        }
+        order = ["add0", "rms0"]
+        assert fuse_residual_rms_norm_ops(r_tensors, ops, order, fp32_op_uids={pin}) == 0
+        assert order == ["add0", "rms0"]
+
+
+def test_normalize_for_branch_matches_compiled_fusion_with_fp32_island():
+    from neurobrix.triton.core.optim.passes.normalize import normalize_for_branch
+
+    graph = {
+        "tensors": {
+            "x": {"shape": [2, 16], "dtype": "float16"},
+            "r": {"shape": [2, 16], "dtype": "float16"},
+            "w": {"shape": [16], "dtype": "float16"},
+            "sum0": {"shape": [2, 16], "dtype": "float16"},
+            "norm0": {"shape": [2, 16], "dtype": "float16"},
+            "g": {"shape": [2, 8], "dtype": "float16"},
+            "u": {"shape": [2, 8], "dtype": "float16"},
+            "g_out": {"shape": [2, 8], "dtype": "float16"},
+            "out": {"shape": [2, 8], "dtype": "float16"},
+        },
+        "ops": {
+            "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"]},
+            "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum0", "w"], "output_tensor_ids": ["norm0"]},
+            "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"], "attributes": {"kwargs": {}}},
+            "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["g_out", "u"], "output_tensor_ids": ["out"]},
+        },
+        "execution_order": ["add0", "rms0", "gelu0", "mul0"],
+    }
+    pins = {"add0"}
+    planned = normalize_for_branch(graph, "triton", fp32_op_uids=pins)
+
+    import copy
+    run_g = copy.deepcopy(graph)
+    fuse_swiglu_ops(run_g["tensors"], run_g["ops"], run_g["execution_order"], fp32_op_uids=pins)
+    apply_fusion_store_passes(run_g["tensors"], run_g["ops"], run_g["execution_order"], fp32_op_uids=pins)
+
+    assert planned["execution_order"] == run_g["execution_order"] == ["add0", "rms0", "custom.geglu_fused::0"]
+    assert set(planned["ops"].keys()) == set(run_g["ops"].keys())

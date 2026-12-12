@@ -526,7 +526,7 @@ class TritonSequence(SequenceSteps):
         # numerical divergence (custom::swiglu_fused fp32-intermediate vs the
         # unfused silu→fp16-store→mul chain the op-by-op path runs).
         if os.environ.get("NBX_DISABLE_SWIGLU_FUSION") != "1":
-            self._fuse_swiglu_ops(tensors, ops_by_uid, exec_order)
+            self._fuse_swiglu_ops(tensors, ops_by_uid, exec_order, self._dtype_engine.fp32_op_uids)
         from .fusion_store import apply_fusion_store_passes
         apply_fusion_store_passes(tensors, ops_by_uid, exec_order, self._dtype_engine.fp32_op_uids)
 
@@ -1195,11 +1195,11 @@ class TritonSequence(SequenceSteps):
         self,
         tensors: Dict[str, Any],
         ops_metadata: Dict[str, Any],
-        execution_order: List[str],
+        execution_order: List[str], fp32_op_uids: Optional[Any] = None,
     ) -> int:
         """Fuse aten::silu + aten::mul into custom::swiglu_fused."""
         from .fusion_store import fuse_swiglu_ops
-        return fuse_swiglu_ops(tensors, ops_metadata, execution_order)
+        return fuse_swiglu_ops(tensors, ops_metadata, execution_order, fp32_op_uids)
 
     def _lower_fusion_vertical(
         self,

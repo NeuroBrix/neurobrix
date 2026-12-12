@@ -144,9 +144,10 @@ def _try_elide_one_norm_cast(
     execution_order: List[str],
     consumers: Dict[str, List[str]],
     order_pos: Dict[str, int],
+    fp32_set: Set[str],
 ) -> bool:
     op_data = ops_metadata.get(uid)
-    if op_data is None or not _is_pure_fp32_cast(op_data):
+    if op_data is None or uid in fp32_set or not _is_pure_fp32_cast(op_data):
         return False
     src_tid = op_data["input_tensor_ids"][0]
     out_tid = op_data["output_tensor_ids"][0]
@@ -158,7 +159,7 @@ def _try_elide_one_norm_cast(
     c_op = ops_metadata.get(c_uid)
     if c_pos is None or c_pos <= pos or c_op is None:
         return False
-    if c_op.get("op_type") != "custom::rms_norm":
+    if c_op.get("op_type") != "custom::rms_norm" or c_uid in fp32_set:
         return False
     if _has_intervening_mutation(execution_order, ops_metadata, pos, c_pos):
         return False
@@ -178,12 +179,17 @@ def elide_norm_casts(
     _tensors: Dict[str, Any],
     ops_metadata: Dict[str, Any],
     execution_order: List[str],
+    fp32_op_uids: Set[str] | None = None,
 ) -> int:
-    """Elide single-consumer fp32 `aten::_to_copy` casts feeding `custom::rms_norm`."""
+    """Elide single-consumer fp32 `aten::_to_copy` casts feeding `custom::rms_norm`.
+
+    Safe because `nbxtensor` `rms_norm` and `fused_residual_rms_norm` accumulate variance in fp32 internally.
+    """
     _, consumers, order_pos = _build_io_index(ops_metadata, execution_order)
+    fp32_set = set(fp32_op_uids or ())
     to_drop: Set[str] = set()
     for pos, uid in enumerate(list(execution_order)):
-        if _try_elide_one_norm_cast(pos, uid, ops_metadata, execution_order, consumers, order_pos):
+        if _try_elide_one_norm_cast(pos, uid, ops_metadata, execution_order, consumers, order_pos, fp32_set):
             to_drop.add(uid)
     _rewrite_execution_order(ops_metadata, execution_order, to_drop, {})
     return len(to_drop)
@@ -259,17 +265,23 @@ def fuse_swiglu_ops(
     tensors: Dict[str, Any],
     ops_metadata: Dict[str, Any],
     execution_order: List[str],
+    fp32_op_uids: Set[str] | None = None,
 ) -> int:
     """Fuse `aten::silu(gate) * up` pairs into `custom::swiglu_fused`."""
     _, consumers, _ = _build_io_index(ops_metadata, execution_order)
+    fp32_set = set(fp32_op_uids or ())
     to_drop: Set[str] = set()
     replacements: Dict[str, Tuple[str, Dict[str, Any]]] = {}
     fuse_idx = 0
     for silu_uid in list(execution_order):
+        if silu_uid in fp32_set:
+            continue
         matched = _match_glu_pair(silu_uid, "aten::silu", ops_metadata, consumers)
         if matched is None:
             continue
         mul_uid, mul_op, gate_tid, up_tid, out_tid = matched
+        if mul_uid in fp32_set:
+            continue
         new_uid = f"custom.swiglu_fused::{fuse_idx}"
         fuse_idx += 1
         fused_op = _build_glu_op(
@@ -285,17 +297,23 @@ def fuse_geglu_ops(
     tensors: Dict[str, Any],
     ops_metadata: Dict[str, Any],
     execution_order: List[str],
+    fp32_op_uids: Set[str] | None = None,
 ) -> int:
     """Fuse `aten::gelu(gate) * up` pairs into `custom::geglu_fused`."""
     _, consumers, _ = _build_io_index(ops_metadata, execution_order)
+    fp32_set = set(fp32_op_uids or ())
     to_drop: Set[str] = set()
     replacements: Dict[str, Tuple[str, Dict[str, Any]]] = {}
     fuse_idx = 0
     for gelu_uid in list(execution_order):
+        if gelu_uid in fp32_set:
+            continue
         matched = _match_glu_pair(gelu_uid, "aten::gelu", ops_metadata, consumers)
         if matched is None:
             continue
         mul_uid, mul_op, gate_tid, up_tid, out_tid = matched
+        if mul_uid in fp32_set:
+            continue
         g_shape = tensors.get(gate_tid, {}).get("shape", [])
         u_shape = tensors.get(up_tid, {}).get("shape", [])
         if not g_shape or g_shape != u_shape:
@@ -396,7 +414,7 @@ def _match_residual_rms_pair(
     used_ops: Set[str],
 ) -> Tuple[str, Dict[str, Any]] | None:
     add_op = ops_metadata.get(add_uid)
-    if add_op is None or add_op.get("op_type") != "aten::add" or add_uid in used_ops:
+    if add_op is None or add_op.get("op_type") != "aten::add" or add_uid in used_ops or add_uid in fp32_op_uids:
         return None
     if not _add_alpha_is_one(add_op):
         return None
@@ -469,9 +487,9 @@ def apply_fusion_store_passes(
     elided_n = 0
     res_rms_n = 0
     if os.environ.get("NBX_DISABLE_GEGLU_FUSION") != "1":
-        geglu_n = fuse_geglu_ops(tensors, ops_metadata, execution_order)
+        geglu_n = fuse_geglu_ops(tensors, ops_metadata, execution_order, fp32_op_uids)
     if os.environ.get("NBX_DISABLE_RESIDUAL_RMSNORM_FUSION") != "1":
-        elided_n = elide_norm_casts(tensors, ops_metadata, execution_order)
+        elided_n = elide_norm_casts(tensors, ops_metadata, execution_order, fp32_op_uids)
         res_rms_n = fuse_residual_rms_norm_ops(tensors, ops_metadata, execution_order, fp32_op_uids)
     swiglu_n = sum(1 for uid in execution_order if uid.startswith("custom.swiglu_fused::"))
     if swiglu_n or geglu_n or res_rms_n or elided_n:
