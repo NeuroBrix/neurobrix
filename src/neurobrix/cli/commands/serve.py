@@ -375,9 +375,25 @@ def ensure_serving(
 
     action = "started"
     if daemon_running:
+        reasons = []
+        if current_model != model_name:
+            reasons.append(f"model {current_model or 'unknown'} -> {model_name}")
+        cur_qw = st.get("quantize_weights") or "none"
+        req_qw = kv_kwargs.get("quantize_weights") or "none"
+        if cur_qw != req_qw:
+            reasons.append(f"quantize_weights {cur_qw} -> {req_qw}")
+        cur_spec = st.get("speculative") or "none"
+        req_spec = kv_kwargs.get("speculative") or "none"
+        if cur_spec != req_spec:
+            reasons.append(f"speculative {cur_spec} -> {req_spec}")
+        if bool(st.get("drop_original_weights", False)) != bool(kv_kwargs.get("drop_original_weights", False)):
+            reasons.append("drop_original_weights changed")
+        if st.get("mode") != resolved_mode:
+            reasons.append(f"mode {st.get('mode')} -> {resolved_mode}")
+        reason_str = ", ".join(reasons) or "configuration changed"
         log.info(
             f"[Serve] Auto-swapping daemon from {current_model or 'unknown'} to {model_name} "
-            f"(unloading VRAM cleanly)..."
+            f"({reason_str}; unloading VRAM cleanly)..."
         )
         if not stop_daemon(quiet=True):
             raise RuntimeError(

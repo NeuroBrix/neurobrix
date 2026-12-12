@@ -64,7 +64,10 @@ def _has_valid_dropped_quant_cache(cache_path: Path, component: str, index_path:
         return False
     if any(not cache_key_path(cdir, fp, k, mode).is_file() for k in q_keys):
         return False
-    widx = json.loads(index_path.read_text(encoding="utf-8"))
+    try:
+        widx = json.loads(index_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
     declared = widx.get("weight_map") or widx.get("tensors")
     if isinstance(declared, dict) and not set(declared.keys()).issubset(set(q_keys) | set(n_keys)):
         return False
@@ -81,8 +84,13 @@ def missing_files(cache_path: Path, manifest: Dict[str, Any]) -> List[str]:
             missing.append(f"components/{name}/graph.json")
         index = comp / "weights_index.json"
         if index.is_file() and not _has_valid_dropped_quant_cache(root, name, index):
-            missing += [f"components/{name}/weights/{s}" for s in _shards(index)
-                        if s and not (comp / "weights" / s).is_file()]
+            try:
+                shards = _shards(index)
+            except (OSError, ValueError):
+                missing.append(f"components/{name}/weights_index.json")
+            else:
+                missing += [f"components/{name}/weights/{s}" for s in shards
+                            if s and not (comp / "weights" / s).is_file()]
     for module in (manifest.get("modules") or {}).values():
         config = (module or {}).get("config") if isinstance(module, dict) else None
         if config and not (root / config).is_file():

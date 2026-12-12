@@ -507,8 +507,9 @@ def test_serving_foreground_command_and_sequential_refusal():
         eng._build_serving_executor(lambda *a, **k: SimpleNamespace(speculative="none", quantize_weights="none"))
 
 
-def test_serve_reuse_uses_real_get_status_output():
+def test_serve_reuse_uses_real_get_status_output(monkeypatch):
     """_can_reuse_daemon compares speculative, quantize_weights, and drop_original_weights from real get_status()."""
+    import neurobrix.serving.engine as _eng_mod
     from neurobrix.cli.commands.serve import _can_reuse_daemon
     from neurobrix.serving.engine import InferenceEngine
 
@@ -517,7 +518,7 @@ def test_serve_reuse_uses_real_get_status_output():
     eng.hardware_id = "v100-16g"
     eng._family = "llm"
     eng._is_loaded = True
-    eng._device = "cuda:0"
+    eng._device = "cpu"
     eng._kv_opts = {}
     eng.mode = "compiled"
     eng.max_context = 2048
@@ -526,17 +527,12 @@ def test_serve_reuse_uses_real_get_status_output():
     eng._quantize_weights = "int8"
     eng._drop_original_weights = False
     eng._plan = None
+    eng._session = None
     eng.one_name = lambda: eng.model_name
     eng.get_loaded_components = lambda: {}
 
-    # Monkeypatch daemon_identity in serving.engine to avoid filesystem probe
-    import neurobrix.serving.engine as _eng_mod
-    orig_di = _eng_mod.daemon_identity
-    _eng_mod.daemon_identity = lambda: {}
-    try:
-        st = eng.get_status()
-    finally:
-        _eng_mod.daemon_identity = orig_di
+    monkeypatch.setattr(_eng_mod, "daemon_identity", lambda: {})
+    st = eng.get_status()
 
     assert st["quantize_weights"] == "int8"
     assert st["drop_original_weights"] is False
@@ -607,3 +603,24 @@ def test_check_then_lock_race_refuses_inside_shared_lock(tmp_path, monkeypatch):
 
     with pytest.raises(RuntimeError, match="ZERO FALLBACK: original weight shards.*dropped"):
         twl_mod.load_component_weights(str(container), "model", 0)
+
+
+def test_atomic_write_succeeds_when_dir_open_refused(tmp_path, monkeypatch):
+    """Non-POSIX hosts (Windows) refuse os.open on directories; _atomic_write_bytes must still succeed."""
+    import os
+    from neurobrix.pytorch.core.dtype.quant_cache import _atomic_write_bytes
+
+    real_open = os.open
+
+    def _no_dir_open(path, flags, *args, **kwargs):
+        if os.path.isdir(path):
+            raise PermissionError(13, "Windows refuses directory open", str(path))
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(os, "open", _no_dir_open)
+    target = tmp_path / "sample.nbxq1"
+    payload = b"NBXQ1_COMPLETE_PAYLOAD"
+    _atomic_write_bytes(target, payload)
+    assert target.read_bytes() == payload
+

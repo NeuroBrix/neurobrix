@@ -46,7 +46,10 @@ _CODE_TO_DTYPE = {v: k for k, v in _DTYPE_CODES.items()}
 
 
 def _fsync_dir(directory: Path) -> None:
-    """Flush directory entries to disk after atomic rename."""
+    """Flush directory entries to disk after atomic rename on POSIX hosts."""
+    # Windows refuses os.open() on directories (PermissionError 13) and NTFS journals renames.
+    if os.name != "posix":
+        return
     dfd = os.open(str(directory), os.O_RDONLY)
     try:
         os.fsync(dfd)

@@ -18,6 +18,8 @@ except ImportError:
 
 _log = logging.getLogger(__name__)
 
+VALID_RUNTIME_QUANT_MODES = ("int8",)
+
 
 def quant_cache_dir(fingerprint: str) -> Path:
     """Return persistent NBXQ1 cache directory under `engine_home() / cache / quant / <fingerprint>`."""
@@ -28,8 +30,8 @@ def quant_cache_dir(fingerprint: str) -> Path:
 def cache_key_path(cache_dir: Union[str, os.PathLike], fingerprint: str, tensor_name: str, mode: str = "int8") -> Path:
     """Return deterministic `.nbxq1` cache path for `(fingerprint, tensor_name, mode)`."""
     norm_mode = str(mode).strip().lower()
-    if norm_mode != "int8":
-        raise ValueError(f"ZERO FALLBACK: unsupported quant cache mode {mode!r}; expected (\x27int8\x27,)")
+    if norm_mode not in VALID_RUNTIME_QUANT_MODES:
+        raise ValueError(f"ZERO FALLBACK: unsupported quant cache mode {mode!r}; expected one of {', '.join(VALID_RUNTIME_QUANT_MODES)}")
     digest = hashlib.sha256(f"{fingerprint}|{tensor_name}|{norm_mode}".encode("utf-8")).hexdigest()[:24]
     return Path(cache_dir) / f"{digest}.nbxq1"
 
