@@ -336,3 +336,51 @@ def test_normalize_for_container_matches_compiled_for_fp16_and_non_fp16(tmp_path
         apply_fusion_store_passes(compiled["tensors"], compiled["ops"], compiled["execution_order"], fp32_op_uids=pins)
         assert planned["execution_order"] == compiled["execution_order"] == expected_order
         assert set(planned["ops"].keys()) == set(compiled["ops"].keys())
+
+
+
+def test_geglu_reserves_mul_and_blocks_intervening_mutation():
+    tensors = {
+        "g": {"shape": [2, 8], "dtype": "float16"},
+        "u": {"shape": [2, 8], "dtype": "float16"},
+        "ga": {"shape": [2, 8], "dtype": "float16"},
+        "gb": {"shape": [2, 8], "dtype": "float16"},
+        "out": {"shape": [2, 8], "dtype": "float16"},
+    }
+    ops = {
+        "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["ga"], "attributes": {"kwargs": {}}},
+        "gelu1": {"op_uid": "gelu1", "op_type": "aten::gelu", "input_tensor_ids": ["u"], "output_tensor_ids": ["gb"], "attributes": {"kwargs": {}}},
+        "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["ga", "gb"], "output_tensor_ids": ["out"]},
+    }
+    order = ["gelu0", "gelu1", "mul0"]
+    assert fuse_geglu_ops(tensors, ops, order) == 1
+    assert order == ["gelu1", "custom.geglu_fused::0"]
+    assert "gelu1" in ops and "gelu0" not in ops
+
+    # Intervening in-place mutation blocks fusion
+    ops_mut = {
+        "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["ga"], "attributes": {"kwargs": {}}},
+        "mut0": {"op_uid": "mut0", "op_type": "aten::add_", "input_tensor_ids": ["u", "g"], "output_tensor_ids": ["u"]},
+        "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["ga", "u"], "output_tensor_ids": ["out"]},
+    }
+    order_mut = ["gelu0", "mut0", "mul0"]
+    assert fuse_geglu_ops(tensors, ops_mut, order_mut) == 0
+    assert order_mut == ["gelu0", "mut0", "mul0"]
+
+
+def test_residual_rms_norm_preserves_explicit_zero_epsilon():
+    tensors = {"x": {"shape": [2, 16], "dtype": "float16"}, "r": {"shape": [2, 16], "dtype": "float16"}, "w": {"shape": [16], "dtype": "float16"}}
+    ops = {
+        "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"]},
+        "rms0": {
+            "op_uid": "rms0",
+            "op_type": "custom::rms_norm",
+            "input_tensor_ids": ["sum0", "w"],
+            "output_tensor_ids": ["norm0"],
+            "attributes": {"kwargs": {"epsilon": {"type": "scalar", "value": 0.0}}},
+        },
+    }
+    order = ["add0", "rms0"]
+    assert fuse_residual_rms_norm_ops(tensors, ops, order) == 1
+    fused = ops["custom.residual_rms_norm_fused::0"]
+    assert fused["attributes"]["kwargs"]["epsilon"]["value"] == 0.0

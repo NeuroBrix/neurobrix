@@ -261,6 +261,24 @@ def _build_glu_op(
     }
 
 
+def _glu_pair_eligible(
+    act_uid: str,
+    mul_uid: str,
+    order_pos: Dict[str, int],
+    execution_order: List[str],
+    ops_metadata: Dict[str, Any],
+    fp32_set: Set[str],
+    replacements: Dict[str, Tuple[str, Dict[str, Any]]],
+) -> bool:
+    if mul_uid in fp32_set or mul_uid in replacements:
+        return False
+    act_pos = order_pos.get(act_uid)
+    mul_pos = order_pos.get(mul_uid)
+    if act_pos is None or mul_pos is None or mul_pos <= act_pos:
+        return False
+    return not _has_intervening_mutation(execution_order, ops_metadata, act_pos, mul_pos)
+
+
 def fuse_swiglu_ops(
     tensors: Dict[str, Any],
     ops_metadata: Dict[str, Any],
@@ -268,7 +286,7 @@ def fuse_swiglu_ops(
     fp32_op_uids: Set[str] | None = None,
 ) -> int:
     """Fuse `aten::silu(gate) * up` pairs into `custom::swiglu_fused`."""
-    _, consumers, _ = _build_io_index(ops_metadata, execution_order)
+    _, consumers, order_pos = _build_io_index(ops_metadata, execution_order)
     fp32_set = set(fp32_op_uids or ())
     to_drop: Set[str] = set()
     replacements: Dict[str, Tuple[str, Dict[str, Any]]] = {}
@@ -280,7 +298,7 @@ def fuse_swiglu_ops(
         if matched is None:
             continue
         mul_uid, mul_op, gate_tid, up_tid, out_tid = matched
-        if mul_uid in fp32_set:
+        if not _glu_pair_eligible(silu_uid, mul_uid, order_pos, execution_order, ops_metadata, fp32_set, replacements):
             continue
         new_uid = f"custom.swiglu_fused::{fuse_idx}"
         fuse_idx += 1
@@ -300,7 +318,7 @@ def fuse_geglu_ops(
     fp32_op_uids: Set[str] | None = None,
 ) -> int:
     """Fuse `aten::gelu(gate) * up` pairs into `custom::geglu_fused`."""
-    _, consumers, _ = _build_io_index(ops_metadata, execution_order)
+    _, consumers, order_pos = _build_io_index(ops_metadata, execution_order)
     fp32_set = set(fp32_op_uids or ())
     to_drop: Set[str] = set()
     replacements: Dict[str, Tuple[str, Dict[str, Any]]] = {}
@@ -312,7 +330,7 @@ def fuse_geglu_ops(
         if matched is None:
             continue
         mul_uid, mul_op, gate_tid, up_tid, out_tid = matched
-        if mul_uid in fp32_set:
+        if not _glu_pair_eligible(gelu_uid, mul_uid, order_pos, execution_order, ops_metadata, fp32_set, replacements):
             continue
         g_shape = tensors.get(gate_tid, {}).get("shape", [])
         u_shape = tensors.get(up_tid, {}).get("shape", [])
@@ -373,7 +391,8 @@ def _build_residual_rms_op(
     rms_outs = rms_op["output_tensor_ids"]
     w_tid, norm_tid = rms_ins[1], rms_outs[0]
     x_dt = tensors.get(x_tid, {}).get("dtype")
-    eps = float(_extract_kw(rms_op, "epsilon", 1e-6) or 1e-6)
+    raw_eps = _extract_kw(rms_op, "epsilon", None)
+    eps = 1e-6 if raw_eps is None else float(raw_eps)
     return {
         "op_uid": "",
         "op_type": "custom::residual_rms_norm_fused",
