@@ -38,7 +38,7 @@ Output is a PNG at `input × scale`.
 
 ## Choosing a model
 
-- **Robust, every engine**: Real-ESRGAN — a pure CNN.
+- **Robust, every engine**: Real-ESRGAN - a pure CNN.
 - **Best fidelity on clean sources**: SwinIR classical.
 - **Highest quality (heavier)**: HAT-L.
 - **Real-world / degraded photos**: Swin2SR realworld or

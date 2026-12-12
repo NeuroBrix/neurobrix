@@ -1,4 +1,4 @@
-# The nbxtensor boundary — a library the engine imports, never the reverse
+# The nbxtensor boundary - a library the engine imports, never the reverse
 
 [nbxtensor](https://github.com/NeuroBrix/nbxtensor) is NeuroBrix's tensor library: the `NBXTensor`, its
 devices and memory, and every compute kernel of the Triton branch. It replaces torch on that branch. It is

@@ -1,4 +1,4 @@
-# NeuroBrix Individual Contributor Assignment Agreement — version 1.0
+# NeuroBrix Individual Contributor Assignment Agreement - version 1.0
 
 (referred to as "the NeuroBrix Contributor Assignment Agreement")
 

@@ -1,6 +1,6 @@
 # Single-Shot Inference
 
-Single-shot mode runs one inference request and exits. Useful for scripting and batch processing. The same command serves all 9 model families — image, video, LLM, VLM, multimodal, TTS, STT, audio_llm, and upscalers.
+Single-shot mode runs one inference request and exits. Useful for scripting and batch processing. The same command serves all 9 model families - image, video, LLM, VLM, multimodal, TTS, STT, audio_llm, and upscalers.
 
 ## Basic Usage
 
@@ -56,8 +56,8 @@ neurobrix run \
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--prompt` | required | Text prompt |
-| `--input-image` | — | First frame (switches to image-to-video) |
-| `--video` | — | Input video (switches to video-to-video) |
+| `--input-image` | - | First frame (switches to image-to-video) |
+| `--video` | - | Input video (switches to video-to-video) |
 | `--num-frames` | the container's value | Number of frames to generate |
 | `--fps` | the container's value | Output frame rate |
 | `--steps` | the container's value | Number of diffusion steps |
@@ -87,9 +87,9 @@ neurobrix run \
 | `--temperature` | model default | Sampling temperature (0 = greedy) |
 | `--top-k` / `--top-p` | model default | Top-k and nucleus sampling |
 | `--repetition-penalty` | model default | Repetition penalty (1.0 = none) |
-| `--system` | — | System prompt for chat-style models |
-| `--chat` / `--no-chat` | — | Force the chat template, or raw text completion |
-| `--turns FILE` | — | A JSON list of user messages played as one chat session |
+| `--system` | - | System prompt for chat-style models |
+| `--chat` / `--no-chat` | - | Force the chat template, or raw text completion |
+| `--turns FILE` | - | A JSON list of user messages played as one chat session |
 
 ## Advanced Options
 

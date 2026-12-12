@@ -2,7 +2,7 @@
 
 The NeuroBrix Hub hosts pre-built `.nbx` containers ready for inference.
 
-> **Important:** NeuroBrix is an inference engine — it does not create or own any model. All models are the work of their respective authors and subject to their original licenses. Users must review and accept each model's license before use.
+> **Important:** NeuroBrix is an inference engine - it does not create or own any model. All models are the work of their respective authors and subject to their original licenses. Users must review and accept each model's license before use.
 
 ## Browse Models
 

@@ -16,13 +16,13 @@ We invite hardware manufacturers to join our **Hardware Integration Program** to
 | **Planning from your facts** | Prism plans each model from the facts your hardware profile declares |
 | **Zero Porting Cost** | Model developers never need to write hardware-specific code |
 | **Growing Ecosystem** | Tap into NeuroBrix's expanding catalog of AI models across image, LLM, audio, and video |
-| **Enterprise Readiness** | NeuroBrix targets enterprise deployments — your hardware gets production-grade AI support |
+| **Enterprise Readiness** | NeuroBrix targets enterprise deployments - your hardware gets production-grade AI support |
 
 ---
 
 ## Integration Tiers
 
-### Tier 1 — Community Profile
+### Tier 1 - Community Profile
 
 **Cost:** Free
 **Effort:** Minimal
@@ -61,7 +61,7 @@ pcie_fallback:
 - Community-contributed Prism solver support
 - Execution on the PyTorch branch where PyTorch supports your device
 
-### Tier 2 — Verified Integration
+### Tier 2 - Verified Integration
 
 **Cost:** Free (joint engineering effort)
 **Effort:** Moderate
@@ -78,7 +78,7 @@ pcie_fallback:
 - Priority bug fixes for your platform
 - Listed as a verified partner on the NeuroBrix website
 
-### Tier 3 — Deep Integration
+### Tier 3 - Deep Integration
 
 **Cost:** Sponsorship or engineering partnership
 **Effort:** Significant
@@ -127,13 +127,13 @@ A card whose architecture has no profile is refused by name, and `--hardware` re
    - Your target integration tier
    - Your timeline and engineering resources available
 
-2. **Technical assessment** — Our team evaluates compatibility and defines the integration scope.
+2. **Technical assessment** - Our team evaluates compatibility and defines the integration scope.
 
-3. **Joint development** — We work together on profiles, solver strategies, and optimizations.
+3. **Joint development** - We work together on profiles, solver strategies, and optimizations.
 
-4. **Validation and benchmarking** — End-to-end testing across model families.
+4. **Validation and benchmarking** - End-to-end testing across model families.
 
-5. **Publication** — Results published on NeuroBrix Hub with your hardware as a verified platform.
+5. **Publication** - Results published on NeuroBrix Hub with your hardware as a verified platform.
 
 ---
 

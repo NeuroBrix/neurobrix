@@ -1,4 +1,4 @@
-# NBX Symbolic Shapes — Master Contract
+# NBX Symbolic Shapes - Master Contract
 
 ## TL;DR
 

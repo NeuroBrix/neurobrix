@@ -90,4 +90,4 @@ Prism keeps the plans that fit in memory. It ranks them by what they do with the
 
 ## Custom Profiles
 
-For a full guide on writing your own hardware profiles — including every YAML field, CPU features, GPU dtypes, interconnect configuration, and CPU-only setups — see [Writing Hardware Profiles](hardware-profiles.md).
+For a full guide on writing your own hardware profiles - including every YAML field, CPU features, GPU dtypes, interconnect configuration, and CPU-only setups - see [Writing Hardware Profiles](hardware-profiles.md).

@@ -30,20 +30,20 @@ neurobrix serve --model <name> [--hardware <profile>] [--timeout <seconds>] [--f
 
 | flag | meaning | default |
 |---|---|---|
-| `--model` | the model name (as `neurobrix list` shows it); required | — |
+| `--model` | the model name (as `neurobrix list` shows it); required | - |
 | `--hardware` | hardware profile ID | the machine's hardware profile: created once on the first launch on a machine that has none, read on every later launch |
 | `--timeout` | idle timeout in seconds (see [Lifecycle](#lifecycle)) | 1800 |
 | `--foreground` | serve in this process and block the terminal | off: the daemon goes to the background |
 | `--compiled` | PyTorch engine, fused graph | the default where PyTorch is installed |
-| `--sequential` | PyTorch engine, one operation at a time (debugging) | — |
+| `--sequential` | PyTorch engine, one operation at a time (debugging) | - |
 | `--triton` | NeuroBrix Triton engine | the default where PyTorch is not installed |
-| `--triton-sequential` | Triton engine, one operation at a time (debugging) | — |
+| `--triton-sequential` | Triton engine, one operation at a time (debugging) | - |
 | `--http` | also serve the [OpenAI-compatible HTTP API](#openai-compatible-http-api) on this daemon | off |
 | `--http-host` | address of the HTTP API (with `--http`); an address other than loopback needs `--api-key-file` | `serving.http_host` (`127.0.0.1`) |
 | `--http-port` | port of the HTTP API (with `--http`) | `serving.http_port` (8765) |
-| `--api-key-file` | a file holding the API key the HTTP API requires (`Authorization: Bearer`) | — |
-| `--ready-fd` | POSIX: an inherited pipe fd; the ready record (one JSON line) is written there once the daemon accepts, then the fd is closed | — |
-| `--ready-file` | a file the ready record is written to, whole, once the daemon accepts | — |
+| `--api-key-file` | a file holding the API key the HTTP API requires (`Authorization: Bearer`) | - |
+| `--ready-fd` | POSIX: an inherited pipe fd; the ready record (one JSON line) is written there once the daemon accepts, then the fd is closed | - |
+| `--ready-file` | a file the ready record is written to, whole, once the daemon accepts | - |
 
 At most one engine flag may be given; two or more are refused. When none is given, `serve` prints which engine it chose.
 Choosing an engine whose branch is not installed (the PyTorch engine without PyTorch, a Triton mode without Triton) is
@@ -55,8 +55,8 @@ Without `--foreground`, `serve` starts the daemon in the background, waits until
 accepts, then prints one of:
 
 ```
-Serving <model> (<family>, warm serving) — neurobrix chat to talk, neurobrix stop to end.
-Serving <model> (<family>, cold serving) — neurobrix chat to talk, neurobrix stop to end.
+Serving <model> (<family>, warm serving) - neurobrix chat to talk, neurobrix stop to end.
+Serving <model> (<family>, cold serving) - neurobrix chat to talk, neurobrix stop to end.
 Error: the daemon did not start: <error>
 ```
 
@@ -181,7 +181,7 @@ When the daemon loads, Prism solves the plan with `serve_mode=True`. Each plan c
   stay on the device between requests, with the executor's compiled state. This is **warm** serving.
 - **lazy**: weights are loaded when the flow needs them and released as it goes, as in a single `run`; the executor's
   setup still survives between requests, the weights do not. This is **cold** serving: every request pays the loading
-  again. The daemon's log says `Cold serving — weights reload per request, setup/context persists`.
+  again. The daemon's log says `Cold serving - weights reload per request, setup/context persists`.
 
 A lazy plan whose flow holds every one of its components loaded together during a request (a text decode: the
 language model and its head) releases nothing between requests that the next one would not load again, so it is
@@ -249,8 +249,8 @@ one UTF-8 JSON object of at most 64 MiB. Every request carries `protocol` (today
 the engine does not read is refused by name before anything runs. The full field lists are in
 [Methods](reference/wire-protocol.md#6-methods).
 
-**One inference at a time, on one thread.** Every engine call — the load, `generate`, `chat`, `complete`,
-`new_chat`, the unload — runs on one long-lived inference thread of the daemon, in arrival order, whichever door
+**One inference at a time, on one thread.** Every engine call - the load, `generate`, `chat`, `complete`,
+`new_chat`, the unload - runs on one long-lived inference thread of the daemon, in arrival order, whichever door
 (the socket or [the HTTP API](#openai-compatible-http-api)) and connection sent it: a work request that arrives while
 another runs waits (its state is `queued`). `status`, `cancel`, `template` and `shutdown` are answered while a
 generation runs, from any other connection.
@@ -342,7 +342,7 @@ Turn *n* therefore costs a prefill of its own new tokens, not of the conversatio
 attends over the cached keys read back as whole cache pages, the keys past the true end masked, so the bytes do not
 depend on where a turn ended. With a planned prefill chunk (`KVCachePlan.prefill_chunk`, chosen by Prism for a
 serving daemon) a turn served from the session gives the same bytes as the same turns prefilled together **with the
-same chunk boundaries**, on both engines — an equality between two reads cut at the same positions, which a
+same chunk boundaries**, on both engines - an equality between two reads cut at the same positions, which a
 continued turn and a whole re-read of its prompt do not share (the paragraph below). `complete` keeps one cache record for the agent path the same way: a fixed system prompt and tools contract
 are prefilled once.
 
@@ -377,7 +377,7 @@ For comparison, a single `run` caps the cache at that request's `max_tokens + pr
 The session's ceiling is stated when `serve` starts ("served context: up to N positions a session"): the plan's
 `session_reach` (the positions a serving session holds in the room the cache was sized from, within the declared
 window; its `max_cache_len` when the decoder declares no window) plus, past them, the positions the KV host tier's
-share of host memory holds — the oldest pages move there and decoding goes on, exactly. The budget of a request or a
+share of host memory holds - the oldest pages move there and decoding goes on, exactly. The budget of a request or a
 turn is counted on its real rendered prompt (the chat template's tokens). A turn whose rendered conversation plus its
 reply's room (the model family's `reply_room_tokens`, or the request's or the container's `max_tokens` when smaller)
 would pass it is **compacted first, and said**: the model writes its own summary of the oldest turns, which replaces
@@ -442,7 +442,7 @@ name. An endpoint the loaded family does not serve answers 409 `model_does_not_s
 | `POST /v1/images/generations` | a family with a prompt-only mode that writes an image (`image`, a multimodal family's `image` mode) | `data[].b64_json` (PNG); `size` = `WIDTHxHEIGHT`; `n` images, `seed`, `seed+1`, ...; extensions `steps`, `guidance_scale` |
 | `POST /v1/audio/speech` | a family with a prompt-only mode that writes audio (`tts`) | `input` spoken with `voice` as the speaker; the body is WAV |
 | `POST /v1/audio/transcriptions` | a family that answers an audio input with text (`stt`, `audio_llm`) | the uploaded `file` (multipart); `audio_llm` needs `prompt`, its instruction; `response_format` `json` or `text` |
-| `POST /v1/embeddings` | a family declaring an `embedding` output — none today | refused by name |
+| `POST /v1/embeddings` | a family declaring an `embedding` output - none today | refused by name |
 
 Every request names the loaded model in `model`; another name answers 404 `model_not_found`. The response header
 `X-NeuroBrix-Op-Id` carries the request's operation id (a client may choose it by sending the same header): the
@@ -456,11 +456,11 @@ Chat and completions read `max_tokens` / `max_completion_tokens`, `temperature`,
 `user`, and the engine's `top_k` and `repetition_penalty`. A forced call and a `json_schema` answer are enforced by the
 grammar engine, the `nbxgrammar` package `pip install neurobrix` installs (501 `constrained_decoding_not_installed` on a
 platform it has no wheel for). A parameter the engine does
-not honour is refused by name (400, `param` names it) — `stop`, `logprobs`, `n` > 1, `frequency_penalty` /
+not honour is refused by name (400, `param` names it) - `stop`, `logprobs`, `n` > 1, `frequency_penalty` /
 `presence_penalty` other than 0, `logit_bias`, `response_format` `json_object` (no schema to enforce). Their neutral
 values (`n: 1`, `stop: null`, ...) are
 accepted. A request that finds `serving.http_max_queued` others already waiting gets 429 `server_busy`. Among queued text-generation requests ahead of any lifecycle barrier (`load`, `unload`, `new_chat`), the inference worker prefers requests sharing the longest prompt/message prefix with the previous request, bounded by `max_skips=4` to prevent starvation. An engine
-failure — a device out of memory, a named refusal — answers 500 with its message, and the daemon serves on.
+failure - a device out of memory, a named refusal - answers 500 with its message, and the daemon serves on.
 
 Errors are always the OpenAI error object: `{"error": {"message", "type", "param", "code"}}`.
 
@@ -484,10 +484,10 @@ parse is kept in `content`, never dropped. When the template declares thinking m
 
 ### Streaming
 
-With `"stream": true` the answer is Server-Sent Events: `data: <chat.completion.chunk>` lines — the first with
+With `"stream": true` the answer is Server-Sent Events: `data: <chat.completion.chunk>` lines - the first with
 `delta.role`, then `delta.content` / `delta.reasoning_content` as the text becomes final, each tool call whole once
 its block closes (`delta.tool_calls[{index, id, type, function}]`), a last chunk with `finish_reason`, a usage chunk
-when `stream_options.include_usage` is set — then `data: [DONE]`. Text is held back only while the last token may
+when `stream_options.include_usage` is set - then `data: [DONE]`. Text is held back only while the last token may
 still change it or while it could be the start of a marker: a token or a few, never the turn.
 
 ### Examples

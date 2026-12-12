@@ -29,7 +29,7 @@ CUDA runtime library comes with nbxtensor; nothing else is needed.
 ## NVIDIA GPU (Linux / Windows), PyTorch engine
 
 Install NeuroBrix, then run `neurobrix setup --branch pytorch` (or `neurobrix setup` on Windows)
-— it detects your OS, GPU, and driver and installs the matching PyTorch build automatically:
+: it detects your OS, GPU, and driver and installs the matching PyTorch build automatically:
 
 ```bash
 pip install neurobrix
