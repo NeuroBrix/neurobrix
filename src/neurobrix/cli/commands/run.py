@@ -680,7 +680,7 @@ def run_device_peak(execution_mode, sampled_peak):
 
 def compiled_sampler(execution_mode):
     """The compiled branch's device-peak sampler where its runtime keeps no peak (MPS), started; None elsewhere."""
-    if not hasattr(executor, "kv_quant"):
+    if execution_mode not in ("compiled", "sequential"):
         return None
     return _branch_door.module("core", "device_utils", mode=execution_mode).sampled_device_peak()
 
@@ -810,7 +810,7 @@ def _attach_serving_kv_runtime(executor, args, execution_mode: str) -> None:
     kv_kw = kv_runtime_kwargs_from(args)
     if not kv_kw:
         return
-    if execution_mode not in ("compiled", "sequential"):
+    if not hasattr(executor, "kv_quant"):
         raise ValueError(
             f"KV runtime flags ({sorted(kv_kw)}) are not supported by mode {execution_mode!r} on this branch yet"
         )
