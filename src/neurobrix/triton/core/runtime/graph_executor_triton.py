@@ -24,6 +24,7 @@ from neurobrix.core.module.temporal_stream_runner import ParkedTensor
 from neurobrix.core.runtime import liveness as _liveness
 from neurobrix.core.runtime.graph_executor import output_key
 from neurobrix.core.runtime.host_held import decoded_constant
+from neurobrix.triton.core.runtime.runtime_quant import load_triton_weights_entry, triton_tensor_nbytes
 
 _log = logging.getLogger("neurobrix.core.runtime.graph_executor")
 
@@ -226,15 +227,18 @@ def _load_weights_triton(self, nbx_path, component, shard_map, only=None):
         # what the component holds from its load to its release, said by the release line (`_cuda_peak_since_load`)
         self._held_window = (device_idx, _nbx_memory.open_window(device_idx))
     _krsc = self._krsc_loader_keys(_only) if only is None else None
-    loaded = (held_component_weights(self.host_held, nbx_path, component, device_idx, compute_dtype, _only, _krsc)
-              if self.host_held is not None and only is None else load_component_weights(
-                  nbx_path, component, device_idx, compute_dtype, shard_map=shard_map, only=_only, krsc=_krsc))
+    _qw = str(self.quantize_weights or "none").strip().lower()
+    _mid = self._registry_model_name()
+    loaded = load_triton_weights_entry(
+        _qw, self.host_held, getattr(self, "_dag", None), _mid, self._consumed_in_loader_space,
+        nbx_path, component, device_idx, compute_dtype, shard_map, only, _only, _krsc,
+        held_component_weights, load_component_weights, join_weights)
     if only is None and self.host_held is None:
         # the loader measures itself (S2): the bytes it landed and the time, written into a generated profile
         _nbx_device.synchronize()
         _host = bool(shard_map) and all(str(v).startswith("cpu") for v in shard_map.values())
         self._note_loader_rate("triton", nbx_path, component, "host" if _host else "device",
-                               sum(t.nbytes() for k, t in loaded.items() if k != "_arenas"),
+                               sum(triton_tensor_nbytes(t) for k, t in loaded.items() if k != "_arenas"),
                                time.perf_counter() - _t_load)
     if _mapped:
         loaded.update(self._expert_file_views(nbx_path, component, _mapped, compute_dtype))
@@ -266,6 +270,7 @@ def _load_weights_triton(self, nbx_path, component, shard_map, only=None):
         n_q = assemble_quantized(self._weights)
         _log.debug(f"   [Triton] '{component}': {n_q} encoded weights "
                    f"assembled (int4-g128-asym)")
+
 
     # Load → forward boundary: return the load phase's temporaries
     # (per-tensor staging, dtype casts, the int4 assembly) from the
@@ -1135,7 +1140,7 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
                                          "op_type": op_type, "tid": _ot,
                                          "sha": "none"})
                         continue
-                    _nb = _t.nbytes()
+                    _nb = triton_tensor_nbytes(_t)
                     _hb = _span_sq(_nb)          # the whole tensor unless a cap is asked by name
                     _recs_sq.append({
                         "i": self._fp_idx_sq, "op_uid": op_uid,
@@ -1397,6 +1402,7 @@ def _ensure_triton_compiled(self, device_idx: int):
     self._triton_seq.set_precision_contract(bool(_safe), _pins, _narrow)
 
     self._triton_seq._consumed_input_tids = self._consumed_input_tids
+    self._triton_seq.use_quantized_weights = (str(getattr(self, "quantize_weights", "none") or "none").lower() != "none")
     self._triton_seq.compile()
 
     # Weights already loaded as NBXTensor by load_weights(). The constants

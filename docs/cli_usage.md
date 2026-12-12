@@ -360,6 +360,13 @@ prints nothing under `--json`.
 | `NBX_DEBUG=1` | Computes debug statistics, shown with `-v` / `NBX_LOG=debug`; slower, as it forces a GPU sync |
 | `NBX_NAN_GUARD=1` | PyTorch compiled mode: find NaN/Inf after every op and replace it (expensive, debugging only) |
 
+## Runtime quantization cache
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `NBX_QUANT_CACHE_MAX_ENTRIES` | `16` | Maximum cached Triton `NBXQ1` model entries under `cache/quant/triton` before oldest-first eviction |
+| `NBX_QUANT_CACHE_MAX_BYTES` | `34359738368` (32 GiB) | Maximum total bytes under `cache/quant/triton` before oldest-first eviction |
+
 ## Adding a new family
 
 1. Create `src/neurobrix/config/families/<family>.yml` with the

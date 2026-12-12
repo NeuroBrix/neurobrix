@@ -13,7 +13,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
-from neurobrix.core.runtime.sequence_steps import SequenceSteps   # the steps both sequences share
+from neurobrix.core.runtime.fingerprint import hashed_span
+from neurobrix.core.runtime.sequence_steps import SequenceSteps, needs_pretranspose   # the steps both sequences share
 from neurobrix.triton.kernels.classification import kernel_for as _kernel_for
 from neurobrix.triton.range_census import observe as _observe_census
 # When the cause is the allocator refusing, say what would have made it fit.
@@ -32,6 +33,7 @@ from neurobrix.triton.prism.memory_budget import DEFERRED_DRAIN_COUNT, deferred_
 from .symbols import SymbolResolver, impossible_extent_context
 from .dtype import TritonDtypeEngine
 from . import replay as _replay
+from neurobrix.triton.core.runtime.runtime_quant import triton_tensor_nbytes, wrap_compiled_op
 import logging
 _log = logging.getLogger(__name__)
 
@@ -385,9 +387,10 @@ class TritonSequence(SequenceSteps):
 
         # Weight tensor IDs that need .t() at bind time (from
         # _eliminate_weight_transpose_ops pass).
-        self._pretranspose_weights: set = set()
-
-        # Cache for get_op_blocks — lazy populated on first call, safe
+        self._pretranspose_weights = set()
+        # Enables quantized linear op dispatch when runtime weight quant is active.
+        self.use_quantized_weights = False
+        # Cache for get_op_blocks below - lazy populated on first call, safe
         # because the compiled op list is immutable after compile().
         self._op_blocks_cache: Optional[Dict[int, Dict[str, Any]]] = None
 
@@ -1700,10 +1703,8 @@ class TritonSequence(SequenceSteps):
             # Wrap with AMP dtype rules (alias-canonical — the AMP sets
             # key on canonical names, aten::multiply behaves as mul).
             from neurobrix.kernels.classification import canonical_aten
-            bare_name = op_type.split("::")[-1] if "::" in op_type else op_type
-            bare_name = canonical_aten(bare_name)
-            func = self._dtype_engine.wrap_op(bare_name, func, op_uid=op_uid,
-                                              op_record=op_data)
+            bare = canonical_aten(op_type.split("::")[-1] if "::" in op_type else op_type)
+            func = wrap_compiled_op(self._dtype_engine, self.use_quantized_weights, bare, func, op_uid, op_data)
 
         # The graph's recorded K layout for attention ops travels with the
         # call rather than being re-derived from shapes: at seq_len ==
@@ -2119,7 +2120,7 @@ class TritonSequence(SequenceSteps):
             slot = self._tid_to_slot.get(tensor_id)
             if slot is None:
                 continue
-            if tensor_id in self._pretranspose_weights and tensor.ndim == 2:
+            if needs_pretranspose(tensor_id, tensor, self._pretranspose_weights):
                 tensor = self._transposed_view(tensor_id, tensor)
             self._arena[slot] = tensor
             modified.append(slot)
@@ -2133,7 +2134,7 @@ class TritonSequence(SequenceSteps):
         views = self._arena.views
         held = views.get(tid)
         if held is None or held[0] is not tensor:
-            held = views[tid] = (tensor, tensor.t())
+            held = views[tid] = (tensor, tensor.with_pretransposed(True) if hasattr(tensor, "with_pretransposed") else tensor.t())
         return held[1]
 
     def recompute_op_devices_for_slots(self, modified_slots: List[int]) -> None:
@@ -2672,7 +2673,7 @@ class TritonSequence(SequenceSteps):
             if tensor is not None:
                 # Pre-transpose weights whose aten::t was eliminated.
                 # .t() is a stride-only view (no copy) on Tensor.
-                if tid in self._pretranspose_weights and tensor.ndim == 2:
+                if needs_pretranspose(tid, tensor, self._pretranspose_weights):
                     tensor = self._transposed_view(tid, tensor)
                 self._arena[self._tid_to_slot[tid]] = tensor
             elif tid in consumers:
@@ -3192,10 +3193,9 @@ class TritonSequence(SequenceSteps):
                                  "op_type": op.op_type, "tid": tid,
                                  "sha": "none"})
                     continue
-                nb = t.nbytes()
                 # The whole tensor unless a cap is asked for by name (core/runtime/fingerprint.py, the one door of
                 # both engines): a prefix named the wrong first differing op for Kokoro (2026-09-20)
-                from neurobrix.core.runtime.fingerprint import hashed_span
+                nb = triton_tensor_nbytes(t)
                 hb = hashed_span(nb)
                 recs.append({
                     "i": self._fp_idx, "op_uid": op.op_uid,

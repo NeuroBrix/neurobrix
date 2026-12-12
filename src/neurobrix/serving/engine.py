@@ -137,8 +137,8 @@ class InferenceEngine:
         from neurobrix.core.state.price import validate_kv_runtime_options
         self._kv_opts = validate_kv_runtime_options(kv_quant=kv_quant, hicache_l2_mb=hicache_l2_mb, hicache_l3_dir=hicache_l3_dir, chunked_prefill_tokens=chunked_prefill_tokens)
         from neurobrix.core.state.price import validate_speculative_option, validate_weight_quant_option
-        self._speculative = validate_speculative_option(speculative)
-        self._quantize_weights = validate_weight_quant_option(quantize_weights)
+        self._speculative = validate_speculative_option(speculative, execution_mode=mode)
+        self._quantize_weights = validate_weight_quant_option(quantize_weights, execution_mode=mode)
         self._drop_original_weights = bool(drop_original_weights)
         if self._drop_original_weights and self._quantize_weights == "none":
             raise ValueError("ZERO FALLBACK: --drop-original-weights requires --quantize-weights (e.g. int8)")
@@ -175,9 +175,14 @@ class InferenceEngine:
                     f"ZERO FALLBACK: --speculative / --quantize-weights / --drop-original-weights "
                     f"are not supported in mode {self.mode!r}"
                 )
+            if self._drop_original_weights and not hasattr(executor, "drop_original_weights"):
+                raise ValueError(
+                    f"ZERO FALLBACK: --drop-original-weights is not supported in mode {self.mode!r}"
+                )
             executor.speculative = self._speculative
             executor.quantize_weights = self._quantize_weights
-            executor.drop_original_weights = self._drop_original_weights
+            if self._drop_original_weights:
+                executor.drop_original_weights = True
         return executor
 
     def _plan_and_gate_slow(self, hw_profile, input_config):

@@ -16,8 +16,8 @@ import sys
 log = logging.getLogger(__name__)
 
 
-def _resolve_serve_mode(args) -> str:
-    """Resolve and validate the execution mode for `neurobrix serve`."""
+def _selected_serve_mode(args) -> tuple[str, str | None]:
+    """Return `(mode, default_note)` from CLI flags without logging or probing runtime availability."""
     from neurobrix.core.runtime import engines
 
     flags = [
@@ -31,15 +31,22 @@ def _resolve_serve_mode(args) -> str:
                   "(--compiled / --sequential / --triton / --triton-sequential).")
         sys.exit(1)
     if getattr(args, 'sequential', False):
-        mode = "sequential"
-    elif getattr(args, 'triton_sequential', False):
-        mode = "triton_sequential"
-    elif getattr(args, 'triton', False):
-        mode = "triton"
-    elif getattr(args, 'compiled', False):
-        mode = "compiled"
-    else:
-        mode, said = engines.default_mode()
+        return "sequential", None
+    if getattr(args, 'triton_sequential', False):
+        return "triton_sequential", None
+    if getattr(args, 'triton', False):
+        return "triton", None
+    if getattr(args, 'compiled', False):
+        return "compiled", None
+    return engines.default_mode()
+
+
+def _resolve_serve_mode(args) -> str:
+    """Resolve and validate the execution mode for `neurobrix serve`."""
+    from neurobrix.core.runtime import engines
+
+    mode, said = _selected_serve_mode(args)
+    if said:
         log.info(f"[Serve] {said}")
     if mode in engines.TRITON_MODES and not engines.gpu_in_sight():
         # the CPU-only case the gate exists for; with a GPU in sight nothing touches a GPU runtime before the daemon's fork
@@ -281,8 +288,11 @@ def kv_runtime_kwargs_from(obj) -> dict:
 
 def accel_runtime_kwargs_from(obj) -> dict:
     from neurobrix.core.state.price import validate_speculative_option, validate_weight_quant_option
-    spec = validate_speculative_option(getattr(obj, "speculative", "none"))
-    qw = validate_weight_quant_option(getattr(obj, "quantize_weights", "none"))
+    exec_mode = getattr(obj, "mode", None) or _selected_serve_mode(obj)[0]
+    if exec_mode == "auto":
+        exec_mode = None
+    spec = validate_speculative_option(getattr(obj, "speculative", "none"), execution_mode=exec_mode)
+    qw = validate_weight_quant_option(getattr(obj, "quantize_weights", "none"), execution_mode=exec_mode)
     drop = bool(getattr(obj, "drop_original_weights", False))
     if drop and qw == "none":
         raise ValueError("ZERO FALLBACK: --drop-original-weights requires --quantize-weights (e.g. int8)")

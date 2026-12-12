@@ -43,3 +43,10 @@ class SequenceSteps:
     def _compile_kwargs(self, kwargs: Dict[str, Any], tensors: Dict[str, Any]) -> Dict[str, Any]:
         """Pre-compile keyword arguments to typed objects."""
         return {k: self._compile_arg(v, tensors) for k, v in kwargs.items()}
+
+
+def needs_pretranspose(tensor_id: str, tensor, pretranspose_ids) -> bool:
+    """Return True when `tensor_id` requires pre-transposed binding."""
+    return tensor_id in pretranspose_ids and (
+        getattr(tensor, "ndim", None) == 2 or hasattr(tensor, "with_pretransposed")
+    )

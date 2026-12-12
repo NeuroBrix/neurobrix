@@ -302,6 +302,7 @@ class GraphExecutor:
         # Used by registry-driven flag init (activations_fp16_safe etc.)
         # to resolve model_name = Path(cache_path).name.
         self._cache_path: Optional[str] = None
+        self.quantize_weights: str = "none"
 
         # Symbolic shape resolver
         self._shape_resolver = None
@@ -597,9 +598,7 @@ class GraphExecutor:
             return
         wanted = self._consumed_in_loader_space(
             self.consumed_weight_names(), args["nbx_path"], args["component"])
-        if wanted is None:
-            return
-        missing = set(wanted) - set(weights.keys())
+        missing = (set(wanted) - set(weights.keys())) if wanted is not None else None
         if not missing:
             return
         if self.mode in ("triton", "triton_sequential"):
