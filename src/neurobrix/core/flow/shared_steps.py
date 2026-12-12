@@ -85,13 +85,13 @@ class VLMSteps:
         vocab = (self.ctx.pkg.defaults.get("lm_config", {}) or {}).get(
             "vocab_size")
         if vocab is None:
-            return None
+            return _disk_stream_embed_ref(executor)
         for key, tensor in executor._weights.items():
             if ("embed" in key and tensor is not None
                     and getattr(tensor, "ndim", 0) == 2
                     and int(tensor.shape[0]) == int(vocab)):
                 return tensor
-        return None
+        return _disk_stream_embed_ref(executor)
 
 
 # The RNN-T joint's weights, NeuroTax name -> role (both branches' joint).
@@ -107,6 +107,14 @@ def _joint_keys() -> dict:
     return {normalize(vendor): role for vendor, role in _JOINT_VENDOR}
 
 
+def _disk_stream_embed_ref(executor):
+    specs = getattr(executor, "disk_stream_specs", None) or {}
+    strat = getattr(executor, "disk_stream_strategy", None)
+    if strat is not None and any(s.get("kind") == "embed" for s in specs.values()):
+        return strat.make_disk_stream_embed_ref(specs, device=getattr(executor, "device", "cpu"))
+    return None
+
+
 class AudioLLMSteps:
     """The steps the compiled `AudioLLMEngine` and the Triton `TritonAudioLLMEngine` ran alike (core/flow/audio_llm.py,
     triton/flow/audio_llm.py)."""
@@ -119,6 +127,9 @@ class AudioLLMSteps:
             for key in executor._weights:
                 if "embed_tokens" in key or "token_embed" in key:
                     return executor._weights[key]
+        ref = _disk_stream_embed_ref(executor) if executor is not None else None
+        if ref is not None:
+            return ref
         # 2. Check separate embed_tokens component
         embed_executor = self.ctx.executors.get("embed_tokens")
         if embed_executor is not None:

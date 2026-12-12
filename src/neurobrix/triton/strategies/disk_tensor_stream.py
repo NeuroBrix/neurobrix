@@ -7,7 +7,7 @@ single chunk regardless of vocabulary or layer size.
 """
 from __future__ import annotations
 
-from typing import Iterable, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
 
@@ -76,7 +76,8 @@ def stream_linear_chunks(
         nrows = min(chunk_rows, out_features - start_row)
         offset = int(base_offset) + start_row * row_bytes
         w_t = read_mapped_tensor(shard_maps, shard_path, offset, (nrows, in_features), sf_dtype, device=dev)
-        dev_chunks.append(nbxtensor.matmul(hidden, nbxtensor.transpose(w_t, 0, 1)))
+        h_cast = hidden if getattr(hidden, "dtype", None) == w_t.dtype else hidden.to(w_t.dtype)
+        dev_chunks.append(nbxtensor.matmul(h_cast, nbxtensor.transpose(w_t, 0, 1)))
     return nbxtensor.cat(dev_chunks, dim=-1) if len(dev_chunks) > 1 else dev_chunks[0]
 
 
@@ -127,3 +128,32 @@ def execute_disk_stream_tensors(
         else:
             raise ValueError(f"Unsupported disk_stream_tensors kind: {kind!r}")
     return out
+
+class DiskStreamEmbedRef:
+    """Handle returned by `_get_embed_weight` when `token_embed` is streamed from SSD."""
+
+    def __init__(self, strategy: Any, specs: Mapping[str, Any], device: str):
+        self.strategy = strategy
+        self.specs = specs
+        self.device = str(device)
+
+    def stream_ids(self, ids: Sequence[int]) -> nbxtensor.Tensor:
+        out = self.strategy.run_disk_stream_embed(self.specs, ids, device=self.device)
+        return out.reshape(1, len(ids), int(out.shape[-1]))
+
+    def stream_logits(self, last_hidden: nbxtensor.Tensor) -> nbxtensor.Tensor:
+        spec = next(s for s in self.specs.values() if s.get("kind") == "embed")
+        B, S, H = last_hidden.shape
+        a2 = last_hidden.reshape(B * S, H)
+        rows, cols = spec["shape"]
+        out = stream_linear_chunks(
+            self.strategy.get_disk_shard_maps(),
+            spec["shard_path"],
+            spec["base_offset"],
+            a2,
+            rows,
+            cols,
+            spec["sf_dtype"],
+            chunk_bytes=spec["chunk_bytes"],
+        )
+        return out.to(last_hidden.dtype).reshape(B, S, int(out.shape[-1]))

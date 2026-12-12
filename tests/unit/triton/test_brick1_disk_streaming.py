@@ -315,3 +315,62 @@ def test_cli_ssd_stream_budget_flag_defaults_zero():
     for sub in (["run", "--model", "m"], ["serve", "--model", "m"], ["chat"], ["plan", "m"]):
         assert parser.parse_args(sub).ssd_stream_budget_mb == 0
         assert parser.parse_args([*sub, "--ssd-stream-budget-mb", "128"]).ssd_stream_budget_mb == 128
+
+def test_vlm_shared_steps_disk_stream_embed_ref_and_logits(tmp_path: Path, monkeypatch):
+    from neurobrix.core.flow.shared_steps import VLMSteps
+    from neurobrix.triton.flow.vlm import TritonVLMEngine
+
+    comp_dir = tmp_path / "components" / "llm.model"
+    shard = comp_dir / "weights" / "model.safetensors"
+    emb = np.arange(16, dtype=np.float32).reshape(4, 4)
+    offsets = _write_safetensors(shard, {"token_embed.weight": ("F32", (4, 4), emb.tobytes())})
+
+    class FakeExec:
+        device = "cpu"
+        _weights = {}
+
+    base = FakeExec()
+    ctx = StrategyContext(
+        strategy_name="layer_streaming",
+        allocations={"llm.model": "cpu"},
+        component_executors={"llm.model": base},
+        variable_resolver=None,
+        topology=None,
+        runtime_package=SimpleNamespace(cache_path=str(tmp_path), defaults={}),
+        disk_stream_tensors={
+            "llm.model": {
+                "token_embed.weight": {
+                    "kind": "embed",
+                    "weight_key": "token_embed.weight",
+                    "chunk_bytes": mmap.PAGESIZE,
+                    "shard_path": str(shard),
+                    "base_offset": offsets["token_embed.weight"],
+                    "shape": [4, 4],
+                    "sf_dtype": "F32",
+                }
+            }
+        },
+    )
+    strat = LayerStreamingStrategy(ctx, "layer_streaming")
+    base.disk_stream_specs = ctx.disk_stream_tensors["llm.model"]
+    base.disk_stream_strategy = strat
+
+    steps = object.__new__(VLMSteps)
+    steps.ctx = SimpleNamespace(executors={"llm.model": base}, pkg=SimpleNamespace(defaults={}))
+    ref = steps._get_embed_weight("llm.model")
+    assert hasattr(ref, "stream_ids") and hasattr(ref, "stream_logits")
+
+    monkeypatch.setattr(nbxtensor, "cat", lambda ts, dim=0: nbxtensor.from_numpy(np.concatenate([x.numpy() for x in ts], axis=dim), device="cpu"))
+    monkeypatch.setattr(nbxtensor, "transpose", lambda t, d0, d1: nbxtensor.from_numpy(np.swapaxes(t.numpy(), d0, d1).copy(), device="cpu"))
+    monkeypatch.setattr(nbxtensor, "matmul", lambda a, b: nbxtensor.from_numpy(np.matmul(a.numpy(), b.numpy()), device="cpu"))
+
+    vlm = object.__new__(TritonVLMEngine)
+    vlm.ctx = steps.ctx
+    out_emb = vlm._embed_ids([1, 3], ref, nbxtensor.DType.float32)
+    assert out_emb.shape == (1, 2, 4)
+    np.testing.assert_allclose(out_emb.numpy()[0], emb[[1, 3]])
+
+    hidden = nbxtensor.from_numpy(np.ones((1, 2, 4), dtype=np.float32), device="cpu")
+    logits = vlm._compute_logits(hidden, ref, "embed_weight_tied", None)
+    assert logits.shape == (1, 1, 4)
+    np.testing.assert_allclose(logits.numpy()[0], np.ones((1, 4), dtype=np.float32) @ emb.T)

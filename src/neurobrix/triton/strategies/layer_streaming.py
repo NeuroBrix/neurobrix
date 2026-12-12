@@ -831,7 +831,7 @@ class LayerStreamingStrategy(TritonStrategy):
                        inputs: Dict[str, Any]) -> Dict[str, Any]:
         return self.transfer_dict(inputs, self.context.get_device(component_name))
 
-    def _get_disk_shard_maps(self, shard_maps=None):
+    def get_disk_shard_maps(self, shard_maps=None):
         if shard_maps is not None:
             return shard_maps
         if self._disk_shard_maps is None:
@@ -848,7 +848,11 @@ class LayerStreamingStrategy(TritonStrategy):
         if not specs:
             return {}
         from neurobrix.triton.strategies.disk_tensor_stream import execute_disk_stream_tensors
-        return execute_disk_stream_tensors(self._get_disk_shard_maps(shard_maps), specs, inputs, device=device)
+        return execute_disk_stream_tensors(self.get_disk_shard_maps(shard_maps), specs, inputs, device=device)
+
+    def make_disk_stream_embed_ref(self, specs: Dict[str, Any], *, device: str):
+        from neurobrix.triton.strategies.disk_tensor_stream import DiskStreamEmbedRef
+        return DiskStreamEmbedRef(self, specs, device)
 
     def run_disk_stream_embed(self, specs: Dict[str, Any], input_ids, *, device: str):
         """Stream embedding rows for `input_ids` from `specs` without loading the full table."""
@@ -859,7 +863,7 @@ class LayerStreamingStrategy(TritonStrategy):
         ids = input_ids.numpy().reshape(-1).tolist() if hasattr(input_ids, "numpy") else list(input_ids)
         rows, hidden_dim = embed_spec["shape"]
         out = stream_embedding_rows(
-            self._get_disk_shard_maps(),
+            self.get_disk_shard_maps(),
             embed_spec["shard_path"],
             embed_spec["base_offset"],
             ids,
