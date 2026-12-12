@@ -837,7 +837,7 @@ def load_triton_component_or_quant(
             resolved_root_out=drop_roots,
         )
         loaded.update(join_fn(loaded, qw))
-    if marker is None and drop_original_weights and nbx_path and component and only is None:
+    if drop_original_weights and nbx_path and component and only is None:
         _drop_triton_shards_if_ready(
             nbx_path, component, qw_mode, compute_dtype, loaded,
             cache_dir=(drop_roots[-1] if drop_roots else None),
