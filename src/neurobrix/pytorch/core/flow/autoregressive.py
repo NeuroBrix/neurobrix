@@ -76,10 +76,12 @@ class GraphLMSession:
         position_ids_rank: int = 2,
         visual_stub_specs: Optional[Dict[str, list]] = None,
         recurrent_state: Optional[Any] = None,
+        chunked_prefill_tokens: int = 0,
     ):
         self.executor = executor
         self.kv_wrapper = kv_wrapper
         self.recurrent_state = recurrent_state
+        self.chunked_prefill_tokens = int(chunked_prefill_tokens or 0)
         self.hidden_dim = hidden_dim
         self.graph_inputs = graph_inputs
         self.uses_embeds = uses_embeds
@@ -253,7 +255,7 @@ class GraphLMSession:
         return hidden_states[:, :real, :]
 
     def _resolve_prefill_chunk(self, cache, input_ids: torch.Tensor, start: int, chunk: Optional[int]) -> Optional[int]:
-        cp_tokens = int(getattr(self.executor, "chunked_prefill_tokens", 0) or 0)
+        cp_tokens = int(getattr(self, "chunked_prefill_tokens", 0) or getattr(self.executor, "chunked_prefill_tokens", 0) or 0)
         if cp_tokens <= 0 or cache is None:
             return chunk
         pt = max(1, int(cache.page_tokens))
@@ -1117,6 +1119,7 @@ class AutoregressiveHandler(FlowHandler):
             uses_absolute_position=uses_absolute_position,
             position_ids_rank=position_ids_rank, visual_stub_specs=visual_stub_specs,
             recurrent_state=recurrent_state,
+            chunked_prefill_tokens=int(getattr(self.ctx, "chunked_prefill_tokens", 0) or 0),
         )
 
     def _create_strategy(self, gen_info: Dict, session: GraphLMSession) -> GenerationStrategy:

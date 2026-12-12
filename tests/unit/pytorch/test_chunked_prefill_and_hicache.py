@@ -72,3 +72,25 @@ def test_graph_lm_session_prefill_enters_chunks_when_start_zero():
     out = sess.prefill(torch.tensor([[10, 11, 12, 13, 14, 15, 16, 17, 18]]), batch_size=1, start=0, chunk=None)
     assert out.shape == (1, 1, 8)
     assert called == [([10, 11, 12, 13, 14, 15, 16, 17, 18], 1, 0, 8)]
+
+
+def test_flow_context_propagates_chunked_prefill_tokens_to_graph_lm_session():
+    from neurobrix.core.flow.base import FlowContext
+    from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
+
+    h = AutoregressiveHandler.__new__(AutoregressiveHandler)
+    h.ctx = FlowContext(
+        pkg=SimpleNamespace(), plan=SimpleNamespace(), variable_resolver=SimpleNamespace(),
+        executors={}, modules={}, strategy=SimpleNamespace(),
+        connections_index={}, loop_id="l", nbx_path_str=".", chunked_prefill_tokens=8,
+    )
+    sess = h._finalize_session(
+        SimpleNamespace(_dag={}), {}, None,
+        SimpleNamespace(cache=SimpleNamespace(page_tokens=4, host_spill=None, card_pages=0)),
+        8, ["input_ids"], False, False, 2, {}, lambda *_a: None, None,
+    )
+    called = []
+    sess._prefill_chunks = lambda ids, bs, start, chunk: called.append((ids, bs, start, chunk)) or torch.zeros(1, 1, 8)
+    out = sess.prefill(torch.tensor([[1, 2, 3, 4, 5, 6, 7, 8, 9]]), batch_size=1, start=0, chunk=None)
+    assert out.shape == (1, 1, 8)
+    assert called == [([1, 2, 3, 4, 5, 6, 7, 8, 9], 1, 0, 8)]

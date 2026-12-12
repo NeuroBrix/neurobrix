@@ -680,7 +680,7 @@ def run_device_peak(execution_mode, sampled_peak):
 
 def compiled_sampler(execution_mode):
     """The compiled branch's device-peak sampler where its runtime keeps no peak (MPS), started; None elsewhere."""
-    if execution_mode not in ("compiled", "sequential"):
+    if not hasattr(executor, "kv_quant"):
         return None
     return _branch_door.module("core", "device_utils", mode=execution_mode).sampled_device_peak()
 
