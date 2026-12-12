@@ -423,3 +423,21 @@ def test_coderabbit_guards_unaligned_row_budget_negative_cli_and_weight_free_pla
     assert skipped == 200 and "unknown.weight" not in specs["model"]
     assert specs["model"]["token_embed.weight"]["sf_dtype"] == "BF16"
     assert specs["model"]["token_embed.weight"]["shape"] == [100, 64]
+def test_head_component_from_topology_supports_vlm_and_generation(tmp_path: Path):
+    from neurobrix.triton.prism.disk_stream_plan import _head_component_from_topology
+
+    vlm_dir = tmp_path / "vlm"
+    vlm_dir.mkdir()
+    (vlm_dir / "topology.json").write_text(
+        json.dumps({"flow": {"vlm": {"head_component": "llm.model"}}}),
+        encoding="utf-8",
+    )
+    assert _head_component_from_topology(vlm_dir) == "llm.model"
+
+    text_dir = tmp_path / "text"
+    text_dir.mkdir()
+    (text_dir / "topology.json").write_text(
+        json.dumps({"generation": {"head_component": "model"}}),
+        encoding="utf-8",
+    )
+    assert _head_component_from_topology(text_dir) == "model"

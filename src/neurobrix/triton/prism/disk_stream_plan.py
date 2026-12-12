@@ -104,8 +104,9 @@ def _head_component_from_topology(base_dir: Path) -> Optional[str]:
     if not topo_path.is_file():
         return None
     topo = json.loads(topo_path.read_text(encoding="utf-8"))
-    vlm = ((topo.get("flow") or {}).get("vlm") or {})
-    hc = vlm.get("head_component")
+    hc = ((topo.get("flow") or {}).get("vlm") or {}).get("head_component")
+    if not hc:
+        hc = (topo.get("generation") or {}).get("head_component")
     return str(hc) if hc else None
 
 
