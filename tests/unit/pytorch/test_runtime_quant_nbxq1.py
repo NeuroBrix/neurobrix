@@ -617,10 +617,21 @@ def test_atomic_write_succeeds_when_dir_open_refused(tmp_path, monkeypatch):
             raise PermissionError(13, "Windows refuses directory open", str(path))
         return real_open(path, flags, *args, **kwargs)
 
-    monkeypatch.setattr(os, "name", "nt")
+    import neurobrix.pytorch.core.dtype.quant_cache as _qc
+    monkeypatch.setattr(_qc, "_posix_dir_fsync", lambda: False)
     monkeypatch.setattr(os, "open", _no_dir_open)
     target = tmp_path / "sample.nbxq1"
     payload = b"NBXQ1_COMPLETE_PAYLOAD"
     _atomic_write_bytes(target, payload)
     assert target.read_bytes() == payload
 
+
+def test_daemon_swap_reason_reports_specific_mismatch():
+    """_daemon_swap_reason names quantize_weights, hardware, max_context, and drop mismatches."""
+    from neurobrix.cli.commands.serve import _daemon_swap_reason
+
+    st = {"model": "m", "mode": "compiled", "hardware": "v100-16g", "max_context": 2048, "quantize_weights": "int8", "speculative": "none", "drop_original_weights": False}
+    assert "quantize_weights int8 -> none" in _daemon_swap_reason(st, "m", "m", "compiled", None, None, {})
+    assert "hardware v100-16g -> a100-80g" in _daemon_swap_reason(st, "m", "m", "compiled", "a100-80g", None, {"quantize_weights": "int8"})
+    assert "max_context 2048 -> 4096" in _daemon_swap_reason(st, "m", "m", "compiled", None, 4096, {"quantize_weights": "int8"})
+    assert "drop_original_weights changed" in _daemon_swap_reason(st, "m", "m", "compiled", None, None, {"quantize_weights": "int8", "drop_original_weights": True})
