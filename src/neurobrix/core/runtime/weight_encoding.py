@@ -5,7 +5,7 @@ encoding instead of a dense floating dtype (the manifest declares it
 under `weight_encoding.scheme`; the encoded component's weights_index
 `dtype` carries the same name, and each encoded tensor rides as a
 `.qweight` / `.scales` / `.qmins` triplet). This registry is the
-single authority on which schemes THIS engine version can execute —
+single authority on which schemes THIS engine version can execute -
 the runtime loader refuses any build declaring a scheme outside it,
 loudly and before any weight I/O.
 

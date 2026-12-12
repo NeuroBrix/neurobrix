@@ -1,13 +1,13 @@
 """HF diffusers competitor cell (image + video rows).
 
 Runs inside the pinned ~/bench_venvs/diffusers venv (backends.yml:
-diffusers==0.35.2, torch 2.5.1+cu121 — era pins, V100 dtype doctrine).
+diffusers==0.35.2, torch 2.5.1+cu121 - era pins, V100 dtype doctrine).
 Prints ONE JSON object on the last stdout line:
   {"cold_start_s": float, "requests": [...], "pins": {...}}
 
 Fairness contract (backends.yml `diffusers.volta_notes`):
 - fp16 transformer; Sana TE+VAE fp32, Wan VAE fp32 (never bf16 on
-  sm_70 — CPU-emulation trap, sourced).
+  sm_70 - CPU-emulation trap, sourced).
 - Stock attention = torch SDPA (AttnProcessor2_0, mem-efficient on
   sm_70). No slicing/tiling/offload/compile unless listed in `pins`.
 - Checkpoint-shipped scheduler; steps/resolution/seed pinned by the
@@ -36,7 +36,7 @@ def load_pipeline(row: dict):
 
     t0 = time.perf_counter()
     # Base dtype is fp16 (sm_70 doctrine) unless the row's recipe pins
-    # another (SANA-Video: upstream mandates bf16 transformer — fp16
+    # another (SANA-Video: upstream mandates bf16 transformer - fp16
     # tests are skipped for numerical instability; bf16 runs
     # unaccelerated on sm_70 and the annex row says so).
     _dtype_name = (row.get("diffusers_recipe") or {}).get(
@@ -52,7 +52,7 @@ def load_pipeline(row: dict):
             pipe.text_encoder = pipe.text_encoder.to(torch.float32)
             pipe.vae = pipe.vae.to(torch.float32)
             fixes.append("text_encoder=fp32, vae=fp32 (Sana doctrine)")
-        # FLUX class (Flex.1): HF Flux docs — fp16 text encoders change
+        # FLUX class (Flex.1): HF Flux docs - fp16 text encoders change
         # outputs on Turing/Volta, fp32 TEs remove the difference; and
         # 26.3 GB fp16 weights do not sit resident with activations on
         # one 32 GB card, so the vendor cpu-offload path applies (S3
@@ -93,7 +93,7 @@ def load_pipeline(row: dict):
                 and getattr(pipe, "image_encoder", None) is not None):
             # Wan-I2V vendor recipe: the CLIP image encoder runs fp32
             # (all-fp16 CLIP emits a float pooled_output into a half
-            # visual_projection — 2026-09-01 cell x2); the pipeline
+            # visual_projection - 2026-09-01 cell x2); the pipeline
             # casts image_embeds AND condition latents to the
             # transformer dtype downstream, so fp32 stays contained.
             pipe.image_encoder = pipe.image_encoder.to(torch.float32)
@@ -103,7 +103,7 @@ def load_pipeline(row: dict):
             # single offloaded COMPONENT (Wan-14B transformer, 27 GB
             # fp16) plus activations exceeds the card (2026-09-01 cell:
             # model-level offload OOM'd at 31.3 GB in the forward).
-            # Slow by construction (per-layer PCIe) — the honest V100
+            # Slow by construction (per-layer PCIe) - the honest V100
             # number, recorded in pins.
             pipe.enable_sequential_cpu_offload()
             offloaded = True
@@ -112,13 +112,13 @@ def load_pipeline(row: dict):
         elif recipe.get("cpu_offload"):
             pipe.enable_model_cpu_offload()
             offloaded = True
-            fixes.append("enable_model_cpu_offload() (vendor card — "
+            fixes.append("enable_model_cpu_offload() (vendor card \u2014 "
                          "weights exceed one-card residency)")
     if not offloaded:
         pipe = pipe.to("cuda")
     if row["metric_class"] == "image" and "flux" in type(pipe).__name__.lower():
         # fp32 text encoders + fp16 denoiser: the pipeline builds its prompt
-        # embeds — and from them the latents — in the encoders' dtype
+        # embeds - and from them the latents - in the encoders' dtype
         # (pipeline_flux.py: dtype = self.text_encoder.dtype), so the
         # denoiser's first Linear met fp32 against fp16 (2026-09-07 yardstick,
         # sequential offload). The embeds are cast to the denoiser's dtype at
@@ -136,7 +136,7 @@ def load_pipeline(row: dict):
     # Fairness-arm cache weapon (drift-discipline clause 6): when the
     # campaign sets BENCH_DIFFUSERS_FBC=<threshold>, enable diffusers'
     # own FirstBlockCache on the denoiser (CacheMixin at the 0.35.2
-    # pin — Wan qualifies, Sana does not). Absent = stock pipeline,
+    # pin - Wan qualifies, Sana does not). Absent = stock pipeline,
     # byte-unchanged. The pins block records the weapon.
     cache_note = None
     fbc_thr = os.environ.get("BENCH_DIFFUSERS_FBC")
@@ -178,15 +178,15 @@ def main() -> int:
         call_kwargs["width"] = row["width"]
     if mclass == "video" and row.get("num_frames"):
         # Kwarg name is per-pipeline (SanaVideoPipeline takes `frames`,
-        # 2026-09-01 cell) — mapped by the row's recipe like image_kwarg.
+        # 2026-09-01 cell) - mapped by the row's recipe like image_kwarg.
         call_kwargs[(row.get("diffusers_recipe") or {}).get(
             "frames_kwarg", "num_frames")] = row["num_frames"]
     if row.get("input_image"):
         # I2V rows carry a versioned conditioning image; the 08-30
         # campaign's cells never consumed it (cog5b failed on the
-        # missing required `image` argument — harness hole, not DNR).
+        # missing required `image` argument - harness hole, not DNR).
         # The kwarg name is per-pipeline (WanVACE conditions through
-        # `reference_images=[img]`, not `image=`) — mapped by the row's
+        # `reference_images=[img]`, not `image=`) - mapped by the row's
         # recipe so both columns run the same task.
         from PIL import Image
         _img = Image.open(
@@ -198,9 +198,9 @@ def main() -> int:
     # Flux/V100 doctrine, second half: with the text encoders held fp32,
     # FluxPipeline builds its latents at prompt_embeds.dtype, so fp32
     # embeds meet the fp16 transformer in x_embedder ("mat1 Float,
-    # mat2 Half" — Flex.1 arm, 2026-08-30). The sourced recipe encodes
+    # mat2 Half" - Flex.1 arm, 2026-08-30). The sourced recipe encodes
     # at fp32 and hands the transformer fp16 embeds. Encoding stays
-    # INSIDE the measured request — the pipe(prompt=...) path also
+    # INSIDE the measured request - the pipe(prompt=...) path also
     # encodes per request, and so does the NeuroBrix column.
     flux_fp16_embeds = "flux" in type(pipe).__name__.lower()
 
@@ -220,7 +220,7 @@ def main() -> int:
             else:
                 out = pipe(generator=gen, **call_kwargs)
         # Materialize + save (the NeuroBrix column's request also pays
-        # its file write — same measurement boundary).
+        # its file write - same measurement boundary).
         if mclass == "image":
             path = media_dir / f"diffusers_r{idx}.png"
             out.images[0].save(str(path))

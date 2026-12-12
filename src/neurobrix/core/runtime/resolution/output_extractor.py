@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 from neurobrix import branch_door as _branch_door
 from typing import Any, Dict
 
-# Primary-output surface names, in preference order — the SINGLE source of
+# Primary-output surface names, in preference order - the SINGLE source of
 # truth for "which named output is a component's principal output". Consumed
 # by the output_0 alias pass below and by GraphExecutor's hidden-states
 # extraction (`_primary_output_tids`). Auxiliary named outputs (e.g. a
@@ -121,12 +121,12 @@ class OutputExtractor:
             semantic_keys = [k for k in output.keys() if not k.startswith("T_")]
 
             # Positional aliases (output_0, output_1, ...). Two invariants:
-            # (1) output_0 mirrors the PRIMARY output — the builder names a
+            # (1) output_0 mirrors the PRIMARY output - the builder names a
             #     tuple return's element 0 "output" and dataclass primaries
             #     keep their field names; the gather order is PRODUCER-OP
             #     order, which for multi-output components puts secondary
             #     outputs first (the vision deepstack levels fire before
-            #     the merger — aliasing by gather order spliced deepstack_0
+            #     the merger - aliasing by gather order spliced deepstack_0
             #     as the vision embeds on the first +image run);
             # (2) an alias never clobbers a key that a REAL output owns
             #     (output_1..N are declared names whose tensors must

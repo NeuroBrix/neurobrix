@@ -47,6 +47,6 @@ def test_a_graph_with_a_spatial_input_still_reads_its_own_copy(tmp_path, monkeyp
     monkeypatch.setattr(json, "load", lambda f, *a, **k: reads.append(f.name) or real(f, *a, **k))
     try:
         _solver()._spatial_component_tiling(_container(tmp_path, [1, 3, 64, 64]), "model", mem=None, tile_rung_mb=1)
-    except Exception:   # noqa: BLE001 — past the reads, this fake carries none of what the tiling goes on to need
+    except Exception:   # noqa: BLE001 - past the reads, this fake carries none of what the tiling goes on to need
         pass
     assert any(r.endswith("graph.json") for r in reads), "a component that can be tiled no longer read its graph"

@@ -1,4 +1,4 @@
-"""Triton Compiled Sequence — zero-overhead execution hot loop.
+"""Triton Compiled Sequence - zero-overhead execution hot loop.
 
 Ported from compiled_sequence.py. Same proven logic for arg compilation,
 closure-based resolution, and liveness analysis. Replaces torch.dtype
@@ -23,8 +23,8 @@ from neurobrix.triton.range_census import observe as _observe_census
 # "Out of memory" alone costs the reader the whole diagnosis, and the numbers
 # that answer it are already on the exception (adaptive-memory addition 4).
 # Imported once for ALL THREE op-failure seams in this file: wiring only the
-# single-device one left the real reproducer — real-esrgan-x8 at 16 GB, which
-# goes through the multi-device path — printing no advice at all (2026-09-18).
+# single-device one left the real reproducer - real-esrgan-x8 at 16 GB, which
+# goes through the multi-device path - printing no advice at all (2026-09-18).
 import numpy as np
 
 from nbxtensor import DType, Tensor, device as _nbx_device, inspection as _inspection, memory as _nbx_memory
@@ -41,7 +41,7 @@ _log = logging.getLogger(__name__)
 
 
 # ----------------------------------------------------------------------------
-# The deferred drain's policy — Route A (April 2026)
+# The deferred drain's policy - Route A (April 2026)
 # ----------------------------------------------------------------------------
 # The hot loops keep every tensor evicted from an arena slot (output overwrite + kill_slot) in nbxtensor's
 # `DeferredFrees` (memory/deferred_frees.py), released in batches after the devices that may still read them
@@ -51,28 +51,28 @@ _log = logging.getLogger(__name__)
 #
 # Pressure-sensitive policy (audit #2 F1, P-TRITON-LIVE-SET): a flat 2 GB cap
 # let the deferred queue carry up to ~2 GB of dead tensors above the compiled
-# free-at-last-use watermark. But draining is not free — with the caching
+# free-at-last-use watermark. But draining is not free - with the caching
 # pool off (default) every drain is a cudaFree→cudaMalloc cycle, so draining
 # eagerly on a model that HAS headroom is pure churn (a fixed 650 MiB cap was
-# measured to regress CogVideoX-2b VAE decode ~49% with ~21 GB free — no
+# measured to regress CogVideoX-2b VAE decode ~49% with ~21 GB free - no
 # benefit). So `triton.prism.memory_budget.deferred_drain_policy()` returns
 # (cliff, floor, pressure_reserve, freecheck_interval): the queue always
-# drains at `cliff` (2 GB, throughput ceiling — unchanged when there is
+# drains at `cliff` (2 GB, throughput ceiling - unchanged when there is
 # headroom, hence NO runtime regression), and drains EARLY (at `floor`) only
 # when a throttled driver-free probe shows the device is within
-# `pressure_reserve` of capacity — i.e. only when a lower watermark is needed
+# `pressure_reserve` of capacity - i.e. only when a lower watermark is needed
 # to avoid OOM, where a slower run that fits beats an OOM. Unconfigured arch
 # → cliff-only (prior behavior preserved).
 #
 # Tuning via env vars (lookup once, not in the hot loop):
 #   NBX_DEFERRED_DRAIN_BYTES   pins the cliff AND disables the pressure branch
-#      (floor := cliff) — reproduces a fixed cap exactly (debug / A-B).
+#      (floor := cliff) - reproduces a fixed cap exactly (debug / A-B).
 #   NBX_DEFERRED_DRAIN_RESERVE  pins the pressure reserve (force/relax the
 #      early-drain pressure gate for demonstration).
 #   NBX_DEFERRED_DRAIN_COUNT  default 512
 #      Safety net against pathologies where many small tensors accumulate
 #      without ever crossing the bytes threshold (hypothetical: many-heads
-#      SDPA with strided workspace). OR-ed with the bytes threshold —
+#      SDPA with strided workspace). OR-ed with the bytes threshold -
 #      the first trigger drains.
 #   NBX_DEFERRED_DRAIN_DIAG   default "0"
 #      Set to "1" to print drain events (count, bytes, trigger reason).
@@ -80,7 +80,7 @@ _log = logging.getLogger(__name__)
 # Known limit (April 2026): Route A plafonne le peak concurrency
 # INTRA-run. PixArt-Sigma/Alpha triton crash further along with an
 # independent arena-state bug between runs (cross-run slot corruption
-# — a tensor retained by `_base` chain across the first run's final
+# - a tensor retained by `_base` chain across the first run's final
 # drain has a dangling data_ptr on run 3). Tracked in the project's
 # follow-up notes (not published).
 # ----------------------------------------------------------------------------
@@ -106,7 +106,7 @@ def _resolve_drain_policy(planned_cliff: Optional[int] = None):
     Returns `(cliff, floor, reserve, interval, count_limit)`. The config-driven
     base comes from `triton.prism.memory_budget.deferred_drain_policy()`; the cliff is then the
     PLAN's (`planned_cliff`, `ComponentAllocation.deferred_drain_cliff_bytes`)
-    when Prism set one — Prism budgeted this device against that figure, never
+    when Prism set one - Prism budgeted this device against that figure, never
     against the profile's, and the pressure floor never exceeds it. Two env
     overrides layer
     on top for reproducibility/demonstration (looked up once per run, never in
@@ -130,7 +130,7 @@ def _resolve_drain_policy(planned_cliff: Optional[int] = None):
     _env_res = _parse_env_int("NBX_DEFERRED_DRAIN_RESERVE", -1)
     if _env_res >= 0:
         reserve = _env_res
-        if floor >= cliff:      # pressure branch was disabled — re-enable it
+        if floor >= cliff:      # pressure branch was disabled - re-enable it
             floor = min(_DEFERRED_DRAIN_FLOOR_DEFAULT, cliff)
     count_limit = _parse_env_int(
         "NBX_DEFERRED_DRAIN_COUNT", DEFERRED_DRAIN_COUNT)
@@ -144,7 +144,7 @@ from neurobrix.nbx.weight_presence import BLOCK_RE
 
 
 # ============================================================================
-# ARGUMENT TYPES — compile-time only, never seen at runtime
+# ARGUMENT TYPES - compile-time only, never seen at runtime
 # Ported from compiled_sequence.py (pure Python, no torch)
 # ============================================================================
 
@@ -183,7 +183,7 @@ def _watermark_sample(path: str, op_idx: int, op, arena, deferred_bytes) -> None
                "driver_free_mb": drv_free / mb, "driver_used_mb": (drv_total - drv_free) / mb,
                "driver_total_mb": drv_total / mb,
                # the allocator counts its pooled blocks as live (alloc_device: "pool blocks stay
-               # counted as live"), so what no allocator holds is used minus live — subtracting the
+               # counted as live"), so what no allocator holds is used minus live - subtracting the
                # pool again read 6-7 GB below zero in Wan2.1-I2V's tiled encoder (2026-10-03)
                "untracked_mb": (drv_total - drv_free - live) / mb}
         with open(path, "a", encoding="utf-8") as f:
@@ -243,7 +243,7 @@ class ExprArg:
 # {scatter_reduce, scatter_add, index_add, scatter, index_put}. The
 # triton NOP check compares the BARE op name (op_type.split("::")[-1]),
 # so the compiled set is mirrored here as bare names. `add`/`mul` are
-# kept (triton-specific accumulator NOP handling — extend, do not
+# kept (triton-specific accumulator NOP handling - extend, do not
 # replace, to avoid regressing models that rely on them).
 _ACCUMULATOR_OPS = frozenset({
     "add", "mul",
@@ -254,12 +254,12 @@ _ACCUMULATOR_OPS = frozenset({
 def _deferred_drain_context(exc, deferred_bytes: int, drain_cliff: int,
                             planned: bool = False) -> str:
     """For a refused device allocation only: what the deferred dead-tensor queue held when the op
-    asked, against the cliff this run drained at — the PLAN's (`planned`: Prism's
+    asked, against the cliff this run drained at - the PLAN's (`planned`: Prism's
     `ComponentAllocation.deferred_drain_cliff_bytes`, the room it left beside what it holds whole
     on the device) or the profile's (`memory.deferred_drain_cliff_bytes`, which
     `PrismSolver._deferred_drain_mb` subtracts from every card's usable part). The allocator no
     longer drains the queue and retries (2026-10-11): an OOM is raised, and this line says whether
-    the queue stayed inside its price — then the plan under-priced the op's live set — or not.
+    the queue stayed inside its price - then the plan under-priced the op's live set - or not.
     Any other failure passes through with nothing appended."""
     from nbxtensor.errors import OutOfDeviceMemory
     if not isinstance(exc, OutOfDeviceMemory):
@@ -329,10 +329,10 @@ class TritonSequence(SequenceSteps):
                  config_constants=None, *, stores_fp64: bool,
                  drain_cliff_bytes: Optional[int] = None):
         self.dag = dag
-        # The deferred-drain cliff Prism planned for this device (None: the profile's) —
+        # The deferred-drain cliff Prism planned for this device (None: the profile's) -
         # `_resolve_drain_policy(planned_cliff=...)` in both hot loops.
         self._planned_drain_cliff: Optional[int] = drain_cliff_bytes
-        # profile.json architectural ints — the seq_len promotion's collision set (R30 mirror)
+        # profile.json architectural ints - the seq_len promotion's collision set (R30 mirror)
         self._config_constants = set(config_constants or ())
         self.device_idx = device_idx
         self._ops: List[CompiledOp] = []
@@ -357,7 +357,7 @@ class TritonSequence(SequenceSteps):
         # Engines
         self._symbol_resolver: Optional[SymbolResolver] = None
         # graph_dtype: the container's built `torch_dtype` (graph.json top level; a
-        # streamed segment and a const-fold sub-graph carry it too) — the AMP_FP32
+        # streamed segment and a const-fold sub-graph carry it too) - the AMP_FP32
         # cast-back rule reads it under bf16 compute.
         self._dtype_engine = TritonDtypeEngine(
             compute_dtype, has_native_bf16=_has_bf16(),
@@ -404,7 +404,7 @@ class TritonSequence(SequenceSteps):
         self._const_fold_sig: Optional[tuple] = None
 
     def set_precision_contract(self, safe: bool, fp32_op_uids=(), narrow_op_uids=()) -> None:
-        """The component's precision contract — the flag AND the per-op
+        """The component's precision contract - the flag AND the per-op
         islands of the calibration record (the same sets the compiled
         engine honours; D-PRECISION-CONTRACT-TRITON-PARITY closed 2026-09-06).
         Set after construction, before compile()."""
@@ -431,7 +431,7 @@ class TritonSequence(SequenceSteps):
         # The graph's recorded K layout must survive the patch: an
         # interceptor installed AFTER compile() replaced the wrapper that
         # carried it, and the interceptor then had nothing but the shape to
-        # go on — which at seq_len == head_dim says nothing. Measured on
+        # go on - which at seq_len == head_dim says nothing. Measured on
         # CUDA 2026-09-07: the KV interceptor refused every attention of a
         # 64-token TinyLlama request because the layout never reached it.
         if self._compiled:
@@ -442,7 +442,7 @@ class TritonSequence(SequenceSteps):
     def register_op_uid_interceptor(self, op_uid: str, interceptor: Callable):
         """Register a fine-grained interceptor for one specific op instance.
 
-        Targets a single op_uid rather than every op of a given type — used
+        Targets a single op_uid rather than every op of a given type - used
         by op-level tiling to intercept exactly the ops Prism flagged as
         VRAM overflows while leaving sibling ops on the native Triton path.
         Op_uid hooks take priority over op_type hooks at compile time.
@@ -467,7 +467,7 @@ class TritonSequence(SequenceSteps):
 
         The layout is a property of the OP, recorded at load by
         GraphExecutor._mark_sdpa_k_layout, and it has to travel with whatever
-        function ends up executing that op — the compiled kernel, an
+        function ends up executing that op - the compiled kernel, an
         interceptor bound before compile, or one hot-patched in afterwards.
         Every assignment to `op.func` goes through here for that reason.
         """
@@ -513,27 +513,27 @@ class TritonSequence(SequenceSteps):
         # Removes ~132 ops/step for TinyLlama (6 ops × 22 layers).
         self._eliminate_dead_causal_mask_ops(tensors, ops_by_uid, exec_order)
 
-        # Phase -0.35: const_fold partition (optim Phase 2) — R30 mirror
+        # Phase -0.35: const_fold partition (optim Phase 2) - R30 mirror
         # of CompiledSequence Phase -0.4: the planner-annotated partition
         # leaves the hot sequence; bind_weights() executes it once
         # through THIS engine's own op machinery (Tensor + Triton).
         self._extract_const_fold_partition(tensors, exec_order)
 
-        # Phase -0.33: cse (optim Phase 3) — R30 mirror of
+        # Phase -0.33: cse (optim Phase 3) - R30 mirror of
         # CompiledSequence Phase -0.38.
         self._apply_cse_plan(tensors, exec_order)
 
         # Phase -0.3: Triton Kernel Fusion Store (SwiGLU, GeGLU, residual+RMSNorm).
         apply_sequence_fusion_passes(self.dag, tensors, ops_by_uid, exec_order, self._dtype_engine.fp32_op_uids)
 
-        # Phase -0.28: fusion_vertical lowering (optim Phase 3) — fold
+        # Phase -0.28: fusion_vertical lowering (optim Phase 3) - fold
         # planner-annotated matmul+unary-epilogue groups into
         # custom::mm_epilogue / custom::addmm_epilogue (one launch per
         # pair, per-stage rounding emulation in-kernel). Runs AFTER the
         # swiglu fusion so silu ops consumed into custom::swiglu_fused
         # are skipped (counted in the activation line). Annotation-driven:
         # no plan on the dag = no-op.
-        # NBX_DISABLE_FUSION_VERTICAL=1 — diagnostic gate mirroring the
+        # NBX_DISABLE_FUSION_VERTICAL=1 - diagnostic gate mirroring the
         # swiglu/rope convention.
         if os.environ.get("NBX_DISABLE_FUSION_VERTICAL") != "1":
             self._lower_fusion_vertical(tensors, ops_by_uid, exec_order)
@@ -542,14 +542,14 @@ class TritonSequence(SequenceSteps):
         # single custom::rope_fused op backed by Liger's rope_forward_kernel.
         # Collapses 14 ops per layer (slice×4, neg×2, cat×2, mul×4, add×2).
         # Saves ~308 ops/step for TinyLlama (22 layers).
-        # NBX_DISABLE_ROPE_FUSION=1 — diagnostic gate to isolate fused-rope
+        # NBX_DISABLE_ROPE_FUSION=1 - diagnostic gate to isolate fused-rope
         # numerical divergence (custom::rope_fused vs the unfused ATen chain
         # the op-by-op path runs); leaves the rotate_half ops native.
         if os.environ.get("NBX_DISABLE_ROPE_FUSION") != "1":
             self._fuse_rope_ops(tensors, ops_by_uid, exec_order)
 
         # Phase 0: Promote build-time seq_len scalars to symbolic references.
-        # Shared logic in core/runtime/graph/promotion.py — used by compiled, sequential, and triton.
+        # Shared logic in core/runtime/graph/promotion.py - used by compiled, sequential, and triton.
         from neurobrix.core.runtime.graph.promotion import promote_seq_len_scalars
         promote_seq_len_scalars(self.dag, tensors, ops_by_uid,
                                 config_constants=self._config_constants)
@@ -584,18 +584,18 @@ class TritonSequence(SequenceSteps):
         self._seq_constant_originals = {}
         self._identify_seq_dependent_constants(tensors)
 
-        # Phase 7: state engine step 4 — the ops of the declared invariant inputs run once per request
+        # Phase 7: state engine step 4 - the ops of the declared invariant inputs run once per request
         self._plan_invariant_state()
 
         self._compiled = True
 
     # ========================================================================
-    # OP ELIMINATION — ported from compiled_sequence
+    # OP ELIMINATION - ported from compiled_sequence
     # ========================================================================
 
     @staticmethod
     def _rewire_arg(arg: Any, rewire: Dict[str, str]) -> Any:
-        """Rewire tensor_id references in a single arg dict — the one shared walk
+        """Rewire tensor_id references in a single arg dict - the one shared walk
         (`pytorch/prism/layer_partition.rewire_arg`, torch-free): type=tensor / tensor_ref,
         type=tensor_tuple and nested type=list. Shared by _eliminate_detach_ops and
         _eliminate_weight_transpose_ops, and by a streamed piece's seam aliasing."""
@@ -649,7 +649,7 @@ class TritonSequence(SequenceSteps):
         ops_metadata: Dict[str, Any],
         execution_order: List[str],
     ) -> None:
-        """Remove aten::detach ops — identity at inference time (no autograd).
+        """Remove aten::detach ops - identity at inference time (no autograd).
 
         Mirrors CompiledSequence._eliminate_detach_ops. Builds a rewire map
         from detach output → detach input, chases rewire chains, rewrites
@@ -720,7 +720,7 @@ class TritonSequence(SequenceSteps):
 
         Same plan, same mechanism: consumers of a dropped output are
         rewritten to read the kept output, then the dropped ops leave
-        execution_order. Nothing engine-specific happens here — the
+        execution_order. Nothing engine-specific happens here - the
         equivalence was proven engine-neutrally by the planner.
         """
         # One mechanism for every alias-shaped plan: cse merges a
@@ -764,7 +764,7 @@ class TritonSequence(SequenceSteps):
             if tid in rename:
                 raise RuntimeError(
                     f"ZERO FALLBACK: cse plan would alias graph output "
-                    f"{tid!r} — the positional output contract is frozen")
+                    f"{tid!r} \u2014 the positional output contract is frozen")
 
         new_order = [u for u in execution_order if u not in drop_uids]
         removed = len(execution_order) - len(new_order)
@@ -807,7 +807,7 @@ class TritonSequence(SequenceSteps):
         """Run the const_fold partition ONCE and fill the frontier slots.
 
         R30 mirror of the compiled lowering, R33-pure by construction:
-        the partition executes through a nested TritonSequence — the
+        the partition executes through a nested TritonSequence - the
         same Tensor + Triton kernel callables that computed these
         values per-forward before the fold, same device and dtype
         engine configuration.
@@ -839,13 +839,13 @@ class TritonSequence(SequenceSteps):
             # unbound at bind time, instead of failing downstream.
             raise RuntimeError(
                 f"const_fold: {len(ext_missing)} partition inputs unbound "
-                f"at bind time (e.g. {ext_missing[:3]}) — streaming "
+                f"at bind time (e.g. {ext_missing[:3]}) \u2014 streaming "
                 f"placement (zero3/lazy) provides weights per block, which "
                 f"this fold does not support yet. Run this placement with "
                 f"NBX_OPTIM_CONST_FOLD=0 (named limitation, scoping doc).")
 
         # Fold-once idempotence: warm serving rebinds the SAME weight
-        # objects every request — re-folding there charged ~0.2 s per
+        # objects every request - re-folding there charged ~0.2 s per
         # warm request for identical bytes (measured, sana_delta_warm).
         # Same objects ⇒ same bytes ⇒ the previous fold stands.
         sig = tuple(id(self._arena[self._tid_to_slot[t]])
@@ -856,7 +856,7 @@ class TritonSequence(SequenceSteps):
         frontier = set(plan["frontier_tids"])
         all_tensors = self.dag.get("tensors", {})
         # The nested sequence must COMPUTE the frontier, not wait for
-        # it as a weight — strip the stamps in its tensors view.
+        # it as a weight - strip the stamps in its tensors view.
         tensors_view = {
             tid: ({k: v for k, v in meta.items() if k != "folded_const"}
                   if tid in frontier and isinstance(meta, dict) else meta)
@@ -881,7 +881,7 @@ class TritonSequence(SequenceSteps):
         if missing:
             raise RuntimeError(
                 f"ZERO FALLBACK: const_fold produced no value for "
-                f"{len(missing)} frontier tensors (e.g. {missing[:3]}) — "
+                f"{len(missing)} frontier tensors (e.g. {missing[:3]}) \u2014 "
                 f"plan/graph mismatch, refusing to serve garbage.")
         for tid, value in folded.items():
             slot = self._tid_to_slot.get(tid)
@@ -904,7 +904,7 @@ class TritonSequence(SequenceSteps):
         self._pretranspose_weights, and swap its shape metadata (dims 0↔1).
         bind_weights() then calls .t() on those weights.
 
-        MoE expert weights consumed by custom::moe_fused are excluded —
+        MoE expert weights consumed by custom::moe_fused are excluded -
         moe_fused_dispatch() performs its own transpose at runtime.
         Universal: applies to any family.
         """
@@ -971,12 +971,12 @@ class TritonSequence(SequenceSteps):
                     or root_tid.startswith("buffer::")):
                 continue
 
-            # Skip MoE expert weights — moe_fused_dispatch transposes at runtime.
+            # Skip MoE expert weights - moe_fused_dispatch transposes at runtime.
             if root_tid in moe_weight_ids:
                 continue
 
             # A transpose the graph RETURNS is kept: its output is a value the caller reads (a streamed piece's
-            # seam), and the rewire would leave nothing under its id — the rule Prism prices by
+            # seam), and the rewire would leave nothing under its id - the rule Prism prices by
             # (`profiler.weight_transposes_read_in_place`: "and that the graph does not return"). HAT-S at 2048 px
             # on 16 GB, its pieces cut between a linear's weight transpose and its matmul: the next piece found
             # no aten.t::0::out_0 (2026-10-22).
@@ -995,13 +995,13 @@ class TritonSequence(SequenceSteps):
         self._pretranspose_weights = seeded | pretranspose_tids
 
         # Swap shape metadata: consumers expect the transposed shape.
-        # Newly eliminated tids only — swap and stamp exactly once per
+        # Newly eliminated tids only - swap and stamp exactly once per
         # DAG lifetime.
         for tid in pretranspose_tids:
             meta = tensors.setdefault(tid, {})
             # A recompile over the same DAG (a streamed piece compiled again for the next pass)
-            # finds the same aten::t ops — they stay in ops_metadata, only their consumers are
-            # rewired — so the swap must key on the stamp, not on the discovery. Swapping again
+            # finds the same aten::t ops - they stay in ops_metadata, only their consumers are
+            # rewired - so the swap must key on the stamp, not on the discovery. Swapping again
             # flipped the metadata back to the file's shape on every second compile (measured
             # 2026-09-26: PixArt's T5 streamed in 29 pieces, the census shadow then shaped the
             # weight from the flipped metadata and the bind's .t() handed mm (10240, 4096)).
@@ -1156,7 +1156,7 @@ class TritonSequence(SequenceSteps):
                 consumers2.setdefault(t, []).append(op_uid)
 
         to_drop: set = set()
-        # Iterate to a fixed point — dropping one op may free its inputs.
+        # Iterate to a fixed point - dropping one op may free its inputs.
         changed = True
         while changed:
             changed = False
@@ -1211,10 +1211,10 @@ class TritonSequence(SequenceSteps):
         PRE-triton-fusion graph, so every group is RE-VERIFIED here on
         the live op state by walking the chain again: groups whose
         epilogue was consumed by an earlier fusion (swiglu) or whose
-        anchor disappeared are counted as skipped — the expected class,
+        anchor disappeared are counted as skipped - the expected class,
         not an error. Mechanics mirror _fuse_swiglu_ops: the anchor op
         mutates into the custom op (keeping its uid, args and output
-        tensor id — activated data flows through any intermediate
+        tensor id - activated data flows through any intermediate
         layout ops unchanged, elementwise∘layout == layout∘elementwise),
         the epilogue op is dropped and its output tid rewired to its
         input tid.
@@ -1266,11 +1266,11 @@ class TritonSequence(SequenceSteps):
 
         Safety / universality:
           * Each of the chain ops must have EXACTLY the fused op in its
-            consumer set (after pairing) — shared intermediates skip fusion.
+            consumer set (after pairing) - shared intermediates skip fusion.
           * Only the canonical rotate_half topology matches. Any deviation
             (interleaved RoPE, complex64 RoPE, ALiBi, NoPE) is left alone.
           * Works for any HF-Llama family model (TinyLlama, Qwen, DeepSeek
-            dense, Mistral, Gemma, Phi) — the ATen fingerprint is identical.
+            dense, Mistral, Gemma, Phi) - the ATen fingerprint is identical.
         """
         producer: Dict[str, str] = {}
         consumers: Dict[str, List[str]] = {}
@@ -1393,7 +1393,7 @@ class TritonSequence(SequenceSteps):
 
         fuse_idx = 0
         to_drop: set = set()
-        # Position of each op in the ORIGINAL order — used to schedule the fused
+        # Position of each op in the ORIGINAL order - used to schedule the fused
         # op strictly after its inputs and before its outputs' consumers.
         pos = {uid: i for i, uid in enumerate(execution_order)}
         insert_before: Dict[str, List[str]] = defaultdict(list)
@@ -1401,7 +1401,7 @@ class TritonSequence(SequenceSteps):
 
         for (cos_tid, sin_tid), group in pair_map.items():
             if len(group) != 2:
-                # Unpaired (single branch or >2 sharing cos/sin) — skip.
+                # Unpaired (single branch or >2 sharing cos/sin) - skip.
                 continue
             b_q, b_k = group
 
@@ -1435,7 +1435,7 @@ class TritonSequence(SequenceSteps):
 
             # Sanity: Q.x_tid should correspond to the tensor with MORE
             # heads than K.x_tid (GQA). Not a hard requirement for
-            # correctness — the kernel handles any (n_qh, n_kh) — but it
+            # correctness - the kernel handles any (n_qh, n_kh) - but it
             # disambiguates Q vs K for readable op ordering.
             q_shape = tensors.get(b_q["x_tid"], {}).get("shape", [])
             k_shape = tensors.get(b_k["x_tid"], {}).get("shape", [])
@@ -1443,7 +1443,7 @@ class TritonSequence(SequenceSteps):
             # Layout guard: the fused kernel is built for the 4D HF-Llama
             # [B, H, S, D] layout. Packed-varlen 3D ropes (ViT towers of
             # the GLM-4.1V/Qwen-VL class: [S, H, D], no batch dim) keep
-            # the correct unfused ATen chain — fusing them is an L2 perf
+            # the correct unfused ATen chain - fusing them is an L2 perf
             # item for a dedicated kernel, not a layout reinterpretation.
             if len(q_shape) != 4 or len(k_shape) != 4:
                 continue
@@ -1462,7 +1462,7 @@ class TritonSequence(SequenceSteps):
             # replaces BOTH branches' chains, so it must run strictly AFTER all
             # four inputs are produced and strictly BEFORE any consumer of either
             # output. HF-Llama applies Q and K rope adjacently, so the later of
-            # the two adds happens to satisfy both — but that heuristic is not
+            # the two adds happens to satisfy both - but that heuristic is not
             # general: Open-Sora's MMDiT feeds one rope output into the joint-
             # attention cat before the OTHER branch's rope add completes, so a
             # fused op anchored at the later add produces the first output AFTER
@@ -1481,9 +1481,9 @@ class TritonSequence(SequenceSteps):
             _min_con = min((pos[c] for c in _out_cons),
                            default=len(execution_order))
             if _max_in >= _min_con or _min_con >= len(execution_order):
-                # A consumer precedes an input, or no in-order consumer exists —
+                # A consumer precedes an input, or no in-order consumer exists -
                 # unfusable as one op; leave the chain unfused (correct, slower).
-                _log.debug(f"[ROPE_SCHED] UNFUSABLE cos={cos_tid[:24]} max_in={_max_in} min_con={_min_con} — left unfused")
+                _log.debug(f"[ROPE_SCHED] UNFUSABLE cos={cos_tid[:24]} max_in={_max_in} min_con={_min_con} \u2014 left unfused")
                 continue
             anchor = execution_order[_min_con]  # insert fused op just before it
             fuse_idx += 1
@@ -1550,7 +1550,7 @@ class TritonSequence(SequenceSteps):
         execution_order.extend(new_order)
 
     # ========================================================================
-    # SYMBOLIC PROMOTION — ported from compiled_sequence
+    # SYMBOLIC PROMOTION - ported from compiled_sequence
     # ========================================================================
 
     def _categorize_and_assign_slots(self, tensors: dict, ops_meta: dict,
@@ -1565,7 +1565,7 @@ class TritonSequence(SequenceSteps):
 
         for tid, tdata in tensors.items():
             # folded_const tensors (const_fold frontier) lost their
-            # producer — their value arrives at bind time like a weight
+            # producer - their value arrives at bind time like a weight
             # (R30 mirror of the compiled categorization).
             if tid.startswith("param::") or tid.startswith("buffer::") \
                     or tdata.get("folded_const"):
@@ -1606,12 +1606,12 @@ class TritonSequence(SequenceSteps):
                 slot += 1
 
     # ========================================================================
-    # LIVENESS ANALYSIS — core/runtime/liveness.py, mapped to arena slots
+    # LIVENESS ANALYSIS - core/runtime/liveness.py, mapped to arena slots
     # ========================================================================
 
     def _compute_liveness(self, exec_order: list, ops_meta: dict) -> Dict[int, List[int]]:
-        """Compute dead tensor analysis — O(N) algorithm."""
-        # Step 1: the graph's liveness (core/runtime/liveness.py — the rule Prism prices and the
+        """Compute dead tensor analysis - O(N) algorithm."""
+        # Step 1: the graph's liveness (core/runtime/liveness.py - the rule Prism prices and the
         # compiled sequential executor frees by), mapped onto the arena's slots.
         # Its dead-output rule frees a never-read output at its producer (the CogVideoX VAE's
         # ~27 GB of never-consumed conv-cache clones survived the whole pass without it).
@@ -1660,12 +1660,12 @@ class TritonSequence(SequenceSteps):
         attrs = op_data.get("attributes", {})
         output_tids = op_data.get("output_tensor_ids", [])
 
-        # MoE fused op — custom compilation with arena-based weight access
+        # MoE fused op - custom compilation with arena-based weight access
         if op_type == "custom::moe_fused":
             return self._compile_moe_fused_op(op_uid, op_data, kill_slots)
 
         # Op_uid match (op-level tiling) wins over op_type match (KV cache).
-        # Phase 1 — interceptors are wrapped by DtypeEngine UNLESS they
+        # Phase 1 - interceptors are wrapped by DtypeEngine UNLESS they
         # declare `self_manages_dtype = True` on the callable (opt-in
         # cleanup, replaces the previous implicit bypass). Documented
         # interceptors that self-manage:
@@ -1693,7 +1693,7 @@ class TritonSequence(SequenceSteps):
             func = _kernel_for(op_type)
             if func is None:
                 raise RuntimeError(f"[triton] Missing op: {op_type}")
-            # Wrap with AMP dtype rules (alias-canonical — the AMP sets
+            # Wrap with AMP dtype rules (alias-canonical - the AMP sets
             # key on canonical names, aten::multiply behaves as mul).
             from neurobrix.kernels.classification import canonical_aten
             bare = canonical_aten(op_type.split("::")[-1] if "::" in op_type else op_type)
@@ -1749,7 +1749,7 @@ class TritonSequence(SequenceSteps):
 
     def _compile_moe_fused_op(self, op_uid: str, op_data: dict,
                               kill_slots: Tuple[int, ...]) -> CompiledOp:
-        """Compile fused MoE dispatch — delegates to triton/moe.py (the library's `fused_moe`).
+        """Compile fused MoE dispatch - delegates to triton/moe.py (the library's `fused_moe`).
 
         TWO ROUTING BINDINGS, mirror of the compiled engine (R30):
         - single gate: `gate_scores_tid` → topk + optional normalization
@@ -1928,7 +1928,7 @@ class TritonSequence(SequenceSteps):
             output_slots=tuple(output_slots),
             kill_slots=kill_slots,
             # The op's weight slots: the E x 3 per-expert slots, or the TWO stacked
-            # slots — the device derivation, the zero3 check and the block partition
+            # slots - the device derivation, the zero3 check and the block partition
             # read these tuples (R30: the compiled mirror lists the same two).
             weight_input_slots=tuple(_weight_slots),
             all_input_slots=tuple(([_gs_slot] if _gs_slot is not None else [_ti_slot, _tw_slot]) + ([_cb_slot] if _cb_slot is not None else []) + [_hs_slot] + _weight_slots),
@@ -1936,7 +1936,7 @@ class TritonSequence(SequenceSteps):
 
     # ========================================================================
     # ========================================================================
-    # INPUT SLOT EXTRACTION — for cross-device detection
+    # INPUT SLOT EXTRACTION - for cross-device detection
     # ========================================================================
 
     def _extract_all_input_slots(self, compiled_args, compiled_kwargs):
@@ -1969,7 +1969,7 @@ class TritonSequence(SequenceSteps):
         return slots
 
     # ========================================================================
-    # CROSS-DEVICE — ported from compiled_sequence.compute_op_devices
+    # CROSS-DEVICE - ported from compiled_sequence.compute_op_devices
     # ========================================================================
 
     def compute_op_devices(self):
@@ -1980,7 +1980,7 @@ class TritonSequence(SequenceSteps):
         `_device_idx=0` (default placeholder) which matches cuda:0's
         index, so a naive device_idx-only set-intersection would
         classify everything as single-device and skip the multi-device
-        hot loop entirely — callback never fires, slow path never
+        hot loop entirely - callback never fires, slow path never
         kicks in. We also collect each tensor's `_device` type string
         and force multi-device classification if any weight is on CPU
         while the exec device is on CUDA (or vice versa).
@@ -1991,7 +1991,7 @@ class TritonSequence(SequenceSteps):
 
         # Phase 1: assign device to weighted ops. Scan ALL weight slots (NOT
         # just the first): under weight_sharding an op can read weights on
-        # DIFFERENT devices — a Linear whose weight matrix is a round-robin shard
+        # DIFFERENT devices - a Linear whose weight matrix is a round-robin shard
         # on cuda:3 while its bias landed on cuda:2. Stopping at the first slot
         # recorded only one device (and could pick the small bias), so
         # devices_seen was incomplete -> _is_multi_device wrong -> the op ran
@@ -2004,8 +2004,8 @@ class TritonSequence(SequenceSteps):
                 continue
             if op.op_type == "custom::moe_fused":
                 # A fused MoE op places its own compute (`execute_moe_fused` runs on its hidden state's card, a block
-                # an expert store holds on another card on that card): its routed experts — pinned host tensors under
-                # zero3 or an expert store — do not choose its device. Read as its device, a host expert's placeholder
+                # an expert store holds on another card on that card): its routed experts - pinned host tensors under
+                # zero3 or an expert store - do not choose its device. Read as its device, a host expert's placeholder
                 # index (0) sent every home-card MoE call's hidden state to card 0 and back (Qwen3-30B-A3B, 4 V100,
                 # 437 -> 420 ms per token, 2026-10-28). They still make the sequence multi-device: only that loop calls
                 # the zero3 ratchet that builds the expert store.
@@ -2082,12 +2082,12 @@ class TritonSequence(SequenceSteps):
                     slot_device[s] = out_dev
 
     # ========================================================================
-    # ZERO3 PARITY API — mirrors the methods added to CompiledSequence in
+    # ZERO3 PARITY API - mirrors the methods added to CompiledSequence in
     # commit ea90d66 so the correctness-only zero3 priming (and future
     # pipelining) works in triton mode. Semantics are exactly equivalent
     # on the observable side (arena slot swap, op.device / op.needs_transfer
     # flag updates, block partition by transformer layer). Zero torch
-    # throughout — all manipulations go through Tensor.
+    # throughout - all manipulations go through Tensor.
     # ========================================================================
 
     def rebind_partial(self, partial_map: Dict[str, Tensor]) -> List[int]:
@@ -2096,7 +2096,7 @@ class TritonSequence(SequenceSteps):
         Mirror of CompiledSequence.rebind_partial. Used by zero3 to swap
         weights between their CPU home and a freshly-allocated GPU copy
         during block-wise execution. Honors the same _pretranspose_weights
-        contract as bind_weights — 2-D weights whose aten::t op was
+        contract as bind_weights - 2-D weights whose aten::t op was
         eliminated at compile time get a .t() view before being placed in
         the arena.
 
@@ -2169,7 +2169,7 @@ class TritonSequence(SequenceSteps):
                     break
             if new_dev is not None:
                 if is_cpu:
-                    # Weight is CPU — compute on exec_dev, transfer
+                    # Weight is CPU - compute on exec_dev, transfer
                     # per-op via _run_multi_device's slow path.
                     op.device_idx = exec_dev
                     op.needs_transfer = True
@@ -2183,7 +2183,7 @@ class TritonSequence(SequenceSteps):
         Mirror of CompiledSequence.override_weightless_op_devices.
         Tensor-creation ops (arange, scalar_tensor, full, attn-mask
         casts) inherit device from the activation-device chain built by
-        compute_op_devices. For zero3 that chain is wrong — weighted
+        compute_op_devices. For zero3 that chain is wrong - weighted
         ops "live" on CPU in the device graph but compute must happen
         on the exec GPU. This override sets the right device for
         weightless ops directly.
@@ -2214,7 +2214,7 @@ class TritonSequence(SequenceSteps):
                 continue
             for ws in op.weight_input_slots:
                 t = self._arena[ws]
-                # CPU Tensor — _device attribute is the truth source;
+                # CPU Tensor - _device attribute is the truth source;
                 # _device_idx alone is ambiguous (CPU tensors report 0).
                 if t is not None and getattr(t, '_device', None) == 'cpu':
                     op.device_idx = exec_device_idx
@@ -2237,7 +2237,7 @@ class TritonSequence(SequenceSteps):
         the evict breaks the alias by copying each dependent intermediate
         into fresh storage via `.contiguous()`, then replacing the slot.
 
-        Intended to be called rarely — under a correctly-fused MoE graph
+        Intended to be called rarely - under a correctly-fused MoE graph
         (see moe_fusion.py Pass 2 output-sweep), dead views never land in
         the arena so this typically returns 0 on zero3.
 
@@ -2260,7 +2260,7 @@ class TritonSequence(SequenceSteps):
         ops inherit the block of their predecessor. Non-block weights
         (embeddings, final norm, lm_head) go into block -1.
 
-        Result is cached on self._op_blocks_cache — immutable after
+        Result is cached on self._op_blocks_cache - immutable after
         compile().
         """
         cache = getattr(self, '_op_blocks_cache', None)
@@ -2319,7 +2319,7 @@ class TritonSequence(SequenceSteps):
         return blocks
 
     # ========================================================================
-    # ARG COMPILATION — ported from compiled_sequence._compile_arg
+    # ARG COMPILATION - ported from compiled_sequence._compile_arg
     # ========================================================================
 
     def _compile_args(self, args: list, tensors: dict) -> Tuple[Any, ...]:
@@ -2328,7 +2328,7 @@ class TritonSequence(SequenceSteps):
     def _compile_arg(self, arg: Any, tensors: dict) -> Any:
         """Pre-compile a single argument to a typed object.
 
-        Ported from compiled_sequence._compile_arg — same logic,
+        Ported from compiled_sequence._compile_arg - same logic,
         DType instead of torch.dtype.
         """
         if arg is None:
@@ -2353,7 +2353,7 @@ class TritonSequence(SequenceSteps):
                         raise RuntimeError(
                             f"ZERO FALLBACK: a tensor list argument names {tid!r}, which no slot "
                             f"of this sequence holds (a seam not aliased, or a producer that never "
-                            f"ran) — refused rather than passing its name as a tensor")
+                            f"ran) \u2014 refused rather than passing its name as a tensor")
                     slots.append(TensorSlot(self._tid_to_slot[tid]))
                 return ListArg(tuple(slots))
 
@@ -2451,7 +2451,7 @@ class TritonSequence(SequenceSteps):
         return self._dtype_engine.storage_dtype(parsed)
 
     # ========================================================================
-    # CLOSURE GENERATORS — ported from compiled_sequence._make_*_resolver
+    # CLOSURE GENERATORS - ported from compiled_sequence._make_*_resolver
     # ========================================================================
 
     def _make_args_resolver(self, compiled_args: Tuple[Any, ...]) -> Callable:
@@ -2473,7 +2473,7 @@ class TritonSequence(SequenceSteps):
     def _make_single_resolver(self, arg: Any, slot: str = _symexpr.SCALAR) -> Callable:
         """Create a resolver closure for a single compiled arg. `slot` is the slot an
         expression is evaluated for: SCALAR for a top-level argument, SHAPE for a list
-        element (core/runtime/symexpr.py) — the mirror of compiled_sequence."""
+        element (core/runtime/symexpr.py) - the mirror of compiled_sequence."""
         if isinstance(arg, TensorSlot):
             s = arg.slot
             return lambda arena, s=s: arena[s]
@@ -2499,7 +2499,7 @@ class TritonSequence(SequenceSteps):
         return lambda arena, rs=item_resolvers: [r(arena) for r in rs]
 
     # ========================================================================
-    # SYMBOL RESOLVERS — ported from compiled_sequence._make_*_resolver
+    # SYMBOL RESOLVERS - ported from compiled_sequence._make_*_resolver
     # ========================================================================
 
     def _make_symbol_resolver(self, symbol_id: str, trace_value: int,
@@ -2507,7 +2507,7 @@ class TritonSequence(SequenceSteps):
         """Closure that resolves a symbol at runtime via SymbolResolver."""
         def resolve(_arena):
             # A bound symbol answers, INCLUDING one bound to 0 (a cache length at its
-            # first step); an unbound one refuses by name — the build value is a
+            # first step); an unbound one refuses by name - the build value is a
             # witnessed extent of one stimulus, never a value (2026-09-21).
             r = self._symbol_resolver
             if r is not None and r.is_bound(symbol_id):
@@ -2533,7 +2533,7 @@ class TritonSequence(SequenceSteps):
     # ========================================================================
 
     # ========================================================================
-    # SEQ-DEPENDENT CONSTANTS — ported from compiled_sequence
+    # SEQ-DEPENDENT CONSTANTS - ported from compiled_sequence
     # ========================================================================
 
     def _identify_seq_dependent_constants(self, tensors: dict):
@@ -2560,7 +2560,7 @@ class TritonSequence(SequenceSteps):
             tdata = tensors.get(tid, {})
             # `or ""`: op-output tensors carry an explicit weight_name=None,
             # and const_fold frontier tensors now live in the weight
-            # category — .get()'s default only covers the ABSENT key
+            # category - .get()'s default only covers the ABSENT key
             # (R30 mirror of the compiled fix).
             wname = tdata.get("weight_name") or ""
             if not wname.startswith("constant_T_"):
@@ -2606,8 +2606,8 @@ class TritonSequence(SequenceSteps):
                 arena[slot] = original.narrow(axis, 0, runtime_val)
 
     def _the_replayed_weights_are_the_bound_ones(self) -> None:
-        """A replayed stretch leaves in the arena the weights its recording bound — the scan copied into them any slot
-        a later bind had replaced — so they ARE this bind's weights. The restore moves the arena's epoch when the
+        """A replayed stretch leaves in the arena the weights its recording bound - the scan copied into them any slot
+        a later bind had replaced - so they ARE this bind's weights. The restore moves the arena's epoch when the
         slots it replaced were a fresh bind's objects (a request's first step, after the served cleanup emptied the
         arena); unstamped, the next step bound every weight again, and the next restore replaced those again: a full
         bind and ~100 strided copies at every token from a served model's second request on (Qwen3-Coder-30B-A3B on a
@@ -2620,7 +2620,7 @@ class TritonSequence(SequenceSteps):
         """Bind weight tensors to arena slots, then compute per-op devices."""
         # The same weights as the last bind (the same dict, the same tensor objects): every slot already holds them
         # or what a zero3 ratchet installed in their place (it re-installs a block before that block's first op), the
-        # folded constants and the per-op devices are this bind's. A decode step re-bound all of it per token — ~20k
+        # folded constants and the per-op devices are this bind's. A decode step re-bound all of it per token - ~20k
         # weights of Qwen3-30B-A3B's expert store, 16.5 ms per call, before a single op ran (2026-10-28).
         sig = (id(self._arena), self._arena.epoch, id(weights), len(weights), hash(tuple(map(id, weights.values()))))
         if sig == getattr(self, "_bound_sig", None) and self._compiled:
@@ -2633,7 +2633,7 @@ class TritonSequence(SequenceSteps):
         # A fresh weight bind invalidates every cached seq-dependent-constant
         # original: they are Tensor views into the PREVIOUS bind's
         # component arena, which is explicitly freed when weights unload
-        # (zero3/lazy streaming reloads per request — "setup persists,
+        # (zero3/lazy streaming reloads per request - "setup persists,
         # weights do not"). Re-narrowing from a stale original reads freed
         # arena memory. Mirror of the compiled bind_weights (R30).
         self._seq_constant_originals.clear()
@@ -2672,14 +2672,14 @@ class TritonSequence(SequenceSteps):
             elif tid in consumers:
                 unbound.append((tid, consumers[tid]))
         # A container weight an op reads and the weights do not hold is refused here, by
-        # name, before any op runs — never left None for its first reader (Allegro,
+        # name, before any op runs - never left None for its first reader (Allegro,
         # 2026-10-04: `aten.convolution::0` met None for `post_quant_conv.weight`).
         if unbound:
             from neurobrix.nbx.weight_presence import refuse_unbound_weights
             refuse_unbound_weights(self.dag.get("component_name") or "?", unbound,
                                    self.dag.get("tensors", {}))
         # const_fold partition (optim Phase 2): compute the frontier
-        # constants once with this bind's weights — fills the
+        # constants once with this bind's weights - fills the
         # folded_const weight slots, before device classification.
         self._execute_const_fold(weights)
         self.compute_op_devices()
@@ -2715,8 +2715,8 @@ class TritonSequence(SequenceSteps):
 
     def _expert_tail_cut(self):
         """(cut, boundary slots) for a decode step whose expert store serves its FIRST layers and whose later layers'
-        experts other cards hold whole (S3): the ops before `cut` — up to the last fused MoE op the store serves, whose
-        routing is read back to the host every call — run directly; the ops from `cut` on make no host decision and
+        experts other cards hold whole (S3): the ops before `cut` - up to the last fused MoE op the store serves, whose
+        routing is read back to the host every call - run directly; the ops from `cut` on make no host decision and
         replay as one recorded plan. Boundary slots: what the tail reads that it does not produce (the head's outputs),
         copied into the plan's frozen buffers at every replay. None: no tail, or a tail without a held layer."""
         if "_tail_cut_memo" in self.__dict__:
@@ -2752,7 +2752,7 @@ class TritonSequence(SequenceSteps):
         """The decode step of an expert-store sequence with a card-held tail, as segments in op order: each store-served
         fused MoE op alone, run directly (its routing is read back to the host and its misses copied, every call); every
         stretch between two of them, and the tail, replayed (`replay.maybe_run`, a plan per segment). Each replayed
-        segment carries its boundary slots — what it reads and does not produce — scanned like inputs at every replay.
+        segment carries its boundary slots - what it reads and does not produce - scanned like inputs at every replay.
         [(kind, first op, end op, boundary slots, skip mask)], kind in direct | replay | tail; None without a tail."""
         if "_segments_memo" in self.__dict__:
             return self._segments_memo
@@ -2789,7 +2789,7 @@ class TritonSequence(SequenceSteps):
                     boundary = tuple(sorted(bnd))
                 res.append((kind, a, b, boundary, [not (a <= i < b) for i in range(n)]))
             res.append(("tail", cut, n, tail_boundary, [i < cut for i in range(n)]))
-            _log.debug(f"[Replay] {self.dag.get('component_name')}: the decode step in {len(res)} segments — "
+            _log.debug(f"[Replay] {self.dag.get('component_name')}: the decode step in {len(res)} segments \u2014 "
                        f"{sum(1 for r in res if r[0] == 'direct')} store-served MoE ops direct, "
                        f"{sum(1 for r in res if r[0] != 'direct')} replayed")
         self._segments_memo = res
@@ -2870,7 +2870,7 @@ class TritonSequence(SequenceSteps):
         """
         # C2: drop the ensure_launch_device fast-path cache at run
         # entry so the line below performs the FULL runtime + Triton
-        # sync exactly as it always did — this neutralises any device
+        # sync exactly as it always did - this neutralises any device
         # change made outside NeuroBrix control between forward passes.
         # Inside the run the cache then legitimately skips redundant
         # per-launch switches (all in-run device changes go through
@@ -2878,7 +2878,7 @@ class TritonSequence(SequenceSteps):
         invalidate_device_cache()
         _nbx_device.select_for_launch(self.device_idx)
 
-        # Phase 1 — set per-component dtype context for self-managed wrappers
+        # Phase 1 - set per-component dtype context for self-managed wrappers
         # (conv2d_wrapper reads the library's Compute.dtype for its output dtype, the
         # opt-in cast-back wrap variant reads the policy's activations_fp16_safe
         # for rms_norm/div). Restore prior values after to keep nested or
@@ -2895,7 +2895,7 @@ class TritonSequence(SequenceSteps):
         set_activations_fp16_safe(self._activations_fp16_safe)
         reset_run_caches()                                         # the per-run caches empty (the step's rotary tables widened once)
         # RETENTION INSTRUMENT (NBX_RUN_LIVE_DIAG=1, 2026-09-21): what this device holds at the
-        # entry and the exit of every invocation — live NBX bytes and bytes parked in the pool —
+        # entry and the exit of every invocation - live NBX bytes and bytes parked in the pool -
         # so a per-invocation growth at constant shape (the Apple x8 retention object: +410 MB
         # live, +332 MB parked per tile) is read as a series, not inferred from an OOM.
         _live_diag = os.environ.get("NBX_RUN_LIVE_DIAG", "0") == "1"
@@ -2940,7 +2940,7 @@ class TritonSequence(SequenceSteps):
                 # The executor skipped bind_weights on the strength of
                 # would_replay(); replay then declined (or was disabled
                 # between the check and the run). Bind NOW, before any op
-                # executes — the skip must never be observable on the
+                # executes - the skip must never be observable on the
                 # op-by-op path.
                 _log.debug("[LazyBind] late-bind fired (replay declined after would_replay said yes)")
                 self.bind_weights(_parked)
@@ -2963,7 +2963,7 @@ class TritonSequence(SequenceSteps):
                 if _key_census.recording():
                     _key_census.set_op(None)
             # Precision calibration: one pass of this component is complete
-            # (the Triton engine's census — the ATen loop counts its own).
+            # (the Triton engine's census - the ATen loop counts its own).
             from neurobrix.core.dtype import calibration as _cal_pass
             _census_pass = _cal_pass.active_census(self.dag.get("component_name"))
             if _census_pass is not None:
@@ -3015,13 +3015,13 @@ class TritonSequence(SequenceSteps):
 
         Single source of truth shared by the compiled hot loop
         (_maybe_dump_tid below) and the triton-sequential op loop in
-        graph_executor — same record schema in every engine so cross-engine
+        graph_executor - same record schema in every engine so cross-engine
         diffs align. Complex tensors are read via the real view ([...,2]
         re/im) so l2/head cover BOTH components; memcpy'ing a complex buffer
         as N floats would read only the real parts (half the energy).
         """
         rec = _inspection.value_stats(tensor)
-        # NBX_DUMP_LASTROW=<dir>: the FULL last-position row as .npy, not just its first ten values — a window cannot
+        # NBX_DUMP_LASTROW=<dir>: the FULL last-position row as .npy, not just its first ten values - a window cannot
         # measure the distance between a logit vector and an fp64 oracle's, which re-baselining a byte gate on an
         # accuracy change requires. Gated, off by default. Use with NBX_DUMP_TIDS_FILTER to select the op.
         lastrow_dir = os.environ.get("NBX_DUMP_LASTROW")
@@ -3057,7 +3057,7 @@ class TritonSequence(SequenceSteps):
             if filters and not any(f in tid or f in op.op_uid for f in filters):
                 continue
             # NBX_DUMP_TIDS_PASS=<k>: only pass k (mirror of the compiled dump); `all`: every pass, each record
-            # tagged with its pass — a component run several times (a vendor-tiled VAE's tiles) is compared tile by
+            # tagged with its pass - a component run several times (a vendor-tiled VAE's tiles) is compared tile by
             # tile (`neurobrix drift`), never tile 1 of one engine against another tile of the other.
             _pass_sel = _os_d.environ.get("NBX_DUMP_TIDS_PASS")
             _cur_pass = getattr(self, "_dump_pass", 0)
@@ -3083,7 +3083,7 @@ class TritonSequence(SequenceSteps):
                         f"{self.dag.get('component_name', '?')}__{tid}"),
                 }
                 self._dump_records.append(new_record)
-                # JSONL append-mode write — O(1) IO per call vs the
+                # JSONL append-mode write - O(1) IO per call vs the
                 # earlier O(N²) read-then-append. Each record is one
                 # JSON line; bit-diff readers consume line-by-line.
                 with open(dump_path, "a", encoding="utf-8") as f:
@@ -3095,18 +3095,18 @@ class TritonSequence(SequenceSteps):
 
     @staticmethod
     def nbx_dump_raw(spec: str, component: str, op_uid: str, tids, get) -> None:
-        """NBX_DUMP_RAW for the Triton engine — ONE brick for its two op loops
+        """NBX_DUMP_RAW for the Triton engine - ONE brick for its two op loops
         (the compiled sequence below and graph_executor's triton-sequential
         loop). `spec` = "<dir>:<csv of tid/op_uid substrings>"; `get(tid)`
         returns the Tensor for a tid or None. Each matching output is
-        saved ONCE as `<component>_<tid>.npy` — the ATen branch's sequential
+        saved ONCE as `<component>_<tid>.npy` - the ATen branch's sequential
         dump writes `<component>_<tid>.pt` under the same sanitization, so a
         comparator pairs the two files by name.
 
         R33: the copy crosses the diagnostic boundary through Tensor →
         numpy, never through torch (the triton-sequential loop used to
         `import torch` and call `.cpu()`, a method an Tensor does not
-        have: the run died on the first matching op — Apple silicon's report,
+        have: the run died on the first matching op - Apple silicon's report,
         2026-09-26). A bf16 output is widened to float32 (exact: bf16 is the
         top half of an fp32) because numpy's 2-byte void carrier cannot be
         read as numbers.
@@ -3116,7 +3116,7 @@ class TritonSequence(SequenceSteps):
         raw_dir, _, raw_csv = spec.partition(":")
         filters = [f for f in raw_csv.split(",") if f]
         for tid in tids:
-            # An empty filter list matches nothing — the ATen branch's two dumps read it the
+            # An empty filter list matches nothing - the ATen branch's two dumps read it the
             # same way (R30): one spec, one set of files, whichever engine runs it.
             if not any(f in tid or f in op_uid for f in filters):
                 continue
@@ -3231,7 +3231,7 @@ class TritonSequence(SequenceSteps):
 
     def _run_single_device(self, skip_kills: bool = False,
                             pre_op_callback: Optional[Callable[[int, 'CompiledOp'], None]] = None):
-        """Single-device fast path — no device switching.
+        """Single-device fast path - no device switching.
 
         Both output-slot overwrites and kill_slots defer their old tensors
         to a single list, released after a sync at the end of the run.
@@ -3254,7 +3254,7 @@ class TritonSequence(SequenceSteps):
         _drain_stats = [0, 0, 0] if _drain_diag else None  # [drains, cliff/count, pressure]
 
         # C1 (P-KERNEL-LAUNCH-HYGIENE): diagnostic env gates hoisted out
-        # of the per-op hot loop — read ONCE per run. Same gate
+        # of the per-op hot loop - read ONCE per run. Same gate
         # semantics as the previous per-op reads (diagnostics are set
         # before launch; changing an env var mid-run no longer applies).
         _live_dump_env = os.environ.get("NBX_LIVE_DUMP_EVERY", "0")
@@ -3308,7 +3308,7 @@ class TritonSequence(SequenceSteps):
                             arena[s] = None
                     continue
             else:
-                # Periodic live tracking — every NBX_LIVE_DUMP_EVERY ops,
+                # Periodic live tracking - every NBX_LIVE_DUMP_EVERY ops,
                 # log the NBX live_tracked counter so we can scrub a log to
                 # find when leakage begins. Cheap: just a counter read.
                 # Gate hoisted to run start (C1).
@@ -3330,7 +3330,7 @@ class TritonSequence(SequenceSteps):
                 if _vdump >= 2:
                     # The inputs AS THE OP CONSUMES THEM. An output that differs
                     # while every earlier output hashes the same can only mean
-                    # the input changed between being produced and being read —
+                    # the input changed between being produced and being read -
                     # a race on the buffer, not a nondeterministic kernel.
                     _in_fp = " in=" + ",".join(
                         _fingerprint(a) if hasattr(a, "data_ptr") else "-"
@@ -3343,7 +3343,7 @@ class TritonSequence(SequenceSteps):
                     _none_pos = [i for i, a in enumerate(args) if a is None]
                     # Per-arg NBX placement: "cannot be accessed from
                     # Triton" is raised for CPU-resident AND freed/foreign
-                    # pointers alike — print what each arg actually is so
+                    # pointers alike - print what each arg actually is so
                     # the failure adjudicates itself (P-WARM-TRITON-VIDEO
                     # class: warm lazy_sequential fed a stale placement).
                     from nbxtensor.device import device_label
@@ -3361,7 +3361,7 @@ class TritonSequence(SequenceSteps):
                         next((tuple(getattr(a, "_shape", ())) for a in args
                               if isinstance(a, Tensor)), None))
                     raise RuntimeError(_msg) from e
-            # Defer old slot tensors before overwriting — cudaFree is
+            # Defer old slot tensors before overwriting - cudaFree is
             # synchronous so immediate release while a kernel may still
             # be reading the memory would UAF. The deferred list is
             # drained when it crosses a bytes/count threshold (Route A)
@@ -3456,7 +3456,7 @@ class TritonSequence(SequenceSteps):
                         # BEFORE kill_slots assigns arena[s]=None. If
                         # refcount > 2 (arena + sys.getrefcount arg),
                         # the tensor has additional Python refs that
-                        # will keep it alive after the kill — that is
+                        # will keep it alive after the kill - that is
                         # exactly the orphan-leak signature.
                         if _trace_tids:
                             tid = self._slot_to_tid.get(s)
@@ -3498,7 +3498,7 @@ class TritonSequence(SequenceSteps):
                 _log.debug(f"[NBX_DEFERRED_DRAIN] single-dev drain #{_drain_stats[0]}: {_drained.tensors} tensors, "
                            f"{_drained.nbytes/1e9:.2f} GB, trigger={_drained.reason}")
 
-        # All kernels submitted — the deferred tensors freed, synchronised first only where it is needed (finish)
+        # All kernels submitted - the deferred tensors freed, synchronised first only where it is needed (finish)
         _frees.finish()
 
         if _drain_stats is not None and _drain_stats[0] > 0:
@@ -3547,7 +3547,7 @@ class TritonSequence(SequenceSteps):
         _watch_ref = arena[_watch_slot] if _watch_slot >= 0 else None
 
         # C1 (P-KERNEL-LAUNCH-HYGIENE): diagnostic env gates hoisted out
-        # of the per-op hot loop — read ONCE per run (same gate
+        # of the per-op hot loop - read ONCE per run (same gate
         # semantics; env changes mid-run no longer apply).
         _dtids = os.environ.get("NBX_DUMP_TIDS")
         from neurobrix.core.dtype import calibration as _cal_census
@@ -3583,7 +3583,7 @@ class TritonSequence(SequenceSteps):
             if kwargs and 'device' in kwargs and op.device_idx is not None:
                 kwargs['device'] = f"cuda:{op.device_idx}"
 
-            # NOP propagation — deactivated MoE expert path returns None.
+            # NOP propagation - deactivated MoE expert path returns None.
             if args and args[0] is None:
                 for s in op.output_slots:
                     _defer_free(arena[s])
@@ -3685,7 +3685,7 @@ class TritonSequence(SequenceSteps):
                 _log.debug(f"[NBX_DEFERRED_DRAIN] multi-dev drain #{_drain_stats[0]}: {_drained.tensors} tensors, "
                            f"{_drained.nbytes/1e9:.2f} GB, trigger={_drained.reason}")
 
-        # All kernels submitted — every device synchronised, then the deferred tensors freed
+        # All kernels submitted - every device synchronised, then the deferred tensors freed
         _frees.release()
 
         if _drain_stats is not None and _drain_stats[0] > 0:
@@ -3707,7 +3707,7 @@ class TritonSequence(SequenceSteps):
         is correctness-equivalent to the native `cpu_weight.t()` path
         and crucially avoids allocating a 3-MB GPU temp per call (which
         is then retained by the view's _base chain in the arena,
-        growing residency by ~1.28 GB per transformer block — the
+        growing residency by ~1.28 GB per transformer block - the
         mechanism documented in LEAK_PINPOINT_REPORT.md).
         """
         for a in args:
@@ -3726,7 +3726,7 @@ class TritonSequence(SequenceSteps):
 
         Zero3 metadata-op preservation: if ALL Tensor args are CPU
         (no CUDA tensor in the list), returns args unchanged instead
-        of promoting. Matches native compiled_sequence behavior — the
+        of promoting. Matches native compiled_sequence behavior - the
         slow path only promotes CPU→GPU when compute on GPU is actually
         required, not for metadata ops that return views. Without this,
         every aten::t / aten::view / aten::permute on a CPU-resident
@@ -3782,8 +3782,8 @@ class TritonSequence(SequenceSteps):
 def _with_k_layout(func, k_pre_transposed: bool):
     """Bind the graph's recorded K layout onto an attention callable.
 
-    Keeps whatever the callable already is — an interceptor, a dtype-wrapped
-    kernel — and only adds the one fact the shapes cannot carry.
+    Keeps whatever the callable already is - an interceptor, a dtype-wrapped
+    kernel - and only adds the one fact the shapes cannot carry.
     """
     def attention_with_k_layout(*args, **kwargs):
         kwargs.setdefault("k_pre_transposed", k_pre_transposed)

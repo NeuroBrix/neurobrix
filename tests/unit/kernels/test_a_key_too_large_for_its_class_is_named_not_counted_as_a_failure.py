@@ -1,12 +1,12 @@
 """A census key whose tensors cannot FIT the memory class is not a certification failure: it
 is a census defect arriving late. Wan2.1-T2V's video VAE projects 81 frames of 722x1282x96 to
-RGB, and its input alone is 26.8 GiB — the 16 GB census recorded it because the shadow planned
+RGB, and its input alone is 26.8 GiB - the 16 GB census recorded it because the shadow planned
 the op at its graph shape, while a real 16 GB run never forms that key because Prism tiles the
 decode long before it. Reported beside genuine failures it buries both: the run says
 "failed: 1" and nobody learns that the one is impossible by arithmetic.
 
 What this test would do if the code were wrong: a malloc failure asking LESS than the card
-holds — the ordinary out-of-memory of a key that is merely tight — would be swallowed as
+holds - the ordinary out-of-memory of a key that is merely tight - would be swallowed as
 "too large for this class" and never counted as a failure; the second case pins that it is
 not. A poisoned-context failure must still stop the run, which the third case pins.
 

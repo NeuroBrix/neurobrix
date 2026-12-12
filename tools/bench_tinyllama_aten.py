@@ -2,7 +2,7 @@
 """TinyLlama on Apple Silicon, ATen branch, under the Dell's locked protocol.
 
 The first complete model measured on this machine. It runs the **ATen /
-compiled** branch, where torch is the engine rather than a forbidden import —
+compiled** branch, where torch is the engine rather than a forbidden import -
 R33 governs the Triton branch, and this is the other one. Nothing here is
 claimed publicly.
 
@@ -27,9 +27,9 @@ dropped:
 
 ## The two numbers, and what each means
 
-* **cold** — wall-clock seconds for the whole process: load, prefill, decode.
+* **cold** - wall-clock seconds for the whole process: load, prefill, decode.
   What a user waits for on a first request.
-* **warm** — decode rate in tokens/s, from the engine's own per-token
+* **warm** - decode rate in tokens/s, from the engine's own per-token
   timestamps, after discarding the first `--warm` tokens. The Dell's
   definition exactly: `(len(ts) - 1) / (ts[-1] - ts[0])`.
 

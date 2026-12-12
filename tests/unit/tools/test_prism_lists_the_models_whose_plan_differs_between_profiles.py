@@ -1,5 +1,5 @@
 """Prism lists, without executing, the models whose plan differs between hardware profiles
-(tools/plan_listing.py) — the regime's one validation per DISTINCT plan (the owner, 2026-10-13 18:05).
+(tools/plan_listing.py) - the regime's one validation per DISTINCT plan (the owner, 2026-10-13 18:05).
 
 What this test does if the code is wrong: the signature cell fails when a change of strategy,
 placement, expert store or tiling is not a different plan, or when a planned figure alone makes one;

@@ -137,8 +137,8 @@ def drop_triton_sequence(self) -> None:
 
 
 def _call_named(op_uid, fn, args, kwargs):
-    """An op the triton-sequential loop runs OUTSIDE the dispatcher — an op_uid or op_type
-    interceptor (Prism's tiled convs, the KV cache's attention) — is named for every key it forms
+    """An op the triton-sequential loop runs OUTSIDE the dispatcher - an op_uid or op_type
+    interceptor (Prism's tiled convs, the KV cache's attention) - is named for every key it forms
     while keys are recorded, as `TritonSequentialDispatcher.dispatch` names its own, and no longer
     once it returns. Those keys reached the census with no op (the 2026-09-28 walks: TinyLlama's
     triton-sequential attention keys, `.ops` unpaired)."""
@@ -182,7 +182,7 @@ def _load_weights_triton(self, nbx_path, component, shard_map, only=None):
     else:
         # CPU-staged lazy component (plan device carries no GPU index):
         # NBX kernels are GPU-only, so pick the device with the most
-        # free VRAM at load time — the loop GPU just unloaded. A fixed
+        # free VRAM at load time - the loop GPU just unloaded. A fixed
         # default of 0 sent the CogVideoX-5b f49 VAE decode (~19 GB
         # working set) to a 16 GB card while two 32 GB cards sat idle.
         # Persist the choice so constants and downstream loads follow.
@@ -198,7 +198,7 @@ def _load_weights_triton(self, nbx_path, component, shard_map, only=None):
     # Bind-time fp16→fp32 weight upcast is always OFF. The in-kernel
     # PROMOTE_B path in matmul_kernel / addmm_kernel (landed Apr 2026)
     # handles fp32 activation × fp16 weight on pre-Ampere without any
-    # full-weight fp32 copy — the kernel casts each b tile inline,
+    # full-weight fp32 copy - the kernel casts each b tile inline,
     # fused with the load. Keeping weights fp16 in memory halves the
     # VRAM footprint (measured: TinyLlama peak 4.74 → 2.54 GB on V100)
     # and is also faster end-to-end (TinyLlama 9.94 s → 5.04 s),
@@ -212,7 +212,7 @@ def _load_weights_triton(self, nbx_path, component, shard_map, only=None):
     # (`token_embed.weight`) and reconciles the two only after loading, by
     # unique suffix. Filtered by exact membership before that reconcile,
     # the one weight whose two names differ by a prefix was never loaded
-    # and its first consumer met None — Wan2.2's text encoder at
+    # and its first consumer met None - Wan2.2's text encoder at
     # aten.embedding::0, 2026-09-13, on a container whose compiled run
     # rendered. So the set is expanded into the loader's space here with
     # the reconcile's own rule before the loader sees it.
@@ -245,7 +245,7 @@ def _load_weights_triton(self, nbx_path, component, shard_map, only=None):
         loaded.update(self._expert_file_views(nbx_path, component, _mapped, compute_dtype))
     if only is not None:
         # A rewrite added readers: the new weights join the dict. Their
-        # arenas JOIN too — `update` used to replace `_arenas` (the
+        # arenas JOIN too - `update` used to replace `_arenas` (the
         # first load's device blocks, which every earlier weight points
         # INTO) with the second load's, dropping the first arenas' last
         # reference: freed under the live weights, and the next kernel
@@ -279,7 +279,7 @@ def _load_weights_triton(self, nbx_path, component, shard_map, only=None):
     # the full headroom and third-party allocations that cannot reach
     # the pool (the Triton autotuner's benchmark buffer is a torch
     # allocation) see the real free memory. The pool then caches only
-    # the forward's own churn — the churn the pool exists for. No-op
+    # the forward's own churn - the churn the pool exists for. No-op
     # under NBX_ALLOC_POOL=0. (2026-09-02, xlong int4 row: the pool
     # parked the load temporaries and the first attention chunk's
     # autotune bench found 121 MiB free on a 32 GB card.)
@@ -298,7 +298,7 @@ def _load_weights_triton(self, nbx_path, component, shard_map, only=None):
 def _bind_fp32_constants(self, narrow=None, islands=None, names=None) -> None:
     """A constant whose every consumer computes in fp32 (an AMP_FP32 op the
     engine wraps fp32-internal, or a contract island; none narrowed) is bound
-    in fp32 ONCE here, after the keys are reconciled — the fp32 wrap then
+    in fp32 ONCE here, after the keys are reconciled - the fp32 wrap then
     finds nothing to cast at every call (layer_norm's weight and bias on
     whisper-large-v3-turbo: 900 casts a transcription, 2026-09-08), the
     kernel sees the fp32 pointers every certified row ran it with, and the
@@ -318,7 +318,7 @@ def _bind_fp32_constants(self, narrow=None, islands=None, names=None) -> None:
     bound = set()
     # The dict may still carry the loader's keys (the reconcile renames them
     # later, at the one place that always did): a graph name is resolved to
-    # its key by exact match, else by the unique key ending with it — the
+    # its key by exact match, else by the unique key ending with it - the
     # values are replaced under the keys as they are, nothing is renamed.
     keys = list(self._weights.keys())
     by_suffix: dict = {}
@@ -420,10 +420,10 @@ def _decode_constant_triton(self, b64_data: str, weight_name: str, tdata: dict):
                     break
         # Strategy B: 1-D constant whose ZIP storage holds a different element
         # count than the declared shape. torch.load (native path) reconstructs
-        # the tensor from its pickled SHAPE — a view into the storage — NOT the
+        # the tensor from its pickled SHAPE - a view into the storage - NOT the
         # storage's raw size. So the declared 1-D shape is authoritative when the
         # storage is at least that large: the tensor is a view into a shared /
-        # padded buffer (e.g. the Kokoro iSTFT window — a [20] view into a
+        # padded buffer (e.g. the Kokoro iSTFT window - a [20] view into a
         # 21-float storage; the native torch.load path yields [20], so triton
         # must too). Slice the storage to the declared element count (offset 0,
         # matching torch.load). Only when the storage is genuinely SHORTER than
@@ -460,7 +460,7 @@ def _run_triton(self, inputs: Dict[str, Any],
     Args:
         inputs: Named input tensors.
         skip_kills: Forwarded to the underlying compiled-sequence
-            hot loop. None → False (default safe — kill_slots fire).
+            hot loop. None → False (default safe - kill_slots fire).
             See `run()` for why this is an explicit flag.
     """
 
@@ -506,30 +506,30 @@ def _run_triton(self, inputs: Dict[str, Any],
         elif hasattr(value, 'data_ptr'):
             # Cross-device safety. InputSynthesizer falls back to
             # `plan.primary_device_index` (default 0) when it can't
-            # read the device off an existing tensor — on a multi-GPU
+            # read the device off an existing tensor - on a multi-GPU
             # profile where the executor runs on cuda:N ≠ 0, the
             # synthesised tensor lands on cuda:0. Triton rejects
             # cross-device pointers with the exact same error message
             # as genuine CPU pointers ("Pointer argument ... cannot
             # be accessed from Triton (cpu tensor?)"). Native's
             # `_execute_compiled_graph` entry does `.to(self.device)`
-            # for every torch input — triton must do the same here.
+            # for every torch input - triton must do the same here.
             src_idx = getattr(value.device, 'index', None)
             if (isinstance(src_idx, int) and src_idx != device_idx) \
                     or str(value.device) == "cpu":
                 value = value.to(f"cuda:{device_idx}")
             # through DLPack (nbxtensor.interop): the card, the strides and the producer's lifetime read there.
             # A non-contiguous input (run.py's --input-image `.permute(2,0,1)` view fed to an I2V vae_encoder)
-            # was once wrapped as if contiguous — interleaved RGB, a blue-cast video: the library copies it.
+            # was once wrapped as if contiguous - interleaved RGB, a blue-cast video: the library copies it.
             from neurobrix.kernels.torch_interop import torch_to_nbx
             input_map[tid] = torch_to_nbx(value)
 
-    # Rank-align inputs to the graph input contract — R30 mirror of the
+    # Rank-align inputs to the graph input contract - R30 mirror of the
     # compiled bind path (graph-driven input rank alignment, commits
     # 0795ad3 + 3059f9d). A custom component class may take an input with
     # an extra STRUCTURAL unit dim vs the standard flow tensor
     # (Allegro-TI2V caption_projection: encoder_hidden_states is
-    # [B, 1, S, D]; the flow provides the standard 3D [B, S, D]) — without
+    # [B, 1, S, D]; the flow provides the standard 3D [B, S, D]) - without
     # the mirror, triton symbol binding reads dims past the runtime rank
     # (`tensor.shape[dim]` IndexError at bind_symbols). Data-driven from
     # graph.json, zero model knowledge; candidacy is validated by
@@ -591,8 +591,8 @@ def _run_triton(self, inputs: Dict[str, Any],
     for tid, tensor in raw_outputs.items():
         info = tensors_meta.get(tid, {})
         # `.get(key, default)` returns the default only when the KEY IS
-        # ABSENT. A tensor carrying `"output_name": null` — which an
-        # export may legitimately write for an intermediate — returned
+        # ABSENT. A tensor carrying `"output_name": null` - which an
+        # export may legitimately write for an intermediate - returned
         # None, and every such tensor then collapsed onto the single key
         # None: four outputs in, one out, silently, with the last writer
         # winning.
@@ -628,7 +628,7 @@ def _run_triton_compiled(self, input_map: dict, device_idx: int,
     """
     self._ensure_triton_compiled(device_idx)
     # A component released and loaded again keeps its compiled sequence (`cleanup`), so the compile above does not
-    # run again: the constants the first load bound in fp32 are bound here again, exactly that set — the reload's
+    # run again: the constants the first load bound in fp32 are bound here again, exactly that set - the reload's
     # weights arrive at the loader's width, and a release-and-reload must give the dtypes the first load had (one
     # plan, one DtypeEngine decision). Without it every request after the first ran those constants at fp16
     # (TinyLlama's block.0.input_norm.weight on a second `run --turns` turn, whose replay plan had frozen the fp32
@@ -638,7 +638,7 @@ def _run_triton_compiled(self, input_map: dict, device_idx: int,
         _first_bound = getattr(self, "_fp32_bound_names", None)
         if _first_bound is not None:
             self._bind_fp32_constants(names=_first_bound)
-    # Re-bind weights EVERY run — exact mirror of
+    # Re-bind weights EVERY run - exact mirror of
     # _execute_compiled_graph, which rebuilds its weight_map and calls
     # bind_weights per execution (R30). The triton bind previously
     # lived only inside _ensure_triton_compiled's one-time compile
@@ -647,7 +647,7 @@ def _run_triton_compiled(self, input_map: dict, device_idx: int,
     # the weight slots stayed None, every weighted op NOP-propagated
     # None, and the first non-propagating consumer crashed
     # (aten.cat::0 'NoneType' has no attribute 'ndim' in the
-    # rotary_embed chain — the second warm agent turn).
+    # rotary_embed chain - the second warm agent turn).
     # Thread pre_op_callback from the executor into TritonSequence.
     # Explicit per-call wins over the persistent hook (installed by
     # strategies like zero3). This mirrors the behaviour of
@@ -667,7 +667,7 @@ def _run_triton_compiled(self, input_map: dict, device_idx: int,
     # would_replay() is the SAME eligibility logic maybe_run uses,
     # side-effect-free; when it says yes, the weights are PARKED on
     # the sequence and run() binds them late if replay then declines
-    # — the skip is never observable on the op-by-op path. Inputs,
+    # - the skip is never observable on the op-by-op path. Inputs,
     # symbols and seq-dependent constants still bind every step: the
     # replay reads fresh input values from those slots.
     from neurobrix.triton import replay as _replay_mod
@@ -696,7 +696,7 @@ def _run_triton_sequential(self, input_map: dict, device_idx: int,
 
     `skip_kills` is accepted for signature parity with
     `_run_triton_compiled`; the sequential dispatcher does not use
-    arena slots and therefore has no kill_slots concept — the flag
+    arena slots and therefore has no kill_slots concept - the flag
     is effectively ignored here.
     """
     if __import__("os").environ.get("NBX_DUMP_TIDS"):
@@ -707,7 +707,7 @@ def _run_triton_sequential(self, input_map: dict, device_idx: int,
     from neurobrix.triton.sequential import TritonSequentialDispatcher
     # Precision contract of THIS component for the triton-sequential
     # engine: the same resolver as the compiled and triton paths, flag
-    # only — no per-op island in that dispatcher yet, so the contract is
+    # only - no per-op island in that dispatcher yet, so the contract is
     # taken only when the record needs none (D-PRECISION-CONTRACT-TRITON-PARITY).
     _seq_safe, _seq_pins, _seq_narrow = self.precision_contract(
         "float16" if str(self.dtype) in ("float16", "torch.float16") else "float32")
@@ -733,7 +733,7 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
     # ones([actual_seq_len, actual_seq_len]). MUST run before the
     # resolver is built and bound: the pass may insert runtime
     # symbols (nbx_rope_len) into symbolic_context, and they must
-    # bind on the FIRST forward — prefill is exactly the forward
+    # bind on the FIRST forward - prefill is exactly the forward
     # where an unbound rope-length symbol reads the table OOB.
     if not hasattr(self, '_seq_promotion_done'):
         from neurobrix.core.runtime.graph.promotion import promote_seq_len_scalars
@@ -779,7 +779,7 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
             if _w is not None:
                 store[tid] = _w
     # A container weight an op reads and the store does not hold is refused here, by
-    # name, before the first op — the sequences' own door (R30), never a None handed to a
+    # name, before the first op - the sequences' own door (R30), never a None handed to a
     # kernel (Allegro, 2026-10-04).
     from neurobrix.nbx.weight_presence import (
         loader_weight_consumers, refuse_unbound_weights)
@@ -792,7 +792,7 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
                            [(t, u) for t, u in _consumers.items() if t not in store], tensors)
 
     # Load inputs into store (POINT 1: cast through TritonDtypeEngine
-    # to mirror DtypeEngine path at component entry — graph metadata
+    # to mirror DtypeEngine path at component entry - graph metadata
     # + Prism compute_dtype determine target dtype).
     cast_input_map = dispatcher.bind_inputs(input_map, tensors)
     for tid, tensor in cast_input_map.items():
@@ -813,15 +813,15 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
     # (triton/sequence.py:1394-1421) so the sequential dispatcher
     # reclaims intermediate VRAM after an op's last consumer.
     # Without this, `store` grows monotonically across the whole
-    # component forward pass — fine for small LLMs (TinyLlama 4-D
+    # component forward pass - fine for small LLMs (TinyLlama 4-D
     # intermediates, ≤ 5 GB), fatal for diffusion VAEs (Sana
     # DC-AE 32× upsamples to (1, C, 1024, 1024) tensors that
     # cumulate into > 32 GB if never freed). `dead_at_op[op_idx]`
     # lists the tids whose last use is this op; after dispatch we
     # `store.pop` them, which drops their Python refcount. Unlike
     # the compiled path, the sequential dispatcher has no in-flight
-    # kernel overlap — every op call is synchronous from Python's
-    # point of view — so `NBXTensor.__del__` → `free_device` at
+    # kernel overlap - every op call is synchronous from Python's
+    # point of view - so `NBXTensor.__del__` → `free_device` at
     # refcount-0 is safe without an explicit sync_device().
     protected: set = set()
     for tid in tensors:
@@ -830,7 +830,7 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
             protected.add(tid)
     for tid in self._dag.get("output_tensor_ids", []):
         protected.add(tid)
-    # Persistent tids (enable_hidden_states_capture — e.g. the pre-lm_head
+    # Persistent tids (enable_hidden_states_capture - e.g. the pre-lm_head
     # hidden for image-AR LLMs whose graph output is text-vocab logits)
     # must survive liveness eviction in this mode too. R30 mirror of
     # _ensure_triton_compiled, which threads them into the dag's declared
@@ -838,13 +838,13 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
     for tid in self._persistent_tensor_ids:
         protected.add(tid)
 
-    # The graph's liveness (core/runtime/liveness.py — the rule Prism prices and the arena
+    # The graph's liveness (core/runtime/liveness.py - the rule Prism prices and the arena
     # engines free by), dead outputs freed at their producer (the CogVideoX VAE all-at-once
     # decode accumulates ~27 GB of never-consumed conv-cache clones otherwise).
     dead_at_op = _liveness.dead_at_op(_liveness.last_uses(exec_order, ops_meta), protected)
 
     # Execute ops sequentially. Thread pre_op_callback here for
-    # the same reason as _run_triton_compiled — zero3 (and any other
+    # the same reason as _run_triton_compiled - zero3 (and any other
     # strategy that installs a persistent hook) needs to see every op
     # before dispatch so it can promote the block weights the op
     # needs to GPU. Without this the sequential path never fires the
@@ -861,7 +861,7 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
                                         "0") or "0")
 
 
-    # Multi-device (pipeline_parallel) activation tracker — mirror of the
+    # Multi-device (pipeline_parallel) activation tracker - mirror of the
     # compiled hot loop's `current_activation_device` (sequence.py
     # _run_multi_device). Pipeline-parallel shards a component's weights
     # across GPUs; at a stage boundary the activation must move to the next
@@ -881,7 +881,7 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
             try:
                 cb(op_idx, op_data)
             except Exception:
-                # Callback must never break dispatch — match the
+                # Callback must never break dispatch - match the
                 # TritonSequence.run() contract where cb failures are
                 # isolated from the compute loop.
                 pass
@@ -890,7 +890,7 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
         attrs = op_data.get("attributes", {})
         output_tids = op_data.get("output_tensor_ids", [])
 
-        # MoE fused op — reads weights from store by tensor_id
+        # MoE fused op - reads weights from store by tensor_id
         if op_type == "custom::moe_fused":
             result = self._execute_moe_fused_triton_sequential(attrs, store)
             if isinstance(result, tuple):
@@ -948,7 +948,7 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
         # Op_uid interceptor priority (matches CompiledSequence and
         # TritonSequence: op_uid > op_type > native dispatch). Without
         # this branch, triton_sequential silently bypasses Prism's
-        # `register_op_uid_interceptors` plumbing — Sana 4Kpx VAE
+        # `register_op_uid_interceptors` plumbing - Sana 4Kpx VAE
         # conv::54 would arrive at the conv2d_wrapper with the raw
         # 36 GiB request shape (only the wrapper-internal 4 GiB
         # band-streaming would protect), retaining ~29 GB live and
@@ -968,7 +968,7 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
                 # The op_type interceptors the compiled Triton sequence
                 # installs at compile (register_triton_interceptors): the
                 # KV cache's attention and arange hooks. Without this
-                # branch triton-sequential decoded with NO cache — every
+                # branch triton-sequential decoded with NO cache - every
                 # token re-ran the whole context, where the PyTorch
                 # sequential oracle decodes with it (R30; the MoE LMs'
                 # tseq cells timed out on it, 2026-09-27).
@@ -1032,7 +1032,7 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
 
         # === NBX_DUMP_TIDS (triton-sequential path, default-off) ===
         # Symmetric mirror of TritonSequence._maybe_dump_tid (compiled
-        # hot loop) — same record schema via the shared nbx_tid_stats so
+        # hot loop) - same record schema via the shared nbx_tid_stats so
         # engine-vs-engine diffs align. Without this hook the
         # triton-sequential path was blind to the per-op dump diagnostic
         # (NBX_DUMP_TIDS produced no file at all in this mode).
@@ -1115,7 +1115,7 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
         # Symmetric mirror of TritonSequence's fingerprint emit
         # (triton/sequence.py:2554-2600). Without this hook the
         # sequential dispatcher cannot be op-diffed against the
-        # compiled hot-loop — an R30 diagnostic asymmetry. Same
+        # compiled hot-loop - an R30 diagnostic asymmetry. Same
         # record schema {i, op_uid, op_type, tid, shape, dtype,
         # nbytes, hashed, sha} so the two JSONL files align by
         # op_uid. Gated, default-off, AFTER store / BEFORE evict so
@@ -1216,7 +1216,7 @@ def _gather_tritonseq_outputs(self, store: dict, _view):
         if tid in store and store[tid] is not None:
             self._tritonseq_captured[tid] = store[tid]
     # The weight view held this pass's store (zero3 drives the pass through it): unbound here, or the whole
-    # store — the pass's outputs included — outlived the pass until the next one rebound it (a temporal stream's
+    # store - the pass's outputs included - outlived the pass until the next one rebound it (a temporal stream's
     # states, 3.6 GB, alive through the next chunk beside their copies; Wan2.1-T2V on 16 GB, 2026-10-17).
     _view[1].bind_store({})
     return outputs
@@ -1225,7 +1225,7 @@ def _gather_tritonseq_outputs(self, store: dict, _view):
 def _resolve_sequential_arg(self, arg, store, sym_resolver, dispatcher, slot=None):
     """Resolve a single arg for sequential mode. `slot` is the slot an expression is
     evaluated for (core/runtime/symexpr.py): a top-level argument is SCALAR, a list
-    element is a SHAPE — the mirror of both compiled sequences."""
+    element is a SHAPE - the mirror of both compiled sequences."""
     from neurobrix.core.runtime import symexpr as _symexpr
     slot = _symexpr.SCALAR if slot is None else slot
     if isinstance(arg, dict):
@@ -1244,7 +1244,7 @@ def _resolve_sequential_arg(self, arg, store, sym_resolver, dispatcher, slot=Non
             return t
         if atype == "tensor_tuple":
             # Every element or a refusal. A missing element was handed to the kernel as
-            # None and a `cat` joined what remained — Flex.1-alpha's streamed joint
+            # None and a `cat` joined what remained - Flex.1-alpha's streamed joint
             # attention concatenated its text queries with nothing (df2588e7).
             items = [store.get(tid) for tid in arg.get("tensor_ids", [])]
             missing = [tid for tid, t in zip(arg.get("tensor_ids", []), items) if t is None]
@@ -1252,11 +1252,11 @@ def _resolve_sequential_arg(self, arg, store, sym_resolver, dispatcher, slot=Non
                 raise RuntimeError(
                     f"ZERO FALLBACK: a tensor list argument names {missing} and no tensor "
                     f"is held under that id (a seam not aliased, or a producer that never "
-                    f"ran) — refused rather than passing a shorter list")
+                    f"ran) \u2014 refused rather than passing a shorter list")
             return items
         if atype == "symbol":
             # Delegate to the resolver's own symbol semantics (bindings +
-            # offset; an unbound symbol refuses by name) — the one evaluator
+            # offset; an unbound symbol refuses by name) - the one evaluator
             # of core/runtime/symexpr.py. A bound value of 0 is bound.
             if sym_resolver:
                 return sym_resolver.resolve(arg)       # unbound: refuses by name inside
@@ -1286,7 +1286,7 @@ def _resolve_sequential_arg(self, arg, store, sym_resolver, dispatcher, slot=Non
 
 
 def _execute_moe_fused_triton_sequential(self, attrs: dict, store: dict):
-    """Execute MoE fused op in triton sequential mode — delegates to triton/moe.py (the library's `fused_moe`)."""
+    """Execute MoE fused op in triton sequential mode - delegates to triton/moe.py (the library's `fused_moe`)."""
     from neurobrix.triton.moe import execute_moe_fused
 
     from neurobrix.core.runtime.graph.moe_fusion import expert_weight_lists
@@ -1394,7 +1394,7 @@ def _ensure_triton_compiled(self, device_idx: int):
         drain_cliff_bytes=self._deferred_drain_cliff_bytes)
 
     # Precision contract of THIS component for the triton engine: the
-    # same resolver as the compiled path, flag AND per-op islands — the
+    # same resolver as the compiled path, flag AND per-op islands - the
     # Triton dtype engine pins the record's fp32 islands and narrows the
     # narrowable ops exactly as the compiled one (R30;
     # D-PRECISION-CONTRACT-TRITON-PARITY closed 2026-09-06).
@@ -1408,7 +1408,7 @@ def _ensure_triton_compiled(self, device_idx: int):
 
     # Weights already loaded as NBXTensor by load_weights(). The constants
     # every consumer computes in fp32 are bound in fp32 here, under the
-    # dict's keys as they are — reconciling the keys here, earlier than the
+    # dict's keys as they are - reconciling the keys here, earlier than the
     # one place that always did it, renamed the dict under code that still
     # reads it by the loader's keys (Real-ESRGAN's output turned to noise,
     # three rows crashed at their first decode op, 2026-09-08 00:45).

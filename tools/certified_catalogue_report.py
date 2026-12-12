@@ -5,7 +5,7 @@ WHAT THIS DOCUMENT IS FOR
 
 The certified directory is the only place in this engine where a proof exists.
 It currently covers a handful of shapes met by a handful of models, and the
-target is the catalogue — forty-seven models on the hub. This report says, model
+target is the catalogue - forty-seven models on the hub. This report says, model
 by model, where each one stands, and it is built so that a cell which has not
 been measured SAYS SO rather than carrying a plausible number.
 
@@ -18,7 +18,7 @@ where that basis is a recorded run rather than a model of one.
 That rule cost a shortcut on 2026-09-10 and the negative result is kept here so
 nobody re-derives it: a STATIC count of distinct autotuned-op shapes, taken from
 `graph.json`, does NOT predict the key count. Two containers with 54 static
-shapes each measured 8 and 137 keys — a 17x spread across the catalogue. The
+shapes each measured 8 and 137 keys - a 17x spread across the catalogue. The
 static count is not a weak predictor, it is not a predictor, and the column it
 would have filled stays empty instead.
 
@@ -26,7 +26,7 @@ ORDERING
 
 By known cost ascending, where "known" means a recorded run of that cell. Five
 of forty-seven have one. The rest are ordered by weight as a declared crude
-proxy whose only job is to try cheap things first — it is a guess, it is labelled
+proxy whose only job is to try cheap things first - it is a guess, it is labelled
 one, and it is NOT what protects the night. The budget guard is: a cell whose
 KNOWN cost exceeds what remains is refused at the door, and a cell with no known
 cost is never refused on a guess (`tools/precision_zoo_campaign.py`,
@@ -50,11 +50,11 @@ from container_renames import current_name
 REPO = Path(__file__).resolve().parents[1]
 CERTIFIED = REPO / "src" / "neurobrix" / "config" / "autotune" / "nvidia" / "volta"
 
-HEADER = """# The catalogue against the certified directory — {today}
+HEADER = """# The catalogue against the certified directory \u2014 {today}
 
 **Everything in this document concerns `nvidia/volta` and nothing else.**
 Everywhere else the runtime sweeps at load and the guarantee is the consensus
-screen, where *screened* means the candidates agreed with each other — never
+screen, where *screened* means the candidates agreed with each other \u2014 never
 that anything was proved against an oracle. That distinction is not a nuance
 here, it is what this whole document is about:
 `docs/reference/what-certified-means.md`.
@@ -91,7 +91,7 @@ def _hub(snapshot: Path) -> list[dict]:
 
 
 #: A campaign carrying one of these files measured something it should not have
-#: — a stale tree, a moving tree, a perturbed cell — and its records are NOT
+#: - a stale tree, a moving tree, a perturbed cell - and its records are NOT
 #: evidence. Reading one would put a number in this document whose basis is a
 #: run its own author declared void.
 INVALIDATION_MARKERS = ("INVALIDATED.md", "PERTURBATION_NOTE.md", "STALE.md")
@@ -100,7 +100,7 @@ INVALIDATION_MARKERS = ("INVALIDATED.md", "PERTURBATION_NOTE.md", "STALE.md")
 #: differ. Matching is otherwise exact on the lowercased slug. No prefix rule:
 #: the first version of this tool used one and it silently attributed
 #: `Qwen3-Coder-30B-A3B-Instruct`'s measurement to its int4g128-ffnonly variant,
-#: which had never been run — a lying cell inside the document whose whole rule
+#: which had never been run - a lying cell inside the document whose whole rule
 #: is that no cell lies.
 #: A measurement recorded under a container's FORMER name is read under its current one
 #: (`container_renames.current_name`), so the four Wan slugs match their containers exactly.
@@ -113,7 +113,7 @@ ALIASES = {
 }
 
 #: A cell that RAN and FAILED is not the same thing as a model nobody tried, and
-#: collapsing the two into "not measured" erases the attempt — along with the
+#: collapsing the two into "not measured" erases the attempt - along with the
 #: defect it found. Each failure here names the debt that carries its diagnosis.
 FAILED_CELLS = {
     "Wan2.1-VACE-1.3B": "D-WAN-VACE-BROADCAST-AT-DIV",
@@ -165,7 +165,7 @@ def _campaign_cells(campaigns: Path) -> dict:
         _ = model
         # The lists in `choices` are SAMPLES, capped at twenty; the `*_count`
         # fields carry the truth. Reading `len(list)` reported 20 near-ties
-        # where the run had found 139 — a cell that lies, in the document whose
+        # where the run had found 139 - a cell that lies, in the document whose
         # rule is that no cell lies. Count fields win, always.
         out[model] = {
             "failed": False,
@@ -210,7 +210,7 @@ def main() -> int:
 
     snapshot = args.out / "hub_snapshot.txt"
     if not snapshot.exists():
-        print(f"missing {snapshot} — capture `neurobrix hub` beside the report first")
+        print(f"missing {snapshot} \u2014 capture `neurobrix hub` beside the report first")
         return 1
 
     hub = _hub(snapshot)
@@ -239,16 +239,16 @@ def main() -> int:
         lines.append("Campaigns deliberately NOT read, because their own author "
                      "declared them void:\n")
         for name, marker in void:
-            lines.append(f"* `{name}` — `{marker}`")
+            lines.append(f"* `{name}` \u2014 `{marker}`")
         lines.append("")
     lines.append(f"The directory holds **{total_keys:,} certified entries** across "
                  f"{len(per_file)} kernel/dtype files:\n")
     for name, n in sorted(per_file.items(), key=lambda kv: -kv[1]):
-        lines.append(f"* `{name}` — {n:,}")
+        lines.append(f"* `{name}` \u2014 {n:,}")
     measured = [r for r in ranked if r["cell"] and not r["cell"].get("failed")]
     failed = [r for r in ranked if r["cell"] and r["cell"].get("failed")]
     lines += ["", f"**{len(measured)} of {len(ranked)} models have been measured "
-                  f"against it.** {len(failed)} were attempted and FAILED — each "
+                  f"against it.** {len(failed)} were attempted and FAILED \u2014 each "
                   f"row names the debt that carries its diagnosis, because a cell "
                   f"that ran and crashed is not the same thing as a model nobody "
                   f"tried. The remaining "
@@ -261,14 +261,14 @@ def main() -> int:
         c = r["cell"]
         if c and c.get("failed"):
             debt = c.get("debt")
-            note = f"**failed** — `{debt}`" if debt else "**failed**"
+            note = f"**failed** \u2014 `{debt}`" if debt else "**failed**"
             lines.append(f"| {i} | `{r['hub']}` | {r['family']} | {r['gb']:.1f} | "
-                         + " | ".join([note] + ["—"] * 7) + " |")
+                         + " | ".join([note] + ["\u2014"] * 7) + " |")
             continue
         if c:
             keys = str(c["keys"]) if c["keys"] is not None else "?"
             served = str(c["served"]) if c["served"] is not None else "?"
-            gain = f"x{c['gain']:.2f}" if c["gain"] else "no ratio — the lever moved nothing"
+            gain = f"x{c['gain']:.2f}" if c["gain"] else "no ratio \u2014 the lever moved nothing"
             certified = str(c["certified"]) if c["certified"] is not None else "?"
             differ = str(c["differ"]) if c["differ"] is not None else "?"
             near = str(c["near_tie"]) if c["near_tie"] is not None else "?"
@@ -285,7 +285,7 @@ def main() -> int:
                             or name.lower() == ALIASES.get(r["slug"].lower(), "")), None)
             if blocker:
                 lines.append(f"| {i} | `{r['hub']}` | {r['family']} | {r['gb']:.1f} | "
-                             + " | ".join([f"**blocked** — `{blocker}`"] + ["—"] * 7)
+                             + " | ".join([f"**blocked** \u2014 `{blocker}`"] + ["\u2014"] * 7)
                              + " |")
                 continue
             keys = served = certified = differ = near = contra = out = gain = "not measured"
@@ -294,18 +294,18 @@ def main() -> int:
                      f"{certified} | {differ} | {near} | {contra} | {out} | {gain} | {cost} |")
 
     lines += ["", "## The columns that are data, not a score", "",
-              "**certified** — how many of the keys this model demands the "
-              "directory already holds. **differ** — on how many of them the "
+              "**certified** \u2014 how many of the keys this model demands the "
+              "directory already holds. **differ** \u2014 on how many of them the "
               "runtime's own sweep picked a different setting from the certified "
               "one. A large `differ` is not alarming by itself, which is what "
               "the next two columns separate.", "",
-              "**near-tie** — the difference sits inside the certifier's own "
+              "**near-tie** \u2014 the difference sits inside the certifier's own "
               "margin: its second-best was within a few percent of its best, so "
               "the runtime's pick is the timer's noise and not a disagreement. "
-              "**CONTRADICTED** — the runtime chose differently on a key with a "
+              "**CONTRADICTED** \u2014 the runtime chose differently on a key with a "
               "CLEAR margin. That is a finding every time, one of the two things "
               "the certified-directory doctrine says must never be a silence.", "",
-              "**screened out** — configurations the consensus screen excluded "
+              "**screened out** \u2014 configurations the consensus screen excluded "
               "before timing, each with its kernel, key and deviation in the "
               "run's log. An exclusion is DATA: it says how contested a target's "
               "configuration space is.", ""]
@@ -316,11 +316,11 @@ def main() -> int:
             sample = r["cell"]["choice_contradicted"] or []
             n = r["cell"]["choice_contradicted_n"] or 0
             if n > len(sample):
-                lines.append(f"* `{r['hub']}` — {n} contradicted key(s); the "
+                lines.append(f"* `{r['hub']}` \u2014 {n} contradicted key(s); the "
                              f"{len(sample)} below are the record's sample, not "
                              f"the whole list.")
             for f in sample:
-                lines.append(f"* `{r['hub']}` — `{f.get('key')}`: the certifier's "
+                lines.append(f"* `{r['hub']}` \u2014 `{f.get('key')}`: the certifier's "
                              f"margin {f.get('margin', 0) * 100:.0f} % "
                              f"({f.get('delta_ms', 0) * 1000:.1f} us on a "
                              f"{f.get('best_ms', 0) * 1000:.1f} us kernel).")
@@ -346,13 +346,13 @@ def main() -> int:
                   "excluded-picked + uncertified`. Where it is not, one of the "
                   "counts is measuring something other than its name:", ""]
         for hub, differ, parts in broken:
-            lines.append(f"* `{hub}` — differ {differ}, parts {parts} summing "
+            lines.append(f"* `{hub}` \u2014 differ {differ}, parts {parts} summing "
                          f"to {sum(parts)}")
         lines.append("")
     else:
         lines += ["", "Every measured row's decomposition closes: `differ` = "
                   "`near-tie + CONTRADICTED + excluded-picked + uncertified`. "
-                  "That is checked, not assumed — it is the arithmetic that "
+                  "That is checked, not assumed \u2014 it is the arithmetic that "
                   "says the four counts are counting different things.", ""]
 
     lines += ["", "## What the measured rows say, and what they do not", ""]
@@ -364,7 +364,7 @@ def main() -> int:
                          f"population, which is exactly these models and no others:")
             for r in measured:
                 if r["cell"]["gain"]:
-                    lines.append(f"* `{r['hub']}` — {r['cell']['keys']} keys, "
+                    lines.append(f"* `{r['hub']}` \u2014 {r['cell']['keys']} keys, "
                                  f"x{r['cell']['gain']:.2f}")
             lines += ["", "**It may not be compared with a median over a different "
                           "population.** An earlier campaign reported x13.9 over a set "
@@ -386,14 +386,14 @@ def main() -> int:
               "not a weak predictor; it is not a predictor. Rather than fill the "
               "column with it, the column stays empty.", "",
               "The consequence for planning: the certification order is by KNOWN "
-              "cost, and beyond the five known cells it is by weight — a declared "
+              "cost, and beyond the five known cells it is by weight \u2014 a declared "
               "crude proxy whose only job is to try cheap things first. What "
               "protects a night's budget is not that ordering but the guard: a cell "
               "whose known cost exceeds what remains is refused at the door, and a "
               "cell with no known cost is never refused on a guess.", ""]
 
     (args.out / "CATALOGUE.md").write_text("\n".join(lines) + "\n")
-    print(f"wrote {args.out / 'CATALOGUE.md'} — {len(ranked)} models, "
+    print(f"wrote {args.out / 'CATALOGUE.md'} \u2014 {len(ranked)} models, "
           f"{len(measured)} measured, {total_keys:,} certified entries")
     return 0
 

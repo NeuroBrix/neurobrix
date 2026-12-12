@@ -1,10 +1,10 @@
 """The 5-D ENCODER tiling path could not run: every plan that reached it raised.
 
 `_spatial_component_tiling` hands a DOWNSAMPLING component (a video VAE encoder: pixels ->
-latent) to `_encode_component_tiling(graph, profile, mem, budget_bytes, ...)` — about thirty lines
+latent) to `_encode_component_tiling(graph, profile, mem, budget_bytes, ...)` - about thirty lines
 BEFORE `budget_bytes` was assigned, so the call raised `UnboundLocalError`. And
 `_encode_component_tiling` wrote `"budget_rung_mb": int(rung_mb)` into its spec from a `rung_mb`
-it never received — a `NameError` one step further in. Found by a static read (Pyright), never by
+it never received - a `NameError` one step further in. Found by a static read (Pyright), never by
 a run: nothing reached the branch.
 
 Two cells reach it, and they reach different depths:
@@ -15,20 +15,20 @@ Two cells reach it, and they reach different depths:
   was written for (measured 2026-09-24):
     - Allegro-TI2V: TILED, because its container was rewritten. The old build froze the batch at
       a literal 1 (`aten.view::1` sized [1, s0*s1, 128, s2, s3]), folding the batch symbol into
-      time — ((b*t + 1)//2 + 1)//2, no time map in one symbol — and the encoder was declined
+      time - ((b*t + 1)//2 + 1)//2, no time map in one symbol - and the encoder was declined
       with that expression named. the container builder rewrote the container on 2026-10-04 23:20:41 (graph
       c1861e72 -> f587fc4b, campaigns/2026_10_04_frozen_scan/STATE.md line 213): the cache's
       vae_encoder graph holds no `s0*s1` any more, and its time map is ((s1 + 1)//2 + 1)//2 in s1
-      alone. A down-map of one symbol, tiled in space with the whole clip in every tile — the
+      alone. A down-map of one symbol, tiled in space with the whole clip in every tile - the
       same spec as Wan2.1-VACE (tile 264, overlap 40, t_axis_out 1, no t_tile, rung 16 384).
       The time-map test below reads that from the container, so a stale container is named.
     - CogVideoX-5b-I2V: built at t = 1, so it has no temporal ratio to read: declined.
     - Wan2.1-VACE: causal ((t - 1)//4 + 1). Since 2026-09-26 that class is tiled in space with
-      the whole clip in every tile, and since 2026-10-04 at any frame count — 88 included,
+      the whole clip in every tile, and since 2026-10-04 at any frame count - 88 included,
       which is off its 4k+1 lattice and was declined for it, though no tile of it is taken in
       time.
-* SYNTHETIC ENCODER, the tail. A minimal graph with the one property the gate asks for — a
-  linear-down temporal map t -> t//4 and an 8x spatial ratio — written to disk as a container.
+* SYNTHETIC ENCODER, the tail. A minimal graph with the one property the gate asks for - a
+  linear-down temporal map t -> t//4 and an 8x spatial ratio - written to disk as a container.
   This is the only way to reach the spec the tail builds (and its `rung_mb`), because no cached
   container is in that class. The scenario is constructed on purpose, not found.
 """
@@ -61,7 +61,7 @@ def _decide(container, comp, activation_bytes, solver=False):
 #: Since 2026-10-16 no real encoder of this cache is tiled in space: each one couples its spatial
 #: extent (Allegro-TI2V and CogVideoX-5b-I2V a group norm, Wan2.1-VACE a mid-block attention over
 #: H x W), so a tile is not the encoder (test_an_encoder_that_couples_space_is_never_tiled_in_space).
-#: The branch is still reached and still decides — a decline that names its reason, never a crash.
+#: The branch is still reached and still decides - a decline that names its reason, never a crash.
 @pytest.mark.parametrize("model,why", [("CogVideoX-5b-I2V", "group_norm"),
                                        ("Wan2.1-VACE-1.3B-diffusers", "attention")])
 def test_a_real_encoder_reaching_the_branch_gets_a_decision_not_a_crash(model, why):
@@ -73,7 +73,7 @@ def test_a_real_encoder_reaching_the_branch_gets_a_decision_not_a_crash(model, w
 
 def test_an_encoder_whose_vendor_tiles_takes_its_vendors_tiles(monkeypatch):
     """Allegro-TI2V's encoder couples space too (a group norm), and its vendor encodes only in tiles: the one
-    exception, declared with its source (`components/vae_encoder/vendor_tiling.json`) — the cut is the vendor's."""
+    exception, declared with its source (`components/vae_encoder/vendor_tiling.json`) - the cut is the vendor's."""
     container = SimpleNamespace(_cache_path=container_root("Allegro-TI2V"))
     s = PrismSolver()
     monkeypatch.setattr(s, "_get_component_dtype", lambda c, n: "float32")

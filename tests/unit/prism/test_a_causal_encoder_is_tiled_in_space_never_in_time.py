@@ -1,10 +1,10 @@
 """A causal video encoder (t_out = 1 + (t_in - 1) // r) over its budget is tiled in SPACE, the whole
-clip in every tile — never in time.
+clip in every tile - never in time.
 
 Prism declined every causal encoder: a temporal tile taken mid-clip would re-apply the clip-start
 semantics, and that stays true. But the Wan encoders built as one causal pass (2026-09-26) hold
 8.5 GiB in their first activation at 81 frames of 352x832, and the decline killed the run on a
-16 GB card. A spatial tile carrying the whole clip is exact in time — it is the vendor's own tiled
+16 GB card. A spatial tile carrying the whole clip is exact in time - it is the vendor's own tiled
 encode for these VAEs (diffusers AutoencoderKLWan.tiled_encode).
 
 On the old solver the causal-spec test fails (None); on a solver that tiled time for this class

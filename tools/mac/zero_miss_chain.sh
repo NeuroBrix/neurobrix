@@ -21,10 +21,10 @@ reader_sync() {   # the reader file lists what $RD holds now; no file when it ho
   if [ -n "$(ls $RD 2>/dev/null)" ]; then
     { echo "host mac pid $$ ($LABEL)"; for f in $RD/*; do echo "reads $RC/$(basename $f): $(cat $f)"; done; } | $SSHO "cat > $AG/cache.readers/mac-$$"
   else $SSHO "rm -f $AG/cache.readers/mac-$$"; fi; }
-reader_on() {   # $1 model $2 purpose — waits while a writer holds the lock, then registers
+reader_on() {   # $1 model $2 purpose - waits while a writer holds the lock, then registers
   local n=0
   while $SSHO "test -e $AG/cache.lock"; do
-    [ $((n % 10)) = 0 ] && echo "CACHE LOCK held $(date '+%F %T'): $1 ($2) waits — $($SSHO "head -c 300 $AG/cache.lock" | tr '\n' ' ')" >> $S
+    [ $((n % 10)) = 0 ] && echo "CACHE LOCK held $(date '+%F %T'): $1 ($2) waits - $($SSHO "head -c 300 $AG/cache.lock" | tr '\n' ' ')" >> $S
     n=$((n+1)); sleep 60; done
   echo "$2, since $(date '+%F %T %Z')" > $RD/$1; reader_sync; }
 reader_off() { rm -f $RD/$1; reader_sync; }
@@ -37,7 +37,7 @@ copy() { local t0=$(date +%s) b0=$(du -sk "$LC/$1" 2>/dev/null | cut -f1); b0=${
   if [ "$a" != "$b" ] || [ "$fa" != "$fb" ]; then echo "COPY $1 REFUSED $(date +%T): manifest $a vs $b, files $fa vs $fb" >> $S; return 1; fi
   local t1=$(date +%s) b1=$(du -sk "$LC/$1" | cut -f1)
   echo "COPY $1 OK $(date '+%F %T') over SSH from nas, manifest $a files $fa, $(( (b1-b0)/1024 )) MiB in $((t1-t0)) s ($(( (b1-b0)/1024/(t1-t0+1) )) MiB/s), disk $(free_gb)G free" >> $S; }
-harness_run() {   # $1 model $2 modes(csv) $3 cache root — the shared harness under the guard
+harness_run() {   # $1 model $2 modes(csv) $3 cache root - the shared harness under the guard
   echo "HARNESS $1 [$2] START $(date '+%F %T') cache $3" >> $S
   ( cd $W && NEUROBRIX_CACHE=$3 $V $HT/tools/regression_matrix.py run --models "$1" --modes "$2" --gpu 0 --out $OUT/harness --timeout ${CELL_TIMEOUT_S:-2400} --src $W/src --defer-after $DEFER_S >> $OUT/harness/run.log 2>&1 ) & local cp=$!
   while kill -0 $cp 2>/dev/null; do sw=$(sysctl -n vm.swapusage | awk '{v=$6; sub("M","",v); printf "%.0f",v}'); disk=$(df -k "$LC" | tail -1 | awk '{printf "%.1f",$4*1024/1e9}')
@@ -50,7 +50,7 @@ for r in rows:
     if r.get("model")==sys.argv[2]: print(f"CELL {r['model']} {r['mode']} END rc={r.get('rc')} {r.get('wall_s')}s zero_miss={'PASS' if r.get('rc')==0 and not r.get('misses') else ('MISS' if r.get('misses') else 'ERROR')} misses={r.get('misses')} first={str(r.get('first_missing_key'))[:160]} err={str(r.get('error') or r.get('first_error') or '')[:200]} host_peak={r.get('host_peak_rss')}")
 PY
   echo "HARNESS $1 END rc=$rc $(date '+%F %T')" >> $S
-  if [ $rc = 75 ]; then echo "DEFERRED-MEMORY $1 $(date +%T): the host could not take its cell for ${DEFER_S} s (harness above) — to the replay queue" >> $S; echo "$1:$2" >> $Q; echo "$1:$2" >> $OUT/withheld_memory; fi; }
+  if [ $rc = 75 ]; then echo "DEFERRED-MEMORY $1 $(date +%T): the host could not take its cell for ${DEFER_S} s (harness above) - to the replay queue" >> $S; echo "$1:$2" >> $Q; echo "$1:$2" >> $OUT/withheld_memory; fi; }
 
 # 1. after the marker, never beside a certification or another cell
 until grep -qE "$MARK" "$MARKFILE" 2>/dev/null; do sleep 30; done
@@ -74,20 +74,20 @@ for ((i=0; i<N; i++)); do
     precheck "$m" "$modes"; pc=$?
     # v12 (Hocine Benkelaya 2026-10-12 22:45): a CORRECTNESS cell is never withheld for host memory; it runs at the plan Prism
     # chooses, and a cell that cannot run with the memory there is a Prism/Tiling defect named at the source.
-    if [ $pc = 2 ]; then echo "MEMORY-LOW $m $(date +%T): above the memory available now — run anyway at Prism's plan (correctness cell)" >> $S; pc=0; fi
-    if [ $pc != 0 ]; then echo "WITHHELD $m $(date +%T): keys missing under the running generator or no plan (above) — no copy" >> $S; echo "${specs[$i]}" >> $OUT/withheld_keys; continue; fi
+    if [ $pc = 2 ]; then echo "MEMORY-LOW $m $(date +%T): above the memory available now - run anyway at Prism's plan (correctness cell)" >> $S; pc=0; fi
+    if [ $pc != 0 ]; then echo "WITHHELD $m $(date +%T): keys missing under the running generator or no plan (above) - no copy" >> $S; echo "${specs[$i]}" >> $OUT/withheld_keys; continue; fi
     # what is still to copy is the container minus what is already here (2026-10-04 07:26: a complete local copy
     # was ignored, the free disk AFTER it compared with the whole size, and the cell ran from the mount)
     need=$(size_gb $m); have=$(free_gb); here=$(local_gb $m)
     if [ $((have + here - need)) -ge 15 ]; then echo "COPY $m START $(date '+%F %T') disk ${have}G free size ${need}G, ${here}G already local" >> $S; copy $m || { rm -rf "${LC:?}/${m:?}"; continue; }
-    else root=$NAS; echo "IN PLACE $m $(date '+%F %T'): ${need}G (${here}G already local) against ${have}G free would leave $((have+here-need))G, under the 15 GB floor — run from the mount, nothing copied" >> $S; fi
-  else wait $pre_pid; echo "PREFETCH $m joined $(date +%T)" >> $S; [ -f "$LC/$m/manifest.json" ] || { echo "PREFETCH $m left no copy — skipped" >> $S; continue; }; fi
+    else root=$NAS; echo "IN PLACE $m $(date '+%F %T'): ${need}G (${here}G already local) against ${have}G free would leave $((have+here-need))G, under the 15 GB floor - run from the mount, nothing copied" >> $S; fi
+  else wait $pre_pid; echo "PREFETCH $m joined $(date +%T)" >> $S; [ -f "$LC/$m/manifest.json" ] || { echo "PREFETCH $m left no copy - skipped" >> $S; continue; }; fi
   pre_pid=""; pre_model=""
   if [ $((i+1)) -lt $N ] && [ $root = $LC ]; then nx=${specs[$((i+1))]%%:*}; nxm=${specs[$((i+1))]#*:}; [ "$nxm" = "${specs[$((i+1))]}" ] && nxm="triton"
     need=$(size_gb $nx); have=$(free_gb); here=$(local_gb $nx)
     if precheck "$nx" "$nxm"; then
       if [ $((have + here - need)) -ge 15 ]; then echo "PREFETCH $nx START $(date '+%F %T') (${need}G, ${have}G free) beside $m's cells" >> $S; ( copy $nx ) & pre_pid=$!; pre_model=$nx
-      else echo "WALL disk: $nx (${need}G) not prefetched beside $m — ${have}G free would leave $((have-need))G under the 15 GB floor (decided again at its turn)" >> $S; fi
+      else echo "WALL disk: $nx (${need}G) not prefetched beside $m - ${have}G free would leave $((have-need))G under the 15 GB floor (decided again at its turn)" >> $S; fi
     else echo "PREFETCH $nx SKIPPED $(date +%T): its shadow does not pass now (decided again at its turn)" >> $S; fi
   fi
   if [ $root = $NAS ]; then reader_on $m "in-place cell from the mount"; t_start=$(date '+%F %T'); fi

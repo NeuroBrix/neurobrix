@@ -5,7 +5,7 @@ Classifies ATen ops by their execution strategy:
 - TRITON: Pure Triton kernel (exists in kernels/ops/ and dispatch.py)
 - METADATA: No compute kernel needed (shape/view/memory/creation ops)
 
-Auto-aligned with dispatch.py — any op in dispatch is TRITON.
+Auto-aligned with dispatch.py - any op in dispatch is TRITON.
 """
 
 from typing import Dict
@@ -16,7 +16,7 @@ from neurobrix.core.aten_names import METADATA_OPS as _METADATA_OPS, canonical_a
 
 
 # ============================================================================
-# TRITON COMPUTE OPS — all have kernels in dispatch.py
+# TRITON COMPUTE OPS - all have kernels in dispatch.py
 # ============================================================================
 
 _TRITON_OPS = {

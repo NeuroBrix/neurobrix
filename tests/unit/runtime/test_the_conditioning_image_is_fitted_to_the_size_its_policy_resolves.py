@@ -1,5 +1,5 @@
 """The conditioning image is fitted to the size the container's size policy resolves, as its vae_encoder declares the
-fit, and that size rides with the inputs (global.height / global.width) for the executor — through the one door every
+fit, and that size rides with the inputs (global.height / global.width) for the executor - through the one door every
 caller takes (`input_processor.prepare_image_inputs`: cli run, the daemon, the plan's VLM pricing). It replaces B4's
 test (18a3b1bcb), whose last case kept the image's own size when the container declared none: that is now refused.
 

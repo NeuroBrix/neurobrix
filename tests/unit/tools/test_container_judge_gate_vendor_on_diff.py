@@ -5,7 +5,7 @@ The gate never compares graphs itself: it reads <out>/<model>/builder/graph_diff
 refused by name). When the two sequential arms differ and --vendor-on-diff is given, the vendor's own render decides
 (vendor_verdict); a corrupted dim left behind refuses whatever the vendor says.
 What this file does if the gate is wrong: a verdict without graph_diff.json, a vendor verdict over a corrupted dim, or
-no vendor render on a sequential difference — red.
+no vendor render on a sequential difference - red.
 """
 from tests.unit.tools.container_judge_rig import GRAPH_DIFF, J, Rig  # noqa: E402
 

@@ -1,15 +1,15 @@
-"""The machine a Prism gate plans for, BUILT by the gate — never found on the machine it runs on.
+"""The machine a Prism gate plans for, BUILT by the gate - never found on the machine it runs on.
 
 Shared by every prism gate that plans a real container. It exists because the first versions
 of these gates found three things on the rack and silently needed them everywhere:
 
 * the CACHE, written as a path in each test (`os.path.expanduser("~/.neurobrix/" ...)`, the word
   split in two so a text search would not see it). The engine resolves its cache through one
-  door, `neurobrix.core.paths.cache_dir()` — `NEUROBRIX_CACHE`, then `~/.neurobrix/paths.json`,
-  then the default — and on the Mac the models live on the mount that door names, not at the
+  door, `neurobrix.core.paths.cache_dir()` - `NEUROBRIX_CACHE`, then `~/.neurobrix/paths.json`,
+  then the default - and on the Mac the models live on the mount that door names, not at the
   literal. Every cell skipped there, in silence;
 * a MISSING container answered with an anonymous `pytest.skip`, or (2026-09-24 to 2026-10-12) with a
-  FAIL — which on the M4 made 140 failures + 14 errors of containers that were simply not installed,
+  FAIL - which on the M4 made 140 failures + 14 errors of containers that were simply not installed,
   and a real red drowned in them. It is now `tests.conftest.installed_container`, the suite's one
   answer: a skip that NAMES the container and the path the engine's door resolved, so the absence
   is read in the summary and never counted as a pass or as a defect;
@@ -121,7 +121,7 @@ def profile(spec: dict, loader=profile_loader):
 # ─────────────────────────────── the readings ───────────────────────────────
 
 def pin_host(monkeypatch, total_mb: int, available_mb: int, why: str) -> None:
-    """The host's memory reading, as the scenario measured it — the planning process's own footprint with it.
+    """The host's memory reading, as the scenario measured it - the planning process's own footprint with it.
 
     The scenario's available figure was read with the planning process already inside it, so what that process
     holds is part of the injected reading: nothing beyond it (`host_footprint.process_footprint_now`, the resident
@@ -145,7 +145,7 @@ def pin_host(monkeypatch, total_mb: int, available_mb: int, why: str) -> None:
 
 def pin_reload(monkeypatch, engine: str, stored: str, gbps: float, why: str) -> None:
     """The host's per-token reload rate for `engine` at `stored` width (`weight_reload_gbps`, which Prism prices a
-    streamed piece's reload at and refuses to estimate without — e0d521e8), as the scenario states it, with `why`."""
+    streamed piece's reload at and refuses to estimate without - e0d521e8), as the scenario states it, with `why`."""
     import dataclasses
     from neurobrix.pytorch.prism import time_estimate as TE
     real = TE.host_facts
@@ -179,7 +179,7 @@ def pin_dedicated_card(monkeypatch, driver_total_mb: int, own_context_mb: int, w
 def pin_no_calibration(monkeypatch) -> None:
     """The engine's calibration store (`~/.neurobrix/calibration`, `core/dtype/calibration.STORE_ROOT`) read as EMPTY:
     a record there narrows the compiled branch's precision contract at plan time (`runtime_widths.plan_time_contract`)
-    and moves a plan by the machine it runs on — DeepSeek-Coder-V2-Lite's compiled lm_head priced 886 MB on the rack
+    and moves a plan by the machine it runs on - DeepSeek-Coder-V2-Lite's compiled lm_head priced 886 MB on the rack
     (a record in its store) and 1 772 MB on the Mac (none), the same test on the same container (2026-10-28). The
     records an ARTIFACT carries (its profile.json) still apply: they travel with the container."""
     import neurobrix.core.dtype.calibration as calibration

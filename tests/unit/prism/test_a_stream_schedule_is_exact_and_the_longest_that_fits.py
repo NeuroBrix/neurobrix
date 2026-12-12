@@ -4,10 +4,10 @@ a stale declaration refused.
 
 What each test would do if the code were wrong:
   * a schedule breaking a strided window's alignment accepted (Wan's encoder: a next chunk must be a multiple of 4
-    input frames): the encoder's windows would straddle the chunks — the chosen schedule names its broken condition;
-  * the choice not the longest fitting chunk: more chunks than needed (R5) — the length is checked;
+    input frames): the encoder's windows would straddle the chunks - the chosen schedule names its broken condition;
+  * the choice not the longest fitting chunk: more chunks than needed (R5) - the length is checked;
   * the vendor's remainder put anywhere but the first chunk: CogVideoX's decode is another function (1.7e-1 in the container builder's
-    proof) — the schedule is checked;
+    proof) - the schedule is checked;
   * a declaration derived from another graph read: the test writes one and expects the refusal by name.
 """
 from __future__ import annotations
@@ -81,7 +81,7 @@ def test_a_declaration_derived_from_another_graph_is_refused(tmp_path):
 
 def test_a_vendor_tiling_declaration_that_says_when_is_refused(tmp_path):
     """A vendor declaration is the vendor's reference cut or does not exist (decision 2026-10-17 20:08): one carrying
-    `when` — the retired 'memory' path, or 'always' — is refused by name until the container builder re-derives it. Red if the loader
+    `when` - the retired 'memory' path, or 'always' - is refused by name until the container builder re-derives it. Red if the loader
     reads it: the plan would take a cut no reference makes."""
     import hashlib
     import json

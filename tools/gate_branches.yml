@@ -1,13 +1,13 @@
 # The engine branches a batch's diff is classified into, for the per-branch gate of
 # tools/regression_matrix.py (`run --base-gate DIR --base-sha SHA`; contract in
-# docs/reference/tool-contracts.md, "regression_matrix — carried verdicts").
+# docs/reference/tool-contracts.md, "regression_matrix - carried verdicts").
 #
 # A changed path is classified by its LONGEST matching prefix over every list below; a path no
 # prefix matches is refused by name (a batch whose reach cannot be said re-runs nothing on a guess).
 #
-#   branches.<name>.roots  the code only that branch's modes execute — a CLAIM the tool checks:
+#   branches.<name>.roots  the code only that branch's modes execute - a CLAIM the tool checks:
 #                          a .py file under a root that any module under ANOTHER branch's roots
-#                          imports (directly or transitively, lazy imports included — the static
+#                          imports (directly or transitively, lazy imports included - the static
 #                          import closure of src/) is SHARED, and a non-.py file under a root is
 #                          SHARED too (no import closure can confine a data file);
 #   branches.<name>.modes  the matrix modes that branch's code moves;

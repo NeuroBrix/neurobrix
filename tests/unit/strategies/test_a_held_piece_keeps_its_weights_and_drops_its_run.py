@@ -1,5 +1,5 @@
 """A piece Prism holds between the component's runs (`layer_stream_resident`) loads once, is never unloaded by a run, and
-drops what its run left in its arena after every run — the weights alone are what the plan holds for it. A piece not held
+drops what its run left in its arena after every run - the weights alone are what the plan holds for it. A piece not held
 loads and unloads around each run, as before. Before (the Mac, 2026-10-27 23:26): the held pieces kept their run tensors,
 mochi-1-preview's transformer held 15.3 GB with 10.8 GB of held weights and MPS refused at the 27th piece. No card."""
 from types import SimpleNamespace

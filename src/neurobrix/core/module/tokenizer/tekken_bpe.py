@@ -1,6 +1,6 @@
 # core/module/tokenizer/tekken_bpe.py
 r"""
-PyTekken — pure-Python, stdlib-only replacement for ``mistral_common`` Tekken.
+PyTekken - pure-Python, stdlib-only replacement for ``mistral_common`` Tekken.
 
 Zero Outsider workstream (R34): the NeuroBrix runtime engine must not import any
 vendor ML library at inference time. ``mistral_common`` provides the Tekken
@@ -8,7 +8,7 @@ byte-level BPE tokenizer used by Voxtral-Mini-3B-2507. This module reproduces
 ``Tekkenizer.encode`` / ``decode`` bit for bit using only the Python standard
 library.
 
-Imports: ``json``, ``base64``, ``re``, ``typing`` — NOT
+Imports: ``json``, ``base64``, ``re``, ``typing`` - NOT
 ``mistral_common``.
 
 ``tekken.json`` structure
@@ -33,7 +33,7 @@ empirically against ``mistral_common==1.9.1``:
    ``Tekkenizer.encode`` does ``[t + num_special for t in model.encode(s)]``.
    So byte ``0x61`` ('a', rank 97) -> id 1097.
 
-``encode`` uses plain byte-level BPE — special-token *strings* inside the input
+``encode`` uses plain byte-level BPE - special-token *strings* inside the input
 text are NOT treated as special (they are byte-BPE'd), matching
 ``Tekkenizer.encode`` which calls the inner tiktoken model with no
 ``allowed_special``. BOS / EOS are added only on request via the ``bos`` / ``eos``

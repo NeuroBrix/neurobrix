@@ -1,19 +1,19 @@
 """Every tile the TilingEngine hands out is contiguous, interior ones included.
 
 `_extract_tile` returns `input_tensor[sl]`. A slice STRIDES ACROSS THE PARENT: an interior
-32-wide tile of a 64-wide image comes back with strides (16384, 4096, 64, 1) — row stride 64
+32-wide tile of a 64-wide image comes back with strides (16384, 4096, 64, 1) - row stride 64
 for a 32-wide tile. Handed to a flat-indexed wrapper that assumes packed memory it resolves
 to the wrong addresses and produces silent garbage, which is the rule this repository already
 carries in `.agent-config/rules/kernels-and-triton.md`:
 
     A non-contiguous slice fed to a flat-indexed wrapper resolves to the wrong addresses and
-    produces silent garbage — the Sana 4Kpx conv::55 incident, 94 % of elements past 1.0
+    produces silent garbage - the Sana 4Kpx conv::55 incident, 94 % of elements past 1.0
     absolute. Audit every `x[:, :, ...]` and add `.contiguous()`; it short-circuits at zero
     cost when already contiguous.
 
 THE ASYMMETRY IS THE SIGNATURE
 ------------------------------
-An EDGE tile runs off the parent and is padded, and pad returns a fresh packed tensor — so
+An EDGE tile runs off the parent and is padded, and pad returns a fresh packed tensor - so
 edge tiles were always contiguous and correct. Every INTERIOR tile was not. That does not
 produce a uniformly broken image; it produces one whose tile INTERIORS are wrong and whose
 seams are clean, which reads as a GRID.
@@ -25,7 +25,7 @@ last frame. The run exited rc=0, wrote a valid 159 KB mp4 with correct dimension
 count, and logged no error, no warning and no refusal.
 
 This cell asserts the property, not the picture: a tile is contiguous when it leaves here.
-Whether that is the WHOLE cause of the CogVideoX artefact is not claimed by this file — that
+Whether that is the WHOLE cause of the CogVideoX artefact is not claimed by this file - that
 needs a re-run, and the re-run is the artefact's gate, not this one's.
 """
 from __future__ import annotations
@@ -69,12 +69,12 @@ def test_the_temporal_slice_is_contiguous_too():
 
 
 def test_an_interior_tile_was_the_broken_one_and_an_edge_tile_was_not():
-    """The asymmetry, pinned as a fact about the INPUT rather than the output — so this
+    """The asymmetry, pinned as a fact about the INPUT rather than the output - so this
     cell keeps meaning something after the fix. It is what makes the artefact a grid."""
     x = torch.randn(1, 4, 64, 64)
     raw_interior = x[(slice(None), slice(None), slice(16, 48), slice(16, 48))]
     assert not raw_interior.is_contiguous(), (
-        "an interior slice is contiguous on this torch — the premise of the defect is gone "
+        "an interior slice is contiguous on this torch \u2014 the premise of the defect is gone "
         "and this gate no longer describes anything")
     padded_edge = torch.nn.functional.pad(
         x[(slice(None), slice(None), slice(48, 64), slice(48, 64))],
@@ -83,7 +83,7 @@ def test_an_interior_tile_was_the_broken_one_and_an_edge_tile_was_not():
 
 
 def test_contiguity_is_free_when_already_contiguous():
-    """The rule's own claim — it short-circuits at zero cost — as an identity check."""
+    """The rule's own claim - it short-circuits at zero cost - as an identity check."""
     packed = torch.randn(1, 4, 32, 32)
     assert packed.is_contiguous()
     assert packed.contiguous().data_ptr() == packed.data_ptr(), (

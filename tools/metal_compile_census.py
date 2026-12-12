@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Metal compile census: every `@triton.jit` kernel we own, pushed through the
-Metal backend's compile path. **Compile only — nothing is ever executed.**
+Metal backend's compile path. **Compile only - nothing is ever executed.**
 
 Step 4 of the Metal adoption plan. It exists because a README is not a
 measurement: the backend publishes a refusal list written against a general
@@ -10,7 +10,7 @@ question, which the scoping study named as unknowable by reading.
 
 ## What is censused
 
-`src/neurobrix/kernels/ops/` — 424 `@triton.jit` kernels across 161 files, the
+`src/neurobrix/kernels/ops/` - 424 `@triton.jit` kernels across 161 files, the
 proprietary compute asset of mode 2. The vendored reference corpus under
 `kernels/triton_kernels_ref/` is NOT ours and is not censused.
 
@@ -25,17 +25,17 @@ Every failure is attributed to the stage that raised it, because the stages
 mean different things and lumping them together would produce a gap list that
 is mostly our own harness:
 
-* **ttir** — Triton's own frontend. A failure here is almost always THIS
+* **ttir** - Triton's own frontend. A failure here is almost always THIS
   TOOL's fault, not Metal's: a census has to invent a signature and a value
   for every `tl.constexpr`, and an invented value can be rejected by the
   kernel's own asserts. Counted as `harness`, never as a Metal gap.
-* **ttgir** — Triton's target-independent middle end.
-* **msl** — TTGIR lowered to Metal Shading Language. **This is the stage that
+* **ttgir** - Triton's target-independent middle end.
+* **msl** - TTGIR lowered to Metal Shading Language. **This is the stage that
   measures Metal coverage.** A kernel that clears it has been lowered; a
   kernel that fails it is a genuine finding, and the backend's own error
   taxonomy says which kind (hardware limit / not implemented / integrity
   refusal / validation).
-* **metallib** — MSL handed to `xcrun metal` and `xcrun metallib`. This stage
+* **metallib** - MSL handed to `xcrun metal` and `xcrun metallib`. This stage
   is a **toolchain** question, not a coverage one: it needs Apple's offline
   shader compiler, which ships separately from the Command Line Tools.
 
@@ -48,10 +48,10 @@ coverage census runnable on a machine without the Metal Toolchain installed.
 A census compiles kernels nobody called, so it must supply an argument
 signature. The provenance of every value is recorded per kernel in the JSON:
 
-* `autotune`  — read from the kernel's own `@triton.autotune` config. Real
+* `autotune`  - read from the kernel's own `@triton.autotune` config. Real
                 values the engine itself would use. Highest fidelity.
-* `default`   — the parameter's own default.
-* `heuristic` — this tool's declared name table (below). Lowest fidelity, and
+* `default`   - the parameter's own default.
+* `heuristic` - this tool's declared name table (below). Lowest fidelity, and
                 the reason `ttir` failures are counted as harness noise.
 
 One more thing the census does not supply: **specialization attributes**. A
@@ -59,12 +59,12 @@ real launch tells the compiler which pointers are 16-byte aligned and which
 integers happen to equal 1, and Triton specializes on that. The census passes
 none, so it measures the *general* lowering of each kernel rather than the
 specialized one the engine would get at runtime. That is the conservative
-direction — a kernel that lowers without specialization lowers with it — but
+direction - a kernel that lowers without specialization lowers with it - but
 it means the census cannot see a refusal that only a specialized layout would
 trigger.
 
-R33 preserved — this tool imports triton, never torch.
-R34 preserved — nothing here is keyed on a model name.
+R33 preserved - this tool imports triton, never torch.
+R34 preserved - nothing here is keyed on a model name.
 """
 
 from __future__ import annotations
@@ -135,7 +135,7 @@ def _pointer_params_from_source(jit_fn) -> set:
     Naming was the first attempt and it was wrong for a third of the corpus:
     plenty of kernels call their buffers `x`, `inp`, `out` or `w`, and typing
     those as `i32` makes Triton reject the call with *"Unsupported ptr type
-    ... in tl.load"* — a failure of the census, not of Metal. So pointer-ness
+    ... in tl.load"* - a failure of the census, not of Metal. So pointer-ness
     is read structurally instead: any parameter that appears anywhere inside
     the address argument of `tl.load` / `tl.store` / the atomics /
     `make_block_ptr` is a pointer.
@@ -177,8 +177,8 @@ def _getsource(fn) -> str:
 def _looks_like_device_function(jit_fn, pointer_params) -> bool:
     """True for a `@triton.jit` helper that is not a launchable kernel.
 
-    `kernels/ops/_common.py` holds `@triton.jit` device functions —
-    `relu_fn`, `sigmoid`, `tanh_fn` — which take a *tensor* and return a
+    `kernels/ops/_common.py` holds `@triton.jit` device functions -
+    `relu_fn`, `sigmoid`, `tanh_fn` - which take a *tensor* and return a
     value. They are inlined into kernels, never launched, so compiling one as
     a kernel is meaningless: Triton types the scalar parameter `i32` and the
     body fails on a dtype it was never going to receive. Detected as: no
@@ -407,7 +407,7 @@ class _StageTracer:
 
 def classify(exc) -> str:
     """Name a refusal by what the backend in force can say of it: its own refusal type when it names one
-    (`metal_backend.is_backend_refusal`), Triton's `OutOfResources` (a hardware limit), else the exception's class —
+    (`metal_backend.is_backend_refusal`), Triton's `OutOfResources` (a hardware limit), else the exception's class -
     triton-ext says "I cannot emit this" with a bare RuntimeError (measured 2026-09-17), so the stage is the finding."""
     from nbxtensor.backend.metal_backend import is_backend_refusal
     name = type(exc).__name__
@@ -505,7 +505,7 @@ def write_report(records, import_failures, meta, out_dir: Path):
 
         A refusal only counts as a finding about OUR kernel if the tile sizes
         that produced it are tile sizes the engine would actually use. Where
-        the census had to invent one, the backend's answer is still true —
+        the census had to invent one, the backend's answer is still true -
         but it is an answer about that invented tile, and it is reported
         separately rather than mixed in.
         """
@@ -523,7 +523,7 @@ def write_report(records, import_failures, meta, out_dir: Path):
     md_path = out_dir / f"metal_compile_census_{stamp}.md"
     with open(md_path, "w") as fh:
         w = fh.write
-        w(f"# Metal compile census — {stamp}\n\n")
+        w(f"# Metal compile census \u2014 {stamp}\n\n")
         w(f"**{meta['machine']}**, macOS {meta['macos']}, "
           f"triton {meta['triton_version']}, "
           f"Metal backend {meta['metal_backend']} ({meta['metal_backend_version']}), "
@@ -532,7 +532,7 @@ def write_report(records, import_failures, meta, out_dir: Path):
         w(f"Pipeline run through stage **`{meta['through']}`** "
           f"of `{' -> '.join(_STAGE_ORDER)}`. "
           f"Compile only; no kernel was executed.\n\n")
-        w(f"Scope: `src/neurobrix/kernels/ops/` — "
+        w(f"Scope: `src/neurobrix/kernels/ops/` \u2014 "
           f"{meta['kernels_found']} `@triton.jit` objects discovered across "
           f"{meta['modules_with_kernels']} modules "
           f"({meta['py_files_scanned']} .py files scanned).\n\n")
@@ -540,9 +540,9 @@ def write_report(records, import_failures, meta, out_dir: Path):
         w("## Result\n\n")
         w("| outcome | kernels |\n|---|---:|\n")
         w(f"| compiled through `{meta['through']}` | **{len(compiled)}** |\n")
-        w(f"| refused — at tile sizes the **engine itself** uses "
+        w(f"| refused \u2014 at tile sizes the **engine itself** uses "
           f"| **{len(refused_engine)}** |\n")
-        w(f"| refused — at tile sizes the **census invented** "
+        w(f"| refused \u2014 at tile sizes the **census invented** "
           f"| {len(refused_invented)} |\n")
         w(f"| `@triton.jit` device helpers, not launchable kernels "
           f"| {len(device_fns)} |\n")
@@ -552,7 +552,7 @@ def write_report(records, import_failures, meta, out_dir: Path):
         w("The two refusal rows are kept apart deliberately. A kernel that "
           "the backend refuses at a tile the engine actually launches is a "
           "gap in our path. A kernel refused at a tile this census invented "
-          "is a true statement about that tile and nothing more — the "
+          "is a true statement about that tile and nothing more \u2014 the "
           "engine's own tile comes from `@triton.heuristics` evaluated on "
           "runtime shapes, which a compile-only census cannot evaluate. "
           "Every refusal below prints the exact `tl.constexpr` values that "
@@ -569,13 +569,13 @@ def write_report(records, import_failures, meta, out_dir: Path):
             w("\n## Every refusal, by kernel\n\n")
             for cat, rows in sorted(by_category.items(),
                                     key=lambda kv: -len(kv[1])):
-                w(f"### `{cat}` — {len(rows)} kernel(s)\n\n")
+                w(f"### `{cat}` \u2014 {len(rows)} kernel(s)\n\n")
                 for r in sorted(rows, key=lambda x: (x["module"], x["kernel"])):
                     origin = ("engine-sourced tile" if _engine_sourced(r)
                               else "census-invented tile")
-                    w(f"**`{r['module']}::{r['kernel']}`** — "
+                    w(f"**`{r['module']}::{r['kernel']}`** \u2014 "
                       f"failed at stage `{r['stage']}` "
-                      f"(`{r.get('exception', '?')}`) — {origin}\n\n")
+                      f"(`{r.get('exception', '?')}`) \u2014 {origin}\n\n")
                     cx = r.get("constexprs") or {}
                     prov = r.get("constexpr_provenance") or {}
                     if cx:
@@ -585,7 +585,7 @@ def write_report(records, import_failures, meta, out_dir: Path):
                     w("```\n" + r["reason"].strip() + "\n```\n\n")
 
         if device_fns:
-            w("## `@triton.jit` device helpers — outside the census\n\n")
+            w("## `@triton.jit` device helpers \u2014 outside the census\n\n")
             w("These carry the decorator but are not kernels: they take a "
               "value and return one, are inlined into the kernels that call "
               "them, and are never launched. Compiling one as a kernel is "
@@ -597,7 +597,7 @@ def write_report(records, import_failures, meta, out_dir: Path):
             w("\n")
 
         if harness:
-            w("## Not censused — the harness, not the backend\n\n")
+            w("## Not censused \u2014 the harness, not the backend\n\n")
             w("These kernels were rejected by Triton's own frontend before "
               "any Metal stage ran, because this tool had to invent a "
               "signature or a `tl.constexpr` value and the kernel rejected "
@@ -637,8 +637,8 @@ def write_report(records, import_failures, meta, out_dir: Path):
         for k, v in sorted(cx_counts.items(), key=lambda kv: -kv[1]):
             w(f"| `{k}` | {v} |\n")
         w("\n**Runtime parameter types.** `annotation` is the kernel's own; "
-          "`source` means pointer-ness was read from the kernel's AST — the "
-          "parameter appears inside a `tl.load` / `tl.store` address — which "
+          "`source` means pointer-ness was read from the kernel's AST \u2014 the "
+          "parameter appears inside a `tl.load` / `tl.store` address \u2014 which "
           "is how 56 kernels stopped being harness noise; `heuristic` is the "
           "name test or the i32/fp32 fallback.\n\n")
         w("| source | parameters |\n|---|---:|\n")
@@ -660,12 +660,12 @@ def _dist_version(top_module: str) -> str:
 def resolve_target():
     """(GPUTarget, how it was obtained), or (None, reason) after printing: the target nbxtensor's launch path builds
     (`backend/metal_backend.metal_target`: the backend in force's target name and the Metal device's architecture),
-    without activating a Triton driver — asking `driver.active` probes every registered backend, and upstream's AMD
+    without activating a Triton driver - asking `driver.active` probes every registered backend, and upstream's AMD
     probe imports torch."""
     try:
         from nbxtensor.backend.metal_backend import metal_target, selected_metal_backend
-        return metal_target(), f"nbxtensor metal_target() — backend in force: {selected_metal_backend()}"
-    except Exception as exc:  # noqa: BLE001 — no Metal device or no backend: said, not guessed around
+        return metal_target(), f"nbxtensor metal_target() \u2014 backend in force: {selected_metal_backend()}"
+    except Exception as exc:  # noqa: BLE001 - no Metal device or no backend: said, not guessed around
         print(f"REFUSING: no Metal target on this machine: {type(exc).__name__}: {exc}", file=sys.stderr)
         return None, "unresolved"
 

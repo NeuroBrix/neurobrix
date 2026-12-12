@@ -80,7 +80,7 @@ def test_every_declared_entry_point_exists_on_the_runtime():
 
 
 def test_metal_device_module_imports_no_torch():
-    """R33 — the rule that made this port a bounded job."""
+    """R33 - the rule that made this port a bounded job."""
     import inspect
     source = inspect.getsource(metal_device)
     assert "import torch" not in source
@@ -95,7 +95,7 @@ def test_no_metal_means_a_raise_not_a_cpu_backend(monkeypatch):
 
     With CUDA, ROCm and Metal all unavailable, detection must RAISE. A silent
     CPU path here would be the engine computing on the wrong device under a
-    device's name — the failure mode Zero Fallback exists to forbid."""
+    device's name - the failure mode Zero Fallback exists to forbid."""
     import ctypes
 
     def _no_runtime(name):
@@ -174,7 +174,7 @@ def test_an_allocation_past_the_device_budget_refuses():
     """Metal keeps handing out buffers past `recommendedMaxWorkingSetSize`,
     backed by memory the whole machine shares. The ONE account says no at the
     device's own ceiling (`MetalMemory.budget`) instead of letting a fill loop
-    take the user's RAM — the device keeps no account of its own."""
+    take the user's RAM - the device keeps no account of its own."""
     from nbxtensor.memory.metal import MetalMemory
     from nbxtensor.errors import OutOfDeviceMemory
     runtime = metal_device.runtime()
@@ -202,7 +202,7 @@ def test_alloc_and_free_return_the_live_count_to_zero():
 @pytest.mark.parametrize("size", [1, 16, 64, 256, 1024, 4096, 8192, 12288,
                                   16384, 16385, 32768, 65536])
 def test_every_allocation_is_page_aligned(size):
-    """Not a nicety — a correctness requirement of the backend's own binding.
+    """Not a nicety - a correctness requirement of the backend's own binding.
 
     The Triton Metal driver turns one of our pointers into something it can
     bind with
@@ -249,8 +249,8 @@ def test_a_page_aligned_pointer_is_acceptable_to_nocopy(size):
 @metal_only
 def test_live_bytes_survive_repeated_cycles():
     """The counter must come back DOWN. `MTLDevice.currentAllocatedSize()`
-    does not — measured 2026-09-05, it read 2/4/6/8 GB across four cycles of
-    allocating and releasing the same 2 GiB — which is why the budget is
+    does not - measured 2026-09-05, it read 2/4/6/8 GB across four cycles of
+    allocating and releasing the same 2 GiB - which is why the budget is
     checked against the account and not against the device's."""
     start = DeviceAllocator._cuda_live_bytes.get(0, 0)
     for _ in range(4):

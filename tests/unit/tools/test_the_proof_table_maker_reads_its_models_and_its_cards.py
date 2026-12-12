@@ -106,7 +106,7 @@ def test_the_kept_proofs_go_to_their_class_s_draft_table(tmp_path):
 
 def test_a_run_s_line_reads_its_proved_count_and_its_refusals():
     """The `this run proved N` line's N, and the count of `NOT proven` lines; None when no proof line was printed."""
-    log = ("[ew-proof] k: NOT proven — ZERO FALLBACK ...\n"
+    log = ("[ew-proof] k: NOT proven \u2014 ZERO FALLBACK ...\n"
            "[ew-proof] this run proved 12 element-wise variant(s) in 3.4 s with 2 child process(es); largest ...\n")
     assert T.summary_of(log) == (12, 1)
     assert T.summary_of("nothing\n") == (None, 0)

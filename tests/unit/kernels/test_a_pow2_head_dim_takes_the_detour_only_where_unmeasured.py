@@ -35,7 +35,7 @@ def test_an_unmeasured_arch_keeps_the_detour():
 
 def test_the_measured_archs_state_it_and_every_other_arch_declares_it_unmeasured():
     """Every arch profile DECLARES the flag (test_smem_budget's door: a key a sibling declares is declared
-    or its omission reasoned) — true only where the correctness oracle ran with the detour off (Volta,
+    or its omission reasoned) - true only where the correctness oracle ran with the detour off (Volta,
     2026-10-03; the M4 Pro, 2026-10-08), false everywhere it was not measured. Until 2026-10-04 this cell asserted the flag ABSENT on the other NVIDIA
     archs, against that door: the two tests could not both pass, and the kernels suite had not been run on
     a card."""

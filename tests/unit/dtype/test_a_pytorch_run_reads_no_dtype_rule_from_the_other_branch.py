@@ -1,4 +1,4 @@
-"""A PyTorch run (compiled or sequential) reads every dtype rule — widths, promotion, operand rules, op classes — from
+"""A PyTorch run (compiled or sequential) reads every dtype rule - widths, promotion, operand rules, op classes - from
 its own module (`neurobrix/pytorch/torch_dtypes`), never from the tensor library or the Triton branch (R34).
 
 What this test does if the code is wrong:

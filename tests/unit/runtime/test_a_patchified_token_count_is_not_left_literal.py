@@ -10,13 +10,13 @@ of
 
 left ALL-LITERAL, because neither 64 nor 4096 nor 8192 matches H, W or H*W. Nothing
 refuses them: `metadata_ops._reshape` invents a numel-preserving shape, so at 2048 the
-hidden state became (8, 4096, 1152) and at 4096 (32, 4096, 1152) — the tile count folded
-into the batch — and the run died 11 ops later on
+hidden state became (8, 4096, 1152) and at 4096 (32, 4096, 1152) - the tile count folded
+into the batch - and the run died 11 ops later on
 `Cannot broadcast (2, 1, 1152) and (32, 4096, 1152)`.
 
 Measured on the census shadow: 1024 (= the built size) clean, 2048 and 4096 broken.
 1536 came out CORRECT because its ratio 2.25 is not an integer and the invention could not
-scale the batch — a clean integer ratio is the dangerous one.
+scale the batch - a clean integer ratio is the dangerous one.
 
 The collision this must not cause: the T5 stream is (2, 120, 4096), so 4096 is ALSO the
 text feature width. Promoting it there would break the cross-attention while still looking
@@ -42,7 +42,7 @@ BATCH = 2                   # CFG
 
 
 def _h_expr(sid, built):
-    """((s - 2) // 2 + 1) — exactly the form the container carries at view::0."""
+    """((s - 2) // 2 + 1) - exactly the form the container carries at view::0."""
     return {"type": "add", "right": 1, "trace": built // 2,
             "left": {"type": "floordiv", "right": 2, "trace": built // 2 - 1,
                      "left": {"type": "add", "right": -2, "trace": built - 2,
@@ -75,7 +75,7 @@ def _dag():
                              "attributes": {"args": [t("aten.convolution::0::out_0"),
                                                      lst([{"type": "symbol", "id": "s3",
                                                            "trace": BATCH}, 1152, tok])]}},
-            # flatten / unflatten around the attention out-projection — the defect
+            # flatten / unflatten around the attention out-projection - the defect
             "aten.view::21": {"op_type": "aten::view",
                               "input_shapes": [[BATCH, BUILD_TOKENS, 1152]],
                               "attributes": {"args": [t("aten.view::20::out_0"),
@@ -120,7 +120,7 @@ def _applied(target, in_shape):
         out[neg] = numel // known
     assert math.prod(out) == numel, (
         f"{target} against an input of {numel} elements gives {out} "
-        f"({math.prod(out)} elements) — the view silently changed the element count")
+        f"({math.prod(out)} elements) \u2014 the view silently changed the element count")
     return tuple(out)
 
 
@@ -145,7 +145,7 @@ def test_the_unflatten_keeps_the_batch_and_follows_the_request(promoted):
     dag, r = promoted
     got = _applied(_resolved_target(dag, "aten.view::22", r), (BATCH * RUN_TOKENS, 1152))
     assert got == (BATCH, RUN_TOKENS, 1152), (
-        f"{got} — the token count stayed at its build value and the overflow "
+        f"{got} \u2014 the token count stayed at its build value and the overflow "
         "was absorbed by the batch, which is the 2026-09-23 defect")
 
 

@@ -4,7 +4,7 @@
 This machine is Hocine Benkelaya's working Mac and the Parallels VM runs permanently; both
 are normal conditions and no measurement may assume otherwise. On 2026-09-17 a
 hat-s-x4 attempt was allowed to run until available memory reached 127 MB and
-the OS killed it — three times. A footprint is measured UNDER a ceiling, never
+the OS killed it - three times. A footprint is measured UNDER a ceiling, never
 by driving the machine into the ground.
 
 The watchdog is armed BEFORE the child starts, samples `available_mb` every
@@ -66,11 +66,11 @@ def main() -> int:
 
     start = available_mb()
     if start is None:
-        print("[floor] cannot read available memory on this platform — "
+        print("[floor] cannot read available memory on this platform \u2014 "
               "REFUSING to start, because the floor could not be enforced")
         return 2
     if start < a.floor_mb:
-        print(f"[floor] {a.label}: NOT STARTED — available {start} MB is already "
+        print(f"[floor] {a.label}: NOT STARTED \u2014 available {start} MB is already "
               f"below the {a.floor_mb} MB floor")
         return FLOOR_STOPPED
 
@@ -86,7 +86,7 @@ def main() -> int:
                 state["low"] = min(state["low"], v)
                 if v < a.floor_mb:
                     state["stopped"] = True
-                    print(f"[floor] {a.label}: STOPPING — available {v} MB "
+                    print(f"[floor] {a.label}: STOPPING \u2014 available {v} MB "
                           f"below the {a.floor_mb} MB floor", flush=True)
                     try:
                         os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
@@ -106,7 +106,7 @@ def main() -> int:
     rc = proc.wait()
     t.join(timeout=5)
     print(f"[floor] {a.label}: lowest available {state['low']} MB "
-          f"(floor {a.floor_mb} MB){' — STOPPED BY THE FLOOR' if state['stopped'] else ''}",
+          f"(floor {a.floor_mb} MB){' - STOPPED BY THE FLOOR' if state['stopped'] else ''}",
           flush=True)
     return FLOOR_STOPPED if state["stopped"] else rc
 

@@ -2,17 +2,17 @@
 """Whole-zoo measurement of one engine lever: the DtypeEngine calibration.
 
 For every cached model of a family (or a list), on one pinned GPU:
-  1. `neurobrix calibrate` — the record (one request on the conservative path);
-  2. arm A — the same request on the conservative path (`NBX_ACTIVATIONS_FP16_SAFE=0`);
-  3. arm B — the same request on the calibration record (islands dumped);
-  4. the quality gate by output kind — text: byte identity (first differing
+  1. `neurobrix calibrate` - the record (one request on the conservative path);
+  2. arm A - the same request on the conservative path (`NBX_ACTIVATIONS_FP16_SAFE=0`);
+  3. arm B - the same request on the calibration record (islands dumped);
+  4. the quality gate by output kind - text: byte identity (first differing
      character otherwise); image: PSNR / SSIM / moved-pixel fraction against A
      (tools/image_fidelity.py); audio: SNR of B against A; video: sha only;
   5. the cold execute time of both arms (`[Timing] Total execution`), each arm
-     run twice (A B A B) and the min kept — the first execute of a cold
+     run twice (A B A B) and the min kept - the first execute of a cold
      process reads the weights from disk; outputs checked run-to-run identical.
   The census and the arms are cold CLI processes: no serving daemon may run
-  meanwhile (the engine runs one task at a time) — the locked warm rows of the
+  meanwhile (the engine runs one task at a time) - the locked warm rows of the
   reference models are a separate, serialized stage (benchmarks/harness/run_bench.py).
 Artefacts per model under <out>/<model>/ (R29); `table` renders the per-lever
 table: who won, by how much, who did not move, who regressed.
@@ -22,7 +22,7 @@ table: who won, by how much, who did not move, who regressed.
     python tools/precision_zoo_campaign.py table
 
 The R33 lever (`--probe`): one complete `--triton` request per model under
-tools/r33_sys_modules_probe.py — torch in sys.modules at exit, the first
+tools/r33_sys_modules_probe.py - torch in sys.modules at exit, the first
 import path when it is there, the run's exit code and the output's sha.
 `--src <dir>` puts a frozen worktree's src on the probe's PYTHONPATH.
 """
@@ -49,7 +49,7 @@ def zoo_python() -> str:
     """The interpreter the arms run under: `NBX_ZOO_PYTHON`, else the engine python the launch
     pinned (`NEUROBRIX_PYTHON`, then `NBX_PYTHON`), else the interpreter running this tool.
 
-    It used to prefer the rig's absolute `ml/venv` path whenever that path existed — correct when
+    It used to prefer the rig's absolute `ml/venv` path whenever that path existed - correct when
     that venv was the engine's, and a trap once the engine moved to its own stack (2026-09-16,
     `docs/internal/environments.md`: `ml/venv` is the container builder's python in transition). Measured
     2026-09-26: the regression matrix, launched under the engine python, ran its first cell under
@@ -65,7 +65,7 @@ def zoo_python() -> str:
 
 def nbx_cmd() -> list:
     """The `neurobrix` entry point, as a command LIST: `NBX_ZOO_NEUROBRIX` when set, else
-    `python -m neurobrix` under `zoo_python()` — the portable spelling of the console script."""
+    `python -m neurobrix` under `zoo_python()` - the portable spelling of the console script."""
     env = os.environ.get("NBX_ZOO_NEUROBRIX")
     if env:
         return [env]
@@ -96,7 +96,7 @@ _MEDIA = {
 }
 # The campaign's bound on a request whose length the vendor's default leaves open: a decode
 # loop's token budget, a denoiser's step count. The comparison is between two arms on the SAME
-# request — the vendor's aesthetic default buys nothing and can make a row ungateable: Allegro's
+# request - the vendor's aesthetic default buys nothing and can make a row ungateable: Allegro's
 # 100 steps at 3.5 min each are 5.8 h for ONE arm, 23 h for the four a rebuild gate needs, and
 # the row timed out at 7200 s twice (2026-09-07/08). Four steps exercise the same graph, every op
 # of the loop, in a gateable hour. A family stimulus value wins over the bound (loop below), so a
@@ -112,7 +112,7 @@ _REQUEST_BOUND = {"llm": ["--max-tokens", "64", "--temperature", "0"],
                   # A container declares its own in `flow.generation`, and a rebuild that ADDS
                   # that declaration changes the length under the comparison: Flex.1-alpha's old
                   # container rendered 20 (the runtime's default, nothing declared) against the
-                  # new container's 25, and the gate read 17.2 dB — two different renders, not a
+                  # new container's 25, and the gate read 17.2 dB - two different renders, not a
                   # graph difference (2026-09-08). Pinned here for both arms and for the vendor
                   # render; 20 is what the image rows already ran.
                   "image": ["--steps", "20"]}
@@ -138,7 +138,7 @@ def family_of(model: str) -> str:
 
 
 def family_stimulus(family: str) -> list:
-    """The family's `calibration:` section as explicit request flags — the
+    """The family's `calibration:` section as explicit request flags - the
     same request for `calibrate` and both arms (the calibrate command fills
     them itself; `run` does not)."""
     import yaml
@@ -151,7 +151,7 @@ def family_stimulus(family: str) -> list:
 
 def _declares_image_input(model: str) -> bool:
     """A container whose topology names `global.image` takes an image (TI2V,
-    I2V) — the campaign feeds the asset image, data-driven, never by family.
+    I2V) - the campaign feeds the asset image, data-driven, never by family.
 
     ZERO FALLBACK on an unreadable topology. `except OSError: return False` made
     "I could not look" indistinguishable from "this model needs no image", and on
@@ -161,7 +161,7 @@ def _declares_image_input(model: str) -> bool:
 
         ZERO FALLBACK: None of the sources resolved: ['global.image']
 
-    which was then filed as a census-harness gap — a request the flow could not
+    which was then filed as a census-harness gap - a request the flow could not
     satisfy, reported as if the model had been measured. Absence of the key is a
     real answer; being unable to read the file is not, and it has to be loud.
     """
@@ -216,7 +216,7 @@ STACK_MARK = "=== STACK AT TIMEOUT (py-spy dump, taken before the kill) ==="
 
 def group_pids(pgid: int) -> list:
     """Every live process of a process group: read from /proc where the system has one (Linux), from `ps` where it
-    does not (macOS — the tool runs on both machines)."""
+    does not (macOS - the tool runs on both machines)."""
     import os
     if not os.path.isdir("/proc"):
         import subprocess
@@ -236,7 +236,7 @@ def group_pids(pgid: int) -> list:
 
 def dump_group_stacks(pgid: int, fh) -> None:
     """py-spy dump of every python process in the group, into the cell's log under STACK_MARK.
-    A dump that cannot be taken says why in the same place — never an empty section."""
+    A dump that cannot be taken says why in the same place - never an empty section."""
     import shutil
     fh.write(f"\n{STACK_MARK}\n")
     fh.flush()
@@ -263,7 +263,7 @@ def dump_group_stacks(pgid: int, fh) -> None:
 
 
 def run(cmd, env, log: Path, timeout: int, stack_at_timeout: bool = False) -> tuple:
-    """-9 is what `run_group` returns for a timeout — and what ANY SIGKILL returns. The log said
+    """-9 is what `run_group` returns for a timeout - and what ANY SIGKILL returns. The log said
     "TIMEOUT after 3600s" for a Qwen3-30B cell the kernel killed at 323 s (2026-09-26, host
     memory: three 30B models loading at once). A -9 before the timeout is written as a KILL, with
     the OOM-kill counter read around the run."""
@@ -318,7 +318,7 @@ def _log_mel(x, sr, n_fft=1024, hop=256, n_mels=80):
 
 def audio_gate(a: Path, b: Path) -> dict:
     """The audio gate, in two frames a sample SNR cannot see (D-ZOO-AUDIO-GATE,
-    2026-09-05): (1) a LOG-MEL distance — a phase drift of the same speech
+    2026-09-05): (1) a LOG-MEL distance - a phase drift of the same speech
     (Kokoro: SNR 2.4 dB, mel distance 0.017) stays close, a broken render does
     not; (2) for an autoregressive synthesis whose sampled token path moves, a
     TRANSCRIPT comparison through the engine's own speech recognizer
@@ -351,7 +351,7 @@ def audio_gate(a: Path, b: Path) -> dict:
         ta, tb = _transcribe(a), _transcribe(b)
         wer = _wer(ta, tb)
         out.update({"transcript_a": ta, "transcript_b": tb, "wer": wer, "pass": wer <= 0.10})
-    except Exception as e:  # noqa: BLE001 — the gate says why it could not judge
+    except Exception as e:  # noqa: BLE001 - the gate says why it could not judge
         out.update({"pass": False, "error": f"transcribe: {e}"[:300]})
     return out
 
@@ -399,7 +399,7 @@ def gate(a: Path, b: Path) -> dict:
             import imageio.v3 as iio
             fa = np.asarray(list(iio.imiter(str(a))))
             fb = np.asarray(list(iio.imiter(str(b))))
-        except Exception as e:  # noqa: BLE001 — the gate says why it could not read
+        except Exception as e:  # noqa: BLE001 - the gate says why it could not read
             return {"kind": "video", "pass": False, "error": f"decode: {e}"[:300],
                     "sha_a": hashlib.sha256(a.read_bytes()).hexdigest()[:12],
                     "sha_b": hashlib.sha256(b.read_bytes()).hexdigest()[:12]}
@@ -473,7 +473,7 @@ def one_model(model: str, gpu, out: Path, extra: list, timeout: int) -> dict:
         return res
     # Each arm twice, A B A B: a cold process reads the weights from disk on
     # its first execute (NFS-cold vs page-cache), so the kept execute time
-    # is the MIN of the two runs — the cold-execute protocol with the disk
+    # is the MIN of the two runs - the cold-execute protocol with the disk
     # out of the picture. Outputs are from the second run; the first run's
     # output must be byte-identical to it (determinism check).
     arms = (("A", {**base_env, "NBX_ACTIVATIONS_FP16_SAFE": "0"}),
@@ -550,7 +550,7 @@ def launcher_ab(model: str, gpu, out: Path, extra: list, timeout: int) -> dict:
     if _vacuous:
         res["lever_vacuous"] = _vacuous
         res["speedup"] = None
-        print(f"[zoo] {model}: LEVER NOT MEASURED — {_vacuous}", flush=True)
+        print(f"[zoo] {model}: LEVER NOT MEASURED \u2014 {_vacuous}", flush=True)
 
     (d / "result.json").write_text(json.dumps(res, indent=1))
     return res
@@ -582,7 +582,7 @@ def _sweep_store_entries(store: Path, model: str) -> dict:
 
 def _compare_sweep_stores(d: Path, model: str, trees: list) -> dict:
     """Per arm: the number of keys it measured, the configs the screen
-    excluded (its log), and — against the first arm — whether every key
+    excluded (its log), and - against the first arm - whether every key
     chose the same config, with the first key that did not."""
     first = trees[0][0]
     base = _sweep_store_entries(d / f"{first}_autotune", model)
@@ -592,7 +592,7 @@ def _compare_sweep_stores(d: Path, model: str, trees: list) -> dict:
     near_tie = sorted({k for ent in stores.values() for k, e in ent.items()
                        if isinstance(e.get("timing"), dict) and e["timing"].get("margin") is not None
                        and e["timing"]["margin"] < 0.10})
-    # The control: a second arm on the FIRST tree — what timing noise alone does to a choice.
+    # The control: a second arm on the FIRST tree - what timing noise alone does to a choice.
     control = next((l for l, src in trees[1:] if str(src) == str(trees[0][1])), None)
     ctrl = stores.get(control, {}) if control else {}
     noise_keys = sorted(k for k in set(base) & set(ctrl) if _cfg(base[k]) != _cfg(ctrl[k])) if control else []
@@ -650,7 +650,7 @@ def tree_ab(model: str, gpu, out: Path, extra: list, timeout: int, trees: list, 
 
     `sweep_arms`: every arm sweeps its kernels cold into its OWN sweep store
     (NBX_AUTOTUNE=sweep, NEUROBRIX_AUTOTUNE_STORE=<row>/<label>_autotune), and
-    the stores are compared key by key after the bytes — the proof that a
+    the stores are compared key by key after the bytes - the proof that a
     change to the autotuner (a correctness screen before the stopwatch) leaves
     the CHOICE of every kernel config identical on CUDA, with the sweep's
     overhead measured (exec seconds per arm, both cold) and every config the
@@ -698,7 +698,7 @@ def tree_ab(model: str, gpu, out: Path, extra: list, timeout: int, trees: list, 
                     + (", timed out" if rc == -9 else "")
                     + f"); the byte gate needs every arm, so {', '.join(skipped)} "
                       f"could not change the verdict")
-                print(f"[zoo] {model}: arm {label} produced no output — skipping "
+                print(f"[zoo] {model}: arm {label} produced no output \u2014 skipping "
                       f"{', '.join(skipped)}, the verdict cannot change", flush=True)
             break
     first = trees[0][0]
@@ -719,7 +719,7 @@ def tree_ab(model: str, gpu, out: Path, extra: list, timeout: int, trees: list, 
     if oracle_on_diff and ran and comp and not all(v["identical"] for v in comp.values()):
         # The trees' outputs differ: a fix changed this model's output, so the LAST tree's output
         # is proven against the sequential oracle run from that same tree (the ATen engine, op by
-        # op) — the owner's word of 2026-09-07: a model that changes was wrong, and its corrected
+        # op) - the owner's word of 2026-09-07: a model that changes was wrong, and its corrected
         # output must be the oracle's; a model that does not change proves the fix inert.
         last_label, last_src = trees[-1]
         env = {**base_env, "PYTHONPATH": str(Path(last_src).resolve())}
@@ -732,7 +732,7 @@ def tree_ab(model: str, gpu, out: Path, extra: list, timeout: int, trees: list, 
                 res["oracle"]["diff"] = {k: v for k, v in after.items() if k != "identical"}   # how far the corrected output is from the oracle
             # and how far the output BEFORE the fix was: a fix that moves an output within the
             # family's measure is a config or tiling difference, a fix that brings a wrong output
-            # onto the oracle is the defect closed — the row must say which (hat-l-x4, 2026-09-07)
+            # onto the oracle is the defect closed - the row must say which (hat-l-x4, 2026-09-07)
             res["oracle"]["before_diff"] = _vs_oracle(outp, d / f"{trees[0][0]}{ext}")
         else:
             res["oracle"]["corrected_identical"] = False
@@ -750,7 +750,7 @@ def tree_ab(model: str, gpu, out: Path, extra: list, timeout: int, trees: list, 
     if _vacuous:
         res["lever_vacuous"] = _vacuous
         res["speedup"] = None
-        print(f"[zoo] {model}: LEVER NOT MEASURED — {_vacuous}", flush=True)
+        print(f"[zoo] {model}: LEVER NOT MEASURED \u2014 {_vacuous}", flush=True)
 
     (d / "result.json").write_text(json.dumps(res, indent=1))
     return res
@@ -758,7 +758,7 @@ def tree_ab(model: str, gpu, out: Path, extra: list, timeout: int, trees: list, 
 
 def _oracle_run(d: Path, model: str, fam: str, extra: list, ext: str, env: dict, timeout: int) -> dict:
     """The sequential oracle (the ATen engine, op by op) on this model's request, from the tree
-    `env` names (PYTHONPATH) — the reference any changed output is measured against."""
+    `env` names (PYTHONPATH) - the reference any changed output is measured against."""
     oreq = request_args(model, fam, extra)
     oreq = [a for a in oreq if a != "--triton"] + ["--sequential"]
     outp = d / f"oracle{ext}"
@@ -858,7 +858,7 @@ def drift_one(model: str, gpu, out: Path, extra: list, timeout: int, bound: floa
 
 
 def _certified_entries(src: Path) -> dict:
-    """Every entry of the tree's certified directory keyed as (kernel name, shape key) — the
+    """Every entry of the tree's certified directory keyed as (kernel name, shape key) - the
     replay cache names a key `<kernel module path>::<shape key>`; the entry carries the
     setting, its proof (best_ms, second_ms, deviation, tolerance) and the excluded settings."""
     root = Path(os.environ.get("NEUROBRIX_AUTOTUNE_CERTIFIED_DIR") or (Path(src) / "neurobrix" / "config" / "autotune"))
@@ -888,9 +888,9 @@ def _choices_ab(d: Path, src: Path) -> dict:
     """The two cold arms' replay caches compared key by key, and every differing key the
     certified directory holds classified by the entry's own proof: NEAR-TIE when the certifier's
     second-best was within 10 % of its best (the runtime sweep's pick is the timer's noise among
-    settings all within tolerance — CogVideoX-2b, 2026-09-07: six matmul/addmm keys, margins
+    settings all within tolerance - CogVideoX-2b, 2026-09-07: six matmul/addmm keys, margins
     0.001–0.9 %); EXCLUDED-PICKED when the runtime picked a setting the certifier had excluded
-    for its deviation (the unscreened runtime sweep let an out-of-tolerance setting through — a
+    for its deviation (the unscreened runtime sweep let an out-of-tolerance setting through - a
     finding); CONTRADICTED when the runtime picked another setting on a key with a clear margin
     (a finding: the certification or the runtime's timing is wrong on this machine)."""
     stores = {}
@@ -920,7 +920,7 @@ def _choices_ab(d: Path, src: Path) -> dict:
     keys = sorted(set(stores["A"]) | set(stores["B"]))
     def pick(arm, k):
         """The arm's setting for the key: its runtime sweep's when it swept, else the
-        directory's entry — an arm that served the key certified left no replay record
+        directory's entry - an arm that served the key certified left no replay record
         (the machine band's arm A served every key: its replay is empty by design)."""
         chosen = stores[arm].get(k)
         if chosen is None and (e := entry(k)):
@@ -953,7 +953,7 @@ def refuse_reused_replay(replay_dir, allow=None):
 
     2026-09-13 13:28: a cell re-run into an --out directory that already held
     a previous run's `B_replay_r*` caches REPLAYED that run's sweep as its own
-    control arm — arm B swept 0 keys, the cell read 0.85x, and it overwrote the
+    control arm - arm B swept 0 keys, the cell read 0.85x, and it overwrote the
     clean measurement taken 49 minutes earlier in the same directory. The
     isolation this directory exists for (per repetition, per arm) is void when
     the directory is inherited. Refused at entry, with the path, unless
@@ -993,7 +993,7 @@ def env_ab(model: str, gpu, out: Path, extra: list, timeout: int, env_b: dict, l
            "config": "machine" if gpu is None else f"pinned:{gpu}", "request": req, "lever": lever, "env_b": env_b,
            "src": str(src) if src else None, "cold": cold, "paired": paired}
     # Paired: the arms interleaved A B A B … `paired` times in the same minutes, the row's time per
-    # arm the MEDIAN of its repeats — the order-tax control of 2026-09-07 showed a lone A-then-B
+    # arm the MEDIAN of its repeats - the order-tax control of 2026-09-07 showed a lone A-then-B
     # pair reads a cold first arm or the host's drift as a lever gain (canary ×1.84 → none).
     # The bytes of every repeat of an arm must agree: a repeat that differs is the model's own
     # nondeterminism, said in the row, never a lever verdict.
@@ -1006,7 +1006,7 @@ def env_ab(model: str, gpu, out: Path, extra: list, timeout: int, env_b: dict, l
                 # carry only {arm}: repetition 1 swept and wrote here, and every
                 # later repetition of the same arm read its own leftovers back
                 # instead of sweeping. On 2026-09-10 that turned
-                # deepseek-moe-16b-chat into `speedup 1.0288` — its control arm
+                # deepseek-moe-16b-chat into `speedup 1.0288` - its control arm
                 # took all eight keys `from the local replay cache` it had
                 # written itself one repetition earlier, while repetition 1, the
                 # only one that measured, read 67,01 s against 95,94 s.
@@ -1023,7 +1023,7 @@ def env_ab(model: str, gpu, out: Path, extra: list, timeout: int, env_b: dict, l
             else:
                 cmd = [*NBX_CMD, "run", "--model", cli_name(model)]
             # One log per REPETITION. It used to be one per arm, opened "w"
-            # each time, so only the LAST repetition survived on disk — and the
+            # each time, so only the LAST repetition survived on disk - and the
             # repetition that actually measured left no trace. That is what made
             # the 2026-09-10 contamination read as a cache problem: B.log said
             # "8 from the local replay cache" because repetition 3 was speaking,
@@ -1080,7 +1080,7 @@ def env_ab(model: str, gpu, out: Path, extra: list, timeout: int, env_b: dict, l
             res["gate"]["diff"] = {"error": str(e)}
     if oracle_on_diff and res["gate"]["ran"] and not same:
         # The lever changed this model's bytes: both arms against the sequential oracle from the
-        # same tree, without the lever — which arm the oracle stands on, and how far the other is,
+        # same tree, without the lever - which arm the oracle stands on, and how far the other is,
         # in the family's own measure (VibeVoice under the fusion lever, 2026-09-07: 39 dB apart).
         env = {**base_env, "PYTHONPATH": str(Path(src).resolve())} if src is not None else base_env
         res["oracle"] = _oracle_run(d, model, fam, extra, ext, env, timeout)
@@ -1102,7 +1102,7 @@ def env_ab(model: str, gpu, out: Path, extra: list, timeout: int, env_b: dict, l
     if _vacuous:
         res["lever_vacuous"] = _vacuous
         res["speedup"] = None
-        print(f"[zoo] {model}: LEVER NOT MEASURED — {_vacuous}", flush=True)
+        print(f"[zoo] {model}: LEVER NOT MEASURED \u2014 {_vacuous}", flush=True)
 
     (d / "result.json").write_text(json.dumps(res, indent=1))
     return res
@@ -1178,7 +1178,7 @@ def verdict(r: dict) -> str:
                          + (f"; largest float deviation before it {r.get('float_before')} {r.get('float_before_dev') or 0:.3f}" if r.get("float_before") else ""))
             elif oc == "scale":
                 where = (f"origin a SCALE crossing at {r['site']} ({r.get('site_type')}): abs deviation {r.get('site_abs') or 0:.3g} vs "
-                         f"{r.get('abs_before') or 0:.3g} before it — no new error here, inherited; largest float deviation before it "
+                         f"{r.get('abs_before') or 0:.3g} before it \u2014 no new error here, inherited; largest float deviation before it "
                          f"{r.get('float_before')} {r.get('float_before_dev') or 0:.3f}")
             elif oc == "policy":
                 where = (f"origin a POLICY site (dtypes differ); first same-dtype site after it "
@@ -1191,8 +1191,8 @@ def verdict(r: dict) -> str:
                 where = (f"kernel site {r['kernel_site']} ({r.get('kernel_site_type')}, {r.get('kernel_site_dev', 0):.3f}, op #{r.get('kernel_site_index')})"
                          if r.get("kernel_site") else f"no kernel site: policy only ({r.get('policy_sites')} dtype-policy sites)")
             if r.get("producer_missing"):
-                where += "; its PRODUCER has no record on the engine side (fused or skipped there — read the fusion)"
-            return f"DRIFT first at {r['site']} ({r.get('site_type')}, {r.get('site_dev', 0):.3f}, op #{r.get('site_index')}; {r.get('over_bound')} over) — {where}"
+                where += "; its PRODUCER has no record on the engine side (fused or skipped there \u2014 read the fusion)"
+            return f"DRIFT first at {r['site']} ({r.get('site_type')}, {r.get('site_dev', 0):.3f}, op #{r.get('site_index')}; {r.get('over_bound')} over) \u2014 {where}"
         return f"NO DRIFT ({r.get('matched')} ops within {r.get('bound')})"
     if r.get("lever") == "sweep":
         if r.get("A", {}).get("rc"):
@@ -1224,7 +1224,7 @@ def verdict(r: dict) -> str:
                 tail += "; NOT PROVEN (screen on but checked 0 keys in " + ", ".join(idle) + ")"
             excl = {k: v.get("exclusions", 0) for k, v in at.items() if v.get("exclusions")}
             if excl:
-                tail += "; SCREEN EXCLUDED " + ", ".join(f"{k}: {n} config(s)" for k, n in excl.items()) + " — a finding to close"
+                tail += "; SCREEN EXCLUDED " + ", ".join(f"{k}: {n} config(s)" for k, n in excl.items()) + " \u2014 a finding to close"
         if g.get("identical"):
             return "IDENTICAL" + tail
         diff = [k for k, v in g.get("arms", {}).items() if not v.get("identical")]
@@ -1248,13 +1248,13 @@ def verdict(r: dict) -> str:
         # from "this model differs from itself". Both have now been met on the
         # same day: CogVideoX-2b carries `nondeterministic: ["A", "B"]` at
         # --paired 3, and Kokoro-82M produced two shas from two runs of the SAME
-        # tree on 2026-09-11 — after a --paired 1 gate had already printed
+        # tree on 2026-09-11 - after a --paired 1 gate had already printed
         # DIFFERENT against a Prism-only commit that could not have moved it.
         #
         # The verdict says which question it answered. Running one side twice is
         # what turns it into an attribution, and it costs one run.
         if int(r.get("paired") or 1) < 2:
-            return ("DIFFERENT (" + ", ".join(diff) + "; UNADJUDICATED — one run "
+            return ("DIFFERENT (" + ", ".join(diff) + "; UNADJUDICATED \u2014 one run "
                     "per arm cannot separate the change from the model's own "
                     "nondeterminism: run one side twice)" + tail)
         return "DIFFERENT (" + ", ".join(diff) + ")" + tail
@@ -1271,7 +1271,7 @@ def verdict(r: dict) -> str:
             tag += f"; paired ×{r['paired']}, medians"
             nd = g.get("nondeterministic")
             if nd:
-                tag += f"; NONDETERMINISTIC repeats on arm(s) {', '.join(nd)} — the model's own, not the lever's"
+                tag += f"; NONDETERMINISTIC repeats on arm(s) {', '.join(nd)} \u2014 the model's own, not the lever's"
         if A.get("certified_served") is not None or B.get("certified_served") is not None:
             tag += (f"; A certified {A.get('certified_served', 0)} / swept {A.get('swept', 0)}"
                     f", B certified {B.get('certified_served', 0)} / swept {B.get('swept', 0)}")
@@ -1279,10 +1279,10 @@ def verdict(r: dict) -> str:
                 tag += f"; cold start A {A['exec_s']:.1f} s vs B {B['exec_s']:.1f} s"
             c = (A.get("contradictions") or 0) + (B.get("contradictions") or 0)
             if c:
-                tag += f"; {c} CONTRADICTION(S) — a finding"
+                tag += f"; {c} CONTRADICTION(S) \u2014 a finding"
             x = (A.get("screen_excluded") or 0) + (B.get("screen_excluded") or 0)
             if x:
-                tag += f"; the screen excluded {x} config(s) — a finding to close"
+                tag += f"; the screen excluded {x} config(s) \u2014 a finding to close"
         ch = r.get("choices") or {}
         if ch:
             if not ch.get("differ"):
@@ -1290,14 +1290,14 @@ def verdict(r: dict) -> str:
             else:
                 parts = [f"choices differ on {ch['differ']} of {ch['keys']} keys ({ch['certified']} certified)"]
                 if ch.get("excluded_picked_count"):
-                    parts.append(f"EXCLUDED SETTING PICKED AT RUNTIME on {ch['excluded_picked_count']} key(s) — a finding: {ch['excluded_picked'][0]}")
+                    parts.append(f"EXCLUDED SETTING PICKED AT RUNTIME on {ch['excluded_picked_count']} key(s) \u2014 a finding: {ch['excluded_picked'][0]}")
                 if ch.get("contradicted_count"):
                     c0 = ch["contradicted"][0]
                     scale = ""
                     if isinstance(c0, dict) and c0.get("best_ms") is not None:
                         # the scale of the certifier's margin: a 15 % margin on a 21 µs kernel is 3 µs
                         scale = f" (the certifier's margin {c0['margin'] * 100:.0f} % = {c0['delta_ms'] * 1000:.1f} µs on a {c0['best_ms'] * 1000:.1f} µs kernel)"
-                    parts.append(f"CERTIFIED CHOICE CONTRADICTED on {ch['contradicted_count']} key(s) — a finding: "
+                    parts.append(f"CERTIFIED CHOICE CONTRADICTED on {ch['contradicted_count']} key(s) \u2014 a finding: "
                                  f"{c0['key'] if isinstance(c0, dict) else c0}{scale}")
                 if ch.get("near_tie_count"):
                     ms = [x["margin"] for x in ch["near_tie"] if isinstance(x, dict) and x.get("margin") is not None]
@@ -1363,7 +1363,7 @@ def table(out: Path) -> str:
             rows.append(f"| {r['model']} | {r['family']} | {r.get('weight_gb', '?')} GB, {r.get('config', '?')} | "
                         f"{'ok' if not r.get('run_rc') else 'exit ' + str(r.get('run_rc'))} | "
                         f"{'NO' if r.get('torch_at_exit') is False else ('YES' if r.get('torch_at_exit') else '?')} | "
-                        f"{r.get('first_import_site') or '—'} | {e if e is None else f'{e:.2f}'} | {r.get('output_sha') or '—'} | {verdict(r)} |")
+                        f"{r.get('first_import_site') or '-'} | {e if e is None else f'{e:.2f}'} | {r.get('output_sha') or '-'} | {verdict(r)} |")
         return head + "\n".join(rows) + "\n"
     if results and all(r.get("lever") == "sweep" for r in results):
         head = ("| model | family | weights, config | exec (s) | measured shapes | artifact | verdict |\n"
@@ -1371,20 +1371,20 @@ def table(out: Path) -> str:
         for r in results:
             e = (r.get("A") or {}).get("exec_s")
             rows.append(f"| {r['model']} | {r['family']} | {r.get('weight_gb', '?')} GB, {r.get('config', '?')} | "
-                        f"{e if e is None else f'{e:.2f}'} | {r.get('shapes') if r.get('shapes') is not None else '—'} | "
-                        f"{r.get('artifact') or '—'} | {verdict(r)} |")
+                        f"{e if e is None else f'{e:.2f}'} | {r.get('shapes') if r.get('shapes') is not None else '-'} | "
+                        f"{r.get('artifact') or '-'} | {verdict(r)} |")
         return head + "\n".join(rows) + "\n"
     if results and all(r.get("lever") == "drift" for r in results):
         head = ("| model | family | weights, config | oracle ops | matched | missing on Triton | over bound (policy) | first site | first KERNEL site | verdict |\n"
                 "|---|---|---|---|---|---|---|---|---|---|\n")
         for r in results:
             ks = r.get("kernel_site")
-            kcell = f"{ks} ({r.get('kernel_site_type')}, {r.get('kernel_site_dev', 0):.3f}, op #{r.get('kernel_site_index')})" if ks else ("none" if r.get("site") else "—")
+            kcell = f"{ks} ({r.get('kernel_site_type')}, {r.get('kernel_site_dev', 0):.3f}, op #{r.get('kernel_site_index')})" if ks else ("none" if r.get("site") else "\u2014")
             rows.append(f"| {r['model']} | {r['family']} | {r.get('weight_gb', '?')} GB, {r.get('config', '?')} | "
-                        f"{r.get('ops') if r.get('ops') is not None else '—'} | {r.get('matched') if r.get('matched') is not None else '—'} | "
-                        f"{r.get('missing') if r.get('missing') is not None else '—'} | "
-                        f"{r.get('over_bound') if r.get('over_bound') is not None else '—'} ({r.get('policy_sites') if r.get('policy_sites') is not None else '?'}) | "
-                        f"{r.get('site') or '—'} | {kcell} | {verdict(r)} |")
+                        f"{r.get('ops') if r.get('ops') is not None else '-'} | {r.get('matched') if r.get('matched') is not None else '-'} | "
+                        f"{r.get('missing') if r.get('missing') is not None else '-'} | "
+                        f"{r.get('over_bound') if r.get('over_bound') is not None else '-'} ({r.get('policy_sites') if r.get('policy_sites') is not None else '?'}) | "
+                        f"{r.get('site') or '-'} | {kcell} | {verdict(r)} |")
         return head + "\n".join(rows) + "\n"
     if results and all(r.get("lever") == "tree" for r in results):
         labels = []
@@ -1402,14 +1402,14 @@ def table(out: Path) -> str:
             for l in labels:
                 v = (r.get("arms") or {}).get(l) or {}
                 e = v.get("exec_s")
-                cells.append(f"{e if e is None else f'{e:.2f}'} / {v.get('sha') or '—'}")
+                cells.append(f"{e if e is None else f'{e:.2f}'} / {v.get('sha') or '-'}")
             if with_at:
                 at = r.get("autotune") or {}
                 parts = []
                 for l in labels:
                     a = at.get(l)
                     if not a:
-                        parts.append(f"{l}: —"); continue
+                        parts.append(f"{l}: \u2014"); continue
                     ch = "" if "identical" not in a else (" / identical" if a["identical"] else (" / within noise" if a.get("within_noise") else f" / DIFFER at {(a.get('beyond_noise_keys') or [a.get('first_diff')])[0]}"))
                     sc = a.get("screen", "absent")
                     sc = f"screen {sc}" + (f" ({a['screened_keys']} checked)" if a.get("screened_keys") is not None else "")
@@ -1424,8 +1424,8 @@ def table(out: Path) -> str:
                     if l == ctrl:
                         continue
                     e1 = ((r.get("arms") or {}).get(l) or {}).get("exec_s")
-                    ov.append(f"{l} − {ctrl}: {e1 - e0:+.2f}" if e0 is not None and e1 is not None else f"{l}: —")
-                cells.append("; ".join(ov) or "—")
+                    ov.append(f"{l} − {ctrl}: {e1 - e0:+.2f}" if e0 is not None and e1 is not None else f"{l}: \u2014")
+                cells.append("; ".join(ov) or "\u2014")
             g = (r.get("gate") or {}).get("arms") or {}
             gs = []
             for l, c in g.items():
@@ -1444,10 +1444,10 @@ def table(out: Path) -> str:
                     else:
                         gs.append(f"{l}: different")
             rows.append(f"| {r['model']} | {r['family']} | {r.get('weight_gb', '?')} GB, {r.get('config', '?')} | " +
-                        " | ".join(cells) + f" | {'; '.join(gs) or '—'} | {verdict(r)} |")
+                        " | ".join(cells) + f" | {'; '.join(gs) or '-'} | {verdict(r)} |")
         return head + "\n".join(rows) + "\n"
     for r in results:
-        isl = ", ".join(f"{c}:{v.get('islands')}" for c, v in (r.get("islands") or {}).items()) or "—"
+        isl = ", ".join(f"{c}:{v.get('islands')}" for c, v in (r.get("islands") or {}).items()) or "\u2014"
         g = r.get("gate") or {}
         if g.get("kind") == "image":
             gs = f"{g.get('psnr_db', 0):.1f} dB / {g.get('ssim', 0):.3f}"
@@ -1470,7 +1470,7 @@ def table(out: Path) -> str:
             gs = "identical" if g.get("identical") else g.get("kind", "?")
         a, b = r["A"].get("exec_s"), r["B"].get("exec_s")
         rows.append(f"| {r['model']} | {r['family']} | {r.get('weight_gb', '?')} GB, {r.get('config', '?')} | {isl} | {a if a is None else f'{a:.2f}'} | "
-                    f"{b if b is None else f'{b:.2f}'} | {('×%.2f' % r['speedup']) if r.get('speedup') else '—'} | {gs} | {verdict(r)} |")
+                    f"{b if b is None else f'{b:.2f}'} | {('×%.2f' % r['speedup']) if r.get('speedup') else '-'} | {gs} | {verdict(r)} |")
     head = ("| model | family | weights, config | islands per component | A conservative (cold s) | B calibrated (cold s) | A/B | gate vs A | verdict |\n"
             "|---|---|---|---|---|---|---|---|---|\n")
     return head + "\n".join(rows) + "\n"
@@ -1488,7 +1488,7 @@ def lock_holder_alive(text: str) -> bool:
     pid = int(m.group(1))
     # `os.kill(pid, 0)` rather than `/proc/<pid>`: there is no /proc on macOS,
     # so the path test judged EVERY holder dead there and a live campaign's
-    # lock was free for the taking — two campaigns on one GPU, which is the
+    # lock was free for the taking - two campaigns on one GPU, which is the
     # one thing the lock exists to prevent. Signal 0 checks existence without
     # delivering anything, on both systems.
     #
@@ -1509,8 +1509,8 @@ ARM_LABELS = ("A", "B")
 # The ignored pointers a measurement depends on. They are gitignored BY DESIGN,
 # so a fresh checkout has none of them, and a worktree without them measures a
 # different engine from the one anybody meant: Prism's registry flags read False
-# there. Two GPU hours went to exactly that on 2026-09-05 — PixArt VAE fp32 vs
-# fp16 — and the answer was blamed on the change rather than on the tree.
+# there. Two GPU hours went to exactly that on 2026-09-05 - PixArt VAE fp32 vs
+# fp16 - and the answer was blamed on the change rather than on the tree.
 #: The registry pointer only: it is the one ignored file beside src/ that the engine reads.
 FROZEN_POINTERS = (".nbx_registry",)
 
@@ -1519,13 +1519,13 @@ FLIGHTREC_OPT = "--allow-unrecorded"
 
 
 def flightrec_refusal(allow_unrecorded: bool = False):
-    """Why this campaign may not start, or None — it must be under the recorder.
+    """Why this campaign may not start, or None - it must be under the recorder.
 
     This rack has no UPS and loses mains: twice in nine minutes on 2026-09-11,
     and the doctrine calls that a known reality rather than an accident. The
     flight recorder writes an fsync'ed record BEFORE the child starts, so a run
-    the power cuts leaves a record whose boot_id no longer matches — mechanical
-    proof of an outage mid-run — and the session hook prints the resume block.
+    the power cuts leaves a record whose boot_id no longer matches - mechanical
+    proof of an outage mid-run - and the session hook prints the resume block.
 
     The 2026-09-11 MEET pass ran WITHOUT it. The cut left no in_flight record,
     therefore no resume block, therefore nothing that said what had been lost;
@@ -1542,7 +1542,7 @@ def flightrec_refusal(allow_unrecorded: bool = False):
         return None
     return ("this campaign is not under the flight recorder, and this machine has "
             "no UPS. A power cut would leave no record, no resume block, and "
-            "nothing saying what was lost — which is what happened to the "
+            "nothing saying what was lost \u2014 which is what happened to the "
             "2026-09-11 MEET pass.\n\n  Run it as:\n"
             "      python3 tools/flightrec.py run --label '<what this measures>' "
             "--gpu <n> -- <the command>\n\n"
@@ -1571,9 +1571,9 @@ def empty_selection_refusal(models, models_arg, family):
     if models_arg:
         return f"REFUSED: --models {models_arg!r} names no model"
     if family:
-        return (f"REFUSED: no cached model of family {family!r} — name the models "
+        return (f"REFUSED: no cached model of family {family!r} \u2014 name the models "
                 f"with --models, or a family that has some with --family")
-    return ("REFUSED: nothing selected — the campaign runs the models named with "
+    return ("REFUSED: nothing selected \u2014 the campaign runs the models named with "
             "--models, or every cached model of the family named with --family; "
             "without either it would measure nothing and print an empty table")
 
@@ -1582,7 +1582,7 @@ def frozen_src_refusal(src, repo_root):
     """Why this `--src` may not be measured, or None if it may.
 
     A campaign measures whatever `--src` points at. WITHOUT it, the engine is
-    installed editable and the campaign measures the LIVE repository — whatever
+    installed editable and the campaign measures the LIVE repository - whatever
     that happens to be at each moment. On 2026-09-10 three branch merges landed
     six minutes into a campaign's second cell, and every later cell would have
     measured a different tree from the first. The rule that forbids it was
@@ -1620,13 +1620,13 @@ def frozen_trees_refusal(trees, repo_root):
     """Why this `--trees` may not be measured, or None if it may.
 
     `--trees label=path,label=path` names a frozen worktree PER ARM, which is
-    the premise `--src` exists to guarantee — so a tree gate satisfies the rule
+    the premise `--src` exists to guarantee - so a tree gate satisfies the rule
     by construction and must not be refused for lacking `--src`.
 
     It was refused, on 2026-09-11, at the door I wrote myself the day before:
     the door knew exactly one way of naming a frozen tree. A door that refuses a
     correct invocation is a different defect from one that admits a wrong one,
-    and it is still a defect — the cost is that the next person reaches for
+    and it is still a defect - the cost is that the next person reaches for
     `--src` beside `--trees` to get past it, which is the shape of every bypass
     this discipline is meant to prevent.
 
@@ -1654,7 +1654,7 @@ def vacuous_lever_reason(record: dict):
     nothing at runtime, it paid nothing: the row's ratio is one because both
     arms did the same work, not because the lever is worth one.
 
-    `deepseek-moe-16b-chat` on 2026-09-10 is the live shape — `speedup 1.0288`,
+    `deepseek-moe-16b-chat` on 2026-09-10 is the live shape - `speedup 1.0288`,
     A 34,34 s against B 33,38 s, and a control arm that took all eight of its
     keys `from the local replay cache` its OWN first repetition had written.
     Its first repetition, the only one that measured, read 67,01 against 95,94.
@@ -1676,7 +1676,7 @@ def vacuous_lever_reason(record: dict):
             if v.get("certified_served") is not None or v.get("swept") is not None]
     if not told:
         return None                      # no telemetry at all: not this guard's call
-    # The lever arm is the one that carries env_b — B by construction of the
+    # The lever arm is the one that carries env_b - B by construction of the
     # arm loop. A is the reference and is SUPPOSED to be served without
     # sweeping; only B's silence is a defect.
     lever_arm = ARM_LABELS[1]
@@ -1690,7 +1690,7 @@ def vacuous_lever_reason(record: dict):
         f"swept {arms[a].get('swept') or 0}, "
         f"{arms[a].get('from_replay') or 0} from the replay cache"
         for a in told)
-    return (f"arm {lever_arm} exercised nothing of the lever {record['lever']} — {detail}. "
+    return (f"arm {lever_arm} exercised nothing of the lever {record['lever']} \u2014 {detail}. "
             f"The ratio this cell would report is one because both arms did "
             f"the same work, not because the lever is worth one"
             + (f" (paired={record['paired']}: a repetition after the first "
@@ -1699,8 +1699,8 @@ def vacuous_lever_reason(record: dict):
 
 
 def arm_record(res: dict, label: str) -> dict:
-    """The arm's record, or — when the arm was skipped because an earlier arm
-    produced no output — a placeholder that SAYS so. The row builder read
+    """The arm's record, or - when the arm was skipped because an earlier arm
+    produced no output - a placeholder that SAYS so. The row builder read
     `res["arms"][label]` and raised `KeyError: 'after'` on 2026-09-14 for
     GLM-4.1V (its before arm could not load the container on the older tree),
     turning an unmeasurable pair into an ERROR row under a family exit of 0."""
@@ -1715,7 +1715,7 @@ def cell_cost_estimate(model_out: Path, timeout: int, arms=None, narrowest=False
     """(seconds, basis) this work is expected to cost, or None if unmeasured.
 
     `arms` says HOW MANY RUNS the caller is about to pay for. The default, None,
-    prices a whole paired CELL — every arm in `ARM_LABELS` — which is what a
+    prices a whole paired CELL - every arm in `ARM_LABELS` - which is what a
     precision campaign runs. A caller that runs the model ONCE passes `arms=1`
     and is priced for one run.
 
@@ -1728,8 +1728,8 @@ def cell_cost_estimate(model_out: Path, timeout: int, arms=None, narrowest=False
     `narrowest` chooses WHICH arm answers, and the two settings answer two
     different questions:
 
-      widest (default)   "how much must I RESERVE?" — do not under-reserve.
-      narrowest          "is this run DOOMED by its clock?" — a model that has
+      widest (default)   "how much must I RESERVE?" - do not under-reserve.
+      narrowest          "is this run DOOMED by its clock?" - a model that has
                          already finished once under the clock is not doomed,
                          whatever a slower arm did.
 
@@ -1743,20 +1743,20 @@ def cell_cost_estimate(model_out: Path, timeout: int, arms=None, narrowest=False
 
     A MEET run lands near the NARROWEST arm every time and never near the widest,
     because by then the machine's replay cache is warm. Priced on the widest,
-    Qwen3-VL would be refused against a 2700 s clock — a model that met in 365 s.
+    Qwen3-VL would be refused against a 2700 s clock - a model that met in 365 s.
     That false refusal is why the doom test reads the narrowest.
 
     Only arms that ENDED answer either question. A killed arm never reached its
     own end, so its wall is a floor, not a cost.
 
-    Read from the cell's own previous record — the only honest source. A model
+    Read from the cell's own previous record - the only honest source. A model
     nobody has run has no estimate and must NOT be refused: the guard's job is
     to stop a KNOWN cost, never to guess an unknown one.
 
     An arm with `rc < 0` was killed (SIGKILL at the timeout, or SIGTERM), so its
     wall is a LOWER bound, not a measurement: the cell costs at least the
     timeout for every arm it still has to run. `Allegro` on 2026-09-10 is the
-    live shape — A killed at 28 800 s, B killed at 24 958 s, ~31 h per arm
+    live shape - A killed at 28 800 s, B killed at 24 958 s, ~31 h per arm
     projected from its own log against an 8 h timeout.
     """
     p = Path(model_out) / "result.json"
@@ -1790,10 +1790,10 @@ def cell_cost_estimate(model_out: Path, timeout: int, arms=None, narrowest=False
         return None
     # An arm that EXITED NON-ZERO measured the cost of failing, not the cost of
     # succeeding. Its wall is real time really spent, so it still bounds a budget
-    # — but a reader must never take it for the price of a finished run. On
+    # - but a reader must never take it for the price of a finished run. On
     # 2026-09-11 a MEET planner accepted 6 962 s for Wan2.1-T2V-1.3B, summed from
     # two arms that had both exited rc=1, and the number read as a measurement.
-    note = (f"; arm(s) {', '.join(failed)} EXITED NON-ZERO — this is the cost of "
+    note = (f"; arm(s) {', '.join(failed)} EXITED NON-ZERO \u2014 this is the cost of "
             f"failing, not of finishing" if failed else "")
     n = len(ARM_LABELS) if arms is None else int(arms)
     pick, word = ((min, "narrowest") if narrowest else (max, "widest"))
@@ -1801,22 +1801,22 @@ def cell_cost_estimate(model_out: Path, timeout: int, arms=None, narrowest=False
         if killed:
             est = float(timeout) * max(len(walls), n)
             return est, (f"arm(s) {', '.join(killed)} were killed at the wall "
-                         f"({max(walls):.0f} s, timeout {timeout} s) — the cost is "
+                         f"({max(walls):.0f} s, timeout {timeout} s) \u2014 the cost is "
                          f"a lower bound, at least {est:.0f} s for the arms{note}")
         est = sum(walls)
         return est, (f"{len(walls)} measured arm(s), "
-                     f"{', '.join(f'{w:.0f} s' for w in walls)} — {est:.0f} s{note}")
+                     f"{', '.join(f'{w:.0f} s' for w in walls)} \u2014 {est:.0f} s{note}")
     # Per run. One run does the work of ONE arm, so the cell's SUM over-counts it.
     # An arm that was KILLED never reached its own end, so its wall is a floor and
     # not a cost; only the arms that ended can answer "how long does this take".
     if not ended:
         est = float(timeout) * n
         return est, (f"every arm was killed at the wall ({max(walls):.0f} s, "
-                     f"timeout {timeout} s) — the cost is a lower bound, at "
+                     f"timeout {timeout} s) \u2014 the cost is a lower bound, at "
                      f"least {est:.0f} s for {n} run(s){note}")
     est = pick(ended) * n
     return est, (f"{n} run(s) at the {word} of {len(ended)} arm(s) that ended, "
-                 f"{', '.join(f'{w:.0f} s' for w in ended)} — {est:.0f} s{note}")
+                 f"{', '.join(f'{w:.0f} s' for w in ended)} \u2014 {est:.0f} s{note}")
 
 
 def budget_refusal(model_out: Path, budget_s, timeout: int):
@@ -1825,7 +1825,7 @@ def budget_refusal(model_out: Path, budget_s, timeout: int):
     Opt-in: a campaign that declares no budget keeps the previous behaviour
     exactly. A cell whose KNOWN cost exceeds the whole campaign's budget can
     never fit inside it, whatever the order of the models, so it is refused
-    before its first arm starts — loudly, with its number.
+    before its first arm starts - loudly, with its number.
     """
     if budget_s is None:
         return None
@@ -1836,27 +1836,27 @@ def budget_refusal(model_out: Path, budget_s, timeout: int):
     if est <= float(budget_s):
         return None
     return (f"estimated {est:.0f} s against a campaign budget of "
-            f"{float(budget_s):.0f} s — {basis}")
+            f"{float(budget_s):.0f} s \u2014 {basis}")
 
 
 def has_verdict(model_out: Path) -> bool:
     """True when `<model_out>/result.json` records a gate that actually RAN.
 
     `--skip-done` asks "is this model MEASURED?", and only a gate that ran
-    answers it. A crashed arm pair still writes result.json — `gate.ran` False,
-    both arms `rc=1` — and reading the file's mere existence as done makes a
+    answers it. A crashed arm pair still writes result.json - `gate.ran` False,
+    both arms `rc=1` - and reading the file's mere existence as done makes a
     fixable failure permanent: every later container prints "done, skipped" and
     the model is never measured again. Three models of the certified-directory
     proof sat that way on 2026-09-10 (a negative-size malloc, an OOM, and a
     tiling contract that failed in six seconds), each hiding a distinct defect.
 
-    A DIFFERENT verdict IS a measurement and does count — the question is
+    A DIFFERENT verdict IS a measurement and does count - the question is
     whether the arms were compared, not whether they agreed. A model that is
     genuinely impossible belongs to the queue's `impossible_when` predicate,
     with its reason written, not to a crash promoted to a result.
 
     Present-but-broken returns False rather than raising: here the fallback is
-    to MEASURE AGAIN, which is self-correcting and can never silently skip —
+    to MEASURE AGAIN, which is self-correcting and can never silently skip -
     unlike a manifest read, where a silent default would decide flags.
     """
     p = Path(model_out) / "result.json"
@@ -1871,7 +1871,7 @@ def has_verdict(model_out: Path) -> bool:
 
 def held_by_rebuild(rebuild_out: Path) -> set:
     """Every model of a rebuild campaign whose recorded gate is not a PASS: listed in its
-    models file (phase lists) or holding a state.json without a PASS gate — its cache slot may
+    models file (phase lists) or holding a state.json without a PASS gate - its cache slot may
     change under a measurement (a restore of the previous object, an install of the new
     build), so a lever or a proof must not measure it until it is gated."""
     held = set()
@@ -1902,7 +1902,7 @@ def main():
                                                 "omit for the whole rig (--machine)")
     r.add_argument("--machine", action="store_true", help="whole rig visible, Prism free (models that do not fit one card)")
     r.add_argument("--max-weight-gb", type=float, default=None,
-                   help="pinned stage: skip (and list) models whose weights exceed this — they belong to the machine stage")
+                   help="pinned stage: skip (and list) models whose weights exceed this \u2014 they belong to the machine stage")
     r.add_argument("--min-weight-gb", type=float, default=None, help="machine stage: only models above this")
     r.add_argument("--out", default=str(OUT_DEFAULT))
     r.add_argument("--timeout", type=int, default=7200)
@@ -1920,11 +1920,11 @@ def main():
                    help="the R33 lever: one complete --triton request per model under the sys.modules probe")
     r.add_argument("--src", default=None, help="a frozen worktree's src for the probe's PYTHONPATH (default: this repo)")
     r.add_argument("--trees", default=None,
-                   help="tree gate: label=path/to/src,label=path/to/src[,...] — the same --triton request from each "
+                   help="tree gate: label=path/to/src,label=path/to/src[,...] \u2014 the same --triton request from each "
                         "frozen tree, bytes compared against the first (a port's kernel change must be inert on CUDA)")
     r.add_argument("--oracle-on-diff", action="store_true",
                    help="when the arms' outputs differ, run the sequential oracle (no lever) from the tree and measure the "
-                        "arms against it — with --trees the last tree's output must land on the oracle (a fix that changes "
+                        "arms against it \u2014 with --trees the last tree's output must land on the oracle (a fix that changes "
                         "an output); with --env-ab both arms are measured (which one the oracle stands on, how far the other)")
     r.add_argument("--sweep-arms", action="store_true",
                    help="with --trees: every arm sweeps cold into its own store (NBX_AUTOTUNE=sweep) and the chosen "
@@ -1938,7 +1938,7 @@ def main():
     r.add_argument("--cold-arms", action="store_true",
                    help="every arm of every repetition starts cold on THREE things, "
                         "each named: (1) the model's weights and the host page "
-                        "cache; (2) the engine's replay cache — the arm runs "
+                        "cache; (2) the engine's replay cache \u2014 the arm runs "
                         "with NEUROBRIX_REPLAY_CACHE pointed at a directory of "
                         "its own, so it sweeps instead of reading back, and the "
                         "machine's own cache at ~/.neurobrix/replay_cache is "
@@ -1991,18 +1991,18 @@ def main():
     gpu = None if args.machine else args.gpu
     # The door. A campaign measures whatever --src points at, and without it the
     # editable install means it measures the LIVE repository. Refused here,
-    # before a second of card is spent — see frozen_src_refusal.
+    # before a second of card is spent - see frozen_src_refusal.
     _root = Path(__file__).resolve().parent.parent
     _frozen = (frozen_trees_refusal(args.trees, _root) if args.trees
                else frozen_src_refusal(args.src, _root))
     if _frozen:
-        ap.error(f"this campaign would not measure a frozen tree — {_frozen}")
+        ap.error(f"this campaign would not measure a frozen tree \u2014 {_frozen}")
 
     # The second door, same class and same moment: a campaign measures at the
     # protocol clock or it does not measure. Application clocks are lost at every
     # reboot and this rack's two SKUs return to DIFFERENT factory defaults, so an
     # outage can leave half the rig at the protocol value by coincidence. Every
-    # card is read — sampling one that already agrees is how this goes unseen.
+    # card is read - sampling one that already agrees is how this goes unseen.
     from rig_clock import OffProtocol, require_protocol_clock
     try:
         require_protocol_clock(
@@ -2017,25 +2017,25 @@ def main():
                 print(f"[zoo] {m}: done, skipped"); continue
             if (out / m / "result.json").exists():
                 # A record without a gate that ran: the arms crashed. Say so and
-                # measure again — see has_verdict.
-                print(f"[zoo] {m}: a record with no verdict (the arms did not run) — measured again",
+                # measure again - see has_verdict.
+                print(f"[zoo] {m}: a record with no verdict (the arms did not run) \u2014 measured again",
                       flush=True)
         # The guard at the door. There is already one INSIDE the cell (an arm
         # that produces no output ends the container); this is the one that
         # never lets the first arm start. Allegro cost ~15 h of a quiet rig on
         # 2026-09-10 for a verdict already known impossible and already
-        # written — the next flight excluded it by hand, so the lesson was
+        # written - the next flight excluded it by hand, so the lesson was
         # learnt after the spend rather than before it.
         _refusal = budget_refusal(out / m, args.budget, args.timeout)
         if _refusal:
-            print(f"[zoo] {m}: REFUSED at the door — {_refusal}", flush=True)
+            print(f"[zoo] {m}: REFUSED at the door \u2014 {_refusal}", flush=True)
             (out / m).mkdir(parents=True, exist_ok=True)
             (out / m / "refused_budget.txt").write_text(
                 f"{time.strftime('%Y-%m-%d %H:%M:%S')} refused before any arm ran\n{_refusal}\n")
             continue
         if m in held:
             # A container still short of its rebuild gate: its cache slot moves (a restore, an
-            # install) — CogVideoX-2b's proof row straddled an install at 14:34 on 2026-09-07.
+            # install) - CogVideoX-2b's proof row straddled an install at 14:34 on 2026-09-07.
             print(f"[zoo] {m}: held by the rebuild campaign (no PASS gate yet in {args.hold_from}), skipped", flush=True); continue
         lock = out / m / ".running"
         if lock.exists():
@@ -2046,9 +2046,9 @@ def main():
             print(f"[zoo] {m}: stale lock of a dead run ({held}), removed", flush=True); lock.unlink()
         wgb = weight_gb(m)
         if args.max_weight_gb is not None and wgb > args.max_weight_gb:
-            print(f"[zoo] {m}: {wgb:.1f} GB of weights > {args.max_weight_gb} GB — machine stage", flush=True); continue
+            print(f"[zoo] {m}: {wgb:.1f} GB of weights > {args.max_weight_gb} GB \u2014 machine stage", flush=True); continue
         if args.min_weight_gb is not None and wgb < args.min_weight_gb:
-            print(f"[zoo] {m}: {wgb:.1f} GB of weights < {args.min_weight_gb} GB — pinned stage", flush=True); continue
+            print(f"[zoo] {m}: {wgb:.1f} GB of weights < {args.min_weight_gb} GB \u2014 pinned stage", flush=True); continue
         print(f"[zoo] {m} ({family_of(m)}, {wgb:.1f} GB) on {'the whole rig' if gpu is None else f'GPU {gpu}'} …", flush=True)
         lock.parent.mkdir(parents=True, exist_ok=True)
         lock.write_text(f"gpu={gpu} pid={os.getpid()} {time.strftime('%H:%M:%S')}\n")
@@ -2089,8 +2089,8 @@ def main():
         finally:
             lock.unlink(missing_ok=True)
     print(table(out))
-    # A cell without a verdict — an arm that did not run, a gate that did not
-    # — is not a green; the family says how many and exits 1 (register 52).
+    # A cell without a verdict - an arm that did not run, a gate that did not
+    # - is not a green; the family says how many and exits 1 (register 52).
     unmeasured = []
     for m in models:
         rj = out / m / "result.json"
@@ -2101,7 +2101,7 @@ def main():
         if r.get("error") or not (r.get("gate") or {}).get("ran", True):
             unmeasured.append(f"{m}: {r.get('error') or r.get('skip_reason') or 'the gate did not run'}")
     if unmeasured:
-        print(f"[zoo] {len(unmeasured)} cell(s) without a verdict — not a green:\n  " + "\n  ".join(unmeasured), flush=True)
+        print(f"[zoo] {len(unmeasured)} cell(s) without a verdict \u2014 not a green:\n  " + "\n  ".join(unmeasured), flush=True)
         return 1
     return 0
 

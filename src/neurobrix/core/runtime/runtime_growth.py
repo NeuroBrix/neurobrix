@@ -1,9 +1,9 @@
-"""What an engine's runtime grows to on a card during a model's run, outside every allocator — a measured fact per model.
+"""What an engine's runtime grows to on a card during a model's run, outside every allocator - a measured fact per model.
 
 The runtime holds device memory no allocator counts: its context, read when a plan starts, and what it adds while the run
 loads the kernels it needs (their modules and the local memory the driver reserves for them). That second part depends
-on the kernels the model's graph runs — 67 MB for HAT-L x4, 911 MB for Wan2.2-I2V-A14B on the rack's V100-SXM2
-(2026-10-28, NBX_LIVE_WATERMARK_TRACE) — and a plan cut to the card less the context alone runs out of memory by it.
+on the kernels the model's graph runs - 67 MB for HAT-L x4, 911 MB for Wan2.2-I2V-A14B on the rack's V100-SXM2
+(2026-10-28, NBX_LIVE_WATERMARK_TRACE) - and a plan cut to the card less the context alone runs out of memory by it.
 
 So the engine measures it on every run it can (Triton on an accelerator: driver used less the allocator's own live bytes,
 its pool included, at the run's end less the same reading before the executor exists) and records the largest seen, per
@@ -12,7 +12,7 @@ engine and architecture, in the engine store beside the calibration records. Pri
 
 A record carries the method that measured it (`METHOD`), and only a record of this method is read: a figure written by
 another measuring code, or by none, is not this measurement. Measured 2026-10-29: the store held 0.0 MB for 35 of its
-48 models — written by the no-card census shadow (the coverage check), whose allocator answers no device — and 202 MB
+48 models - written by the no-card census shadow (the coverage check), whose allocator answers no device - and 202 MB
 for Wan2.2-I2V-A14B, written by a branch's different reading; this code measures 872 MB there (the envelope: 911). Its
 16 GB plan, cut to 202 MB, ran out of memory at an attention. A census shadow records nothing.
 stdlib (`untracked_mb` lives in the `triton` copy, `neurobrix.triton.core.runtime.runtime_growth`): no torch (R33), and a PyTorch run,
@@ -37,7 +37,7 @@ def path(model: str) -> Path:
 
 
 #: the measuring method a record states, and the only one `load` reads. v3 (2026-11-02): what the driver attributes to
-#: THIS process (`nbxtensor.device.process_memory()`), less the allocator's live bytes — the card's free/total counted every
+#: THIS process (`nbxtensor.device.process_memory()`), less the allocator's live bytes - the card's free/total counted every
 #: other process as ours (Allegro-TI2V read 7 430 MB with a second run on its card, 654 MB alone; the maintainer 09:50).
 #: A v2 record (the card's reading) is no longer read: re-measured at the next run.
 METHOD = "triton-process-held-less-allocator-live, run end less before the executor, on real devices (v3, 2026-11-02)"

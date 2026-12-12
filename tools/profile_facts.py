@@ -20,7 +20,7 @@ an engine measures for itself is printed per engine, `{compiled: ..., triton: ..
                           about `--weights-gb` of each one's block weights): bytes landed / time, per engine (triton,
                           compiled), per STORED dtype (what the loader converts from), to the card ("device") and to
                           host memory ("host": the host-held path of zero3 and the expert stores), cold (the shards'
-                          pages evicted first, posix_fadvise DONTNEED) and warm (the same load again). A load is read + decode + convert + land — the cost a plan
+                          pages evicted first, posix_fadvise DONTNEED) and warm (the same load again). A load is read + decode + convert + land - the cost a plan
                           pays, which a bare copy rate (h2d_gbps) is not (the rule-13 proof, 2026-10-27: Wan2.2 lazy
                           loads 123-173 s, Qwen3-30B 294-447 s, against estimates at the H2D rate)
 
@@ -76,7 +76,7 @@ def engine_speeds(engine: str, dtypes) -> dict:
 def system_share_mb(readings: int = 30, every_s: float = 10.0) -> dict:
     """The system's own share of the installed RAM: installed less the CALM available memory (median of `readings`
     taken `every_s` apart through `nbxtensor.backend.host_memory.memory_state`, the reading the planner and its door use). Taken on
-    an idle machine — no run, no copy — it is what the OS and its resident applications hold whatever a run does;
+    an idle machine - no run, no copy - it is what the OS and its resident applications hold whatever a run does;
     the unified pool is bounded by it (`PrismSolver._unified_host_pool_mb`)."""
     import statistics
     from nbxtensor.backend.host_memory import memory_state
@@ -119,7 +119,7 @@ def main(argv=None) -> int:
                     help="also measure the system's share of the RAM (30 calm readings, 5 min; unified-memory hosts)")
     ap.add_argument("--dtypes", default="float16,float32",
                     help="the GEMM dtypes measured; add bfloat16 on hardware that computes it natively (the profile's "
-                         "has_native_bf16: Apple M-series, Ampere and later) — the plan's compute dtype must be among them")
+                         "has_native_bf16: Apple M-series, Ampere and later) \u2014 the plan's compute dtype must be among them")
     a = ap.parse_args(argv)
     dtypes = tuple(d.strip() for d in a.dtypes.split(",") if d.strip())
     out = writable(a.out)
@@ -163,7 +163,7 @@ def main(argv=None) -> int:
         wl = facts["weight_load_gbps"]
         srcs = ", ".join(f"{r['model']}:{r['component']} {r['dtype']} {r['stored_bytes'] / 1e9:.1f} GB"
                          for r in facts["weight_load_sources"])
-        print(f"  weight_load_gbps:  # the engines' loaders, GB/s landed — {srcs}")
+        print(f"  weight_load_gbps:  # the engines' loaders, GB/s landed \u2014 {srcs}")
         for engine in ENGINES:
             print(f"    {engine}:")
             for dt, ws in wl[engine].items():

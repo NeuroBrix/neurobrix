@@ -27,7 +27,7 @@ class MultistepStateMixin:
         }
         if hasattr(self, "this_order"):
             # The order chosen for the CURRENT step. Missing it leaves the
-            # resumed solver building an empty coefficient list — the resume
+            # resumed solver building an empty coefficient list - the resume
             # crashed on `stack expects a non-empty TensorList` before this
             # was carried.
             state["this_order"] = self.this_order

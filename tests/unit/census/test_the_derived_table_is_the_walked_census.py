@@ -1,6 +1,6 @@
 """`derived_census.py table` writes THE census table from the derivation (no execution), and on a model
 the walk and the derivation both reach it writes the walk's own rows: TinyLlama, both served Triton
-modes, the 16 GB profile's top rung — the key set of the derived rows equals the committed walked rows.
+modes, the 16 GB profile's top rung - the key set of the derived rows equals the committed walked rows.
 The Mac's walked Apple rows proved wrong where the census door placed a component on a stand-in device
 (2026-09-29 12:49); the derivation projects through the profile and matched the run.
 Injection: a served mode dropped from the table's loop -> RED (that mode's rows are missing).

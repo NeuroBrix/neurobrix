@@ -1,5 +1,5 @@
 """
-Universal output dispatch — data-driven save/extract based on family YAML.
+Universal output dispatch - data-driven save/extract based on family YAML.
 
 ONE source of truth for both:
 - CLI cold path (cli/commands/run.py)
@@ -24,10 +24,10 @@ def save_audio(
     output_path: str,
     pkg,
 ) -> str:
-    """Save audio waveform (TTS) or transcription text (STT — falls back to save_text).
+    """Save audio waveform (TTS) or transcription text (STT - falls back to save_text).
 
     Precedence: a produced WAVEFORM wins. Omni speech requests carry BOTH
-    a text transcription (the thinker's answer) and global.output_audio —
+    a text transcription (the thinker's answer) and global.output_audio -
     the STT text fallthrough only applies when no waveform exists."""
     waveform = outputs.get("global.output_audio")
     if waveform is None:
@@ -47,7 +47,7 @@ def save_audio(
     flow_sr = (
         _flow.get("audio", {}).get("sample_rate")
         # Generative-speech contract (omni lineage): the vocoder's rate
-        # is declared in topology.flow.speech.vocoder — same data-driven
+        # is declared in topology.flow.speech.vocoder - same data-driven
         # source, different flow block.
         or _flow.get("speech", {}).get("vocoder", {}).get("sample_rate")
     )
@@ -63,7 +63,7 @@ def save_audio(
 
 def final_as_array(final, batch_axis: Optional[int]):
     """The engine's final tensor as a float32 array with the batch axis
-    selected (None: the whole batch kept) — the output boundary's container on
+    selected (None: the whole batch kept) - the output boundary's container on
     the Triton branch: a library tensor through its own numpy(), an array as is.
     A torch tensor never reaches it (the PyTorch branch's copy reads those) and
     is refused by name."""
@@ -94,7 +94,7 @@ def save_image(
     reflect-pads to the model's window alignment, and without the crop
     the pad's mirrored rows shipped in the user's image whenever the
     input was not window-aligned (invisible at the 448 gate size where
-    the pad is zero — 2026-08-29 odd-size smoke: 300x200 through HAT
+    the pad is zero - 2026-08-29 odd-size smoke: 300x200 through HAT
     returned 1216x832, not 1200x800). The scale lookup and the crop
     live HERE, the single point both entry points share
     (D-UPSCALE-SERVING-CROP: the first cut put the scale lookup in the
@@ -149,7 +149,7 @@ def save_image(
 
     # PNG is lossless at every level; the level trades encoder time for file
     # size (1024² RGB on this host: level 6 = 379 ms / 1.36 MB, level 1 =
-    # 99 ms / 1.49 MB, 2026-09-05). Read from the family config — a product
+    # 99 ms / 1.49 MB, 2026-09-05). Read from the family config - a product
     # default, never a constant here.
     Image.fromarray(img_np).save(output_path, **png_save_kwargs(family, output_path))
     return output_path
@@ -245,7 +245,7 @@ def save_output(
 
 
 # ---------------------------------------------------------------------------
-# Result extraction — for serving JSON-RPC response
+# Result extraction - for serving JSON-RPC response
 # ---------------------------------------------------------------------------
 
 
@@ -264,7 +264,7 @@ def extract_result(
     For image/video: returns {outputs} (caller saves to file).
 
     `mode`: the request's generation mode for mode_dependent
-    (multimodal) families — the serving path threads it (same value as
+    (multimodal) families - the serving path threads it (same value as
     global.mode). A text-mode multimodal answer goes through the txt
     extraction like any vlm; without it the serving result carried no
     text at all (raw passthrough), which left multimodal-family VLM
@@ -278,7 +278,7 @@ def extract_result(
             tokens = extract_token_count(outputs)
             return {"text": text or "", "tokens": tokens}
         if mode is None:
-            # No explicit mode (bench/legacy warm clients — the
+            # No explicit mode (bench/legacy warm clients - the
             # multimodal family declares default: null by design): if
             # the run produced a text surface it WAS a text-mode run;
             # extract it. Media-mode runs have no text surface, so
@@ -287,7 +287,7 @@ def extract_result(
             if text:
                 return {"text": text,
                         "tokens": extract_token_count(outputs)}
-        # Media modes: raw passthrough — save_output handles them.
+        # Media modes: raw passthrough - save_output handles them.
         return {"outputs": outputs}
 
     if fmt == "txt":
@@ -304,7 +304,7 @@ def extract_result(
         if waveform is not None:
             return {"outputs": outputs, "waveform_present": True}
         return {"outputs": outputs}
-    # image, video, etc. — raw passthrough, caller saves
+    # image, video, etc. - raw passthrough, caller saves
     return {"outputs": outputs}
 
 

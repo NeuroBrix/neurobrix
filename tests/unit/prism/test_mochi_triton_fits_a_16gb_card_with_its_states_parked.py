@@ -1,15 +1,15 @@
 """A temporal stream's states parked on the host between chunks (strategy D, Hocine Benkelaya 2026-10-27 11:01).
 
 mochi-1-preview triton on ONE V100-16GB: its VAE in chunks of one frame peaked at 11 281 MB (Prism) / 16 103 MiB
-(measured, f53ca7e2) — the 38 causal states (5 043 MB) live through the whole chunk, the ones it makes (graph
+(measured, f53ca7e2) - the 38 causal states (5 043 MB) live through the whole chunk, the ones it makes (graph
 outputs) from their op to the chunk's end and the ones it reads from before its first op. Parked, each state the
 chunk makes leaves for the host at its op (`temporal_stream_runner.park_state`) and each one it reads comes back right
 before its first reader (`ParkedTensor`, the sequences' `defer_inputs`); Prism prices exactly that
 (`estimate_peak_memory` deferred_inputs / parked_outputs). The states stay on the card when the chunk fits so.
 
 What each test would do if the code were wrong: a deferred input counted from the first op, or a parked output kept
-to the end — the synthetic figures equal the unparked ones (red); the planner never parking — mochi triton 16g is
-refused (red on 1fe9dcec); the planner parking a stream that fits — the 32g plan carries park_states (red)."""
+to the end - the synthetic figures equal the unparked ones (red); the planner never parking - mochi triton 16g is
+refused (red on 1fe9dcec); the planner parking a stream that fits - the 32g plan carries park_states (red)."""
 from __future__ import annotations
 
 import copy

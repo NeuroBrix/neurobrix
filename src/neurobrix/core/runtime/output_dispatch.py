@@ -1,5 +1,5 @@
 """
-Universal output dispatch — data-driven save/extract based on family YAML.
+Universal output dispatch - data-driven save/extract based on family YAML.
 
 ONE source of truth for both:
 - CLI cold path (cli/commands/run.py)
@@ -55,16 +55,16 @@ def get_output_format(family: str) -> str:
 
 
 #: What each save path below holds on the host per element of the final tensor, read from its code:
-#: png / jpg / mp4 — `final_as_array` (float32), then `processor.process_array` / `np.clip` rebinding it,
+#: png / jpg / mp4 - `final_as_array` (float32), then `processor.process_array` / `np.clip` rebinding it,
 #: and the `* 255` float32 temporary beside it before `.astype` to 8 (or 16) bits: two float32 copies and
-#: the integer image (save_image, save_video); wav — the float32 waveform and its normalised copy, then
-#: soundfile's PCM_16 (AudioOutputProcessor.save_waveform); txt — tokens, nothing proportional to a tensor.
+#: the integer image (save_image, save_video); wav - the float32 waveform and its normalised copy, then
+#: soundfile's PCM_16 (AudioOutputProcessor.save_waveform); txt - tokens, nothing proportional to a tensor.
 _SAVE_FLOAT_COPIES = 2
 
 
 def host_bytes_per_output_element(family: str) -> int:
     """Host bytes the output boundary holds per element of the run's final tensor, for `family`'s declared
-    output format — Prism prices the run's output from it (pytorch/prism/host_footprint.py). A family whose
+    output format - Prism prices the run's output from it (pytorch/prism/host_footprint.py). A family whose
     format depends on the mode is priced at the dearest of its formats, never a guess at the mode."""
     fmt = get_output_format(family)
     bit_depth = int(get_output_processing(family).get("bit_depth", 8))
@@ -117,7 +117,7 @@ def family_uses_text_warmup(family: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Data-driven input validation — replaces hardcoded checks in run.py
+# Data-driven input validation - replaces hardcoded checks in run.py
 # ---------------------------------------------------------------------------
 
 
@@ -221,7 +221,7 @@ def _flag_to_dest(flag: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Save dispatch — used by CLI cold path AND serving warm path
+# Save dispatch - used by CLI cold path AND serving warm path
 # ---------------------------------------------------------------------------
 
 
@@ -286,7 +286,7 @@ def save_text(
 def container_upscale_factor(pkg):
     """The container's declared scale factor: topology extracted values
     first (the pth route emits it), then the manifest. None when the
-    container declares neither — the caller then saves uncropped."""
+    container declares neither - the caller then saves uncropped."""
     for _vals in ((pkg.topology or {}).get("extracted_values")
                   or {}).values():
         if isinstance(_vals, dict) and isinstance(_vals.get("upscale"), int):
@@ -313,8 +313,8 @@ def say_frames_delivered(pkg, executor, delivered: int) -> None:
 
     A video model's temporal grid is not the integers: a VAE with temporal
     stride `r` represents `r*k + 1` frames, so a request for 8 on a stride-4
-    model becomes 2 latent frames and comes back as 5. Nothing lied — the
-    container's own shape contract did the arithmetic — but nothing said it
+    model becomes 2 latent frames and comes back as 5. Nothing lied - the
+    container's own shape contract did the arithmetic - but nothing said it
     either, and a file with five frames answers a question about eight
     (measured 2026-09-16, vitrine: `--num-frames 8` on Wan2.1-T2V-1.3B wrote
     five, in silence). The engine delivers what the grid allows and NAMES the
@@ -340,12 +340,12 @@ EMBEDDING_KEYS = ("output", "pooling", "normalize", "dimension")
 
 def embedding_declaration(executor) -> Dict[str, Any]:
     """The container's own pooling (runtime/defaults.json `embedding`): output, mask (optional), pooling, normalize,
-    dimension. Missing or incomplete: refused by name — the engine never chooses a model's pooling."""
+    dimension. Missing or incomplete: refused by name - the engine never chooses a model's pooling."""
     decl = (getattr(executor.pkg, "defaults", None) or {}).get("embedding")
     missing = [k for k in EMBEDDING_KEYS if not isinstance(decl, dict) or k not in decl]
     if missing:
         raise RuntimeError(f"ZERO FALLBACK: this embedding container declares no {', '.join(missing)} in "
-                           f"runtime/defaults.json `embedding` — its pooling is the model's, never the engine's")
+                           f"runtime/defaults.json `embedding` \u2014 its pooling is the model's, never the engine's")
     return decl
 
 
@@ -405,9 +405,9 @@ def dump_decoded_frames(frames_uint8, output_path: str) -> None:
     The last gap between "our compute" and "our output path". A video family's
     frames reach the vendor-correctness cell only through an H.264 file, so a
     disagreement measured on frame 0 could in principle be the writer rather
-    than the decode. The encode was already exonerated by argument — both clips
+    than the decode. The encode was already exonerated by argument - both clips
     are h264 at the same size and fps, ours at `-crf 18 -preset medium` against
-    the vendor clip's imageio default, and ours is the LARGER file — but an
+    the vendor clip's imageio default, and ours is the LARGER file - but an
     argument is not a measurement. This makes the frames themselves available,
     lossless, so the comparison can be taken before any codec touches them.
 

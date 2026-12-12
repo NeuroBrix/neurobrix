@@ -2,7 +2,7 @@
 flow (`resolution.latent_statistics`), never again by the VAE handler.
 
 Both used to apply them: every container declaring the statistics decoded
-`(x*std + mean)*std + mean` (measured 2026-10-04 — mochi-1-preview's first decode tile
+`(x*std + mean)*std + mean` (measured 2026-10-04 - mochi-1-preview's first decode tile
 matched the vendor's conv_in on the twice-mapped latent, 534.777 vs 534.765, once-mapped
 539.601; Wan2.1-T2V's handler received a latent already equal to final*std + mean, to
 0.0, and mapped it again, std 2.64 -> 6.38). What this test would do if the code were

@@ -26,7 +26,7 @@ class ProbeOutOfMemory(RuntimeError):
 class ProbeUncertified(ProbeOutOfMemory):
     """The probe's request formed a kernel key the certified directory does not serve: the probe runs certified-only
     and never sweeps (a probe that swept took a fresh Mac's first run to 42 minutes, 2026-11-07), so the largest
-    request whose keys are all certified is its bound — the same bound as the device's own refusal."""
+    request whose keys are all certified is its bound - the same bound as the device's own refusal."""
 
 
 def reloads(container_dir: str, component: str, hardware_id: str, engine: str, n: int = 4) -> Dict[str, Any]:
@@ -74,7 +74,7 @@ def child_env(scale) -> Dict[str, str]:
 
 def child(container_dir: str, component: str, hardware_id: str, scale) -> Dict[str, Any]:
     """One probe in its own process (a clean allocator). Its own exception comes back by name: a device that cannot
-    hold the request raises `ProbeOutOfMemory`, anything else a RuntimeError carrying the child's error — never the
+    hold the request raises `ProbeOutOfMemory`, anything else a RuntimeError carrying the child's error - never the
     tail of its stderr (the interpreter's shutdown noise hid the cause on a fresh Mac home, 2026-11-07). A child that
     died before saying anything is still out of memory when its stderr carries the allocator's refusal (its last 400
     characters lost the refusal's first words on a busy V100, and the busy re-plan was refused)."""

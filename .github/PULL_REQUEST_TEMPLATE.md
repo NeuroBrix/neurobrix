@@ -19,9 +19,9 @@
 
 ## ZERO Principles Checklist
 
-- [ ] **ZERO HARDCODE** — No hardcoded model-specific values. All values come from the `.nbx` container or hardware profile.
-- [ ] **ZERO FALLBACK** — No silent defaults. Missing data causes explicit errors.
-- [ ] **ZERO SEMANTIC** — No domain knowledge in the runtime. The engine does not interpret content.
+- [ ] **ZERO HARDCODE** - No hardcoded model-specific values. All values come from the `.nbx` container or hardware profile.
+- [ ] **ZERO FALLBACK** - No silent defaults. Missing data causes explicit errors.
+- [ ] **ZERO SEMANTIC** - No domain knowledge in the runtime. The engine does not interpret content.
 
 ## Code Hygiene Checklist
 

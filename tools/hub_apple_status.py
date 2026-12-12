@@ -7,11 +7,11 @@ sentence, and a sentence about forty-seven models is one nobody can check.
 
 Per model, four columns and no empty cell:
 
-  state         `runs` / `refuses` / `not measured` — the third is a RESULT,
+  state         `runs` / `refuses` / `not measured` - the third is a RESULT,
                 not a gap, and it carries the figure that explains it (the
                 artefact's size against what the machine had). A cell that says
                 "not measured" is worth more than a cell that lies.
-  cause         for a refusal, the named cause read from the run's own output —
+  cause         for a refusal, the named cause read from the run's own output -
                 the refusal message, not a summary of it.
   certified     how many certified autotune entries this model's target has.
   measured on   the campaign that produced the line, so any of it can be reread.
@@ -148,7 +148,7 @@ def render(models: dict, sizes: dict, certified: dict) -> str:
         "and what is left \u00bb it is this list, because a quantised variant is "
         "measured and refused separately from its base model.",
         "",
-        "**Not verified from here:** the catalogue could not be re-read — "
+        "**Not verified from here:** the catalogue could not be re-read \u2014 "
         "`neurobrix hub` fails certificate verification for `neurobrix.es` "
         "from this machine. The 47 is therefore taken as the other machine "
         "reports it, and is not confirmed.",
@@ -164,7 +164,7 @@ def render(models: dict, sizes: dict, certified: dict) -> str:
     tally = {"runs": 0, "refuses": 0, "not measured": 0}
     for name in known:
         row = models.get(name)
-        cert = "none for this vendor" if not certified else "—"
+        cert = "none for this vendor" if not certified else "\u2014"
         if row and row["runs"]:
             ok = [a for a, r in row["runs"].items() if r.get("rc") == 0]
             bad = {a: r for a, r in row["runs"].items() if r.get("rc") != 0}
@@ -185,7 +185,7 @@ def render(models: dict, sizes: dict, certified: dict) -> str:
                       + (f", largest component {biggest:.0f} MB" if biggest else "")
                       ) if gb else ((row or {}).get("reason") or "no size data")
         tally[state] += 1
-        when = max((d for d, _ in (row or {}).get("seen", [])), default="—")
+        when = max((d for d, _ in (row or {}).get("seen", [])), default="\u2014")
         lines.append(f"| `{name}` | {state} | {detail} | {when} | {cert} |")
     lines += ["", "## Count", "",
               f"* **runs**: {tally['runs']}",

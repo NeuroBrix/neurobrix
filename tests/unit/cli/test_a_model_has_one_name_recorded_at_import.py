@@ -1,11 +1,11 @@
 """A model's one name is the hub name `import` records beside its cache entry (neurobrix/nbx/names.py), read by
 `--model`, `list`, `remove` and the API's model id. An entry installed before 0.6.3 (no record) keeps its directory
-name with a migration note — never two names at once.
+name with a migration note - never two names at once.
 
 Injections (each RED, then GREEN; see the commit message):
-  * the record not written when import finds the entry already installed — the already-installed test fails;
-  * the directory name accepted beside a recorded hub name (no NameRefused) — the one-name test fails;
-  * served_name returning the entry name — the API-id test fails.
+  * the record not written when import finds the entry already installed - the already-installed test fails;
+  * the directory name accepted beside a recorded hub name (no NameRefused) - the one-name test fails;
+  * served_name returning the entry name - the API-id test fails.
 """
 from __future__ import annotations
 

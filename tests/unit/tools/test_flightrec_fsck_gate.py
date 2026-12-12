@@ -1,7 +1,7 @@
 """The flight recorder's repository gate: `run` refuses to launch while `git fsck --full` is
 not clean, the verdict is measured once per boot, and `fsck` re-checks by hand after the repair.
-The injected corruption is the real one of 2026-09-03 00:12 — a loose object left empty by a
-power cut — on a throwaway repository, so the gate is seen failing on git's own verdict."""
+The injected corruption is the real one of 2026-09-03 00:12 - a loose object left empty by a
+power cut - on a throwaway repository, so the gate is seen failing on git's own verdict."""
 from __future__ import annotations
 
 import subprocess
@@ -36,7 +36,7 @@ def _run_args(cmd):
 
 
 def _empty_one_loose_object(r: Path) -> Path:
-    """Empties the loose blob of a.txt — the object the repair rebuilds from the working tree."""
+    """Empties the loose blob of a.txt - the object the repair rebuilds from the working tree."""
     sha = subprocess.run(["git", "-C", r, "rev-parse", "HEAD:a.txt"], check=True,
                          capture_output=True, text=True).stdout.strip()
     blob = r / ".git" / "objects" / sha[:2] / sha[2:]
@@ -85,7 +85,7 @@ def test_hook_prints_the_corruption_first(repo, capsys):
     _empty_one_loose_object(repo)
     F.cmd_check(types.SimpleNamespace(hook=True))
     out = capsys.readouterr().out
-    assert out.startswith("=" * 64 + "\nFLIGHT RECORDER — REPOSITORY CORRUPT")
+    assert out.startswith("=" * 64 + "\nFLIGHT RECORDER \u2014 REPOSITORY CORRUPT")
 
 
 def _record(status, boot=None, pid=None):

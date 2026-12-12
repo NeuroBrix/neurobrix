@@ -1,7 +1,7 @@
 """A tiled VAE decode is sized at the scale its own graph measures, not at a block-count heuristic.
 
 SANA-Video_2B_720p_diffusers' VAE declares decoder_block_out_channels [256, 512, 1024]; Prism took
-2^(3-1) = 4 for its spatial factor, while the graph maps a 14x22 latent to 448x704 pixels — 32.
+2^(3-1) = 4 for its spatial factor, while the graph maps a 14x22 latent to 448x704 pixels - 32.
 Wherever the VAE tiled (lazy_sequential on a 32 GB V100, 2026-09-27) the tiled decode stitched a
 canvas at latent x 4: a 160x64 video for a 1280x512 request, in the compiled engine and in
 triton-sequential alike. Over the whole cache the graph and the heuristic disagree on this

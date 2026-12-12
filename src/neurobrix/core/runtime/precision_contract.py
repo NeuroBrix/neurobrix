@@ -1,7 +1,7 @@
-"""Precision contract of a component — ONE resolver for every execution path.
+"""Precision contract of a component - ONE resolver for every execution path.
 
 Which ops a component keeps in fp32 on half-precision hardware is a
-MEASUREMENT: the component's calibration record (core/dtype/calibration.py —
+MEASUREMENT: the component's calibration record (core/dtype/calibration.py -
 the largest magnitude every op produced on the conservative reference path
 over a whole request) and the engine's policy (config/precision_calibration.yml)
 decide, for the compute dtype at hand. Sources, in precedence order:
@@ -13,7 +13,7 @@ decide, for the compute dtype at hand. Sources, in precedence order:
   2. the calibration record in the engine store
      ``~/.neurobrix/calibration/<model>/<component>.json`` (how a record
      travels with a distributed artifact is the owner's format decision,
-     DETTE D-PRECISION-CONTRACT-DEPLOYMENT-SPLIT) — read only when its
+     DETTE D-PRECISION-CONTRACT-DEPLOYMENT-SPLIT) - read only when its
      graph signature matches the loaded graph;
   3. no record → the conservative default every uncalibrated component
      has always had (fp32 matmul store on fp16 hardware).
@@ -25,7 +25,7 @@ retired by the 2026-09-05 census (validation_outputs/precision_census_2026_09_05
 Consumers:
   * compiled / sequential (``pytorch/core/dtype/engine.DtypeEngine``): the flag AND
     the per-op islands (``fp32_op_uids``) AND the structural narrowing set.
-  * triton / triton_sequential (``TritonDtypeEngine``): the flag only — that
+  * triton / triton_sequential (``TritonDtypeEngine``): the flag only - that
     engine has no per-op island yet (D-PRECISION-CONTRACT-TRITON-PARITY), so
     it takes the contract only when the record shows NO island; a component
     whose record needs islands stays on the conservative path there.
@@ -50,7 +50,7 @@ FLAG_ENV = "NBX_ACTIVATIONS_FP16_SAFE"
 def read_manifest(cache_path: Optional[str]) -> Dict[str, Any]:
     """The extracted container's manifest, or {} when there is no cache path.
     A manifest that EXISTS but cannot be read RAISES (present-but-broken
-    class, engine audit #2) — a silent {} would default every flag."""
+    class, engine audit #2) - a silent {} would default every flag."""
     if cache_path is None:
         return {}
     p = Path(cache_path) / "manifest.json"
@@ -86,7 +86,7 @@ def _env_force() -> Optional[bool]:
 # fp32-computed value feeding one of these is a vendor island that an fp32
 # build elided, so it is never narrowed on the way in. PyTorch's autocast
 # leaves sin/cos in the input dtype; the vendor's code writes `.float()`.
-# Not in this set: the half-IO kernels (layer_norm, group_norm, softmax —
+# Not in this set: the half-IO kernels (layer_norm, group_norm, softmax -
 # fp16 in/out with fp32 inside, the vendor's own kernels) and the fp16
 # activations (gelu, silu, tanh, sigmoid, erf) the vendor runs in fp16: under
 # the contract they cast their own input, so a value reaching them ends its
@@ -95,7 +95,7 @@ def _env_force() -> Optional[bool]:
 # listed: the vendor's fp16 forward runs them in fp16 inside GELU / SiLU
 # chains (T5's gated GELU: x + 0.044715·pow(x,3) → tanh), and when they open
 # a real island (a sinusoid: exp → mul → sin; a hand-rolled norm: pow → mean)
-# the terminal op at its end names it — the fixpoint below walks back to them.
+# the terminal op at its end names it - the fixpoint below walks back to them.
 _PRECISION_CONSUMERS = frozenset({
     "sin", "cos", "log", "log1p", "rsqrt", "reciprocal", "div",
     "cumsum", "sum", "mean", "var", "std", "norm",
@@ -103,7 +103,7 @@ _PRECISION_CONSUMERS = frozenset({
 
 
 # Ops that cast their own inputs (FP16-class): an fp32 value reaching one of
-# these is narrowed there whatever we do — the island ends.
+# these is narrowed there whatever we do - the island ends.
 _CASTING_CONSUMERS = frozenset({
     "mm", "bmm", "addmm", "baddbmm", "addbmm", "matmul", "linear", "mv",
     "addmv", "conv1d", "conv2d", "conv3d", "convolution", "_convolution",
@@ -125,13 +125,13 @@ def narrowable_op_uids(dag: Optional[Dict[str, Any]]) -> FrozenSet[str]:
     An output belongs to a vendor fp32 island when, following the graph
     forward through pass-through ops (elementwise arithmetic, views, cat…),
     it reaches a precision-class op (sin/cos/exp/log/pow/rsqrt/div/softmax/
-    norms — see _PRECISION_CONSUMERS) before reaching an op that casts its
+    norms - see _PRECISION_CONSUMERS) before reaching an op that casts its
     inputs anyway (matmul / conv / attention). The vendor's plain-fp16
     forward writes `.float()` in front of such chains (timestep sinusoids,
     hand-rolled norms); an fp32 build elides that cast, so the island is
     reconstructed from the consumers. A component output with no consumer
-    in the graph is also kept fp32. Everything else — an fp32-computed
-    value consumed only by pass-through ops that end in a casting op — is
+    in the graph is also kept fp32. Everything else - an fp32-computed
+    value consumed only by pass-through ops that end in a casting op - is
     stored in compute dtype, exactly where the vendor's fp16 forward holds
     it in fp16. Computed to a fixpoint (backward propagation through the
     pass-through consumers)."""
@@ -179,7 +179,7 @@ def load_calibration(cache_path: Optional[str], component_name: str,
                      dag: Optional[Dict[str, Any]]) -> Optional[_cal.CalibrationRecord]:
     """The component's calibration record when one exists AND was measured
     on this very graph (signature match); None otherwise. A record measured
-    on another build is reported and ignored — never applied."""
+    on another build is reported and ignored - never applied."""
     model_name = registry_model_name(cache_path)
     record = _cal.load_embedded_record(cache_path, component_name)   # the artifact's own (R18: profile.json)
     if record is None:
@@ -192,8 +192,8 @@ def load_calibration(cache_path: Optional[str], component_name: str,
         # switch on blind. Refused loudly; the component stays conservative.
         _log.warning(f"[DtypeEngine] REFUSED RECORD {component_name}: calibration "
                      f"{record.graph_signature} observed no op ({record.passes} pass(es), "
-                     f"{len(record.max_abs)} op(s) recorded) — its execution path is not "
-                     f"observed by the census. Not applied — conservative path.")
+                     f"{len(record.max_abs)} op(s) recorded) \u2014 its execution path is not "
+                     f"observed by the census. Not applied \u2014 conservative path.")
         return None
     if not record.matches(dag):
         # Present-but-inconsistent: said loudly on stderr at every load, and
@@ -203,7 +203,7 @@ def load_calibration(cache_path: Optional[str], component_name: str,
         _log.warning(f"[DtypeEngine] REFUSED RECORD {component_name}: calibration "
                      f"{record.graph_signature} was measured on another graph than "
                      f"{_cal.graph_signature(dag)} (rebuilt container or engine "
-                     f"rewrite). Not applied — conservative path. Re-measure: "
+                     f"rewrite). Not applied \u2014 conservative path. Re-measure: "
                      f"`neurobrix calibrate --model {model_name}`")
         return None
     return record
@@ -221,8 +221,8 @@ def resolve(cache_path: Optional[str], component_name: str,
     # A dtype name or a torch dtype; compared by name so the Triton branch
     # resolves the same contract without torch (R33).
     # While a calibration runs, the component's census binds to this graph
-    # HERE — the one resolve site every engine goes through (compiled,
-    # sequential, triton, triton_sequential) — so the record can be written
+    # HERE - the one resolve site every engine goes through (compiled,
+    # sequential, triton, triton_sequential) - so the record can be written
     # at the end whatever the engine and whatever the compute dtype.
     census = _cal.active_census(component_name)
     if census is not None and dag is not None:
@@ -236,16 +236,16 @@ def resolve(cache_path: Optional[str], component_name: str,
     record = load_calibration(cache_path, component_name, dag)
     if record is None:
         if forced is True:
-            _log.debug(f"[DtypeEngine] {component_name}: {FLAG_ENV}=1 — contract forced "
+            _log.debug(f"[DtypeEngine] {component_name}: {FLAG_ENV}=1 \u2014 contract forced "
                        f"with no island (no calibration record)")
             return True, frozenset(), narrowable_op_uids(dag)
-        _log.debug(f"[DtypeEngine] {component_name}: no calibration record — conservative "
+        _log.debug(f"[DtypeEngine] {component_name}: no calibration record \u2014 conservative "
                    f"path (fp32 matmul store); `neurobrix calibrate --model "
                    f"{Path(cache_path).name if cache_path else '<model>'}` measures one")
         return False, frozenset(), frozenset()
     # A measured preference: the calibrate command timed both arms on this
     # hardware profile and found the calibrated arm byte-identical and
-    # slower (the record only adds casts on this model) — the conservative
+    # slower (the record only adds casts on this model) - the conservative
     # triple is the faster identical one (D-PRECISION-LEVER-NOOP-COST).
     try:
         arch = _cal.hardware_arch_key()
@@ -255,18 +255,18 @@ def resolve(cache_path: Optional[str], component_name: str,
         t = record.timing.get(arch) or {}
         _log.debug(f"[DtypeEngine] {component_name}: calibration {record.graph_signature} measured on "
                    f"{arch}: the calibrated arm is byte-identical and slower "
-                   f"({t.get('calibrated_s')} s vs {t.get('conservative_s')} s) — conservative path kept")
+                   f"({t.get('calibrated_s')} s vs {t.get('conservative_s')} s) \u2014 conservative path kept")
         return False, frozenset(), frozenset()
     policy = get_precision_calibration_policy()
     # Diagnostic (default off): NBX_PRECISION_HEADROOM_BITS=<n> overrides the
-    # policy's headroom for one run — the differential for "is the bound the
+    # policy's headroom for one run - the differential for "is the bound the
     # knob?" when a calibrated arm drifts from the reference.
     headroom = os.environ.get(HEADROOM_ENV)
     bound = _cal.island_bound(compute_dtype, int(headroom) if headroom else policy["headroom_bits"])
     pinned = _cal.islands_from_calibration(dag or {}, record.max_abs, bound)
     if pinned and not supports_op_pins:
         _log.debug(f"[DtypeEngine] {component_name}: calibration needs {len(pinned)} fp32 "
-                   f"island(s) this engine cannot pin per op — conservative path "
+                   f"island(s) this engine cannot pin per op \u2014 conservative path "
                    f"(D-PRECISION-CONTRACT-TRITON-PARITY)")
         return False, frozenset(), frozenset()
     pinned_set = frozenset(pinned)
@@ -295,7 +295,7 @@ def _dump_islands(component_name: str, dag: Dict[str, Any],
                   record: _cal.CalibrationRecord, pinned: FrozenSet[str]) -> None:
     """``NBX_PRECISION_ISLANDS=<tsv>``: append the engine's own island
     decision (component, op_uid, op_type, parent_module, calibrated
-    magnitude) — the activation proof of a calibration, read by
+    magnitude) - the activation proof of a calibration, read by
     tools/precision_islands_report.py. Default off, one line per pinned op."""
     path = os.environ.get(ISLANDS_ENV)
     if not path:

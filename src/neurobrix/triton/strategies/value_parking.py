@@ -1,4 +1,4 @@
-"""A value between a streamed component's pieces, parked on the host and brought back — the runtime of
+"""A value between a streamed component's pieces, parked on the host and brought back - the runtime of
 `Partition.swapped` (`LayerStreamingStrategy._run_pieces`, Prism's `LayerPartitioner._greedy_swapped`).
 
 The Triton branch's twin of `pytorch/strategies/value_parking.py`, Torch-free (RED_LINES.md lines 16-19): an

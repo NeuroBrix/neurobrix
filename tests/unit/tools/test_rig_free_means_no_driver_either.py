@@ -2,7 +2,7 @@
 
 A campaign BETWEEN two of its runs holds no compute process. Ask nvidia-smi at
 that moment and the list is empty. That is how a second instance was launched
-onto a live measurement on 2026-09-10, from a log that merely looked idle — and
+onto a live measurement on 2026-09-10, from a log that merely looked idle - and
 the check written afterwards repeated it in another form on 2026-09-11: it
 returned 0 while a gate held GPU0, five seconds before and five seconds after.
 
@@ -28,7 +28,7 @@ with the_workshop_configuration():
 @pytest.fixture(autouse=True)
 def _pretend_nvidia_smi_is_installed(monkeypatch):
     """These tests drive `_rig_busy` through fully-controlled nvidia-smi/ps
-    output. On a host WITHOUT nvidia-smi — the Apple Silicon dev machine — the
+    output. On a host WITHOUT nvidia-smi - the Apple Silicon dev machine - the
     real `shutil.which` returns None and `_rig_busy` short-circuits to -1
     before the monkeypatched `subprocess.run` is ever reached, so the busy/free
     logic under test never runs and every case reads -1. Stub only the presence
@@ -63,7 +63,7 @@ def test_a_campaign_between_two_runs_is_still_busy(monkeypatch):
     monkeypatch.setattr(subprocess, "run", _fake_run("", ps))
     assert C._rig_busy() == 1, (
         "an empty compute-app list during a campaign's gap between runs read as "
-        "'free' — which is exactly how a second instance lands on a live "
+        "'free' \u2014 which is exactly how a second instance lands on a live "
         "measurement")
 
 
@@ -83,7 +83,7 @@ def test_a_plan_run_does_not_count_itself_as_a_driver(monkeypatch):
 def test_the_tool_does_not_refuse_itself(monkeypatch):
     """It did, on 2026-09-11. The first version excluded `os.getpid()`, but the
     shell wrapper that launches the tool carries the same script name on its
-    command line under a different pid — so the run refused itself at the door
+    command line under a different pid - so the run refused itself at the door
     and the MEET phase never started. Exclusion is by process GROUP."""
     import os
     mine = os.getsid(0)

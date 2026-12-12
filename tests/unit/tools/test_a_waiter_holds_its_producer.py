@@ -1,4 +1,4 @@
-"""Register entry 55 — a waiter that watches the result and never the producer.
+"""Register entry 55 - a waiter that watches the result and never the producer.
 
 The shape it must refuse: the marker's writer dies AFTER its job succeeded and
 BEFORE writing the marker. A bare `until grep -q` waits for ever (four cards
@@ -6,8 +6,8 @@ idle 17:12→21:25 on 2026-09-13). `tools/wait_for.py` holds the producer's pid
 and refuses the moment it is gone without its marker.
 
 Injection: the producer is a `sleep`, killed by the test. Seen RED on
-2026-09-13 22:20 UTC against a waiter with no liveness — `producer_alive`
-forced to True, which is the bare `until grep -q` behaviour — the
+2026-09-13 22:20 UTC against a waiter with no liveness - `producer_alive`
+forced to True, which is the bare `until grep -q` behaviour - the
 dead-producer case returned 5 (the test's own timeout, 3 s) instead of 3:
 without the bound the waiter starves. With the brick, 3 in under 0.1 s.
 """
@@ -39,7 +39,7 @@ def test_marker_present_returns_zero_at_once(tmp_path):
 
 def test_a_dead_producer_without_its_marker_is_refused_not_awaited(tmp_path):
     """The injection: the producer is killed after the record is complete
-    but before the marker — exactly the 2026-09-13 17:12 state."""
+    but before the marker - exactly the 2026-09-13 17:12 state."""
     rec = tmp_path / "RUN.md"
     rec.write_text("8 failed, 1 passed in 1030.02s\n")   # the job's output, complete
     p = _producer()

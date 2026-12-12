@@ -2,7 +2,7 @@
 against, and the refusal is written to the class's register so a pass that only fills what is missing does not draw
 it again.
 
-Sana_1600M_4Kpx's 16g census holds rms_norm 16 252 928 rows x 128 fp32: input and output 7.75 GiB each, 15.5 GiB —
+Sana_1600M_4Kpx's 16g census holds rms_norm 16 252 928 rows x 128 fp32: input and output 7.75 GiB each, 15.5 GiB -
 under the 16 GiB card, so the door (which priced against the WHOLE card) let it through, and the output's
 allocation failed with 7.9 GB free, at every pass of the certification run beside the census (2026-10-23: passes 1
 to 21 on card 0, "2 failed" each time).

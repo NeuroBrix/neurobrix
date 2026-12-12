@@ -1,13 +1,13 @@
 """Where model data lives, read from configuration. Nothing downloads a copy.
 
 A snapshot is downloaded ONCE, into the configured snapshots root, and every
-consumer reads it THERE — the build toolchain builds from it, vendor tools and
+consumer reads it THERE - the build toolchain builds from it, vendor tools and
 oracles load from it, the engine's own third-party fallbacks resolve against it.
 
 The rule exists because a bare hub id handed to `from_pretrained` silently
 fetches a second copy into `~/.cache/huggingface/hub`. On 2026-09-17 that cache
-held 4.0 G across 25 entries — every single one of which already had its
-snapshot on the NAS — on a local disk that had reached 0 MB the same day.
+held 4.0 G across 25 entries - every single one of which already had its
+snapshot on the NAS - on a local disk that had reached 0 MB the same day.
 """
 from __future__ import annotations
 
@@ -68,7 +68,7 @@ def processors() -> int:
 
 def load_ceiling() -> int:
     """The most reads a weight load keeps in flight: what the plan in force priced host memory for
-    (`declare_load_ceiling`); with no plan in this process (a probe child, a tool), the processors it may run on — the
+    (`declare_load_ceiling`); with no plan in this process (a probe child, a tool), the processors it may run on - the
     bound of what can work at once, and nothing is priced against it there."""
     return _LOAD_CEILING if _LOAD_CEILING is not None else processors()
 
@@ -113,7 +113,7 @@ def weight_reader_said() -> Optional[str]:
 
 def pinned_uploads_in_flight() -> int:
     """How many non-blocking uploads one loader worker keeps outstanding (`io.pinned_uploads_in_flight`
-    in config/system.yml) — read by the compiled loader AND by Prism's host estimate, which prices the
+    in config/system.yml) - read by the compiled loader AND by Prism's host estimate, which prices the
     pinned bytes of a load as workers x this x the largest tensor."""
     cfg = yaml.safe_load(SYSTEM_YML.read_text(encoding="utf-8")) or {}
     n = (cfg.get("io") or {}).get("pinned_uploads_in_flight")
@@ -209,7 +209,7 @@ def snapshots_root() -> Path:
             raise SnapshotNotPresent(
                 f"no snapshots root is configured: looked at "
                 f"$NEUROBRIX_HF_SNAPSHOTS and {SYSTEM_YML} under "
-                f"`paths.snapshots`. There is deliberately no default — a "
+                f"`paths.snapshots`. There is deliberately no default \u2014 a "
                 f"default here downloads model data onto whichever disk the "
                 f"process happens to run on.")
         _root = Path(declared).expanduser()      # `~/...`: the shipped value names no machine's home

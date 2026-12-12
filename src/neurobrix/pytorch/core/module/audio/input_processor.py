@@ -2,20 +2,20 @@
 Universal audio input preprocessing (compiled mode).
 
 DATA-DRIVEN: preprocessing type comes from topology.json flow.audio.input.preprocessing.
-Input dimensions come from graph.json first input tensor shape — ZERO hardcoded defaults.
-Routes to the correct extractor based on topology data — ZERO model-specific code.
+Input dimensions come from graph.json first input tensor shape - ZERO hardcoded defaults.
+Routes to the correct extractor based on topology data - ZERO model-specific code.
 
 R34 (Zero Outsider): the feature DSP is computed by the vendor-free numpy core
-`mel_dsp.extract_features_np` (shared with the triton path) — NO transformers,
+`mel_dsp.extract_features_np` (shared with the triton path) - NO transformers,
 NO torchaudio, NO librosa. Compiled mode only converts the resulting numpy array
 to a torch.Tensor at the device boundary.
 
 Supported preprocessing types:
-  mel_spectrogram  — Whisper-family models
-  raw_waveform     — Models that take raw audio samples (VibeVoice, Chatterbox)
-  conformer        — Conformer-based models (Granite Speech)
-  nemo_mel         — NeMo-style mel models (Parakeet, Canary)
-  none             — TTS models that take text, not audio
+  mel_spectrogram  - Whisper-family models
+  raw_waveform     - Models that take raw audio samples (VibeVoice, Chatterbox)
+  conformer        - Conformer-based models (Granite Speech)
+  nemo_mel         - NeMo-style mel models (Parakeet, Canary)
+  none             - TTS models that take text, not audio
 """
 from __future__ import annotations
 

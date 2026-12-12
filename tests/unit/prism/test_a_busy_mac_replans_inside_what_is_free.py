@@ -1,8 +1,8 @@
-"""A busy Mac is re-planned inside what is free, or refused naming the shortfall — never a re-plan that places more than
+"""A busy Mac is re-planned inside what is free, or refused naming the shortfall - never a re-plan that places more than
 the pool holds (the Mac's 98-cell table on 50a7993f, 2026-10-26 23:27). CogVideoX-5b-I2V triton with 13.5 GB free:
-the re-plan took the one-guidance-branch-per-pass path, whose memory was priced WITHOUT the vendor's declared cuts —
-its VAE whole, 69 705 MB — and the door refused "86 230 MB on this pool"; with the cuts it plans lazy_sequential within
-the reading. What this test would do if the code were wrong: that refusal — RED. The other cells of the table: inside
+the re-plan took the one-guidance-branch-per-pass path, whose memory was priced WITHOUT the vendor's declared cuts -
+its VAE whole, 69 705 MB - and the door refused "86 230 MB on this pool"; with the cuts it plans lazy_sequential within
+the reading. What this test would do if the code were wrong: that refusal - RED. The other cells of the table: inside
 the reading, or refused with the shortfall named (their floor at this reading is the price's: Wan2.1-T2V triton's
 layer_streaming at its lowest rung holds 15.4 GB). No card."""
 import pytest
@@ -73,7 +73,7 @@ def test_the_door_reads_a_tiled_component_at_its_tile(monkeypatch):
 
 def test_an_idle_v100_32gb_runs_mochi_triton_past_the_door(monkeypatch):
     """Gate ebm 32g, 2026-10-27 02:05: mochi-1-preview triton rc1 in 27 s on an idle V100-32GB, the door refusing
-    '36 441 MB on this pool' — green in tha3/tha4 before the busy-machine lot. The same door reading as the 16g native
+    '36 441 MB on this pool' - green in tha3/tha4 before the busy-machine lot. The same door reading as the 16g native
     cell (a component read whole instead of as the plan holds it). RED on 4651eedd."""
     import copy
     from tests.unit.prism._pinned_machine import V100_16GB, pin_dedicated_card, profile
@@ -92,7 +92,7 @@ def test_an_idle_v100_32gb_runs_mochi_triton_past_the_door(monkeypatch):
 def test_a_lazy_plan_fits_its_dearest_phase_on_a_dedicated_card(monkeypatch):
     """MiniCPM-o-4_5 triton on an idle V100-16GB (gate ebm 16g, 2026-10-27 01:14: OOM loading the head): lazy_sequential
     placed each component alone against the usable part, but the flow holds the language model and its head together
-    while it decodes — 14 218 + 1 259 MB over a 14 321 MB part, a phase nothing compared to the card. The lazy plan now
+    while it decodes - 14 218 + 1 259 MB over a 14 321 MB part, a phase nothing compared to the card. The lazy plan now
     declines and zero3 (its plan before 83b1c3d9) takes it; proven on card 1 through the entry point (rc 0, the apple
     described). RED on 4651eedd."""
     from tests.unit.prism._pinned_machine import V100_16GB, pin_dedicated_card, profile
@@ -104,7 +104,7 @@ def test_a_lazy_plan_fits_its_dearest_phase_on_a_dedicated_card(monkeypatch):
     c, ic = _input_config("MiniCPM-o-4_5", "triton")
     p = PrismSolver().solve_smart(c, profile(V100_16GB), ic, mode="triton")
     # The OOM was the language model held WHOLE beside its head. Since S5 (f8e80496) a lazy plan may run its language
-    # model inside zero3 instead, holding its activations and a window: that phase fits, and so it ran — lot gate
+    # model inside zero3 instead, holding its activations and a window: that phase fits, and so it ran - lot gate
     # e6afb83d 16g, 2026-10-28: lazy_sequential, rc 0, the judged sha 35d48303, device peak 14 408 MB (zero3 15 056
     # before). What must never come back is the whole language model in a lazy plan on this card.
     if p.strategy == "lazy_sequential":

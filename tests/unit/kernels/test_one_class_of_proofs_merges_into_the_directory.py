@@ -95,7 +95,7 @@ def test_a_destination_one_level_above_the_kernel_files_is_refused(tmp_path):
     The certified directory is `autotune/<vendor>/<profile>/<kernel>.<dtype>.json` and a side
     tree written by `certify --out` is FLAT, so `--into .../config/autotune` is a plausible
     thing to type. Without this door every key reads as absent, the summary says
-    `moved: 0, added: 4641` — which looks like a successful FIRST merge — and the tool writes
+    `moved: 0, added: 4641` - which looks like a successful FIRST merge - and the tool writes
     flat files at the autotune root that serve no card while the real directory is untouched.
     Caught by a dry run against the live trees on 2026-09-16, before the real merge.
 
@@ -144,7 +144,7 @@ def test_a_stale_snapshot_may_not_write_over_a_newer_proof(tmp_path):
     still filling, so `--reprove-generator` skips what is already ranked. The copy is a SNAPSHOT:
     every key the live tree re-proves after the seed is older in the copy. Merging the copy back
     afterwards would write the older proof over the newer one, and `moved` would count it as a
-    success — nothing else looks.
+    success - nothing else looks.
 
     Injection: the generator comparison removed → the 3.6.0 proof lands and this fails.
     """

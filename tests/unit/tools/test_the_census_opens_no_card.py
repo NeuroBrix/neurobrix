@@ -2,7 +2,7 @@
 never runs the machine's detection, which opens a driver context on every visible card.
 
 2026-11-08 16:37: two Qwen3-30B tables (`derived_census.py table --hardware default-...`) held 306 MiB on each of the
-rack's four cards for over an hour — `_machine_cores` called `load_default_profile()` — and the device suite refused
+rack's four cards for over an hour - `_machine_cores` called `load_default_profile()` - and the device suite refused
 every card as busy while all four sat at 0 %.
 
 What this test would do if the code were wrong: the detection is called (red at the first test, the patched detection

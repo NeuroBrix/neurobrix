@@ -1,4 +1,4 @@
-"""A trivial kernel in a real file — Triton needs source it can read."""
+"""A trivial kernel in a real file - Triton needs source it can read."""
 
 import triton
 import triton.language as tl

@@ -1,8 +1,8 @@
 """A streamed component's load is priced one PIECE at a time, never the whole component at once.
 
 Measured 2026-10-08 on the M4 Pro, deepseek-moe-16b-chat native (apple-on-mq20 8635257c),
-layer_streaming: the plan priced its host side 65 260 MB, of which "loading 61 670 MB" — the
-whole 31 GB container passed through the loader twice (stored + pinned copy) — against a
+layer_streaming: the plan priced its host side 65 260 MB, of which "loading 61 670 MB" - the
+whole 31 GB container passed through the loader twice (stored + pinned copy) - against a
 measured peak memory footprint of 3 606 MB (`/usr/bin/time -l`,
 `native_2026_10_08/measure/deepseek-moe-16b-chat.native.log`). The streaming strategy loads a
 component segment by segment (`_piece_executor`), so the dearest piece bounds what one load
@@ -47,7 +47,7 @@ def test_a_streamed_load_is_priced_by_its_dearest_piece(monkeypatch):
     t = p.host_footprint["transient_bytes"]
     # mq25 merge (Dell, 2026-10-12): the rack's 8ef1165f prices the same load with the loader's
     # concurrency (the dearest segment's mapped pages + io.num_workers x (1 + pinned uploads in
-    # flight) largest tensors, read/converted/pinned — measured on the V100 rack, stage B), which this
+    # flight) largest tensors, read/converted/pinned - measured on the V100 rack, stage B), which this
     # oracle's one-piece-x-2 bound (1 702 MB x 2 here) does not model: 13 396 MB on this plan. The
     # rule-independent claim kept: a streamed component is never priced as a whole pass.
     bound = 2 * max(piece, unstreamed)

@@ -1,7 +1,7 @@
 """A peak in gigabytes is a property of a REQUEST, not of a model.
 
-`estimate_peak_memory()` with no argument used to build `InputConfig()` — a
-1024x1024 batch-2 image request — and apply it to whatever graph it held,
+`estimate_peak_memory()` with no argument used to build `InputConfig()` - a
+1024x1024 batch-2 image request - and apply it to whatever graph it held,
 through the positional base that calls `s1` a latent height. For a video
 component that binds the TIME axis to a spatial extent, and nothing in the
 returned profile said which request the number was about.
@@ -24,7 +24,7 @@ def _graph(build_time: int, coefficient: int):
     """A minimal encoder whose temporal extent follows `k*s - (k-1)`.
 
     `k = 1` is the sound rule: the extent IS the axis. A large k is the
-    compounded rule, and the OFFSET is the whole point — `2187*s - 2184` equals
+    compounded rule, and the OFFSET is the whole point - `2187*s - 2184` equals
     3 at s = 1, exactly like the sound `s + 2` it replaced, and 26247 at s = 13.
     A bare `2187*s` would be caught by anyone reading the build shape; it is the
     compensating offset that makes the rule invisible at the build point and

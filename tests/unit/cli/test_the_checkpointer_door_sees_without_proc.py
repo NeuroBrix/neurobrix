@@ -2,7 +2,7 @@
 
 `cli/commands/autotune.py::_checkpointer_holds` walks `/proc` to find a running
 `certified_checkpoint.py` holding this repository. It reads /proc rather than calling `pgrep`
-on purpose — so the check cannot match its OWN command line, a self-match that has cost this
+on purpose - so the check cannot match its OWN command line, a self-match that has cost this
 session three shells.
 
 macOS has no /proc: `os.listdir("/proc")` raises `FileNotFoundError`, which surfaced as the

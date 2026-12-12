@@ -1,4 +1,4 @@
-"""Pipeline Parallel Execution Strategy — triton path (NBXTensor, zero torch).
+"""Pipeline Parallel Execution Strategy - triton path (NBXTensor, zero torch).
 
 Behavioural duplicate of pytorch/strategies/pipeline_parallel.py. Layers are
 distributed sequentially across GPUs (greedy fill) via the Prism shard_map;

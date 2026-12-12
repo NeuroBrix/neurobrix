@@ -3,7 +3,7 @@
 
 The video half of the vendor-correctness cell. Same contract as
 `vendor_image_repro.py`: the vendor renders the request our engine rendered, at
-the SAME prompt, steps, frame count and resolution, and — with `--latents` — from
+the SAME prompt, steps, frame count and resolution, and - with `--latents` - from
 OUR initial noise, so the comparison is between two computations and not between
 two valid samples.
 
@@ -62,7 +62,7 @@ def main() -> int:
     a = ap.parse_args()
 
     dtype = getattr(torch, a.dtype)
-    # The pipeline and VAE classes are the snapshot's own (model_index.json, vae/config.json `_class_name`) — one
+    # The pipeline and VAE classes are the snapshot's own (model_index.json, vae/config.json `_class_name`) - one
     # tool for every video vendor (Wan, Allegro, CogVideoX, ...), never a class chosen by model name. The VAE stays in
     # fp32: Wan's model card keeps it there, and a 3D decoder in fp16 is the first place an oracle would lie.
     with open(os.path.join(a.snapshot, "model_index.json")) as f:

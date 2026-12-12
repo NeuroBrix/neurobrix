@@ -1,5 +1,5 @@
 """
-AudioLLMEngine — Audio-Conditioned LLM Flow
+AudioLLMEngine - Audio-Conditioned LLM Flow
 
 Handles models where audio is encoded, projected, and fed as embeddings
 to an autoregressive LLM decoder: Voxtral, Granite Speech, Canary-Qwen.

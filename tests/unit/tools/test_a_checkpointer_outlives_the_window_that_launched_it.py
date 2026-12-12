@@ -2,7 +2,7 @@
 
 Measured 2026-09-28: the 32 GB certification chain ran in a tmux window with its checkpointer as a
 background child. The certifier ended at 12:10:05; the chain slept 20 s and exited; the window
-closed and SIGHUP'ed its process group — the checkpointer died in its final gate, before the
+closed and SIGHUP'ed its process group - the checkpointer died in its final gate, before the
 commit. The certifier's last four entries sat uncommitted for six and a half hours, and the
 12:07 checkpoint, held locally by the 30-minute push ration, was never pushed. SIGTERM was
 handled (it runs the final checkpoint); SIGHUP was not.

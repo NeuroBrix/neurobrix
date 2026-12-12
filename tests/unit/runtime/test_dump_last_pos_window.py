@@ -1,5 +1,5 @@
 """D-TSEQ-ORPHEUS-STEP110 (2026-09-03): the per-op dump record carries a
-LAST-POSITION window (`last_pos10`) beside `head10` — the first ten
+LAST-POSITION window (`last_pos10`) beside `head10` - the first ten
 elements of the last index along the sequence axis (axis 1 for rank >= 3,
 batch 0; axis 0 for rank 2; None below). Pinned on the triton stats
 producer (a static method on a Tensor) and on the CPU differential

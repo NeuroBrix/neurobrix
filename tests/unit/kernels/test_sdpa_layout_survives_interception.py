@@ -4,7 +4,7 @@ Recording the layout on the op is only half of it: an interceptor installed
 AFTER compile() replaces `op.func`, and the wrapper carrying the layout went
 with it. Measured on CUDA 2026-09-07 with the head_dim cell: the KV
 interceptor refused every attention of a 64-token TinyLlama request on two
-of the four arms, because the layout never reached it — the compiled arm,
+of the four arms, because the layout never reached it - the compiled arm,
 whose interceptor was bound before compile, ran.
 
 So there are two invariants here, and the second is the one that keeps this
@@ -104,8 +104,8 @@ def test_the_layout_is_only_offered_to_a_callable_that_can_receive_it():
 
 def test_every_interceptor_call_site_offers_the_layout():
     """The three places an interceptor is CALLED without a compile step to
-    bind onto — the ATen sequential engine's two branches and the
-    triton-sequential loop's — must each pass through the helper."""
+    bind onto - the ATen sequential engine's two branches and the
+    triton-sequential loop's - must each pass through the helper."""
     import inspect as _inspect
     from neurobrix.core.runtime.graph_executor import GraphExecutor
     src = Path(_inspect.getsourcefile(GraphExecutor)).read_text()
@@ -173,7 +173,7 @@ def test_no_attribute_is_assigned_that_the_class_cannot_hold(module):
     if module is None:
         pytest.skip("torch absent")
     """A `__slots__` class refuses an attribute that is not one of its slots,
-    and refuses it where the assignment happens — which for an engine is
+    and refuses it where the assignment happens \u2014 which for an engine is
     inside compile(), on every model of the hub at once.
 
     Measured 2026-09-07 on CUDA: a layout map created lazily on

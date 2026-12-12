@@ -1,4 +1,4 @@
-"""Vendor competitor cell — the model's official HF code, pinned.
+"""Vendor competitor cell - the model's official HF code, pinned.
 
 Supervisor rule: when no third-party runtime serves a family, the
 competitor column is the vendor's own code on the same machine. This
@@ -7,10 +7,10 @@ prints ONE JSON object on its last stdout line:
   {"cold_start_s": float, "requests": [...], "pins": {...}}
 
 Families implemented:
-  stt   — transformers WhisperForConditionalGeneration pipeline path
+  stt   - transformers WhisperForConditionalGeneration pipeline path
           (fp16, greedy), metric wall + RTF vs the pinned input.
-  omni  — vendor chat API with speech-out (MiniCPM-o class:
-          trust_remote_code, sdpa, fp16 — the card-official non-FA2
+  omni  - vendor chat API with speech-out (MiniCPM-o class:
+          trust_remote_code, sdpa, fp16 - the card-official non-FA2
           path; runs in the minicpmo_vendor venv, pins in
           backends.yml). Metric: wall prompt→wav.
 """
@@ -58,13 +58,13 @@ def run_stt(row: dict, n: int, repo: Path, media_dir: Path) -> dict:
         wall = time.perf_counter() - t1
         # HARD GATE (anti-silent-failure, generalized 2026-08-17 from
         # the omni-voice cell's no-wav gate): an empty transcription is
-        # a FAILED request — banking its wall would record a no-work
+        # a FAILED request - banking its wall would record a no-work
         # timing as an STT number. Every vendor cell must verify its
         # claimed output (text/wav/png) is non-empty before recording.
         if not text.strip():
             raise SystemExit(
                 "vendor_cell: STT request produced an EMPTY "
-                "transcription — refusing to record its wall as an "
+                "transcription \u2014 refusing to record its wall as an "
                 "STT number")
         return {"wall_s": wall, "rtf": wall / row["audio_duration_s"],
                 "text": text.strip()[:200]}
@@ -109,17 +109,17 @@ def run_omni_voice(row: dict, n: int, repo: Path,
     cold_start = time.perf_counter() - t0
 
     # Reference voice: on this checkpoint lineage the vendor speech leg
-    # REQUIRES a reference wav — token2wav crashes on prompt_wav=None
+    # REQUIRES a reference wav - token2wav crashes on prompt_wav=None
     # even on the "default voice" warning path (2026-08-08 bench cell
     # log: TypeError in stepaudio2 token2wav._prepare_prompt on every
     # request; model.chat swallowed it and returned text-only, so the
-    # recorded walls measured NO speech synthesis — the invalidated
+    # recorded walls measured NO speech synthesis - the invalidated
     # vendor number). The canonical snapshot asset is the vendor's
     # best-weapon config, recorded in pins.
     ref_wav = Path(src) / "assets" / "HT_ref_audio.wav"
     if not ref_wav.is_file():
         raise SystemExit(
-            f"vendor_cell: reference wav missing at {ref_wav} — the "
+            f"vendor_cell: reference wav missing at {ref_wav} \u2014 the "
             f"vendor speech leg cannot synthesize without it")
     sys_msg = model.get_sys_prompt(
         ref_audio=str(ref_wav), mode="audio_assistant", language="en")
@@ -138,14 +138,14 @@ def run_omni_voice(row: dict, n: int, repo: Path,
             output_audio_path=str(out_wav),
         )
         wall = time.perf_counter() - t1
-        # HARD GATE — a generate_audio=True request that produced no wav
+        # HARD GATE - a generate_audio=True request that produced no wav
         # is a FAILED request; recording its wall would bank a
         # no-speech timing as a speech number (the 2026-08-08 silent
         # failure). Fail the whole cell loudly instead.
         if not out_wav.exists():
             raise SystemExit(
                 f"vendor_cell: request r{idx} produced no wav at "
-                f"{out_wav} — refusing to record a speech wall for a "
+                f"{out_wav} \u2014 refusing to record a speech wall for a "
                 f"run that synthesized no speech")
         return {"wall_s": wall,
                 "sha256": hashlib.sha256(
@@ -186,7 +186,7 @@ def main() -> int:
     else:
         raise SystemExit(
             f"vendor_cell: metric_class '{row['metric_class']}' not "
-            f"implemented yet — its venv+branch lands with its row")
+            f"implemented yet \u2014 its venv+branch lands with its row")
     print(json.dumps(out))
     return 0
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Every key a red gate cell lacks, in ONE run — a diagnosis, never a result (supervisor, 2026-10-24 05:42).
+"""Every key a red gate cell lacks, in ONE run - a diagnosis, never a result (supervisor, 2026-10-24 05:42).
 
 A certified-only cell stops at its FIRST missing key, so each gate named one key and hid the next behind it: three gates
 in a row each found one more census defect (the MoE combine, the codec norm, the complex sum), and every defect cost a
@@ -36,7 +36,7 @@ def the_row(rows: Path, model: str, mode: str) -> dict:
     """The cell's LAST row in the gate's matrix (a replay appends): refused by name when there is none."""
     files = sorted(rows.glob("rows_card*.jsonl")) if rows.is_dir() else [rows]
     if not files:
-        raise SystemExit(f"--rows {rows}: no rows_card*.jsonl — not a gate matrix")
+        raise SystemExit(f"--rows {rows}: no rows_card*.jsonl \u2014 not a gate matrix")
     found = []
     for f in files:
         for line in f.read_text().splitlines():

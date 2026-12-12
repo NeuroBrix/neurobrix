@@ -10,7 +10,7 @@ renamed to the model's own name.
 A dated record (a campaign's `result.json`, a catalogue pass's `meet.json`, a regression row, a
 compiled index of last proofs) is never rewritten: it says what was true on the day it was
 written, under the name the container had then. A tool that JOINS such a record to today's
-container reads the record's name through `current_name` — one table, here, instead of one alias
+container reads the record's name through `current_name` - one table, here, instead of one alias
 per tool. Each line is the owner's decision, dated; nothing is inferred from a name's shape.
 """
 from __future__ import annotations

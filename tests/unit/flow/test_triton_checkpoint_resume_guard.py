@@ -1,4 +1,4 @@
-"""The triton flow's checkpoint-resume guard must resolve `os` — every warm
+"""The triton flow's checkpoint-resume guard must resolve `os` - every warm
 triton diffusion request crashed with NameError at that line (found by the
 serve-warm battery cells image-triton / video-triton, 2026-09-05)."""
 import os

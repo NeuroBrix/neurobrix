@@ -39,7 +39,7 @@ def test_the_open_class_is_drawn_and_priced_at_its_floor(profile):
 
 def test_the_price_door_prices_the_key_drawn_not_the_key_filed(profile, monkeypatch):
     # the re-proof under the published Metal wheels (the Mac's RUN 73, 2026-11-07): the door before any draw priced the
-    # open class at its label — 2.2 TB of an 18 GB Mac — and refused it, though the key drawn is its floor
+    # open class at its label - 2.2 TB of an 18 GB Mac - and refused it, though the key drawn is its floor
     seen = []
 
     class Stop(Exception):

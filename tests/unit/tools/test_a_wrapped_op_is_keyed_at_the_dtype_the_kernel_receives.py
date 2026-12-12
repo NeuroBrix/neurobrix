@@ -1,9 +1,9 @@
 """An op the dtype engine wraps is keyed at the operands the KERNEL receives: an AMP fp32 op's half operands are cast
-to fp32 before the wrapper (`runtime_widths`' casts), for every keyed kind — the census read them for the norms only,
+to fp32 before the wrapper (`runtime_widths`' casts), for every keyed kind - the census read them for the norms only,
 and canary-qwen-2.5b's perception softmax was keyed (3072, 512, bf16, bf16) on Apple where the run hands it fp32:
 KeyNotCertified on the Mac's certified-only matrix (2026-10-23 13:56).
 
-What this test would do if the code were wrong: the softmax keyed at its stored bf16 — red at the dtype assertion.
+What this test would do if the code were wrong: the softmax keyed at its stored bf16 - red at the dtype assertion.
 Derived on the Mac's own profile (default-9f169c79), from the shared container, without executing anything."""
 from __future__ import annotations
 

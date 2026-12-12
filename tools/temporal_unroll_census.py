@@ -12,7 +12,7 @@ a neighbouring slot rather than failing honestly.
 
 Measured on `Wan2.1-VACE-1.3B-diffusers/vae_encoder` (2026-09-12): 1448 ops at
 T=9, 2271 at T=17, 3305 at T=25, and every module group exactly linear in the
-chunk count k = (T-1)//4+1 — 3 chunks to 5 moves the four groups 8 -> 14,
+chunk count k = (T-1)//4+1 - 3 chunks to 5 moves the four groups 8 -> 14,
 21 -> 35, 6 -> 10, 3 -> 5, fitting 3k-1, 7k, 2k, k.
 
 TWO KINDS OF LINE, AND THEY DO NOT READ THE SAME
@@ -192,20 +192,20 @@ def main() -> int:
 
     suspect = [r for r in rows if r.get("share_explained", 0) >= args.threshold
                and r.get("k_trace", 0) >= 2]
-    print(f"Temporal-unroll census — {len(rows)} component(s) declaring a temporal "
+    print(f"Temporal-unroll census \u2014 {len(rows)} component(s) declaring a temporal "
           f"axis, under {root}\n")
     print(f"{'component':52s} {'kind':9s} {'T':>4s} {'k_tr':>5s} {'k_run':>6s} "
           f"{'ops':>6s} {'share':>6s}  verdict")
     print("-" * 118)
     for r in sorted(rows, key=lambda r: (-r.get("share_explained", 0), r["component"])):
         if "error" in r:
-            print(f"{r['component']:52s} UNREADABLE — {r['error'][:40]}")
+            print(f"{r['component']:52s} UNREADABLE \u2014 {r['error'][:40]}")
             continue
         unrolled = r["share_explained"] >= args.threshold and r["k_trace"] >= 2
         live = (unrolled and r["k_runtime"] is not None
                 and r["k_runtime"] != r["k_trace"])
         verdict = ("unrolled, LIVE" if live else
-                   "unrolled, theoretical" if unrolled else "—")
+                   "unrolled, theoretical" if unrolled else "\u2014")
         print(f"{r['component']:52s} {r['kind']:9s} {r['built_extent']:>4} "
               f"{r['k_trace']:>5} {str(r['k_runtime']):>6} {r['ops']:>6} "
               f"{r['share_explained']:>6.2f}  {verdict}")

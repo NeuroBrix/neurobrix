@@ -115,7 +115,7 @@ def tree_of(repo: Path, sha: str, scratch: Path = SCRATCH) -> Path:
     (tmp / ".complete").write_text(sha + "\n")
     # two scopes (one per class) extract the same tree at once (gate final, 2026-10-27: the 16g scope died on
     # "Directory not empty" after removing the tree the 32g one had just completed): a COMPLETE tree is never
-    # removed — whoever finishes second keeps the first one's and discards its own; only an incomplete leftover goes
+    # removed - whoever finishes second keeps the first one's and discards its own; only an incomplete leftover goes
     if (d / ".complete").is_file():
         shutil.rmtree(tmp, ignore_errors=True)
         return d
@@ -130,7 +130,7 @@ def tree_of(repo: Path, sha: str, scratch: Path = SCRATCH) -> Path:
 
 
 def change_pairs(repo: Path, base=None, head=None, rng=None, commits=None) -> list:
-    """[(old sha, new sha)] — one pair per constituent: `--base B --head H`, `--range A..B`, or `--commits`
+    """[(old sha, new sha)] - one pair per constituent: `--base B --head H`, `--range A..B`, or `--commits`
     (each `sha` against its first parent, or `A..B`)."""
     out = []
     if base or head:
@@ -156,12 +156,12 @@ def change_pairs(repo: Path, base=None, head=None, rng=None, commits=None) -> li
 
 
 # =============================================================================================================
-# the probe (tools/gate_scope_probe.py) — the tree's own code, run on this rack's profile, no card
+# the probe (tools/gate_scope_probe.py) - the tree's own code, run on this rack's profile, no card
 # =============================================================================================================
 
 class _ProbeServers:
     """Probe processes that import the engine once (`gate_scope_probe.py --serve`) and fork a child per request, kept
-    per (tree, class, rack) and handed to one caller at a time — the judges run side by side, each takes an idle server
+    per (tree, class, rack) and handed to one caller at a time - the judges run side by side, each takes an idle server
     or starts one. A server that dies or answers nothing is refused by name with what it printed."""
     _idle: dict = {}
     _lock = threading.Lock()
@@ -220,7 +220,7 @@ def probe(tree: Path, hw, jobs: list, cfg: dict, rack: bool = True) -> dict:
     if "error" in out and len(out) == 1:
         raise SystemExit(f"REFUSED: the probe refused in {tree.name}: {out['error']}")
     cf.parent.mkdir(parents=True, exist_ok=True)
-    tmp = cf.with_suffix(f".{os.getpid()}.part")         # judged in processes: two may write one key — atomically
+    tmp = cf.with_suffix(f".{os.getpid()}.part")         # judged in processes: two may write one key - atomically
     tmp.write_text(json.dumps(out))
     os.replace(tmp, cf)
     return out
@@ -344,7 +344,7 @@ class Tree:
                         if r is None and sn and isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Load) \
                                 and isinstance(n.value, ast.Name) and n.value.id == sn and (own, n.attr) in asl:
                             r = ast.Constant(asl[(own, n.attr)])
-                        # getattr(self, "a"[, d]): the slot's literal — with a default, only when it is that literal
+                        # getattr(self, "a"[, d]): the slot's literal - with a default, only when it is that literal
                         # too (an instance the attribute was never stored on answers d)
                         if r is None and sn and isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and \
                                 n.func.id == "getattr" and not n.keywords and len(n.args) in (2, 3) and \
@@ -361,7 +361,7 @@ class Tree:
             R = C.Reach(self.index, self.units, fold_for)
             R.run([self.cfg["entry"]])
             # the attribute slots this mode's own reach makes constant (every store of `self.a` it reaches writes
-            # the same literal — an argv value handed down to a constructor, say): folded in, reach re-run, while
+            # the same literal - an argv value handed down to a constructor, say): folded in, reach re-run, while
             # it shrinks. Sound at every round: the slots come from the stores of a reach that over-approximates
             # the mode's execution, so the reach they fold over-approximates it too; the smallest one is kept.
             for _ in range(len(self.units)):
@@ -439,7 +439,7 @@ def ns_subst(names, vals, domain):
 
 def env_unset_subst(index, units, names):
     """`<os>.environ.get("N"[, d])`, `os.getenv("N"[, d])` -> d (None) for a variable the gate never sets and
-    no code of the tree sets — a cell's process reads it unset."""
+    no code of the tree sets - a cell's process reads it unset."""
     names = set(names)
     for uid, node in units.items():
         for n in ast.walk(node):
@@ -476,7 +476,7 @@ MUTATORS = {"append", "extend", "insert", "remove", "pop", "popitem", "clear", "
 
 
 def global_writers(tree: Tree) -> dict:
-    """{(module, global name): {writer uid: {store lines}}} — a `global` store, an attribute/subscript store or a
+    """{(module, global name): {writer uid: {store lines}}} - a `global` store, an attribute/subscript store or a
     mutating method call on it, setattr on it; a module's own residue (its initializer) is not a writer."""
     P = tree.program()
     out = {}
@@ -484,7 +484,7 @@ def global_writers(tree: Tree) -> dict:
         mod = uid.split(":")[0]
         try:
             fn = P.canon(uid)
-        except Exception:                     # noqa: BLE001 — a unit the index cannot canonicalize writes nothing known
+        except Exception:                     # noqa: BLE001 - a unit the index cannot canonicalize writes nothing known
             continue
         decl = set()
         for n in ast.walk(fn):
@@ -683,7 +683,7 @@ class Cells:
         self.cells, self.rows, self.request = {}, {}, {}
         # THE CLASSES THIS GATE HOLDS: a class whose rows directory the gate has. A gate of one class
         # (the validation regime, 2026-10-13: the card's real VRAM, the other class only where the plan
-        # differs) says nothing about the other class's cells — it never judged them — so no cell of
+        # differs) says nothing about the other class's cells - it never judged them - so no cell of
         # that class is "without a gate row" here. Before, a 32 GB-only base made the tool mark every
         # model "no gate row" on its 16 GB cell and replay the whole catalogue in both classes
         # (batch C, 2026-10-14 07:59: 0 changed units, 0 reached, 98 + 98 cells queued).
@@ -745,7 +745,7 @@ class Cells:
             # a string an op's argument record holds, as written (the values a parameter fed from a record takes)
             for x in r["strings"]:
                 self.holders.setdefault(("str", x), set()).add(m)
-            # a dtype the graph holds anywhere — an argument's or a tensor's (the values of a dtype a value probe
+            # a dtype the graph holds anywhere - an argument's or a tensor's (the values of a dtype a value probe
             # builds a tensor in)
             for x in set(r["explicit_dtypes"]) | set(r["tensor_dtypes"]):
                 self.holders.setdefault(("dtype", x), set()).add(m)
@@ -777,7 +777,7 @@ def _header(s) -> str:
 
 
 def stmt_diff(a: list, b: list, path=()) -> list:
-    """[(kind, [old stmts], [new stmts], path)] — kind ins|del|rep; `path` the (statement, branch) chain of the
+    """[(kind, [old stmts], [new stmts], path)] - kind ins|del|rep; `path` the (statement, branch) chain of the
     compound statements above (both sides share it). Compound statements with equal headers are descended."""
     da, db = [C.dump(s) for s in a], [C.dump(s) for s in b]
     out = []
@@ -812,8 +812,8 @@ def _leaves(body) -> bool:
 
 def region_guard(fn, target_ids: set, extra_test=None):
     """The condition under which execution reaches the first statement of a region of `fn` (identified by
-    node ids), as a list of terms over the function's parameters — the enclosing tests (negated in an else),
-    the negated tests of earlier `if T:` siblings whose body always leaves — plus the simple assignments that
+    node ids), as a list of terms over the function's parameters - the enclosing tests (negated in an else),
+    the negated tests of earlier `if T:` siblings whose body always leaves - plus the simple assignments that
     precede it on the path (they bind names the terms read). None when the region is inside a loop, a `with`
     or a `try` (the path is not a condition of the parameters)."""
     res = []
@@ -859,7 +859,7 @@ def region_guard(fn, target_ids: set, extra_test=None):
 
 def guard_source(fn, cond: list, pre: list, name: str) -> str:
     """A probe function with `fn`'s parameters returning whether the path `cond` holds (short-circuit, as the
-    code evaluates it); a binding the path needs but the prefix cannot give raises — a hit, conservatively."""
+    code evaluates it); a binding the path needs but the prefix cannot give raises - a hit, conservatively."""
     g = ast.FunctionDef(name=name, args=copy.deepcopy(fn.args), body=[], decorator_list=[], returns=None,
                         type_comment=None, type_params=[])
     for s in pre:
@@ -952,7 +952,7 @@ class Judge:
 
     def neutral_global(self, g) -> tuple:
         """(True, "") when every reached reader of global g, in both trees, other than its writers, is a gate
-        constant equal in both trees — its value cannot reach a cell — else (False, the readers that can)."""
+        constant equal in both trees - its value cannot reach a cell - else (False, the readers that can)."""
         bad = []
         for t in (self.old, self.new):
             ws = set(self.writers(t).get(g, {}))
@@ -1106,7 +1106,7 @@ class Judge:
         if "error" in ra or "error" in rb:
             return None
         # the domain must execute every changed region, in the tree that holds it
-        # (an inserted or deleted early exit — `if T: ... return` — its body too: a domain that never makes T
+        # (an inserted or deleted early exit - `if T: ... return` - its body too: a domain that never makes T
         # true proves nothing about the inputs that do)
         for kind, xa, xb, path in stmt_diff(ta.body, tb.body):
             for xs, r in ((xa, ra), (xb, rb)):
@@ -1169,7 +1169,7 @@ class Judge:
                 m = ast.Module([f], [])
                 ast.fix_missing_locations(m)
                 # what the probe reads must be bound: by itself, or at the top of the module it runs in (the
-                # tree's own) — any other name decides nothing
+                # tree's own) - any other name decides nothing
                 mi = (self.old if side == "old" else self.new).program().index.mods.get(mod)
                 top = set(mi.defs) | set(mi.imports) | set(mi.globals_) if mi else set()
                 g = ast.FunctionDef(name="__g", args=copy.deepcopy(fn.args), body=[copy.deepcopy(x) for x in pre
@@ -1220,7 +1220,7 @@ class Judge:
         """Both trees' function from its first differing top-level statement to its end, run with EVERY parameter
         opaque (any use but an attribute read or a hand-over to the declared rack reader raises, isinstance and
         hasattr included), after the common prefix: a path that reaches the suffix carries the same state into it
-        in both trees; the prefix runs as such, its early exits (`if T: ... return/raise`, no else) left out — the parameters
+        in both trees; the prefix runs as such, its early exits (`if T: ... return/raise`, no else) left out - the parameters
         being unknown, T is too. Equal non-raising results mean the change answers the same on this rack for every argument;
         anything else (a raise, an opaque result, a prefix that binds a name) decides nothing."""
         if not isinstance(a, ast.FunctionDef) or not isinstance(b, ast.FunctionDef):
@@ -1261,7 +1261,7 @@ class Judge:
 
     def callers_probed(self, uid):
         """A changed unit every call of which, in both trees, lies inside code a probe of its (changed) caller
-        EXECUTED — in the caller's own tree, this unit included — or inside a planner unit (judged by the plan
+        EXECUTED - in the caller's own tree, this unit included - or inside a planner unit (judged by the plan
         each of its cells receives): its change reaches a cell only through those verdicts, which already hold it.
         None when one use is anything else (a reference, an entry, a call outside a probed region)."""
         planner = tuple(self.cfg["planner"]["packages"])
@@ -1291,7 +1291,7 @@ class Judge:
 
     # -- region probe: a replaced assignment or block over an external domain ------------------------------------
     def region_probe(self, uid, a, b, diffs, modes):
-        """Each replaced region — one `x = E` by `x = E'`, or a block of statements by another — run in its own
+        """Each replaced region - one `x = E` by `x = E'`, or a block of statements by another - run in its own
         tree over the external domain (gate_scope.yml `external_domains`) of every function local it reads, the
         instance opaque, under the region's path condition. A single assignment answers its value; a block answers
         the values, after it, of the names it stores that the function holds outside it. A point where either tree
@@ -1533,8 +1533,8 @@ class Judge:
         return {"lit": r.get("value")}
 
     def guarded_models(self, uid, ops, guard) -> tuple:
-        """The models whose signatures of `ops` reach the changed region: the guard (source, entry) — a function
-        of `uid`'s parameters — evaluated per signature, in both trees; a raise is a hit."""
+        """The models whose signatures of `ops` reach the changed region: the guard (source, entry) - a function
+        of `uid`'s parameters - evaluated per signature, in both trees; a raise is a hit."""
         guard_src, entry = guard
         node = self.new.units.get(uid) or self.old.units.get(uid)
         plist = [x.arg for x in node.args.posonlyargs + node.args.args]
@@ -1636,7 +1636,7 @@ class Judge:
 
     def walk(self, uid, pair, diffs, modes, why="") -> dict:
         """From the unit up its callers (both trees) to what dispatches it: an op map's entry (whose
-        signatures the region's guard, carried along each call, is evaluated over — and whose own callers are
+        signatures the region's guard, carried along each call, is evaluated over - and whose own callers are
         walked on, an op wrapper being callable by another) or a call under a literal op/flow test."""
         g0 = self.unit_guard(uid, pair, diffs)
         guard0 = (g0, "__g") if g0 is not None else None
@@ -1681,7 +1681,7 @@ class Judge:
                      + " with no op, flow or op-map anchor on the path", self.cells.every(self.cls, modes),
                      fallback=True, walked=len(seen))
         # each anchor selects in the modes whose process reaches the dispatch: the op map's builder (or table)
-        # for an op-map entry, the caller for a literal test — never wider than the unit's own reach
+        # for an op-map entry, the caller for a literal test - never wider than the unit's own reach
         disp = set().union(*[self.modes(om["builder"] if "builder" in om else om["table"].split(":")[0] + ":<module>")
                              for om in self.cfg["op_maps"]]) or modes
         cells, desc = set(), []
@@ -1736,7 +1736,7 @@ def explain_plan(tree: Tree, hw: str, argv: list, cfg: dict) -> dict:
         lines = [x for x in (p.stderr or p.stdout).strip().splitlines() if x.strip()]
         out = {"error": f"rc={p.returncode}: " + (lines[-1][:300] if lines else "")}
     cf.parent.mkdir(parents=True, exist_ok=True)
-    tmp = cf.with_suffix(f".{os.getpid()}.part")         # judged in processes: two may write one key — atomically
+    tmp = cf.with_suffix(f".{os.getpid()}.part")         # judged in processes: two may write one key - atomically
     tmp.write_text(json.dumps(out))
     os.replace(tmp, cf)
     return out
@@ -1765,7 +1765,7 @@ def plan_view(plan: dict, cfg: dict) -> dict:
 
 
 def plan_differential(old: Tree, new: Tree, cells: Cells, cls: str, todo: set, cfg: dict) -> dict:
-    """{(model, mode): why} — the cells whose plan differs between the trees (a planner that fails in one tree
+    """{(model, mode): why} - the cells whose plan differs between the trees (a planner that fails in one tree
     and not the other differs)."""
     hw = cfg["classes"][cls]
     jobs = [(t, c) for c in sorted(todo) for t in (old, new)]
@@ -1869,7 +1869,7 @@ def class_constants(tree: Tree, uids: set, hw: str) -> dict:
     tree.reset_program()
     cand = call_candidates(tree, uids) | {u for u in uids if u in tree.units}
     # the global writers are read with no constant bound (K empty, just above): one figure per tree, whatever the
-    # class — computed once (it canonicalizes every unit of the tree: 4 x 12 min of the HAT lot's 50 min scope)
+    # class - computed once (it canonicalizes every unit of the tree: 4 x 12 min of the HAT lot's 50 min scope)
     gw = tree.__dict__.get("_global_writers_unbound")
     if gw is None:
         gw = tree._global_writers_unbound = global_writers(tree)
@@ -1883,7 +1883,7 @@ _JUDGE = None
 
 
 def _judge_child() -> None:
-    """A forked judging process: the probe servers it inherited belong to the parent — it starts its own."""
+    """A forked judging process: the probe servers it inherited belong to the parent - it starts its own."""
     _ProbeServers._idle = {}
     _ProbeServers._lock = threading.Lock()
 
@@ -1916,7 +1916,7 @@ def compute(pairs: list, gate_dir: Path, cfg: dict, prunes=(), log=print) -> dic
     report["gated_classes"] = sorted(cells.gated)
     for cls in cfg["classes"]:
         if cls not in cells.gated:
-            log(f"class {cls}: the gate {cells.dir} holds no rows for it — not gated here, no cell of it is queued")
+            log(f"class {cls}: the gate {cells.dir} holds no rows for it \u2014 not gated here, no cell of it is queued")
     for m, why in sorted(cells.rebuilt.items()):
         log(f"container changed since the gate ran: {m} ({why}): every cell of it")
         for cls in sorted(cells.gated):
@@ -1955,7 +1955,7 @@ def compute(pairs: list, gate_dir: Path, cfg: dict, prunes=(), log=print) -> dic
         for cls, hw in cfg["classes"].items():
             if cls not in cells.gated:
                 # no row of this class in the gate, no cell of it queued (said above): judging its units decides
-                # nothing — gate ebm's scope spent over an hour on 16g units for a 32g-only gate (2026-10-27)
+                # nothing - gate ebm's scope spent over an hour on 16g units for a 32g-only gate (2026-10-27)
                 continue
             ks = {t.sha: class_constants(t, reached | set(data_u), hw) for t in (old, new)}
             J = Judge(old, new, cells, cls, changed_ids, cfg)
@@ -1973,7 +1973,7 @@ def compute(pairs: list, gate_dir: Path, cfg: dict, prunes=(), log=print) -> dic
                     continue
                 todo.append((kind, uid))
             # each changed unit is judged on its own (its probes are processes of their own): judged side by side,
-            # the verdicts read in the units' order — one at a time, a lot that changed 140 wrapper launches held
+            # the verdicts read in the units' order - one at a time, a lot that changed 140 wrapper launches held
             # the four cards idle for 40 min and more while its scope probed them one by one (c1restlot, 2026-10-23)
             # progress written as it goes (red line of work 2): every 10 min at most, the units judged so far
             import threading as _th
@@ -1987,7 +1987,7 @@ def compute(pairs: list, gate_dir: Path, cfg: dict, prunes=(), log=print) -> dic
                         log(f"  {cls}: {done[0]}/{n} unit(s) judged ({round(time.time() - t0)} s)")
             # in PROCESSES, forked once the trees are analysed (each child inherits the analysis; the judging is pure
             # Python, so threads held ONE core: gate_scope.py at 101 % of 80 for 13-22 min a scope, the supervisor
-            # 2026-10-26 23:40). What a judgment writes on the judge — the code its probes executed, the plan cells —
+            # 2026-10-26 23:40). What a judgment writes on the judge - the code its probes executed, the plan cells -
             # comes back with its verdict and is merged here, in the units' order.
             global _JUDGE
             _JUDGE = J
@@ -2044,10 +2044,10 @@ def compute(pairs: list, gate_dir: Path, cfg: dict, prunes=(), log=print) -> dic
 
 def _only_gated(sel: dict, cells, log=print) -> dict:
     """A class the gate holds no rows for is not gated here: whatever the diff reaches in it is dropped
-    from the queues, said once per class — the one-class gate of the validation regime (2026-10-13)."""
+    from the queues, said once per class - the one-class gate of the validation regime (2026-10-13)."""
     for cls in list(sel):
         if cls not in cells.gated and sel[cls]:
-            log(f"class {cls}: {len(sel[cls])} reached cell(s) dropped — the gate {cells.dir} holds no rows for "
+            log(f"class {cls}: {len(sel[cls])} reached cell(s) dropped \u2014 the gate {cells.dir} holds no rows for "
                 f"{cls}, it is not gated here")
             sel[cls] = {}
     return sel
@@ -2095,7 +2095,7 @@ def main(argv=None) -> int:
     ap.add_argument("--gate-dir", required=True, help="the gate the unreached cells are carried from")
     ap.add_argument("--out", required=True)
     ap.add_argument("--prune", action="append", default=[],
-                    help="cls:model:mode:reason — a manual prune, its reason written in scope.json and carried.tsv")
+                    help="cls:model:mode:reason \u2014 a manual prune, its reason written in scope.json and carried.tsv")
     ap.add_argument("--config", default=str(CFG_PATH))
     a = ap.parse_args(argv)
     if os.environ.get("CUDA_VISIBLE_DEVICES", "") != "":

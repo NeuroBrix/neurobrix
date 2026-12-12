@@ -1,10 +1,10 @@
 """The triton engine's expert store: what the engine decides about the library's expert slots.
 
-Mode 2 (NBXTensor, zero torch — R33). The compiled engine has its own (`pytorch/core/runtime/graph/expert_store.py`); the two
+Mode 2 (NBXTensor, zero torch - R33). The compiled engine has its own (`pytorch/core/runtime/graph/expert_store.py`); the two
 share the residency POLICY (`core/runtime/expert_residency.py`, no tensor library) and no compute code.
 
-The slots themselves — the device arena, its views, the host-to-card copies and their stream, the card's own slot map
-and its clock, the kernels' launches — are nbxtensor's (`nbxtensor.memory.expert_slots.ExpertSlotStore`; the blocks
+The slots themselves - the device arena, its views, the host-to-card copies and their stream, the card's own slot map
+and its clock, the kernels' launches - are nbxtensor's (`nbxtensor.memory.expert_slots.ExpertSlotStore`; the blocks
 another card holds whole: `HeldExperts`). The engine keeps what is a decision: WHICH expert sits in WHICH slot (the
 residency handed to the store), how many slots and on which card (Prism's plan, `triton/strategies/expert_store.py`),
 whether the next layer's predicted experts are copied ahead (`on_enqueued`, opt-in), and the recording of the

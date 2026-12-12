@@ -46,7 +46,7 @@ def test_a_difference_past_the_old_prefix_changes_the_hash(monkeypatch):
 
 def test_both_fingerprint_paths_take_their_span_from_the_one_door():
     """The door above was written (2026-09-21) and its cells were green, but both engines still read the cap
-    themselves with an 8 192-byte default — the ATen sequential loop (graph_executor) and the Triton sequence — so the
+    themselves with an 8 192-byte default - the ATen sequential loop (graph_executor) and the Triton sequence - so the
     instrument kept hashing the prefix the owner had voided, and this file tested a function nothing called (the
     engine-slim scan found it dead, 2026-10-29). No engine file but the door reads the cap; the two paths call it."""
     from pathlib import Path

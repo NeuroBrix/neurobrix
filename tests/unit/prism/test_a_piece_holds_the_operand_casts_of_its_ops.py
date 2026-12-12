@@ -1,6 +1,6 @@
 """An op whose precision wrapper casts an operand to its compute width holds the copy while it runs
 (`runtime_widths.ExecutedWidths.casts`): the profiler prices it for a component held whole, and the layer partition's op
-curves price it too — at the partitioner's own symbols, so a sliced stretch's pass prices its slice's copy.
+curves price it too - at the partitioner's own symbols, so a sliced stretch's pass prices its slice's copy.
 
 Sana_1600M_4Kpx_BF16 native on the M4 Pro (the Mac's Metal gate, 2026-11-06): the VAE's sliced stretch upsample::2..
 conv::69 priced at 12.9 GB in 2 slices of 79 rows; the run died at conv::62 when the DtypeEngine cast its fp32 input to
@@ -8,7 +8,7 @@ the compute width (`dtype/engine.py` `_cast`: 4.00 GiB asked beside 15.02 GiB). 
 it kept the request's widths for the partitioner (`dict(widths)`).
 
 What this test does if the code were wrong: the cast left off the op's figure, or sized at the request where a pass runs
-a slice — red."""
+a slice - red."""
 from __future__ import annotations
 
 from neurobrix.pytorch.prism.layer_partition import LayerPartitioner

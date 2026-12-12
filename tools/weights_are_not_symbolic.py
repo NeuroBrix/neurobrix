@@ -12,7 +12,7 @@ mochi-1-preview was rebuilt with its spatial size bound at 30,54. At those value
 
     time(10) + width(54) == 64 == the attention head dim
 
-so the builder bound `param::pos_frequencies` axis 2 — the head dim — to `s1 + s3`. At the
+so the builder bound `param::pos_frequencies` axis 2 - the head dim - to `s1 + s3`. At the
 container's own default request that resolves to 14 + 106 = 120 against an activation of 64,
 and every run dies in denoise step 1:
 
@@ -22,7 +22,7 @@ The same container rebuilt at `26,30` (10 + 30 = 40, no collision) carries the l
 runs. Seven runs were spent finding that, because the two builds sat in different caches and
 nothing anywhere said one of them was malformed.
 
-Vacuous-gates register entry 91 named the collision guard's blind spot — it checks products and
+Vacuous-gates register entry 91 named the collision guard's blind spot - it checks products and
 affine forms and never sums. This is the detector that spot needed, and it is deliberately
 WIDER than sums: any non-literal dim on a parameter is the same mistake whatever its shape.
 
@@ -75,7 +75,7 @@ def offending_contractions(graph: dict):
     contraction multiplies against a WEIGHT's dim and that is not an int literal.
 
     The weight's extent is architectural, so the activation dim it is contracted with is the same
-    number by construction: a symbol there is the mirror of a symbol on the parameter itself —
+    number by construction: a symbol there is the mirror of a symbol on the parameter itself -
     a coincidence mistaken for a relationship. Measured 2026-09-27 on PixArt-XL-2-1024-MS: the
     timestep sinusoid's half-width 128 (Timesteps(num_channels=256), typed inside diffusers) was
     bound to the latent height (128 at the 1024 build); off the build aten.addmm::0 received
@@ -102,7 +102,7 @@ def scan(cache: Path):
     for g in sorted(cache.glob("*/components/*/graph.json")):
         try:
             d = json.loads(g.read_text())
-        except Exception:                      # noqa: BLE001 — an unreadable graph is not this tool's finding
+        except Exception:                      # noqa: BLE001 - an unreadable graph is not this tool's finding
             continue
         bad = offending_parameters(d)
         if bad:
@@ -111,12 +111,12 @@ def scan(cache: Path):
 
 
 def scan_contractions(cache: Path):
-    """{model: {component: [(op_uid, tensor_id, axis, expr), ...]}} — the contraction half."""
+    """{model: {component: [(op_uid, tensor_id, axis, expr), ...]}} - the contraction half."""
     found: dict = {}
     for g in sorted(cache.glob("*/components/*/graph.json")):
         try:
             d = json.loads(g.read_text())
-        except Exception:                      # noqa: BLE001 — an unreadable graph is not this tool's finding
+        except Exception:                      # noqa: BLE001 - an unreadable graph is not this tool's finding
             continue
         bad = offending_contractions(d)
         if bad:

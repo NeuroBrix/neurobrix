@@ -2,7 +2,7 @@
 
 `Tensor.__del__` read `self._owns_data` directly. With `__slots__` and no
 `__init__`, that attribute does not exist and the finalizer raises
-`AttributeError`. Python does not propagate an exception from `__del__` — it
+`AttributeError`. Python does not propagate an exception from `__del__` - it
 prints it as an unraisable exception and ABANDONS THE REST OF THE METHOD. The
 rest of the method is the `free_device` call, so on a tensor that did own device
 memory the buffer would never be returned to the allocator.
@@ -36,7 +36,7 @@ def test_del_on_a_tensor_that_never_ran_init_does_not_raise():
 def test_a_half_built_tensor_owns_nothing_so_nothing_is_leaked():
     """The reason returning early is correct and not a papered-over free.
 
-    `__init__` is pure assignment — it allocates no device memory — so a tensor
+    `__init__` is pure assignment - it allocates no device memory - so a tensor
     that did not finish it cannot own any. Ownership is recorded by `__init__`
     from the `owns_data` argument, never established inside the tensor itself.
     """

@@ -1,12 +1,12 @@
 """A turn that ends right after a tool-call opening marker, with no body, shows no marker in its answer.
 
 Seen 2026-11-11 on a served coding model, calls `auto`: after its last sentence the model wrote the dialect's opening
-marker and then ended the turn. The reader keeps a block that opened like a call and does not parse as content — the
-model's text is never dropped — and so released the bare marker as the end of the answer. A marker with nothing after
+marker and then ended the turn. The reader keeps a block that opened like a call and does not parse as content - the
+model's text is never dropped - and so released the bare marker as the end of the answer. A marker with nothing after
 it is protocol, not text: it is recorded in `turn.malformed` and not released. A block with ANY body that does not
 parse is still kept whole (test_a_malformed_block_is_kept_as_content_never_dropped).
 
-What this test would do if the code were wrong: the content ends with "<tool_call>" — RED (seen)."""
+What this test would do if the code were wrong: the content ends with "<tool_call>" - RED (seen)."""
 from __future__ import annotations
 
 import pytest

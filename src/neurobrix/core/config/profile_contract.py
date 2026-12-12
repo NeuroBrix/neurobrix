@@ -4,8 +4,8 @@ half and the policies of `vendors/policies.yml`) each engine branch READS such t
 or degrades a run on that device's platform. One table, each row naming the reader that holds it.
 
 A row's `absent` says what the reader does when the key is missing:
-  * "refused"     — the reader raises by name (ZERO FALLBACK): the card cannot run that branch;
-  * "uncertified" — the reader logs an uncertified profile and runs a degraded path (the Triton dead-tensor queue drains
+  * "refused"     - the reader raises by name (ZERO FALLBACK): the card cannot run that branch;
+  * "uncertified" - the reader logs an uncertified profile and runs a degraded path (the Triton dead-tensor queue drains
                     at every op; a compiled conv3d is priced with no workspace).
 Either way a card of that platform is not served as it should be, so every vendor file of the platform states the key.
 A row with `when` binds only a file whose `when` key is true (a compiled attention that writes its full scores).
@@ -91,7 +91,7 @@ REQUIRED: Tuple[ProfileRead, ...] = (
                 absent="refused", **_TRITON_ACCEL),
 )
 
-#: (key, reader, what its absence reads) — read with a default that leaves the run as it is: owed by no file.
+#: (key, reader, what its absence reads) - read with a default that leaves the run as it is: owed by no file.
 READ_WITH_A_DEFAULT: Tuple[Tuple[str, str, str], ...] = (
     ("memory.deferred_drain_pressure_reserve_bytes", "neurobrix/triton/prism/memory_budget.py:deferred_drain_policy_of",
      "0: the queue drains at its cliff only"),

@@ -5,7 +5,7 @@
 # cards 0 and 1 to their factory 1312 MHz while 2 and 3 sat at 1290 by
 # coincidence; the door (tools/rig_clock.py) refused every timed run until a
 # person typed the restore. This unit types it. The value is READ from
-# tools/rig_protocol.json — nothing here names a frequency.
+# tools/rig_protocol.json - nothing here names a frequency.
 #
 # Install (once, as root):
 #   cp tools/systemd/nbx-rig-clock.service /etc/systemd/system/

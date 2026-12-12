@@ -1,10 +1,10 @@
-"""Triton DPM-Solver++ — zero-torch mirror of
+"""Triton DPM-Solver++ - zero-torch mirror of
 pytorch/core/module/scheduler/diffusion/dpm_solver_pp.py.
 
 Same algorithm, byte-for-byte coefficient math, but: the noise schedule is numpy
 (CPU, init-time), every per-step coefficient (sigma_t, alpha_t, lambda, h, r0,
 exp/log) is a Python float, and the only tensor operands (sample, model_output)
-are Tensor — whose +,-,*,/ dispatch to triton kernels. No torch anywhere.
+are Tensor - whose +,-,*,/ dispatch to triton kernels. No torch anywhere.
 
 Coefficients are computed in fp64/float (numpy/math) exactly like diffusers'
 fp32 lambda/sigma path; the Tensor latent keeps its own dtype.
@@ -37,14 +37,14 @@ class TritonDPMSolverPPScheduler:
         self.use_flow_sigmas = bool(config.get("use_flow_sigmas", False))
         self.flow_shift = float(config.get("flow_shift", 1.0))
 
-        # CPU schedule (numpy, fp64) — computed once.
+        # CPU schedule (numpy, fp64) - computed once.
         betas = get_beta_schedule(self.beta_schedule, self.num_train_timesteps,
                                   self.beta_start, self.beta_end)
         self.alphas_cumprod = betas_to_alphas_cumprod(betas)  # [T] np.float64
 
         self.num_inference_steps = None
-        self._ts_np = None              # np.int64 [N] — internal indexing/argmin
-        self.timesteps = None           # list[Tensor [1]] — exposed to the loop/CFG
+        self._ts_np = None              # np.int64 [N] - internal indexing/argmin
+        self.timesteps = None           # list[Tensor [1]] - exposed to the loop/CFG
         self.sigmas = None              # np.float64 [N+1] (zero appended)
         self._step_index = None
         self.model_outputs = [None] * self.solver_order
@@ -70,8 +70,8 @@ class TritonDPMSolverPPScheduler:
             self.sigmas = alphas_cumprod_to_sigmas(self.alphas_cumprod[idx])
         # append zero sigma for the final step
         self.sigmas = np.concatenate([self.sigmas, np.zeros(1, dtype=np.float64)])
-        # Expose timesteps as 0/1-dim Tensor scalars (the triton pipeline —
-        # loop iterator, CFG, components — expects tensor-like timesteps, the way
+        # Expose timesteps as 0/1-dim Tensor scalars (the triton pipeline -
+        # loop iterator, CFG, components - expects tensor-like timesteps, the way
         # the PyTorch path got torch tensors). numpy stays internal (_ts_np).
         self.timesteps = [Tensor.from_numpy(np.array([int(t)], dtype=np.int64))
                           for t in self._ts_np]

@@ -78,7 +78,7 @@ class UniPCMultistepScheduler(MultistepStateMixin, DiffusionSchedulerBase):
         self.dynamic_thresholding_ratio = validated.get("dynamic_thresholding_ratio", 0.995)
         # final_sigmas_type: diffusers UniPC defaults to "zero" (NOT the shared
         # validator's "sigma_min", which is DPM++'s default). Read from the RAW
-        # config so the UniPC default is correct standalone — Wan2.1's config may
+        # config so the UniPC default is correct standalone - Wan2.1's config may
         # omit this key, and "zero" is what its build expects.
         self.final_sigmas_type = config.get("final_sigmas_type", "zero")
 
@@ -87,7 +87,7 @@ class UniPCMultistepScheduler(MultistepStateMixin, DiffusionSchedulerBase):
         self.flow_shift = validated.get("flow_shift", 1.0)
         # The flow-sigma formula changed upstream (diffusers PR #12109, first
         # released in 0.37.0); the container's DECLARED diffusers version selects
-        # it — read from the raw config (the validator strips `_` keys).
+        # it - read from the raw config (the validator strips `_` keys).
         self.flow_sigma_formula = (
             unipc_flow_sigma_formula(config.get("_diffusers_version"))
             if self.use_flow_sigmas else None)
@@ -648,7 +648,7 @@ def unipc_flow_sigma_formula(declared_version) -> str:
     the first sigma nudged by 1e-6 when it equals 1. At 4 steps, shift 3:
     timesteps 999/899/749/499 against 999/900/750/500. The version is the
     container's own declaration (scheduler_config.json `_diffusers_version`),
-    never a model name; a 0.37.0 development build is refused — the change
+    never a model name; a 0.37.0 development build is refused - the change
     landed during that cycle, so the declaration does not say which formula
     the config was written against.
     """

@@ -2,7 +2,7 @@
 
 The list of what remains (2026-11-03, 1.8): `mm` and `addmm` took the m8n8k4 unit whenever the operands had a
 representation and M filled the smallest tile (`launch_keys.matrix_unit_operands`), at the first profile tile that
-fit — a launch with no key, so the certification never compared the unit with the FMA kernel. Now the FMA launch
+fit - a launch with no key, so the certification never compared the unit with the FMA kernel. Now the FMA launch
 keeps its key on the unit too, the certifier times the unit's tiles beside the FMA configurations against the same
 oracle (`autotune_certify._unit_runs`), and the entry names the unit's tile only when it was measured faster
 (`autotune_certified.unit_choice`, `linalg_wrappers._gemm_route`). A batched product keeps its unit route (its dtypes
@@ -15,8 +15,8 @@ FMA kernel for such a launch is refused by name and the rule's tile runs (`autot
 gate no longer asks a unit tile to beat the FMA kernel; it still asks it to carry its tile and to re-read within the
 tolerance.
 
-What these tests would do if the code were wrong: the unit's early return left in `mm_launches` — the census keys
-nothing for M >= 64 (red at the first test); the route taken from the certificate instead of the rule — an entry
+What these tests would do if the code were wrong: the unit's early return left in `mm_launches` - the census keys
+nothing for M >= 64 (red at the first test); the route taken from the certificate instead of the rule - an entry
 naming the FMA kernel obeyed, or not refused by name, or a confirmation run sent to the FMA kernel (red at the route
 tests); a unit choice without its tile, or whose deviation exceeds the tolerance, accepted by the directory's gate
 (red at the validation tests). The device test certifies one fp16 key and reads the choice back.
@@ -122,7 +122,7 @@ def test_a_unit_gemm_key_is_certified_with_both_routes_measured(monkeypatch):
     from neurobrix.triton.kernels import autotune_certify as A
     from nbxtensor import DType as D
     from tests.unit._compute_kept import keep_compute
-    # the card's own profile, as the CLI binds it — for this test only: left bound, it changed the allocator tests
+    # the card's own profile, as the CLI binds it - for this test only: left bound, it changed the allocator tests
     # that follow in the directory (their pool read the card's profile, 16 red, 2026-11-04)
     keep_compute(monkeypatch)
     from nbxtensor import tuning
@@ -143,7 +143,7 @@ def test_a_unit_gemm_key_is_certified_with_both_routes_measured(monkeypatch):
 
 
 def test_the_certificate_is_read_once_per_key_and_class(monkeypatch):
-    """A GEMM asks its route at every launch; the directory is read once per (kernel, key, memory class) — read at every
+    """A GEMM asks its route at every launch; the directory is read once per (kernel, key, memory class) - read at every
     launch it cost 0.1 ms a GEMM on the host and slowed a non-replayed diffusion model (Sana 1600M, 2026-11-04: 9.1 s
     against 7.5 s). Red if every call reads the directory again, or if `reset` keeps a stale answer."""
     from nbxtensor.ops import autotune_certified as C

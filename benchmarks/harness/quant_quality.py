@@ -1,10 +1,10 @@
-"""Quantized-tier quality harness — row-verdict clause 2 instruments.
+"""Quantized-tier quality harness - row-verdict clause 2 instruments.
 
 Two measurements, quantized variant vs its full-precision sibling:
 
 1. PERPLEXITY on the pinned corpus (benchmarks/assets/
    wikitext2_raw_test.parquet, sha recorded in the report): the causal
-   LM is teacher-forced by PREFILL — one forward over each W-token
+   LM is teacher-forced by PREFILL - one forward over each W-token
    window yields logits at every position; CE(next token) accumulates
    over all windows. Both artifacts run the SAME windows on the SAME
    engine (triton).
@@ -20,7 +20,7 @@ Usage:
       --gpu 2 --hardware v100-32g --windows 8 --window-len 512 \
       --out validation_outputs/<dir>/quality.json
 
-The fp16 reference of a >32G model cannot ride one card — pass
+The fp16 reference of a >32G model cannot ride one card - pass
 --skip-reference-ppl and the report carries the documented reason;
 greedy shas for the reference then come from its own multi-GPU
 config (--reference-gpu '').
@@ -82,7 +82,7 @@ def measure_ppl(model_name: str, gpu: str, hardware: str,
     (`--set global.score_mode=1`: one prefill, lm_head over ALL
     positions, per-window NLL record through the text output).
 
-    Windows are FIXED TEXT slices of the pinned corpus — both
+    Windows are FIXED TEXT slices of the pinned corpus - both
     artifacts score the same text through the same tokenizer, so the
     row clause's RELATIVE delta is exact; absolute ppl includes the
     model's own prompt template, noted in the report."""
@@ -118,7 +118,7 @@ def measure_ppl(model_name: str, gpu: str, hardware: str,
     return {"ppl": math.exp(total_nll / total_tok), "tokens": total_tok,
             "windows": len(windows), "chars_per_window": window_len * 4,
             "corpus_sha256": corpus_sha,
-            "note": "fixed text windows incl. model prompt template — "
+            "note": "fixed text windows incl. model prompt template \u2014 "
                     "the row clause reads the RELATIVE int4/fp16 delta"}
 
 

@@ -1,4 +1,4 @@
-"""fusion_vertical — shared planner for matmul + unary-epilogue fusion.
+"""fusion_vertical - shared planner for matmul + unary-epilogue fusion.
 
 EXACT-gate pass (policy.py). ENGINE-NEUTRAL half (scoping doc D2):
 pure-dict analysis over the shared in-memory graph at the D1 hook
@@ -10,10 +10,10 @@ PER-ENGINE lowering: the triton engine fuses each verified group at
 compile time (TritonSequence Phase -0.28, after the swiglu/rope
 fusions) into `custom::mm_epilogue` / `custom::addmm_epilogue`, backed
 by the SAME `matmul_kernel` / `addmm_kernel` functions with an
-`EPILOGUE` tl.constexpr — one launch for the pair, byte-identical to
+`EPILOGUE` tl.constexpr - one launch for the pair, byte-identical to
 the unfused pair via per-stage rounding emulation plus shared-autotune
 config parity (both variants of one kernel function share one tuning
-cache entry; two separate kernels would not — R16 research 2026-08-10).
+cache entry; two separate kernels would not - R16 research 2026-08-10).
 The compiled engine deliberately ignores the annotation (D2-legit:
 cuBLAS launch cost does not dominate there); the sequential paths are
 oracles and never lower optimization annotations.
@@ -23,7 +23,7 @@ optim_fusion_vertical/deposit_probe): unary epilogues silu / gelu on
 mm / addmm anchors. Extended in #293 to relu / tanh / sigmoid
 (nbxtensor codes 4-6; V100 fp16 byte parity). The scouted "linear+bias -> addmm" quick win
 measured ~0 on the reference rows (bias'd linears build as aten::addmm
-already; aten::linear is absent from the zoo graphs) — the launches
+already; aten::linear is absent from the zoo graphs) - the launches
 live in the activation epilogues instead: Ming denoiser 51/step,
 Qwen3-VL vision tower 31, MiniCPM voice path 17 direct. Binary
 epilogues (residual add, mul) and the bmm anchor are the named next
@@ -32,7 +32,7 @@ increments.
 Safety rules (all enforced here, re-verified by the emitter on the
 live post-fusion op state):
   - single consumer at EVERY link of the chain;
-  - intermediate hops restricted to LAYOUT-ONLY metadata ops — dtype
+  - intermediate hops restricted to LAYOUT-ONLY metadata ops - dtype
     casts (`_to_copy`, `to`) are NOT transparent: gelu(cast(x)) !=
     cast(gelu(x));
   - no chain tensor may be a graph output (the anchor's output tensor
@@ -73,7 +73,7 @@ _MAX_HOPS = 6
 
 def graph_output(tid: str, graph_outputs, tensors) -> bool:
     """Output-ness is a UNION at the categorizers (gardien HIGH, 2026-08-10): `tensors[tid]["is_output"]` is live and
-    propagated on its own (detach elimination transfers it without touching output_tensor_ids) — the id list alone
+    propagated on its own (detach elimination transfers it without touching output_tensor_ids) - the id list alone
     lets a chain tensor the arena protects as a component output get silently redefined. Both engines read this one."""
     if tid in graph_outputs:
         return True
@@ -86,7 +86,7 @@ def _gelu_approximate(op: dict) -> str | None:
 
     FAIL-CLOSED (gardien 2026-08-10): when an `approximate` attribute
     is PRESENT but not parseable to "tanh"/"none", return None and the
-    planner SKIPS the group — a skipped fusion costs one launch, a
+    planner SKIPS the group - a skipped fusion costs one launch, a
     mis-parsed one ships wrong numerics under the EXACT gate. When no
     approximate attribute exists anywhere, the ATen default "none"
     applies (that is the op's semantic, not a parse failure).

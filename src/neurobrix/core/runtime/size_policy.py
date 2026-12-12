@@ -45,7 +45,7 @@ def _refuse(message: str) -> None:
 
 # The remedy, in the engine's own wording for a container whose data is incomplete (core/module/cache/factory.py):
 # the value is the container's, so the fix is the corrected container, never a value supplied here.
-REMEDY = (" — this container predates the declared size policy: install the corrected container "
+REMEDY = (" \u2014 this container predates the declared size policy: install the corrected container "
           "(neurobrix remove <model> && neurobrix import <org>/<model>)")
 
 
@@ -134,7 +134,7 @@ def _from_image(defaults, image_hw, asked_h, asked_w, where) -> Tuple[int, int]:
 
 def plan_size(defaults: Optional[Mapping[str, Any]], built_hw: Optional[Tuple[int, int]]) -> Optional[Tuple[int, int]]:
     """The size a daemon plans a "from_image" container at, before any image: what its policy resolves for the
-    container's own built aspect (`built_hw`, its built latent times the VAE scale) — the LIKELIEST request, not a
+    container's own built aspect (`built_hw`, its built latent times the VAE scale) - the LIKELIEST request, not a
     bound (a resolved size can hold more pixels: another aspect, the vendor's round-then-floor, an explicit size;
     project lead 23/11/2026). None for a container of another policy, or with no built size: its declared or built
     size stands as before."""

@@ -1,12 +1,12 @@
 """The engine never downloads into the Hugging Face hub cache. A model is downloaded once.
 
 A snapshot is downloaded ONCE, into the configured snapshots root, and every
-consumer reads it THERE — the build toolchain builds from it, vendor tools and
+consumer reads it THERE - the build toolchain builds from it, vendor tools and
 oracles load from it, the engine resolves its third-party fallbacks against it.
 A second copy under the hub cache is a duplicate of NAS-resident data on the one
 filesystem that cannot hold it.
 
-On 2026-09-17 that cache held 4.0 G across 25 entries — and EVERY model in it
+On 2026-09-17 that cache held 4.0 G across 25 entries - and EVERY model in it
 already had its snapshot on the NAS, verified by checksum, while the local disk
 had reached 0 MB the same day. Four writers put it there: a bare hub id in the
 audio output processor, a literal path with "otherwise try Hub" behind it in one
@@ -58,7 +58,7 @@ def test_no_engine_call_hands_the_hub_a_bare_id_or_downloads():
             if name in LOADERS and isinstance(first, ast.Constant) and isinstance(first.value, str)]
     downloads = [f"{p.relative_to(REPO)}:{ln} {name}" for p, cs in calls.items() for ln, name, _ in cs
                  if name in DOWNLOADERS]
-    assert not bare, ("a loader is handed a literal, which it resolves as a hub id into the hub cache — pass the "
+    assert not bare, ("a loader is handed a literal, which it resolves as a hub id into the hub cache \u2014 pass the "
                       "snapshot's path in the snapshots root (core.workspace.snapshot_path):\n  " + "\n  ".join(bare))
-    assert not downloads, ("the engine downloads from the hub — a snapshot is downloaded once, into the snapshots "
+    assert not downloads, ("the engine downloads from the hub \u2014 a snapshot is downloaded once, into the snapshots "
                            "root, outside the engine:\n  " + "\n  ".join(downloads))

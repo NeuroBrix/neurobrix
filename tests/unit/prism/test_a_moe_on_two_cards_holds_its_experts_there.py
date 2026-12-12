@@ -8,9 +8,9 @@ served session's KV cache was sized against the card's budget while the expert s
 (the cache took the store's floor); weight_sharding sized its split against the raw budget and stacked the head on a
 card already holding half the model (out of memory in its first prefill).
 
-What these tests would do if the code were wrong: the served plan comes back `zero3` with no expert held on a card —
-RED; the short run comes back `weight_sharding` with a card over its usable part — RED; a card without its runtime
-facts plans as if its whole pool were free — RED (no refusal)."""
+What these tests would do if the code were wrong: the served plan comes back `zero3` with no expert held on a card -
+RED; the short run comes back `weight_sharding` with a card over its usable part - RED; a card without its runtime
+facts plans as if its whole pool were free - RED (no refusal)."""
 import copy
 
 import pytest
@@ -75,7 +75,7 @@ def test_a_card_whose_runtime_facts_the_profile_lacks_is_refused_by_name(monkeyp
 def test_a_served_cache_takes_what_the_models_residency_leaves(monkeypatch):
     """Decided between the agents 2026-11-10 04:37: the served cache is sized after the model's residency, never
     before it. Sized first, the window (244 500 tokens) left the home card's blocks on the host: 0.9 s a token served,
-    0.33 s run. What this would do if the code were wrong: the home card's experts get a 72 MB cache — RED."""
+    0.33 s run. What this would do if the code were wrong: the home card's experts get a 72 MB cache - RED."""
     _machine(monkeypatch)
     p = _solve(InputConfig(batch_size=2, dtype="float16"), serve=True)
     model = p.components["model"]

@@ -1,11 +1,11 @@
 """On a unified device, Prism never places a component on the HOST to save
-memory — because host and device are the same bytes, so the offload frees
+memory - because host and device are the same bytes, so the offload frees
 nothing (the same finding as zero3-on-unified, cafaf799).
 
 Strategy 4 in `_place_component` is the last-resort CPU placement for a
 component whose activations fit no GPU even with zero3. On a discrete card it
 is legitimate: the component's weights and compute move to host RAM, off the
-device. On a UNIFIED device it saves nothing and it breaks two things — the
+device. On a UNIFIED device it saves nothing and it breaks two things - the
 NBX GPU-only kernels cannot run on a cpu-placed component (the census shadow
 failed on CogVideoX/PixArt's text_encoder for exactly this, 2026-09-21), and
 the plan is accepted under one memory model and executed under another. On
@@ -70,13 +70,13 @@ def test_no_host_offload_for_memory_on_a_unified_device():
         device_string, _ = result
         assert not str(device_string).startswith("cpu"), (
             f"Prism placed a component on the HOST ({device_string!r}) on a "
-            f"UNIFIED device to save memory — it frees nothing (host==device) "
+            f"UNIFIED device to save memory \u2014 it frees nothing (host==device) "
             f"and breaks the GPU-only kernels; tile or refuse instead")
 
 
 def test_host_offload_stays_available_on_a_discrete_device(monkeypatch):
     """Inertness: the discrete card still offloads to host as before. The
-    host-fit check reads live host memory (memory_budget._host_budget_mb) — pin
+    host-fit check reads live host memory (memory_budget._host_budget_mb) - pin
     it large so this proves the guard's inertness, not the machine's free RAM."""
     from neurobrix.core import host_memory as _hm
     from neurobrix.core.host_memory import MemoryState
@@ -85,6 +85,6 @@ def test_host_offload_stays_available_on_a_discrete_device(monkeypatch):
                                             source="test"))
     result = _place(unified=False)
     assert result is not None and str(result[0]).startswith("cpu"), (
-        f"expected the host offload on the discrete card, got {result!r} — "
+        f"expected the host offload on the discrete card, got {result!r} \u2014 "
         f"the unified guard must not reach a machine where the offload frees "
         f"real device memory")

@@ -1,4 +1,4 @@
-"""The facts of the LM a flow decodes with — one reader for the plan and for both engines' sessions.
+"""The facts of the LM a flow decodes with - one reader for the plan and for both engines' sessions.
 
 Pure Python (no torch, no Triton): Prism reads it to price the decode cache, and the decode
 sessions of both engines (`core/flow/autoregressive.py`, `triton/flow/autoregressive.py`) read
@@ -17,7 +17,7 @@ def lm_config_of(defaults: Optional[Mapping[str, Any]], topology: Optional[Mappi
     """The LM facts a decode cache is sized from: the package's `lm_config`, else the LM
     component's extracted values (the build records them per component), else the KV state the
     build declares for that decoder (topology `state`, read from its graph: layers, key-value heads,
-    head dims, window — the record a staged decoder whose vendor config names no architecture
+    head dims, window - the record a staged decoder whose vendor config names no architecture
     carries; canary-qwen's llm and chatterbox's t3_cfg, 2026-10-18). Query heads and hidden size
     are then the extracted values' or None: a reader that needs them refuses by name."""
     lm_config = dict((defaults or {}).get("lm_config") or {})
@@ -33,7 +33,7 @@ def lm_config_of(defaults: Optional[Mapping[str, Any]], topology: Optional[Mappi
         if kv is None:
             raise RuntimeError(
                 f"ZERO FALLBACK: the decoder '{lm_name}' has no lm_config, its extracted values lack "
-                f"{', '.join(missing)} and the container declares no KV state for it — its decode cache cannot "
+                f"{', '.join(missing)} and the container declares no KV state for it \u2014 its decode cache cannot "
                 f"be sized; the build must record them.")
         return {
             "num_layers": int(kv["layers"]),
@@ -81,7 +81,7 @@ def session_lm_name(gen_info: Mapping[str, Any], component_names: Iterable[str])
 
 def decode_lm_component(topology: Mapping[str, Any], component_names: Iterable[str]) -> Optional[str]:
     """The component a flow runs as a KV-cached decoder, or None when its flow opens no decode
-    session: the autoregressive flow's session LM; the next-token-diffusion LM — the component
+    session: the autoregressive flow's session LM; the next-token-diffusion LM - the component
     its diffusion stage is conditioned from; the encoder-decoder flow's autoregressive stage (the
     decoder conditioned on the encoder's states, `cross_attention_from`)."""
     flow = topology.get("flow") or {}
@@ -101,14 +101,14 @@ def decode_lm_component(topology: Mapping[str, Any], component_names: Iterable[s
             if src:
                 return src
     # A flow that stages its decoder (audio_llm, tts_llm, dual_ar): the stage it runs token by token
-    # is the KV-cached decoder — one rule for every staged flow, read from the stage's `execution`
+    # is the KV-cached decoder - one rule for every staged flow, read from the stage's `execution`
     # (state engine step 3, 2026-10-18: these flows re-forwarded their whole context every token and
     # the plan priced no cache for them).
     for st in stages:
         if st.get("execution") in ("autoregressive", "dual_ar") and st.get("component") in names:
             return st["component"]
     # A flow that names its decoder outright (the VLM flow's `lm_component`: the thinker of an omni
-    # model, the language model of a VLM) — the KV-cached decoder is that component. Without it the
+    # model, the language model of a VLM) - the KV-cached decoder is that component. Without it the
     # plan charged Qwen3-Omni-30B's KV cache to no component and the expert store's grant took its
     # room (32g triton, 2026-10-13).
     for section in ("vlm", "multimodal", "audio_llm"):
@@ -143,7 +143,7 @@ def decode_sequences(topology: Mapping[str, Any], defaults: Mapping[str, Any],
         from neurobrix.core.guidance_cascade import guidance_cascade
         if family is None:
             raise RuntimeError("ZERO FALLBACK: a tts_llm decode counts its sequences through the CFG cascade, "
-                               "which needs the container's family (manifest) — none was given.")
+                               "which needs the container's family (manifest) \u2014 none was given.")
         scale, threshold = guidance_cascade(family, topology, defaults, resolved)
         return 2 if scale is not None and scale > threshold else 1
     if kind == "autoregressive_generation" and \
@@ -153,7 +153,7 @@ def decode_sequences(topology: Mapping[str, Any], defaults: Mapping[str, Any],
         cli = (resolved or {}).get("global.guidance_scale")
         scale = float(cli) if cli is not None else defaults.get("cfg_scale")
         if scale is None:
-            raise RuntimeError("ZERO FALLBACK: 'cfg_scale' missing from defaults.json — "
+            raise RuntimeError("ZERO FALLBACK: 'cfg_scale' missing from defaults.json \u2014 "
                                "next_token_diffusion refuses to invent a value.")
         return 2 if float(scale) != 1.0 else 1
     return 1
@@ -162,7 +162,7 @@ def decode_sequences(topology: Mapping[str, Any], defaults: Mapping[str, Any],
 def decoder_cache_facts(dag: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
     """A decoder's KV cache geometry, read from its graph by the flows' own reader
     (`core.flow.decoder_kv.decoder_self_attention_plan`): {num_layers, num_heads, head_dim}, or None
-    when the flows build no cache — a graph without self-attention, or one whose decoded token nothing
+    when the flows build no cache - a graph without self-attention, or one whose decoded token nothing
     can place at its position (no position_ids input, no arange, table slice or count to offset; it
     decodes by recompute). One reader for the plan and for both engines' flows: before it, the flows
     sized the cache from the graph and max_tokens, and the plan priced none (2026-09-29)."""
@@ -178,7 +178,7 @@ def decoder_cache_facts(dag: Optional[Mapping[str, Any]]) -> Optional[Dict[str, 
 
 
 def cross_attention_uids(dag: Mapping[str, Any]) -> frozenset:
-    """The attentions of a decoder graph that read no KV cache — its cross-attentions over the encoder's states, by the
+    """The attentions of a decoder graph that read no KV cache - its cross-attentions over the encoder's states, by the
     flows' own reader (`core.flow.decoder_kv.attention_kinds`): Prism prices a served chunk's cached keys at every other
     attention, never at these."""
     from neurobrix.core.flow.decoder_kv import attention_kinds
@@ -189,15 +189,15 @@ def decoder_cache_from_plan(kv_plan, facts: Mapping[str, Any], max_tokens: int, 
     """The plan's cache for a decoder the flow opens (encoder-decoder, audio_llm, tts_llm, dual_ar,
     vlm), checked against the graph's geometry: refused
     by name when the plan carries none, when its geometry is not the graph's, or when it is shorter
-    than the window the flow decodes — never sized in the flow."""
+    than the window the flow decodes - never sized in the flow."""
     if kv_plan is None:
         raise RuntimeError(
             f"ZERO FALLBACK: the plan carries no KV cache for the decoder '{decoder}'. Prism prices the "
             f"cache of every decoding flow (core/runtime/lm_facts.decode_lm_component, the encoder-decoder "
-            f"stage included); a plan without one did not see this flow — re-plan, never size it here.")
+            f"stage included); a plan without one did not see this flow \u2014 re-plan, never size it here.")
     # The plan's cache keeps the KEY-VALUE heads the build declared (unexpanded); the graph may hand the op
     # its keys grouped (the same count) or already expanded to the query heads (a multiple: the wrappers
-    # un-expand by that ratio) — GLM-4.1V's 2 key-value heads under 32 query heads, 2026-10-18.
+    # un-expand by that ratio) - GLM-4.1V's 2 key-value heads under 32 query heads, 2026-10-18.
     got = (int(kv_plan.num_layers), int(kv_plan.k_head_dim), int(kv_plan.v_head_dim))
     want = (facts["num_layers"], facts["head_dim"], facts.get("v_head_dim", facts["head_dim"]))
     kv_heads, at_op, q_heads = int(kv_plan.num_kv_heads), facts.get("kv_heads_at_op", facts["num_heads"]), facts["num_heads"]
@@ -206,10 +206,10 @@ def decoder_cache_from_plan(kv_plan, facts: Mapping[str, Any], max_tokens: int, 
         raise RuntimeError(
             f"ZERO FALLBACK: the plan's KV cache for '{decoder}' is {got[0]} layers, {kv_heads} key-value heads, "
             f"k/v head dims {got[1]}/{got[2]}, and the decoder graph's self-attention is {want[0]} layers, "
-            f"{at_op} heads at the op ({q_heads} query heads), head dims {want[1]}/{want[2]} — the plan priced "
+            f"{at_op} heads at the op ({q_heads} query heads), head dims {want[1]}/{want[2]} \u2014 the plan priced "
             f"another decoder.")
     if int(kv_plan.max_cache_len) < int(max_tokens):
         raise RuntimeError(
             f"ZERO FALLBACK: the plan's KV cache for '{decoder}' holds {kv_plan.max_cache_len} positions "
-            f"and the flow decodes up to {max_tokens} — re-plan at this request.")
+            f"and the flow decodes up to {max_tokens} \u2014 re-plan at this request.")
     return kv_plan

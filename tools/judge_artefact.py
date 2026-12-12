@@ -3,7 +3,7 @@
 
 A line is PROVEN only by an artefact produced from a REAL request and judged by
 an instrument EXTERNAL to the engine. Triton-vs-ATen is not external: both are
-our stack, and a graph broken upstream breaks them together — the agreement then
+our stack, and a graph broken upstream breaks them together - the agreement then
 says "identical" and proves nothing (real-esrgan: white on BOTH arms for four
 days while the tables said "tiling or request").
 
@@ -13,7 +13,7 @@ Three verdicts, never two:
               (a reader for text, an STT for a WAV, an eye for an image).
   MEASURED    the arms agree (PSNR, byte-equality, relative error). Says the
               backends match; says nothing about whether the output is right.
-  NOT_MEASURED  it did not run — carries its number (rc, need/available MB).
+  NOT_MEASURED  it did not run - carries its number (rc, need/available MB).
 
 This module does the mechanical half: existence, geometry, and the degeneracy
 tests an image must pass before any eye is worth spending on it. The content

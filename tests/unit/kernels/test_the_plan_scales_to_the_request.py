@@ -7,7 +7,7 @@ Measured 2026-09-17 on hat-s-x4 (M4 Pro, 26 GB unified), BEFORE this fix:
 
 22.4x the pixels and not one byte of difference. Two causes, both general:
 
-  1. the CLI never read the request's image size at all — height/width fell
+  1. the CLI never read the request's image size at all - height/width fell
      through to a cached or family default, or 1024;
   2. every graph on this rack records BUILD literals, not symbols. All four
      image models declare height/width in `symbolic_context` and ZERO of their
@@ -18,12 +18,12 @@ Measured 2026-09-17 on hat-s-x4 (M4 Pro, 26 GB unified), BEFORE this fix:
 
 Note what the second fact does NOT license: refusing a model because its graph
 is frozen. real-esrgan-x2 has the same 0/1800 and renders 320x224 correctly from
-a 112x80 build — the runtime resolves real shapes regardless. A "refuse when
+a 112x80 build - the runtime resolves real shapes regardless. A "refuse when
 frozen" rule would have refused four working models. So the estimate is SCALED
 by the pixel ratio the build and the request imply, not refused.
 
 Why it matters: the per-cell memory gate is fed this number. Fed 278 MB it can
-refuse nothing — 278 x 1.25 fits any machine — and hat-s-x4 went on to hold
+refuse nothing - 278 x 1.25 fits any machine - and hat-s-x4 went on to hold
 8408 MB live and take the machine to 127 MB before the OS killed it.
 """
 from __future__ import annotations

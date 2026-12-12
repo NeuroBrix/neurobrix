@@ -1,7 +1,7 @@
 """CLI defects found by a newcomer walkthrough from an empty machine.
 
 Reported 2026-09-03 against 0.5.2 from PyPI, on a 2 vCPU / 1.9 GB Debian box
-with no GPU. The walkthrough finished — a real ×4 upscale in 1.93 s — but
+with no GPU. The walkthrough finished - a real ×4 upscale in 1.93 s - but
 four of the seven minutes went on avoidable CLI problems, and each one is
 the kind that makes someone conclude the engine does not do something it
 does.
@@ -51,7 +51,7 @@ def test_import_suggests_a_command_that_can_actually_work():
 ])
 def test_the_suggestion_comes_from_the_family_contract(family, expected):
     """Built from the family YAML's `inputs.required`, so a new family needs
-    no change here — no family-name cascade in the CLI (R32)."""
+    no change here - no family-name cascade in the CLI (R32)."""
     assert expected in _suggest_run_command("M", _cache_with_family(family))
 
 
@@ -93,8 +93,8 @@ def test_upscale_accepts_both_input_flag_names():
 # --- §7: "no models installed" without saying where it looked ---------------
 
 def test_not_found_names_the_directory_it_searched(monkeypatch, tmp_path):
-    """Models live under the INVOKING user's home. Running under sudo — which
-    people reach for the moment anything looks like a permission problem —
+    """Models live under the INVOKING user's home. Running under sudo - which
+    people reach for the moment anything looks like a permission problem -
     searches root's cache and reports that a machine full of models has none."""
     from neurobrix.cli import utils
 

@@ -1,6 +1,6 @@
 """The matrix tile lives ONCE, in the library's half of each device (`block_sizes.bmm`, nbxtensor/backend/devices):
 the engine's vendor files carried a `block_sizes.gemm` of their own that no kernel read and that disagreed with the
-library on ampere and hopper (hopper: engine 128/256/64, library 64/128/32) — a dead duplicate that disagrees is the
+library on ampere and hopper (hopper: engine 128/256/64, library 64/128/32) - a dead duplicate that disagrees is the
 fault of two copies (supervisor 23/11 01:01, OWNER RESET 22/11 point 6: one key, one place).
 
 Red on main 9eb471d: 41 engine vendor files state the tile and `core.config.get_gemm_config` reads it."""

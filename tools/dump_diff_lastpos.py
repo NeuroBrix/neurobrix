@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Cross-engine per-op differential on the NBX_DUMP_TIDS JSONL dumps, on the
-LAST-POSITION window (`last_pos10`) — the field the head10 window cannot
+LAST-POSITION window (`last_pos10`) - the field the head10 window cannot
 see when a divergence is position-local (D-TSEQ-ORPHEUS-STEP110: the
 collapse lives in the last logits row at context 128).
 

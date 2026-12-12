@@ -2,7 +2,7 @@
 
 This is the TRITON-side brick. It mirrors the SEMANTICS of the compiled brick
 `core/runtime/resolution/i2v_conditioning.py` but lives entirely in the triton
-branch and computes end-to-end with Tensor — no torch, no `F.*`, no reach
+branch and computes end-to-end with Tensor - no torch, no `F.*`, no reach
 into `core/` compute. The two branches stay separate (Hocine Benkelaya's architecture
 invariant); this file is the R30 mirror of the core conditioning.
 
@@ -17,7 +17,7 @@ mask temporally folded into vae_temporal_ratio channels.
 
 Allowed imports here: Tensor + triton device glue (R33), numpy for the
 host-side deterministic mask / per-channel stats (R34 CPU glue), and the shared
-registry-flag / profile readers (data-driven config, not compute — the triton
+registry-flag / profile readers (data-driven config, not compute - the triton
 flow already reads registry flags the same way).
 """
 
@@ -27,7 +27,7 @@ import numpy as np
 
 import nbxtensor as nt
 from nbxtensor import Tensor
-from neurobrix.core.runtime.resolution.i2v_spec import (  # noqa: F401 — the facts both branches read
+from neurobrix.core.runtime.resolution.i2v_spec import (  # noqa: F401 - the facts both branches read
     vae_latent_stats, vae_temporal_ratio, condition_channel_dim, conditioning_spec)
 
 CONDITION_VAR = "global.i2v_condition"
@@ -90,11 +90,11 @@ def _state_video_mask_np(b: int, num_frames: int, ratio: int, lh: int, lw: int,
       built directly at the LATENT spatial grid: the vendor
       F.interpolate(bilinear) resizes per-frame CONSTANT fields (each pixel
       frame is all-0 or all-1), and bilinear resampling of a constant field
-      is the identity — value-identical to building at (lh, lw). (Documented
+      is the identity - value-identical to building at (lh, lw). (Documented
       shortcut shared with the compiled brick.)
     - Temporally FOLDED into `ratio` channels via the flat view
       (b, ratio, latent_T, lh, lw) (vendor line 916): folded channel k at
-      latent frame t covers PIXEL frame k * latent_T + t — a block split of
+      latent frame t covers PIXEL frame k * latent_T + t - a block split of
       the temporal axis, NOT an interleaved grouping of consecutive frames.
 
     Raises on the same constraints the compiled brick (and the vendor's flat
@@ -106,7 +106,7 @@ def _state_video_mask_np(b: int, num_frames: int, ratio: int, lh: int, lw: int,
     else:
         latent_size_t = num_frames // ratio
     if num_frames != ratio * latent_size_t:
-        # The vendor's flat view (line 916) enforces the same equality — it
+        # The vendor's flat view (line 916) enforces the same equality - it
         # would raise an opaque view error on the identical constraint.
         raise ValueError(
             f"state_video_mask mask fold needs num_frames == "
@@ -172,7 +172,7 @@ def _build_condition_state_video_mask(ctx: Any, spec: dict,
 
     - masked_video: the conditioning image(s) at their frame indices, zeros
       elsewhere, VAE-encoded and latent-scaled. In this runtime the
-      vae_encoder COMPONENT output IS that latent — its built graph
+      vae_encoder COMPONENT output IS that latent - its built graph
       internalizes encoder -> quant_conv -> moments -> mode * scaling_factor
       -> permute to frames-first [B, F, C, H, W]. The CLI synthesizes its
       pixel input (image at frame 0, zeros padded to num_frames) via the
@@ -182,7 +182,7 @@ def _build_condition_state_video_mask(ctx: Any, spec: dict,
       latent's dtype (0/1 values are exact in every float dtype).
 
     apply() appends the condition after the state, so the transformer input
-    is [state, masked_video, mask] — the vendor's exact order (hence the
+    is [state, masked_video, mask] - the vendor's exact order (hence the
     layout name). Returns None if the vae_encoder output is not yet resolved.
     """
     cond_comp = spec["condition_component"]
@@ -265,7 +265,7 @@ def _build_condition_wan(ctx: Any, spec: dict, num_frames: int) -> Optional[Tens
 
 def apply(state: Tensor, condition: Tensor,
           channel_dim: int = 1) -> Tensor:
-    """Channel-concat the condition onto the state — batch, device, dtype aware.
+    """Channel-concat the condition onto the state - batch, device, dtype aware.
 
     The condition is shared across CFG cond/uncond, so it is repeated to the
     state's batch (CFG-batched state [2, ...] vs condition [1, ...]). Moved to
@@ -287,7 +287,7 @@ def apply(state: Tensor, condition: Tensor,
     # via _target_latent_frames, but that lookup returns None in the triton
     # resolution order (the latent is not yet under global.latents when
     # build_condition runs before the loop), leaving a 1-frame condition. Pad
-    # here against the LIVE state — timing-independent, semantically identical to
+    # here against the LIVE state - timing-independent, semantically identical to
     # the compiled temporal pad, and a no-op for Wan (its condition is already
     # full-extent). Without it, the downstream cat silently mis-lays the batch
     # and only branch 0 receives the condition → CFG per-branch divergence.

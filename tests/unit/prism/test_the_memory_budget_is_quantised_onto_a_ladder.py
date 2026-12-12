@@ -1,4 +1,4 @@
-"""The MEMORY BUDGET is what gets quantised — onto a ladder — never the tile.
+"""The MEMORY BUDGET is what gets quantised - onto a ladder - never the tile.
 
 Measured 2026-09-20, one request (`real-esrgan-x8` at 1024x1024), four ambient
 states: the sizing read 0.40 of the LIVE free figure (2.53 / 2.82 / 3.18 /
@@ -8,20 +8,20 @@ sweeps, so the certified directory chased a set it could not enumerate.
 
 The law (owner, 2026-09-20): the planner reads free memory as it always did,
 rounds that figure DOWN onto a standard ladder of whole gigabytes, and
-everything downstream — tile, overlap, band count — is derived from the RUNG,
+everything downstream - tile, overlap, band count - is derived from the RUNG,
 exactly, with nothing downstream rounded. Three properties are the acceptance
 criteria, not the motivation:
 
   * the tile is deterministic for a request on a machine, because the only
     noisy input was the reading and the ladder removes the noise at its source;
-  * the plan never asks for everything it sees — rounding down leaves the
+  * the plan never asks for everything it sees - rounding down leaves the
     difference between reading and rung free by construction, which is the
     headroom the autotuner's transients at (8 x tile)^2 had been taking from
     nowhere;
   * the ladder is vendor-neutral: unified memory and CUDA VRAM round by the
     same rule, so both backends tile by one law.
 
-The ladder is fine at the bottom and coarse at the top — a uniform 2 GB step
+The ladder is fine at the bottom and coarse at the top - a uniform 2 GB step
 discards half of an 8 GB machine and gives a 128 GB machine sixty-four key
 families for nothing. The 4096 MB floor is the lowest usable rung. Validation
 (does the plan FIT) stays against the LIVE figure: the rung sizes, the truth
@@ -67,13 +67,13 @@ def test_the_ladder_rounds_free_down_and_never_up():
     assert rung_down_mb(130 * 1024) == 128 * 1024
     # under the lowest rung there is nothing to size against: the answer is 0, never the
     # reading itself (a value off the ladder reached the plan exactly where standard rungs
-    # matter most — the memory doctrine, 2026-09-21)
+    # matter most - the memory doctrine, 2026-09-21)
     assert rung_down_mb(3900) == 0
 
 
 def test_two_readings_on_one_rung_size_one_tile():
     """Readings 8.2 and 10.3 GB both sit on the 8 GB rung: same tile, same
-    demanded conv extents — the key family closes."""
+    demanded conv extents - the key family closes."""
     a = _spec(8300)
     b = _spec(10330)
     assert a is not None and b is not None

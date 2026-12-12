@@ -4,11 +4,11 @@ The defect this pins, measured 2026-09-16 on M4 Pro (campaign ledger,
 `abi_scalars.py`): NeuroBrix launched triton-ext-compiled kernels through the
 FORK's driver. The fork binds each scalar to its own Metal argument slot;
 triton-ext packs every scalar into ONE buffer and binds it after the pointers.
-Bound the fork's way, the first scalar landed and the rest arrived as zero —
+Bound the fork's way, the first scalar landed and the rest arrived as zero -
 
     kernel saw HW,C,K = [4096, 0, 0]   expected [4096, 180, 180]
 
-— so every mask went false, every `tl.load` took its `other`, the `tl.store` was
+- so every mask went false, every `tl.load` took its `other`, the `tl.store` was
 fully masked, and the output buffer kept the zeros it was allocated with. No
 exception anywhere. The same bare kernel passed on torch/mps tensors, which is
 what flipped the attribution from triton-ext to us.
@@ -59,13 +59,13 @@ def test_scalars_arrive_whole_and_the_host_sees_the_writes():
     assert isinstance(active_driver(), TritonExtDriver)
 
     # The file's title says "through NeuroBrix's launcher", so make that true
-    # rather than inherit it — and `_kernel()[grid](...)` CANNOT make it true.
+    # rather than inherit it - and `_kernel()[grid](...)` CANNOT make it true.
     #
     # `install()` patches `JITFunction.__getitem__`, but the patch asks
     # `_is_ours(jit_fn)` first, and that reads the kernel's own `__module__`: a
     # kernel defined HERE belongs to `tests.unit.triton...`, which is foreign to
     # the engine by design. The seam hands a foreign kernel back to Triton's own
-    # path — deliberately, so that torch's in-tree Triton kernels are not
+    # path - deliberately, so that torch's in-tree Triton kernels are not
     # refused at this engine's ownership rule. Measured 2026-09-17: through
     # `L.launch` the same kernel runs; through `kernel[grid](...)` it reaches
     # triton-ext with Tensors and dies "expected MetalBuffer ... got

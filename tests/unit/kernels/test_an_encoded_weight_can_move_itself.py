@@ -8,7 +8,7 @@ that streams. The handle carried the read-only surface of a weight and none of
 its movers.
 
 No card needed: the three parts are stubs that record what they were asked,
-which is exactly what the wrapper must delegate — and the metadata must ride
+which is exactly what the wrapper must delegate - and the metadata must ride
 unchanged, since where the bytes live says nothing about the logical shape or
 the view flag.
 

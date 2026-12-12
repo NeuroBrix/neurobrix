@@ -2,22 +2,22 @@
 """Our decoded frames against the vendor's, both lossless, from the same latent.
 
 CHANTIER 2, step one. The vendor-correctness cell found the video family
-disagreeing with its vendor at a pinned latent — 17.511 dB, SSIM 0.681, our wood
+disagreeing with its vendor at a pinned latent - 17.511 dB, SSIM 0.681, our wood
 grain shattered into horizontal streaks where the vendor's is continuous, with a
 signature that is DIRECTIONAL (vertical high-frequency energy 1.71x the
 vendor's, horizontal 0.87x) and that WORSENS with convergence.
 
 That measurement was taken on frames that had crossed an H.264 encode. The
-encode is exonerated by argument — both clips are h264 at the same size and fps,
+encode is exonerated by argument - both clips are h264 at the same size and fps,
 ours at `-crf 18 -preset medium` against the vendor clip's imageio default, and
-ours is the LARGER file — but this workstream will not name a component on an
+ours is the LARGER file - but this workstream will not name a component on an
 argument. This tool takes the comparison BEFORE any codec touches either side:
 
-  * ours     — `NBX_DUMP_DECODED_FRAMES` writes what `save_video` computed,
+  * ours     - `NBX_DUMP_DECODED_FRAMES` writes what `save_video` computed,
                straight out of the VAE decode;
-  * theirs   — `vendor_video_repro.py --frames-dir` writes the pipeline's own
+  * theirs   - `vendor_video_repro.py --frames-dir` writes the pipeline's own
                array, per frame;
-  * both     — from the SAME initial latent (`NBX_FIXED_LATENT` on our side,
+  * both     - from the SAME initial latent (`NBX_FIXED_LATENT` on our side,
                `--latents` on theirs), so what is left is the computation.
 
 WHAT IT REPORTS, AND WHY THAT SHAPE
@@ -64,7 +64,7 @@ def psnr(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def ssim_gray(a: np.ndarray, b: np.ndarray, win: int = 8) -> float:
-    """SSIM on luma, uniform window — the same formulation as tools/image_fidelity.py."""
+    """SSIM on luma, uniform window - the same formulation as tools/image_fidelity.py."""
     ga = a.astype(np.float64) @ np.array([0.299, 0.587, 0.114])
     gb = b.astype(np.float64) @ np.array([0.299, 0.587, 0.114])
     c1, c2 = (0.01 * 255) ** 2, (0.03 * 255) ** 2
@@ -101,7 +101,7 @@ def main() -> int:
     ours, theirs = load_frames(a.ours), load_frames(a.theirs)
     if ours.shape != theirs.shape:
         print(f"  frame stacks differ in shape: ours {ours.shape} vs theirs "
-              f"{theirs.shape} — that is itself the finding (a frame count or a "
+              f"{theirs.shape} \u2014 that is itself the finding (a frame count or a "
               f"resolution that does not match is not a numeric divergence)")
         if len(ours) != len(theirs):
             return 2
@@ -137,10 +137,10 @@ def main() -> int:
     print(f"  vertical HF ratio   min {min(vr):.2f} max {max(vr):.2f}")
     print(f"  horizontal HF ratio min {min(hr):.2f} max {max(hr):.2f}")
     if max(vr) > 1.25 >= max(hr):
-        print("  the excess is VERTICAL only — a horizontal-streak artifact, not a "
+        print("  the excess is VERTICAL only \u2014 a horizontal-streak artifact, not a "
               "different sample and not a diffuse numeric drift")
     trend = "constant across the clip" if (max(ps) - min(ps)) < 3.0 else \
-            "varies along the clip — look at the temporal path, not only the spatial one"
+            "varies along the clip \u2014 look at the temporal path, not only the spatial one"
     print(f"  per-frame PSNR spread {max(ps)-min(ps):.2f} dB: {trend}")
 
     if a.out:

@@ -69,7 +69,7 @@ class ForwardPassHandler(ComponentFlowHandler):
                     continue
                 raise
 
-            # Unload weights (skip in serve mode — keep resident for next request)
+            # Unload weights (skip in serve mode - keep resident for next request)
             if not self.ctx.persistent_mode:
                 self._unload_component_weights(comp_name)
                 release_flow_memory(self.ctx.primary_device)

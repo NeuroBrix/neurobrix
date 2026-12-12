@@ -1,5 +1,5 @@
-"""Prism prices a plan's host footprint from the plan it chose — per engine, from the runtime's own
-rules — so a host ledger reserves what the plan says and a measured peak can judge it.
+"""Prism prices a plan's host footprint from the plan it chose - per engine, from the runtime's own
+rules - so a host ledger reserves what the plan says and a measured peak can judge it.
 
 The owner's rule of 2026-09-27 14:27: never a per-model table; the plan's placement on this profile.
 Each case below is one rule of pytorch/prism/host_footprint.py, read from the runtime; before this branch
@@ -64,7 +64,7 @@ def test_a_compiled_whole_load_is_priced_per_tensor_and_a_host_held_component_un
     # empties the pinned host cache when the component ends (core/io/weight_loader.py); a component HELD on the host
     # loads there unpinned and is copied, one weight at a time, into one block registered once filled
     # (pytorch/strategies/pinned_block.py). What this does if the price were wrong: the whole component read and pinned
-    # (2 x its bytes: Qwen3-Coder-30B priced 115 GB of loading for 57.6 GB of weights, measured 62.5 GB peak) — red.
+    # (2 x its bytes: Qwen3-Coder-30B priced 115 GB of loading for 57.6 GB of weights, measured 62.5 GB peak) - red.
     keys = {"lm": {f"w{i}": (i + 1) * MB for i in range(20)}}
     shards = {"lm": {f"s{i}": 21 * MB for i in range(10)}}
     lm = sum(range(1, 21)) * MB

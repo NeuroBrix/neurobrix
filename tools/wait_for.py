@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""A waiter that holds its producer — register entry 55.
+"""A waiter that holds its producer - register entry 55.
 
     tools/wait_for.py --file RUN.md --marker '== rejeu 2 termine' --producer-pid 974227
     tools/wait_for.py --file RUN.md --marker '== convert rc=0' --producer-pid 1234 --poll 60
 
-Exit 0 the moment the marker is in the file. Exit 3 — a REFUSAL, with the
-producer's name and its last sign of life — the moment the producer is gone
+Exit 0 the moment the marker is in the file. Exit 3 - a REFUSAL, with the
+producer's name and its last sign of life - the moment the producer is gone
 and the marker is not there: a waiter that only asks "is the result here
 yet?" cannot tell *not yet* from *never* (four V100s idle for four hours on
 2026-09-13 behind a marker whose writer had been killed after its job
@@ -32,7 +32,7 @@ def _stat_fields(pid: int):
 
     `/proc/<pid>/stat` where there is a /proc; `ps` where there is not. macOS and the BSDs
     have no /proc, so the read raised, this returned None, and `producer_alive` answered
-    False for EVERY pid — including a process plainly running. That made
+    False for EVERY pid - including a process plainly running. That made
     `certified_checkpoint.py` decide its producer was "already gone at start" every time and
     exit after one empty checkpoint, which in turn made the certifier refuse to start at all
     (`6442fe30` requires a checkpointer holding the repository). Certification on the Mac was
@@ -40,7 +40,7 @@ def _stat_fields(pid: int):
 
     `ps -o state=,lstart=` gives the same two facts with the same meaning: a state letter
     whose "Z" is a zombie, and a start time that is stable for one process and different for
-    a recycled pid — which is what the caller compares.
+    a recycled pid - which is what the caller compares.
     """
     try:
         with open(f"/proc/{pid}/stat") as f:
@@ -71,7 +71,7 @@ _BIRTH: dict = {}                          # pid -> starttime seen at the first 
 
 def producer_alive(pid: int) -> bool:
     """True while THE SAME process lives: the pid must exist, not be a zombie,
-    and carry the start time it had when first watched — a recycled pid is a
+    and carry the start time it had when first watched - a recycled pid is a
     different process and reads as gone (a door, not a census)."""
     fields = _stat_fields(pid)
     if fields is None:
@@ -125,8 +125,8 @@ def wait_for(path: str, marker: str, producer_pid: Optional[int], poll: float = 
              heartbeat: Optional[str] = None, stale_after: Optional[float] = None,
              timeout: Optional[float] = None, out=sys.stderr, from_now: bool = False) -> int:
     """0 = marker seen; 3 = producer gone without it; 4 = heartbeat stale;
-    5 = timeout (only when one is given — a chain has none). `from_now`: only a
-    line appended after this call counts — for a record that accumulates the
+    5 = timeout (only when one is given - a chain has none). `from_now`: only a
+    line appended after this call counts - for a record that accumulates the
     same marker run after run (a campaign's RUN.md), where a line already there
     belongs to an earlier run. Off by default: a waiter armed AFTER its producer
     wrote the marker must still see it, or it would refuse a finished job."""
@@ -143,7 +143,7 @@ def wait_for(path: str, marker: str, producer_pid: Optional[int], poll: float = 
                 return 0
             print(f"[wait_for] REFUSED: producer {producer_pid} ({name}) is gone and "
                   f"'{marker}' is not in {path}; last write to the file {last_sign_of_life(path)}. "
-                  f"Nothing will write it — the waiter stops instead of starving.", file=out, flush=True)
+                  f"Nothing will write it \u2014 the waiter stops instead of starving.", file=out, flush=True)
             return 3
         if heartbeat and stale_after is not None:
             try:

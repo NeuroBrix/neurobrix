@@ -60,7 +60,7 @@ def test_the_kv_estimate_comes_out_of_the_decoders_own_figures():
     out = s._kv_stripped(mem, 500)
     assert out["lm"].total_bytes == 1100 and out["vision"].total_bytes == 1800
     assert mem["lm"].activation_bytes == 600, "the plan's own figures are untouched"
-    # the MAX over components is the vision tower's 1 800 — taken off the MAX, the estimate came off it (1 300)
+    # the MAX over components is the vision tower's 1 800 - taken off the MAX, the estimate came off it (1 300)
     assert max(m.total_bytes for m in out.values()) == 1800
 
 

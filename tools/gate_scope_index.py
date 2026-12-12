@@ -2,14 +2,14 @@
 """The cell side of the computed gate scope: what each container's graphs present to the engine.
 
 One record per container, built from the graph AS THE EXECUTOR RUNS IT (`derived_census.runtime_graph`:
-the SDPA normalisation, the K/V layout mark and the MoE fusion the GraphExecutor applies at load — the
+the SDPA normalisation, the K/V layout mark and the MoE fusion the GraphExecutor applies at load - the
 fused `custom::moe_fused` op exists only there), read through the engine's own cache door, READ-ONLY, and
 cached under the scope's scratch keyed by every graph's size and mtime and this module's RECORD_VERSION:
 
     ops             the op types of every component's runtime graph ("aten::div", "custom::moe_fused")
     sigs            per op type, the distinct ARGUMENT SIGNATURES its instances present to a kernel wrapper:
                     each positional argument as {"t": <tensor dtype>} | {"s": <scalar>} | {"r": <record>},
-                    each keyword the same — what a guard on a wrapper's parameters is evaluated over
+                    each keyword the same - what a guard on a wrapper's parameters is evaluated over
     arg_records     every distinct op-argument record ({"type": "dtype", "value": "torch.bool"}, ...): the
                     values an attribute resolver is handed
     explicit_dtypes the dtype values the graph passes as an ARGUMENT (records of type "dtype")
@@ -93,10 +93,10 @@ def _stamp(model_dir: Path) -> list:
 
 
 def build_record(cache: Path, model: str) -> dict:
-    """The record of one container — the runtime graph through `derived_census.runtime_graph` (the engine's
+    """The record of one container - the runtime graph through `derived_census.runtime_graph` (the engine's
     load passes), every component."""
     sys.path.insert(0, str(TOOLS))
-    import derived_census as DC                         # noqa: E402 — the one runtime-graph derivation
+    import derived_census as DC                         # noqa: E402 - the one runtime-graph derivation
     d = cache / model
     stamp = _stamp(d)
     comps, agg = {}, {"ops": set(), "sigs": {}, "arg_records": set(), "strings": set(), "explicit_dtypes": set(),
@@ -131,7 +131,7 @@ def cached(cache: Path, model: str, store: Path):
             if rec.get("version") == RECORD_VERSION:
                 return dict(rec, gone=True)
         raise SystemExit(f"REFUSED: the container {model} is not in {cache} and no record of it was indexed "
-                         f"— a cell's scope is computed from the container it runs")
+                         f"\u2014 a cell's scope is computed from the container it runs")
     stamp = _stamp(d)
     if not stamp:
         raise SystemExit(f"REFUSED: {d} holds no components/*/graph.json")
@@ -143,7 +143,7 @@ def cached(cache: Path, model: str, store: Path):
 
 
 def records(cache: Path, models, store: Path, python: str, src: Path, jobs: int = 6) -> dict:
-    """{model: record} — the stale ones built in parallel subprocesses (one per container, the engine's
+    """{model: record} - the stale ones built in parallel subprocesses (one per container, the engine's
     `src` first on the path, no card visible)."""
     store.mkdir(parents=True, exist_ok=True)
     out, todo = {}, []

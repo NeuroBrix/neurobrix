@@ -2,12 +2,12 @@
 
 `pytorch/prism/structure.py` states the rule at the top of the file: *VENDORLESS:
 nvidia/amd/intel -> cuda/hip/xpu device strings*. Device strings therefore
-appear in `core/` legitimately — but they are supposed to arrive from the
+appear in `core/` legitimately - but they are supposed to arrive from the
 brand, not from a literal comparison against one vendor.
 
 A literal comparison is not a style problem. `startswith("cuda")` in a sum
 over devices returns 0 on an Apple or AMD machine, and the branch it guards
-then takes the "no GPU" path on hardware that has one — silently, with no
+then takes the "no GPU" path on hardware that has one - silently, with no
 error anywhere. This walks the AST and fails on that shape, so the next one
 is caught when it is written rather than when a machine behaves oddly.
 
@@ -16,16 +16,16 @@ TWO NAMING LAYERS, AND WHY THE TEST HAS TO KNOW WHICH
 The same literal excludes different hardware depending on where the string
 it compares came from:
 
-* **prism** — a string built by `DeviceSpec.brand.to_device_prefix()`:
+* **prism** - a string built by `DeviceSpec.brand.to_device_prefix()`:
   NVIDIA `cuda:N`, AMD **`hip:N`**, Intel `xpu:N`, Apple `mps:N`. A guard
   naming only `cuda` here excludes **AMD and Apple**.
-* **kernel** — a string from the vendor YAML's `device_prefix`, where nvidia
+* **kernel** - a string from the vendor YAML's `device_prefix`, where nvidia
   **and amd** both map to `"cuda"` and only apple to `"mps"` (a Tensor
   reports `_device == 'cuda'` on Metal). The same guard here excludes
   **Apple only**.
 
 Without that distinction a reviewer states the impact backwards, which has
-already happened twice in this work — first claiming AMD was excluded
+already happened twice in this work - first claiming AMD was excluded
 everywhere, then claiming it never was. So every entry below DECLARES its
 layer, and the test COMPUTES which vendors the site excludes instead of
 anyone asserting it in prose.
@@ -127,7 +127,7 @@ ALLOWED: dict[str, tuple[str, str]] = {
 }
 
 # A guard that is WRONG on hardware it excludes, recorded with what it costs.
-# These do not fail the test — they are known and tracked — but a NEW one
+# These do not fail the test - they are known and tracked - but a NEW one
 # will: the list may shrink, never silently grow.
 KNOWN_OPEN: dict[str, tuple[str, str]] = {
 }
@@ -186,7 +186,7 @@ def test_vendorless_layer_does_not_branch_on_one_vendor():
             continue
         # A guard naming every accelerator excludes nobody under either
         # layer. That IS the vendorless form, so it is not a violation and
-        # does not need a waiver — requiring one would make the lists grow
+        # does not need a waiver - requiring one would make the lists grow
         # with entries that say "this is fine".
         if not any(excluded_vendors(L, named) for L in LAYERS):
             continue
@@ -198,7 +198,7 @@ def test_vendorless_layer_does_not_branch_on_one_vendor():
             f"{rel}:{lineno}  names {sorted(named)}\n"
             f"      {line}\n"
             f"      excludes {both['prism']} if it reads a Prism device string, "
-            f"{both['kernel']} if a kernel one — declare which."
+            f"{both['kernel']} if a kernel one \u2014 declare which."
         )
 
     assert not findings, (
@@ -227,7 +227,7 @@ def test_every_known_open_site_still_excludes_the_hardware_it_claims():
     """The impact is computed from the site's own prefixes, not asserted.
 
     If someone widens a guard to name every accelerator, it stops excluding
-    anyone — and then it belongs in ALLOWED or nowhere, not in a list of open
+    anyone - and then it belongs in ALLOWED or nowhere, not in a list of open
     defects. This fails rather than letting the list rot into fiction.
     """
     live = _live_sites()
@@ -237,7 +237,7 @@ def test_every_known_open_site_still_excludes_the_hardware_it_claims():
             continue  # the staleness test owns that case
         _path, _lineno, named = live[key]
         if not excluded_vendors(layer, named):
-            fixed.append(f"{key}  names {sorted(named)} — excludes nobody now")
+            fixed.append(f"{key}  names {sorted(named)} \u2014 excludes nobody now")
     assert not fixed, (
         "these are listed as open but no longer exclude any vendor:\n  "
         + "\n  ".join(fixed)
@@ -249,7 +249,7 @@ def test_every_waiver_and_known_item_still_points_at_a_real_line():
     live = set(_live_sites())
     stale = sorted((set(ALLOWED) | set(KNOWN_OPEN)) - live)
     assert not stale, (
-        "these entries no longer match a flagged site — re-adjudicate them "
+        "these entries no longer match a flagged site \u2014 re-adjudicate them "
         "instead of leaving them to waive whatever moved there:\n  "
         + "\n  ".join(stale)
     )
@@ -266,7 +266,7 @@ def test_the_open_list_reports_what_it_excludes():
         rows.append(f"{key.split('::')[0]}  [{layer}]  names {sorted(named)}"
                     f"  -> excludes {excluded_vendors(layer, named)}")
     # An empty list is the goal, not a failure. What must never happen is a
-    # site sitting in the list while excluding nobody — that is a different
+    # site sitting in the list while excluding nobody - that is a different
     # test, and it is what stops the list rotting into fiction.
     print("\n" + ("\n".join(rows) if rows
-                  else "open list empty — every flagged site adjudicated"))
+                  else "open list empty \u2014 every flagged site adjudicated"))

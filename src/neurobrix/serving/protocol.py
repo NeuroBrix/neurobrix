@@ -1,16 +1,16 @@
 """
-NeuroBrix Serving Protocol — Length-prefixed JSON-RPC over IPC.
+NeuroBrix Serving Protocol - Length-prefixed JSON-RPC over IPC.
 
 Wire format: [4 bytes: uint32 big-endian message length][JSON payload]
 
 IPC transport:
   - Unix/macOS: AF_UNIX domain socket (zero network overhead)
-  - Windows: AF_INET TCP on localhost — a fixed port for the default instance,
+  - Windows: AF_INET TCP on localhost - a fixed port for the default instance,
     a port the OS hands out (recorded in `<stem>.port`) for an instance named
     by NBX_SOCKET_PATH, so instances never collide (Studio request 8)
 
 ZERO HARDCODE: No HTTP, no REST, no gRPC.
-Same-machine IPC only — minimal overhead for GPU-bound workloads.
+Same-machine IPC only - minimal overhead for GPU-bound workloads.
 """
 
 import hashlib

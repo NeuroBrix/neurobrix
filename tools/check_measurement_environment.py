@@ -72,7 +72,7 @@ _EPHEMERAL_PREFIXES = ("/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp",
 #: `mount` names the filesystem type differently per platform, and the first
 #: version of this parser matched neither: macOS ends the line with `(nfs)`
 #: and it looked for `" nfs "`, so it found nothing and the guard passed in
-#: silence — a detector that finds nothing is worse than no detector, which is
+#: silence - a detector that finds nothing is worse than no detector, which is
 #: why this is a named function with a test rather than a line inside one.
 _NFS_LINE = re.compile(
     r"^(?P<host>\d{1,3}(?:\.\d{1,3}){3}):\S*\s+on\s+\S+.*?"
@@ -116,7 +116,7 @@ def check_on_the_measurement_network() -> list[str]:
     This cost a whole model on 2026-09-10: the machine had joined
     198.51.100.0/24 instead of the lab's 192.0.2.0/24, so traffic to the file
     server went to the internet gateway and a 12 GB stage died at 2 GB. It was
-    not an export failure and not NFS — it was the machine on the wrong
+    not an export failure and not NFS - it was the machine on the wrong
     network, and it was found AFTER the copy, from its corpse. A machine that
     joins the wrong network once will join it again, so this is a check rather
     than a habit.
@@ -125,7 +125,7 @@ def check_on_the_measurement_network() -> list[str]:
     forced by measurement. The first version connected to each server's nfsd
     with a 2 s timeout; run while a 12 GB stage was saturating the link, every
     connect timed out and the guard refused a machine that was demonstrably on
-    the right network — the ports were open and the mounts readable seconds
+    the right network - the ports were open and the mounts readable seconds
     later. A guard that refuses because a copy is in flight is worse than no
     guard. Subnet membership answers the question that was actually asked and
     cannot be perturbed by load; reachability is kept as a warning, where a
@@ -149,7 +149,7 @@ def check_on_the_measurement_network() -> list[str]:
             f"{', '.join(local) or 'no routable address'}, and none of them is "
             f"on the network of the server(s) it has mounted "
             f"({', '.join(f'{h} (expected {net24(h)}.0/24)' for h in off)}). "
-            f"A campaign that starts here reads nothing — check which network "
+            f"A campaign that starts here reads nothing \u2014 check which network "
             f"the machine joined before blaming the exports."]
 
 
@@ -176,7 +176,7 @@ def warn_servers_answer() -> list[str]:
     if not silent:
         return []
     return [f"mounted server(s) not answering on nfsd right now: "
-            f"{', '.join(silent)} — the machine is on their network, so this "
+            f"{', '.join(silent)} \u2014 the machine is on their network, so this "
             f"is a busy or absent server rather than a wrong subnet"]
 
 
@@ -186,7 +186,7 @@ def check_package_is_durable(module: str) -> list[str]:
     Not from the install metadata and not from a configured path: from
     `module.__file__` after import, because that is the file the measurement
     executes. A package on a volatile path is not a slower measurement, it is
-    a measurement whose object cannot be guaranteed — the same object may not
+    a measurement whose object cannot be guaranteed - the same object may not
     be there on the next run, and was not necessarily whole on the last one.
     """
     import importlib, os
@@ -209,7 +209,7 @@ def check_package_is_durable(module: str) -> list[str]:
 
 def check_profile_matches_hardware() -> tuple[list[str], list[str]]:
     """A tightened budget changes which STRATEGY runs, so it changes what is
-    measured — silently, because these profiles are gitignored and `git
+    measured - silently, because these profiles are gitignored and `git
     status` never mentions them.
 
     Measured 2026-09-10: a probe left `memory_mb` at 1000 after being killed
@@ -218,7 +218,7 @@ def check_profile_matches_hardware() -> tuple[list[str], list[str]]:
     written and a whole campaign that was supposed to measure the ordinary
     path. Nothing in the environment said so.
 
-    Tightening is a legitimate technique — it is how the layer rung is
+    Tightening is a legitimate technique - it is how the layer rung is
     exercised. So this does not forbid it: it requires that it be DECLARED,
     with NBX_PROFILE_TIGHTENED=1, and then says so on every run.
     """
@@ -253,7 +253,7 @@ def check_profile_matches_hardware() -> tuple[list[str], list[str]]:
 def check_worktrees_are_durable() -> list[str]:
     """No git worktree may live on a path the system clears.
 
-    Three did — `converge-mac`, `before-levers`, `mfl-before` — under
+    Three did - `converge-mac`, `before-levers`, `mfl-before` - under
     /private/tmp beside a 1.6 GB scratchpad. Their commits were reachable
     from remotes, so no history was at risk, but the measurement TREES would
     have vanished at the next sweep and the work would have restarted. The
@@ -271,8 +271,8 @@ def check_worktrees_are_durable() -> list[str]:
     if not bad:
         return []
     return [f"{len(bad)} git worktree(s) on a path the system clears: "
-            f"{', '.join(bad)}. Remove them with `git worktree remove` — never "
-            f"rm — and create them under a durable root."]
+            f"{', '.join(bad)}. Remove them with `git worktree remove` \u2014 never "
+            f"rm \u2014 and create them under a durable root."]
 
 
 def check_output_dirs_are_durable(paths) -> list[str]:
@@ -292,7 +292,7 @@ def check_object_store(path: Path) -> list[str]:
     every file, and `git log -S` still answered `fatal: unable to read tree`,
     because the cleaner had eaten loose objects too. A measurement can be
     sound on such a repo (the tree at HEAD is complete) while every question
-    about *when* something changed is unanswerable — and the next thing the
+    about *when* something changed is unanswerable - and the next thing the
     cleaner eats may be the tree itself.
     """
     if not (path / ".git").exists():
@@ -343,7 +343,7 @@ def check_branch_is_recoverable(path: Path) -> list[str]:
 #: the one that answers.
 #: `TRITON_MSL_CACHE_DIR` was the third layer until 2026-09-17, when the fork
 #: that read it was archived. triton-ext replaces it and has NO cache layer of
-#: its own — checked that day in the installed package: it reads no *CACHE_DIR
+#: its own - checked that day in the installed package: it reads no *CACHE_DIR
 #: variable anywhere. So there are two layers now, not three, and the rule
 #: above ("a guard over some of the caches is a guard over none") is why this
 #: list is edited rather than left with a variable nothing reads: a layer that
@@ -437,7 +437,7 @@ def main() -> int:
     #
     #   * a deleted working-tree file changes what is compiled -> refuse;
     #   * an incomplete object store leaves the tree at HEAD sound, so the
-    #     measurement stands — but the repo is eroding and every question
+    #     measurement stands - but the repo is eroding and every question
     #     about when something changed is already unanswerable -> warn.
     problems: list[str] = []
     warnings: list[str] = []
@@ -461,7 +461,7 @@ def main() -> int:
     for w in warnings:
         print(f"  ! {w}")
     if problems:
-        print("REFUSING TO MEASURE — the environment has degraded:")
+        print("REFUSING TO MEASURE \u2014 the environment has degraded:")
         for p in problems:
             print(f"  * {p}")
         return 1

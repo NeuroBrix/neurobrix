@@ -1,4 +1,4 @@
-"""The symbolic vocabulary carries true division and square root — one evaluator, every reader.
+"""The symbolic vocabulary carries true division and square root - one evaluator, every reader.
 
 mochi-1-preview's rotary table (diffusers MochiRoPE, `transformer_mochi.py`, `_get_positions`)
 spans its centres over `+-height * scale / 2`, `scale = (target_area / (height * width)) ** 0.5`,
@@ -10,7 +10,7 @@ evaluates them through the ONE evaluator (`core/runtime/symexpr.py`) and agrees:
 
 * the ATen shape resolver (`resolve_scalar`), the Triton symbol resolver (`resolve_scalar`), the
   compiled sequence's and the Triton sequence's expression arguments, the Triton-sequential
-  argument and keyword paths, and the ATen-sequential argument path — seven readers, one value,
+  argument and keyword paths, and the ATen-sequential argument path - seven readers, one value,
   equal to the vendor's eager arithmetic at the build grid and at two others, one far;
 * a real in a SHAPE slot (an extent, a size-list element) refuses by name in every reader;
 * Prism's profiler declines a real dim, and the census derivation binds its tiles through the
@@ -238,7 +238,7 @@ def test_control_an_integer_size_in_a_list_still_resolves(reader):
 
 
 def test_an_exact_quotient_is_still_a_real():
-    """`truediv` is Python's `/`: 26 / 2 is 13.0, a float — an extent written with `/` is a
+    """`truediv` is Python's `/`: 26 / 2 is 13.0, a float - an extent written with `/` is a
     defect of the emitter, never rounded into an int by the reader."""
     from neurobrix.core.runtime.symexpr import RealInShapeSlot, evaluate, SCALAR, SHAPE
     assert evaluate(REAL_SIZE, lambda s, n: 26, SCALAR) == 13.0

@@ -2,17 +2,17 @@
 
 The decode loop hands token ids; this reader turns them into the three channels of an OpenAI assistant message:
 
-  * `reasoning_content` — the text between the thinking markers, when the chat template declares them (the template
+  * `reasoning_content` - the text between the thinking markers, when the chat template declares them (the template
     of a thinking model opens the generation prompt with the start marker, or the model writes it first);
-  * `content` — the answer, and nothing else;
-  * `tool_calls` — the blocks of the template's tool-call dialect (neurobrix.serving.tool_calls.parsers), parsed when each closes
+  * `content` - the answer, and nothing else;
+  * `tool_calls` - the blocks of the template's tool-call dialect (neurobrix.serving.tool_calls.parsers), parsed when each closes
     (at the end of the turn for a dialect without a closing marker).
 
 Text is only released once it is STABLE: the decode of the ids so far and the decode one id earlier agree on it, and
 it ends on a complete character. So the only text held back is what the last token may still change (a byte-level
-piece, a merged space) plus any suffix that could be the start of a marker — a few tokens, never the turn. A block
+piece, a merged space) plus any suffix that could be the start of a marker - a few tokens, never the turn. A block
 that opened like a tool call but does not parse is released as content, never dropped (an opening marker the turn
-ended on, with no body, is not text and is not released) — or, for a turn that may be decoded once more as a forced
+ended on, with no body, is not text and is not released) - or, for a turn that may be decoded once more as a forced
 call (`hold_unparsed`), kept back with the answer after it until the route releases it (`release_held`) or drops the
 turn for its retry.
 
@@ -230,7 +230,7 @@ class TurnReader:
                 out.append(Delta("tool_call", call=call))
             self._after_block = True
             return
-        # Opened like a tool call and did not parse: the model's text, kept as the answer — unless the turn ended on
+        # Opened like a tool call and did not parse: the model's text, kept as the answer - unless the turn ended on
         # the opening marker alone: a marker with no body is protocol, not text (recorded, not released).
         self.turn.malformed.append(block)
         self._holding = self._hold_unparsed
@@ -240,7 +240,7 @@ class TurnReader:
 def typed_arguments(arguments: Dict[str, Any], name: str, tools: Optional[list]) -> Dict[str, Any]:
     """A dialect that writes every value as text (the XML one): each value whose declared JSON-schema type is not
     `string` is read as JSON when it reads as that type; otherwise it stays the text the model wrote (the client
-    validates against its own schema — nothing is guessed or dropped here)."""
+    validates against its own schema - nothing is guessed or dropped here)."""
     props = {}
     for tool in tools or []:
         fn = tool.get("function") if isinstance(tool, dict) else None

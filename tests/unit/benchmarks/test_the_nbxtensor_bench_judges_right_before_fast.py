@@ -81,7 +81,7 @@ def test_the_nbxtensor_side_runs_the_dtype_the_engine_runs_never_the_build_recor
 
 def test_a_video_instance_too_large_for_the_device_is_out_of_class_never_run():
     # a video VAE convolution at its whole request shape (Allegro, [1, 512, 22, 180, 320]): its operands and float64
-    # reference exceed the op budget an 18 GB device grants — the row says so with its numbers, nothing runs
+    # reference exceed the op budget an 18 GB device grants - the row says so with its numbers, nothing runs
     inst = {"key": "v1", "op_type": "aten::convolution", "shapes": [[1, 512, 22, 180, 320], [512, 512, 3, 3, 3], [512]],
             "dtypes": ["bfloat16", "bfloat16", "bfloat16"], "sites": ["Allegro/vae/aten.convolution::3"],
             "output_shapes": [[1, 512, 20, 178, 318]]}
@@ -176,7 +176,7 @@ def test_an_instance_computes_at_the_plan_s_dtype_never_the_stored_one(monkeypat
     """Each component's instances are taken at the compute dtype the engine's plan gives it on the profile
     (`instances.plan_dtypes`, `derived_census.plan_record`: the census's own source), never the container's stored
     dtype: TinyLlama stores bfloat16, a V100 plan computes it in float16 (no bf16 there). What this test would do if
-    the instances read the manifest: bfloat16 instances, keys the engine never forms on that card — RED. Card-less."""
+    the instances read the manifest: bfloat16 instances, keys the engine never forms on that card - RED. Card-less."""
     from tests.conftest import installed_container
     import derived_census as DC
     root = installed_container("TinyLlama-1.1B-Chat-v1.0")
@@ -213,7 +213,7 @@ _INST = {"key": "d1", "op_type": "aten::convolution", "shapes": [[2, 11200, 24, 
 
 def test_a_worker_that_dies_in_a_contender_keeps_every_row_before_it():
     # the V100 run, 2026-11-03 04:23: a torch worker ended in max-autotune and the instance kept only
-    # "torch_eager refused, the worker ended" — the nbxtensor row measured before it was lost. RED on 5e1301ad
+    # "torch_eager refused, the worker ended" - the nbxtensor row measured before it was lost. RED on 5e1301ad
     # (one answer per instance, none of it written when the worker died).
     nbx = {"row": {**K._row(_INST, "nbxtensor"), "status": "ok", "median_ms": "1.0"}}
     eager = {"row": {**K._row(_INST, "torch_eager"), "status": "ok", "median_ms": "2.0"}}
@@ -228,7 +228,7 @@ def test_a_worker_that_dies_in_a_contender_keeps_every_row_before_it():
 
 
 def test_a_compilation_the_run_s_end_stops_is_not_finished_never_a_loss():
-    # the supervision, 2026-11-03 07:35: no hand-written bound — the run's own end; the contender it stops is "not
+    # the supervision, 2026-11-03 07:35: no hand-written bound - the run's own end; the contender it stops is "not
     # finished in the run" with its elapsed time, neither a loss nor a win, and the rows before it stand
     eager = {"row": {**K._row(_INST, "torch_eager"), "status": "ok", "median_ms": "2.0"}}
     wk = _Stream([{"start": "torch_eager"}, eager, {"start": "torch_compile[max-autotune]"}], K.RunEnded())
@@ -292,7 +292,7 @@ def test_an_input_the_graph_forms_as_a_view_reaches_the_op_as_that_view():
 
 
 def test_an_op_the_plan_cuts_at_op_level_is_named_never_instanced_whole(monkeypatch):
-    # the Dell's V100 run, 2026-11-03 01:23: whole-clip video VAE keys refused KeyNotCertified — the plan runs those
+    # the Dell's V100 run, 2026-11-03 01:23: whole-clip video VAE keys refused KeyNotCertified - the plan runs those
     # components in temporal chunks and their ops in tiles. The instances follow the plan's cuts
     # (`derived_census.cut_bindings`) and an op the plan tiles is skipped by name. RED on 5e1301ad (every op of the
     # component instanced at the request's extent).
@@ -350,7 +350,7 @@ def test_a_convolution_s_reference_in_bands_is_the_whole_reference(nd, stride, p
     inst["ref_band_bytes"] = 2 * row                       # two output rows per band
     got = K._banded_convolution(inst, [x, w, b, stride, padding, dilation, False, 0, 1])
     # the same sums, reordered by the band's shape (torch picks its float64 conv2d algorithm per shape): within a few
-    # float64 epsilons of the whole — measured 1-2 ulps (2.4e-16, 2.9e-16) — far below any judged tolerance (2e-3)
+    # float64 epsilons of the whole - measured 1-2 ulps (2.4e-16, 2.9e-16) - far below any judged tolerance (2e-3)
     assert got is not None and float((got - whole).abs().max() / whole.abs().max()) <= 16 * torch.finfo(torch.float64).eps
     inst["ref_band_bytes"] = row * whole.shape[2]          # fits whole: no banding
     assert K._banded_convolution(inst, [x, w, b, stride, padding, dilation, False, 0, 1]) is None
@@ -369,7 +369,7 @@ def test_the_guard_counts_a_convolution_s_reference_unfold_row():
 
 def test_an_overflow_the_output_dtype_makes_is_judged_against_the_rounded_reference():
     # granite-speech's projector (the Dell's V100 run, 03/11): an fp16 product by -3.39e38 is -inf in every fp16
-    # implementation; its float64 reference is finite — the judge compares with the reference rounded to fp16
+    # implementation; its float64 reference is finite - the judge compares with the reference rounded to fp16
     pytest.importorskip("torch")
     ref = np.array([-3.39e38 * 2.0, 1.5, -2.25], dtype=np.float64)
     got = np.array([-np.inf, 1.5, -2.25], dtype=np.float64)

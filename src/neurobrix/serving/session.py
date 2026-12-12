@@ -1,5 +1,5 @@
 """
-ConversationSession — multi-turn chat state for LLM models, and the KV cache it owns.
+ConversationSession - multi-turn chat state for LLM models, and the KV cache it owns.
 
 The KV cache belongs to the session (docs/design/prism_kv.md §5bis, scope A): its positions stay between turns, and
 turn n prefills only the tokens the cache does not already hold, on both engines. The conversation is rendered by the
@@ -8,7 +8,7 @@ nothing assumes the rendering of earlier turns is stable.
 
 The ceiling is the plan's: the positions a session may hold on this device (`session_ceiling`). A turn whose rendered
 conversation and reply room pass it is COMPACTED first: its oldest turns are replaced by the model's
-own summary, the system messages and the latest turns kept verbatim, and the reply announces it (`Compaction`) — never
+own summary, the system messages and the latest turns kept verbatim, and the reply announces it (`Compaction`) - never
 cut in silence. `fit_conversation` is that one brick: the served chat and `neurobrix run --turns` reach it through
 `play_turn`, the OpenAI door (a request carrying its history: NeuroBrix Studio) through `InferenceEngine.complete_turn`.
 A turn is refused by name only where nothing can be done: the system messages and the current message alone do not fit.
@@ -181,8 +181,8 @@ def fit_conversation(messages: Messages, render: Callable[[Messages], List[int]]
 
 
 def session_ceiling(kv_plan) -> Tuple[int, str]:
-    """(positions, the plan fact they come from) a serving session may hold. The plan's session reach — what a serving
-    session holds in the room the cache was sized from, within the declared window — when it states one; otherwise its
+    """(positions, the plan fact they come from) a serving session may hold. The plan's session reach - what a serving
+    session holds in the room the cache was sized from, within the declared window - when it states one; otherwise its
     cache (`max_cache_len`), which a serve plan sizes up to the window itself. A plan without a KV cache is refused."""
     if kv_plan is None:
         raise RuntimeError(

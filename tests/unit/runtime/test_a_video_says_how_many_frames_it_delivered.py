@@ -6,7 +6,7 @@ shape contract does that arithmetic correctly and silently; the file then
 answers a question about eight frames with five. Measured 2026-09-16 (vitrine,
 Wan2.1-T2V-1.3B: five frames written, nothing said).
 
-Injection: the notice removed → the first test read an empty log — RED."""
+Injection: the notice removed → the first test read an empty log - RED."""
 from types import SimpleNamespace
 
 from neurobrix.core.runtime.output_dispatch import say_frames_delivered

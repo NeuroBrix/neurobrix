@@ -1,4 +1,4 @@
-"""Triton FlowEuler — zero-torch mirror of core/module/scheduler/flow/flow_euler.py.
+"""Triton FlowEuler - zero-torch mirror of core/module/scheduler/flow/flow_euler.py.
 
 Flow-matching Euler: timesteps run 1 -> 0 (with optional time-shift), sigma == t,
 and each step is  prev = sample + (t_next - t) * model_output. numpy for the
@@ -19,7 +19,7 @@ class TritonFlowEulerScheduler:
         self.max_shift = float(config.get("max_shift", 1.15))
         self.base_image_seq_len = int(config.get("base_image_seq_len", 256))
         self.max_image_seq_len = int(config.get("max_image_seq_len", 4096))
-        # Inverted-sigma flow (Mochi: invert_sigmas=True) — R30 mirror of core
+        # Inverted-sigma flow (Mochi: invert_sigmas=True) - R30 mirror of core
         # flow_euler.py (commit 3770103). Diffusers FlowMatchEulerDiscrete flips
         # the schedule `sigmas = 1 - sigmas` with a TERMINAL sigma of 1 (not 0).
         # Without it the denoising direction is reversed and the latents never
@@ -36,8 +36,8 @@ class TritonFlowEulerScheduler:
         # _get_component_timestep_scale, commit 3770103 part 2).
         self.num_train_timesteps = int(config.get("num_train_timesteps", 1000))
         self.num_inference_steps = None
-        self._ts_np = None          # np.float64 [N] — internal
-        self.timesteps = None       # list[Tensor [1]] — exposed to loop/CFG
+        self._ts_np = None          # np.float64 [N] - internal
+        self.timesteps = None       # list[Tensor [1]] - exposed to loop/CFG
         self.sigmas = None
         self._step_index = 0
 
@@ -75,7 +75,7 @@ class TritonFlowEulerScheduler:
         if self._step_index < len(self._ts_np) - 1:
             t_next = float(self._ts_np[self._step_index + 1])
         else:
-            # Terminal sigma: 1.0 for inverted flow (Mochi), 0.0 otherwise —
+            # Terminal sigma: 1.0 for inverted flow (Mochi), 0.0 otherwise -
             # mirrors core flow_euler.py + diffusers' torch.cat([sigmas, 1/0]).
             t_next = 1.0 if self.invert_sigmas else 0.0
         dt = t_next - t

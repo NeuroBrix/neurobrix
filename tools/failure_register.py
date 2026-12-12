@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The failing tests, versioned, so "no new failures" is a diff and not a claim.
 
-A battery report that says "150 failures, none new" is unverifiable — by the
+A battery report that says "150 failures, none new" is unverifiable - by the
 reader and by its author. This keeps the set of failing node ids in a tracked
 file, so the comparison is produced by the machine:
 
@@ -19,7 +19,7 @@ rots the day the reason changes. What a failure MEANS belongs in the finding
 that instructs it; what this file answers is only "is this one already known".
 
 Several logs may be given because a battery on a shared machine is run in
-slices — the register is the union of what those slices report, and a slice
+slices - the register is the union of what those slices report, and a slice
 that was not run simply contributes nothing rather than looking fixed. That is
 why `--check` names missing slices as UNRUN rather than as repairs: see
 `--expect`.
@@ -103,16 +103,16 @@ def main() -> int:
 
     print(f"failing now: {len(seen)}    known: {len(known)}")
     if new:
-        print(f"\nNEW ({len(new)}) — not in the register:")
+        print(f"\nNEW ({len(new)}) \u2014 not in the register:")
         for n in new:
             print(f"  + {n}")
     if fixed:
-        print(f"\nFIXED ({len(fixed)}) — in the register, no longer failing:")
+        print(f"\nFIXED ({len(fixed)}) \u2014 in the register, no longer failing:")
         for n in fixed:
             print(f"  - {n}")
         print("  run --update once these are believed repaired")
     if unrun:
-        print(f"\nUNRUN ({len(unrun)}) — known, but no log covered them:")
+        print(f"\nUNRUN ({len(unrun)}) \u2014 known, but no log covered them:")
         for n in unrun:
             print(f"  ? {n}")
         print("  not counted as repairs")

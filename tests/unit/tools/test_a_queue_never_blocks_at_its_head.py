@@ -1,4 +1,4 @@
-"""A run's queue never blocks at its head on memory — and since 2026-10-12 it never consults host memory at all.
+"""A run's queue never blocks at its head on memory - and since 2026-10-12 it never consults host memory at all.
 
 VALIDATE 49 waited from 15:38 to 17:23 (2026-10-04) on CogVideoX-2b (need 9.1 GiB, 4.0 GiB available, the
 owner's browser holding the rest): the chain handed one cell per call and the card did nothing for almost two
@@ -13,7 +13,7 @@ behaviour no longer exists in the matrix nor anywhere else (`reserve_host` has n
 they are replaced by the rule itself on the same host (4 GiB available, A needing 9): every cell runs, in the
 order asked, without a skip, a deferral, a re-plan or a single sleep, and with the ledger made a trap.
 
-What each test would do if the code were wrong: a run_cell admitting against the host again asks the ledger —
+What each test would do if the code were wrong: a run_cell admitting against the host again asks the ledger -
 every test RED on the trap (seen: c8ddcfd36's run_cell hunk reverted); a queue that still deferred or reordered
 by memory would break the order or the rc (RED).
 """

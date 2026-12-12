@@ -1,4 +1,4 @@
-"""Ch8 P-LAYER7-AUTO-FP32-FAMILY-AWARE — auto-detect pins.
+"""Ch8 P-LAYER7-AUTO-FP32-FAMILY-AWARE - auto-detect pins.
 
 Pins the data-driven structural auto-detect at
 `PrismSolver._auto_fp32_components` against the empirical
@@ -31,7 +31,7 @@ from neurobrix.pytorch.prism.solver import PrismSolver
 
 
 # ─────────────────────────────────────────────────────────────────────
-# Minimal stubs — match the surface PrismSolver._auto_fp32_components
+# Minimal stubs - match the surface PrismSolver._auto_fp32_components
 # reads: container.get_manifest(), container.get_neural_components(),
 # component.name, component.graph, profile.devices_support_dtype.
 # ─────────────────────────────────────────────────────────────────────
@@ -83,7 +83,7 @@ def _graph(torch_dtype: str, conv2d: int = 0, sdpa: int = 0,
     return {"torch_dtype": torch_dtype, "ops": ops}
 
 
-# Empirical matrix (Ch8 audit Section 3) — one row per cached
+# Empirical matrix (Ch8 audit Section 3) - one row per cached
 # component, op counts taken from the audit table. The stubs are
 # typed as Any so the duck-typed call sites pass static analysis
 # without requiring a full PrismProfile dataclass instantiation.
@@ -101,7 +101,7 @@ _MATRIX: List[Tuple[str, str, str, int, int, int, bool]] = [
     ("image", "vae",          "float32", 70, 0,  0,  True),
     ("image", "transformer",  "float32", 61, 20, 41, False),
     ("image", "text_encoder", "float16", 0,  26, 0,  False),
-    # Janus-Pro-7B (multimodal — family gate excludes)
+    # Janus-Pro-7B (multimodal - family gate excludes)
     ("multimodal", "gen_vision_model", "bfloat16", 59, 0,  0,  False),
     ("multimodal", "language_model",   "bfloat16", 0,  30, 0,  False),
     # TinyLlama (llm)
@@ -110,7 +110,7 @@ _MATRIX: List[Tuple[str, str, str, int, int, int, bool]] = [
     ("audio", "codec.decoder","float32", 30, 0,  0,  False),
     # Kokoro (audio)
     ("audio", "decoder",      "float32", 47, 0,  0,  False),
-    # swin2SR (upscaler — family gate excludes; SwinIR manual flag
+    # swin2SR (upscaler - family gate excludes; SwinIR manual flag
     # is what handles its fp16-unsafety, separate surface)
     ("upscaler", "swin2sr",   "float32", 5,  0,  0,  False),
 ]
@@ -172,7 +172,7 @@ def test_env_bypass_silences_auto_only_not_manual(monkeypatch):
         f"NBX_DISABLE_AUTO_FP32=1 must zero the auto set when manual "
         f"is empty; got {forced}"
     )
-    # The auto-detect query itself is unchanged — it's the public
+    # The auto-detect query itself is unchanged - it's the public
     # query the verdict R29 baseline uses.
     auto = PrismSolver()._auto_fp32_components(c, _FP16_HW, "image")
     assert auto == {"vae"}, (
@@ -212,7 +212,7 @@ def test_graph_dtype_gate_excludes_bf16_graph():
     """Component whose build-time graph dtype is bf16 / fp16 must not
     fire even if it is conv-dominant and in an enabled family. The
     Janus gen_vision_model row (bf16, 59 conv2d) is the canonical
-    test case — it would over-fire without the dtype gate."""
+    test case - it would over-fire without the dtype gate."""
     c = _StubContainer("image", [   # forced into image family to
                                     # isolate the dtype gate
         _StubComponent("gen_vision_model",
@@ -225,7 +225,7 @@ def test_graph_dtype_gate_excludes_bf16_graph():
 
 
 def test_manual_and_auto_compose_by_union(monkeypatch):
-    """The two sources compose by set union — manual entries are never
+    """The two sources compose by set union - manual entries are never
     lost regardless of what the auto-detect returns."""
     monkeypatch.delenv("NBX_DISABLE_AUTO_FP32", raising=False)
     monkeypatch.delenv("NBX_FORCE_FP32_COMPUTE", raising=False)

@@ -13,7 +13,7 @@ THE TWO TIMES THIS WAS PAID, BOTH ON 2026-09-12
 
 Neither is a reasoning error and neither would have been caught by reading the
 code harder. Both are the same shape: a measurement whose SUBJECT was never
-established. So the rule is mechanical, and this is its executable form —
+established. So the rule is mechanical, and this is its executable form -
 
     a verification states the artefact it read, with its identity and its time,
     and REFUSES if that artefact is older than the change it claims to verify.
@@ -22,7 +22,7 @@ WHY A REFUSAL AND NOT A PRINTED WARNING
 ----------------------------------------
 The printed form already existed: every one of those runs logged the path it
 opened. A path in a log is read by whoever is already suspicious. A refusal is
-read by the person who is not — which, at hour nine, is everyone.
+read by the person who is not - which, at hour nine, is everyone.
 
 Usage:
     from artefact_witness import witness
@@ -85,8 +85,8 @@ def _commit_time(repo: str, pathspec: str) -> tuple[float, str]:
 def witness(path, not_before, refuse: bool = True) -> Witness:
     """Name the artefact and refuse it if it predates the change.
 
-    `not_before` is ("git", repo, pathspec) — the commit that made the change —
-    or ("file", path) — an artefact the read one must be newer than — or a raw
+    `not_before` is ("git", repo, pathspec) - the commit that made the change -
+    or ("file", path) - an artefact the read one must be newer than - or a raw
     POSIX timestamp with a label: (ts, label).
     """
     p = Path(path)

@@ -1,5 +1,5 @@
 """chat_mode has ONE reader (core/runtime/prompt_length.declared_chat_mode): the request's flag, else the container's,
-else a refusal by name — the engine supplies no value of its own (owner reset 22/11)."""
+else a refusal by name - the engine supplies no value of its own (owner reset 22/11)."""
 from pathlib import Path
 
 import pytest

@@ -1,13 +1,13 @@
 #!/bin/bash
-# fusion_vertical delta campaign — N=5 paired ON/OFF on the 2026_08_08_ref
+# fusion_vertical delta campaign - N=5 paired ON/OFF on the 2026_08_08_ref
 # reference rows, BOTH engines, both arms at CURRENT SOURCE (the kernel
 # edit invalidated the autotune disk cache, so comparing against the
-# 08-08 walls would mix config-flip noise into the delta — R16 doctrine,
+# 08-08 walls would mix config-flip noise into the delta - R16 doctrine,
 # see docs/internal/optimization_engine_scoping.md Phase 3).
 #
-# OFF arm extras: vendor voice re-measure (fixed cell — ref_audio +
+# OFF arm extras: vendor voice re-measure (fixed cell - ref_audio +
 # hard no-wav gate) and the new R29 answer-text artifacts for VLM rows.
-# TinyLlama is the iteration probe only — never a reported number.
+# TinyLlama is the iteration probe only - never a reported number.
 #
 # Idempotent: run_bench skips cells with an existing ok JSON; a
 # power-loss resume re-runs this script verbatim (flightrec wraps it).
@@ -26,7 +26,7 @@ P2=$!
 wait $P1; R1=$?
 wait $P2; R2=$?
 echo "OFF pinned rows rc=$R1/$R2 $(date -Is)"
-# Machine rows own the whole rig — strictly sequential.
+# Machine rows own the whole rig - strictly sequential.
 $RB --row omni_ming_t2i --config machine --columns neurobrix_pytorch,neurobrix_triton --gpu 2 --date $OFF > benchmarks/results/logs_fusion_off_ming.log 2>&1
 echo "OFF ming rc=$? $(date -Is)"
 $RB --row vlm_qwen3vl --config machine --columns neurobrix_pytorch,neurobrix_triton --gpu 2 --date $OFF > benchmarks/results/logs_fusion_off_qwen3vl.log 2>&1

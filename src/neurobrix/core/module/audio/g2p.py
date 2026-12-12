@@ -1,4 +1,4 @@
-"""NeuroBrix-internal g2p (grapheme → IPA) for Kokoro — stdlib only, no vendor.
+"""NeuroBrix-internal g2p (grapheme → IPA) for Kokoro - stdlib only, no vendor.
 
 ZO-3 "Zero Outsider": the Kokoro phoneme front-end no longer imports
 ``phonemizer`` / ``espeakng_loader`` / ``kokoro`` / ``misaki`` at inference.
@@ -7,10 +7,10 @@ Instead it loads an espeak-distilled pronunciation lexicon embedded in the .nbx
 
 This mirrors the tokenizer doctrine: vendor data is captured at build time and
 embedded in the container; the runtime is a self-contained reader. The embedded
-IPA is produced by espeak-ng (GPL-3.0) and retains that license — the .nbx is a
+IPA is produced by espeak-ng (GPL-3.0) and retains that license - the .nbx is a
 transport container (no relicensing), exactly like the embedded tokenizer vocab.
 
-Imports: json, gzip, re, unicodedata, pathlib — all stdlib. NO torch, NO numpy,
+Imports: json, gzip, re, unicodedata, pathlib - all stdlib. NO torch, NO numpy,
 NO vendor g2p. R33-safe (importable from the triton path) and used by the
 compiled path too (single source of truth, both modes).
 
@@ -23,7 +23,7 @@ Fidelity vs the live espeak path
   separation. This matches espeak's SENTENCE output for ordinary text.
 * Sentence-level context features that espeak applies (number expansion,
   abbreviation expansion like "Mr." -> "mister", a/the vowel-reduction by
-  following context, hyphen word-fusion) are NOT reproduced — those need the
+  following context, hyphen word-fusion) are NOT reproduced - those need the
   espeak text normalizer. They are a measured, bounded divergence (see the ZO-3
   parity report); Kokoro remains intelligible because the per-word phonemes are
   correct. OOV words use a deterministic letter-to-sound fallback whose output
@@ -161,7 +161,7 @@ class G2P:
 
     def _inflect(self, key: str) -> Optional[str]:
         """Regular-inflection fallback: the misaki word inventory is missing many
-        inflected forms (e.g. 'makes' OOV though 'make' is present — ~58% of
+        inflected forms (e.g. 'makes' OOV though 'make' is present - ~58% of
         stems lack their '+s' form). When a word is a regular inflection of a
         stem that IS in the lexicon, append the inflection phone with English
         voicing assimilation. Deterministic, intra-word morphology (NOT
@@ -242,7 +242,7 @@ class G2P:
                 prev_kind = "space"
                 continue
             if not val:
-                # empty word ipa (shouldn't happen) — skip but keep separator state
+                # empty word ipa (shouldn't happen) - skip but keep separator state
                 prev_kind = kind
                 continue
             if out:
@@ -282,13 +282,13 @@ def load_runner(nbx_path_str: str) -> G2P:
 #: Kokoro names a voice `<language><gender>_<name>`: the FIRST letter is the
 #: language the voicepack was trained to speak (a American English, b British
 #: English, e Spanish, f French, h Hindi, i Italian, j Japanese, p Brazilian
-#: Portuguese, z Mandarin). The embedded lexicon speaks ONE of them — the
-#: container's `phoneme_lang` — and a request that pairs a voice of another
+#: Portuguese, z Mandarin). The embedded lexicon speaks ONE of them - the
+#: container's `phoneme_lang` - and a request that pairs a voice of another
 #: language with it is not a small divergence: the text is read by the wrong
 #: language's rules, so the model says other words. Measured 2026-09-16: the
 #: French voice `ff_siwis` on the American lexicon synthesised 4.97 s of fluent
 #: French-sounding speech in which a third-party ASR heard none of the sentence
-#: asked for (word error rate 1.42). Nothing in the engine could see it — the
+#: asked for (word error rate 1.42). Nothing in the engine could see it - the
 #: audio has a normal level, a normal duration and no silence.
 VOICE_LANGUAGE = {"a": "American English", "b": "British English", "e": "Spanish",
                   "f": "French", "h": "Hindi", "i": "Italian", "j": "Japanese",
@@ -305,7 +305,7 @@ def language_of(letter: str) -> Optional[str]:
 
 def refusal_for_language(voice: Optional[str], phoneme_lang: str) -> Optional[str]:
     """The sentence to refuse with when the requested VOICE speaks a language the
-    embedded lexicon does not — or None when the pair is coherent.
+    embedded lexicon does not - or None when the pair is coherent.
 
     A capability gate, not a fallback: the engine cannot pronounce a language it
     has no lexicon for, and reading the text with another language's rules
@@ -325,7 +325,7 @@ def refusal_for_language(voice: Optional[str], phoneme_lang: str) -> Optional[st
     return (f"ZERO FALLBACK: voice '{voice}' speaks {spoken}, and this container's embedded "
             f"phoneme lexicon speaks {have or l} only (`phoneme_lang: {l}`, "
             f"modules/g2p/en_lexicon.txt.gz). Phonemising {spoken} text with "
-            f"{have or l} rules produces fluent-sounding speech that says other words — "
+            f"{have or l} rules produces fluent-sounding speech that says other words \u2014 "
             f"measured, not feared. Either ask for a {have or l} voice "
             f"(--speaker <{l}...>), or rebuild this container with a {spoken} lexicon "
             f"embedded (the build toolchain's g2p embed step, one lexicon per language "
@@ -343,7 +343,7 @@ def g2p_phonemes(prompt: str, nbx_path_str: str,
     left = unspeakable(said)
     if left:
         raise ValueError(f"the text holds characters the voice cannot say and nothing writes out: "
-                         f"{' '.join(repr(c) for c in left)} — write them as words (the voice never drops them silently)")
+                         f"{' '.join(repr(c) for c in left)} \u2014 write them as words (the voice never drops them silently)")
     return runner.convert(said)
 
 
@@ -363,7 +363,7 @@ def request_voice(resolved: Dict, defaults: Dict) -> Optional[str]:
 
 def phoneme_ids(prompt: str, nbx_path_str: str, phoneme_vocab: Dict,
                 phoneme_lang: str, voice: Optional[str]):
-    """(IPA string, phoneme ids) for a prompt — the ONE text-to-ids path of a phonemizer model.
+    """(IPA string, phoneme ids) for a prompt - the ONE text-to-ids path of a phonemizer model.
 
     Both engines' preprocessing (core/audio_frontend.py, triton/audio_frontend.py) call
     it, and so does the derived census (tools/derived_census.py), which binds the text

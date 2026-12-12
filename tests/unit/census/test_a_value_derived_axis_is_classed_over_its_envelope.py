@@ -11,10 +11,10 @@ every dim downstream (a transposed convolution and a scaled upsample by their ow
 derives the cone at every key class of the axis.
 
 What this test would do if the code were wrong: a derivation reading the build's extent only
-(the bisection removed) forms one frame class — the exhaustive comparison and the 240-frame class
+(the bisection removed) forms one frame class - the exhaustive comparison and the 240-frame class
 fail; a cone rule that dropped the transposed convolution's arithmetic leaves the 2F convolution at
-the build — the exhaustive comparison fails; an unbounded repeat read as a number instead of
-refused passes the refusal case silently — it fails.
+the build - the exhaustive comparison fails; an unbounded repeat read as a number instead of
+refused passes the refusal case silently - it fails.
 
 Shapes: a synthetic predictor at 23 phonemes built to 34 frames, the Kokoro geometry (640
 channels, a stride-2 depthwise transposed convolution, a 2.0 upsample); derived on a committed
@@ -125,7 +125,7 @@ def _Contract():
 @pytest.fixture
 def synthetic(monkeypatch):
     """The synthetic graph served as the component's runtime graph; the plan-time contract empty
-    and every tensor at its built dtype (fp32 throughout) — what is under test is the axis."""
+    and every tensor at its built dtype (fp32 throughout) - what is under test is the axis."""
     _census._bind_target("c4140-4xv100-16GB-nvlink", None)     # a committed V100 profile: its ladders
     from neurobrix.triton.prism.loader import load_profile
     from tests.unit._compute_kept import set_for_test
@@ -179,8 +179,8 @@ def test_the_bisection_meets_every_class_the_envelope_holds(synthetic, tl_dot_ge
                                  collections.Counter(), axis_values={grp[0].uid: n}, axes=grp))
     # The walk's promise is on the axis's CONE: there it meets every class the exhaustive derivation holds. Outside it
     # the derivation keys each op once (the elementwise launch class `ew_launch_kernel` of the sigmoid that MAKES the
-    # durations, added to the derivation after this cell, 65 536 elements' class here), which `_derive_at` — the
-    # exhaustive side — does not: the bare `got == want` stood red from then (2026-10-29).
+    # durations, added to the derivation after this cell, 65 536 elements' class here), which `_derive_at` - the
+    # exhaustive side - does not: the bare `got == want` stood red from then (2026-10-29).
     cone = grp[0].cone_ops
     assert {k for k in got if k[0] in cone} == {k for k in want if k[0] in cone}, (len(got), len(want))
     assert {k for k in want if k[0] not in cone} <= got, "a key outside the cone the walk lost"
@@ -246,7 +246,7 @@ def test_a_given_output_size_or_a_constant_is_not_value_derived(synthetic):
 
 def test_an_axis_no_kernel_reads_is_inert_not_refused(synthetic):
     """A row count only indexed downstream (a vision tower's cu_seqlens from its grid, built at 1)
-    moves no key: listed inert, never refused — a refusal there would unwrite a whole model for an
+    moves no key: listed inert, never refused - a refusal there would unwrite a whole model for an
     axis that forms nothing."""
     g = graph()
     keep = g["execution_order"].index("aten.unsqueeze::0")
@@ -266,7 +266,7 @@ def test_an_axis_no_kernel_reads_is_inert_not_refused(synthetic):
 
 def test_an_extent_carried_through_padding_and_slicing_but_reaching_no_kernel_is_inert(synthetic):
     """A vision tower's cu_seqlens: the row count padded by one at the front, sliced back, its
-    VALUES bucketized into an index that gathers the encoding a matmul reads — the values reach a
+    VALUES bucketized into an index that gathers the encoding a matmul reads - the values reach a
     kernel, the extent none. The padding and the slice carry the extent (each checked at the
     build); the axis is inert, and nothing is refused."""
     g = graph()

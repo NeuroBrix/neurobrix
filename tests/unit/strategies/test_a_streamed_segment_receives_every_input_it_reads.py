@@ -1,4 +1,4 @@
-"""A streamed piece receives every input its ops read — including a COMPUTABLE buffer, which no
+"""A streamed piece receives every input its ops read - including a COMPUTABLE buffer, which no
 seam carries and no weight file holds.
 
 The defect (the Mac, 2026-09-29 14:20): Sana_1600M_4Kpx_BF16, triton-sequential, planned
@@ -10,14 +10,14 @@ The defect (the Mac, 2026-09-29 14:20): Sana_1600M_4Kpx_BF16, triton-sequential,
 `aten.add::0` is the patch embed plus `param::patch_embed.pos_embed`, a parameter marked
 `is_computable` (a `sincos_2d_pos_embed` at the request's resolution): absent from
 `weights_index.json` by construction, and not a seam input (a parameter never is). An executor
-computes it in `load_weights` from its runtime resolution and its component handler — both given
+computes it in `load_weights` from its runtime resolution and its component handler - both given
 by the runtime and the factory to the COMPONENT's executor only. A piece is built by the strategy,
 never reached by either, so its `_compute_computable_buffers` returned at "no runtime resolution"
 and the op read None.
 
 The cell runs the real `LayerStreamingStrategy.execute_component` over pieces the real
 `build_segment_graph` cut, on real `GraphExecutor`s (compiled, CPU); only the two things that need
-a card or a container are stubbed — the shard read (there is no weight file: the buffer is not in
+a card or a container are stubbed - the shard read (there is no weight file: the buffer is not in
 one) and each piece's op execution (it reports what the piece holds when it runs). Two requests at
 two resolutions, the second far from the first: a piece outlives a request, so a resolution copied
 once at build would pass the first and fail the second.
@@ -56,7 +56,7 @@ def _op(uid, op_type, ins, out):
 
 
 def _graph():
-    """x + pos_embed (the computable buffer), then * w — two pieces, the buffer in the first."""
+    """x + pos_embed (the computable buffer), then * w - two pieces, the buffer in the first."""
     spec = {"method": "sincos_2d_pos_embed",
             "params": {"embed_dim": EMBED_DIM, "base_size": 2, "interpolation_scale": 1.0,
                        "patch_size": 1},
@@ -109,7 +109,7 @@ def _strategy():
 
 def _instrument(strategy, seen):
     """Stub the shard read (no container: the buffer is in no weight file) and each piece's op
-    execution — which records, for every parameter its ops read, what the piece holds when it
+    execution - which records, for every parameter its ops read, what the piece holds when it
     runs. Everything else (`load_weights`, constants, computable buffers, the loop) is real."""
     pieces = strategy._build_segment_executors(COMPONENT)
     strategy._segment_executors[COMPONENT] = pieces
@@ -145,7 +145,7 @@ def test_a_streamed_piece_holds_the_computable_buffer_its_op_reads(height, width
     # First request at the build-sized grid, so a piece built with a stale resolution would pass it.
     base.set_runtime_resolution(64, 64)
     strategy.execute_component(COMPONENT, inputs={"x": np.zeros((1, 4, EMBED_DIM))})
-    # The request under test — what `RuntimeExecutor` does per run: it sets the COMPONENT's executor.
+    # The request under test - what `RuntimeExecutor` does per run: it sets the COMPONENT's executor.
     base.set_runtime_resolution(height, width)
     seen.clear()
     strategy.execute_component(COMPONENT, inputs={"x": np.zeros((1, 4, EMBED_DIM))})

@@ -7,7 +7,7 @@ after it went red in the in-order unit run, green alone (2026-11-24; bisected by
 `test_a_fused_moe_key_is_priced_and_windowed.py::test_a_windowed_key_certifies_on_the_device`).
 
 What this test would do if the code were wrong: with `_expert_tables.expert_tables_released` emptied (the tables kept), the registry
-after the certification holds bases it did not hold before — red."""
+after the certification holds bases it did not hold before - red."""
 from __future__ import annotations
 
 import pytest

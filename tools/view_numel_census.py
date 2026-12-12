@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Which views break at a size other than the build? — a census of the element-count law.
+"""Which views break at a size other than the build? - a census of the element-count law.
 
 A view preserves the element count. Its recorded output dims are symbolic expressions,
 so the law can be checked at ANY point of the symbols' domain, not only at the build
 point where every recorded expression reproduces the witnessed shape by construction.
 This tool evaluates every view / reshape / _unsafe_view whose target carries an inferred
-`-1` slot at a SECOND point — every symbol at 2·build + 1, an odd value off the build
-that collides with nothing small — and names the sites where the input's element count
+`-1` slot at a SECOND point - every symbol at 2·build + 1, an odd value off the build
+that collides with nothing small - and names the sites where the input's element count
 is not what the output's dims imply. Such a site fails the first time the container
 runs at another length, another batch or another resolution.
 

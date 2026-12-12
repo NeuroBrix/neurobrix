@@ -8,7 +8,7 @@ yields the enum's VALUE ("0"/"1"/"2"), not "float16"/"bfloat16"/"float32".
 `_np_dtype("0")` then raises `data type '' not understood` (numpy reads the
 leading digit as a byte count with no type letter).
 
-This is latent on every Triton run that must synthesize an input — it
+This is latent on every Triton run that must synthesize an input - it
 surfaced in the Apple census shadow the moment Prism stopped mis-placing a
 component on the host (b23105fe) and the run reached the main loop:
 PixArt-XL and CogVideoX-2b both died in `_full2` on the `from_dimensions`
@@ -62,7 +62,7 @@ def test_a_synthesized_input_takes_the_named_dtype_of_an_nbx_input(np_dtype, wan
     res = out["resolution"]
     assert hasattr(res, "nbx_dtype"), f"synthesized a non-NBX input: {type(res)}"
     assert res.nbx_dtype.name == want, (
-        f"synthesized input dtype {res.nbx_dtype.name!r} != source {want!r} — "
+        f"synthesized input dtype {res.nbx_dtype.name!r} != source {want!r} \u2014 "
         f"the dtype was read from the IntEnum's value, not its name")
     # the resolution row is [height, width]
     assert tuple(res.shape) == (1, 2)

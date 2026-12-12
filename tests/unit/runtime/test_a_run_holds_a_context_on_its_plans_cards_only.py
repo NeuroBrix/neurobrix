@@ -3,21 +3,21 @@
 Before (2026-11-10, seen through the entry point on the rack's four V100):
 - a plan across cards 2 and 3 (DeepSeek-Coder-V2-Lite on `v100-32g-x2-split20`, pipeline_parallel) left the process on
   ALL FOUR cards: since PyTorch 2.10 the first GPU-to-GPU `tensor.to(card)` builds an event pool that creates events
-  — a 306 MiB context — on every visible card (upstream PR #165647). The engine's hand-offs now go through the host
+  - a 306 MiB context - on every visible card (upstream PR #165647). The engine's hand-offs now go through the host
   (`core/runtime/card_handoff.to_card`);
 - a plan on card 2 alone under the two-card profile (TinyLlama on `v100-32g-x2-nvlink`) left the process on cards 2
   and 3: Prism read each PROFILE card through the runtime, which creates a context to answer. It now reads the
   driver's tool (`memory_budget.read_device_sharing`);
 - with that read gone, the weight loader's pinned upload showed its own: the pinned block and the copy's event were
-  made on the CURRENT device — card 0 in a fresh process. They are made on the card written.
+  made on the CURRENT device - card 0 in a fresh process. They are made on the card written.
 
 What this file does if the code is wrong:
-1. `to_card`: a tensor already on the device copied, a value, dtype or shape changed, a strided view mangled — red
+1. `to_card`: a tensor already on the device copied, a value, dtype or shape changed, a strided view mangled - red
    (card-less for the host cases; on one card for the device cases);
-2. on two cards: after `to_card` from one to the other the process is on a third card — red (torch's own `.to()`
+2. on two cards: after `to_card` from one to the other the process is on a third card - red (torch's own `.to()`
    there is the injection: it puts the process on every visible card, which the test states as the reason);
-3. Prism's read asks the runtime although the driver's tool answered — red (card-less);
-4. through the entry point, on the rack's profiles: the process ends on a card its plan does not name — red on main
+3. Prism's read asks the runtime although the driver's tool answered - red (card-less);
+4. through the entry point, on the rack's profiles: the process ends on a card its plan does not name - red on main
    for both plans (four cards; two cards for a one-card plan); and without --hardware, where the launch detects what
    it sees: red while detection asked the runtime about every visible card.
 
@@ -159,7 +159,7 @@ def test_a_one_card_plan_on_a_two_card_profile_ends_on_its_one_card():
 @pytest.mark.skipif(_cards() < 2 or not _cached("TinyLlama-1.1B-Chat-v1.0"), reason="two visible cards and the model")
 def test_a_run_without_a_named_profile_ends_on_one_card():
     """No --hardware: the profile is the generated one of what the process sees, and DETECTING what it sees runs at
-    every launch. It asked the runtime about each visible card — a context on all of them, at every launch of the
+    every launch. It asked the runtime about each visible card - a context on all of them, at every launch of the
     most common command (seen 2026-11-11: two cards held for a plan on one). Detection now initialises no card."""
     held = _run_and_list("TinyLlama/TinyLlama-1.1B-Chat-v1.0", None)
     assert len(held) == 1, held

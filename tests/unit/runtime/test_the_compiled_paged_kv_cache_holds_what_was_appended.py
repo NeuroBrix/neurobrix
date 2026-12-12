@@ -1,9 +1,9 @@
-"""The compiled engine's paged KV cache (core/runtime/graph/paged_kv_cache.py) — what its attention reads.
+"""The compiled engine's paged KV cache (core/runtime/graph/paged_kv_cache.py) - what its attention reads.
 
 The cache returns, at every update, the layer's whole K / V gathered through the page tables. What each test would do
 if the code were wrong:
   1. a position written to the wrong page or slot, or a gather in the wrong page order, returns K / V that differ from
-     the plain concatenation of everything appended — the comparison is exact (a copy changes no bit);
+     the plain concatenation of everything appended - the comparison is exact (a copy changes no bit);
   2. a prompt longer than the pool's starting size must grow the pool (PagePool.grow, the layers' pools extended): a
      cache that does not grow raises StateExhausted, and one that grows wrongly returns other values;
   3. a request past the ceiling is refused by name, never truncated;
@@ -70,7 +70,7 @@ def test_clear_returns_every_page_and_the_next_request_starts_at_zero():
 
 
 def test_a_request_of_another_batch_repages_the_cleared_cache():
-    # `neurobrix serve`: one process, requests of any batch (supervisor 2026-10-21 12:15) — the cache re-pages
+    # `neurobrix serve`: one process, requests of any batch (supervisor 2026-10-21 12:15) - the cache re-pages
     cache = PagedKVCache(_cfg(), 16, False)
     _request(cache, 1, 40, 10, torch.Generator().manual_seed(0))
     cache.clear()

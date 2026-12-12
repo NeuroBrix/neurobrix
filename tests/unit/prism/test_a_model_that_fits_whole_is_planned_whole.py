@@ -1,4 +1,4 @@
-"""A model that fits whole is planned whole — Prism reads what the FLOW keeps loaded, and prices no
+"""A model that fits whole is planned whole - Prism reads what the FLOW keeps loaded, and prices no
 buffer the engine never allocates.
 
 The Mac measured (2026-10-04 00:5x, 04:20): orpheus-3b streamed at ~10-12 GB free although its
@@ -11,9 +11,9 @@ small:
    parameter at bind time (`_eliminate_weight_transpose_ops`), triton_sequential runs it as a stride
    view, and `mm`/`addmm` read the view in place. The profiler counted its output: orpheus's
    `lm_head` (156 940 x 3 072) planned 927 MB of "activations" for 7 MB of logits, and at 12 000 MB
-   free the plan's host side overshot the reading by that much — rung 8 192, then streamed. Free on
+   free the plan's host side overshot the reading by that much - rung 8 192, then streamed. Free on
    the TRITON engines only, and only where every reader is `mm`/`addmm`: the compiled engine keeps
-   the bytes (on fp16 hardware its fp32 wrapper copies the weight per call — a real buffer, not yet
+   the bytes (on fp16 hardware its fp32 wrapper copies the weight per call - a real buffer, not yet
    measured), and so does a transpose `matmul`'s batched route expands.
 2. THE OUTPUT BOUNDARY PRICED THE LANGUAGE MODEL'S LOGITS AS THE SAVED IMAGE. Janus's language model
    returns `[s0, s1, 102 400]`; at the placement floor that is 360 448 000 elements, 3 437 MB of
@@ -26,9 +26,9 @@ small:
 The lifecycle is the flow's own (`core/flow/base.py resident_together(topology, engine, served)`):
 the two handlers of the image decode release at different points, so the phases are per engine; the
 triton handler leaves the decoder loaded when the request ends, so a SERVED plan has one phase. The
-KV cache is in no phase — `session.cleanup()` keeps its buffers — and is held against whichever
-phase is dearest. A text decode declares none — its head and its codec stage run beside the loaded
-model in both engines — and keeps the SUM.
+KV cache is in no phase - `session.cleanup()` keeps its buffers - and is held against whichever
+phase is dearest. A text decode declares none - its head and its codec stage run beside the loaded
+model in both engines - and keeps the SUM.
 
 SEEN RED on 13f517b8 (2026-10-04): orpheus at 12 000 MB free and Janus on the idle Mac planned
 layer_streaming; the lm_head cell read 927 MB; the output cell 3 437 MB; the phase, KV and host cells
@@ -106,7 +106,7 @@ def test_janus_is_planned_whole_on_the_idle_mac(monkeypatch):
 
     The triton mode only. triton_sequential prices the same language model's activations at
     3 410 MB (2 035 under triton); whole, at the arena's factor, that is 16 813 MB against 15 073
-    usable, so that mode streams at the 16 384 rung — by its own figure, not by a lifecycle."""
+    usable, so that mode streams at the 16 384 rung - by its own figure, not by a lifecycle."""
     mode = "triton"
     no_door(monkeypatch)
     pin_host(monkeypatch, 24576, 18186, "the Mac, idle")
@@ -118,8 +118,8 @@ def test_janus_is_planned_whole_on_the_idle_mac(monkeypatch):
     assert p.strategy in WHOLE, f"Janus [{mode}] planned {p.strategy!r}"
     assert p.device_window_mb is None
     # Whole beside a queue SMALLER than the profile's cliff (merge-queue-25 option B): the plan
-    # drains the Mac's card at the room the language model leaves — rung part less its whole cost,
-    # 15 072 - 14 168 = 904 MB on 2026-10-11 — never at the profile's 954 MB it cannot also hold.
+    # drains the Mac's card at the room the language model leaves - rung part less its whole cost,
+    # 15 072 - 14 168 = 904 MB on 2026-10-11 - never at the profile's 954 MB it cannot also hold.
     (dev_name, cliff), = p.deferred_drain_cliffs.items()
     dev = next(d for d in s._prepare_devices(profile(APPLE_M4_PRO)) if d.device_string == dev_name)
     c = NBXContainer.load(str(container_root("Janus-Pro-7B")))
@@ -127,7 +127,7 @@ def test_janus_is_planned_whole_on_the_idle_mac(monkeypatch):
              if n in p.component_memory else 0.0)
     room = s._rung_part_mb(dev) - s._whole_component_mb(c, lm, p.component_memory[lm], dev)
     # Since 2026-10-25 the margin is the allocator's reserve alone, and the room the language model leaves
-    # (1 726 MB on the pinned Mac) exceeds the profile's cliff: the plan then drains at the profile's figure —
+    # (1 726 MB on the pinned Mac) exceeds the profile's cliff: the plan then drains at the profile's figure -
     # cliff = min(profile cliff, room), `_assign_drain_cliffs`.
     assert s._deferred_drain_floor_mb(dev) <= room, (room, lm)
     assert cliff == int(min(room, s._deferred_drain_mb(dev)) * MB), (cliff / MB, room, s._deferred_drain_mb(dev), lm)
@@ -140,7 +140,7 @@ def test_janus_is_planned_whole_on_the_idle_mac(monkeypatch):
     # Under the budget law of 2026-10-25 the idle pool holds Janus whole and the plan is single_gpu (eager):
     # `unified_device_bytes` prices an eager plan at its total today, a lazy one at its dearest phase. (Both flows
     # release the loop's components before the post-loop stage whatever the loading mode, so an eager plan's device
-    # bytes could be its dearest phase too — a pricing follow-up, not a budget one.)
+    # bytes could be its dearest phase too - a pricing follow-up, not a budget one.)
     want = total if p.loading_mode == "eager" else total - decoder
     assert fp["device_bytes"] == want, (fp["device_bytes"] / MB, total / MB, decoder / MB, p.loading_mode)
 
@@ -188,7 +188,7 @@ def test_a_weight_transpose_read_in_place_is_no_buffer():
     assert weight_transposes_read_in_place(_linear("aten::addmm")) == {"aten.t::0"}
     assert weight_transposes_read_in_place(_linear("aten::mm", weight="buffer::table")) == {"aten.t::0"}
     # every other shape keeps its bytes: a reader that copies (matmul's batched route expands the
-    # weight — Ming's image_vae), a second reader that is not a contraction, a transpose the graph
+    # weight - Ming's image_vae), a second reader that is not a contraction, a transpose the graph
     # returns, the transpose of an ACTIVATION (no pass removes it)
     assert weight_transposes_read_in_place(_linear("aten::expand")) == set()
     assert weight_transposes_read_in_place(_linear("aten::matmul")) == set()
@@ -247,7 +247,7 @@ def test_an_image_decode_releases_its_language_model_before_its_decoder_on_trito
     assert not any(lm in ph and decoder in ph for ph in triton), triton
     assert any(lm in ph and head in ph for ph in triton) and any(decoder in ph and head in ph for ph in triton)
     # the compiled handler decodes with the language model loaded; an unnamed engine is held to it;
-    # and so is a SERVED triton plan — that handler never unloads the decoder, so from the second
+    # and so is a SERVED triton plan - that handler never unloads the decoder, so from the second
     # request of a session it is loaded during the decode
     for phases in (resident_together(topo, "compiled"), resident_together(topo, None),
                    resident_together(topo, "triton", served=True)):
@@ -266,13 +266,13 @@ def test_the_phases_are_the_release_order_the_handlers_have():
     released, decoded = triton.index("session.cleanup()", image), triton.index("strategy.process_output(")
     assert image < released < decoded, "triton: the language model is no longer released before the decoder"
     assert "_unload_non_lm_weights(" not in triton, (
-        "triton: the handler now unloads the decoder when the request ends — a served plan may take "
+        "triton: the handler now unloads the decoder when the request ends \u2014 a served plan may take "
         "the two phases too (core/flow/base.py _autoregressive_phases)")
     compiled = inspect.getsource(AutoregressiveHandler.execute)
     # `session.cleanup(` with or without `keep_cache=` (a serving session keeps its cache, core/state/kv_session.py)
     assert (compiled.index("strategy.process_output(") < compiled.index("session.cleanup(")
             < compiled.index("self._unload_non_lm_weights(")), (
-        "compiled: the decoder no longer runs beside the loaded language model — one phase is no "
+        "compiled: the decoder no longer runs beside the loaded language model \u2014 one phase is no "
         "longer what this handler does")
     # a text decode: the codec stage precedes the session's release in both
     assert triton.index("self._run_snac_codec_decoder(") < triton.rindex("session.cleanup(")
@@ -324,7 +324,7 @@ def _kv(s, strategy, container):
 
 def test_the_kv_check_holds_the_cache_against_the_dearest_phase(tmp_path):
     s, c = _built(tmp_path, "triton")
-    # on demand, triton, one run: {lm, head} is the dearest phase, with the unnamed tower — the
+    # on demand, triton, one run: {lm, head} is the dearest phase, with the unnamed tower - the
     # decoder is never loaded beside the model
     assert _kv(s, "lazy_sequential", c) == 10_000 - 500 + 200 + 600
     assert _kv(s, "cpu_streaming", c) == 10_000 - 500 + 200 + 600
@@ -340,7 +340,7 @@ def test_the_kv_check_holds_the_cache_against_the_dearest_phase(tmp_path):
 
 def test_a_decoder_dearer_than_the_model_is_what_the_cache_is_held_against(tmp_path, monkeypatch):
     """The cache's buffers outlive the language model: when the decoder's phase is the dearer one,
-    it is that phase the cache must fit beside — not the model's."""
+    it is that phase the cache must fit beside - not the model's."""
     s, c = _built(tmp_path, "triton")
     monkeypatch.setitem(COMPS, "dec", _mem(12_000))
     assert _kv(s, "lazy_sequential", c) == 200 + 12_000 + 600

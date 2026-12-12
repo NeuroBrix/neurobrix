@@ -3,18 +3,18 @@
 chunk is raised while the plan's residents hold (`pytorch/prism/served_prefill.py`).
 
 Before (2026-11-10): the head's `seq_len` symbol was bound by name to the request's prompt rows. Qwen3-Coder-30B-A3B's
-151 936-wide head was priced 1.2 MB a prompt row — 1 184 MB between a 128-row and a 1 024-row prefill chunk, for
-logits no engine computes — so a served plan could price no chunk above the container's 128-row prompt margin without
+151 936-wide head was priced 1.2 MB a prompt row - 1 184 MB between a 128-row and a 1 024-row prefill chunk, for
+logits no engine computes - so a served plan could price no chunk above the container's 128-row prompt margin without
 giving up a resident expert block, and a 19 931-token turn took 156 passes of the whole graph, 322 s on two
 V100-32GB (44 s at the 2 048 rows the plan holds once the head is priced right).
 
 What this test does if the code is wrong:
-1. the head's rows are the prompt's (no `head_rows`, or it answers for the language model, or a scoring request —
-   whose head does run every position — is priced at one row) — red;
-2. the profiler's map of the head's graph binds its sequence symbol to the request's rows — red on main (1024);
+1. the head's rows are the prompt's (no `head_rows`, or it answers for the language model, or a scoring request -
+   whose head does run every position - is priced at one row) - red;
+2. the profiler's map of the head's graph binds its sequence symbol to the request's rows - red on main (1024);
 3. a served compiled plan keeps the prompt margin's chunk when larger ones hold the plan, raises past the first size
-   that moves a resident, or a plan with certified times is touched — red (on main: no such module);
-4. `--set global.score_mode=1` is not read as a scoring request, or `=0` is — red.
+   that moves a resident, or a plan with certified times is touched - red (on main: no such module);
+4. `--set global.score_mode=1` is not read as a scoring request, or `=0` is - red.
 
 No card. Run: python -m pytest tests/unit/prism/test_the_generation_head_is_priced_at_its_one_row.py
 """

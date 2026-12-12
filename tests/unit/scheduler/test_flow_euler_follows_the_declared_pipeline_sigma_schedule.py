@@ -3,7 +3,7 @@
 engines; absent, it keeps its own linspace byte for byte.
 
 mochi-1-preview's MochiPipeline builds its sigmas with genmo's linear-quadratic schedule
-(diffusers pipeline_mochi.py L61-75, threshold_noise 0.025 at L668) — the engine ran the
+(diffusers pipeline_mochi.py L61-75, threshold_noise 0.025 at L668) - the engine ran the
 scheduler's own linspace, and the vendor's run at the two schedules from the same noise
 differs at final-latent cos 0.488 (measured 2026-10-04). Reference values: diffusers
 0.37.0's `linear_quadratic_schedule` and the vendor run's scheduler sigmas (inverted:

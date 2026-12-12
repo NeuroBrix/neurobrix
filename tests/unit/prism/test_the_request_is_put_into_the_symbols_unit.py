@@ -5,7 +5,7 @@ the Mac's `cc7d314b` on this rack:
 
 1. **The scaler was orphan code.** `_scale_activations_to_request` existed and
    nothing called it, so `hat-s-x4` planned 164 MB for a 448x448 request and
-   164 MB for a 160x112 one — 22.4x the pixels, not one byte of difference,
+   164 MB for a 160x112 one - 22.4x the pixels, not one byte of difference,
    which is the exact defect the commit exists to remove. A method with no call
    site is a fix that reads as applied.
 
@@ -77,7 +77,7 @@ def test_a_latent_model_at_double_the_side_scales_by_four(solver):
 
 
 def test_the_unit_is_ignored_when_the_model_declares_none(solver):
-    # An upscaler has no VAE, so vae_scale is None and the factor is 1 — the
+    # An upscaler has no VAE, so vae_scale is None and the factor is 1 - the
     # request is already in the symbol's unit.
     got = scale(solver, _comp(("height", 112), ("width", 80)),
                 InputConfig(height=448, width=448, vae_scale=None))
@@ -123,7 +123,7 @@ def test_a_graph_with_no_symbols_is_returned_untouched(solver):
 def test_the_scaling_says_what_it_followed(solver, caplog):
     """It multiplies the number the per-cell memory gate consults. A decision
     that changes a plan and leaves no line behind is indistinguishable from not
-    having run — `followed` was built and thrown away."""
+    having run - `followed` was built and thrown away."""
     with caplog.at_level(logging.DEBUG, logger="neurobrix.pytorch.prism.solver"):
         scale(solver, _comp(("height", 112), ("width", 80)), InputConfig(height=448, width=448))
     assert any("x22.4" in r.getMessage() for r in caplog.records), caplog.text
@@ -141,14 +141,14 @@ def test_the_scaler_is_CALLED_by_the_planner_not_merely_defined():
 
     src = inspect.getsource(solver_mod)
     calls = src.count("self._scale_activations_to_request(")
-    assert calls >= 1, "the scaler is defined but never called — the plan will not scale"
+    assert calls >= 1, "the scaler is defined but never called \u2014 the plan will not scale"
 
 
 # ---------------------------------------------------------------------------
 # The temporal axis, 2026-09-18. CogVideoX-2b on a 16 G card saves at 5, 6, 7
 # and 8 frames and OOMs at 9, at `aten.convolution::90` asking 4.29 GiB. The
 # container declares `temporal_compression_ratio: 4`, so 8 frames needs 2 latent
-# frames and 9 is the FIRST count that needs 3 — the bisect lands exactly on that
+# frames and 9 is the FIRST count that needs 3 - the bisect lands exactly on that
 # boundary. Prism planned the SAME 22 993 MB for both, because the video VAEs
 # call their temporal axis `time` and the symbol map knew only `num_frames`.
 # ---------------------------------------------------------------------------

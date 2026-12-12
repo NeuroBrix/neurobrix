@@ -6,9 +6,9 @@ op list each engine runs; `core/state/invariant.InvariantState` keeps their outp
 invariant inputs are BIT-identical.
 
 What these tests would do if the code were wrong:
-  * a varying op marked invariant: the second run reads a stale value — the toy graph changes the varying input
+  * a varying op marked invariant: the second run reads a stale value - the toy graph changes the varying input
     between runs and requires the output to follow it exactly (red on both engines);
-  * the reuse test numeric instead of bitwise: -0.0 against a kept +0.0 is reused — red at the sign-of-zero run;
+  * the reuse test numeric instead of bitwise: -0.0 against a kept +0.0 is reused - red at the sign-of-zero run;
   * a symbol bound by a varying input accepted, an in-place op's slot or an intercepted op planned: the planner rows
     below are red.
 
@@ -107,7 +107,7 @@ def _tensor(shape, param=False):
 
 
 def _dag():
-    """y = x + c @ w — `c` declared invariant, `x` varying."""
+    """y = x + c @ w - `c` declared invariant, `x` varying."""
     return {
         "component_name": "toy", "torch_dtype": "float32",
         "input_tensor_ids": ["input::x", "input::c"], "output_tensor_ids": ["t::y"],
@@ -193,10 +193,10 @@ def test_the_diagnostic_gate_plans_nothing(monkeypatch):
 
 def test_the_same_bound_objects_are_reused_without_a_comparison():
     """The fast path: the very same input objects as the kept ones skip the bitwise test (whisper's decoder binds the
-    same encoder states at every token — the test cost 1.28 ms per token); new objects are compared, then held.
+    same encoder states at every token - the test cost 1.28 ms per token); new objects are compared, then held.
 
-    What this test would do if the code were wrong: a fast path that compared anyway — red at fast_reuses; a fast path
-    keyed on equal bits instead of the object — red at the new-object row (fast_reuses would grow there)."""
+    What this test would do if the code were wrong: a fast path that compared anyway - red at fast_reuses; a fast path
+    keyed on equal bits instead of the object - red at the new-object row (fast_reuses would grow there)."""
     torch = pytest.importorskip("torch")
     from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
     seq = CompiledSequence(_dag(), torch.device("cpu"), torch.float32)

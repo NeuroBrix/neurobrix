@@ -1,4 +1,4 @@
-"""The stability regime is a lock OR a witness — one contract, two proofs.
+"""The stability regime is a lock OR a witness - one contract, two proofs.
 
 A certified entry claims two things: the configuration is CORRECT (the fp64
 oracle, clock-independent) and it is the FASTEST among the correct (the sweep's
@@ -39,7 +39,7 @@ def _fresh_regime(monkeypatch):
 def test_the_witness_regime_does_not_refuse_on_clocks(monkeypatch, tmp_path):
     """The whole point: a witness machine is NOT refused for having no readable
     clock. It dispatches to the witness, whose condition is that the reference
-    kernel RUNS — not that a clock can be read."""
+    kernel RUNS - not that a clock can be read."""
     p = tmp_path / "rig_protocol.metal.json"
     p.write_text(json.dumps(_METAL_PROTO))
     monkeypatch.setattr(AC, "_protocol_file", lambda backend=None: p)
@@ -50,7 +50,7 @@ def test_the_witness_regime_does_not_refuse_on_clocks(monkeypatch, tmp_path):
 
 
 def test_a_witness_that_cannot_be_timed_is_refused(monkeypatch, tmp_path):
-    """A certification whose stability cannot be measured is not a measurement —
+    """A certification whose stability cannot be measured is not a measurement -
     the same rule the clock lock enforces, by the witness's own means. If the
     reference kernel does not run, the witness has no baseline and refuses."""
     p = tmp_path / "rig_protocol.metal.json"
@@ -82,7 +82,7 @@ def test_an_unknown_regime_is_refused(monkeypatch, tmp_path):
 
 
 def test_a_proof_records_the_regime_by_lock_or_by_witness():
-    """`proof_records_regime` (the coverage gate) accepts EITHER — a witness and
+    """`proof_records_regime` (the coverage gate) accepts EITHER - a witness and
     a lock are two proofs of the same fact, that the sweep was comparable."""
     # A recorded clock (NVIDIA) counts.
     assert ACD.proof_records_regime({"machine": {"clocks_mhz": {"0": {"graphics": 1290}}}})

@@ -1,5 +1,5 @@
 """A component streamed in pieces answers its flow exactly as it answers whole: the same
-declared outputs under the same keys, and — through `get_hidden_states` — the same tensor the
+declared outputs under the same keys, and - through `get_hidden_states` - the same tensor the
 whole run keeps beyond its outputs.
 
 MEASURED on the Mac 2026-10-04 (tree 81eb2d46), `Janus-Pro-7B --mode image --triton
@@ -13,8 +13,8 @@ its pre-head hidden (`enable_hidden_states_capture`: the first input of the last
 Streamed, that executor is a BASE whose `run` walks the pieces: it runs no op, the tid it
 protected lives inside the last piece and never crosses a seam, so no piece kept it and the
 base's reader found nothing. The torch session refuses on None; the triton session fell to its
-output scan's "first output" and took the declared output — the text-vocab LOGITS
-(B, T, 102400) — as the hidden. gen_head took their last row (1, 1, 102400) as `x` and viewed it
+output scan's "first output" and took the declared output - the text-vocab LOGITS
+(B, T, 102400) - as the hidden. gen_head took their last row (1, 1, 102400) as `x` and viewed it
 as (-1, 4096): M = 102400 / 4096 = 25. Not the prompt length.
 
 What this file holds, on the CPU, with the real `GraphExecutor` and the real
@@ -22,7 +22,7 @@ What this file holds, on the CPU, with the real `GraphExecutor` and the real
 norm, a text head through `aten::mm`, logits declared as the output), in the two torch engines:
 
   * the streamed base's `get_hidden_states` is the whole executor's, value for value, at two
-    sequence lengths (the second far from the build) — a decode step reads its own run;
+    sequence lengths (the second far from the build) - a decode step reads its own run;
   * the streamed run returns the whole run's declared outputs under the whole run's keys;
   * the triton engines' reader serves the same capture (the arena itself needs a card: the
     reader is held on the state the strategy leaves, and `tensors_of_last_run` on the state each
@@ -73,7 +73,7 @@ def _op(uid, typ, ins, outs, args):
 
 def _graph():
     """An embedding-fed body (`inputs_embeds` -> two scaled blocks), the final norm, the text
-    head through `aten::mm`, and the LOGITS as the one declared output — the shape of an
+    head through `aten::mm`, and the LOGITS as the one declared output - the shape of an
     image-AR language model whose head is inside its graph."""
     x = "input::inputs_embeds"
     tensors = {
@@ -194,7 +194,7 @@ def test_the_streamed_base_reads_the_hidden_the_whole_executor_reads(mode):
 
         assert whole_hidden is not None and tuple(whole_hidden.shape) == (B, seq_len, D)
         assert streamed_hidden is not None, (
-            f"{mode}, T={seq_len}: the streamed base read no hidden — the tid it protects lives "
+            f"{mode}, T={seq_len}: the streamed base read no hidden \u2014 the tid it protects lives "
             f"in a piece that never kept it. The torch session refuses here; the triton one "
             f"handed the head the logits (Janus-Pro-7B: gen_head addmm at M = 25).")
         assert tuple(streamed_hidden.shape) == (B, seq_len, D), streamed_hidden.shape
@@ -253,7 +253,7 @@ def test_the_triton_session_does_not_take_the_first_output_as_the_hidden():
     session.hidden_dim = 4096
     logits = SimpleNamespace(shape=(2, 23, 102400))
     assert session._extract_hidden({"logits": logits}) is None, (
-        "an output of the vocabulary's width was returned as the hidden — the head then views "
+        "an output of the vocabulary's width was returned as the hidden \u2014 the head then views "
         "(1, 1, 102400) as (25, 4096)")
     hidden = SimpleNamespace(shape=(2, 23, 4096))
     assert session._extract_hidden({"logits": logits, "h": hidden}) is hidden

@@ -1,4 +1,4 @@
-"""Long-form STT rules (core/module/audio/stt_longform.py) — no GPU.
+"""Long-form STT rules (core/module/audio/stt_longform.py) - no GPU.
 
 The whisper cases are the vendor rule set replayed on hand-built token
 sequences (transformers `_retrieve_segment` /
@@ -151,7 +151,7 @@ def test_rnnt_merge_keeps_tokens_by_frame():
 
 def test_rnnt_merge_refuses_the_feature_axis():
     # The 2026-09-02 review class: the caller hands the encoder's FEATURE
-    # count (1024) as the window and an overlap scaled on it (68) — the
+    # count (1024) as the window and an overlap scaled on it (68) - the
     # emitted frames (< 375) make the mismatch detectable only when the
     # overlap outgrows the real window; the guard fires on the plain
     # inversion below and the frame-beyond-window case.

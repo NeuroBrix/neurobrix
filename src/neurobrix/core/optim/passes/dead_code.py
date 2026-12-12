@@ -1,4 +1,4 @@
-"""dead_code — unreachable-op elimination on the LOADED graph.
+"""dead_code - unreachable-op elimination on the LOADED graph.
 
 EXACT-gate pass (policy.py). Engine-neutral half: pure-dict analysis at
 the D1 hook. It removes operations in the executed sequence that no
@@ -11,7 +11,7 @@ graph.json. This pass runs on the graph the engine actually loaded, and
 the two are not redundant:
 
   - R19 has only been applied to the six models rebuilt on 2026-08-19.
-    Every other build on disk predates it — Open-Sora carries 10,784
+    Every other build on disk predates it - Open-Sora carries 10,784
     unreachable ops, Wan2.2 2,605, Wan VACE 1,495, swin2SR 972 each.
   - The loaded graph is not the stored graph: MoE fusion has run, so
     reachability is computed over what will really execute.
@@ -24,7 +24,7 @@ the two are not redundant:
 Tid-reachability is NOT liveness. The builder functionalises in-place
 writes: `dst[:, k] = v` becomes slice -> temporary view -> `copy`, and
 that copy gets a FRESH output tid nothing consumes. The engines execute
-`aten::copy` as `x.copy_(src)` — a real mutation of the input's
+`aten::copy` as `x.copy_(src)` - a real mutation of the input's
 storage, observable through the base tensor. Deleting it is the
 documented silent-corruption class (OpenAudio DAC codebook all-zero ->
 silence; the triton slice path records the same class as "washed-out
@@ -34,7 +34,7 @@ withdraw it the same day.
 So the roots are: graph outputs, every tensor referenced by
 `computable_buffers`, AND every side-effecting op. Membership of that
 last set is decided by reading the engines' dispatch tables, never by
-the op's name — audited 2026-08-19: `aten::copy` mutates in all three
+the op's name - audited 2026-08-19: `aten::copy` mutates in all three
 paths and `aten::uniform`'s wrapper writes into its input, while
 `fill`, `scatter`, `index_put` and `masked_fill` are implemented
 functionally and stay eligible. Random draws are retained too: the

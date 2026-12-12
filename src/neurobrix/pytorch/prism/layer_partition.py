@@ -8,8 +8,8 @@ a time. That is the finest grain it has, and it is not fine enough: measured
 whose live weights are 17777 MB, and no rung below the component exists. A
 model larger than the budget in ONE component has nowhere to go.
 
-This module supplies the missing grain. It answers one question — where can
-this graph be cut so that each piece's weights fit — and it answers it from
+This module supplies the missing grain. It answers one question - where can
+this graph be cut so that each piece's weights fit - and it answers it from
 DATAFLOW.
 
 HOW THE BOUNDARIES ARE FOUND
@@ -18,13 +18,13 @@ Not from a list of layer types. Not from `parent_module`, which every graph
 carries and which would make this module a catalogue of other people's
 naming conventions. The only inputs are:
 
-  * `execution_order`  — the topological order the engine replays
+  * `execution_order`  - the topological order the engine replays
   * each op's `input_tensor_ids` / `output_tensor_ids`
   * `tensors[tid]["is_parameter"]` and its shape/dtype
 
 A cut between two ops costs whatever must survive it: the activations
 produced at or before the cut and consumed after it. For a stack of repeated
-blocks those minima fall between blocks — but nothing here needs to know
+blocks those minima fall between blocks - but nothing here needs to know
 that, and a graph shaped some other way is cut wherever ITS minima are.
 
 WHAT IT REFUSES
@@ -84,7 +84,7 @@ class Partition:
     refusal: Optional[str] = None
     #: The stretches run in slices of a token axis (`LayerPartitioner._chunk_regions`), each one
     #: segment of its own: {"first_op", "last_op", "symbol", "slice", "count", "passes",
-    #: "peak_bytes"}. Empty when every piece runs whole — every plan before this brick.
+    #: "peak_bytes"}. Empty when every piece runs whole - every plan before this brick.
     chunks: List[Dict[str, Any]] = field(default_factory=list)
     #: The values between pieces wait on the HOST (`LayerPartitioner._greedy_swapped`): a piece holds on
     #: the device its weights, the inputs it reads and what it produces; the strategy parks every other
@@ -151,7 +151,7 @@ def hold_on_host(plan, partitions: Optional[Dict[str, Partition]], reentered: Ca
     host memory, and says it in the plan's reason; True when it holds any (the caller prices the plan again).
 
     The budget is the host RAM Prism plans by (`host_budget_mb`: the measured free memory, at most the installed, rounded
-    DOWN onto the memory ladder, `PrismSolver._host_budget_mb` — the law zero3's host check holds, whose rounding is the
+    DOWN onto the memory ladder, `PrismSolver._host_budget_mb` - the law zero3's host check holds, whose rounding is the
     margin, less what the plan's host-RAM ledger counts beside the footprint: the graph constants its pieces keep decoded,
     `host_ram_ledger.decoded_constants_mb`), less what the plan already holds and loads on the host beyond what this
     process holds now (`plan.host_footprint`: total less resident, the moment's reading already excludes the resident).
@@ -176,7 +176,7 @@ def hold_on_host(plan, partitions: Optional[Dict[str, Partition]], reentered: Ca
         part = partitions[name]
         on_card = sum(part.segments[i].weight_bytes for i in part.resident)
         plan.selection_reason = (
-            f"{plan.selection_reason} — {name}: {len(entry['pieces'])} streamed piece(s) ({entry['bytes'] / 2 ** 20:,.0f}"
+            f"{plan.selection_reason} \u2014 {name}: {len(entry['pieces'])} streamed piece(s) ({entry['bytes'] / 2 ** 20:,.0f}"
             f" MB) held in host RAM between runs, {(part.total_weight_bytes - on_card - entry['bytes']) / 2 ** 20:,.0f}"
             f" MB read from the disk per run")
     return bool(held)
@@ -211,17 +211,17 @@ class LayerPartitioner:
             self._intercepted_op_uids = frozenset(intercepted_op_uids)
         # What the engine's allocator holds over the walked activations while a piece runs: the Triton arena and its
         # pool park freed blocks inside segments that still hold a live one (`memory.triton_arena_activation_factor`,
-        # the device's measured fact, passed by the solver under the Triton engines — the rule a component held whole
+        # the device's measured fact, passed by the solver under the Triton engines - the rule a component held whole
         # is priced by, `PrismSolver._live_activation_mb`); 1.0 under the compiled engine, whose pieces hold no arena.
         # Wan2.2-I2V-A14B triton V100-16GB: its first piece, cut on the walk alone, refused a 731 MB attention with
         # 614 MB parked in 6 blocks the pool could not return (2026-10-28).
         self._activation_factor = float(activation_factor)
         # {op uid: bytes} an op holds WHILE it runs beside its inputs and outputs, priced by the solver at the request
-        # (`PrismSolver._conv_band_bytes`: a band-streamed conv's largest band — its input buffer and output — beside
+        # (`PrismSolver._conv_band_bytes`: a band-streamed conv's largest band - its input buffer and output - beside
         # its whole output): added to that op's figure on the op peak curve, as the activation walk adds it.
         self._op_extra = dict(op_extra or {})
         # Whether a stretch may enclose its same-axis neighbour and keep its slice-only inputs on the host
-        # (`_new_region`, `_fit_slice`): the solver's last stretch rung, after the parked rung declined —
+        # (`_new_region`, `_fit_slice`): the solver's last stretch rung, after the parked rung declined -
         # every plan the cuts before it make is the one it was.
         self._beyond = bool(beyond_walls)
         # Whether a refusal on what the pieces hold may be answered by parking the values between pieces
@@ -230,7 +230,7 @@ class LayerPartitioner:
         self._swap = bool(swap_values)
         # Whether a refusal on the activations may be answered by running a stretch of the graph in
         # slices of a token axis (`_chunk_regions`). The solver turns it on only once the cuts that
-        # cost nothing — between ops, and the guidance branches one pass each — have refused: a
+        # cost nothing - between ops, and the guidance branches one pass each - have refused: a
         # sliced stretch recomputes what its later passes read.
         self._token_split = bool(token_split)
         # Tensors the runtime keeps past their last reader (the strategy's protected ids): a sliced
@@ -245,14 +245,14 @@ class LayerPartitioner:
         # Activations are sized AT THE REQUEST when the caller gives the request's symbol map: the
         # profiler's resolver (symbolic_shape at the request's symbols) and its compute-dtype rule,
         # the same numbers Prism's placement estimate uses. Without it a tensor's `shape` is the
-        # BUILD's — SANA-Video's VAE input [1,128,9,14,22] where a 1280x512 request makes
-        # 21x64x160, ~77x more — and every segment was cut for the build, not the run (the same
+        # BUILD's - SANA-Video's VAE input [1,128,9,14,22] where a 1280x512 request makes
+        # 21x64x160, ~77x more - and every segment was cut for the build, not the run (the same
         # bug written twice: the profiler already resolved it). No map = the build, said so by
         # the caller's absence of one, as before.
         self._symbol_map = symbol_map
         self._compute_dtype_bytes = compute_dtype_bytes
         # {tensor_id: bytes per element} each activation is EXECUTED at (pytorch/prism/runtime_widths),
-        # the width the placement estimate prices it at — a segment is cut at what the plan pays
+        # the width the placement estimate prices it at - a segment is cut at what the plan pays
         self._widths = widths or {}
         self._resolver = None
         if symbol_map is not None:
@@ -278,7 +278,7 @@ class LayerPartitioner:
     def _activation_bytes(self, tid: str, t: Dict[str, Any]) -> int:
         if self._resolver is None:
             return tensor_bytes(t) or 0
-        # the width by the tensor's id in the graph — its key, which an entry need not repeat inside it
+        # the width by the tensor's id in the graph - its key, which an entry need not repeat inside it
         if tid in self._widths:
             return math.prod(int(d) for d in self._resolver._resolve_shape(t, self._symbol_map)) * int(self._widths[tid])
         return self._resolver._compute_size(self._resolver._resolve_shape(t, self._symbol_map), t)
@@ -316,7 +316,7 @@ class LayerPartitioner:
 
     def op_peak_curve(self) -> List[int]:
         """Bytes of activation alive WHILE each op runs: what was live before it plus the outputs it
-        allocates, its inputs not yet freed — the profiler's rule (`estimate_peak_memory`: allocate,
+        allocates, its inputs not yet freed - the profiler's rule (`estimate_peak_memory`: allocate,
         record the peak, then free). This is what a piece must RESERVE; `live_activation_curve` is
         what a CUT carries, and its maximum is not the peak.
 
@@ -324,14 +324,14 @@ class LayerPartitioner:
         projection's output and writes one of the same size, both alive while it runs. Reserving the
         after-op figure, layer streaming priced Allegro's transformer at its derived request on a
         16 GB V100 (guidance batch 2, 720x1280, 88 frames) at 7 012 MB of activations where the
-        profiler prices 12 541 — the gelu's [2, 79 200, 9 216] fp32 input and output, 5 569 MB each,
-        counted once — and the Triton run died at aten.gelu::16 asking 5 569 MB with 11 050 MB live
+        profiler prices 12 541 - the gelu's [2, 79 200, 9 216] fp32 input and output, 5 569 MB each,
+        counted once - and the Triton run died at aten.gelu::16 asking 5 569 MB with 11 050 MB live
         (split16, 2026-10-05).
 
         A view (`profiler.VIEW_OP_TYPES`, the profiler's own rule) allocates nothing while it runs:
         its output IS its input's storage, so its in-op figure is the live set before it. Counted as a new buffer, Ming-Lite-Omni-1.5's
-        vision tower on the busy Mac read 9 878 MB at an `_unsafe_view` of a 4 420 MB bmm output —
-        the same buffer twice — and the plan that streams it was refused."""
+        vision tower on the busy Mac read 9 878 MB at an `_unsafe_view` of a 4 420 MB bmm output -
+        the same buffer twice - and the plan that streams it was refused."""
         if getattr(self, "_op_peak_memo", None) is None:
             self._walk_liveness()
         return list(self._op_peak_memo)
@@ -343,8 +343,8 @@ class LayerPartitioner:
         outputs = set(self._dag.get("output_tensor_ids") or [])
         curve, during, live = [], [], 0
         # Only what has been ADDED can be freed. Subtracting every input at
-        # its last use freed the graph's own inputs too — tensors no op
-        # produced — and drove the curve negative, reporting a peak of 0 on a
+        # its last use freed the graph's own inputs too - tensors no op
+        # produced - and drove the curve negative, reporting a peak of 0 on a
         # graph whose activations were 64 MB. A live set, not a running total.
         alive: Dict[str, int] = {}
         for i, op_uid in enumerate(self.order):
@@ -424,8 +424,8 @@ class LayerPartitioner:
         return best
 
     def _held_pieces(self, part: Partition, budget_bytes: int) -> Tuple[Set[int], int]:
-        """The pieces of `part` held between runs — the largest first, each while the device still holds the held
-        ones, the streamed window and the activations within `budget_bytes` — and that peak."""
+        """The pieces of `part` held between runs - the largest first, each while the device still holds the held
+        ones, the streamed window and the activations within `budget_bytes` - and that peak."""
         segs = part.segments
         live = part.peak_live_bytes
 
@@ -442,7 +442,7 @@ class LayerPartitioner:
 
     def _cut_floor(self) -> int:
         """The lowest cut the greedy can take: the activations' peak (reserved in every piece) plus
-        the most weight a single op reads (an op is never split across pieces) — or, when stretches
+        the most weight a single op reads (an op is never split across pieces) - or, when stretches
         run in slices (`_chunk_regions`), the peak those slices leave plus the most weight one op
         or one stretch reads (a stretch is one piece). Below it `partition` refuses by construction;
         at or above it the op that reads the most fits in a piece."""
@@ -504,7 +504,7 @@ class LayerPartitioner:
 
     def _value_intervals(self) -> Tuple[Dict[str, int], Dict[str, int], Dict[str, int], Dict[str, str]]:
         """({tid: index of the op that produces it}, {tid: index of its last use}, {tid: bytes}, {view tid: the
-        activation whose buffer it lives in}) of every activation — the liveness of `_walk_liveness` (the profiler's
+        activation whose buffer it lives in}) of every activation - the liveness of `_walk_liveness` (the profiler's
         rule) as intervals, a VIEW of an activation held as its root's buffer: no bytes of its own, the root's last
         use extended to the view's (counted as a buffer of its own, a parked piece read HAT-S's 6 912 MB
         `aten.view::10` twice, 2026-10-22)."""
@@ -550,8 +550,8 @@ class LayerPartitioner:
     def _greedy_swapped(self, budget_bytes: int, max_arena_bytes: Optional[int] = None,
                         regions: Sequence["_Region"] = ()) -> Partition:
         """The cut when the values between pieces wait on the HOST: a piece holds on the device its
-        weights, every input it reads that an earlier piece (or the caller) produced — uploaded when it
-        starts, held to its end — and the tensors it produces while they live (their in-op figure: an
+        weights, every input it reads that an earlier piece (or the caller) produced - uploaded when it
+        starts, held to its end - and the tensors it produces while they live (their in-op figure: an
         op's inputs not yet freed beside its outputs). Everything else is parked
         (`LayerStreamingStrategy._run_pieces`, the same rule). A piece grows while that sum fits;
         one op that cannot fit alone is refused by name. SwapAdvisor's swap plan, decided before the
@@ -640,8 +640,8 @@ class LayerPartitioner:
                    peaks: Optional[List[int]] = None) -> Partition:
         """Greedy left-to-right: extend while the segment's weights fit.
 
-        Greedy is right here because the order is fixed — the engine replays
-        it — so the only freedom is where to cut, and taking as much as fits
+        Greedy is right here because the order is fixed - the engine replays
+        it - so the only freedom is where to cut, and taking as much as fits
         before each cut minimises the number of loads. It is not an
         optimisation problem with a better answer hiding in it.
 
@@ -650,8 +650,8 @@ class LayerPartitioner:
         single allocation only up to its largest one (the profile's
         `max_allocation_mb`). None: the device grants its whole memory in one.
 
-        `regions`: stretches run in slices (`_chunk_regions`). Each is one piece of its own — cut
-        before its first op and after its last — and `reserve` is the activations' peak with them
+        `regions`: stretches run in slices (`_chunk_regions`). Each is one piece of its own - cut
+        before its first op and after its last - and `reserve` is the activations' peak with them
         sliced (`_effective_curve`).
 
         `curve` is what each cut carries (`live_activation_curve`, a piece's `live_bytes_at_exit`);
@@ -667,7 +667,7 @@ class LayerPartitioner:
 
         # The weights get the budget MINUS what the activations will hold.
         # Sizing segments against the whole budget and then adding the
-        # activations on top announced a peak ABOVE the budget — 521.5 MB
+        # activations on top announced a peak ABOVE the budget - 521.5 MB
         # against 500, 9042.5 against 9000, measured on the first version of
         # this method. The number this returns is the number the strategy
         # promises, so it has to be the one that is actually held.
@@ -782,7 +782,7 @@ class LayerPartitioner:
     def _host_moved_bytes(self, plan) -> int:
         """What a stretch whose inputs wait on the host moves through host memory at the request: the inputs it reads in
         slices, cut from their host tensors (`ChunkedPiece._run_pass` take_slice), and its outputs assembled whole
-        (put_slice) — the term the slicing adds to such a stretch's time (Apple silicon's diagnosis 4b, 2026-10-28: 2.4-2.9 s of
+        (put_slice) - the term the slicing adds to such a stretch's time (Apple silicon's diagnosis 4b, 2026-10-28: 2.4-2.9 s of
         cuts and 0.5-1.3 s of assembly per host-read stretch of mochi's VAE, against 0.1 s on the device)."""
         from neurobrix.pytorch.prism.chunked_region import sliced_reads
         return int(sum(self._bytes_at(t, self._symbol_map) for t in sliced_reads(plan, self.ops))
@@ -829,7 +829,7 @@ class LayerPartitioner:
 
     def _parked_op_curve(self) -> List[int]:
         """What each op holds when the values between pieces wait on the host and it is a piece of its own: the
-        buffers it reads (each view's root once) and the outputs it makes — the least any parked cut can give it."""
+        buffers it reads (each view's root once) and the outputs it makes - the least any parked cut can give it."""
         if getattr(self, "_parked_curve_memo", None) is None:
             prod, last, size, root = self._value_intervals()
             out: List[int] = []
@@ -844,7 +844,7 @@ class LayerPartitioner:
     def _effective_curve(self, regions: Sequence["_Region"]) -> Tuple[List[int], int]:
         """What each op holds while it runs (`op_peak_curve`) with these stretches sliced, and the
         peak to reserve. Inside a stretch the live set is its sliced peak (`_Region.peak_bytes`);
-        outside, the op's own figure — the stretch hands out exactly the tensors the whole ops
+        outside, the op's own figure - the stretch hands out exactly the tensors the whole ops
         would. Values parked on the host (`swap_values` with `token_split`): the op's figure as a piece of its
         own (`_parked_op_curve`)."""
         eff = list(self._parked_op_curve() if (self._swap and self._token_split) else self.op_peak_curve())
@@ -889,14 +889,14 @@ class LayerPartitioner:
     def _region_peak(self, ax, plan, c: int, host: bool = False) -> int:
         """What a stretch run in slices of `c` holds at its worst: everything live before it (held
         until its last pass), its outputs assembled whole, each contraction's accumulator and the
-        sum that replaces it (`_accumulator_bytes`, its store included), and the worst pass — its
+        sum that replaces it (`_accumulator_bytes`, its store included), and the worst pass - its
         slice's activations plus the slices of the inputs it reads that carry the axis (a
         contiguous copy each, a broadcast's too)."""
         sm = self._symbol_map
         if self._swap and self._token_split:
             # the values between pieces wait on the host: before it, the stretch holds the buffers it READS, brought
             # whole to the device (each view's root once), never what else is live (`LayerStreamingStrategy._run_pieces`)
-            # — and of those, an input read only in slices stays on the host, its slices uploaded pass by pass
+            # - and of those, an input read only in slices stays on the host, its slices uploaded pass by pass
             # (`chunked_region.sliced_reads`; counted in `fed` below)
             from neurobrix.pytorch.prism.chunked_region import sliced_reads
             _prod, _last, size, root = self._value_intervals()
@@ -1004,7 +1004,7 @@ class LayerPartitioner:
                     break
             if best is None:
                 return None, (f"{self.order[h]!r} holds {eff[h] / _MB:.1f} MB of activations "
-                              f"against {target / _MB:.1f} MB — " + "; ".join(whys))
+                              f"against {target / _MB:.1f} MB \u2014 " + "; ".join(whys))
             # a neighbour the new stretch contains whole is absorbed (`_new_region`): its ops run in the new one's slices
             regions[:] = [r for r in regions if not (best.first <= r.first and r.last <= best.last)]
             regions.append(best)
@@ -1013,7 +1013,7 @@ class LayerPartitioner:
     def _fit_slice(self, ax, plan, target: int, upper: int, host_first: bool = False,
                    host_only: Optional[bool] = None) -> Tuple[Optional[int], bool]:
         """(the largest slice that fits, whether its slice-only inputs stay on the host). With the values between pieces
-        parked, a stretch's inputs read only in slices may stay on the host, each pass uploading its slice — taken only
+        parked, a stretch's inputs read only in slices may stay on the host, each pass uploading its slice - taken only
         where no slice fits with them whole on the device: the host copy and the uploads cost time a stretch that fits
         does not need (HAT-S at 2048 px on 16 GB ran 1.7x slower with every stretch reading from the host, 2026-10-22)."""
         if host_only is not None:      # the region search's stage asks one way only
@@ -1045,13 +1045,13 @@ class LayerPartitioner:
     def _new_region(self, ax, h: int, eff: List[int], target: int, regions: Sequence["_Region"],
                     absorb: bool = True, host_ok: bool = True) -> Tuple[Optional["_Region"], str]:
         """A stretch around op `h` run in slices of `ax.sym`: the ops over the target around it
-        (none may mix the axis), widened to the seams where the least is live — before its first op
-        and after its last — among the ops that do not mix the axis either."""
+        (none may mix the axis), widened to the seams where the least is live - before its first op
+        and after its last - among the ops that do not mix the axis either."""
         from neurobrix.pytorch.prism.chunked_region import MIX, NORM, plan_region, region_carriers
         if ax.verdicts[h].kind == MIX:
             return None, f"{self.order[h]} mixes the axis ({ax.verdicts[h].reason})"
         # An existing stretch on THIS axis is no wall: a seam may enclose it whole, and the two run as one, in one
-        # slicing — what passed between them never exists whole (HAT-L at 2048 px on 16 GB: the stretch making the
+        # slicing - what passed between them never exists whole (HAT-L at 2048 px on 16 GB: the stretch making the
         # overlapping-window cross attention's unfolded K and V stopped at the attention's own stretch, and handed
         # them out whole, 15 840 MB, 2026-10-22). A seam inside one is refused (below); another axis' stretch is a wall.
         taken: Set[int] = set()
@@ -1178,7 +1178,7 @@ class _Region:
     count: int = 0
     peak_bytes: int = 0
     #: the inputs it reads only in slices stay on the host, each pass uploading its slice (`chunked_region.sliced_reads`)
-    #: — chosen only where no slice fits with them whole on the device (`LayerPartitioner._fit_slice`)
+    #: - chosen only where no slice fits with them whole on the device (`LayerPartitioner._fit_slice`)
     host_reads: bool = False
     #: with `host_reads`: the bytes its slices cut from host tensors and its outputs assembled (`_host_moved_bytes`)
     host_moved_bytes: int = 0
@@ -1219,7 +1219,7 @@ class _Region:
 
 
 def rewire_arg(arg: Any, rewire: Dict[str, str]) -> Any:
-    """One op argument with every tensor id it references mapped through `rewire` — every form
+    """One op argument with every tensor id it references mapped through `rewire` - every form
     the engines resolve: `tensor` / `tensor_ref` (`tensor_id`), `tensor_tuple` (`tensor_ids`, the
     list `aten::cat` takes), and nested `list` (`value`); an untyped dict's `tensor_id` too. Returns
     the argument unchanged, or a copy.
@@ -1227,13 +1227,13 @@ def rewire_arg(arg: Any, rewire: Dict[str, str]) -> Any:
     The ONE walk, shared by the triton sequence's in-place rewrites (`TritonSequence._rewire_arg`)
     and a streamed piece's seam aliasing (`build_segment_graph`). The second walked `tensor_id`
     only: a seam inside a `tensor_tuple` kept its raw id, the piece held it under `input::<tid>`,
-    and triton-sequential met None — Flex.1-alpha's joint attention `aten.cat::19` concatenated
+    and triton-sequential met None - Flex.1-alpha's joint attention `aten.cat::19` concatenated
     512 text queries with nothing, and the next `mul` failed `(1, 24, 512, 128)` against the
     4 608-token RoPE table (Apple silicon's two Flex rows, df2588e7)."""
     if not isinstance(arg, dict):
         return arg
     arg_type = arg.get("type")
-    # A `tensor_id` is rewired whatever the dict's `type` says (`tensor`, `tensor_ref`, or none —
+    # A `tensor_id` is rewired whatever the dict's `type` says (`tensor`, `tensor_ref`, or none -
     # the seam builder always rewired untyped ones, and the union of the two walks it replaces
     # is what this one must cover).
     if arg.get("tensor_id") in rewire:
@@ -1255,8 +1255,8 @@ def rewire_arg(arg: Any, rewire: Dict[str, str]) -> Any:
 
 
 def flow_embeds_into(graph: Optional[Dict[str, Any]]) -> bool:
-    """Whether the FLOW supplies this component's embeddings — its graph takes `inputs_embeds`,
-    the convention both autoregressive flows read (`uses_embeds`) — and so reads the token
+    """Whether the FLOW supplies this component's embeddings - its graph takes `inputs_embeds`,
+    the convention both autoregressive flows read (`uses_embeds`) - and so reads the token
     embedding BY NAME from the component's executor, outside the graph. Such a component,
     streamed, keeps its non-block weights resident on its base executor
     (`LayerStreamingStrategy._ensure_flow_reads`) and Prism reserves them; any other component
@@ -1267,11 +1267,11 @@ def flow_embeds_into(graph: Optional[Dict[str, Any]]) -> bool:
 
 def flow_reads_by_name(component: str, graph: Optional[Dict[str, Any]],
                        topology: Optional[Dict[str, Any]]) -> bool:
-    """Whether a flow reads `component`'s weights BY NAME, outside its graph — the ONE rule a
+    """Whether a flow reads `component`'s weights BY NAME, outside its graph - the ONE rule a
     streamed base's resident set (`LayerStreamingStrategy._ensure_flow_reads`) and Prism's reserve
     for it (`PrismSolver._try_layer_streaming`) both read. Two readers: the component whose
     embeddings the flow supplies (`flow_embeds_into`), and the VLM handlers' `head_component`,
-    whose 2-D weight both engines' `_compute_logits` project with directly — its graph takes hidden
+    whose 2-D weight both engines' `_compute_logits` project with directly - its graph takes hidden
     states, so the first rule never saw it, and a streamed head's base held nothing (GLM-4.1V and
     MiniCPM-o streamed, 2026-10-08: the logits came from the token embedding instead)."""
     if flow_embeds_into(graph):
@@ -1283,22 +1283,22 @@ def flow_reads_by_name(component: str, graph: Optional[Dict[str, Any]],
 def is_seam_tensor(meta: Optional[Dict[str, Any]]) -> bool:
     """A streamed piece's SEAM input: an intermediate the previous piece produced, aliased to
     `input::<tid>` by `build_segment_graph`. It enters a piece in the dtype its producing op gave it
-    — never cast to the compute dtype or re-aligned to the graph's recorded (build) dtype, as a
+    - never cast to the compute dtype or re-aligned to the graph's recorded (build) dtype, as a
     model input or a leaf would be: that narrowed fp32 islands at every piece's entry (PixArt T5
     pieces rel L2 0.46 % from whole, register 105). ONE rule, read by every site that casts a
     component input or re-aligns a leaf, in every engine (R30): TritonDtypeEngine, the torch
-    sequential input resolver and leaf re-alignment, and the compiled input map. Pure Python — the
+    sequential input resolver and leaf re-alignment, and the compiled input map. Pure Python - the
     triton branch may read it (R33)."""
     return bool((meta or {}).get("seam_alias_of"))
 
 
 def weight_views(graph: Dict[str, Any]) -> Dict[str, Tuple[str, List[str]]]:
     """{tensor id: (its producing op, the parameters it is a view of)} for every VIEW of weights alone
-    (`profiler.VIEW_OP_TYPES` reading only parameters or such views — a linear's `aten::t`, a weight's
+    (`profiler.VIEW_OP_TYPES` reading only parameters or such views - a linear's `aten::t`, a weight's
     `view`). Such a value is never a seam's: each piece that reads it makes it itself from the weight
     it loads (`build_segment_graph`), and the partitioner counts that weight for the reading op
     (`LayerPartitioner._op_weight_names`). Carried across a seam it outlived the weights its piece
-    unloaded — HAT-S at 2048 px on 16 GB: the next piece's addmm read a linear's transposed weight at
+    unloaded - HAT-S at 2048 px on 16 GB: the next piece's addmm read a linear's transposed weight at
     an address its piece had freed (2026-10-22)."""
     from neurobrix.pytorch.prism.profiler import VIEW_OP_TYPES
     tensors = graph.get("tensors") or {}
@@ -1335,15 +1335,15 @@ def build_segment_graph(graph: Dict[str, Any], segment: Segment,
     The point of returning a GRAPH rather than an op range is that the whole
     engine already knows how to run a graph. A segment executed this way goes
     through the same executor, the same binding, the same dispatch as any
-    component — the only difference is that it holds one segment's weights.
+    component - the only difference is that it holds one segment's weights.
 
     Its inputs are the tensors produced BEFORE it and read INSIDE it; its
     outputs are the tensors produced inside it and read AFTER it, plus any of
     the component's own outputs it produces. Those two sets are exactly what
     must cross the seam, and they are computed here rather than assumed.
 
-    `pass_ops` / `outputs`: one PASS of a stretch run in slices (pytorch/prism/chunked_region.py) — a
-    subset of the segment's ops, in order, and the tensors it hands out — instead of the whole
+    `pass_ops` / `outputs`: one PASS of a stretch run in slices (pytorch/prism/chunked_region.py) - a
+    subset of the segment's ops, in order, and the tensors it hands out - instead of the whole
     range and what is read after it. Everything else (seam aliasing, carried symbols) is the
     segment's rule, unchanged.
     """
@@ -1418,7 +1418,7 @@ def build_segment_graph(graph: Dict[str, Any], segment: Segment,
         for tid in op.get("input_tensor_ids") or []:
             if (tensors.get(tid) or {}).get("is_parameter"):
                 keep.add(tid)
-        # A tensor may be referenced ONLY from an op's attributes — a
+        # A tensor may be referenced ONLY from an op's attributes - a
         # constant an op reads without listing it as an input. Keeping just
         # what `input_tensor_ids` names dropped those, and the segment then
         # lowered differently from the same ops in the whole graph: measured
@@ -1437,8 +1437,8 @@ def build_segment_graph(graph: Dict[str, Any], segment: Segment,
 
     # A seam tensor has to be BINDABLE. The executor finds its inputs by the
     # `input::` prefix and strips seven characters to get the name it looks up
-    # in the caller's dict, so `aten.add::42::out_0` — which is what a seam
-    # tensor is called — can never be handed in. Each one is therefore aliased
+    # in the caller's dict, so `aten.add::42::out_0` - which is what a seam
+    # tensor is called - can never be handed in. Each one is therefore aliased
     # to `input::<tid>`: the prefix makes the executor see it, and stripping
     # the prefix gives back the tid, so the caller passes {tid: value} and
     # nothing has to invent or remember a second name.
@@ -1476,7 +1476,7 @@ def build_segment_graph(graph: Dict[str, Any], segment: Segment,
             # The seam carries the SYMBOLIC shape, not only the concrete one.
             # Without it every dim crossing a segment boundary arrives as a
             # literal, and a later segment has nothing to bind its symbols from
-            # — which is not a shape bug that shows up as a wrong number, it is
+            # - which is not a shape bug that shows up as a wrong number, it is
             # the engine's own refusal:
             #   UnboundSymbolError: symbol 's0' (batch, binds from
             #   input::input_ids::dim_0) is not bound at runtime. Bound: ['s2','s3']
@@ -1512,7 +1512,7 @@ def build_segment_graph(graph: Dict[str, Any], segment: Segment,
             # does not take all of its inputs positionally: `custom::moe_fused`
             # names its hidden states, its gate scores and its pre-computed
             # routing by tid in `attributes`, and the runtime resolves those
-            # attributes to arena SLOTS — so an id left un-aliased points at a
+            # attributes to arena SLOTS - so an id left un-aliased points at a
             # slot the seam never fills.
             #
             # Measured 2026-09-22, DeepSeek-Coder-V2-Lite-Instruct under
@@ -1520,15 +1520,15 @@ def build_segment_graph(graph: Dict[str, Any], segment: Segment,
             # segment 1 then raised
             #     RuntimeError: MoE fused: hidden_states is None (slot N).
             #     Killed by liveness analysis before fused op.
-            # which is not what happened — nothing killed it. The tensor was
+            # which is not what happened - nothing killed it. The tensor was
             # present under `input::<tid>` while the attribute still asked for
             # `<tid>`. All four class-1 MoE models failed this way.
             #
             # Data-driven, and it has to be: the rewrite knows only "this value
             # IS a tensor id this seam is aliasing". It names no op, no
             # attribute and no family, so a fused op added later is covered the
-            # day it is written. A weight id is never in `alias_of` — a seam
-            # carries activations — so expert weight lists pass through
+            # day it is written. A weight id is never in `alias_of` - a seam
+            # carries activations - so expert weight lists pass through
             # untouched.
             for key, val in attrs.items():
                 if key in ("args", "kwargs"):
@@ -1555,12 +1555,12 @@ def build_segment_graph(graph: Dict[str, Any], segment: Segment,
     # A seam tensor is an INTERMEDIATE, and must not look like one of the
     # component's own outputs. The executor narrows `output_tensor_ids` to the
     # entries whose `output_name` is a PRIMARY output name, keeping all of
-    # them only when none matches — so a single seam tensor that inherited a
+    # them only when none matches - so a single seam tensor that inherited a
     # primary name from the component's metadata silently discarded every
     # other seam tensor. Measured: segment 0 declared 4 outputs and its `run`
     # returned 1, and the next segment then had no inputs.
     #
-    # The component's REAL outputs keep their name — in the last segment that
+    # The component's REAL outputs keep their name - in the last segment that
     # is what the caller reads.
     for tid in seg_outputs:
         if tid in component_outputs:
@@ -1582,7 +1582,7 @@ def build_segment_graph(graph: Dict[str, Any], segment: Segment,
     #
     # A symbol binds from a component INPUT (`input::attention_mask::dim_1`), and a segment's
     # inputs are the tensors crossing its seam. The first repair re-sourced each symbol to a seam
-    # dim carrying the SAME symbol id, and kept the original source when none did — which then
+    # dim carrying the SAME symbol id, and kept the original source when none did - which then
     # refused. It could not serve a build that minted two ids for one extent: PixArt's T5 binds
     # seq_len twice, `s1` from attention_mask and `s3` from input_ids; the hidden states carry
     # `s3`, a later piece uses `s1`, and Apple silicon's 2048x1024 render died after 1 821 s:
@@ -1591,14 +1591,14 @@ def build_segment_graph(graph: Dict[str, Any], segment: Segment,
     #
     # So the segment CARRIES the component input its symbols bind from: that input is declared as
     # one of the segment's inputs, the symbol keeps its original source, and the streaming
-    # strategy — which holds the component's inputs for the whole run — hands it in. Every piece
+    # strategy - which holds the component's inputs for the whole run - hands it in. Every piece
     # then binds every symbol from exactly the tensor the whole component binds it from: nothing
     # is equated, nothing re-sourced, a value-sourced symbol (`::val_`) reads the same data. A
     # carried input no op reads is a binding source only, and it is already resident (the strategy
     # holds the component's inputs for the whole run), so it adds a REFERENCE, not bytes. Its entry
     # handling is a model input's, once per piece: an integer carrier on the device (the T5 case) is
     # passed as is; a floating carrier not in the compute dtype is cast per piece, and a `::val_`
-    # carrier is read to the host per piece — not measured, and not counted by
+    # carrier is read to the host per piece - not measured, and not counted by
     # `live_activation_curve`, which has never counted component inputs. A symbol whose source is
     # NOT a component input keeps it and refuses by name, as before: that dim genuinely does not
     # cross. A source form this function does not know is refused HERE, at partition time.

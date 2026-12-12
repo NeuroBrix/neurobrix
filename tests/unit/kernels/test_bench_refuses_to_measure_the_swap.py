@@ -48,7 +48,7 @@ def test_the_decision_is_the_live_available_memory(monkeypatch):
     # so it failed on CUDA the first time it ran here: 99 MB of arguments plus
     # 256 MiB of flush is over a 100 MB line, and the door was right.
     # The flush is a measured allocation, not a margin to tune, so the test's
-    # own point — the comparison IS the whole decision — is unchanged.
+    # own point - the comparison IS the whole decision - is unchanged.
     flush_mb = L._BENCH_FLUSH_BYTES // 2 ** 20
 
     class _M:

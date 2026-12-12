@@ -1,8 +1,8 @@
-"""A rung lowered below the pool's facts — the unified descent (`_unified_rung_cap_mb`) or a busy machine re-planned on
-what is free now (`_busy_caps`, `solve_smart`) — lowers the rung a tiled or streamed component sizes its pieces from
+"""A rung lowered below the pool's facts - the unified descent (`_unified_rung_cap_mb`) or a busy machine re-planned on
+what is free now (`_busy_caps`, `solve_smart`) - lowers the rung a tiled or streamed component sizes its pieces from
 (`tile_rung_mb`), not only the budget. Before (the Mac, 2026-10-27 01:21): `tile_rung_mb` stayed the device's nominal
 rung (16 384 MB on the M4 Pro) whatever the cap, so mochi-1-preview's VAE kept its temporal chunks [1,2,2] (13 089 MB)
-down to the 4 096 MB rung, the busy re-plan priced the same 15 276 MB host side as the facts' plan and refused — where
+down to the 4 096 MB rung, the busy re-plan priced the same 15 276 MB host side as the facts' plan and refused - where
 1-frame chunks (10 159 MB) fit the 14 218 MB then free and ran (24/10, 26/10 23:4x).
 """
 import pytest

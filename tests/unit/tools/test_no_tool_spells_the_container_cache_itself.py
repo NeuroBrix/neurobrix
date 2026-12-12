@@ -1,7 +1,7 @@
 """No tool writes the container cache's path itself; they all read the one door.
 
 `core.paths.cache_dir()` resolves NEUROBRIX_CACHE, then ~/.neurobrix/paths.json, then the
-default — and its own docstring records that the answer used to live in four places reached by
+default - and its own docstring records that the answer used to live in four places reached by
 two mechanisms, one of which called itself "single source of truth" and was not one.
 
 It happened again: on 2026-09-22 `tools/precision_zoo_campaign.py` held

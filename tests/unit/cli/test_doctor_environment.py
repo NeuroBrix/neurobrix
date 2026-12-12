@@ -1,7 +1,7 @@
 """`neurobrix doctor` must not give a false all-clear.
 
 Before 2026-09-03 it checked only whether the `neurobrix` script was on
-PATH and printed "No action needed" whenever it was — including on a
+PATH and printed "No action needed" whenever it was - including on a
 machine where PyTorch could not see the GPU at all. That is the worst
 thing a diagnostic can do: the user is told everything is fine, meets an
 obscure failure on their first real run, and leaves without reporting it.
@@ -9,8 +9,8 @@ obscure failure on their first real run, and leaves without reporting it.
 The fault it has to catch is the common one, not an exotic one:
 `pip install neurobrix` resolves `torch` from the default index, which
 ships whatever CUDA build is current. CUDA 13 requires a recent driver and
-dropped Volta (sm_70) outright, so a clean install on a V100 — the very
-hardware the project's own benchmarks run on — yields a torch reporting no
+dropped Volta (sm_70) outright, so a clean install on a V100 - the very
+hardware the project's own benchmarks run on - yields a torch reporting no
 CUDA at all.
 """
 
@@ -85,7 +85,7 @@ def test_gpu_present_but_torch_blind_is_a_blocking_problem(monkeypatch, capsys):
 
 
 def test_gpu_architecture_missing_from_the_wheel_is_caught(monkeypatch):
-    """CUDA is available, but this torch has no kernels for the card —
+    """CUDA is available, but this torch has no kernels for the card -
     a failure that otherwise appears only at the first launch."""
     _fake_torch(monkeypatch, available=True,
                 devices=[("Tesla V100-SXM2-32GB", (7, 0))],
@@ -108,7 +108,7 @@ def test_no_gpu_at_all_is_reported_but_is_not_a_torch_bug(monkeypatch):
 
 def test_missing_torch_is_no_problem_where_the_triton_engine_runs(monkeypatch, capsys):
     """The Triton engine runs on nbxtensor without PyTorch: a clean `pip install neurobrix` has no torch, and doctor
-    said "PyTorch is not installed: pip install neurobrix" — a blocking problem and a command that installs no torch
+    said "PyTorch is not installed: pip install neurobrix" - a blocking problem and a command that installs no torch
     (the stable's install test, 2026-11-05). Red if a missing torch is a problem while the Triton engine is ready."""
     monkeypatch.setattr(doctor, "_torch_present", lambda: False)
     monkeypatch.setattr(doctor, "_triton_engine", lambda: (True, "ready on cuda"))
@@ -200,7 +200,7 @@ def test_on_a_mac_without_torch_the_pytorch_engine_is_added_with_pytorchs_own_wh
 def test_gpus_hidden_by_the_environment_are_named_never_a_torch_mismatch():
     """`CUDA_VISIBLE_DEVICES=` on a machine whose driver sees its cards (measured on e4545655, 2026-11-08: "Triton
     engine: ready on cuda", then a torch build mismatch, exit 1): the doctor names the variable, gives no torch advice,
-    does not call the Triton engine ready, and exits 0 — the PyTorch engine runs on the CPU, so an engine can run.
+    does not call the Triton engine ready, and exits 0 - the PyTorch engine runs on the CPU, so an engine can run.
     Through the entry point, the variable set for the child only; needs a GPU on the PCI bus to hide."""
     import os
     import subprocess

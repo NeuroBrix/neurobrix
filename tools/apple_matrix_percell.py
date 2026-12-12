@@ -4,7 +4,7 @@ Before each model's cell, read available_mb and the cell's NEED from Prism's own
 plan (`--explain-plan` prints "planned memory N MB"); run the 3 modes if it fits
 (recording the memory it ran in), else emit a row "not measured, need N, avail M".
 bench_would_swap remains the runtime guard. The estimate is Prism's, calibrated
-on the fused graph — not a constant.
+on the fused graph - not a constant.
 """
 import atelier as _atelier  # the workshop's roots (docs/internal/_atelier.md v2 §4)
 import subprocess, sys, re, json, os, time
@@ -19,7 +19,7 @@ def available_mb():
     return memory_state().available_mb
 
 def prism_need_mb(model, in_flag, in_val):
-    """Prism's planned memory for this model, MB — the cell's estimated need."""
+    """Prism's planned memory for this model, MB - the cell's estimated need."""
     env = dict(os.environ); env["PYTHONPATH"] = "src"
     try:
         r = subprocess.run([sys.executable, "-m", "neurobrix", "run", "--model", cli_name(model),
@@ -52,7 +52,7 @@ def main():
         # briefly and was WRONG as a gate: keyed by model name, it only protects
         # a model that has already crashed once, and the next model Prism
         # underestimates gets no row and no protection. The need is fixed where
-        # it was wrong — the plan now reads the request's image size and scales
+        # it was wrong - the plan now reads the request's image size and scales
         # the build-sized activation estimate to it.
         need = prism_need_mb(model, flag, val)
         gate = None

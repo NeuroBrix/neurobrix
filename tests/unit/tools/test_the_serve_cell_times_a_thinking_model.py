@@ -2,7 +2,7 @@
 
 The server streams a thinking model's text between its markers as `reasoning_content` (serving/openai_api/turn.py). The
 cell read `content` alone, so Qwen3-30B-A3B-Thinking-2507 served on two V100-32GB answered "request 1 returned 0
-chunk(s): no text to time" — its first 128 tokens were all reasoning (2026-11-12).
+chunk(s): no text to time" - its first 128 tokens were all reasoning (2026-11-12).
 
 What this test would do if the code were wrong: a delta or a message carrying only reasoning reads as empty."""
 import importlib.util

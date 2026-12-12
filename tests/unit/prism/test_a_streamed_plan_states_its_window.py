@@ -1,4 +1,4 @@
-"""A streamed plan states the device bytes it holds at its worst moment — its window — and the
+"""A streamed plan states the device bytes it holds at its worst moment - its window - and the
 unified-memory reservation takes that, not the components' sum.
 
 The Mac (2026-10-03 21:59): b859a41f reserved `planned_memory_mb` on a unified host, and for a
@@ -50,7 +50,7 @@ def test_a_streamed_plan_states_a_window_inside_its_rung():
     assert w is not None and 0 < w <= 2048 < plan["planned_memory_mb"], (w, plan["planned_memory_mb"])
     # The 1 024 MB rung less the profile's drain cliff leaves no room for a segment (942 - 1 907 on a
     # V100-16GB): the cut is taken against the rung less the drain floor, and the plan states the
-    # cliff its card then drains at — at least the floor, under the profile's (merge-queue-25).
+    # cliff its card then drains at - at least the floor, under the profile's (merge-queue-25).
     from neurobrix.core.config.loader import get_vendor_config
     mem = get_vendor_config("nvidia", "volta")["memory"]
     (cliff,) = plan["deferred_drain_cliffs"].values()

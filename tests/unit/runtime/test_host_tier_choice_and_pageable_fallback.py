@@ -1,6 +1,6 @@
 """The host tier's bookkeeping (`core/runtime/host_held.py`): which streamed pieces a component holds in host RAM and
 which of them page-locked, each read from the container once, and a refused page-locking that leaves the piece in
-pageable memory with the same bytes — never an error, said once.
+pageable memory with the same bytes - never an error, said once.
 
 Standard library only: no torch, no nbxtensor tensor, no device. The Windows job (`.github/workflows/
 windows-host-tier.yml`) runs this file alone, with neither torch nor a card: the module it judges must import

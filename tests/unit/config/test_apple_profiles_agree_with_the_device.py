@@ -3,7 +3,7 @@
 The Apple profiles are being cut one file per reported variant rather than one
 per family, because the spread inside a family is real: in the M5 generation
 alone the GPU goes from eight or ten cores on the base chip to eighty on the
-Ultra, and bandwidth from 153 GB/s to 1200. Eight times, inside one family —
+Ultra, and bandwidth from 153 GB/s to 1200. Eight times, inside one family -
 and the desktop, which is the priority, is the end of that scale an average
 serves worst. The backend already names the variant: it builds its arch string
 from the device name, so `Apple M4 Pro` becomes `apple-m4-pro`, not
@@ -11,12 +11,12 @@ from the device name, so `Apple M4 Pro` becomes `apple-m4-pro`, not
 
 Complete and standalone files, with no pointer and no runtime inheritance, buy
 that precision at a price: a correctness fix applied in one file and forgotten
-in the nineteen others is nineteen silent wrongs — the class this project
+in the nineteen others is nineteen silent wrongs - the class this project
 spends its days hunting.
 
 **This test is the answer to that price.** It reads every Apple profile and
-confronts the HARD limits — the ones that are properties of the architecture
-and not of the variant — against what the device and the backend actually
+confronts the HARD limits - the ones that are properties of the architecture
+and not of the variant - against what the device and the backend actually
 report for this target. A copy left behind becomes a red test, never a false
 picture.
 
@@ -47,7 +47,7 @@ _ARCHITECTURAL = (
     ("shader", "language_version"),
 )
 
-#: Keys every profile must CARRY — the launcher raises loudly when one is absent —
+#: Keys every profile must CARRY - the launcher raises loudly when one is absent -
 #: but which may legitimately DIFFER between chips, because they are measured on the
 #: machine rather than fixed by the architecture.
 #:
@@ -56,9 +56,9 @@ _ARCHITECTURAL = (
 #: verifying a candidate against the oracle, which is a fact about the machine's
 #: memory and about the shapes it meets, not about the GPU family. The commit that
 #: proves it is `75e3718`, which raised the M4 Pro from 32 MB to 256 MB with a
-#: measurement — the upscaler convs carry 73-145 MB of arguments, so a 32 MB budget
+#: measurement - the upscaler convs carry 73-145 MB of arguments, so a 32 MB budget
 #: skipped the screen before the wired fp64 oracle was ever consulted and seated
-#: every upscaler conv UNSCREENED — and said in the same breath: "The other Apple
+#: every upscaler conv UNSCREENED - and said in the same breath: "The other Apple
 #: profiles are left at 32 MB pending their own measurement." A test that then
 #: demands they all agree contradicts a decision that was taken deliberately, and
 #: asks this machine to write twenty numbers it has not measured.
@@ -105,7 +105,7 @@ def test_every_profile_declares_the_architectural_limits(path):
     missing = [name for name, doc in _profiles().items() if _dig(doc, path) is None]
     assert not missing, (
         f"{'.'.join(path)} is absent from {missing}. Each variant file is "
-        f"complete on its own — no pointer, no runtime inheritance — so an "
+        f"complete on its own \u2014 no pointer, no runtime inheritance \u2014 so an "
         f"absent hard limit is a hole, not a default.")
 
 
@@ -114,7 +114,7 @@ def test_the_profiles_agree_on_what_belongs_to_the_architecture(path):
     """The copy that fell behind, made red.
 
     These values describe the GPU family, not the chip. If two files disagree,
-    one of them was edited and the other was not — and the one that was not is
+    one of them was edited and the other was not - and the one that was not is
     serving a stale number to whichever machine it matches.
     """
     import json
@@ -174,7 +174,7 @@ def test_no_declared_tile_exceeds_the_threadgroup_this_device_reports():
 
 
 #: The tiles the engine reads from the profile, and for each one WHICH extent is the one being reduced. The kernels
-#: stage that reduce one element per thread, so it is that extent — not the tile's area — that cannot exceed the
+#: stage that reduce one element per thread, so it is that extent - not the tile's area - that cannot exceed the
 #: threadgroup: argmax scans a row. The GEMV and mv tiles left the profile for the certifier (workstream 1, the tile is
 #: the certified configuration of the key); the same rule is their configs' prune (`nbx_tensor.reduced_extent_max`).
 _REDUCED_EXTENT = {
@@ -187,8 +187,8 @@ _REDUCED_EXTENT = {
 def test_every_profile_declares_the_tiles_the_engine_reads(tile_name):
     """A silent profile is not a neutral profile for the tiles it reads.
 
-    Absent, the key falls back to the module default — 4096/4 warps for
-    argmax — which asks 4096 elements of 128 threads. On a backend that stages the reduce one element
+    Absent, the key falls back to the module default - 4096/4 warps for
+    argmax - which asks 4096 elements of 128 threads. On a backend that stages the reduce one element
     per thread that is a REFUSAL, not a slow path. So the profile that says
     nothing is the profile that makes these kernels refuse, and the omission
     has to be a red test rather than a quiet inheritance.
@@ -228,7 +228,7 @@ def test_the_reduced_extent_fits_the_threads_that_reduce_it(tile_name):
             f"the {ceiling} this device reports")
         assert extent <= threads, (
             f"{name}: block_sizes.{tile_name}.{extent_key} is {extent} but "
-            f"only {threads} threads reduce it — one element per thread is "
+            f"only {threads} threads reduce it \u2014 one element per thread is "
             f"what the kernel does, so this tile cannot be served")
 
 
@@ -238,7 +238,7 @@ def test_this_device_has_a_profile_or_the_fallback_is_deliberate():
 
     The backend names the variant from the device: `Apple M4 Pro` becomes
     `apple-m4-pro`. This test does not require that every chip ever made has a
-    file — an unknown chip must RUN, correctly if not optimally, because
+    file - an unknown chip must RUN, correctly if not optimally, because
     refusing would contradict a cascade that never refuses. It requires that
     when a file for this exact variant exists, it is the one that matches.
     """
@@ -266,7 +266,7 @@ def test_this_device_has_a_profile_or_the_fallback_is_deliberate():
 def test_a_measured_budget_is_a_positive_number_on_every_profile(path):
     """What is true of a per-profile budget, in place of an equality that is not.
 
-    It may differ between chips — that is the point of measuring it — but it may not
+    It may differ between chips - that is the point of measuring it - but it may not
     be absent (the launcher refuses), zero, or a string. A profile that carries a
     budget of 0 screens nothing and says nothing about it.
     """

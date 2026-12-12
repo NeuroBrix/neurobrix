@@ -7,11 +7,11 @@ import subprocess
 
 
 def run_group(cmd, env, fh, timeout: int, cwd=None, before_kill=None) -> int:
-    """The command in its own process group; a timeout kills the WHOLE group — the
+    """The command in its own process group; a timeout kills the WHOLE group - the
     command's children too. A `drift` that timed out at 7200 s on 2026-09-07 left its
     child `run` alive on GPU3 beside the zoo's next model for ten minutes: only the
     direct child was killed. -9 names a timeout. `before_kill(pgid)` runs while the
-    group is still alive — the moment its stack can still be read."""
+    group is still alive - the moment its stack can still be read."""
     import os
     import signal
     # the run's developer lines ([Timings], [Peak], the certified-miss line, error stacks) are what these tools parse:

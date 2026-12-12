@@ -7,12 +7,12 @@ Every graph the builder writes carries a constraint per symbol::
            "constraints": {"min": 1}}
 
 673 symbols across the 182 cached components, every one with a `min`, and
-every one of those mins is 1 — so the rule is simply that no batch, seq_len,
+every one of those mins is 1 - so the rule is simply that no batch, seq_len,
 height, width or time may bind to 0 or below.
 
 `SymbolicShapeResolver._bind_symbol` has always CLAIMED to validate this. It read
-`symbol_info.get("min", 0)` — a key that is not there, because the builder
-nests it under `constraints` — so the comparison was always against the
+`symbol_info.get("min", 0)` - a key that is not there, because the builder
+nests it under `constraints` - so the comparison was always against the
 default 0, and the validator has never rejected anything in the whole zoo.
 A validator that reads an absent key is silent, and silence is
 indistinguishable from correctness.
@@ -20,7 +20,7 @@ indistinguishable from correctness.
 The cost, measured 2026-09-10: Wan2.1-VACE-1.3B bound `time` to 0 from a
 single still image. Nothing objected. Sixty ops later the VAE encoder asked
 the allocator for -4,860,000 bytes at `aten.convolution::60` and the run was
-recorded as an OOM — a memory failure standing in for a shape contract that
+recorded as an OOM - a memory failure standing in for a shape contract that
 was declared, checked, and never enforced.
 
 Run: PYTHONPATH=src python -m pytest tests/unit/runtime/test_symbol_min_constraint.py
@@ -124,7 +124,7 @@ def test_the_triton_binder_has_exactly_one_write_site():
         and isinstance(tgt.value, ast.Attribute) and tgt.value.attr == "_bindings"
     ]
     assert len(writes) == 1, (
-        f"{len(writes)} writes to _bindings (lines {writes}) — every one but "
+        f"{len(writes)} writes to _bindings (lines {writes}) \u2014 every one but "
         "the store inside _bind skips the container's declared extent")
 
 

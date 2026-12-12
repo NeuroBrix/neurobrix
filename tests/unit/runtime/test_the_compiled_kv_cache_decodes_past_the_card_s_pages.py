@@ -1,6 +1,6 @@
 """The compiled engine's paged cache past the card's pages (R30 mirror of nbxtensor's mid-decode spill): the oldest
-written pages move to the host spill, the card holds the newest, and a decode step's attention — the card's partial in
-torch merged with the host's (nbxtensor ops/host_decode_partial) — equals attention over every position the sequence
+written pages move to the host spill, the card holds the newest, and a decode step's attention - the card's partial in
+torch merged with the host's (nbxtensor ops/host_decode_partial) - equals attention over every position the sequence
 holds (fp64 oracle). What this test would do if the code were wrong: spilled positions dropped or doubled, the card's
 positions not shifted (an append over a live page), the host partial left out, a truncation inside the spilled part
 keeping stale positions, a prompt past the card's reach accepted (red)."""
@@ -105,7 +105,7 @@ def test_a_prompt_past_the_card_prefills_chunk_by_chunk_over_both_parts(device, 
 
 def test_a_chunk_reads_the_spilled_positions_on_the_device_in_blocks_no_larger_than_its_own_keys(monkeypatch):
     """A prefill chunk's rows over the spilled positions are the device's work, block by block (the library's
-    HostSpill.blocks, at most the card part's own key count each): the host partial — the decode step's one row — is
+    HostSpill.blocks, at most the card part's own key count each): the host partial - the decode step's one row - is
     not asked (it was half of each spilled chunk's time on the 79 931-token turn, 2026-11-10)."""
     prompt, chunk, card_pages = 640, 64, 2
     g = torch.Generator().manual_seed(11)
@@ -144,7 +144,7 @@ def test_a_spilled_chunk_holds_one_score_matrix_and_one_key_block_within_its_res
     """The spilled chunk's math writes fp32 scores: at one page of rows x 65 664 keys they were 3.2 GB, unpriced, and
     ended a 79 931-token turn (2026-11-10). It reads the keys in blocks by spans of rows, ONE score matrix and one
     fp32 key block alive, both inside the session chunk's reserve (`spill_scores_bytes`; unstated: one page of rows
-    over the card's keys) — and equals causal attention over every position."""
+    over the card's keys) - and equals causal attention over every position."""
     prompt, chunk, card_pages = 6 * PT, 2 * PT, 2
     g = torch.Generator().manual_seed(5)
     rnd = lambda *s: torch.randn(*s, generator=g).to(torch.float16)                       # noqa: E731

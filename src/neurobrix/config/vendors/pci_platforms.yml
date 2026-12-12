@@ -1,4 +1,4 @@
-# The GPU platforms the operating system lists, by PCI id — what first-launch detection (pytorch/prism/autodetect.py)
+# The GPU platforms the operating system lists, by PCI id - what first-launch detection (pytorch/prism/autodetect.py)
 # reads to NAME a chip it found on the PCI bus (Linux: /sys/bus/pci/devices; Windows: Win32_VideoController's
 # PNPDeviceID), to say whether it is integrated (it shares the host's memory) or discrete, and why no backend drives it
 # when none does. A chip is driven when a device file lists its PCI id (nbxtensor/backend/devices/<vendor>/*.yml,
@@ -13,7 +13,7 @@
 # - integrated: Linux drivers/gpu/drm/xe/xe_pci.c, each platform descriptor's `.is_dgfx` (1: dg1, ats_m, dg2, pvc,
 #   bmg, cri; 0: tgl, rkl, adl_s, adl_p, adl_n, mtl, lnl, ptl, nvls, nvlp; RPL-U/P read adl_p's, RPL-S adl_s's, ARL
 #   mtl's, WCL ptl's); the Gen9-Gen11 rows are i915-only platforms, all integrated (i915_pci.c: no local memory).
-# - no_target: a key of `intel.no_target` — why no backend can drive the platform, with its source. A row without it
+# - no_target: a key of `intel.no_target` - why no backend can drive the platform, with its source. A row without it
 #   is driven as soon as a device file lists its ids; ids no device file lists are refused by name, saying so.
 intel:
   vendor_id: 0x8086

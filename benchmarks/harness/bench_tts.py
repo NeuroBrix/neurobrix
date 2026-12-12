@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""S2-TTS row harness — latency + RTFx + R29 WAV + independent STT probe.
+"""S2-TTS row harness - latency + RTFx + R29 WAV + independent STT probe.
 
 Twin of bench_stt.py (imports its lock/exclusive/normalization
 helpers). Metric: wall_s per generation of the VERSIONED fixed
 sentence; RTFx = produced_audio_s / wall_s (higher better). The
 family fidelity gate is the CONTENT PROBE: an independent STT engine
 (whisper-large-v3-turbo, nbx compiled) transcribes each kept WAV and
-the transcript must phrase-CONTAIN the versioned probe phrase — a WAV
+the transcript must phrase-CONTAIN the versioned probe phrase - a WAV
 of the right length says nothing about WHAT was said. Mutation-provable
 like every gate in the family.
 

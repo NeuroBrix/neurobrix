@@ -1,8 +1,8 @@
-"""Generative-speech leg, CFM/token2wav class (P-OMNI-GEN model 3/3) —
+"""Generative-speech leg, CFM/token2wav class (P-OMNI-GEN model 3/3) -
 compiled engine.
 
 Second speech-leg VARIANT, dispatched DATA-DRIVEN on the contract's
-condition_type (`hidden_text_merge`) — the tap+chatml class keeps
+condition_type (`hidden_text_merge`) - the tap+chatml class keeps
 core/flow/speech.py. Vendor chain (MiniCPM-o class,
 _generate_speech_non_streaming):
 
@@ -12,7 +12,7 @@ _generate_speech_non_streaming):
      decode forward (causal ⇒ identical to the vendor's per-step
      hiddens).
   2. condition: text_embedding(ids) + L2norm(hidden_projection(hidden))
-     — additive merge; prefix = [merged, text_eos, audio_bos] embeds
+     - additive merge; prefix = [merged, text_eos, audio_bos] embeds
      (repurposed reserved slots, contract data).
   3. AR loop over the backbone component (prefill embeds+positions,
      then codec_embedding(prev) per step); codec head -> ChatTTS-class
@@ -20,7 +20,7 @@ _generate_speech_non_streaming):
      penalty -> TopP/TopK min-keep -> multinomial); min_new_token
      masks the codec EOS.
   4. token2wav: speaker constants (runtime/speech_constants.safetensors
-     — BUILD-precomputed x-vector + prompt tokens + prompt mel; the
+     - BUILD-precomputed x-vector + prompt tokens + prompt mel; the
      runtime NEVER runs ONNX, R34) -> flow_encoder component on
      cat(prompt, generated) tokens -> CFM Euler loop (cosine t_span,
      CFG (1+r)*cond - r*uncond, initial noise from the SHARED
@@ -28,7 +28,7 @@ _generate_speech_non_streaming):
      mel slice -> vocoder component -> 24 kHz waveform in
      resolved["global.output_audio"].
 
-Every quantity from topology.flow.speech / pkg.defaults — ZERO
+Every quantity from topology.flow.speech / pkg.defaults - ZERO
 FALLBACK on missing contract keys; no model names anywhere.
 """
 import math
@@ -54,7 +54,7 @@ class SpeechCFMLeg(FlowLeg):
         if out is None:
             raise RuntimeError(f"ZERO FALLBACK: {comp} produced no output.")
         # Multi-output components (flow_encoder h+spk, hift wav+source):
-        # OutputExtractor stores output_1..N aliases alongside output_0 —
+        # OutputExtractor stores output_1..N aliases alongside output_0 -
         # gather the full ordered tuple when present (keys are
         # comp-prefixed, so no cross-component staleness).
         extras = []
@@ -75,7 +75,7 @@ class SpeechCFMLeg(FlowLeg):
         if not asset.exists():
             raise RuntimeError(
                 "ZERO FALLBACK: runtime/speech_constants.safetensors absent"
-                " — rebuild with the speech contract (speaker constants).")
+                " \u2014 rebuild with the speech contract (speaker constants).")
         out: Dict[str, torch.Tensor] = {}
         with safe_open(str(asset), framework="pt", device="cpu") as f:
             for k in f.keys():
@@ -90,7 +90,7 @@ class SpeechCFMLeg(FlowLeg):
         bos_pos = [i for i, t in enumerate(full_ids) if t == tts_bos]
         if not bos_pos:
             raise RuntimeError(
-                "ZERO FALLBACK: no tts-bos marker in the sequence — the audio-mode prompt assembly must append it (contract tts_bos_token_id)."
+                "ZERO FALLBACK: no tts-bos marker in the sequence \u2014 the audio-mode prompt assembly must append it (contract tts_bos_token_id)."
             )
         lo = bos_pos[-1] + 1
         hi = next((i for i in range(lo, len(full_ids)) if full_ids[i] == tts_eos), None)
@@ -103,10 +103,10 @@ class SpeechCFMLeg(FlowLeg):
             while hi > lo and full_ids[hi - 1] in eos_set:
                 hi -= 1
         if hi <= lo:
-            raise RuntimeError("ZERO FALLBACK: empty tts span — the LM generated no speakable text between the tts markers.")
+            raise RuntimeError("ZERO FALLBACK: empty tts span \u2014 the LM generated no speakable text between the tts markers.")
         if int(lm_hidden.shape[1]) < hi:
             raise RuntimeError(
-                f"ZERO FALLBACK: the final decode forward covers {int(lm_hidden.shape[1])} positions but the tts span ends at {hi} — hidden rows unavailable."
+                f"ZERO FALLBACK: the final decode forward covers {int(lm_hidden.shape[1])} positions but the tts span ends at {hi} \u2014 hidden rows unavailable."
             )
         return full_ids[lo:hi], lm_hidden[0, lo:hi].to(device), lo, hi
 
@@ -135,7 +135,7 @@ class SpeechCFMLeg(FlowLeg):
         log.debug(f"   [speech_cfm] codec AR start (min {min_new}, max {max_new})...")
         # Full-context re-run per step (the validated omni-leg brick,
         # speech.py:297-301): _execute_component calls are independent
-        # forwards with NO KV session between them — a 1-token step would
+        # forwards with NO KV session between them - a 1-token step would
         # see zero context (degenerate repetitive codes, adjudicated by
         # vendor token2wav replay 2026-08-02). For the last-row read the
         # growing-context forward is exactly the vendor's KV decode.
@@ -158,7 +158,7 @@ class SpeechCFMLeg(FlowLeg):
         """Run flow_encoder and cosine-grid CFG CFM Euler integration to produce mel."""
         fe_out = self._run(c_fenc, token=all_tok, embedding=xvec)
         if not isinstance(fe_out, (tuple, list)):
-            raise RuntimeError("ZERO FALLBACK: flow_encoder must return (h, spk) — rebuild the container's flow_encoder component.")
+            raise RuntimeError("ZERO FALLBACK: flow_encoder must return (h, spk) \u2014 rebuild the container's flow_encoder component.")
         h, spk_p = fe_out[0].float(), fe_out[1]
         mel_len1 = int(pmel.shape[0])
         if int(h.shape[1]) - mel_len1 <= 0:
@@ -198,7 +198,7 @@ class SpeechCFMLeg(FlowLeg):
         consts = self._load_speaker_constants()
         declared = sorted({k.split(".")[1] for k in consts if k.startswith(f"{spk_prefix}.")})
         if req_spk not in declared:
-            raise RuntimeError(f"ZERO FALLBACK: unknown speaker '{req_spk}' — declared speakers: {declared}.")
+            raise RuntimeError(f"ZERO FALLBACK: unknown speaker '{req_spk}' \u2014 declared speakers: {declared}.")
         kb = f"{spk_prefix}.{req_spk}"
         xvec = consts[f"{kb}.xvector"].to(device=device, dtype=dtype)
         ptoks = consts[f"{kb}.prompt_tokens"].to(device=device, dtype=torch.long)
@@ -261,11 +261,11 @@ class SpeechCFMLeg(FlowLeg):
         if seed_v is None:
             seed_v = self.ctx.pkg.defaults.get("seed")
         if seed_v is None:
-            raise RuntimeError("ZERO FALLBACK: no RNG seed — the build must emit generation.seed into defaults.json.")
+            raise RuntimeError("ZERO FALLBACK: no RNG seed \u2014 the build must emit generation.seed into defaults.json.")
         seed = int(seed_v)
         # ── 1. tts span over the full sequence ──────────────────────
         span_ids, span_hidden, lo, hi = self._extract_tts_span(tts_bos, tts_eos, state["full_ids"], state["lm_hidden"], device)
-        log.debug(f"   [speech_cfm] tts span [{lo}:{hi}) — {len(span_ids)} tokens, seed={seed}")
+        log.debug(f"   [speech_cfm] tts span [{lo}:{hi}) \u2014 {len(span_ids)} tokens, seed={seed}")
         # ── 2. condition: additive merge + prefix ────────────────────
         prefix = self._build_speech_prefix(audio_bos, text_eos, norm_proj, slots["text_embedding"], slots["hidden_projection"], span_ids, span_hidden, device, dtype)
         # ── 3. codec AR loop (shared seeded frontier) ────────────────

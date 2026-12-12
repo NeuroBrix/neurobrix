@@ -1,6 +1,6 @@
 """Every directory the engine keeps under its home follows the configured home (`NEUROBRIX_HOME`): the Mac's new-user
 run (2026-11-07, a fresh NEUROBRIX_HOME) found the replay cache, the license acceptances and the hardware profiles
-written to ~/.neurobrix — module constants built as `Path.home() / ".neurobrix" / ...`. In a child process, so the
+written to ~/.neurobrix - module constants built as `Path.home() / ".neurobrix" / ...`. In a child process, so the
 constants are computed at import with the variable set, as a user's process does. No card.
 
 What this test would do if the code were wrong: any of the directories below outside the configured home (red)."""

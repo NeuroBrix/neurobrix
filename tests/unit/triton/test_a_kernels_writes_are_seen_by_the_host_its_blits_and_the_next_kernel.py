@@ -27,7 +27,7 @@ from nbxtensor.backend.launcher import launch  # noqa: E402
 
 @triton.jit
 def _stamp(out_ptr, value, N, BLOCK: tl.constexpr):
-    """Write `value` into every element — cheap, and big enough to still be in
+    """Write `value` into every element - cheap, and big enough to still be in
     flight when the host looks if nothing ordered it."""
     o = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
     m = o < N
@@ -64,7 +64,7 @@ def test_the_host_sees_what_the_kernel_just_wrote():
         bad = int((got != value).sum())
         assert bad == 0, (
             f"rep {rep}: {bad}/{N} elements were not the value the kernel "
-            f"stored — the host read memory the GPU had not finished writing")
+            f"stored \u2014 the host read memory the GPU had not finished writing")
 
 
 def test_our_blit_sees_what_the_kernel_just_wrote():
@@ -82,7 +82,7 @@ def test_our_blit_sees_what_the_kernel_just_wrote():
         bad = int((got != value).sum())
         assert bad == 0, (
             f"rep {rep}: {bad}/{N} elements of the COPY were not the value the "
-            f"kernel stored — our queue read what the ext queue had not finished")
+            f"kernel stored \u2014 our queue read what the ext queue had not finished")
 
 
 @triton.jit
@@ -98,7 +98,7 @@ def test_their_kernel_sees_what_our_blit_just_wrote():
     """The third crossing: our queue writes, their queue reads.
 
     This is the direction `_nbx_queue_drain()` guards, and the only one of the
-    three that the per-launch `_native().synchronize()` does NOT cover — that
+    three that the per-launch `_native().synchronize()` does NOT cover - that
     wait orders their queue against us, not us against their queue.
     """
     _backend_or_skip()
@@ -116,4 +116,4 @@ def test_their_kernel_sees_what_our_blit_just_wrote():
         got = out.numpy()
         assert int((got != value).sum()) == 0, (
             f"rep {rep}: their kernel read {int((got != value).sum())} of {N} "
-            f"elements our blit had already written — the queues are not ordered")
+            f"elements our blit had already written \u2014 the queues are not ordered")

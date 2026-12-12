@@ -2,7 +2,7 @@
 Universal audio output processing.
 
 Handles both STT (tokens → text) and TTS (waveform tensor → .wav file). The Triton branch's copy: it reads the
-library's tensors; a codec that runs on torch (the vendor SNAC package) is the PyTorch branch's alone — on this branch
+library's tensors; a codec that runs on torch (the vendor SNAC package) is the PyTorch branch's alone - on this branch
 a container decodes its audio tokens with the codec built into it (`codec.decoder`).
 
 ZERO HARDCODE: sample_rate and bit_depth from topology/defaults.
@@ -26,7 +26,7 @@ class AudioOutputProcessor:
             # skip_special_tokens leaves them; the vendor's decode
             # drops them by form. Long-form decoding (2026-09-02)
             # surfaces them in every window. Only the timestamp
-            # form is stripped — any other marker stays visible.
+            # form is stripped - any other marker stays visible.
             import re
             text = re.sub(r"<\|\d+\.\d+\|>", "", text)
             return text

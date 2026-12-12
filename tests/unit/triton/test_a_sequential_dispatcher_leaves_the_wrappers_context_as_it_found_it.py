@@ -1,10 +1,10 @@
 """The Triton-sequential dispatcher sets the wrappers' per-component context only while it runs.
 
-`kernels.wrappers` carries a process-wide context the self-managed wrappers read at call time — the component's compute
+`kernels.wrappers` carries a process-wide context the self-managed wrappers read at call time - the component's compute
 dtype (`conv2d_wrapper` sizes its output from it) and the activations-fp16-safe flag. `TritonSequence.run` sets both at
 entry and restores them at exit. The sequential dispatcher set them in its CONSTRUCTOR and restored nothing: after one
 dispatcher had existed in a process, every later fp32 convolution run outside a sequence was computed under an fp16
-compute dtype — the unit suite of 2026-10-18 saw 27 conv kernels red (an fp32 conv2d returning inf above the fp16 range,
+compute dtype - the unit suite of 2026-10-18 saw 27 conv kernels red (an fp32 conv2d returning inf above the fp16 range,
 depthwise and transposed convs at 3e-4) with every one of them green alone; the leak was
 `test_every_triton_site_asks_its_engine`, which merely constructs a dispatcher.
 

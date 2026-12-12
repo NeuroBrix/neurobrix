@@ -140,7 +140,7 @@ ul.pop code{flex:1 1 210px;font-size:12px}
 <div class="scope">
   <p><strong>Everything here concerns <code>nvidia/volta</code> and nothing else.</strong>
   Everywhere else the runtime sweeps at load and the guarantee is the consensus screen,
-  where <em>screened</em> means the candidates agreed with each other — never that anything
+  where <em>screened</em> means the candidates agreed with each other - never that anything
   was proved against an oracle.</p>
   <p>A cell that has not been measured says so. No cell carries a number whose basis is not
   named beside it.</p>
@@ -164,17 +164,17 @@ ul.pop code{flex:1 1 210px;font-size:12px}
 
 <h2>The catalogue</h2>
 <div class="prose">
-  <p>Ordered by <b>known cost</b> ascending — the position is a queue position, not a rank.
+  <p>Ordered by <b>known cost</b> ascending - the position is a queue position, not a rank.
   Five models have a recorded cost and lead; the rest are ordered by weight, a declared crude
   proxy whose only job is to try cheap things first. What protects a night's budget is not
   that ordering but the guard: a cell whose known cost exceeds what remains is refused at the
   door, and a cell with no known cost is never refused on a guess.</p>
 </div>
 <div class="legend">
-  <span><span class="sw sw-m"></span><b>measured</b> — carries a proof</span>
-  <span><span class="sw sw-n"></span><b>—</b> not measured, deliberately empty</span>
-  <span><span class="sw sw-f"></span><b>contradicted</b> — a finding, every time</span>
-  <span><span class="sw sw-f"></span><b>failed / blocked</b> — attempted, and the debt that explains it</span>
+  <span><span class="sw sw-m"></span><b>measured</b> - carries a proof</span>
+  <span><span class="sw sw-n"></span><b>-</b> not measured, deliberately empty</span>
+  <span><span class="sw sw-f"></span><b>contradicted</b> - a finding, every time</span>
+  <span><span class="sw sw-f"></span><b>failed / blocked</b> - attempted, and the debt that explains it</span>
 </div>
 <div class="tablewrap">
 <table>
@@ -189,16 +189,16 @@ ul.pop code{flex:1 1 210px;font-size:12px}
 
 <h2>The columns that are data, not a score</h2>
 <div class="prose">
-  <p><b>certified</b> — how many of the keys this model demands the directory already holds.
-  <b>differ</b> — on how many of them the runtime's own sweep picked a different setting from
+  <p><b>certified</b> - how many of the keys this model demands the directory already holds.
+  <b>differ</b> - on how many of them the runtime's own sweep picked a different setting from
   the certified one. A large <code>differ</code> is not alarming by itself, which is what the
   next two columns separate.</p>
-  <p><b>near-tie</b> — the difference sits inside the certifier's own margin: its second-best
+  <p><b>near-tie</b> - the difference sits inside the certifier's own margin: its second-best
   was within a few percent of its best, so the runtime's pick is the timer's noise and not a
-  disagreement. <b>contradicted</b> — the runtime chose differently on a key with a clear
+  disagreement. <b>contradicted</b> - the runtime chose differently on a key with a clear
   margin. That is a finding every time, one of the two things the certified-directory doctrine
   says must never be a silence.</p>
-  <p><b>screened out</b> — configurations the consensus screen excluded before timing, each
+  <p><b>screened out</b> - configurations the consensus screen excluded before timing, each
   with its kernel, key and deviation in the run's log. An exclusion is data: it says how
   contested a target's configuration space is.</p>
   <p>The decomposition is checked, not assumed: <code>differ</code> must equal
@@ -206,7 +206,7 @@ ul.pop code{flex:1 1 210px;font-size:12px}
   measured row.</p>
 </div>
 
-<h3>Live findings — {{NFIND}} contradicted certified choices</h3>
+<h3>Live findings - {{NFIND}} contradicted certified choices</h3>
 <div class="prose"><p>Every one of them on the same kernel, in fp32, at adjacent shape keys.
 That is a family, not ten accidents.</p></div>
 <ol class="findings">{{FINDINGS}}</ol>
@@ -224,7 +224,7 @@ That is a family, not ten accidents.</p></div>
   that number would describe which models were run, in the grammar of a statement about the
   engine.</p>
   <p>The law these rows show is the <b>key count</b>, not the model size: 54 GB at 203 keys
-  gains ×11.69 while 61 GB at 8 keys gains ×1.54. The table is ordered by cost — read the keys
+  gains ×11.69 while 61 GB at 8 keys gains ×1.54. The table is ordered by cost - read the keys
   column for the explanation of any gain.</p>
 
   <h2>Why the unmeasured rows have no estimate</h2>

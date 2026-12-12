@@ -1,4 +1,4 @@
-"""A container's own confirmation values override its family's — the model carries its value.
+"""A container's own confirmation values override its family's - the model carries its value.
 
 The supervisor, 2026-10-04 00:33: a model is judged at the smallest request inside its documented
 envelope where the vendor's own pipeline gives a correct output. Allegro's vendor pipeline is blank
@@ -8,7 +8,7 @@ the in-place pass) into topology.json's extracted_values["_global"]["confirmatio
 over the family's `confirmation:` section. No model is named in the tool.
 
 The fake container below is a video container built at 720x1280 (a latent 90x160 under a VAE scale
-of 8) — the arithmetic is by hand: the family's size_fraction 0.5 -> 360x640, the height at three
+of 8) - the arithmetic is by hand: the family's size_fraction 0.5 -> 360x640, the height at three
 quarters -> 270, on the 32 lattice -> 256x640; under a stated minimum of 720x1280 it moves up to it.
 
 What would this file do if the code were wrong?

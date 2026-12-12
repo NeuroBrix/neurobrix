@@ -29,7 +29,7 @@ def _metal_or_skip():
         pytest.skip("no Metal runtime the engine can resolve")
 
 
-N = 1 << 20          # 4 MB of int32 — big enough that the blit is still in flight
+N = 1 << 20          # 4 MB of int32 - big enough that the blit is still in flight
 
 
 def test_an_idle_queue_reports_no_pending_writes():

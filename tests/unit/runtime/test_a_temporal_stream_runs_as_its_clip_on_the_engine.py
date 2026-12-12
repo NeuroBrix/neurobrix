@@ -8,7 +8,7 @@ weights, at a small extent, give the same output to the engine's float32 noise.
 
 What it would do if the code were wrong:
   * a state not fed back, fed under the wrong name, or read from a memory the next run overwrote: the frames after the
-    first chunk read other context — off by order 1 (the container builder proof's zero-state injection measured 1.4);
+    first chunk read other context - off by order 1 (the container builder proof's zero-state injection measured 1.4);
   * a chunk written at the wrong place on the output's time axis: the output differs at those frames;
   * the piece executors not holding the weights: the run refuses by name.
 
@@ -132,7 +132,7 @@ def test_a_schedule_that_does_not_cover_the_input_is_refused():
 @pytest.mark.parametrize("mode", ["compiled", "sequential"])
 def test_every_state_is_copied_by_its_own_op(mode):
     """A state the runtime carries is COPIED where its op produces it (`state_interceptors`): as a slice view it kept
-    its whole source — a causal site's full input — alive to the end of the chunk (mochi: 14.5 GB at a chunk priced at
+    its whole source - a causal site's full input - alive to the end of the chunk (mochi: 14.5 GB at a chunk priced at
     10.2 GB). The copy is the interceptor's: each state's op must run through it once per chunk. Red if the
     interceptor is not registered or not reached (the run's outputs alone cannot tell: an executor may copy its
     outputs at the end, after the source was pinned the whole run)."""
@@ -186,7 +186,7 @@ def test_a_handed_state_is_freed_at_its_last_use(mode, device):
     run takes them out of the caller's dict and each is freed at its last use, as Prism prices them
     (`handed_inputs=True`). Held as protected inputs they lived through the whole chunk: mochi's 5 GB of states
     beside a 13 GB chunk, 18.2 GB measured on a card the plan had priced at 13.1 (2026-10-17). Red if the run keeps
-    them: torch engines — a state still referenced once the run returned, before any release; Triton engines — the
+    them: torch engines - a state still referenced once the run returned, before any release; Triton engines - the
     device still holding the states' bytes then."""
     container, decl = _case("Wan2.1-T2V-1.3B", "vae")
     from neurobrix.core.module.temporal_stream_runner import handed_inputs, state_interceptors
@@ -279,7 +279,7 @@ def test_the_engine_runs_the_parked_stream_as_the_clip(model, comp, shape, sched
 
 def test_a_parked_state_comes_back_at_its_first_reader():
     """The compiled sequence binds each parked state right before the FIRST op that reads it (`defer_inputs`), never
-    at the chunk's start — where Prism prices it (`deferred_inputs`). Red if the states are bound with the chunk (no
+    at the chunk's start - where Prism prices it (`deferred_inputs`). Red if the states are bound with the chunk (no
     deferred binding at all) or at another op than their first reader."""
     container, decl = _case("Wan2.1-T2V-1.3B", "vae")
     from neurobrix.core.module.temporal_stream_runner import handed_inputs, state_interceptors

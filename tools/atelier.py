@@ -2,7 +2,7 @@
 
 Each machine declares its paths ONCE in its workshop configuration, `~/.neurobrix/atelier.json` (`NBX_ATELIER_JSON`
 names another file). A role is overridden by `NBX_ATELIER_<ROLE>` (upper case). A tool takes every
-path it reads or writes from here — no `/tmp/…`, `validation_outputs/`, `~/…` or absolute path in its code — and a
+path it reads or writes from here - no `/tmp/…`, `validation_outputs/`, `~/…` or absolute path in its code - and a
 write outside the roles the file lists as `_writable` stops with an error naming the path (`OutsideTheAtelier`).
 
     from atelier import root, tmp, campaign, registre, writable, python
@@ -62,7 +62,7 @@ def python(name: str) -> str:
         return env
     py = (_load().get("python") or {}).get(name)
     if not py:
-        raise AtelierUndeclared(f"{config_path()}: no python {name!r} — the environments are those its `python` table declares")
+        raise AtelierUndeclared(f"{config_path()}: no python {name!r} \u2014 the environments are those its `python` table declares")
     return py
 
 
@@ -78,7 +78,7 @@ def writable(path) -> Path:
             continue
     if any(p == r or p.is_relative_to(r) for r in roots):
         return p
-    raise OutsideTheAtelier(f"{p}: outside the workshop's writable roots ({', '.join(str(r) for r in roots)}) — "
+    raise OutsideTheAtelier(f"{p}: outside the workshop's writable roots ({', '.join(str(r) for r in roots)}) \u2014 "
                             f"the workshop configuration's `_writable` roles: a tool writes in its campaign, the registers, tmp or the repo")
 
 
@@ -97,7 +97,7 @@ def registre(kind: str, *parts: str) -> Path:
 
 
 def optional_root(role: str):
-    """`root(role)` when this machine declares it, else None — for a tool that reads a cache only some machines have
+    """`root(role)` when this machine declares it, else None - for a tool that reads a cache only some machines have
     (the Metal compiler's on the Mac)."""
     try:
         return root(role)

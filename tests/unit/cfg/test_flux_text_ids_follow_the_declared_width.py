@@ -1,8 +1,8 @@
 """The FLUX-family text position ids follow the WIDTH the container declares, never a
 convention guessed for every model.
 
-The vendor's conventions, read from its own source: with three axes (t, h, w) — FLUX.1,
-Flex.1-alpha, Open-Sora 2.0 (Flux-initialised) — every text token's ids are zeros
+The vendor's conventions, read from its own source: with three axes (t, h, w) - FLUX.1,
+Flex.1-alpha, Open-Sora 2.0 (Flux-initialised) - every text token's ids are zeros
 (diffusers `pipeline_flux.py`, `encode_prompt`: ``text_ids = torch.zeros(prompt_embeds.shape[1], 3)``);
 with a fourth axis the last channel is the text sequence coordinate L (diffusers
 `pipeline_flux2_klein.py`, `_prepare_text_ids`: ``cartesian_prod(t, h, w, arange(L))``).

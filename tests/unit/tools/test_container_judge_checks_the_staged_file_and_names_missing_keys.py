@@ -1,13 +1,13 @@
 """The gate checks the staged .nbx file it judges, and names every kernel key the arms swept.
 
 verdict.json's `judged.nbx_sha256` is the sha256 the judge computes on the staged file build.json names: a file whose
-sha256 (or byte count) is not build.json's, or that is absent, is REFUSED BY NAME and the verdict is red — also when
+sha256 (or byte count) is not build.json's, or that is absent, is REFUSED BY NAME and the verdict is red - also when
 a green verdict was written before the file changed. Every key the shared replay cache holds that the frozen
 autotune directory does not (a missing kernel key, swept at runtime) is counted and named in the gate's state, in
 verdict.json and in the log line, and turns the gate RED (the ruling: the gate's own request is a conventional size,
 where every key is certified): the verdict names every key and the remedy. Zero missing keys leave the gate green.
 What this file does if the judge is wrong: a verdict passing on another file than the recorded one, or a swept key
-nobody counted, or a gate green over a swept key — red.
+nobody counted, or a gate green over a swept key - red.
 """
 import json
 

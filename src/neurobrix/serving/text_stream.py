@@ -1,7 +1,7 @@
 """The text of a live stream, decoded by the engine (Studio request 2).
 
 The daemon's streaming RPC used to carry token ids only; the client needed a
-tokenizer of its own to show text as it arrived — and the tracker's rule is
+tokenizer of its own to show text as it arrived - and the tracker's rule is
 that Studio ships no detokeniser (R34 from the other side: decoding is the
 engine's, the model's tokenizer lives inside the container). This brick turns
 the per-token events into text deltas with the engine's own tokenizer.
@@ -13,7 +13,7 @@ decode of one id; it is the difference between the decode of the whole
 generated prefix and what was already emitted, and a prefix whose decode ends
 in U+FFFD (an incomplete sequence) is held until the next token completes it.
 When a later token changes text already emitted, the event says how many
-characters to take back (`rewind`) beside the text to append — the client
+characters to take back (`rewind`) beside the text to append - the client
 applies both, and never decodes.
 
 Cost: one decode of the generated prefix per token, bounded by the request's

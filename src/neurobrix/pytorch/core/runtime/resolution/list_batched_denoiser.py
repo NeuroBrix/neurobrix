@@ -2,7 +2,7 @@
 
 The PyTorch branch's copy, on torch tensors (the Triton branch has its own).
 
-100 % data-driven — zero model-name branching:
+100 % data-driven - zero model-name branching:
 1. `list_batched_spec(ctx, comp_name)` inspects the denoiser graph / topology inputs
    for dot-indexed list slots (`x.0`, `x.1`, ..., `cap_feats.0`, `cap_feats.1`, ...).
    Returns None for every standard batched denoiser (Flux, SD3, SDXL, Wan, Sana, ...).

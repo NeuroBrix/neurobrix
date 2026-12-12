@@ -1,16 +1,16 @@
-"""P-ZERO-FALLBACK-SWEEP — band-streamed chain merge failure must RAISE.
+"""P-ZERO-FALLBACK-SWEEP - band-streamed chain merge failure must RAISE.
 
 Pins the CRITICAL finding of engine audit #2 (2026-07-05): a failed
 band-streamed residual-chain merge in the op-level tiling engine was
 caught, WARNED, and the UN-MERGED base tensor was substituted as the
-chain result — the run continued to a silently wrong final output.
+chain result - the run continued to a silently wrong final output.
 
 Doctrine (ZERO FALLBACK): the merge failure is a crash with an
 actionable message naming the chain and the op, never a substitution.
 
 The test drives the real unified node interceptor built by
 `OpLevelTilingEngine.register_into_graph_executor` on a minimal fake
-GraphExecutor (compiled mode, CPU torch tensors only — no GPU), with the
+GraphExecutor (compiled mode, CPU torch tensors only - no GPU), with the
 chain wrapper monkeypatched to fail, and asserts:
   - the interceptor raises RuntimeError naming the chain,
   - the un-merged base tensor is NOT registered as the chain result.
@@ -25,7 +25,7 @@ import torch
 import neurobrix.core.runtime  # noqa: F401  (pre-resolve the cfg<->runtime import cycle)
 # The PyTorch engine's tiling (pytorch/core/module/tiling_engine.py) reads both names it is patched on from their
 # module at each call (`residual_chain_torch.resolve_chain_weights`, `.band_streamed_chain_torch`), so patching that
-# module is what intercepts them — patching another one would silently patch nothing, which is the failure mode this
+# module is what intercepts them - patching another one would silently patch nothing, which is the failure mode this
 # file exists to prevent.
 import neurobrix.pytorch.kernels.ops.residual_chain_torch as _rc_torch
 from neurobrix.pytorch.core.module.tiling_engine import (
@@ -70,7 +70,7 @@ def _make_engine_with_chain():
 
 def test_failed_chain_merge_raises_and_does_not_substitute(monkeypatch):
     # Chain weights resolve (truthy) so the interceptor takes the merge
-    # path; the merge itself fails — the recurring failure class the
+    # path; the merge itself fails - the recurring failure class the
     # audit names (e.g. "Pointer argument cannot be accessed from
     # Triton (cpu tensor?)").
     monkeypatch.setattr(_rc_torch, "resolve_chain_weights",
@@ -95,7 +95,7 @@ def test_failed_chain_merge_raises_and_does_not_substitute(monkeypatch):
     cid = next(iter(engine._pending_chain))
 
     # First chain intermediate executes: the deferred merge runs and
-    # fails → MUST raise, naming the chain — never substitute the
+    # fails → MUST raise, naming the chain - never substitute the
     # un-merged base tensor and continue.
     with pytest.raises(RuntimeError) as excinfo:
         ge.registered[CHAIN_UID](torch.zeros(1, 3, 8, 8))

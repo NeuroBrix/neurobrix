@@ -2,8 +2,8 @@
 
 Qwen3-Omni-30B-A3B-Instruct, `--mode text` (an image and a prompt, 32 tokens) on the Mac's profile
 (2026-10-04): layer_streaming declined "no room for a single segment: the usable 11305 MB of the
-rung is filled by what stays resident beside the streamed ['thinker.model'] — whole components
-11607 MB" — talker.model (6 345 MB), code2wav and the talker pieces were priced beside the thinker's
+rung is filled by what stays resident beside the streamed ['thinker.model'] - whole components
+11607 MB" - talker.model (6 345 MB), code2wav and the talker pieces were priced beside the thinker's
 segments. Neither engine loads them on that request: weights load on demand, and the only callers of
 the speech components are the speech legs, run only when the request `requests_speech`
 (core/flow/vlm.py and triton/flow/vlm.py, the one predicate of core/flow/base.py). On f531e076 the
@@ -88,7 +88,7 @@ def test_a_streamed_lm_on_a_speech_request_reserves_its_head_and_speech_leg(monk
 
 
 def test_a_text_request_s_peak_holds_no_speech_component(monkeypatch):
-    """The lifecycle peak a plan that loads on demand is held to: the decode phase without the leg —
+    """The lifecycle peak a plan that loads on demand is held to: the decode phase without the leg -
     and the speech components are not loose either (a component no phase names counts everywhere)."""
     costs = {n: int(m.total_bytes) for n, m in _comps()}
     assert _solver(monkeypatch, "text")._phase_peak(None, costs) == _total({"lm", "head"})
@@ -101,8 +101,8 @@ def test_the_phases_still_hold_the_leg_for_a_speech_request():
 
 
 def test_the_run_plans_with_the_request_s_mode():
-    """`run.request_input_config` — the InputConfig `cmd_run` plans with and the derived census binds
-    from — carries the mode the flow will read, resolved by the same `resolve_mode`."""
+    """`run.request_input_config` - the InputConfig `cmd_run` plans with and the derived census binds
+    from - carries the mode the flow will read, resolved by the same `resolve_mode`."""
     from neurobrix.cli import create_parser
     from neurobrix.cli.commands.run import request_input_config
     model = "Qwen3-Omni-30B-A3B-Instruct"

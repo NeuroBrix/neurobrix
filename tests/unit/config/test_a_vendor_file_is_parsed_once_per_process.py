@@ -1,8 +1,8 @@
 """A vendor file is parsed once per process, not at every per-op read (2026-10-26: `kernels/wrappers._arch_param`, read
-by every attention launch, re-parsed volta.yml each time — whisper-large's Triton decode took 4.9 s a token instead of
+by every attention launch, re-parsed volta.yml each time - whisper-large's Triton decode took 4.9 s a token instead of
 0.13 s, every Triton model ran 2-20x slower since db94d33d). What this test would do if the code were wrong: a
-thousand per-op reads parse the file a thousand times — RED; a caller altering what it was handed changes what the
-next caller reads — RED."""
+thousand per-op reads parse the file a thousand times - RED; a caller altering what it was handed changes what the
+next caller reads - RED."""
 import types
 
 import pytest

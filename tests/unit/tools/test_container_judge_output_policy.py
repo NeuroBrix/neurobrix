@@ -4,7 +4,7 @@ Both arms of both containers run under the conservative precision policy and one
 autotune snapshot and one replay cache); an arm measured under another policy is set aside and re-run, never compared;
 the judge writes judge/ only and leaves the builder's files byte for byte as it found them (RED_LINES line 28).
 What this file does if the judge is wrong: an arm run without the policy, a policy-mismatched arm reused, a file
-written under builder/ or a state.json left half-written — red.
+written under builder/ or a state.json left half-written - red.
 """
 from tests.unit.tools.container_judge_rig import J, MODEL, Rig  # noqa: E402
 

@@ -9,7 +9,7 @@ embedding on the base under that name). Bound over the piece's own one-name set,
 `weight` is unique, so pass 1 of `bind_weight_keys` bound the head to the last key it walked,
 `model.block.9.attn.value.weight` [1024, 2048], and the piece's "logits" came out 1 024 wide.
 Over the whole component's set the suffix is ambiguous and the head stays unbound, as in the
-whole run — the rule `consumed_in_loader_space` states ("`graph_params` is every parameter the
+whole run - the rule `consumed_in_loader_space` states ("`graph_params` is every parameter the
 graph names"). Same cut as the precision contract (`_contract_from`).
 
 Run: PYTHONPATH=src python -m pytest tests/unit/runtime/test_a_piece_binds_its_weights_over_its_component.py

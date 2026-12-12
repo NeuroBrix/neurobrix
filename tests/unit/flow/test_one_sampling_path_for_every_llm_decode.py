@@ -1,6 +1,6 @@
 """ONE sampling path for every text, vlm and audio_llm decode, both branches (the supervisor 2026-11-02 06:40): the four
-parameters (temperature, top-k, top-p, repetition penalty) are resolved one way — the request, then the container, then
-the family file — and drawn by the branch's one CombinedSampler.
+parameters (temperature, top-k, top-p, repetition penalty) are resolved one way - the request, then the container, then
+the family file - and drawn by the branch's one CombinedSampler.
 
 What this test would do if the code were wrong:
   - a flow that reads its sampling by hand (the vlm and audio_llm decodes read `global.temperature` themselves, audio_llm
@@ -96,7 +96,7 @@ def test_the_warm_path_carries_every_sampling_flag(monkeypatch):
         def connect(self): pass
         def close(self): pass
         # a daemon states its family (the ready record, InferenceEngine.get_status); one that states none is refused by
-        # name before any request (cli/commands/run.py, 620c703d) — the stand-in used to state None and so stopped there
+        # name before any request (cli/commands/run.py, 620c703d) - the stand-in used to state None and so stopped there
         def status(self): return {"model": "m", "family": "llm"}
         def generate(self, **kw):
             seen.update(kw)

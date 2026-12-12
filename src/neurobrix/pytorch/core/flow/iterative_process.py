@@ -30,7 +30,7 @@ _log = logging.getLogger(__name__)
 
 def _gate_component_outputs_finite(resolved: Any, comp_name: str) -> None:
     """ZERO FALLBACK: a post-loop component (VAE / decoder) whose output
-    holds NaN/Inf cannot produce a valid image — refuse before saving.
+    holds NaN/Inf cannot produce a valid image - refuse before saving.
     Scans the component's `<name>.output_*` entries in the resolver."""
     for key, val in list(resolved.items()):
         if not str(key).startswith(f"{comp_name}.output"):
@@ -58,7 +58,7 @@ def _gate_loop_state_finite(state: Any, step_idx: int, timestep: Any,
     """Always-on NaN/Inf gate on the diffusion loop state.
 
     One `isfinite` scan per step boundary on the state tensor (catches
-    NaN, +inf AND -inf) — never per-op, so it adds no measurable wall.
+    NaN, +inf AND -inf) - never per-op, so it adds no measurable wall.
     A non-finite latent can only decode to garbage; crash with op/step
     context instead of continuing to a silently corrupt output. Replaces
     the former DEBUG-gated print-and-continue (engine audit #2
@@ -259,7 +259,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             # Unload weights immediately. Pre_loop components run once
             # per request, so force-unload even in eager mode to free
             # VRAM for the main loop. Matches the triton path. The schedule is
-            # `core/flow/residency`'s — the one Prism prices each component's room by.
+            # `core/flow/residency`'s - the one Prism prices each component's room by.
             from neurobrix.core.flow.residency import released_after_run
             if released_after_run(self.ctx.pkg.topology, comp_name):
                 self._unload_component(comp_name, force=True)
@@ -409,7 +409,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         # FLUX-video (Open-Sora) declares a non-standard state_variable (global.img)
         # that the builder does not directly allocate; alias it to the allocated 5D
         # latent so the loop state resolves. Gated on the denoiser taking an img_ids
-        # input (FLUX-family only) — inert for every other model.
+        # input (FLUX-family only) - inert for every other model.
         self._flux_family = flux_video_conditioning.is_flux_family(self.ctx, components)
         if self._flux_family:
             try:
@@ -451,7 +451,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         # txt_ids / cond into the resolver now that the packed dims are known.
         # 5D-pack ONLY (ndim==5 is set solely by the video branch above):
         # FLUX-family IMAGE models (Flex.1) also declare img_ids and take the
-        # 4D pack — their conditioning comes from their own built path, and
+        # 4D pack - their conditioning comes from their own built path, and
         # the video synthesis would KeyError on the frameless packing_info.
         if (self._flux_family and self._packing_info is not None
                 and self._packing_info.get('ndim') == 5):
@@ -503,11 +503,11 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         # FlowEuler denoisers need num_train_timesteps as their timestep scale).
         self._active_driver = driver
 
-        # Initialize driver — pass image_seq_len for dynamic shifting
+        # Initialize driver - pass image_seq_len for dynamic shifting
         if hasattr(driver, "set_timesteps"):
             kwargs = {}
             if current_state.dim() == 3:
-                # Packed 3D: [B, seq_len, D] — seq_len is the image sequence length
+                # Packed 3D: [B, seq_len, D] - seq_len is the image sequence length
                 kwargs["image_seq_len"] = current_state.shape[1]
             # The latent frame count, when the scheduler's declared dynamic-shift
             # length reads one (dynamic_shift_length per_frame_sqrt_frames).
@@ -550,16 +550,16 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
 
         encoder_dtype = self._get_encoder_dtype()
 
-        # Dual-denoiser (Wan2.2-A14B) boundary switch — one expert per step.
+        # Dual-denoiser (Wan2.2-A14B) boundary switch - one expert per step.
         dual = self._setup_dual_denoiser(components, driver)
 
         # F1 step cache (delayed-signal whole-output reuse, drift-tier,
-        # per-model opt-in via registry defaults — scoping doc "F1").
+        # per-model opt-in via registry defaults - scoping doc "F1").
         _sc = self._setup_step_cache(components, dual, num_steps)
 
         # Main loop
         # Heartbeat. A 100-step 720p render takes ~14 h on a V100 and printed
-        # NOTHING for the whole of it until 2026-09-04 — indistinguishable from
+        # NOTHING for the whole of it until 2026-09-04 - indistinguishable from
         # a hang, which is the trap this engine has already named elsewhere.
         # Time-gated, so a 20-step image render stays silent and a video render
         # speaks. Shared brick: the compiled and triton loops use the SAME
@@ -593,7 +593,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                 # Expert lifecycle: the boundary transition is ONE-WAY (diffusion
                 # timesteps decrease monotonically), so the moment the low-noise
                 # expert takes over, the high-noise expert never runs again in
-                # this request — evict its weights so the low expert executes
+                # this request - evict its weights so the low expert executes
                 # with the retired expert's VRAM freed (the two 14B experts
                 # share shard GPUs under pipeline_parallel; co-residency during
                 # the low stage OOMed the triton arena at SDPA block 36).
@@ -648,7 +648,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                     # Handle variance prediction split. Channels are axis 1 for
                     # both 4D image [B,C,H,W] and 5D video [B,C,T,H,W]; only the
                     # 3D packed (Flux) layout carries channels on axis 2. Branch
-                    # on tensor rank, never on model family (R34) — for 5D the
+                    # on tensor rank, never on model family (R34) - for 5D the
                     # naive `dim()==4` path mistook axis 2 (T) for channels.
                     if current_state.dim() in (4, 5):
                         state_channels = current_state.shape[1]
@@ -726,7 +726,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                     if _sc is not None and self._is_loop_component(comp_name):
                         _sc.observe(model_output)
 
-                    # Driver step — thread the run-scoped sampling generator
+                    # Driver step - thread the run-scoped sampling generator
                     # (vendor semantics: the SAME seeded stream that drew the
                     # init supplies the scheduler's stochastic draws, in order;
                     # see VariableResolver.sampling_generator). Deterministic
@@ -734,8 +734,8 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                     _dump_dir = os.environ.get("NBX_DUMP_STEP0")
                     if _dump_dir and step_idx == 0 and isinstance(model_output, torch.Tensor):
                         # NBX_DUMP_STEP0=<dir> (default off): the denoiser's step-0 inputs and
-                        # output as .npy — the latent it saw, the timestep, the text states it
-                        # was conditioned on, its prediction — so the vendor's own module can be
+                        # output as .npy - the latent it saw, the timestep, the text states it
+                        # was conditioned on, its prediction - so the vendor's own module can be
                         # run on the SAME inputs (P-WAN-DIT-STEP0, 2026-09-21).
                         import numpy as _np
                         os.makedirs(_dump_dir, exist_ok=True)
@@ -773,7 +773,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                     # Full per-step latent dump (NBX_DUMP_STEP_LATENTS=<dir>):
                     # step-by-step trajectory diff against a vendor pipeline run
                     # seeded with the IDENTICAL initial latent (callback dump on
-                    # the vendor side) — locates the FIRST diverging step.
+                    # the vendor side) - locates the FIRST diverging step.
                     # Diagnosis-only, gated, zero overhead when unset.
                     _dsl = _ost.environ.get("NBX_DUMP_STEP_LATENTS")
                     if _dsl:
@@ -804,7 +804,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             _sc.report()
 
     # ------------------------------------------------------------------
-    # F1 step cache — delayed-signal whole-output reuse (drift tier).
+    # F1 step cache - delayed-signal whole-output reuse (drift tier).
     # The brick lives in core/flow/step_cache.py (shared with the
     # image_gen leg); only flow-specific eligibility stays here.
     # R30 mirror: triton/flow/iterative_process.py.
@@ -819,7 +819,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         thirteen of a fourteen-hour render loses everything. The time gate
         inside keeps it free for renders that finish in seconds.
 
-        The fingerprint is built from whatever identifies THIS run — resuming
+        The fingerprint is built from whatever identifies THIS run - resuming
         into a different render would produce an output matching neither, so
         anything that changes the result must be in it.
         """
@@ -857,7 +857,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             # produced an image differing from the uninterrupted run in 99.7 %
             # of pixels. The contract for this capability is "bit-identical or
             # refused", and an image that is silently DIFFERENT is the worst
-            # outcome this engine admits — worse than losing the render, which
+            # outcome this engine admits - worse than losing the render, which
             # the operator would at least know about.
             #
             # Opt in with NBX_RENDER_RESUME=1 if a possibly-different image is
@@ -880,7 +880,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             tensor = torch.from_numpy(latent)
             if isinstance(cur, torch.Tensor):
                 # DEVICE only. The checkpoint's dtype is the one the loop had
-                # reached, and `cur` here is the FRESHLY INITIALISED latent —
+                # reached, and `cur` here is the FRESHLY INITIALISED latent -
                 # casting to it downgrades a state the loop had already
                 # promoted. Measured: the loop runs this state in fp32 while
                 # the initial latent is fp16, so casting to `cur.dtype` fed
@@ -889,7 +889,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                 tensor = tensor.to(device=cur.device)
             self.ctx.variable_resolver.set(state_key, tensor)
             if sched and hasattr(driver, "restore_state"):
-                # The scheduler expects NUMPY — it does its own conversion, so
+                # The scheduler expects NUMPY - it does its own conversion, so
                 # converting here first would break it. But it infers the
                 # device from `self.sigmas`, which is built with
                 # `torch.from_numpy` and never moved off the host, so a
@@ -906,7 +906,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             # A checkpoint that cannot be applied is worth nothing, and must
             # never be worth LESS than nothing. `restore_state` mutates the
             # scheduler field by field, so a failure part-way leaves it
-            # half-restored — continuing from step 0 with a scheduler that
+            # half-restored - continuing from step 0 with a scheduler that
             # thinks it is at step 13 produces a WRONG image with no error,
             # which is the outcome this engine refuses above all others.
             #
@@ -952,7 +952,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
 
     def _apply_latent_affine(self, state_key: str, decoder_name: str) -> None:
         """latent * std + mean, per channel (dim 1), when the decoder's profile declares
-        the statistics — the vendor's own step before `vae.decode` (Wan), torch branch."""
+        the statistics - the vendor's own step before `vae.decode` (Wan), torch branch."""
         from neurobrix.core.runtime.resolution.latent_statistics import latent_affine, decoder_profile
         affine = latent_affine(decoder_profile(self.ctx.pkg, decoder_name))
         if affine is None:
@@ -984,7 +984,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             return
 
         # Release loop + pre_loop component weights to free VRAM for VAE
-        # Force-unload even in eager mode — within a single request, non-active
+        # Force-unload even in eager mode - within a single request, non-active
         # components must yield memory. They reload on the next request.
         from neurobrix.core.flow.residency import released_before_post_loop
         for comp_name in released_before_post_loop(self.ctx.pkg.topology, list(loop_components)):
@@ -1013,7 +1013,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                 self.ctx.variable_resolver.set(state_key, current_state)
 
         # Name-driven latent axis alignment (5D): video models do not share
-        # one latent layout — Wan is [B,C,T,H,W] end-to-end while CogVideoX
+        # one latent layout - Wan is [B,C,T,H,W] end-to-end while CogVideoX
         # denoises in [B,T,C,H,W] and decodes in [B,C,T,H,W]; the vendor
         # pipeline permutes between the loop and the VAE, outside both built
         # components. Derive the permutation from existing contract data
@@ -1054,7 +1054,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                         else current_state.dtype).cpu().numpy())
 
         # The decoder's input space: a VAE trained on a normalised latent declares its
-        # statistics, and the vendor maps the latent back per channel before decoding —
+        # statistics, and the vendor maps the latent back per channel before decoding -
         # a step no decode graph can carry (`resolution.latent_statistics`).
         if state_key and post_loop:
             self._apply_latent_affine(state_key, post_loop[0])
@@ -1064,7 +1064,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             self._execute_component(comp_name, "post_loop", None)
             # The loop gate proves the LATENT finite; the decoder can still
             # overflow on its own (a DC-AE decoded in fp16 wrote an all-black
-            # PNG, 2026-09-04) — refuse a corrupt image at the same
+            # PNG, 2026-09-04) - refuse a corrupt image at the same
             # boundary, before anything is saved.
             _gate_component_outputs_finite(
                 self.ctx.variable_resolver.resolved, comp_name)
@@ -1077,7 +1077,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
 
     def _restore_requested_resolution(self, post_loop: List[str]) -> None:
         """The vendor's restore after a binned render (`flow.resolution_binning`): the decoder's output,
-        decoded at the bin, is resized to cover the requested size and centre-cropped to it —
+        decoded at the bin, is resized to cover the requested size and centre-cropped to it -
         diffusers' `resize_and_crop_tensor`, which `PixArtAlphaPipeline.__call__` applies right after
         `vae.decode` to the image and `SanaVideoPipeline.__call__` to the video, frame by frame. The
         plan (which outputs, how they fold to planes, sizes, crop bounds) is the shared torch-free half
@@ -1121,11 +1121,11 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         Args:
             comp_name: Component to unload
             force: If True, unload even in eager mode (used by post_loop
-                   to free VRAM for VAE — weights reload on next request).
+                   to free VRAM for VAE - weights reload on next request).
                    Skipped when persistent_mode is True (serve mode): Prism
                    verified all components fit, keep weights for next request.
         """
-        # Serve mode: never unload — keep all weights resident for near-zero latency
+        # Serve mode: never unload - keep all weights resident for near-zero latency
         if self.ctx.persistent_mode:
             return
 
@@ -1134,7 +1134,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             if _plan.loading_mode == "eager" and comp_name not in _plan.transient_components:
                 return
 
-        # Through the engine executor's own brick — the strategy's uninstall FIRST (a zero3 ratchet
+        # Through the engine executor's own brick - the strategy's uninstall FIRST (a zero3 ratchet
         # evicts its resident blocks nowhere else), then the executor's unload. Calling
         # `executor.unload_weights()` here left mochi-1-preview's 18 938 MB of resident transformer
         # blocks under the post-loop VAE on a 32 GB V100 (aten.convolution::27, 2026-10-12).
@@ -1243,7 +1243,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
 
         The built graph captures the model's own timestep scaling (e.g.,
         FLUX `timestep * 1000` in forward()). The scheduler already produces
-        raw sigmas (0-1 for flow matching). NO compensation needed — the
+        raw sigmas (0-1 for flow matching). NO compensation needed - the
         graph handles the scaling internally.
 
         Only applies explicit override from topology if set.
@@ -1264,7 +1264,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         # near-zero -> a coherent-but-unconditioned frame. Image flow models
         # (Flux) normalize in-pipeline (t/1000) and scale in-graph, so they stay
         # at 1.0. Gated on video + FlowEuler so non-flow video schedulers (Wan
-        # UniPC, CogVideoX DDIM — already at [0,1000]) are untouched.
+        # UniPC, CogVideoX DDIM - already at [0,1000]) are untouched.
         driver = getattr(self, "_active_driver", None)
         if (self.ctx.pkg.manifest.get("family") == "video"
                 and type(driver).__name__ == "FlowEulerScheduler"
@@ -1273,7 +1273,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             # Data-driven discriminator: some flow-match denoisers scale the
             # timestep INTERNALLY (FLUX/MMDiT `t = time_factor * t`, captured as
             # an in-graph `mul(input::timesteps, ~num_train)`). Those EXPECT the
-            # scheduler's raw [0,1] sigmas — applying the [0,num_train] scale here
+            # scheduler's raw [0,1] sigmas - applying the [0,num_train] scale here
             # too would DOUBLE-scale (sigma*num_train then *time_factor in-graph),
             # blowing past fp16 range -> inf -> cos/sin NaN -> dead latent
             # (Open-Sora-v2). Mochi-style denoisers have NO in-graph scaling and
@@ -1291,7 +1291,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
 
         Reads the captured DAG (executor._dag if loaded, else the component's
         graph.json in the runtime cache). Result cached per component. Pure graph
-        inspection — no execution, no model-name branch. See
+        inspection - no execution, no model-name branch. See
         _get_component_timestep_scale for why this gates the [0,num_train] scale.
         """
         cache = getattr(self, "_ts_inscale_cache", None)
@@ -1340,12 +1340,12 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
 def _place_scheduler_state(driver, ref) -> None:
     """Move a restored scheduler's tensors onto the latent's device.
 
-    Only the attributes a checkpoint restores are touched, and only tensors —
+    Only the attributes a checkpoint restores are touched, and only tensors -
     anything else is left exactly as the scheduler set it.
     """
     # NOT `sigmas`: an uninterrupted run leaves them exactly where the
     # scheduler built them (on the host), so moving them here would make the
-    # resumed run compute somewhere the reference run did not — the resume
+    # resumed run compute somewhere the reference run did not - the resume
     # must change nothing except WHERE it starts.
     for attr in ("model_outputs", "last_sample"):
         if not hasattr(driver, attr):

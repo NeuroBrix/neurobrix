@@ -118,7 +118,7 @@ class SynonymRegistry:
         "attn": "attn",
         # diffusers' attn1 is the block's self-attention: the same function the LLM `self_attn`
         # names, so the same canonical token. It was `self_attn`, a VENDOR token the registry
-        # itself maps to `attn` — the parser rewrote its own output (5 164 keys, 2026-09-26).
+        # itself maps to `attn` - the parser rewrote its own output (5 164 keys, 2026-09-26).
         "attn1": "attn",
         "attn2": "cross_attn",
         "attention": "attn",
@@ -231,7 +231,7 @@ class SynonymRegistry:
         "rotary_emb": "rotary_embed",
         # Codec-token embedding tables (generative-speech talkers: the
         # talker backbone's codec vocab table and the MTP predictor's
-        # per-group ModuleList tables — Qwen3-Omni lineage; MiniCPM-o /
+        # per-group ModuleList tables - Qwen3-Omni lineage; MiniCPM-o /
         # Ming talkers reuse the term).
         "codec_embedding": "codec_embed",
 
@@ -317,7 +317,7 @@ class SynonymRegistry:
         # `shared` is the T5/UMT5/CLIP TIED input embedding: the model ties one
         # weight as both the encoder input embedding and (in full enc-dec T5) the
         # output head. By intrinsic identity it IS the canonical input token
-        # embedding — same role as `embed_tokens` / `wte` — so it normalizes to
+        # embedding - same role as `embed_tokens` / `wte` - so it normalizes to
         # `token_embed` (NOT to itself). Structural vendor token, model-agnostic.
         # Was self-mapped (`shared`->`shared`), which left `shared.weight`
         # unbindable to the graph param `encoder.token_embed.weight` (Wan UMT5
@@ -373,7 +373,7 @@ class SynonymRegistry:
         "act": "act",
 
         # ===========================================
-        # AUDIO — NeMo Conformer / RNNT / TDT
+        # AUDIO - NeMo Conformer / RNNT / TDT
         # ===========================================
         "pre_encode": "pre_encode",
         "dec_rnn": "rnn",
@@ -385,13 +385,13 @@ class SynonymRegistry:
         "conformer": "conformer",
 
         # ===========================================
-        # AUDIO — Whisper
+        # AUDIO - Whisper
         # ===========================================
         "encoder_attn": "cross_attn",
         "encoder_attn_layer_norm": "cross_attn_norm",
 
         # ===========================================
-        # AUDIO — Kokoro / StyleTTS
+        # AUDIO - Kokoro / StyleTTS
         # ===========================================
         "plbert": "bert",
         "istftnet": "vocoder",
@@ -399,7 +399,7 @@ class SynonymRegistry:
         "pitch_proj": "pitch_proj",
 
         # ===========================================
-        # AUDIO — Fish-speech / OpenAudio (DualAR)
+        # AUDIO - Fish-speech / OpenAudio (DualAR)
         # ===========================================
         "fast_layers": "fast_block",
         "codebook": "codebook",
@@ -409,14 +409,14 @@ class SynonymRegistry:
         "wo": "down",                    # Fish-Speech: attn output proj = attn.down
 
         # ===========================================
-        # AUDIO — Chatterbox
+        # AUDIO - Chatterbox
         # ===========================================
         "s3gen": "s3gen",
         "ve": "voice_encoder",
         "t3": "t3",
 
         # ===========================================
-        # AUDIO — VibeVoice
+        # AUDIO - VibeVoice
         # ===========================================
         "acoustic_tokenizer": "acoustic_tok",
         "semantic_tokenizer": "semantic_tok",
@@ -426,7 +426,7 @@ class SynonymRegistry:
         "diffusion_head": "diff_head",
 
         # ===========================================
-        # VIDEO — T5/UMT5 atomic projections (Wan / CogVideoX text encoders)
+        # VIDEO - T5/UMT5 atomic projections (Wan / CogVideoX text encoders)
         # T5 names its attention projections with bare letters; map them to
         # the same canonical targets as to_q / q_proj.
         # ===========================================
@@ -436,7 +436,7 @@ class SynonymRegistry:
         "o": "out",
 
         # ===========================================
-        # VIDEO — CogVideoX (DiT + causal 3D VAE)
+        # VIDEO - CogVideoX (DiT + causal 3D VAE)
         # ===========================================
         "norm_final": "final_norm",
         "pos_embedding": "pos_embed",
@@ -446,7 +446,7 @@ class SynonymRegistry:
         "conv_shortcut": "skip_conv",    # ResNet residual 1x1 conv
 
         # ===========================================
-        # VIDEO — Wan (DiT + causal 3D VAE)
+        # VIDEO - Wan (DiT + causal 3D VAE)
         # ===========================================
         "patch_embedding": "patch_embed",
         "condition_embedder": "cond_embed",
@@ -457,7 +457,7 @@ class SynonymRegistry:
         "to_qkv": "qkv",
 
         # ===========================================
-        # VIDEO — SANA-Video (linear DiT GLUMB-Conv + Gemma text encoder)
+        # VIDEO - SANA-Video (linear DiT GLUMB-Conv + Gemma text encoder)
         # ===========================================
         "conv_inverted": "expand_conv",      # MBConv inverted-bottleneck expand
         "conv_depth": "depthwise_conv",
@@ -470,7 +470,7 @@ class SynonymRegistry:
         "post_feedforward_layernorm": "post_ffn_norm",
         "original_inv_freq": "original_inv_freq",
 
-        # VIDEO — VAE latent statistics buffers (SANA-Video / LTX-class)
+        # VIDEO - VAE latent statistics buffers (SANA-Video / LTX-class)
         "latents_mean": "latents_mean",
         "latents_std": "latents_std",
 
@@ -867,7 +867,7 @@ class SynonymRegistry:
         # LoRA wrapper tokens (preserve for suffix matching)
         r"^base_layer$",
         r"^base_model$",
-        # PyTorch's own parameter spellings — the framework's names, the same class as `weight` /
+        # PyTorch's own parameter spellings - the framework's names, the same class as `weight` /
         # `bias` / `running_mean`, never a vendor's: nn.RNN/LSTM/GRU per-layer parameters,
         # nn.MultiheadAttention's packed input projection, the legacy weight_norm pair and the
         # parametrize API (`<module>.parametrizations.weight.original0/1`).
@@ -897,7 +897,7 @@ class SynonymRegistry:
         """The translation of a token, or None when the registry does not know it.
 
         An explicit entry wins (`fc1` -> `up`, `norm1` -> `norm1`, `linear_1` -> `proj_1`). A token
-        with a glued index whose stem the registry knows — as a vendor token or as a canonical one —
+        with a glued index whose stem the registry knows - as a vendor token or as a canonical one -
         is the stem's translation with the index kept as it is (`tdnnd12` -> `dense_layer12`,
         `conv3` -> `conv3`, `layer_norm1` -> `norm1`): an index is a numeric anchor, glued or not,
         and listing `tdnnd1` .. `tdnnd24` one by one would refuse the 25th. Canonical side: a
@@ -939,14 +939,14 @@ class SynonymRegistry:
         # A preserved token with no translation stays as it is. The registry is read FIRST: the
         # preserve list named tokens the registry translates (`mlp` -> `ffn`, `ln` -> `norm`,
         # `lm_head` -> `head`, `embed_tokens` -> `token_embed`), and strict kept them raw while
-        # permissive translated them — two keys for one tensor.
+        # permissive translated them - two keys for one tensor.
         for pattern in cls.PRESERVE_PATTERNS:
             if re.match(pattern, token):
                 return token
 
         # A canonical token the registry emits is placed: it is its own translation. Safe only
         # because every canonical token that is ALSO a registry key maps to itself (the fixed
-        # point, `tests/unit/nbx/test_the_parser_is_a_fixed_point_on_its_own_output.py`) —
+        # point, `tests/unit/nbx/test_the_parser_is_a_fixed_point_on_its_own_output.py`) -
         # otherwise strict would answer the token and permissive its translation.
         if token in cls.canonical_tokens():
             return token
@@ -1253,7 +1253,7 @@ def refuse_non_canonical(names, container: str, component: str, what: str = "wei
 
     NeuroTax 5.0 names one vocabulary; a container written with its earlier, partial vocabulary
     (2026-09-27) carries the same version string and keys the engine's readers no longer find (the
-    RNNT joint, the TTS vocoder's token table — and every raw token is a key no reader of the
+    RNNT joint, the TTS vocoder's token table - and every raw token is a key no reader of the
     parser's names can see). Refused here, by name, before any weight I/O: the container, the
     component, the first offending key and its canonical form."""
     hit = first_non_canonical(names, unknown_is_literal)
@@ -1262,7 +1262,7 @@ def refuse_non_canonical(names, container: str, component: str, what: str = "wei
     name, should = hit
     raise RuntimeError(
         f"NEUROTAX KEYS: container '{container}', component '{component}': the {what} {name!r} is "
-        f"not a NeuroTax {NEUROTAX_VERSION} name (the parser names it {should!r}) — the container was "
+        f"not a NeuroTax {NEUROTAX_VERSION} name (the parser names it {should!r}) \u2014 the container was "
         f"written with an incomplete vocabulary.\n"
         f"  FIX: rewrite it with the container builder's single-write pass ("
         f"names move, weights never do), or install the container published for this engine.")

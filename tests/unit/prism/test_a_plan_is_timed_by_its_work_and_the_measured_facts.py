@@ -1,5 +1,5 @@
 """A candidate plan's estimated time (pytorch/prism/time_estimate.py): each component's uses at its device's roofline,
-plus the weights each strategy moves over the host link, from MEASURED facts — a missing fact refused by name.
+plus the weights each strategy moves over the host link, from MEASURED facts - a missing fact refused by name.
 
 What these tests would do if the code were wrong: a roofline taking the sum instead of the max fails the first case;
 zero3 moving weights once instead of every use ranks it with single_gpu and fails the second; a missing fact
@@ -85,11 +85,11 @@ def test_a_request_runs_a_loop_per_step_a_language_model_per_token_and_the_rest_
 
 
 def test_a_load_is_priced_at_the_engine_s_own_measured_loader_rate():
-    """A load is the engine's LOADER — read, decode, convert, land — at its measured rate (`weight_load_gbps`,
+    """A load is the engine's LOADER - read, decode, convert, land - at its measured rate (`weight_load_gbps`,
     tools/profile_facts.py), cold the first time and warm after; never a bare copy rate. The rule-13 proof (V100 rack,
     2026-10-27): Wan2.2-I2V-A14B loaded in 123-173 s, Qwen3-30B-A3B in 294-447 s, against estimates at the H2D rate.
-    What this test would do if the code were wrong: a load at h2d_gbps gives 1 s for both engines — RED; a profile
-    without the fact estimated anyway — RED."""
+    What this test would do if the code were wrong: a load at h2d_gbps gives 1 s for both engines - RED; a profile
+    without the fact estimated anyway - RED."""
     facts = T.device_facts({"matmul_tflops": {"float16": 42.3}, "memory_gbps": 789, "h2d_gbps": 8.0,
                             "weight_load_gbps": {"triton": {"BF16": {"device": {"cold": 2.0, "warm": 4.0}}},
                                                  "compiled": {"BF16": {"device": {"cold": 1.0, "warm": 2.0}}}}}, "cuda:0")
@@ -109,10 +109,10 @@ def test_a_load_is_priced_at_the_engine_s_own_measured_loader_rate():
 
 def test_a_reloaded_piece_pays_the_loader_at_every_use_after_the_first():
     """layer_streaming reloads a piece from the container at every use: the first at the loader's cold rate, the next
-    ones at the engine's measured reload rate (`weight_reload_gbps.{engine}.{stored}`) — refused by name without it,
+    ones at the engine's measured reload rate (`weight_reload_gbps.{engine}.{stored}`) - refused by name without it,
     never the loader's whole-component warm rate in its place (the supervisor 2026-11-02 06:40: Janus-Pro-7B native
     16g priced at the warm rate chose layer_streaming, 674 s estimated, 1 151 s measured). What this test would do if
-    the code fell back: the warm-rate seconds, no refusal — RED."""
+    the code fell back: the warm-rate seconds, no refusal - RED."""
     facts = T.device_facts({"matmul_tflops": {"float16": 42.3}, "memory_gbps": 789, "h2d_gbps": 8.0,
                             "weight_load_gbps": {"triton": {"BF16": {"device": {"cold": 2.0, "warm": 4.0}}}}}, "cuda:0")
     w = {"lm": Work(flops=0.0, weight_bytes=8e9, activation_bytes=0.0)}
@@ -132,10 +132,10 @@ def test_a_reloaded_piece_pays_the_loader_at_every_use_after_the_first():
 
 def test_a_lazy_plan_s_host_held_component_lands_in_host_memory_then_streams():
     """A lazy plan states the component it streams from host memory as `zero3:<card>` (Wan2.2's ratchet, Qwen3-30B's
-    expert store): it lands in page-locked host memory at the loader's HOST rate, then — a ratchet — its blocks cross
+    expert store): it lands in page-locked host memory at the loader's HOST rate, then - a ratchet - its blocks cross
     the pinned link at every pass; an expert store crosses only its routed experts (priced per use). The rule-13
     tables (2026-10-27): priced as a device load, Qwen3-30B's lazy plan was estimated 124 s for 432-494 s measured.
-    What this test would do if the code were wrong: the same seconds as a plain device load — RED."""
+    What this test would do if the code were wrong: the same seconds as a plain device load - RED."""
     facts = T.device_facts({"matmul_tflops": {"float16": 42.3}, "memory_gbps": 789, "h2d_gbps": 8.0,
                             "weight_load_gbps": {"triton": {"BF16": {"device": {"cold": 2.0, "warm": 2.0},
                                                                      "host": {"cold": 0.5, "warm": 0.5}}}}}, "cuda:0")
@@ -147,7 +147,7 @@ def test_a_lazy_plan_s_host_held_component_lands_in_host_memory_then_streams():
     assert abs(plain - use - 8e9 / 2e9) < 1e-6
     assert abs(held - use - (8e9 / 0.5e9 + 2 * 8e9 / 8e9)) < 1e-6
     # the routed experts cross at the store's own copy: the Triton store's kernel (`expert_copy`, measured at the first
-    # launch — 5.5 GB/s on a V100 where the DMA moves 8.1), refused by name unmeasured; a page-in on a unified device
+    # launch - 5.5 GB/s on a V100 where the DMA moves 8.1), refused by name unmeasured; a page-in on a unified device
     store = {"model": Work(flops=0.0, weight_bytes=8e9, activation_bytes=0.0, expert_bytes_per_use=int(1e9))}
     import dataclasses as _dc
     copy = _dc.replace(facts, expert_copy_bps=5e9)
@@ -166,8 +166,8 @@ def test_a_lazy_plan_s_host_held_component_lands_in_host_memory_then_streams():
 def test_a_generated_token_streams_its_weights_at_the_engine_s_decode_bandwidth():
     """A token is weight-bound, priced at what the ENGINE's decode product reaches (`gemv_gbps`), not the device's copy
     bandwidth (the Triton engine on the M4 Pro reaches ~1/15 of it: Janus-Pro-7B 41-47 s estimated, 445 s measured,
-    the Mac 2026-10-27). What this test would do if the code were wrong: the same seconds at both rates — RED; a
-    profile without the fact estimated anyway — RED."""
+    the Mac 2026-10-27). What this test would do if the code were wrong: the same seconds at both rates - RED; a
+    profile without the fact estimated anyway - RED."""
     slow = T.DeviceFacts(matmul_flops={"float16": 100e12}, memory_bps=900e9, h2d_bps=12e9,
                          load_rates={"triton": LOADER}, gemv_rates={"triton": {"float16": 60.0}})
     token = {"lm": Work(flops=int(1e9), weight_bytes=int(12e9), activation_bytes=0)}

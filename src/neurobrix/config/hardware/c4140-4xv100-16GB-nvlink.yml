@@ -1,4 +1,4 @@
-# Hardware Profile: the reference GPU host C4140 — 4x V100 16GB NVLink Mesh
+# Hardware Profile: the reference GPU host C4140 - 4x V100 16GB NVLink Mesh
 # 4x V100 16GB (Total 64GB) in full NVLink mesh
 
 id: c4140-4xv100-16GB-nvlink

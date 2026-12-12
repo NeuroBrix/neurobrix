@@ -1,6 +1,6 @@
 """The grammar engine's dependency (pyproject.toml: nbxgrammar, a floor on its oldest proven release, with platform
 markers) holds on EXACTLY the platforms the floor release has a wheel for on PyPI: a platform the markers name without
-a wheel would get a pin pip cannot satisfy (the sdist needs Rust) — the whole install of neurobrix would fail there; a platform with a wheel
+a wheel would get a pin pip cannot satisfy (the sdist needs Rust) - the whole install of neurobrix would fail there; a platform with a wheel
 the markers miss would lose constrained decoding for nothing (decided between the Dell and the Mac, 2026-11-10 10:30).
 The wheels of each release are recorded below as published (github.com/NeuroBrix/nbxgrammar, its wheels workflow; read
 on PyPI at the upload): raising the floor means adding the new release's line. What this test would do on a drift: red."""
@@ -27,7 +27,7 @@ PUBLISHED = {
 
 def _requirement():
     # the dependency's line read as text: the TOML reader of the standard library is Python 3.11+, and the rack's engine
-    # Python is 3.10 — one quoted requirement naming nbxgrammar in pyproject.toml's dependencies
+    # Python is 3.10 - one quoted requirement naming nbxgrammar in pyproject.toml's dependencies
     text = (ROOT / "pyproject.toml").read_text()
     found = [Requirement(m) for m in re.findall(r'^\s*"(nbxgrammar[^"]*)",', text, re.M)]
     assert len(found) == 1, found

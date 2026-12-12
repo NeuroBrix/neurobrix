@@ -78,10 +78,10 @@ class NBXRuntimeLoader:
 
         # 1b. Weight-storage encoding compatibility gate (artifact-verdict
         # condition 1): a build whose manifest declares a weight_encoding
-        # scheme this engine does not support REFUSES here — loudly,
-        # before any weight I/O — never a mis-read deep in execution.
+        # scheme this engine does not support REFUSES here - loudly,
+        # before any weight I/O - never a mis-read deep in execution.
         # (Engines predating this gate crash before producing output on
-        # such builds — the renamed per-tensor keys never reconcile —
+        # such builds - the renamed per-tensor keys never reconcile -
         # but their message is far from the cause; from this version on
         # the refusal names the scheme and the fix.)
         enc = core_data["manifest"].get("weight_encoding")
@@ -160,7 +160,7 @@ class NBXRuntimeLoader:
 
             if not found:
                 # Tokenizers detect type from available files (tekken.json, *.model, etc.)
-                # They don't need a *config*.json — just the directory path
+                # They don't need a *config*.json - just the directory path
                 if mod_def.get("type") == "tokenizer" and mod_dir.exists():
                     modules[mod_name] = {
                         "type": "tokenizer",
@@ -168,7 +168,7 @@ class NBXRuntimeLoader:
                         "config": {}
                     }
                     continue
-                # Non-functional modules (e.g. figures, docs) have no config — skip silently
+                # Non-functional modules (e.g. figures, docs) have no config - skip silently
                 if mod_def.get("type") == "generic":
                     continue
                 raise RuntimeError(

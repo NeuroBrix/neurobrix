@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 class KVSession:
     """The positions one session's KV cache holds between turns.
 
-    `ceiling`: the positions the session may hold — the plan's (serving/session.session_ceiling), with `source` naming
+    `ceiling`: the positions the session may hold - the plan's (serving/session.session_ceiling), with `source` naming
     the plan fact it came from. The flows never enlarge it; the serving layer refuses a turn past it by name.
     """
 

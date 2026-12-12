@@ -4,7 +4,7 @@ The ratchet moves transformer blocks host->card two at a time; everything
 outside a block (embedding, final norm, a head) reaches the card through ONE
 priming sweep that flips its host-weighted ops to the transfer path. The
 sweep ran only once a ratchet state existed, and `_build_ratchet_state`
-returned None for a component with no block structure — so a head whose four
+returned None for a component with no block structure - so a head whose four
 weights all sit in block -1 kept them on the host, and its first GEMM died:
 
     Failed at op aten.addmm::1: ... mat1 is on cuda:0, different from other
@@ -127,7 +127,7 @@ def test_the_compiled_flip_targets_the_execution_device():
     assert weight_only.needs_transfer is True
     assert weight_only.device == exec_dev, (
         f"a flipped op computes on the execution device, not on its weight's "
-        f"{weight_only.device} — an op whose only tensor is the weight has no "
+        f"{weight_only.device} \u2014 an op whose only tensor is the weight has no "
         f"other argument to take the device from")
 
 

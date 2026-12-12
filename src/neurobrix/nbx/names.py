@@ -2,12 +2,12 @@
 
 The container carries the name it was built under (`manifest.model_name`, the cache entry's directory); the model's
 public name is its hub name (its Hugging Face or vendor repository's), which only the hub record knows. `import`
-records it in `<entry>/name.json` — when it installs the entry, and when it finds the entry already installed — and
+records it in `<entry>/name.json` - when it installs the entry, and when it finds the entry already installed - and
 every user-facing place reads it from there: `neurobrix list`, `--model`, the API's model id.
 
 An entry has exactly one name at any time:
-  * recorded  — its hub name; the directory name is not accepted as a second one (refused, naming the hub name);
-  * no record — an entry installed before 0.6.3 is still named by its directory, and every use says how to record its
+  * recorded  - its hub name; the directory name is not accepted as a second one (refused, naming the hub name);
+  * no record - an entry installed before 0.6.3 is still named by its directory, and every use says how to record its
                 hub name (`MIGRATION_NOTE`). That is a migration message, not an alias.
 """
 
@@ -106,9 +106,9 @@ def accepted_names(cache: Path) -> list:
 
 def resolve(cache: Path, asked: str) -> Tuple[str, Optional[str]]:
     """The cache entry a user's model name designates, and the migration note to say (None when the name is
-    recorded). A recorded entry asked by another name that leads to it — its directory name, bare or behind the recorded
+    recorded). A recorded entry asked by another name that leads to it - its directory name, bare or behind the recorded
     name's own organisation (`import` takes names the hub answers under another one: `<org>/Sana_1600M_1024px_MultiLing` is
-    recorded as `<org>/Sana_1600M_1024px_MultiLing_diffusers`) — is refused (`NameRefused`) naming its hub name: one
+    recorded as `<org>/Sana_1600M_1024px_MultiLing_diffusers`) - is refused (`NameRefused`) naming its hub name: one
     message, whatever was typed. A name no entry carries is returned as asked, for the caller's "not found" answer."""
     cache = Path(cache)
     for entry in _entries(cache):

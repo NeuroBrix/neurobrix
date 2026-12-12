@@ -72,16 +72,16 @@ class MemoryManager:
         is still reading is the err-700 class documented in
         `unload_weights` above. Ordering here:
 
-          1. device_sync(device)   — every pending kernel on the device
+          1. device_sync(device)   - every pending kernel on the device
              completes BEFORE any reference can be finalized;
-          2. gc.collect()          — drop refs, run finalizers;
-          3. device_empty_cache(device) — return freed blocks.
+          2. gc.collect()          - drop refs, run finalizers;
+          3. device_empty_cache(device) - return freed blocks.
 
         `device` is the flow's primary device string ("cuda:N"); None is a
         no-op sync/flush (CPU-only contexts), the collect still runs.
 
         The triton flows use the triton-side mirror
-        (`nbxtensor.memory.memory_pool.release_flow_memory`) — separate
+        (`nbxtensor.memory.memory_pool.release_flow_memory`) - separate
         implementation by design (never a shared compute helper).
         """
         device_sync(device)

@@ -4,8 +4,8 @@ the driver. Exact-size parking kept a freed 3 GB block from serving a 2 GB reque
 live, mochi-1-preview triton at the 8 GB rung). Card-less: the driver is a fake that hands out disjoint ranges.
 
 What each test would do if the code were wrong: a freed 4 MB block not serving a 2 MB request (a second driver
-malloc — red); two live blocks overlapping (red); a coalesced segment never returned over the cap (red); a block of a
-segment handed to the driver alone (the fake refuses a pointer it never issued — red)."""
+malloc - red); two live blocks overlapping (red); a coalesced segment never returned over the cap (red); a block of a
+segment handed to the driver alone (the fake refuses a pointer it never issued - red)."""
 import ctypes
 import random
 
@@ -103,7 +103,7 @@ def test_live_blocks_never_overlap_under_random_traffic(rt):
 
 @pytest.mark.parametrize("cap_mb", [0, 8])
 def test_the_simulation_holds_what_the_allocator_holds(rt, monkeypatch, cap_mb):
-    """`memory.pool.simulate` — the pricing replay of an allocation sequence (M3) — runs the allocator's own pool:
+    """`memory.pool.simulate` - the pricing replay of an allocation sequence (M3) - runs the allocator's own pool:
     on random traffic, the bytes it holds from the driver at their peak are the bytes the allocator held from this
     fake driver, to the byte, with the parked cap unbounded and bounded, weight arenas outside the pool among them. What
     it would do if the two ran different rules: differ (red)."""
@@ -137,7 +137,7 @@ def test_the_simulation_holds_what_the_allocator_holds(rt, monkeypatch, cap_mb):
 
 def test_a_window_holds_the_most_held_since_it_opened_and_leaves_the_peak_alone(rt, monkeypatch):
     """`DeviceAllocator.open_window` / `close_window`: what a component holds from the driver from its load to its
-    release (the release line says it) — the most held while the window was open, not the process's peak, which no
+    release (the release line says it) - the most held while the window was open, not the process's peak, which no
     window resets. What it would do if wrong: the process peak or the bytes at the close instead (red)."""
     monkeypatch.setattr(DA, "_windows", {})
     monkeypatch.setattr(DA, "_window_starts", {})

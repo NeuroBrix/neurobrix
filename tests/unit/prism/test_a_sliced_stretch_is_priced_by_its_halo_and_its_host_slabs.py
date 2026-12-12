@@ -1,6 +1,6 @@
 """S6, Prism's price of slicing (the supervisor 2026-10-28 06:12 point 1): a layer-streaming plan that runs stretches in
-slices of a token axis adds to its estimate (1) each slice's halo recompute — the stretch's own work times the share its
-slices read beyond their rows — and (2) for a stretch whose inputs wait on the host, its slices cut from host tensors
+slices of a token axis adds to its estimate (1) each slice's halo recompute - the stretch's own work times the share its
+slices read beyond their rows - and (2) for a stretch whose inputs wait on the host, its slices cut from host tensors
 and its outputs assembled, at the host's measured slab rate (`host_slab_gbps`). Measured on mochi-1-preview native on
 the M4 Pro (stable, 2026-10-28): calm (1-frame temporal chunks) 207.5 s, at an imposed 8 GB rung (6 sliced stretches,
 2 reading from the host) 226.1 s; the halo +2.7 s, the host slabs 9.9 GiB per host stretch in 3.3-3.6 s. Before: both

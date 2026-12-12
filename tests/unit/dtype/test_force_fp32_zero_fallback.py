@@ -1,16 +1,16 @@
-"""P-ZERO-FALLBACK-SWEEP — fp32-protection reads propagate failures.
+"""P-ZERO-FALLBACK-SWEEP - fp32-protection reads propagate failures.
 
 Pins the HIGH finding of engine audit #2 (2026-07-05): the swallow
 sites in `PrismSolver._components_force_fp32` / `_auto_fp32_components`
 silently returned an EMPTY fp32 pin set on a broken container / family
-config / hardware profile — disabling the fp32-overflow protection
+config / hardware profile - disabling the fp32-overflow protection
 engine-wide (NaN outputs on fp16-unsafe architectures) with zero error.
 
 Boundary under test:
   - broken container / profile / unknown family: ERROR → propagates.
   - legitimate absence (no family in the manifest, no flag annotation,
     policy absent from the family YAML): still resolves to the empty
-    set — optional-with-default reads are NOT converted into crashes.
+    set - optional-with-default reads are NOT converted into crashes.
 
 Run: PYTHONPATH=src python -m pytest tests/unit/dtype/test_force_fp32_zero_fallback.py
 """

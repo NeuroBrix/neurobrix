@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""gate_serve_cell.py — the gate's SERVE cell: one daemon, three successive requests, the third at the first's speed.
+"""gate_serve_cell.py - the gate's SERVE cell: one daemon, three successive requests, the third at the first's speed.
 
 A run cell (`regression_matrix.py run`) launches one process per request: what a daemon keeps between two requests
-never meets it. Two defects of 2026-11-11 lived exactly there — a served mixture-of-experts model answered its first
-request at full speed and every later one two hundred times slower, then twice slower — and no cell could see them.
+never meets it. Two defects of 2026-11-11 lived exactly there - a served mixture-of-experts model answered its first
+request at full speed and every later one two hundred times slower, then twice slower - and no cell could see them.
 
 CONTRACT
   * the daemon is started through the engine's entry point (`python -m neurobrix serve`, the family's engine flag,
@@ -55,7 +55,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import atelier  # noqa: E402 — the workshop's roots
+import atelier  # noqa: E402 - the workshop's roots
 
 SLOWER_IS_RED = 1.5          # the gate's rule: slower than its base by more than this is a speed regression
 MODES = {"native": [], "triton": ["--triton"]}
@@ -68,7 +68,7 @@ FOLLOW_UPS = ("Say it in one sentence.", "Now give a Python example.", "What is 
 
 
 def judge_conversation(on: list, off: list) -> tuple:
-    """(verdict, reason) of the conversation's turns with the replay (`on`) against the oracle without it (`off`) —
+    """(verdict, reason) of the conversation's turns with the replay (`on`) against the oracle without it (`off`) -
     pure, tested without a card."""
     if len(on) != len(FOLLOW_UPS) + 1 or len(off) != len(on):
         return "RED", f"the conversation answered {len(on)} turn(s) with the replay, {len(off)} without, of {len(FOLLOW_UPS) + 1}"
@@ -98,7 +98,7 @@ def converse(port: int, model: str, max_tokens: int, budget: float) -> list:
             with urllib.request.urlopen(req, timeout=budget) as resp:
                 message = json.loads(resp.read())["choices"][0]["message"]
                 text = spoken(message)
-        except Exception:                                      # noqa: BLE001 — the judgment names the short turn
+        except Exception:                                      # noqa: BLE001 - the judgment names the short turn
             return texts
         texts.append(text)
         if i < len(FOLLOW_UPS):
@@ -108,7 +108,7 @@ def converse(port: int, model: str, max_tokens: int, budget: float) -> list:
 
 
 def judge(requests: list) -> tuple:
-    """(verdict, reason) of the three requests' records — pure, so that it is tested without a card."""
+    """(verdict, reason) of the three requests' records - pure, so that it is tested without a card."""
     if len(requests) != 3:
         return "RED", f"{len(requests)} request(s) answered of 3"
     for i, r in enumerate(requests, 1):
@@ -137,7 +137,7 @@ def first_difference(a: list, b: list):
 
 
 def judge_cache(cell: str, requests: list, after_reset: dict, known: dict) -> dict:
-    """The cache judgment — pure, tested without a card: the repeated requests (2, 3) and the fresh-after-reset one (4)
+    """The cache judgment - pure, tested without a card: the repeated requests (2, 3) and the fresh-after-reset one (4)
     against the fresh one (1), byte for byte, with the cached tokens each reports."""
     asked = list(requests[:3]) + [after_reset or {}]
     cached = [r.get("cached_tokens") for r in asked]
@@ -222,7 +222,7 @@ def ask(port: int, model: str, max_tokens: int, budget: float) -> dict:
                 if piece:
                     times.append(time.time() - t0)
                     pieces.append(piece)
-    except Exception as exc:                                   # noqa: BLE001 — the row names it
+    except Exception as exc:                                   # noqa: BLE001 - the row names it
         return {"error": f"{type(exc).__name__}: {str(exc)[:160]}", "chunks": len(times)}
     gaps, text = [b - a for a, b in zip(times, times[1:])], "".join(pieces)
     cached = ((usage or {}).get("prompt_tokens_details") or {}).get("cached_tokens")
@@ -261,7 +261,7 @@ def serve(argv_serve, env, src, log, port, ready_timeout, sock, work) -> tuple:
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/models", timeout=3) as r:
                     ready = b'"id"' in r.read()
-            except Exception:                                  # noqa: BLE001 — not up yet
+            except Exception:                                  # noqa: BLE001 - not up yet
                 ready = False
             if ready:
                 break

@@ -8,7 +8,7 @@ expression. The declaration stays symbolic; the body becomes literal. The
 container then announces one thing and demands another, and every gate we own
 reads the declaration.
 
-So the question is not which containers lie — it is BY WHICH OPERATORS the
+So the question is not which containers lie - it is BY WHICH OPERATORS the
 symbolic is lost. This walks each graph and, per declared input symbol:
 
   * taints the input tensor the symbol binds to, and propagates the taint
@@ -25,7 +25,7 @@ symbolic is lost. This walks each graph and, per declared input symbol:
     counted the moment some symbol's build value happens to be 2 or 4. The
     first run of this census, without (c), reported 57 transposes and 31
     permutes; they are axis arguments, not lost expressions. What (c) keeps is
-    a literal the op WROTE INTO A SHAPE — the expression the builder threw away;
+    a literal the op WROTE INTO A SHAPE - the expression the builder threw away;
   * reports the last carrier before it and the first break, with the op type.
 
 Measured, never inferred: everything printed is read from graph.json. An op
@@ -96,7 +96,7 @@ def ops_in_order(g: dict) -> list:
 
 
 def analyse(graph_path: Path) -> list:
-    """One row per (symbol, break) found in this graph — and one per symbol that
+    """One row per (symbol, break) found in this graph - and one per symbol that
     is declared and never carried at all (the extreme case: it breaks at birth)."""
     try:
         g = json.loads(graph_path.read_text(encoding="utf-8"))
@@ -108,7 +108,7 @@ def analyse(graph_path: Path) -> list:
     tensors = g.get("tensors") or {}
     # Every extent a WEIGHT of this graph carries. A literal that is one of them
     # is most often an architecture constant (a head dim, a patch size, a channel
-    # count) that merely coincides with an arithmetic of the symbol — Flex's
+    # count) that merely coincides with an arithmetic of the symbol - Flex's
     # `view [1,512,4096] -> [1,512,64,64]` records 64 because 4096 = 64x64 heads,
     # not because 512//8 = 64. The flag does not remove the row: real-esrgan's
     # height 64 IS the channel count too, and that collision is the defect
@@ -123,7 +123,7 @@ def analyse(graph_path: Path) -> list:
     facts = {uid: arg_facts(op.get("attributes")) for uid, op in ordered}
     # A DIMENSION, not a symbol id, is what can be lost. The builder declares one
     # symbol per INPUT that carries the dimension, so a decoder that takes both
-    # `input_ids` and `position_ids` declares `seq_len` twice — and binds its
+    # `input_ids` and `position_ids` declares `seq_len` twice - and binds its
     # expressions to one of the two. Following the other finds no operation that
     # names it and reports every consumer as a break: TinyLlama's flatten records
     # `s0*s1` in full, and the first run of this census called it a lost symbol
@@ -161,8 +161,8 @@ def analyse(graph_path: Path) -> list:
         # take the extent as an ARGUMENT. Following only the tensor flow reported
         # GLM-4.1V's four `grid_thw` dimensions as never carried while 87 of that
         # graph's operations reference them by id (2026-09-16). The taint still
-        # locates the BREAK — for that, the question is which consumer dropped
-        # the expression — but it may not decide whether the dimension lives.
+        # locates the BREAK - for that, the question is which consumer dropped
+        # the expression - but it may not decide whether the dimension lives.
         references_anywhere = sum(1 for uid, _ in ordered if facts.get(uid, (set(), []))[0] & group)
         # A dimension also lives in the SHAPES the builder wrote: an embedding's output carries
         # `seq_len` without any operation naming it as an argument (canary's `embed_tokens`
@@ -170,7 +170,7 @@ def analyse(graph_path: Path) -> list:
         # An operation whose output shape carries the symbol carries the dimension. A literal
         # standing in an output shape is NOT read as a loss here: TinyLlama's RoPE table
         # lookup (`aten.index`) emits the built 23 and the runtime re-slices it by design
-        # (the seq-dependent constants of the compiled sequence) — chatterbox's `copy` into a
+        # (the seq-dependent constants of the compiled sequence) - chatterbox's `copy` into a
         # buffer allocated at 314 is the same shape signature and a genuine freeze, and only a
         # run at another length tells them apart.
         def _shape_syms(tid):
@@ -201,7 +201,7 @@ def analyse(graph_path: Path) -> list:
                 out_dims = {d for shp in (op.get("output_shapes") or [])
                             if isinstance(shp, list) for d in shp if isinstance(d, int)}
                 # A literal that was ALREADY an extent of the input is not an
-                # expression this operator computed — it preserved a dimension
+                # expression this operator computed - it preserved a dimension
                 # that was there. `view [140,33,32] -> [2,70,33,32]` records 33
                 # because 33 is the input's own second axis, and reading it as
                 # "height+1" because height built at 32 is an arithmetic
@@ -270,7 +270,7 @@ def main() -> int:
            (r["first_break"]["relation"] != "v" or r["first_break"].get("literal_is_a_parameter_extent"))]
     print(f"  of those, the literal EQUALS the build value and is not a weight extent: {len(clean)}")
     print(f"  the rest ({len(amb)}) carry a derived relation or a literal that is also a weight")
-    print("  extent — an architecture constant can coincide with an arithmetic of the symbol,")
+    print("  extent \u2014 an architecture constant can coincide with an arithmetic of the symbol,")
     print("  so those rows are read one by one, never counted as a defect.")
     print()
     print("by the operator that broke the chain (count, components touched):")

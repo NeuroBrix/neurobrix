@@ -1,17 +1,17 @@
 """A GENERATED profile whose cards state no runtime total / context gets them measured at a launch, as its other
-first-launch facts are — it is not refused for ever.
+first-launch facts are - it is not refused for ever.
 
 Before (2026-11-11): the two facts were written at generation only. The rack's two-card `default-*` profile, generated
-before them, refused every plan — "the hardware profile declares no runtime_context_mb … delete it and run without
---hardware to regenerate it" — and a test that runs the entry point with two cards visible was red for it.
+before them, refused every plan - "the hardware profile declares no runtime_context_mb … delete it and run without
+--hardware to regenerate it" - and a test that runs the entry point with two cards visible was red for it.
 
 What this test does if the code is wrong: a card without the facts keeps none (red on main: no completion exists),
 a card that states them is measured again, a unified-memory device is asked for a card's context, or a runtime that
-cannot answer writes something — red. No card: the runtime's answer is a stub.
+cannot answer writes something - red. No card: the runtime's answer is a stub.
 
 qa 1877a B4: both Prisms write the same generated profile, and the context is each engine's own runtime's (torch's, or
 the library's): it is kept under its engine (`runtime_context_mb.<engine>`), and a card that states only the other
-engine's is completed with this engine's beside it — red at f272302e0, where the first engine's figure stood for both.
+engine's is completed with this engine's beside it - red at f272302e0, where the first engine's figure stood for both.
 """
 from neurobrix.core.config import engine_facts as E
 from neurobrix.pytorch.prism import facts_probe as P
@@ -80,7 +80,7 @@ def test_a_card_is_read_in_its_own_process(monkeypatch):
 
 def test_detection_initialises_no_card_and_generation_reads_them_in_a_child(monkeypatch):
     """`detect_devices` runs at EVERY launch without --hardware (the profile's name is a hash of what it sees): it must
-    not ask the runtime about a card — that puts this process on every visible card (seen through the entry point,
+    not ask the runtime about a card - that puts this process on every visible card (seen through the entry point,
     2026-11-11: a one-card plan under two visible cards held both). The cards are read once, in a child process, by
     the completion of the generated profile."""
     from neurobrix.pytorch.prism import autodetect as A

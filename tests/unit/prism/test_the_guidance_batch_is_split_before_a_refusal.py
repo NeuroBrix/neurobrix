@@ -1,4 +1,4 @@
-"""The guidance batch is split before the card refuses — Prism plans each branch at its own batch.
+"""The guidance batch is split before the card refuses - Prism plans each branch at its own batch.
 
 Classifier-free guidance runs a loop component on [uncond, cond] concatenated on the batch axis
 (`CFGEngine._execute_batched_cfg`), and the plan priced it at that batch (`run.request_input_config`
@@ -12,8 +12,8 @@ ops serves it, and the census wrote no row ("the derivation cannot place it comp
 
 The rule (`PrismSolver._split_guidance_batch`): the loop components' guidance branches are priced
 one pass each (`FlowBindings.split_guidance`, `InputConfig.guidance_passes`) and the split is taken
-when it raises the residency class of the plan that runs — weights resident on the card beat
-weights streamed per pass (layer_streaming, zero3), which beat the host — and the plan says so
+when it raises the residency class of the plan that runs - weights resident on the card beat
+weights streamed per pass (layer_streaming, zero3), which beat the host - and the plan says so
 (`ExecutionPlan.cfg_split_components`). Both CFG engines read that field and run the branches one
 pass each, joining the halves where the single pass put them; the derived census binds the split
 components' batch at one branch, as the plan priced it.
@@ -30,7 +30,7 @@ the class comparison made "any candidate on the accelerator" again -> the split 
 streamed plan is on the accelerator); the split rule removed from `FlowBindings.overrides` -> the binding
 cell fails; the per-branch pass in the compiled CFG engine made to run the whole batch -> the
 values cell fails on its pass count. Triton's CFG engine mirrors the compiled one line for line
-(R33: no Triton on this CPU) — its values are the GPU proof's.
+(R33: no Triton on this CPU) - its values are the GPU proof's.
 """
 from __future__ import annotations
 
@@ -61,7 +61,7 @@ FLAG = {"triton": "--triton", "triton_sequential": "--triton-sequential", "compi
 
 
 #: the calibration records the rack's planner read (Allegro's transformer: its fp16 contract keeps the compiled plan's
-#: transformer resident at the guidance batch): pinned, so the plans are the rack's on any machine — read from the
+#: transformer resident at the guidance batch): pinned, so the plans are the rack's on any machine - read from the
 #: machine's own store, a machine without that record planned Allegro-compiled conservatively and split (the Mac,
 #: 2026-11-03); the container does not carry the record (`calibration.load_embedded_record`)
 PINNED_CALIBRATION = Path(__file__).resolve().parent / "_pinned_calibration"
@@ -106,7 +106,7 @@ KEEP = [("Allegro", "compiled")] + [("SANA-Video_2B_720p_diffusers", m) for m in
 def test_a_split_that_holds_the_transformer_resident_is_taken(monkeypatch, model, mode):
     """At the guidance batch the FFN intermediate ([2, 79 200, 9 216] fp32, 5 569 MB in and as much
     out at gelu) left these plans streaming the transformer (layer_streaming under Triton, zero3
-    under Allegro-TI2V's compiled plan) — and both engines died there on the card. One branch per
+    under Allegro-TI2V's compiled plan) - and both engines died there on the card. One branch per
     pass holds it resident."""
     plan = _plan(monkeypatch, model, mode)
     assert plan.cfg_split_components == ["transformer"], plan.cfg_split_components

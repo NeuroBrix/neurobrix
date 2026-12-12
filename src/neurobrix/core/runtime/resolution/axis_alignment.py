@@ -2,12 +2,12 @@
 
 Video models do not share one 5D latent layout: Wan's transformer and VAE both
 take [B, C, T, H, W], while CogVideoX's transformer takes [B, T, C, H, W] and
-its VAE [B, C, T, H, W] — the vendor pipeline permutes between the denoising
+its VAE [B, C, T, H, W] - the vendor pipeline permutes between the denoising
 loop and the decode. That permute lives in pipeline code, outside every built
 component, so the runtime must reproduce it at the boundary.
 
 This module derives the required permutation purely from EXISTING contract
-data — no new fields, no model names:
+data - no new fields, no model names:
 
 - The state tensor's axis roles come from `runtime/variables.json`
   `global.latents.resolver.shape_source` (each axis maps to a runtime
@@ -20,7 +20,7 @@ data — no new fields, no model names:
 
 When both sides resolve to a complete 5-role bijection, the permutation that
 maps the state layout onto the consumer layout is returned; identical layouts
-(Wan) yield None (no-op). Any ambiguity or missing data also yields None —
+(Wan) yield None (no-op). Any ambiguity or missing data also yields None -
 the boundary then behaves exactly as before this module existed.
 """
 from typing import Any, Dict, List, Optional, Tuple

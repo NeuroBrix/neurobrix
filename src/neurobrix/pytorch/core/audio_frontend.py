@@ -5,7 +5,7 @@ function for both engines (`core.module.audio.g2p.phoneme_ids`, its language gat
 voicepack read from the container (`modules/voices/`). It lived in `core/flow/stages/kokoro.py`
 beside the native Kokoro stage handlers; those had no caller (the Kokoro predictor and decoder run
 their built graphs, execution=forward, in both engines), and the module was removed on
-2026-10-04 (the maintainer's decision) — this function, the one part the audio flow reaches, moved
+2026-10-04 (the maintainer's decision) - this function, the one part the audio flow reaches, moved
 here.
 """
 import torch
@@ -22,13 +22,13 @@ def preprocess_phonemizer_input(engine, prompt: str, phoneme_vocab: Dict) -> Non
     """
     device = engine.ctx.primary_device
 
-    # Step 1: text -> IPA via the NeuroBrix-internal g2p (ZO-3) — reads the
+    # Step 1: text -> IPA via the NeuroBrix-internal g2p (ZO-3) - reads the
     # espeak-distilled lexicon embedded in the .nbx (modules/g2p/en_lexicon.txt.gz)
     # + a stdlib LTS fallback. NO `kokoro`/`phonemizer`/`espeak-ng` import at
     # runtime (R34); the embedded lexicon retains espeak's license.
     klang = engine.ctx.pkg.defaults.get("phoneme_lang", "a")
     from neurobrix.core.module.audio.g2p import phoneme_ids, request_voice
-    # The voice and the lexicon must speak the same language — `phoneme_ids` refuses before
+    # The voice and the lexicon must speak the same language - `phoneme_ids` refuses before
     # a single phoneme when the requested voice speaks a language the embedded lexicon does
     # not: the model would otherwise say other words, fluently (2026-09-16, `ff_siwis` on
     # the American lexicon). One text-to-ids function for both engines and the census.
@@ -36,7 +36,7 @@ def preprocess_phonemizer_input(engine, prompt: str, phoneme_vocab: Dict) -> Non
                                 request_voice(engine.ctx.variable_resolver.resolved,
                                               engine.ctx.pkg.defaults))
 
-    # Step 3: Feed the ACTUAL phoneme sequence — no padding to the build seq_len.
+    # Step 3: Feed the ACTUAL phoneme sequence - no padding to the build seq_len.
     # The bert/text_encoder/predictor/decoder graphs carry a symbolic seq_len that
     # the runtime binds from the input_ids shape, so every stage runs at the true
     # length and the audio duration tracks the text. The previous code padded AND

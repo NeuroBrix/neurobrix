@@ -1,7 +1,7 @@
 """A timestep embedding is not an image (2026-09-23, PixArt -MS on Apple).
 
 PixArt-XL-2-1024-MS built at 1024 px has a latent of 128 and a sinusoidal timestep
-embedding of 256 that is split in half and swapped — `cat([emb[:, 128:], emb[:, :128]])`.
+embedding of 256 that is split in half and swapped - `cat([emb[:, 128:], emb[:, :128]])`.
 Both halves are 128, and so is the latent height, so the builder bound the slice END of
 the embedding to the HEIGHT symbol:
 
@@ -50,13 +50,13 @@ def _dag():
             "input::timestep": {"shape": [2]},
         },
         "ops": {
-            # the timestep branch — never touches hidden_states
+            # the timestep branch - never touches hidden_states
             "aten.cat::0": {
                 "op_type": "aten::cat", "input_tensor_ids": ["input::timestep"],
                 "output_tensor_ids": ["aten.cat::0::out_0"],
                 "input_shapes": [[2, 128], [2, 128]], "output_shapes": [[2, 256]],
                 "attributes": {"args": [t("input::timestep"), sc(-1)]}},
-            # `emb[:, :128]` — the end was bound to HEIGHT by coincidence
+            # `emb[:, :128]` - the end was bound to HEIGHT by coincidence
             "aten.slice::5": {
                 "op_type": "aten::slice", "input_tensor_ids": ["aten.cat::0::out_0"],
                 "output_tensor_ids": ["aten.slice::5::out_0"],
@@ -95,7 +95,7 @@ def resolved():
     def end_of(uid):
         arg = dag["ops"][uid]["attributes"]["args"][3]
         # Mirror of graph_executor._resolve_sequential_arg: a literal reaches the
-        # dispatcher as {"type": "scalar"} — the container's own form — and only a
+        # dispatcher as {"type": "scalar"} - the container's own form - and only a
         # symbol or an arithmetic node goes to the symbol resolver.
         if isinstance(arg, dict) and arg.get("type") == "scalar":
             return arg["value"]
@@ -108,7 +108,7 @@ def test_the_timestep_slice_keeps_its_own_extent(resolved):
     """The half-split of a sinusoidal embedding does not grow with the image."""
     got = resolved("aten.slice::5")
     assert got == BUILD_LATENT, (
-        f"the embedding half was resolved to {got} — it followed the image height, "
+        f"the embedding half was resolved to {got} \u2014 it followed the image height, "
         "so cat() returns 384 instead of 256 and addmm::0 dies")
 
 

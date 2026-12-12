@@ -10,7 +10,7 @@ def lazy_phase_costs(ops: Dict, container, allocations: Dict, mem_of: Dict, dev)
 
     An allocation here is `(device string, shard map)`: `"cuda:0"` a component held on the card, `"zero3:cuda:0"`
     one whose blocks stream (it holds its activations); any other form (an expert store, shards) has its
-    resident part settled only when the plan is built — the phases are then not judged here.
+    resident part settled only when the plan is built - the phases are then not judged here.
     """
     costs, judged = {}, True
     tiling_map, stream_map = ops["tiling"] or {}, ops["stream"] or {}
@@ -74,7 +74,7 @@ def resolve_lazy_phase_overflow(ops: Dict, container, allocations: Dict, mem_of:
         peak_mb = ops["phase_peak"](container, costs)
     if peak_mb > room:
         logging.getLogger(__name__).debug(
-            "Prism: lazy_sequential declined on %s — the flow's dearest phase holds %.0f MB (its components "
+            "Prism: lazy_sequential declined on %s \u2014 the flow's dearest phase holds %.0f MB (its components "
             "as placed, the outputs carried into it) over the card's %.0f MB less the drain floor",
             dev.device_string, peak_mb, room)
         return False

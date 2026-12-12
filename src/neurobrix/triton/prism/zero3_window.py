@@ -1,11 +1,11 @@
-"""What a zero3 pass moves onto the card at once beyond its resident part — the streaming window Prism prices beside a
-zero3 component's activations (triton/strategies/zero3.py is the pass it prices) — and the grant that keeps the rest of
+"""What a zero3 pass moves onto the card at once beyond its resident part - the streaming window Prism prices beside a
+zero3 component's activations (triton/strategies/zero3.py is the pass it prices) - and the grant that keeps the rest of
 the card's room resident: ONE window, the one its grant reserves and the one the plan's held figure charges.
 
-The ratchet holds the block it computes and the next one, prefetched — a block already on the card is never copied
+The ratchet holds the block it computes and the next one, prefetched - a block already on the card is never copied
 again: the two largest blocks, each once (one block when the component has one). A weight outside every
-block (an embedding, a final norm, a head) is moved op by op while it is not resident — the embedding before the first
-block, the head beside the last — so it sits beside one block. The grant keeps those weights first
+block (an embedding, a final norm, a head) is moved op by op while it is not resident - the embedding before the first
+block, the head beside the last - so it sits beside one block. The grant keeps those weights first
 (`_resident_blocks`): once it holds them, the window is the two blocks alone. Unpriced, a V100-16GB another process
 held all but 294 MB of took zero3 for Sana's text encoder on its 166 MB of activations alone; its first op moved its
 1 125 MB embedding table onto the card and the run ran out of memory (2026-12-05).
@@ -39,7 +39,7 @@ def held_blocks(blocks: dict, held_ratio: Callable[[str], float]) -> dict:
 
 def zero3_window_mb(blocks: dict, resident_mb: Optional[float] = 0.0) -> float:
     """The window of a component whose weights `blocks` describes AS HELD (`held_blocks`). `resident_mb`: what its
-    grant keeps on the card — at or over its non-block weights, or None (a grant that keeps them), prices the two
+    grant keeps on the card - at or over its non-block weights, or None (a grant that keeps them), prices the two
     largest blocks alone, each once; under them, also one block beside the largest non-block weight."""
     sizes = blocks.get("key_sizes") or {}
     nonblock = [sizes[k] / _MIB for k in blocks.get("non_block_keys") or () if k in sizes]
@@ -51,7 +51,7 @@ def zero3_window_mb(blocks: dict, resident_mb: Optional[float] = 0.0) -> float:
 
 def expert_store_takes(store_floor: Optional[Tuple[float, float, float]], room_mb: float, weight_mb: float) -> bool:
     """Whether the grant serves a routed component as an expert store in `room_mb` (`store_floor`: its dense part, the
-    widest `top_k` experts, every routed expert, else None — it cannot be one): that floor fits the room and its whole
+    widest `top_k` experts, every routed expert, else None - it cannot be one): that floor fits the room and its whole
     weight `weight_mb` does not (where every weight fits, zero3 keeps them all resident). The one condition the grant
     (`_expert_store_budget`) and zero3 admission (`zero3_admission_mb`) both read."""
     return store_floor is not None and store_floor[0] + store_floor[1] <= room_mb < weight_mb
@@ -60,16 +60,16 @@ def expert_store_takes(store_floor: Optional[Tuple[float, float, float]], room_m
 def zero3_admission_mb(window_mb: float, store_floor: Optional[Tuple[float, float, float]], room_mb: float,
                        weight_mb: float) -> float:
     """What zero3 admission charges beside a component's activations in `room_mb` (the usable part less them): its
-    window — or, for a routed component the grant serves as an expert store in that room (`expert_store_takes`: no block
+    window - or, for a routed component the grant serves as an expert store in that room (`expert_store_takes`: no block
     streamed), that store's floor. Before, a routed component was charged the lesser of the two whatever the room: one
     whose floor overflowed the room, or whose whole weight fit it, was admitted at the floor, the grant kept it zero3,
-    and `zero3_grant_mb` streamed a window wider than the room with nothing resident — out of memory at run."""
+    and `zero3_grant_mb` streamed a window wider than the room with nothing resident - out of memory at run."""
     return store_floor[0] + store_floor[1] if expert_store_takes(store_floor, room_mb, weight_mb) else window_mb
 
 
 class Zero3GrantRefused(RuntimeError):
     """A zero3 grant whose window its room does not hold (`zero3_grant_mb`): nothing of the component would stay
-    resident and its window would exceed the room — a plan over the card by its own figures. The candidate loop
+    resident and its window would exceed the room - a plan over the card by its own figures. The candidate loop
     (`PrismSolver._solve_at_rung`) turns its candidate down as it does a KV cache that does not fit, and tries the next;
     none left, the solver's refusal names it."""
 

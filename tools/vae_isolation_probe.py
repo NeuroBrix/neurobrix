@@ -1,13 +1,13 @@
 """VAE-only isolation probe (Phase 1 path 1, refactor v2).
 
 Discriminant goal: feed sequential 4Kpx final-latent (post-handler-
-transform) into triton-sequential VAE component standalone — bypassing
+transform) into triton-sequential VAE component standalone - bypassing
 text_encoder + transformer entirely. Result discriminates:
 
-  Cas A — coherent (red apple): VAE triton OK at 4Kpx; bug is upstream
+  Cas A - coherent (red apple): VAE triton OK at 4Kpx; bug is upstream
           in transformer triton.
-  Cas B — garbage (green texture): VAE triton has shape-dependent bug.
-  Cas C — OOM: even VAE alone exceeds budget (unlikely on V100 32GB
+  Cas B - garbage (green texture): VAE triton has shape-dependent bug.
+  Cas C - OOM: even VAE alone exceeds budget (unlikely on V100 32GB
           since VAE peak is ~5-10 GB).
 
 Refactor over v1: v1 monkey-patched RuntimeExecutor._execute_component
@@ -15,12 +15,12 @@ which still required the FULL diffusion pipeline to run before the
 override fired (text_encoder + 12 transformer iters → 30 GB → OOM
 before VAE). v2 uses public APIs only:
 
-  1. NBXContainer.load(nbx_path)              — load .nbx
-  2. PrismSolver().solve_smart(...)           — get execution plan
-  3. NBXRuntimeLoader().load(nbx_path)        — hydrate runtime pkg
-  4. RuntimeExecutor(pkg, plan, mode)         — build executors dict
-  5. executor._ensure_weights_loaded("vae")   — lazy-load VAE only
-  6. executor.executors["vae"].run({"z": z})  — direct VAE invocation
+  1. NBXContainer.load(nbx_path)              - load .nbx
+  2. PrismSolver().solve_smart(...)           - get execution plan
+  3. NBXRuntimeLoader().load(nbx_path)        - hydrate runtime pkg
+  4. RuntimeExecutor(pkg, plan, mode)         - build executors dict
+  5. executor._ensure_weights_loaded("vae")   - lazy-load VAE only
+  6. executor.executors["vae"].run({"z": z})  - direct VAE invocation
   7. save output as PNG
 
 Steps 5-7 use the per-component VAE GraphExecutor directly, skipping
@@ -148,7 +148,7 @@ def _vae_only_decode(model_name: str, dump_path: Path, output_png: Path,
     executor.setup()
     # Reproduce the prelude of executor.execute() steps 2-3 to populate
     # variable_resolver and _component_tiling. Steps mirror executor.py
-    # lines 263-268. Minimal inputs — the orchestration phases (pre_loop
+    # lines 263-268. Minimal inputs - the orchestration phases (pre_loop
     # + loop) are skipped so only inputs that VAE actually consumes
     # matter; we override comp_inputs anyway just before the kernel
     # call.
@@ -211,7 +211,7 @@ def _vae_only_decode(model_name: str, dump_path: Path, output_png: Path,
             "aten.silu::21", "aten.silu::22", "aten.silu::23",
             "aten.pixel_shuffle::3",
             "aten.convolution::61",
-            # 2026-05-09 — high cross-variant rel_ratio ops not yet
+            # 2026-05-09 - high cross-variant rel_ratio ops not yet
             # microtested on captured runtime input.
             "aten.mm::1",            # first big amplification (per-pos 134 ULPs)
             "aten.convolution::2",   # first VAE-region shape-specific (rel_ratio 12.6)
@@ -281,7 +281,7 @@ def _vae_only_decode(model_name: str, dump_path: Path, output_png: Path,
 
     # Reproduce the standard pipeline's tiling integration
     # (executor.py:870-882). At Sana 4Kpx, VAE input (1,32,128,128)
-    # exceeds build size — the TilingEngine slices spatially and
+    # exceeds build size - the TilingEngine slices spatially and
     # invokes vae_exec.run on each tile, then blends. Without this,
     # VAE allocates full 4Kpx upsample chain immediately → > 32 GB.
     vae_tiling = executor._component_tiling.get("vae")
@@ -372,7 +372,7 @@ def main():
 
     if args.capture:
         print("=" * 60)
-        print("PHASE A — capture sequential VAE inputs")
+        print("PHASE A \u2014 capture sequential VAE inputs")
         print("=" * 60)
         rc = _capture_phase(args.model, SEQ_PNG, DUMP_PATH)
         if rc != 0 or not DUMP_PATH.exists():
@@ -382,7 +382,7 @@ def main():
 
     if args.vae_only_decode:
         print("=" * 60)
-        print("PHASE B' — VAE-only decode of saved latent (triton)")
+        print("PHASE B' \u2014 VAE-only decode of saved latent (triton)")
         print("=" * 60)
         if not DUMP_PATH.exists():
             print(f"[FAIL] need {DUMP_PATH} (run --capture first)")
@@ -395,7 +395,7 @@ def main():
 
     print()
     print("=" * 60)
-    print("DISCRIMINANT — visual R29")
+    print("DISCRIMINANT \u2014 visual R29")
     print("=" * 60)
     print(f"  oracle (sequential): {SEQ_PNG}")
     print(f"  triton VAE only:    {TRI_PNG}")

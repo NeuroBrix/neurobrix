@@ -24,7 +24,7 @@ import torch
 from transformers import AutoProcessor, VoxtralForConditionalGeneration
 
 # The 7.5k-token prefill of a 600 s recording: the math SDPA path materialises
-# the fp32 scores (6.7 GiB per layer) — force the memory-efficient kernel (V100 fp16).
+# the fp32 scores (6.7 GiB per layer) - force the memory-efficient kernel (V100 fp16).
 torch.backends.cuda.enable_math_sdp(False)
 torch.backends.cuda.enable_flash_sdp(False)
 torch.backends.cuda.enable_mem_efficient_sdp(True)

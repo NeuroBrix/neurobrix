@@ -1,7 +1,7 @@
-"""Generative-image leg (P-OMNI-GEN model 2/3) — triton engines (R33-pure).
+"""Generative-image leg (P-OMNI-GEN model 2/3) - triton engines (R33-pure).
 
 Mirror of core/flow/image_gen.py over the SAME flow.image_gen contract
-and the SAME component graphs — Tensor end-to-end, zero torch (R33).
+and the SAME component graphs - Tensor end-to-end, zero torch (R33).
 The two engines share ONE seeded CPU fp32 gaussian frontier
 (nbxtensor/random/seeded_draw.py:seeded_gaussian): identical seed, identical
 initial latents, so the engines can only diverge through kernel
@@ -21,7 +21,7 @@ Structure is the compiled leg's, section for section:
      resolved["global.output_image"] (the CLI writes the PNG; the flow
      never writes files).
 
-Every quantity comes from topology.flow.image_gen / pkg.defaults — no
+Every quantity comes from topology.flow.image_gen / pkg.defaults - no
 model names, no literals (ZERO FALLBACK on missing contract keys).
 """
 
@@ -55,7 +55,7 @@ class ImageGenLeg(FlowLeg):
 
     def _load_query_tokens_np(self) -> Dict[str, np.ndarray]:
         """Load the query-token constants from the container asset
-        (runtime/image_gen_constants.safetensors) as HOST numpy arrays —
+        (runtime/image_gen_constants.safetensors) as HOST numpy arrays -
         the vlm splice branch pins them onto the LM's device. Keys:
         <prefix>.{s}x{s}."""
         from pathlib import Path
@@ -67,7 +67,7 @@ class ImageGenLeg(FlowLeg):
         if not asset.exists():
             raise RuntimeError(
                 "ZERO FALLBACK: runtime/image_gen_constants.safetensors "
-                "absent from the container — rebuild with the image_gen "
+                "absent from the container \u2014 rebuild with the image_gen "
                 "contract (query-token constants).")
         out: Dict[str, np.ndarray] = {}
         with safe_open(str(asset), framework="np", device="cpu") as f:
@@ -109,13 +109,13 @@ class ImageGenLeg(FlowLeg):
                                   "timestep conditioning"))
 
         # Registry-driven seed (generation.seed → defaults.json);
-        # CLI global.seed overrides. `is None` checks — seed 0 legal.
+        # CLI global.seed overrides. `is None` checks - seed 0 legal.
         _seed_v = self.resolved.get("global.seed")
         if _seed_v is None:
             _seed_v = self.ctx.pkg.defaults.get("seed")
         if _seed_v is None:
             raise RuntimeError(
-                "ZERO FALLBACK: no RNG seed — the build must emit "
+                "ZERO FALLBACK: no RNG seed \u2014 the build must emit "
                 "generation.seed into defaults.json; re-import a current "
                 "build or pass --set global.seed.")
         seed = int(_seed_v)
@@ -138,7 +138,7 @@ class ImageGenLeg(FlowLeg):
         lat_ch = int(_require(vae_c, "latent_channels", "vae contract"))
         h_lat, w_lat = height // vae_scale, width // vae_scale
         # Latent init through the SHARED seeded frontier (R30): both
-        # engines consume the same CPU fp32 array — RNG provenance can
+        # engines consume the same CPU fp32 array - RNG provenance can
         # never explain a cross-engine divergence.
         latents = Tensor.from_numpy(
             seeded_gaussian(seed, (1, lat_ch, h_lat, w_lat)), device=self._dev)
@@ -148,7 +148,7 @@ class ImageGenLeg(FlowLeg):
         if timesteps is None:
             raise RuntimeError(
                 "ZERO FALLBACK: scheduler produced no timesteps.")
-        # F1 step cache (drift tier, opt-in) — the shared brick, same
+        # F1 step cache (drift tier, opt-in) - the shared brick, same
         # config channels as the diffusion flow (registry step_cache /
         # --set global.step_cache_* / NBX_STEP_CACHE_*). The signal is
         # observed on the post-guidance prediction; a skip reuses it

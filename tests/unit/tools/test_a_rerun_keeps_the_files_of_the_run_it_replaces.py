@@ -3,8 +3,8 @@
 The row a rerun supersedes is kept (the supervisor's rule of 2026-09-27 02:57), but its log and artefact were
 overwritten by the new run: the final gate's Wan2.2-I2V native 32g (2026-11-04) took another plan under host contention
 (another sha, a 0 MB peak) and its rerun alone erased the log that held why. What this test does if the code were wrong:
-the old log overwritten or deleted — red at the first assertion; the new row not citing where they went — red at the
-second; a second move onto the same place silently replacing the first — red at the third."""
+the old log overwritten or deleted - red at the first assertion; the new row not citing where they went - red at the
+second; a second move onto the same place silently replacing the first - red at the third."""
 import os
 import sys
 from pathlib import Path

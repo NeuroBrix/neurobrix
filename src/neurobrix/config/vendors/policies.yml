@@ -1,4 +1,4 @@
-# ENGINE POLICIES, stated once — not hardware facts.
+# ENGINE POLICIES, stated once - not hardware facts.
 #
 # A vendor file key a reader needs is resolved in this order, the same rule once per branch (the Triton branch through
 # the library's `nbxtensor.backend.device_files.merged`, from triton/prism/hardware_facts.resolve; the PyTorch branch by
@@ -40,7 +40,7 @@ memory.deferred_drain_pressure_reserve_bytes:
 
 memory.compiled_conv3d_workspace_input_fraction:
   # The compiled engine's conv3d workspace beside its input, as a fraction of the input (pytorch/prism/op_workspace).
-  # cuDNN: none to price — on an out-of-memory it halves its workspace and drops the plans that need more (PyTorch
+  # cuDNN: none to price - on an out-of-memory it halves its workspace and drops the plans that need more (PyTorch
   # aten/src/ATen/native/cudnn/Conv_v8.cpp, generate_and_filter_plans / try_plans, read at v2.14.0). Validated on
   # V100 16 GB (mochi and Wan causal-VAE chunks ran beside their price, 2026-10-17).
   per_backend: {cuda: 0.0}

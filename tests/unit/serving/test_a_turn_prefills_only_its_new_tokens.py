@@ -1,5 +1,5 @@
 """A serving session keeps its KV cache between turns, and turn 2 served from it is the same bytes as the two turns
-prefilled together in the same chunks — on the Triton engine and on the compiled engine (docs/design/prism_kv.md
+prefilled together in the same chunks - on the Triton engine and on the compiled engine (docs/design/prism_kv.md
 §5bis, scope A; the owner's option C, 2026-11-08).
 
 Before: every chat turn re-prefilled the whole conversation (`serving/session.py`: "V1 Strategy: Re-prefill entire
@@ -9,7 +9,7 @@ Device test: TinyLlama-1.1B-Chat-v1.0 from the engine cache, one child process p
 `session_kv_driver.py` on the card the caller made visible (CUDA_VISIBLE_DEVICES), with the machine's own profile and
 certified kernels only. Each request decodes one token, so a cache holds exactly what was prefilled.
 
-(a) The rows the language model's executor RAN for turn 2 are its new tokens only — counted at the executor's `run`,
+(a) The rows the language model's executor RAN for turn 2 are its new tokens only - counted at the executor's `run`,
     outside the session code that decides them: len(full) - len(A) with no chunk planned; the whole chunks of C rows
     covering them with C planned.
 (b) With the plan's chunk C (KVCachePlan.prefill_chunk, a multiple of the page), "A then B" from the session and
@@ -99,8 +99,8 @@ def test_a_then_b_is_a_plus_b_in_the_same_chunks(mode):
 @pytest.mark.parametrize("mode", ["triton", "compiled"])
 def test_a_conversation_restored_from_the_host_tier_is_the_full_prefill(mode):
     """The KV host tier (core/state/kv_tier.py): a fresh session over a conversation the daemon parked restores its whole
-    pages and prefills only the rest, and gives the same bytes — every layer's K and V and the turn's first-token
-    logits — as the conversation prefilled in full with the tier off, in the plan's chunks (CHANGELOG 0.6.5: "the
+    pages and prefills only the rest, and gives the same bytes - every layer's K and V and the turn's first-token
+    logits - as the conversation prefilled in full with the tier off, in the plan's chunks (CHANGELOG 0.6.5: "the
     answers are the same tier on or off"). The full prefill is the reference; a daemon without a tier says so."""
     r = _result(mode, CHUNK)
     if not r["tier"]:

@@ -10,7 +10,7 @@ Two things here are pinned because each was got wrong once while writing it:
   * the `mount` PARSER. The first version looked for `" nfs "` while macOS
     ends the line with `(nfs)`, so it found no servers at all and the guard
     passed in silence. A detector that finds nothing is worse than none, and
-    it cannot be caught by running it on a healthy machine — which is exactly
+    it cannot be caught by running it on a healthy machine - which is exactly
     what a test with captured output is for.
 
   * the CRITERION. The first version connected to each server's nfsd with a

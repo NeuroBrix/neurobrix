@@ -1,7 +1,7 @@
 """A sampling value equal to the model default OR the family default is
 inherited, never "explicit": the family rung of the default cascade fills
 `global.*` for a model whose defaults carry no such key (audio_llm top_k=50,
-2026-09-05 — every model of the family was refused for a value nobody asked for)."""
+2026-09-05 - every model of the family was refused for a value nobody asked for)."""
 import importlib.util
 import types
 

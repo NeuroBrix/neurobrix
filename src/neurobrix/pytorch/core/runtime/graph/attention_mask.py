@@ -14,11 +14,11 @@ def require_causal_frozen_mask(mask, seq_q: int, seq_k: int, op_name: str,
     only when the mask's own content proves it: every leading slice is the
     lower-triangular pattern at the mask's extent (bool: True on and below the
     diagonal; additive: exactly 0 there and -inf / the dtype's minimum above),
-    and — when `align_lengths` — the query and key lengths agree (torch's
+    and - when `align_lengths` - the query and key lengths agree (torch's
     `is_causal` aligns them top-left). A KV-cache decode step passes
     `align_lengths=False`: its queries sit at the END of the cached keys, where
-    the causal reading is "attend to every cached key". Anything else — a padding row, a block-diagonal or windowed
-    mask, an additive bias — has no defined value beyond its extent, and the
+    the causal reading is "attend to every cached key". Anything else - a padding row, a block-diagonal or windowed
+    mask, an additive bias - has no defined value beyond its extent, and the
     old branch silently replaced it by causal attention. Refused by name.
     """
     mq, mk = int(mask.shape[-2]), int(mask.shape[-1])
@@ -32,8 +32,8 @@ def require_causal_frozen_mask(mask, seq_q: int, seq_k: int, op_name: str,
     if why is not None:
         raise RuntimeError(
             f"{op_name}: the attention mask {tuple(mask.shape)} is shorter than the sequence it must cover (query "
-            f"{seq_q}, key {seq_k}) — its extent froze at the build-time length, a symbolic-coverage defect of the "
-            f"container — and {why}. Refusing to extend it: re-propagate the mask symbolically in the container builder.")
+            f"{seq_q}, key {seq_k}) \u2014 its extent froze at the build-time length, a symbolic-coverage defect of the "
+            f"container \u2014 and {why}. Refusing to extend it: re-propagate the mask symbolically in the container builder.")
 
 
 #: the proof's own boolean temporaries alive at once per element of a band (its triangle, a comparison, its negation, the
@@ -45,7 +45,7 @@ def _is_causal_content(mask) -> bool:
     """Every leading [q, k] slice of `mask` is the lower-triangular pattern (bool: True on and below the diagonal;
     additive: exactly 0 there and -inf / the dtype's minimum above), read where the mask lives, one distinct slice at a
     time (a broadcast axis, stride 0, read once), in bands of rows whose temporaries never exceed the mask's own bytes
-    — inside the chunk's priced attention reserve (rows x keys, keys >= rows), before the attention spends it. The
+    - inside the chunk's priced attention reserve (rows x keys, keys >= rows), before the attention spends it. The
     whole-slice proof held the mask's float copy, its boolean masks and the triangle's int64 indices: 8 GiB for a
     served 32 768-row chunk of Qwen3-30B-A3B-Thinking on a V100-32GB, every request out of memory (2026-11-13 00:35);
     read on the host instead, it cost a copy and a CPU pass at EVERY layer (a view per layer: Qwen3-Coder-30B-A3B

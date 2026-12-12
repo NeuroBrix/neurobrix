@@ -1,5 +1,5 @@
 """
-AudioLLMEngine — Audio-Conditioned LLM Flow
+AudioLLMEngine - Audio-Conditioned LLM Flow
 
 Handles models where audio is encoded, projected, and fed as embeddings
 to an autoregressive LLM decoder: Voxtral, Granite Speech, Canary-Qwen.
@@ -26,7 +26,7 @@ from neurobrix.core.flow.audio_llm import log  # this file's pure names: one obj
 # A token table and the context it feeds may live on different devices: under a
 # host placement of the language model (granite-speech on a 16 GB card) the
 # table is on the CPU while the context is on the GPU, and torch refuses an op
-# across devices — the prompt's lookup (calibration campaign, 2026-09-05), the
+# across devices - the prompt's lookup (calibration campaign, 2026-09-05), the
 # join (Voxtral-Mini-3B on mps, 2026-09-21), then the decode step's lookup
 # (granite-speech compiled on 16 GB, 2026-10-04). So every table op runs where
 # the table lives and its result joins where the context lives; each `.to` is a
@@ -60,7 +60,7 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         # Long-form (D-AUDIOLLM-LONGFORM): `preprocess_audio_input` leaves
         # the recording's fixed 30 s windows on ctx._audio_windows; each
         # window runs the unchanged single-window stages in turn, and the
-        # last stage's outputs are concatenated along the sequence axis —
+        # last stage's outputs are concatenated along the sequence axis -
         # the vendor contract (windows stacked through the encoder, one
         # prompt with every window's embeddings). One window = the classic
         # path, byte for byte.
@@ -115,7 +115,7 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         logits_source = ar_stage.get("logits_source", "lm_head")
         dtype, device = get_compute_dtype(self.ctx), self.ctx.primary_device
         # The request's own budget first (global.max_tokens from the CLI /
-        # serve request), the container default after — the mirror of the
+        # serve request), the container default after - the mirror of the
         # autoregressive generator's resolver cascade (R30). A 600 s
         # recording needs ~2,000 tokens; the default 448 truncated the
         # long-form transcript (2026-09-03 gate).
@@ -128,7 +128,7 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         if max_tokens is None:
             raise RuntimeError("ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
-        # container > family file — core/module/sampling_contract.resolve_sampling); the request's --temperature and
+        # container > family file - core/module/sampling_contract.resolve_sampling); the request's --temperature and
         # --repetition-penalty are read, as every other decode reads them.
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "audio_llm (compiled)"))
         eos_token_id = defaults.get("eos_token_id")
@@ -160,7 +160,7 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         # Build prompt: prefix_embeds + audio_embeds + suffix_embeds
         # Every lookup in the table goes through `gather_rows`: gathered where
         # the table lives (the host, under a `zero3` placement of the language
-        # model — granite-speech on a 16 GB card), delivered where the context
+        # model - granite-speech on a 16 GB card), delivered where the context
         # lives. One rule for the prompt and for every decoded token.
         prefix_ids, suffix_ids = defaults.get("stt_prefix_ids", [1]), defaults.get("stt_suffix_ids", [])
         parts = []

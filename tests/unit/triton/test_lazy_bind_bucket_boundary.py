@@ -1,14 +1,14 @@
-"""Integration test — the lazy weight bind across a KV bucket boundary.
+"""Integration test - the lazy weight bind across a KV bucket boundary.
 
 No row in the full-zoo gate crosses a bucket boundary (the LLM rows
 generate 8-48 tokens from short prompts, staying inside the first
 256-token bucket), so the lazy-bind skip (`18d8380`) had never crossed
-one under proof. This test crosses at least one by construction — a
-~200-token prompt plus 120 generated tokens passes 256 — and compares
+one under proof. This test crosses at least one by construction - a
+~200-token prompt plus 120 generated tokens passes 256 - and compares
 the output BYTE FOR BYTE against the same generation with the skip
 disabled (NBX_LAZY_BIND=0).
 
-WHAT THE BOUNDARY EXERCISES — established by this test's own first
+WHAT THE BOUNDARY EXERCISES - established by this test's own first
 failure. The initial version asserted the stale-yes -> late-bind marker
 and failed; reading `signature()` explained why: the signature is fully
 determined by PRIOR-step state (the KV owner's bucket contribution
@@ -59,7 +59,7 @@ def _backend() -> str | None:
     """Which GPU backend the ENGINE resolves, or None.
 
     This used to shell out to `nvidia-smi`, which is not a question about
-    whether the engine has a GPU — it is a question about whether one vendor's
+    whether the engine has a GPU - it is a question about whether one vendor's
     tool is installed. On an Apple machine it did not return False, it raised
     FileNotFoundError, and the test failed rather than adapting.
 
@@ -77,7 +77,7 @@ def _backend() -> str | None:
 
 
 def _arm_timeout(backend: str | None) -> int:
-    """How long ONE arm may take, by backend — an environment fact, not this
+    """How long ONE arm may take, by backend - an environment fact, not this
     test's subject.
 
     The flat 1200 s was written for "~2-3 min on a free V100". It expired
@@ -98,13 +98,13 @@ def _arm_timeout(backend: str | None) -> int:
     makes the crossing certain, and `frozen >= 2` below is what would catch it
     if it stopped crossing. Trading a guaranteed crossing for a shorter run
     would put the test's subject at risk to save wall-clock, which is the wrong
-    trade — and the vacuity guard failing loudly is not a reason to walk toward
+    trade - and the vacuity guard failing loudly is not a reason to walk toward
     it deliberately.
 
     7200 s and not 3600, because the arms were then run to completion and
     measured instead of estimated: the file passed in 6340.56 s, about 3170 s
     per arm, so 3600 left only 13% of headroom and a slightly busier machine
-    would fail again — and fail in the way that reads as a hang. An arm costs
+    would fail again - and fail in the way that reads as a hang. An arm costs
     ~8.5x its no-replay equivalent (365.39 s for the same model, prompt and
     token count), which is the price of a first RECORDING run; the replay this
     records is what makes later runs fast. The number below is meant as a bound
@@ -163,10 +163,10 @@ def test_lazy_bind_is_byte_exact_across_a_bucket_boundary() -> None:
 
         assert sha_on == sha_off, (
             f"outputs differ across a bucket boundary: lazy={sha_on[:12]} "
-            f"vs eager={sha_off[:12]} — the parked-bind path corrupted "
+            f"vs eager={sha_off[:12]} \u2014 the parked-bind path corrupted "
             f"the op-by-op fallback")
 
-        # ACTIVATION PROOF — what the boundary ACTUALLY exercises.
+        # ACTIVATION PROOF - what the boundary ACTUALLY exercises.
         #
         # First version asserted the late-bind marker here and FAILED,
         # and the failure was the finding: reading `signature()` shows it
@@ -186,7 +186,7 @@ def test_lazy_bind_is_byte_exact_across_a_bucket_boundary() -> None:
         # skip/eager transitions corrupted nothing.
         frozen = log_on.count("plan frozen")
         assert frozen >= 2, (
-            f"only {frozen} 'plan frozen' recording(s) in the run — the "
+            f"only {frozen} 'plan frozen' recording(s) in the run \u2014 the "
             f"generation did not cross a bucket boundary, so the "
             f"skip->eager->re-record->skip cycle was never exercised; "
             f"lengthen the prompt or the generation")

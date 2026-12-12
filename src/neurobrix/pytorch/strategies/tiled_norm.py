@@ -11,8 +11,8 @@ from typing import Any, Tuple
 
 
 def norm_statistics(x: Any, group: int, eps: float) -> Tuple[Any, Any]:
-    """(mean, rstd), each [N, G] fp32, of `x` [N, C, ...] over each group's channels and every other position — what
-    `aten::native_group_norm` computes — taken one sample at a time so no fp32 copy of the whole input is held."""
+    """(mean, rstd), each [N, G] fp32, of `x` [N, C, ...] over each group's channels and every other position - what
+    `aten::native_group_norm` computes - taken one sample at a time so no fp32 copy of the whole input is held."""
     if hasattr(x, "to_cuda") and hasattr(x, "_device"):
         raise RuntimeError("ZERO FALLBACK: tiled group norm: the Triton branch's strategies are neurobrix.triton.strategies")
     import torch

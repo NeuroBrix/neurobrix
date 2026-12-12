@@ -1,8 +1,8 @@
 """Two prices nobody held (the Dell's reading, 2026-11-10 17:06, Qwen3-Coder-30B-A3B served on two V100-32GB: 3 562 MB
-of "activations" for a head whose weight is 593 MB — more than one resident expert block):
+of "activations" for a head whose weight is 593 MB - more than one resident expert block):
 
 1. the head's `aten::t` of its weight was priced as a weight-sized tensor on the compiled engine, kept "by measurement
-   owed" for the dtype engine's fp32 copy — but the flow runs the TEXT generation head with AMP off, where nothing is
+   owed" for the dtype engine's fp32 copy - but the flow runs the TEXT generation head with AMP off, where nothing is
    copied: the view is free there as on the Triton engines (`FlowBindings.head_runs_without_amp`);
 2. the daemon planned every served family at `batch_size=2`, `dtype="float16"`, literals from its first commit, so a
    served LLM's head was scaled x2 for a batch nobody sends. It plans by `run`'s rule (`request_batch_and_dtype`).
@@ -101,7 +101,7 @@ def _head_graph():
 
 def test_a_head_run_with_amp_off_copies_no_operand_to_fp32(tmp_path):
     """On fp16 hardware an uncontracted mm runs under the fp32 wrapper, which copies its weight to fp32 while it runs
-    — priced, rightly, for a component with AMP on. The flow's text head has AMP off: no wrapper, no copy (Qwen3-Coder:
+    - priced, rightly, for a component with AMP on. The flow's text head has AMP off: no wrapper, no copy (Qwen3-Coder:
     1 187 MB planned for a copy no run makes, 2026-11-10)."""
     from neurobrix.pytorch.prism.runtime_widths import conservative_contract, plan_time_contract, runtime_widths
     fb = _bindings(tmp_path, {"type": "autoregressive_text", "lm_component": "language_model",

@@ -1,5 +1,5 @@
 """
-TritonCFGEngine — Classifier-Free Guidance for triton mode.
+TritonCFGEngine - Classifier-Free Guidance for triton mode.
 
 Ported from pytorch/core/cfg/engine.py. Complete separation:
 native mode uses torch tensors, triton mode uses NBXTensor throughout.
@@ -34,12 +34,12 @@ _log = logging.getLogger(__name__)
 def _resolve_optional_port(variable_resolver: Any, port: str) -> Any:
     """Resolve a connection source port that may legitimately be absent.
 
-    R30 mirror of pytorch/core/cfg/engine._resolve_optional_port (own copy — the
+    R30 mirror of pytorch/core/cfg/engine._resolve_optional_port (own copy - the
     two engines never share compute-path helpers). Returns the resolved
     value, or None when the resolver reports the port as not found
-    (KeyError — the documented VariableResolver.get absence signal). Any
+    (KeyError - the documented VariableResolver.get absence signal). Any
     OTHER failure propagates (ZERO FALLBACK, engine audit #2 2026-07-05
-    — the former blanket `except: continue` could silently skip batching
+    - the former blanket `except: continue` could silently skip batching
     a port the denoiser consumes, feeding batch-1 conditioning to a
     batch-2 forward).
     """
@@ -54,7 +54,7 @@ if TYPE_CHECKING:
 
 class TritonCFGEngine(CFGSteps):
     """
-    Unified Classifier-Free Guidance engine — triton mode.
+    Unified Classifier-Free Guidance engine - triton mode.
 
     Handles:
     - Detection: guidance_scale vs threshold from config cascade
@@ -116,14 +116,14 @@ class TritonCFGEngine(CFGSteps):
 
         do_cfg = guidance_scale > cfg_threshold
 
-        # Detect guidance-embedding models (Flux-style) — `guidance_embedding_component`
+        # Detect guidance-embedding models (Flux-style) - `guidance_embedding_component`
         if do_cfg:
             components_data = ctx.pkg.topology.get("components", {})
             _g = guidance_embedding_component(ctx.pkg.topology)
             for comp_name in ([_g] if _g else []):
                 comp_inputs = components_data.get(comp_name, {}).get("interface", {}).get("inputs", [])
                 if "guidance" in comp_inputs:
-                    # Model uses guidance embedding — inject as NBXTensor, skip batch-2 CFG
+                    # Model uses guidance embedding - inject as NBXTensor, skip batch-2 CFG
                     guidance_arr = np.array([guidance_scale], dtype=np.float32)
                     guidance_tensor = Tensor.from_numpy(guidance_arr)
                     ctx.variable_resolver.set(
@@ -161,8 +161,8 @@ class TritonCFGEngine(CFGSteps):
         guidance_scale: float,
         encoder_dtype: Any,
     ) -> Dict[str, Tensor]:
-        """Execute component with CFG: the [uncond, cond] batch, in one pass or — when the plan
-        splits this component's guidance (`ExecutionPlan.cfg_split_components`) — one pass per
+        """Execute component with CFG: the [uncond, cond] batch, in one pass or - when the plan
+        splits this component's guidance (`ExecutionPlan.cfg_split_components`) - one pass per
         branch. R30 mirror of pytorch/core/cfg/engine.py."""
         # Convert torch.Tensor → NBXTensor at boundary
         current_state = _torch_interop.torch_to_nbx(current_state)
@@ -180,8 +180,8 @@ class TritonCFGEngine(CFGSteps):
                        read: list):
         """The loop component's pass over the guidance batch [uncond, cond] staged in the resolver (`batched`: the
         inputs set from it; `resolved`, `read`: the inputs the resolver holds, read as staged), its primary output for
-        both branches: in one pass, or — when the plan splits this component's guidance (`ExecutionPlan.
-        cfg_split_components`) — one pass per branch, joined where the single pass would have produced them. A re-plan
+        both branches: in one pass, or - when the plan splits this component's guidance (`ExecutionPlan.
+        cfg_split_components`) - one pass per branch, joined where the single pass would have produced them. A re-plan
         after a device out-of-memory in the single pass that splits this component's guidance stages the call again
         branch by branch (`replan.Restaged`): the batch the adopted plan does not price is never run again. R30 mirror
         of pytorch/core/cfg/engine.py."""
@@ -235,7 +235,7 @@ class TritonCFGEngine(CFGSteps):
         if neg_hidden is None:
             raise RuntimeError(
                 "ZERO FALLBACK: CFG enabled but negative embeddings not found.\n"
-                f"Expected '{negative_key}' — ensure pre_loop ran with CFG negative encoding."
+                f"Expected '{negative_key}' \u2014 ensure pre_loop ran with CFG negative encoding."
             )
 
         state_key = self._ctx.pkg.topology.get("flow", {}).get("loop", {}).get("state_variable")
@@ -261,7 +261,7 @@ class TritonCFGEngine(CFGSteps):
         orig_state = current_state
         orig_timestep = _torch_interop.torch_to_nbx(self._ctx.variable_resolver.loop_state.get(self._ctx.loop_id))
 
-        # Batch inputs: [uncond, cond] — align dtypes before cat
+        # Batch inputs: [uncond, cond] - align dtypes before cat
         if hasattr(neg_hidden, 'dtype') and hasattr(pos_hidden, 'dtype') and neg_hidden.dtype != pos_hidden.dtype:
             neg_hidden = neg_hidden.to(pos_hidden.dtype)
         batched_hidden = nt.cat([neg_hidden, pos_hidden], dim=0)
@@ -289,7 +289,7 @@ class TritonCFGEngine(CFGSteps):
             if batched_state.nbx_dtype != encoder_dtype:
                 batched_state = batched_state.to(encoder_dtype)
         else:
-            # encoder_dtype may be a torch dtype or string — convert via parse
+            # encoder_dtype may be a torch dtype or string - convert via parse
             encoder_dtype_str = str(encoder_dtype).replace("torch.", "")
             target_dt = parse_dtype(encoder_dtype_str)
             if batched_state.nbx_dtype != target_dt:
@@ -419,7 +419,7 @@ class TritonCFGEngine(CFGSteps):
         # the batched `_execute_component` call above, and that raw
         # batched tensor will be what any downstream connection
         # (typically `transformer.output_0 -> vae.z` in diffusion
-        # topologies) resolves to — propagating the CFG batch all the
+        # topologies) resolves to - propagating the CFG batch all the
         # way to the VAE decoder and yielding `(2*B, C, H, W)` images
         # (Sana: incoherent; PixArt-Alpha/Sigma: silently doubled,
         # saved by uncond/cond convergence at low timesteps but still
@@ -498,7 +498,7 @@ def _synthesize_position_ids(ctx: 'FlowContext', comp_inputs: list, comp_shapes:
     if "txt_ids" in comp_inputs and "txt_ids" in comp_shapes:
         shape = comp_shapes["txt_ids"]
         # The text ids follow the WIDTH the container declares (R30 mirror of pytorch/core/cfg/engine.py
-        # `_synthesize_position_ids`): three axes (t, h, w) — FLUX.1 / Flex.1 — are zeros for
+        # `_synthesize_position_ids`): three axes (t, h, w) - FLUX.1 / Flex.1 - are zeros for
         # every text token (diffusers pipeline_flux.py: `text_ids = torch.zeros(L, 3)`); a fourth
         # axis is the text sequence coordinate L (pipeline_flux2_klein.py `_prepare_text_ids`),
         # written into that last channel. Measured 2026-10-12 on Flex.1-alpha (see the core engine).
@@ -521,7 +521,7 @@ def _synthesize_position_ids(ctx: 'FlowContext', comp_inputs: list, comp_shapes:
 
         # The grid IS the request's patch grid (2026-09-25): the FLUX packing turns the
         # latent [B, C, H, W] into [B, (H/2)*(W/2), C*4], so the ids are (H/2) rows by
-        # (W/2) columns — never a square rebuilt from the token count: at 512x1536 the
+        # (W/2) columns - never a square rebuilt from the token count: at 512x1536 the
         # old int(sqrt(3072)) = 55 gave 3025 ids against 3072 tokens (Flex.1-alpha, the
         # RoPE multiply: `Cannot broadcast (1, 24, 3584, 128) and (1, 1, 3537, 128)`),
         # and a square request hid it. A request that names no latent size is refused.

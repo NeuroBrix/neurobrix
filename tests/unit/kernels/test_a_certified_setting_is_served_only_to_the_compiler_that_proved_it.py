@@ -160,7 +160,7 @@ def test_every_entry_on_disk_is_served_under_each_pinned_generator():
                 for gen in pinned:
                     if C.entry_for_generator(v, gen) is None:
                         unserved[gen].append(f"{f.name} {k}")
-    assert primary, "no NVIDIA certified entries found — this cell would pass vacuously"
+    assert primary, "no NVIDIA certified entries found \u2014 this cell would pass vacuously"
     assert set(primary) <= pinned, f"primary proofs name a generator the engine does not ship: {dict(primary)}"
     for gen, keys in sorted(unserved.items()):
         assert not keys, (f"{len(keys)} NVIDIA entries not served under {gen} (primary proofs: {dict(primary)}):\n"
@@ -189,7 +189,7 @@ def test_lookup_itself_refuses_the_mismatched_entry(monkeypatch, caplog, tmp_pat
     # 2026-09-19 kernels gate on card 3 was queued with NBX_AUTOTUNE_ANY_GENERATOR=1
     # (so a 3.6.0 directory would serve under 3.8.0 and the gate would measure
     # correctness rather than coverage), and arm (b) below then read "served" and
-    # went red — a test that reads the process environment answers for the shell,
+    # went red - a test that reads the process environment answers for the shell,
     # not for the code. The opening is closed here whatever the shell did.
     monkeypatch.delenv("NBX_AUTOTUNE_ANY_GENERATOR", raising=False)
     caplog.set_level(logging.WARNING)
@@ -201,7 +201,7 @@ def test_lookup_itself_refuses_the_mismatched_entry(monkeypatch, caplog, tmp_pat
     def _entries(version):
         return {C.key_repr(key): _entry(version)}
 
-    # (a) the matching generator is served — each arm validates its own entries: a fresh process's memo and a compiled
+    # (a) the matching generator is served - each arm validates its own entries: a fresh process's memo and a compiled
     # index of its own (`ops.certified_index`, beside a replay cache of the arm's), as a launch on a changed file would
     C.reset()
     monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path / "a"))

@@ -1,5 +1,5 @@
 """The hardware profile carries what each engine's device work adds, MEASURED on the machine per engine,
-and a plan's host estimate adds it to the planning process's own resident memory — or says it is
+and a plan's host estimate adds it to the planning process's own resident memory - or says it is
 unmeasured, never a number nobody measured.
 
 The base is not a constant of the code (the owner's rule, 2026-09-27 14:27: everything data-driven,

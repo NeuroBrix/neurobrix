@@ -1,4 +1,4 @@
-"""Triton Sequential Dispatcher — zero torch, op-by-op execution.
+"""Triton Sequential Dispatcher - zero torch, op-by-op execution.
 
 Ported from pytorch/core/runtime/graph/sequential_dispatcher.py.
 Resolves graph.json args dynamically and dispatches to Triton kernels.
@@ -26,7 +26,7 @@ class TritonSequentialDispatcher:
 
     Resolves graph.json arg dicts at runtime (no pre-compilation).
     Applies AMP rules via TritonDtypeEngine (same as compiled mode).
-    Simpler than TritonSequence — easier to debug individual ops.
+    Simpler than TritonSequence - easier to debug individual ops.
     """
 
     def __init__(self, device_idx: int = 0, compute_dtype: DType = DType.float16,
@@ -36,11 +36,11 @@ class TritonSequentialDispatcher:
         self.compute_dtype = compute_dtype
         self.activations_fp16_safe = activations_fp16_safe
         # graph_dtype: the component's built `torch_dtype` (the AMP_FP32 cast-back rule
-        # reads it under bf16 compute) — the caller hands the DAG's own.
+        # reads it under bf16 compute) - the caller hands the DAG's own.
         self._dtype_engine = TritonDtypeEngine(
             compute_dtype, has_native_bf16=_has_bf16(), graph_dtype=graph_dtype, stores_fp64=stores_fp64)
         if precision_contract is not None:
-            # (safe, fp32_op_uids, narrow_op_uids) — the same islands the
+            # (safe, fp32_op_uids, narrow_op_uids) - the same islands the
             # compiled and Triton-compiled engines honour (R30).
             self._dtype_engine.set_precision_contract(*precision_contract)
         self._op_cache: Dict[str, Any] = {}
@@ -49,7 +49,7 @@ class TritonSequentialDispatcher:
     # The wrappers' per-component context (`kernels.wrappers`: the compute dtype `conv2d_wrapper` sizes its output
     # from, the activations-fp16-safe flag the cast-back wrap reads) is process-wide state. `TritonSequence.run`
     # sets it at entry and restores it at exit; this dispatcher does the same, as a context manager held by the
-    # executor for the run — never in its constructor. A dispatcher that set it at construction left every later
+    # executor for the run - never in its constructor. A dispatcher that set it at construction left every later
     # fp32 convolution of the process under an fp16 compute dtype (2026-10-18: 27 conv kernels red in the unit
     # suite, each green alone; the leak was a test that merely constructed one).
     def __enter__(self):
@@ -102,7 +102,7 @@ class TritonSequentialDispatcher:
 
         if _symexpr.is_symbolic(attr):
             # A symbol or an expression (a linspace bound passed by keyword): evaluated, never
-            # dropped — an unknown dict used to resolve to its absent "value" and vanish.
+            # dropped - an unknown dict used to resolve to its absent "value" and vanish.
             if self.symbol_resolver is None:
                 raise RuntimeError(
                     f"ZERO FALLBACK: symbolic attribute of type {attr.get('type')!r} met with no "
@@ -122,7 +122,7 @@ class TritonSequentialDispatcher:
                         return DType.float16
                     if parsed == DType.float16 and self.compute_dtype == DType.bfloat16:
                         return DType.bfloat16
-                    # fp64/complex128 as the branch holds them — R30 mirror of the compiled
+                    # fp64/complex128 as the branch holds them - R30 mirror of the compiled
                     # hot loop (TritonSequence._parse_dtype) and of the constant loader, which
                     # hold a stored complex128 table the same way; a graph `_to_copy` to
                     # complex128 over a narrowed table would reinterpret the interleaved fp32
@@ -195,12 +195,12 @@ class TritonSequentialDispatcher:
                   op_record: Optional[Dict[str, Any]] = None) -> Any:
         """Dispatch a single op to Triton kernel (`op_uid` keys the precision
         contract's per-op islands; `op_record` is the op's graph entry, read
-        for the built `output_dtypes` — see TritonDtypeEngine.wrap_op)."""
+        for the built `output_dtypes` - see TritonDtypeEngine.wrap_op)."""
         clean = op_type.replace("aten::", "").replace("custom::", "")
         base = clean.split(".")[0]
 
-        # Custom ops — apply AMP wrapping.
-        # MUST forward graph attribute kwargs (epsilon) — the rms_norm
+        # Custom ops - apply AMP wrapping.
+        # MUST forward graph attribute kwargs (epsilon) - the rms_norm
         # wrapper defaults to eps=1e-6, but the model's real rms_norm_eps
         # (e.g. 1e-5 for Llama/TinyLlama) lives in the op's `kwargs`
         # (graph custom::rms_norm attributes: {"epsilon": 1e-05}). Dropping
@@ -244,7 +244,7 @@ class TritonSequentialDispatcher:
             inputs = value
 
         # Lookup kernel and wrap with AMP rules (alias-canonical: the AMP
-        # sets key on canonical names — aten::multiply must behave as mul).
+        # sets key on canonical names - aten::multiply must behave as mul).
         from neurobrix.kernels.classification import canonical_aten
         from neurobrix.triton.kernels.classification import kernel_for
         base = canonical_aten(base)
@@ -285,14 +285,14 @@ class TritonSequentialDispatcher:
 
     def _dispatch_sdpa(self, base: str, inputs: List[Any],
                        attributes: Dict[str, Any]) -> Any:
-        """Handle SDPA variants — route to our unified wrapper.
+        """Handle SDPA variants - route to our unified wrapper.
 
         SDPA's `attn_mask` / `dropout_p` / `is_causal` / `scale` may arrive
         EITHER positionally OR as graph kwargs. Whisper-style encoders carry
         `scale=1.0` and `is_causal=False` as kwargs with only q/k/v positional
         (the encoder pre-scales Q so SDPA scale must be 1.0, not the wrapper's
-        1/sqrt(head_dim) default). Reading these positionally only — as this
-        path used to — silently fell back to the wrapper defaults: e.g.
+        1/sqrt(head_dim) default). Reading these positionally only - as this
+        path used to - silently fell back to the wrapper defaults: e.g.
         scale=1/sqrt(64)=0.125 instead of 1.0 → 8x-wrong attention → garbage
         encoder output (Voxtral audio_tower → generic "You're welcome!"
         transcription). The compiled path forwards compiled_kwargs, so seq MUST

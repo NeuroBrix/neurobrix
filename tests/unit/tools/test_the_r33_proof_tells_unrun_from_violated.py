@@ -2,8 +2,8 @@
 "my detector is dead" as three different things.
 
 It did not, and the cost was a standing false alarm: on 2026-09-17 the table
-printed `*** R33 VIOLATION ***` on BOTH stacks — the candidate one and the old
-one, one variable apart — while torch appeared in NO owned step on either. The
+printed `*** R33 VIOLATION ***` on BOTH stacks - the candidate one and the old
+one, one variable apart - while torch appeared in NO owned step on either. The
 verdict was computed as `all(not torch and not error)`, so the two Metal rows,
 which error on every CUDA box because the box has no Metal device, read as
 sightings of torch. Every CUDA run of this tool since the Metal rows landed had
@@ -15,7 +15,7 @@ C++ binder imports torch. Upstream made the CUDA driver probe native in 3.7
 printing verdicts with no ability to detect torch at all.
 
 So the fix cannot simply be "an error is benign": that would make a step which
-quietly stops being measured read exactly like a step that passed — the
+quietly stops being measured read exactly like a step that passed - the
 `instrumentation that lies by construction` family, where silence and success
 are indistinguishable. A case declares the platform it needs; an unrun case is
 excused ONLY there, and is a broken harness anywhere else.
@@ -80,7 +80,7 @@ def test_a_silent_detector_control_makes_the_table_unproven_not_green():
     assert "UNPROVEN" in text
     assert "TORCH-FREE" not in text
     assert code == 1
-    assert "NO — this table proves nothing" in text
+    assert "NO \u2014 this table proves nothing" in text
 
 
 def test_a_torch_sighting_outranks_an_unrun_step():

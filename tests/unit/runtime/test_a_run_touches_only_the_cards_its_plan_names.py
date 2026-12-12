@@ -1,9 +1,9 @@
-"""A run synchronizes, and reads the runtime's growth on, the devices its plan and profile name — never "the current
+"""A run synchronizes, and reads the runtime's growth on, the devices its plan and profile name - never "the current
 device" (card 0 in a fresh process) nor every visible card: each of those created a context on a card the plan did not
 name (the rack, 2026-11-10: 306 MB on card 0 for a compiled run on card 2; on all four cards under the Triton engine).
 
 What these tests would do if the code were wrong: a device the plan does not name is synchronized, or the growth
-baseline reads every visible card — RED."""
+baseline reads every visible card - RED."""
 from types import SimpleNamespace as NS
 
 import pytest

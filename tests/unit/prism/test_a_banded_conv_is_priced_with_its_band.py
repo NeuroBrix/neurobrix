@@ -5,7 +5,7 @@ engines). Prism prices it (`tiling_sizes.tiled_conv2d_band_bytes`): in the activ
 so a piece is cut before a banded conv its live set cannot hold beside the band.
 
 HAT-L x4 at 2048 px, compiled, 16 GB (2026-10-22): piece 1 ended AT aten.convolution::1 with 12.7 GB live, and the
-run asked the band's 482 MiB output beside its 1 446 MiB input buffer — out of memory; priced, the piece ends before it
+run asked the band's 482 MiB output beside its 1 446 MiB input buffer - out of memory; priced, the piece ends before it
 and the values between pieces wait on the host.
 
 Injections (seen red): the band term dropped from the walk -> red; `op_extra` ignored by the op curve -> red."""
@@ -20,7 +20,7 @@ MiB = 2 ** 20
 
 def test_the_band_is_what_the_hat_l_run_asked():
     """[1, 180, 2048, 2048] through a 3x3, padding 1, in 2 bands at fp32: the first band reads 1 026 rows plus one
-    edge row, padded to 2 050 columns — the 1 446 MiB buffer the live dump showed — and writes 1 024 output rows of 60
+    edge row, padded to 2 050 columns - the 1 446 MiB buffer the live dump showed - and writes 1 024 output rows of 60
     channels, 480 MiB (the allocator was asked 482 MiB: it rounds a request up to its block)."""
     b = TS.tiled_conv2d_band_bytes([1, 180, 2048, 2048], [60, 180, 3, 3], [1, 1], [1, 1], [1, 1], 2, 4, 4)
     band_in = 180 * 1027 * 2050 * 4

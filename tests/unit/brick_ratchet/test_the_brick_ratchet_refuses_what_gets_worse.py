@@ -3,25 +3,25 @@ name, a lot that makes the code more tangled, and holds the repository to its co
 
 What this file does if the tool is wrong:
 1. counting: a docstring, a comment or a blank line counted as code, an `elif` chain or a `with` counted as depth, a
-   kernel's body held to the length limit — red;
+   kernel's body held to the length limit - red;
 2. on a small package written in a temporary directory, each of these must be refused by name and is injected one at
    a time: a new function over the length limit, one over the depth limit, a listed offender that grew, a private
    name taken from another module, an import against the declared direction, more `x._name` reaches, a new long
    module, a module without a docstring, one more tensor mechanism in a file of the engine (the owner's rule of
    2026-11-12: tensor mechanics live in nbxtensor) and a first one in a clean file; and a listed offender that no
-   longer offends must ask for `--update` — a tool that lets any of them through is red;
+   longer offends must ask for `--update` - a tool that lets any of them through is red;
    the tensor-mechanism count itself: one hit per pattern kind, none for a comment, a string, or a call of torch (the
-   PyTorch engine's own library) — red otherwise;
+   PyTorch engine's own library) - red otherwise;
 3. the repository itself: anything worse than `tools/brick_ratchet.baseline.json`, or a baseline entry already
-   resolved, is red — this is the ratchet a lot meets before it lands; and a package's measured 95th percentile above
-   its limit, or a limit raised above its ceiling (`CEILING`), is red — a new function over the limit or a rising
+   resolved, is red - this is the ratchet a lot meets before it lands; and a package's measured 95th percentile above
+   its limit, or a limit raised above its ceiling (`CEILING`), is red - a new function over the limit or a rising
    percentile; a falling one forces no chase, and the functions already over the limit are held by their entries.
 4. a package's `sep_c_copy` section (the branch copies' findings the separation leaves for its cleanup): an entry there
    not accepted like a baseline entry, a section `--update` drops or lets grow, or an entry it keeps after it no
-   longer offends — red;
+   longer offends - red;
 5. a door read of a library in common code (`x = branch_door.library("m")`) not bound like the import it replaces
-   (its hits lost) — red; a door-binding line counted in a function's or a module's length (the import it replaces,
-   moved from the module's top), or a line holding another statement besides a binding left uncounted — red.
+   (its hits lost) - red; a door-binding line counted in a function's or a module's length (the import it replaces,
+   moved from the module's top), or a line holding another statement besides a binding left uncounted - red.
 
 No card. Run: python -m pytest tests/unit/brick_ratchet
 """
@@ -122,13 +122,13 @@ def test_a_listed_offender_that_grows_is_refused_and_one_that_shrinks_asks_for_u
 
 def test_a_private_name_taken_from_another_module_is_refused(tmp_path):
     out = _refusals(tmp_path, {"pkg/core/b.py": CLEAN["pkg/core/b.py"] + "\nfrom .a import _HIDDEN\n"})
-    assert out == ["pkg private: pkg/core/b.py <- pkg.core.a._HIDDEN — a private name taken from another module"], out
+    assert out == ["pkg private: pkg/core/b.py <- pkg.core.a._HIDDEN \u2014 a private name taken from another module"], out
 
 
 def test_an_import_against_the_direction_is_refused_relative_or_absolute(tmp_path):
     for line in ("from pkg.door import open_", "from ..door import open_", "import pkg.door"):
         out = _refusals(tmp_path, {"pkg/core/b.py": CLEAN["pkg/core/b.py"] + "\n" + line + "\n"})
-        assert out == ["pkg direction: pkg/core/b.py -> pkg.door — an import against the declared direction"], (line, out)
+        assert out == ["pkg direction: pkg/core/b.py -> pkg.door \u2014 an import against the declared direction"], (line, out)
     assert _refusals(tmp_path, {"pkg/door.py": CLEAN["pkg/door.py"] + "\nfrom pkg.core.a import small\n"}) == []
 
 
@@ -144,7 +144,7 @@ def test_a_new_long_module_and_a_mute_module_are_refused(tmp_path):
     out = _refusals(tmp_path, {"pkg/core/c.py": long})
     assert len(out) == 1 and "pkg/core/c.py is new and over the limit (31 code lines)" in out[0], out
     out = _refusals(tmp_path, {"pkg/core/d.py": "X = 1\n"})
-    assert out == ["pkg mute: pkg/core/d.py — a module that states no responsibility (no docstring)"], out
+    assert out == ["pkg mute: pkg/core/d.py \u2014 a module that states no responsibility (no docstring)"], out
 
 
 def _hits(source):
@@ -265,7 +265,7 @@ def test_a_justified_entry_without_its_reason_is_refused(tmp_path):
 
 def test_an_import_of_a_name_out_of_a_forbidden_package_is_against_direction(tmp_path):
     out = _refusals(tmp_path, {"pkg/core/b.py": CLEAN["pkg/core/b.py"] + "\nfrom nbxtensor.backend import launcher\n"})
-    assert out == ["pkg direction: pkg/core/b.py -> nbxtensor.backend.launcher — an import against the declared "
+    assert out == ["pkg direction: pkg/core/b.py -> nbxtensor.backend.launcher \u2014 an import against the declared "
                    "direction"], out
 
 
@@ -404,7 +404,7 @@ def test_a_sep_c_copy_entry_is_accepted_like_a_baseline_entry(tmp_path):
     baseline, found = _copy_section(tmp_path)
     assert B.check(found, baseline) == []
     del baseline["pkg"][B.SEP_C_COPY]["direction"]
-    assert B.check(found, baseline) == ["pkg direction: pkg/core/b.py -> pkg.door — an import against the declared direction"]
+    assert B.check(found, baseline) == ["pkg direction: pkg/core/b.py -> pkg.door \u2014 an import against the declared direction"]
 
 
 def test_update_keeps_the_sep_c_copy_section_apart(tmp_path):

@@ -7,10 +7,10 @@ A setting is proven for ONE code generator; raising Triton re-proves the directo
 takes a night across four cards, and nothing said how far it had got or whether it had finished:
 
 * `autotune check` is the directory GATE. It reads every file and refuses one whose entries do
-  not satisfy their own format — and it passes a 3.6.0 proof and a 3.8.0 proof alike, because
+  not satisfy their own format - and it passes a 3.6.0 proof and a 3.8.0 proof alike, because
   that is not the question it asks. Measured 2026-09-16 on a directory 62 % re-proven: 12 files,
   9 866 shapes, **0 refused**.
-* `autotune status` DOES report "proven under", and it is the right instrument — but it resolves
+* `autotune status` DOES report "proven under", and it is the right instrument - but it resolves
   the hardware profile first, so it answers nothing on a machine with no GPU visible, and on a
   busy rig asking it means putting a CUDA context beside a measurement in flight.
 
@@ -31,7 +31,7 @@ from pathlib import Path
 def class_proofs(head: dict) -> list:
     """Every proof of ONE memory class: its head's `proof` and `also_proven` (the same configuration proven under
     other generators) and each alternate's (another configuration, proven under a generator the head's failed
-    under) — `nbxtensor.ops.autotune_certified`'s schema, read here from the JSON alone."""
+    under) - `nbxtensor.ops.autotune_certified`'s schema, read here from the JSON alone."""
     out = []
     for cert in [head] + [a for a in (head.get("alternates") or []) if isinstance(a, dict)]:
         out += [cert.get("proof")] + list(cert.get("also_proven") or [])
@@ -46,7 +46,7 @@ def class_heads(entry: dict) -> list:
 
 
 def generators_of(entry: dict) -> set:
-    """Every code generator this entry's proofs name — its own and its class variants', every proof of each.
+    """Every code generator this entry's proofs name - its own and its class variants', every proof of each.
 
     A variant is a proof for another memory class, carried in the same entry, and it is proven
     separately: an entry whose primary is re-proven and whose 32 GB variant is not is PARTLY
@@ -107,7 +107,7 @@ def coverage(directory: Path, under: str) -> dict:
             elif classes_done == classes_named:
                 per["done"] += 1                            # every class holds a proof under the target
             elif classes_done:
-                # Some proof of this entry is at the target and some is not — its primary is
+                # Some proof of this entry is at the target and some is not - its primary is
                 # re-proven and a memory-class variant is not, or the reverse. Counting it as
                 # done would hide half the work, and counting it as behind would hide the half
                 # that is finished, so it has its own name.
@@ -151,7 +151,7 @@ def main() -> int:
     print(f"\nfully re-proven under {a.under}: {t['done']}/{t['entries']} = {t['percent_done']} %"
           + (f"   (+{t['partly']} partly: one class re-proven, the other not)" if t["partly"] else ""))
     print(f"generators seen: {', '.join(f'{k} ({v})' for k, v in rec['generators_seen'].items())}")
-    print("\nby memory class of the proofs — a proof serves both classes of the die, but each class's")
+    print("\nby memory class of the proofs \u2014 a proof serves both classes of the die, but each class's")
     print("proofs are re-proven on that class; an entry reads fully done only once EVERY class it")
     print("carries is at the target, which for a two-tree pass means after the merge:")
     for k, v in rec["by_memory_class"].items():

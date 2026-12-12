@@ -6,9 +6,9 @@ invariant signal onto the noise latents BEFORE the transformer: the denoiser's
 the VAE-encoded first frame plus a deterministic frame mask.
 
 Wan-I2V is the motivating case: hidden_states = cat([noise(16), mask(4),
-vae_encoded_image(16)]) = 36ch. Unlike CogVideoX — whose transformer.forward
+vae_encoded_image(16)]) = 36ch. Unlike CogVideoX - whose transformer.forward
 concatenates a separate `image_latents` input internally, so the runtime only
-feeds it via a connection — the Wan transformer takes the pre-concatenated
+feeds it via a connection - the Wan transformer takes the pre-concatenated
 tensor, so the runtime builds the condition channels here. Allegro-TI2V
 (`layout: state_video_mask`) is the third style: hidden_states =
 cat([latents(4), masked_video(4), folded_pixel_mask(4)]) = 12ch, with the

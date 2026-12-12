@@ -1,4 +1,4 @@
-# S3 upscaler sub-segment — CLOSED (campaign 2026-08-30, locked protocol)
+# S3 upscaler sub-segment - CLOSED (campaign 2026-08-30, locked protocol)
 
 The whole-family table, same-campaign, that the tonal defect had been
 blocking since 2026-08-27. Six rows x three arms, 18/18 cells, one
@@ -13,7 +13,7 @@ campaign window.
   pinned config. Vendor stacks per rows.yml (pinned venvs).
 * Every container is TODAY's artifact: swin2sr-x4 corrected+republished
   (2026-08-28), swinir x2/x4 + hat-l + realesrgan rebuilt/replaced
-  (2026-08-29) — no pre-fix cell patched into this table.
+  (2026-08-29) - no pre-fix cell patched into this table.
 
 ## Results (wall seconds, mean over n=5, stdev)
 
@@ -30,17 +30,17 @@ campaign window.
 
 * **compiled (pytorch) is at or near vendor parity across the Swin
   family**: +0.7% on swinir-x4, +10% on hat-l and realworld, +21% on
-  swin2sr-x4 — and swinir-x2 BEATS its vendor stack by 17% (the
+  swin2sr-x4 - and swinir-x2 BEATS its vendor stack by 17% (the
   official SwinIR repo runs fp32 single-image with no graph fusion).
   realesrgan's 2.09x is the outlier: a 0.43 s CNN where fixed per-run
   overhead (container load path, output save) dominates compute.
 * **triton carries the known Volta structural gap** (3.4-8.4x vendor):
   sm_70 Triton cannot lower fp16 matmul to HMMA the way cuBLAS does
   (Phase 1.5 measurement: ~12% cuBLAS ceiling WITH autotune). The
-  unfavourable number is recorded, per the reference-dimension rule —
+  unfavourable number is recorded, per the reference-dimension rule -
   it is the honest current triton price on this hardware, not a defect
   of these rows.
-* Dispersion <= 0.16 s worst cell (triton swin2sr); most cells < 0.01 —
+* Dispersion <= 0.16 s worst cell (triton swin2sr); most cells < 0.01 -
   the locked protocol held.
 
 ## Correctness backing this table
@@ -53,7 +53,7 @@ cells on both engines. Vendor tone arms banked and mutation-proved for
 every published artifact. Full trail:
 `models/_agents/archives/dell/validation_outputs_pre_2026_09_01/upscaler_floordiv_republish_2026_08_29/VERDICT.md`.
 
-## Companion — Sana-4Kpx 4-mode matrix CLOSED (same night)
+## Companion - Sana-4Kpx 4-mode matrix CLOSED (same night)
 
 Phase 2 of the same night run, GPU 3 pinned (sanctioned reproducer
 config): `--sequential` and `--triton-sequential` at 4096^2, seed 42,
@@ -61,13 +61,13 @@ both rc=0, both PNGs 4096x4096 coherent and visually identical to each
 other (R29 eyeballed). With compiled (36.6 s) and triton (453.9 s)
 closed 2026-07-11, all four modes now render 4K factually. The night
 timings (~102 s sequential, ~5 min triton-sequential) are UNLOCKED
-correction runs, not perf cells — canonical perf numbers stay with the
+correction runs, not perf cells - canonical perf numbers stay with the
 locked protocol.
 
 
 ---
 
-# S3 IMAGE segment — completion cells (same night, 2026-08-30 00:15-00:25 UTC)
+# S3 IMAGE segment - completion cells (same night, 2026-08-30 00:15-00:25 UTC)
 
 The named remainder, measured. Locked 1290, GPU 2, n=5, same protocol.
 
@@ -80,17 +80,17 @@ The named remainder, measured. Locked 1290, GPU 2, n=5, same protocol.
 * **flex diffusers arm**: the 08-27 JSON was EMPTY (pre-protobuf-fix
   failure recorded as a cell). Measured now with the sourced Flux/V100
   recipe completed: fp32 text encoders + embeds handed to the fp16
-  transformer at fp16 (the missing second half — fp32 embeds built
+  transformer at fp16 (the missing second half - fp32 embeds built
   fp32 latents and crashed x_embedder). 72.8 s with vendor
   cpu-offload, the honest V100 number for a 26 GB-fp16 model.
-* **pixart x2**: first measurement (rows created this night — they had
+* **pixart x2**: first measurement (rows created this night - they had
   never existed; the "disk arbitrage" blocker resolved by the NAS
   re-download after the vendor snapshots were found MISSING). nbx
   pytorch carries 1.40x/1.58x vendor; triton carries the Volta
   structural gap (8.0x/9.2x), recorded per the reference-dimension
   rule.
 
-## S3 image segment — remaining list after this night
+## S3 image segment - remaining list after this night
 
 1. NOTHING measured remains. Every row of the segment has its three
    arms with n=5, lock, and window recorded.

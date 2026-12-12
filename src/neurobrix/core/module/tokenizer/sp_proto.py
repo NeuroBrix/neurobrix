@@ -379,8 +379,8 @@ class PySentencePiece:
                 elif ptype == _TYPE_USER_DEFINED:
                     # USER_DEFINED pieces are matched atomically from raw text
                     # by SentencePiece's PrefixMatcher. CONTROL pieces (<s>,
-                    # </s>, <pad>) are NEVER extracted from text — they are only
-                    # inserted explicitly — so they are excluded here.
+                    # </s>, <pad>) are NEVER extracted from text - they are only
+                    # inserted explicitly - so they are excluded here.
                     self._user_defined.append(piece)
                 piece_idx += 1
             elif field_number == 2 and wire_type == 2:  # trainer_spec
@@ -646,13 +646,13 @@ class PySentencePiece:
 
         Faithful port of ``Model::PopulateNodes`` + ``Lattice::Viterbi``:
 
-        * Nodes are visited in INSERTION order — begin position ascending, and
+        * Nodes are visited in INSERTION order - begin position ascending, and
           within a begin position the trie ``commonPrefixSearch`` results in
           ascending length, then (only when no length-1 vocab piece matched at
           that begin position, ``has_single_node``) a single UNK node of length
           1 with score ``min_score - kUnkPenalty`` (``kUnkPenalty = 10.0``).
         * The Viterbi update uses a STRICT ``>`` comparison, so on a score tie
-          the FIRST-inserted predecessor wins — exactly SP's tie-break, which
+          the FIRST-inserted predecessor wins - exactly SP's tie-break, which
           differs from a per-end-position best-only DP.
 
         ``pid == None`` in the result marks an UNK node (resolved to byte
@@ -667,7 +667,7 @@ class PySentencePiece:
         strict/non-strict comparison nor ``struct`` float32 rounding reproduces
         the C++ choice). It is inert because:
 
-        1. the two segmentations carry the IDENTICAL total score — SP itself
+        1. the two segmentations carry the IDENTICAL total score - SP itself
            assigns them equal cost, so neither is "more correct";
         2. the triggering inputs are pathological repeated-glyph runs (stacked
            primes, stacked fractions) absent from real text/caption prompts;

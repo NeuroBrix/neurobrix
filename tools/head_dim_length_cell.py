@@ -5,13 +5,13 @@ exactly equal to its own head dimension.
 Why this length and no other. PyTorch's SDPA math decomposition hands the
 built graph a K in (batch, heads, head_dim, seq), and the engine has to put
 it back. Until 2026-09-07 five places decided whether to, by comparing
-shapes — `k.shape[-2] == q.shape[-1] and k.shape[-1] != q.shape[-1]` — a test
+shapes - `k.shape[-2] == q.shape[-1] and k.shape[-1] != q.shape[-1]` - a test
 that has no answer when the sequence length equals the head dimension. At
 exactly that length, and only there, every model read K transposed: the
 residual stream was wrong from block 0 and the output was wrong with no
 refusal anywhere. Measured on TinyLlama (head_dim 64): at 64 tokens the
 last-position logits gave argmax 29892 at 6.41 where float64 says 3864 at
-22.36 — |delta| 23.27 across the vocabulary — while 63 and 65 tokens were
+22.36 - |delta| 23.27 across the vocabulary - while 63 and 65 tokens were
 exact to 0.02.
 
 A length that only one arithmetic in the model can reach is not something a
@@ -21,13 +21,13 @@ chosen, and this cell stays in the protocol.
 
 What it measures, per model:
 
-  * the four arms — ATen `--compiled` and `--sequential`, Triton `--triton`
-    and `--triton-sequential` — on the SAME exact token ids, at a context
+  * the four arms - ATen `--compiled` and `--sequential`, Triton `--triton`
+    and `--triton-sequential` - on the SAME exact token ids, at a context
     length of exactly head_dim;
   * every arm against the **sequential oracle** (ATen `--sequential`, the
     op-by-op reference path): byte identity or the first differing character;
   * for llama-like decoders, additionally against `tools/llama_fp64_oracle.py`
-    — the same architecture in float64 numpy, no engine code in the path —
+    - the same architecture in float64 numpy, no engine code in the path -
     on the first generated token.
 
 A model whose output changes at this length between two source trees was
@@ -65,7 +65,7 @@ ARMS = ("compiled", "sequential", "triton", "triton-sequential")
 ORACLE_ARM = "sequential"          # ATen op-by-op: the reference path
 
 #: Architectures the float64 oracle in tools/llama_fp64_oracle.py reproduces.
-#: Named rather than guessed — the oracle implements RMSNorm + GQA + RoPE +
+#: Named rather than guessed - the oracle implements RMSNorm + GQA + RoPE +
 #: SwiGLU exactly, and nothing else.
 LLAMA_LIKE = {"llama", "tinyllama", "mistral", "qwen2", "qwen3"}
 
@@ -127,18 +127,18 @@ def decoder_of(model_dir: Path) -> dict | None:
     with the reason the caller should report.
 
     Two questions, and they are different. Does the model step a decoder
-    token by token — answered by the presence of a `generation` block in the
+    token by token - answered by the presence of a `generation` block in the
     topology's flow, which is true of autoregressive_generation, audio_llm,
     tts_llm, vlm, encoder_decoder, dual_ar and next_token_diffusion alike,
     and false of the diffusion and forward-pass flows. And which component is
-    that decoder — answered by `generation.lm_component` when the topology
+    that decoder - answered by `generation.lm_component` when the topology
     names one, and otherwise by there being exactly one component that
     declares an attention stack over a vocabulary.
 
     An earlier version asked only whether the flow type was literally
     "autoregressive_generation" and looked only at `lm_component`. It called
     Voxtral (head_dim 96), VibeVoice (128) and openaudio (128) "not
-    decoders" and skipped them — three real decoders, silently outside the
+    decoders" and skipped them - three real decoders, silently outside the
     one cell written to catch a defect that lives in every decoder.
     """
     topo = _read_json(model_dir / "topology.json")
@@ -156,7 +156,7 @@ def decoder_of(model_dir: Path) -> dict | None:
         return {"skip": f"no generation loop (flow {flow.get('type')!r})"}
     if not candidates:
         return {"skip": "it steps a decoder, but no component profile declares "
-                        "both a head dimension and a vocabulary — this cell "
+                        "both a head dimension and a vocabulary \u2014 this cell "
                         "cannot compute the length from its config"}
     named = (flow.get("generation") or {}).get("lm_component")
     chosen = next((c for c in candidates if c["component"] == named), None)
@@ -190,7 +190,7 @@ def ids_for(head_dim: int, vocab: int) -> list:
     The cell is about a LENGTH, not about a sentence: what the tokens mean
     does not enter any comparison here, because every arm and the float64
     oracle are given the same ones. They are generated rather than tokenized
-    so that the length is exact on every model and every machine — the number
+    so that the length is exact on every model and every machine - the number
     of tokens a sentence becomes is the tokenizer's to decide, and it differs
     per model.
 
@@ -318,7 +318,7 @@ def run(args) -> int:
     # Absolute: the arms run with cwd set to the tree under test, so a
     # relative path would be resolved against THAT tree. The engine then
     # generated its tokens and failed writing them, and the row came back
-    # empty with rc 1 — a harness bug that reads exactly like an engine
+    # empty with rc 1 - a harness bug that reads exactly like an engine
     # refusal. Measured 2026-09-07 on the `before` tree.
     outdir = Path(args.out).resolve()
     outdir.mkdir(parents=True, exist_ok=True)
@@ -337,7 +337,7 @@ def run(args) -> int:
         if info is None or "skip" in (info or {}):
             skipped.append({"model": model,
                             "why": (info or {}).get("skip", "no topology.json")})
-            print(f"[{args.label}] {model}: skipped — "
+            print(f"[{args.label}] {model}: skipped \u2014 "
                   f"{(info or {}).get('skip')}", flush=True)
             continue
         head_dim = info["head_dim"]
@@ -377,7 +377,7 @@ def run(args) -> int:
                 and base["sha256"] != control["sha256"])
             if base is None or base["rc"] != 0 or control["rc"] != 0:
                 control["distinguishes"] = None
-                verdict_word = "no verdict — the arm it compares against did not run"
+                verdict_word = "no verdict \u2014 the arm it compares against did not run"
             else:
                 verdict_word = ("ids are used" if control["distinguishes"]
                                 else "IDS IGNORED")
@@ -393,7 +393,7 @@ def run(args) -> int:
                     "this row cannot choose between them: the engine did not "
                     "run on the ids given, or its answer at this length does "
                     "not depend on that token. Decide it by comparing a tree "
-                    "or a rig where the same control DOES move — measured "
+                    "or a rig where the same control DOES move \u2014 measured "
                     "2026-09-07, the same before-engine left the answer "
                     "unmoved on Apple and moved on V100, so an unmoved "
                     "control is not a signature of the defect, only a reason "
@@ -423,7 +423,7 @@ def run(args) -> int:
                                                               ref["token_ids"])))
             # The float64 answer is a SECOND opinion and it is checked, not
             # printed: the sequential oracle is another engine, and two
-            # engines can be wrong together — they were, at this length.
+            # engines can be wrong together - they were, at this length.
             if oracle_argmax is not None and record["first_token"] is not None:
                 record["matches_fp64"] = (record["first_token"] == oracle_argmax)
                 if not record["matches_fp64"]:
@@ -487,7 +487,7 @@ def table(args) -> int:
     if not docs:
         raise RuntimeError(f"refusing to render a table: no cell_*.json under {outdir}")
 
-    lines = ["# The head_dim cell — every decoder at a context length equal to its head dimension",
+    lines = ["# The head_dim cell \u2014 every decoder at a context length equal to its head dimension",
              ""]
     any_doc = next(iter(docs.values()))
     lines += [f"Generated **{any_doc['generated']}** by `tools/head_dim_length_cell.py` "
@@ -495,13 +495,13 @@ def table(args) -> int:
               "The length is computed from each model's own config, not chosen: it is the one "
               "length at which a K in (b, h, head_dim, seq) and a K in (b, h, seq, head_dim) "
               "have the same shape, so an engine that reads the layout off the shape has no "
-              "answer there — and gave a wrong one, in silence, on every model.", "",
+              "answer there \u2014 and gave a wrong one, in silence, on every model.", "",
               f"Every arm is compared against the **sequential oracle** (`--{ORACLE_ARM}`, the "
               f"ATen op-by-op path) on the same exact token ids; llama-like decoders are also "
               f"compared against `tools/llama_fp64_oracle.py`.", ""]
 
     for label, doc in docs.items():
-        lines += [f"## `{label}` — source tree `{doc['source_rev']}`", "",
+        lines += [f"## `{label}` \u2014 source tree `{doc['source_rev']}`", "",
                   "| model | head_dim | " + " | ".join(f"`--{a}`" for a in ARMS)
                   + " | float64 oracle |",
                   "|---|---:|" + "---|" * (len(ARMS) + 1)]
@@ -510,7 +510,7 @@ def table(args) -> int:
             for arm in ARMS:
                 rec = row["arms"].get(arm)
                 if rec is None:
-                    cells.append("—")
+                    cells.append("\u2014")
                 elif rec["rc"] != 0:
                     cells.append("**refused**")
                 else:
@@ -525,12 +525,12 @@ def table(args) -> int:
                          if (row["arms"].get(a) or {}).get("matches_fp64") is True]
                 disagree = [a for a in ARMS
                             if (row["arms"].get(a) or {}).get("matches_fp64") is False]
-                oracle_cell = (f"argmax {orc['argmax']} @ {orc['top1']:.3f} — "
+                oracle_cell = (f"argmax {orc['argmax']} @ {orc['top1']:.3f} \u2014 "
                                + (f"{len(agree)} arms agree" if agree else "no arm agrees")
                                + (f", {len(disagree)} disagree" if disagree else ""))
             void = (row.get("control") or {}).get("void_reason")
             if void:
-                cells = [f"**void** — {void}"] + ["—"] * (len(ARMS) - 1)
+                cells = [f"**void** \u2014 {void}"] + ["\u2014"] * (len(ARMS) - 1)
             lines.append(f"| {row['model']} | {row['head_dim']} | "
                          + " | ".join(cells) + f" | {oracle_cell} |")
         if doc["skipped"]:
@@ -557,13 +557,13 @@ def table(args) -> int:
                     if a is None or b is None:
                         continue
                     if a["rc"] != 0 or b["rc"] != 0:
-                        verdict = ("no comparison — "
+                        verdict = ("no comparison \u2014 "
                                    + ("both arms refused" if a["rc"] and b["rc"]
                                       else f"the {base if a['rc'] else other} arm refused"))
                     elif a["sha256"] == b["sha256"]:
                         verdict = "unchanged"
                     else:
-                        verdict = "**changed — it was wrong at this length**"
+                        verdict = "**changed \u2014 it was wrong at this length**"
                     lines.append(
                         f"| {row['model']} | `--{arm}` | `{a['sha256'][:8]}` | "
                         f"`{b['sha256'][:8]}` | {verdict} |")

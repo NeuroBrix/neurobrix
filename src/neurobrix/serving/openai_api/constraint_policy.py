@@ -1,12 +1,12 @@
 """Decides what a chat request's decode is constrained by.
 
 Contract.
-- In: the request's own constraining fields — `response_format`; its tools and whether `tool_choice` forces a call
+- In: the request's own constraining fields - `response_format`; its tools and whether `tool_choice` forces a call
   (`required`, or a named function); `parallel_tool_calls`; the dialect parser its template declares; the reasoning's
   close marker when the prompt opens inside a reasoning (else None), and what the template writes between that marker
   and the answer (None when the template does not show it).
-- Out: a `Constrain` (the execution seam's own input type, core/state/constraint.py) — WHAT the decode must follow: a JSON schema, or a forced tool call (the dialect, the tools, the
-  named function, one call or several), each optionally after the reasoning's end — or None: a request that
+- Out: a `Constrain` (the execution seam's own input type, core/state/constraint.py) - WHAT the decode must follow: a JSON schema, or a forced tool call (the dialect, the tools, the
+  named function, one call or several), each optionally after the reasoning's end - or None: a request that
   constrains nothing pays nothing. Data in, data out: no tokenizer, no grammar, no token. The execution seam
   (`core/state/constraint.compile_constraint`) turns the value into a compiled grammar.
 - Refuses with `ConstraintRefused(kind, param, why)`; the route maps the kind to its HTTP answer and nothing here
@@ -15,7 +15,7 @@ Contract.
   schema object).
 - Two decisions, asked in this order by the route, because the answer's schema is compiled (and may be refused by
   the grammar engine) before the tools are weighed against it: `answer_constraint`, then `with_tools`. After the
-  turn, one more: `retry_an_unparsed_call` — an unconstrained turn (`an_unparsed_call_is_retried`) that wrote a call
+  turn, one more: `retry_an_unparsed_call` - an unconstrained turn (`an_unparsed_call_is_retried`) that wrote a call
   block its dialect could not read is decoded once more with the call forced.
 
 The OpenAI route is today the only door that can carry these fields (the daemon's socket protocol carries neither a
@@ -65,7 +65,7 @@ def answer_constraint(response_format: Any, reasoning_end: Optional[str] = None,
 def with_tools(answer: Optional[Constrain], forced: bool, tools: Optional[list], parser: Any, named: Optional[str],
                parallel_tool_calls: Any, reasoning_end: Optional[str] = None,
                reasoning_gap: Optional[str] = None) -> Optional[Constrain]:
-    """The answer's constraint weighed against the tools: a forced call replaces nothing — a schema with it, or with
+    """The answer's constraint weighed against the tools: a forced call replaces nothing - a schema with it, or with
     tools the turn may call, is refused (the grammar would bind the calls too); a forced call alone is the constraint.
     Tools in the format the model's family declares (a chat template that declares none: `parser.declared`) are
     always shaped by its envelope: without a forced call, a call of a tool or the format's reply form (an answer); a
@@ -139,7 +139,7 @@ class Constrain:
 
 def compile_constraint(want, tokenizer):
     """The grammar of what a request's decode must follow (a `Constrain`: a JSON schema or a forced tool call, after
-    the reasoning's end when it names one — decided by the serving layer, serving/openai_api/constraint_policy.py),
+    the reasoning's end when it names one - decided by the serving layer, serving/openai_api/constraint_policy.py),
     compiled by our grammar engine; None for None. The tool-call envelope and the reasoning's close are written with the tokenizer's own encoding
     (serving/tool_calls/envelope.py). ValueError naming what the engine cannot enforce; a refusal by name when it is not installed."""
     import json

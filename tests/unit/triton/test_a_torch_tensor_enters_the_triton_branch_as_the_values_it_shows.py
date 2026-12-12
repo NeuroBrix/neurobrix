@@ -10,7 +10,7 @@ contiguous strides, reading it in buffer order (the audit; the Dell's proof).
 
 What this test does if the code is wrong: a bfloat16 tensor fails or changes bits, a permuted view arrives in buffer
 order, an MPS tensor is not read correctly, a tensor needing grad is refused, a pass-through value is converted, or one
-of the four flows grows a conversion of its own again (a fifth copy) — red.
+of the four flows grows a conversion of its own again (a fifth copy) - red.
 
 Run: python -m pytest tests/unit/triton/test_a_torch_tensor_enters_the_triton_branch_as_the_values_it_shows.py
 """

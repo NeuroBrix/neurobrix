@@ -30,7 +30,7 @@ def nbx_dtype_to_torch(d: Any):
 
 # How each detected backend is named to TORCH. The engine's internal token
 # for device memory is the string "cuda" on every backend (see
-# `device_label`), and that token is deliberate — but it is not a name to
+# `device_label`), and that token is deliberate - but it is not a name to
 # hand to torch, which resolves it against the build it was compiled with.
 # Torch's ROCm build also answers to "cuda"; only Apple differs.
 _TORCH_DEVICE_BY_BACKEND = {"cuda": "cuda", "hip": "cuda", "metal": "mps"}
@@ -42,7 +42,7 @@ _TORCH_DEVICE_BY_BACKEND = {"cuda": "cuda", "hip": "cuda", "metal": "mps"}
 # ours are not those: writing there is not slow, it is a SIGSEGV (measured
 # 2026-09-10, rc=139 at the first `nbx_to_torch` on this machine).
 #
-# This is a capability, not a vendor test — adding a backend is adding a row.
+# This is a capability, not a vendor test - adding a backend is adding a row.
 _TORCH_SHARES_DEVICE_HEAP = {"cuda": True, "hip": True, "metal": False}
 
 
@@ -54,7 +54,7 @@ def torch_device_str(device_idx: int) -> str:
 
     Was `f"cuda:{idx}"`, written at the one place where the internal token
     crosses into torch. On Apple that asked torch for a CUDA device and got
-    `AssertionError: Torch not compiled with CUDA enabled` — which is why
+    `AssertionError: Torch not compiled with CUDA enabled` - which is why
     every oracle test in tests/unit/kernels (161 of them, 13 files) failed
     here without ever comparing a number.
     """
@@ -96,7 +96,7 @@ def nbx_to_torch(tensor: 'Any'):
     #
     # Through RAW BYTES, not through `.numpy()`: numpy has no bfloat16, so
     # `_DTYPE_TYPESTR` maps it to '<V2' (opaque 2-byte void) and a bf16
-    # tensor would arrive as something torch cannot take — on the dtype most
+    # tensor would arrive as something torch cannot take - on the dtype most
     # of the hub runs in. `torch.frombuffer` knows bfloat16, so the bytes
     # are typed once, correctly, by the same table that named the device.
     torch_dtype = nbx_dtype_to_torch(tensor.nbx_dtype)

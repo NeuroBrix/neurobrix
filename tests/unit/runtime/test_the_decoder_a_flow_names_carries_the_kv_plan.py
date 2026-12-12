@@ -1,5 +1,5 @@
-"""The KV-cached decoder of a flow is the component the flow NAMES — the VLM flow's
-`lm_component` as much as the autoregressive flow's session LM — so Prism charges the
+"""The KV-cached decoder of a flow is the component the flow NAMES - the VLM flow's
+`lm_component` as much as the autoregressive flow's session LM - so Prism charges the
 KV cache it plans to that component and an expert store beside it is granted the room
 that remains, never the room the cache was promised.
 

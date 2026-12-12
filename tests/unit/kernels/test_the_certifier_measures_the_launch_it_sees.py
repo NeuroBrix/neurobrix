@@ -2,18 +2,18 @@
 census key names.
 
 Measured 2026-09-26 on this rack: the census key `matmul_kernel (4194304, 512, 256, IEEE,
-PROMOTE_B, fp32, fp16, fp32)` — mochi's, an output of exactly 2^31 elements — was refused by the
+PROMOTE_B, fp32, fp16, fp32)` - mochi's, an output of exactly 2^31 elements - was refused by the
 certifier ("every config diverges from the fp64 oracle, best 1.0") while the same wrapper on the
 production path was correct at every sampled row around the boundary (relative deviation under
 1e-6). The `mm` wrapper band-streams a product above `NBX_MM_MAX_OUTPUT_ELEMS` output elements
 and keys every band on the whole shape's bucket; the certifier computed ONE oracle over the
 whole synthesized product and cut its comparison windows on whichever band tensor the launch
-carried — past the band it read memory the kernel never wrote. An instrument that compares a
+carried - past the band it read memory the kernel never wrote. An instrument that compares a
 band against the whole says "kernel defect" about a correct kernel.
 
 Now the oracle is computed from the launch's own operands (`launch_oracle`, the runtime screen's
 `screen_oracle._mm` brick, row-windowed on the launch's M), and a second launch of an already
-certified key inside one wrapper call — the next band — runs the chosen configuration. The proof
+certified key inside one wrapper call - the next band - runs the chosen configuration. The proof
 records how many launches served the key.
 
 Seen RED on d2285fc2 (the band door lowered so a small key streams in two bands: the certifier
@@ -54,7 +54,7 @@ def test_the_launch_oracle_is_computed_from_the_launch_operands_not_the_whole(mo
     windowed = H.launch_oracle("matmul", tuner, {}, out)
     assert all(r1 <= 8 for (r0, r1), _ in windowed.blocks), windowed.describe
     # families the screen does not row-window, or whose output is not a matrix, keep the
-    # synthesized oracle — read from the screen's table and the output's rank, not a name list
+    # synthesized oracle - read from the screen's table and the output's rank, not a name list
     assert H.launch_oracle("baddbmm", tuner, {}, out) is None
     out4 = Tensor.from_numpy(np.zeros((1, 2, 4, 4), np.float32))
     assert H.launch_oracle("matmul", tuner, {}, out4) is None

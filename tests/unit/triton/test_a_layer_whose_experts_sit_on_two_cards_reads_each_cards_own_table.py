@@ -7,16 +7,16 @@ split path (now the library's op, `nbxtensor.ops.moe_multi_device.fused_moe_acro
 (89 experts of a block on one card, 39 on the other: "cudaMemcpy rc=700" on a run, a wrong text served):
 
   * each card held a pointer table of ITS experts only, packed in ascending order, and the kernel reads a table at
-    the expert's number in the LAYER — right only for a card holding experts 0..n-1, another expert's weights for
+    the expert's number in the LAYER - right only for a card holding experts 0..n-1, another expert's weights for
     any other card, a read past the table's end for numbers beyond the card's count. A card's table now keeps the
     layer's length (`nbxtensor.memory.pointer_tables._at_layer_numbers`), which also keeps the launch's key the
     layer's (the table's length is in it): a packed table keyed every split layer apart, each swept at run time;
   * the kernel writes a pair's row at its global flat position, and the three outputs were sized by the card's own
-    padded count — rows written past the buffer when a card receives few of the layer's pairs;
+    padded count - rows written past the buffer when a card receives few of the layer's pairs;
   * the combine read row i as the pair of sorted id i, where row p is the pair at flat position p.
 
 What this test would do if the code were wrong: with experts {0, 2} on the first card and {1, 3} on the second, a
-token routed to expert 1 is computed with expert 3's weights — O(1) against the fp64 oracle (case `in_table`: 1.54
+token routed to expert 1 is computed with expert 3's weights - O(1) against the fp64 oracle (case `in_table`: 1.54
 seen before the fix, 1.46 with the packed tables alone put back); a token routed to expert 2 or 3 reads past a two-entry
 table (case `every_expert`, which is why the red was taken on `in_table`). `one_card` is the control of the oracle
 itself: the same weights on one card."""

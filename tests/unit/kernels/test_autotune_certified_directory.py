@@ -40,10 +40,10 @@ def _entry(deviation=1.0e-5, tolerance=1.0e-4, **over):
          "proof": {"date": "2026-09-07T00:00:00+00:00", "engine_version": "0.5.3",
                    "backend": {"name": "cuda", "version": "triton 3.6.0"}, "shape": list(KEY),
                    "deviation": deviation, "tolerance": tolerance, "oracle": "fp64",
-                   # the card the proof was made on — an entry serves only its memory class (register 56)
+                   # the card the proof was made on - an entry serves only its memory class (register 56)
                    "machine": {"hostname": "test", "device": {"ordinal": 0, "visible_devices": "0", "name": "Tesla V100-SXM2-16GB", "memory_mb": 16384}},
                    # Required from format /2: the screen cannot say whether the
-                   # kernel BUILT — a CPU fallback computes correctly, so its
+                   # kernel BUILT - a CPU fallback computes correctly, so its
                    # deviation against the oracle is excellent and an entry
                    # certified on one records a config for a path that never
                    # runs.
@@ -60,7 +60,7 @@ def _entry(deviation=1.0e-5, tolerance=1.0e-4, **over):
 def _one_16g_card(monkeypatch):
     """The profile in force for these tests: one 16 GB card, the class the
     fixture entries were proven on. A heterogeneous rig would serve nothing to
-    a launch that does not name its card — that case has its own file
+    a launch that does not name its card - that case has its own file
     (`test_an_entry_serves_only_the_memory_class_it_covered.py`)."""
     import dataclasses
     from nbxtensor.dtype import policy as P
@@ -73,7 +73,7 @@ def _one_16g_card(monkeypatch):
     prof = type("Prof", (), {"devices": [dev], "has_native_bf16": False, "id": "auto-v100-16gb-16g"})()
     from nbxtensor import tuning
     _hw_ctx = tuning.bind_hardware(prof); _hw_ctx.__enter__()
-    # the card's memory, declared as the application does (NeuroBrix: `triton.dtype.declare_hardware_profile`) — the
+    # the card's memory, declared as the application does (NeuroBrix: `triton.dtype.declare_hardware_profile`) - the
     # store serves an entry only to the memory a launch executes on, and the library reads no profile for it
     from nbxtensor.backend import device_facts as DF
     monkeypatch.setattr(DF, "_DECLARED_MEMORY", {0: 16384 << 20})
@@ -208,7 +208,7 @@ def test_the_engines_own_directory_passes_the_gate():
 
 
 def test_a_contradiction_is_reported_even_with_the_apply_switch_off(root, engine_log, monkeypatch):
-    """NBX_AUTOTUNE_CERTIFIED=off is the proof's runtime-sweep arm — exactly where
+    """NBX_AUTOTUNE_CERTIFIED=off is the proof's runtime-sweep arm - exactly where
     the screen and a certification can disagree. The switch stops applying,
     never reporting."""
     from nbxtensor.ops import autotune_cache as atc
@@ -282,7 +282,7 @@ def test_the_replay_cache_key_of_a_widened_operand_is_overridden_by_its_certifie
 
 
 # --------------------------------------------------------------------------
-# 2026-09-12 — an exit code that conflates known debt with a break
+# 2026-09-12 - an exit code that conflates known debt with a break
 #
 # The census accumulates across engine versions. When a wrapper changes how it
 # computes its autotune key, every entry recorded under the old rule becomes
@@ -290,8 +290,8 @@ def test_the_replay_cache_key_of_a_widened_operand_is_overridden_by_its_certifie
 # certify and refusing it is the CORRECT outcome.
 #
 # `certify` counted those refusals as failures and returned non-zero for them.
-# On 2026-09-12 it certified 21 shapes, refused 184 unreachable keys — the whole
-# of D-CENSUS-HOLDS-KEYS-THE-ENGINE-CANNOT-PRODUCE — and exited 1, the same 1 a
+# On 2026-09-12 it certified 21 shapes, refused 184 unreachable keys - the whole
+# of D-CENSUS-HOLDS-KEYS-THE-ENGINE-CANNOT-PRODUCE - and exited 1, the same 1 a
 # genuine break produces. A status that cries wolf on every run of a healthy
 # directory is a status nobody reads on the day it is right.
 # --------------------------------------------------------------------------
@@ -331,8 +331,8 @@ def test_the_two_are_counted_apart_and_only_one_is_fatal():
 
 # A certified entry whose configuration names parameters the kernel does not have is not servable (the Apple static
 # check, 2026-11-03: the depthwise tile became (BC, TH, TW) in 2a2d69a4, the Apple directory still held 440 entries of
-# the old (BLOCK_HW, BLOCK_C) space, and `validate` — the key's arity and dtype against the tuner, never the
-# configuration's parameter names — passed the file, so `lookup` served them).
+# the old (BLOCK_HW, BLOCK_C) space, and `validate` - the key's arity and dtype against the tuner, never the
+# configuration's parameter names - passed the file, so `lookup` served them).
 class _Cfg:
     def __init__(self, **kw):
         self.kwargs = kw
@@ -369,7 +369,7 @@ def test_the_validated_file_is_read_from_its_compiled_index_until_its_sources_ch
     # The supervisor's decision (2026-11-06 10:46): JSON stays the source; the first launch after a change validates once
     # and writes a binary index per memory class keyed by the fingerprint of what it read; later launches read the index.
     # What this does if the index were wrong: a second parse of the source, an index served after its source changed,
-    # one class's index read for another, a corrupt index read — red.
+    # one class's index read for another, a corrupt index read - red.
     from nbxtensor.ops import autotune_certified as CI
     path = _write(root, {C.key_repr(KEY): _entry()})
     assert C.lookup(KERNEL, _Tuner(), KEY, memory_gb=16) is not None

@@ -1,4 +1,4 @@
-"""The one host-RAM ledger counts the graph constants a streamed plan's pieces keep decoded on the host — both twins.
+"""The one host-RAM ledger counts the graph constants a streamed plan's pieces keep decoded on the host - both twins.
 
 A streamed piece decodes its graph constants once and keeps the decoded form on the host between its loads
 (`core/runtime/host_held.decoded_constant`), every piece, held in host RAM or not, until the plan's host tier is given

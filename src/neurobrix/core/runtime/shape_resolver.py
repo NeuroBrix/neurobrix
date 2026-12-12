@@ -150,7 +150,7 @@ class SymbolicShapeResolver:
             self._bound = True
             return
 
-        # Clear stale values — critical for AR loops where input shapes change
+        # Clear stale values - critical for AR loops where input shapes change
         # between iterations (e.g. seq_len grows from 1→2→3...).
         # Without clearing, old symbol values persist even when the source
         # input is no longer present, causing view/reshape to use wrong dims.
@@ -172,7 +172,7 @@ class SymbolicShapeResolver:
                     # (dynamic-resolution grid values, promoted at build by the
                     # SymValueSources pass).
                     # Negative indices are part of the vocabulary
-                    # (e.g. "val_-1" = last element — runtime rope-length
+                    # (e.g. "val_-1" = last element - runtime rope-length
                     # symbols); mirror of the triton binder
                     # (triton/symbols.py bind_from_inputs).
                     val_match = re.match(r"val_(-?\d+)(?:_fd(\d+))?$", dim_str)
@@ -264,12 +264,12 @@ class SymbolicShapeResolver:
         # Validate constraints. The builder NESTS them:
         #   "s1": {"name": "time", "source": "...", "constraints": {"min": 1}}
         # Reading them at the top level (as this did) finds nothing, defaults
-        # min to 0, and the check then rejects only a negative — so it had
+        # min to 0, and the check then rejects only a negative - so it had
         # never refused a value in the whole zoo (673 symbols across 182
         # cached components, every one carrying min 1). Wan2.1-VACE bound
         # `time` to 0 from a still image, nothing objected, and sixty ops
         # later the VAE encoder asked the allocator for -4,860,000 bytes at
-        # aten.convolution::60 — recorded as an OOM. The top-level read stays
+        # aten.convolution::60 - recorded as an OOM. The top-level read stays
         # as a fallback for a caller holding a flat spec.
         constraints = symbol_info.get("constraints") or {}
         min_val = constraints.get("min", symbol_info.get("min", 0))
@@ -281,7 +281,7 @@ class SymbolicShapeResolver:
             raise ShapeResolutionError(
                 f"Symbol {symbol_id} ({name}) = {value}, below the minimum "
                 f"extent the container declares ({min_val}); it binds from "
-                f"{source}. A dim at or below zero is not a memory condition — "
+                f"{source}. A dim at or below zero is not a memory condition \u2014 "
                 f"left unchecked it becomes a negative allocation further down "
                 f"the graph, far from the input that caused it."
             )
@@ -379,7 +379,7 @@ class SymbolicShapeResolver:
             f"{built} is a witnessed extent, not a value. Bound: {sorted(self._runtime_values)}.")
 
     def _resolve_symint_dict(self, data: Dict[str, Any], slot: str = _symexpr.SHAPE):
-        """Evaluate a serialized expression — the ONE vocabulary of `core/runtime/symexpr.py`,
+        """Evaluate a serialized expression - the ONE vocabulary of `core/runtime/symexpr.py`,
         shared with the Triton resolver. A SHAPE slot (the default: extents, size lists) refuses
         a real by name; a SCALAR slot (an op's scalar argument) takes the int or float."""
         return _symexpr.evaluate(data, self._symbol_value, slot)

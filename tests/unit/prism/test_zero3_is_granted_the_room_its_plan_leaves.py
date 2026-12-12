@@ -1,9 +1,9 @@
 """Prism grants a zero3 component the room its plan leaves on the card, and nothing more.
 
 `PrismSolver._zero3_resident_budgets` sets `ComponentAllocation.resident_weight_mb`: the usable part
-of the card (`_usable_mb`) less what the device holds while the component is loaded — each other
+of the card (`_usable_mb`) less what the device holds while the component is loaded - each other
 component of its phases at its plan cost, a zero3 component at its activations and overhead, the
-KV cache as PLANNED in place of the estimate priced inside the language model — less the streaming
+KV cache as PLANNED in place of the estimate priced inside the language model - less the streaming
 window (two of its largest blocks). The figure is the plan's arithmetic, so it is pinned here where
 the answer is known exactly; the ratchet that spends it is pinned in
 `tests/unit/strategies/test_zero3_keeps_the_blocks_its_plan_leaves_room_for.py`.

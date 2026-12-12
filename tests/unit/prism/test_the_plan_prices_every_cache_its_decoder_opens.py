@@ -146,7 +146,7 @@ def test_both_sessions_refuse_a_plan_without_the_cache():
 
 def test_a_decoder_without_its_facts_is_refused_by_name():
     """No lm_config and no extracted values for the decoding component: refused, naming what is
-    missing — never a dict of Nones that every `if not lm_config` gate lets through (review
+    missing - never a dict of Nones that every `if not lm_config` gate lets through (review
     2026-09-29)."""
     import pytest
     with pytest.raises(RuntimeError, match="num_layers, num_heads, hidden_size"):
@@ -155,7 +155,7 @@ def test_a_decoder_without_its_facts_is_refused_by_name():
 
 def test_serving_a_decoder_without_a_declared_window_is_refused_by_that_name(tmp_path):
     """Serve plans the full context window; VibeVoice's decoder declares none (its declared KV state carries no
-    window). The plan said 'no strategy can fit model + KV cache' — a budget — where the cause is the missing window."""
+    window). The plan said 'no strategy can fit model + KV cache' - a budget - where the cause is the missing window."""
     import pytest
     from neurobrix.pytorch.prism.solver import PrismSolver
     solver = PrismSolver()

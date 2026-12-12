@@ -9,7 +9,7 @@ import torch
 #: ROCm number their devices and require one to be current before a launch.
 #: Metal and CPU are single-device backends with no `set_device` selection.
 #:
-#: This is a capability, not a vendor test — adding a backend is adding a row.
+#: This is a capability, not a vendor test - adding a backend is adding a row.
 _TORCH_HAS_DEVICE_SELECTION = {"cuda": True, "hip": True, "metal": False, "cpu": False}
 
 

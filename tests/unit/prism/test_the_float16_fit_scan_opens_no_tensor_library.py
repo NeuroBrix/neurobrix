@@ -1,5 +1,5 @@
 """Prism's bfloat16 -> float16 fit scan (`PrismSolver._container_fits_float16`) reads the shards' bfloat16 patterns
-itself and asks nbxtensor (one conversion module, one table) — it used to open every shard through
+itself and asks nbxtensor (one conversion module, one table) - it used to open every shard through
 `safetensors.safe_open(framework="pt")`, i.e. torch, in a planning process (R33: Prism is shared by both branches and
 its import and run of the Triton branch must load no torch)."""
 import json

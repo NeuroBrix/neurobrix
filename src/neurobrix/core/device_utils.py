@@ -1,5 +1,5 @@
 """
-Device utilities — unified abstraction for CUDA, MPS, XPU, CPU.
+Device utilities - unified abstraction for CUDA, MPS, XPU, CPU.
 
 ZERO HARDCODE: All device operations dispatch based on device.type.
 ZERO FALLBACK: If a device op fails, it crashes. No silent degradation.
@@ -21,7 +21,7 @@ from neurobrix import branch_door
 
 
 # R33: this module imports no torch and calls none. The device belongs to
-# whichever engine runs in this process — the ATen branch when it is loaded
+# whichever engine runs in this process - the ATen branch when it is loaded
 # (its caching allocator holds the memory, its RNG seeds the draws), the NBX
 # allocator otherwise (a --triton process never loads torch). Every entry
 # asks ``aten()``: the ATen branch's path is the PyTorch branch's own
@@ -71,7 +71,7 @@ def _aten_side():
 
 def device_sync(device: Optional[str] = None) -> None:
     """
-    Synchronize device — wait for all async operations to complete.
+    Synchronize device - wait for all async operations to complete.
     Used for timing accuracy at execution boundaries.
     NOT in the compute hot path.
     """
@@ -86,7 +86,7 @@ def device_sync(device: Optional[str] = None) -> None:
 
 
 def plan_devices(plan) -> list:
-    """The accelerator devices a plan names: each component's devices and the cards holding its experts — the only
+    """The accelerator devices a plan names: each component's devices and the cards holding its experts - the only
     devices a run may touch (rule 1). A device-less synchronize lands on the runtime's CURRENT device, card 0 in a
     fresh process, and creates a context there though the plan names another card (306 MB on a V100, 2026-11-10)."""
     out = []
@@ -99,7 +99,7 @@ def plan_devices(plan) -> list:
 
 
 def sync_plan(plan) -> None:
-    """Wait for the work queued on every device the plan names — never on a device it does not."""
+    """Wait for the work queued on every device the plan names - never on a device it does not."""
     for d in plan_devices(plan):
         device_sync(d)
 
@@ -168,7 +168,7 @@ class SampledDevicePeak:
     """The most a device's driver held over a span, for a runtime that keeps NO peak counter: Apple's MPS answers its
     driver's current allocation (`torch.mps.driver_allocated_memory`) and nothing about the past, so the native [Peak] of
     every Metal run read "na" (rule 3: every gate cell writes its peak). A thread reads the driver every `period_s`
-    between `start()` and `stop()`; the peak is the largest reading — what the driver held for this process, caches
+    between `start()` and `stop()`; the peak is the largest reading - what the driver held for this process, caches
     included, the same quantity the Triton allocator reports for its own driver (`DeviceAllocator.driver_bytes_peak`).
     A runtime that keeps a counter (CUDA's max_memory_reserved) is read directly, never sampled. `cache_read` (MPS: the
     driver less the allocator's live bytes) is kept as `cache_start` and its largest, `cache_peak`."""

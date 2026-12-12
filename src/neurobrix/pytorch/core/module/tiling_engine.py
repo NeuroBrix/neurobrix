@@ -1,7 +1,7 @@
 """The PyTorch engine's tiling (compiled and sequential modes), on torch: the component TilingEngine and the op-level
 OpLevelTilingEngine. The Triton engine's is its own; a Triton mode reaching this module is refused by name.
 
-TilingEngine — universal tiled execution for spatial components. Splits large spatial inputs into overlapping tiles,
+TilingEngine - universal tiled execution for spatial components. Splits large spatial inputs into overlapping tiles,
 executes each through the component's sequence at build size, then crossfades the results into the whole
 (`neurobrix.pytorch.kernels.ops.tiles_torch.TileBlend`).
 
@@ -15,7 +15,7 @@ Supports:
 - Upscalers (Swin2SR, Real-ESRGAN: trained at 64x64, must handle arbitrary)
 - Any spatial component built at fixed resolution
 
-OpLevelTilingEngine — intercepts specific ops by op_uid to stream-execute them without ever materializing the full
+OpLevelTilingEngine - intercepts specific ops by op_uid to stream-execute them without ever materializing the full
 intermediate tensor that would OOM (Prism's plan, `OpLevelTilingPlan`, names them): upsample -> conv fusion pairs,
 banded convolutions and rms norms, chunked rank-5 convolutions, in-place adds and activations, the broadcast
 pixel-shuffle chain and the band-streamed residual chains.
@@ -105,7 +105,7 @@ class TilingEngine:
                     LINEAR (t_out = t_scale * t_in, e.g. Allegro 4*s1): independent
                     temporal tiles then place at t_scale*pos exactly like spatial
                     tiles at scale_factor*pos. Components with an AFFINE causal map
-                    (f*(t-1)+1: CogVideoX/Wan/Mochi — the first latent frame decodes
+                    (f*(t-1)+1: CogVideoX/Wan/Mochi - the first latent frame decodes
                     to ONE pixel frame) must NOT get a t_tile: a mid-clip tile would
                     re-apply the clip-start semantics and misalign by f-1 frames.
                     Prism reads the map from the graph symbolics and only emits
@@ -122,7 +122,7 @@ class TilingEngine:
                     latent grid. scale_factor / t_scale are then the input/output
                     compression ratios (e.g. 8 and 4 for a 3D video VAE). Prism
                     emits this only for the LINEAR-DOWN temporal class (t_out =
-                    t_in / t_scale exactly — causal encoders decline, same
+                    t_in / t_scale exactly - causal encoders decline, same
                     doctrine as the decode-side gate).
             t_axis_out: Output axis carrying the temporal extent (downscale
                     mode only; encoders may permute the latent layout, e.g.
@@ -210,7 +210,7 @@ class TilingEngine:
         input_ids = graph.get("input_tensor_ids", [])
         tensors = graph.get("tensors", {})
 
-        # NBX SYMBOLIC SHAPES — MASTER CONTRACT: a graph whose spatial input dims are symbolic
+        # NBX SYMBOLIC SHAPES - MASTER CONTRACT: a graph whose spatial input dims are symbolic
         # (`tensor["symbolic_shape"]["dims"]`) is spatial-adaptive by construction (the sequence's symbol binding
         # adapts every consumer op to the runtime shape) and does NOT need the TilingEngine, which is for graphs
         # with FULLY-CONCRETE spatial shapes (pure tile-only models like Swin2SR upscalers, or any graph that
@@ -220,15 +220,15 @@ class TilingEngine:
             return None
 
         # Spatial input is [B, C, H, W] (4D) or [B, C, T, H, W] (5D video): H is the second-to-last axis in both
-        # layouts — tiling is over the trailing (H, W) pair, the temporal axis carried through.
+        # layouts - tiling is over the trailing (H, W) pair, the temporal axis carried through.
         build_size = _first_spatial_extent(tensors, input_ids)
         if build_size is None:
-            return None             # no 4D/5D spatial input — tiling not applicable
+            return None             # no 4D/5D spatial input - tiling not applicable
 
         # Downsampler guard (data-driven, no name/family match): a component whose OUTPUT spatial extent is
         # smaller than its INPUT (a VAE *encoder*) is never driven by this auto-detect path: the blend assembles
         # tiles at the component's UPSCALE, and a downsampler's peak is its input-resolution conv, owned by op-level
-        # tiling (Prism). D2-ENCODER: the ENCODE direction (downscale=True) is PLAN-GATED ONLY — Prism emits a
+        # tiling (Prism). D2-ENCODER: the ENCODE direction (downscale=True) is PLAN-GATED ONLY - Prism emits a
         # component_tiling spec when the encoder's activation overflows the budget AND its temporal map is in the
         # LINEAR-DOWN class; this path has no overflow knowledge (an encoder that fits must run untiled).
         out_spatial = _first_spatial_extent(tensors, graph.get("output_tensor_ids", []))
@@ -243,7 +243,7 @@ class TilingEngine:
             if decoder_blocks:
                 scale_factor = 2 ** (len(decoder_blocks) - 1)
         if scale_factor is None:
-            return None             # no scale/compression info — tiling not applicable
+            return None             # no scale/compression info - tiling not applicable
 
         # Window alignment (for window-attention models); the overlap is the proportional law, aligned to it.
         window_alignment = config.get("window_size", 1)
@@ -265,7 +265,7 @@ class TilingEngine:
 
         Returns True when input spatial dimensions exceed tile size.
         When tile_size < build_size (symbolic spatial graphs), this enables
-        tiling even when input matches build size — producing overlapping
+        tiling even when input matches build size - producing overlapping
         tiles that eliminate grid artifacts via the crossfade.
 
         Both directions trigger on the INPUT extents: tile_size / t_tile are
@@ -273,7 +273,7 @@ class TilingEngine:
 
         Args:
             input_tensor: Input tensor [B, C, H, W] (4D) or [B, C, T, H, W]
-                (5D video — spatial tiling over the trailing H, W; the temporal
+                (5D video - spatial tiling over the trailing H, W; the temporal
                 axis T is carried through each tile unchanged unless a t_tile is set).
 
         Returns:
@@ -284,7 +284,7 @@ class TilingEngine:
         height, width = input_tensor.shape[-2], input_tensor.shape[-1]
         if height > self.tile_size or width > self.tile_size:
             return True
-        # Temporal axis (5D only, when Prism sized a temporal tile — D2)
+        # Temporal axis (5D only, when Prism sized a temporal tile - D2)
         if self.t_tile is not None and input_tensor.dim() == 5:
             return input_tensor.shape[2] > self.t_tile
         return False
@@ -311,7 +311,7 @@ class TilingEngine:
             Blended output tensor [B, C_out, H*scale, W*scale] (H/scale, W/scale when downscaling)
         """
         # Trailing two dims are H, W (4D NCHW or 5D NCDHW). Leading dims (B, C[, T]) are carried through each tile
-        # unchanged — except the temporal axis when a t_tile is set (D2), valid only for the LINEAR temporal map
+        # unchanged - except the temporal axis when a t_tile is set (D2), valid only for the LINEAR temporal map
         # class (Prism gates on the graph symbolics).
         height, width = input_tensor.shape[-2], input_tensor.shape[-1]
         sf = self.scale_factor
@@ -349,7 +349,7 @@ class TilingEngine:
         return blend.result()
 
     def _check_on_lattice(self, height: int, width: int, t_extent: Optional[int]) -> None:
-        """ZERO FALLBACK: encoder inputs must sit on the compression lattice — the same divisibility the untiled
+        """ZERO FALLBACK: encoder inputs must sit on the compression lattice - the same divisibility the untiled
         encoder requires. Off-lattice extents would shift every tile's latent grid."""
         sf = self.scale_factor
         if height % sf or width % sf:
@@ -374,7 +374,7 @@ class TilingEngine:
         lead_dims = list(first_result.shape[:-2])          # [B, C_out] | [B, C_out, T_out]
         if t_extent is not None and self.downscale:
             # D2-ENCODER: latent temporal extent = input frames / ratio; the output layout may permute T off axis 2
-            # (t_axis_out — Allegro encodes to [B, T, C, H, W]). The weight carries the real T at that axis and
+            # (t_axis_out - Allegro encodes to [B, T, C, H, W]). The weight carries the real T at that axis and
             # size 1 everywhere else in the lead so it broadcasts on the final divide.
             lead_dims[self.t_axis_out] = t_extent // self.t_scale
             weight_shape = ([lead_dims[0]]
@@ -409,11 +409,11 @@ class TilingEngine:
         """
         The tile at (y, x) (and frame t), tile_size x tile_size on H, W: sliced, edge-replicated on H, W where the
         tensor ends (`replicate` takes one pad pair per spatial dim of the rank: 6 values for a 5-D tile, time never
-        padded), made CONTIGUOUS — a slice strides across its parent's rows, and a flat-indexed kernel handed it
+        padded), made CONTIGUOUS - a slice strides across its parent's rows, and a flat-indexed kernel handed it
         reads the wrong addresses (the Sana 4Kpx conv::55 incident).
 
         t: start frame (5D temporal tiling only; None = full T carried). Temporal edge tiles are boundary-snapped by
-        position (never padded): temporal tiling requires a symbolic-T graph, which accepts any tile extent — and
+        position (never padded): temporal tiling requires a symbolic-T graph, which accepts any tile extent - and
         the temporal positions guarantee t + t_tile <= T by construction.
         """
         ts = self.tile_size
@@ -459,7 +459,7 @@ def _first_spatial_extent(tensors: Dict[str, Any], ids) -> Optional[int]:
 
 
 # ============================================================================
-# Op-level tiling — intercepts specific ops by op_uid to stream-execute them
+# Op-level tiling - intercepts specific ops by op_uid to stream-execute them
 # without ever materializing the full intermediate tensor that would OOM.
 #
 # Pattern: Prism's ActivationProfiler flags ops whose output + workspace
@@ -529,7 +529,7 @@ def _broadcast_dim(in_sh, out_sh) -> Tuple[int, int]:
     for d in range(len(in_sh)):
         if in_sh[d] == 1 and out_sh[d] > 1:
             if broadcast_dim != -1:
-                return -1, 1          # multiple broadcast dims — not this pattern
+                return -1, 1          # multiple broadcast dims - not this pattern
             broadcast_dim, broadcast_factor = d, out_sh[d]
     return broadcast_dim, broadcast_factor
 
@@ -794,7 +794,7 @@ class _ChainNode:
 
     1. drain a chain whose merge ends here (its precomputed result, from the registry, is this op's value);
     2. as a chain intermediate: at the first one, run the band-streamed chain on the pending fork value (the fork's
-       input slots are freed by the dispatcher between the fork call and this one — that is what makes the peak fit
+       input slots are freed by the dispatcher between the fork call and this one - that is what makes the peak fit
        on a tight 16 GiB card), then answer a `ChainSentinel` (the chain's ops downstream are intercepted too);
     3. if no chain gave the value, run the natural add (this node forks one or more chains), in place when the plan
        says its input dies here;
@@ -853,7 +853,7 @@ class _ChainNode:
 
     def _run_chain(self, spec: Dict[str, Any], t_base: torch.Tensor) -> None:
         """The band-streamed chain on the fork value, its result registered. ZERO FALLBACK: a chain whose weights do
-        not resolve, or whose merge fails, is a crash naming the chain and the op — never the un-merged base tensor
+        not resolve, or whose merge fails, is a crash naming the chain and the op - never the un-merged base tensor
         substituted (the chain ops are intercepted: they would be silently dropped, the run continuing to a wrong
         output; engine audit #2, 2026-07-05)."""
         cid = spec["chain_id"]
@@ -862,7 +862,7 @@ class _ChainNode:
             raise RuntimeError(
                 f"Residual-chain weight resolution failed for chain '{cid}' at op '{self.uid}': "
                 f"resolve_chain_weights could not resolve a required param:: weight from the DAG/executor weights. "
-                f"Refusing to substitute the un-merged base tensor — the chain ops are intercepted and would be "
+                f"Refusing to substitute the un-merged base tensor \u2014 the chain ops are intercepted and would be "
                 f"silently dropped.")
         try:
             pre = torch.cuda.memory_allocated() / 1024**2
@@ -875,12 +875,12 @@ class _ChainNode:
         except Exception as e:
             raise RuntimeError(
                 f"Band-streamed residual-chain merge failed for chain '{cid}' at op '{self.uid}' "
-                f"({type(e).__name__}: {e}). Refusing to substitute the un-merged base tensor — that continues the "
+                f"({type(e).__name__}: {e}). Refusing to substitute the un-merged base tensor \u2014 that continues the "
                 f"run to a silently corrupt output. Fix the chain wrapper / kernel failure at its source.") from e
 
     def _natural_add(self, args, kwargs):
         """The fork's own add. With an in-place reuse contract (the plan's in-place adds: the chain node replaces
-        the standalone in-place-add interceptor of its uid, so it honours the contract itself — a fork add of the
+        the standalone in-place-add interceptor of its uid, so it honours the contract itself - a fork add of the
         8 GiB class must not allocate a fresh buffer its dying input already owns, Sana 4Kpx VAE aten.add::86), the
         result is written INTO the dying input. Reusing input 1 computes b += alpha * a, equal to a + alpha * b
         only when alpha == 1, so that reuse requires alpha == 1."""
@@ -949,7 +949,7 @@ class OpLevelTilingEngine:
 
     @classmethod
     def from_op_level_constraint(cls, plan: OpLevelTilingPlan) -> Optional["OpLevelTilingEngine"]:
-        """Factory — returns None if the plan is empty (no overflow ops)."""
+        """Factory - returns None if the plan is empty (no overflow ops)."""
         if plan.is_empty():
             return None
         return cls(plan)
@@ -1003,7 +1003,7 @@ class OpLevelTilingEngine:
             if not isinstance(x, torch.Tensor):
                 raise TypeError(f"ZERO FALLBACK: the in-place-unary interceptor for {op_type!r} met a "
                                 f"{type(x).__name__}, not a torch tensor")
-            # Bytes at the tensor's own width — no guessed width.
+            # Bytes at the tensor's own width - no guessed width.
             _n = 1
             for _d in x.shape:
                 _n *= int(_d)
@@ -1030,7 +1030,7 @@ class OpLevelTilingEngine:
         Same liveness rule as Prism's in-place adds (`PrismSolver._identify_inplace_add_candidates_static`) and the
         same DAG-static basis. Returns `(op_uid, op_type)` for every op whose input provably dies at it. Liveness is
         a property of the GRAPH and is settled here; size is a property of the REQUEST (the DAG carries the BUILT
-        extents) and is settled in the interceptor, which holds the real tensor — so this detector takes no byte
+        extents) and is settled in the interceptor, which holds the real tensor - so this detector takes no byte
         threshold.
         """
         dag = getattr(graph_executor, '_dag', None)
@@ -1132,7 +1132,7 @@ class OpLevelTilingEngine:
         if mode in _TRITON_MODES:
             raise RuntimeError(
                 f"ZERO FALLBACK: [OpLevelTilingEngine] '{self.plan.component_name}': mode {mode!r} is the Triton "
-                f"engine's — this is the PyTorch engine's op-level tiling (compiled / sequential)")
+                f"engine's \u2014 this is the PyTorch engine's op-level tiling (compiled / sequential)")
         self._take_decisions(graph_executor)
         interceptors: Dict[str, Callable] = {}
         self._wire_fusion_pairs(interceptors)
@@ -1161,7 +1161,7 @@ class OpLevelTilingEngine:
         if self.plan.inplace_adds is None:
             raise RuntimeError(
                 f"[OpLevelTilingEngine] '{self.plan.component_name}': the plan carries no "
-                f"in-place-add decision (inplace_adds is None) — Prism decides them at the "
+                f"in-place-add decision (inplace_adds is None) \u2014 Prism decides them at the "
                 f"request it prices and hands them over with the plan; the runtime does not "
                 f"re-detect them at the build's extents")
         if not self.plan.inplace_unary:
@@ -1177,7 +1177,7 @@ class OpLevelTilingEngine:
     def _wire_tiled_ops(self, interceptors: Dict[str, Callable]) -> None:
         """The chunked rank-5 convolutions, then the standalone tiled ops (no fusion: the input is materialized but
         the op's workspace alone would OOM): convolutions and rms norms. Any other op the plan tiles is refused by
-        name — the budget was accepted with it banded, so it is never run whole instead."""
+        name - the budget was accepted with it banded, so it is never run whole instead."""
         for op_uid in self.plan.conv3d_chunks:
             interceptors[op_uid] = conv3d_chunked
         for op_uid, op_type, tile_factor in self.plan.tiled_ops:
@@ -1189,7 +1189,7 @@ class OpLevelTilingEngine:
             else:
                 raise RuntimeError(
                     f"[OpLevelTilingEngine] '{self.plan.component_name}': the plan tiles "
-                    f"{op_uid} ({op_type}) and no tiled implementation of {cl!r} exists — the "
+                    f"{op_uid} ({op_type}) and no tiled implementation of {cl!r} exists \u2014 the "
                     f"budget was accepted with it banded, so it is never run whole instead")
 
     def _wire_pixel_shuffle_chains(self, interceptors: Dict[str, Callable], graph_executor) -> List[Dict[str, Any]]:
@@ -1230,10 +1230,10 @@ class OpLevelTilingEngine:
                   mode) -> int:
         """Hand the interceptors to the graph executor with what a streamed component's pieces
         (`LayerStreamingStrategy`) must be told:
-          groups  — interceptors that hand each other a value no executor knows (a fusion proxy, a residual chain's
+          groups  - interceptors that hand each other a value no executor knows (a fusion proxy, a residual chain's
                     stashed band result; the pixel-shuffle chain is kept whole too): one executor runs all of a
                     group, a group split across a seam is refused;
-          planned — the ops the PLAN tiles (`runtime_op_tiling`, priced by Prism): a piece runs each of them banded,
+          planned - the ops the PLAN tiles (`runtime_op_tiling`, priced by Prism): a piece runs each of them banded,
                     or the run is refused. The in-place reuses and the pixel-shuffle chain are detected on the
                     whole graph's liveness, and are not the plan's.
         Every op the plan tiles runs tiled, or the run is refused by name."""
@@ -1250,7 +1250,7 @@ class OpLevelTilingEngine:
         if unwired:
             raise RuntimeError(
                 f"[OpLevelTilingEngine] '{self.plan.component_name}': the plan tiles "
-                f"{len(unwired)} op(s) no interceptor runs in mode {mode!r} — {unwired[:5]}"
+                f"{len(unwired)} op(s) no interceptor runs in mode {mode!r} \u2014 {unwired[:5]}"
                 f"{' (residual chains: a mode without the chain wrapper)' if chains and not chains_active else ''}")
         if not interceptors:
             return 0
@@ -1258,7 +1258,7 @@ class OpLevelTilingEngine:
         if partial:
             raise RuntimeError(
                 f"[OpLevelTilingEngine] '{self.plan.component_name}': the interceptor group(s) "
-                f"{partial[:3]} are wired in part — a proxy would reach an op that cannot read it")
+                f"{partial[:3]} are wired in part \u2014 a proxy would reach an op that cannot read it")
         graph_executor.register_op_uid_interceptors(interceptors, groups=groups, planned=list(dict.fromkeys(planned)))
         logger.debug(
             f"[OpLevelTilingEngine] Registered {len(interceptors)} op_uid "

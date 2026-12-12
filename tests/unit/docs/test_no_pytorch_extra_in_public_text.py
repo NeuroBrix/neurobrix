@@ -53,7 +53,7 @@ def _find_hits(files: list[Path], pattern: re.Pattern[str] | None = None) -> lis
 def test_no_pytorch_extra_in_public_text():
     hits = _find_hits(_scan_files())
     assert hits == [], (
-        "Found `[pytorch]` in public docs or runtime source — replace with "
+        "Found `[pytorch]` in public docs or runtime source \u2014 replace with "
         "`pip install neurobrix` + `neurobrix setup` (or `neurobrix setup --branch pytorch`):\n"
         + "\n".join(hits)
     )
@@ -62,7 +62,7 @@ def test_no_pytorch_extra_in_public_text():
 def test_no_manual_torch_index_url_in_public_text():
     hits = _find_hits(_scan_files(), MANUAL_TORCH_RE)
     assert hits == [], (
-        "Found manual `pip install ... torch ... --index-url` in public docs or runtime source — "
+        "Found manual `pip install ... torch ... --index-url` in public docs or runtime source \u2014 "
         "replace with `pip install neurobrix` + `neurobrix setup` (or `neurobrix setup --branch pytorch`):\n"
         + "\n".join(hits)
     )

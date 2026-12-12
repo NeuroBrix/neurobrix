@@ -1,8 +1,8 @@
-"""Precision calibration — the DtypeEngine fp32-island detector.
+"""Precision calibration - the DtypeEngine fp32-island detector.
 
 On fp16 hardware the engine keeps a matrix multiply in fp32 by default: the
 product accumulates in fp32 inside the library whatever the input dtype, but
-the STORED fp16 output overflows at 65504 — a property of the model's
+the STORED fp16 output overflows at 65504 - a property of the model's
 activations, not of the arithmetic. Which ops need that protection is a
 MEASUREMENT, never a declaration: this module records, once per artifact,
 the largest magnitude every op produced on the conservative reference path
@@ -12,18 +12,18 @@ hand. No model name, no module name, no hand-written list takes part.
 
 Three pieces:
 
-  * ``RangeCensus`` — the observer a sequence installs on its op loop while
+  * ``RangeCensus`` - the observer a sequence installs on its op loop while
     a calibration is active: per-op max|out| accumulated ON DEVICE (one
     reduction per op, no host sync until ``finalize``).
-  * ``CalibrationRecord`` — the per-component record: ``max_abs`` per op_uid,
+  * ``CalibrationRecord`` - the per-component record: ``max_abs`` per op_uid,
     the stimulus it was measured on, the number of passes, and the graph
     signature (execution order + op types) so a rebuilt artifact never
     reads a stale record. Home: the engine store
     ``~/.neurobrix/calibration/<model>/<component>.json``. Where the record
     travels with a distributed artifact (a container field under R18, or a
     hub side channel) is the owner's format decision, tracked in DETTE
-    D-PRECISION-CONTRACT-DEPLOYMENT-SPLIT — no container field is read here.
-  * ``islands_from_calibration`` — the rule: a compute op is pinned fp32
+    D-PRECISION-CONTRACT-DEPLOYMENT-SPLIT - no container field is read here.
+  * ``islands_from_calibration`` - the rule: a compute op is pinned fp32
     when its output, or any input it reads, exceeds the bound
     ``finfo(compute_dtype).max / 2**headroom_bits`` (policy in
     ``config/precision_calibration.yml``). Only FINITE magnitudes count:
@@ -31,7 +31,7 @@ Three pieces:
     log(0) in a position bucket) and are no overflow. View/metadata ops
     carry no kernel and are never pinned; they carry the value onward to
     the reader that is. On bf16 / fp32 compute the bound is astronomically
-    high and no island exists — the record is hardware-universal by
+    high and no island exists - the record is hardware-universal by
     construction.
 
 Lever record: validation_outputs/precision_census_2026_09_05/RECORD.md.
@@ -151,7 +151,7 @@ def islands_from_calibration(dag: Dict[str, Any], max_abs: Dict[str, float],
 
 def graph_signature(dag: Dict[str, Any]) -> str:
     """Identity of the built graph the record was measured on: execution
-    order and op types. Values, shapes and weights do not take part — a
+    order and op types. Values, shapes and weights do not take part - a
     record follows the build, not the request."""
     ops = dag.get("ops") or {}
     h = hashlib.sha256()
@@ -187,7 +187,7 @@ class RangeCensus:
 
     def bind(self, dag: Dict[str, Any], cache_path: Optional[str]) -> None:
         """Bind the census to the graph at the point the precision contract
-        is resolved — and freeze the graph signature THERE: the executor
+        is resolved - and freeze the graph signature THERE: the executor
         rewrites its graph afterwards (attention rescale normalisation,
         expert fusion), and the record must carry the identity the next
         load compares against, not the identity of the rewritten graph."""
@@ -237,7 +237,7 @@ class RangeCensus:
 
 
 # Process-wide calibration session: {component_name: RangeCensus}. None when
-# no calibration runs — the sequences' op loops read it once per run.
+# no calibration runs - the sequences' op loops read it once per run.
 _ACTIVE: Optional[Dict[str, RangeCensus]] = None
 
 
@@ -289,7 +289,7 @@ class CalibrationRecord:
               graph_signature: Optional[str] = None) -> "CalibrationRecord":
         try:
             from neurobrix import __version__ as engine_version
-        except Exception:  # pragma: no cover — version module absent in a bare checkout
+        except Exception:  # pragma: no cover - version module absent in a bare checkout
             engine_version = ""
         return cls(model_name=model_name, component=component,
                    graph_signature=graph_signature or globals()["graph_signature"](dag),
@@ -353,7 +353,7 @@ def embedded_record_path(cache_path, component: str) -> Optional[Path]:
 
 def load_embedded_record(cache_path, component: str) -> Optional[CalibrationRecord]:
     """The record the ARTIFACT carries (the `precision_calibration` section of
-    the component's profile.json — the same file as its memory profile, a
+    the component's profile.json - the same file as its memory profile, a
     measured property of the artifact written by the build), or None. The
     project decision of 2026-09-06 on D-PRECISION-CONTRACT-DEPLOYMENT-SPLIT:
     the record travels with the container; the engine store is the local
@@ -371,7 +371,7 @@ def load_embedded_record(cache_path, component: str) -> Optional[CalibrationReco
 
 def load_record(model_name: Optional[str], component: str) -> Optional[CalibrationRecord]:
     """The component's record from the engine store; None when there is
-    none. A record that EXISTS but cannot be read raises — a silent None
+    none. A record that EXISTS but cannot be read raises - a silent None
     would put the component on the conservative path without a word."""
     if not model_name:
         return None

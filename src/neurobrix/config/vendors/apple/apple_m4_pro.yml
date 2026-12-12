@@ -1,4 +1,4 @@
-# Apple M4 Pro — one file, one reported variant.
+# Apple M4 Pro - one file, one reported variant.
 #
 # The backend names the variant from the device: `Apple M4 Pro` is
 # reported as `apple-m4-pro`. A profile whose compute_capability equals
@@ -14,20 +14,20 @@
 # variant's. The duplication is paid for by
 # tests/unit/config/test_apple_profiles_agree_with_the_device.py,
 # which reads every Apple profile and confronts the architectural
-# limits against what the device reports — a copy left behind is a
+# limits against what the device reports - a copy left behind is a
 # red test, never a false picture.
 
 # Metal exposes no CUDA-style device string. The compiled (PyTorch) path
 # reaches Apple GPUs through the MPS backend, whose device string is "mps".
 device_prefix: "mps"
 
-# Kernel block sizes — Apple GPUs execute in 32-wide SIMD groups (like a
+# Kernel block sizes - Apple GPUs execute in 32-wide SIMD groups (like a
 # warp) with a 1024-thread threadgroup ceiling, so the NVIDIA-shaped
 # defaults transfer in structure. Tile sizes are deliberately conservative
 # for the 32 KB threadgroup-memory budget, which is a QUARTER of Volta's
-# 96 KB — the tightest constraint on this platform.
+# 96 KB - the tightest constraint on this platform.
 block_sizes:
-  # GEMM — Apple's simdgroup_matrix units are the equivalent of tensor
+  # GEMM - Apple's simdgroup_matrix units are the equivalent of tensor
   # cores. Kept small until the 32 KB budget is measured rather than assumed.
 
   resize: 256
@@ -47,7 +47,7 @@ memory:
   # (7 579 - 157) / 6 215 = 1.19. The live tensors alone are 0.62x the walk: the excess is the pool's parking.
   # Output bit-equal to the judged artefact (7ab1111f). Native on the same request: 10 113 MB (sampled MPS driver).
   # Since 2026-11-03 (the owner 17:22, the maintainer 17:35 7c): MEASURED BY THE ENGINE at each machine's first Triton
-  # launch (triton/prism/autodetect._measure_arena_factor, triton/prism/arena_probe) into its generated profile — the hand-run
+  # launch (triton/prism/autodetect._measure_arena_factor, triton/prism/arena_probe) into its generated profile - the hand-run
   # measurement above (1.19) is kept as the reference a first launch is compared with, never served from here. The
   # first such launch on this M4 Pro (TinyLlama triton, 2026-11-03 20:02, output = its reference sha) wrote 1.477.
   triton_arena_activation_factor: null
@@ -61,7 +61,7 @@ memory:
   compiled_stream_driver_over_price:
     vae: {ratio: 1.744, source: "M4 Pro 2026-10-26: mochi-1-preview VAE 1-frame chunk, driver 17714 MB / price 10159 MB"}
   # THE COMPILED ENGINE'S ATTENTION. PyTorch's MPS scaled_dot_product_attention is "just the math implementation,
-  # but fused into a single MPSGraph or Metal shader" — "not an implementation of the Flash Attention algorithm"; no
+  # but fused into a single MPSGraph or Metal shader" - "not an implementation of the Flash Attention algorithm"; no
   # memory-efficient kernel on MPS (pytorch/pytorch#179294, maintainer, 2026-04). It writes the full [B, H, Tq, Tk]
   # scores: Allegro native at 720x1280 (79 200 tokens) added ~13 GB in the transformer's first second on an M4 Pro
   # (Apple silicon, 2026-10-15). Prism prices those scores and the compiled engine runs such an attention in query chunks
@@ -117,10 +117,10 @@ memory:
 
   # State pages (state engine step 2, core/state/price.paged_cache_params): the granule a page row is placed at.
   # MEASURED 2026-10-16 on the M4 Pro: `MTLDevice.heapBufferSizeAndAlignWithLength:options:` (shared storage) returns
-  # align 256 for every length from 1 B to 1 MiB — the placement unit Metal itself uses for a buffer in a heap.
+  # align 256 for every length from 1 B to 1 MiB - the placement unit Metal itself uses for a buffer in a heap.
   state_page_granule_bytes: 256
   # A released page returns to the pool at once, on both Metal engines as built. Triton branch: the page pools are grown
-  # by a blit on the allocator's queue and the block tables written from the host, neither on triton-ext's queue — what
+  # by a blit on the allocator's queue and the block tables written from the host, neither on triton-ext's queue - what
   # makes it safe is the launch: nbxtensor drains the allocator's queue before every kernel and waits for the kernel
   # after it (_nbx_queue_drain() / _native().synchronize(), nbxtensor/backend/triton_ext_driver.py), so no kernel runs
   # when a page is touched; held by test_a_triton_launch_on_metal_returns_only_once_its_kernel_completed. Compiled
@@ -145,8 +145,8 @@ memory:
 # nobody chose until an Apple machine made them visible.
 shader:
   # Metal Shading Language version. MEASURED 2026-09-06: MTLCompileOptions
-  # defaults to 2.4, and `bfloat` — which `precision.supports_bf16` below
-  # claims this hardware has — does not exist before 3.1. The first
+  # defaults to 2.4, and `bfloat` - which `precision.supports_bf16` below
+  # claims this hardware has - does not exist before 3.1. The first
   # TinyLlama --triton run refused at the embedding kernel with "unknown
   # type name 'bfloat'". 3.1 is the floor that delivers what the profile
   # claims; 3.0 does not (measured: 2.4 NO, 3.0 NO, 3.1 OK, 3.2 OK, 4.0 OK).
@@ -181,9 +181,9 @@ precision:
   # kernels/ops/{add,mul,div}.py that widen through f64 do NOT fail to lower
   # and are NOT refused. The f64 survives Triton's middle end intact and the
   # Metal backend's MSL emitter silently narrows it to `float`. For these
-  # three that is exact — the product of two f32 values is representable in
+  # three that is exact - the product of two f32 values is representable in
   # f64, checked over 20,000,000 random pairs plus subnormals, every one
-  # bit-identical — so no host-sync route is needed. What to expect from any
+  # bit-identical - so no host-sync route is needed. What to expect from any
   # FUTURE f64 expression is silent narrowing, not a loud refusal.
   supports_fp64: false
   # Whether each engine branch HOLDS float64 / complex128 tensors at that width where its kernels can
@@ -197,7 +197,7 @@ precision:
 # Autotune correctness screen. The engine runs every candidate config once and
 # compares its result against a reference config's before timing any of them,
 # because an autotuner that ranks on speed alone selects whichever WRONG
-# kernel is fastest — a kernel that writes half its output does half the
+# kernel is fastest - a kernel that writes half its output does half the
 # stores and wins. Measured on Apple 2026-09-07: fp16 mm [64,32]@[32,64] chose
 # a config that left half the columns zero.
 #
@@ -208,11 +208,11 @@ precision:
 # gap between those two is several orders of magnitude, and these sit in it.
 #
 # Relative to the reference's own magnitude: max|a - b| / max|b|. Integer
-# and boolean results are compared BIT-IDENTICALLY and ignore this table —
+# and boolean results are compared BIT-IDENTICALLY and ignore this table -
 # there is no valid reordering that changes an integer.
 # The bucket ladder of a request-dependent autotune-key dimension
 # (kernels/autotune_bucket.py). A profile that declares NOTHING buckets nothing,
-# and until 2026-09-22 this profile declared nothing — so every Apple key was
+# and until 2026-09-22 this profile declared nothing - so every Apple key was
 # exact and a census could only ever cover the requests it was shown.
 #
 # The rows below are the engine's own rows, lifted from the NVIDIA profile rather
@@ -221,7 +221,7 @@ precision:
 #
 # METAL FIGURES (tools/bucket_loss.py --ladder profile, sizes that SHARE each bucket
 # with its top among them per register 84, every bucket read at a duration where this
-# chip is measurable — see loss_tolerance above):
+# chip is measurable - see loss_tolerance above):
 #
 #   matmul M fp32, 2.20 ms   median 0.0 %, <=1.7 % in ten of twelve buckets
 #   matmul M bf16, 1.97 ms   median 0.0 %, <=0.4 % in ten of twelve
@@ -235,7 +235,7 @@ precision:
 #
 # NO ROW IS NARROWED, and the key-count cost of that decision is zero. The earlier
 # Apple readings of 18-99 % were all taken on kernels of 0.3-0.8 ms, where this chip's
-# own run-to-run p95 is 51 % — see `loss_tolerance` above, and owed-proofs 2026-09-22.
+# own run-to-run p95 is 51 % - see `loss_tolerance` above, and owed-proofs 2026-09-22.
 autotune:
   # The loss below which a bucket cannot be told from THIS CHIP'S OWN NOISE. Derived, never
   # chosen, and only valid for a bucket whose kernels ran inside `band_ms`.
@@ -252,7 +252,7 @@ autotune:
   #      0.6 ms. Different method, different day, same answer.
   #
   # Why it matters more than it looks: the first Apple sweeps ran kernels at 0.3-0.8 ms and
-  # read 18-99 % "losses" that vanished at 2-5 ms — the contraction read 65-70 % at 0.5 ms and
+  # read 18-99 % "losses" that vanished at 2-5 ms - the contraction read 65-70 % at 0.5 ms and
   # at most 5.8 % at 6.7 ms. A ladder verdict taken below this band is not a weak verdict, it
   # is no verdict. `bucket_loss.py --evaluate` reads this and says so per bucket.
   # The rows ARE the measurement: p95 of the spread, by the band the kernel ran in. A single
@@ -274,12 +274,12 @@ autotune:
       - {up_to_ms: 2.0, pct: 7.91}
       - {up_to_ms: 5.0, pct: 5.08}
       - {up_to_ms: null, pct: 14.77}
-# The tile-extent lattice — the unit a rung's computed tile is snapped DOWN to
+# The tile-extent lattice - the unit a rung's computed tile is snapped DOWN to
 # before it reaches the conv kernels. An unaligned extent runs the kernel
 # masked at every scale (partial blocks) and is ~3x slower; snapping to the
 # lattice loses a little tile area and buys the cliff. Measured on Metal the
 # way volta.yml measured it for the V100, with a FIXED conv config
-# (NBX_DISABLE_AUTOTUNE=1) so alignment is the only variable — conv 64->64
+# (NBX_DISABLE_AUTOTUNE=1) so alignment is the only variable - conv 64->64
 # 3x3 pad1 bf16, two tile bands, ms per call:
 #
 #   band ~457 (rung 8192):  457(odd) 20.9 · 456(÷8) 21.3 · 448(÷16) 7.9 ·
@@ -291,9 +291,9 @@ autotune:
 #
 # The unit is 16, NOT 32: multiples of 16 that are not multiples of 32 sit on
 # the fast plateau, and ÷32 buys nothing per unit area (192 measured 1.88 as
-# ÷16 and 1.82 as ÷32 — within the drift; 448 repeated 7.86/8.09, <3%). Metal
+# ÷16 and 1.82 as ÷32 - within the drift; 448 repeated 7.86/8.09, <3%). Metal
 # has a 32-wide SIMD and its answer is still 16, so this could not be inferred
-# from the warp/SIMD width — it is the conv kernel's inner blocking, measured.
+# from the warp/SIMD width - it is the conv kernel's inner blocking, measured.
 # Same unit as Volta; a coincidence of value, not of derivation. Snapping
 # 457->448 spends 3.9% of the tile's area for the 2.7x cliff.
 tiling:
@@ -303,19 +303,19 @@ tiling:
 # (2026-09-26) An "Autotune bucket ladder ... INHERITED" block stood here: Volta's ladder
 # carried to every profile as a research seed (fe2e6b60, 2026-09-22), written as a SECOND
 # top-level `autotune:` key. YAML keeps the last of two equal keys, so it silently replaced
-# the measured `autotune:` block above — same bucket values, but the chip's measured
+# the measured `autotune:` block above - same bucket values, but the chip's measured
 # `loss_tolerance` bands were dropped and `tools/bucket_loss.py --evaluate` read none.
 # This chip's ladder is the measured one above; the duplicate is refused by
 # tests/unit/config/test_config_yaml_has_no_duplicate_keys.py.
 # ---------------------------------------------------------------------------
 
 # The machine's measured facts, read by Prism's time estimate (docs/design/prism-time-score.md §1) whenever the device
-# profile carries none — this Mac's hardware profile is auto-generated (default-9f169c79), so the architecture's vendor
+# profile carries none - this Mac's hardware profile is auto-generated (default-9f169c79), so the architecture's vendor
 # file holds them. On unified memory h2d / d2h are copies WITHIN the one pool (~1/4 of the device copy) and free no
 # capacity: an offload's relief here is 0, its price the copy. storage_read_gbps is not measured: the only shards in
 # reach are on the NAS over Wi-Fi (~9 MB/s), which would measure the link (the estimate refuses cpu_streaming by name).
 measured:
-  # the 05:16 run measured float16 6.0 / float32 5.2, 224, 58.4, 65.1, 65.3 — within 3 % of this one, which adds the
+  # the 05:16 run measured float16 6.0 / float32 5.2, 224, 58.4, 65.1, 65.3 - within 3 % of this one, which adds the
   # bf16 GEMM the compute dtype of this device needs (the time estimate refused every accelerator strategy without it)
   source: "measured 2026-10-25 18:37:27 CET on the M4 Pro (card 0), alone, the Windows VM off (tools/profile_facts.py --dtypes float16,float32,bfloat16)"
   matmul_tflops: {compiled: {float16: 6.0, float32: 5.3, bfloat16: 5.9}, triton: {float16: 6.0, float32: 5.3, bfloat16: 5.9}}
@@ -326,13 +326,13 @@ measured:
   runtime_base_mb: {triton: 354}
   runtime_base_library: "0.1.11"   # nbxtensor release the base was measured on: another release re-measures it once
   # the expandable pool's chunk: 0 = no VMM on this device (Metal maps no virtual range; the first launch's own sweep
-  # wrote 0 into every generated profile of this Mac) — READ, so no first launch sweeps it (first-launch step 1)
+  # wrote 0 into every generated profile of this Mac) - READ, so no first launch sweeps it (first-launch step 1)
   vmm_chunk_bytes: 0
   memory_gbps: {compiled: 230, triton: 230}
   h2d_gbps: {compiled: 59.3, triton: 59.3}
   d2h_gbps: {compiled: 66.1, triton: 66.1}
   h2d_pageable_gbps: {compiled: 66.3, triton: 66.3}
-  # the engines' loaders, GB/s landed — measured 2026-10-27 21:48 CET on the M4 Pro by Apple silicon, alone (loader-rates-tool 6a8e1175 + eb15e505 cold drop msync MS_INVALIDATE): Janus-Pro-7B:language_model BF16 3.1 GB, CogVideoX-2b:transformer F16 3.0 GB, F32 re-measured 2026-10-28 01:1x on stable 58b39d7e on PixArt-XL-2-1024-MS:transformer F32 2.4 GB (Apple silicon, results/loader_f32_2026_10_28/run.log); compiled F16 host predates the pin fix 8d294144
+  # the engines' loaders, GB/s landed - measured 2026-10-27 21:48 CET on the M4 Pro by Apple silicon, alone (loader-rates-tool 6a8e1175 + eb15e505 cold drop msync MS_INVALIDATE): Janus-Pro-7B:language_model BF16 3.1 GB, CogVideoX-2b:transformer F16 3.0 GB, F32 re-measured 2026-10-28 01:1x on stable 58b39d7e on PixArt-XL-2-1024-MS:transformer F32 2.4 GB (Apple silicon, results/loader_f32_2026_10_28/run.log); compiled F16 host predates the pin fix 8d294144
   weight_load_gbps:
     triton:
       BF16: {device: {cold: 2.38, warm: 12.28}, host: {cold: 1.55, warm: 3.0}}
@@ -342,7 +342,7 @@ measured:
       BF16: {device: {cold: 1.56, warm: 10.07}, host: {cold: 1.37, warm: 10.45}}
       F16: {device: {cold: 1.67, warm: 7.21}, host: {cold: 72.35, warm: 360.69}}
       F32: {device: {cold: 0.82, warm: 5.21}, host: {cold: 0.85, warm: 5.94}}
-  # the decode-shaped matvec (x[1,4096] @ W[14336,4096]^T, 50 launches) per engine and dtype, GB/s of weights read —
+  # the decode-shaped matvec (x[1,4096] @ W[14336,4096]^T, 50 launches) per engine and dtype, GB/s of weights read -
   # measured 2026-10-28 01:46-01:56 CET on the M4 Pro (card 0) by Apple silicon, alone, the VM off, gemv-facts cfd9e2ff
   # (tools/profile_facts.py --card 0 --dtypes float16,bfloat16,float32; atelier results/gemv_2026_10_28/run.log)
   gemv_gbps:
@@ -356,7 +356,7 @@ host_measured:
   # decode, bf16->fp16 conversion, upload), measured on Janus-Pro-7B triton 2026-10-27 19:0x on stable f8def0b9: the
   # language model's 2 segments (13.8 GB together, fp16) re-read 716 times in 2 348 s -> 3.28 s per 6.9 GB segment
   # per engine and stored dtype (the estimator's key, time_estimate.reload_bps): this one is the triton loader on BF16
-  # Since 2026-11-03 (the maintainer 22:50): no longer stated here — the engine measures it at each machine's first launch
+  # Since 2026-11-03 (the maintainer 22:50): no longer stated here - the engine measures it at each machine's first launch
   # (pytorch/prism/arena_probe.reloads, per stored dtype of the cache) into the generated profile's host_measured, read over
   # this block key by key; the Janus figure above (2.1 GB/s, triton BF16) stays as the reference it is compared with.
   # what a sliced stretch whose inputs wait on the host moves through host memory per second (its slices cut from the

@@ -647,7 +647,7 @@ def apply_unified_expert_files(
             f"ZERO FALLBACK: '{name}' was placed as an expert store on {alloc.device} and its "
             f"room is {room_mb:.0f} MB (usable {usable_mb:.0f} MB - held "
             f"{held_mb:.0f} MB with the KV cache as planned), below its dense part and the "
-            f"widest top_k experts — the floor it was accepted at"
+            f"widest top_k experts \u2014 the floor it was accepted at"
         )
     alloc.expert_files = True
     m = plan.component_memory[name]

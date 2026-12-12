@@ -1,9 +1,9 @@
 """zero3 admission and the grant are ONE decision (`zero3_window.expert_store_takes`, both Prism twins): a routed
-component is charged its expert store's floor only when the grant will serve it as a store — its dense part and the
+component is charged its expert store's floor only when the grant will serve it as a store - its dense part and the
 widest `top_k` experts fit the room and its whole weight does not. Before, admission charged the lesser of the window
 and that floor whatever the room: a routed component whose floor overflowed the room (or whose whole weight fit it)
 was admitted at the floor, the grant did not convert it, and `zero3_grant_mb` gave it no residency and a window over
-the room — out of memory at run with no refusal.
+the room - out of memory at run with no refusal.
 
 What each test would do if the code were wrong: the routed component is charged its floor where the grant keeps it
 zero3 (red); admission and the grant disagree on a room (red); a call site that does not pass the room the grant reads

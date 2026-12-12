@@ -42,7 +42,7 @@ _log = logging.getLogger(__name__)
 
 def _live_dump_on_oom(err, arena, tid_of_slot) -> None:
     """`NBX_LIVE_DUMP_ON_OOM=1`, the Triton engine's door (triton/sequence.py) on this engine: at a refused
-    allocation, every CUDA tensor of 100 MB or more alive in the process — its arena tensor id when a slot holds it
+    allocation, every CUDA tensor of 100 MB or more alive in the process - its arena tensor id when a slot holds it
     (else ORPHAN), shape, bytes, the storage it views and what refers to it. Off by default; diagnosis only."""
     if os.environ.get("NBX_LIVE_DUMP_ON_OOM") != "1" or "out of memory" not in str(err):
         return
@@ -70,7 +70,7 @@ def _live_dump_on_oom(err, arena, tid_of_slot) -> None:
 _DUMP_STATE_NATIVE: Dict[int, Dict[str, Any]] = {}
 
 # ============================================================================
-# DEBUG FLAGS — read once at import time, not per-step
+# DEBUG FLAGS - read once at import time, not per-step
 # ============================================================================
 _TRACE_NAN = os.environ.get("NBX_TRACE_NAN", "0") == "1"
 _NAN_GUARD = os.environ.get("NBX_NAN_GUARD", "0") == "1"
@@ -79,7 +79,7 @@ _TRACE_ZEROS = os.environ.get("NBX_TRACE_ZEROS", "0") == "1"
 
 
 # ============================================================================
-# ACCUMULATOR OPS — pass through base tensor when source args are None
+# ACCUMULATOR OPS - pass through base tensor when source args are None
 # Used by NOP propagation for dynamic MoE routing (deactivated expert paths).
 # These ops take (base_tensor, dim, indices, source) and accumulate into base.
 # When an expert is deactivated, indices/source are None → pass through base.
@@ -90,17 +90,17 @@ _ACCUMULATOR_OPS = frozenset({
 })
 
 # ============================================================================
-# TRANSFORMER BLOCK REGEX — used by get_op_blocks() introspection and shared
+# TRANSFORMER BLOCK REGEX - used by get_op_blocks() introspection and shared
 # with execution strategies (zero3 pipelining) that need to group weights or
 # ops by transformer layer. Pattern extracts the integer block index from
 # tensor/weight names following both NeuroTax (NeuroBrix standard, singular
 # "block.N.") and HuggingFace / native conventions (plural "blocks.N.",
 # "layers.N.", "model.layers.N.", etc.).
-#   "block.0.attn.q"          → 0  (NeuroTax — the canonical form in NBX)
+#   "block.0.attn.q"          → 0  (NeuroTax - the canonical form in NBX)
 #   "blocks.0.attn.wq"        → 0  (vendor plural)
 #   "model.layers.12.mlp.gate" → 12
 #   "encoder.layers.5.norm"   → 5
-# Non-block names (embeddings, final norms, lm_head) return no match — these
+# Non-block names (embeddings, final norms, lm_head) return no match - these
 # are classified as block_idx = -1 by get_op_blocks().
 # Single source of truth lives in neurobrix.nbx.weight_presence.
 # ============================================================================
@@ -111,7 +111,7 @@ _BITS_OF_ITEMSIZE = {1: torch.uint8, 2: torch.int16, 4: torch.int32, 8: torch.in
 
 
 def _torch_same_bits(a, b) -> bool:
-    """Bitwise equality (shape, dtype, device and every bit: -0.0 is not 0.0, a NaN equals its own bits) — the
+    """Bitwise equality (shape, dtype, device and every bit: -0.0 is not 0.0, a NaN equals its own bits) - the
     invariant state's reuse test (core/state/invariant.py)."""
     if a.shape != b.shape or a.dtype != b.dtype or a.device != b.device:
         return False
@@ -322,7 +322,7 @@ def _placement_of(op, args, ops=()) -> str:
     for s in slots:
         p = next((o for o in ops if s in (o.output_slots or ())), None)
         producers.append(f"{s}<-{p.op_uid}@{p.device}" if p is not None else f"{s}<-(weight or input)")
-    return (f" — op device {op.device}, marked as a device boundary: {bool(op.needs_transfer)}, "
+    return (f" \u2014 op device {op.device}, marked as a device boundary: {bool(op.needs_transfer)}, "
             f"tensor inputs on {devs}, produced by {producers}")
 
 
@@ -373,9 +373,9 @@ class CompiledSequence(SequenceSteps):
         '_op_uid_interceptors',  # Fine-grained per-op_uid interceptors for op-level tiling
         '_sdpa_kv_layout',  # op_uid -> (k_pre_transposed, v_pre_transposed), read from the graph at compile
         '_seq_dependent_constants',  # Constants with build-time seq_len dim: [(slot, axis, sym_id, build_val)]
-        '_seq_constant_originals',  # Original full-size constants: {slot: tensor} — never narrowed
+        '_seq_constant_originals',  # Original full-size constants: {slot: tensor} - never narrowed
         '_pretranspose_weights',  # Weight tensor IDs that need .t().contiguous() at bind time
-        '_op_blocks_cache',  # Cache for get_op_blocks() — immutable post-compile
+        '_op_blocks_cache',  # Cache for get_op_blocks() - immutable post-compile
         '_const_fold_plan',  # dag["_optim_const_fold"] partition, executed once at bind (Phase 2)
         '_const_fold_sig',  # identity signature of the partition's external inputs at last fold
         '_loader_consumers',  # container weights an op reads -> first reader, checked at every bind
@@ -418,7 +418,7 @@ class CompiledSequence(SequenceSteps):
         self.dag = dag
         self._expert_store = None
         self._expert_cards = None
-        # Architectural integer constants (profile.json config) — protected
+        # Architectural integer constants (profile.json config) - protected
         # from every value-matched rewrite of a shape list (see the guards).
         self._config_constants: set = set(config_constants or ())
         self.device = device
@@ -440,8 +440,8 @@ class CompiledSequence(SequenceSteps):
         # a tensor that fits inside it (MPS's OVERSIZE heaps, MPSAllocator.h), so an op stream whose tensors grow
         # (a decoder's upsampling) holds every step's heap at once: Open-Sora-v2's VAE on MPS held 21.2 GB of driver
         # memory for 3.8 GB live (Apple silicon, 2026-10-23). The engine gives such a heap back when it frees such a
-        # tensor — the device synchronised (its frees are still in flight until its queue has run) and its cache
-        # emptied — so what the device holds is what the plan priced: the live set. None: an allocator that reuses
+        # tensor - the device synchronised (its frees are still in flight until its queue has run) and its cache
+        # emptied - so what the device holds is what the plan priced: the live set. None: an allocator that reuses
         # freed memory for any request (CUDA's), or no device named (the executor's tests).
         self._release_from: Optional[int] = None
         if hardware is not None and device.type != "cpu":
@@ -449,7 +449,7 @@ class CompiledSequence(SequenceSteps):
             _mem = vendor_memory_of(*hardware)
             if "compiled_allocator_retention" not in _mem:
                 raise KeyError(f"ZERO FALLBACK: {hardware[0]}/{hardware[1]}'s vendor file states no "
-                               f"memory.compiled_allocator_retention — whether its allocator keeps the heaps it frees "
+                               f"memory.compiled_allocator_retention \u2014 whether its allocator keeps the heaps it frees "
                                f"(null when it reuses freed memory for any request)")
             _ret = _mem["compiled_allocator_retention"]
             self._release_from = int(_ret["dedicated_heap_min_bytes"]) if _ret else None
@@ -501,7 +501,7 @@ class CompiledSequence(SequenceSteps):
         self._deferred_at = None
         # The graph's recorded K/V layout per attention op (filled at compile;
         # see GraphExecutor._mark_sdpa_k_layout). It is a slot like every
-        # other piece of per-instance state on this class — assigning an
+        # other piece of per-instance state on this class - assigning an
         # attribute that is not one raises on a __slots__ class, which is
         # what an earlier version of this did, at compile time, on every
         # model whose sequence holds an SDPA op.
@@ -512,7 +512,7 @@ class CompiledSequence(SequenceSteps):
         # Weight tensor IDs that need pre-transposition (set by _eliminate_weight_transpose_ops)
         self._pretranspose_weights: set = set()
 
-        # get_op_blocks() cache — immutable after compile(), lazy populated
+        # get_op_blocks() cache - immutable after compile(), lazy populated
         self._op_blocks_cache: Optional[Dict[int, Dict[str, Any]]] = None
 
         # const_fold partition (optim Phase 2): set at compile from
@@ -596,7 +596,7 @@ class CompiledSequence(SequenceSteps):
         """Attach the graph's recorded K/V layout to an attention callable.
 
         The layout belongs to the OP (GraphExecutor._mark_sdpa_k_layout) and
-        must survive every reassignment of `op.func` — including an
+        must survive every reassignment of `op.func` - including an
         interceptor hot-patched in after compile(), which used to replace the
         wrapper carrying it and leave the interceptor with only the shape to
         read, i.e. nothing at all when seq_len == head_dim.
@@ -620,7 +620,7 @@ class CompiledSequence(SequenceSteps):
         ops_metadata = self.dag.get("ops", {})
         execution_order = self.dag.get("execution_order", [])
 
-        # Phase -1: Eliminate aten::detach ops (identity at inference time — no autograd)
+        # Phase -1: Eliminate aten::detach ops (identity at inference time - no autograd)
         # DeepSeek: 19,428 detach out of 44,634 total ops (43%)
         self._eliminate_detach_ops(tensors, ops_metadata, execution_order)
 
@@ -646,8 +646,8 @@ class CompiledSequence(SequenceSteps):
         from neurobrix.pytorch.kernels.ops.fusion_store_torch import apply_sequence_fusion_store
         apply_sequence_fusion_store(self.dag, tensors, ops_metadata, execution_order, self.op_resolver.dtype_engine.fp32_op_uids, self._op_uid_interceptors, self._op_interceptors)
 
-        # Phase -0.25: (retired) Windowing symbolization — pad→view num_blocks
-        # = ceil(seq/W) — is now emitted at build time, so the graph
+        # Phase -0.25: (retired) Windowing symbolization - pad→view num_blocks
+        # = ceil(seq/W) - is now emitted at build time, so the graph
         # arrives with symbolic windowing dims and no runtime pre-compilation
         # pass is needed.
 
@@ -703,7 +703,7 @@ class CompiledSequence(SequenceSteps):
         """The invariant partition of this sequence (core/optim/passes/invariant.plan_for_sequence) and the state
         that keeps its frontier between runs (core/state/invariant.InvariantState, docs/design/state-engine.md §4.1).
         An intercepted op keeps per-run state of its own and a per-run constant (a rotary table sliced to the run's
-        length) is not a weight here: both are excluded. The frontier slots leave every kill list — the state holds
+        length) is not a weight here: both are excluded. The frontier slots leave every kill list - the state holds
         them between runs. NBX_DISABLE_STATE_INVARIANT=1 is the diagnostic gate (the swiglu/rope convention)."""
         self._invariant = None
         self._inv_skip = None
@@ -736,7 +736,7 @@ class CompiledSequence(SequenceSteps):
         execution_order: List[str],
     ) -> None:
         """
-        Remove aten::detach ops — identity at inference time (no autograd).
+        Remove aten::detach ops - identity at inference time (no autograd).
 
         Detach ops are captured by the builder for every parameter access.
         They produce a new tensor ID that aliases the input tensor. We rewire
@@ -789,7 +789,7 @@ class CompiledSequence(SequenceSteps):
         # Apply rewire to all tensor references in remaining ops
         def _rewire_arg(arg: Any) -> Any:
             # The one argument walk (`pytorch/prism/layer_partition.rewire_arg`): a `tensor_id` of
-            # any type, a `tensor_tuple`, a nested `list` — this private copy knew `tensor`,
+            # any type, a `tensor_tuple`, a nested `list` - this private copy knew `tensor`,
             # `tensor_tuple` and `list` only.
             rewire_arg = _branch_door.names("prism", "layer_partition", "rewire_arg")[0]
             return rewire_arg(arg, rewire)
@@ -860,7 +860,7 @@ class CompiledSequence(SequenceSteps):
         a dropped output is rewritten to read the kept output, then the
         dropped ops leave execution_order. Consumers are rewritten
         rather than slots aliased so the two engines share one
-        mechanism — the triton mirror does exactly this.
+        mechanism - the triton mirror does exactly this.
 
         Idempotent on recompile: after the first pass no op references
         a dropped tid, so the rename finds nothing and the order filter
@@ -909,7 +909,7 @@ class CompiledSequence(SequenceSteps):
             if tid in rename:
                 raise RuntimeError(
                     f"ZERO FALLBACK: cse plan would alias graph output "
-                    f"{tid!r} — the positional output contract is frozen")
+                    f"{tid!r} \u2014 the positional output contract is frozen")
 
         new_order = [u for u in execution_order if u not in drop_uids]
         removed = len(execution_order) - len(new_order)
@@ -924,7 +924,7 @@ class CompiledSequence(SequenceSteps):
 
         Byte-identity by construction: the partition executes through a
         nested CompiledSequence built with the SAME device/dtype/AMP
-        configuration — the same op callables that computed these values
+        configuration - the same op callables that computed these values
         per-forward before the fold. Called at the end of bind_weights,
         so cold-serving placements re-fold once per REQUEST (still once
         instead of once per forward step).
@@ -934,7 +934,7 @@ class CompiledSequence(SequenceSteps):
             return
 
         # External inputs of the partition (consumed but not produced
-        # inside it) — resolved against the OUTER arena, already bound.
+        # inside it) - resolved against the OUTER arena, already bound.
         produced: set = set()
         for u in plan["op_uids"]:
             produced.update(self.dag["ops"][u].get("output_tensor_ids") or [])
@@ -953,18 +953,18 @@ class CompiledSequence(SequenceSteps):
         if ext_missing:
             # Streaming-placement guard (gardien M3): zero3/lazy
             # placements deliberately leave weight slots unprovided at
-            # bind and stream via rebind_partial — the fold's
+            # bind and stream via rebind_partial - the fold's
             # precondition (all partition params bound NOW) does not
             # hold there. Name the real cause.
             raise RuntimeError(
                 f"const_fold: {len(ext_missing)} partition inputs unbound "
-                f"at bind time (e.g. {ext_missing[:3]}) — streaming "
+                f"at bind time (e.g. {ext_missing[:3]}) \u2014 streaming "
                 f"placement (zero3/lazy) provides weights per block, which "
                 f"this fold does not support yet. Run this placement with "
                 f"NBX_OPTIM_CONST_FOLD=0 (named limitation, scoping doc).")
 
         # Fold-once idempotence: warm serving rebinds the SAME weight
-        # objects every request — re-folding there charged ~0.2 s per
+        # objects every request - re-folding there charged ~0.2 s per
         # warm request for identical bytes (measured, sana_delta_warm).
         # Same objects ⇒ same bytes ⇒ the previous fold stands. A cold
         # rebind (reloaded tensors, new identities) re-folds.
@@ -976,7 +976,7 @@ class CompiledSequence(SequenceSteps):
         frontier = set(plan["frontier_tids"])
         all_tensors = self.dag.get("tensors", {})
         # The nested sequence must COMPUTE the frontier, not wait for it
-        # as a weight — present it a tensors view without the stamps.
+        # as a weight - present it a tensors view without the stamps.
         tensors_view = {
             tid: ({k: v for k, v in meta.items() if k != "folded_const"}
                   if tid in frontier and isinstance(meta, dict) else meta)
@@ -1003,7 +1003,7 @@ class CompiledSequence(SequenceSteps):
         if missing:
             raise RuntimeError(
                 f"ZERO FALLBACK: const_fold produced no value for "
-                f"{len(missing)} frontier tensors (e.g. {missing[:3]}) — "
+                f"{len(missing)} frontier tensors (e.g. {missing[:3]}) \u2014 "
                 f"plan/graph mismatch, refusing to serve garbage.")
         for tid, value in folded.items():
             slot = self._tensor_id_to_slot.get(tid)
@@ -1045,7 +1045,7 @@ class CompiledSequence(SequenceSteps):
             if isinstance(meta, dict) and meta.get("pretransposed")
         }
 
-        # Collect expert weight IDs from moe_fused ops — must NOT be pre-transposed
+        # Collect expert weight IDs from moe_fused ops - must NOT be pre-transposed
         # because moe_fused_dispatch() calls .t() on them at runtime.
         moe_weight_ids: set = set()
         for op_data in ops_metadata.values():
@@ -1091,12 +1091,12 @@ class CompiledSequence(SequenceSteps):
             if not (root_tid.startswith("param::") or root_tid.startswith("buffer::")):
                 continue
 
-            # Skip MoE expert weights — moe_fused_dispatch() transposes them at runtime
+            # Skip MoE expert weights - moe_fused_dispatch() transposes them at runtime
             if root_tid in moe_weight_ids:
                 continue
 
             # A transpose the graph RETURNS is kept: its output is a value the caller reads (a streamed piece's
-            # seam), and the rewire would leave nothing under its id — the rule Prism prices by
+            # seam), and the rewire would leave nothing under its id - the rule Prism prices by
             # (`profiler.weight_transposes_read_in_place`: "and that the graph does not return"). HAT-S at 2048 px
             # on 16 GB, its pieces cut between a linear's weight transpose and its matmul: the next piece found
             # no aten.t::0::out_0 (2026-10-22).
@@ -1117,13 +1117,13 @@ class CompiledSequence(SequenceSteps):
         self._pretranspose_weights = seeded | pretranspose_tids
 
         # Update tensor metadata shape: consumers expect the transposed
-        # shape. Newly eliminated tids only — the swap and the stamp
+        # shape. Newly eliminated tids only - the swap and the stamp
         # happen exactly once per DAG lifetime.
         for tid in pretranspose_tids:
             meta = tensors.setdefault(tid, {})
             # A recompile over the same DAG (a streamed piece compiled again for the next pass)
-            # finds the same aten::t ops — they stay in ops_metadata, only their consumers are
-            # rewired — so the swap must key on the stamp, not on the discovery. Swapping again
+            # finds the same aten::t ops - they stay in ops_metadata, only their consumers are
+            # rewired - so the swap must key on the stamp, not on the discovery. Swapping again
             # flipped the metadata back to the file's shape on every second compile (measured
             # 2026-09-26: PixArt's T5 streamed in 29 pieces, the census shadow then shaped the
             # weight from the flipped metadata and the bind's .t() handed mm (10240, 4096)).
@@ -1137,7 +1137,7 @@ class CompiledSequence(SequenceSteps):
         # Reuse the same rewire logic as detach elimination
         def _rewire_arg(arg: Any) -> Any:
             # The one argument walk (`pytorch/prism/layer_partition.rewire_arg`): a `tensor_id` of
-            # any type, a `tensor_tuple`, a nested `list` — this private copy knew `tensor`,
+            # any type, a `tensor_tuple`, a nested `list` - this private copy knew `tensor`,
             # `tensor_tuple` and `list` only.
             rewire_arg = _branch_door.names("prism", "layer_partition", "rewire_arg")[0]
             return rewire_arg(arg, rewire)
@@ -1209,7 +1209,7 @@ class CompiledSequence(SequenceSteps):
 
         if not seq_len_symbols:
             # No seq_len symbols (diffusion models, audio): skip the LLM
-            # path but STILL run spatial promotion below — image VAEs have
+            # path but STILL run spatial promotion below - image VAEs have
             # named "height"/"width" symbols that need rebinding when the
             # runtime spatial size differs from the build size (Sana 4Kpx).
             from neurobrix.core.runtime.graph.promotion import _spatial_promotion_pass
@@ -1220,7 +1220,7 @@ class CompiledSequence(SequenceSteps):
         # Collision check: if trace_value appears in any weight/buffer shape,
         # it could be a model constant (head_dim, hidden_size, etc.).
         # Only promote if collision-safe.
-        # Exclude constant_T_* tensors — these are build-time computed buffers
+        # Exclude constant_T_* tensors - these are build-time computed buffers
         # (RoPE cos/sin, position embeddings) whose shapes inherently depend on
         # the build-time seq_len. Their dim matching the build value is expected,
         # not a collision with a real model dimension.
@@ -1256,7 +1256,7 @@ class CompiledSequence(SequenceSteps):
                 # single sequence length (Kokoro: the phoneme count flows through
                 # bert→text_encoder→predictor; also plain LLMs). They all bind to the
                 # same runtime length, so the "which symbol does this 23 mean" worry
-                # is moot — collapse to one canonical symbol and promote. Models with
+                # is moot - collapse to one canonical symbol and promote. Models with
                 # genuinely distinct lengths (FLUX img=256 + txt=512) have distinct
                 # build values and fall through to the conservative skip below.
                 canonical = next(iter(safe_symbols))
@@ -1300,7 +1300,7 @@ class CompiledSequence(SequenceSteps):
             wname = first_input[7:]
             if not any(k in wname for k in ("cos_cached", "sin_cached", "cos_cache", "sin_cache")):
                 continue
-            # This is a RoPE table slice — replace end with full table size
+            # This is a RoPE table slice - replace end with full table size
             table_shape = tensors.get(first_input, {}).get("shape", [])
             dim_arg = args[1] if isinstance(args[1], int) else (
                 args[1].get("value") if isinstance(args[1], dict) else 0
@@ -1311,7 +1311,7 @@ class CompiledSequence(SequenceSteps):
 
         if not safe_symbols:
             # Every seq_len build value collides with a weight dim, so no seq_len scalar is
-            # promoted — but the SPATIAL pass below is independent of seq_len and must still
+            # promoted - but the SPATIAL pass below is independent of seq_len and must still
             # run. Returning here skipped it: PixArt-XL-2-1024-MS (text length 120, also a weight
             # extent) and mochi-1-preview (256) lost their height/width rebinding and the
             # coincidence slice correction in --compiled only, and PixArt at 768x1024 died at
@@ -1332,7 +1332,7 @@ class CompiledSequence(SequenceSteps):
         #   the +1 fuzz on top compounds two guesses and starts matching small
         #   structural constants. Concrete case: two seq_len symbols built at
         #   14 and 1 synthesize a sum of 15, whose +1 fuzz captured the
-        #   rotate-half half-width constant 16 in per-axis RoPE slices —
+        #   rotate-half half-width constant 16 in per-axis RoPE slices -
         #   at runtime the slice end rebound to runtime_seq+1 and widened the
         #   rotated q/k chunk. Concatenated-sequence slicing (the reason sum
         #   symbols exist, e.g. img+txt = 256+512 = 768) matches the sum
@@ -1387,7 +1387,7 @@ class CompiledSequence(SequenceSteps):
             attrs = op_data.get("attributes", {})
             args = attrs.get("args", [])
 
-            # aten::slice(tensor, dim, start, end) — promote end (index 3)
+            # aten::slice(tensor, dim, start, end) - promote end (index 3)
             # RoPE table slices already handled above (before safe_symbols check).
             # Only promote non-RoPE slices here.
             if op_type == "aten::slice" and len(args) >= 4:
@@ -1396,14 +1396,14 @@ class CompiledSequence(SequenceSteps):
                     args[3] = result
                     promoted += 1
 
-            # aten::narrow(tensor, dim, start, length) — promote length (index 3)
+            # aten::narrow(tensor, dim, start, length) - promote length (index 3)
             elif op_type == "aten::narrow" and len(args) >= 4:
                 result = _try_promote_scalar(args[3])
                 if result:
                     args[3] = result
                     promoted += 1
 
-            # aten::arange(end, ...) — promote end (index 0)
+            # aten::arange(end, ...) - promote end (index 0)
             # Used for RoPE freq computation, position indices
             elif op_type == "aten::arange" and len(args) >= 1:
                 result = _try_promote_scalar(args[0])
@@ -1412,7 +1412,7 @@ class CompiledSequence(SequenceSteps):
                     promoted += 1
 
             # aten::full / aten::zeros / aten::ones / aten::new_zeros / aten::new_ones
-            # Shape args contain seq_len — promote matching elements in shape list
+            # Shape args contain seq_len - promote matching elements in shape list
             elif op_type in ("aten::full", "aten::zeros", "aten::ones",
                              "aten::new_zeros", "aten::new_ones"):
                 # args[0] is shape (list of ints/scalars) for full/zeros/ones
@@ -1421,7 +1421,7 @@ class CompiledSequence(SequenceSteps):
                 if len(args) > shape_idx:
                     shape_arg = args[shape_idx]
                     # The shape may be a raw list OR the wrapped
-                    # {"type":"list","value":[...]} form — unwrap it (the wrapped
+                    # {"type":"list","value":[...]} form - unwrap it (the wrapped
                     # form was silently skipped, leaving e.g. zeros([B, seq, H])
                     # frozen at the build seq_len → the x_pad/mask buffers in
                     # Kokoro's text_encoder failed at runtime).
@@ -1447,12 +1447,12 @@ class CompiledSequence(SequenceSteps):
                             args[shape_idx] = ({"type": "list", "value": shape_list}
                                                if sa_wrapped else shape_list)
 
-            # aten::expand(tensor, size) — promote seq_len in size list.
+            # aten::expand(tensor, size) - promote seq_len in size list.
             # size may be a raw list OR the wrapped {"type":"list","value":[...]}
             # form (same as view/reshape below); unwrap it so a seq_len element
             # frozen in the size (e.g. RoPE position expand size [1,1,seq]) is
             # promoted. Without the unwrap the wrapped form was silently skipped,
-            # leaving the build seq_len literal — at decode it broadcast the
+            # leaving the build seq_len literal - at decode it broadcast the
             # single position to the build length (orpheus RoPE degeneracy).
             elif op_type == "aten::expand" and len(args) >= 2:
                 size_arg = args[1]
@@ -1478,7 +1478,7 @@ class CompiledSequence(SequenceSteps):
                         args[1] = {"type": "list", "value": size_list} if size_is_wrapped else size_list
 
             # aten::view / aten::reshape / aten::_unsafe_view
-            # Shape args may contain seq_len — promote matching elements.
+            # Shape args may contain seq_len - promote matching elements.
             # SKIP if the builder already did algebraic symbolization (shape list
             # has symbol refs). The builder's algebraic propagation is authoritative:
             # it derives symbolic dims from input shapes, so concrete values in the
@@ -1497,7 +1497,7 @@ class CompiledSequence(SequenceSteps):
                     if has_builder_symbols:
                         pass  # Builder's algebraic symbolization is authoritative
                     else:
-                        # Legacy graph without algebraic symbolization — fall back
+                        # Legacy graph without algebraic symbolization - fall back
                         # to brute-force promotion (collision check still applies)
                         shape_list = list(shape_items)
                         changed = False
@@ -1520,9 +1520,9 @@ class CompiledSequence(SequenceSteps):
                             else:
                                 args[1] = shape_list
 
-        # Layer 8 — spatial-symbol promotion for diffusion VAEs.
+        # Layer 8 - spatial-symbol promotion for diffusion VAEs.
         #
-        # The seq_len pass above only promotes symbols named "seq_len" — by
+        # The seq_len pass above only promotes symbols named "seq_len" - by
         # design, that's the LLM contract. Image-diffusion graphs use named
         # symbols "height" and "width" (and occasionally "depth"); they
         # were left out. For Sana 1024 / PixArt 1024 the build size happens
@@ -1535,7 +1535,7 @@ class CompiledSequence(SequenceSteps):
         # and promotes adjacent (H, W) pairs at any cascade scale plus
         # H*W flattened products. Bit-perfect on build == runtime models
         # (resolver substitutes the symbol with its own trace_value).
-        # Same implementation as core/runtime/graph/promotion.py — single source of
+        # Same implementation as core/runtime/graph/promotion.py - single source of
         # truth, mirrored across the native CompiledSequence and the
         # triton sequential dispatcher.
         from neurobrix.core.runtime.graph.promotion import _spatial_promotion_pass
@@ -1548,7 +1548,7 @@ class CompiledSequence(SequenceSteps):
 
         RoPE cos/sin embeddings are computed on CPU during building and captured
         as constant tensors with shape [1, trace_seq_len, head_dim]. At runtime,
-        seq_len varies — these constants must be sliced to [1, runtime_seq_len, head_dim].
+        seq_len varies - these constants must be sliced to [1, runtime_seq_len, head_dim].
 
         This method tags such constants so they can be dynamically sliced at runtime
         after the symbolic shape resolver binds the actual seq_len value.
@@ -1576,7 +1576,7 @@ class CompiledSequence(SequenceSteps):
             tdata = tensors.get(tid, {})
             # `or ""`: op-output tensors carry an explicit weight_name=None,
             # and const_fold frontier tensors now live in the weight
-            # category — .get()'s default only covers the ABSENT key.
+            # category - .get()'s default only covers the ABSENT key.
             wname = tdata.get("weight_name") or ""
             if not wname.startswith("constant_T_"):
                 continue
@@ -1594,12 +1594,12 @@ class CompiledSequence(SequenceSteps):
 
         Called after bind_symbols() populates the shape resolver with actual
         seq_len values. bind_weights() has already placed the full-size constants
-        in the arena — this method narrows or extends them on the seq_len axis.
+        in the arena - this method narrows or extends them on the seq_len axis.
 
         CRITICAL: Always narrow from the ORIGINAL full-size constant stored in
         _seq_constant_originals, NOT from the arena (which may hold a previously
         narrowed view). Without this, repeated calls progressively shrink the
-        constant — e.g., RoPE cos/sin degrades to position 0 after decode starts.
+        constant - e.g., RoPE cos/sin degrades to position 0 after decode starts.
 
         For prefill (seq_len <= trace_seq_len): constant[:, :N, :] gives correct
         RoPE values because positions 0..N-1 are a prefix of the build-time table.
@@ -1718,7 +1718,7 @@ class CompiledSequence(SequenceSteps):
         for tensor_id, tensor_data in tensors.items():
             # Categorize by tensor_id prefix (NeuroBrix convention).
             # folded_const tensors (const_fold frontier) lost their
-            # producer — their value arrives at bind time like a weight.
+            # producer - their value arrives at bind time like a weight.
             if tensor_id.startswith("param::") or tensor_id.startswith("buffer::") \
                     or tensor_data.get("folded_const"):
                 weights.append(tensor_id)
@@ -1738,9 +1738,9 @@ class CompiledSequence(SequenceSteps):
                 if out_id not in tensors and out_id not in self._tensor_id_to_slot:
                     intermediates.append(out_id)
                 # An op output that IS a graph output but is absent from the
-                # `tensors` dict — e.g. a pattern-reassembled custom::rms_norm
+                # `tensors` dict - e.g. a pattern-reassembled custom::rms_norm
                 # whose output keeps the ORIGINAL `aten.mul::N::out_0` tid (the
-                # tensors entry belongs to the eliminated mul) — never reached the
+                # tensors entry belongs to the eliminated mul) - never reached the
                 # is_output/graph_output_ids branch above, so it was assigned a
                 # slot but NOT registered as a protected output. Liveness GC then
                 # frees its slot before gather_outputs (component output never
@@ -1836,10 +1836,10 @@ class CompiledSequence(SequenceSteps):
         Returns:
             Dict[int, List[int]]: op_idx → list of slots to free after this op
         """
-        # Step 1: the graph's liveness (core/runtime/liveness.py — the rule Prism prices and the
+        # Step 1: the graph's liveness (core/runtime/liveness.py - the rule Prism prices and the
         # Triton sequence frees by), mapped onto the arena's slots. Its dead-output rule frees a
         # never-read output at its producer: the CogVideoX VAE all-at-once decode captures a
-        # never-consumed conv-cache clone per causal conv at full pixel resolution — ~28 GiB of
+        # never-consumed conv-cache clone per causal conv at full pixel resolution - ~28 GiB of
         # dead arena slots accumulated and OOM'd the compiled f9 decode without it.
         slot_last_use = _liveness.slot_last_uses(
             _liveness.last_uses(execution_order, ops_metadata), self._tensor_id_to_slot)
@@ -1854,7 +1854,7 @@ class CompiledSequence(SequenceSteps):
         for i in range(self._num_weights):
             protected_slots.add(i)
 
-        # Inputs are slots num_weights..num_weights+num_inputs-1 — except those handed over to the run
+        # Inputs are slots num_weights..num_weights+num_inputs-1 - except those handed over to the run
         input_start = self._num_weights
         handed = {self._tensor_id_to_slot.get(t) for t in self._consumed_input_tids}
         for i in range(self._num_inputs):
@@ -1919,7 +1919,7 @@ class CompiledSequence(SequenceSteps):
         op_name = op_type[6:] if op_type.startswith("aten::") else op_type
 
         # ================================================================
-        # FUSED MoE OP — Custom compilation path
+        # FUSED MoE OP - Custom compilation path
         # ================================================================
         if op_type == "custom::moe_fused":
             return self._compile_moe_fused_op(op_uid, op_data, kill_slots)
@@ -1937,7 +1937,7 @@ class CompiledSequence(SequenceSteps):
             func = self.op_resolver.get_op_func(op_name, attrs, op_uid=op_uid)
 
         # An attention interceptor is bound by op_type and so never sees the
-        # op's attributes — including the graph's recorded K/V layout. Bind it
+        # op's attributes - including the graph's recorded K/V layout. Bind it
         # here: the shape test the interceptor would otherwise fall back on
         # cannot decide the square case (seq_len == head_dim), and deciding it
         # wrongly runs attention with K's axes crossed
@@ -2006,7 +2006,7 @@ class CompiledSequence(SequenceSteps):
         function that performs dynamic routing + expert FFN + scatter-add.
 
         All parameters (num_experts, top_k, weight slots) are extracted from
-        the DAG attributes set by moe_fusion.py — ZERO HARDCODE.
+        the DAG attributes set by moe_fusion.py - ZERO HARDCODE.
 
         TWO ROUTING BINDINGS (moe_fusion.py decides, this reads):
         - single gate: `gate_scores_tid` → topk + optional normalization here.
@@ -2111,7 +2111,7 @@ class CompiledSequence(SequenceSteps):
         _down_w_slots = down_w_slots
         _stacked_attrs = dict(attrs) if stacked else None
         _in_slot_c, _out_slot_c = _in_slot, _out_slot
-        _cached_w_dtype = [None]  # Mutable container for closure — resolved once on first call
+        _cached_w_dtype = [None]  # Mutable container for closure - resolved once on first call
         # The layer's name for an expert store (`expert_residency.routed_layers`): its first gate
         # weight id, the string the triton and triton-sequential dispatchers pass too.
         _layer_key = None if stacked else gate_weight_ids[0]
@@ -2157,7 +2157,7 @@ class CompiledSequence(SequenceSteps):
             def _dnat(_label, _tensor): pass
 
             # Stacked expert parameters (granite): per-expert views from the
-            # live arena tensors — metadata only, rebuilt each call so a
+            # live arena tensors - metadata only, rebuilt each call so a
             # weight rebind is followed.
             if _stacked_attrs is not None:
                 from neurobrix.core.runtime.graph.moe_fusion import expert_weight_lists as _ewl
@@ -2198,7 +2198,7 @@ class CompiledSequence(SequenceSteps):
 
             if _blended:
                 # Multi-gate: routing came from the graph (N gates blended by
-                # per-token modality masks). Use it verbatim — re-running topk
+                # per-token modality masks). Use it verbatim - re-running topk
                 # here would silently discard the modality selection, and
                 # re-normalizing would double-normalize the per-gate softmax.
                 indices = pre_indices
@@ -2246,7 +2246,7 @@ class CompiledSequence(SequenceSteps):
             # Expert store (strategy `expert_store`): the experts stay on the host and the store
             # copies the routed ones into its device slots on a side stream, one event per
             # expert, waited just before that expert computes. A call routing to more distinct
-            # experts than the store holds acquires them in ascending runs of `n_slots` — the
+            # experts than the store holds acquires them in ascending runs of `n_slots` - the
             # loop below computes the experts in the same ascending order either way.
             _store = _seq._expert_store if _gv is None else None
             if _store is not None:
@@ -2283,7 +2283,7 @@ class CompiledSequence(SequenceSteps):
                 expert_token_ids = token_ids[start:end]
                 expert_input = hidden_states[expert_token_ids]
 
-                # SwiGLU FFN — weights accessed by slot index (O(1), zero copy)
+                # SwiGLU FFN - weights accessed by slot index (O(1), zero copy)
                 if _gv is not None:
                     gate_w = _gv[expert_id]
                     up_w = _uv[expert_id]
@@ -2332,7 +2332,7 @@ class CompiledSequence(SequenceSteps):
                 start = end
 
             if _store is not None:
-                # step 3: the compute of this layer is enqueued — copy ahead, beside it, the experts the
+                # step 3: the compute of this layer is enqueued - copy ahead, beside it, the experts the
                 # previous token routed to at the next layer (core/runtime/expert_residency.py)
                 _store.prefetch_next(_layer_key, _routed)
             _dnat("result_final", output)
@@ -2505,7 +2505,7 @@ class CompiledSequence(SequenceSteps):
             Closure that resolves symbol at runtime
         """
         def resolve_symbol(_arena: TensorArena) -> int:
-            # A bound symbol answers (0 included); an unbound one refuses by name — the
+            # A bound symbol answers (0 included); an unbound one refuses by name - the
             # build value is a witnessed extent of one stimulus, never a value.
             r = self._shape_resolver
             if r is not None:
@@ -2578,7 +2578,7 @@ class CompiledSequence(SequenceSteps):
                         raise RuntimeError(
                             f"ZERO FALLBACK: a tensor list argument names {tid!r}, which no slot "
                             f"of this sequence holds (a seam not aliased, or a producer that never "
-                            f"ran) — refused rather than passing its name as a tensor")
+                            f"ran) \u2014 refused rather than passing its name as a tensor")
                     slots.append(TensorSlot(self._tensor_id_to_slot[tid]))
                 return ListArg(tuple(slots))
 
@@ -2703,14 +2703,14 @@ class CompiledSequence(SequenceSteps):
         # A fresh weight bind invalidates every cached seq-dependent-constant
         # original: they are references into the PREVIOUS bind's tensors.
         # On streaming placements (weights reload per request) the old
-        # storage is gone — re-narrowing from a stale original reads freed
+        # storage is gone - re-narrowing from a stale original reads freed
         # memory (triton) or hoards dead storages (torch refcount).
         self._seq_constant_originals.clear()
         for tensor_id, tensor in weights.items():
             slot = self._tensor_id_to_slot.get(tensor_id)
             if slot is not None:
                 # Pre-transpose weights that had their aten::t ops eliminated.
-                # Use .t() view (no copy) — BLAS handles transposed strides natively.
+                # Use .t() view (no copy) - BLAS handles transposed strides natively.
                 if tensor_id in self._pretranspose_weights and tensor.ndim == 2:
                     tensor = tensor.with_pretransposed(True) if hasattr(tensor, "with_pretransposed") else tensor.t()
                 self._arena[slot] = tensor
@@ -2724,10 +2724,10 @@ class CompiledSequence(SequenceSteps):
         # crash. Mirrors the working sequential path in
         # tensor_resolver.py step 4 (`torch.empty(shape)` with a 0-dim
         # default). Only constant_*/shape-[0]/missing-norm slots are
-        # touched — regular weight slots left unprovided by zero3
+        # touched - regular weight slots left unprovided by zero3
         # block-by-block streaming are intentionally NOT allocated.
         # A container weight an op reads and the weights do not hold is refused here, by
-        # name, before any op runs — never left None for its first reader, and never filled
+        # name, before any op runs - never left None for its first reader, and never filled
         # in by the defaults below (R30 mirror of TritonSequence.bind_weights, which has no
         # such defaults; Allegro, 2026-10-04). Checked BEFORE the defaults: a `.norm.` weight
         # the container lacks would otherwise run as ones here and be refused under --triton.
@@ -2764,7 +2764,7 @@ class CompiledSequence(SequenceSteps):
                     self._arena[slot] = torch.zeros(resolved_shape, dtype=t_dtype, device=self.device)
 
         # const_fold partition (optim Phase 2): compute the frontier
-        # constants once with this bind's weights — fills the
+        # constants once with this bind's weights - fills the
         # folded_const weight slots left None above.
         self._execute_const_fold(weights)
 
@@ -2774,7 +2774,7 @@ class CompiledSequence(SequenceSteps):
         Zero3 block-wise pipelining calls this to swap a block's weights
         between CPU (pinned, inert) and GPU (hot, used by compute) during
         a single component run. Unlike bind_weights(), this method is
-        designed for the hot path — it only touches the arena slots for
+        designed for the hot path - it only touches the arena slots for
         the provided tensor_ids and returns the list of modified slot
         indices so the caller can pass them to
         recompute_op_devices_for_slots() without rescanning the full op
@@ -2782,7 +2782,7 @@ class CompiledSequence(SequenceSteps):
 
         The same _pretranspose_weights contract as bind_weights() applies:
         2-D weights whose aten::t op was eliminated at compile time get a
-        .t() view here too — otherwise a rebind to the transposed GPU
+        .t() view here too - otherwise a rebind to the transposed GPU
         tensor would break matmul shapes on the second block onwards.
 
         Args:
@@ -2812,7 +2812,7 @@ class CompiledSequence(SequenceSteps):
         Derive per-op device from weight tensor placement in the arena.
 
         Called AFTER bind_weights() to inspect actual tensor devices.
-        For FGP components, weights span multiple GPUs — this method sets
+        For FGP components, weights span multiple GPUs - this method sets
         each op's device based on its weight inputs, enabling cross-device
         activation transfer at block boundaries.
 
@@ -2829,7 +2829,7 @@ class CompiledSequence(SequenceSteps):
 
         # Phase 1: Assign device to weighted ops from weight placement.
         # Scan ALL weight slots (NOT just the first): an op can consume weights
-        # on DIFFERENT devices under weight_sharding — e.g. a Linear whose weight
+        # on DIFFERENT devices under weight_sharding - e.g. a Linear whose weight
         # matrix is on cuda:3 (round-robin shard) while its bias landed on cuda:2.
         # Stopping at the first slot recorded only one device and could pick the
         # small bias, so the op's device and the multi-device detection were
@@ -2876,9 +2876,9 @@ class CompiledSequence(SequenceSteps):
                 slot_device[ws] = tensor.device
 
         # Also seed from input tensors (bound later, but we know input slots)
-        # Input slots will be set at runtime — skip for now, handle in phase 3
+        # Input slots will be set at runtime - skip for now, handle in phase 3
 
-        # Phase 3: Forward pass — propagate device and detect boundaries
+        # Phase 3: Forward pass - propagate device and detect boundaries
         for op in self._ops:
             # Determine this op's target device
             target = op.device  # From weights (phase 1)
@@ -2911,13 +2911,13 @@ class CompiledSequence(SequenceSteps):
         # Runtime-bound INPUT slots (flow globals: timestep, hidden_states,
         # encoder_hidden_states…) occupy the contiguous slot range
         # [num_weights, num_weights + num_inputs). Their device is unknowable
-        # at compile time — the flow creates them wherever the previous
-        # component ran — so any op consuming one must take the slow path
+        # at compile time - the flow creates them wherever the previous
+        # component ran - so any op consuming one must take the slow path
         # (per-op device alignment) in a multi-device sequence. Without this,
         # a prologue op whose op.device came from a shard placed off the
         # primary device (pipeline_parallel non-block fill) fast-paths a
         # cross-device compute and crashes (Wan2.2 dual-denoiser 14B expert:
-        # cond_embed.timesteps_proj mul(timestep@cuda:0, freq@cuda:3) — the
+        # cond_embed.timesteps_proj mul(timestep@cuda:0, freq@cuda:3) - the
         # DETTE D1 op-input co-location gap, first real trigger 2026-07-03).
         # Single-device sequences never reach Phase 4; same-device .to() in
         # the slow path is the identity, so already-closed multi-GPU models
@@ -2969,7 +2969,7 @@ class CompiledSequence(SequenceSteps):
         valid (graph topology is immutable), so we only revisit the ops
         whose weight inputs intersect modified_slots.
 
-        Contract — matches the semantics of Phase 1 + the zero3 slow
+        Contract - matches the semantics of Phase 1 + the zero3 slow
         path rule (CUDA always wins over CPU, so needs_transfer is True
         iff op.device differs from self.device). The priming flip
         (mark_cpu_weighted_ops_for_transfer) is the other writer and sets
@@ -2980,7 +2980,7 @@ class CompiledSequence(SequenceSteps):
             op.device        = device of first weight tensor currently in arena
             op.needs_transfer = (op.device != self.device)
 
-        For weightless ops we skip — they inherit their activation
+        For weightless ops we skip - they inherit their activation
         device from the surrounding graph, which is unchanged.
 
         Args:
@@ -3018,7 +3018,7 @@ class CompiledSequence(SequenceSteps):
         because its weight is on CPU while activations are on GPU. The
         slow path in _run_inner_multi_device moves args to op.device
         per-op, so op.device is the EXECUTION device and the host weight
-        travels as a per-op scratch copy — VRAM stays bounded to one op's
+        travels as a per-op scratch copy - VRAM stays bounded to one op's
         working set at a time. Same as the Triton mirror
         (`op.device_idx = exec_device_idx`).
 
@@ -3062,7 +3062,7 @@ class CompiledSequence(SequenceSteps):
         dependent intermediate into fresh storage via `.contiguous()`,
         then replacing the slot.
 
-        Intended to be called rarely — under a correctly-fused MoE graph
+        Intended to be called rarely - under a correctly-fused MoE graph
         (see moe_fusion.py Pass 2 output-sweep), dead views never land in
         the arena so this typically returns 0 on zero3.
 
@@ -3081,7 +3081,7 @@ class CompiledSequence(SequenceSteps):
         arena = self._arena
 
         # Collect the storage identities of weights being evicted. Views
-        # in PyTorch share a `Storage` object with their base — the storage
+        # in PyTorch share a `Storage` object with their base - the storage
         # address is the canonical identity.
         forbidden_storage_ids = set()
         for ws in weight_slots:
@@ -3133,7 +3133,7 @@ class CompiledSequence(SequenceSteps):
 
         Zero3Strategy calls this once per component, right after
         compute_op_devices has run, to override the inherited device
-        for every weightless op. Weighted ops stay untouched — their
+        for every weightless op. Weighted ops stay untouched - their
         op.device still reflects weight placement and the normal rebind
         flow (rebind_partial + recompute_op_devices_for_slots) keeps
         them in sync as blocks swap in and out.
@@ -3151,7 +3151,7 @@ class CompiledSequence(SequenceSteps):
         Each block is identified by an integer index extracted from the
         weight tensor names via BLOCK_RE (e.g. "blocks.3.attn.wq" → 3).
         Weights that don't match the regex (embeddings, final norm,
-        lm_head) go into block -1 — these are "non-block" weights that
+        lm_head) go into block -1 - these are "non-block" weights that
         zero3 keeps GPU-resident for the whole component run.
 
         Ops without weight_input_slots inherit the block assignment of
@@ -3159,7 +3159,7 @@ class CompiledSequence(SequenceSteps):
         ops (add/norm/activation) in the same boundary group as the
         weighted op they feed, so rebinding happens at the right moment.
 
-        The result is cached on self._op_blocks_cache — safe because the
+        The result is cached on self._op_blocks_cache - safe because the
         compiled op list and slot↔tensor_id mapping are immutable after
         compile().
 
@@ -3196,7 +3196,7 @@ class CompiledSequence(SequenceSteps):
                     block_idx = int(m.group(1)) if m else -1
 
             if block_idx is None:
-                # Weightless op — inherit predecessor's block.
+                # Weightless op - inherit predecessor's block.
                 block_idx = last_assigned
 
             last_assigned = block_idx
@@ -3313,7 +3313,7 @@ class CompiledSequence(SequenceSteps):
                      "slot_to_tid": {s_: t_ for t_, s_ in self._tensor_id_to_slot.items()}})
                 _st["pass"] = _st.get("pass", -1) + 1
             # Precision calibration: the component's census, None outside a
-            # calibration — one lookup per run, nothing per op.
+            # calibration - one lookup per run, nothing per op.
             from neurobrix.core.dtype import calibration as _cal
             census = _cal.active_census(self.dag.get("component_name"))
             # The invariant state (state engine step 4): a run whose invariant inputs are bit-identical to the kept
@@ -3344,8 +3344,8 @@ class CompiledSequence(SequenceSteps):
         cannot: an op a pre-execution pass legitimately removed, and a site
         something replaced without preserving its observability. Both look the
         same when the only reference is `graph.json`'s built `execution_order`
-        — and this repository already knows that graph.json is not the executed
-        order — so the 233 gaps found across PixArt and Kokoro are today an
+        - and this repository already knows that graph.json is not the executed
+        order - so the 233 gaps found across PixArt and Kokoro are today an
         upper bound containing an unknown number of honest removals.
 
         This is the missing reference: the op list AFTER the passes have run. A
@@ -3394,7 +3394,7 @@ class CompiledSequence(SequenceSteps):
         if filters and not any(f in tid or f in op.op_uid for f in filters):
             return
         # NBX_DUMP_TIDS_PASS=<k>: dump ONLY during pass k of this sequence
-        # (every op once in that pass) — the per-step differential for a
+        # (every op once in that pass) - the per-step differential for a
         # decode divergence located at step k. Without it: first pass only.
         _pass_sel = _os_d.environ.get("NBX_DUMP_TIDS_PASS")
         if _pass_sel not in (None, "all") and state.get("pass", 0) != int(_pass_sel):
@@ -3410,8 +3410,8 @@ class CompiledSequence(SequenceSteps):
         try:
             if not isinstance(tensor, torch.Tensor):
                 # THE RULE: a brick that replaces a call site preserves that
-                # site's observability. Anything standing in for an op — a
-                # fusion proxy, an interceptor's sentinel — reports what the op
+                # site's observability. Anything standing in for an op - a
+                # fusion proxy, an interceptor's sentinel - reports what the op
                 # would have reported, and the recorder takes it. Without this
                 # the type guard below silently drops a REPLACED site exactly
                 # as it drops a legitimately tuple-returning one, and the two
@@ -3443,7 +3443,7 @@ class CompiledSequence(SequenceSteps):
             # the triton dump convention so engine-vs-engine complex diffs align;
             # without this, `flat[:10].float()` throws on complex and the whole
             # record is silently skipped (compiled was missing every complex
-            # transformer op — RoPE q/k — making cross-engine RoPE diffs blind).
+            # transformer op - RoPE q/k - making cross-engine RoPE diffs blind).
             src = torch.view_as_real(tensor) if tensor.is_complex() else tensor
             # Memory-safe: avoid `tensor.detach().float()` which
             # would materialize a 2× fp32 copy of large bf16/fp16
@@ -3455,7 +3455,7 @@ class CompiledSequence(SequenceSteps):
             head = flat[:10].float().cpu().tolist()
             # Last-position window (D-TSEQ-ORPHEUS-STEP110, 2026-09-03): the
             # first ten elements of the LAST index along the sequence axis
-            # — axis 1 (batch 0) for rank >= 3, axis 0 for rank 2, absent
+            # - axis 1 (batch 0) for rank >= 3, axis 0 for rank 2, absent
             # below rank 2. A position-local divergence (the last logits
             # row at context 128) is invisible to head10, which samples
             # position 0. Same field in the sequential and triton dumpers.
@@ -3486,7 +3486,7 @@ class CompiledSequence(SequenceSteps):
                 "batch_norms": _bn,
             }
             state["records"].append(new_record)
-            # JSONL append-mode write — O(1) IO per call vs the
+            # JSONL append-mode write - O(1) IO per call vs the
             # earlier O(N²) read-then-append. Each record is one JSON
             # line. Bit-diff readers must use the `.jsonl` extension
             # to consume line-by-line. Cross-instance merge happens
@@ -3564,7 +3564,7 @@ class CompiledSequence(SequenceSteps):
                         self._kill(arena, op.kill_slots, op.op_uid)
                         continue
                 elif _has_none_arg(args):
-                    # None inside list args (e.g. index(t, [None])) — MoE-related
+                    # None inside list args (e.g. index(t, [None])) - MoE-related
                     has_none_in_list = any(
                         isinstance(a, (list, tuple)) and any(item is None for item in a)
                         for a in args
@@ -3609,7 +3609,7 @@ class CompiledSequence(SequenceSteps):
                         f"Failed at op {op.op_uid} ({op.op_type}): {e}") from e
 
             # ================================================================
-            # NaN/Inf-GUARD (OFF by default — engine.py inf-fix handles overflow)
+            # NaN/Inf-GUARD (OFF by default - engine.py inf-fix handles overflow)
             # Enable with NBX_NAN_GUARD=1 for debugging (2.5x slower)
             # Use NBX_NAN_GUARD_VERBOSE=1 for detailed diagnostics
             # ================================================================
@@ -3692,7 +3692,7 @@ class CompiledSequence(SequenceSteps):
 
             # Store output(s)
             slots = op.output_slots
-            # === NBX_OPLOG: every-op execution log (None vs l2) — covers the
+            # === NBX_OPLOG: every-op execution log (None vs l2) - covers the
             # tid-dump's blind spots (NOP'd ops, aliases). Gated, append-only.
             _olp1 = oplog_path
             if _olp1:
@@ -3718,7 +3718,7 @@ class CompiledSequence(SequenceSteps):
                 # chunk at the runtime resolution (e.g. HunyuanVAE
                 # chunk_nearest_interpolate -> n_chunks == 1 -> torch.chunk
                 # returns `(x,)`). The build recorded one output slot, so the
-                # tuple must be unwrapped to the tensor — single-tensor ops never
+                # tuple must be unwrapped to the tensor - single-tensor ops never
                 # return a tuple/list, so this is unambiguous. Reassign `result`
                 # so the downstream NaN/range trace sees the real tensor.
                 if isinstance(result, (tuple, list)):
@@ -3830,7 +3830,7 @@ class CompiledSequence(SequenceSteps):
             # Enable with NBX_TRACE_ZEROS=1 (one-time diagnostic, expensive)
             if trace_zeros and isinstance(result, torch.Tensor) and result.is_floating_point():
                 if result.numel() > 0 and (result == 0).all().item():
-                    # Output is zero — check if any tensor input was non-zero
+                    # Output is zero - check if any tensor input was non-zero
                     has_nonzero_input = False
                     for a in args:
                         if isinstance(a, torch.Tensor) and a.is_floating_point() and a.numel() > 0:
@@ -3897,7 +3897,7 @@ class CompiledSequence(SequenceSteps):
         OPTIMIZATION: Only ops marked needs_transfer=True at compile time
         go through the expensive device alignment path. For Qwen3-30B with
         115K ops across 4 GPUs, only ~100 ops at block boundaries need
-        transfers — the other 99.9% use the fast single-device path.
+        transfers - the other 99.9% use the fast single-device path.
 
         Cross-device .to() queues the copy on the source stream, but the
         target stream doesn't implicitly wait. We use CUDA events for
@@ -3985,11 +3985,11 @@ class CompiledSequence(SequenceSteps):
                         raise RuntimeError(
                         f"Failed at op {op.op_uid} ({op.op_type}): {e}{_placement_of(op, args, self._ops)}") from e
             else:
-                # ── SLOW PATH: GPU boundary — device alignment needed ──
-                # Rule: CUDA always wins over CPU — compute happens on GPU
+                # ── SLOW PATH: GPU boundary - device alignment needed ──
+                # Rule: CUDA always wins over CPU - compute happens on GPU
                 target = op.device
                 if target is not None and target.type == "cpu":
-                    # Weight on CPU (zero3 sub-component) — find CUDA arg for compute
+                    # Weight on CPU (zero3 sub-component) - find CUDA arg for compute
                     for a in args:
                         if isinstance(a, torch.Tensor) and a.device.type == "cuda":
                             target = a.device
@@ -4086,7 +4086,7 @@ class CompiledSequence(SequenceSteps):
                         _live_dump_on_oom(e, locals().get('arena'), getattr(self, '_tid_of_slot', None) or {})
                         raise RuntimeError(
                         f"Failed at op {op.op_uid} ({op.op_type}): {e}") from e
-                # A boundary op's outputs live on the device the plan gave it — the device the forward
+                # A boundary op's outputs live on the device the plan gave it - the device the forward
                 # propagation of compute_op_devices recorded for its output slots, so the ops after it take the
                 # fast path. An op that reads the arena itself (the fused MoE, its experts held on another card)
                 # is handed no moved arguments and returns on the card its input came from: brought to `target`.
@@ -4099,7 +4099,7 @@ class CompiledSequence(SequenceSteps):
                         result = type(result)(to_card(r, target) if isinstance(r, torch.Tensor) else r for r in result)
 
             slots = op.output_slots
-            # === NBX_OPLOG: every-op execution log (None vs l2) — covers the
+            # === NBX_OPLOG: every-op execution log (None vs l2) - covers the
             # tid-dump's blind spots (NOP'd ops, aliases). Gated, append-only.
             import os as _os_ol
             _olp = _os_ol.environ.get("NBX_OPLOG")
@@ -4122,7 +4122,7 @@ class CompiledSequence(SequenceSteps):
                 census.observe(op.op_uid, result)
             if len(slots) == 1:
                 # Single-chunk multi-output op (split/chunk/unbind) returns a
-                # 1-element tuple for one built slot — unwrap (see single-device
+                # 1-element tuple for one built slot - unwrap (see single-device
                 # branch above). Multi-device mirror.
                 if isinstance(result, (tuple, list)):
                     result = result[0] if len(result) >= 1 else None
@@ -4144,7 +4144,7 @@ class CompiledSequence(SequenceSteps):
 
     def _kill(self, arena, slots, op_uid: Optional[str] = None) -> None:
         """Free an op's dead tensors; where the device's allocator keeps the heaps it frees (`self._release_from`), a
-        freed tensor that held a heap of its own gives it back to the device — and so does a temporal stream's own
+        freed tensor that held a heap of its own gives it back to the device - and so does a temporal stream's own
         boundary (a state output, `temporal_stream_runner.STATE_OUT_PREFIX`), whatever the size of what died: the
         stream frees many mid-size slices whose heaps the allocator keeps part-occupied, under the dedicated-heap
         size. mochi-1-preview's VAE on MPS held 19.8 GB of driver memory for 7.0 GB live at its 32nd stream boundary
@@ -4181,7 +4181,7 @@ class CompiledSequence(SequenceSteps):
         Protect a tensor from liveness GC (post-compile).
 
         Removes the tensor's slot from any op's kill_slots so it survives execution.
-        Also protects the storage chain — view/slice/reshape ops share underlying
+        Also protects the storage chain - view/slice/reshape ops share underlying
         storage with their source tensor. If the source is freed, the view's data
         is invalidated even though the view's slot is preserved.
 
@@ -4245,7 +4245,7 @@ class CompiledSequence(SequenceSteps):
 
             op_type = op_data.get("op_type", "")
             if op_type not in self._VIEW_OPS:
-                return  # Hit a non-view op — storage is owned here, stop
+                return  # Hit a non-view op - storage is owned here, stop
             if op_uid in self._op_uid_interceptors:
                 # An intercepted op returns what its interceptor returns, never a view the graph can see: a temporal
                 # stream's state is a slice COPIED where it is produced (`temporal_stream_runner.materialize_state`).
@@ -4253,7 +4253,7 @@ class CompiledSequence(SequenceSteps):
                 # a 2-frame chunk peaked at 17.3 GB where the same graph without its states peaks at 2.9 GB).
                 return
 
-            # This op is a view — its first input shares storage
+            # This op is a view - its first input shares storage
             input_tids = op_data.get("input_tensor_ids", [])
             if not input_tids:
                 return

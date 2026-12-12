@@ -1,6 +1,6 @@
 """A VLM's towers are not reserved beside its language model: the vlm flow declares its phases.
 
-The vlm flow declared none, so Prism held every component concurrent with every other — beside a
+The vlm flow declared none, so Prism held every component concurrent with every other - beside a
 streamed language model's segments (`_resident_beside_streamed`) and in the KV check of a plan that
 loads on demand (`_phase_peak`). Both engines' handlers (core/flow/vlm.py, triton/flow/vlm.py, the
 legacy, staged and M-RoPE masked splices) run each modality tower and projection once, before the
@@ -13,7 +13,7 @@ topology: each tower and projection alone, then {LM, head, every speech componen
 
 A SERVED session differs (review of 785bc2b8, 2026-10-04): neither engine ever unloads the head
 (`_compute_logits` loads it) or a speech component (the legs unload only the model), and a served
-plan that loads on demand is not persistent — so from its second request each tower and projection
+plan that loads on demand is not persistent - so from its second request each tower and projection
 loads beside the head and the speech components the request before left loaded. Its tower phases
 hold them; the first form put each tower alone in a served session too, and its served cell pinned
 that under-count.
@@ -107,7 +107,7 @@ def test_a_served_streamed_tower_reserves_the_head_and_speech_leg(monkeypatch):
 
 
 def test_minicpm_streamed_lm_is_cut_beside_its_decode_phase_only(monkeypatch):
-    """The container: MiniCPM-o-4_5 on the Mac's profile, its LM streamed — what is reserved beside
+    """The container: MiniCPM-o-4_5 on the Mac's profile, its LM streamed - what is reserved beside
     its segments is its head and its speech leg, never the vision and audio towers. The LM is streamed at the
     12 288 rung imposed through the door (since 2026-10-25 the idle pool holds the decode phase whole)."""
     pin_host(monkeypatch, 24576, 18186, "the Mac, idle")

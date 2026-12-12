@@ -1,27 +1,27 @@
 """
-NeuroBrix Prism — Universal Hardware Auto-Detection (OS-First Architecture)
+NeuroBrix Prism - Universal Hardware Auto-Detection (OS-First Architecture)
 
 Detects CPU + GPU hardware and generates a hardware profile YAML.
 
 Detection flow:
   1. Detect OS (Linux / macOS / Windows)
-  2. Detect CPU (always — every machine has one)
+  2. Detect CPU (always - every machine has one)
   3. Detect GPUs via OS-specific cascade
   4. Detect interconnect (multi-GPU only)
   5. Build profile (GPU or CPU-only)
 
 Supports:
-  CPU        — x86_64 (AVX2/AVX512/AMX), ARM64 (NEON), RISC-V
-  NVIDIA     — nvidia-smi
-  AMD        — rocm-smi / rocminfo
-  Intel      — the PCI bus (sysfs / Win32_VideoController) + Level Zero
-  Apple      — system_profiler / MPS
-  Tenstorrent — tt-smi
-  Moore Threads — mtsmi
-  Biren      — brsmi
-  Iluvatar   — ixsmi
-  Hygon DCU  — rocm-smi (DTK fork)
-  Cambricon  — cnmon
+  CPU        - x86_64 (AVX2/AVX512/AMX), ARM64 (NEON), RISC-V
+  NVIDIA     - nvidia-smi
+  AMD        - rocm-smi / rocminfo
+  Intel      - the PCI bus (sysfs / Win32_VideoController) + Level Zero
+  Apple      - system_profiler / MPS
+  Tenstorrent - tt-smi
+  Moore Threads - mtsmi
+  Biren      - brsmi
+  Iluvatar   - ixsmi
+  Hygon DCU  - rocm-smi (DTK fork)
+  Cambricon  - cnmon
 
 Called when --hardware is omitted. Creates ~/.neurobrix/hardware/default.yml once (triton/prism/loader.GENERATED_DIR).
 """
@@ -57,7 +57,7 @@ DEFAULT_PROFILE_PATH = HARDWARE_DIR / "default.yml"
 
 # ---------------------------------------------------------------------------
 # NVIDIA: compute capability → architecture name
-# Source: CUDA Toolkit docs — static hardware fact, nvidia-smi reports CC not name
+# Source: CUDA Toolkit docs - static hardware fact, nvidia-smi reports CC not name
 # ---------------------------------------------------------------------------
 _NVIDIA_ARCH_MAP = {
     "3": "kepler",
@@ -71,16 +71,16 @@ _NVIDIA_ARCH_MAP = {
 # Capabilities that share a MAJOR with a profiled datacentre part but are not
 # that part. Without an entry here they silently inherit the datacentre
 # profile, and the values that profile declares are wrong for them in the
-# unsafe direction — a shared-memory budget larger than the card has offers
+# unsafe direction - a shared-memory budget larger than the card has offers
 # autotune tiles it cannot hold. Naming them makes the loader REFUSE, which is
 # the doctrine: guessing a block size produces a wrong result, not an error.
 _NVIDIA_ARCH_REFINE = {
-    "7.5": "turing",            # RTX 2080, T4 — 64 KB smem vs volta's 96 KB
+    "7.5": "turing",            # RTX 2080, T4 - 64 KB smem vs volta's 96 KB
     # A10, A40, RTX 30: ampere.yml (nbxtensor backend/devices/nvidia/ampere.yml) declares 8.6 through its
     # memory.by_capability "8.6" (99 KB smem per block, not 8.0's 164 KB), the profile the shipped 8.6 hardware
     # files (architecture: ampere) plan and launch on.
     "8.6": "ampere",
-    "8.9": "ada",               # RTX 4090, L40S — 100 KB smem
+    "8.9": "ada",               # RTX 4090, L40S - 100 KB smem
 }
 
 # NVIDIA: compute capability major → supported dtypes
@@ -104,7 +104,7 @@ _PREFERRED_DTYPE = {
     # AMD
     "cdna": "float16", "cdna2": "float16", "cdna3": "bfloat16",
     "rdna2": "float16", "rdna3": "float16", "rdna4": "float16",
-    # Apple (M1=fp16, M2+=bf16 — refined below by chip generation)
+    # Apple (M1=fp16, M2+=bf16 - refined below by chip generation)
     "apple_silicon": "float16",
     # Others
     "wormhole": "float16", "grayskull": "float16", "blackhole": "bfloat16",
@@ -128,7 +128,7 @@ _AMD_GFX_MAP = {
     "gfx1100": "rdna3",     # RX 7900 XTX
     "gfx1101": "rdna3",     # RX 7900 XT
     # gfx1150 is no RDNA4 card: it is the Strix Point APU's GPU (rocminfo "AMD Radeon Graphics", Memory Properties APU,
-    # ollama/ollama#9999), a gfx11 target (LLVM AMDGPUUsage: GFX11.5) — the gfx11 prefix below reads it as rdna3.
+    # ollama/ollama#9999), a gfx11 target (LLVM AMDGPUUsage: GFX11.5) - the gfx11 prefix below reads it as rdna3.
     "gfx1200": "rdna4",     # RX 9070
 }
 
@@ -151,7 +151,7 @@ _NVLINK_BW_PER_LINK = {
 }
 
 # ---------------------------------------------------------------------------
-# PCI vendor IDs — the GPUs the operating system lists, named (`_listed_gpus`, `_refused`). Sources: pciutils'
+# PCI vendor IDs - the GPUs the operating system lists, named (`_listed_gpus`, `_refused`). Sources: pciutils'
 # pci.ids (8086 Intel, 10de NVIDIA, 1002 AMD/ATI, 106b Apple, 1ed5 Moore Threads); 1e52 Tenstorrent (the
 # PCI_VENDOR_ID_TENSTORRENT of the linux-pci patch "Add PCI quirk for Tenstorrent Blackhole", 2026-08; this map
 # said 1e52 = moore_threads and 1e56 = tenstorrent before); biren, iluvatar and cambricon as first written, not verified.
@@ -195,7 +195,7 @@ _NO_DEVICE: Tuple[List[Dict[str, Any]], str] = ([], "none")
 
 def detect_devices() -> Tuple[List[Dict[str, Any]], str]:
     """The accelerators this process sees, as (devices, brand), from the OS
-    probes of this host — the one detection every reader shares: the
+    probes of this host - the one detection every reader shares: the
     hardware profile below, the per-environment profile tag, and `neurobrix
     info` (Studio's start-up discovery), which must answer without loading a
     compute branch. The GPUs found and refused by name are not among them (`detect_hardware` writes them)."""
@@ -214,8 +214,8 @@ def _visible_set_tag() -> Optional[str]:
         return None
     models = [str(d.get("model")) for d in devices]
     if not models:
-        # An EMPTY visible set is an environment of its own — a GPU-less
-        # host, or `CUDA_VISIBLE_DEVICES=""` — not a detection failure.
+        # An EMPTY visible set is an environment of its own - a GPU-less
+        # host, or `CUDA_VISIBLE_DEVICES=""` - not a detection failure.
         # Read as None it served the shared default.yml, which on a rack
         # names the cards this process cannot see (2026-09-13, `upscale`
         # planned cuda:0 under an empty set and died at the first constant).
@@ -227,7 +227,7 @@ def _visible_set_tag() -> Optional[str]:
 def write_profile_atomically(path: Path, profile_data: dict) -> None:
     """Whole file or nothing: a reader in another process never sees a torn
     profile (two pinned processes re-detecting at once tore default.yml on
-    2026-09-05 — `devices: [null]` at load)."""
+    2026-09-05 - `devices: [null]` at load)."""
     class _NoAliasDumper(yaml.SafeDumper):
         def ignore_aliases(self, data: object) -> bool:  # noqa: ARG002
             return True
@@ -246,7 +246,7 @@ def write_profile_atomically(path: Path, profile_data: dict) -> None:
 
 
 def _machine_device_count() -> "Optional[int]":
-    """How many GPUs the MACHINE has, ignoring any mask — or None if unknown.
+    """How many GPUs the MACHINE has, ignoring any mask - or None if unknown.
 
     The mirror of `_device_mask`, and deliberately a different
     authority: NVML (`nvidia-smi`) sits OUTSIDE `CUDA_VISIBLE_DEVICES` and
@@ -273,14 +273,14 @@ def _describes_the_whole_machine(profile_data: Dict[str, Any]) -> bool:
     """May this detection be written to the SHARED `default.yml`?
 
     Only a process that sees every card may describe the machine. This was
-    special-cased once — a process seeing NO card (tag `cpu`) turned a
+    special-cased once - a process seeing NO card (tag `cpu`) turned a
     four-GPU rack into a CPU host for every reader of the shared file
-    (2026-09-13) — and the special case fixed that instance without naming
+    (2026-09-13) - and the special case fixed that instance without naming
     the class, so every OTHER partial view kept the privilege. On 2026-09-17
     `default.yml` on this rack read `2 x Tesla V100-SXM2-16GB`, 32 GB total,
     written by a process pinned to `CUDA_VISIBLE_DEVICES=0,1`: both 32 GB
     cards, and two thirds of the VRAM, absent from the machine's own file.
-    An unmasked run — the battery is one — plans against that.
+    An unmasked run - the battery is one - plans against that.
 
     Unknowable counts as "no". The shared file is read by processes that
     cannot check it, so a writer proves the right rather than assuming it.
@@ -300,8 +300,8 @@ def detect_and_write_profile(path: Path, update_shared: bool = False) -> Dict[st
         # The shared default.yml is the MACHINE's most recent detection, so only a
         # process that sees the whole machine may write it. The condition used
         # to be `tag != "cpu"`, which fixed the one partial view that had been
-        # caught — a process seeing NO card turned a four-card rack into a CPU
-        # host for every reader (2026-09-13) — and left the privilege with
+        # caught - a process seeing NO card turned a four-card rack into a CPU
+        # host for every reader (2026-09-13) - and left the privilege with
         # every other one. A process pinned to two of four cards then wrote a
         # 2x16GB machine over a 2x16GB+2x32GB rack (2026-09-17).
         write_profile_atomically(DEFAULT_PROFILE_PATH, profile_data)
@@ -375,7 +375,7 @@ def get_or_create_default_profile() -> str:
     is a property of the ENVIRONMENT (`CUDA_VISIBLE_DEVICES`), not of the
     machine, and concurrent processes pinned to different cards must each
     read their own. `default.yml` is refreshed alongside as the human-facing
-    latest detection of the MACHINE — except by a process that sees no card
+    latest detection of the MACHINE - except by a process that sees no card
     (tag `cpu`), which describes its own environment and reads or creates
     `default-cpu.yml` only. Detection unavailable → the shared `default.yml`.
 
@@ -420,14 +420,14 @@ def load_default_profile():
 
 #: One probe per engine, measured from the state a run plans in (the CLI imported, no engine yet): the
 #: engine's own modules imported, its device context created and its compute libraries loaded the way a
-#: run's first ops load them — a GEMM, a convolution and an attention on the compiled engine (cuBLAS,
+#: run's first ops load them - a GEMM, a convolution and an attention on the compiled engine (cuBLAS,
 #: cuDNN and the SDPA kernels are loaded on first use, not at import), a Triton kernel compiled and
 #: launched on the Triton engine (the JIT's compiler is loaded on first launch). The probe prints its
 #: resident memory at the planning state, then its peak, in MB; the difference is what the engine adds.
 #: Each runs under the interpreter and the card door of the process that builds the profile. The Triton
 #: probe imports no torch (R33) and uses only kernels that are certified or need no autotune sweep, so
 #: building a profile writes no autotune cache (read: the replay cache's files and mtimes unchanged).
-#: The probe's own memory, in MB: VmRSS ("now") / VmHWM ("peak") from /proc/self/status on Linux — never
+#: The probe's own memory, in MB: VmRSS ("now") / VmHWM ("peak") from /proc/self/status on Linux - never
 #: ru_maxrss there, which Linux carries across fork and exec (a probe started by a large process would
 #: report its parent's size: the base measured 0 inside a 2.4 GB test process, 2026-09-27); ru_maxrss
 #: elsewhere (macOS: bytes, and no /proc).
@@ -454,12 +454,12 @@ _PEAK_MB = "print(_mb('peak'))\n"
 
 
 def _measure_runtime_base_mb(engine: str) -> Optional[int]:
-    """MB — what `engine`'s device work adds to a process at the planning state, measured on this machine in ONE child
+    """MB - what `engine`'s device work adds to a process at the planning state, measured on this machine in ONE child
     process of that engine alone (`_BASE_PROBES[engine]`: this process imports neither engine's device stack, R33).
     Lazy (the coordinator's ruling of 22/11/2026 17:43, line 3): measured at the first launch of THAT engine and kept
     in `cpu.runtime_base_mb` (`ensure_measured_facts`); the other engine's base waits for its own first launch and
     compiles nothing before. None when the probe cannot run here: a plan on this profile then says its base is
-    unmeasured — a number is never written that was not measured."""
+    unmeasured - a number is never written that was not measured."""
     import sys as _sys
     try:
         r = subprocess.run([_sys.executable, "-c", _PLANNING_STATE + _BASE_PROBES[engine] + _PEAK_MB],
@@ -478,7 +478,7 @@ def detect_hardware() -> Dict[str, Any]:
 
     OS-first detection:
     1. Detect OS → route to OS-specific detectors
-    2. CPU detection (always — every machine has a CPU)
+    2. CPU detection (always - every machine has a CPU)
     3. GPU detection via OS-specific cascade
     4. Interconnect detection (multi-GPU only)
     """
@@ -488,10 +488,10 @@ def detect_hardware() -> Dict[str, Any]:
     cpu = _detect_cpu(os_type)
     # The runtime's own base per engine, the base of Prism's host estimate: what a sibling generated profile measured
     # (the same machine through another card set); an engine none measured is measured at its own first launch, in
-    # its own child (`ensure_measured_facts`, `_measure_runtime_base_mb`) — never here for both
+    # its own child (`ensure_measured_facts`, `_measure_runtime_base_mb`) - never here for both
     cpu["runtime_base_mb"] = other_card_models.base_from_siblings(HARDWARE_DIR)
     # No parallel-read count is measured here or kept: the weight reader measures itself on each load (core.workspace.
-    # weight_reader, nbxtensor.io.reader) — a count measured ahead cost 130 s on a quiet store, and a busy one gave none
+    # weight_reader, nbxtensor.io.reader) - a count measured ahead cost 130 s on a quiet store, and a busy one gave none
     # and owed it again at every launch (the launch-time cure, 2026-11-19).
 
     # --- GPUs (OS-specific cascade): the driven ones, and the ones no backend drives, refused by name ---
@@ -669,11 +669,11 @@ def _canonical_cpu_arch(machine: str) -> str:
 
 
 def _detect_cpu(os_type: str) -> Dict[str, Any]:
-    """Detect CPU info. Always succeeds — every machine has a CPU."""
+    """Detect CPU info. Always succeeds - every machine has a CPU."""
     fn = {"Linux": _detect_cpu_linux, "Darwin": _detect_cpu_darwin, "Windows": _detect_cpu_windows}.get(os_type)
     if fn is not None:
         return fn()
-    # Unknown OS — minimal info
+    # Unknown OS - minimal info
     return {
         "model": platform.processor() or "Unknown CPU",
         "cores": 1,
@@ -820,7 +820,7 @@ def _detect_cpu_darwin() -> Dict[str, Any]:
         # Apple Silicon always has NEON + FP16
         features = ["neon", "fp16"]
     else:
-        # Intel Mac — check for AVX
+        # Intel Mac - check for AVX
         leaf7 = _sysctl_str("machdep.cpu.leaf7_features") or ""
         ext_features = _sysctl_str("machdep.cpu.extfeatures") or ""
         cpu_features = _sysctl_str("machdep.cpu.features") or ""
@@ -841,7 +841,7 @@ def _detect_cpu_darwin() -> Dict[str, Any]:
 
 #: Windows' own answer to "does this processor run that instruction set" is kernel32's IsProcessorFeaturePresent, with the
 #: PF_ constants of Microsoft's documentation (winnt.h). Only the sets it has a constant for are asked: AVX, AVX2, AVX-512F
-#: and, on Arm, NEON. FMA, F16C, AVX512_BF16 and AMX have none, so Windows never reports them here — they are absent from
+#: and, on Arm, NEON. FMA, F16C, AVX512_BF16 and AMX have none, so Windows never reports them here - they are absent from
 #: the list, not guessed from the CPU's name.
 #: neon = PF_ARM_NEON_INSTRUCTIONS_AVAILABLE, avx = PF_AVX_INSTRUCTIONS_AVAILABLE, avx2 = PF_AVX2_INSTRUCTIONS_AVAILABLE,
 #: avx512f = PF_AVX512F_INSTRUCTIONS_AVAILABLE
@@ -909,7 +909,7 @@ def _detect_cpu_windows() -> Dict[str, Any]:
         except Exception:
             pass
 
-    # --- RAM: Win32_OperatingSystem.TotalVisibleMemorySize (KB), through PowerShell's CIM — wmic, which this read
+    # --- RAM: Win32_OperatingSystem.TotalVisibleMemorySize (KB), through PowerShell's CIM - wmic, which this read
     # first, is disabled by default from Windows 11 24H2, and its absence wrote an invented 8192 MB into the profile ---
     try:
         result = subprocess.run(
@@ -939,7 +939,7 @@ def _detect_cpu_windows() -> Dict[str, Any]:
 def _cpu_preferred_dtype(cpu: Dict[str, Any]) -> str:
     """Determine preferred dtype for CPU-only inference."""
     features = cpu.get("features", [])
-    # Intel AMX — native bf16 matrix ops
+    # Intel AMX - native bf16 matrix ops
     if "amx_bf16" in features or "amx_tile" in features:
         return "bfloat16"
     # AVX512 BF16 extension
@@ -978,8 +978,8 @@ def _detect_gpus_linux() -> Tuple[List[Dict[str, Any]], str]:
     # An explicitly EMPTY CUDA_VISIBLE_DEVICES means "no GPU", conclusively.
     # Checked before the cascade: filtering only the nvidia-smi result made
     # that detector look like it had FAILED, so detection fell through to the
-    # lspci fallback — which reads the PCI bus and cannot see the variable at
-    # all — and rebuilt a four-GPU profile on a process that could address
+    # lspci fallback - which reads the PCI bus and cannot see the variable at
+    # all - and rebuilt a four-GPU profile on a process that could address
     # none of them. Caught by the CPU-only regression cell, 2026-09-03.
     if _device_mask() == []:
         return [], "none"
@@ -1122,7 +1122,7 @@ def _parse_rocm() -> List[Dict[str, Any]]:
 def _parse_rocminfo() -> List[Dict[str, Any]]:
     """AMD GPUs from rocminfo's agents (ROCm/rocminfo rocminfo.cc, amd-staging): each GPU agent's `Name` (its gfx target),
     `Marketing Name`, `Memory Properties` ("APU" when HSA_AMD_MEMORY_PROPERTY_AGENT_IS_APU is set: the GPU draws on the
-    host's memory) and its pools, whose `Size` rocminfo prints in KB (`pool_size / 1024` then "KB" — this parser read
+    host's memory) and its pools, whose `Size` rocminfo prints in KB (`pool_size / 1024` then "KB" - this parser read
     them as bytes, so no pool ever passed its 1e9 test and every card got an invented 16 384 MB). The device's memory is
     its first GLOBAL coarse-grained pool (the VRAM of a discrete card, 24 GiB on an RX 7900 XTX; on an APU what the
     driver lets the GPU hold of the host's memory, 28 GiB of a Radeon 780M's laptop). A GPU agent with no such pool is
@@ -1162,7 +1162,7 @@ def _parse_rocminfo() -> List[Dict[str, Any]]:
         if "APU" in fields.get("Memory Properties", ""):
             # One pool with the host. Its largest single allocation: ROCr states no per-allocation cap below the pool's
             # (hsa_ext_amd.h HSA_AMD_MEMORY_POOL_INFO_ALLOC_MAX_SIZE is "Maximum aggregate allocation size"), so the
-            # pool's own size bounds one arena — stated, not left silent (the loader refuses a unified device without it).
+            # pool's own size bounds one arena - stated, not left silent (the loader refuses a unified device without it).
             dev.update(unified_memory=True, max_allocation_mb=mem_mb, pcie_version="N/A")
         devices.append(dev)
     return devices
@@ -1238,8 +1238,8 @@ def _pci_platforms() -> Dict[int, Dict[str, Any]]:
 
 
 def _refused(gpu: Dict[str, Any], why: str) -> Dict[str, Any]:
-    """A GPU the operating system lists and no backend drives, named — its PCI id, its platform and whether it is
-    integrated when the platform table knows it — with the reason. Prism plans without it and says so."""
+    """A GPU the operating system lists and no backend drives, named - its PCI id, its platform and whether it is
+    integrated when the platform table knows it - with the reason. Prism plans without it and says so."""
     vendor = _PCI_VENDOR_MAP[f"{gpu['vendor_id']:04x}"]
     row = _pci_platforms().get(gpu["vendor_id"], {}).get(gpu["device_id"])
     out = {"model": gpu.get("name") or f"{vendor} GPU", "brand": vendor,
@@ -1275,14 +1275,14 @@ def _parse_xpu() -> List[Dict[str, Any]]:
             continue
         if facts is None:
             out.append(_refused(gpu, f"the Level Zero loader ({', '.join(level_zero.LIBS)}), through which Intel GPUs "
-                                     f"are driven, is not installed — `neurobrix doctor` names the packages; then "
+                                     f"are driven, is not installed \u2014 `neurobrix doctor` names the packages; then "
                                      f"delete the generated hardware profile to detect the machine again"))
             continue
         index = next((i for i, f in enumerate(facts) if f["pci_device_id"] == gpu["device_id"] and i not in taken),
                      None)
         if index is None:
             out.append(_refused(gpu, "the Level Zero loader reports no such GPU (the Intel compute runtime is not "
-                                     "installed for it) — `neurobrix doctor` names the packages"))
+                                     "installed for it) \u2014 `neurobrix doctor` names the packages"))
             continue
         taken.add(index)
         from neurobrix.triton.prism import intel_refusal
@@ -1333,7 +1333,7 @@ def _listed_gpus() -> List[Dict[str, Any]]:
 
 def _lspci_names() -> Dict[str, str]:
     """{PCI address: name} from pciutils' PCI id database (`lspci -Dnn`: "0000:00:02.0 VGA compatible controller [0300]:
-    Intel Corporation TigerLake-LP GT2 [Iris Xe Graphics] [8086:9a49] (rev 01)"); {} when lspci is not installed — the
+    Intel Corporation TigerLake-LP GT2 [Iris Xe Graphics] [8086:9a49] (rev 01)"); {} when lspci is not installed - the
     device is then named by its PCI id and its platform."""
     try:
         result = subprocess.run(["lspci", "-Dnn"], capture_output=True, text=True, timeout=10)
@@ -1528,7 +1528,7 @@ def _parse_system_profiler() -> List[Dict[str, Any]]:
             brand = "apple"
             arch = "apple_silicon"
             # Apple Silicon: unified memory. `mem_mb` is what the GPU may
-            # HOLD (the device's working set), not what the machine has —
+            # HOLD (the device's working set), not what the machine has -
             # they differ by 26% here and Prism budgets against the former.
             mem_mb = _detect_apple_memory_mb()
             host_mem_mb = _detect_apple_host_memory_mb()
@@ -1540,7 +1540,7 @@ def _parse_system_profiler() -> List[Dict[str, Any]]:
             pcie_ver = "N/A"
         elif "amd" in vendor_str or "ati" in vendor_str:
             # An Intel Mac's Radeon: no backend of this engine drives an AMD GPU under macOS (ROCm does not exist
-            # there; the Metal device files describe Apple silicon). Refused by name, Apple silicon planned on its CPU — it
+            # there; the Metal device files describe Apple silicon). Refused by name, Apple silicon planned on its CPU - it
             # was written as a DRIVEN AMD device before, a plan on a GPU nothing could run (Apple silicon's review, 2026-11-08).
             devices.append({"model": name, "brand": "amd",
                             "refused": "no backend of this engine drives an AMD GPU under macOS (ROCm does not exist "
@@ -1549,7 +1549,7 @@ def _parse_system_profiler() -> List[Dict[str, Any]]:
         elif "intel" in vendor_str:
             # An Intel Mac's integrated GPU: no backend of this engine drives it under macOS (Level Zero does not exist
             # there; the Metal device files describe Apple silicon), and system_profiler names no platform for it.
-            # Refused by name — written "xe" before, an architecture no vendor file has, which refused the whole Mac.
+            # Refused by name - written "xe" before, an architecture no vendor file has, which refused the whole Mac.
             devices.append({"model": name, "brand": "intel",
                             "refused": "no backend of this engine drives an Intel GPU under macOS (Level Zero does not "
                                        "exist there; the Metal device files describe Apple silicon)"})
@@ -1625,7 +1625,7 @@ def _parse_listed() -> Tuple[List[Dict[str, Any]], str]:
             continue                 # no GPU vendor this engine knows: a server's management display, not a compute device
         own = intel.get((f"{gpu['vendor_id']:04x}:{gpu['device_id']:04x}", gpu.get("bus")))
         out.append(own if own is not None and "refused" in own else _refused(
-            gpu, f"no {vendor} runtime answered on this machine (its driver or compute runtime is not installed) — "
+            gpu, f"no {vendor} runtime answered on this machine (its driver or compute runtime is not installed) \u2014 "
                  f"`neurobrix doctor` names the packages"))
     return out, "none"
 
@@ -2151,7 +2151,7 @@ def _apple_chip_generation(chip_name: str) -> int:
     return int(m.group(1)) if m else 0
 
 
-# Apple Silicon GPU specifications — from Apple official specs.
+# Apple Silicon GPU specifications - from Apple official specs.
 # Key: chip variant → (gpu_cores, memory_bandwidth_gbps, max_memory_gb)
 # Sources: apple.com/newsroom, en.wikipedia.org/wiki/Apple_silicon
 _APPLE_SILICON_SPECS = {
@@ -2185,7 +2185,7 @@ _APPLE_SILICON_SPECS = {
 
 def _detect_apple_host_memory_mb() -> int:
     """Total physical RAM. On unified memory the CPU and GPU share it, but
-    the GPU may not have all of it — see `_detect_apple_memory_mb`."""
+    the GPU may not have all of it - see `_detect_apple_memory_mb`."""
     memsize = _sysctl_int("hw.memsize")
     if memsize:
         return memsize // (1024 * 1024)
@@ -2197,7 +2197,7 @@ def _detect_apple_memory_mb() -> int:
 
     `hw.memsize` was reported here, so a 24 GB machine advertised a 24576 MB
     device. The allocator enforces something else entirely: the device's own
-    `recommendedMaxWorkingSetSize`, which on this M4 Pro is **18186 MB** —
+    `recommendedMaxWorkingSetSize`, which on this M4 Pro is **18186 MB** -
     26% less. Prism therefore accepted plans the allocator then refused, and
     "the budget it announces is the budget it executes" was false before any
     strategy had a chance to be right.
@@ -2356,9 +2356,9 @@ def _board_of(index: int, rows: Dict[int, Dict[str, Any]]) -> "Optional[int]":
 
     The plan numbers devices as the process sees them (CUDA renumbers the visible set 0..N-1,
     `_apply_visible_filter`); nvidia-smi numbers boards. Under `CUDA_VISIBLE_DEVICES=1` the
-    process's device 0 IS board 1 — read as board 0 it took another card's sharing facts
+    process's device 0 IS board 1 - read as board 0 it took another card's sharing facts
     (2026-09-27). The mask is read by the engine's one rule (an index, or a GPU-/MIG- UUID or a
-    unique prefix); a device the mask does not make visible is None — the caller then reads the
+    unique prefix); a device the mask does not make visible is None - the caller then reads the
     card as unmeasured.
     """
     entries = _device_mask()
@@ -2376,7 +2376,7 @@ def runtime_card_facts(index: int) -> dict:
     """{runtime_total_mb, runtime_context_mb} of a dedicated card as the engine's runtime sees it, READ through the
     library (`nbxtensor.device.process_memory().measure_runtime_context`): the total its allocator reports
     (cudaMemGetInfo) and this process's own context on it (exact per-process NVML on Linux/TCC, or device-level NVML
-    used-memory delta around context creation on Windows WDDM where per-process usedGpuMemory is N/A) — or {} when the
+    used-memory delta around context creation on Windows WDDM where per-process usedGpuMemory is N/A) - or {} when the
     runtime cannot answer (the census shadow then refuses the card by name). Never torch, never the engine's own query
     of the driver's tool."""
     from nbxtensor.device import process_memory
@@ -2397,7 +2397,7 @@ def device_sharing(index: int):
     """The sharing facts of one card, from the driver's own tool: whether it drives a display,
     how much memory OTHER processes hold on it, and this process's own context. Vendor seam of
     `triton/prism/memory_budget.py`; `None` when no tool answers here (the budget then treats the
-    card as shared, the safe side). `index` is the device as this process numbers it — the same
+    card as shared, the safe side). `index` is the device as this process numbers it - the same
     index the allocator's free figure is read at; the board nvidia-smi is asked about is mapped
     from it through `CUDA_VISIBLE_DEVICES` (`_board_of`)."""
     try:
@@ -2451,7 +2451,7 @@ FIRST_LAUNCH = {"gemm_sizes": (4096,), "gemm_warmup": 10, "gemm_rep": 30, "copy_
 #: a load smaller than this is not a loader rate (its fixed costs dominate)
 LOADER_RATE_MIN_BYTES = 256 << 20
 #: draws of one measure agree when their spread is within this share of their median: the steadiness gate the
-#: maintainer set for profile facts a neighbour can disturb (2026-11-02 09:50) — the reload rate's three runs
+#: maintainer set for profile facts a neighbour can disturb (2026-11-02 09:50) - the reload rate's three runs
 #: (`layer_streaming._note_reload`) and the arena factor's (`_measure_arena_factor`); a policy, not a measure
 STEADY_SPREAD = 0.05
 #: the hardware profile this process runs under (set by the run once it resolved it): the one its loaders write into
@@ -2475,11 +2475,11 @@ STORED_DTYPES = {"bfloat16": "BF16", "float32": "F32", "float16": "F16"}
 def generated_profile(hardware_id: Optional[str]) -> Optional[Path]:
     """The generated profile (`default-*`) of `hardware_id` that a first-launch or owed measure writes, or None: a
     committed profile is never written, a census shadow (no card) measures nothing, and no file has nothing to complete
-    — the one guard of `ensure_measured_facts` and of `owed_facts`' measures."""
+    - the one guard of `ensure_measured_facts` and of `owed_facts`' measures."""
     if not str(hardware_id).startswith("default"):
         return None
     # the census module ships with the engine: one that cannot be imported or read is a broken install, raised by its
-    # own name — never taken for "no census", which would let a census shadow measure (review finding-n1)
+    # own name - never taken for "no census", which would let a census shadow measure (review finding-n1)
     from neurobrix.kernels import census as _census
     if _census.active():
         return None
@@ -2491,7 +2491,7 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     """Measure, ONCE, on a GENERATED profile (`default-*`), the device and host facts Prism's time estimate reads that
     neither the profile nor its architecture's tracked vendor file states (the quick probe), and write them with their
     source. The engine's LOADER rate is not probed here: the loader measures itself at its first real load
-    (`note_loader_rate`) — until then Prism ranks without an estimate and says so (the maintainer's decision S2,
+    (`note_loader_rate`) - until then Prism ranks without an estimate and says so (the maintainer's decision S2,
     2026-10-27 23:00). A committed profile is never written; a census shadow (no card) measures nothing. Returns what
     was added; with `container_dir` (the requested model's), only the reload rates of its own stored dtypes."""
     path = generated_profile(hardware_id)
@@ -2562,7 +2562,7 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     if engine == "triton" and "expert_copy" not in first and devices[0].get("unified_memory"):
         # a unified device maps the host's experts in place (Prism's Strategy 2.5, core/runtime/expert_files.py): the
         # card-side miss copy is not its path, and its launch (Triton's own, host addresses in the tables) does not bind
-        # on Metal (Apple silicon, 2026-11-03 10:43) — not measured, said; the store refuses by name if it is ever reached
+        # on Metal (Apple silicon, 2026-11-03 10:43) - not measured, said; the store refuses by name if it is ever reached
         _log.debug("   [Auto-detect] expert_copy not measured: a unified device maps its experts (Strategy 2.5), the "
                    "card-side miss copy is not its path")
     elif engine == "triton" and "expert_copy" not in first:
@@ -2588,7 +2588,7 @@ def _write_first(path, data, devices, first, measured_of, added, q, chunks=None)
 
 def _measure_arena_factor(hardware_id: str, device: dict) -> float:
     """The arena factor of `device` (the generated profile's card 0), measured on the cache's smallest container
-    (`arena_probe`); refused by name when the runs disagree — never a value carried from another card."""
+    (`arena_probe`); refused by name when the runs disagree - never a value carried from another card."""
     from neurobrix.core.paths import cache_dir
     from neurobrix.triton.prism import arena_probe as A
     own = engine_facts.of_engine(device, engine_facts.CARD_KEYED, kept.OWN_ENGINE, f"card {device.get('index', 0)}")
@@ -2611,13 +2611,13 @@ def _measure_arena_factor(hardware_id: str, device: dict) -> float:
 def note_reload_rate(hardware_id: Optional[str], engine: str, stored: str, reloaded_bytes: int, seconds: float,
                      what: str, spread: Optional[Tuple[float, float]] = None) -> bool:
     """The engine measured ITSELF reloading streamed pieces at a real run (`triton/strategies/layer_streaming.py`): the
-    pieces a token loads again — read from the container through the page cache, decoded, converted, uploaded —
+    pieces a token loads again - read from the container through the page cache, decoded, converted, uploaded -
     `reloaded_bytes` in `seconds`. Written on a GENERATED profile only, as `host_measured.weight_reload_gbps.{engine}.
     {stored}` when neither it nor the vendor file states it: the fact Prism prices a per-token reload with BEFORE the run
-    (`time_estimate.reload_bps`, refused by name without it — the maintainer 2026-11-02 06:40). True when written.
+    (`time_estimate.reload_bps`, refused by name without it - the maintainer 2026-11-02 06:40). True when written.
 
     `spread`: (low, high) GB/s of draws that did not agree within the steadiness gate (a busy machine). Such a measure is
-    KEPT — with its spread and its date in `weight_reload_spread.{engine}.{stored}` — and the figure Prism reads is its
+    KEPT - with its spread and its date in `weight_reload_spread.{engine}.{stored}` - and the figure Prism reads is its
     LOW draw: a plan priced at the slowest reload the machine showed holds across the spread (the estimate of a reloading
     plan only grows as the rate falls, nothing else it is ranked against moves), so it is the safe decision of the two.
     Until 2026-11-19 an unsteady measure was not written and every later launch made the probe again (the catalogue's

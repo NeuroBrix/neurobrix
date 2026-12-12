@@ -6,7 +6,7 @@ until the piece that reads it. The chain below (bytes in KB, fp32):
     a = neg(x)  4 | b = neg(a)  8 | c = neg(b)  8 | d = neg(c)  4 | z = mul(d, a)  4
 
 Whole, c's op holds a + b + c = 20 KB: over an 18 KB budget, and no cut between ops helps ("activations alone").
-Parked, x..b is one piece (a and b), c's op one (its input b 8 + c 8), d's one, z's one (d 4 + the parked skip a 4 + z 4) — at most 16 KB.
+Parked, x..b is one piece (a and b), c's op one (its input b 8 + c 8), d's one, z's one (d 4 + the parked skip a 4 + z 4) - at most 16 KB.
 
 What each test would do if the code were wrong: the inputs not counted -> the 4-op piece b..z is accepted at a figure
 under its real 20 KB (the piece assertion red); the skip counted as live in every piece (no parking) -> refused

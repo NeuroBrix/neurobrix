@@ -1,6 +1,6 @@
 """A halo stretch's slice runs at the rows it READS (its own plus the halo on each side, clipped at the axis' ends):
 the executor and the census take those lengths from one function, so a slice's keys are derived at the length the
-runtime forms them — never at the slice's own length, which no launch of a halo stretch ever has."""
+runtime forms them - never at the slice's own length, which no launch of a halo stretch ever has."""
 import sys
 from pathlib import Path
 

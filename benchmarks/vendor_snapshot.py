@@ -7,7 +7,7 @@ did this instead:
     local_path = _atelier.root("hf_snapshots") / Path("Sana_1600M_1024px_MultiLing")
     model_id = str(local_path) if local_path.exists() else "Efficient-Large-Model/..."
 
-— a literal path, and "otherwise try Hub", which downloads a second copy into
+- a literal path, and "otherwise try Hub", which downloads a second copy into
 `~/.cache/huggingface/hub` whenever the name on disk does not match the one in
 the code. That cache held 4.0 G across 25 entries when this was written, and the
 local disk had reached 0 MB the same day.
@@ -77,6 +77,6 @@ def vendor_snapshot(*names: str) -> Path:
         if p.is_dir():
             return p
     raise SnapshotNotPresent(
-        f"none of {list(names)} is in {root}. Download it THERE once — this tool "
+        f"none of {list(names)} is in {root}. Download it THERE once \u2014 this tool "
         f"reads snapshots in place and will not fetch a second copy into the "
         f"Hugging Face hub cache, which must stay empty.")

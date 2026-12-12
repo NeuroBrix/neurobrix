@@ -1,5 +1,5 @@
 """The PyTorch engine's host-held weights pinned in ONE block registered in place (cudaHostRegister, exact size), each
-original dropped as its copy is made — per-weight pin_memory() made power-of-two-rounded pinned copies beside the
+original dropped as its copy is made - per-weight pin_memory() made power-of-two-rounded pinned copies beside the
 originals (Qwen3-Coder-30B native: 60.5 GB + 76.5 GB for 57.6 GB of weights, 2026-11-06). Unregistered with its holder.
 zero3's host-held blocks, and the streamed pieces Prism holds in host RAM between runs (`GraphExecutor.
 _load_weights_native`), which upload from it (`held_weights`).
@@ -46,7 +46,7 @@ def pin_in_one_block(weights: Dict[str, Any]) -> Optional[PinnedHostBlock]:
         return None
     sizes = {n: weights[n].numel() * weights[n].element_size() for n in names}
     total = sum(-(-s // _ALIGN) * _ALIGN for s in sizes.values())
-    # Registered once filled: registering pins every page at once — registered empty, it held the weights twice while
+    # Registered once filled: registering pins every page at once - registered empty, it held the weights twice while
     # loading (Qwen3-Coder-30B native: 118 GB anonymous at the first copy, 2026-11-06); filled, the host holds one copy.
     block, off = torch.empty(total, dtype=torch.uint8), 0
     for n, size in sizes.items():
@@ -79,9 +79,9 @@ def upload_held(weights: Dict[str, Any], device: str, pinned: bool) -> Dict[str,
 
 def held_weights(piece, read, device: str) -> Dict[str, Any]:
     """A streamed piece Prism holds in host RAM (`piece`: `core/runtime/host_held.HeldPiece`) on `device`: at its first
-    load `read()` lands it on the host — the disk path's own loader on "cpu", the same `held_dtype` conversion, the same
-    bytes — and it is page-locked in one block when the plan meant it so (`pin_in_one_block`; refused, it stays pageable:
-    `HostHeldPieces.page_lock`) — only on a device that has page-locking (`page_locks`; elsewhere no pin is handed and
+    load `read()` lands it on the host - the disk path's own loader on "cpu", the same `held_dtype` conversion, the same
+    bytes - and it is page-locked in one block when the plan meant it so (`pin_in_one_block`; refused, it stays pageable:
+    `HostHeldPieces.page_lock`) - only on a device that has page-locking (`page_locks`; elsewhere no pin is handed and
     the piece is pageable); every load uploads it from there (`upload_held`), the container untouched."""
     if piece.host is None:
         host = read()

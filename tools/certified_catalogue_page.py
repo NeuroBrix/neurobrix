@@ -4,7 +4,7 @@
 The markdown report (`certified_catalogue_report.py`) is the artefact the repo
 keeps; this is the same data laid out to be read by someone who is not going to
 open a terminal. Both read the campaign records directly, so neither can drift
-from the other — the rows here are GENERATED, never transcribed, because a
+from the other - the rows here are GENERATED, never transcribed, because a
 hand-copied table is a table that goes stale silently.
 
 Usage:  python tools/certified_catalogue_page.py /path/to/out.html
@@ -31,13 +31,13 @@ for r in hub:
     r["known"] = c["cost_s"] if (c and not c.get("failed")) else None
 hub.sort(key=lambda r: (r["known"] is None, r["known"] or 0, r["gb"]))
 
-def nm(): return '<span class="nm" title="not measured — deliberately empty">—</span>'
+def nm(): return '<span class="nm" title="not measured \u2014 deliberately empty">\u2014</span>'
 
 
 def _blocker(r):
     """The debt that explains why this row has no measurement, if one is
     written down. A cell that ran and crashed, and a model with a known blocker
-    from an earlier flight, both say so — "not measured" is true for them and
+    from an earlier flight, both say so - "not measured" is true for them and
     incomplete, and the incomplete half is the part someone acts on."""
     slug = r["slug"].lower()
     for name, debt in R.FAILED_CELLS.items():
@@ -84,7 +84,7 @@ for i, r in enumerate(hub, 1):
 
 # The headline counts from the `*_count` fields; the cards below are the
 # record's SAMPLE, capped at twenty. Summing the samples reported 52 where the
-# counts say otherwise — the same defect this document was corrected for once
+# counts say otherwise - the same defect this document was corrected for once
 # already, and it recurs because a list is the thing in front of you.
 findings, n_findings = [], 0
 for r in hub:
@@ -130,4 +130,4 @@ OUT.write_text(TPL
     .replace("{{NROWS}}", str(len(hub)))
     .replace("{{NUNMEAS}}", str(len(hub) - len(measured)))
     .replace("{{NFIND}}", str(n_findings)))
-print(f"wrote {OUT} — {len(rows)} rows, {len(findings)} findings")
+print(f"wrote {OUT} \u2014 {len(rows)} rows, {len(findings)} findings")

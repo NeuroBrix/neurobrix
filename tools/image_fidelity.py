@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Image fidelity between two renders — the metric half of the quality gate.
+"""Image fidelity between two renders - the metric half of the quality gate.
 
 Prints PSNR (dB), SSIM (mean over the image, 8x8 uniform window, gray),
 mean and max absolute pixel difference, and the fraction of pixels that
@@ -9,7 +9,7 @@ reproducible.
 
 Usage: image_fidelity.py REF.png TEST.png [--json]
 
-Pure numpy + Pillow (file I/O only). Thresholds are NOT decided here —
+Pure numpy + Pillow (file I/O only). Thresholds are NOT decided here -
 the caller writes its bound before the measurement, per the locked
 protocol.
 """

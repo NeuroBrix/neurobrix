@@ -124,7 +124,7 @@ def test_a_door_binding_that_replaced_the_functions_own_import_is_body(tmp_path)
 
 
 def test_the_line_count_is_the_engines_code_lines(tmp_path):
-    """Code lines — no docstring, comment-only or blank line (the brick ratchet's count): a docstring or a reason
+    """Code lines - no docstring, comment-only or blank line (the brick ratchet's count): a docstring or a reason
     written in a comment never reads as growth. Red when every line of text is counted."""
     r = _repo(tmp_path)
     before = S.engine_lines(r)

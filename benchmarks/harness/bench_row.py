@@ -1,14 +1,14 @@
-"""PINNED measurement protocol for row decode rates — the only way a
+"""PINNED measurement protocol for row decode rates - the only way a
 headline number gets produced.
 
 Born from a measured incident (2026-08-23): the same artifact, the same
 day, both campaigns labelled "paired, machine exclusive", produced
-9.074 and 8.448 tok/s as baselines — a 7% gap larger than half the
+9.074 and 8.448 tok/s as baselines - a 7% gap larger than half the
 deltas we judge. Two causes found:
 
   1. `NBX_DECODE_PROGRESS` wrote timestamps at 0.1 s resolution, so a
      60-token rate was QUANTISED to ~2% steps (49/5.4 = 9.074,
-     49/5.8 = 8.448 — every published value maps to an integer number
+     49/5.8 = 8.448 - every published value maps to an integer number
      of deciseconds) and single-arm repeatability looked perfect while
      the floor of a single rep was ±2%. Fixed: %.3f.
   2. Residual inter-campaign drift (clocks, machine state) that no run
@@ -20,7 +20,7 @@ The protocol this script pins:
     so drift lands on both arms;
   - SM clocks LOCKED for the whole campaign (default 1380 MHz via
     passwordless-sudo `nvidia-smi -lgc`, verified held; a sampler
-    polls during every rep and any excursion REFUSES the campaign —
+    polls during every rep and any excursion REFUSES the campaign -
     drift killed at the source, not documented). `--lock-clock 0`
     opts out. NOTE: locked numbers are ~10% below boost-clock numbers;
     compare like with like (the report records `lock_clock_mhz`), and
@@ -28,13 +28,13 @@ The protocol this script pins:
   - SM clock + temperature + persistence logged via nvidia-smi before
     and after every single run;
   - rate computed from millisecond timestamps over the post-warm steps;
-  - the report prints, per arm: n, MEDIAN, MIN–MAX — and every headline
+  - the report prints, per arm: n, MEDIAN, MIN–MAX - and every headline
     number quoted from it must carry n and the dispersion;
   - machine exclusivity checked before starting (refuses like the gate
     runner does);
   - THERMAL CLAUSE REVOKED (owner amendment 2026-09-02): the cabinet
     has adequate ventilation and the day/night difference is
-    negligible — no campaign is planned by time of day, deferred to
+    negligible - no campaign is planned by time of day, deferred to
     the night, or made to wait for a slot; that reading was an
     over-interpretation and it cost time. What protects a measurement
     exists by construction and suffices: the clock lock, the
@@ -84,7 +84,7 @@ def lock_clocks(gpu: str, mhz: int) -> None:
     Requires passwordless sudo for nvidia-smi (verified on driver
     535.309.01: `-lgc M,M` holds min=max even at idle). A lock REQUEST
     that cannot be satisfied is a REFUSAL, not a silent unlocked run.
-    `gpu` may be a comma list — every listed GPU is locked (multi-GPU
+    `gpu` may be a comma list - every listed GPU is locked (multi-GPU
     cells for over-card models, prereg amendment 2026-08-26)."""
     for g in [x.strip() for x in str(gpu).split(",")]:
         r = subprocess.run(["sudo", "-n", "nvidia-smi", "-i", g,
@@ -93,7 +93,7 @@ def lock_clocks(gpu: str, mhz: int) -> None:
         if r.returncode != 0:
             raise SystemExit(
                 f"REFUSED: cannot lock GPU {g} clocks to {mhz} MHz "
-                f"({(r.stderr or r.stdout).strip()}) — pass "
+                f"({(r.stderr or r.stdout).strip()}) \u2014 pass "
                 f"--lock-clock 0 to measure unlocked (drift "
                 f"documented, not killed)")
         got = gpu_state(g).get("sm_clock", "")
@@ -113,8 +113,8 @@ def unlock_clocks(gpu: str) -> None:
 class ClockWatch:
     """Samples clocks.sm during a run; any sample off the locked value
     marks the rep contaminated (a before/after pair would miss a
-    transient mid-rep dip — power events can override even min=max).
-    `gpu` may be a comma list ("0,1,2,3" — multi-GPU cells for
+    transient mid-rep dip - power events can override even min=max).
+    `gpu` may be a comma list ("0,1,2,3" - multi-GPU cells for
     over-card models): every listed GPU is watched."""
 
     def __init__(self, gpu: str, mhz: int, period_s: float = 2.0):
@@ -160,7 +160,7 @@ def check_exclusive() -> None:
         ["nvidia-smi", "--query-compute-apps=pid", "--format=csv,noheader"],
         capture_output=True, text=True).stdout.strip()
     if out:
-        raise SystemExit(f"REFUSED: compute apps running ({out}) — the "
+        raise SystemExit(f"REFUSED: compute apps running ({out}) \u2014 the "
                          f"protocol requires machine exclusivity")
 
 
@@ -168,9 +168,9 @@ def rate_from_progress(path: str, warm: int):
     # A run can succeed and leave no trajectory: the per-token decode progress is emitted by the
     # autoregressive and encoder_decoder flows, and the audio_llm flow keeps its own decode loop
     # and writes none (2026-09-08). The harness says so and reports no rate; it does not die on
-    # a missing diagnostic file — the row's other arms and the campaign behind it deserve better.
+    # a missing diagnostic file - the row's other arms and the campaign behind it deserve better.
     if not os.path.exists(path):
-        print(f"  no decode trajectory at {path} — this flow does not emit one; no rate", flush=True)
+        print(f"  no decode trajectory at {path} \u2014 this flow does not emit one; no rate", flush=True)
         return None
     ts = []
     for line in open(path):
@@ -218,7 +218,7 @@ def run_once(args, arm_env: dict, tag: str, outdir: Path) -> dict:
                 cmd, env=env, capture_output=True, text=True, timeout=2400)
         if watch.violations:
             raise SystemExit(
-                f"REFUSED: clock lock broke during rep {tag} — sampled "
+                f"REFUSED: clock lock broke during rep {tag} \u2014 sampled "
                 f"{watch.violations[:5]} against the {args.lock_clock} MHz "
                 f"lock; the rep is contaminated and the campaign stops "
                 f"(re-run, or lower --lock-clock to a frequency this "
@@ -261,12 +261,12 @@ def _wait_gpu_free(gpu: str, timeout_s: int = 180) -> None:
         time.sleep(2)
     raise SystemExit(
         f"REFUSED: GPU {gpu} still held by a compute app {timeout_s}s "
-        f"after an ollama rep — unload did not complete; the campaign "
+        f"after an ollama rep \u2014 unload did not complete; the campaign "
         f"cannot keep its exclusivity contract")
 
 
 def run_once_ollama(args, arm_env: dict, tag: str, outdir: Path) -> dict:
-    """One ollama rep through its native API — the cross-engine arm of
+    """One ollama rep through its native API - the cross-engine arm of
     the locked protocol (2026-08-24 re-anchor: no published gap number
     may rest on a ratio transfer; both sides measured on this machine
     under the same clock lock).
@@ -304,7 +304,7 @@ def run_once_ollama(args, arm_env: dict, tag: str, outdir: Path) -> dict:
                 r = _json.loads(resp.read())
         if watch.violations:
             raise SystemExit(
-                f"REFUSED: clock lock broke during ollama rep {tag} — "
+                f"REFUSED: clock lock broke during ollama rep {tag} \u2014 "
                 f"sampled {watch.violations[:5]} against "
                 f"{args.lock_clock} MHz")
     else:
@@ -336,12 +336,12 @@ def run_once_ollama(args, arm_env: dict, tag: str, outdir: Path) -> dict:
 
 
 def run_once_vllm(args, arm_env: dict, tag: str, outdir: Path) -> dict:
-    """One vLLM rep — cold load per rep like every other arm, decode
+    """One vLLM rep - cold load per rep like every other arm, decode
     rate and TTFT from vLLM's OWN RequestMetrics (each engine gets its
     best native measurement). Arm env: VLLM_MODEL (HF id or local
     path), VLLM_PYTHON (venv interpreter, default
     ~/venvs/vllm073/bin/python), optional VLLM_DTYPE (default
-    float16 — Volta has no bf16)."""
+    float16 - Volta has no bf16)."""
     py = arm_env.get("VLLM_PYTHON",
                      str(_atelier.root("venvs") / "vllm073" / "bin" / "python"))
     model = arm_env.get("VLLM_MODEL")
@@ -388,7 +388,7 @@ print("VLLM_RESULT " + json.dumps({
             r = _run()
         if watch.violations:
             raise SystemExit(
-                f"REFUSED: clock lock broke during vllm rep {tag} — "
+                f"REFUSED: clock lock broke during vllm rep {tag} \u2014 "
                 f"sampled {watch.violations[:5]}")
     else:
         r = _run()
@@ -439,9 +439,9 @@ def main() -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--lock-clock", type=int, default=1380,
                     help="pin SM clocks to this MHz for the whole campaign "
-                         "(default 1380 — held with margin at decode-class "
+                         "(default 1380 \u2014 held with margin at decode-class "
                          "loads; 8k+ prefills draw harder and hold 1290, "
-                         "not 1380 — the watchdog refused a 1380 campaign "
+                         "not 1380 \u2014 the watchdog refused a 1380 campaign "
                          "on a 1335 MHz sample during an 8k prefill. The "
                          "max boost 1530 is never holdable. 0 = measure "
                          "unlocked (drift documented per rep, not killed).")
@@ -455,7 +455,7 @@ def main() -> int:
     outdir = Path(args.out)
     outdir.mkdir(parents=True, exist_ok=True)
 
-    # Campaign provenance: when it ran and how warm the GPU started —
+    # Campaign provenance: when it ran and how warm the GPU started -
     # report fields only (thermal clause revoked 2026-09-02; never a
     # scheduling constraint).
     campaign_start_utc = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
@@ -513,7 +513,7 @@ def main() -> int:
     print(f"\ncampaign {campaign_start_utc} -> "
           f"{report['campaign']['end_utc']}  "
           f"start T={start_state.get('temp_c', '?')}C  "
-          f"(provenance fields — not a planning constraint)")
+          f"(provenance fields \u2014 not a planning constraint)")
     for name, _ in arms:
         rates = [r["rate"] for r in results[name] if r["rate"]]
         shas = {r["sha"] for r in results[name] if r["sha"]}

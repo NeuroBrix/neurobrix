@@ -1,5 +1,5 @@
 """
-AudioEngine — Coordinator for Kokoro-82M and VibeVoice-1.5B audio flows.
+AudioEngine - Coordinator for Kokoro-82M and VibeVoice-1.5B audio flows.
 
 Dispatches stage execution to model-specific handlers in stages/.
 All behavior driven by topology.json flow.audio section.
@@ -395,7 +395,7 @@ class AudioEngine(AudioSteps, TorchComponentFlowHandler):
             # the triton output path so the crop is symmetric across modes.
             from neurobrix.core.flow.audio_utils import crop_waveform_to_content_ratio
             waveform = crop_waveform_to_content_ratio(waveform, content_ratio)
-            # Output saving is the CLI's responsibility — see comment
+            # Output saving is the CLI's responsibility - see comment
             # in the SNAC branch above. Flow handler stores the waveform
             # in the resolver and stops.
             self.ctx.variable_resolver.resolved[variable] = waveform
@@ -647,7 +647,7 @@ class AudioEngine(AudioSteps, TorchComponentFlowHandler):
                 return candidate
         # Removed: legacy absolute-path fallback. See the comment in
         # `core/flow/audio_utils.py:find_model_config_path` for the
-        # rationale — the field held a build-host snapshot location
+        # rationale - the field held a build-host snapshot location
         # and is no longer present in correctly-built containers.
         raise RuntimeError(
             "Cannot find model config path. Expected `modules/tokenizer/` "

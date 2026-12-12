@@ -1,6 +1,6 @@
 """The certifier takes a key list (`--keys`): the coverage check's missing keys, certified exactly (the supervisor,
 2026-10-26 12:35). What this test would do if the code were wrong: a parser that skipped lines or accepted an empty
-file would make a run that certified nothing read green — the refusals below go RED."""
+file would make a run that certified nothing read green - the refusals below go RED."""
 import pytest
 from neurobrix.triton.kernels.autotune_certify import keys_file
 

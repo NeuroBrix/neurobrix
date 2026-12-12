@@ -100,7 +100,7 @@ def _run_child_walk(src_dir: Path, names: list[str], extra_paths: list[str]) -> 
     for name in names:
         try:
             importlib.import_module(name)
-        except Exception as exc:  # noqa: BLE001 — intentionally report full importer location
+        except Exception as exc:  # noqa: BLE001 - intentionally report full importer location
             frames = [f for f in traceback.extract_tb(exc.__traceback__) if "/neurobrix/" in f.filename or f.filename.endswith(".py")]
             where = f"{frames[-1].filename}:{frames[-1].lineno}" if frames else "?"
             failed.append((name, where, f"{type(exc).__name__}: {exc}"))

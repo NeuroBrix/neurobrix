@@ -98,7 +98,7 @@ def test_the_layer_streaming_rung_declines_without_a_negative_figure(solver):
 
 def _ladder_refusal(solver: str, usable: float) -> str:
     """`_fail_error`'s ladder lines on the busy card (284 MB free): a host-placed component the card cannot hold, and
-    a rung's tiling declines beside the figure it held them to — both read the usable part of the rung."""
+    a rung's tiling declines beside the figure it held them to - both read the usable part of the rung."""
     mod = importlib.import_module(solver)
     s = object.__new__(mod.PrismSolver)
     s._strategies_tried, s._layer_streaming_declined = ["cpu_streaming"], None

@@ -112,7 +112,7 @@ def pytest_configure(config):
 def pytest_runtest_setup(item):
     try:
         return (yield)
-    except Exception as exc:                              # noqa: BLE001 — re-raised unless it names the refusal
+    except Exception as exc:                              # noqa: BLE001 - re-raised unless it names the refusal
         _skip_if_refused(item, exc)
         raise
 
@@ -121,7 +121,7 @@ def pytest_runtest_setup(item):
 def pytest_runtest_call(item):
     try:
         return (yield)
-    except Exception as exc:                              # noqa: BLE001 — re-raised unless it names the refusal
+    except Exception as exc:                              # noqa: BLE001 - re-raised unless it names the refusal
         _skip_if_refused(item, exc)
         raise
 

@@ -1,7 +1,7 @@
 """A family whose output format the engine cannot resolve is refused by name on the warm path, as on the cold path
 (run.py: `get_output_format(family)` without a net). Before: the daemon (serving/server.py `_call_engine`) and the warm
 client (`_try_warm_path`) read it as "txt" (`except RuntimeError: fmt = "txt"`), so an image or audio answer was dropped
-and the user got an empty text — a ZERO FALLBACK (reste_apres_064 point 12, the supervisor 2026-11-09 18:45).
+and the user got an empty text - a ZERO FALLBACK (reste_apres_064 point 12, the supervisor 2026-11-09 18:45).
 
 What this test would do if the code were wrong: the daemon answering a request of an unknown family (red), the warm
 client going on with a daemon that states no family (red), a known family no longer served (red)."""

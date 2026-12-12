@@ -5,7 +5,7 @@ two connections: their generate / complete / chat / new_chat, the device syncs a
 land on the same thread, which is none of the connection threads.
 
 Injection (RED, then GREEN; see the commit message): the work run on the connection thread that received it (the
-dispatcher before the worker) — two connections give two engine threads and the test fails.
+dispatcher before the worker) - two connections give two engine threads and the test fails.
 """
 from __future__ import annotations
 

@@ -109,7 +109,7 @@ def test_a_partial_longer_than_the_announced_size_is_dropped_not_trusted(tmp_pat
     srv, url = _server(range_support=True)
     try:
         # the server answers 416 or 206 past the end in the wild; ours answers 206 with an
-        # empty body, which the brick reads as a resume that delivered nothing — refused.
+        # empty body, which the brick reads as a resume that delivered nothing - refused.
         try:
             download_resumable(url, dest, get=requests.get, chunk_size=65536)
         except IncompleteDownload:
@@ -138,7 +138,7 @@ class _Stalled:
 
 def _stalling_get(stall_at, stalls, final_status=None):
     """A `get` that stalls `stalls` times (the first after `stall_at` bytes, the next after none), then serves the
-    rest honouring Range — or answers `final_status` instead of the rest."""
+    rest honouring Range - or answers `final_status` instead of the rest."""
     calls = []
 
     def get(url, stream, timeout, headers):

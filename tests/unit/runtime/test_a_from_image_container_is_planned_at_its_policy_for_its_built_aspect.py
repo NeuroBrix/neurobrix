@@ -1,5 +1,5 @@
 """A daemon plans a "from_image" container at load, before any image, at what its policy resolves for the
-container's own built aspect — the likeliest request (for an image-to-video container built at its vendor's default
+container's own built aspect - the likeliest request (for an image-to-video container built at its vendor's default
 size, exactly that size), not its built latent's pixel count and not a bound (project lead 23/11/2026).
 
 Red if `_container_extent` keeps the built latent (96, 160) of a container whose budget is larger."""

@@ -2,7 +2,7 @@
 
 It exists because the refusal it measures is OURS. Upstream lowers
 `tt.load(ptr, mask, other)` with a per-element `other` correctly on the
-ordinary path — it indexes `other[i]` beside `ptr[i]`. Only the cooperative
+ordinary path - it indexes `other[i]` beside `ptr[i]`. Only the cooperative
 staged fill cannot, because it visits elements no thread loaded and so has no
 `i`; the repair for that fill's missing mask therefore refuses the case. A
 refusal we add ourselves can only take away shapes that worked the day before,
@@ -11,8 +11,8 @@ detector is worth.
 
 Three ways to be worthless here, and the third is the one that bites:
 
-  * finding nothing — the census then reports zero over an empty question.
-  * finding everything — every `dense<0.0>` counted as per-element makes the
+  * finding nothing - the census then reports zero over an empty question.
+  * finding everything - every `dense<0.0>` counted as per-element makes the
     refusal look enormous and the wrong decision gets taken.
   * finding what is uniform ONE CAST AWAY. `arith.sitofp %splat` produces a
     tensor whose elements are all equal. A detector that stops at the
@@ -63,7 +63,7 @@ def test_a_genuinely_varying_other_is_seen():
 
 def test_a_dense_splat_is_not_counted():
     assert "%b" not in _names(EMITTED), (
-        "`other=3.0` lowers to `arith.constant dense<3.0>` — one value in "
+        "`other=3.0` lowers to `arith.constant dense<3.0>` \u2014 one value in "
         "every element, which the staged fill emits without indexing anything. "
         "Counting it would inflate the refusal's reach.")
 
@@ -72,7 +72,7 @@ def test_a_splat_one_cast_away_is_not_counted():
     """The row the first version of this detector got wrong.
 
     `arith.sitofp` of a `tt.splat` is still uniform. Stopping at the defining
-    op — reading where the value is named rather than where it is written —
+    op - reading where the value is named rather than where it is written -
     calls it per-element.
     """
     assert "%u" not in _names(EMITTED), (
@@ -143,7 +143,7 @@ def test_the_scan_can_say_per_element():
 def test_the_scan_follows_a_name_to_its_value():
     assert _verdict(_TREE, "min_val") == "scalar", (
         "`other=min_val` must be resolved to `float('-inf')`, not reported as "
-        "an unknown name — reading where the value is named is the fourth "
+        "an unknown name \u2014 reading where the value is named is the fourth "
         "vacuous-guard form")
 
 

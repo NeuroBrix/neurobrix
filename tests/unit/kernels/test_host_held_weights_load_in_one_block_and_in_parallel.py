@@ -4,7 +4,7 @@ host in 447 s on the V100 rack (2026-10-27): py-spy put ~40 % in 18 864 per-weig
 in a one-thread bf16 widening.
 
 What each test would do if the code were wrong: a widening that rounds otherwise than the old formula differs on
-some bit pattern (red); a host weight not taken from the one block — a second block per weight (red); a host
+some bit pattern (red); a host weight not taken from the one block - a second block per weight (red); a host
 weight that does not keep its block alive reads freed memory once the load's locals are gone (red)."""
 from __future__ import annotations
 
@@ -83,7 +83,7 @@ def test_host_weights_share_one_pinned_block_that_outlives_the_load():
 def test_the_block_is_written_as_ordinary_memory_and_page_locked_once():
     """A page-locked allocation ran at 1.2 GiB/s on one thread (16 GiB in 13.0 s), writing ordinary memory then
     registering it at 4.9 s (V100 rack, 2026-10-30): on a backend that registers, nothing is page-locked before
-    `pin()`, and `pin()` page-locks the whole block once — a second call does nothing."""
+    `pin()`, and `pin()` page-locks the whole block once - a second call does nothing."""
     from nbxtensor.backend import runtime as _rt
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.memory.memory_pool import HostPinnedArena

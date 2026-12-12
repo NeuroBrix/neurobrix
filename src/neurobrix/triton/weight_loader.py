@@ -1,4 +1,4 @@
-"""Triton Weight Loader — safetensors → Tensor via arena + cudaMemcpy.
+"""Triton Weight Loader - safetensors → Tensor via arena + cudaMemcpy.
 
 Zero torch dependency. Uses ComponentArena for one-shot GPU allocation
 per device (zero fragmentation). Loads weights via raw byte parsing.
@@ -22,11 +22,11 @@ from nbxtensor import DType, Tensor
 from nbxtensor.dtype import dtype_size
 from nbxtensor.shape import numel
 from nbxtensor.io import SF_DTYPE_INFO as _SF_DTYPE_INFO, safetensors as _sf
-# The loader's worker count — one figure for every loader and for Prism's host estimate (torch-free).
+# The loader's worker count - one figure for every loader and for Prism's host estimate (torch-free).
 from neurobrix.core.workspace import weight_reader, apply_host_mmap_threshold, apply_host_huge_pages
 # The absent-weight rule lives beside the container format it guards (torch-free), one rule for
 # both engines' loaders and binds and for the validator.
-from neurobrix.nbx.weight_presence import (   # noqa: F401 — re-exported for this engine's callers
+from neurobrix.nbx.weight_presence import (   # noqa: F401 - re-exported for this engine's callers
     AbsentWeightError, BLOCK_RE, is_block_key, read_weights_index, absent_weights, refuse_absent_weights,
     loader_weight_consumers, refuse_unbound_weights, read_safetensors_header,
 )
@@ -40,7 +40,7 @@ _log = logging.getLogger(__name__)
 # Wan2.2-I2V-A14B's fp32 shards over the RDMA cache; split across 8 workers, 1.4-1.7 / 2.7 GB/s, the same bytes (V100
 # rack, 2026-10-21). The split's width now starts at one and grows by the reads' own measure on this load, up to the
 # ceiling the plan priced. Both `os.preadv` and numpy's casting loop release the GIL. The tensor in flight is still ONE,
-# as Prism's triton host estimate prices it (`host_footprint`: TRITON_COPIES_PER_TENSOR x the largest tensor) — the
+# as Prism's triton host estimate prices it (`host_footprint`: TRITON_COPIES_PER_TENSOR x the largest tensor) - the
 # work on it is what is shared.
 
 
@@ -49,12 +49,12 @@ def _resolve_shard_device(shard_path: str, weight_device: Dict[str, int]):
 
     Prism's weight_sharding produces a shard_map keyed by .nbx rel-paths
     (e.g. "components/transformer/weights/shard_000.safetensors") with one
-    "cuda:N" per shard file — every weight in that file goes to that device.
+    "cuda:N" per shard file - every weight in that file goes to that device.
     The loader iterates filesystem shard paths, so match the shard_map key as
     a suffix of the filesystem path. Returns None when no shard-path key
     matches (weight-name-keyed FGP style, or unsharded). Without this the
     loader looked up by WEIGHT name against a shard-PATH-keyed map, missed
-    every time, and collapsed the whole component onto device_idx — the 14B
+    every time, and collapsed the whole component onto device_idx - the 14B
     transformer landed entirely on one GPU and OOMed instead of sharding.
     """
     p = shard_path.replace("\\", "/")
@@ -105,7 +105,7 @@ def load_component_weights(
 
       * a parameter that NO op in the graph consumes is never read during
         execution, so loading it is pure cost. DeepSeek-Coder-V2-Lite carries
-        11781 MB of such weights — MoE experts the build never routed to — out
+        11781 MB of such weights - MoE experts the build never routed to - out
         of 30638 MB, 38% of the component.
       * streaming a component at layer granularity means holding one segment's
         weights at a time, which is this same call with a smaller set.
@@ -143,7 +143,7 @@ def load_component_weights(
     if index_tensors is None:
         return {}
 
-    # Phase 0: every shard header, read once — the pre-flight below and the sizing and loading
+    # Phase 0: every shard header, read once - the pre-flight below and the sizing and loading
     # phases all walk these same headers, in this same (sorted) order.
     shard_files = sorted(weights_dir.glob("*.safetensors")) if weights_dir.is_dir() else []
     shard_headers = []
@@ -179,15 +179,15 @@ def load_component_weights(
     #   2. Per-weight-name (FGP): keys are weight names like
     #      "block.0.attn.q.weight" with "cuda:N" values. The triton path
     #      DOES support this (see the per-weight loop below populating
-    #      `weight_device` from every "cuda:N" value) — block_scatter /
+    #      `weight_device` from every "cuda:N" value) - block_scatter /
     #      component_placement / pipeline_parallel all land here and place
     #      each weight on its owner GPU. (Comment corrected 2026-07-20,
-    #      D7 — it previously claimed triton had no FGP, contradicting the
+    #      D7 - it previously claimed triton had no FGP, contradicting the
     #      code right below it.)
     #
     # In the triton path we detect style (1) and route accordingly.
     # Under zero3 we partition block vs non-block via is_block_key and
-    # only honor "cpu" for block weights — non-block weights
+    # only honor "cpu" for block weights - non-block weights
     # (embeddings, final norm, lm_head) must stay GPU-resident
     # because flow handlers (GraphLMSession.prefill) call
     # w.embedding(embed_weight, ...) directly with raw pointers, and
@@ -204,7 +204,7 @@ def load_component_weights(
         else:
             # Multi-GPU style (FGP): values are "cuda:N" per shard path or
             # per weight name. Each key that resolves to a device index is
-            # placed on that owner GPU (the triton FGP path — proven with
+            # placed on that owner GPU (the triton FGP path - proven with
             # Wan-I2V-14B sharded across cuda:2+cuda:3, commit 1d00037).
             for wname, dev_str in shard_map.items():
                 if isinstance(dev_str, str) and ':' in dev_str:
@@ -289,7 +289,7 @@ def _stored_bytes(info: dict, compute_dtype: DType) -> int:
 
     n = numel(shape)
 
-    # Effective target dtype — must mirror the remap logic in the loader
+    # Effective target dtype - must mirror the remap logic in the loader
     # below so arena sizing matches the bytes we actually write.  The
     # fp32 → half downcast (fp32-on-disk + half-precision compute) was
     # missing here and caused triton to allocate full fp32-sized arenas
@@ -346,10 +346,10 @@ def _load_shard_into_arenas(
             # Read raw bytes from file
             raw = reader.read_bytes(f.fileno(), data_offset + start, end - start)
 
-            # Determine target dtype after remap — the one rule, `stored_dtype_in_compute`
+            # Determine target dtype after remap - the one rule, `stored_dtype_in_compute`
             target_dtype = stored_dtype_in_compute(nbx_dtype, compute_dtype)
 
-            # Zero3 CPU offload — skip the GPU arena entirely and
+            # Zero3 CPU offload - skip the GPU arena entirely and
             # allocate pinned host memory for this weight. The numpy
             # decode step still applies (bf16→fp16 via uint16 remap,
             # etc.) but the final Tensor is CPU-backed.
@@ -386,14 +386,14 @@ def held_component_weights(piece, cache_path: str, component: str, device_idx: i
 
 
 def stored_dtype_in_compute(nbx_dtype, compute_dtype):
-    """The dtype a stored weight takes in memory under a compute dtype — THE rule, in one place.
+    """The dtype a stored weight takes in memory under a compute dtype - THE rule, in one place.
 
     A half weight follows the compute half (bf16 on disk runs fp16 on Volta and the other way
     round); fp32 on disk under a half compute is downcast at load (mirrors the ATen branch's
     WeightLoader(torch_dtype=fp16); T5 text encoders ship fp32 and run fp16); anything else
     keeps its stored dtype. The loader applies it to every weight of a shard, param or buffer
     alike; the certification census (triton/census.py) applies the same rule to shape its
-    shadow weights, so the keys it records are the keys the loaded weights form — a second
+    shadow weights, so the keys it records are the keys the loaded weights form - a second
     copy of this rule drifted once (2026-09-21: the shadow kept fp32 weights fp32 and recorded
     addmm keys the live launcher never forms).
     """

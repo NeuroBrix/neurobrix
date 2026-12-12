@@ -7,7 +7,7 @@ are nbxtensor's own test, tests/test_a_weight_block_uploads_on_its_copy_stream.p
 a discrete card's run under a zero3 plan (Prism never selects zero3 on unified memory).
 
 What these tests would do if the code were wrong: a host weight not handed to the upload, the copy stream not passed,
-the readiness event not kept for the wait, the wait or the drain skipped, the stream left open — RED."""
+the readiness event not kept for the wait, the wait or the drain skipped, the stream left open - RED."""
 from __future__ import annotations
 
 from types import SimpleNamespace

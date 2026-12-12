@@ -1,4 +1,4 @@
-# The PyTorch branch's tiling sizes — every engine-wide value a compiled or sequential run's memory split is cut by.
+# The PyTorch branch's tiling sizes - every engine-wide value a compiled or sequential run's memory split is cut by.
 #
 # Read by `neurobrix/pytorch/tiling_sizes.py` and nowhere else (the compiled planner, pytorch/prism, and the compiled
 # runtime: the TilingEngine, the attention chunks, the paged KV cache). The PyTorch branch keeps its own table (red
@@ -25,7 +25,7 @@ conv2d:
 
 op_level:
   # 0.85 of the card, minus the component's resident weights: the budget an op's transient is
-  # measured against — overflow detection, the op-level plan and the conv3d chunk decision share
+  # measured against - overflow detection, the op-level plan and the conv3d chunk decision share
   # it, or they disagree about which upsamples are free (`_tiling_aware_zero_alloc_uids`).
   op_budget_card_fraction: 0.85
   # 0.65 of the card, minus the conv output that stays full-resolution allocated: one band's
@@ -42,7 +42,7 @@ op_level:
   # conv does not overflow (typical: 16 GB on a 32 GB card).
   upsample_overflow_card_fraction: 0.25
   rms_norm:
-    # 20 % of the card: an rms_norm whose output exceeds it runs in H bands — a stricter bound
+    # 20 % of the card: an rms_norm whose output exceeds it runs in H bands - a stricter bound
     # skipped the exactly-8 GB tensors of Sana 4Kpx on a 32 GB card.
     overflow_card_fraction: 0.20
     # One band's budget: 0.10 of the card (tightened from 0.65 because S5 chains carry 5-7 GiB of
@@ -61,7 +61,7 @@ op_level:
     min_band_factor: 2
     # Its band factor rounds up to a power of two, at most 32.
     max_band_factor: 32
-    # 1.6 GB: a chain is detected only when its base tensor (fp32, conservative) reaches it —
+    # 1.6 GB: a chain is detected only when its base tensor (fp32, conservative) reaches it -
     # 1.6 GB at fp32, ~0.8 GB at bf16 (S5).
     min_base_bytes_fp32: 1600000000
 

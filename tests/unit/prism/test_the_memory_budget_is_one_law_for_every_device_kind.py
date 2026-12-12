@@ -1,7 +1,7 @@
 """Hocine Benkelaya's memory doctrine, as one law in `pytorch/prism/memory_budget.py` (the owner, 2026-09-21):
 
-* a SHARED pool — unified memory, a display on the device, memory another process holds, a
-  reading that could not be taken, host RAM — is budgeted at its FREE reading rounded DOWN onto
+* a SHARED pool - unified memory, a display on the device, memory another process holds, a
+  reading that could not be taken, host RAM - is budgeted at its FREE reading rounded DOWN onto
   the commercial ladder, never a value off the ladder;
 * a DEDICATED card nothing else uses is used whole, less only the runtime's own context;
 * the tile a plan cuts derives from the RUNG: a dedicated card's nominal rung, a shared pool's
@@ -52,7 +52,7 @@ def test_an_idle_dedicated_card_is_used_whole_less_its_own_context():
 
 def test_a_dedicated_card_partly_held_by_another_process_is_still_budgeted_by_its_fact():
     """The owner, 2026-10-25 15:16: the budget is the pool's declared fact; what another process holds is the DOOR
-    at execution (`execution_door`), never a smaller budget — a plan is the same from one run to the next."""
+    at execution (`execution_door`), never a smaller budget - a plan is the same from one run to the next."""
     r = DeviceReading(kind="device", capacity_mb=32768, free_mb=31700 - 1396, held_by_others_mb=1396, own_context_mb=400)
     assert budget_mb(r) == 32768 - 400, describe(r)
     assert tile_rung_mb(r) == 32768

@@ -1,5 +1,5 @@
 """The census derives a stretch the plan runs in slices of a token axis at each length its slices
-take — the runtime's own split (`chunk_extents` over the slice count, `ChunkedPiece.run`) — for the
+take - the runtime's own split (`chunk_extents` over the slice count, `ChunkedPiece.run`) - for the
 ops of its sliced passes only. Without it a certified-only run of SANA-Video at 16 GB missed every
 key of its sliced linear-attention blocks: they launch at 4 of the 11 latent frames, not 11.
 

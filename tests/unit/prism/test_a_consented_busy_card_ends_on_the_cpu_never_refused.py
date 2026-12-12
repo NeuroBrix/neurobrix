@@ -1,9 +1,9 @@
-"""A card another program holds all but a few hundred MB of is planned on what is free down to the ladder's end — CPU
-offload, then the CPU — never a plan whose largest piece is over what is free, and never a refusal while the CPU can run
+"""A card another program holds all but a few hundred MB of is planned on what is free down to the ladder's end - CPU
+offload, then the CPU - never a plan whose largest piece is over what is free, and never a refusal while the CPU can run
 it (the owner's rule 11: with the user's consent a run is never refused). Before: Sana_1600M on a V100-16GB with 294 MB
 free (15 546 MB held by another process), `--accept-slow`. The busy re-plan took lazy_sequential with the text encoder
 under zero3 "which fits what is free": zero3 was priced at its activations alone (166 MB), never at what its pass moves
-onto the card — two 148.5 MB blocks, or its 1 125 MB embedding table moved op by op. The run died moving that table
+onto the card - two 148.5 MB blocks, or its 1 125 MB embedding table moved op by op. The run died moving that table
 (CUDA out of memory, "Tried to allocate 1.10 GiB") and was refused after its one re-plan.
 
 What each test would do if the code were wrong, in both Prism twins: a component goes to zero3 on a card whose free
@@ -170,7 +170,7 @@ def test_a_card_with_room_keeps_its_plan_on_the_card(monkeypatch):
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
 def test_a_strategy_that_ran_out_of_memory_is_never_given_again(branch, monkeypatch):
     """`declined` (a run that consented to a slow plan and whose plan ran out of device memory): Prism gives the next
-    rung down, never the strategy that failed — on an idle card where the fast plan fits by its price (the plan the
+    rung down, never the strategy that failed - on an idle card where the fast plan fits by its price (the plan the
     second proof got twice: single_gpu, "nothing else to try")."""
     solver, container, profile, ic, mode, mod = _solver(branch, monkeypatch, free_mb=DECLARED_MB)
     fast = solver.solve_smart(container, profile, ic, mode=mode)
@@ -194,7 +194,7 @@ def test_the_compiled_descent_ends_on_the_cpu(monkeypatch):
 
 
 def test_the_triton_busy_refusal_names_the_engine_that_runs_on_the_cpu(monkeypatch):
-    """294 MB free: under the Triton engine no rung fits the card (each computes there) — refused by name, never a plan
+    """294 MB free: under the Triton engine no rung fits the card (each computes there) - refused by name, never a plan
     whose largest piece is over what is free."""
     solver, container, profile, ic, mode, mod = _solver("triton", monkeypatch)
     try:
@@ -207,7 +207,7 @@ def test_the_triton_busy_refusal_names_the_engine_that_runs_on_the_cpu(monkeypat
 
 def test_the_triton_busy_refusal_is_named_with_the_card_s_figures_never_cannot_run(monkeypatch):
     """The refusal is the typed one the command's door answers (`CpuPlanUnderPyTorch`), its text what the plan needs on
-    the card against what is free and the engine that has the CPU plan — never "This model cannot run on this machine",
+    the card against what is free and the engine that has the CPU plan - never "This model cannot run on this machine",
     which is false: it runs, under the PyTorch engine."""
     from neurobrix.core.slow_consent import CpuPlanUnderPyTorch
     solver, container, profile, ic, _mode, _mod = _solver("triton", monkeypatch)

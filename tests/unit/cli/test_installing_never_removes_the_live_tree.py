@@ -1,7 +1,7 @@
 """A model being reinstalled stays readable until the instant it is replaced.
 
 The cache is often a mounted export shared by several machines. Three races lived
-in it, each written twice — once in `cli/commands/registry.py` and once in
+in it, each written twice - once in `cli/commands/registry.py` and once in
 `nbx/cache.py`:
 
 * two installers shared one staging name and deleted each other's trees,
@@ -47,7 +47,7 @@ def _model(root: Path, name: str, marker: str) -> Path:
 def test_the_live_tree_is_readable_at_every_instant_of_a_reinstall(tmp_path):
     """The heart of it: poll the model while it is being replaced.
 
-    Injection that turns this red — restore the original body of the swap:
+    Injection that turns this red - restore the original body of the swap:
 
         if cache_path.exists():
             shutil.rmtree(cache_path)
@@ -102,7 +102,7 @@ def test_the_live_tree_is_readable_at_every_instant_of_a_reinstall(tmp_path):
 
 
 def test_a_second_installer_is_refused_by_name_not_left_to_collide(tmp_path):
-    """Injection: drop the `os.mkdir(lock)` / FileExistsError branch — the second
+    """Injection: drop the `os.mkdir(lock)` / FileExistsError branch - the second
     `installing()` then enters, and both write the same target."""
     cache = tmp_path / "cache"
     target = cache / "shared-model"
@@ -118,7 +118,7 @@ def test_a_second_installer_is_refused_by_name_not_left_to_collide(tmp_path):
 
 
 def test_a_failed_install_leaves_the_working_copy_exactly_as_it_was(tmp_path):
-    """Injection: move the `os.replace(cache_path, aside)` above the `yield` —
+    """Injection: move the `os.replace(cache_path, aside)` above the `yield` -
     the old tree is then already gone when the body raises."""
     cache = tmp_path / "cache"
     target = _model(cache, "kept-model", "OLD")
@@ -135,7 +135,7 @@ def test_a_failed_install_leaves_the_working_copy_exactly_as_it_was(tmp_path):
 def test_nothing_of_the_install_is_left_beside_the_model(tmp_path):
     """Lock, staging tree and the aside copy are all gone once the swap is done.
 
-    Injection: drop the `finally` clause — the lock survives and the NEXT install
+    Injection: drop the `finally` clause - the lock survives and the NEXT install
     of the same model is refused for ever.
     """
     cache = tmp_path / "cache"
@@ -166,7 +166,7 @@ def test_two_installers_on_one_machine_never_share_a_staging_directory(tmp_path)
 ])
 def test_every_shape_an_install_leaves_is_skipped_by_discovery(name):
     """Each of these can carry a `manifest.json` while being incomplete or on its
-    way out. Injection: `name.endswith('.installing')`, the original test — the
+    way out. Injection: `name.endswith('.installing')`, the original test - the
     tagged staging name and the aside both slip through and are offered as
     models."""
     assert is_install_artifact(name), f"{name} would be listed as an installed model"
@@ -177,7 +177,7 @@ def test_a_real_model_name_is_not_mistaken_for_an_install_artifact():
 
     Without this, a model legitimately called `lock` or one whose name ends in
     `.replaced` would vanish from every listing, and the previous test would
-    still be green — a guard that refuses everything passes every red-side check.
+    still be green - a guard that refuses everything passes every red-side check.
     """
     for name in ["Wan2.1-T2V-1.3B", "real-esrgan-x8", "locknet", "installing-model"]:
         assert not is_install_artifact(name), name
@@ -187,7 +187,7 @@ def test_the_cache_extractor_stages_and_does_not_unpack_at_the_final_name(tmp_pa
     """`NBXCache.extract` is the call site that never staged at all.
 
     Injection: restore `shutil.rmtree(cache_path); cache_path.mkdir(...)` and
-    extract in place — the observer below then sees the final directory carry a
+    extract in place - the observer below then sees the final directory carry a
     manifest while members are still arriving.
     """
     import zipfile
@@ -207,7 +207,7 @@ def test_the_cache_extractor_stages_and_does_not_unpack_at_the_final_name(tmp_pa
     # The installed OLD tree comes from THIS .nbx through the extractor itself, so the cache
     # records its source (.cache_meta.json) and the NEW build at the same path is the ordinary
     # rebuilt-in-place update the replacement door allows (f3e38045). A hand-made OLD tree with
-    # no record is the undeclared replacement the door refuses — the cell met the door there
+    # no record is the undeclared replacement the door refuses - the cell met the door there
     # on 2026-09-26 instead of the staging it measures.
     with zipfile.ZipFile(nbx, "w") as z:
         z.writestr("manifest.json", json.dumps({"model_name": "demo-model", "version": "OLD"}))
@@ -253,7 +253,7 @@ def test_the_cache_extractor_stages_and_does_not_unpack_at_the_final_name(tmp_pa
 #   AssertionError: the model was unreadable during its own reinstall:
 #   ['manifest.json absent'] (1 observations)
 #
-# One observation out of thousands of polls, on a loaded machine — and one is
+# One observation out of thousands of polls, on a loaded machine - and one is
 # enough, because the claim is "at every instant". The two-rename swap is correct
 # but not instantaneous: between `rename(cache -> aside)` and
 # `rename(staging -> cache)` the name does not exist. I had written that window
@@ -267,7 +267,7 @@ def test_the_exchange_path_is_actually_taken_here():
     """A fallback that is always taken is a fallback that is the implementation.
 
     `_exchange` returns False on a kernel or filesystem without RENAME_EXCHANGE,
-    which is deliberate — but then the window is back, and nothing would say so.
+    which is deliberate - but then the window is back, and nothing would say so.
     This asserts which path this machine's cache filesystem takes, so a silent
     demotion to the two-rename form is visible rather than assumed.
     """

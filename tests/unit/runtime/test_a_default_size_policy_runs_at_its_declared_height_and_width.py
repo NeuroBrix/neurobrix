@@ -1,5 +1,5 @@
 """A container declaring size_policy "default" runs at its declared height and width whatever the conditioning image's
-own size (CogVideoX-5b-I2V 480x720, Allegro-TI2V 720x1280, Wan2.1-VACE-1.3B 480x832 — the rulings of 23/11 11:13).
+own size (CogVideoX-5b-I2V 480x720, Allegro-TI2V 720x1280, Wan2.1-VACE-1.3B 480x832 - the rulings of 23/11 11:13).
 
 What would turn it red: the image's own size leaking back as the run's (a 512x512 image run at 512x512: CogVideoX-5b-I2V
 'Expected size 60 but got size 64'), the declared pair swapped, or a declared side ignored when the request names the

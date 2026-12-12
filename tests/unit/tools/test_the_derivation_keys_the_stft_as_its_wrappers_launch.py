@@ -1,8 +1,8 @@
 """`aten::stft` / `aten::istft` are derived as `stft_wrapper` / `istft_wrapper` launch them: the
 stft frames the signal (`unfold`, hop and window defaults the wrapper's) and runs
-`fft_r2c_wrapper` over [rows x frames, n_fft] — no autotuned key for a power-of-two n_fft (the
+`fft_r2c_wrapper` over [rows x frames, n_fft] - no autotuned key for a power-of-two n_fft (the
 radix-2 butterfly), one `mm` key otherwise; the istft runs `fft_c2r_wrapper` over
-[batch x frames, bins] to n_fft samples — one `mm` key at any n_fft.
+[batch x frames, bins] to n_fft samples - one `mm` key at any n_fft.
 
 The reference is the walk: chatterbox's 16 GB census (2026-09-29) records the istft as
 matmul_kernel (M, 16, 9, True, False, fp32, fp32, fp32) on `aten.istft::0` and no key for its

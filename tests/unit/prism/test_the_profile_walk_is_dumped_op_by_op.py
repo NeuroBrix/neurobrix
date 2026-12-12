@@ -1,5 +1,5 @@
 """The profile's walk dumped op by op (`NBX_PRISM_CURVE_DUMP=<dir>`, default off): the in-op figure and the live set AFTER
-the op's frees, one line per op, beside a header naming the peak and its largest live tensors — what step A of the Prism
+the op's frees, one line per op, beside a header naming the peak and its largest live tensors - what step A of the Prism
 work compares with an engine's measured live bytes (`NBX_NATIVE_LIVE_DUMP_EVERY`, `NBX_LIVE_DUMP_EVERY`). Real-ESRGAN x4
 at 448 px: the walk matched the sequential engine within 1 MB at each of its 1 093 ops (2026-10-21).
 

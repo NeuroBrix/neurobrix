@@ -1,6 +1,6 @@
 """A released component collects the heap ONCE: mochi-1-preview native on Metal met 1-2 GB of
 device memory held by Python cycles after its transformer's release (a gc + a flush gave them back, RUN 19), because
-4d1187f9 took the per-segment collect out of `MemoryManager.unload_weights` — rightly: it cost every segment of every
+4d1187f9 took the per-segment collect out of `MemoryManager.unload_weights` - rightly: it cost every segment of every
 decode step. The collect comes back at the COMPONENT's release, through each engine's own flow release.
 
 What this test does if the code is wrong: no release at a component's unload (red on 6795b0d6), the compiled release on

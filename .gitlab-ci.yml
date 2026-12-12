@@ -4,7 +4,7 @@ stages:
   - pages
 
 # ============================================
-# PyPI Publish — triggers on version tags (v*)
+# PyPI Publish - triggers on version tags (v*)
 # ============================================
 # Uses OIDC trusted publishing (no API token needed).
 # One-time setup on PyPI: Settings > Publishing > Add GitLab publisher:
@@ -28,7 +28,7 @@ publish-pypi:
   stage: publish
   image: python:3.10-slim
   needs: [build-package]
-  # MANUAL ONLY. Never auto-publish on tag push — a tag can be created
+  # MANUAL ONLY. Never auto-publish on tag push - a tag can be created
   # for a commit that still contains a secret and PyPI uploads are
   # immutable (can't overwrite, yank leaves file downloadable). Operator
   # reviews the build artefacts on GitLab and clicks the job manually
@@ -68,7 +68,7 @@ publish-pypi:
       rm -f .pypi_token
 
 # ============================================
-# GitLab Pages — docs deploy on main push
+# GitLab Pages - docs deploy on main push
 # ============================================
 
 pages:

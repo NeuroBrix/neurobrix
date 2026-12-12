@@ -108,7 +108,7 @@ def test_an_unreadable_container_is_named_and_fails_if_it_was_clean(tmp_path):
     assert rec["scanned"] is False and rec["reason"].startswith("unreadable: BadZipFile")
     assert code == 1
     assert state["comparison"]["regressions"]["a"][0].startswith("fake (container unreadable: BadZipFile")
-    assert "no — unreadable: BadZipFile" in md
+    assert "no \u2014 unreadable: BadZipFile" in md
 
 
 def test_a_scanner_that_raises_is_named_and_never_clean(tmp_path):

@@ -1,5 +1,5 @@
 """The scope probe calls every changed function with opaque arguments; a function whose body EXITS (a CLI command:
-`sys.exit(1)` when no daemon runs) is a result like a raise — uncaught, SystemExit ended the whole probe and every lot
+`sys.exit(1)` when no daemon runs) is a result like a raise - uncaught, SystemExit ended the whole probe and every lot
 whose diff reached the CLI had its scope refused (the Mac's pointer slots, 2026-10-20 19:43 and 19:46).
 What this test would do if the probe caught Exception only: SystemExit escapes -> red."""
 import sys

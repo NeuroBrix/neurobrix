@@ -1,7 +1,7 @@
 """tools/intel_spirv_census.py measures Intel's compiler: run with a Triton that has no Intel backend (the CUDA build of
 the engine's environment) it must refuse by name, never census the wrong compiler; an unknown device file is refused
 with the list of those that exist. What this would do if the code were wrong: a census of CUDA's compiler written as
-Intel's — RED here (no refusal)."""
+Intel's - RED here (no refusal)."""
 import importlib
 import sys
 from pathlib import Path

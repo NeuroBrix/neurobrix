@@ -6,7 +6,7 @@ The question is not academic and it is not upstream's. Upstream lowers
 `tt.load(ptr, mask, other)` with a per-element `other` correctly on the
 ordinary MEPT path: it indexes `other[i]` alongside `ptr[i]`. The cooperative
 staged fill is the one place that cannot, because it visits elements a thread
-did not load and so has no `i` to index with — and the repair for the missing
+did not load and so has no `i` to index with - and the repair for the missing
 mask there therefore carries a REFUSAL for that case. That refusal is OURS,
 not upstream's, and it can only take away shapes that work today. So it gets
 counted before it lands, not argued about.
@@ -42,7 +42,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ir_census import compile_census, refuse_if_empty        # noqa: E402
 
-#: `%r = tt.load %a, %b, %c : tensor<...>` — the operand list is everything
+#: `%r = tt.load %a, %b, %c : tensor<...>` - the operand list is everything
 #: between the op name and the type colon. Attributes (evictionPolicy, cache)
 #: may follow the operands; they start with a letter, not a `%`.
 _LOAD = re.compile(r"^\s*(%[\w:$.]+)\s*=\s*tt\.load\s+([^:]*?)\s*(?::|$)")
@@ -134,7 +134,7 @@ def selfproof() -> int:
     """The detector must separate four loads that a regex on the word `other`
     cannot. This text is not invented: it is the TTIR triton emitted for a
     kernel written to carry all four forms, with the uniform-through-a-cast
-    row added — the one a detector that stops at the defining op gets wrong.
+    row added - the one a detector that stops at the defining op gets wrong.
     """
     found = per_element_other(_SAMPLE)
     names = sorted(f["other"] for f in found)
@@ -196,12 +196,12 @@ def _resolve(name: str, tree) -> ast.AST | None:
 
 
 def _classify_other(node, tree, depth: int = 0):
-    """`scalar`, `per_element`, or `unresolved` — following the VALUE.
+    """`scalar`, `per_element`, or `unresolved` - following the VALUE.
 
     The first version of this scan printed `other=min_value` and stopped,
     leaving a reader to decide whether that name held a float or a tensor.
     That is the detector that reads where a value is NAMED rather than where
-    it is WRITTEN — the class the vacuous-guard register carries as its fourth
+    it is WRITTEN - the class the vacuous-guard register carries as its fourth
     form, committed here in the very tool built to measure a refusal. It is
     resolved, not listed.
     """
@@ -252,7 +252,7 @@ def scan(verbose: bool = False) -> int:
     """Every `tl.load(..., other=X)` in our tree where X is not a literal.
 
     An UPPER BOUND over the population, and nothing better. It cannot tell a
-    per-element array from a scalar the kernel computed once — `other=acc_zero`
+    per-element array from a scalar the kernel computed once - `other=acc_zero`
     where `acc_zero = 0.0` reads exactly like `other=offs.to(tl.float32)` in
     the source, and only the compiled IR separates them. Its use is to say how
     LARGE the question is before the census answers it: if the tree holds no

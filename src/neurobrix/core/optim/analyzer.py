@@ -1,9 +1,9 @@
-"""Graph analyzer — value-flow analysis over the shared graph contract.
+"""Graph analyzer - value-flow analysis over the shared graph contract.
 
 Pure-Python, engine-neutral, read-only: the analyzer consumes the
 graph.json dict both engines already parse and maps every optimization
 opportunity onto its declared pass class (policy.py). It never
-transforms anything — Phase 1's whole delivery is this map.
+transforms anything - Phase 1's whole delivery is this map.
 
 Detector → pass mapping:
   const_fold        ops computable from parameters alone
@@ -28,7 +28,7 @@ from collections import defaultdict
 
 from .report import AnalysisReport, Finding, graph_fingerprint
 
-# Ops whose output is NOT a pure function of inputs — never const-fold,
+# Ops whose output is NOT a pure function of inputs - never const-fold,
 # never CSE.
 _NONDETERMINISTIC = {
     "aten::rand",
@@ -43,7 +43,7 @@ _NONDETERMINISTIC = {
     "aten::exponential",
 }
 
-# In-place / aliasing mutators — excluded from CSE and dead-code by
+# In-place / aliasing mutators - excluded from CSE and dead-code by
 # conservatism (their effect is on storage, not only on their output).
 _MUTATING_SUFFIX = "_"
 
@@ -64,7 +64,7 @@ _MATMUL_ANCHORS = {
     "aten::convolution", "aten::conv2d", "aten::linear",
 }
 
-# NOTE: aten::contiguous is deliberately ABSENT — whether it is a
+# NOTE: aten::contiguous is deliberately ABSENT - whether it is a
 # no-op depends on strides, which the graph cannot prove for symbolic
 # extents (contiguous-guard doctrine, commit a862fe0).
 _VIEW_LIKE_SAME_SHAPE = {
@@ -73,7 +73,7 @@ _VIEW_LIKE_SAME_SHAPE = {
 }
 
 # Fusion-transparent ops: pure index-math bookkeeping a fused kernel
-# absorbs into its addressing — fusion chains may pass through them,
+# absorbs into its addressing - fusion chains may pass through them,
 # and findings on them are flagged `meta` (they save bookkeeping, not
 # launches). Deliberately NARROWER than the METADATA class in
 # kernels/classification.py, which also covers memory-copy ops
@@ -106,7 +106,7 @@ class GraphAnalyzer:
         self.ops: dict = graph["ops"]
         self.tensors: dict = graph["tensors"]
         # Containers can carry uids in execution_order / consumer lists
-        # that were pruned from `ops` at build time — normalize once so
+        # that were pruned from `ops` at build time - normalize once so
         # every detector sees a closed graph.
         self.order: list[str] = [
             u for u in graph["execution_order"] if u in self.ops
@@ -238,7 +238,7 @@ class GraphAnalyzer:
                     detail = f"cast to same dtype {outd[0]}"
             elif t in _VIEW_LIKE_SAME_SHAPE:
                 # Same-shape is only an identity if it holds SYMBOLICALLY
-                # — concrete build-shape equality on symbolic dims proves
+                # - concrete build-shape equality on symbolic dims proves
                 # nothing at other extents.
                 tin = self._tensor_inputs(op)
                 outs_t = op.get("output_tensor_ids") or []
@@ -270,7 +270,7 @@ class GraphAnalyzer:
             elif t == "aten::slice":
                 # Symbolic honesty (slice-attrs doctrine): a concrete
                 # end that merely EQUALS the build extent of a SYMBOLIC
-                # dim is the signature of a build-frozen bound — a
+                # dim is the signature of a build-frozen bound - a
                 # build-side coverage bug to surface, never an
                 # optimization site. Only the to-the-end sentinel, a
                 # concrete dim, or a proven-symbolic end qualify.
@@ -315,7 +315,7 @@ class GraphAnalyzer:
                             op_uids=[uid],
                             detail=(
                                 f"slice end {end} == build-time extent of a "
-                                f"SYMBOLIC dim — frozen-bound signature "
+                                f"SYMBOLIC dim \u2014 frozen-bound signature "
                                 f"(slice-attrs class); fix at the source"
                             ),
                         )

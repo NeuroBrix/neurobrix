@@ -1,7 +1,7 @@
 """The derived census follows the attention wrapper through its zero-pad detour.
 
 A power-of-two head dim >= 128 never reaches the flash kernel as is: the wrapper pads Q, K and V
-by one and re-enters itself (`flash_headdim_detour`), routed afresh at D + 1 — on an arch whose
+by one and re-enters itself (`flash_headdim_detour`), routed afresh at D + 1 - on an arch whose
 profile declares no scores budget, a non-power-of-two dim takes the MATH route under its 2 GiB
 bound. The derivation stopped at the first "flash" and formed no key: PixArt-XL's VAE attention
 (3072 tokens, head dim 512) missed baddbmm (3072, 3072, 544) and (3072, 544, 3072) on Apple

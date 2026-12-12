@@ -2,7 +2,7 @@
 
 `HOST_HEADROOM` was 16 GiB, measured as a margin on the rack's 251 GB host. On the Mac (24 GiB of
 unified memory, 5.5-13 GiB available depending on the owner's VM) a cell is admitted only when the
-available memory covers its need, the owed growth and that headroom — 16 GiB alone is more than the
+available memory covers its need, the owed growth and that headroom - 16 GiB alone is more than the
 Mac ever has available, so `run_cell` slept in its admission loop for ever, every cell, whatever its
 plan (read from the code 2026-10-03 20:50; the earlier harness never got that far, it died on
 /proc/meminfo). The headroom is now `HOST_HEADROOM_SHARE` of the host: 1/16, which is the same

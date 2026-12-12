@@ -67,6 +67,6 @@ def test_the_solver_uses_the_vendorless_predicate(side):
         + window[:300]
     )
     assert 'startswith("cuda")' not in window, (
-        "the component_tiling filter branches on cuda again — it drops every "
+        "the component_tiling filter branches on cuda again \u2014 it drops every "
         "tiling decision on mps/hip/xpu:\n" + window[:300]
     )

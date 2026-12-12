@@ -4,7 +4,7 @@ library's reproduction of it, within 4 ulp).
 
 The vendor threads one generator through every draw of a run: the image encoder's posterior sample, the initial
 noise, each ancestral step's noise. Measured 2026-10-14: Allegro-TI2V at its gate request rendered the same clip in
-both engines at one step (mean |a - b| under 1 of 255 per frame) and different content at ten — the Euler Ancestral
+both engines at one step (mean |a - b| under 1 of 255 per frame) and different content at ten - the Euler Ancestral
 step noise was the only difference (torch's device generator vs Philox); CogVideoX-5b-I2V's first op departing
 between the kernel oracle and the Triton branch was the posterior sample `vae_encoder/aten.randn_like::0`.
 

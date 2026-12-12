@@ -6,10 +6,10 @@ flow_shift=3.0, prediction_type='flow_prediction') and a STANDARD diffusion conf
 (epsilon, scaled_linear, linspace spacing).
 
 The scheduler under test (`neurobrix.pytorch.core.module.scheduler.diffusion.unipc_multistep`)
-imports NO diffusers — that is the R34 contract. This DEV TEST imports diffusers
+imports NO diffusers - that is the R34 contract. This DEV TEST imports diffusers
 (the [adapter] extra) purely as the algorithm oracle.
 
-VERSION NOTE — the task premise "the UniPC algorithm is stable" is true for the
+VERSION NOTE - the task premise "the UniPC algorithm is stable" is true for the
 predictor/corrector B(h) updates but FALSE for the flow-sigma SCHEDULE block,
 which changed between diffusers 0.36 and 0.38:
   - 0.36/0.33 (the port-of-record; Wan2.1 builds under diffusers 0.33.1):
@@ -22,18 +22,18 @@ which changed between diffusers 0.36 and 0.38:
 NeuroBrix implements the 0.36/0.33 formula DELIBERATELY (it is the port source
 and matches Wan2.1's production build). Therefore:
   - STANDARD config: validated end-to-end against the LIVE installed diffusers
-    (schedule + step math — version-stable for the standard path).
+    (schedule + step math - version-stable for the standard path).
   - FLOW config: the step()/predictor/corrector/flow-branch MATH is validated
     against live diffusers driven on a SHARED 0.36-spec schedule; NBX's own flow
     schedule is pinned independently to the 0.36 reference values (regression
     guard). Copying the schedule still exercises the flow branches of
     _sigma_to_alpha_sigma_t (alpha=1-s) and convert_model_output (flow_prediction)
-    against the live oracle — only the 6-line deterministic schedule transcription
+    against the live oracle - only the 6-line deterministic schedule transcription
     is pinned to spec rather than to the divergent 0.38 oracle.
 
 Rank-agnosticism is asserted on TWO latent shapes:
-  - [1, 16, 3, 8, 8]  — 5D video latent
-  - [2, 4, 16, 16]    — 4D image latent
+  - [1, 16, 3, 8, 8]  - 5D video latent
+  - [2, 4, 16, 16]    - 4D image latent
 
 Run:
   source ~/ml/venv/bin/activate
@@ -97,7 +97,7 @@ SHAPES = [
 # Config builders. The diffusers kwargs are the canonical surface; the NBX
 # config dict carries the same semantic values PLUS the keys the NeuroBrix
 # SchedulerConfig validator requires (algorithm_type is required by the shared
-# validator but never read by UniPC — it is inert here).
+# validator but never read by UniPC - it is inert here).
 # ---------------------------------------------------------------------------
 
 FLOW_DIFFUSERS_KWARGS = dict(
@@ -109,7 +109,7 @@ FLOW_DIFFUSERS_KWARGS = dict(
     solver_type="bh2",
     predict_x0=True,
     lower_order_final=True,
-    # final_sigmas_type defaults to "zero" in diffusers UniPC — leave default.
+    # final_sigmas_type defaults to "zero" in diffusers UniPC - leave default.
 )
 
 STANDARD_DIFFUSERS_KWARGS = dict(
@@ -123,7 +123,7 @@ STANDARD_DIFFUSERS_KWARGS = dict(
     predict_x0=True,
     lower_order_final=True,
     timestep_spacing="linspace",
-    # final_sigmas_type defaults to "zero" in diffusers UniPC — leave default.
+    # final_sigmas_type defaults to "zero" in diffusers UniPC - leave default.
 )
 
 
@@ -196,7 +196,7 @@ def test_flow_schedule_matches_036_reference():
 
 
 # ---------------------------------------------------------------------------
-# Per-step prev_sample equivalence — the numerical proof.
+# Per-step prev_sample equivalence - the numerical proof.
 # ---------------------------------------------------------------------------
 
 def _run_step_sequence(kwargs: dict, shape: tuple, share_schedule: bool = False) -> float:

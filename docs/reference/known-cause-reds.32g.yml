@@ -1,10 +1,10 @@
-# Known-cause reds — the machine record a gate reads (`tools/regression_matrix.py run --known-reds`).
+# Known-cause reds - the machine record a gate reads (`tools/regression_matrix.py run --known-reds`).
 #
 # A red cell whose cause is identified is NOT replayed by a gate until a batch claims to fix it
 # (`--claims-fix MODEL/MODE,...`); the gate carries its red verdict with this provenance instead.
 # The FINDING stays where it is canonical, docs/reference/red-cells.md: each entry here names its row
-# there (`red_cells`). This file exists because that table is written for readers — its mode column is
-# prose ("all", "triton, tseq, 16 GB", "Apple triton") and it names no source gate, date or engine sha —
+# there (`red_cells`). This file exists because that table is written for readers - its mode column is
+# prose ("all", "triton, tseq, 16 GB", "Apple triton") and it names no source gate, date or engine sha -
 # so a tool reading it would guess; a carried verdict is never guessed.
 #
 # One entry per cell, every field required (the tool refuses an entry missing one):

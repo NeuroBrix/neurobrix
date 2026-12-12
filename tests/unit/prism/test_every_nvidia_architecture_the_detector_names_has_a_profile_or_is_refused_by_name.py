@@ -2,7 +2,7 @@
 
 On 0.6.16 an RTX 4070 (Ada, compute capability 8.9) was detected as `nvidia/ada` and `neurobrix serve` refused with
 "No hardware profile for nvidia/ada": the detector (pytorch/prism/autodetect.py `_NVIDIA_ARCH_MAP`, `_NVIDIA_ARCH_REFINE`)
-named architectures no file in config/vendors/nvidia described — turing (T4, RTX 20xx), ampere_consumer (A10, A40,
+named architectures no file in config/vendors/nvidia described - turing (T4, RTX 20xx), ampere_consumer (A10, A40,
 RTX 30xx), ada (L4, L40S, RTX 40xx), blackwell (B200, B300). turing, ada and blackwell now have a profile whose
 hardware values are read from NVIDIA's documentation (documentation-sourced and unmeasured, the sources written in the
 file). 2026-11-24: maxwell (5.x), pascal (6.x) and blackwell_consumer (12.x) have their engine half (the library's
@@ -10,7 +10,7 @@ half holds their documented figures), and the detector names 8.6 `ampere`, the p
 (architecture: ampere) plan and launch on, whose library file declares 8.6 through its memory.by_capability.
 
 What these tests would do if the profiles were missing: the loader raises UnsupportedArchitectureError for the three
-names and Prism plans nothing for the three simulated cards — RED. An architecture still without a profile (kepler,
+names and Prism plans nothing for the three simulated cards - RED. An architecture still without a profile (kepler,
 and the "unknown" a capability of major 11 is named) keeps its refusal by name: no default profile is ever
 substituted."""
 import subprocess

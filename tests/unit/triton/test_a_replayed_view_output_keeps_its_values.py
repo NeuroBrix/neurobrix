@@ -2,12 +2,12 @@
 verify pass compares values, not storage bytes.
 
 Allegro-TI2V's encoder ends on a permute to frames-first. The replay handed its outputs over by copying the view's
-STORAGE bytes into a contiguous tensor of the view's shape — the values in the wrong order — and the verify hashed
+STORAGE bytes into a contiguous tensor of the view's shape - the values in the wrong order - and the verify hashed
 storage bytes, so the scrambled copy matched the view it came from and the plan was VERIFIED: every replayed tile of the
 I2V conditioning came back scrambled, the 88-frame video a mosaic of tiles (2026-11-04; judged coherent on 2026-10-25,
 before the replay was the default).
 
-What this test would do if the code were wrong: a storage hash for the verify — red at the hash of a view against its
+What this test would do if the code were wrong: a storage hash for the verify - red at the hash of a view against its
 scrambled copy. One card. (The hand-over's copies are the library's: the library's tests/test_a_replayed_view_output_keeps_its_values.py.)"""
 import numpy as np
 import pytest

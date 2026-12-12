@@ -1,7 +1,7 @@
 """Before an exec starts the command again, every descriptor of the process above the standard three is made
 close-on-exec (`process_restart._closed_on_exec`). Only a descriptor that closed meanwhile (the listing's own) is
 skipped; any other failure to mark one stops the restart, said. Where the system lists no descriptor of the process,
-every number below the process's limit is reached — never a part of them — and a process with no limit is refused.
+every number below the process's limit is reached - never a part of them - and a process with no limit is refused.
 
 What each test would do if the code were wrong: a failure other than a closed descriptor is swallowed and the exec runs
 with a descriptor that survives it (red); descriptors above 65 535 are left inheritable (red); an unbounded process

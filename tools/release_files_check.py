@@ -10,7 +10,7 @@ CONTRACT
   * exit 0 when DIR holds exactly the manifest's files, each with the manifest's sha256;
   * exit 1 naming each difference: a file whose sha256 differs, a manifest file absent from DIR, a file in DIR the
     manifest does not list (nothing unlisted is ever uploaded);
-  * exit 2, refused by name: a manifest that is missing, empty or has a malformed line, or a DIR with no file — a check
+  * exit 2, refused by name: a manifest that is missing, empty or has a malformed line, or a DIR with no file - a check
     that read nothing proves nothing.
   The verdict is printed; nothing is written.
 """

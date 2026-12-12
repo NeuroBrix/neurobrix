@@ -8,7 +8,7 @@ The reason is measured, not stylistic. One flash-attention tile
 (BLOCK_M=128, BLOCK_N=64, BLOCK_HEADDIM=128) compiled by Triton 3.6 needs
 98 304 bytes of shared memory on sm_70 and 164 352 on sm_86. The cost is a
 function of the TARGET as much as of the tile, so no table of cards can hold the
-answer — the quantity is not a property of the card alone. The limit comes from
+answer - the quantity is not a property of the card alone. The limit comes from
 the driver and the cost from the compiler; both are exact.
 
 An entry in that file that contradicted the driver would be false by
@@ -28,7 +28,7 @@ DOC = (Path(__file__).resolve().parents[3] / "src" / "neurobrix" / "config"
        / "vendors" / "KNOWN_TARGETS.md")
 
 # Keys that name a hard limit. None of them may be ASSERTED here as this
-# target's value — the driver owns every one of them.
+# target's value - the driver owns every one of them.
 LIMIT_KEYS = (
     "max_shared_memory_per_block",
     "max_threads_per_block",
@@ -44,7 +44,7 @@ def test_the_file_exists_and_states_its_purpose():
     text = DOC.read_text()
     assert "carries no hard limit" in text, (
         "the file must state, in its first lines, that no hard limit is read "
-        "from it — otherwise the next reader will add one")
+        "from it \u2014 otherwise the next reader will add one")
     assert "false by construction" in text
 
 
@@ -97,7 +97,7 @@ def test_every_axis_names_its_source_and_when_it_was_read():
         section = text[i:text.find("\n## ", i + 1)]
         assert "Source" in section or "source" in section, f"{vendor}: no source cited"
         assert re.search(r"20\d\d-\d\d-\d\d", section), (
-            f"{vendor}: no date on the source — a table read once and never "
+            f"{vendor}: no date on the source \u2014 a table read once and never "
             f"dated cannot be re-checked")
 
 

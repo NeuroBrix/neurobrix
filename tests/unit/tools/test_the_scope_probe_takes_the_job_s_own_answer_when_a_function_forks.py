@@ -5,7 +5,7 @@ child run the same tail of the job and write the same answer: two JSON documents
 forked job's by pid, naming the extra answer.
 
 What this test would do if the server read the first document whatever its pid: the second case returns the child's
-answer, not the job's — red. Injection seen red on 2026-10-25, restored green.
+answer, not the job's - red. Injection seen red on 2026-10-25, restored green.
 """
 import json
 import sys

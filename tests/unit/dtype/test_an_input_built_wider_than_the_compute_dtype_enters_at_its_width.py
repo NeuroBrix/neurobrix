@@ -7,12 +7,12 @@ Both engines cast every runtime input through one sentence of the DtypeEngine
 (`TritonDtypeEngine._target_dtype_for_input`; `tensor_resolver.get_input_dtype` + `DtypeEngine.storage_dtype` on the ATen
 branch), and Prism prices the seed with the same sentence (`runtime_widths`). The sentence used to be "a floating input →
 the compute dtype": a float64 timestep fed to a bf16 component on Metal entered as bf16, which holds integers exactly only
-to 256 — 777 became 776, the sinusoidal embedding was another timestep's, and Allegro rendered its halo (the Mac's
+to 256 - 777 became 776, the sinusoidal embedding was another timestep's, and Allegro rendered its halo (the Mac's
 block-0 comparison of 2026-10-18). fp16 holds integers to 2048, so the V100 never showed it. The two CFG engines also
 cast the timestep to the state's dtype before the executor; they now hand it in the scheduler's dtype.
 
 What these tests would do if the code were wrong: the rule tests read fp16 for an fp32 input (red); the executed door
-feeds 2049.0 and 4097.0 in float32 to an fp16 component — exact in fp32, rounded to 2048 and 4096 by an fp16 entry — and
+feeds 2049.0 and 4097.0 in float32 to an fp16 component - exact in fp32, rounded to 2048 and 4096 by an fp16 entry - and
 reads them back negated (red at 2048).
 """
 from __future__ import annotations
@@ -41,7 +41,7 @@ def _meta(dtype, params=None):
 
 @pytest.mark.parametrize("built,params,compute,wide", [
     ("float32", "bfloat16", "bfloat16", True),    # Allegro's timestep: wider than the bf16 weights
-    ("float32", "float32", "float16", False),     # orpheus: built float32 throughout, run at fp16 — the model's width
+    ("float32", "float32", "float16", False),     # orpheus: built float32 throughout, run at fp16 - the model's width
     ("float64", "float32", "float16", True),      # wider than fp32 weights
     ("float16", "float32", "float16", False),
 ])

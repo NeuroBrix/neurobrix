@@ -3,10 +3,10 @@ port and its Unix socket, with fake engines per family (no model, no card). The 
 (config/families/*.yml) decides what each endpoint serves.
 
 Injections (each RED, then GREEN; see the commit message):
-  * the queue bound not checked (`max_queued` ignored in OperationTable.open) — the 429 test fails;
-  * the API key not compared (`_authorized` always True) — the auth test fails;
-  * an unread parameter accepted (`_check_keys` a no-op) — the refusal test fails;
-  * the HTTP work run on the connection thread instead of the worker — the shared-worker test sees overlap.
+  * the queue bound not checked (`max_queued` ignored in OperationTable.open) - the 429 test fails;
+  * the API key not compared (`_authorized` always True) - the auth test fails;
+  * an unread parameter accepted (`_check_keys` a no-op) - the refusal test fails;
+  * the HTTP work run on the connection thread instead of the worker - the shared-worker test sees overlap.
 """
 from __future__ import annotations
 
@@ -719,7 +719,7 @@ def test_a_forced_tool_call_hands_the_templates_envelope_to_the_decode(make):
 
 def test_without_the_grammar_engine_a_constrained_request_is_refused_by_name(make, monkeypatch):
     """On a machine where nbxgrammar is not installed, response_format json_schema and a forced tool call answer 501
-    naming it (never a generic 500) — the Dell's review 2026-11-09 23:06."""
+    naming it (never a generic 500) - the Dell's review 2026-11-09 23:06."""
     import sys
     monkeypatch.setitem(sys.modules, "nbxgrammar", None)          # `import nbxgrammar` raises ImportError
     eng = FakeEngine(template=" <tool_call> </tool_call>")
@@ -736,7 +736,7 @@ def test_without_the_grammar_engine_a_constrained_request_is_refused_by_name(mak
 
 def test_a_json_schema_answer_on_a_reasoning_prompt_follows_the_reasoning_s_end(make, monkeypatch):
     """A prompt that opens in the reasoning: the json_schema grammar closes the reasoning first (its end marker), then
-    the answer follows the schema — never the JSON written as reasoning with the turn ended there (the rack's
+    the answer follows the schema - never the JSON written as reasoning with the turn ended there (the rack's
     Qwen3-30B-A3B-Thinking, 2026-11-10). A prompt that does not open in it: the schema alone, as before."""
     from tests.unit.grammar_engine import load
     load()
@@ -763,7 +763,7 @@ def test_a_json_schema_answer_on_a_reasoning_prompt_follows_the_reasoning_s_end(
 def test_a_max_tokens_past_the_served_reach_generates_to_the_context_end_and_says_so(make):
     """A max_tokens past what the prompt leaves of the session's reach is never a 400 (the flag
     wins, the engine informs): the answer runs up to the context end, finish_reason 'length', and the header X-NeuroBrix-Note names
-    the asked and the granted bound — on a JSON answer and on a stream alike."""
+    the asked and the granted bound - on a JSON answer and on a stream alike."""
     eng = FakeEngine(pieces=tuple(f"t{i}" for i in range(40)))
     eng.reach = 50
     srv, base = make(eng)
@@ -792,7 +792,7 @@ def test_a_request_that_fits_carries_no_note(make):
 
 def test_a_prompt_that_alone_fills_the_served_reach_is_a_named_400_before_it_runs(make):
     """Only a prompt that leaves no position to generate is refused: 400 context_length_exceeded, OpenAI's code,
-    before any work runs — never a 500."""
+    before any work runs - never a 500."""
     eng = FakeEngine()
     eng.reach = 50
     srv, base = make(eng)
@@ -815,7 +815,7 @@ def test_models_carries_the_served_context_length_for_display(make):
 
 def test_a_history_its_container_keeps_none_of_is_a_named_400_before_it_runs(make, monkeypatch):
     """A request carrying its history to a container that does not declare it keeps a conversation (runtime/defaults.json
-    `context`): 400 conversation_not_kept with the refusal's text and remedy, before any work runs — never a 500 (the
+    `context`): 400 conversation_not_kept with the refusal's text and remedy, before any work runs - never a 500 (the
     TinyLlama serve of 23/11; qa 1260-1: the door's mapping in routes.py tested). Red if routes.py lets
     ConversationNotKept through (a 500) or maps it to another code."""
     from neurobrix.core.runtime.prompt_length import declared_context_keeps
@@ -876,7 +876,7 @@ def test_a_consent_asked_mid_request_is_the_409(make):
 
 
 def test_a_device_sync_failure_after_a_consent_asked_is_the_500_with_both(make):
-    """A consent asked mid-request, then the device sync failing: an engine failure — the 500 saying both, never the
+    """A consent asked mid-request, then the device sync failing: an engine failure - the 500 saying both, never the
     consent-only 409 (the consent's record does not survive a second, engine-side failure)."""
     engine = FakeEngine()
     _asks_consent_mid_request(engine)

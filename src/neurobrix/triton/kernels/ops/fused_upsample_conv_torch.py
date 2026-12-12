@@ -1,4 +1,4 @@
-"""Fused upsample_nearest2d + convolution, the spatially tiled convolution and the tiled RMS norm — the Triton branch's
+"""Fused upsample_nearest2d + convolution, the spatially tiled convolution and the tiled RMS norm - the Triton branch's
 dispatchers, which hand the library's tensors to the library (nbxtensor.nn.functional) and refuse any other kind by
 name. The torch versions are the PyTorch branch's copy of this file.
 
@@ -27,7 +27,7 @@ def fused_upsample_conv2d(
 ):
     """Conv that absorbs a preceding nearest upsample when the input is a
     FusionUpsampleProxy. Falls back to a standard conv if the input is a
-    materialized tensor (no upsample to fuse with — interceptor was a no-op
+    materialized tensor (no upsample to fuse with - interceptor was a no-op
     fusion target).
 
     Streams the (upsample, conv) pair band-by-band along output H, never
@@ -48,7 +48,7 @@ def _require_library_tensor(x: Any) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Standalone tiled conv (no upsample to fuse) — for conv ops whose input is
+# Standalone tiled conv (no upsample to fuse) - for conv ops whose input is
 # already materialized but whose cuDNN workspace would OOM. Tiles output H
 # into bands; each band materializes only its input slice + cuDNN workspace
 # at band size, while the full output stays allocated for downstream use.
@@ -71,7 +71,7 @@ def tiled_conv2d_spatial(
 ):
     """Conv2d that tiles the output along H to bound cuDNN workspace.
 
-    Input is a real tensor (no FusionUpsampleProxy here — that's
+    Input is a real tensor (no FusionUpsampleProxy here - that's
     fused_upsample_conv2d's job). Each band's transient memory:
         input_band  = (band_h × stride + halo) × W × C × dtype_bytes / tile_factor
         cudnn_ws    ~ workspace_full / tile_factor   (linear in band_h)
@@ -103,7 +103,7 @@ def tiled_rms_norm_spatial(
 
     RMS norm computes y = x / sqrt(mean(x^2, dim=last) + eps) * weight.
     Normalization axis is the LAST dim (channels), so each spatial row is
-    independent — perfectly tilable along H without any halo or
+    independent - perfectly tilable along H without any halo or
     cross-band stats. Cuts the transient memory by tile_factor.
 
     Used by Sana 4Kpx VAE where 4 successive rms_norm ops produce

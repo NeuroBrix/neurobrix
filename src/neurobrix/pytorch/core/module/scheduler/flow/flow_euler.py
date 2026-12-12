@@ -86,7 +86,7 @@ class FlowEulerScheduler(FlowSchedulerBase):
         else:
             mu = self.shift
 
-        # Flow timesteps: 1 → 0 — the scheduler's own linspace, or the
+        # Flow timesteps: 1 → 0 - the scheduler's own linspace, or the
         # pipeline's declared schedule family (data-driven, never a model name).
         if self.sigma_schedule is None or self.sigma_schedule["family"] == "linspace":
             timesteps = torch.linspace(1, 0, num_inference_steps + 1)[:-1]   # byte-stable as before
@@ -157,7 +157,7 @@ class FlowEulerScheduler(FlowSchedulerBase):
             t = timestep
 
         # Get next timestep. The terminal sigma is 1.0 for inverted flow
-        # (Mochi) and 0.0 otherwise — mirrors the torch.cat([sigmas, ones/zeros])
+        # (Mochi) and 0.0 otherwise - mirrors the torch.cat([sigmas, ones/zeros])
         # terminal append in diffusers FlowMatchEulerDiscreteScheduler.
         if self._step_index < len(self.timesteps) - 1:
             t_next = self.timesteps[self._step_index + 1].item()

@@ -1,5 +1,5 @@
 """A weight's `aten::t` is eliminated at bind time (the weight pre-transposed, its readers rewired to it) ONLY when the
-graph does not return it — the rule Prism prices by (`profiler.weight_transposes_read_in_place`). A streamed piece
+graph does not return it - the rule Prism prices by (`profiler.weight_transposes_read_in_place`). A streamed piece
 returns every value its seam carries: HAT-S at 2048 px on 16 GB was cut between a linear's weight transpose and its
 matmul, the transpose was eliminated in its piece, and the next piece found no `aten.t::0::out_0` (2026-10-22). Both
 engines' sequences, one rule.

@@ -4,7 +4,7 @@ pyobjc up to 12.2.2 over-retains the result of instance `new*` methods (ronaldou
 so every MTLBuffer the Metal runtime made outlived its free. Measured 2026-09-26 on an M4 Pro: after
 `del` + gc + `release_cached()` of a written 2 GiB Tensor the allocator reported live 0 and
 pool 0 while the process footprint stayed 2.4 GB; `MTLDevice.currentAllocatedSize()` never came
-down. The gauge here is Metal's own allocated size, which counts objects that exist — not the
+down. The gauge here is Metal's own allocated size, which counts objects that exist - not the
 footprint, whose pages a purgeable or compressed buffer can hide.
 """
 from __future__ import annotations

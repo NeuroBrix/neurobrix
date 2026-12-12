@@ -1,4 +1,4 @@
-"""A streamed LLM's plan — segments, what stays beside them, their constants AND the KV cache —
+"""A streamed LLM's plan - segments, what stays beside them, their constants AND the KV cache -
 fits the usable part of the rung it was cut against.
 
 Three defects, one plan. On main (fa6e13d2), the Mac's profile, host idle at 18 186 MB free:
@@ -9,11 +9,11 @@ Three defects, one plan. On main (fa6e13d2), the Mac's profile, host idle at 18 
   does not grant:
       DeepSeek-Coder-V2-Lite, serve   13 598.8 + KV 3 846.4 = 17 445 MB
       Qwen3-Coder-30B-A3B,   serve   11 966.3 + KV 8 394.4 = 20 361 MB
-  against a 16 384 MB rung, 15 073.3 usable, 17 276.7 capacity — past the device itself;
+  against a 16 384 MB rung, 15 073.3 usable, 17 276.7 capacity - past the device itself;
 * the segment reserve was the RUN-mode KV estimate while a serve plan demands two turns
   (`_kv_min_tokens`), so closing the first defect alone REFUSED Qwen3 in serve mode;
-* the reserve's dtype was `getattr(self, "_target_dtype_str", "float16")` — invented when
-  absent — and after the fp32 fallback `solve` updated a local, not the attribute, so the
+* the reserve's dtype was `getattr(self, "_target_dtype_str", "float16")` - invented when
+  absent - and after the fp32 fallback `solve` updated a local, not the attribute, so the
   re-evaluated strategies reserved an fp32 cache at 2 bytes.
 
 The machine is built (register 102): the Mac's profile and its idle reading, no door.
@@ -67,7 +67,7 @@ def _judge_expert_store(p, s, seen, c, model, dev):
     """A routed LM held as an expert store on the unified device (`_place_component` Strategy 2.5):
     its dense part and its expert cache as granted, its graph constants, at least its profiled activations (without the
     KV estimate the check sizes itself) and its overhead, every other component whole, the cache as
-    planned — within the usable part of the rung the store was placed against. A lower bound on what
+    planned - within the usable part of the rung the store was placed against. A lower bound on what
     the plan holds, read from the plan and the component memory, never from the solver's own sums."""
     lm = s._lm_component_name
     a = p.components[lm]
@@ -88,8 +88,8 @@ def _judge_expert_store(p, s, seen, c, model, dev):
 @pytest.mark.parametrize("serve", [False, True], ids=["run", "serve"])
 @pytest.mark.parametrize("model", LLMS)
 def test_segments_resident_constants_and_cache_fit_the_usable_rung(monkeypatch, model, serve):
-    """Whichever plan the rung yields — the routed LM streamed, or held as an expert store where its
-    dense part, its widest `top_k` experts and the cache fit the usable rung (0a90722c, 53eeaec5) —
+    """Whichever plan the rung yields - the routed LM streamed, or held as an expert store where its
+    dense part, its widest `top_k` experts and the cache fit the usable rung (0a90722c, 53eeaec5) -
     what it holds fits the usable part of the rung it was cut or placed against."""
     p, s, seen, c, _ = _solve(monkeypatch, model, serve)
     dev = s._prepare_devices(profile(APPLE_M4_PRO))[0]
@@ -98,7 +98,7 @@ def test_segments_resident_constants_and_cache_fit_the_usable_rung(monkeypatch, 
         return
     assert p.strategy == "layer_streaming", (
         f"{model} ({'serve' if serve else 'run'}) planned {p.strategy!r}; this cell judges a "
-        f"streamed plan or an expert store — a refusal here is the second defect back")
+        f"streamed plan or an expert store \u2014 a refusal here is the second defect back")
     parts = s._layer_stream_partitions
     # Precondition, so this oracle never has to copy the solver's subtraction rule: the LM is the
     # streamed component, whose segment peak never held the cache; what stays beside it is whole.
@@ -115,13 +115,13 @@ def test_segments_resident_constants_and_cache_fit_the_usable_rung(monkeypatch, 
 def test_a_served_expert_store_is_held_at_the_rung_it_fits(monkeypatch, model):
     """A served cache takes every byte the KV check leaves, and the store's expert cache is granted
     after it (`_zero3_resident_budgets`). The check must price the store as its placement and its
-    grant do — the usable part of the rung, its activations as the arena holds them — or the cache
+    grant do - the usable part of the rung, its activations as the arena holds them - or the cache
     takes the difference out of the store's floor and the grant refuses the plan at every rung.
     DeepSeek-Coder-V2-Lite served on the Mac's idle profile descended 16 384 -> 4 096 and streamed
     (6e7dbff0: "usable 14120 MB - held 13154 MB", then 51.6 MB short at the arena's activations).
 
-    Injection (seen red, then restored green): either figure put back — the check at the summed
-    rung, or the store at its profiled activations — and the plan descends the ladder."""
+    Injection (seen red, then restored green): either figure put back - the check at the summed
+    rung, or the store at its profiled activations - and the plan descends the ladder."""
     p, s, seen, c, _ = _solve(monkeypatch, model, True)
     refused = [r for r in (getattr(p, "unified_rungs_tried", None) or []) if r[1] == "refused"]
     if p.strategy == "layer_streaming" and not refused:
@@ -132,8 +132,8 @@ def test_a_served_expert_store_is_held_at_the_rung_it_fits(monkeypatch, model):
 
 def test_a_served_llm_on_a_shared_card_sizes_its_cache_on_the_rung_not_the_capacity(monkeypatch):
     """The KV check's non-streaming branches judged against the SUM of raw capacity. On a card
-    another process holds 3 000 MB of, the rung sits well under the capacity, and a served cache —
-    which takes every byte of `remaining` — was sized from the difference.
+    another process holds 3 000 MB of, the rung sits well under the capacity, and a served cache -
+    which takes every byte of `remaining` - was sized from the difference.
 
     The bound is independent of the solver's own cost arithmetic: whatever else it holds, every
     resident component holds at least its activations (the LM's without the KV estimate the check
@@ -145,16 +145,16 @@ def test_a_served_llm_on_a_shared_card_sizes_its_cache_on_the_rung_not_the_capac
     c = NBXContainer.load(str(container_root("DeepSeek-Coder-V2-Lite-Instruct")))
     p = s.solve_smart(c, profile(V100_16GB), InputConfig(batch_size=1), serve_mode=True, mode="triton")
     # The branch under test is the KV check's GENERAL one (sum of the strategy's device rungs);
-    # lazy_sequential is what wins here. One device, so the sum over devices IS this card's rung —
+    # lazy_sequential is what wins here. One device, so the sum over devices IS this card's rung -
     # a multi-card host (where the sum overstates the LM's own card) is not covered by this cell.
     # Seen failing with raw capacity injected into that branch (2026-09-24, injection round 4).
     assert p.strategy == "lazy_sequential", p.strategy
     dev = s._prepare_devices(profile(V100_16GB))[0]
     rung = s._effective_capacity_mb(dev)
-    # Since 2026-10-25 (the owner, 15:16) the other process's 3 000 MB do not shrink the budget — the card's
+    # Since 2026-10-25 (the owner, 15:16) the other process's 3 000 MB do not shrink the budget - the card's
     # declared capacity sizes the plan and the moment is the execution door, which names the hold when the
     # plan does not fit what is free now. The bound below is the same: cache + activations inside the rung.
-    # (the door itself — the plan's bytes on the card against what is free now — is pinned in
+    # (the door itself - the plan's bytes on the card against what is free now - is pinned in
     # test_a_unified_plan_fits_its_host_side_in_the_free_memory.py and test_a_whole_plan_is_budgeted_against_the_pools_fact.py)
     kv_est = s._estimate_kv_cache_bytes(c, s._target_dtype_str)
     floor = sum(m.activation_bytes - (kv_est if n == s._lm_component_name else 0)
@@ -165,7 +165,7 @@ def test_a_served_llm_on_a_shared_card_sizes_its_cache_on_the_rung_not_the_capac
 
 
 def test_the_reserve_refuses_to_invent_a_dtype(monkeypatch):
-    """With no dtype decided, the reserve is REFUSED — it was sized at an invented float16."""
+    """With no dtype decided, the reserve is REFUSED - it was sized at an invented float16."""
     _, s, _, c, evals = _solve(monkeypatch, LLMS[0], False)
     sorted_comps, comp_mem, devices, shard_sizes, prof, container = evals[0][1:7]
     del s._target_dtype_str
@@ -183,7 +183,7 @@ def test_after_the_fp32_fallback_the_reserve_and_the_plan_read_fp32(monkeypatch)
     no_door(monkeypatch)
     pin_host(monkeypatch, 24576, 18186, "the Mac, idle")
     # the planning process's own resident memory, pinned: it enters the plan's host side, and after the file's earlier
-    # cells loaded their containers the rack's test process held enough to fire the execution door — a busy re-plan
+    # cells loaded their containers the rack's test process held enough to fire the execution door - a busy re-plan
     # this stub of the fallback (it sets no dtype) was never meant to reach; red in file order on the rack only
     import neurobrix.pytorch.prism.host_footprint as _HF
     monkeypatch.setattr(_HF, "process_footprint_now", lambda: 200 << 20)
@@ -242,7 +242,7 @@ def test_every_rung_starts_unsliced(monkeypatch):
 def test_a_package_without_its_decoder_facts_is_refused_not_planned_without_a_cache(
         monkeypatch, tmp_path, serve):
     """The Mac, 4c29e0e7: its Qwen3-Coder-30B-A3B package had no runtime/defaults.json. The plan
-    still went out — layer_streaming, `kv_cache_plan=None`, in run and serve — because
+    still went out - layer_streaming, `kv_cache_plan=None`, in run and serve - because
     `_compute_kv_cache_plan` answers None when it reads no decoder facts, and every check that
     subtracts the KV estimate read 0. A decoder whose cache cannot be sized has no plan: refused,
     naming the file. The package is the rack's own, every file linked but that one.

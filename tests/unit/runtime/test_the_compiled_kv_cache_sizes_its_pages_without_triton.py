@@ -3,7 +3,7 @@ the PyTorch branch's own neurobrix/pytorch/tiling_sizes.py (torch- and triton-fr
 (the library's tiles, which the Triton branch reads, are the same values: tests/unit/tiling/
 test_the_pytorch_tiling_sizes_equal_the_librarys.py). Seen on 2026-11-02: the
 compiled TinyLlama failed in an environment with torch and no triton (`core/module/cache/factory.paged_params`
-imported `nbxtensor.ops.tiling_sizes`, whose first line is `import triton`) — the benchmark's torch side runs
+imported `nbxtensor.ops.tiling_sizes`, whose first line is `import triton`) - the benchmark's torch side runs
 there."""
 import subprocess
 import sys
@@ -14,7 +14,7 @@ def test_the_compiled_paged_cache_params_import_no_triton():
     script = textwrap.dedent("""
         import sys
         # triton absent, as the import system sees an absent package: `import triton` (and any triton.*) raises
-        # ImportError, `importlib.util.find_spec("triton")` answers None — torch 2.14 probes that at import
+        # ImportError, `importlib.util.find_spec("triton")` answers None \u2014 torch 2.14 probes that at import
         # (torch._native's triton overrides) and a finder that RAISES there was a simulation no real environment
         # produces (the test failed in torch's own import, before the code under test ran).
         sys.modules["triton"] = None

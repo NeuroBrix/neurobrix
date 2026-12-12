@@ -4,9 +4,9 @@ float64 attention over every position the sequence holds.
 
 What each test would do if the code were wrong:
   1. an append at the wrong position or page, a length not advanced, or a read of another sequence's pages gives an
-     attention that differs from the oracle's over the sequence's own K / V — red at the first wrong step;
+     attention that differs from the oracle's over the sequence's own K / V - red at the first wrong step;
   2. a sequence decoding past the pages reserved at prefill must be granted another page and the block table rewritten:
-     a cache that does not grow writes into a page it does not hold — red (the oracle differs, or the refusal fires);
+     a cache that does not grow writes into a page it does not hold - red (the oracle differs, or the refusal fires);
   3. the cache holds only the pages granted: its bytes are pages x page bytes, far under max_len's;
   4. clear() returns every page and zeroes the lengths: a second request starting at position 0 equals its oracle.
 """
@@ -109,7 +109,7 @@ def test_the_cache_holds_its_granted_pages_only_and_clear_returns_them():
 
 
 def test_a_request_of_another_batch_repages_the_cleared_cache():
-    # `neurobrix serve`: one process, requests of any batch (supervisor 2026-10-21 12:15) — the cache re-pages, the
+    # `neurobrix serve`: one process, requests of any batch (supervisor 2026-10-21 12:15) - the cache re-pages, the
     # replay plans of the previous pools retire with their generation
     if not _has_gpu():
         pytest.skip("no device")
@@ -138,7 +138,7 @@ def _two_devices() -> bool:
 def test_a_decoder_spread_over_two_cards_decodes_each_layer_on_its_own(prompt, steps, budget):
     """A plan that spreads the decoder over cards (pipeline_parallel) runs each layer's attention on that layer's
     card: its pages, length and block table must live there. One device for the whole cache made layer 1, on the
-    second card, read pages on the first — Ming-Lite-Omni-1.5 triton on four V100-16GB, an illegal memory access at
+    second card, read pages on the first - Ming-Lite-Omni-1.5 triton on four V100-16GB, an illegal memory access at
     its first decode (2026-10-27). Red with one device: the fault, or the refusal of a K arriving elsewhere."""
     b, h, h_kv, d, layers = 1, 16, 2, 64, 2
     cache = PagedKVCache(num_layers=layers, num_kv_heads=h_kv, k_head_dim=d, v_head_dim=d, max_cache_len=4096,

@@ -1,7 +1,7 @@
 """The HTTP door: an OpenAI-compatible server on the SAME daemon as the Unix socket.
 
 `ThreadingHTTPServer` (stdlib): one thread per connection, which only parses, submits the work to the daemon's one
-inference worker, waits and writes the answer back — the dispatcher's shape (serving/server.py). The engine call
+inference worker, waits and writes the answer back - the dispatcher's shape (serving/server.py). The engine call
 blocks, so an asyncio loop would only add a hop to an executor.
 
 Where it listens: `serving.http_host` / `serving.http_port` (config/system.yml) unless `serve --http-host` /
@@ -119,7 +119,7 @@ def port_owner(port: int) -> str:
 
 class _SSE:
     """The event stream of one response, written by the connection thread. Its 200 and headers go out with its FIRST
-    event (`started`): a request that fails before it answers with its own status, never an error inside a 200 — the
+    event (`started`): a request that fails before it answers with its own status, never an error inside a 200 - the
     served Qwen3-Coder's out-of-memory reached an agent as "refused (200)" (2026-11-12)."""
 
     def __init__(self, handler: "_Handler") -> None:
@@ -165,7 +165,7 @@ class _SSE:
         op_id = self._h.op_id
         if op_id is not None:
             self._h.door.daemon._ops.request_stop(op_id, "orphan")
-            _log.debug(f"[HTTP] Client of {op_id} vanished ({why}) — stopping it at the next token")
+            _log.debug(f"[HTTP] Client of {op_id} vanished ({why}) \u2014 stopping it at the next token")
 
     def done(self) -> None:
         if not self.gone:
@@ -197,7 +197,7 @@ class _Handler(BaseHTTPRequestHandler):
         """The request's informational note (a max_tokens trimmed to the context end: routes.chat_completions) as the
         header X-NeuroBrix-Note of its 200, JSON, stream or bytes alike; logged once. A response the model served
         (`_require_slow_consent` passed) under a slow plan also says so: the plan's label as the header
-        X-NeuroBrix-Slow-Plan (`core.slow_consent.SLOW_PLAN_HEADER`), read when the response goes out — the plan a
+        X-NeuroBrix-Slow-Plan (`core.slow_consent.SLOW_PLAN_HEADER`), read when the response goes out - the plan a
         re-plan gave mid-request included. An HTTP header is latin-1: both are sent in ASCII."""
         if self.note:
             _log.info(f"[HTTP] {self.note}")
@@ -311,7 +311,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if self.accept_slow:
             # the loaded plan's pending question, answered: the grant covers THAT plan (`pending`, the one this check
-            # read) while it stays loaded — a re-plan, a reload or an unload clears it (`InferenceEngine._plan_loaded`),
+            # read) while it stays loaded - a re-plan, a reload or an unload clears it (`InferenceEngine._plan_loaded`),
             # and a new descent asks again. A re-plan adopted since this check is such a descent: nothing is granted,
             # and this request runs on its own consent alone, as any request's descent does
             self.door.daemon.grant_slow_consent(pending)

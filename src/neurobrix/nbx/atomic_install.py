@@ -2,7 +2,7 @@
 
 The cache is frequently a mounted export shared by several machines. Two of them
 installing the same model into it, or one installing while the other runs it, met
-three separate races — all three written twice, once in `cli/commands/registry.py`
+three separate races - all three written twice, once in `cli/commands/registry.py`
 and once in `nbx/cache.py`:
 
 1. **The staging name was shared.** `<name>.installing` carries no host and no pid,
@@ -10,7 +10,7 @@ and once in `nbx/cache.py`:
    other's tree, and each removing it on entry as "a previous import that died".
 2. **The live tree was removed before the rename.** `rmtree(cache_path)` then
    `os.replace(staging, cache_path)` leaves the model absent for the whole duration
-   of the rmtree — seconds for a small container, minutes for a sixty-gigabyte one —
+   of the rmtree - seconds for a small container, minutes for a sixty-gigabyte one -
    and destroys the tree a reader on the other machine is loading from.
 3. **`NBXCache.extract` never staged at all**: it removed the live tree and then
    extracted IN PLACE at the final name. A `manifest.json` appears from the first
@@ -23,7 +23,7 @@ afterwards.
 
 * **A per-model lock**, taken with `os.mkdir`, which is atomic on a local
   filesystem and on NFS (the server serialises MKDIR and answers EEXIST). A second
-  installer does not wait and does not break it — it REFUSES, naming the host, the
+  installer does not wait and does not break it - it REFUSES, naming the host, the
   pid and the age of the holder.
 * **A staging directory unique to this host and this pid**, so no installer can
   ever remove another's work, whatever it believes about it.
@@ -61,7 +61,7 @@ _log = logging.getLogger(__name__)
 INSTALL_SUFFIXES = (".installing", ".lock", ".replaced", ".removing")
 
 #: A lock directory with no owner file is an installer between its `mkdir` and the
-#: write of its owner — microseconds — or one that died there. Younger than this it
+#: write of its owner - microseconds - or one that died there. Younger than this it
 #: is held; older, nothing holds it, and the reader says which file to remove.
 OWNERLESS_GRACE_S = 60
 
@@ -139,7 +139,7 @@ def _read_owner(lock: Path) -> dict:
 def _is_our_dead_lock(owner: dict) -> bool:
     """True only for a lock this host left behind and whose process is gone.
 
-    A lock held by ANOTHER host can never be judged stale from here — we cannot
+    A lock held by ANOTHER host can never be judged stale from here - we cannot
     see that machine's process table, and guessing is how a live installation gets
     its tree deleted. So the answer for a foreign lock is always "no".
     """
@@ -184,7 +184,7 @@ def _describe(owner: dict) -> str:
 
 
 def live_holder(lock) -> Optional[str]:
-    """Who holds the install lock `lock` — `<host> (pid N, holding it for S s)` — or None when nothing does: no
+    """Who holds the install lock `lock` - `<host> (pid N, holding it for S s)` - or None when nothing does: no
     lock, one this host left behind whose process is gone, or one with no owner older than
     OWNERLESS_GRACE_S. A lock of another host is always held: its process
     table cannot be seen from here. What a caller that must not act beside an install (`clean`) asks."""
@@ -219,7 +219,7 @@ def _exchange(a: Path, b: Path) -> bool:
     """Swap two existing paths atomically. False if the platform cannot.
 
     False rather than raising on ENOSYS (a kernel older than the call), EINVAL/ENOTSUP (a
-    filesystem without the flag — network filesystems included) and on any platform but
+    filesystem without the flag - network filesystems included) and on any platform but
     Linux x86_64 and macOS, so the caller keeps its portable path instead of failing.
     """
     import ctypes
@@ -290,7 +290,7 @@ def installing(cache_path, *, label: str = "install",
 
     Yields the staging directory to extract into. On a clean exit the staging tree
     replaces `cache_path` through two renames; on any exception the staging tree is
-    removed and `cache_path` is left exactly as it was — an install that fails
+    removed and `cache_path` is left exactly as it was - an install that fails
     must not cost the copy that was already working.
 
     Args:
@@ -310,8 +310,8 @@ def installing(cache_path, *, label: str = "install",
         f"{cache_path.name} is being installed by {{holder}}.\n"
         f"   Two installs into one cache overwrite each other's files and can "
         f"destroy the copy a run on the other machine is reading.\n"
-        f"   Wait for it to finish, or — only if you know that installer is "
-        f"dead — remove {lock} by hand."))
+        f"   Wait for it to finish, or \u2014 only if you know that installer is "
+        f"dead \u2014 remove {lock} by hand."))
 
     staging = staging_path(cache_path)
     shutil.rmtree(staging, ignore_errors=True)   # ours alone: the tag says so

@@ -41,7 +41,7 @@ def main() -> int:
     off_dir = REPO / "benchmarks" / "results" / args.off
     on_dir = REPO / "benchmarks" / "results" / args.on
 
-    print(f"# fusion_vertical paired delta — OFF={args.off} ON={args.on}")
+    print(f"# fusion_vertical paired delta \u2014 OFF={args.off} ON={args.on}")
     print(f"| cell | metric | OFF | ON | delta |")
     print(f"|---|---|---|---|---|")
     rows_seen = 0
@@ -58,14 +58,14 @@ def main() -> int:
             continue
         if don.get("status") != "ok" or doff.get("status") != "ok":
             print(f"| {on_path.stem} | status | {doff.get('status')} "
-                  f"| {don.get('status')} | — |")
+                  f"| {don.get('status')} | \u2014 |")
             continue
         mon = _cell_metrics(don.get("result", don))
         moff = _cell_metrics(doff.get("result", doff))
         rows_seen += 1
         # EXACT-gate text check (gardien 2026-08-10): the media byte
         # gate covers wav/png; the VLM/LLM rows' exactness lives in the
-        # per-request answer_sha256 — compare the sha SETS across arms.
+        # per-request answer_sha256 - compare the sha SETS across arms.
         ron = (don.get("result", don) or {}).get("requests") or []
         roff = (doff.get("result", doff) or {}).get("requests") or []
         sha_on = {r.get("answer_sha256") for r in ron} - {None}

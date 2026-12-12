@@ -3,7 +3,7 @@
 A bare return at the head of a kernel body is unstructured control flow with
 no lowering on every backend (the Mac's Metal census flagged five in
 fft_op.py, 2026-09-05); the portable form is a mask on the loads and stores.
-This gate refuses any bare return in any @triton.jit function of the engine —
+This gate refuses any bare return in any @triton.jit function of the engine -
 the fixes are proven bit-identical on CUDA by their own tests. Portability
 discipline, not optimisation.
 """
@@ -46,7 +46,7 @@ def test_no_bare_return_in_any_triton_jit_body():
     found = {**bare_returns(SRC), **{f"nbxtensor/{k}": v for k, v in bare_returns(LIB).items()}}
     assert not found, (
         "bare `return` inside a @triton.jit body (unstructured control flow, no lowering "
-        "on every backend) — replace the exit by a mask on the loads and stores:\n"
+        "on every backend) \u2014 replace the exit by a mask on the loads and stores:\n"
         + "\n".join(f"  {f}: " + ", ".join(f"{k}@{l}" for k, l in hits) for f, hits in found.items())
     )
 

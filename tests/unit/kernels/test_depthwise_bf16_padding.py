@@ -1,7 +1,7 @@
 """depthwise_conv2d must not lose its answer in bf16 when padding is non-zero.
 
 Red on 2026-09-22 (Apple/Metal): with `pad=1` a bf16 depthwise convolution deviated 0.754
-from the fp64 oracle — a relative deviation near 1.0, i.e. an output uncorrelated with the
+from the fp64 oracle - a relative deviation near 1.0, i.e. an output uncorrelated with the
 reference, not an imprecise one. Unpadded bf16 was at the mantissa floor (3.2e-03), and fp32
 and fp16 were clean at BOTH paddings, so it was neither the shape nor the oracle.
 
@@ -9,7 +9,7 @@ Cause: the stencil multiplied in the operands' own dtype for every type except f
 alone upcast to fp32 first. A bf16 product of a masked-loaded operand is wrong on the Metal
 backend; the same source is exact to the mantissa on CUDA (the rack, Triton 3.8.0, V100
 sm_70: bf16 pad0 == bf16 pad1 == 5.252e-03). Upcasting before the product removes the
-dependence on that lowering, and is what the fp16 branch already did — the accumulator was
+dependence on that lowering, and is what the fp16 branch already did - the accumulator was
 always fp32, so nothing is paid for it and bf16 pad0 improved too (3.17e-03 -> 2.955e-03).
 
 The certifier refused all 28 padded stride-1 depthwise keys over this, every config excluded
@@ -75,7 +75,7 @@ def test_padding_does_not_change_the_error_floor():
     """The discriminator: on a correct kernel, pad 0 and pad 1 sit on the SAME floor.
 
     This is the shape of the rack's clean CUDA result (bf16 pad0 == pad1 to four significant
-    figures) and it is what the defect broke — 3.2e-03 against 0.754 on the same step.
+    figures) and it is what the defect broke - 3.2e-03 against 0.754 on the same step.
     """
     unpadded = _deviation(64, 32, 3, 1, 0, "bf16")
     padded = _deviation(64, 32, 3, 1, 1, "bf16")

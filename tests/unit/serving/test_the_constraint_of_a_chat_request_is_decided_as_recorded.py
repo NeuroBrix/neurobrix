@@ -1,16 +1,16 @@
-"""What a chat request's decode is constrained by — nothing, a JSON schema, a forced tool call's envelope, with or
-without the reasoning's end in front — or the refusal it gets, for every combination of the request's constraining
+"""What a chat request's decode is constrained by - nothing, a JSON schema, a forced tool call's envelope, with or
+without the reasoning's end in front - or the refusal it gets, for every combination of the request's constraining
 fields, compared with a recording.
 
 Why it exists. The decision is being regrouped into one module (the bricks rule: the decision gets its brick; no
-behaviour change). The recording (`data/constraint_decisions.json`) was taken on the tree BEFORE the move — commit
-of this file alone — through the OpenAI door with the test engine, the grammar compilers replaced by recorders: for
+behaviour change). The recording (`data/constraint_decisions.json`) was taken on the tree BEFORE the move - commit
+of this file alone - through the OpenAI door with the test engine, the grammar compilers replaced by recorders: for
 each case the HTTP status, the error's code, param and message, and the exact text each compiler was handed. The move must
 reproduce it with this file untouched.
 
 What this test does if the code is wrong: a combination answers another status, code or param, hands a compiler
 another description (a key, the reasoning marker, the parallel flag, the named function), compiles when it should
-not or does not when it should — red, naming the case. Seen red by changing one recorded entry.
+not or does not when it should - red, naming the case. Seen red by changing one recorded entry.
 
 Record again (only on a tree whose behaviour is the reference): NBX_RECORD_CONSTRAINT_TABLE=1 python -m pytest <this file>
 """
@@ -85,7 +85,7 @@ def test_every_combination_is_decided_as_recorded(make, monkeypatch):  # noqa: F
         RECORD.write_text(json.dumps(got, indent=1, sort_keys=True) + "\n")
     want = json.loads(RECORD.read_text())
     assert sorted(got) == sorted(want), "the recorded cases and the table's differ: record again on the reference tree"
-    wrong = [f"{case}: recorded {want[case]} — now {got[case]}" for case in sorted(got) if got[case] != want[case]]
+    wrong = [f"{case}: recorded {want[case]} \u2014 now {got[case]}" for case in sorted(got) if got[case] != want[case]]
     assert not wrong, f"{len(wrong)} of {len(got)} decisions moved:\n" + "\n".join(wrong[:8])
 
 

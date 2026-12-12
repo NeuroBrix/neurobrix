@@ -1,4 +1,4 @@
-"""Band-streamed residual chain — the PyTorch engine's, on torch (the Triton engine has its own): the sentinel a chain
+"""Band-streamed residual chain - the PyTorch engine's, on torch (the Triton engine has its own): the sentinel a chain
 intermediate answers, the chain weights read from the DAG and the executor's weights, and the band-streamed compute.
 
 The chain pattern (detected by `OpLevelTilingEngine._detect_residual_chains`, validated on Sana 4Kpx VAE DC-AE blocks):
@@ -24,7 +24,7 @@ from neurobrix.core.optim.passes.algebraic import scalar
 
 
 class ChainSentinel:
-    """Zero-allocation sentinel returned by chain intermediate interceptors. Carries no real data — the merge
+    """Zero-allocation sentinel returned by chain intermediate interceptors. Carries no real data - the merge
     interceptor reads the precomputed merge output from the chain registry."""
 
     __slots__ = ("chain_id", "shape", "dtype", "device")
@@ -271,7 +271,7 @@ def band_streamed_chain_torch(
         # permute NCHW → NHWC (contiguous needed for the last-dim reduction)
         band = band.permute(*chain_weights["permute_forward"]).contiguous()
 
-        # rms_norm along last dim (feature dim, per-pixel) — stay in
+        # rms_norm along last dim (feature dim, per-pixel) - stay in
         # band's dtype throughout. PyTorch's bf16 rms is good enough for
         # diffusion VAE (the reference 32g run uses bf16 end-to-end and
         # produces coherent images). Avoiding the fp32 cast saves a

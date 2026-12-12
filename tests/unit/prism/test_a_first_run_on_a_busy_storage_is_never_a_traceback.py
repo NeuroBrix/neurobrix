@@ -1,7 +1,7 @@
 """A user's first `neurobrix run` never ends in a Traceback because its storage was busy, and no later launch pays a
 read-rate trial again. On a clean container whose model cache was a network mount (2026-11-07), the first-launch
 measure of the loaders' parallel reads found no stable read rate and its refusal ended the run; the fix of that day
-read serially, kept no count and MEASURED AGAIN AT THE NEXT RUN — every kept-home Triton serve on the busy rack then
+read serially, kept no count and MEASURED AGAIN AT THE NEXT RUN - every kept-home Triton serve on the busy rack then
 paid 130 to 367 s of trials before it was ready (2026-11-19). Now nothing is measured ahead and nothing is kept: the
 weight reader measures itself on the model's own load (`core.workspace.weight_reader`). No card.
 

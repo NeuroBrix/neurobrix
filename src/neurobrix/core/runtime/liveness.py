@@ -1,18 +1,18 @@
-"""The liveness of a graph — ONE rule for every engine that frees a tensor or prices its lifetime.
+"""The liveness of a graph - ONE rule for every engine that frees a tensor or prices its lifetime.
 
 Three copies of this rule existed and drifted (stage B P1, 2026-10-10): the placement estimate
 (pytorch/prism/profiler.py) read an op's `input_tensor_ids`, the Triton sequence and the compiled
-sequential executor read the tensors the op's `attributes` args/kwargs reference — the ones the
+sequential executor read the tensors the op's `attributes` args/kwargs reference - the ones the
 op actually receives. Over the 49 containers (610 811 ops) the two sources agree on every
 activation; they differ only on 62 `aten::lift_fresh` ops of one graph, whose `param::` constant
-named by `input_tensor_ids` is not the one the args pass — constants are never freed, so no
+named by `input_tensor_ids` is not the one the args pass - constants are never freed, so no
 lifetime moves. The rule below reads the args/kwargs: what the runtime frees is what the
 simulation prices.
 
 A tensor dies after the last op that references it. A tensor produced and never referenced by any
 op dies at the op that produced it (the dead-output rule: a text encoder's ~1 041 detach results,
 a VAE's never-read conv-cache clones, a transformer's layer-norm statistics would otherwise live to
-the end of the pass). The caller passes its own execution order — after its own fusions — and
+the end of the pass). The caller passes its own execution order - after its own fusions - and
 removes what it never frees (weights, graph inputs, graph outputs) through `dead_at_op`.
 
 Standard library only: imported by the Triton branch (R33) and by the compiled engine alike.
@@ -69,7 +69,7 @@ def last_uses(execution_order: Sequence[str], ops: Mapping[str, Mapping[str, Any
 
 def slot_last_uses(last: Mapping[str, int], tid_to_slot: Mapping[str, int]) -> Dict[int, int]:
     """`last_uses` mapped onto an arena: a slot dies after the last op that needs ANY tensor it holds
-    (a slot shared by aliases — an eliminated detach reuses its input's slot — lives to the latest)."""
+    (a slot shared by aliases - an eliminated detach reuses its input's slot - lives to the latest)."""
     out: Dict[int, int] = {}
     for tid, idx in last.items():
         s = tid_to_slot.get(tid)

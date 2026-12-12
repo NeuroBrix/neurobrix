@@ -21,7 +21,7 @@ __all__ = [
 ]
 
 # The NeuroBrix launcher seam is installed HERE, in the package every kernel
-# module imports before it can launch anything — not in dispatch.py, which a
+# module imports before it can launch anything - not in dispatch.py, which a
 # weight load (`bf16_to_fp16_kernel`) or a dtype cast (`copy_kernel`) reaches
 # long before the first dispatch. Installed there, those launches went through
 # upstream's launcher and its torch-importing driver probe (whole-zoo probe

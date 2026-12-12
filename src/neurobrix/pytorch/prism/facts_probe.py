@@ -1,4 +1,4 @@
-"""The hardware facts Prism's time estimate reads, MEASURED on the compiled engine's own runtime (torch) — ONE code for
+"""The hardware facts Prism's time estimate reads, MEASURED on the compiled engine's own runtime (torch) - ONE code for
 the measuring tool's compiled-engine facts (`tools/profile_facts.py`, the full measurement a committed profile records)
 and for the first launch on a machine (`autodetect.ensure_measured_facts`: the quick measurement a generated profile
 records), so a machine whose profile and vendor file carry no measured facts is measured where it runs instead of
@@ -87,7 +87,7 @@ def matmul_tflops_for_engine(
 
 def copies(nbytes: int, reps: int) -> Dict[str, float]:
     """{"memory_gbps", "h2d_gbps", "d2h_gbps", "h2d_pageable_gbps"}: torch's copies of `nbytes` on the compiled engine's
-    device, as its runtime moves weights and activations — device to device ((read + write) bytes / time), page-locked
+    device, as its runtime moves weights and activations - device to device ((read + write) bytes / time), page-locked
     host to device and back, and ordinary (pageable) host memory to device. Each copy is made once untimed, then timed
     over `reps` (the device-to-device one over 2 x `reps`, the pageable one over half)."""
     import torch
@@ -149,7 +149,7 @@ def host_memory_gbps(nbytes: int) -> float:
 def gemv_gbps(dtype: str, engine: str, k: int, n: int, reps: int) -> float:
     """The weight bandwidth one decode step's matrix-vector product reaches on the ENGINE: x[1, k] @ W[n, k]^T, the
     linear of a generated token, timed over `reps` launches; W's bytes / time. A decode is weight-bound and an engine
-    reaches a fraction of the device's copy bandwidth on it (Apple silicon, 2026-10-27 23:02: Triton on the M4 Pro ~1/15 —
+    reaches a fraction of the device's copy bandwidth on it (Apple silicon, 2026-10-27 23:02: Triton on the M4 Pro ~1/15 -
     Janus-Pro-7B estimated 41-47 s at the device bandwidth, measured 445 s)."""
     if engine == "triton":
         raise ValueError("facts_probe: the PyTorch Prism measures compiled GEMV only (use triton.prism.facts_probe)")
@@ -177,7 +177,7 @@ def gemv_gbps(dtype: str, engine: str, k: int, n: int, reps: int) -> float:
 
 
 def block_keys(root: Path, comp: str, gb: float) -> Tuple[List[str], int, List[Path]]:
-    """(keys, stored bytes, shard files) — the component's first block weights, in shard order, up to `gb` GB stored.
+    """(keys, stored bytes, shard files) - the component's first block weights, in shard order, up to `gb` GB stored.
     Refuses a component with no shard or no block weight by name."""
     from neurobrix.nbx.weight_presence import is_block_key, read_safetensors_header as _read_header
     wdir = Path(root) / "components" / comp / "weights"
@@ -205,7 +205,7 @@ def block_keys(root: Path, comp: str, gb: float) -> Tuple[List[str], int, List[P
 
 
 def stored_dtype(shards: Iterable[Path], keys: Iterable[str]) -> str:
-    """The safetensors dtype holding most of `keys`' stored bytes ("BF16", "F32", "F16") — a loader's rate depends on
+    """The safetensors dtype holding most of `keys`' stored bytes ("BF16", "F32", "F16") - a loader's rate depends on
     what it converts from (bf16 widened on the card, fp32 narrowed by numpy, fp16 as is)."""
     from neurobrix.nbx.weight_presence import read_safetensors_header as _read_header
     want, by = set(keys), {}
@@ -236,7 +236,7 @@ def _compiled_loader(root: Path, comp: str, used: List[Path]):
                 w = ld.load_component(comp, "cpu" if host else tdev, torch.float16, only=only)
             if host:
                 # the compiled engine's host-held path pins what it loads (pytorch/strategies/zero3.py,
-                # lazy_sequential.py: `tensor.contiguous().pin_memory()`) — a mapped view not yet read is no load
+                # lazy_sequential.py: `tensor.contiguous().pin_memory()`) - a mapped view not yet read is no load
                 w = {k: t.contiguous().pin_memory() for k, t in w.items()}
             tsync()
             n = sum(t.numel() * t.element_size() for t in w.values())
@@ -247,7 +247,7 @@ def _compiled_loader(root: Path, comp: str, used: List[Path]):
 
 
 def weight_load_gbps(root: Path, comp: str, gb: float) -> dict:
-    """{"dtype": stored dtype, "stored_bytes", "weights", engine: {"device"|"host": {"cold": GB/s, "warm": GB/s}}} —
+    """{"dtype": stored dtype, "stored_bytes", "weights", engine: {"device"|"host": {"cold": GB/s, "warm": GB/s}}} -
     the engine's own loader on the component's first block weights up to `gb` GB stored, bytes LANDED per second."""
     root = Path(root)
     keys, stored, used = block_keys(root, comp, gb)
@@ -277,7 +277,7 @@ def card_facts_in_a_child(index: int) -> dict:
     """`autodetect.runtime_card_facts` taken in its OWN short process that sees the card ALONE (the variables torch's
     runtime reads to hide cards, `neurobrix.pytorch.one_card_env.one_device_env`): it reads the card
     as its device 0 and opens no context on any other. Reading what the runtime takes on a card means initialising it,
-    and a launch holds a context only on the cards its plan names — neither the launching process nor this child may
+    and a launch holds a context only on the cards its plan names - neither the launching process nor this child may
     open one on every card of the profile for having completed it. The facts are written to the generated profile
     (`engine_facts.complete_runtime_card_facts`, the context under its engine) and READ from it at every later launch.
     {} when the child cannot answer; a backend that cannot show one card alone is refused by name (`one_device_env`)."""
@@ -295,8 +295,8 @@ def card_facts_in_a_child(index: int) -> dict:
 
 def card_facts_reader(devices):
     """The reader of the runtime's card facts at a first launch (reset 22/11 point 1: a read, never a measure): THIS
-    process's own reading (`autodetect.runtime_card_facts`) when it sees ONE card and the profile names one — its launch
-    opens its context there whatever the plan names, so the read costs no child and no second context — else `card_facts_in_a_child`, one short
+    process's own reading (`autodetect.runtime_card_facts`) when it sees ONE card and the profile names one - its launch
+    opens its context there whatever the plan names, so the read costs no child and no second context - else `card_facts_in_a_child`, one short
     process per card model that sees that card alone (no context on a card the plan may not name). The cards seen are
     the compiled engine's runtime's (`torch.cuda.device_count`, 0 where it has no runtime: the child answers {}, the
     shadow refuses by name)."""
@@ -307,7 +307,7 @@ def card_facts_reader(devices):
 
 
 def card_facts_readers(devices):
-    """(read now, read after the measures) — one of them None: `card_facts_reader`'s in-process reading is taken FIRST,
+    """(read now, read after the measures) - one of them None: `card_facts_reader`'s in-process reading is taken FIRST,
     before any measure of this process holds memory on the card (review finding-1: read after torch's GEMM and copies
     it kept 564 MiB against 306); the child, which holds nothing of this process, after the measures."""
     reader = card_facts_reader(devices)

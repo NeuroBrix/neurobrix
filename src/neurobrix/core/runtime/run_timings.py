@@ -1,9 +1,9 @@
-"""The four timings every `neurobrix run` states, on one parseable line — both engines.
+"""The four timings every `neurobrix run` states, on one parseable line - both engines.
 
     [Timings] load_s=<s> ttft_s=<s> tpot_ms=<ms|na> tok_s=<r|na> tokens=<n|na> first=<token|output>
 
 Nothing is timed here: the line is READ from the hooks the engines already
-carry — the run ledger of `phase_trace` (the `run.container.open`,
+carry - the run ledger of `phase_trace` (the `run.container.open`,
 `run.exec.begin` and `run.exec.end` marks the CLI stamps, the
 `flow.first_token` mark stamped at the per-token emit site, the load spans
 around executor setup and every component weight load) and the token tally
@@ -12,16 +12,16 @@ ATen and the Triton branch.
 
 Definitions (monotonic clock; L = the union of the load spans):
 
-* load_s  — container open to the request's start, plus every load span
+* load_s  - container open to the request's start, plus every load span
   inside the request: the time the run spent becoming ready.
-* ttft_s  — request start to the first token, L removed (`first=token`); a run
+* ttft_s  - request start to the first token, L removed (`first=token`); a run
   that emitted no token is timed to its output, the request's end
   (`first=output`).
-* tpot_ms — decode only: first to last token over (tokens - 1), L removed;
+* tpot_ms - decode only: first to last token over (tokens - 1), L removed;
   `na` below two tokens.
-* tok_s   — tokens over the generation wall (request start to the last
+* tok_s   - tokens over the generation wall (request start to the last
   token, L removed); `na` without a token.
-* tokens  — tokens the request emitted; `na` without a token.
+* tokens  - tokens the request emitted; `na` without a token.
 
 A value that is not defined for the run is written `na`, never a number.
 `parse_line` is the one reader (the gate harness uses it): the producer and
@@ -172,7 +172,7 @@ def parse_line(text: str) -> Optional[dict]:
 # The run's DEVICE memory peak, on its own line (the Timings line keeps its fields; old logs keep parsing):
 #     [Peak] device_mb=<MB|na>
 # the most any one device held at once during the run, as its engine's allocator counted it from the driver (the
-# Triton DeviceAllocator's live driver bytes, pool cache included; torch's max_memory_reserved) — `na` where the
+# Triton DeviceAllocator's live driver bytes, pool cache included; torch's max_memory_reserved) - `na` where the
 # engine's backend keeps no such count. Rule 3 of 2026-10-26: every gate cell writes its peak to the register.
 PEAK_TAG = "[Peak]"
 _PEAK_LINE = re.compile(re.escape(PEAK_TAG) + r" device_mb=(\S+)", re.M)

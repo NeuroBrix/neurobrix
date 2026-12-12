@@ -9,7 +9,7 @@ that followed then died inside the libyaml C extension with
     AttributeError: partially initialized module 'yaml' has no attribute 'error'
 
 An AttributeError is not an ImportError, so it escaped the guard and the profile
-came back empty — indistinguishable from "this machine has no profile". The
+came back empty - indistinguishable from "this machine has no profile". The
 Apple profile's `metal_backend`, `autotune_screen_max_bytes` and smem budget went
 unread, and `selected_metal_backend()` INFERRED the backend from what happened to
 be installed instead of reading the declaration. An inferred backend cannot name

@@ -13,12 +13,12 @@ docstring. It was not one, and nothing said so.
 
 RESOLUTION ORDER, and each step is deliberate:
 
-  1. the environment (`NEUROBRIX_CACHE`, `NEUROBRIX_STORE`, `NEUROBRIX_HOME`) —
+  1. the environment (`NEUROBRIX_CACHE`, `NEUROBRIX_STORE`, `NEUROBRIX_HOME`) -
      one run, one shell, an operator override;
-  2. `~/.neurobrix/paths.json` — this MACHINE's durable answer, which is what a
+  2. `~/.neurobrix/paths.json` - this MACHINE's durable answer, which is what a
      daemon and a cron job read too, and what a symlink would otherwise have to
      pretend;
-  3. `~/.neurobrix/{cache,store}` — the default, unchanged.
+  3. `~/.neurobrix/{cache,store}` - the default, unchanged.
 
 A CONFIGURED path that does not exist is REFUSED BY NAME. It is not created and
 it is not quietly replaced by the default: a machine told to read its models
@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Optional
 from neurobrix import branch_door
 
-#: Where the machine's durable answer lives. Not configurable — it is the thing
+#: Where the machine's durable answer lives. Not configurable - it is the thing
 #: that says where everything else is.
 CONFIG_FILE = Path.home() / ".neurobrix" / "paths.json"
 
@@ -173,7 +173,7 @@ def _checked(path: Path, said_by: str) -> Path:
         raise PathNotConfigured(
             f"{said_by} says {path}, which does not exist. If that is a mount, "
             f"it is not mounted. Refusing rather than falling back to "
-            f"~/.neurobrix — a fallback here re-extracts every model onto the "
+            f"~/.neurobrix \u2014 a fallback here re-extracts every model onto the "
             f"local disk and calls it normal.")
     if not path.is_dir():
         if path.is_symlink():
@@ -206,7 +206,7 @@ def engine_home() -> Path:
 
 def cache_dir(*, create: bool = True) -> Path:
     """Extracted models, read at every run. `create=False`: the default location is named, not made (a reader that
-    only looks — `clean --dry-run` — leaves no directory behind); a configured one is still checked."""
+    only looks - `clean --dry-run` - leaves no directory behind); a configured one is still checked."""
     return _resolve("cache", neurobrix_home(create=create) / "cache", create=create)
 
 
@@ -216,7 +216,7 @@ def store_dir(*, create: bool = True) -> Path:
 
 
 def describe() -> dict:
-    """What each location is and WHO said so — for `neurobrix info` and for a
+    """What each location is and WHO said so - for `neurobrix info` and for a
     person who needs to know whether a run read the mount or the local disk."""
     out = {}
     cfg = read_config()
@@ -240,7 +240,7 @@ def describe() -> dict:
 # Written after the THIRD loss of the Metal backend (2026-09-22). Twice a
 # PACKAGE resolved into a session scratchpad; the third time the package was
 # durable-looking but the venv it lived in, and the git worktree it was built
-# from, were both on `/private/tmp` — and every artefact went with them.
+# from, were both on `/private/tmp` - and every artefact went with them.
 #
 # An installation has three legs and losing any one loses the install: the
 # package, the environment it is installed into, and the tree it was built
@@ -356,7 +356,7 @@ class BackendOnClearedStorage(RuntimeError):
 
 def refuse_a_backend_on_cleared_storage() -> None:
     """The workshop's rule, applied by the engine before anything is measured: the selected Metal backend is REFUSED
-    when any leg of its installation (package, environment, build tree — `installation_refusals`) stands on storage the
+    when any leg of its installation (package, environment, build tree - `installation_refusals`) stands on storage the
     machine clears. Three losses on this Mac (2026-09-17, -09-21, -09-22) each cost a campaign's environment.
 
     It REFUSES rather than warns: a measurement would be attributed to a backend that may not exist by the time anyone

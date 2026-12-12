@@ -2,7 +2,7 @@
 """The instrument for a code request: EXECUTE what the model wrote.
 
 A text that reads well and computes wrong passes every statistic an engine can
-run about itself. So the answer is not read for plausibility — the function is
+run about itself. So the answer is not read for plausibility - the function is
 extracted, imported into a fresh interpreter, and run against cases it never
 saw. Cases are supplied as a JSON list of [args, expected].
 

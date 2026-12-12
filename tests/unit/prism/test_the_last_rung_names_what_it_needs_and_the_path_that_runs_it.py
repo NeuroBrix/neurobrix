@@ -1,5 +1,5 @@
 """Prism's last refusal for capacity (`PrismSolver._fail_error`, both twins) says what the plan needs against what is
-free and the path that runs it — never "This model cannot run on this machine", which was false where another engine
+free and the path that runs it - never "This model cannot run on this machine", which was false where another engine
 runs it. Before: Wan2.1-VACE at 720x1280 on an idle 16 GB card under the Triton engine (every plan computes on the
 card, its host rungs included) was refused with "This model cannot run on this machine" while the same refusal said
 that `--compiled` computes it on the host.

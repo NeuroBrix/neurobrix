@@ -3,11 +3,11 @@ PASS: every per-op dump record carries its pass, the drift command asks both arm
 (NBX_DUMP_TIDS_PASS=all), and the walk keys a record by its component tagged with that pass.
 
 The Mac, Allegro-TI2V (2026-10-24): the oracle arm dumped the vendor-tiled vae_encoder 30 times, the engine arm once
-(its dump kept the first pass per tid), and the walk compared different tiles — no drift site could be named.
+(its dump kept the first pass per tid), and the walk compared different tiles - no drift site could be named.
 
-What this test would do if the code were wrong: records keyed by tid alone collapse the three passes to one — the
+What this test would do if the code were wrong: records keyed by tid alone collapse the three passes to one - the
 first assertion counts them; a walk that matched pass 2 of one side to pass 0 of the other would report a deviation
-on identical tiles — the second assertion fails.
+on identical tiles - the second assertion fails.
 """
 import json
 

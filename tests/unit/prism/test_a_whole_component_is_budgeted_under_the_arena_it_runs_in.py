@@ -2,18 +2,18 @@
 
 mochi-1-preview's VAE at 85 frames, 320x576: Prism profiled its activation at 24 561 MB, placed
 it whole on a 32 GB V100 (346 MB of weights beside it, the whole figure under the 0.92 usable
-fraction) and the decode died at `aten.silu::32` — 25 202 MB live, 8 493 MB asked, at least
+fraction) and the decode died at `aten.silu::32` - 25 202 MB live, 8 493 MB asked, at least
 33 695 MB against a 32 501 MB card (2026-09-25, card 2; `validation_outputs/rebuilds_2026_09_25/
 mochi-1-preview/f85_320x576.log`). At 480x848 the profiled 54 179 MB crossed the usable budget,
 the VAE was TILED (9 147 MB tiled) and decoded. The triton arena's live watermark runs ~1.3x the
-profiled peak — the tiling call site says so and budgets TILES by it; the whole-component test
+profiled peak - the tiling call site says so and budgets TILES by it; the whole-component test
 compared the bare profiled peak against the card.
 
 Now `_whole_component_mb` applies `PRISM_DEFAULTS["triton_arena_activation_factor"]` to the
 activation for the triton modes: this request receives a component-tiling spec for its VAE under
-`triton`. Seen RED on main (776a6c6d): `component_tiling == {}` under triton — the plan the card
+`triton`. Seen RED on main (776a6c6d): `component_tiling == {}` under triton - the plan the card
 refused. (Since 86aa0d87 the VAE is priced at the width it executes and is tiled under `compiled`
-too — see the last cell.)
+too - see the last cell.)
 
     PYTHONPATH=src pytest tests/unit/prism/test_a_whole_component_is_budgeted_under_the_arena_it_runs_in.py -p no:cacheprovider
 """
@@ -37,7 +37,7 @@ def _request():
     import json
     dj = json.loads((container_root("mochi-1-preview") / "runtime" / "defaults.json").read_text())
     # the CFG pair (positive + negative prompt) the run batches when the container's guidance
-    # scale asks for guidance — the CLI's plan carried batch 2 (VAE activation 24 561 MB, not
+    # scale asks for guidance - the CLI's plan carried batch 2 (VAE activation 24 561 MB, not
     # the 12 280 MB of a single sample)
     batch = 2 if float(dj.get("guidance_scale", 1.0)) > 1.0 else 1
     return dict(batch_size=batch, num_frames=85, height=320, width=576,
@@ -58,7 +58,7 @@ def test_the_vae_that_died_whole_under_triton_is_tiled_by_the_plan(monkeypatch):
     # in spatial tiles its group norms would not see whole: either way not whole, and under what the card refused.
     tiling = getattr(plan, "component_tiling", None) or {}
     stream = getattr(plan, "component_stream", None) or {}
-    assert "vae" in tiling or "vae" in stream, f"the VAE is placed whole again — the plan the card refused: {tiling}"
+    assert "vae" in tiling or "vae" in stream, f"the VAE is placed whole again \u2014 the plan the card refused: {tiling}"
     cut = stream["vae"]["activation_bytes"] if "vae" in stream else tiling["vae"]["tiled_activation_bytes"]
     assert cut < 24_561 * 2 ** 20, (stream, tiling)
 
@@ -66,15 +66,15 @@ def test_the_vae_that_died_whole_under_triton_is_tiled_by_the_plan(monkeypatch):
 def test_the_vae_is_planned_at_the_width_the_card_measured(monkeypatch):
     """CHANGED 2026-09-28 (86aa0d87, the estimator prices the width each engine executes). This cell
     was `test_the_compiled_engine_keeps_the_profiled_figure` and asserted the compiled plan does NOT
-    tile the VAE — a proxy for the old figure, priced with every float at the compute dtype
+    tile the VAE - a proxy for the old figure, priced with every float at the compute dtype
     (24 561 MB). The figure itself is asserted now.
 
     The anchor is the card: the Triton run of this request died at `aten.silu::32` asking
-    8 493 465 600 bytes for shape (1, 128, 90, 320, 576) — fp32, 8 100 MiB
+    8 493 465 600 bytes for shape (1, 128, 90, 320, 576) - fp32, 8 100 MiB
     (validation_outputs/rebuilds_2026_09_25/mochi-1-preview/f85_320x576.log:118, card 2,
     2026-09-25, Engine: TRITON). Main priced that tensor at 4 050 MiB. The width pass prices it at
     the measured bytes, and the plan's VAE activation is the profiler's peak at those widths, put
-    through the solver's own request scaling: 49 121 MB, over the usable 32 GB — so it is tiled
+    through the solver's own request scaling: 49 121 MB, over the usable 32 GB - so it is tiled
     under compiled as well.
 
     The COMPILED half is INFERRED from the ATen engine's table (group_norm is AMP_FP32 without a

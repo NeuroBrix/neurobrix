@@ -6,7 +6,7 @@ install on `startswith("cuda")`, contradicting the resolution twelve lines
 above it: on Apple and AMD the class picked the right device and declined to
 install on it.
 
-The consequence was not a slowdown. zero3 is the cascade's offload rung —
+The consequence was not a slowdown. zero3 is the cascade's offload rung -
 weights on CPU, compute on GPU, at most two blocks resident via the ratchet.
 With the install skipped, `_pin_cpu_weights` still ran and nothing managed GPU
 residency, so the strategy Prism had selected did nothing at all. Prism
@@ -58,6 +58,6 @@ def test_resolution_and_install_use_the_same_set():
     code = "\n".join(l for l in body.splitlines()
                      if not l.lstrip().startswith("#"))
     assert 'self.exec_device.startswith("cuda")' not in code, (
-        "install_for_executor branches on cuda again — zero3 is a no-op on "
+        "install_for_executor branches on cuda again \u2014 zero3 is a no-op on "
         "every other GPU"
     )

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Does the memory class change what a certification finds? — the measurement
+"""Does the memory class change what a certification finds? - the measurement
 register 56 does not contain.
 
     tools/memory_class_sample.py draft <dir>      # reads a draft directory written by
@@ -9,7 +9,7 @@ register 56 does not contain.
 
 For every key the draft certified, prints the config chosen on each class,
 whether they agree, and the two deviations against the fp64 oracle; ends with
-the counts. Same GV100 die, same locked clock, only the HBM differs — the
+the counts. Same GV100 die, same locked clock, only the HBM differs - the
 expectation is "identical", and this is how the expectation becomes a number.
 A key certified on both classes with different configs is not a defect: the
 directory serves each class its own; it is a finding for the record.
@@ -28,7 +28,7 @@ def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if len(argv) != 2 or argv[0] != "draft":
         print(__doc__); return 2
-    import neurobrix.triton  # noqa: F401 — its start-up installs nbxtensor's host services
+    import neurobrix.triton  # noqa: F401 - its start-up installs nbxtensor's host services
     from nbxtensor.ops import autotune_certified as C
     draft = Path(argv[1])
     engine = C.directory()
@@ -67,7 +67,7 @@ def main(argv=None) -> int:
     for f, k, cn, co, v, dev, ms in rows:
         dv = f"{dev[0]:.2e} / {dev[1]:.2e}" if dev and None not in dev else "?"
         mv = f"{ms[0]:.4f} / {ms[1]:.4f}" if ms and None not in ms else "?"
-        print(f"| {f} | `{k[:70]}` | {cn} | {co if co is not None else '—'} | {v} | {dv} | {mv} |")
+        print(f"| {f} | `{k[:70]}` | {cn} | {co if co is not None else '-'} | {v} | {dv} | {mv} |")
     print(f"\n{agree} same config, {differ} different, {missing} without a counterpart "
           f"(over {agree + differ + missing} keys in the draft)")
     return 0

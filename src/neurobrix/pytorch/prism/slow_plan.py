@@ -198,7 +198,7 @@ def stamp_plan(
 
 
 def strategy_run(plan: Any, on_card: bool) -> str:
-    """The strategy a plan runs, as a user reads it: its own, unless every component computes on the host — the CPU's
+    """The strategy a plan runs, as a user reads it: its own, unless every component computes on the host - the CPU's
     ("cpu_execution", "Full CPU execution" as the consent says it), whatever rung placed it there. `on_card`: the
     engine computes on the card whatever the placement (the Triton engine): the plan's own strategy."""
     comps = list((getattr(plan, "components", None) or {}).values())
@@ -212,7 +212,7 @@ def busy_refusal(door: str, held_mb: float, fast: str, need: tuple, refusal: Bas
     """The refusal of a busy re-plan that found no plan on the memory free now. `need`: (MB the fast plan `fast` needs,
     MB free, where). `on_card`: the engine computes on the card in every plan (the Triton engine): its figures and the
     engine whose CPU plan runs it, typed (`cpu_plan_refusal`), never a sentence saying the model does not run on the
-    machine — it runs, under the PyTorch engine — where `refusal` (the solve's) established that plan; any other
+    machine - it runs, under the PyTorch engine - where `refusal` (the solve's) established that plan; any other
     refusal stays what it is. The typed refusal is what the user reads: the door's own text (the
     pool's figures) stays at the debug level."""
     said = f"Re-planned on the memory free now (machine busy: {held_mb:.0f} MB taken by other applications)"
@@ -221,7 +221,7 @@ def busy_refusal(door: str, held_mb: float, fast: str, need: tuple, refusal: Bas
     # the engine switch only where the failed solve established the CPU plan (its capacity refusal, typed): a refusal
     # that found the CPU plan over the host RAM, or any other, stays what it is
     if not on_card or first_in_chain(refusal, lambda e: isinstance(e, CpuPlanUnderPyTorch)) is None:
-        return RuntimeError(f"{door}\n{said} — no plan fits it either:\n{str(refusal).splitlines()[0]}")
+        return RuntimeError(f"{door}\n{said} \u2014 no plan fits it either:\n{str(refusal).splitlines()[0]}")
     _log.debug(f"   [Prism] the plan's door before the re-plan: {door}")
     return cpu_plan_refusal(
         f"{said}: the Triton engine computes on the card in every plan, and its plan {fast} needs {need[0]:,.0f} MB "
@@ -231,7 +231,7 @@ def busy_refusal(door: str, held_mb: float, fast: str, need: tuple, refusal: Bas
 def cpu_plan_refusal(said: str, details: str = "") -> RuntimeError:
     """The Triton engine's refusal where none of its plans fits the card while the PyTorch engine's CPU plan runs the
     model: the busy re-plan's (`busy_refusal`) and the last rung's on an idle card (`PrismSolver._fail_error`). Typed
-    (`core/slow_consent.CpuPlanUnderPyTorch`): the command's door answers it — refused when `--triton` was forced, else
+    (`core/slow_consent.CpuPlanUnderPyTorch`): the command's door answers it - refused when `--triton` was forced, else
     the slow-plan consent asked for that plan. `said`: what the plan needs on the card against what is free; the path
     that runs it follows, said here once; `details`: what comes after (the ladder's record)."""
     from neurobrix.core.slow_consent import CpuPlanUnderPyTorch
@@ -241,7 +241,7 @@ def cpu_plan_refusal(said: str, details: str = "") -> RuntimeError:
 
 def room_said(usable: float, free: Optional[float]) -> str:
     """What a component may use on a card, as a user reads it: the usable figure when there is one, never a negative
-    figure — when what the run keeps aside (the runtime's growth during a run, its reserves) exceeds what is free, what
+    figure - when what the run keeps aside (the runtime's growth during a run, its reserves) exceeds what is free, what
     is free and what is kept aside. `free`: the card's free figure the plan was sized on (None: not known)."""
     if usable > 0:
         return f"{usable:,.0f} MB are usable there"
@@ -254,7 +254,7 @@ def room_said(usable: float, free: Optional[float]) -> str:
 def capacity_refusal(details: str, *, on_card: bool, unified: bool, devices: list, sorted_comps: list,
                      host_mb: Optional[float], overflow: Dict[str, tuple], biggest: tuple) -> RuntimeError:
     """Prism's capacity refusal (`PrismSolver._fail_error`, every rung declined): it opens "No plan fits", gives what
-    binds against what is free there and the path that runs it — never that the model does not run on this machine
+    binds against what is free there and the path that runs it - never that the model does not run on this machine
     (it runs, where the other engine runs it). `on_card`: the engine computes on the card in every plan, its host rungs
     included (the Triton engine); `overflow`: what a host-placed component needs on the card, per rung (card, MB
     usable, {component: MB}); `host_mb`: the host budget, None where nothing gives it (a budget read as zero is

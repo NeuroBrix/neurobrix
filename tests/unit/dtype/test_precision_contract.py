@@ -1,4 +1,4 @@
-"""Precision contract — DtypeEngine.activations_fp16_safe + fp32_op_uids.
+"""Precision contract - DtypeEngine.activations_fp16_safe + fp32_op_uids.
 
 The conservative default (fp32 matmul on fp16 hardware) is unchanged for
 every component without a calibration record; a calibrated component takes
@@ -149,7 +149,7 @@ def test_broken_manifest_raises_instead_of_defaulting(tmp_path):
 
 
 def test_narrowable_set_follows_the_graph_consumers():
-    """The timestep sinusoid (div → exp → mul → sin/cos) stays fp32 — the
+    """The timestep sinusoid (div → exp → mul → sin/cos) stays fp32 - the
     vendor's island; the attention rescale div consumed by mul/add narrows."""
     from neurobrix.core.runtime.precision_contract import narrowable_op_uids
     dag = {"ops": {
@@ -322,7 +322,7 @@ def test_a_stale_record_is_refused_loudly_and_never_applied(tmp_path, monkeypatc
 def test_calibrate_runs_the_census_on_the_engine_asked_for(monkeypatch, tmp_path):
     """Since 2026-09-06 the census runs on the Triton engine too (a
     Triton-only container has no compiled reference): `--triton` is not
-    refused — the reference run is dispatched with that flag, and the
+    refused - the reference run is dispatched with that flag, and the
     record it writes names the engine in its reference."""
     import types
     from neurobrix.cli.commands import calibrate as C
@@ -398,9 +398,9 @@ def test_grid_sampler_2d_promotes_input_and_grid_under_the_contract():
 def test_calibrate_leaves_the_process_environment_as_it_found_it(monkeypatch, tmp_path, before):
     """The census runs under the reference arm (`NBX_ACTIVATIONS_FP16_SAFE=0`) and `--time-arms` under both; the command
     used to SET the variable and restore nothing on its main path, so every later plan in the same process read a forced
-    conservative contract — in the unit suite, the plan-time contract test and Allegro's guidance split went red whenever
+    conservative contract - in the unit suite, the plan-time contract test and Allegro's guidance split went red whenever
     this test file ran before them (2026-10-18). What this test would do if the code were wrong: read "0" after the call
-    (red) — it did on a9a1fa384."""
+    (red) - it did on a9a1fa384."""
     import os
     import types
     from neurobrix.cli.commands import calibrate as C

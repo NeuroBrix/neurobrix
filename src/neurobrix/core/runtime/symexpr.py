@@ -1,10 +1,10 @@
-"""The symbolic expression vocabulary — one grammar, one evaluator, for every resolver.
+"""The symbolic expression vocabulary - one grammar, one evaluator, for every resolver.
 
 A container's graph.json carries symbolic values as JSON trees: in `symbolic_shape.dims` (a
 tensor's extents), in the size lists of view/reshape/expand/factory ops, and at the scalar slots
 of ops whose value follows the request (a `linspace` bound, an `arange` end). the container builder emits them
 (`SymInt.to_json` for integers, the build's own extent provenance for reals); every runtime
-reader evaluates them HERE — the ATen shape resolver (`shape_resolver.py`), the Triton symbol
+reader evaluates them HERE - the ATen shape resolver (`shape_resolver.py`), the Triton symbol
 resolver (`triton/symbols.py`), both compiled sequences' expression arguments, both sequential
 argument paths, Prism's profiler and the census derivation through the Triton resolver. R30: one
 vocabulary, one evaluation, both engines. R33: pure Python, no torch.
@@ -22,12 +22,12 @@ Nodes (census of the 166 cached graphs, 2026-10-04: symbol, add, sub, mul, floor
   a bare string                                  a symbol id
 
 `truediv` and `sqrt` are REAL: they give a Python float (the container builder records the eager arithmetic the
-vendor ran — MochiRoPE's `+-height * (area / (height * width)) ** 0.5 / 2`). The evaluation follows
+vendor ran - MochiRoPE's `+-height * (area / (height * width)) ** 0.5 / 2`). The evaluation follows
 Python's semantics exactly, so a recorded expression evaluates at the build grid to the value the
 build saw.
 
 Every evaluation names its SLOT. A SHAPE slot (a tensor extent, a size-list element) must give an
-int; a real reaching it refuses by name (`RealInShapeSlot`) — an extent can never silently become
+int; a real reaching it refuses by name (`RealInShapeSlot`) - an extent can never silently become
 a float. A SCALAR slot (an op's top-level scalar argument) takes the int or float the tree gives.
 """
 
@@ -43,7 +43,7 @@ INTEGER_BINARY = ("add", "sub", "mul", "floordiv", "mod")
 REAL_BINARY = ("truediv",)
 UNARY = ("neg", "sqrt")
 REAL_TYPES = frozenset({"truediv", "sqrt"})
-# The node types that make a dict an EXPRESSION — a value the runtime computes from the symbols.
+# The node types that make a dict an EXPRESSION - a value the runtime computes from the symbols.
 # `symbol` is a leaf and every caller already routes it on its own; it is listed separately.
 EXPRESSION_TYPES = frozenset(INTEGER_BINARY + REAL_BINARY + UNARY + ("product",))
 LITERAL_TYPES = frozenset({"const", "scalar"})
@@ -59,7 +59,7 @@ _BINARY = {
 
 
 class ExpressionError(ValueError):
-    """A symbolic expression that cannot be evaluated — named, never answered with a guess."""
+    """A symbolic expression that cannot be evaluated - named, never answered with a guess."""
 
 
 class RealInShapeSlot(ExpressionError):
@@ -167,7 +167,7 @@ def evaluate(node: Any, symbol: Callable[[str, Any], Any], slot: str):
     value = _eval(node, symbol)
     if slot == SHAPE and (isinstance(value, bool) or not isinstance(value, int)):
         raise RealInShapeSlot(
-            f"ZERO FALLBACK: a shape slot evaluated to {value!r} ({type(value).__name__}) — the "
+            f"ZERO FALLBACK: a shape slot evaluated to {value!r} ({type(value).__name__}) \u2014 the "
             f"expression carries a real node ({real_node(node) or type(value).__name__}); an extent "
             f"is an integer, never a float: {_show(node)}")
     return value

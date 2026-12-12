@@ -3,12 +3,12 @@
 The certified-only cell stops at its first missing key; three gates in a row each named one more (2026-10-23/24). The
 tool's contract: the replay is the row's own command without `--certified-only`, its output moved into the diagnosis
 directory (never the gate's artefact); a row that is not a certified-only run is refused (there is nothing to diagnose);
-every recorded key is classified against the tree's committed census table — a key the table lacks is ABSENT, one it
+every recorded key is classified against the tree's committed census table - a key the table lacks is ABSENT, one it
 holds is served or uncertified, never absent.
 
 What these tests would do if the code were wrong: a replay that kept `--certified-only` would stop at the first miss
-again — the first case fails on it; an output left where the row wrote it would overwrite a gate artefact — the first
-case fails on the path; a classifier that read keys loosely would call the table's own row absent — the third fails.
+again - the first case fails on it; an output left where the row wrote it would overwrite a gate artefact - the first
+case fails on the path; a classifier that read keys loosely would call the table's own row absent - the third fails.
 """
 import json
 import sys

@@ -10,7 +10,7 @@ whatever the command decided. `autotune certify` computes
 
     return 0 if not bad and not summary["failed"] else 1
 
-with a comment explaining why `unreachable` is deliberately NOT folded into that status — and
+with a comment explaining why `unreachable` is deliberately NOT folded into that status - and
 none of it could ever be observed. A certification run that FAILED a key exited 0.
 
 Measured: the Apple campaign's addmm family reported `"failed": 1` in its own summary and the

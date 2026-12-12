@@ -30,13 +30,13 @@ def declared_packing(topology: dict, loop_components) -> Optional[list]:
 
 
 def packed_4d_shape(shape) -> list:
-    """[B, C, H, W] -> [B, (H/2)*(W/2), C*4] — the shape `_pack_latents` produces."""
+    """[B, C, H, W] -> [B, (H/2)*(W/2), C*4] - the shape `_pack_latents` produces."""
     b, c, h, w = (int(d) for d in shape)
     return [b, (h // 2) * (w // 2), c * 4]
 
 
 def packed_5d_shape(shape) -> list:
-    """[B, C, T, H, W] -> [B, T*(H/2)*(W/2), C*4] — the shape `_pack_latents_5d` produces (the
+    """[B, C, T, H, W] -> [B, T*(H/2)*(W/2), C*4] - the shape `_pack_latents_5d` produces (the
     derived census binds the denoiser's `img` with it)."""
     b, c, t, h, w = (int(d) for d in shape)
     return [b, t * (h // 2) * (w // 2), c * 4]

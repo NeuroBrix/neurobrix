@@ -1,15 +1,15 @@
 """The operand copies Prism prices (`runtime_widths.operand_casts`) are the ones each engine's dtype wrapper makes.
 
 Prism cannot call a wrapper (the ATen one imports torch; a Triton one needs a device), so it MIRRORS their choice of
-copies. This file is the drift door: each engine's own wrapper — `DtypeEngine.compile_op`
-(pytorch/core/dtype/engine.py) and `TritonDtypeEngine.wrap_op` (triton/dtype.py) — is handed real tensors and a spy
+copies. This file is the drift door: each engine's own wrapper - `DtypeEngine.compile_op`
+(pytorch/core/dtype/engine.py) and `TritonDtypeEngine.wrap_op` (triton/dtype.py) - is handed real tensors and a spy
 kernel; every operand the spy receives as ANOTHER object than the one passed is a copy, at the dtype it arrives in.
 Prism's list for the same op, over the same operand dtypes, must be that list. The self-managed Triton wrappers (mm,
 bmm, addmm, conv2d) align their operands inside the kernel wrapper by `launch_keys` functions that Prism calls itself:
 not mirrored, not tested here.
 
 What it would do if the mirror drifted: a class whose wrapper changes (an op moved between AMP sets, a promote
-threshold changed, the squaring guard dropped) gives a list that differs — red, naming the op.
+threshold changed, the squaring guard dropped) gives a list that differs - red, naming the op.
 """
 from __future__ import annotations
 

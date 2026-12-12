@@ -1,6 +1,6 @@
 """The guard of every first-launch and owed measure (`autodetect.generated_profile`) reads the census to know whether a
 census shadow is running, which measures nothing. The census module ships with the engine: one that cannot be imported,
-or that does not answer `active`, is a broken install raised by its own name, never read as "no census, a run" — which
+or that does not answer `active`, is a broken install raised by its own name, never read as "no census, a run" - which
 would let a shadow measure a card (qa 1231-n1)."""
 from __future__ import annotations
 

@@ -1,7 +1,7 @@
 """Tensor slicing reads Python's bounds: a stop past an axis's extent is clamped to it, as torch and numpy do.
 
 Found 2026-10-17 by the first judged run of a vendor's tiled decode in the Triton engine (CogVideoX-2b, 480x720):
-the last tile row `z[..., 50:80, :]` over 60 latent rows came back 30 rows tall — `narrow` past the storage — and the
+the last tile row `z[..., 50:80, :]` over 60 latent rows came back 30 rows tall - `narrow` past the storage - and the
 video was a grid of misplaced tiles at 600x864. What the test would do if the code were wrong: the shape or the
 values differ from numpy's for the same key: red.
 """

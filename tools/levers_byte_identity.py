@@ -3,7 +3,7 @@
 
 A lever that is meant to be inert has to be shown inert, not asserted: the
 same request, on two source trees that differ only by the lever, must produce
-the same bytes. Where it does NOT, that row was wrong before — and the row
+the same bytes. Where it does NOT, that row was wrong before - and the row
 says which length and which arm.
 
     python tools/levers_byte_identity.py run --out DIR \
@@ -58,7 +58,7 @@ QUADRATIC_ARMS = ("triton-sequential",)
 
 
 def clear_caches() -> list:
-    """The three caches, before every run — the locked measurement protocol."""
+    """The three caches, before every run - the locked measurement protocol."""
     cleared = []
     for path in (p for p in (_atelier.optional_root("triton_msl_cache"), _atelier.root("triton_cache") / "cache") if p):
         if path.exists():
@@ -82,7 +82,7 @@ def load_rows(tree: Path) -> tuple:
     except ImportError as exc:                       # pragma: no cover
         raise RuntimeError(
             f"reading the locked rows needs PyYAML ({exc}); it is not "
-            f"optional here — the lengths must come from the protocol, not "
+            f"optional here \u2014 the lengths must come from the protocol, not "
             f"from a list in this file.")
     doc = yaml.safe_load(rows_path.read_text())
     rows = doc["rows"] if isinstance(doc, dict) and "rows" in doc else doc
@@ -246,8 +246,8 @@ def table(args) -> int:
     lines = ["# Byte identity across the levers, at the locked protocol's lengths", "",
              f"Generated **{doc['generated']}** by `tools/levers_byte_identity.py` "
              f"on {doc['machine']}.", "",
-             f"* before: `{doc['before_rev']}` — {doc['before_tree']}",
-             f"* after:  `{doc['after_rev']}` — {doc['after_tree']}", "",
+             f"* before: `{doc['before_rev']}` \u2014 {doc['before_tree']}",
+             f"* after:  `{doc['after_rev']}` \u2014 {doc['after_tree']}", "",
              "The three caches are cleared before **every** run, so no artifact "
              "built by one tree can be read by the other.", "",
              "| model | length | tokens | arm | before | after | verdict |",
@@ -278,7 +278,7 @@ def table(args) -> int:
         lines += ["## Rows of the locked protocol not measured here, and why", "",
                   "| row | model | reason |", "|---|---|---|"]
         for s in doc["skipped"]:
-            lines.append(f"| {s.get('row')} | {s.get('model', '—')} | {s['why']} |")
+            lines.append(f"| {s.get('row')} | {s.get('model', '-')} | {s['why']} |")
         lines.append("")
     md = outdir / "IDENTITY.md"
     md.write_text("\n".join(lines) + "\n")

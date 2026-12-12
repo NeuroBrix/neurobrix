@@ -1,5 +1,5 @@
 """A component the flow RE-ENTERS (a language model per token, a denoiser per step) that the rung cannot hold whole keeps
-loaded, between its runs, every piece the rung holds beside the streaming window, and streams only the rest — a few
+loaded, between its runs, every piece the rung holds beside the streaming window, and streams only the rest - a few
 hundred MB short costs a few hundred MB reloaded per use, never the whole component (the supervisor's S5, 2026-10-27
 22:20: "garder le cœur résident et ne streamer que le nécessaire"; rule 13, the fastest plan that fits).
 
@@ -16,9 +16,9 @@ from tests.unit.prism.test_a_component_over_the_rung_streams_inside_itself impor
 def test_janus_triton_on_a_busy_mac_holds_its_language_model_and_streams_only_the_overflow(monkeypatch):
     """The Mac's busy reading measured 2026-10-29 21:22 (14 687 MB free, the Windows VM up then closed, 2 641 MB taken):
     its real door said "the fast plan single_gpu (~825 s) lacks 2,282 MB of the 14687 MB free now; running
-    layer_streaming instead (~1,762 s)" — this replica, with the Mac's measured engine base, says the same to the MB.
+    layer_streaming instead (~1,762 s)" - this replica, with the Mac's measured engine base, says the same to the MB.
     (Pinned at 16 732 MB until then: since 164e89dc a lazy unified plan's load is priced beside its weights, and at
-    16 732 the fastest plan that fits is lazy_sequential — the cell below.)"""
+    16 732 the fastest plan that fits is lazy_sequential - the cell below.)"""
     no_door(monkeypatch)
     pin_host(monkeypatch, 24576, 14687, "the Mac with 2 641 MB taken by other applications (measured 2026-10-29)")
     p, s = _plan("Janus-Pro-7B", "triton")
@@ -42,7 +42,7 @@ def test_janus_triton_where_the_lazy_load_fits_runs_lazy_not_streamed(monkeypatc
     fastest plan that fits). The shortfall was 237 MB (the Mac's door, 2026-10-29 21:22) while the language model's
     prefill was priced at the cache's prompt margin; since the prompt is priced at its own length (2026-11-08, the gate's
     Janus prompt is ~75 tokens) it was 122 MB; since a component the request never loads is priced no activation
-    (2026-11-17: the understanding tower and its aligner, 22 MB, never run in an image decode) it is 101 MB — the strategy,
+    (2026-11-17: the understanding tower and its aligner, 22 MB, never run in an image decode) it is 101 MB - the strategy,
     which is what this cell guards, is unchanged."""
     no_door(monkeypatch)
     pin_host(monkeypatch, 24576, 16732, "the Mac with 677 MB taken by other applications")

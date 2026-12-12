@@ -3,7 +3,7 @@
 Under `layer_streaming` the base executor now holds every non-block weight of a streamed
 component (the token embedding, a head, the norms) resident, for the flow's by-name reads
 (`LayerStreamingStrategy._ensure_flow_reads`). The pieces were cut against the rung less what
-stays beside them — whole components, graph constants, the KV reserve — and nothing counted these
+stays beside them - whole components, graph constants, the KV reserve - and nothing counted these
 weights: the plan promised room the run did not have. On main (96288dfc) the resident figure
 beside the pieces carried the graph constants alone.
 
@@ -30,7 +30,7 @@ CASES = [("granite-speech-3.3-8b", 16384), ("GLM-4.1V-9B-Thinking", 11264),
 
 
 def _non_block_bytes(root, comp):
-    """Every weight of `comp` outside a numbered block, from its index — read here. "Block" is
+    """Every weight of `comp` outside a numbered block, from its index - read here. "Block" is
     the loader's own definition (`_BLOCK_RE`), which is what decides what a base holds."""
     from neurobrix.triton.weight_loader import _BLOCK_RE
     tensors = json.loads((root / "components" / comp / "weights_index.json").read_text())["tensors"]
@@ -68,8 +68,8 @@ def test_the_plan_reserves_the_flow_read_weights_beside_the_pieces(monkeypatch, 
 def test_a_component_no_flow_reads_reserves_nothing(monkeypatch):
     """PixArt's T5 streamed at 2048x1024 (the Mac's render): its graph takes token ids, no flow
     reads it by name, and its non-block weights (the shared embedding its first op consumes) stay
-    with the piece that consumes them. Reserving them beside every piece — or holding the whole
-    non-block set of a VAE on its base (SANA-Video: 4 663 MB) — pins what the rung streams."""
+    with the piece that consumes them. Reserving them beside every piece - or holding the whole
+    non-block set of a VAE on its base (SANA-Video: 4 663 MB) - pins what the rung streams."""
     pin_host(monkeypatch, 24576, 11198, "the Mac's reading")
     impose_rung(monkeypatch, 8192)
     monkeypatch.delenv("NBX_FORCE_STRATEGY", raising=False)

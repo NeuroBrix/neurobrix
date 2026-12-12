@@ -2,14 +2,14 @@
 
 On 2026-09-10 the certified-directory proof spent about fifteen hours of a quiet
 rig on `Allegro`: arm A killed at 28 800 s, arm B killed at 24 958 s, both
-`rc < 0`, verdict `ran: false`. The cost was not a surprise — the same cell had
+`rc < 0`, verdict `ran: false`. The cost was not a surprise - the same cell had
 already been killed at the same wall on an earlier flight, and the projection
 from its own log was ~31 h per arm against an 8 h timeout. The next flight
 excluded Allegro by hand, so the lesson was learnt, but only after the spend.
 
 There is already a guard INSIDE the cell: an arm that produces no output ends
 the container, because the byte gate needs every arm and no remaining arm can
-change the verdict. What was missing is the guard at the DOOR — the one that
+change the verdict. What was missing is the guard at the DOOR - the one that
 never lets the first arm start.
 
 The rule: a cell whose estimated cost exceeds the campaign's budget is refused
@@ -46,7 +46,7 @@ def _cell(tmp_path: Path, name: str, payload) -> Path:
 
 
 def test_a_cell_never_measured_has_no_estimate(tmp_path):
-    """No record, no number — the guard must not invent one and must not
+    """No record, no number - the guard must not invent one and must not
     refuse a cell it knows nothing about."""
     m = _tool()
     assert m.cell_cost_estimate(_cell(tmp_path, "unknown", None), timeout=28800) is None
@@ -105,7 +105,7 @@ def test_no_budget_declared_refuses_nothing(tmp_path):
 
 
 # --------------------------------------------------------------------------
-# 2026-09-12 — the ledger and the kill timer are two numbers about one model
+# 2026-09-12 - the ledger and the kill timer are two numbers about one model
 #
 # The MEET phase of the catalogue runs each model ONCE ("ONE run per model, not
 # a paired A/B", its own docstring) and was pricing those runs with the paired
@@ -133,7 +133,7 @@ def _catalogue():
 
 # The live 2026-09-11 record, transcribed from
 # nbx/campaigns/2026_09_10_certified_reanchor_frozen/proof/Wan2.1-T2V-1.3B-Diffusers.
-# Both arms exited rc=1 — failures, not kills, which is why they were counted as
+# Both arms exited rc=1 - failures, not kills, which is why they were counted as
 # measurements.
 WAN_T2V_0911 = {"A": {"rc": 1, "wall_s": 3468.2213735580444},
                 "B": {"rc": 1, "wall_s": 3494.222447872162},
@@ -168,7 +168,7 @@ def test_a_failed_arm_is_named_as_the_cost_of_failing(tmp_path):
 
 
 def test_a_clean_cell_says_nothing_about_failure(tmp_path):
-    """The note appears only when it is true — otherwise it is noise."""
+    """The note appears only when it is true - otherwise it is noise."""
     m = _tool()
     d = _cell(tmp_path, "Qwen", {"A": {"rc": 0, "wall_s": 100.0},
                                  "B": {"rc": 0, "wall_s": 140.0},
@@ -213,7 +213,7 @@ def test_a_run_that_fits_its_clock_is_not_refused():
 def test_an_unmeasured_model_is_never_refused_on_a_guess():
     """The guard's job is to stop a KNOWN cost, never to invent one.
 
-    mochi-1-preview had no recorded cell on 2026-09-11 and must still run — its
+    mochi-1-preview had no recorded cell on 2026-09-11 and must still run - its
     defect is the OOM-reclaim loop, and refusing it here would hide that.
     """
     c = _catalogue()
@@ -232,7 +232,7 @@ def test_the_doom_test_reads_the_narrowest_arm(tmp_path):
     """Reserving and doom-testing are two questions with two statistics.
 
     Priced on the WIDEST, Qwen3-VL is a 3135 s model and a 2700 s clock refuses
-    it — but it met in 365 s on 2026-09-11. A model that has already finished
+    it - but it met in 365 s on 2026-09-11. A model that has already finished
     once under the clock is not doomed by it, whatever a slower arm did.
     """
     m, c = _tool(), _catalogue()

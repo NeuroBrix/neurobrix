@@ -1,4 +1,4 @@
-"""Generative-speech leg (P-OMNI-GEN §1) — compiled engine.
+"""Generative-speech leg (P-OMNI-GEN §1) - compiled engine.
 
 Runs AFTER the vlm text loop when the request asks --mode audio and the
 container declares topology.flow.speech (the registry-emitted contract:
@@ -6,7 +6,7 @@ R15 hidden tap, codec ids, sampling contracts, vocoder windowing). The
 leg mirrors the vendor pipeline op-for-op:
 
   thinker per-position hiddens (embeds + tap layer, both available from
-  the LAST full re-forward — causal attention makes earlier positions
+  the LAST full re-forward - causal attention makes earlier positions
   invariant to appended tokens)
     -> chatml segmentation by im_start (system skipped, user parts mix
        text_projection(word embeds) with hidden_projection(tap hiddens)
@@ -26,9 +26,9 @@ leg mirrors the vendor pipeline op-for-op:
        flow never writes files)
 
 Sampling runs on the PyTorch seeded CPU fp64 draw frontier
-(pytorch/seeded_draw.py) — mirror of the Triton seeded_draw frontier (R30/R34).
+(pytorch/seeded_draw.py) - mirror of the Triton seeded_draw frontier (R30/R34).
 
-Every quantity is read from topology.flow.speech / pkg.defaults — no
+Every quantity is read from topology.flow.speech / pkg.defaults - no
 model names, no literals (ZERO FALLBACK on missing contract keys).
 """
 import time
@@ -47,7 +47,7 @@ class SpeechLeg(FlowLeg):
     @staticmethod
     def _mrope_positions(seq_len: int, device) -> torch.Tensor:
         # Text-style positions on all three M-RoPE planes (the talker
-        # consumes projected hiddens — no spatial grid exists for TTS).
+        # consumes projected hiddens - no spatial grid exists for TTS).
         base = torch.arange(seq_len, dtype=torch.long, device=device)
         return base.view(1, 1, -1).expand(3, 1, -1).contiguous()
 
@@ -63,15 +63,15 @@ class SpeechLeg(FlowLeg):
         req_speaker = str(self.resolved.get("global.speaker") or default_speaker).lower()
         speaker_map = {k.lower(): v for k, v in speakers.items()}
         if req_speaker not in speaker_map:
-            raise RuntimeError(f"ZERO FALLBACK: unknown speaker '{req_speaker}' — declared speakers: {sorted(speakers)}.")
+            raise RuntimeError(f"ZERO FALLBACK: unknown speaker '{req_speaker}' \u2014 declared speakers: {sorted(speakers)}.")
         # Registry-driven seed (generation.seed → defaults.json at build);
-        # CLI `--set global.seed` overrides per request. `is None` checks —
+        # CLI `--set global.seed` overrides per request. `is None` checks -
         # seed 0 is a legitimate value, never a missing one.
         seed_v = self.resolved.get("global.seed")
         if seed_v is None:
             seed_v = self.ctx.pkg.defaults.get("seed")
         if seed_v is None:
-            raise RuntimeError("ZERO FALLBACK: no RNG seed — the build must emit generation.seed into defaults.json (registry-driven); re-import a current build or pass --set global.seed.")
+            raise RuntimeError("ZERO FALLBACK: no RNG seed \u2014 the build must emit generation.seed into defaults.json (registry-driven); re-import a current build or pass --set global.seed.")
         max_frames = int(self.resolved.get("global.max_audio_frames") or require(talker_s, "max_new_tokens", "talker sampling contract"))
         tts_ids = [int(require(sp, k, "tts specials")) for k in ("tts_bos_token_id", "tts_eos_token_id", "tts_pad_token_id")]
         chatml_ids = tuple(int(require(sp, k, "chatml")) for k in ("im_start_token_id", "system_token_id", "user_token_id", "assistant_token_id"))
@@ -80,7 +80,7 @@ class SpeechLeg(FlowLeg):
             "backbone", "codec_head", "predictor", "predictor_embedding", "vocoder",
         )}
         num_groups, codec_eos = int(require(sp, "num_code_groups", "codec groups")), int(require(sp, "codec_eos_token_id", "codec eos"))
-        # Every sampling key is _required — a silent temperature default
+        # Every sampling key is _required - a silent temperature default
         # (1.0 = unscaled multinomial) is the Ming sampling-class trap.
         t_samp = (
             float(require(talker_s, "temperature", "talker sampling")),
@@ -110,7 +110,7 @@ class SpeechLeg(FlowLeg):
         # tts specials: thinker word embeds -> text_projection (vendor).
         tts_embeds = gather_rows(thinker_embed_w, tts_ids, device=device, dtype=dtype).unsqueeze(0)  # [1, 3, 2048]
         # The thinker LM (the placement giant) is finished once its embed
-        # rows are extracted — the tap/context activations are plain
+        # rows are extracted - the tap/context activations are plain
         # tensors, independent of the weights. Release it BEFORE loading
         # the talker branch so the two never coexist in VRAM.
         if not self.ctx.persistent_mode:
@@ -159,7 +159,7 @@ class SpeechLeg(FlowLeg):
                 talker_ids.extend([tts_ids[2]] * a_txt.shape[1])
             # history assistant parts: vendor skips them
         if trailing_text_hidden is None:
-            raise RuntimeError("ZERO FALLBACK: no assistant segment found in the chatml sequence — speech needs a chat-templated prompt (global.chat_mode).")
+            raise RuntimeError("ZERO FALLBACK: no assistant segment found in the chatml sequence \u2014 speech needs a chat-templated prompt (global.chat_mode).")
         return torch.cat(talker_embeds, dim=1).to(dtype), talker_ids, trailing_text_hidden
 
     def _run_mtp_step(self, c_pred, c_pemb, last_hidden, last_id_embed, c0: int, num_groups: int, stream, p_temp, p_topk, p_topp, device, dtype):
@@ -176,8 +176,8 @@ class SpeechLeg(FlowLeg):
             # VENDOR PARITY: logits arrive in the model compute dtype;
             # the fp64 conversion below is the seeded-draw frontier
             # boundary, not a compute upcast. The triton leg mirrors
-            # this frontier by construction (same graph, same draw —
-            # P-OMNI-GEN §1). (No hardcoded fp32 — DtypeEngine doctrine.)
+            # this frontier by construction (same graph, same draw -
+            # P-OMNI-GEN §1). (No hardcoded fp32 - DtypeEngine doctrine.)
             zg = pred_logits[:, -1, :].reshape(-1).to(torch.float64).cpu().numpy()
             cg = stream.draw(zg, temperature=p_temp, top_k=p_topk, top_p=p_topp)
             frame.append(cg)
@@ -221,7 +221,7 @@ class SpeechLeg(FlowLeg):
             if gen_step % 25 == 0:
                 log.debug(f"   [speech] {gen_step} codec frames ({stream.draws} draws)")
         if not frames:
-            raise RuntimeError("ZERO FALLBACK: talker produced zero codec frames (eos at step 0) — inspect the prefill construction.")
+            raise RuntimeError("ZERO FALLBACK: talker produced zero codec frames (eos at step 0) \u2014 inspect the prefill construction.")
         log.debug(f"   [speech] talker done: {len(frames)} frames, {stream.draws} draws")
         return frames
 

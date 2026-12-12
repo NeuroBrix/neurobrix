@@ -2,7 +2,7 @@
 
 The Mac, 2026-11-08 19:23: `neurobrix autotune certify --reprove-generator` for the macOS 14 Metal wheel identity
 (content-3a38a05dfda2da61) REPLACED each entry's one proof, so the published macOS 15 build (content-0c61dc742284af40)
-lost every key it was served — addmv_kernel 54 keys, 54 proofs replaced — although the two builds compile
+lost every key it was served - addmv_kernel 54 keys, 54 proofs replaced - although the two builds compile
 byte-identical kernels (.ttir/.ttgir/.msl/.metallib identical on 235-236 kernels x 4 builds). The schema now: a
 certification (an entry's primary or a class variant) keeps its `proof` and carries the proofs of the SAME
 configuration under other generators in `also_proven`; a generator under which the stored configuration failed and a

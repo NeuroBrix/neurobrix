@@ -2,15 +2,15 @@
 the one table): stated in the file, READ from the machine's driver at first launch (the library's reader answers that
 fact on the platform: torch on the PyTorch branch, the library on the Triton branch), MEASURED ONCE by a first-launch
 probe of the platform (hardware_facts.MEASURED_ONCE: the compiled op and conv3d workspaces on CUDA, ROCm and XPU), or
-a POLICY (config/vendors/policies.yml) — where the key resolves on the branch's twin (`_torch_source_of`: the tables
+a POLICY (config/vendors/policies.yml) - where the key resolves on the branch's twin (`_torch_source_of`: the tables
 of pytorch/prism/hardware_facts, for a compiled row; `_triton_source_of`: those of triton/prism/hardware_facts and the
 library's own resolution, for a Triton row; both for a row of both branches).
 
 A key a reader refuses by name when absent (ZERO FALLBACK), or reads on an announced uncertified path, is a card the
 engine does not serve as it should: an RTX 40 card on --triton drained its dead-tensor queue at every op, an RTX 20 card
 on --compiled priced a 3-D convolution with no workspace (GitHub issue 34), because their vendor files stated neither.
-This test loads every vendor file — the engine's half (config/vendors/<vendor>/<name>.yml) merged with the library's
-(nbxtensor backend/devices/<vendor>/<name>.yml), every vendor, every device either half describes — and asks each for
+This test loads every vendor file - the engine's half (config/vendors/<vendor>/<name>.yml) merged with the library's
+(nbxtensor backend/devices/<vendor>/<name>.yml), every vendor, every device either half describes - and asks each for
 what the contract says its platform owes. A second test holds the table to the code: every reader it names still reads
 its key, so a key renamed or a reader moved leaves the table red, never silently stale.
 

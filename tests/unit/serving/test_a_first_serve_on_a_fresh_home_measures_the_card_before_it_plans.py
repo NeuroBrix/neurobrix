@@ -6,8 +6,8 @@ first-launch measurements (`autodetect.ensure_measured_facts`, which completes `
 refused: "ProfileFactMissing: ZERO FALLBACK: the hardware profile declares no runtime_context_mb (nor
 runtime_total_mb) for cuda:0", with --compiled and with --triton.
 
-What this stands on: `InferenceEngine.load` — what the serve daemon runs in its own process once
-`ServingDaemon._resolve_hardware` has generated the default profile — on an empty profile folder holding one freshly
+What this stands on: `InferenceEngine.load` - what the serve daemon runs in its own process once
+`ServingDaemon._resolve_hardware` has generated the default profile - on an empty profile folder holding one freshly
 generated profile whose card states every first-launch fact except the two runtime figures (so no GEMM or copy probe
 runs here). The one stub of the device is `facts_probe.card_facts_in_a_child`, the child process that reads
 `autodetect.runtime_card_facts(index)` on the real card: it answers the Dell's reading (16151 MB, 306 MB). The model

@@ -1,7 +1,7 @@
-"""Every matrix row records the cell's measured host peak — the proof a host estimate is judged by.
+"""Every matrix row records the cell's measured host peak - the proof a host estimate is judged by.
 
 2026-09-27 14:20 (the supervisor's reading): three cards at 0 % while the ledger held card 0 behind
-188 GB of reservations — 1.7x of each model's weights — and the four running cells used 10.3, 1.1, 0.7
+188 GB of reservations - 1.7x of each model's weights - and the four running cells used 10.3, 1.1, 0.7
 and 0.5 GB of RSS. The owner's rule (14:27): the reservation is the host footprint of the plan the
 engine chose, never a per-model table; the measured peak is its proof. Before this branch no row
 carries a peak: these fail.

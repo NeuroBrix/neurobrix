@@ -13,7 +13,7 @@ Source of truth, in this order:
 One instance = one (op type, input shapes, input dtypes, non-tensor arguments, kwargs); the models and op uids that
 run it are listed with it. A component whose symbols the request does not bind (a value-derived extent the census
 reaches through its extent sites: a decode step, a codec frame count) is not instanced and is counted by name in the
-output's `skipped` record — never benchmarked at an invented shape.
+output's `skipped` record - never benchmarked at an invented shape.
 
     python benchmarks/nbxtensor_vs_torch/instances.py --census apple/apple_m4_pro/18g --hardware <profile id> \\
         --out <campaign>/instances.jsonl [--models A,B]
@@ -76,7 +76,7 @@ def census_rows(census: str) -> list:
 
 
 def census_ops(census: str) -> dict:
-    """{model: {op uid}} the census table records a Triton kernel for — under each container's name of today (a row
+    """{model: {op uid}} the census table records a Triton kernel for - under each container's name of today (a row
     written before a rename keeps its former name: read through tools/container_renames.current_name)."""
     sys.path.insert(0, str(REPO / "tools"))
     from container_renames import current_name
@@ -90,7 +90,7 @@ def census_ops(census: str) -> dict:
 
 
 def plan_dtypes(model: str, request: list, hardware: str) -> dict:
-    """{component: compute dtype} of the plan the engine makes for the request on `hardware`, at its whole card —
+    """{component: compute dtype} of the plan the engine makes for the request on `hardware`, at its whole card -
     `derived_census.plan_record` (`neurobrix run --explain-plan --json`, the census shadow), the census's own source:
     the DtypeEngine's decision on that profile, never the dtype the container stores (bf16 weights compute in fp16 on a
     V100, which has no bf16; the stored dtype formed bf16 keys the engine never launches there, refused
@@ -101,7 +101,7 @@ def plan_dtypes(model: str, request: list, hardware: str) -> dict:
     return {c["name"]: str(c["dtype"]).replace("torch.", "") for c in plan["components"]}
 
 
-#: {(model, hardware): the plan record `plan_dtypes` read} — the same plan gives the extents and cuts the engine runs
+#: {(model, hardware): the plan record `plan_dtypes` read} - the same plan gives the extents and cuts the engine runs
 #: each component at (`instances_of`), read once.
 _PLANS: dict = {}
 
@@ -121,7 +121,7 @@ def _metadata(CL, name: str) -> bool:
 
 
 def input_chain(rg: dict, producers: dict, tid: str, CL):
-    """(root tensor id, [metadata ops from the root to `tid`]) — the views the graph forms on the way to an op's
+    """(root tensor id, [metadata ops from the root to `tid`]) - the views the graph forms on the way to an op's
     input. Followed while the producer is a metadata op of ONE tensor input; a `contiguous`/`clone` ends it."""
     steps, cur = [], tid
     while cur in producers:
@@ -138,7 +138,7 @@ def input_chain(rg: dict, producers: dict, tid: str, CL):
 
 def _component_bindings(model: str, hardware: str):
     """[(component, graph, {symbol id: value}, compute dtype)] at the model's gate request, or a skip reason per
-    component — the census's own binding rule for every flow it binds from the request, each component at the
+    component - the census's own binding rule for every flow it binds from the request, each component at the
     compute dtype the engine's plan gives it on `hardware` (`plan_dtypes`)."""
     import derived_census as DC
     import container_request as TR
@@ -337,7 +337,7 @@ def main(argv=None) -> int:
             found, sk = instances_of(model, wanted.get(model, set()), has_native_bf16(), a.hardware)
         except Exception as e:
             skipped[model] = f"refused: {type(e).__name__}: {e}"
-            print(f"[instances] {model}: refused — {e}", flush=True)
+            print(f"[instances] {model}: refused \u2014 {e}", flush=True)
             continue
         for k, inst in found.items():
             merged.setdefault(k, {**inst, "sites": []})["sites"].extend(inst["sites"])

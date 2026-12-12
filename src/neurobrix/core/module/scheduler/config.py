@@ -36,8 +36,8 @@ class SchedulerConfig:
 
     # Multistep-solver-only required keys. solver_type / solver_order /
     # lower_order_final parameterise the multistep predictor-corrector solvers
-    # (DPM-Solver(++), UniPC, DEIS). Single-step schedulers — Euler,
-    # EulerAncestral, DDIM, DDPM, PNDM, Heun, LMS, FlowMatchEuler — legitimately
+    # (DPM-Solver(++), UniPC, DEIS). Single-step schedulers - Euler,
+    # EulerAncestral, DDIM, DDPM, PNDM, Heun, LMS, FlowMatchEuler - legitimately
     # omit them (their diffusers config never carries these keys), so requiring
     # them globally wrongly rejected e.g. Allegro's EulerAncestralDiscrete-
     # Scheduler. Required only when the scheduler is a multistep solver.
@@ -103,7 +103,7 @@ class SchedulerConfig:
             if not k.startswith("_")  # Remove _class_name, _diffusers_version, etc.
         }
 
-        # 2. Check required keys — CORE for every scheduler, plus the multistep
+        # 2. Check required keys - CORE for every scheduler, plus the multistep
         #    solver keys only when the scheduler is a multistep solver (DPM/UniPC/
         #    DEIS). Single-step schedulers (Euler/DDIM/Flow/...) never carry them.
         required = set(cls.REQUIRED_KEYS)
@@ -150,7 +150,7 @@ class SchedulerConfig:
 class DDIMSchedulerConfig:
     """Config validation for DDIM schedulers.
 
-    DDIM only needs core diffusion parameters — NOT DPM++-specific keys
+    DDIM only needs core diffusion parameters - NOT DPM++-specific keys
     like algorithm_type, solver_type, solver_order which are meaningless
     for basic denoising diffusion.
     """
@@ -163,9 +163,9 @@ class DDIMSchedulerConfig:
 
     # Safe defaults: paper constants or values unused by cosine schedule
     OPTIONAL_SAFE_DEFAULTS: Dict[str, Any] = {
-        # Timestep spacing — "leading" is the standard DDPM/DDIM default
+        # Timestep spacing - "leading" is the standard DDPM/DDIM default
         "timestep_spacing": "leading",
-        # Beta bounds — DDPM paper defaults, ignored by cosine schedule
+        # Beta bounds - DDPM paper defaults, ignored by cosine schedule
         "beta_start": 0.0001,
         "beta_end": 0.02,
         # Feature toggles (False = disabled)
@@ -176,7 +176,7 @@ class DDIMSchedulerConfig:
         "clip_sample": True,
         "clip_sample_range": 1.0,
         "eta": 0.0,
-        # CogVideoX DDIM variant — init-time alphas_cumprod transforms,
+        # CogVideoX DDIM variant - init-time alphas_cumprod transforms,
         # config-driven and inert when absent/None (plain DDIM unchanged):
         # snr_shift_scale shifts the SNR curve (CogVideoX trains at 3.0);
         # rescale_betas_zero_snr applies the zero-terminal-SNR rescale

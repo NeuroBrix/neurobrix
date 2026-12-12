@@ -4,11 +4,11 @@ The kernel-level proof (test_the_moe_table_reads_through_a_pinned_scope) pinned
 and captured by hand. This test asserts the engine now does the same thing
 itself: `build_ptr_tables` on Metal must produce tables a shader can read
 (device capture under a pin whose lifetime is the table's), and
-`_nbx_moe_wrappers.invoke_fused_moe` — the exact launch the model path takes — must match the
+`_nbx_moe_wrappers.invoke_fused_moe` - the exact launch the model path takes - must match the
 fp64 oracle through them. Same granite geometry, same instrument.
 
 Red before the metal branch existed: the data_ptr tables read as silent zeros
-(measured, demo_moe_table_pinned.py). Green by construction now — and the pin
+(measured, demo_moe_table_pinned.py). Green by construction now - and the pin
 assertions keep it honest: a table whose pin died is an accident, not a pass.
 """
 from __future__ import annotations
@@ -110,7 +110,7 @@ def test_the_engine_table_matches_fp64_through_the_wrapper():
     live = int((np.abs(got) > 0).sum())
     assert live == TOP_K * N, (
         f"only {live}/{TOP_K * N} outputs nonzero: the ENGINE's table did not "
-        f"resolve — the silent-zeros defect through build_ptr_tables")
+        f"resolve \u2014 the silent-zeros defect through build_ptr_tables")
     rel = np.abs(got - oracle) / np.maximum(np.abs(oracle), 1e-3)
     assert float(rel.max()) < 5e-2, (
         f"engine table diverges from fp64 oracle: max rel {rel.max():.3e}")
@@ -125,7 +125,7 @@ def test_the_capability_answers_from_the_selected_driver():
     from nbxtensor.backend.metal_backend import selected_metal_backend
     assert selected_metal_backend() == "triton_ext"
     assert backend_loads_pointers_from_memory() is True, (
-        "on triton_ext the capability must now say True — the refusal in "
+        "on triton_ext the capability must now say True \u2014 the refusal in "
         "execute_moe_fused lifts through this door and no other")
 
 
@@ -171,7 +171,7 @@ def test_the_pinned_authority_reads_across_command_buffers():
 
 
 def test_the_resolver_slices_stacked_experts_by_the_built_law():
-    """gate = rows 0:F of W_in[e], up = rows F:2F, down = W_out[e] — the
+    """gate = rows 0:F of W_in[e], up = rows F:2F, down = W_out[e] - the
     exact halves the built granite block splits at (aten.split at F on
     the mm output's last dim)."""
     from neurobrix.core.runtime.graph.moe_fusion import expert_weight_lists

@@ -10,7 +10,7 @@ the rebuilt graph, `aten.expand::9`'s CHANNEL slot is
 
     ((((2 + (s1 - 13)) - 4) // 2 - 1) // 2 + 1) * 384
 
-— a temporal downsampling chain multiplied into a channel count. Evaluate it:
+- a temporal downsampling chain multiplied into a channel count. Evaluate it:
 
     s1 = 17  ->  1   (the build saw 1 * 384 = 384 and agreed with itself)
     s1 = 81  ->  17  (the runtime computed 17 * 384 = 6528 and refused)
@@ -25,14 +25,14 @@ WHAT IT ANSWERS
 Given a graph built at ANY stimulus, the recorded expressions are functions of
 the symbols. So evaluate them:
 
-  * a dim that DEPENDS on the symbol and lands in {0,1,2} is REACHABLE — a larger
+  * a dim that DEPENDS on the symbol and lands in {0,1,2} is REACHABLE - a larger
     stimulus moves it out, and this tool returns the smallest one that does;
-  * a dim that lands in {0,1,2} and reads NO symbol at all is a PLATEAU —
+  * a dim that lands in {0,1,2} and reads NO symbol at all is a PLATEAU -
     structurally constant, no stimulus of any axis reaches it, and it needs the
     other gesture (asserting the rule, or distinguishing the two foldings at the
     source);
   * a dim that reads a DIFFERENT symbol is that symbol's business, not this
-    one's. Counting it as a plateau inflates the figure with the batch axis —
+    one's. Counting it as a plateau inflates the figure with the batch axis -
     2256 of them on the first run of this tool, which is the same over-count the
     input census was corrected for hours earlier.
 
@@ -66,7 +66,7 @@ ZONE = (0, 1, 2)
 
 #: The complete grammar of a recorded dim, measured over the local catalogue on
 #: 2026-09-12: `symbol` leaves and binary nodes of exactly these four types.
-#: Anything else must RAISE — an evaluator that skips what it does not recognise
+#: Anything else must RAISE - an evaluator that skips what it does not recognise
 #: reports a clean stimulus for a graph it did not read.
 BINARY = {
     "mul": lambda a, b: a * b,
@@ -77,7 +77,7 @@ BINARY = {
 
 #: Axes whose small values are a deliberate, documented project decision rather
 #: than a blind spot anyone can act on. Excluded by NAME from the declared symbol
-#: table — never by position. (A batch symbol is never a literal 1; 2 is CFG.)
+#: table - never by position. (A batch symbol is never a literal 1; 2 is CFG.)
 DELIBERATE = {"batch"}
 
 
@@ -135,7 +135,7 @@ def variable_dims(graph: dict):
     """Every (tensor id, dim index, node) that is an EXPRESSION, not a literal.
 
     Parameters are skipped: a weight extent is a constant by construction, and a
-    literal dim that is wrong is a FROZEN dim — a different defect with a
+    literal dim that is wrong is a FROZEN dim - a different defect with a
     different gate.
     """
     for tid, meta in (graph.get("tensors") or {}).items():
@@ -233,7 +233,7 @@ def main() -> int:
         try:
             graph = json.loads(path.read_text())
         except (OSError, ValueError) as exc:
-            print(f"  {key}: UNREADABLE — {exc}", file=sys.stderr)
+            print(f"  {key}: UNREADABLE \u2014 {exc}", file=sys.stderr)
             continue
         for row in _rows(graph, args.symbol):
             row["component"] = key
@@ -248,7 +248,7 @@ def main() -> int:
         return 0
 
     need = [r for r in out if not r["trace_value_is_clear"] or r["plateau_dims"]]
-    print(f"Stimulus from depth — {len(paths)} graph(s), {len(out)} symbol(s)\n")
+    print(f"Stimulus from depth \u2014 {len(paths)} graph(s), {len(out)} symbol(s)\n")
     for r in sorted(need, key=lambda r: -r["plateau_dims"])[:40]:
         rec = r["recommended"]
         verdict = ("clear at its build value" if r["trace_value_is_clear"]
@@ -258,7 +258,7 @@ def main() -> int:
         print(f"      {verdict}   [{r['reachable_dims']} reachable dims]")
         if r["plateau_dims"]:
             print(f"      PLATEAU: {r['plateau_dims']} dim(s) in {ZONE} that read no "
-                  f"symbol at all — no stimulus of any axis reaches them")
+                  f"symbol at all \u2014 no stimulus of any axis reaches them")
             for s in r["plateau_sample"]:
                 print(f"         {s}")
     print(f"\n  symbols whose own build value sits in the zone at some depth: {moved}")

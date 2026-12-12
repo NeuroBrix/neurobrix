@@ -118,7 +118,7 @@ def test_without_an_exec_the_run_is_dropped_and_each_device_given_back_before_th
     monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])     # only the Triton engine gives devices back through the library
     """Where no exec replaces the process, the parent waits on a child: it drops the refused run (the frames of the
     refusal held its executor), gives every device back through the library, then starts the child and exits with its
-    status — and asks nothing of a device after the child started. Red if the child starts while the parent still
+    status \u2014 and asks nothing of a device after the child started. Red if the child starts while the parent still
     holds the run or a device context, or if a device is asked after."""
     import weakref
     from types import SimpleNamespace

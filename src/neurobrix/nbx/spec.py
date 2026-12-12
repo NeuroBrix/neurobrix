@@ -57,7 +57,7 @@ def _hub_name_of(container: str) -> Optional[str]:
 
 def _outdated(target: str, why: str, need: str, model_ref: str, hub_name: Optional[str]) -> RuntimeError:
     """The refusal of a container older than this engine reads: the running engine by its version, and the commands
-    that replace the container — by the hub name it was installed under, or, unknown, by its model name."""
+    that replace the container - by the hub name it was installed under, or, unknown, by its model name."""
     from neurobrix import __version__
     fix = (f"    neurobrix remove {hub_name} && neurobrix import {hub_name}" if hub_name else
            f"    neurobrix remove {model_ref}\n"

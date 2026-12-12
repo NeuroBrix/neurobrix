@@ -1,5 +1,5 @@
 """The steps the compiled sequence (pytorch/core/runtime/graph/compiled_sequence.CompiledSequence) and the Triton one
-(triton/sequence.TritonSequence) ran alike, body for body — written once. Torch-free at import: the Triton sequence
+(triton/sequence.TritonSequence) ran alike, body for body - written once. Torch-free at import: the Triton sequence
 inherits it (R33); the arguments each compiles are its own types (`_compile_arg`).
 """
 from __future__ import annotations
@@ -22,7 +22,7 @@ class SequenceSteps:
         releasable_tids} at the load hook. Here: partition ops leave
         execution_order, and every frontier tensor is stamped
         `folded_const` so slot categorization treats it as a weight
-        (its producer no longer runs — the value arrives at bind time
+        (its producer no longer runs - the value arrives at bind time
         from _execute_const_fold). Idempotent on recompile: the stamps
         and the plan survive in the shared DAG, removal is a no-op the
         second time (same contract as the pretranspose stamps).

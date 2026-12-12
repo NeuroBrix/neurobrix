@@ -1,7 +1,7 @@
 """The compiled engine's prefill chunk over a session's cached keys (`KVCacheAttentionWrapper._prefill_over_pages`).
 It repeated K and V for every query head (groups x the cached keys, about 1 GB at a V100's reach, at every layer of
 every pass); it now runs one attention per query group of a KV head, on the KV heads as stored, the chunk's rows whole
-— cutting the rows too (256 calls a layer) measured 141.9 s against 44.2 s on a 19 931-token turn (2026-11-10). Its
+- cutting the rows too (256 calls a layer) measured 141.9 s against 44.2 s on a 19 931-token turn (2026-11-10). Its
 dense [rows, keys] mask is the session chunk's priced reserve and is written in place.
 What this would do if the code were wrong: K / V copied per head again, a row reading keys after its own position, or
 a mask that lets a chunk read the page padding past the true end."""

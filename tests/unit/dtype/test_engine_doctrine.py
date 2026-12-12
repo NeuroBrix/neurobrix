@@ -1,15 +1,15 @@
-"""Ch7 P-DTYPE-ENGINE-DOCTRINE-RECONCILE — doctrine pins.
+"""Ch7 P-DTYPE-ENGINE-DOCTRINE-RECONCILE - doctrine pins.
 
 Pins the live DtypeEngine doctrine that Ch7 canonized (Resolution R1,
 see docs/audits/dtype_engine_doctrine_audit.md). The pins are
-intentionally MEMBERSHIP-only — they don't enumerate every op in
+intentionally MEMBERSHIP-only - they don't enumerate every op in
 every set; they assert the load-bearing entries are present so any
 future silent removal trips the test. Behavioral pins assert the
 two distinguishing patterns the audit identified:
 
   (i) the `_to_copy` fp32→fp16 narrowing clamp clips a >65504 source
       to ±65504 (finite max-representable) instead of letting it
-      saturate to ±Inf — the documented physics for that site.
+      saturate to ±Inf - the documented physics for that site.
  (ii) the env-gated NBX_DTYPE_CLAMP_DIAG fires exactly once per call
       site when an overflow is observed, and stays silent otherwise.
 
@@ -32,12 +32,12 @@ from neurobrix.pytorch.core.dtype.engine import (
 
 
 # ─────────────────────────────────────────────────────────────────────
-# Doctrine membership pins (live engine — audit Section 3)
+# Doctrine membership pins (live engine - audit Section 3)
 # ─────────────────────────────────────────────────────────────────────
 
 # Load-bearing FP32-precision ops. Removing any of these silently from
 # AMP_FP32_OPS would let fp16 numerical instability surface on the
-# affected ops — exactly the regression class lesson 004 documented.
+# affected ops - exactly the regression class lesson 004 documented.
 _FP32_SENTINELS: Iterable[str] = (
     "pow", "rsqrt",                                      # RMSNorm / RoPE
     "layer_norm", "native_layer_norm",
@@ -72,7 +72,7 @@ def test_amp_fp32_ops_contains_load_bearing_entries():
     missing = [op for op in _FP32_SENTINELS if op not in AMP_FP32_OPS]
     assert not missing, (
         f"AMP_FP32_OPS lost load-bearing entries: {missing}. "
-        "Audit doc Section 3 / lesson 004 — removing FP32-precision "
+        "Audit doc Section 3 / lesson 004 \u2014 removing FP32-precision "
         "protection on these ops re-exposes fp16 numerical "
         "instability (NaN, marble effect)."
     )
@@ -90,7 +90,7 @@ def test_fp16_need_fp32_subset_is_exact():
     assert _FP16_NEED_FP32 == _EXPECTED_FP16_NEED_FP32, (
         f"_FP16_NEED_FP32 doctrine drift: got {set(_FP16_NEED_FP32)}, "
         f"expected {set(_EXPECTED_FP16_NEED_FP32)}. Any change here is "
-        "a doctrine change — requires its own workstream."
+        "a doctrine change \u2014 requires its own workstream."
     )
 
 
@@ -100,7 +100,7 @@ def test_amp_promote_ops_contains_load_bearing_entries():
 
 
 def test_fp32_and_fp16_sets_are_disjoint():
-    """A given op cannot be both FP32 and FP16 class — that would be
+    """A given op cannot be both FP32 and FP16 class - that would be
     a wrapper-routing ambiguity bug (the compile_op cascade would
     take the first match and the runtime behaviour would depend on
     declaration order in the source)."""
@@ -130,7 +130,7 @@ def test_to_copy_clamps_fp32_overflow_to_fp16_range_not_inf():
         f"_to_copy fp32→fp16 narrowing produced non-finite values: {out}. "
         "Audit Section 4: the clamp at the _to_copy site exists "
         "precisely to prevent the Inf-then-NaN cascade lesson 004 "
-        "described — under a different physics from the matmul-output "
+        "described \u2014 under a different physics from the matmul-output "
         "clamp lesson 004 prohibited."
     )
     # Overflow positions clamped to fp16 max; finite positions
@@ -144,7 +144,7 @@ def test_to_copy_clamps_fp32_overflow_to_fp16_range_not_inf():
 
 def test_to_copy_passthrough_branch_clamps_via_kwargs_dtype():
     """The passthrough branch of _make_to_copy (no output_dtypes in
-    graph attrs — runtime kwargs supply dtype) must also clamp. Same
+    graph attrs - runtime kwargs supply dtype) must also clamp. Same
     invariant, different code path: engine.py:443-447."""
     eng = DtypeEngine(compute_dtype=torch.float16, graph_dtype=torch.float16)
     fn = eng.compile_op("aten::_to_copy", None, {"output_dtypes": []})
@@ -158,7 +158,7 @@ def test_to_copy_passthrough_branch_clamps_via_kwargs_dtype():
 
 def test_to_copy_no_clamp_when_target_not_fp16():
     """Non-fp16 narrowings must not clamp. bf16 has fp32 exponent
-    range — clamping there would corrupt values bf16 can legitimately
+    range - clamping there would corrupt values bf16 can legitimately
     represent above 65504 (up to ~3.4e38). Audit Section 3 hardware
     split."""
     eng = DtypeEngine(compute_dtype=torch.bfloat16,
@@ -171,7 +171,7 @@ def test_to_copy_no_clamp_when_target_not_fp16():
     # bf16 represents 1e6 exactly (or close to it); MUST NOT have been
     # clamped to 65504.
     assert out.item() > 65504.0, (
-        f"bf16 narrowing was clamped to fp16 range — bug: {out.item()}"
+        f"bf16 narrowing was clamped to fp16 range \u2014 bug: {out.item()}"
     )
 
 

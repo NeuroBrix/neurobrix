@@ -1,9 +1,9 @@
 """The KV-cache interceptor drops a mask that no longer covers the cached keys only when
-the mask's own content is the causal pattern — prefill: causal with equal query and key
+the mask's own content is the causal pattern - prefill: causal with equal query and key
 lengths; decode: every cached key. Any other mask is refused by name (layer, phase,
 shape, lengths).
 
-It used to drop ANY such mask and switch to causal attention by its shape alone — the
+It used to drop ANY such mask and switch to causal attention by its shape alone - the
 same guess removed from compiled_ops.standard_attention (a padding mask frozen at the
 build length became causal attention silently). What these tests would do if the code
 were wrong: the refusal tests would not raise (seen on injection of the old drop).

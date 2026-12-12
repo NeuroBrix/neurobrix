@@ -1,6 +1,6 @@
 """A request's consent to a slow plan counts for that request's re-plan, and for no other request. Before: a warm daemon
 started by a first `run` without `--accept-slow` got a second `run --accept-slow`; its request ran out of device memory
-and the re-plan said "consent to a slow plan (--accept-slow) lets the run descend" — the request's consent never reached
+and the re-plan said "consent to a slow plan (--accept-slow) lets the run descend" - the request's consent never reached
 the re-plan. Then the request's consent was made the daemon's grant (`grant_slow_consent`): after ONE consenting
 request, every later request of any client that ran out of device memory stepped down to a slower plan unasked.
 

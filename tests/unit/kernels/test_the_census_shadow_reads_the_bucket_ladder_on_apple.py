@@ -2,7 +2,7 @@
 
 Behind the door (`CUDA_VISIBLE_DEVICES=`) no driver answers which vendor profile applies, so
 `_bind_target` binds one from the hardware profile the census names. It did that for nvidia
-and amd only — a brand whose compute capability is not a CUDA-style number returned early —
+and amd only - a brand whose compute capability is not a CUDA-style number returned early -
 and on Apple the profile therefore resolved EMPTY, the ladder went unread, and every recorded
 key was composed in the EXACT form.
 
@@ -40,7 +40,7 @@ def _clear_profile():
 def test_without_a_bind_the_ladder_is_unread(monkeypatch):
     """The state this test exists to forbid.
 
-    The driver is silenced the way the shadow silences it — `arch_smem_budget` is what
+    The driver is silenced the way the shadow silences it - `arch_smem_budget` is what
     `active_vendor_profile` calls to resolve, and behind the door it answers nothing. This
     models that rather than depending on a machine with no device.
     """
@@ -70,7 +70,7 @@ def test_a_device_with_no_model_is_refused():
 def test_a_device_no_vendor_profile_matches_is_refused():
     """A name nothing covers is refused rather than censused under no profile.
 
-    Note what this does NOT test: an unknown APPLE variant is not unmatched — it falls back
+    Note what this does NOT test: an unknown APPLE variant is not unmatched - it falls back
     to `apple_silicon` by declared prefix, on purpose ("correctly, not optimally"). That
     profile declares no ladder, so such a machine censuses EXACT keys, which is the honest
     answer for a chip whose ladder nobody has measured.

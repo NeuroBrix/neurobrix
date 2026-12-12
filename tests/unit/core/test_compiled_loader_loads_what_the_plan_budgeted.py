@@ -5,8 +5,8 @@ the flow reads, not every weight in the shard.
 DeepSeek lesson of 2026-09-09: 11.8 GB of unrouted MoE experts out of 30.6),
 and the solver's comment said "the engine skips those". The TRITON loader did;
 the compiled loader read every key of every shard. Four native cells of the
-suite — Qwen3-Omni, Qwen3-VL, Qwen3-Coder (30B MoE) and DeepSeek-Coder-V2-Lite
-— were planned single_gpu on one 32 GB card at 5-19 GB and died loading 30-57 GB
+suite - Qwen3-Omni, Qwen3-VL, Qwen3-Coder (30B MoE) and DeepSeek-Coder-V2-Lite
+- were planned single_gpu on one 32 GB card at 5-19 GB and died loading 30-57 GB
 onto it, on a quiet rig, from a frozen tree. A plan is budgeted under the
 memory model it is executed under; here the two engines had two. Register 53.
 

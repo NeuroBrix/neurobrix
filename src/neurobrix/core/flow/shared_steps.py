@@ -1,4 +1,4 @@
-"""Flow steps the compiled and the Triton handlers ran alike, body for body — written once (Hocine Benkelaya 2026-10-29 22:39).
+"""Flow steps the compiled and the Triton handlers ran alike, body for body - written once (Hocine Benkelaya 2026-10-29 22:39).
 
 One mixin per flow (VLM, audio, RNN-T, static graph), inherited by both of its handlers. Torch-free at import (the
 Triton branch inherits them: R33); the tensors they touch are each branch's own.
@@ -24,7 +24,7 @@ class VLMSteps:
         rank = len((decl or {}).get("shape") or [])
         if rank not in (2, 3):
             raise RuntimeError(
-                "ZERO FALLBACK: the vlm flow feeds the language model its positions as the graph declares them — "
+                "ZERO FALLBACK: the vlm flow feeds the language model its positions as the graph declares them \u2014 "
                 "rank 2 [B, S] or rank 3 [3, B, S]; this LM graph declares "
                 + ("no input::position_ids" if decl is None else f"position_ids of rank {rank}") + ".")
         return rank
@@ -77,7 +77,7 @@ class VLMSteps:
             if ("embed_tokens" in key or "token_embed" in key
                     or key == "embed.weight"):
                 return executor._weights[key]
-        # Second pass (R30 mirror) — the NeuroTax substring rule
+        # Second pass (R30 mirror) - the NeuroTax substring rule
         # ("embed" in key) with the declared vocab_size as the
         # discriminator: a rank-2 weight whose rows equal vocab_size IS
         # the token embedding (e.g. `word_embeddings.weight`). Additive:
@@ -232,7 +232,7 @@ def effective_sampling(ctx, defaults):
     serving request lands as a `global.*` variable in the resolver, and
     the autoregressive flow's own override table reads it from there.
     A guard that inspected `defaults` alone would miss exactly the case
-    it exists to catch — whisper carries no `top_k` at all, so
+    it exists to catch - whisper carries no `top_k` at all, so
     `--top-k 20` is invisible in `defaults` and visible only here.
 
     Returns (config, explicit) where config is defaults overlaid with
@@ -251,14 +251,14 @@ def effective_sampling(ctx, defaults):
         # EXPLICIT means the value DIFFERS from the registry default,
         # not merely that the resolver holds one. The configuration
         # pipeline populates `global.*` from defaults too, so presence
-        # alone classifies every inherited field as a user request — the
+        # alone classifies every inherited field as a user request - the
         # first version did exactly that and refused MiniCPM-o for a
         # top_k=20 nobody had asked for. Re-requesting the default value
         # lands in the inherited branch, which is harmless: it is the
         # same value that was going to be ignored either way.
         # The default cascade has two rungs: the model's defaults.json and
         # the family's defaults (config/families/<family>.yml). A value
-        # equal to EITHER is inherited — the family rung populates
+        # equal to EITHER is inherited - the family rung populates
         # `global.*` for a model whose defaults carry no such key
         # (audio_llm top_k=50, 2026-09-05: every model of the family refused).
         inherited = [defaults.get(name), family_default(ctx, name)]
@@ -294,7 +294,7 @@ def require_contract(flow: str, block: Dict[str, Any], key: str, where: str):
     if val is None:
         raise RuntimeError(
             f"ZERO FALLBACK: topology.flow.{flow} is missing '{key}' "
-            f"({where}) — re-emit the {flow} contract from the registry.")
+            f"({where}) \u2014 re-emit the {flow} contract from the registry.")
     return val
 
 
@@ -305,13 +305,13 @@ def _require_default(defaults: Dict[str, Any], key: str) -> Any:
     These keys encode model semantics (guidance scale, latent scale/bias,
     scheduler shape); a silently-invented value yields plausible-but-wrong
     audio. Absent key = malformed/incomplete .nbx → crash naming the key
-    (engine audit #2 2026-07-05, P-ZERO-FALLBACK-SWEEP — the sibling
+    (engine audit #2 2026-07-05, P-ZERO-FALLBACK-SWEEP - the sibling
     encoder_decoder flow is the reference pattern).
     """
     val = defaults.get(key)
     if val is None:
         raise RuntimeError(
-            f"ZERO FALLBACK: '{key}' missing from defaults.json — "
+            f"ZERO FALLBACK: '{key}' missing from defaults.json \u2014 "
             f"next_token_diffusion refuses to invent a value; rebuild the "
             f".nbx with '{key}' in its runtime defaults."
         )
@@ -384,7 +384,7 @@ def keep_hidden_tap(rows, resolved, lm_name, was_whole) -> None:
     if tap is None:
         raise RuntimeError(
             "ZERO FALLBACK: the LM graph exposes no hidden_tap "
-            "output — rebuild the container with the speech contract (R15 "
+            "output \u2014 rebuild the container with the speech contract (R15 "
             "registry-driven tap).")
     rows.keep(tap, was_whole)
 

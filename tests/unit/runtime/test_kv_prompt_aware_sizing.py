@@ -1,4 +1,4 @@
-"""Prompt-aware KV sizing — S1 finding TINYLLAMA-KVCAP (fixed 2026-09-01).
+"""Prompt-aware KV sizing - S1 finding TINYLLAMA-KVCAP (fixed 2026-09-01).
 
 The run-mode KV budget (`max_tokens + prompt_margin`) was blind to the
 actual prompt: any prompt beyond ~`prompt_margin` tokens overflowed at
@@ -14,7 +14,7 @@ window). Pins:
      against the old addresses (the recorded-replay contract).
   2. A prompt at/beyond the window raises the loud model-limit error.
   3. Compiled: the factory raises the growth CEILING to the window
-     while the initial allocation stays at the plan size — the
+     while the initial allocation stays at the plan size - the
      wrapper's existing on-demand growth does the rest.
 """
 from __future__ import annotations
@@ -117,7 +117,7 @@ def test_compiled_factory_raises_ceiling_keeps_initial() -> None:
 # allocated the ceiling up front (10.8 GB pinned by the first request on a
 # 32 GB card, every later prefill at the memory edge); it now allocates the
 # initial size and replaces a warm layer's buffers when a longer request
-# arrives — the compiled cache's initial + growth semantics (R30).
+# arrives - the compiled cache's initial + growth semantics (R30).
 # ---------------------------------------------------------------------------
 
 def test_serve_initial_size_is_the_base_not_the_ceiling() -> None:
@@ -173,9 +173,9 @@ def test_replacement_retires_the_old_generation_replay_plans() -> None:
     """The plans dict is keyed by the FULL `replay.signature()` tuple (the
     owner contributions sit nested at sig[R._CONTRIB_AT]); a buffer replacement bumps
     the cache generation once per request and retires every plan a
-    sequence recorded under the previous generation — frozen plans AND
+    sequence recorded under the previous generation - frozen plans AND
     pending VERIFY plans (slab retired, captured graph destroyed, entry
-    gone) — while another cache's plans survive. Keys are built by the
+    gone) - while another cache's plans survive. Keys are built by the
     real `signature()` on a stub sequence, not hand-assembled."""
     from neurobrix.triton import replay as R
 

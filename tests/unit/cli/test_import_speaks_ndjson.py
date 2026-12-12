@@ -1,6 +1,6 @@
 """`neurobrix import --json` is a lifecycle a client reads: one NDJSON event
-per phase on stdout — info, license (every model, under its own), download with the real byte counts,
-downloaded, extracting, installed, done — or a terminal `error`; every human
+per phase on stdout - info, license (every model, under its own), download with the real byte counts,
+downloaded, extracting, installed, done - or a terminal `error`; every human
 line on stderr; the model visible under its name only after the extraction
 succeeded (it extracts into `<name>.installing` and renames in one motion).
 `remove --json` answers with one record of what it removed.
@@ -282,7 +282,7 @@ def test_a_person_sees_a_line_before_the_sha256_check(tmp_path, monkeypatch, cap
 
 
 # One copy per model: once the archive is verified (the hub's sha256) and installed (the entry renamed into place with
-# its manifest), the archive the import downloaded leaves the store, unless the person keeps it — `--keep` on the
+# its manifest), the archive the import downloaded leaves the store, unless the person keeps it - `--keep` on the
 # import, or the setting `keep_archive` (`neurobrix config set keep_archive true`); `--no-keep` drops it whatever the
 # setting says. A container the person gave (`--container`) is theirs and never deleted, wherever it lies.
 

@@ -17,7 +17,7 @@ def _dag():
         "aten.mm::5": {"op_type": "aten::mm", "input_tensor_ids": ["input::encoder_hidden_states", "wv2"], "output_tensor_ids": ["v2"]},
         "aten._scaled_dot_product_efficient_attention::1": {"op_type": "aten::_scaled_dot_product_efficient_attention", "input_tensor_ids": ["q2", "k2", "v2"], "output_tensor_ids": ["a1"], "input_shapes": [[1, 20, 7, 64], [1, 20, 1500, 64], [1, 20, 1500, 64]]},
         "aten.add::1": {"op_type": "aten::add", "input_tensor_ids": ["h1", "a1"], "output_tensor_ids": ["h2"]},
-        # a second self-attention AFTER the cross-attention: its K/V derive from tokens AND encoder — still self
+        # a second self-attention AFTER the cross-attention: its K/V derive from tokens AND encoder - still self
         "aten.mm::6": {"op_type": "aten::mm", "input_tensor_ids": ["h2", "wk3"], "output_tensor_ids": ["k3"]},
         "aten.mm::7": {"op_type": "aten::mm", "input_tensor_ids": ["h2", "wv3"], "output_tensor_ids": ["v3"]},
         "aten._scaled_dot_product_efficient_attention::2": {"op_type": "aten::_scaled_dot_product_efficient_attention", "input_tensor_ids": ["q2", "k3", "v3"], "output_tensor_ids": ["a2"], "input_shapes": [[1, 20, 7, 64], [1, 20, 7, 64], [1, 20, 7, 64]]},

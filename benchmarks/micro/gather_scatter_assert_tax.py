@@ -28,7 +28,7 @@ sys.path.insert(0, "src")
 
 import numpy as np
 import triton
-import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services
+import neurobrix  # noqa: F401 - the engine provides nbxtensor's host services
 from nbxtensor.tensor import NBXTensor
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.ops import wrappers as W

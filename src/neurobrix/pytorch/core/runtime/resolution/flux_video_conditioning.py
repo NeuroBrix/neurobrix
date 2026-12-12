@@ -6,12 +6,12 @@ pipeline prepares, OUTSIDE the built graph:
   * FLUX 3-axis positional  img_ids [B, num_tokens, 3] over the (T, H/p, W/p) grid
   * text positional ids     txt_ids [B, txt_seq, 3]  (all zeros)
   * a channel-concat cond   cond   [B, num_tokens, (C+1)*p^2]
-For pure T2V the cond is all-zeros (mask + masked-reference are both empty — the
+For pure T2V the cond is all-zeros (mask + masked-reference are both empty - the
 vendor `prepare_inference_condition` t2v branch leaves them zero). These tensors
 are not produced by any built component, so NeuroBrix synthesizes them at runtime.
 
 DATA-DRIVEN + gated: only fires for a loop denoiser that declares an ``img_ids``
-input (FLUX-family only — CogVideoX / Wan / Mochi do not). Inert for every other
+input (FLUX-family only - CogVideoX / Wan / Mochi do not). Inert for every other
 model. Mirror: ``triton/flux_video_conditioning.py`` (NBXTensor, R33-pure).
 """
 
@@ -64,10 +64,10 @@ def prepare(ctx: Any, packed_state: torch.Tensor, packing_info: dict) -> None:
     ids[..., 2] = torch.arange(lw, device=device, dtype=torch.float32)[None, None, :]
     img_ids = ids.reshape(1, t * lh * lw, 3).repeat(b, 1, 1).to(dtype)
 
-    # txt_ids: zeros [B, txt_seq, 3] — txt_seq from the T5 embedding.
+    # txt_ids: zeros [B, txt_seq, 3] - txt_seq from the T5 embedding.
     txt_ids = torch.zeros(*shp["txt_ids"], device=device, dtype=dtype)
 
-    # cond: zeros [B, num_tokens, (C+1)*p^2] — T2V mask + masked-ref both empty.
+    # cond: zeros [B, num_tokens, (C+1)*p^2] - T2V mask + masked-ref both empty.
     cond = torch.zeros(*shp["cond"], device=device, dtype=dtype)
 
     vr = ctx.variable_resolver

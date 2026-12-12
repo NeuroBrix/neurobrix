@@ -1,8 +1,8 @@
 """A seam that carries only bytes is not a seam.
 
 `build_segment_graph` aliases each tensor crossing a segment boundary to `input::<tid>` and
-rewrites the ops to read the alias. It rewrote two places — `input_tensor_ids` and
-`attributes["args"]` — and dropped everything else the next segment needs to make sense of
+rewrites the ops to read the alias. It rewrote two places - `input_tensor_ids` and
+`attributes["args"]` - and dropped everything else the next segment needs to make sense of
 what it received. Three defects, each hidden behind the one before it, measured 2026-09-22 on
 DeepSeek-Coder-V2-Lite-Instruct (16 GB V100, `NBX_FORCE_STRATEGY=layer_streaming`,
 `--max-tokens 8`) by fixing them one at a time and re-running:
@@ -16,7 +16,7 @@ DeepSeek-Coder-V2-Lite-Instruct (16 GB V100, `NBX_FORCE_STRATEGY=layer_streaming
        RuntimeError: MoE fused: hidden_states is None (slot N).
        Killed by liveness analysis before fused op.
 
-   The message names the wrong cause — nothing killed it, it was never bound. All four class-1
+   The message names the wrong cause - nothing killed it, it was never bound. All four class-1
    MoE models failed here, and it was recorded as a `hidden_states-None` column for a whole
    day before anyone read the seam.
 
@@ -31,16 +31,16 @@ DeepSeek-Coder-V2-Lite-Instruct (16 GB V100, `NBX_FORCE_STRATEGY=layer_streaming
    after it. Principle 1 is not suspended at a seam.
 
 3. **A symbol's SOURCE still named an input the segment does not have.** Carrying the
-   symbolic shape is not enough — the binding must point at a tensor this segment receives.
+   symbolic shape is not enough - the binding must point at a tensor this segment receives.
    The first repair RE-SOURCED the symbol to a seam dim with the same id; it could not serve a
    build with two ids for one extent (PixArt's T5: `s1` from attention_mask, `s3` from
-   input_ids; the hidden states carry `s3`, a later piece uses `s1` — the Mac's render died
+   input_ids; the hidden states carry `s3`, a later piece uses `s1` - the Mac's render died
    there, 8e786e70). Now the segment CARRIES the component input the symbol binds from: the
    source is unchanged, the input is declared, the strategy hands it in. The executed binding
    is gated at three sizes in `test_every_streamed_piece_binds_every_symbol_it_uses.py`.
 
 After all three, the same command ran all three segments. The cells below assert the
-invariants — no op name, no attribute name, no symbol id in an assertion — because a fused op
+invariants - no op name, no attribute name, no symbol id in an assertion - because a fused op
 written next year is covered by the invariant and not by a list.
 """
 from __future__ import annotations
@@ -55,7 +55,7 @@ def _graph():
     input in an ATTRIBUTE, the way `custom::moe_fused` does, not only positionally."""
     return {
         "tensors": {
-            # A component input is named `input::<name>` — the engine's convention, and the one
+            # A component input is named `input::<name>` - the engine's convention, and the one
             # a symbol's source (`input::input_ids::dim_0`) names.
             "input::input_ids": {"tensor_id": "input::input_ids", "is_input": True, "shape": [1, 23],
                           "dtype": "int64",
@@ -95,14 +95,14 @@ def _graph():
 
 @pytest.fixture()
 def seg1():
-    """The SECOND segment — the one that receives `h` across the seam."""
+    """The SECOND segment - the one that receives `h` across the seam."""
     return build_segment_graph(_graph(), Segment(index=1, first_op="b", last_op="b",
                                                  op_count=1, weight_bytes=0))
 
 
 def _alias(seg):
     a = [t for t in seg["input_tensor_ids"] if t.startswith("input::")]
-    assert a, "the segment received nothing across the seam — the fixture is vacuous"
+    assert a, "the segment received nothing across the seam \u2014 the fixture is vacuous"
     return a[0]
 
 
@@ -114,7 +114,7 @@ def test_an_id_in_a_SCALAR_attribute_is_aliased(seg1):
 
 
 def test_an_id_in_a_LIST_attribute_is_aliased(seg1):
-    """`gate_group`, `topk_*_tid` — a fused op carries lists of ids too."""
+    """`gate_group`, `topk_*_tid` - a fused op carries lists of ids too."""
     assert seg1["ops"]["b"]["attributes"]["gate_group"] == [_alias(seg1)]
 
 
@@ -152,7 +152,7 @@ def test_the_seam_tensor_keeps_its_symbolic_shape(seg1):
 
 def test_a_symbol_binds_where_the_whole_component_binds_it(seg1):
     """`input_ids` is read by segment 0 and by nothing after it: the segment CARRIES it, and the
-    symbol keeps its original source — the same tensor the whole component binds from."""
+    symbol keeps its original source - the same tensor the whole component binds from."""
     for sid in ("s0", "s1"):
         assert seg1["symbolic_context"]["symbols"][sid]["source"].startswith("input::input_ids::dim_")
     assert "input::input_ids" in seg1["input_tensor_ids"]
@@ -186,8 +186,8 @@ def _with_s9(source):
 
 
 def test_a_symbol_whose_source_is_not_a_component_input_is_not_carried_and_stays_unbound():
-    """Nothing is invented. A dim that genuinely does not cross must refuse at binding — the
-    engine's own resolver leaves it unbound — or the seam would paper over a coverage hole."""
+    """Nothing is invented. A dim that genuinely does not cross must refuse at binding - the
+    engine's own resolver leaves it unbound - or the seam would paper over a coverage hole."""
     from types import SimpleNamespace
     from neurobrix.triton.symbols import SymbolResolver
     seg = build_segment_graph(_with_s9("input::absent::dim_0"),
@@ -219,7 +219,7 @@ def test_a_seam_tensor_keeps_its_dtype_at_every_engines_entry(seg1):
     eng.stores_fp64 = False
     assert eng._target_dtype_for_input(_alias(seg1), seg1["tensors"]) is None
     # a component input built at the compute width IS cast to the compute dtype; one built wider enters at its
-    # width (the entry rule of 2026-10-18) — a seam alone is left as it comes
+    # width (the entry rule of 2026-10-18) - a seam alone is left as it comes
     assert eng._target_dtype_for_input("x", {"x": {"dtype": "float16"}}) == parse_dtype("bfloat16")
     assert eng._target_dtype_for_input("x", {"x": {"dtype": "float32"}}) == parse_dtype("float32")
 
@@ -228,7 +228,7 @@ def test_a_seam_tensor_keeps_its_dtype_at_every_engines_entry(seg1):
 
 def test_the_one_walk_aliases_every_form_an_argument_takes():
     """`rewire_arg` is the walk the seam builder and the triton sequence share. The builder's
-    own walk handled a single `tensor_id` and missed a `tensor_tuple` — Flex.1-alpha's joint
+    own walk handled a single `tensor_id` and missed a `tensor_tuple` - Flex.1-alpha's joint
     attention `aten.cat::19` kept its seam's raw id, and triton-sequential concatenated the
     text queries with nothing (df2588e7)."""
     from neurobrix.pytorch.prism.layer_partition import rewire_arg

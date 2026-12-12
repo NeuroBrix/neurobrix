@@ -10,14 +10,14 @@ cross-attention was over-priced at each of them: a plan that fits could be strea
 Shapes, and why they have these values:
 - 8 query heads, 2 key/value heads, head dim 64: a grouped-query self-attention, small enough to walk in no time;
 - 256 rows: the chunk's own rows (the self-attention's keys in the graph, before the cache is read);
-- 1 500 keys: the encoder's states the cross-attention reads (a 30 s audio encoder's frames) — not a page multiple,
+- 1 500 keys: the encoder's states the cross-attention reads (a 30 s audio encoder's frames) - not a page multiple,
   not the rows, not the reach, so a price at any of those is seen;
 - 4 096 keys: the session's reach (`InputConfig.prefill_keys`).
 
 What this file does if the code is wrong:
-1. the cross-attention is handed the cache's reach — red;
-2. the self-attention is not handed the cache's reach — red;
-3. the cross-attention's own key length is not the one it is priced at — red.
+1. the cross-attention is handed the cache's reach - red;
+2. the self-attention is not handed the cache's reach - red;
+3. the cross-attention's own key length is not the one it is priced at - red.
 Each cell runs on both branches' planners (R30 twins).
 
 No card. Run: python -m pytest tests/unit/prism/test_a_cross_attention_is_priced_at_its_own_keys_never_at_the_cache_s_reach.py

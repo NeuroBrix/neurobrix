@@ -1,4 +1,4 @@
-"""Triton Autoregressive Generator — zero torch dependency.
+"""Triton Autoregressive Generator - zero torch dependency.
 
 Ported from pytorch/core/module/autoregressive/generator.py.
 Drives token-by-token generation using NBXTensor + Triton samplers.
@@ -96,12 +96,12 @@ class TritonGenerator:
             (next_token_tensor, is_done)
         """
         if logits.ndim == 3:
-            # [batch, seq, vocab] → [batch, vocab] — take last position
+            # [batch, seq, vocab] → [batch, vocab] - take last position
             logits = logits.select(1, logits.shape[1] - 1)
         elif logits.ndim != 2:
             raise ValueError(f"Expected logits [batch, vocab] or [batch, seq, vocab], "
                              f"got {logits.shape}")
-        # The sampler computes in fp32 from end to end — penalties, temperature, sort, draw — as vLLM does
+        # The sampler computes in fp32 from end to end - penalties, temperature, sort, draw - as vLLM does
         # (`logits.to(torch.float32)` before any processing; the owner, 2026-10-26 19:21): the logits are read at
         # their width ONCE here, whatever the head stored (fp16 under the precision contract, bf16 on bf16
         # hardware), and never re-encoded in half. Cost: vocab x 4 bytes per step.
@@ -117,7 +117,7 @@ class TritonGenerator:
         else:
             context_ids = None
 
-        # NBX_DECODE_TOPK diagnostic — mirror of the compiled generator
+        # NBX_DECODE_TOPK diagnostic - mirror of the compiled generator
         # (numpy at the diagnostic boundary, R33-safe).
         _topk_path = os.environ.get("NBX_DECODE_TOPK")
         if _topk_path:
@@ -154,7 +154,7 @@ class TritonGenerator:
 
         # The stop seam (Studio request 3): a stop requested by the daemon's
         # control path ends the loop here, as if the length bound were reached
-        # — the flow returns the tokens produced so far. stdlib-only (R33).
+        # - the flow returns the tokens produced so far. stdlib-only (R33).
         if not self._state.is_done and decode_stop.requested(len(self._state.generated_tokens)):
             self._state.is_done = True
 

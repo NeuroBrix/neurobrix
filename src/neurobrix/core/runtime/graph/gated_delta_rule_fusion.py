@@ -5,7 +5,7 @@ Replaces the fixed-chunk-count unrolled PyTorch decomposition of
 with a single dynamic ``custom::gated_delta_rule`` op that executes for ANY
 sequence length ``L >= 1`` (prefill of arbitrary length AND decode ``L = 1``).
 
-Pure Python standard library only — zero torch/numpy/engine imports, zero
+Pure Python standard library only - zero torch/numpy/engine imports, zero
 model-specific constants (layer counts, head counts, head dims, chunk sizes,
 scale, and eps are all read directly from the graph).
 """

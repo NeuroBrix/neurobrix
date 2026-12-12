@@ -15,7 +15,7 @@ def tracked(tree: Path):
     out = subprocess.run(["git", "ls-files", "src/neurobrix"], cwd=tree, capture_output=True, text=True, check=True)
     files = [p for p in out.stdout.splitlines() if p]
     if not files:
-        raise SystemExit(f"package_files_check: no tracked file under {tree}/src/neurobrix — wrong --tree")
+        raise SystemExit(f"package_files_check: no tracked file under {tree}/src/neurobrix \u2014 wrong --tree")
     return files
 
 
@@ -41,7 +41,7 @@ def main(argv=None) -> int:
     args = a.parse_args(argv)
     for p in (args.wheel, args.sdist):
         if not p.is_file() or p.stat().st_size == 0:
-            print(f"package_files_check: {p} is missing or empty — nothing to check", file=sys.stderr)
+            print(f"package_files_check: {p} is missing or empty \u2014 nothing to check", file=sys.stderr)
             return 2
     files = tracked(args.tree)
     gone = {"wheel": missing(files, wheel_members(args.wheel)), "sdist": missing(files, sdist_members(args.sdist))}

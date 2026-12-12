@@ -1,7 +1,7 @@
 """Two zero3 components held together (`_zero3_resident_budgets`, both Prism twins): the residency granted to the first
 leaves room for the window of the one granted after it, so whichever runs, the card holds no more than its usable part.
 Before, the first took every MB beside the second's activations; the second's room fell under its own window, its
-residency was 0 and its window was kept anyway — 8 000 MB usable, 100 MB of activations each, 100 MB and 200 MB blocks:
+residency was 0 and its window was kept anyway - 8 000 MB usable, 100 MB of activations each, 100 MB and 200 MB blocks:
 7 600 + 100 + 100 + 400 = 8 200 MB while the second ran.
 
 What each test would do if the code were wrong: the second component's pass holds more than the usable part (red)."""

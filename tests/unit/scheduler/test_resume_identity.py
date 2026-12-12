@@ -3,13 +3,13 @@
 The rack has one breaker and no UPS, so a long render can be cut at any
 step. Resuming is only worth having if it is exact: a resume that produces
 a subtly different image is worse than restarting, because nothing reports
-it. Multistep solvers (UniPC, DPM++) are where this bites — they compute
+it. Multistep solvers (UniPC, DPM++) are where this bites - they compute
 the next sample from the last `solver_order` model outputs, so restoring
 the latent alone silently changes the trajectory.
 
 Each test here runs a scheduler straight through, then runs it again with a
 simulated power cut in the middle, and requires the two final samples to be
-**bit-identical**. Not close — identical. Anything less means the
+**bit-identical**. Not close - identical. Anything less means the
 checkpoint is changing the render.
 """
 
@@ -31,7 +31,7 @@ SHAPE = (1, 4, 8, 8)
 
 
 def _config(cls=None):
-    """Scheduler config. NeuroBrix validation is ZERO-FALLBACK — every value a
+    """Scheduler config. NeuroBrix validation is ZERO-FALLBACK - every value a
     scheduler needs must be present, because in production they come from the
     container rather than from defaults. So each family gets exactly its keys."""
     base = {
@@ -67,7 +67,7 @@ def _fake_model_output(step: int, sample: torch.Tensor) -> torch.Tensor:
 
 def _run(cls, cut_at: int | None = None) -> torch.Tensor:
     """Run STEPS steps; when `cut_at` is set, checkpoint there, rebuild the
-    scheduler from scratch, restore, and finish — the power-cut path."""
+    scheduler from scratch, restore, and finish - the power-cut path."""
     torch.manual_seed(0)
     sample = torch.randn(SHAPE)
     scheduler = _make(cls)
@@ -147,7 +147,7 @@ def test_a_scheduler_that_opts_out_is_refused():
 def test_ancestral_sampling_refuses_to_resume():
     """Ancestral sampling draws fresh noise every step. Resuming without the
     generator state would re-draw different noise and produce a different
-    image while reporting success — so it declines."""
+    image while reporting success - so it declines."""
     from neurobrix.pytorch.core.module.scheduler.diffusion.euler import (
         EulerAncestralDiscreteScheduler,
     )

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Certify the hub catalogue for one profile — plan first, run second.
+"""Certify the hub catalogue for one profile - plan first, run second.
 
 THE TWO PHASES, AND WHY THE EXPENSIVE ONE IS NOT THE ONE YOU EXPECT
 
@@ -8,19 +8,19 @@ census comes from the machine's replay cache. So:
 
   phase MEET     one run per model with the certified directory OFF, so the
                  launcher sweeps and records every shape key it met. ONE run,
-                 not a paired A/B with repetitions — this pass is not measuring
+                 not a paired A/B with repetitions - this pass is not measuring
                  a gain, it is collecting shapes.
   phase CERTIFY  `neurobrix autotune certify --profile <p> --only-missing` runs
                  every candidate on every shape of the census against the fp64
                  oracle and writes the entries WITH their proofs.
-  phase GATE     `neurobrix autotune check` — a file without a proof, or whose
+  phase GATE     `neurobrix autotune check` - a file without a proof, or whose
                  proof does not re-read, is refused.
   phase REPORT   regenerate the catalogue document.
 
 THE BUDGET GUARD, AND WHAT IT MAY NOT DO
 
 A cell whose KNOWN cost exceeds what remains is refused at the door with that
-cost named. A cell with NO known cost is never refused on a guess — the guard's
+cost named. A cell with NO known cost is never refused on a guess - the guard's
 job is to stop a known cost, not to invent one. That rule is why
 `Allegro` is refused (a recorded ~31 h per arm) and why an unrun 84 GB video
 model is not.
@@ -29,7 +29,7 @@ WHAT IS NOT A FAILURE
 
 A config the screen excludes is DATA. It is counted, named with its kernel, its
 shape key and its deviation, and it appears in the report. An exclusion that
-contradicts a certified entry is a finding and is reported as one — never a
+contradicts a certified entry is a finding and is reported as one - never a
 silence.
 
 MATCHING IS EXPLICIT
@@ -38,7 +38,7 @@ Hub slug to local container is case-insensitive exact, plus the alias table
 below. No fuzzy rule: a prefix match in the first version of the report tool
 attributed one model's measurement to a variant that had never been run. Where
 two local containers could answer to one hub slug, the entry is AMBIGUOUS and is
-reported as needing a decision — never resolved by picking one.
+reported as needing a decision - never resolved by picking one.
 
 Usage:
     python tools/certify_the_catalogue.py --plan            # writes nothing, runs nothing
@@ -87,12 +87,12 @@ ALIASES = {
 
 #: Two local containers could answer to these hub slugs and NOBODY HAS DECIDED
 #: which. Resolving one by picking the likelier name would put a measurement of
-#: one artefact under the name of another — the defect this file is written
+#: one artefact under the name of another - the defect this file is written
 #: against. They are reported as ambiguous until a person says which.
 AMBIGUOUS = {
     # Both builds come from the SAME HF repo (`canopylabs/orpheus-3b-0.1-ft`)
     # and both are 15 GB on disk; they differ by whether the SNAC decoder is
-    # embedded in the container — the R34 question, a product decision rather
+    # embedded in the container - the R34 question, a product decision rather
     # than a lookup. Which one the hub publishes as `Orpheus-3B` is not
     # readable from here, and picking the likelier name would file a
     # measurement of one artefact under the name of another.
@@ -122,7 +122,7 @@ def _hub_rows(snapshot: Path) -> list[dict]:
 
 
 def _local(slug: str) -> tuple[str | None, str]:
-    """(container directory, why) — never a guess."""
+    """(container directory, why) - never a guess."""
     low = slug.lower()
     if low in AMBIGUOUS:
         return None, "AMBIGUOUS: " + " or ".join(AMBIGUOUS[low][:2])
@@ -140,13 +140,13 @@ def _known_costs(campaigns: Path) -> dict:
 
     Priced at `arms=1`, because MEET runs each model ONCE. The recorded cells it
     reads are paired A/B campaigns, and their default price is the SUM of both
-    arms — charging that to a one-run phase over-counts every model with a record
+    arms - charging that to a one-run phase over-counts every model with a record
     by about a factor of two, and the budget then refuses models it could afford.
 
     TWO numbers per model, because two guards ask two questions:
 
-      known_s   the WIDEST arm — what to RESERVE against the remaining budget.
-      floor_s   the NARROWEST — what the doom test reads, since a model that has
+      known_s   the WIDEST arm - what to RESERVE against the remaining budget.
+      floor_s   the NARROWEST - what the doom test reads, since a model that has
                 already finished once under the clock is not doomed by it.
 
     Reading the widest for both would refuse `Qwen3-VL-30B` against a 2700 s
@@ -173,7 +173,7 @@ def _known_costs(campaigns: Path) -> dict:
 
 
 def timeout_refusal(known_s, timeout: int, basis=None):
-    """Why this run may not start, or None — its own cost against its own clock.
+    """Why this run may not start, or None - its own cost against its own clock.
 
     The LEDGER and the KILL TIMER are two numbers about the same model, and until
     2026-09-12 nothing compared them. On 2026-09-11 the plan accepted
@@ -184,7 +184,7 @@ def timeout_refusal(known_s, timeout: int, basis=None):
     A run whose OWN accepted cost exceeds the time it will be given is doomed
     before it starts, so the refusal strictly dominates the kill: today's
     behaviour spends the entire timeout to arrive at the same outcome, and loses
-    the timeout as well. No information is lost by refusing — a killed run
+    the timeout as well. No information is lost by refusing - a killed run
     produces none.
 
     Nothing is guessed. A model with no recorded cost returns None and runs,
@@ -195,7 +195,7 @@ def timeout_refusal(known_s, timeout: int, basis=None):
         return None
     need = int(float(known_s)) + 1
     return (f"its own recorded cost {float(known_s):.0f} s exceeds the {timeout} s "
-            f"it would be given — it would be killed at the wall having produced "
+            f"it would be given \u2014 it would be killed at the wall having produced "
             f"nothing. Run it with --timeout {need} or more."
             + (f" Basis: {basis}" if basis else ""))
 
@@ -219,7 +219,7 @@ def _plan(args) -> list[dict]:
 #: A campaign BETWEEN two runs holds no compute process. Asking nvidia-smi at
 #: that instant returns an empty list and "the rig is free" is then a statement
 #: about a moment, not about the rig. That is how a second instance was launched
-#: onto a live measurement on 2026-09-10, from a log that looked idle — and this
+#: onto a live measurement on 2026-09-10, from a log that looked idle - and this
 #: check repeated the mistake in another form on 2026-09-11, returning 0 while a
 #: gate held GPU0 five seconds later.
 #:
@@ -280,7 +280,7 @@ def main() -> int:
     ap.add_argument("--budget", type=int, default=28800, help="seconds of rig time available")
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--src", default=None,
-                    help="a frozen worktree's src — required to run, for the same "
+                    help="a frozen worktree's src \u2014 required to run, for the same "
                          "reason every campaign needs one")
     import rig_clock as _rc
     _rc.add_argument(ap)
@@ -319,7 +319,7 @@ def main() -> int:
     if absent:
         gb = sum(r["gb"] for r in absent)
         free = shutil.disk_usage("/").free / 1e9
-        print(f"\n{len(absent)} not present locally — {gb:.1f} GB to fetch against "
+        print(f"\n{len(absent)} not present locally \u2014 {gb:.1f} GB to fetch against "
               f"{free:.1f} GB free on /. They are NOT part of tonight's pass, and "
               f"the report says `not measured` for them rather than a projection:")
         for r in absent:
@@ -346,7 +346,7 @@ def main() -> int:
     # The rig runs at the protocol clock or it does not measure. Application
     # clocks do not survive a reboot and this rack's two SKUs return to DIFFERENT
     # factory defaults, so after an outage half of it can sit at the protocol
-    # value by coincidence — which is how the 2026-09-11 certification ran across
+    # value by coincidence - which is how the 2026-09-11 certification ran across
     # cards at 1312 and cards at 1290. The refusal reads every card.
     from rig_clock import OffProtocol, require_protocol_clock
     try:
@@ -370,7 +370,7 @@ def main() -> int:
     why = frozen_src_refusal(args.src, REPO)
     if why:
         print(f"\nREFUSED: the MEET phase runs the ENGINE, and a shape key "
-              f"depends on the engine version — a new constexpr in an autotune "
+              f"depends on the engine version \u2014 a new constexpr in an autotune "
               f"key unserves the whole directory. So it measures a frozen tree "
               f"like every other campaign: {why}", file=sys.stderr)
         return 1
@@ -411,7 +411,7 @@ def main() -> int:
 
         log = out / f"{r['container']}.log"
         # The FAMILY comes from the container, never from the hub listing. The
-        # hub's CATEGORY is a shelf label — it carries `CODE`, and the engine
+        # hub's CATEGORY is a shelf label - it carries `CODE`, and the engine
         # has no `code` family, so composing a request from it raised and took
         # the whole pass down after three models on 2026-09-11. The container
         # declares what it is; that is the authority.
@@ -462,7 +462,7 @@ def main() -> int:
     print("Next: `neurobrix autotune certify --profile "
           f"{args.profile} --only-missing`, then `autotune check`, then the "
           f"catalogue report. The census is the machine's replay cache and it "
-          f"ACCUMULATES — it already held 6,277 keys against 5,628 certified "
+          f"ACCUMULATES \u2014 it already held 6,277 keys against 5,628 certified "
           f"entries before this phase ran.")
     return 0
 

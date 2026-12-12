@@ -6,7 +6,7 @@ layer's `custom::moe_fused` op by `gate_group`, 36 ops before it; the plan cut p
 layer's gates and before its fused op (native: layer 2, `aten.topk::6/7/8`; triton: layer 9,
 `aten.topk::27/28/29`). The piece took the component's declaration (89717071), found its three
 gates uncovered IN ITS SLICE, re-ran the declared fusion pass on the slice and refused: "no matcher
-recognised an expert block behind it" — the block was in piece 1. The whole graph fuses 28/28
+recognised an expert block behind it" - the block was in piece 1. The whole graph fuses 28/28
 layers (the 32 GB cells, resident, are green). The component's graph, not the slice, is where a
 router's coverage is judged; a piece takes the flag.
 

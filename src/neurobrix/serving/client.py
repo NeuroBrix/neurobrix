@@ -1,5 +1,5 @@
 """
-DaemonClient — Connect to running ServingDaemon via IPC.
+DaemonClient - Connect to running ServingDaemon via IPC.
 
 Provides static is_running() check and request/response helpers.
 Used by CLI commands (chat, run warm-path) to communicate with daemon.
@@ -84,7 +84,7 @@ class DaemonClient:
     @staticmethod
     def process_alive(pid: int, started: Optional[str] = None) -> bool:
         """Whether process `pid` is still alive. An exited process its parent has not reaped yet (a zombie) holds no
-        memory and runs no code: it counts as gone — once every thread of it has ended, not when its main thread has. A process of another user is not this daemon: gone too. With
+        memory and runs no code: it counts as gone - once every thread of it has ended, not when its main thread has. A process of another user is not this daemon: gone too. With
         `started` (`process_started` read with the pid), a process that now holds the pid but started at another time
         is another process: the daemon is gone; so is one whose start time can no longer be read, since nothing then
         proves it is the daemon, and a process not proven to be the daemon is never waited on nor signalled."""
@@ -253,10 +253,10 @@ class DaemonClient:
     def generate_stream(self, prompt: str, op_id: Optional[str] = None, **kwargs):
         """Send generate with stream=true; yield events as they arrive.
 
-        Yields ("token", event) per decoded token — event carries
+        Yields ("token", event) per decoded token - event carries
         {step, n, token, done, op_id} and, for a text family, {text, rewind}: the
         text to append after taking back `rewind` characters, decoded by the
-        engine's tokenizer — then ("result", result) once, and returns.
+        engine's tokenizer - then ("result", result) once, and returns.
         The per-token events arrive live from the daemon's decode loop, so
         the wall-clock of the first ("token", ...) yield IS the real TTFT.
         """
@@ -282,7 +282,7 @@ class DaemonClient:
         """Cancel an operation (send it on a connection other than the one
         running it). Returns {outcome, op_id, state, steps}; `outcome` is one of
         cancelled, already_cancelled, already_finished, unknown_op, cancel_pending
-        — only "cancelled" confirms that this request stopped it."""
+        - only "cancelled" confirms that this request stopped it."""
         return self._roundtrip(make_request("cancel", op_id=op_id))
 
     def chat(self, message: str, op_id: Optional[str] = None, **kwargs) -> Dict[str, Any]:

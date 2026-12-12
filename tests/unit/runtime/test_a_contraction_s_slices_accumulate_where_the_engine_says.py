@@ -10,7 +10,7 @@ in pytorch/core/dtype/engine.py and triton/dtype.py) plus its width form for Pri
 (`contraction_accumulator_bytes`); the executor answers with the engine its mode runs; Prism prices
 the accumulator at that width.
 
-Injections (seen red, then restored green — STATE.md of the op_tiler campaign, 2026-10-05):
+Injections (seen red, then restored green - STATE.md of the op_tiler campaign, 2026-10-05):
   A. the Triton twin returns the dtype itself for a half dtype -> the twin test red.
   B. `LayerPartitioner._accumulator_bytes` prices the store width -> the pricing test red.
 """

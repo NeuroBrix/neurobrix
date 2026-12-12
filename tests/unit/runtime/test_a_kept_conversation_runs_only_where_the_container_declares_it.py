@@ -1,5 +1,5 @@
 """A conversation kept across turns runs only for a container declaring context.keeps true; false or undeclared is
-refused by name — the container decides, not its family (supervisor 23/11, order B)."""
+refused by name - the container decides, not its family (supervisor 23/11, order B)."""
 from pathlib import Path
 
 import pytest

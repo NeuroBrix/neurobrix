@@ -1,6 +1,6 @@
-> **HISTORICAL STARTING POINT — pre-mandate numbers, kept verbatim as the zero-point of the optimization curve. The current one-pager is `../SUMMARY_2026_08_30.md` (capacity first, trajectory section names this file as its starting column).**
+> **HISTORICAL STARTING POINT - pre-mandate numbers, kept verbatim as the zero-point of the optimization curve. The current one-pager is `../SUMMARY_2026_08_30.md` (capacity first, trajectory section names this file as its starting column).**
 
-# Benchmark results — 2026-08-05 (row: llm_dense_tinyllama, hardened harness)
+# Benchmark results - 2026-08-05 (row: llm_dense_tinyllama, hardened harness)
 
 Re-measure of the NeuroBrix columns ONLY, after paying the two harness
 debts recorded on 2026-08-04: the daemon now wire-streams per-token
@@ -8,14 +8,14 @@ events (`generate` + `stream=true` → real TTFT at the client wall) and
 the runner reads the daemon's exact generated-token count (it always
 existed under `tokens`; the 08-04 runner read the wrong keys). Decode
 rate now uses the SAME formula as the vLLM cell:
-`(n-1)/(t_last - t0 - ttft)` — decode-only, prefill excluded.
+`(n-1)/(t_last - t0 - ttft)` - decode-only, prefill excluded.
 
 The competitor columns are carried over from
 `../2026_08_04/SUMMARY.md` unchanged (their cells were streamed and
-exact from day one — nothing in this change touches them).
+exact from day one - nothing in this change touches them).
 
 TinyLlama-1.1B-Chat-v1.0, fp16 everywhere, greedy, 128 new tokens
-(all 128 generated — exact counts, cross-checked against streamed
+(all 128 generated - exact counts, cross-checked against streamed
 events), warm serving, N=5 (median), GPU 3 (V100-SXM2-32GB), driver
 535.309.01. Engine tree = `de31b89` + the harness-hardening change
 committed with this artifact (streaming sink proven byte-inert:
@@ -37,7 +37,7 @@ committed with this artifact (streaming sink proven byte-inert:
   decode-only. The estimate UNDERSTATED by ~14% because it charged
   prefill + RPC framing to every token. TTFT 183 ms is now a fact.
 - triton: ~5.7 → 5.87 tok/s decode-only, TTFT 587 ms. Wall unchanged
-  within noise (22.19 s vs 22.57 s) — the per-token streaming sink
+  within noise (22.19 s vs 22.57 s) - the per-token streaming sink
   costs nothing measurable, as the inertness gate predicted.
 
 ## The gap, restated on hard numbers

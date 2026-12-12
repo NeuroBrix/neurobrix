@@ -1,4 +1,4 @@
-"""Phase 3a — wrapper-level microtests of VAE TOP-divergent ops at exact 4Kpx shapes.
+"""Phase 3a - wrapper-level microtests of VAE TOP-divergent ops at exact 4Kpx shapes.
 
 Generates random fp16 inputs at the EXACT shapes that the VAE op
 encounters during runtime (read from VAE graph.json), invokes the
@@ -13,7 +13,7 @@ Cas A2 (>=1 divergent): kernel itself is buggy at this shape; audit
 
 Targets from cross-variant analysis (Sana 4Kpx vs Sana 1024 in
 diff_dag_cross_variant_report.md, rel_ratio extreme):
-- aten.relu::15        (rel_ratio 2.88M× — the most extreme)
+- aten.relu::15        (rel_ratio 2.88M× - the most extreme)
 - aten.silu::18..23    (rel_ratio 165× to 23k×)
 - aten.pixel_shuffle::3 (rel_ratio 504×)
 - aten.convolution::61 (rel_ratio 19×)
@@ -37,7 +37,7 @@ OUT_MD = OUT_DIR / "microtest_vae_top_ops_report.md"
 
 sys.path.insert(0, str(ROOT / "src"))
 
-# Targets — verified from VAE graph.json:
+# Targets - verified from VAE graph.json:
 # (op_uid, kernel_kind, [extra_kwargs])
 # kernel_kind defines which wrapper to invoke.
 TARGETS = [
@@ -88,7 +88,7 @@ def to_torch_cuda(x, target_device="cuda:0"):
 def to_nbx(x):
     """Move torch.Tensor to NBXTensor via numpy."""
     import torch
-    import neurobrix.triton  # noqa: F401 — its start-up installs nbxtensor's host services
+    import neurobrix.triton  # noqa: F401 - its start-up installs nbxtensor's host services
     import nbxtensor
     arr = x.detach().cpu().numpy()
     return nbxtensor.tensor(arr)
@@ -138,7 +138,7 @@ def run_microtest(uid: str, kind: str, extra_kw: dict, target_dev: str):
         # pixel_shuffle expects NCHW. The op_uid records the user-facing
         # ATen op. To match torch's NCHW convention, we permute the
         # NHWC layout: input shape (1, 1024, 1024, 1024) treated as
-        # NCHW means C=1024 H=1024 W=1024 — which is what we have.
+        # NCHW means C=1024 H=1024 W=1024 - which is what we have.
         ref_out = F.pixel_shuffle(x_torch, upscale)
     elif kind == "conv2d":
         from nbxtensor.nn.functional import conv2d
@@ -223,7 +223,7 @@ def main():
     out_lines.append("|---|---|---|---|---|---|")
     for r in results:
         if "error" in r:
-            out_lines.append(f"| `{r['uid']}` | {r['kind']} | — | — | — | ERROR: {r['error']} |")
+            out_lines.append(f"| `{r['uid']}` | {r['kind']} | \u2014 | \u2014 | \u2014 | ERROR: {r['error']} |")
             continue
         verdict = "BIT-EXACT" if r["max_abs"] == 0 else (
             "fp16 ULP" if r["max_abs"] < 1e-2 and r["rel_max"] < 0.01
@@ -252,7 +252,7 @@ def main():
     out_lines.append(f"- errors: {len(errors)}")
     out_lines.append("")
     if divergent:
-        out_lines.append("### DIVERGENT ops (Cas A2 — kernel-level bug localized)")
+        out_lines.append("### DIVERGENT ops (Cas A2 \u2014 kernel-level bug localized)")
         out_lines.append("")
         for r in divergent:
             out_lines.append(f"- `{r['uid']}` ({r['kind']}): max_abs={r['max_abs']:.4g}, rel_max={r['rel_max']:.4g}")
@@ -260,7 +260,7 @@ def main():
             out_lines.append(f"  - nbx_samples = {r['nbx_samples']}")
         out_lines.append("")
     elif not errors:
-        out_lines.append("### Cas A1 — all ops bit-exact in isolation")
+        out_lines.append("### Cas A1 \u2014 all ops bit-exact in isolation")
         out_lines.append("")
         out_lines.append("Random fp16 inputs do not trigger the bug. Pivot to Phase 3a-bis: "
                          "instrument vae_isolation_probe.py to dump the actual runtime "

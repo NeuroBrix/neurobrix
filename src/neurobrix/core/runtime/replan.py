@@ -3,7 +3,7 @@ owner's rule 7; the reference GPU host + Apple silicon, 2026-11-08 18:51): mochi
 out-of-memory in its VAE after the streamed transformer, recorded its growth (10 033 MB) and exited 1; only the second
 run, planned with the record, was green. The first run now records, releases the cache, asks Prism again and calls the
 VAE again, the transformer's latents kept (`RuntimeExecutor._execute_component`). The entry point arms it with its
-engine's facts (`cli/commands/run.py` `arm_replan`); same plan or Prism's refusal: the run's named refusal — unless the
+engine's facts (`cli/commands/run.py` `arm_replan`); same plan or Prism's refusal: the run's named refusal - unless the
 user consented to a slow plan: then the run descends below the plans that ran out of device memory (`Replan.consented`).
 Every re-planned plan passes the slow-plan consent (`Replan.consent`). No torch (R33).
 """
@@ -37,7 +37,7 @@ class Replan:
     # whose persistence the re-plan leaves as it was)
     persistent: Optional[Callable[[Any], bool]] = None
     # whether the user consented to a slow plan: then a run is never refused while a slower rung can run it (the owner's
-    # rule 11) — a plan that ran out of device memory is declined and Prism asked below it (`solve(declined=...)`), down
+    # rule 11) - a plan that ran out of device memory is declined and Prism asked below it (`solve(declined=...)`), down
     # to CPU offload, then the CPU (None or False: the plan Prism gives again is the run's named refusal, as before)
     consented: Optional[Callable[[], bool]] = None
     # the slow-plan consent a re-planned plan passes before it is applied (core/slow_consent.py): returns when the plan
@@ -89,7 +89,7 @@ def signature(plan: Any, component: str) -> str:
 
 
 def held_state(executor, plan, component: str) -> list:
-    """The interceptor registries holding state on `component`'s executor between its calls — a call that failed part
+    """The interceptor registries holding state on `component`'s executor between its calls - a call that failed part
     way through them cannot be run again, nor the executor rebuilt; the plan's own op tiling holds none."""
     g = getattr(executor, "graph_executor", None) or executor
     own = "_op_uid_interceptors" if (getattr(plan, "runtime_op_tiling", None) or {}).get(component) else None

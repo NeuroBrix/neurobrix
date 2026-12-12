@@ -1,5 +1,5 @@
 """An autoregressive IMAGE decode (`generation.type: autoregressive_image`) loads, in both engines' handlers, exactly the
-components its `generation` block names — the language model, the head, the embedding, the aligner, the decoder — on
+components its `generation` block names - the language model, the head, the embedding, the aligner, the decoder - on
 every request and every mode; a component of the flow's order that block does not name (an understanding tower and its
 aligner) is never loaded, and Prism prices it nowhere. Before: Janus-Pro-7B triton on a V100-16GB priced its
 `vision_model` (723 MB) and `aligner` (42 MB) in both phases, the decode phase held 14 967 MB over the 14 965 permitted

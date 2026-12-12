@@ -2,7 +2,7 @@
 2026-10-26 19:21). Until then the execution door refused a plan sized by the pool's facts whenever another application
 held part of the pool, even though a slower plan fitted. Both profiles: a V100-16GB another process holds most of, and
 the Mac with a browser open. What this test would do if the code were wrong: the plan comes back with its door set and
-no re-plan (busy_replan None) — RED; and a machine with no room for any plan must still refuse, naming the shortfall."""
+no re-plan (busy_replan None) - RED; and a machine with no room for any plan must still refuse, naming the shortfall."""
 import pytest
 from neurobrix.pytorch.prism import InputConfig, PrismSolver
 from neurobrix.nbx import NBXContainer
@@ -47,7 +47,7 @@ def test_no_room_for_any_plan_is_refused_naming_the_shortfall(monkeypatch):
 def test_a_dry_explain_plan_is_the_facts_plan_whatever_the_moment(monkeypatch):
     """--explain-plan (replan=False) prints the plan of the pool's facts with the moment said beside it, so a table of
     plans taken on a loaded machine is the idle machine's table (the Mac's 4-job table re-planned 7 cells it read as
-    busy, 2026-10-26 23:27). What this test would do if the code were wrong: a re-planned plan, or no door said — RED."""
+    busy, 2026-10-26 23:27). What this test would do if the code were wrong: a re-planned plan, or no door said - RED."""
     no_door(monkeypatch)
     c = NBXContainer.load(str(container_root(MODEL)))
     ic = InputConfig(batch_size=1, height=384, width=384)

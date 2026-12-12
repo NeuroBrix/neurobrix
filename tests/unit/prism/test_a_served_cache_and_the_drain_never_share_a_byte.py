@@ -4,11 +4,11 @@ On the Triton engine a card holding its components WHOLE leaves the hot loop's d
 (`_assign_drain_cliffs`), and a served cache takes every byte the KV check leaves. Sized against the whole rung, the
 cache took the room the queue had been promised, and the queue's cliff was then set beside the largest component alone,
 without the cache: deepseek-moe-16b-chat served on one V100-32GB, 31 376 MB held whole + a session reach of 2 126
-positions (930 MB) + a 725 MB cliff on a 32 195 MB card — request 2 out of memory at 31 858 MB live, the conversation
+positions (930 MB) + a 725 MB cliff on a 32 195 MB card - request 2 out of memory at 31 858 MB live, the conversation
 0 of 5 turns (2026-11-12, since 0.6.8 at least).
 
-What this test does if the code is wrong: it fails when what the plan holds on the cache's card — its whole components,
-or an expert store's dense part and cache, the cache as planned, and the drain cliff the card is given — exceeds the
+What this test does if the code is wrong: it fails when what the plan holds on the cache's card - its whole components,
+or an expert store's dense part and cache, the cache as planned, and the drain cliff the card is given - exceeds the
 card's rung (seen red on main 74ad36bab: deepseek-moe-16b-chat 31 246 + 454 + 722 = 32 422 MB over 31 701; DeepSeek-Coder-V2-Lite
 31 050 + 524 + 763 = 32 337 over 31 574).
 
@@ -27,7 +27,7 @@ MB = 1024 * 1024
 
 
 #: the Triton runtime's growth the rack's engine store measured for each model on Volta (MB, 2026-11-12): the room it
-#: leaves is what lets the model be held whole — under the vendor's unmeasured default (911 MB) it is not
+#: leaves is what lets the model be held whole - under the vendor's unmeasured default (911 MB) it is not
 GROWTH = {"deepseek-moe-16b-chat": 494.2, "DeepSeek-Coder-V2-Lite-Instruct": 620.8}
 
 

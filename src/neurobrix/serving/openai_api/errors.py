@@ -1,6 +1,6 @@
 """The OpenAI error object, and the refusals the HTTP door names.
 
-Every error the door answers is `{"error": {"message", "type", "param", "code"}}` with its HTTP status — the shape
+Every error the door answers is `{"error": {"message", "type", "param", "code"}}` with its HTTP status - the shape
 the OpenAI API and its clients use (an `openai.APIStatusError` carries it). A parameter the engine does not read is
 refused by name in `param`, never ignored.
 """

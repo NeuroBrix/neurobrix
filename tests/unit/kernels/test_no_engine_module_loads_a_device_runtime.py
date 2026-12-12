@@ -20,8 +20,8 @@ def _docstring_lines(text: str) -> set:
     Only docstrings, never every string literal: the name this gate hunts appears as a
     string literal in the load it is hunting (`CDLL("libcudart.so")`), so skipping all
     strings would blind it to the one thing it exists to catch. A grep gate that fires on
-    prose is a false-positive generator — this one did, on a sentence in `metal_device.py`
-    describing the CUDA rack (2026-09-22) — and a gate people learn to ignore is worse than
+    prose is a false-positive generator - this one did, on a sentence in `metal_device.py`
+    describing the CUDA rack (2026-09-22) - and a gate people learn to ignore is worse than
     no gate.
     """
     out = set()

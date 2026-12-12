@@ -2,8 +2,8 @@
 `{"reference_clip_required": true}`, builder 1237: s1-mini and VibeVoice-1.5B) is refused by name, and that
 declaration is never read as a voice (supervisor 23/11 08:00, order B; qa 1237-3).
 
-Before: three readers took `defaults["voice"]` as truthy — `voices_to_choose` returned no list to choose from,
-`requested_voice` returned the dict's text as a voice name, `g2p.request_voice` returned the dict — and the two flows
+Before: three readers took `defaults["voice"]` as truthy - `voices_to_choose` returned no list to choose from,
+`requested_voice` returned the dict's text as a voice name, `g2p.request_voice` returned the dict - and the two flows
 read no voice at all, so the run spoke in a voice nobody declared.
 
 What each test would do if the code were wrong: the dict read as a voice name or as a declared default (red on main

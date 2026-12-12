@@ -3,21 +3,21 @@ the work has stopped (Studio requests 3 and 4; serving/server.py docstring).
 
 A real ServingDaemon serves a real Unix socket, with a fake engine whose
 `generate` is a slow decode loop that reads the stop seam and emits per-token
-events exactly where both engines do — no model, no GPU.
+events exactly where both engines do - no model, no GPU.
 
 Injections (each RED, then restored GREEN; see the commit message):
-  * a serial accept loop (the connection served on the accept thread) —
+  * a serial accept loop (the connection served on the accept thread) -
     status-during-generation, the concurrent-cancel and vanished-client tests
     time out;
   * the cancel acknowledged before the work stopped (`op.done` set at the
-    stop request) — the ordering test fails;
-  * the work methods not taking the inference lock — the serialization test
+    stop request) - the ordering test fails;
+  * the work methods not taking the inference lock - the serialization test
     sees overlapping generations.
-  * the listener closed without waking accept() — every test's teardown
+  * the listener closed without waking accept() - every test's teardown
     finds the accept loop still alive (a shutdown reply hung the daemon until
     its idle timeout);
   * an orphan recorded as a cancel, and the cancel outcomes collapsed to one
-    — the vanished-client and cancel-twice tests fail.
+    - the vanished-client and cancel-twice tests fail.
 """
 from __future__ import annotations
 

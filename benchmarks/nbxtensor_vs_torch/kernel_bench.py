@@ -9,13 +9,13 @@ Two environments, one pass (the supervisor, 2026-11-02 11:55 and 21:35): torch r
 in the library's. A coordinator (`--python-torch`, `--python-nbxtensor`) drives two persistent workers, instance by
 instance: the nbxtensor worker (the library's torch-free environment) runs the call and leaves ONLY its output, at its
 own width, in a scratch file; the torch worker computes the float64 reference in memory, times torch eager and each
-torch.compile mode, and compares every contender with the reference TILE BY TILE as it goes — the nbxtensor output
+torch.compile mode, and compares every contender with the reference TILE BY TILE as it goes - the nbxtensor output
 read through a memory map; the scratch file is removed at once. Nothing is kept but the result rows: the float64
 reference is never written (the 02/11 runs filled 227 GB on the Dell and 21 GB here with whole references).
 
 The guard: an instance whose operands, held at once with the float64 reference this pass needs, exceed the op budget
 Prism grants an op on this device (`tiling_sizes.op_budget_bytes` of the profile's device memory: the library's
-`op_level.op_budget_card_fraction`, never a threshold written here) is not run whole — its row says `out_of_class`
+`op_level.op_budget_card_fraction`, never a threshold written here) is not run whole - its row says `out_of_class`
 with the numbers and the cut keys the census certifies for its sites (a cut op runs in Prism's slices, which the bench
 does not replay). Never killed, never skipped in silence.
 
@@ -23,7 +23,7 @@ Protocol (README): the machine runs nothing else; the first call is timed APART 
 first-touch allocation) and reported as `first_ms`; then `--warmup` untimed calls; then `--reps` timed calls, each
 bracketed by a device synchronize; the median and the 10th/90th percentiles are written with N. Every contender's
 output is compared with the float64 reference computed by torch on the host from the same inputs: relative error =
-max|out - ref| / max|ref|, held to the output dtype's bound (`TOLERANCE`); a contender over it is `wrong` — a faster
+max|out - ref| / max|ref|, held to the output dtype's bound (`TOLERANCE`); a contender over it is `wrong` - a faster
 wrong result is a red, never a win. Peak memory: the bytes the contender's allocator held above its level before the
 call (CUDA: `max_memory_allocated`; MPS keeps no peak: its driver sampled through the timed calls, said `sampled`;
 nbxtensor: `DeviceAllocator`'s own peak counter).
@@ -64,7 +64,7 @@ TILE = 1 << 22
 
 class _ArgResolver:
     """The engine's own argument resolution (`GraphExecutor._resolve_sequential_arg`), bound to a store of the
-    contender's tensors — one resolver, both engines."""
+    contender's tensors - one resolver, both engines."""
 
     def __init__(self):
         from neurobrix.core.runtime.graph_executor import GraphExecutor
@@ -86,8 +86,8 @@ def _symbols(binding: dict):
 
 
 def feeds(inst: dict) -> list:
-    """[(tensor id, shape, dtype)] the contenders materialise: the op's inputs, or — when the graph forms an input as a
-    strided view — the root of its view chain, the chain then replayed (`apply_prelude`)."""
+    """[(tensor id, shape, dtype)] the contenders materialise: the op's inputs, or - when the graph forms an input as a
+    strided view - the root of its view chain, the chain then replayed (`apply_prelude`)."""
     if inst.get("roots") is not None:
         return [(r["id"], r["shape"], r["dtype"]) for r in inst["roots"]]
     return list(zip(inst.get("inputs") or [None] * len(inst["shapes"]), inst["shapes"], inst["dtypes"]))
@@ -95,7 +95,7 @@ def feeds(inst: dict) -> list:
 
 def apply_prelude(inst: dict, store: dict, resolve, dispatch) -> None:
     """The metadata ops (views) the graph applies between the roots and the op's inputs, untimed, each through the
-    contender's own dispatcher: the op then reads the tensor the engine hands it — a transposed weight as a view."""
+    contender's own dispatcher: the op then reads the tensor the engine hands it - a transposed weight as a view."""
     for p in inst.get("prelude") or []:
         args = resolve(p["args"], store)
         store[p["output"]] = dispatch(p, args, {**p["attributes"], "args": p["args"]})
@@ -103,7 +103,7 @@ def apply_prelude(inst: dict, store: dict, resolve, dispatch) -> None:
 
 def host_inputs(inst: dict, seed: int = 0) -> list:
     """One numpy array per feed (`feeds`), deterministic: floats ~ N(0, 1) scaled by 1/sqrt(last dim) (a GEMM's K, so half
-    outputs stay in range); integers below the SMALLEST dim of the op's first floating input — in range for whichever
+    outputs stay in range); integers below the SMALLEST dim of the op's first floating input - in range for whichever
     axis they index (an embedding's table rows: [10, 32] x [1, 36000] drew up to 32 for 10 rows on 02/11, a device
     assert on both engines that poisoned the CUDA context of every later instance); booleans fair."""
     rng = np.random.default_rng(seed)
@@ -245,7 +245,7 @@ def _banded_convolution(inst, args):
     """A convolution's float64 reference in bands of its first spatial output axis, when its whole unfold workspace
     (`conv_reference_row_bytes` x rows) exceeds the bytes the guard left it (`ref_band_bytes`, set by the coordinator):
     the input padded once, each band reading its rows and halo, computed with no padding by the same ATen convolution
-    — the same reference, band by band. None when the op is not a forward convolution or fits whole."""
+    - the same reference, band by band. None when the op is not a forward convolution or fits whole."""
     import torch
     row, room = conv_reference_row_bytes(inst), inst.get("ref_band_bytes")
     if not row or room is None or len(args) < 9 or args[6]:
@@ -335,12 +335,12 @@ def release_compile_caches(dev) -> None:
 def _engine_dtype_facts(inst) -> dict:
     """The dtype facts the engine's dispatcher runs this op under, as the census derived its key (instances.py): the
     component's compute dtype, the graph's built dtype and the precision contract's role for the op. They were once
-    guessed from the container's record of the op's output — the BUILD dtype: on Apple the conv [20, 4, 90, 160] ran
+    guessed from the container's record of the op's output - the BUILD dtype: on Apple the conv [20, 4, 90, 160] ran
     in fp16 and the VAE convs stored fp32 where the engine runs bf16, keys no certificate holds, swept at runtime (11
     of the first 13 instances, 03/11 00:43). An instance file without them is refused, never guessed."""
     missing = [k for k in ("compute_dtype", "graph_dtype", "contract", "op_uid") if k not in inst]
     if missing:
-        raise KeyError(f"instance {inst.get('key')}: no {', '.join(missing)} — an instances file from before "
+        raise KeyError(f"instance {inst.get('key')}: no {', '.join(missing)} \u2014 an instances file from before "
                        f"03/11; rebuild it with instances.py")
     c = inst["contract"]
     uid = inst["op_uid"]
@@ -417,7 +417,7 @@ def _elems(shape) -> int:
 def conv_reference_row_bytes(inst) -> int:
     """The float64 CPU reference's unfold workspace for ONE row of a convolution's first spatial output axis: torch's
     CPU convolution in float64 unfolds its input (im2col / vol2col) into (C_in / groups) x prod(kernel) x the output's
-    positions — 34 GB for a video VAE's [1, 256, 26, 160, 160] 3x3x3 convolution, which swapped this Mac to a full
+    positions - 34 GB for a video VAE's [1, 256, 26, 160, 160] 3x3x3 convolution, which swapped this Mac to a full
     disk (2026-11-03 12:10; the growth measured on three small conv3d within 5 % of this formula). 0 for any other op.
     Read from the shapes the instance carries: the weight [C_out, C_in / groups, k...], the output [N, C_out, rows...]."""
     if inst.get("op_type") != "aten::convolution" or len(inst["shapes"]) < 2 or not inst.get("output_shapes"):
@@ -429,17 +429,17 @@ def conv_reference_row_bytes(inst) -> int:
 
 
 def instance_bytes(inst) -> int:
-    """What the torch worker holds at once for an instance — the larger of the two workers, which never overlap (the
+    """What the torch worker holds at once for an instance - the larger of the two workers, which never overlap (the
     library's releases its pool and arrays before the torch side starts): per input element the host array (float32,
-    `host_inputs`), its float64 copy (the reference) and its device copy at its width; per OUTPUT element — counted
-    from the graph's own output shapes, bound like the inputs (`instances.py`) — the float64 result, the device output
+    `host_inputs`), its float64 copy (the reference) and its device copy at its width; per OUTPUT element - counted
+    from the graph's own output shapes, bound like the inputs (`instances.py`) - the float64 result, the device output
     at its width and the host copy compared (float32). Until 2026-11-03 the outputs were assumed no larger than the
     largest operand: a 1x1x1 convolution widening 16 -> 128 channels (a video VAE, [1, 16, 49, 480, 720]) has 4x its
     input's elements, the guard counted ~15 GB of a ~37 GB footprint, and the Mac swapped until its disk was full. An
     instance without its output shapes is refused by name, never guessed."""
     if "output_shapes" not in inst:
         raise KeyError(f"instance {inst.get('key')!r} carries no output_shapes: derive the instances again "
-                       f"(instances.py writes them) — the guard does not guess an output's size")
+                       f"(instances.py writes them) \u2014 the guard does not guess an output's size")
     els = [_elems(s) for s in inst["shapes"]]
     inputs = sum(e * (4 + 8 + _ITEMSIZE.get(d, 8)) for e, d in zip(els, inst["dtypes"]))
     widest = max((_ITEMSIZE.get(d, 8) for d in inst["dtypes"]), default=8)
@@ -466,7 +466,7 @@ def device_budget_bytes(profile) -> int:
 
 def census_cut_keys(inst, census_rows) -> list:
     """The kernel keys the census certifies for this instance's sites (model/component/op uid): a cut op's are its
-    slices' — named in the row of an instance too large to run whole."""
+    slices' - named in the row of an instance too large to run whole."""
     sites = set(inst["sites"])
     out = []
     for row in census_rows:
@@ -491,9 +491,9 @@ def out_of_class_row(inst, need: int, budget: int, cut_keys) -> dict:
 
 def compare_tiles(got_flat, ref_flat, od: str | None = None):
     """(max |got - ref| / max |ref|, mean |got - ref| / max |ref|) over the two flat arrays, read TILE elements at a
-    time in float64 — `got_flat` may be a memory map: neither side is ever held whole in float64. The reference is
+    time in float64 - `got_flat` may be a memory map: neither side is ever held whole in float64. The reference is
     first ROUNDED to the output dtype `od` (the dtype's own range is part of the result: an fp16 product by -3.39e38 is
-    -inf in every fp16 implementation, its float64 reference finite — judged infinitely wrong before, the Dell's V100
+    -inf in every fp16 implementation, its float64 reference finite - judged infinitely wrong before, the Dell's V100
     run 2026-11-03), and elements equal there count as exact (matching infinities and NaNs included); the scale is the
     largest FINITE reference value."""
     import torch
@@ -579,7 +579,7 @@ def torch_work(inst, dev, res, warmup, reps, compile_modes, nbx: dict | None):
     output judged against it (read by memory map, the scratch file removed), then torch eager and each compile mode
     (compile time apart), each announced (`{"start": name}`) before it runs and its row sent (`{"row": ...}`) as soon
     as it is judged; torch.compile's caches released after each. A worker that dies or is stopped in a contender has
-    already handed every row before it — the nbxtensor row among them (the V100 run, 2026-11-03 04:23: a restart lost
+    already handed every row before it - the nbxtensor row among them (the V100 run, 2026-11-03 04:23: a restart lost
     the nbxtensor row already measured)."""
     arrays = host_inputs(inst)
     try:
@@ -714,10 +714,10 @@ def _ask_or_restart(wk, req: dict, until: float | None = None) -> dict:
 
 def torch_rows(wk, inst: dict, nbx: dict | None, until: float | None):
     """(rows, ended, error) of the torch worker on one instance, read message by message: every row it sent is
-    kept whatever happens next. `ended`: the run's end passed in a contender — that contender's row says
+    kept whatever happens next. `ended`: the run's end passed in a contender - that contender's row says
     'not finished in the run' with its elapsed time, neither a loss nor a win, never a hand-written bound (the
     supervision, 2026-11-03 07:35: a compilation the run's own end stops is reported as such). `error`: the worker
-    died — the contender it was in is refused with the error, the rows before it stand."""
+    died - the contender it was in is refused with the error, the rows before it stand."""
     rows, current, t0 = [], "torch_eager", time.time()
     try:
         wk.send({"inst": inst, "nbx": nbx})
@@ -747,7 +747,7 @@ def torch_rows(wk, inst: dict, nbx: dict | None, until: float | None):
 
 def _restart(wk, python: str, side: str, a):
     """A fresh worker after an error: a device error that sticks to its context (a CUDA assert) is never carried to
-    the next instance — only the instance that raised it is refused (02/11 V100: one bad index refused 1 053)."""
+    the next instance - only the instance that raised it is refused (02/11 V100: one bad index refused 1 053)."""
     wk.close()
     return _Worker(python, side, a)
 

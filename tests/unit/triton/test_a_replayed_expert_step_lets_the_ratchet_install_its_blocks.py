@@ -2,8 +2,8 @@
 
 A serving daemon of Qwen3-Coder-30B-A3B on one 32 GB card answered its FIRST request at 0.08 s a token and every later
 one at 17.7 s a token (2026-11-11). At each request the arena's dense weights are bound back to their host originals;
-the expert-store plan's ratchet puts the card's copies back "before that block's first op" — through the per-op
-callback — and a replayed stretch runs no op, so it called nothing: from the second request on (the decode's plan
+the expert-store plan's ratchet puts the card's copies back "before that block's first op" - through the per-op
+callback - and a replayed stretch runs no op, so it called nothing: from the second request on (the decode's plan
 already recorded) the block was never re-installed and the replay's input scan copied 434 host weights into the
 recorded buffers at every token.
 

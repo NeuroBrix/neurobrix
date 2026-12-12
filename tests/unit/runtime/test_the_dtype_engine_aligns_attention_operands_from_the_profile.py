@@ -1,5 +1,5 @@
 """Attention operands that disagree in dtype are aligned by ONE decision, the DtypeEngine's
-`attention_operand_dtypes`, under the hardware profile's `precision.attention_operands` — the
+`attention_operand_dtypes`, under the hardware profile's `precision.attention_operands` - the
 Triton wrapper, the derived census and Prism's width estimate read it through
 `launch_keys.sdpa_operand_dtypes`, the compiled and sequential engines through the compiled
 DtypeEngine's twin. No caller holds a rule of its own, and no profile goes without the key.

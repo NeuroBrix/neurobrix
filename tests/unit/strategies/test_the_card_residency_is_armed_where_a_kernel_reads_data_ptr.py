@@ -2,7 +2,7 @@
 `data_ptr()` addresses. That is a property of the backend: where a tensor's `data_ptr()` is the address a kernel
 dereferences (CUDA, HIP) it holds; on Metal `data_ptr()` is the CPU mapping (a kernel reads a pinned wrap's address,
 through the launcher) and on Level Zero a kernel loads no address from memory at all. The strategy armed it on "Triton,
-not in place, half precision" with no word of the backend, and the residency's own device test ran — and failed — on a
+not in place, half precision" with no word of the backend, and the residency's own device test ran - and failed - on a
 Mac (2026-11-11). No Apple run reached the code (a unified device's store is in place); one that did would have
 stopped at its first decode token on the launcher's TypeError.
 

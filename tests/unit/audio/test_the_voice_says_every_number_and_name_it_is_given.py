@@ -7,7 +7,7 @@ digit, so "2017" vanished from the speech with nothing said; "NeuroBrix" came ou
 (the letter-to-sound fallback).
 
 What this test does if the code is wrong: a case below is said otherwise than written, a number disappears, a brand
-word or an acronym falls to the letter-to-sound guess, or an unspeakable character passes silently — red.
+word or an acronym falls to the letter-to-sound guess, or an unspeakable character passes silently - red.
 
 Run: python -m pytest tests/unit/audio/test_the_voice_says_every_number_and_name_it_is_given.py
 """

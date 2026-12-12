@@ -3,7 +3,7 @@
 Semantic-parity gate for the Allegro-TI2V `layout: state_video_mask` style:
 the triton Tensor brick (`neurobrix.triton.i2v_conditioning`) must produce
 the SAME condition tensor as the compiled brick
-(`neurobrix.core.runtime.resolution.i2v_conditioning`) —
+(`neurobrix.core.runtime.resolution.i2v_conditioning`) -
 [B, C + ratio, T, lh, lw], channels [latent(C) then folded mask(ratio)], mask
 1 everywhere except the folded plane(s) covering the conditioned pixel-frame
 indices (default [0]) which are 0.
@@ -11,7 +11,7 @@ indices (default [0]) which are 0.
 Structure:
   - CPU tests (always run): spec normalization parity, host folded-mask
     bit-parity vs the compiled torch build, fold-constraint raise parity.
-  - GPU test (skips gracefully when CUDA is unavailable — Tensor is
+  - GPU test (skips gracefully when CUDA is unavailable - Tensor is
     CUDA-backed): full triton build_condition on Tensor, downloaded and
     diffed bit-exactly against the compiled CPU reference.
 
@@ -36,7 +36,7 @@ import neurobrix.triton.i2v_conditioning as triton_i2v
 # ---------------------------------------------------------------------------
 
 # vae_encoder graph output layout: frames-first [B, F, C, lh, lw] (the built
-# Allegro encode permutes to frames-first) — both bricks must detect the
+# Allegro encode permutes to frames-first) - both bricks must detect the
 # channel axis and arrange to channels-first [B, C, F, lh, lw].
 _LATENT_SHAPE_FF = (1, 22, 4, 6, 8)   # B=1, F(latent)=22, C=4, lh=6, lw=8
 _NUM_FRAMES = 88                      # pixel frames; ratio 4 -> latent_T 22
@@ -89,7 +89,7 @@ def _spec(**overrides) -> dict:
 
 
 def _compiled_reference(tmp_path, spec: dict, num_frames: int) -> np.ndarray:
-    """Compiled-brick condition on CPU torch — the parity oracle."""
+    """Compiled-brick condition on CPU torch - the parity oracle."""
     ctx = _make_ctx(tmp_path)
     ctx.variable_resolver.resolved["vae_encoder.output_0"] = (
         torch.from_numpy(_latent_np()))
@@ -235,7 +235,7 @@ if __name__ == "__main__":  # script-mode under a pytest-less GPU runtime venv
             try:
                 fn(**kwargs)
                 print(f"PASS {name}")
-            except BaseException as exc:  # noqa: BLE001 — report and continue
+            except BaseException as exc:  # noqa: BLE001 - report and continue
                 if type(exc).__name__ == "Skipped":
                     print(f"SKIP {name}: {exc}")
                 else:

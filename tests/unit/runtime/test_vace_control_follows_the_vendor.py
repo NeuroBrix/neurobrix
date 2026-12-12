@@ -1,4 +1,4 @@
-"""The VACE control signal is built as the vendor builds it — inactive, reactive and the folded mask.
+"""The VACE control signal is built as the vendor builds it - inactive, reactive and the folded mask.
 
 2026-09-27: the engine's brick encoded one clip and used it for BOTH halves of the control
 (``cat([enc, enc, ones])``). The vendor WanVACEPipeline encodes ``V * (1 - M)`` (inactive) and

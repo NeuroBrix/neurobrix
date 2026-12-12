@@ -5,11 +5,11 @@ Symbolic shapes are re-proved on every built container at each change of the con
 every container under `--root`, hands each component graph to the three scanners this folder already holds, and
 says per container and per scanner whether it is clean:
 
-  * `chain`     — `where_the_symbol_chain_breaks.analyse(graph_path)`: a declared symbol whose chain breaks at an
+  * `chain`     - `where_the_symbol_chain_breaks.analyse(graph_path)`: a declared symbol whose chain breaks at an
                   operator that wrote a literal into its output shape, or that no operation carries at all;
-  * `broadcast` — `symbolic_broadcast_scan.scan_graph(graph)`: an elementwise op whose inputs broadcast at the
+  * `broadcast` - `symbolic_broadcast_scan.scan_graph(graph)`: an elementwise op whose inputs broadcast at the
                   build values and not away from them;
-  * `collision` — `symbol_collision_census.census_one(graph_path)`: an axis built at a value where two shape rules
+  * `collision` - `symbol_collision_census.census_one(graph_path)`: an axis built at a value where two shape rules
                   cannot be told apart (where a defect would be invisible; batch axes excluded as the census does).
 
 The scanners are imported as functions; their logic is not touched here. A scanner is clean on a container when
@@ -25,7 +25,7 @@ Nothing is ever written under `--root`; an output or work path inside it is refu
 
 Writes `--out` (markdown) and the same state as JSON beside it (`zoo.json`). Exit status:
   0  no (container, scanner) pair that was clean in `--baseline` is not clean now;
-  1  at least one is (named in the table and on stderr) — a container clean before and now unreadable counts;
+  1  at least one is (named in the table and on stderr) - a container clean before and now unreadable counts;
   2  refused: no container under `--root`, or a path that would write under it.
 A container new since the baseline is reported, not a failure; one the baseline knew and the root no longer holds
 is reported as absent.
@@ -271,7 +271,7 @@ def _cell(s: Optional[dict], name: str) -> str:
 def markdown(state: dict) -> str:
     sm, cmp_ = state["summary"], state["comparison"]
     names = state["scanner_names"]
-    lines = [f"# Symbolic zoo gate — {state['root']}", "",
+    lines = [f"# Symbolic zoo gate \u2014 {state['root']}", "",
              f"- containers found: {sm['containers_found']}; scanned: {sm['scanned']}; "
              f"not scanned: {sm['not_scanned']}; clean on every scanner: {sm['clean']}",
              f"- jobs: {state['jobs']}; wall time: {state['wall_seconds']} s"]
@@ -298,7 +298,7 @@ def markdown(state: dict) -> str:
             vs = "new"
         else:
             vs = "" if not state.get("baseline") else "held"
-        scanned = "yes" if r["scanned"] else f"no — {r['reason']}"
+        scanned = "yes" if r["scanned"] else f"no \u2014 {r['reason']}"
         cells = [_cell(r["scanners"].get(n), n) for n in names]
         lines.append(f"| `{key}` | {scanned} | {len(r['components'])} | " + " | ".join(cells)
                      + f" | {'yes' if r['clean'] else 'no'} | {vs} |")

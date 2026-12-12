@@ -3,13 +3,13 @@ ladder does not name it.
 
 A run with the whole card free plans at the card's capacity. On a commercial card (16 384, 32 768 MB)
 that is a ladder rung and the ladder covers it; on the Mac's M4 Pro (17.8 GB, 18 227 MB) the ladder
-stops at 16 384 and the run's own rung was never derived — Prism splits CogVideoX-5b-I2V's guidance
+stops at 16 384 and the run's own rung was never derived - Prism splits CogVideoX-5b-I2V's guidance
 at every rung up to 16 384 and not at 18 227, so the run asked `addmm (480, 3072, 4096)` and the
 derived table held M=240 only (the Mac, 2026-10-14 06:18; reproduced on the CPU with its profile:
 the row at 18 227 is the run's key).
 
 And it ends at None, the plan with no door: the budget a dedicated card derives from its profile (capacity
-less the runtime's own context) is under the nominal capacity the door imposes — Wan2.2-I2V-A14B on the 32 GB V100
+less the runtime's own context) is under the nominal capacity the door imposes - Wan2.2-I2V-A14B on the 32 GB V100
 splits its guidance there and not at 32 768 (2026-10-22).
 
 What this test does if the code is wrong: the M4 cell fails when the capacity is not appended

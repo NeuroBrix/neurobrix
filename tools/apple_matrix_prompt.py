@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Per-cell gated matrix for the PROMPT families (tts, llm) — the rows the
+"""Per-cell gated matrix for the PROMPT families (tts, llm) - the rows the
 image/audio runner does not cover. Same gate (Prism's planned memory vs
 available_mb), same three modes, artefacts written to disk for R29 judgment:
 a TTS wav is judged by passing it back through an STT; an LLM text is read.

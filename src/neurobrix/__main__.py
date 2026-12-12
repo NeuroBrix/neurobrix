@@ -8,8 +8,8 @@ if len(sys.argv) == 1:
 
 from neurobrix.cli import main
 
-# The command's return value IS the process status. It used to be discarded — `main()` was
-# called and its result dropped — so every `return cmd_xxx(args)` in `cli/__init__.py` was
+# The command's return value IS the process status. It used to be discarded - `main()` was
+# called and its result dropped - so every `return cmd_xxx(args)` in `cli/__init__.py` was
 # unobservable and the process exited 0 whatever the command decided. `autotune certify`
 # computes `return 0 if not bad and not summary["failed"] else 1`, with a comment explaining
 # why `unreachable` is deliberately excluded from that status; none of it could be seen.

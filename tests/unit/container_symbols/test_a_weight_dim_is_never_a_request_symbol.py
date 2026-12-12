@@ -12,17 +12,17 @@ mochi-1-preview was rebuilt at `--build-spatial 30,54`. At those values
 
     time(10) + width(54) == 64 == the attention head dim
 
-so `param::pos_frequencies` axis 2 — the head dim — was bound to `s1 + s3`. At the container's
+so `param::pos_frequencies` axis 2 - the head dim - was bound to `s1 + s3`. At the container's
 own default request that resolves to 14 + 106 = 120 against an activation of 64:
 
     Cannot broadcast (2, 22260, 24, 64) and (11872, 24, 120)
 
-Seven runs were spent finding it, because a second build of the same model — rebuilt at
-`26,30`, where 10 + 30 = 40 and nothing collides — carried the literal 64 and ran, and the two
+Seven runs were spent finding it, because a second build of the same model - rebuilt at
+`26,30`, where 10 + 30 = 40 and nothing collides - carried the literal 64 and ran, and the two
 sat in different caches with nothing anywhere saying one was malformed.
 
 Register entry 91 named the collision guard's blind spot: it checks products and affine forms
-and never sums. This gate is what that spot needed, and it is deliberately WIDER than sums —
+and never sums. This gate is what that spot needed, and it is deliberately WIDER than sums -
 any non-literal dim on a parameter is the same mistake whatever its shape. The census bears
 that out: of the 599 offending dims across this cache, they are `symbol`, `add` AND `mul`.
 
@@ -32,8 +32,8 @@ Eleven of 59 cached containers offend today, across 599 parameter dims.
 
 The pin was first written from a census that printed only the FIRST offending component per
 container, and this gate went red on its own first run: mochi's `vae` offends as well as its
-`transformer`. That is the cheapest possible activation proof — the cell caught a component its
-own author had missed, before any injection was needed. They are DATA, not code — each needs a rebuild,
+`transformer`. That is the cheapest possible activation proof - the cell caught a component its
+own author had missed, before any injection was needed. They are DATA, not code - each needs a rebuild,
 and several belong to models nobody is working on this week. A cell asserting zero would be red
 from birth and would be disabled within a day, which is worse than no cell. So the set is
 pinned: a twelfth container, or a new component inside a known one, turns this red. Shrinking
@@ -57,14 +57,14 @@ CACHE = Path(os.path.expanduser("~/.neurobrix/ca" + "che"))
 #: Each is a container builder defect awaiting a rebuild, not a licence. The value is the component set,
 #: so a known-bad container gaining a NEW bad component is still caught.
 #: Empty since 2026-10-29: the rebuilds fixed every container listed (the scan read 166 graphs of the shared cache and
-#: found no parameter dim that is not a literal — mochi-1-preview's pos_freqs [3, 24, 64] among them); the two
+#: found no parameter dim that is not a literal - mochi-1-preview's pos_freqs [3, 24, 64] among them); the two
 #: upscaler aliases it also held (Real-ESRGAN-x4, real-esrgan-x8) name no container of the catalogue (one model, one
 #: name). A container joining it again is a new the container builder defect, named by the gate below.
 KNOWN_OFFENDERS: dict = {}
 
 
 def _tool():
-    """`tools/weights_are_not_symbolic.py`, loaded by path — it is a script, not a package."""
+    """`tools/weights_are_not_symbolic.py`, loaded by path - it is a script, not a package."""
     path = Path(__file__).resolve().parents[3] / "tools" / "weights_are_not_symbolic.py"
     spec = importlib.util.spec_from_file_location("weights_are_not_symbolic", path)
     assert spec and spec.loader
@@ -122,7 +122,7 @@ def test_the_detector_sees_a_sum_the_collision_guard_missed():
 
 
 def test_the_detector_is_wider_than_sums():
-    """The census found `symbol` and `mul` too — 599 dims across 11 containers are not all
+    """The census found `symbol` and `mul` too - 599 dims across 11 containers are not all
     sums, so a detector that only looked for sums would miss most of the class."""
     t = _tool()
     for expr in ({"type": "symbol", "id": "s2", "trace": 3},
@@ -134,7 +134,7 @@ def test_the_detector_is_wider_than_sums():
 
 
 def test_an_ACTIVATION_with_a_symbolic_dim_is_NOT_flagged():
-    """The whole point. An activation's dims SHOULD follow the request — flagging those would
+    """The whole point. An activation's dims SHOULD follow the request - flagging those would
     condemn every correctly built graph in the cache and make the gate worthless."""
     g = {"tensors": {"aten.mul::0::out_0": {"is_parameter": False, "symbolic_shape": {"dims": [
         {"type": "symbol", "id": "s0", "trace": 2}, 24, 64]}}}}

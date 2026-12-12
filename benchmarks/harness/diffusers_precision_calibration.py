@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Vendor precision calibration: the SAME diffusers pipeline rendered at fp32
-and at its fp16 recipe, same seed — the PSNR between the two is what the
+and at its fp16 recipe, same seed - the PSNR between the two is what the
 vendor's own half precision costs on this model. Our fp16 render is judged
 against our fp32 render with that number as the yardstick (an engine that
 drifts no more than the vendor's own fp16 is at vendor precision).

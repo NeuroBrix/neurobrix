@@ -2,7 +2,7 @@
 
 The elimination rewires the transpose's consumers onto the weight and stamps it `pretransposed`, but the aten::t
 op itself stays in the op table. A streamed piece compiled again for the next pass rediscovered it and swapped the
-recorded shape back — the metadata flipped on every compile. The census shadow shapes its weights from that
+recorded shape back - the metadata flipped on every compile. The census shadow shapes its weights from that
 metadata, so from the second pass on it handed the bind a weight already transposed, and the bind's .t() made it
 (10240, 4096) again: PixArt-XL-2-1024-MS's T5 streamed in 29 pieces died at aten.mm::4 on its negative-prompt pass,
 and with it every T5-family text encoder of the catalogue at the 6-8 GB rungs (census of 2026-09-26).
@@ -51,7 +51,7 @@ def test_the_recorded_shape_is_swapped_once(which):
         from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence as cls
     shapes, tensors = _compile_twice(cls)
     assert shapes == [[4096, 10240], [4096, 10240]], (
-        f"{which}: the recorded shape went {shapes} over two compiles — it flipped back on the second")
+        f"{which}: the recorded shape went {shapes} over two compiles \u2014 it flipped back on the second")
     assert tensors["param::w"]["pretransposed"] is True
 
 

@@ -2,8 +2,8 @@
 `<table>.jsonl.lock` beside the table, in src/neurobrix/config/census/, and the packaging test refused the package).
 The lock is an flock on the table's directory (`kernels/census_table.locked`).
 
-What this test does if the code is wrong: a sidecar lock file appears beside the table after a write — red (seen red on
-the sidecar lock this replaced); two writers on one table do not exclude each other — red."""
+What this test does if the code is wrong: a sidecar lock file appears beside the table after a write - red (seen red on
+the sidecar lock this replaced); two writers on one table do not exclude each other - red."""
 import multiprocessing as mp
 import time
 

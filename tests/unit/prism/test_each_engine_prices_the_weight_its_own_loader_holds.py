@@ -8,15 +8,15 @@ op) was priced at half the width the compiled engine executes it at. Embedded co
 defect: the compiled engine binds them through `DtypeEngine.convert_constant` (an fp32 constant in a
 half graph is the vendor's own and is KEPT), not through the Triton loader's rule (fp32 -> C).
 
-Each assertion below compares the width pass with the LOADER'S OWN function run on a real tensor —
+Each assertion below compares the width pass with the LOADER'S OWN function run on a real tensor -
 never with a literal dtype.
 
 SEEN RED (2026-10-12, each injection applied alone, then reverted and re-run green):
-  * `_AtenRules.weight_dtype` deleted (the compiled engine back on the Triton rule): red —
+  * `_AtenRules.weight_dtype` deleted (the compiled engine back on the Triton rule): red -
     test_an_fp16_weight_under_an_fp32_plan_is_priced_as_the_compiled_loader_holds_it,
     test_an_embedded_constant_is_priced_as_the_compiled_engine_binds_it.
   * the shard-wide shortcut restored in `WeightLoader._load_with_pinned_dma` (no tensor of a shard
-    converted when its first floating tensor already has the plan's dtype): red —
+    converted when its first floating tensor already has the plan's dtype): red -
     test_a_mixed_shard_is_held_tensor_by_tensor.
 """
 from __future__ import annotations
@@ -113,7 +113,7 @@ def test_an_embedded_constant_is_priced_as_the_compiled_engine_binds_it(built, c
 
 def test_a_mixed_shard_is_held_tensor_by_tensor(tmp_path):
     """A shard whose FIRST floating tensor already has the plan's dtype: every other floating
-    tensor is still held at the plan's dtype — what Prism prices."""
+    tensor is still held at the plan's dtype - what Prism prices."""
     from safetensors.torch import save_file
     path = tmp_path / "shard_000.safetensors"
     save_file({"a.weight": torch.zeros(4, dtype=torch.float32),

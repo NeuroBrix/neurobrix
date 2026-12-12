@@ -1,4 +1,4 @@
-"""The KV cache a decoding flow opens on its decoder — ONE opener for every flow of the Triton engine.
+"""The KV cache a decoding flow opens on its decoder - ONE opener for every flow of the Triton engine.
 
 Mirror of `core/flow/decoder_cache.py` (R30): the same graph reader (`core/flow/decoder_kv`, pure
 dict walking), the same plan check (`lm_facts.decoder_cache_from_plan`), the Tensor paged cache
@@ -31,7 +31,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
         return None
     if not positions_are_offset_by(plan):
         _log.warning(f"[{dec_name}] KV cache REFUSED: the decoder graph takes no position_ids and carries no "
-                     f"positional arange, table slice or count the cache could offset — recompute path "
+                     f"positional arange, table slice or count the cache could offset \u2014 recompute path "
                      f"(D-STT-KV-WHISPER-LARGE)")
         return None
     from neurobrix.triton.kv_cache import TritonAttentionInterceptor
@@ -76,7 +76,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
 from neurobrix.core.flow.decoder_cache import DecodeSteps as _SharedDecodeSteps   # the steps both branches share (torch-free)
 
 class DecodeSteps(_SharedDecodeSteps):
-    """The step protocol of a cached decode loop, for one sequence of the cache (a branch) — mirror of
+    """The step protocol of a cached decode loop, for one sequence of the cache (a branch) - mirror of
     `core/flow/decoder_cache.DecodeSteps`: the whole context at the first run (the prefill), the one
     new token afterwards, placed at its absolute position by the cache; without a cache every run
     sees the whole context (the recompute oracle)."""

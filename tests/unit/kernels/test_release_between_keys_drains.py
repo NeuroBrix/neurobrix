@@ -1,7 +1,7 @@
 """The certifier gives the device back between keys through the library's release, called by name.
 
 Red on 2026-09-22: `_release_between_keys` probed `empty_cache` then `device_empty_cache`.
-DeviceAllocator has neither — its pool drain is `release_cached` — so the drain resolved to
+DeviceAllocator has neither - its pool drain is `release_cached` - so the drain resolved to
 None and the pool was never drained; a whole Apple certification campaign ran with it inert and
 reached a 21.9 GB footprint on a 24 GB machine. Since 2026-11-12 the hook calls
 `nbxtensor.memory.memory_pool.release_flow_memory`, which collects and empties the pool.

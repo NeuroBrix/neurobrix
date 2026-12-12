@@ -5,14 +5,14 @@ The owner's method (2026-09-28 20:06): the census and the certifier do the autot
 models; every matrix, gate and verification run is a CONFIRMATION, served entirely from the
 certified directory. Before this mode a miss always swept at runtime and the gates looked served:
 queue-13's gate swept in 28 of 130 cells (401 misses), and on the Mac 39 % of a "served" gate's
-key uses came from the replay cache — earlier sweeps, not certifications.
+key uses came from the replay cache - earlier sweeps, not certifications.
 
 What each test would do if the code were wrong:
-* the refusal removed from `_configs.run_with_notice` — the injected missing key sweeps and the run
+* the refusal removed from `_configs.run_with_notice` - the injected missing key sweeps and the run
   succeeds: `test_a_missing_key_fails_the_confirmation_run_naming_it` fails (seen red, 2026-09-28);
-* the replay cache still seeded under the flag — the pre-seeded config serves the key and the run
+* the replay cache still seeded under the flag - the pre-seeded config serves the key and the run
   succeeds: `test_the_replay_cache_is_neither_read_nor_written` fails;
-* `census_row` answering the wrong way round, or reading another class's table — the table tests fail.
+* `census_row` answering the wrong way round, or reading another class's table - the table tests fail.
 The control (the same injected miss WITHOUT the flag sweeps and succeeds) proves the refusal is what
 fails the first test, not the injection.
 """

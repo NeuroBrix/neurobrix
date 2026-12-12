@@ -1,7 +1,7 @@
 """A cold campaign keeps the shapes it discovered.
 
 `clear_caches()` empties the three caches before every arm so each is measured
-COLD. One of the three is the autotune config store — which is also the census
+COLD. One of the three is the autotune config store - which is also the census
 the certified directory is built from (`autotune_certify.census` reads it by
 default).
 

@@ -1,13 +1,13 @@
-"""What a plan holds in HOST memory, per engine — priced from the plan Prism chose, never from a model's name.
+"""What a plan holds in HOST memory, per engine - priced from the plan Prism chose, never from a model's name.
 
 The owner's rule (2026-09-27 14:27): the host footprint of a run is computed by Prism from the plan it
 chose for this container on this hardware profile; a host ledger reserves what the plan says, and a
 cell's measured peak (`host_peak_rss` in its matrix row) is the PROOF of the figure, never its source.
 
-The holdings below are the runtime's own rules, read in both engines (2026-09-27) — each line names
+The holdings below are the runtime's own rules, read in both engines (2026-09-27) - each line names
 where the rule lives, so a change there is a change to price here:
 
-  steady — held for as long as the component is loaded:
+  steady - held for as long as the component is loaded:
     compiled, a component COMPUTED on the host (its device is "cpu"): its weights in float32 plus its
         activations and overhead (graph_executor.py: the host path runs fp32; dtype/engine.py);
     compiled, a component whose shards Prism mapped to "cpu" (zero3): those weights at the plan's
@@ -15,26 +15,26 @@ where the rule lives, so a change there is a change to price here:
     triton, a component with shards on "cpu" (zero3, or a "cpu" staging placement): its BLOCK weights
         pinned; everything else and all compute stay on the card (triton/weight_loader.py
         `_load_to_pinned_cpu`, graph_executor.py re-routes compute to a card);
-  transient — while a component loads:
+  transient - while a component loads:
     compiled, a component the plan holds as an EXPERT STORE on a unified device: only its dense part
-        passes through the host as below; its routed experts are never loaded whole — the store maps
+        passes through the host as below; its routed experts are never loaded whole - the store maps
         them from the container's files and copies a missed expert into a cache slot on the device
         (`file_backed`: their keys). Their file pages are the page cache's, reclaimable, and the slots
         are the device plan's (the `device` term);
-    compiled, every load — whole or streamed: one tensor at a time per worker (core/io/weight_loader.py
+    compiled, every load - whole or streamed: one tensor at a time per worker (core/io/weight_loader.py
         `_load_with_pinned_dma`), the pinned host cache emptied when the component's load ends (`load_component`,
         `load_component_with_shard_map`); a component HELD on the host (shards on "cpu": zero3, an expert store) is
         loaded to the host unpinned and then copied, one weight at a time, into ONE block registered once filled
-        (pytorch/strategies/pinned_block.py) — its weights once, its steady term; Qwen3-Coder-30B native, 2026-11-06:
+        (pytorch/strategies/pinned_block.py) - its weights once, its steady term; Qwen3-Coder-30B native, 2026-11-06:
         anonymous peak 62.5 GB for 57.6 GB held, where the whole-component rule priced 115 GB of loading;
     compiled, a component the plan STREAMS (layer_streaming): the loader reads one tensor at a time per
         worker and keeps at most `io.pinned_uploads_in_flight` uploads outstanding, then empties the
         pinned host cache after each load (core/io/weight_loader.py `_load_with_pinned_dma`). What a
-        load holds is its file pages — at most the stored bytes of the largest single load, a segment
-        or the non-block rest, and at most the shards its workers hold open at once — plus the tensors in flight: at most workers x (1 + uploads in flight)
+        load holds is its file pages - at most the stored bytes of the largest single load, a segment
+        or the non-block rest, and at most the shards its workers hold open at once - plus the tensors in flight: at most workers x (1 + uploads in flight)
         of them, the largest that many, as read, as converted and pinned. deepseek-moe-16b-chat on V100 (2026-10-10): RssFile 9.4 GB of an ~11 GB segment
         (16 GB card) and 14.7 GB of ~16.4 GB (32 GB card); the whole-component rule priced 61 670 MB;
-    compiled, onto a device the loader does not pin for (anything but cuda/hip: mps, xpu, cpu — the
+    compiled, onto a device the loader does not pin for (anything but cuda/hip: mps, xpu, cpu - the
         loader's own `is_cuda` test): no pinned copy and nothing outlives the load. Per tensor, per
         worker: read through `safe_open`, converted, `.to(device)`, dropped. A load holds one tensor in
         flight per worker, the largest that many, as read and as converted; the device copy is the device
@@ -45,17 +45,17 @@ where the rule lives, so a change there is a change to price here:
         native priced 50 170 MB of host, 32 740 MB of it the CUDA rule's whole component read + pinned;
         Sana native rows priced ~12 GB measured 2.6-2.8 GB of host peak;
     triton: one tensor at a time, as read and as converted (triton/weight_loader.py);
-  resident — what the planning process already holds when Prism prices: the interpreter, the CLI and
+  resident - what the planning process already holds when Prism prices: the interpreter, the CLI and
     the parsed container (NBXContainer.load keeps every component's graph and profile, 1.5-4.8x their
-    JSON bytes, measured 2026-09-27 — not a constant, so it is read, not priced), passed in measured;
-  output — what the output boundary holds while it saves: the largest graph output of the plan's
+    JSON bytes, measured 2026-09-27 - not a constant, so it is read, not priced), passed in measured;
+  output - what the output boundary holds while it saves: the largest graph output of the plan's
     components at the request, times what the family's save path holds per element
     (core/runtime/output_dispatch.py `host_bytes_per_output_element`: two float32 copies and the
     integer image for png/mp4, the waveform twice and PCM_16 for wav, nothing for text);
-  base — what the engine's device work adds on top (its modules, device context, the compute libraries
+  base - what the engine's device work adds on top (its modules, device context, the compute libraries
     a run's first ops load): a MEASURED value of this machine, carried by the hardware profile per
     engine (`cpu.runtime_base_mb`); a profile without it prices no base and says so;
-  device — on a UNIFIED device (the profile's `has_unified_memory`), the device plan itself: its bytes
+  device - on a UNIFIED device (the profile's `has_unified_memory`), the device plan itself: its bytes
     ARE host memory, so the plan's planned device memory is held on the host too. On a discrete card
     the pools are disjoint and this term is 0. Apple silicon, 2026-10-03: granite-speech triton planned
     18 085 MB on the device and 1 019 MB of host footprint from one 24 GB pool; a ledger reserving
@@ -154,7 +154,7 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
     device_weight_bytes  on a unified device under a plan that loads on demand: the weights its dearest phase holds
                  (the KV cache that outlives its owner included). A Triton load's tensors in flight sit beside the
                  weights already landed, never beside the activations of the compute that follows the load, so the
-                 load and the peak are priced as the larger of the two — Janus-Pro-7B triton on the idle Mac held
+                 load and the peak are priced as the larger of the two - Janus-Pro-7B triton on the idle Mac held
                  14 151 MB of device at its peak where the sum priced 1 600 MB of copies beside it (2026-10-28)
     """
     if engine not in ENGINES:
@@ -200,7 +200,7 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
             sizes.append(sum(n for k, n in keys.items() if k not in named))
             # In flight across the workers: each holds the tensor it reads (as read, as converted) and, where the
             # loader pins, at most `pinned_in_flight` uploads, so at most workers x (1 + in flight) distinct
-            # tensors — the largest that many, each as read, converted and pinned (a bound: one tensor is never
+            # tensors - the largest that many, each as read, converted and pinned (a bound: one tensor is never
             # all three at once). Where it does not pin, one tensor per worker, as read and as converted.
             alloc = plan.components.get(name)
             stored = set((stored_dtypes or {}).get(name) or ())
@@ -213,13 +213,13 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
                 return n + at_plan + (at_plan if converts else 0)
             in_flight = sorted(keys.values(), reverse=True)[:load_workers * (1 + pinned_in_flight if pins else 1)]
             # The file pages a load maps: its stored bytes, and never more than the shards its workers hold
-            # open at once (one each, `safe_open` per shard) — deepseek-moe on the 32 GB card: a 27.5 GB segment
+            # open at once (one each, `safe_open` per shard) - deepseek-moe on the 32 GB card: a 27.5 GB segment
             # read through 2 GB shards by 8 workers held 14.7 GB of RssFile.
             shards = sorted((shard_sizes.get(name) or {}).values(), reverse=True)
             mapped = min(max(sizes), sum(shards[:load_workers])) if shards else max(sizes)
             if not pins:
                 # Clean file pages the host reclaims at will, and counts as AVAILABLE (core/host_memory.py:
-                # "File-backed pages" on macOS) — the figure this price is set against; pricing them counts
+                # "File-backed pages" on macOS) - the figure this price is set against; pricing them counts
                 # them twice. The M4, 2026-10-12, PixArt-XL-2's T5 (17.7 GB fp32, 10 shards) read per tensor
                 # by 8 workers: peak RSS 15.6 GB, peak phys_footprint 0.59 GB.
                 mapped = 0
@@ -294,16 +294,16 @@ _WinProcessMemoryCountersPtr = ctypes.POINTER(_WinProcessMemoryCounters)
 
 
 def process_footprint_now() -> int:
-    """This process's memory NOW, as the host's memory guard counts it — the floor a price door adds a
+    """This process's memory NOW, as the host's memory guard counts it - the floor a price door adds a
     key's priced peak to, and the `resident` term of a plan's host footprint (what the planning process
     holds when it prices; solve()'s unified descent takes it off as already out of the reading). ONE
-    reader for both: the resident term was read by its own function, ru_maxrss on macOS — a high-water
+    reader for both: the resident term was read by its own function, ru_maxrss on macOS - a high-water
     mark, not what the process holds, so the descent took off more than the reading had excluded and
     the host ledger reserved it in full. DeepSeek-Coder-V2-Lite-Instruct on Apple silicon (2026-10-04 20:25,
     15.5-15.7 GB free): resident 5 025 MB, yet the plan read at least 12 288 MB free in that same
     process (it planned the 12 288 rung, base 0), so it held at most ~3.2 GB then; a host side of
     17 128 MB was accepted as 12 103 and no ledger could admit it. Linux: VmRSS (/proc/self/status). macOS: the physical footprint
-    (`proc_pid_rusage`, `ri_phys_footprint` — what `footprint -f` reports and what a unified-memory
+    (`proc_pid_rusage`, `ri_phys_footprint` - what `footprint -f` reports and what a unified-memory
     guard kills on), never `ru_maxrss`, a high-water mark: the certifier read it ONCE at its start
     (425 MiB on Apple silicon, 2026-10-03) while the process sat at 1.1-1.7 GB between keys, so the door
     admitted up to ~1 GB more than its budget. Windows: the working set (psapi GetProcessMemoryInfo). Anywhere else:
@@ -331,7 +331,7 @@ def process_footprint_now() -> int:
             raise RuntimeError(f"ZERO FALLBACK: proc_pid_rusage returned {rc}")
         return int(info.ri_phys_footprint)
     if sys.platform == "win32":
-        # the process's working set (psapi GetProcessMemoryInfo, through ctypes: psutil is no dependency) — the physical
+        # the process's working set (psapi GetProcessMemoryInfo, through ctypes: psutil is no dependency) - the physical
         # memory the process holds, the analogue of VmRSS
         c = _WinProcessMemoryCounters()
         c.cb = ctypes.sizeof(_WinProcessMemoryCounters)
@@ -351,7 +351,7 @@ def process_footprint_now() -> int:
 
 
 def summary(hf: Mapping) -> str:
-    """The one line a run and `--explain-plan` print for the plan's host figure — the line the regression
+    """The one line a run and `--explain-plan` print for the plan's host figure - the line the regression
     matrix reads into a cell's row as the estimate its measured peak judges."""
     base = f"{hf['base_bytes'] / 2**20:.0f} MB" if hf["base_measured"] else "UNMEASURED on this profile"
     held = ", ".join(f"{k} {v / 2**20:.0f} MB" for k, v in hf["steady"].items())
@@ -366,9 +366,9 @@ def summary(hf: Mapping) -> str:
 def streamed_loads(plan, partitions, components) -> Dict:
     """The host estimate's view of what a plan loads at a time: each streamed component's segments as weight-key sets
     (only the partitions this plan WON, `plan.layer_stream_plan`, out of `partitions` {component: its partition}), and the
-    loader's pinned uploads in flight (core.workspace, the loader's own source) — for every plan, as a load the loader
+    loader's pinned uploads in flight (core.workspace, the loader's own source) - for every plan, as a load the loader
     does not pin for is per tensor whether streamed or not. Its reads in flight are `load_ceiling`'s. `components` are the
-    neural components: a parameter the graph EMBEDS (`constant: True`, its bytes in graph.json — HAT's RGB `mean`) is
+    neural components: a parameter the graph EMBEDS (`constant: True`, its bytes in graph.json - HAT's RGB `mean`) is
     loaded with the graph by every executor, never from a shard: a segment reading only that is no load (the footprint
     refused it as reading "another key space", 2026-10-22). The partition keeps pricing it as it did: its cuts do not
     move."""

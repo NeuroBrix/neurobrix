@@ -96,7 +96,7 @@ class SingleGPUStrategy(SingleGPUSteps, ExecutionStrategy):
         """
         Unload weights for component.
 
-        In eager mode, skip unloading (keep weights in memory) — EXCEPT for a
+        In eager mode, skip unloading (keep weights in memory) - EXCEPT for a
         component Prism classified transient, which the lifecycle budget
         assumes is released after use.
         In lazy mode, delegate to base class to actually unload.

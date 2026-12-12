@@ -1,7 +1,7 @@
 """Prism prices the Triton engine's deferred drain: the plan leaves room for the dead-tensor queue.
 
 The Triton hot loops (`triton/sequence.py`) retire every dead or overwritten tensor onto a queue and
-free it, after a device sync, only when the queue reaches the drain cliff — the vendor profile's
+free it, after a device sync, only when the queue reaches the drain cliff - the vendor profile's
 `memory.deferred_drain_cliff_bytes`. Under the allocator pool (the default) no earlier drain fires,
 so between two drains up to a cliff of dead bytes sits on the card beside whatever runs. The plan
 priced the live set and not that queue, and the allocator rescued the difference by draining on a
@@ -9,8 +9,8 @@ refused malloc and retrying: `[NBX_OOM_RECLAIM] freed ...` 1 279 times in Allegr
 run of the mq24 gate (2026-10-10), up to 1 883 MB a time in CogVideoX-5b-I2V's. The rescue is gone
 (`tests/unit/kernels/test_a_refused_malloc_is_raised_not_rescued.py`); the price replaces it.
 
-The plan here is SYNTHETIC: one component built from the card's own figures — its whole cost set
-half a drain under the usable part of the rung before the drain is priced — so it fits only when
+The plan here is SYNTHETIC: one component built from the card's own figures - its whole cost set
+half a drain under the usable part of the rung before the drain is priced - so it fits only when
 the queue is not counted. The figures are read from the solver and the vendor profile, never
 written here.
 
@@ -21,7 +21,7 @@ plan's cliff.
 
 What these cells would do on the code before the price: the first fails at the missing
 `_deferred_drain_mb`; with the price forced to 0 (the injection), the first fails on the figure and
-the floor cell places the component whole on the card under Triton — the plan that needed the
+the floor cell places the component whole on the card under Triton - the plan that needed the
 rescue. With the plan's cliff not recorded or not read, the room and hot-loop cells fail.
 """
 from __future__ import annotations
@@ -115,7 +115,7 @@ def _plan_cliff(s, dev, mem, placed_on) -> int:
 def test_a_component_whole_beside_a_smaller_queue_stays_whole_and_the_plan_drains_at_its_room(monkeypatch):
     """Option B (merge-queue-25): a component that fits whole beside a queue SMALLER than the
     profile's cliff, yet at least the profile's floor, is held whole, and the plan records the
-    room it leaves as that device's cliff — the Janus-on-the-idle-Mac shape (room 904 MB)."""
+    room it leaves as that device's cliff - the Janus-on-the-idle-Mac shape (room 904 MB)."""
     s_c, dev_c = _card(monkeypatch, "compiled")
     s_t, dev_t = _card(monkeypatch, "triton")
     cliff, floor = _cliff_mb(dev_t), _floor_mb(dev_t)
@@ -145,7 +145,7 @@ def test_a_component_leaving_less_than_the_floor_is_not_held_whole_under_triton(
     assert placed is not None
     assert placed[0] == f"zero3:{dev_t.device_string}", (
         f"a component leaving {floor / 2:,.0f} MB beside it, under the {floor:,.0f} MB drain floor, "
-        f"placed {placed[0]} — the plan the allocator had to rescue")
+        f"placed {placed[0]} \u2014 the plan the allocator had to rescue")
     # Its plan, held off the card, drains at the profile's cliff.
     assert _plan_cliff(s_t, dev_t, mem, placed[0]) == int(_cliff_mb(dev_t) * MB)
     # The control: the compiled engine has no queue, and holds whole the component leaving half the floor of ITS part.

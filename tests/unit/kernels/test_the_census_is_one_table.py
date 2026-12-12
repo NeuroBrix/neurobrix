@@ -1,5 +1,5 @@
 """The census is ONE table per vendor profile and memory class: rows with fixed columns, sorted,
-de-duplicated, a model's rows replaced — never added to — when its container is censused again.
+de-duplicated, a model's rows replaced - never added to - when its container is censused again.
 
 What each test would do if the code were wrong: a writer that appended would keep a rebuilt model's
 old rows (the replace test fails); a reader that accepted a row without a column would let a table
@@ -145,7 +145,7 @@ def test_an_old_schema_table_is_refused_by_name_and_migrated_once(workshop_confi
 def test_a_census_replaces_the_rows_under_the_container_s_former_name(tmp_path):
     """A census of a renamed container replaces its rows under the names it held before (tools/container_renames):
     a table holds today's names only. What it would do if the code were wrong: the former name's rows kept beside
-    the new ones — one model under two names (SANA-Video_2B_720p, 76 / 112 rows on the V100 tables, 2026-11-03) — RED."""
+    the new ones - one model under two names (SANA-Video_2B_720p, 76 / 112 rows on the V100 tables, 2026-11-03) - RED."""
     p = tmp_path / "16g.jsonl"
     T.write(p, [_row("Old-Diffusers", K1), _row("New", K1), _row("B", K2)])
     removed, written = T.replace_model(p, "New", [_row("New", K2)], former=["Old-Diffusers"])

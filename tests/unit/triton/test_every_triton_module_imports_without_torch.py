@@ -1,9 +1,9 @@
-"""Every module of the Triton package imports, with torch blocked — none is dead on arrival.
+"""Every module of the Triton package imports, with torch blocked - none is dead on arrival.
 
 `triton/executor.py` imported a `load_safetensors` that `triton/weight_loader.py` no longer had: the
 module could not be imported at all, nothing imported it, and nothing noticed. It was a third weight
-loader reading shard files with no index check — the blindness behind the Allegro None of
-2026-10-04 — kept alive only by not being imported. It is removed (with `triton/constants.py`, which
+loader reading shard files with no index check - the blindness behind the Allegro None of
+2026-10-04 - kept alive only by not being imported. It is removed (with `triton/constants.py`, which
 only it used), and the package is walked here so the next module that cannot import is named.
 
 The R33 orchestrator gate lists the SHARED modules by name; this walks the whole Triton package, so a

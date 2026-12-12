@@ -4,10 +4,10 @@
 Two questions, one probe, because answering only the first is what made
 the 2026-08-28 swinir hypothesis look plausible and be wrong:
 
-  1. what does the RUNTIME rewrite — runs the engine's own
+  1. what does the RUNTIME rewrite - runs the engine's own
      `_spatial_promotion_pass` over a copy of the container's ops
      metadata and diffs which shape args it turns symbolic;
-  2. what did the BUILDER already emit — censuses the shape args that
+  2. what did the BUILDER already emit - censuses the shape args that
      arrive symbolic (`symbol` / `floordiv` / arith nodes) against the
      ones baked as literals.
 
@@ -15,7 +15,7 @@ The distinction is the whole diagnosis. A container whose window counts
 arrive as `floordiv(s_h, window)` resolves them at any input size; one
 whose counts arrive as the build-time integers reassembles rows at the
 build width and renders horizontal banding off-build, and NO runtime
-pass corrects it — measured, the promotion pass rewrites nothing on
+pass corrects it - measured, the promotion pass rewrites nothing on
 either the working or the broken Swin container.
 
 POSITIVE CONTROL IS BUILT IN and runs by default (--no-control to skip).
@@ -165,7 +165,7 @@ def main() -> int:
                       "not that the container is clean. Fix the probe.")
                 return 2
         else:
-            print(f"[positive control] {CONTROL[0]} not cached — "
+            print(f"[positive control] {CONTROL[0]} not cached \u2014 "
                   f"a zero below is UNVERIFIED")
         print()
 

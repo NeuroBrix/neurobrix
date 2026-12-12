@@ -72,7 +72,7 @@ class TritonAttentionInterceptor:
     # The interceptor is registered once per executor; a flow that keeps
     # two contexts alive on the same LM (VibeVoice: the positive prompt+audio
     # context and the CFG negative audio-only context) swaps the per-sequence
-    # state — the cache and the prefill/position bookkeeping — between them.
+    # state - the cache and the prefill/position bookkeeping - between them.
     # `branch_state()` is the live state; `new_branch()` an empty one with
     # the same geometry; `use_branch()` makes one live, saving the other.
     def branch_state(self) -> "KVBranch":
@@ -203,7 +203,7 @@ class TritonAttentionInterceptor:
     def intercept_flash(self, q, k, v, dropout_p=0.0, is_causal=False,
                         return_debug_mask=False, scale=None, layer_idx=-1,
                         k_pre_transposed=None, **kwargs):
-        """aten::_scaled_dot_product_flash_attention — is_causal at arg[4], no
+        """aten::_scaled_dot_product_flash_attention - is_causal at arg[4], no
         attn_bias, ``scale`` kwarg-only. Remap to intercept()."""
         return self.intercept(q, k, v, attn_mask=None, dropout_p=dropout_p,
                               is_causal=is_causal, scale=scale, layer_idx=layer_idx,
@@ -289,13 +289,13 @@ class TritonAttentionInterceptor:
 
         For RoPE models with NO position_ids input (orpheus), positions come
         from an internal aten::arange(0, seq_len). At decode seq_len=1 so the
-        graph emits arange(0, 1) = [0] — every decoded token is RoPE-encoded at
+        graph emits arange(0, 1) = [0] - every decoded token is RoPE-encoded at
         position 0, the KV cache fills with mis-rotated keys, and generation
         degrades into a non-terminating ramble. Shift the window START to
         cache_len so it yields [cache_len, ..., cache_len+seq_len-1], i.e. the
         token's true absolute position, while keeping the output SIZE (symbolic
         shape) unchanged. Exact mirror of
-        pytorch/core/runtime/graph/kv_cache_wrapper.py:intercept_arange — the missing
+        pytorch/core/runtime/graph/kv_cache_wrapper.py:intercept_arange - the missing
         R30 half that left triton-compiled decode broken while the op-by-op
         triton-sequential oracle (full-context recompute, correct arange) passed.
         R33-pure: returns NBXTensor through the library's public aten::arange handler.
@@ -333,19 +333,19 @@ class TritonAttentionInterceptor:
         return self.cache.get_cache_len()
 
     # ------------------------------------------------------------------
-    # Replay registration contract (P-REPLAY-KV-DECODE) — the refined
+    # Replay registration contract (P-REPLAY-KV-DECODE) - the refined
     # interceptor guard: a sequence whose interceptors ALL implement
     # this contract becomes replay-eligible, with the interceptor state
     # entering the bucket signature. Three methods:
     #   replay_signature(funcs) -> hashable | None (None = not eligible
     #       under the CURRENT state; refused for this run only)
-    #   replay_advance()  — after each replayed run: mirror the state
+    #   replay_advance()  - after each replayed run: mirror the state
     #       the replayed launches advanced device-side onto the host
     #       authority (current_len drives position_ids and bucket math)
-    #   replay_restore()  — before the verify pass's normal re-run:
+    #   replay_restore()  - before the verify pass's normal re-run:
     #       undo the replayed pass's non-idempotent device writes (the
     #       position-counter increments; k/v/mask writes are idempotent
-    #       — same bytes at the same positions on identical inputs)
+    #       - same bytes at the same positions on identical inputs)
     # ------------------------------------------------------------------
 
     def replay_signature(self, registered_funcs):
@@ -368,7 +368,7 @@ class TritonAttentionInterceptor:
 
     def skip_positions(self, n: int) -> None:
         """A census shadow skips `n` positions of the decode at once (triton/census.py::pace):
-        every layer's counter moves as if `n` tokens had been written. Never on a live run —
+        every layer's counter moves as if `n` tokens had been written. Never on a live run -
         the caller asks the shadow first; here the counters simply move."""
         self.cache.skip_positions(n)
 
@@ -394,7 +394,7 @@ class TritonAttentionInterceptor:
 
     def replay_lens_snapshot(self):
         """The cache's own per-layer device lengths, for a tail replay's exact rewind (`replay.maybe_run`); the
-        cache must provide it — a cache without one makes the tail decline."""
+        cache must provide it - a cache without one makes the tail decline."""
         return self.cache.replay_lens_snapshot()
 
     def replay_lens_restore(self, snap):

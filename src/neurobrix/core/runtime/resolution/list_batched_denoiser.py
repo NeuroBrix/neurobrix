@@ -4,7 +4,7 @@ Pure, torch-free brick (R33): works identically on torch.Tensor (compiled branch
 and NBXTensor (Triton branch) through their shared tensor methods (`narrow`,
 `unsqueeze`, `squeeze`, `contiguous`, `__neg__`, `__mul__`, `__add__`, `__sub__`).
 
-100 % data-driven — zero model-name branching:
+100 % data-driven - zero model-name branching:
 1. `list_batched_spec(ctx, comp_name)` inspects the denoiser graph / topology inputs
    for dot-indexed list slots (`x.0`, `x.1`, ..., `cap_feats.0`, `cap_feats.1`, ...).
    Returns None for every standard batched denoiser (Flux, SD3, SDXL, Wan, Sana, ...).

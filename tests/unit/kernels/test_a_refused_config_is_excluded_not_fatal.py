@@ -71,7 +71,7 @@ def _a_refusal_type(monkeypatch):
     checked the same day in the installed `triton_apple_backend`, it has no
     `errors` module and its compiler refuses with a bare `RuntimeError`. So
     there is no vendor type left to import, and importing one was never what
-    this file is about — it tests the ENGINE's policy, which asks the seam by
+    this file is about - it tests the ENGINE's policy, which asks the seam by
     class and must work for whatever a backend names.
 
     The consequence of the empty set is recorded where it belongs (the seam's

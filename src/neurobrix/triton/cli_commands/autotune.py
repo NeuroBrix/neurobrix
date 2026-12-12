@@ -29,7 +29,7 @@ def cmd_autotune(args, *, emit, refuse_without_a_checkpointer) -> int:
             print(f"ERROR: {exc}")
             return 3
         from neurobrix.triton.kernels.autotune_certify import certify
-        print("=" * 70 + f"\nNeuroBrix autotune certify — profile {args.vendor + '/' if args.vendor else ''}{args.profile}")
+        print("=" * 70 + f"\nNeuroBrix autotune certify \u2014 profile {args.vendor + '/' if args.vendor else ''}{args.profile}")
         print("=" * 70)
         try:
             summary = certify(args.profile, vendor=args.vendor, census_path=args.census, out=args.out, limit=args.limit,
@@ -48,7 +48,7 @@ def cmd_autotune(args, *, emit, refuse_without_a_checkpointer) -> int:
             return 1
         print(json.dumps({k: v for k, v in summary.items() if k != "started"}, indent=1))
         if summary.get("aborted"):
-            print(f"ABORTED: the CUDA context died at {summary['aborted']['key']} — {summary['aborted']['reason'][:160]}; "
+            print(f"ABORTED: the CUDA context died at {summary['aborted']['key']} \u2014 {summary['aborted']['reason'][:160]}; "
                   f"{summary['certified']} shape(s) certified before it stand, nothing after it was measured.")
             return 1
         # The gate, on what was just written: a file whose proof does not re-read is not left behind.
@@ -69,9 +69,9 @@ def cmd_autotune(args, *, emit, refuse_without_a_checkpointer) -> int:
             # accumulates across engine versions and a key recorded under an
             # older rule can never be presented again, so refusing it is the
             # correct outcome, not a fault. Conflating the two made this command
-            # exit 1 on every run of a healthy directory — a status that cries
+            # exit 1 on every run of a healthy directory - a status that cries
             # wolf is a status nobody reads on the day it is right.
-            print(f"[certify] {unreachable} census key(s) are unreachable to this engine — the debt "
+            print(f"[certify] {unreachable} census key(s) are unreachable to this engine \u2014 the debt "
                   f"D-CENSUS-HOLDS-KEYS-THE-ENGINE-CANNOT-PRODUCE, not a failure. Each is named above "
                   f"with both keys, and nothing was certified for it.")
         return 0 if not bad and not summary["failed"] else 1
@@ -145,7 +145,7 @@ def cmd_autotune(args, *, emit, refuse_without_a_checkpointer) -> int:
               "a key refused by size on that class): "
               + (", ".join(f"{c} GB: {n}" for c, n in sorted(st["served"].items())) or "none"))
         print(f"this process's card class: {f'{here} GB' if here is not None else 'unknown (several classes visible, or no profile)'}"
-              + (f" — {served_here} shape(s) would be served" if here is not None else ""))
+              + (f" \u2014 {served_here} shape(s) would be served" if here is not None else ""))
         return 0
     print("usage: neurobrix autotune {certify,check,status} …")
     return 2

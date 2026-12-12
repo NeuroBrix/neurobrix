@@ -5,7 +5,7 @@ boundaries. isinstance(x, torch.Tensor) returns False for NBXTensor, so
 every site that gates logic on isinstance(*, torch.Tensor) silently
 short-circuits in --triton mode.
 
-This module centralizes the dual-type recognition — and it never imports
+This module centralizes the dual-type recognition - and it never imports
 torch (R33). An object can only be a torch.Tensor if the ATen library is
 already loaded in the process, so the check reads ``sys.modules``: exact
 on the compiled branch, and free of any import on the Triton branch, where
@@ -29,7 +29,7 @@ def aten() -> Optional[Any]:
 
 
 def is_torch_tensor(x: Any) -> bool:
-    """True for a torch.Tensor — without importing torch."""
+    """True for a torch.Tensor - without importing torch."""
     t = sys.modules.get("torch")
     return t is not None and isinstance(x, t.Tensor)
 

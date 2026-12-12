@@ -26,7 +26,7 @@ import pytest
 
 
 def speaker_the_artefact_requires(model: str) -> str:
-    """The voice to ask for, or "" where the artefact needs none — the one brick
+    """The voice to ask for, or "" where the artefact needs none - the one brick
     `tools/artefact_voice.py` (moved there 2026-09-14 so the precision campaign
     composes the same request as these cells)."""
     import sys as _sys
@@ -43,7 +43,7 @@ def pytest_configure(config):
 
     `test_all_models.py::_run_neurobrix` spawns `[NEUROBRIX_PYTHON, "-m",
     "neurobrix", ...]`. This hook used to fill `NEUROBRIX_PYTHON` from
-    `$VIRTUAL_ENV` when it was unset — a guess, and it put a battery on the
+    `$VIRTUAL_ENV` when it was unset - a guess, and it put a battery on the
     wrong stack twice: a shell whose `VIRTUAL_ENV` predates the 2026-09-20
     stack switch launched the two-phase battery with the candidate's pytest
     while every cell ran the engine under the previous venv (2026-09-21,
@@ -56,7 +56,7 @@ def pytest_configure(config):
         return
     raise pytest.UsageError(
         "tests/regression refuses to start: NEUROBRIX_PYTHON is not set. The engine "
-        "python the cells spawn is named, never guessed from VIRTUAL_ENV — export it: "
+        "python the cells spawn is named, never guessed from VIRTUAL_ENV \u2014 export it: "
         "NEUROBRIX_PYTHON=/path/to/venv/bin/python pytest tests/regression/ ..."
     )
 
@@ -68,23 +68,23 @@ FAMILY_TIMEOUT_S: Dict[str, int] = {
     "audio": 240,
     "image": 600,
     "video": 900,
-    # upscaler runs `nbx upscale` on a 64x64 fixture — the tiny tensor
+    # upscaler runs `nbx upscale` on a 64x64 fixture - the tiny tensor
     # is instant; the budget covers model load + Triton kernel compile.
     "upscaler": 240,
     # R26 sub-families that previously fell through to the unknown
     # default (300s). Aligned to the 9-family taxonomy.
-    "audio_llm":  300,   # Voxtral / canary-qwen / granite-speech —
+    "audio_llm":  300,   # Voxtral / canary-qwen / granite-speech -
                          # decode is heavier than plain audio (audio
                          # encode + LLM decode; the P-TRITON-PERF-
                          # AUDIO-LLM follow-up tracks the 50× triton
                          # slowdown noted in Ch5).
-    "stt":        240,   # whisper / parakeet — encode-decode.
+    "stt":        240,   # whisper / parakeet - encode-decode.
     "tts":        240,   # chatterbox / orpheus / Kokoro-82M (when
                          # registered tts), VibeVoice. Vocoder cost.
-    "multimodal": 300,   # Janus image generation — autoregressive
+    "multimodal": 300,   # Janus image generation - autoregressive
                          # image is heavier than plain LLM.
     "vlm":        180,   # text generation cost class (no cached
-                         # vlm yet — entry present for taxonomy
+                         # vlm yet - entry present for taxonomy
                          # completeness so the harness has a
                          # deterministic budget when a vlm lands).
 }
@@ -101,7 +101,7 @@ MODEL_TIMEOUT_S: Dict[str, int] = {
     "orpheus-3b-0.1-ft":            180,
     "Qwen3-30B-A3B-Thinking-2507":  420,
     # A 57 GB compiled load at the llm family's 180 s: measured 166-171 s on
-    # two trees, twice each, rig quiet (2026-09-16) — the cell passed or
+    # two trees, twice each, rig quiet (2026-09-16) - the cell passed or
     # timed out on pytest's overhead alone. Twice the measured load.
     "Qwen3-Coder-30B-A3B-Instruct": 360,
     "deepseek-moe-16b-chat":        420,
@@ -110,27 +110,27 @@ MODEL_TIMEOUT_S: Dict[str, int] = {
 }
 
 
-# Families / flows marked "slow" by default — included only with --runslow.
+# Families / flows marked "slow" by default - included only with --runslow.
 SLOW_FAMILIES = {"image", "video"}
 
 
-# HARNESS INVOCATION GAPS found by the 2026-08-19 freshness run — the
+# HARNESS INVOCATION GAPS found by the 2026-08-19 freshness run - the
 # suite calls itself the inventory of truth, and these are places where
 # its own CLI profile has drifted from what the engine (correctly)
 # requires, so it manufactures REDs that say nothing about the models:
 #
 #   1. vlm family: the harness runs `--prompt "Hello world"` with no
-#      image, and the engine refuses — "ZERO FALLBACK: family 'vlm'
+#      image, and the engine refuses - "ZERO FALLBACK: family 'vlm'
 #      requires --input-image". Both GLM-4.1V-9B-Thinking cells fail on
 #      this, never reaching the model. The profile needs an image
 #      fixture for vlm, like the one the omni rows already use.
 #   2. stt family: the harness passes a `.wav` output path for a
-#      text-producing STT run, and the engine refuses —
+#      text-producing STT run, and the engine refuses -
 #      "output extension '.wav' incompatible with family 'stt' mode
 #      'text'. Expected '.txt'" (output_dispatch.py:206). Both
 #      whisper ::native cells fail on this. Let the extension be
 #      derived, or pass `.txt` for stt/text.
-#   3. triton timeouts arrive as `Partial stdout: b''` — the subprocess
+#   3. triton timeouts arrive as `Partial stdout: b''` - the subprocess
 #      capture yields NOTHING when the budget expires, so six cells
 #      (Qwen3-VL, Voxtral, canary, chatterbox, granite, whisper-large)
 #      are undiagnosable from the log alone and cannot be told apart
@@ -143,18 +143,18 @@ SLOW_FAMILIES = {"image", "video"}
 # hide the defect instead of fixing it.
 
 
-# Known-broken cells and the reason — recorded as xfail.  Keep this list
+# Known-broken cells and the reason - recorded as xfail.  Keep this list
 # short, current, and ALWAYS with a reason.  Every entry is a promise
 # that we know about the breakage and we're not hiding a regression
 # behind it.  Use (model_name, mode_or_None, reason).  mode_or_None=None
-# means both modes.  When a fix lands, REMOVE the entry — leaving stale
+# means both modes.  When a fix lands, REMOVE the entry - leaving stale
 # xfails masks regressions.
 KNOWN_FAILURES: List[Tuple[str, str | None, str]] = [
     # ------------------------------------------------------------------
     # FRESHNESS PASS 2026-08-19 (run:
     # scratchpad/xpass_fast.log, flightrec xpass-refresh-fast-subset,
     # 15 failed / 54 passed / 39 skipped in 1:31:39). Eight entries were
-    # removed because the run PASSED them — Janus-Pro-7B::triton,
+    # removed because the run PASSED them - Janus-Pro-7B::triton,
     # Kokoro-82M::triton, VibeVoice-1.5B (both modes), hat-l-x4::triton,
     # hat-s-x4::triton, s1-mini::triton, orpheus-3b-0.1-ft
     # (both modes), parakeet-tdt-1.1b::triton. Every entry below either
@@ -162,7 +162,7 @@ KNOWN_FAILURES: List[Tuple[str, str | None, str]] = [
     # ------------------------------------------------------------------
 
     # ------------------------------------------------------------------
-    # Triton audio — genuine runtime blockers on the --triton path.
+    # Triton audio - genuine runtime blockers on the --triton path.
     # Native paths for these all PASS (Batch 1 harness extension landed
     # flow-aware CLI dispatch).  What remains is per-family Triton work.
     # ------------------------------------------------------------------
@@ -172,10 +172,10 @@ KNOWN_FAILURES: List[Tuple[str, str | None, str]] = [
     # (TritonAudioLLMEngine, R33-pure). Voxtral validated
     # compiled<->triton byte-identical → un-xfail'd. canary-qwen /
     # granite-speech reach the new handler but hit pre-existing
-    # triton kernel-op gaps (NOT the flow port) — xfail kept,
+    # triton kernel-op gaps (NOT the flow port) - xfail kept,
     # residual blockers named for follow-up.
-    ("canary-qwen-2.5b",       "triton", "P-TRITON-NBXTENSOR-REPEAT-MISSING — flow ported; encoder aten::repeat → Tensor has no .repeat (dispatch.py:161 _meta_repeat)"),
-    ("granite-speech-3.3-8b",  "triton", "P-TRITON-SAFE-SOFTMAX-MISSING — flow ported; encoder triton compile aborts on missing op aten::_safe_softmax (sequence.py:1526) + prior CFormer projector note"),
+    ("canary-qwen-2.5b",       "triton", "P-TRITON-NBXTENSOR-REPEAT-MISSING \u2014 flow ported; encoder aten::repeat → Tensor has no .repeat (dispatch.py:161 _meta_repeat)"),
+    ("granite-speech-3.3-8b",  "triton", "P-TRITON-SAFE-SOFTMAX-MISSING \u2014 flow ported; encoder triton compile aborts on missing op aten::_safe_softmax (sequence.py:1526) + prior CFormer projector note"),
 
     # ------------------------------------------------------------------
     # TTS models that work in --native but need reference-voice plumbing
@@ -184,18 +184,18 @@ KNOWN_FAILURES: List[Tuple[str, str | None, str]] = [
     ("chatterbox",         "triton", "triton/flow/tts_llm.py doesn't wire audio_path reference voice"),
 
     # ------------------------------------------------------------------
-    # Kokoro — triton only. _execute_native_text_encoder still passes
-    # Tensor to torch.nn.functional.embedding — the stage handler
+    # Kokoro - triton only. _execute_native_text_encoder still passes
+    # Tensor to torch.nn.functional.embedding - the stage handler
     # needs a Tensor→torch boundary conversion for the Triton path.
     # (::native was un-xfailed: the aten::cudnn_batch_norm undefined-
     # tensor regression introduced by ea90d66 was fixed indirectly in
-    # the zero3 refactor era — see
+    # the zero3 refactor era - see
     # docs/follow-ups/archive/kokoro_cudnn_batch_norm_regression.md and
     # docs/verdicts/p_kokoro_native_cudnn_batch_norm/verdict.md.)
     # ------------------------------------------------------------------
 
     # ------------------------------------------------------------------
-    # VibeVoice — structural contract violation: DDPM loop + ConvNext1d
+    # VibeVoice - structural contract violation: DDPM loop + ConvNext1d
     # acoustic decoder run as native PyTorch outside TensorDAG.  Triton
     # mode (ABSOLUTE ZERO torch) rejects this.  Native mode works in
     # practice but the CLI invocation profile the harness uses doesn't
@@ -210,30 +210,30 @@ KNOWN_FAILURES: List[Tuple[str, str | None, str]] = [
     # docs/follow-ups/ (Dette F P-VERDICTS-HYGIENE). Listed here so a
     # clean run does not report them as FAILED.
     # ------------------------------------------------------------------
-    ("Flex.1-alpha",                   "triton", "P-FLEX1-VAE-FP32-GATE — Flex.1-alpha VAE does not satisfy the Ch8 conv-dominance auto-fp32 gate; triton path was already failing pre-Ch8. Diagnose VAE structure vs gate thresholds."),
-    ("SANA-Video_2B_720p",             None,     "P-PRISM-VIDEO-5D-UNPACK — `too many values to unpack (expected 4)` in the Prism video allocator (reproduces with NBX_DISABLE_AUTO_FP32=1, i.e. not the Ch8 auto-fp32). 5D [B,C,T,H,W] tensors hit a hardcoded 4-tuple unpack."),
+    ("Flex.1-alpha",                   "triton", "P-FLEX1-VAE-FP32-GATE \u2014 Flex.1-alpha VAE does not satisfy the Ch8 conv-dominance auto-fp32 gate; triton path was already failing pre-Ch8. Diagnose VAE structure vs gate thresholds."),
+    ("SANA-Video_2B_720p",             None,     "P-PRISM-VIDEO-5D-UNPACK \u2014 `too many values to unpack (expected 4)` in the Prism video allocator (reproduces with NBX_DISABLE_AUTO_FP32=1, i.e. not the Ch8 auto-fp32). 5D [B,C,T,H,W] tensors hit a hardcoded 4-tuple unpack."),
 
     # ------------------------------------------------------------------
-    # Sana 4Kpx — standing INDETERMINATE per project memory
+    # Sana 4Kpx - standing INDETERMINATE per project memory
     # (`project_sana_4kpx_triton_indeterminate_2026_05.md`). The model
     # is included in the cached matrix so the harness reflects reality
     # (it WAS validated end-to-end on compiled mode in the
-    # P-SANA-4KPX-RUNTIME workstream — closed 2026-05-13). Triton and
+    # P-SANA-4KPX-RUNTIME workstream - closed 2026-05-13). Triton and
     # both --runslow timeouts are documented-unsafe to relaunch under
     # longer budgets; the harness deselects the model from --runslow
     # batches via `-k "not Sana_1600M_4Kpx_BF16"` in workstream-level
     # invocations (see e.g. Ch8 verdict). Marked xfail rather than
     # absent so the matrix is honest.
     # ------------------------------------------------------------------
-    # Sana 4Kpx: TRITON only — compiled produces coherent 4Kpx output
+    # Sana 4Kpx: TRITON only - compiled produces coherent 4Kpx output
     # (P-SANA-4KPX-RUNTIME closed 2026-05-13 with 36.61s coherent PNG
     # on V100). The harness compiled timing varies (146s observed
-    # 2026-05-20 — within the 900s MODEL_TIMEOUT_S budget). Triton
+    # 2026-05-20 - within the 900s MODEL_TIMEOUT_S budget). Triton
     # path is the standing-INDETERMINATE one per
     # `project_sana_4kpx_triton_indeterminate_2026_05.md` (SIGTERM at
     # >3h budget). Triton-only xfail keeps the harness honest about
     # which mode is unblocked vs which is open debt.
-    ("Sana_1600M_4Kpx_BF16", "triton", "P-SANA-4KPX-TRITON — `project_sana_4kpx_triton_indeterminate_2026_05.md`: triton path SIGTERMs at >3h budget. Compiled path is green (P-SANA-4KPX-RUNTIME closed 2026-05-13)."),
+    ("Sana_1600M_4Kpx_BF16", "triton", "P-SANA-4KPX-TRITON \u2014 `project_sana_4kpx_triton_indeterminate_2026_05.md`: triton path SIGTERMs at >3h budget. Compiled path is green (P-SANA-4KPX-RUNTIME closed 2026-05-13)."),
 ]
 
 
@@ -241,27 +241,27 @@ KNOWN_FAILURES: List[Tuple[str, str | None, str]] = [
 # are NOT yet built/imported into the runtime cache. These show up
 # in the harness as `pytest.mark.skip` with the reason
 # `DETTE_TECHNIQUE_NON_OUVERTE` so a clean run lists them visibly as
-# coverage gaps — the harness becomes the inventory of truth for
+# coverage gaps - the harness becomes the inventory of truth for
 # "what NeuroBrix should run" (testable + not-yet-built), not only
 # "what is currently built". Update when new families are opened or
 # when a model gets built and lands in `~/.neurobrix/cache/`.
 #
 # (model_name, family, reason)
 TARGET_MATRIX_NOT_BUILT: List[Tuple[str, str, str]] = [
-    # LLM gemma sub-family — the only genuine gaps left in this list.
+    # LLM gemma sub-family - the only genuine gaps left in this list.
     ("gemma-4-26B-A4B-it", "llm",
      "Gemma sub-family: snapshot present, not built (no graphs, no .nbx)."),
     ("gemma-4-E4B-it", "llm",
-     "Gemma sub-family: BUILT (graphs in .cache/graphs) but never built/installed — build + install to turn this into a real cell."),
+     "Gemma sub-family: BUILT (graphs in .cache/graphs) but never built/installed \u2014 build + install to turn this into a real cell."),
     #
     # FRESHNESS PASS 2026-08-19: the video family and the VLM family were
-    # opened and closed since this list was written — Allegro,
+    # opened and closed since this list was written - Allegro,
     # Allegro-TI2V, CogVideoX-2b, CogVideoX-5b-I2V, mochi-1-preview,
     # Open-Sora-v2, the four Wan builds (installed under their
     # `-Diffusers` cache names) and Qwen3-VL-30B-A3B-Thinking are all in
     # `~/.neurobrix/cache/`, hence already REAL cells via
     # discover_models(). Keeping them here emitted a second, phantom
-    # "not built" cell per model — an inventory that contradicted the
+    # "not built" cell per model - an inventory that contradicted the
     # cache it claims to describe. Removed; the list holds only what is
     # genuinely absent.
 ]
@@ -270,7 +270,7 @@ TARGET_MATRIX_NOT_BUILT: List[Tuple[str, str, str]] = [
 def _read_manifest(model_dir: Path) -> Dict[str, str]:
     """Return (family, flow_type, gen_type) for a cached model.  '?' if missing.
 
-    gen_type is `topology.flow.generation.type` — multimodal builds are
+    gen_type is `topology.flow.generation.type` - multimodal builds are
     built for exactly one generation_type (Janus image-only vs text-only),
     and `neurobrix run` enforces `--mode` matching that type, so the harness
     must derive the mode from the build rather than guess it.
@@ -301,7 +301,7 @@ def discover_target_matrix() -> List[Dict[str, str | int]]:
     Each entry carries `status="not_built"` so the harness skips it
     (instead of failing on a missing cache directory). The harness
     output then lists `<model>::<mode> SKIPPED [reason]` for every
-    family-coverage debt — making the inventory visible at every run.
+    family-coverage debt - making the inventory visible at every run.
 
     See `TARGET_MATRIX_NOT_BUILT` for the actual list.
     """
@@ -376,7 +376,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 def refuse_a_tree_without_its_ignored_assets(root: Path) -> list:
     """The assets the battery needs and this tree does not have.
 
-    A worktree is created from a COMMIT, so nothing gitignored comes with it — and these
+    A worktree is created from a COMMIT, so nothing gitignored comes with it - and these
     two files are gitignored by design. On 2026-09-05 a battery ran from a frozen worktree
     that lacked them and returned **30 red cells of 33**, every one of them a missing file
     rather than a defect. The cost is not the reds, it is the hours of cards spent producing
@@ -420,7 +420,7 @@ def pytest_collection_modifyitems(config, items):
 # `_run_out_path` and `_upscale_out_path` write cell outputs to
 # /tmp/regression_*, deliberately, so a run never leaves `output_<model>.<ext>`
 # in the repo root. They unlink BEFORE each run and not after, so every cell
-# that ran left its file behind — 2026-09-10 ended with a stray
+# that ran left its file behind - 2026-09-10 ended with a stray
 # `regression_run_Kokoro-82M_native.wav` that had to be removed by hand. A
 # campaign that does not clean is not finished.
 #
@@ -428,7 +428,7 @@ def pytest_collection_modifyitems(config, items):
 # started is somebody else's and is left alone.
 #
 # The one exception is a failure. A cell that failed is worth instructing, and
-# instructing it means looking at what it produced — a black PNG, a truncated
+# instructing it means looking at what it produced - a black PNG, a truncated
 # wav. Deleting the artefact of a red cell would be tidying away the evidence,
 # so on any failure the files stay and the session says where.
 

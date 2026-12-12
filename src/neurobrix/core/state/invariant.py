@@ -1,4 +1,4 @@
-"""The invariant state of a repeated component — evaluated once, kept between runs (state engine step 4).
+"""The invariant state of a repeated component - evaluated once, kept between runs (state engine step 4).
 
 docs/design/state-engine.md §4.1 (`invariant`, `cross_kv`): the ops `core/optim/passes/invariant.plan_invariant` derives
 from the container's declared invariant inputs run at the first run of a request; their outputs (the frontier) are kept,
@@ -6,18 +6,18 @@ and every later run whose invariant inputs are BIT-identical to the kept ones sk
 Exact by construction: the same ops on the same bits give the same bits, and anything else is a miss that re-evaluates.
 
 ONE entry per sequence: a run whose invariant inputs differ (the other branch of a guidance split into two passes, the
-next window of an encoder-decoder) replaces it. That bound is what Prism prices — the frontier and the kept inputs held
-for a whole run (`pytorch/prism/profiler.estimate_peak_memory(held_tids=...)`) — and it holds no matter how a flow calls.
+next window of an encoder-decoder) replaces it. That bound is what Prism prices - the frontier and the kept inputs held
+for a whole run (`pytorch/prism/profiler.estimate_peak_memory(held_tids=...)`) - and it holds no matter how a flow calls.
 
-A run that binds the VERY SAME tensor objects as the evaluating run (same object, same storage address — the state holds
+A run that binds the VERY SAME tensor objects as the evaluating run (same object, same storage address - the state holds
 them, so neither can be recycled) reuses the state without comparing bits: their bits can change only by an in-place
-write, and none reaches an invariant input — the planner excludes any input an in-place op of the component touches, and
+write, and none reaches an invariant input - the planner excludes any input an in-place op of the component touches, and
 no flow writes into a tensor it binds (2026-10-19). Any other binding is compared bit for bit. The comparison is what the
 fast path saves: whisper-large-v3-turbo's decoder binds the same encoder states at every token, and comparing their
 3.84 MB cost 1.28 ms per token in the decode (37 ms over 29 tokens), more than the 48 ops it skips on the compiled engine
 (tpot 6.7 -> 7.8 ms).
 
-Torch-free: each engine passes its own tensor primitives (R33 — the Triton engine never sees torch):
+Torch-free: each engine passes its own tensor primitives (R33 - the Triton engine never sees torch):
   same_bits(a, b)        exact bitwise equality of two tensors (shape, dtype and every bit)
   address(t)             the start of t's storage (the fast path's second key beside the object itself)
   keep(t)                an owned copy of t
@@ -45,7 +45,7 @@ class InvariantState:
         self.evaluations = 0
 
     def skip_flags(self, n_ops: int):
-        """A per-op tuple of booleans (True = skipped when the kept state is reused) — one index read per op."""
+        """A per-op tuple of booleans (True = skipped when the kept state is reused) - one index read per op."""
         flags = [False] * n_ops
         for i in self.op_indices:
             flags[i] = True
@@ -76,7 +76,7 @@ class InvariantState:
         return False
 
     def end(self, arena) -> None:
-        """After an evaluating run: keep its frontier. A frontier value that views an input's allocation is copied — the
+        """After an evaluating run: keep its frontier. A frontier value that views an input's allocation is copied - the
         caller may refill that input buffer before the next run. A run that left a frontier slot empty keeps nothing."""
         pending, self._pending = self._pending, None
         input_values, self._live_inputs = self._live_inputs, ()

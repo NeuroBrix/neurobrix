@@ -1,4 +1,4 @@
-"""Strategy steps the compiled and the Triton strategies ran alike, body for body — written once (Hocine Benkelaya 2026-10-29).
+"""Strategy steps the compiled and the Triton strategies ran alike, body for body - written once (Hocine Benkelaya 2026-10-29).
 
 One mixin per strategy, inherited first by its PyTorch class (the Triton classes inherit their twin,
 `neurobrix.triton.strategies.shared_steps`); the tensors they move go through the strategy's own transfer methods.

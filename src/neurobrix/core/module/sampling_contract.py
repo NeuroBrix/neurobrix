@@ -1,17 +1,17 @@
-"""Sampling-parameter contract — refuse loudly rather than ignore silently.
+"""Sampling-parameter contract - refuse loudly rather than ignore silently.
 
 Zero imports on purpose: this is a contract check, not compute, so both
 engines can call it without either subtree pulling on the other.
 
 === WHAT IT HOLDS ===
 
-`resolve_sampling` — THE resolution of a decode's four sampling parameters (request > container > family file), read
+`resolve_sampling` - THE resolution of a decode's four sampling parameters (request > container > family file), read
 by every text, vlm and audio_llm decode of both branches, which then draw with their branch's one `CombinedSampler`
 (`CombinedSampler(sampler_config(...))` in each branch, no compute shared; the maintainer 2026-11-02 06:40).
 Before it, four flow paths sampled on their own and each implemented a different subset (the vlm and audio_llm decodes
 had no top-k; the compiled vlm dropped top-p; audio_llm read the container's temperature whatever the request said).
 
-`enforce_sampling_support` — refuse loudly rather than ignore silently, for the decodes that still sample on their own
+`enforce_sampling_support` - refuse loudly rather than ignore silently, for the decodes that still sample on their own
 (encoder_decoder, tts_llm, dual_ar) and for a parameter no sampler implements (min_p):
 
     site                      temperature  rep_penalty  top_p  top_k  min_p
@@ -79,7 +79,7 @@ def enforce_sampling_support(site: str, supported, config,
         config: mapping of parameter name -> configured value.
         explicit: iterable of parameter names the CALLER set explicitly
             (CLI / request overrides). None means "unknown", which is
-            treated as non-explicit — the conservative direction.
+            treated as non-explicit - the conservative direction.
 
     Raises:
         RuntimeError when an explicitly requested parameter is ignored.
@@ -96,7 +96,7 @@ def enforce_sampling_support(site: str, supported, config,
 
     if hard:
         raise RuntimeError(
-            f"sampling: {site} does not implement {', '.join(hard)} — you "
+            f"sampling: {site} does not implement {', '.join(hard)} \u2014 you "
             f"asked for it explicitly and this path would ignore it, "
             f"silently changing output quality with no error. Sampling is "
             f"implemented in six places and only the engine's "
@@ -110,7 +110,7 @@ def enforce_sampling_support(site: str, supported, config,
         if key not in _WARNED:
             _WARNED.add(key)
             logging.getLogger(__name__).warning(f"[NeuroBrix] sampling: {site} ignores {', '.join(soft)} "
-                         f"inherited from the model registry — that path does not "
+                         f"inherited from the model registry \u2014 that path does not "
                          f"implement it. Not an error (the value was not requested "
                          f"for this path), but the divergence is real and is "
                          f"tracked as {_CHANTIER}.")
@@ -123,7 +123,7 @@ _WARNED = set()
 # samplers.CombinedSampler, triton/samplers.CombinedSampler): text, vlm and audio_llm decodes of both branches.
 SAMPLING_KEYS = ("temperature", "top_k", "top_p", "repetition_penalty")
 _CASTS = {"temperature": float, "top_k": int, "top_p": float, "repetition_penalty": float}
-#: What the sampler implements — the contract enforce_sampling_support checks every other configured key against.
+#: What the sampler implements - the contract enforce_sampling_support checks every other configured key against.
 SAMPLER_IMPLEMENTS = SAMPLING_KEYS
 
 
@@ -131,13 +131,13 @@ def resolve_sampling(resolver, container_defaults, site: str) -> dict:
     """The sampling one decode runs with, resolved ONE way for every text, vlm and audio_llm decode of both branches.
 
     Order, the first that carries a value wins:
-      1. the request — `global.<key>`, set by the CLI flag (`--temperature`, `--top-k`, `--top-p`,
+      1. the request - `global.<key>`, set by the CLI flag (`--temperature`, `--top-k`, `--top-p`,
          `--repetition-penalty`) or a serving request;
-      2. the container — its `runtime/defaults.json` (the vendor's generation_config as the build embedded it);
-      3. the family file — `config/families/<family>.yml` `defaults:` (and its generation-type block), the documented
+      2. the container - its `runtime/defaults.json` (the vendor's generation_config as the build embedded it);
+      3. the family file - `config/families/<family>.yml` `defaults:` (and its generation-type block), the documented
          defaults (docs/cli_usage.md, "Sampling").
     A null is no value: a container that declares `top_k: null` leaves the family's value in force. A key that no
-    source carries is refused by name — never a literal in the code. (The executor's injected `global.*` defaults are
+    source carries is refused by name - never a literal in the code. (The executor's injected `global.*` defaults are
     the container's over the family's: the order holds.)
     """
     resolved = getattr(resolver, "resolved", None) or {}
@@ -156,7 +156,7 @@ def resolve_sampling(resolver, container_defaults, site: str) -> dict:
         out[key] = _CASTS[key](value)
     if missing:
         raise RuntimeError(
-            f"ZERO FALLBACK: sampling: {site} has no value for {', '.join(missing)} — neither the request "
+            f"ZERO FALLBACK: sampling: {site} has no value for {', '.join(missing)} \u2014 neither the request "
             f"(--{missing[0].replace('_', '-')}), the container's runtime/defaults.json nor the family file "
             f"(config/families/<family>.yml `defaults:`) declares it.")
     return out

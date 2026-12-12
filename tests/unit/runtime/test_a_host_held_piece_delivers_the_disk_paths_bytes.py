@@ -1,5 +1,5 @@
 """A streamed piece Prism holds in host RAM is read from the container once and delivers, at every load, the bytes and
-dtypes the disk path delivers — both engines' real loaders on a synthetic container, no card.
+dtypes the disk path delivers - both engines' real loaders on a synthetic container, no card.
 
 PyTorch (`GraphExecutor._load_weights_native` -> `pinned_block.held_weights`): the first load lands the piece on the
 host through the disk path's own loader (`WeightLoader.load_component` on "cpu", its `held_dtype` conversion), the
@@ -15,7 +15,7 @@ once. The device is a stand-in: the library's `place_in_arena` runs for real, it
 host-to-device copy and its on-device bfloat16 widening captured; the pin is a stand-in answering a `HostPin`.
 
 What each test would do if the code were wrong: a second container read (red), a held weight in another dtype or with
-other bytes than the disk path's — a conversion made twice, or not made (red), a refusal raised (red), a device
+other bytes than the disk path's - a conversion made twice, or not made (red), a refusal raised (red), a device
 without page-locking asked for it (red), a unified-memory answer counted as page-locked (red), the piece held twice
 while it is gathered (red), a piece meant
 page-locked left pageable, pinned weight by weight, or placed from bytes outside the page-locked buffer (red), the

@@ -1,10 +1,10 @@
 """A capability that is a property of the launcher the engine selected is DECLARED to nbx_tensor
-by the engine — nbx_tensor asks the engine nothing.
+by the engine - nbx_tensor asks the engine nothing.
 
 Until 2026-09-26 `backend_loads_pointers_from_memory` imported `nbxtensor.backend.metal_backend`
 inside nbx_tensor.py to ask which Metal backend was selected (9828c7f7), and the boundary ratchet
-`test_the_boundary_does_not_widen` was red on main. The answer is the same — triton_ext proved its
-pinned scope, any other Metal launcher answers False — but it travels the other way: the selection
+`test_the_boundary_does_not_widen` was red on main. The answer is the same - triton_ext proved its
+pinned scope, any other Metal launcher answers False - but it travels the other way: the selection
 itself (`selected_metal_backend`, passed by the launcher's driver seam, the autotune key
 resolution and the refusal reader before a kernel is launched) declares it. Seen RED on
 main dcbd4748: no `declare_backend_capability`, the ratchet cell red.

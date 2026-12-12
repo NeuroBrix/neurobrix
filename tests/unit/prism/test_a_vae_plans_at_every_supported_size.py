@@ -2,7 +2,7 @@
 
 `PrismSolver._compute_memory` prices a component twice when its first pass finds an op that outgrows
 the card: the second pass hands the profiler the convs it runs in bands (`conv_tiles`). When no op
-outgrows the card it still re-prices the component with its in-place residual adds — and handed the
+outgrows the card it still re-prices the component with its in-place residual adds - and handed the
 profiler a `conv_tiles` that only the overflow branch assigned. Z-Image-Turbo's VAE at 1536x1536 on
 a 32 GB V100 is that case (no op over the card, large merge adds): its plan was refused with
 `activation profiling failed for component 'vae' (UnboundLocalError: ... 'conv_tiles' ...)`, in

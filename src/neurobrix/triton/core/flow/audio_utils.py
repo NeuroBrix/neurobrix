@@ -1,5 +1,5 @@
 """
-Audio Flow Utilities — Shared preprocessing and postprocessing.
+Audio Flow Utilities - Shared preprocessing and postprocessing.
 
 Used by encoder_decoder, audio_llm, dual_ar, and audio flows.
 
@@ -102,7 +102,7 @@ def postprocess_audio_output(ctx: FlowContext) -> None:
 
         # Zero Outsider (ZO-0): if the SNAC codec is BUILT into the .nbx as a
         # `codec.decoder` component, the flow handler runs it as a proper stage
-        # (via _execute_component — needed for symbolic-shape + in-graph randn
+        # (via _execute_component - needed for symbolic-shape + in-graph randn
         # setup). Skip the vendor `snac` decode here; the flow binds global.output_audio.
         if "codec.decoder" in ctx.executors:
             return
@@ -115,7 +115,7 @@ def postprocess_audio_output(ctx: FlowContext) -> None:
 
     # Raw waveform output: the decoder's library tensor, kept as it is (the output
     # boundary reads it). Shape is read WITHOUT converting, so only the matching
-    # waveform is materialised — non-waveform outputs are never copied.
+    # waveform is materialised - non-waveform outputs are never copied.
     def _wave_shape(val):
         return tuple(getattr(val, "shape", ()) or ())
 
@@ -145,7 +145,7 @@ def postprocess_audio_output(ctx: FlowContext) -> None:
 
     if waveform is not None:
         waveform = crop_waveform_to_content_ratio(waveform, content_ratio)
-        # CLI handles the actual save — see comment in SNAC branch above.
+        # CLI handles the actual save - see comment in SNAC branch above.
         ctx.variable_resolver.resolved["global.output_audio"] = waveform
 
 

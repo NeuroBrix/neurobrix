@@ -1,7 +1,7 @@
 """`FlowBindings` reads the flags of the container it is built from, whoever builds it.
 
 The flow's flag reads (`vace_control_conditioning`, `zero_pad_embeddings`) go through
-`registry_flags.get_component_flag`, which answers from `nbx.component_flags` — a table filled when a
+`registry_flags.get_component_flag`, which answers from `nbx.component_flags` - a table filled when a
 container is OPENED. The run opens it; the derived census does not, so every flag read there answered
 its default: Wan2.1-VACE's control encoder was keyed at batch 1 while the run feeds it the
 (inactive, reactive) pair, batch 2 (the Mac's zero-miss gate, 2026-10-04 19:19, `aten.convolution::0`

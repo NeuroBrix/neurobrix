@@ -87,7 +87,7 @@ def test_a_campaign_its_author_voided_is_not_read(workshop_configuration, tmp_pa
     assert "x9.99" not in doc and "99" not in doc.split("| # |")[1][:400], (
         "a record from an invalidated campaign reached the table")
     assert "declared them void" in doc and "void_one" in doc, (
-        "the exclusion must be VISIBLE in the document — a silent skip is a "
+        "the exclusion must be VISIBLE in the document \u2014 a silent skip is a "
         "different kind of lie")
     assert "0 of 2 models have been measured" in doc
 
@@ -105,7 +105,7 @@ def test_the_valid_record_wins_when_both_exist(workshop_configuration, tmp_path)
 def test_a_count_field_wins_over_a_capped_sample(workshop_configuration, tmp_path):
     """`choices` carries SAMPLES capped at twenty beside full `*_count` fields.
 
-    Reading `len(near_tie)` reported 20 near-ties where the run had found 139 —
+    Reading `len(near_tie)` reported 20 near-ties where the run had found 139 -
     a cell that lies, in the document whose rule is that no cell lies. The
     sample is for the findings list; the count is for the number.
     """
@@ -149,10 +149,10 @@ def test_a_count_field_wins_over_a_capped_sample(workshop_configuration, tmp_pat
 def test_a_cell_that_ran_and_crashed_is_not_the_same_as_one_nobody_tried(workshop_configuration, tmp_path, recorded):
     """Collapsing both into "not measured" erases the attempt AND the defect.
 
-    Two Wan video cells ran on 2026-09-11 and crashed — one on a broadcast that
+    Two Wan video cells ran on 2026-09-11 and crashed - one on a broadcast that
     cannot happen, one on a 6.4 GB allocation with 1.6 GB free. Each produced a
     named debt. A row that reads "not measured" for them says the opposite of
-    what happened — and so does one that loses the record because the container
+    what happened - and so does one that loses the record because the container
     was renamed after it ran.
     """
     camps = tmp_path / "camps"

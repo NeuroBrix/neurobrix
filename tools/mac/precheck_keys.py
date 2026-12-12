@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """The shadow BEFORE a copy (inbox 71), v2 (2026-10-03): run under the SERVED venv with the tree's src on the path.
-(1) KEYS — a model's rows in the Apple table at the profile's own budget (rungs None or the class's top rung 16 384),
+(1) KEYS - a model's rows in the Apple table at the profile's own budget (rungs None or the class's top rung 16 384),
     both Triton modes, each checked with the CERTIFIER'S OWN rule (`entry_covers` for this card's memory class AND
     the running code generator). v1 counted any entry, including the retired generator's, which the runtime does not
     serve (it would sweep at runtime, a miss under certified-only).
-(2) MEMORY — the engine's own plan for the cell's request (`--explain-plan --json`, the harness's `cell_request`,
+(2) MEMORY - the engine's own plan for the cell's request (`--explain-plan --json`, the harness's `cell_request`,
     nothing runs, the container read from the NAS catalogue: kilobytes): on this UNIFIED host a cell holds
     `planned_memory_mb` (the device plan) PLUS `host_footprint.total_bytes`, from one pool; it is compared with the
     memory really available now (`nbxtensor.backend.host_memory.memory_state`) minus the harness's headroom share (1/16 of the
@@ -41,7 +41,7 @@ def covered(r):
         return True
     # the certifier's own rule for a key its class never forms (`autotune_harness.Room.refuse` -> KeyTooLargeForClass, read
     # by `oversize_for_class`: "no entry is owed, the plan tiles before it"): its tensors exceed the CARD, counted
-    # as on this unified device — not owed, so not missing (swin2SR-realworld's 4 416 px conv, 2026-10-04)
+    # as on this unified device - not owed, so not missing (swin2SR-realworld's 4 416 px conv, 2026-10-04)
     # v3: the certifier's unified rule since mq20 is `_refuse_unified` (the key's phase price against the card);
     # `_refuse_oversize` is the discrete card's and no longer takes `unified=`
     try:
@@ -55,7 +55,7 @@ for mode in modes:
             and (not r.get("rungs_mb") or 16384 in (r.get("rungs_mb") or []))]
     missing = [r for r in mine if not covered(r)]
     print(f"PRECHECK {model} {mode}: {len(mine)} rows at the profile's budget, {len(mine)-len(missing)} served under "
-          f"{gen}, {len(missing)} missing" + (f" — first: {missing[0]['kernel'].split('.')[-1]} {missing[0]['key'][:120]}"
+          f"{gen}, {len(missing)} missing" + (f" \u2014 first: {missing[0]['kernel'].split('.')[-1]} {missing[0]['key'][:120]}"
                                               if missing else ""), flush=True)
     rc |= bool(missing)
 if rc:
@@ -72,14 +72,14 @@ for mode in modes:
         doc = json.loads(t[t.index("{"):]); plan = doc.get("plan", doc)
     except ValueError:
         tail = ((p.stderr or p.stdout).strip().splitlines() or ["no output"])[-1]
-        print(f"PLAN {model} {mode}: no plan JSON (rc {p.returncode}): {tail[:200]} — WITHHELD, a plan refusal is a "
+        print(f"PLAN {model} {mode}: no plan JSON (rc {p.returncode}): {tail[:200]} \u2014 WITHHELD, a plan refusal is a "
               f"Prism defect, named", flush=True)
         sys.exit(1)
     hf = plan.get("host_footprint") or {}
     dev = float(plan.get("planned_memory_mb") or 0); host = hf.get("total_bytes") or 0
     if "device_bytes" in hf:
         # b859a41f (the Dell, 2026-10-03): on a unified profile the host footprint already carries the device
-        # plan (`device_bytes`) — the harness's own reservation is then right, and adding the plan again double counts
+        # plan (`device_bytes`) - the harness's own reservation is then right, and adding the plan again double counts
         need = host / 2**20
         print(f"PLAN {model} {mode}: {plan.get('strategy')} host footprint {need:.0f} MB (device plan {hf['device_bytes'] / 2**20:.0f} MB inside it)", flush=True)
     else:
@@ -88,11 +88,11 @@ for mode in modes:
     need_mb = max(need_mb, need)
 st = memory_state()
 # the harness's own rule since 67dfafa5 (the Dell, 2026-10-04 00:01): a unified plan (host_footprint.device_bytes)
-# is reserved with NO headroom — Prism already left the margin; a discrete plan keeps 1/16 of the host
+# is reserved with NO headroom - Prism already left the margin; a discrete plan keeps 1/16 of the host
 room = st.available_mb - (0 if "device_bytes" in hf else st.total_mb / 16)
 largest = ", ".join(f"{n} {mb} MB" for n, mb in (st.largest_residents or ())[:3])
 if need_mb > room:
     print(f"MEMORY {model}: needs {need_mb:.0f} MB, available {st.available_mb} MB - headroom {st.available_mb - room:.0f} = "
-          f"{room:.0f} MB ({largest}) — WITHHELD now, replayed when the memory is there", flush=True)
+          f"{room:.0f} MB ({largest}) \u2014 WITHHELD now, replayed when the memory is there", flush=True)
     sys.exit(2)
-print(f"MEMORY {model}: needs {need_mb:.0f} MB of {room:.0f} MB available after headroom ({largest}) — run", flush=True)
+print(f"MEMORY {model}: needs {need_mb:.0f} MB of {room:.0f} MB available after headroom ({largest}) \u2014 run", flush=True)

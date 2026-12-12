@@ -15,7 +15,7 @@ from. The gate's tally reads this record and names every wanted (model, mode) it
         over the same inputs changes nothing.
     judgments.py check --record docs/reference/judgments.jsonl --gate-list <gate_<cls>.list> [--modes native,triton]
         prints the wanted (model, mode) pairs the record holds and names the ones it does not; exit 1 when any
-        is missing — the regime's "judged once per model and branch", read, never assumed.
+        is missing - the regime's "judged once per model and branch", read, never assumed.
 """
 from __future__ import annotations
 
@@ -68,7 +68,7 @@ def gather(dirs: Iterable[Path]) -> List[dict]:
                             "verdict": j["verdict"], "judged": j["judged"], "date": j["date"], "source": str(f.parent)})
                 found += 1
         if not found:
-            raise Refused(f"{d}: no judgment under it (no judgments.jsonl with model, mode, verdict, judged, date) — "
+            raise Refused(f"{d}: no judgment under it (no judgments.jsonl with model, mode, verdict, judged, date) \u2014 "
                           f"an empty input is refused by name, never recorded as 'nothing to judge'")
     return out
 
@@ -138,7 +138,7 @@ def main(argv=None) -> int:
         return 0
     record = read_jsonl(rec)
     if not rec.is_file():
-        print(f"REFUSED: {rec} does not exist — the record is committed, never assumed empty", file=sys.stderr)
+        print(f"REFUSED: {rec} does not exist \u2014 the record is committed, never assumed empty", file=sys.stderr)
         return 2
     cells = wanted(Path(a.gate_list), a.modes.split(","))
     judged, missing = check(record, cells)

@@ -2,20 +2,20 @@
 
 Answering "step 1" for a profile that simply forgot the key is a silent degradation dressed
 as a default. It produced no error and no log line, and it is how the bucket ladder came to
-exist on `nvidia/volta.yml` alone while all twenty-six other vendor profiles carried none —
+exist on `nvidia/volta.yml` alone while all twenty-six other vendor profiles carried none -
 found on 2026-09-22 by the schema gate, never by a run. Every one of those profiles would
 have keyed EXACTLY: a key explosion, silently, on every architecture but Volta.
 
 The distinction the door draws, and why it is not simply "always refuse":
 
-* **bound but ladderless** — a real profile matched and it lacks the key. That is a defect in
+* **bound but ladderless** - a real profile matched and it lacks the key. That is a defect in
   the profile and it is refused by name.
-* **unbound** (`{}`) — no target matched at all: the census behind `CUDA_VISIBLE_DEVICES=`
+* **unbound** (`{}`) - no target matched at all: the census behind `CUDA_VISIBLE_DEVICES=`
   before `install()` binds it, or a machine with no profile. That is a different condition,
   answered by binding the shadow to its profile, and keying exact there is unchanged. A
   refusal here would break the census's own door.
 
-Shapes: 240 is a bucket top on the reference ladder and 226 a raw extent under it — the exact
+Shapes: 240 is a bucket top on the reference ladder and 226 a raw extent under it - the exact
 pair from the census incident where a shadow that did not know its profile recorded 226 where
 the launcher keys 240. `step: 1` is written as a real one-row ladder to prove that "exact" is
 legitimate when DECLARED, and only refused when absent.
@@ -75,7 +75,7 @@ def test_every_shipped_profile_answers_without_refusing():
     from the vendor's tile documentation, so every shipped profile, as the engine reads it whole, answers."""
     import math
     profiles = accelerator_vendor_files()
-    assert profiles, "no vendor profiles found — the check would be vacuous"
+    assert profiles, "no vendor profiles found \u2014 the check would be vacuous"
     rounded = 0
     for p in profiles:
         profile = vendor_file(p) or {}

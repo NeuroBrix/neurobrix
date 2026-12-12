@@ -4,7 +4,7 @@ Runs every imported model from `~/.neurobrix/cache/` in each supported
 runtime mode (`native`, `triton`) and checks for
 
 1. **successful completion** (exit code 0, no timeout), and
-2. **output stability** for LLMs — the generated text is compared to a
+2. **output stability** for LLMs - the generated text is compared to a
    golden file committed under `tests/regression/golden/`.
 
 For v1 we only compare generated text for LLMs. Image / audio / video
@@ -28,17 +28,17 @@ UPDATE_GOLDEN=1 pytest tests/regression/ -v -k "TinyLlama"
 ```
 
 A missing golden file is treated as `skip` with a message, not as a
-silent pass — this is deliberate so CI never records a broken output
+silent pass - this is deliberate so CI never records a broken output
 as the new truth.
 
 ## Layout
 
-- `conftest.py` — discovers models from `~/.neurobrix/cache/`, reads
+- `conftest.py` - discovers models from `~/.neurobrix/cache/`, reads
   `manifest.json` + `topology.json` to get family / flow, sets per-model
   timeouts, and declares the `KNOWN_FAILURES` list.
-- `test_all_models.py` — the parametrized pytest module. One test per
+- `test_all_models.py` - the parametrized pytest module. One test per
   `(model, mode)` cell.
-- `golden/` — one `.txt` per `(model, mode)` cell holding the expected
+- `golden/` - one `.txt` per `(model, mode)` cell holding the expected
   LLM greedy output. Committed so drift is visible in code review.
 
 ## Matrix

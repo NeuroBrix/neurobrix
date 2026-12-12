@@ -1,4 +1,4 @@
-"""Permanent TWO-SIZE upscaler cells — the spatial twin of the
+"""Permanent TWO-SIZE upscaler cells - the spatial twin of the
 "gates under build length are blind" lesson dies as a CLASS here.
 
 Every artifact runs `nbx upscale` COLD at TWO input sizes, on both
@@ -6,8 +6,8 @@ engines, with output dimensions verified:
 
   * its OWN build size, read from the installed container (so the
     cell follows any future stimulus change instead of hardcoding
-    one) — this half catches regressions introduced BY a rebuild;
-  * an OFF-BUILD size — the half that catches everything a
+    one) - this half catches regressions introduced BY a rebuild;
+  * an OFF-BUILD size - the half that catches everything a
     build-sized gate is structurally blind to.
 
 Both halves are load-bearing. When the swin2sr recovery config was
@@ -18,14 +18,14 @@ the regression attributable in one cycle (2026-08-28).
 
 Born from the upscaler build-value collision + frozen window-count
 pair (DETTE: D-REBUILD-SWIN2SR-SYMBOLIC; the class covers the seven
-Swin-window artifacts — see
+Swin-window artifacts - see
 models/_agents/archives/dell/validation_outputs_pre_2026_09_01/spatial_freeze_census_2026_08_27/VERDICT.md).
 
 Runnable: python3 -m pytest tests/regression/test_upscale_offbuild.py -q
 
 REQUIRES THE FULL UNMASKED RIG, for the same reason the warm suite
 does (test_serve_warm.py, 2026-08-27): every cell shells out to
-`nbx upscale`, which plans against autodetect — and autodetect
+`nbx upscale`, which plans against autodetect - and autodetect
 enumerates via nvidia-smi and is BLIND to CUDA_VISIBLE_DEVICES
 (D-AUTODETECT-VISIBLE-MASK). Under a restricted mask Prism places
 on an ordinal the child process cannot see and the cell dies with
@@ -139,7 +139,7 @@ def test_upscale_two_sizes(model: str, size: str, mode: str,
     hw = {"build": None, "offbuild": OFF_BUILD_HW,
           "offbuild_unaligned": OFF_BUILD_UNALIGNED_HW}[size] or _build_hw(model)
     if size != "build" and hw == _build_hw(model):
-        pytest.skip("off-build size coincides with the build size — "
+        pytest.skip("off-build size coincides with the build size \u2014 "
                     "pick a different off-build size")
     if mode == "triton" and model == "hat-l-x4":
         pytest.skip("hat triton support in progress (docs/upscalers)")
@@ -167,7 +167,7 @@ def test_upscale_two_sizes(model: str, size: str, mode: str,
 
 
 # ---------------------------------------------------------------------------
-# TONE FIDELITY — the value twin of the shape cells above.
+# TONE FIDELITY - the value twin of the shape cells above.
 #
 # The cells above assert output DIMENSIONS. That is exactly the hole the
 # swin2sr mean-addback defect walked through: it shipped to the hub with
@@ -179,15 +179,15 @@ def test_upscale_two_sizes(model: str, size: str, mode: str,
 # gradient used above has no uniform background, so it could not carry
 # this check even with a value assertion):
 #
-#   1. input-referenced (universal, no fixture needed) — super-resolution
+#   1. input-referenced (universal, no fixture needed) - super-resolution
 #      preserves low-frequency content, so the output mean must track the
 #      input mean, and a uniform background must survive. This half works
 #      for ANY upscaler, including ones with no banked vendor arm.
-#   2. vendor-referenced (when a vendor arm is banked) — the output mean
+#   2. vendor-referenced (when a vendor arm is banked) - the output mean
 #      must match the vendor stack's own output.
 #
 # Thresholds live in data/upscaler_tone_reference.json, measured across
-# four independent vendor stacks — never inline constants.
+# four independent vendor stacks - never inline constants.
 # ---------------------------------------------------------------------------
 
 TONE_REF = json.loads(
@@ -211,12 +211,12 @@ def _tone_params() -> list:
 
     TWO SIZES, for the same reason the shape cells above run two: a value
     defect can be invisible at the build size and gross off it. swin2sr-x2
-    proved it on 2026-08-28 — after its rebuild it measured within
+    proved it on 2026-08-28 - after its rebuild it measured within
     tolerance at 112x80 and rendered at a mean of 41 against an input of
     181 at 448x448. A tone gate pinned to the build size would have called
     that artifact fixed.
 
-    An artifact carrying a KNOWN defect is marked xfail(strict=True) —
+    An artifact carrying a KNOWN defect is marked xfail(strict=True) -
     named, so it reports as a tracked defect rather than suite noise, and
     strict, so the marker cannot rot into a silent pass: the day the fix
     lands the cell XPASSes and the suite goes red until the marker is
@@ -289,7 +289,7 @@ def test_upscale_tone_fidelity(model: str, mode: str, size: str,
     in_mean, in_bg = _tone_stats(src, patch)
     out_mean, out_bg = _tone_stats(out, patch)
 
-    # 1. Input-referenced — catches a global tonal shift with no fixture.
+    # 1. Input-referenced - catches a global tonal shift with no fixture.
     d_mean = abs(out_mean - in_mean)
     assert d_mean <= tol["mean_abs_delta_vs_input"], (
         f"{model}/{mode}: output mean {out_mean:.2f} vs input {in_mean:.2f} "
@@ -305,7 +305,7 @@ def test_upscale_tone_fidelity(model: str, mode: str, size: str,
         f"{tol['background_abs_delta_per_channel']}). A uniform background "
         f"must survive upscaling.")
 
-    # 2. Vendor-referenced — only where a vendor arm is banked AND this
+    # 2. Vendor-referenced - only where a vendor arm is banked AND this
     #    cell ran at the size that arm was measured at. Comparing a
     #    build-size run against a 448-measured vendor mean would be
     #    comparing two different inputs.

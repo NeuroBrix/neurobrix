@@ -1,8 +1,8 @@
 """The engine calls the tensor library only through its public, documented API.
 
-Every name the engine reads from `nbxtensor` — a `from nbxtensor... import name`, an `import nbxtensor...`, a
+Every name the engine reads from `nbxtensor` - a `from nbxtensor... import name`, an `import nbxtensor...`, a
 `branch_door.library("nbxtensor...", "name", ...)` read, or an attribute read on a name one of those binds
-(`nt.memory.pin_host_buffer`, `Tensor.cat`) — in the engine's source and its tools, must be:
+(`nt.memory.pin_host_buffer`, `Tensor.cat`) - in the engine's source and its tools, must be:
 
 - on a public module path (no segment starting with `_`, so never the library's private implementation);
 - present in that module, and public there: listed in the module's `__all__` when the module declares one, and never

@@ -1,7 +1,7 @@
 """Every strategy the solver can choose must be one the registry can build.
 
-`STRATEGY_REGISTRY`'s own comment states the rule — "Every strategy name that
-Prism can emit MUST have a registry entry" — and nothing enforced it. On
+`STRATEGY_REGISTRY`'s own comment states the rule - "Every strategy name that
+Prism can emit MUST have a registry entry" - and nothing enforced it. On
 2026-09-03 `cpu_streaming` was added to the solver's cascade and not to the
 registry, so the LAST rung of the ladder, the one that exists so a model always
 runs rather than being refused, crashed with
@@ -14,14 +14,14 @@ the rule.
 The two names are read out of the code rather than listed here, so a strategy
 added to either side is checked without anyone remembering to update a list.
 
-TWO NAMESPACES (2026-10-12). `STRATEGY_REGISTRY` answers `get_strategy(plan.strategy)` —
+TWO NAMESPACES (2026-10-12). `STRATEGY_REGISTRY` answers `get_strategy(plan.strategy)` -
 the PLAN's strategy, one of the cascade's rungs. A component carries its own name in
 `ComponentAllocation.strategy`, which `ExecutorFactory.STRATEGY_MAP` answers. Until
 `expert_store` (3ee5ee57) every component name was also a rung, so one registry looked
 like enough. `expert_store` is a component strategy only: Prism writes it into one
 component of a `lazy_sequential` or `zero3` plan (`_place_component` Strategy 2.5,
 `_zero3_resident_budgets`), and its runtime half is a ratchet state of Zero3Strategy. It
-was registered as a plan strategy no rung emits — dead, and the force door accepted the
+was registered as a plan strategy no rung emits - dead, and the force door accepted the
 name and then refused it on every profile. Making it a rung would be a second name for
 the lazy_sequential/zero3 plan it already is. So the component namespace is held here
 by the same two directions: every name the solver writes into a component is buildable
@@ -57,7 +57,7 @@ def _solver_strategy_names() -> set[str]:
 def test_the_solver_declares_strategies_at_all():
     """If the parse breaks, every other test here passes vacuously."""
     found = _solver_strategy_names()
-    assert len(found) >= 8, f"parsed only {sorted(found)} — the extractor is broken"
+    assert len(found) >= 8, f"parsed only {sorted(found)} \u2014 the extractor is broken"
     assert "single_gpu" in found and "cpu_streaming" in found
 
 
@@ -81,7 +81,7 @@ def test_the_registry_has_no_entry_the_solver_can_never_choose():
 
 
 def test_cpu_streaming_places_everything_on_the_host():
-    """It shares CPUExecutionStrategy deliberately — same placement, and the
+    """It shares CPUExecutionStrategy deliberately - same placement, and the
     plan's lazy loading_mode is what makes it a distinct rung. If it ever
     needs different PLACEMENT, it needs its own class."""
     from neurobrix.pytorch.strategies.cpu_execution import CPUExecutionStrategy
@@ -96,7 +96,7 @@ def test_cpu_streaming_places_everything_on_the_host():
 
 def _strings_of(value: ast.AST) -> set[str]:
     """The strategy names an assigned expression can take: a string constant, either arm of a
-    conditional, and — for `name if name in ("a", "b") else ...` — the names the guard admits."""
+    conditional, and - for `name if name in ("a", "b") else ...` - the names the guard admits."""
     if isinstance(value, ast.Constant) and isinstance(value.value, str):
         return {value.value}
     if isinstance(value, ast.IfExp):
@@ -158,7 +158,7 @@ def test_the_solver_writes_component_strategies_at_all():
     """If the extractor breaks, the two component cells below pass vacuously."""
     found = _solver_component_strategy_names()
     assert {"single_gpu", "zero3", "expert_store", "block_scatter", "pipeline_parallel",
-            "weight_sharding"} <= found, f"parsed only {sorted(found)} — the extractor is broken"
+            "weight_sharding"} <= found, f"parsed only {sorted(found)} \u2014 the extractor is broken"
 
 
 @pytest.mark.parametrize("name", sorted(_solver_component_strategy_names()))
@@ -171,7 +171,7 @@ def test_every_component_strategy_the_solver_writes_is_buildable(name):
 
 def test_a_component_only_name_is_one_the_solver_writes():
     """The other direction: a name only the component namespace holds (no rung emits it) must be
-    one the solver writes into a component — else it is dead code that looks like a capability."""
+    one the solver writes into a component - else it is dead code that looks like a capability."""
     only_component = set(_component_namespace()) - set(STRATEGY_REGISTRY)
     unreachable = only_component - _solver_component_strategy_names()
     assert not unreachable, (
@@ -181,7 +181,7 @@ def test_a_component_only_name_is_one_the_solver_writes():
 
 def test_expert_store_is_a_component_strategy_not_a_rung():
     """Where `expert_store` lives, stated: written into a component by the solver, built by the
-    factory, served by Zero3Strategy through the lazy_sequential and zero3 rungs — and in neither
+    factory, served by Zero3Strategy through the lazy_sequential and zero3 rungs - and in neither
     plan registry, which `get_strategy(plan.strategy)` alone reads."""
     from neurobrix.triton.strategies import TRITON_REGISTRY
     assert "expert_store" in _solver_component_strategy_names()

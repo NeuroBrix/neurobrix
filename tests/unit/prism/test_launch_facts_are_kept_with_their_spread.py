@@ -19,7 +19,7 @@ from pathlib import Path
 from neurobrix.triton.prism import autodetect as A
 from neurobrix.triton.prism import facts_probe as P
 from neurobrix.triton.prism import kept_launch_facts as K
-from tests.unit.prism.test_class_facts_are_measured_once_per_card_model import (  # noqa: F401 — the fixture
+from tests.unit.prism.test_class_facts_are_measured_once_per_card_model import (  # noqa: F401 - the fixture
     C16, C32, CALLS, _read, _write, hw)
 import pytest
 

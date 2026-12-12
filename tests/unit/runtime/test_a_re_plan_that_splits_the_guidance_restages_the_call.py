@@ -1,5 +1,5 @@
-"""A re-plan after a device out-of-memory that changes how a component's call is staged — a guidance engine's batch of
-both branches, for a component the adopted plan splits (`ExecutionPlan.cfg_split_components`) — is not retried with the
+"""A re-plan after a device out-of-memory that changes how a component's call is staged - a guidance engine's batch of
+both branches, for a component the adopted plan splits (`ExecutionPlan.cfg_split_components`) - is not retried with the
 inputs staged for the previous plan: the executor's call raises `replan.Restaged` and the guidance engine (both twins)
 runs the component branch by branch under the adopted plan. A caller whose staging still holds is retried as before.
 

@@ -1,5 +1,5 @@
 """The PyTorch branch's measurements for the precision calibration census (`core/dtype/calibration.RangeCensus`): an
-op output's largest finite magnitude and non-finite flag as device scalars, and their accumulation in place — a few
+op output's largest finite magnitude and non-finite flag as device scalars, and their accumulation in place - a few
 device kernels per floating output, no host synchronisation. The Triton branch measures on the host
 (`triton/range_census`, `RangeCensus.observe_host`)."""
 from __future__ import annotations
@@ -14,7 +14,7 @@ def magnitude(result: Any) -> Optional[Tuple[torch.Tensor, torch.Tensor]]:
     """(largest finite |x|, any non-finite) as device scalars, or None for an integer, empty or non-tensor result.
 
     The inf-norm reads the tensor once with no copy; only when it comes back non-finite (an inf or NaN somewhere) is
-    the finite maximum recomputed through a masked copy — a 4K render's 8 GiB activations cannot afford a copy per op
+    the finite maximum recomputed through a masked copy - a 4K render's 8 GiB activations cannot afford a copy per op
     (Sana 4K OOM under the census, 2026-09-05). A tuple or list output is the maximum over its parts."""
     if isinstance(result, torch.Tensor):
         if result.numel() == 0 or not (result.is_floating_point() or result.is_complex()):
@@ -37,7 +37,7 @@ def magnitude(result: Any) -> Optional[Tuple[torch.Tensor, torch.Tensor]]:
 
 
 def _finite_max_masked(x: torch.Tensor) -> torch.Tensor:
-    """max|x| over the finite elements — the copy path, taken lazily."""
+    """max|x| over the finite elements - the copy path, taken lazily."""
     a = x.abs()
     if a.dtype != torch.float32:
         a = a.float()

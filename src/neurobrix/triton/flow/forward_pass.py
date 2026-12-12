@@ -1,4 +1,4 @@
-"""Triton Forward Pass Flow Handler — zero torch dependency.
+"""Triton Forward Pass Flow Handler - zero torch dependency.
 
 Ported from pytorch/core/flow/forward_pass.py. Executes components in order
 from topology.flow.order. All tensor ops via Tensor + kernel wrappers.

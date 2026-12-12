@@ -1,7 +1,7 @@
 """A confirmation cell (and the census that must cover it) runs the family's smallest judging request.
 
 The owner's method (2026-09-28, point 4): a matrix, gate or verification cell CONFIRMS a certified
-model — steps, frames, resolution and tokens are the family's `confirmation:` section
+model - steps, frames, resolution and tokens are the family's `confirmation:` section
 (config/families/<family>.yml), data the owner changes, never a production request. One derivation
 (`tools/container_request.derived_request`) serves the matrix and the census, so the census covers
 exactly the keys a confirmation run forms.
@@ -46,7 +46,7 @@ def test_every_lattice_family_names_its_confirmation_size():
 
 def test_a_speech_models_confirmation_is_one_short_sentence(monkeypatch):
     """tts: the derived request is the family's confirmation sentence, shorter than its calibration
-    sentence — a TTS decode is as long as the text it speaks (orpheus past 2 400 s on the Mac, 2026-10-04)."""
+    sentence - a TTS decode is as long as the text it speaks (orpheus past 2 400 s on the Mac, 2026-10-04)."""
     from neurobrix.core.config import get_family_config
     monkeypatch.setattr(TR, "container_topology", lambda model: {})
     cal = get_family_config("tts")["calibration"]["prompt"]

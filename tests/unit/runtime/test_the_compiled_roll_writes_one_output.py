@@ -1,5 +1,5 @@
 """The compiled engine's `aten::roll` (`CompiledOpResolver._make_roll`) equals `torch.roll` and makes ONE output: over
-several dims `torch.roll` rolls one dim after the other and holds an intermediate — HAT-S at 2048 px on 16 GB, three
+several dims `torch.roll` rolls one dim after the other and holds an intermediate - HAT-S at 2048 px on 16 GB, three
 2 304 MB maps at the shifted-window roll where its price holds two (2026-10-22). CPU tensors judge the values; a
 CUDA device judges the peak.
 

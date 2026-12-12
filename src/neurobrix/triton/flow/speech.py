@@ -1,27 +1,27 @@
-"""Generative-speech leg (P-OMNI-GEN §1) — triton engines (R33-pure).
+"""Generative-speech leg (P-OMNI-GEN §1) - triton engines (R33-pure).
 
 Mirror of core/flow/speech.py over the SAME flow.speech contract and the
-SAME component graphs — Tensor end-to-end, zero torch (R33). The two
+SAME component graphs - Tensor end-to-end, zero torch (R33). The two
 engines share ONE seeded CPU fp64 draw frontier
 (nbxtensor/random/seeded_draw.py): identical seeds, identical draws, identical
 codec frames whenever probabilities agree (R30 by construction).
 
 Structure is the compiled leg's, section for section:
 
-  1. thinker-side sequences (python ints — engine-agnostic)
+  1. thinker-side sequences (python ints - engine-agnostic)
   2. tts-special projections (embedding gather + text_projection run)
   3. chatml segmentation; the user-part modal/text splice is rebuilt
      as index_select over the mm/text position lists + position-order
-     reassembly (ONE nbxtensor.cat) — the compiled leg's boolean
+     reassembly (ONE nbxtensor.cat) - the compiled leg's boolean
      masked-scatter has no NBX form and needs none: the mask is python
      data derived from token ids.
-  4. talker outer AR + mono-step MTP inner AR — component invocations
+  4. talker outer AR + mono-step MTP inner AR - component invocations
      only (head/table selection is IN-GRAPH via head_index/table_index
      inputs; the flow owns loops, concats and draws).
   5. code2wav chunked decode (contract windowing), waveform to
      resolved["global.output_audio"] (tts_llm triton precedent).
 
-Every quantity comes from topology.flow.speech / pkg.defaults — no
+Every quantity comes from topology.flow.speech / pkg.defaults - no
 model names, no literals (ZERO FALLBACK on missing contract keys).
 """
 
@@ -75,7 +75,7 @@ class SpeechLeg(FlowLeg):
 
     def _mrope_positions(self, seq_len: int) -> Tensor:
         # Text-style positions on all three M-RoPE planes (the talker
-        # consumes projected hiddens — no spatial grid exists for TTS).
+        # consumes projected hiddens - no spatial grid exists for TTS).
         base = np.arange(seq_len, dtype=np.int64)
         return Tensor.from_numpy(
             np.broadcast_to(base, (3, 1, seq_len)).copy(), device=self._dev)
@@ -117,18 +117,18 @@ class SpeechLeg(FlowLeg):
                           or default_speaker).lower()
         if req_speaker not in {k.lower(): None for k in speakers}:
             raise RuntimeError(
-                f"ZERO FALLBACK: unknown speaker '{req_speaker}' — "
+                f"ZERO FALLBACK: unknown speaker '{req_speaker}' \u2014 "
                 f"declared speakers: {sorted(speakers)}.")
         speaker_id = int({k.lower(): v for k, v in speakers.items()}[req_speaker])
         # Registry-driven seed (generation.seed → defaults.json at build);
-        # CLI `--set global.seed` overrides per request. `is None` checks —
+        # CLI `--set global.seed` overrides per request. `is None` checks -
         # seed 0 is a legitimate value, never a missing one.
         _seed_v = self.resolved.get("global.seed")
         if _seed_v is None:
             _seed_v = self.ctx.pkg.defaults.get("seed")
         if _seed_v is None:
             raise RuntimeError(
-                "ZERO FALLBACK: no RNG seed — the build must emit "
+                "ZERO FALLBACK: no RNG seed \u2014 the build must emit "
                 "generation.seed into defaults.json (registry-driven); "
                 "re-import a current build or pass --set global.seed.")
         seed = int(_seed_v)
@@ -175,7 +175,7 @@ class SpeechLeg(FlowLeg):
             tts_embeds = transfer_tensor(tts_embeds, self._dev)
         tts_embeds = tts_embeds.to(dtype)                    # [1, 3, 2048]
         # The thinker LM (the placement giant) is finished once its embed
-        # rows are extracted — release it BEFORE loading the talker branch
+        # rows are extracted - release it BEFORE loading the talker branch
         # so the two never coexist in VRAM (compiled-leg idiom).
         if not self.ctx.persistent_mode:
             from nbxtensor.memory import release_flow_memory
@@ -204,7 +204,7 @@ class SpeechLeg(FlowLeg):
                 b_c = min(b, S_avail)
                 # The modal/text splice: the mask is PYTHON data (token
                 # ids), so gather each class with index_select, project,
-                # then reassemble in position order with one cat — the
+                # then reassemble in position order with one cat - the
                 # NBX form of the compiled leg's masked scatter.
                 mm_pos = [p for p in range(a, b_c) if sequences[p] in mm_ids]
                 txt_pos = [p for p in range(a, b_c)
@@ -267,13 +267,13 @@ class SpeechLeg(FlowLeg):
         if trailing_text_hidden is None:
             raise RuntimeError(
                 "ZERO FALLBACK: no assistant segment found in the chatml "
-                "sequence — speech needs a chat-templated prompt "
+                "sequence \u2014 speech needs a chat-templated prompt "
                 "(global.chat_mode).")
         talker_context = nbxtensor.cat(talker_embeds, dim=1).to(dtype)
 
         # ── 4. talker outer AR + predictor MTP inner AR ──────────────
         # MTP componentization (maintainer pattern): every codec embedding
-        # lookup and the per-step head projection are GRAPH work — the
+        # lookup and the per-step head projection are GRAPH work - the
         # flow owns only the loops, the context concats and the seeded
         # draws (WHEN). Declared-MoE late fusion for the talker backbone,
         # same set_moe_config path as the thinker.
@@ -285,7 +285,7 @@ class SpeechLeg(FlowLeg):
                     _require(talker_moe, "norm_topk_prob",
                              "talker MoE contract")))
 
-        # Every sampling key is _required — a silent temperature default
+        # Every sampling key is _required - a silent temperature default
         # (1.0 = unscaled multinomial) is the Ming sampling-class trap.
         t_temp = float(_require(talker_s, "temperature", "talker sampling"))
         t_topk = int(_require(talker_s, "top_k", "talker sampling"))
@@ -307,7 +307,7 @@ class SpeechLeg(FlowLeg):
                 position_ids=self._mrope_positions(S))
             last_hidden = hidden[:, -1:, :]              # [1, 1, 1024]
             logits = self._run(c_head, input=last_hidden)
-            # bf16 has no numpy dtype (raw void bytes) — cast to fp32
+            # bf16 has no numpy dtype (raw void bytes) - cast to fp32
             # FIRST (exact into fp64: the shared-draw contract holds;
             # next_token_diffusion precedent). fp32 short-circuits.
             z = logits.to(DType.float32).numpy() \
@@ -340,7 +340,7 @@ class SpeechLeg(FlowLeg):
                 # VENDOR PARITY: logits arrive in the model compute dtype;
                 # the fp64 conversion below is the seeded-draw frontier
                 # boundary shared with the compiled leg (same module,
-                # same stream — R30 by construction).
+                # same stream - R30 by construction).
                 pl = pred_logits[:, -1, :]
                 # Same bf16-safe boundary as the talker draw above.
                 zg = pl.to(DType.float32).numpy() \
@@ -375,7 +375,7 @@ class SpeechLeg(FlowLeg):
         if not frames:
             raise RuntimeError(
                 "ZERO FALLBACK: talker produced zero codec frames "
-                "(eos at step 0) — inspect the prefill construction.")
+                "(eos at step 0) \u2014 inspect the prefill construction.")
         _log.debug(f"   [speech:triton] talker done: {len(frames)} frames, "
                    f"{stream.draws} draws")
 

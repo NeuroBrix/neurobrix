@@ -1,4 +1,4 @@
-"""A streamed piece run in slices of a token axis — the runtime of `Partition.chunks`.
+"""A streamed piece run in slices of a token axis - the runtime of `Partition.chunks`.
 
 Prism plans a stretch of a streamed component in slices of a token axis when its activations alone
 are over the rung (`LayerPartitioner._chunk_regions`, triton/prism/chunked_region.py). The stretch is
@@ -73,7 +73,7 @@ class ChunkedPiece:
         self._sums: Dict[str, Any] = {}
         self._loaded = False
         self._nbx = None
-        # {norm op uid: (mean, rstd)} of the run in flight — the statistics of a group norm over the axis, taken once
+        # {norm op uid: (mean, rstd)} of the run in flight - the statistics of a group norm over the axis, taken once
         # over its whole input before the slices (`norm_statistics`) and read by its interceptor on every slice
         self._norm_stats: Dict[str, Any] = {}
 
@@ -148,7 +148,7 @@ class ChunkedPiece:
         An op the PLAN tiles is refused by name: Prism drops the op-level tiling of a sliced
         stretch (its ops are budgeted per slice), so one reaching here is a plan the budget was
         not accepted under. The interceptors the tiling engine derives from the whole graph
-        itself — an in-place reuse proven on the whole graph's liveness, a proxy chain — are
+        itself - an in-place reuse proven on the whole graph's liveness, a proxy chain - are
         not registered on the passes: their proof does not hold for a slice (a pass's
         whole-fed contraction is read again by the next slice; an in-place add would have
         overwritten it). The passes run those ops as the graph writes them."""
@@ -210,7 +210,7 @@ class ChunkedPiece:
             raise RuntimeError(
                 f"chunked piece: the plan priced {self._chunk['passes']} pass(es) for "
                 f"{self._chunk['first_op']}..{self._chunk['last_op']}, this graph needs "
-                f"{len(plan.passes)} — not the stretch the budget was accepted under")
+                f"{len(plan.passes)} \u2014 not the stretch the budget was accepted under")
         seg = _layer_partition.Segment(index=int(self._dag["segment_index"]), first_op=plan.first_op,
                       last_op=plan.last_op, op_count=plan.last - plan.first + 1)
         passes = []
@@ -233,7 +233,7 @@ class ChunkedPiece:
 
     def _norm_interceptor(self, uid: str) -> Callable[..., Any]:
         """`aten::native_group_norm` on a slice, normalised with the WHOLE input's statistics (`_norm_stats[uid]`).
-        Returns what the op returns — (out, mean, rstd), the output in fp32 as the engine's fp32-class norm gives it."""
+        Returns what the op returns - (out, mean, rstd), the output in fp32 as the engine's fp32-class norm gives it."""
         def norm_slice(x, weight, bias, n, c, hw, group, eps, *rest, **kw):
             mean, rstd = self._norm_stats[uid]
             return group_norm_apply(x, weight, bias, int(group), mean, rstd)
@@ -291,7 +291,7 @@ class ChunkedPiece:
         total, rest = divmod(rows, self._unit)
         if rest:
             raise RuntimeError(f"chunked piece: {self._sym} = {rows} is not a whole number of its units of "
-                               f"{self._unit} — the graph's own views of it in units would not hold either")
+                               f"{self._unit} \u2014 the graph's own views of it in units would not hold either")
         count = -(-total // self._slice)
         inner = {t: (lay.inner.evaluate(self._axis.scaled(value)) if lay.inner is not None else None)
                  for t, lay in plan.layouts.items()}
@@ -336,7 +336,7 @@ class ChunkedPiece:
                   sliced_in: Set[str], args: Any, kwargs: Any) -> bool:
         """One pass over its slices, its targets written into `done`. True when the pass must run
         again: a contraction's first partial came narrower than the engine's accumulator, and its
-        producer is now pinned at the accumulator's width (`GraphExecutor.pin_fp32_ops`) — a
+        producer is now pinned at the accumulator's width (`GraphExecutor.pin_fp32_ops`) - a
         partial rounded once per slice would sum to what the whole op, rounding once, does not."""
         plan = self._plan
         m = plan.margin if cp.chunked else 0

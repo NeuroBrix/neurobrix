@@ -1,11 +1,11 @@
-"""The daemon's operation table — one record per work request (Studio requests 3-4).
+"""The daemon's operation table - one record per work request (Studio requests 3-4).
 
 Every work request (`generate`, `chat`, `complete`) is an OPERATION with an id the
 client may choose (`op_id` in the request) or the daemon assigns. The table is the
 one shared state between the connection threads: the work path writes the step
 count and the terminal state, the control path (`status`, `cancel`, `shutdown`)
 reads them and sets the stop flag. Every read-modify-write happens under the
-table's own lock — never the inference lock, so control never waits on a
+table's own lock - never the inference lock, so control never waits on a
 generation.
 
 States: `queued` (waiting for the inference lock) -> `running` -> one of
@@ -16,7 +16,7 @@ States: `queued` (waiting for the inference lock) -> `running` -> one of
   - `stopped`    a daemon shutdown stopped it;
   - `failed`     the engine raised.
 A terminal state is final and set exactly once, after the native work has
-stopped and the device has synced — `done` is set at that moment, and only then
+stopped and the device has synced - `done` is set at that moment, and only then
 may a cancel be acknowledged.
 
 stdlib-only besides the config read: the module carries state, never compute.
@@ -33,7 +33,7 @@ from typing import Any, Dict, List, Optional
 
 import yaml
 
-#: Why a stop was requested — the first reason wins and names the terminal state.
+#: Why a stop was requested - the first reason wins and names the terminal state.
 STOP_REASONS = {"cancel": "cancelled", "orphan": "orphaned", "shutdown": "stopped"}
 TERMINAL = ("completed", "cancelled", "orphaned", "stopped", "failed")
 
@@ -60,7 +60,7 @@ _SETTINGS = {
 def serving_settings() -> Dict[str, Any]:
     """The dispatcher's limits and timeouts, from `serving:` in config/system.yml
     (each value's provenance is written beside it there). A missing or
-    non-positive value is refused by name — no figure lives in this code."""
+    non-positive value is refused by name - no figure lives in this code."""
     from neurobrix.core.workspace import SYSTEM_YML
     cfg = (yaml.safe_load(SYSTEM_YML.read_text(encoding="utf-8")) or {}).get("serving") or {}
     out = {}
@@ -127,7 +127,7 @@ class OperationTable:
 
         `max_queued`, when given, bounds the operations already waiting (state
         `queued`, from every door): at the bound the new one is refused with
-        `ServerBusy` — counted and registered under one lock, so two requests
+        `ServerBusy` - counted and registered under one lock, so two requests
         never both take the last place."""
         with self._lock:
             if max_queued is not None:
@@ -151,7 +151,7 @@ class OperationTable:
 
     def start(self, op: Operation) -> bool:
         """The work thread holds the inference lock: mark the op running.
-        False when a stop was requested while it was queued — the op is then
+        False when a stop was requested while it was queued - the op is then
         finished here, no native work having started."""
         with self._lock:
             if op.stop_reason is not None:

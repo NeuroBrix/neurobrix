@@ -3,8 +3,8 @@ live peak: holes a first fit leaves cannot take a later, larger block. Sized by 
 (9.0 GB live) was 22.6 GB short at its recording; the shortfall retry then took 31.7 GB of a 32 GB card for a run that
 never holds more than 8.6 GB in its slab, and the card ran out at the next allocation (2026-11-04).
 
-What this test would do if the code were wrong: the extent computed as the live peak — red at the fragmenting sequence;
-a simulation whose policy differs from the slab's own — red at the comparison with a SlabAllocator served the same events
+What this test would do if the code were wrong: the extent computed as the live peak - red at the fragmenting sequence;
+a simulation whose policy differs from the slab's own - red at the comparison with a SlabAllocator served the same events
 (its device block stubbed)."""
 from __future__ import annotations
 

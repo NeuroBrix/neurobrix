@@ -4,7 +4,7 @@ before any the system offers. Under torch 2.14.0+cu126 beside a 12.2 system
 toolkit the other order broke `libc10_cuda.so` (undefined symbol
 `cudaGetDriverEntryPointByVersion`, 2026-09-16). Injection: the environment
 candidates dropped from the list → the first test found the system's path
-first — RED."""
+first - RED."""
 import os
 
 from nbxtensor import tensor as T

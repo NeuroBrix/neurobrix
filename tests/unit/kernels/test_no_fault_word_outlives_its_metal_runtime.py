@@ -13,8 +13,8 @@ The lifetime cells of test_metal_runtime_lifetime.py reset the runtime on purpos
 library's reset now drops the fault words and the device assert's status blocks itself, so they run bare.
 
 What this test would do if the code were wrong: with the reset back in the refusal cell, the runtime after it is
-another object — red; with a library whose reset keeps the fault words (50597afc), the word after a lifetime cell is
-the dropped runtime's — red. Both are asked through public calls only."""
+another object - red; with a library whose reset keeps the fault words (50597afc), the word after a lifetime cell is
+the dropped runtime's - red. Both are asked through public calls only."""
 from __future__ import annotations
 
 import pytest
@@ -50,7 +50,7 @@ def test_the_refusal_cell_keeps_the_runtime_and_its_fault_word():
 def test_a_cell_that_resets_the_runtime_leaves_a_fault_word_of_the_runtime_in_force():
     """Arm the fault word, run a lifetime cell that resets the runtime through the library's own reset, and find the
     word an armed launch binds next in an allocation of the runtime in force. With a reset that keeps the word, it is
-    the dropped runtime's — red."""
+    the dropped runtime's - red."""
     from nbxtensor.backend import faults, metal_device
     from nbxtensor.memory.allocator import DeviceAllocator
     import tests.unit.kernels.test_metal_runtime_lifetime as lifetime

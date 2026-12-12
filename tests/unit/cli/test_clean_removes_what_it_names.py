@@ -4,8 +4,8 @@ The desktop app's Settings > Storage calls `neurobrix clean --store|--cache|--al
 
   * `--store` removed only `*.nbx`: the partial of a broken download (`*.nbx.part`) and an archive kept aside as
     unverified (`*.nbx.unverified`) stayed, so "free the store" left the broken download it was asked about;
-  * `--cache` counted the installed models but removed EVERY directory under the cache — another import's staging
-    tree, the processors' folder — and stated a size that was not what it freed;
+  * `--cache` counted the installed models but removed EVERY directory under the cache - another import's staging
+    tree, the processors' folder - and stated a size that was not what it freed;
   * nothing asked whether an import or a serve held what was about to be removed;
   * there was no record for a client and no preview.
 

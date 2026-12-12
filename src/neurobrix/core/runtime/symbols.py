@@ -1,4 +1,4 @@
-"""Symbolic shape resolution — pure Python math shared across engines.
+"""Symbolic shape resolution - pure Python math shared across engines.
 
 Resolves symbolic dimensions (s0=batch, s1=seq_len, height/width, ...) from input tensor shapes.
 Evaluates expression trees through the ONE vocabulary shared with the ATen resolver
@@ -11,7 +11,7 @@ from neurobrix.core.runtime import symexpr as _symexpr
 
 
 class UnboundSymbolError(RuntimeError):
-    """A symbol the container declares that the runtime did not bind — refused by name.
+    """A symbol the container declares that the runtime did not bind - refused by name.
     The build value is a witnessed extent of one stimulus, never a value (2026-09-21)."""
 
 
@@ -29,7 +29,7 @@ class SymbolResolver:
         Mirror of the ATen binder's `_bind_symbol` (core/runtime/shape_resolver.py):
         the builder nests the contract as
         `{"name": "time", "source": "...", "constraints": {"min": 1}}`, and
-        every one of the zoo's 673 symbols carries a min of 1 — so this
+        every one of the zoo's 673 symbols carries a min of 1 - so this
         refuses a batch, seq_len, height, width or time of zero or below.
 
         It is the single write site on purpose. A dim at or below zero is not
@@ -161,7 +161,7 @@ class SymbolResolver:
         return sym_id in self._bindings
 
     def get(self, sym_id: str, default: int = 0) -> int:
-        """The bound value, or `default` — callers deciding on boundness use `is_bound`,
+        """The bound value, or `default` - callers deciding on boundness use `is_bound`,
         never a sentinel: a symbol legitimately bound to 0 (a cache length at its first
         step) is bound."""
         return self._bindings.get(sym_id, default)

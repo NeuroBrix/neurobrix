@@ -1,11 +1,11 @@
 """A plan-stage refusal says how many tiles, not "a smaller input".
 
 `_fail_error` has always ended with *"3. A smaller input (resolution, batch,
-context)"*. That is true and it is not an answer — it names the remedy and
+context)"*. That is true and it is not an answer - it names the remedy and
 declines to take it, and it never says how much smaller.
 
 The case that forced it is the Mac's, handed over 2026-09-18: `real-esrgan-x8` at
-1024x1024 — the reproducer the adaptive-memory design is written against —
+1024x1024 - the reproducer the adaptive-memory design is written against -
 **refused at PLAN TIME in one second, before any allocation**, with 17237 MB
 planned against 12598 MB available, of which 16.4 GB is activations and 32 MB is
 weights. A controller hung on `OutOfDeviceMemory` never fires there, because nothing
@@ -54,13 +54,13 @@ def test_the_budget_carries_the_measured_reading_volatility():
 
     A band count divided straight out of the reading moves 21 % with it, so a plan
     that is exactly critical at one reading is short at the next. The budget is
-    taken against the reading REDUCED by that swing, and this pins it — without it
+    taken against the reading REDUCED by that swing, and this pins it - without it
     the margin could be silently removed and nothing would notice until a run.
     """
     avail = 12598 * _MB
     v = pa.assess("m", 32 * _MB, 16 * _GB, 64 * _MB, avail)
     assert v.budget_bytes == int(avail * (1.0 - pa.READING_VOLATILITY))
-    assert v.budget_bytes < avail, "the budget is the reading itself — no margin"
+    assert v.budget_bytes < avail, "the budget is the reading itself \u2014 no margin"
     # And the margin is big enough to cover the measured swing between the two
     # readings, which is what it is for.
     assert (15248 - 12598) / 12598 <= pa.READING_VOLATILITY + 0.01
@@ -88,7 +88,7 @@ def test_a_component_that_already_fits_says_nothing():
 
 
 def test_the_side_scale_is_the_square_root_and_says_so():
-    """Four tiles is each side at half — the figure the Mac's hand-run used."""
+    """Four tiles is each side at half - the figure the Mac's hand-run used."""
     assert pa.side_scale_for(4) == pytest.approx(0.5)
     assert pa.side_scale_for(1) == pytest.approx(1.0)
     assert pa.side_scale_for(9) == pytest.approx(1 / 3)

@@ -1,8 +1,8 @@
 """The runtime asks a strategy whether it manages its own weight residency.
 
 It used to ask whether the strategy was called `zero3`. A name cannot be
-extended: the second strategy to manage its own residency — layer streaming,
-which holds one segment of a component at a time — had no way to say so, and
+extended: the second strategy to manage its own residency - layer streaming,
+which holds one segment of a component at a time - had no way to say so, and
 the runtime would have loaded the whole component while the plan promised one
 segment. That is the same shape of defect as a vendor prefix hard-coded into a
 device test, and this milestone spent a night removing those.
@@ -91,7 +91,7 @@ def test_zero3_declares_the_capability_and_the_registry_agrees():
 
 
 def test_only_strategies_that_manage_residency_say_so():
-    """The whole registry, so a new strategy cannot claim it by accident — both namespaces the
+    """The whole registry, so a new strategy cannot claim it by accident - both namespaces the
     question is asked of: the plan's (`STRATEGY_REGISTRY`) and a component's
     (`ExecutorFactory.STRATEGY_MAP`, where the component-only `expert_store` lives)."""
     from neurobrix.core.runtime.factory import ExecutorFactory
@@ -102,7 +102,7 @@ def test_only_strategies_that_manage_residency_say_so():
     # weights exactly as zero3 does.
     assert claimed == {"zero3", "layer_streaming", "expert_store"}, (
         f"strategies claiming to manage their own weight residency: "
-        f"{sorted(claimed)}. Adding one is a deliberate act — it changes how "
+        f"{sorted(claimed)}. Adding one is a deliberate act \u2014 it changes how "
         f"the runtime drives that strategy's components.")
 
 
@@ -129,7 +129,7 @@ def test_the_table_and_the_classes_agree():
 
     So the table is what the runtime reads and the classes are what the
     strategies declare, and this test is the only thing keeping them equal.
-    It imports the classes deliberately — a test may, a triton run may not.
+    It imports the classes deliberately - a test may, a triton run may not.
     """
     from neurobrix.pytorch.strategies import (
         _MANAGES_WEIGHT_RESIDENCY, _strategy_class, STRATEGY_REGISTRY)

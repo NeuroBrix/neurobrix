@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MoE routing probe — does the executed graph carry build-time expert bounds?
+"""MoE routing probe - does the executed graph carry build-time expert bounds?
 
 The alert: a MoE build burns the per-expert token counts of the build batch into
 `aten::slice` bounds (topk -> sort -> floor_divide -> index -> per-expert slice).
@@ -50,7 +50,7 @@ def frozen_expert_slices(dag: Dict[str, Any], build_seq_len: int) -> List[Dict[s
     A per-expert slice cuts the gathered buffer [seq_len * top_k, dim] at the
     cumulative token counts of the build's router. The signature is: dim 0, both
     bounds finite integers, and an input first axis that is a multiple of the
-    build's seq_len (the gather's [seq_len * top_k, dim]) — never seq_len itself,
+    build's seq_len (the gather's [seq_len * top_k, dim]) - never seq_len itself,
     which the promotion pass covers.
     """
     ops = dag.get("ops", {})
@@ -107,7 +107,7 @@ def probe(graph_path: str, family: str, norm_topk_prob: bool) -> Dict[str, Any]:
     sym = dag.get("symbolic_context", {}) or {}
     # `symbolic_context` is {"symbols": {sN: {name, trace_value, ...}}, ...}.
     # A component can carry several seq_len symbols (one per input); the expert
-    # gather is indexed by the LM's own sequence, so take the widest — a wrong
+    # gather is indexed by the LM's own sequence, so take the widest - a wrong
     # divisor below would silently reclassify every slice.
     build_seq_lens = sorted({
         m.get("trace_value") for m in (sym.get("symbols") or {}).values()
@@ -122,7 +122,7 @@ def probe(graph_path: str, family: str, norm_topk_prob: bool) -> Dict[str, Any]:
                 "ops_after": len(dag.get("ops", {})), "order_before": 0,
                 "order_after": 0, "aten_sum": {"sum_ops": 0, "sum_outputs_unconsumed": 0},
                 "surviving_examples": [], "removed_examples": [],
-                "note": "no seq_len symbol — not a sequence component"}
+                "note": "no seq_len symbol \u2014 not a sequence component"}
 
     ops = dag.get("ops", {})
     topk_k = Counter()

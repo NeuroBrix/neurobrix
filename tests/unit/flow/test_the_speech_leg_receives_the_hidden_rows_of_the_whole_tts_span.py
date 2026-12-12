@@ -4,7 +4,7 @@ A staged vlm flow decodes on the decoder cache: the first forward covers the who
 later one the single new token. The speech leg conditions on the hidden row of every position of its tts span, so
 the flow keeps the rows of each forward as it happens (the prefill's, then one per cached step) and hands the leg
 the concatenation `[1, S, H]` in position order. Before, it was handed the last forward's output alone, `[1, 1, H]`,
-and refused: "the final decode forward covers 1 positions but the tts span ends at 34 — hidden rows unavailable".
+and refused: "the final decode forward covers 1 positions but the tts span ends at 34 - hidden rows unavailable".
 
 The decode loop of the flow runs for real, with the real step protocol (`DecodeSteps`) over a fake cache; the LM
 is a fake whose row for position p is the number p, so the rows the leg receives say which positions they cover.

@@ -1,4 +1,4 @@
-# The host CPU as an execution device (Prism's cpu_execution rung, the compiled branch on torch's CPU backend) — arm64.
+# The host CPU as an execution device (Prism's cpu_execution rung, the compiled branch on torch's CPU backend) - arm64.
 #
 # What the CPU path reads from a vendor file, and nothing more (the key census, 2026-11-01: a card-less plan and run of
 # TinyLlama-1.1B, whisper-large-v3-turbo and Real-ESRGAN on a cpu-only profile, every get_vendor_config('cpu', ...) read
@@ -16,6 +16,6 @@ memory:
   # odd sizes and four dtypes (c10's CPU alignment).
   state_page_granule_bytes: 64
   # A released page returns to the pool at once: torch's CPU ops run synchronously on the calling thread (no stream,
-  # no queue — the host never runs ahead of the work it issued), so no kernel can still be reading a page when its
+  # no queue - the host never runs ahead of the work it issued), so no kernel can still be reading a page when its
   # last holder lets it go.
   async_release: false

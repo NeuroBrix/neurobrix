@@ -4,7 +4,7 @@ never to a host offload.
 The owner's finding (2026-09-21): on a unified device Prism chose
 `Strategy: lazy_sequential` and sent `text_encoder → cpu`. On unified, host and
 device are the same bytes, so that offload frees nothing and it breaks the
-GPU-only kernels. NeuroBrix never refuses for memory either — so the honest
+GPU-only kernels. NeuroBrix never refuses for memory either - so the honest
 destination for a component that fits no GPU whole is `layer_streaming`, which
 holds one SEGMENT of the component at a time, reading it block by block from
 storage (`manages_weight_residency=True`).
@@ -14,19 +14,19 @@ product of both:
 
 1. THE GUARD removes the host offer. `_try_lazy_sequential` (and the other
    whole-component strategies through `_place_component`) can no longer place a
-   too-big component on the host on a unified device — it returns None, so the
+   too-big component on the host on a unified device - it returns None, so the
    strategy produces no candidate. On a DISCRETE device the same call still
    offloads to the host (inertness), because there the offload frees real device
    memory.
 
 2. THE SCORE and ORDER make layer_streaming the destination among the survivors:
    it is tried before, and scores above, the host rungs (`cpu_execution`,
-   `cpu_streaming`) — so once the whole-component host offloads are gone,
+   `cpu_streaming`) - so once the whole-component host offloads are gone,
    layer_streaming (accelerator, streamed from storage) wins over leaving the
    accelerator.
 
 Red then green: with the unified guard neutralised, half 1's unified assertion
-fails — lazy_sequential offers a cpu placement (score 300) that would outrank
+fails - lazy_sequential offers a cpu placement (score 300) that would outrank
 layer_streaming (50) and win.
 """
 from __future__ import annotations
@@ -98,14 +98,14 @@ def test_lazy_sequential_offers_no_host_placement_on_a_unified_device():
             dev = alloc[0] if isinstance(alloc, tuple) else alloc
             assert not str(dev).startswith("cpu"), (
                 f"lazy_sequential placed {name!r} on the HOST ({dev!r}) on a "
-                f"UNIFIED device — the offload frees nothing; the cascade must "
+                f"UNIFIED device \u2014 the offload frees nothing; the cascade must "
                 f"route the component to layer_streaming instead")
 
 
 def test_lazy_sequential_still_offloads_to_host_on_a_discrete_device(monkeypatch):
     """Inertness: on a discrete card the offload frees real device memory, so it
     stays available and lazy_sequential uses it. The host-fit check reads live
-    host memory (memory_budget._host_budget_mb) — pin it large so the arm proves
+    host memory (memory_budget._host_budget_mb) - pin it large so the arm proves
     the GUARD's inertness, not the test machine's current free RAM."""
     from neurobrix.core import host_memory as _hm
     from neurobrix.core.host_memory import MemoryState
@@ -155,7 +155,7 @@ def test_layer_streaming_is_tried_before_the_host_rungs_everywhere():
 
 def test_layer_streaming_outscores_the_host_rungs():
     """Once the whole-component host offloads are gone, layer_streaming must beat
-    what is left — leaving the accelerator (cpu_execution / cpu_streaming)."""
+    what is left - leaving the accelerator (cpu_execution / cpu_streaming)."""
     tree = ast.parse(inspect.getsource(PrismSolver))
     scores = {}
     for node in ast.walk(tree):

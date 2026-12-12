@@ -11,11 +11,11 @@ cell runs them.
                     the modules it imports, the classes and modules it names by string.
     reach()         forward reachability from the cell's entry (rapid type analysis: an attribute read on an
                     untyped object reaches the methods of that name of the classes the reachable code
-                    instantiates — or names, decorates, or names by string), with the argv every cell of a
+                    instantiates - or names, decorates, or names by string), with the argv every cell of a
                     mode is launched with folded in first (the tree's own parser parses each cell's argv; an
                     attribute equal across the cells is a constant of that mode).
     Folder          constant substitution, boolean simplification, dead branches, constant propagation and
-                    single-use inlining — what makes `if not certified_only and _try_warm_path(args)` a
+                    single-use inlining - what makes `if not certified_only and _try_warm_path(args)` a
                     dead call, and `_stop = not _done and decode_stop.requested(n)` (requested() constant
                     False where nothing reachable binds an event) the code it replaced.
 
@@ -50,7 +50,7 @@ def _is_main_guard(s) -> bool:
 
 class Norm(ast.NodeTransformer):
     """Docstrings and import statements out (an import binds a name; what the name is used for is in the
-    code that uses it — the import's module EXECUTION is tracked by reach()), `if __name__ == "__main__":`
+    code that uses it - the import's module EXECUTION is tracked by reach()), `if __name__ == "__main__":`
     out (never run by an import), expression statements that are bare constants out (comments-as-strings)."""
 
     def _body(self, body):
@@ -99,7 +99,7 @@ def module_name(rel: str) -> str:
 def units_of(tree: ast.Module) -> dict:
     """{qualname: node}: every function (`f`, `C.m`, `C.D.m`), each class's residue (`C.<body>`: its
     statements that are not functions or classes, its bases and decorators) and the module's residue
-    (`<module>`: its statements that are not functions or classes, and the decorators of every function —
+    (`<module>`: its statements that are not functions or classes, and the decorators of every function -
     they execute at import; a class is its own `C.<body>` unit)."""
     out = {}
 
@@ -247,7 +247,7 @@ class SourceIndex:
         return dotted in self.mods
 
     def resolve_in_module(self, mod: str, name: str, depth: int = 0):
-        """What `mod.name` is: ("def", id) | ("mod", dotted) | None — following re-exports."""
+        """What `mod.name` is: ("def", id) | ("mod", dotted) | None - following re-exports."""
         if depth > 12:
             return None
         mi = self.mods.get(mod)
@@ -361,7 +361,7 @@ def load_index(src: Path, store: Path, package: str = "neurobrix") -> SourceInde
     if p.is_file():
         try:
             return pickle.loads(p.read_bytes())
-        except Exception:                           # noqa: BLE001 — a stale pickle is rebuilt
+        except Exception:                           # noqa: BLE001 - a stale pickle is rebuilt
             pass
     idx = SourceIndex(src, package)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -851,7 +851,7 @@ class Reach:
 # -------------------------------------------------------------------------------------------------------------
 
 def namespace_params(index: SourceIndex, units: dict, seed_uid: str, scope_pkg: str) -> dict:
-    """{uid: {local names holding the parsed argv}} — the seed function's names assigned from
+    """{uid: {local names holding the parsed argv}} - the seed function's names assigned from
     `<parser>.parse_args(...)`, then every parameter of a function of `scope_pkg` that ALL its call sites in
     the index pass a namespace name at that position (a function some call site hands something else is not
     folded: the fold must hold for every call)."""
@@ -939,7 +939,7 @@ BUILTIN_NAMES = set(dir(builtins))
 # the program of one tree: canonical references, call sites, slots, the normal form of a unit
 # =============================================================================================================
 
-SIG = "§"            # a canonical reference: Name(id="§pkg.mod:qual") — never a valid Python identifier
+SIG = "§"            # a canonical reference: Name(id="§pkg.mod:qual") - never a valid Python identifier
 TOP = ("top",)
 
 
@@ -993,8 +993,8 @@ def fn_locals(fn) -> set:
 
 
 class Canon(ast.NodeTransformer):
-    """Every name and attribute chain that resolves outside the function — a function, a class, a module, a
-    module-level global of the index — becomes one canonical reference `§module:qual`, whatever import or
+    """Every name and attribute chain that resolves outside the function - a function, a class, a module, a
+    module-level global of the index - becomes one canonical reference `§module:qual`, whatever import or
     alias spelled it."""
 
     def __init__(self, index: SourceIndex, mod: str, local_imports: dict, locals_: set):
@@ -1189,7 +1189,7 @@ class Program:
             return self.owner(uid)
         if getattr(self, "_sites_busy", False) and not self._slots_done:
             # The call sites are being built and the slot types are built FROM them: the receiver is untyped here,
-            # and `targets` answers with every method of that name — wider, never narrower (gate tha4's scope died
+            # and `targets` answers with every method of that name - wider, never narrower (gate tha4's scope died
             # on the re-entry when a commit touching a module global made `gate_constants` ask for the sites first,
             # 2026-10-26). The answers given meanwhile are forgotten once the sites are built (`sites`).
             return None
@@ -1577,7 +1577,7 @@ class Program:
             return fam
 
         self._family = family
-        # attribute types: every store of `self.a` (or constructor field a) is a value of one class — a
+        # attribute types: every store of `self.a` (or constructor field a) is a value of one class - a
         # constructor call, a parameter every call site passes such a value for, a local bound once to one, an
         # attribute already typed; to a fixpoint, since a type found makes the next one findable
         self._atypes, self._atypes_open = {}, True

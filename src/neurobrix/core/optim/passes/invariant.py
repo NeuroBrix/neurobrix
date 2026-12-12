@@ -1,10 +1,10 @@
-"""invariant — the ops a repeated component computes from its invariant inputs alone (state engine step 4).
+"""invariant - the ops a repeated component computes from its invariant inputs alone (state engine step 4).
 
 docs/design/state-engine.md §4.1: a loop component's ops whose inputs are all loop-invariant (the same at every run of a
 request) are invariant; the runtime evaluates them once and keeps their outputs as state. The build declares WHICH inputs
-are invariant (topology.json `state`, kind `invariant`: the outputs of a component computed before this one — the text
+are invariant (topology.json `state`, kind `invariant`: the outputs of a component computed before this one - the text
 condition a denoiser reads at every step, the encoder states a decoder reads at every token). This module derives the
-ops from that declaration, on the op list an engine actually runs — after its own fusions — at the slot level, so both
+ops from that declaration, on the op list an engine actually runs - after its own fusions - at the slot level, so both
 engines plan with the same function. Pure Python, torch-free (R33).
 
 An op is invariant when:
@@ -13,12 +13,12 @@ An op is invariant when:
     const_fold's or the pre-transpose passes' business, not this state's),
   - no slot it reads or writes is touched by an in-place op anywhere in the sequence (the value could change mid-run),
   - every symbol its attributes or output shapes carry is bound by an invariant input (a symbol bound by a varying
-    input — the latents' token count — makes its value vary),
+    input - the latents' token count - makes its value vary),
   - the caller does not exclude it (an intercepted op keeps per-run state; a per-run constant, the rotary tables sliced
     to the run's length, is not a weight here).
 Its outputs become invariant. The frontier is the invariant slots a non-invariant op reads: the state kept between runs.
 
-What this test would do if the code were wrong: a varying op marked invariant gives a stale value at the second run —
+What this test would do if the code were wrong: a varying op marked invariant gives a stale value at the second run -
 the unit tests change the varying input between runs and require the output to follow it.
 """
 from __future__ import annotations
@@ -91,7 +91,7 @@ def plan_invariant(
         for s in op.output_slots:
             if s in writer:
                 raise InvariantPlanRefused(
-                    f"slot {s} is written by two ops ({ops[writer[s]].op_uid}, {op.op_uid}) — the invariant "
+                    f"slot {s} is written by two ops ({ops[writer[s]].op_uid}, {op.op_uid}) \u2014 the invariant "
                     f"partition needs one writer per slot")
             writer[s] = i
 
@@ -166,7 +166,7 @@ def plan_for_sequence(dag, ops: Sequence, tid_to_slot: Dict[str, int], num_weigh
 
 
 def stamp_dag(dag, topology, component: str) -> List[str]:
-    """dag[DAG_KEY] = the input tensor ids the container declares invariant for `component` and its graph reads — the
+    """dag[DAG_KEY] = the input tensor ids the container declares invariant for `component` and its graph reads - the
     one reading of the declaration, for the engines (GraphExecutor at load) and for Prism (the container reader)."""
     tensors = dag.get("tensors") or {}
     tids = [f"input::{n}" for n in invariant_input_names(topology, component) if f"input::{n}" in tensors]
@@ -185,7 +185,7 @@ class _DagOp:
 
 
 def plan_for_dag(dag) -> Optional[Dict[str, object]]:
-    """The invariant partition of a graph as the build wrote it (tensor ids stand for slots) — what Prism prices: the
+    """The invariant partition of a graph as the build wrote it (tensor ids stand for slots) - what Prism prices: the
     frontier the state holds through a whole run, and the inputs it keeps a copy of. The engines plan the same rule on
     their own compiled op lists."""
     tids = list(dag.get(DAG_KEY) or [])

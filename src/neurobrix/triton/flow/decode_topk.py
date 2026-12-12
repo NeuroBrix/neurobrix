@@ -1,4 +1,4 @@
-"""NBX_DECODE_TOPK=<jsonl>: per-step top-4 logits and the top-2 margin of a decode — mirror of
+"""NBX_DECODE_TOPK=<jsonl>: per-step top-4 logits and the top-2 margin of a decode - mirror of
 pytorch/core/flow/decode_topk.py for the Triton engine (R33: the NBXTensor crosses to numpy at the diagnostic boundary,
 CPU glue). Same record, so the two engines' and the two runs' records pair by step."""
 from __future__ import annotations

@@ -1,6 +1,6 @@
 """Both generators follow the request's decode constraint (core/state/constraint.py): before each step the tokens it
 disallows are set to -inf (Triton: nbxtensor.ops.token_bitmask; compiled: its torch twin from the same words), so every
-sampled token is one it allows — even when the model's best logit is a disallowed one — and each is reported back
+sampled token is one it allows - even when the model's best logit is a disallowed one - and each is reported back
 (`advance`). Without a constraint nothing changes."""
 import numpy as np
 import pytest

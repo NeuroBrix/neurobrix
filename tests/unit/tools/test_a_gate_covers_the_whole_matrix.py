@@ -2,7 +2,7 @@
 refuses to start, by name.
 
 2026-09-27: queue-9's gate ran the cell lists inherited from queue-8 (and a plan census over them),
-never Sana_1600M_4Kpx_BF16 native — which queue-9 broke; queue-10's full gate found it on main.
+never Sana_1600M_4Kpx_BF16 native - which queue-9 broke; queue-10's full gate found it on main.
 Before this branch `run --gate-lists` does not exist and nothing refuses: these fail.
 """
 import sys
@@ -54,7 +54,7 @@ def test_run_refuses_before_any_cell(tmp_path, monkeypatch):
 
 
 # The owner, 2026-10-11 18:52: a gate is native + triton. triton-sequential is the verification and debugging
-# mode, run only on order to diagnose a red cell — never a gate cell, on any model.
+# mode, run only on order to diagnose a red cell - never a gate cell, on any model.
 
 def test_a_gate_holds_no_sequential_cell(tmp_path):
     cache = _cache(tmp_path, ["a"])

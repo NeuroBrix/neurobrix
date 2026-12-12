@@ -2,7 +2,7 @@
 
 Measured 2026-10-12 on the M4 Pro, DeepSeek-Coder-V2-Lite-Instruct (`lm_config.norm_topk_prob`
 false), greedy, layer_streaming, against the vendor's own greedy ids (429 9539 6266 5501 2320):
-native gave 429 9539 6 at step 2 — the vendor's third choice there (p 1.5e-5), +11.1 behind.
+native gave 429 9539 6 at step 2 - the vendor's third choice there (p 1.5e-5), +11.1 behind.
 An env-gated probe printed every piece's fused ops at compile: `norm_topk_prob` True in all of
 them, and no declaration on any piece. An `llm` graph fuses its experts when it loads, before any
 flow declares, at the default True; the pieces are cut from that graph; the flow then declares
@@ -12,8 +12,8 @@ gave the vendor's 429 9539 6266 5501 and then 3266, the vendor's fp32 choice at 
 near-tie (results/deepseek_v2_native_probe_2026_10_12).
 
 A piece reads its component's state from the base as it is now (`_component_from`), at every
-load; the declaration is read the same way, at every run, so a sliced stretch's passes — built
-at their first run — take it too.
+load; the declaration is read the same way, at every run, so a sliced stretch's passes - built
+at their first run - take it too.
 
 The routing is judged only by the vendor's greedy ids (a gate cell judges rc and certified misses,
 so a wrong renormalisation passes it). Both catalogue DeepSeek MoE containers declare

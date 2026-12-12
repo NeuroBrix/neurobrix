@@ -13,7 +13,7 @@ reaches moving to `core/audio_frontend.py`. These cells keep an orphan from comi
 * the `audio` flow, which dispatches on each stage's `execution`, runs every execution its
   containers declare, with ONE set in both engines;
 * the other flows that read `execution` name every value their containers declare; those that do
-  not read it carry their declared executions as labels — pinned here, so a new one is seen;
+  not read it carry their declared executions as labels - pinned here, so a new one is seen;
 * every module under `core/flow/` and `triton/flow/` is imported by another engine module (an
   orphan stage file goes red).
 

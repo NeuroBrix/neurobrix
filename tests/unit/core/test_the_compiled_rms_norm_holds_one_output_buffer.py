@@ -1,5 +1,5 @@
 """The compiled `custom::rms_norm` (`DtypeEngine.rms_norm_fp32`) holds its input and ONE output buffer at its peak, as
-Prism prices it: applying the weight out of place allocated a second full buffer while the normalised one was alive —
+Prism prices it: applying the weight out of place allocated a second full buffer while the normalised one was alive -
 Sana 4K's VAE, sliced on a 16 GB card, died asking 2.69 GiB at custom.rms_norm::24 (2026-10-20).
 
 What this test would do if the code were wrong: `* weight` out of place -> the peak rises by one more output -> red."""

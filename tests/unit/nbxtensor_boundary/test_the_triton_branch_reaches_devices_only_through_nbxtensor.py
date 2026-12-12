@@ -1,14 +1,14 @@
 """The engine's Triton branch reaches a device only through nbxtensor (Hocine Benkelaya 2026-10-29 22:39): on Metal as anywhere,
-memory, launches, device files, costs and precision go through the library — the branch imports no Metal module, no
+memory, launches, device files, costs and precision go through the library - the branch imports no Metal module, no
 Objective-C bridge and no native binding of a backend itself, and it calls the library's PUBLIC API only.
 
 Read with `ast` over the Triton branch (`src/neurobrix/triton`) and its dispatch layer (`src/neurobrix/kernels`), never
 imported, so it runs on any machine. The PyTorch branch (MPS) is apart, as decided.
 
 1. No import of a Metal or native-binding module (`Metal`, `objc`, `Foundation`, `triton_apple_backend`,
-   `metal_native`, ...) — none today; any is refused.
+   `metal_native`, ...) - none today; any is refused.
 2. No import of a private name of nbxtensor (a name, or a module on its path, with a leading underscore): such an
-   import says the library lacks a public API the engine needs — the library gains it (README, API.md), the engine
+   import says the library lacks a public API the engine needs - the library gains it (README, API.md), the engine
    calls it. TODAY'S SITES are listed below and the list SHRINKS ONLY (an exact match both ways).
 """
 from __future__ import annotations
@@ -66,13 +66,13 @@ def test_the_triton_branch_imports_no_metal_or_native_binding():
 
 def test_no_new_private_name_of_the_library_is_reached():
     new = sorted(private_sites() - PRIVATE_SITES)
-    assert not new, ("the engine reaches a PRIVATE name of nbxtensor — give the library the public API it lacks "
+    assert not new, ("the engine reaches a PRIVATE name of nbxtensor \u2014 give the library the public API it lacks "
                      "(README, API.md) and call that:\n  " + "\n  ".join(f"{f}: {n}" for f, n in new))
 
 
 def test_the_list_of_private_sites_only_shrinks():
     gone = sorted(PRIVATE_SITES - private_sites())
-    assert not gone, "these sites now call public API — delete them from PRIVATE_SITES:\n  " + "\n  ".join(map(str, gone))
+    assert not gone, "these sites now call public API \u2014 delete them from PRIVATE_SITES:\n  " + "\n  ".join(map(str, gone))
 
 
 def test_the_guard_sees_what_it_refuses(tmp_path):

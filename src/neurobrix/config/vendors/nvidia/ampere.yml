@@ -32,7 +32,7 @@ block_sizes:
 # parts (A30, A10, RTX 30xx) have less SMEM but the picker's safety
 # factor + cascade fallback keeps them safe.
 memory:
-  # the Triton arena's hold over the walked activations, while a component runs whole: not measured on this device —
+  # the Triton arena's hold over the walked activations, while a component runs whole: not measured on this device -
   # a Triton plan here is refused by name (`PrismSolver._live_activation_mb`)
   triton_arena_activation_factor: null
   compiled_stream_driver_over_price: null   # not measured on this device (C1, 2026-10-27): a stream chunk is priced at its tensors
@@ -44,11 +44,11 @@ memory:
   # the memory-efficient workspace, pytorch/prism/memory_estimator.py). Nothing to chunk.
   compiled_sdpa_full_scores: false
   # THE COMPILED ENGINE'S CONV3D WORKSPACE, beside its input and output, as a fraction of its input's bytes: none to
-  # price. cuDNN takes what the caching allocator can give and no more — on an out-of-memory it halves the workspace
+  # price. cuDNN takes what the caching allocator can give and no more - on an out-of-memory it halves the workspace
   # and drops the plans that need more (pytorch aten/src/ATen/native/cudnn/Conv_v8.cpp, generate_and_filter_plans /
   # try_plans, v2.6.0). Measured 2026-10-17, V100 16 GB: mochi's and Wan's causal-VAE chunks ran beside their price.
   compiled_conv3d_workspace_input_fraction: 0.0
-  # Its floor, the bytes a conv3d needs free whatever its size: none — cuDNN's workspace is what the allocator can
+  # Its floor, the bytes a conv3d needs free whatever its size: none - cuDNN's workspace is what the allocator can
   # give (above), so no conv refuses to start under a fixed amount.
   compiled_conv3d_workspace_floor_bytes: 0
   # What the compiled engine's other ops hold beside input, output and operand copies while they run, per op type, as a
@@ -56,7 +56,7 @@ memory:
   # and norms run in one kernel pass with no full-size intermediate: none observed in the per-op live probes of the Wan
   # and mochi causal-VAE chunks on V100 (2026-10-17, nbx/tmp/stream_tri_mem.py). An empty table: nothing beyond the price.
   compiled_op_workspace: {}
-  # The compiled engine's allocator retention (pytorch/core/runtime/graph/compiled_sequence.py `_release_from`, `_kill`): null — CUDA's caching
+  # The compiled engine's allocator retention (pytorch/core/runtime/graph/compiled_sequence.py `_release_from`, `_kill`): null - CUDA's caching
   # allocator splits its segments and reuses a freed block for any request that fits a free range; the V100 per-op
   # measured from Open-Sora-v2's VAE (native, 2026-10-23) held the
   # live set within 0.38 GB at every op, nothing retained beyond it.
@@ -94,19 +94,19 @@ precision:
     triton: false
 
 # ---------------------------------------------------------------------------
-# Autotune bucket ladder and tile-extent lattice — INHERITED, 2026-09-22.
+# Autotune bucket ladder and tile-extent lattice - INHERITED, 2026-09-22.
 #
 # The schema gate (tests/unit/kernels/test_smem_budget.py) requires every profile
 # to declare what the reference profile declares. These three keys were added to
 # nvidia/volta.yml alone when the bucketed-key work landed, so every other
-# architecture had NO ladder — and `ladder_for()` answered a step of 1, which is
+# architecture had NO ladder - and `ladder_for()` answered a step of 1, which is
 # EXACT keying, silently. A key explosion with no refusal is the worst of both.
 #
 # NOT MEASURED ON THIS ARCHITECTURE. The values below are the Volta measurement
 # (0.0 %% median and maximum loss on both V100 memory classes, 2026-09-21),
 # carried here as a research SEED so the schema is uniform and no consumer reads
 # a silent default. They become certified for this architecture only when its own
-# certification proves them against the fp64 oracle — which is stage two's job,
+# certification proves them against the fp64 oracle - which is stage two's job,
 # per hardware profile and memory class. Until then this is a starting
 # neighbourhood, not a claim.
 #

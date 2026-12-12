@@ -3,8 +3,8 @@
 Phase 1 (DtypeEngine triton fix) read per-component flags straight from the
 build toolchain's config/model_registry.yml so a YAML edit took effect with no
 rebuild. That made a model run differently wherever the registry was not
-reachable — Apple silicon, an installed engine, a worktree without the gitignored
-`.nbx_registry` pointer — and it did: Wan2.1-T2V-1.3B rendered a lattice of
+reachable - Apple silicon, an installed engine, a worktree without the gitignored
+`.nbx_registry` pointer - and it did: Wan2.1-T2V-1.3B rendered a lattice of
 16-px cells without `zero_pad_embeddings` (2026-09-20), and on 2026-09-27
 fifteen flags of eight video containers still existed only in the registry.
 The maintainer's R18 decision of 2026-09-27 02:57: a container carries every
@@ -24,7 +24,7 @@ developer's rack and every other machine run the same thing.
 ZERO FALLBACK boundary (engine audit #2 2026-07-05): an ABSENT registry
 is a legitimate deployment state (installed runtime without the build
 system co-located): the container's declarations answer alone. A registry
-that EXISTS but cannot be read or parsed RAISES — silently skipping it would
+that EXISTS but cannot be read or parsed RAISES - silently skipping it would
 disable the check on every per-component annotation engine-wide (e.g. the
 `activations_fp16_safe` / `requires_fp32_compute` fp32-overflow
 protection; graph_executor.py records that exact silent neutralisation
@@ -46,13 +46,13 @@ def _find_registry_yaml() -> Optional[Path]:
     """Locate the build toolchain's config/model_registry.yml.
 
     Resolution order:
-      1. `NBX_MODEL_REGISTRY` env var — absolute path to the YAML. A SET
+      1. `NBX_MODEL_REGISTRY` env var - absolute path to the YAML. A SET
          path that does not exist RAISES (present-but-broken class,
-         ZERO FALLBACK — silently ignoring an explicit setting would
+         ZERO FALLBACK - silently ignoring an explicit setting would
          disable every per-component annotation engine-wide).
-      2. `.nbx_registry` pointer file — walk up from this source file;
+      2. `.nbx_registry` pointer file - walk up from this source file;
          the first parent carrying one wins. The pointer holds the
-         registry path relative to that parent (one line, gitignored —
+         registry path relative to that parent (one line, gitignored -
          the dev/monorepo hookup). A pointer whose target is missing
          RAISES (same present-but-broken class).
       3. None (deployed install without the build toolchain co-located
@@ -128,7 +128,7 @@ def get_component_flag(
 ) -> Any:
     """The flag a shipped container declares on a component.
 
-    Precedence (the maintainer's R18 decision of 2026-09-27 02:57 — a
+    Precedence (the maintainer's R18 decision of 2026-09-27 02:57 - a
     container carries every flag the engine reads; the developer registry
     serves the build toolchain only, never the runtime):
       1. env var (when env_override is provided and set in environment)
@@ -138,7 +138,7 @@ def get_component_flag(
     The registry is no longer a SOURCE. Where it is reachable (a developer
     checkout with the `.nbx_registry` pointer) it is a CHECK: a flag it
     declares truthy that the container does not carry, or carries with
-    another value, is refused by name — the container is stale and runs
+    another value, is refused by name - the container is stale and runs
     differently on every machine without the registry (Apple silicon, an installed
     engine, a worktree without the pointer: Wan2.1-T2V rendered a lattice of
     16-px cells that way on 2026-09-20). A registry file that exists but is

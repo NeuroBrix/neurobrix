@@ -1,7 +1,7 @@
 """A streamed component's segments are cut against what is live BESIDE them, not every peak.
 
-`_try_layer_streaming` reserved `resident_beside` — every whole component's TOTAL, activations
-included — beside the streamed component's segments. The flow runs components one after another:
+`_try_layer_streaming` reserved `resident_beside` - every whole component's TOTAL, activations
+included - beside the streamed component's segments. The flow runs components one after another:
 the iterative handlers of both engines unload each pre_loop component after it runs and the
 loop's before post_loop (`core/flow/base.py resident_together`, from 38751c12). A whole component
 of ANOTHER phase holds nothing beside the segments (since 2026-10-04; its weights before); its
@@ -11,9 +11,9 @@ beside the TEXT ENCODER's segments, refused a plan that streams on the Mac (18 p
 2026-09-28).
 
 SEEN RED on 86aa0d87 (the width commit, before the co-residency reserve), 2026-09-28:
-  * test_another_phase_s_activation_peak_does_not_shrink_the_segments — PixArt refused
+  * test_another_phase_s_activation_peak_does_not_shrink_the_segments - PixArt refused
     (layer_streaming declined: the text encoder's segments had no room for aten.embedding::0);
-  * test_the_reserve_counts_weights_of_other_phases_and_totals_of_its_own (now ..._nothing_...) — AttributeError,
+  * test_the_reserve_counts_weights_of_other_phases_and_totals_of_its_own (now ..._nothing_...) - AttributeError,
     the reserve did not exist as a rule.
 And with the rule's `n in phase` test replaced by True (every component concurrent again) on the
 fix, both are red.
@@ -70,7 +70,7 @@ def test_the_reserve_counts_nothing_of_other_phases_and_totals_of_its_own(monkey
 
 def test_another_phase_s_activation_peak_does_not_shrink_the_segments(monkeypatch):
     """PixArt-XL-2-1024-MS at 1024x2048 on the Mac's profile and reading (8 192 MB rung): the text
-    encoder is streamed. Its VAE — post_loop, another phase — is given a 6 000 MB activation peak,
+    encoder is streamed. Its VAE - post_loop, another phase - is given a 6 000 MB activation peak,
     still whole under the 7 537 MB usable rung. Reserving that peak beside the text encoder's
     segments leaves no room for the embedding op and refuses; reserving what is live beside them
     (the other components' weights) streams."""

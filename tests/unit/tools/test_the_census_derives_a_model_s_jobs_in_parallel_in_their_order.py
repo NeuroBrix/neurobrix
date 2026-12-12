@@ -1,11 +1,11 @@
 """The census derives a model's (mode, request, rung) jobs in forked workers, consumed in their own order.
 
 `tools/derived_census._derive_jobs` runs each derivation in a worker (one per job up to the machine's cores) and hands
-the results back in the jobs' order, a refusal by name included (`plan_refused`, `system_exit`) — the table is the one
+the results back in the jobs' order, a refusal by name included (`plan_refused`, `system_exit`) - the table is the one
 process's table, row for row (TinyLlama 16 GB, 2026-10-19: 328 rows identical, 137 s -> 10 s).
 
-What this test would do if the code were wrong: results consumed as workers finish (a reordered pool) — red at the
-order assertion (the jobs below finish in reverse order); a refusal lost or raised in the worker — red at its row.
+What this test would do if the code were wrong: results consumed as workers finish (a reordered pool) - red at the
+order assertion (the jobs below finish in reverse order); a refusal lost or raised in the worker - red at its row.
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ def test_the_parallel_results_are_the_serial_results_in_the_jobs_order(monkeypat
     monkeypatch.setattr(DC, "derive_keys", _fake_derive_keys)
     monkeypatch.setattr(DC, "_machine_cores", lambda hw: 4)
     jobs = [(mode, 0, ["--prompt", "x"], rung) for mode in ("triton", "triton_sequential") for rung in range(1, 8)]
-    # fork: the monkeypatched derive_keys reaches forked workers only — a spawned worker re-imports the real one
+    # fork: the monkeypatched derive_keys reaches forked workers only - a spawned worker re-imports the real one
     # (the platform default on macOS; red there before this line, KeyError on the fake mode)
     par = DC._derive_jobs("m", "hw", jobs, start_method="fork")
     ser = [DC._derive_job(("m", "hw", mode, rung, req)) for mode, _ri, req, rung in jobs]

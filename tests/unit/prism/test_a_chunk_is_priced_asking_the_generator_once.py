@@ -6,7 +6,7 @@ visible (a cardless test, a census, `--explain-plan` on a host) each ask probed 
 nothing cached): the prism unit tests that solve a streamed LLM took over 15 minutes, measured with py-spy at
 launcher.py:503 under prefill_chunk.served.
 
-What this test does if the code is wrong: the generator is asked once per key priced — red (seen red on lot-a
+What this test does if the code is wrong: the generator is asked once per key priced - red (seen red on lot-a
 3508bf42d: 5 asks for 5 keys)."""
 from nbxtensor.ops import autotune_certified as AC
 from neurobrix.triton.prism import prefill_chunk as P

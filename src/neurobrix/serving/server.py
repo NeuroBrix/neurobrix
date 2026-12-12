@@ -1,5 +1,5 @@
 """
-ServingDaemon — Long-lived process that holds the InferenceEngine.
+ServingDaemon - Long-lived process that holds the InferenceEngine.
 
 Listens on IPC socket for length-prefixed JSON requests (serving/protocol.py).
 
@@ -9,9 +9,9 @@ THE DISPATCHER (Studio requests 3-4; doctrine: docs/reference/studio-engine-requ
   * One thread per connection; the accept loop only accepts. A connection that
     is running a work request is the WORK channel of that request; any other
     connection is a CONTROL channel and is answered while the work runs.
-  * One inference at a time, on ONE thread: every engine call — the load, the
+  * One inference at a time, on ONE thread: every engine call - the load, the
     work methods (`generate`, `chat`, `complete`), the device sync, the session
-    mutation `new_chat`, the unload — runs on the daemon's inference worker
+    mutation `new_chat`, the unload - runs on the daemon's inference worker
     (serving/worker.py), FIFO, whichever door (socket or HTTP) and connection
     sent it. A connection thread parses, submits, waits, and sends back the
     stream events and the reply. `status`, `cancel`, `template` and `shutdown`
@@ -26,11 +26,11 @@ THE DISPATCHER (Studio requests 3-4; doctrine: docs/reference/studio-engine-requ
     thread binds through `neurobrix.decode_stop`; both engines' decode loops
     read it once per token (stdlib-only seam, R33). The cancel is answered only
     after the decode loop returned AND every device of the plan was synced
-    (`InferenceEngine.sync_devices`) — never on a timeout or a disconnect.
+    (`InferenceEngine.sync_devices`) - never on a timeout or a disconnect.
 
 THE ORPHANED GENERATION (decided here, by the doctrine "no decode into the
 void", decode_progress.py): when the client of a running work request vanishes
-— its stream send fails, or the connection watcher sees it closed — the daemon
+- its stream send fails, or the connection watcher sees it closed - the daemon
 STOPS the generation at the next per-token seam, through the same stop flag,
 and records the operation `orphaned`. It is never reported as a confirmed
 cancel: a later `cancel` of it answers `already_finished` with state
@@ -128,7 +128,7 @@ def stream_listener(conn: socket.socket, engine, op_id: Optional[str] = None,
 
     return _on_token
 def _answers_in_text(engine) -> bool:
-    """Whether the loaded family's answer is text — read from the family's
+    """Whether the loaded family's answer is text - read from the family's
     own declaration (output dispatch), never from a name."""
     from neurobrix.core.runtime.output_dispatch import get_output_format
     try:
@@ -220,7 +220,7 @@ class ServingDaemon:
         self._http = http
         self._engine = (engine if engine is not None
                         else self._build_engine(InferenceEngine, model_name, hardware_id, mode, max_context))
-        # an Intel GPU refused at run time (pytorch/prism/intel_refusal.py): the daemon reloads once on the CPU plan — only
+        # an Intel GPU refused at run time (pytorch/prism/intel_refusal.py): the daemon reloads once on the CPU plan - only
         # when it resolved the machine's profile itself (an explicit --hardware is the user's: it is not replaced)
         self._auto_hardware, self._intel_refused = not hardware_id, False
         self._idle_timeout = idle_timeout
@@ -411,7 +411,7 @@ class ServingDaemon:
 
     def _resolve_hardware(self) -> None:
         """No `--hardware`: the default profile of the devices this process sees, resolved in the daemon's own
-        process — never in the launcher before the fork, whose detection would leave a CUDA context the forked child
+        process - never in the launcher before the fork, whose detection would leave a CUDA context the forked child
         cannot use (cudaErrorInitializationError)."""
         if self._engine.hardware_id:
             return
@@ -431,7 +431,7 @@ class ServingDaemon:
 
     def _reload_after_intel_refusal(self, exc: BaseException) -> Optional[str]:
         """An Intel GPU's refusal (pytorch/prism/intel_refusal.py: nbxtensor's IntelDeviceError in `exc`'s chain, with a
-        result that says the chip cannot do it, naming a device this daemon's profile plans) — called on the engine's
+        result that says the chip cannot do it, naming a device this daemon's profile plans) - called on the engine's
         thread: said by name, recorded, the machine detected again and a NEW engine loaded once on the plan it then
         gets; the refused device's engine is released only once the new one is loaded, so a reload that fails leaves
         the daemon as it was (its error raised: the caller's). Returns the sentence; None when there is no such
@@ -607,7 +607,7 @@ class ServingDaemon:
         PID_PATH.parent.mkdir(parents=True, exist_ok=True)
         INSTANCE.ensure_socket_dir()
 
-        # Clean stale socket (Unix only — TCP has no file)
+        # Clean stale socket (Unix only - TCP has no file)
         if SOCKET_PATH is not None and SOCKET_PATH.exists():
             SOCKET_PATH.unlink()
 
@@ -618,11 +618,11 @@ class ServingDaemon:
         try:
             # The profile of this process's visible devices, resolved HERE (after a fork): see _resolve_hardware.
             self._resolve_hardware()
-            # Load model (weights to VRAM) — on the inference worker, the thread
+            # Load model (weights to VRAM) - on the inference worker, the thread
             # every later engine call of this daemon runs on.
             self._load_unless_stopped()
 
-            # Bind socket — platform-adaptive
+            # Bind socket - platform-adaptive
             server_socket = socket.socket(IPC_FAMILY, socket.SOCK_STREAM)
             if IS_WINDOWS:
                 # Allow port reuse on Windows (prevents "address already in use" after crash)
@@ -737,7 +737,7 @@ class ServingDaemon:
             return False   # a client is connected (maybe generating): not idle
         idle = self._idle_for()
         if idle >= self._idle_timeout:
-            _log.debug(f"[Daemon] Idle timeout ({self._idle_timeout}s) — shutting down")
+            _log.debug(f"[Daemon] Idle timeout ({self._idle_timeout}s) \u2014 shutting down")
             return True
         if self._keep_alive is not None and self._keep_alive > 0.0 and idle >= self._keep_alive:
             self._schedule_idle_unload()
@@ -785,7 +785,7 @@ class ServingDaemon:
         self._ops.stop_all("shutdown")
         deadline = time.monotonic() + self._settings["drain_timeout_s"]
         if not self._worker.idle.wait(self._settings["drain_timeout_s"]):
-            _log.debug("[Daemon] A generation did not stop within drain_timeout_s — exiting beside it")
+            _log.debug("[Daemon] A generation did not stop within drain_timeout_s \u2014 exiting beside it")
         with self._conn_lock:
             items = list(self._connections.items())
         for conn, _ in items:
@@ -852,7 +852,7 @@ class ServingDaemon:
         """Dispatch one request. Work methods become operations under the
         inference lock; control methods never wait on a running generation.
 
-        `conn` is the client connection — used by work requests to push
+        `conn` is the client connection - used by work requests to push
         per-token stream events ahead of the final response on the same
         length-prefixed wire, and to notice a client that vanished."""
         method = request.get("method", "")
@@ -901,7 +901,7 @@ class ServingDaemon:
         """One work request of the socket door: an operation run on the worker,
         its stream events sent on `conn` as they come, then its reply."""
         stream = method == "generate" and bool(params.pop("stream", False))
-        # the request's consent to a slow plan (`--accept-slow`): this request's only, carried on its operation — the
+        # the request's consent to a slow plan (`--accept-slow`): this request's only, carried on its operation - the
         # plan a re-plan after a device out-of-memory gives it then runs (`Replan.consented`); never the daemon's grant
         accept_slow = params.pop("accept_slow", False) is True
         deliver = None
@@ -924,7 +924,7 @@ class ServingDaemon:
     def run_operation(self, op: Operation, work, deliver=None, *, prefix_key: Optional[PrefixKey] = None):
         """Run `work` (a zero-argument engine call) for the open operation `op`
         on the inference worker, behind every job queued before it; returns
-        `(state, result)` — state None when the operation was stopped while it
+        `(state, result)` - state None when the operation was stopped while it
         waited and never ran. Shared by both doors.
 
         `deliver(step, n, token_id, done)`, when given, is called on THIS
@@ -1020,7 +1020,7 @@ class ServingDaemon:
     def _orphan(self, op: Operation, why) -> None:
         _, prior = self._ops.request_stop(op.op_id, "orphan")
         if prior is None:
-            _log.debug(f"[Daemon] Client of {op.op_id} vanished ({why}) — stopping it at the next token")
+            _log.debug(f"[Daemon] Client of {op.op_id} vanished ({why}) \u2014 stopping it at the next token")
 
     def _call_engine(self, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
         if method == "generate":
@@ -1033,7 +1033,7 @@ class ServingDaemon:
             from neurobrix.core.runtime.output_dispatch import get_output_format
             fmt = get_output_format(self._engine.family)   # an unknown family is refused by name, never read as text
             if output_path and fmt != "txt" and "outputs" in result:
-                # The request mode rides to save_output — multimodal-
+                # The request mode rides to save_output - multimodal-
                 # strict families resolve their extension from it.
                 saved = self._engine.save_output(
                     result["outputs"], output_path,
@@ -1047,7 +1047,7 @@ class ServingDaemon:
                 Path(output_path).write_text(json.dumps(result), encoding="utf-8")
                 result["output_path"] = output_path
             elif "outputs" in result:
-                # Can't serialize raw tensors — drop them
+                # Can't serialize raw tensors - drop them
                 result.pop("outputs", None)
             return result
 
@@ -1084,7 +1084,7 @@ class ServingDaemon:
 
     # -- control ----------------------------------------------------------
     def _cancel(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        """`cancel {op_id}`. Every outcome is named — none is a silent ok:
+        """`cancel {op_id}`. Every outcome is named - none is a silent ok:
 
           cancelled          this request stopped it; its decode loop returned
                              and the devices were synced before this reply
@@ -1093,7 +1093,7 @@ class ServingDaemon:
                              `state` says which
           unknown_op         no operation has (or still remembers) this id
           cancel_pending     the stop is set but the loop did not return within
-                             serving.cancel_ack_timeout_s — NOT a confirmation
+                             serving.cancel_ack_timeout_s - NOT a confirmation
         """
         op_id = params.get("op_id")
         if not isinstance(op_id, str) or not op_id:
@@ -1153,7 +1153,7 @@ class ServingDaemon:
         """Shutdown on SIGTERM/SIGINT: while serving, the operations stop and the accept loop ends; while loading, the
         main thread's wait on the load is interrupted (StoppedWhileLoading) and the process ends."""
         sig_name = signal.Signals(signum).name
-        _log.debug(f"[Daemon] Received {sig_name} — shutting down")
+        _log.debug(f"[Daemon] Received {sig_name} \u2014 shutting down")
         self._stop_signal = signum
         if self._loading:
             raise StoppedWhileLoading(signum)
@@ -1263,7 +1263,7 @@ def wait_ready(proc, read_fd: Optional[int] = None, ready_file=None,
     naming the exit code of a child that ended without one.
 
     With `read_fd` (POSIX) it blocks on the pipe the child inherited: no
-    sleep, no deadline — the child's exit closes the pipe. With `ready_file`
+    sleep, no deadline - the child's exit closes the pipe. With `ready_file`
     (Windows) it watches the file every `poll_s` until the file appears or
     the child exits; the file is removed once read."""
     if read_fd is not None:
@@ -1320,7 +1320,7 @@ def _announce(record: Dict[str, Any]) -> bool:
     if record.get("state") != "ready":
         _log.error(f"Error: the daemon did not start: {record.get('error')}")
         return False
-    _log.info(f"Serving {record['name']} ({record['family']}, {record['serving']} serving) — neurobrix chat to talk, "
+    _log.info(f"Serving {record['name']} ({record['family']}, {record['serving']} serving) \u2014 neurobrix chat to talk, "
               f"neurobrix stop to end.")
     if record.get("http"):
         _log.info(f"OpenAI-compatible API: {record['http']['base_url']}")

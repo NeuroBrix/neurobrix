@@ -1,12 +1,12 @@
 """A request flag the command line accepts and no flow reads is refused by name before anything loads.
 
-Before (2026-11-10): `neurobrix run --reference-audio voice.wav` was accepted — `cmd_run` stored the path under a key no
-flow reads — and the model spoke with its own voice: chatterbox, same sentence and seed, gave the same bytes with and
+Before (2026-11-10): `neurobrix run --reference-audio voice.wav` was accepted - `cmd_run` stored the path under a key no
+flow reads - and the model spoke with its own voice: chatterbox, same sentence and seed, gave the same bytes with and
 without the reference. `--reference-image` was not even stored.
 
 What this test does if the code is wrong: a listed flag is accepted (no refusal, or one that does not name the flag),
 a request without it is refused, or a flag is in the table although a flow reads it (its key appears in a flow or the
-engine: then the table lies and the flag must leave it) — red. Red on main: no refusal exists.
+engine: then the table lies and the flag must leave it) - red. Red on main: no refusal exists.
 
 No card. Run: python -m pytest tests/unit/cli/test_a_flag_nothing_reads_is_refused_by_name.py
 """

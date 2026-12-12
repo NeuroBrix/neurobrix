@@ -4,7 +4,7 @@ way to run on the CPU of a machine that has an NVIDIA card).
 The Linux cascade filters and re-indexes the nvidia-smi devices by the variable (pytorch/prism/autodetect.py
 `_apply_visible_filter`); the Windows cascade returned nvidia-smi's whole list, so `CUDA_VISIBLE_DEVICES=-1` (the
 spelling cmd.exe and PowerShell can set: both delete a variable set to an empty value) planned on cuda:0 while the
-CUDA runtime saw no device. What these tests would do without the filter: the card is still detected — RED."""
+CUDA runtime saw no device. What these tests would do without the filter: the card is still detected - RED."""
 import subprocess
 
 import pytest

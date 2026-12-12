@@ -1,4 +1,4 @@
-"""Triton Symbolic Shape Resolution — re-exports engine-neutral SymbolResolver plus Triton extent context."""
+"""Triton Symbolic Shape Resolution - re-exports engine-neutral SymbolResolver plus Triton extent context."""
 
 from neurobrix.core.runtime.symbols import (  # noqa: F401
     SymbolResolver,

@@ -2,7 +2,7 @@
 the fresh one, byte for byte, with the cached tokens the daemon reports.
 
 What this test would do if the code were wrong: a repeated request answered differently after a cache hit judged
-GREEN — the cell passing while the cache changed the answer; a missing cached_tokens counted as zero, a number
+GREEN - the cell passing while the cache changed the answer; a missing cached_tokens counted as zero, a number
 invented; a difference listed known with its proof still failing the run."""
 import importlib.util
 import json

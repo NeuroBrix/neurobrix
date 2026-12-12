@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Where would a symbolic-shape defect be INVISIBLE? — a census of build values.
+"""Where would a symbolic-shape defect be INVISIBLE? - a census of build values.
 
 This does not look for defects. It looks for the places a defect could not be
 seen, which is a different and larger set.
@@ -16,7 +16,7 @@ The case that engraved it, 2026-09-12: `CogVideoX-5b-I2V/vae_encoder`'s causal
 temporal pad recorded `3*s` where the truth is `s + 2`. Its build value was 1, and
 `3x1 == 1+2 == 3`. Seven resnet blocks then compounded it to `2187*s - 2184`,
 still exactly 3 at s=1, and Prism asked for 944 GB of activations for a component
-whose weights are 822 MB. Four independent structural invariants all passed — all
+whose weights are 822 MB. Four independent structural invariants all passed - all
 evaluated at that one point.
 
 **Of 27 five-dimensional components in the local catalogue, exactly ONE was built
@@ -41,7 +41,7 @@ An axis built at value `v` cannot distinguish these rules:
            axis that is safe.
 
 The answer this gives is not "here is a bug". It is "here is where a bug would
-be invisible" — which is what tells you whether a case is a case or a population.
+be invisible" - which is what tells you whether a case is a case or a population.
 
 Usage:
     python tools/symbol_collision_census.py                 # the local catalogue
@@ -63,8 +63,8 @@ from pathlib import Path
 #: otherwise have to re-derive.
 ARITHMETIC_COLLISIONS = {
     0: "every rule collapses (k*s, s+k, s**n all vanish or fix)",
-    1: "k*s == s+(k-1) == s**n == s — multiplication, addition, power, identity",
-    2: "2*s == s**2 == s+2 — doubling, squaring and a +2 offset",
+    1: "k*s == s+(k-1) == s**n == s \u2014 multiplication, addition, power, identity",
+    2: "2*s == s**2 == s+2 \u2014 doubling, squaring and a +2 offset",
 }
 
 
@@ -83,7 +83,7 @@ def weight_extents(graph: dict) -> set:
     """Every extent appearing in a PARAMETER's shape.
 
     A symbol whose build value equals one of these can be bound to the wrong
-    quantity and still reproduce the build — the collision the builder's own
+    quantity and still reproduce the build - the collision the builder's own
     guard exists for.
     """
     out = set()
@@ -113,7 +113,7 @@ def census_one(path: Path, show_all: bool = False) -> tuple:
         # THE BATCH AXIS IS A DELIBERATE, DOCUMENTED CHOICE at every small
         # value it takes, and not a blind spot anyone can act on. The project
         # REQUIRES batch to stay symbolic at a single item ("a batch symbol is
-        # never a literal 1" — a view that froze it cost 14 containers on
+        # never a literal 1" - a view that froze it cost 14 containers on
         # 2026-08-29, invisible to byte gates precisely BECAUSE batch was 1),
         # and 2 is the CFG batch, equally deliberate. Listing it beside the
         # actionable axes buries them: of 293 flagged axes it is 58, and of the
@@ -171,7 +171,7 @@ def main() -> int:
                           "clean": clean, "findings": findings}, indent=1))
         return 0
 
-    print(f"Symbol-collision census — {len(graphs)} component graph(s) under {root}")
+    print(f"Symbol-collision census \u2014 {len(graphs)} component graph(s) under {root}")
     print(f"{clean} carry no ACTIONABLE symbol at a collision value.")
     if accepted_total:
         print(f"{accepted_total} batch axis/axes built at 1 are excluded: that is a "
@@ -181,7 +181,7 @@ def main() -> int:
     if not findings:
         print("No axis is built at a value where two rules become "
               "indistinguishable. Nothing here is a clean bill of health for the "
-              "rules themselves — it says a defect in them would be VISIBLE.")
+              "rules themselves \u2014 it says a defect in them would be VISIBLE.")
         return 0
 
     for key in sorted(findings):
@@ -198,7 +198,7 @@ def main() -> int:
         print(f"  {cls}: {n} axis/axes")
     print("\n  This is where a defect would be INVISIBLE, not where one is. An axis "
           "listed here\n  needs its rule asserted structurally, or a rebuild at a "
-          "value outside the\n  collision — a test at the flagged value is green for "
+          "value outside the\n  collision \u2014 a test at the flagged value is green for "
           "the reason that blinds it.")
     return 0
 

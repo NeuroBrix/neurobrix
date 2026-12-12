@@ -1,7 +1,7 @@
 """The name a tool passes to `neurobrix ... --model`: the model's ONE name.
 
 A tool keys its registers, census rows and verdicts by the CACHE ENTRY (the directory, the container's own
-`model_name`), and that key stays. What it hands the engine's command line is the model's one name — the hub name
+`model_name`), and that key stays. What it hands the engine's command line is the model's one name - the hub name
 `neurobrix import` recorded beside the entry (neurobrix/nbx/names.py), which the CLI accepts and for which it refuses
 the entry name. The table of names is the catalogue, `docs/internal/catalogue.tsv` (the communication root of
 `~/.neurobrix/atelier.json`): its `cache entry` and `hub slug` columns, read by their headers.
@@ -70,7 +70,7 @@ def cli_name(entry: str, cache: Optional[Path] = None, catalogue: Optional[str] 
     if slug is None:
         return recorded                       # an entry outside the catalogue: its record is its one name
     if slug != recorded:
-        raise NamesDisagree(f"{entry}: the catalogue names it {slug}, its record {recorded} — fix the one that is "
+        raise NamesDisagree(f"{entry}: the catalogue names it {slug}, its record {recorded} \u2014 fix the one that is "
                             f"wrong (docs/internal/catalogue.tsv or `neurobrix import {slug}`)")
     return slug
 
@@ -86,7 +86,7 @@ def entry_of(name: str, catalogue: Optional[str] = None) -> str:
 
 def argv_for_tree(argv: list, src) -> list:
     """`argv` (a `neurobrix` command line) as the engine tree at `src` (its `src/` directory) reads it: a tree that
-    predates the one name (it has no `neurobrix/nbx/names.py`, so it knows models by their entry only — a base
+    predates the one name (it has no `neurobrix/nbx/names.py`, so it knows models by their entry only - a base
     commit a gate or a bisection replays) gets the entry back in `--model`; any other tree gets `argv` unchanged."""
     if src is None or (Path(src) / "neurobrix" / "nbx" / "names.py").is_file() or "--model" not in argv:
         return list(argv)

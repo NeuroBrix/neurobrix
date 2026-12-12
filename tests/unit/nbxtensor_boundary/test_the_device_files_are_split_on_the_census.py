@@ -1,7 +1,7 @@
 """A vendor file is split once, on the device-key census (the library repository's docs/device_keys.txt;
 tools/split_vendor_files.py): every key the library reads lives in the library's device file (the installed package's),
 the engine's vendor file keeps the rest, and no key is in both. Checked for every vendor the library already describes
-— a vendor not yet split names itself here. The census list is not shipped with the library: that the engine's half
+- a vendor not yet split names itself here. The census list is not shipped with the library: that the engine's half
 holds no census key is the library repository's check; here, that no key is in both halves."""
 import importlib.util
 from pathlib import Path

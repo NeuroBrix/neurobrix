@@ -1,7 +1,7 @@
 """No engine configuration file carries the same key twice in one mapping.
 
 YAML keeps the LAST of two equal keys and says nothing. On 2026-09-26 the Apple profile held two top-level
-`autotune:` blocks — the second a seed inherited from Volta — and the loader silently dropped the first one's
+`autotune:` blocks - the second a seed inherited from Volta - and the loader silently dropped the first one's
 measured noise-floor bands (`autotune.loss_tolerance`), which tools/bucket_loss.py then read as absent; a
 comment line missing its `#` also parsed as a second `metal_backend:`. A duplicate is a configuration nobody
 reads, so it is refused here for every file under config/, at any depth.

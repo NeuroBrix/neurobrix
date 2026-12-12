@@ -1,6 +1,6 @@
 """Every daemon envelope names the protocol and the engine that produced it,
-and the identity a client needs before its first request — engine, protocol,
-endpoint, operations — is one record, read the same by `status` and by
+and the identity a client needs before its first request - engine, protocol,
+endpoint, operations - is one record, read the same by `status` and by
 `neurobrix info --json` (Studio requests 1 and 7).
 
 Injection: `PROTOCOL_VERSION` dropped from `make_response` made the first

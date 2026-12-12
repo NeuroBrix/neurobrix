@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""docs/reference/benchmarks.md from the measurements already recorded — the gates' rows, no GPU (supervisor 2026-10-15 18:00).
+"""docs/reference/benchmarks.md from the measurements already recorded - the gates' rows, no GPU (supervisor 2026-10-15 18:00).
 
 Every rc 0 row of the given rows files (`regression_matrix.py run` rows: wall_s, load_s, exec_s, ttft_s, tok_s, tokens,
 date, engine, request) is one measurement of (model, mode, machine, card class). An outside verdict (--judgments, docs/reference/artefact-judgments.jsonl) is printed beside each latest time, or
 "not judged". Run again for a machine, its section is replaced in place and the other machines' sections are kept. The card class is the matrix
 directory's (`matrix_16g`, `matrix_32g`, ...) or, for a directory that names none, the card's (`--card-class 0=16g,...`,
-the machine's own table). Duplicates — a row carried by record into later gates — count once (same model, mode, class,
+the machine's own table). Duplicates - a row carried by record into later gates - count once (same model, mode, class,
 engine and wall time; it takes the carrying gate's date, so its earliest date is kept). Per (model, mode, class): the latest measurement with its request and engine commit, and the evolution
-(count, first and latest wall time, fastest — at the latest measurement's request only). `--plans` names the Prism plan listing (plan_identical.txt): a model whose
+(count, first and latest wall time, fastest - at the latest measurement's request only). `--plans` names the Prism plan listing (plan_identical.txt): a model whose
 plan is identical across the classes is marked so (one plan, two cards).
 
     benchmarks_md.py --machine "dell V100" --card-class 0=16g,1=16g,2=32g,3=32g --plans DIR --out FILE ROWS...
@@ -80,7 +80,7 @@ def main(argv=None) -> int:
     by = {}
     for (m, mode, cls, _e, _w), r in meas.items():
         by.setdefault((m, mode, cls), []).append(r)
-    head = [f"# Benchmarks — gate measurements, not a benchmark",
+    head = [f"# Benchmarks \u2014 gate measurements, not a benchmark",
            "",
            "Every figure below is a gate cell's own measurement: the gate request (the model's floor, certified-only), one run,",
            "on a rack shared by other cells. It says how long a model takes at that request on that engine commit; it is not a",

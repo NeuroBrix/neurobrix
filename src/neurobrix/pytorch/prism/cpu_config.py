@@ -29,8 +29,8 @@ class CPUConfig:
     ram_mb: int
     architecture: str  # x86_64, aarch64, arm64
     features: List[str] = field(default_factory=list)
-    # What the engine's device work adds to a process that has planned, before any weight — its modules,
-    # the device context and the compute libraries a run's first ops load — MEASURED on this machine per
+    # What the engine's device work adds to a process that has planned, before any weight - its modules,
+    # the device context and the compute libraries a run's first ops load - MEASURED on this machine per
     # engine ({"compiled": MB, "triton": MB}, autodetect). Prism's host estimate adds it to the planning
     # process's own resident memory. Absent on a profile nobody measured: the estimate says so.
     runtime_base_mb: Dict[str, int] = field(default_factory=dict)
@@ -80,7 +80,7 @@ class CPUConfig:
 # =============================================================================
 # ISA → DNNL_MAX_CPU_ISA mapping
 # Ordered from highest to lowest. First match wins.
-# Source: oneDNN documentation — static hardware ISA hierarchy.
+# Source: oneDNN documentation - static hardware ISA hierarchy.
 # =============================================================================
 _ISA_HIERARCHY = [
     (["amx_bf16", "amx_int8"], "AVX512_CORE_AMX"),
@@ -115,7 +115,7 @@ def strategy_involves_cpu(strategy: str, device_count: int) -> bool:
 
 def apply_thread_config(cpu: CPUConfig, involves_cpu: bool, mode: str = "compiled") -> None:
     """
-    Set the host's thread configuration from the CPU profile — the ONE source (the owner's rule 1, 2026-10-26): every
+    Set the host's thread configuration from the CPU profile - the ONE source (the owner's rule 1, 2026-10-26): every
     variable a compute library reads (OMP_NUM_THREADS, MKL_NUM_THREADS, TRITON_CPU_MAX_THREADS) and, on the ATen
     branch, torch's own pools. Applied whatever the plan: the host loads, converts and tokenizes on every plan, and a
     value left by anything else (an import-time `os.cpu_count()`, an inherited environment) is overwritten.
@@ -129,7 +129,7 @@ def apply_thread_config(cpu: CPUConfig, involves_cpu: bool, mode: str = "compile
     for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "TRITON_CPU_MAX_THREADS"):
         os.environ[var] = str(intra_threads)
     if mode in ("triton", "triton_sequential"):
-        logger.debug(f"[CPU] Threads: {intra_threads} from the profile for the Triton CPU backend — {cpu.model}")
+        logger.debug(f"[CPU] Threads: {intra_threads} from the profile for the Triton CPU backend \u2014 {cpu.model}")
         return
     import torch  # the ATen branch's thread pool
     torch.set_num_threads(intra_threads)
@@ -138,7 +138,7 @@ def apply_thread_config(cpu: CPUConfig, involves_cpu: bool, mode: str = "compile
     except RuntimeError:
         # torch refuses a second interop setting once its pool has run (a process that already computed)
         logger.debug(f"torch.set_num_interop_threads({inter_threads}) refused: the interop pool already ran")
-    logger.debug(f"[CPU] Threads: intra={intra_threads}, inter={inter_threads} from the profile — {cpu.model}")
+    logger.debug(f"[CPU] Threads: intra={intra_threads}, inter={inter_threads} from the profile \u2014 {cpu.model}")
 
 
 def _features_the_source_sees(source: Optional[str]) -> Optional[set]:
@@ -183,13 +183,13 @@ def validate_dtype_isa(cpu: CPUConfig, preferred_dtype: Optional[str]) -> None:
     Validate preferred_dtype compatibility with CPU ISA features.
 
     Warns if dtype chosen is suboptimal for the CPU.
-    Does NOT crash — dtype may still work via software emulation.
+    Does NOT crash - dtype may still work via software emulation.
     ZERO HARDCODE: requirements from _DTYPE_ISA_REQUIREMENTS.
     """
     if preferred_dtype is None:
         return
 
-    # ARM (Apple Silicon, Jetson) has native fp16/bf16 via NEON — skip x86 ISA checks
+    # ARM (Apple Silicon, Jetson) has native fp16/bf16 via NEON - skip x86 ISA checks
     if cpu.architecture in ("arm64", "aarch64"):
         return
 
@@ -209,7 +209,7 @@ def validate_dtype_isa(cpu: CPUConfig, preferred_dtype: Optional[str]) -> None:
         )
     elif not has_recommended:
         logger.debug(
-            f"[CPU] preferred_dtype={preferred_dtype} — works but CPU lacks "
+            f"[CPU] preferred_dtype={preferred_dtype} \u2014 works but CPU lacks "
             f"optimal features {requirements['recommended']}"
         )
 
@@ -260,7 +260,7 @@ def apply_cpu_config(
     """
     Apply all CPU optimizations from hardware profile.
 
-    Single entry point — call after Prism solve, before execution; ``mode``
+    Single entry point - call after Prism solve, before execution; ``mode``
     names the engine whose host pool is configured.
     """
     involves_cpu = strategy_involves_cpu(strategy, device_count)

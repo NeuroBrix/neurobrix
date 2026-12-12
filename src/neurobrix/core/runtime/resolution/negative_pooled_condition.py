@@ -1,4 +1,4 @@
-"""Every text condition has its negative — the pooled vector as well as the hidden states.
+"""Every text condition has its negative - the pooled vector as well as the hidden states.
 
 Classifier-free guidance runs the denoiser twice, conditioned on the prompt and on the negative prompt. A denoiser
 can read a prompt through two outputs of its text encoders: a sequence of hidden states (T5, cross- or joint-
@@ -8,7 +8,7 @@ opensora/utils/sampling.py I2VDenoiser.prepare_guidance builds `text + neg + neg
 list with T5 and CLIP alike). The engine encoded the negative only for the hidden-state encoder and repeated the
 prompt's pooled vector into the unconditional row as if it were a shared condition. Measured 2026-10-04 on
 Open-Sora-v2 (192x336, 51 frames, the vendor's code fed the engine's noise): the unguided step-0 output equals
-the vendor's conditional row at cos 0.99992, while the guided output stood at cos 0.78 — the recovered
+the vendor's conditional row at cos 0.99992, while the guided output stood at cos 0.78 - the recovered
 unconditional prediction lay 0.16 (relative) from the conditional one where the vendor's lies 0.43.
 
 A shared condition stays shared: an image embedding (Wan-I2V's CLIP image encoder) is passed unchanged to both

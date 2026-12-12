@@ -1,9 +1,9 @@
-"""The fused MoE's combine — a sum over top_k of [tokens, top_k, hidden] — is keyed at the EXPERT WEIGHTS' dtype.
+"""The fused MoE's combine - a sum over top_k of [tokens, top_k, hidden] - is keyed at the EXPERT WEIGHTS' dtype.
 
 The fused MoE op (`nbxtensor.ops.moe_fused.fused_moe`) casts the hidden states to the gate weights' dtype before its
 passes, and reads the weights by name, so a calibration island that hands the op fp32 hidden states never widens them. deepseek-moe-16b-chat:
 its island gave the hidden states fp32, the run summed fp16 (43 008 x 8, fp16 in, fp32 out) and the census, keyed at the
-hidden states' dtype, had written fp32 — the c1restlot gate's triton cell stopped on the missing key (2026-10-23).
+hidden states' dtype, had written fp32 - the c1restlot gate's triton cell stopped on the missing key (2026-10-23).
 
 What this test would do if the code were wrong: keyed at the hidden states' dtype read through the island (fp32), the
 combine's key reads fp32 in and the first assertion fails.
@@ -39,8 +39,8 @@ def test_the_combine_reads_the_weights_dtype_not_the_islands():
          "attributes": {"hidden_states_tid": "h", "gate_scores_tid": "g", "top_k": 6, "norm_topk_prob": False,
                         "expert_gate_weight_ids": ["wg0"], "expert_up_weight_ids": ["wu0"],
                         "expert_down_weight_ids": ["wd0"]}}
-    island = lambda t: DType.float32                                        # noqa: E731 — every operand widened
-    loaded = lambda t: DType.float16                                        # noqa: E731 — as the loader holds it
+    island = lambda t: DType.float32                                        # noqa: E731 - every operand widened
+    loaded = lambda t: DType.float16                                        # noqa: E731 - as the loader holds it
     out = D._op_launches("custom::moe_fused", "moe_fused::block.1", o, ["h", "g"],
                          lambda t: [1, 7168, 2048] if t == "h" else [1, 7168, 64], island, LK, None, "float16",
                          False, 0, 128, 0, 1 << 30, collections.Counter(), None, None, loaded_dt=loaded)

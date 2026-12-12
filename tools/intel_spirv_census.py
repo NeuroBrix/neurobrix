@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Intel SPIR-V compile census: every `@triton.jit` kernel we own, pushed through Intel's Triton compiler to SPIR-V —
+"""Intel SPIR-V compile census: every `@triton.jit` kernel we own, pushed through Intel's Triton compiler to SPIR-V -
 off-card, torch-free, **compile only, nothing is ever executed** (the owner, 2026-11-10 13:09: no Intel machine in the
 lab; what prevents wrong code is what is proven without one).
 
@@ -52,7 +52,7 @@ def build_target(device_file: str, facts: str):
     from triton.backends.compiler import GPUTarget
     from nbxtensor.backend.level_zero import EXTENSION_FACTS
     if not hasattr(knobs, "intel"):
-        raise SystemExit("REFUSING: this Triton has no Intel backend (knobs.intel is absent) — run this tool with the "
+        raise SystemExit("REFUSING: this Triton has no Intel backend (knobs.intel is absent) \u2014 run this tool with the "
                          "python of an environment holding triton-xpu alone")
     path = Path(importlib.util.find_spec("nbxtensor").origin).parent / "backend" / "devices" / "intel" / f"{device_file}.yml"
     if not path.exists():
@@ -134,7 +134,7 @@ def main() -> int:
             continue
         try:
             signature, constexprs, _ = H.build_signature(fn, kernel["autotune_kwargs"], pointers)
-        except Exception as exc:  # noqa: BLE001 — the harness's own failure, recorded as such
+        except Exception as exc:  # noqa: BLE001 - the harness's own failure, recorded as such
             rec.update(status="harness", stage="signature", reason=f"{type(exc).__name__}: {exc}"[:600])
             records.append(rec)
             continue
@@ -151,7 +151,7 @@ def main() -> int:
             if a.spv and ok:
                 (out / "spv").mkdir(exist_ok=True)
                 (out / "spv" / f"{kernel['module']}.{kernel['name']}.spv").write_bytes(data)
-        except Exception as exc:  # noqa: BLE001 — every refusal is the census's result
+        except Exception as exc:  # noqa: BLE001 - every refusal is the census's result
             stage = tracer.current or "setup"
             rec.update(status="harness" if stage in ("ttir", "setup") else "refused", stage=stage,
                        exception=type(exc).__name__, reason=str(exc).strip()[:1200],
@@ -160,7 +160,7 @@ def main() -> int:
         print(f"  [{i:3}/{len(kernels)}] {rec['module']:32} {rec['kernel']:44} {rec['status']}"
               + (f" @{rec['stage']}" if rec["status"] in ("refused", "harness") else ""), flush=True)
     if "torch" in sys.modules:
-        raise SystemExit("RED: torch was imported during the census — the compile path is not torch-free")
+        raise SystemExit("RED: torch was imported during the census \u2014 the compile path is not torch-free")
     counts = {}
     for r in records:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
@@ -168,7 +168,7 @@ def main() -> int:
     meta = {"device_file": a.device_file, "arch": arch, "facts": a.facts, "triton": getattr(triton, "__version__", "?"),
             "kernels": len(kernels), "counts": counts, "import_failures": import_failures, "torch_imported": False}
     (out / f"{stem}.json").write_text(json.dumps({"meta": meta, "records": records}, indent=1))
-    lines = [f"# Intel SPIR-V compile census — device file `{a.device_file}` (arch `{arch}`), facts `{a.facts}`", "",
+    lines = [f"# Intel SPIR-V compile census \u2014 device file `{a.device_file}` (arch `{arch}`), facts `{a.facts}`", "",
              f"Triton {meta['triton']} (Intel build), off-card, torch never imported. {len(kernels)} kernels: "
              + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) + ".", ""]
     refused = [r for r in records if r["status"] == "refused"]

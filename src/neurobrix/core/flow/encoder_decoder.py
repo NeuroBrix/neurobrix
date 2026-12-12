@@ -1,5 +1,5 @@
 """
-EncoderDecoderEngine — Encoder-Decoder with Cross-Attention Flow
+EncoderDecoderEngine - Encoder-Decoder with Cross-Attention Flow
 
 Handles models like Whisper: encoder processes input features,
 decoder generates tokens autoregressively with cross-attention

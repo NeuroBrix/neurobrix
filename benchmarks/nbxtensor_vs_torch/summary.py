@@ -103,7 +103,7 @@ def main(argv=None) -> int:
     rows = list(csv.DictReader(open(a.kernel), delimiter="\t"))
     lost, won, total = kernel_losses(rows)
     n = kernel_counts(rows)
-    md = [f"# nbxtensor vs torch — {a.device}", "",
+    md = [f"# nbxtensor vs torch \u2014 {a.device}", "",
           "| judged | won | lost | refused (key outside the census) | refused (memory) | not finished in the run |",
           "|---|---|---|---|---|---|",
           f"| {total} | {won} | {len(lost)} | {n.get('refused_key', 0)} | {n.get('refused_memory', 0)} | "

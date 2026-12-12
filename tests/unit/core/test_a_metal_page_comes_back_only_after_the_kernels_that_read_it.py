@@ -1,7 +1,7 @@
 """Step 2 of the state engine on Metal (docs/design/state-engine.md §3.3 point 3, §4.3): a released page returns to the
 free list only after the work that read it completed.
 
-Triton branch: the Apple vendor files declare `memory.async_release: false` — a page comes back AT ONCE — and what makes
+Triton branch: the Apple vendor files declare `memory.async_release: false` - a page comes back AT ONCE - and what makes
 that true is the order of every write that can reuse it, not a fence: nbxtensor runs every kernel and blit on one
 serial stream (`backend/metal_dispatch.py`), so a later one runs after the kernels that read the page, and the host
 writes through a copy that flushes that stream first. (Until 2026-11-12 it was true because every launch waited for
@@ -96,7 +96,7 @@ def test_a_page_a_running_kernel_reads_is_rewritten_only_after_it():
     got = out.to_cpu().numpy()
     assert int((got == 7.0).sum()) == _N, (
         f"{int((got == 7.0).sum())} of {_N} values read the page's old contents: the host rewrote a page a kernel was "
-        f"still reading, so memory.async_release: false on Apple is false — release pages past the backend's fence "
+        f"still reading, so memory.async_release: false on Apple is false \u2014 release pages past the backend's fence "
         f"(nbxtensor.memory.pages.MetalStateFence)")
 
 

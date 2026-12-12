@@ -9,15 +9,15 @@ ZERO FALLBACK: an unknown preprocessing type raises, never guesses.
 ZERO model-specific branches: the type string is the only discriminator.
 
 Supported preprocessing types:
-  i2v_vae_condition — video I2V conditioning clip [1,3,T,H,W] in [-1,1]
-  clip_centercrop   — CLIP view [1,3,cs,cs] from the embedded
+  i2v_vae_condition - video I2V conditioning clip [1,3,T,H,W] in [-1,1]
+  clip_centercrop   - CLIP view [1,3,cs,cs] from the embedded
                       modules/image_processor/preprocessor_config.json
-  native_patch_grid — dynamic-resolution flattened patch grid
+  native_patch_grid - dynamic-resolution flattened patch grid
                       (GLM-4.1V / Qwen-VL class); returns a dict
                       {"pixel_values": [n_patches, C*Tp*P*P] float32,
                        "image_grid_thw": [1, 3] int64} (vendor
                       model_input_names, landed with GLM-4.1V)
-  minicpm_adaptive_slice — LLaVA-UHD adaptive-slice NaViT contract
+  minicpm_adaptive_slice - LLaVA-UHD adaptive-slice NaViT contract
                       (MiniCPM-o class, landed with MiniCPM-o-4_5);
                       returns a dict matching the built vpm graph's
                       input names {"all_pixel_values": [1, N, C*p*p]
@@ -54,12 +54,12 @@ class ImageInputProcessor:
         """Preprocess an image file into model input tensor(s).
 
         Returns a float32 array for single-tensor types (i2v_vae_condition,
-        clip_centercrop — the values of the former inline CLI block), or a
+        clip_centercrop - the values of the former inline CLI block), or a
         dict of named arrays for multi-tensor types (native_patch_grid →
         pixel_values + image_grid_thw, vendor model_input_names). Arrays
         are the input boundary's container: the executor puts them in the
         engine's own (torch on the ATen branch, NBXTensor on the Triton
-        branch — R33: no torch here) and the resolver owns placement.
+        branch - R33: no torch here) and the resolver owns placement.
         """
         if preprocessing_type not in ImageInputProcessor.SUPPORTED:
             raise RuntimeError(
@@ -75,13 +75,13 @@ class ImageInputProcessor:
             if not isinstance(preprocessor_config, dict):
                 raise RuntimeError(
                     "ZERO FALLBACK: minicpm_adaptive_slice requires the "
-                    "model's preprocessing config (dict) — the "
+                    "model's preprocessing config (dict) \u2014 the "
                     "topology.flow.vlm.preprocessing block."
                 )
             out = image_dsp.minicpm_adaptive_slice_np(
                 str(image_path), preprocessor_config)
             # Keys mirror the built vpm graph's input:: names; dtypes are
-            # the graph contract (float32 / bool / int32 — tgt_sizes values
+            # the graph contract (float32 / bool / int32 - tgt_sizes values
             # feed in-graph position arithmetic and must stay exact ints).
             return {k: np.ascontiguousarray(v) for k, v in out.items()}
 
@@ -89,7 +89,7 @@ class ImageInputProcessor:
             if not isinstance(preprocessor_config, dict):
                 raise RuntimeError(
                     "ZERO FALLBACK: native_patch_grid requires the model's "
-                    "preprocessing config (dict) — registry/topology "
+                    "preprocessing config (dict) \u2014 registry/topology "
                     "preprocessing block or the embedded "
                     "preprocessor_config.json contents."
                 )
@@ -104,7 +104,7 @@ class ImageInputProcessor:
             if not isinstance(preprocessor_config, dict):
                 raise RuntimeError(
                     "ZERO FALLBACK: native_patch_grid_video requires the "
-                    "model's preprocessing config (dict) — registry/topology "
+                    "model's preprocessing config (dict) \u2014 registry/topology "
                     "preprocessing block."
                 )
             flat, grid, second_per_grid = image_dsp.native_patch_grid_video_np(
@@ -136,7 +136,7 @@ class ImageInputProcessor:
 def find_upscale_input_variable(topology: dict) -> str:
     """Return the unique ``global.*`` connection source feeding the graph.
 
-    R34: the input variable name is never hardcoded — it is whatever
+    R34: the input variable name is never hardcoded - it is whatever
     the container's topology declares (e.g. ``global.pixel_values``).
     Shared by the CLI cold path (``cli/commands/upscale.py``) and the
     serving warm path via :func:`prepare_image_inputs`.
@@ -167,9 +167,9 @@ def load_upscale_image(image_path: str, cache_path: Path):
     rescale factor and pad alignment. Falls back to the standard
     1/255 rescale + multiple-of-8 reflect pad when the processor
     config is absent (the conventional SR defaults). Returns
-    ``(array, (orig_h, orig_w))`` — the executor puts the array in the
+    ``(array, (orig_h, orig_w))`` - the executor puts the array in the
     engine's container (R33: no torch here). Shared by ``nbx upscale`` and the
-    serving warm path — one preprocessing, every entry point.
+    serving warm path - one preprocessing, every entry point.
     """
     import json
 
@@ -191,7 +191,7 @@ def load_upscale_image(image_path: str, cache_path: Path):
     )
     # Pad alignment, in declaration order: the processor config (the
     # transformers-route contract), then the topology's extracted
-    # window_size (the pth-route contract — HAT's window is 16, and the
+    # window_size (the pth-route contract - HAT's window is 16, and the
     # hardcoded 8 fed it a H=200 tensor that crashed the first window
     # view at any size that is a multiple of 8 but not 16; found by the
     # 2026-08-29 odd-size smoke). The literal 8 survives only as the
@@ -219,7 +219,7 @@ def load_upscale_image(image_path: str, cache_path: Path):
     # HWC → CHW → NCHW
     tensor = np.ascontiguousarray(arr.transpose(2, 0, 1)[None])
 
-    # Pad H and W up to a multiple of `pad_size` (reflect padding — the
+    # Pad H and W up to a multiple of `pad_size` (reflect padding - the
     # mirror without its edge, the Swin2SR image processor convention).
     _, _, h, w = tensor.shape
     pad_h = (pad_size - h % pad_size) % pad_size
@@ -233,7 +233,7 @@ def load_upscale_image(image_path: str, cache_path: Path):
 def is_conditioning_image(topology: dict, cache_path: Path) -> bool:
     """Whether an image this container is handed is an I2V conditioning image (`global.image`): not an
     upscaler's input (manifest family=upscaler) and not a VLM's (topology.flow.vlm declares its own
-    preprocessing) — the branch order of :func:`prepare_image_inputs`."""
+    preprocessing) - the branch order of :func:`prepare_image_inputs`."""
     import json
     manifest_file = Path(cache_path) / "manifest.json"
     if manifest_file.exists() and (json.loads(manifest_file.read_text(encoding="utf-8")) or {}).get("family") == "upscaler":
@@ -246,7 +246,7 @@ def conditioning_image_size(cache_path: Path, image_path: str, height: Optional[
                             width: Optional[int]) -> Tuple[int, int]:
     """The (height, width) a run with this conditioning image generates at, and the image is fitted to: the
     container's size policy (runtime/defaults.json, `core.runtime.size_policy.resolve_size`) over the request's
-    size and the image's own (height, width) — the one reader every door asks (cli run, its plan, the daemon,
+    size and the image's own (height, width) - the one reader every door asks (cli run, its plan, the daemon,
     the executor)."""
     import json
     from PIL import Image
@@ -267,20 +267,20 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
 
     Single source of truth shared by the CLI cold path
     (``cli/commands/run.py``) and the serving warm path
-    (``serving/engine.py``) — the output_dispatch pattern.
+    (``serving/engine.py``) - the output_dispatch pattern.
 
     The preprocessing TYPE is data-driven from the build:
     family=upscaler (read from the container manifest) takes the SR
-    contract — the topology's unique input variable fed with the
+    contract - the topology's unique input variable fed with the
     rescaled/padded NCHW float image (the ``nbx upscale`` cold-path
     preparation; before this branch existed the warm path fell
     through to the video contract and the upscaler family broke on
-    serve warm, both engines — S3_FINDING_SERVE_UPSCALER_WARM,
+    serve warm, both engines - S3_FINDING_SERVE_UPSCALER_WARM,
     2026-08-26). A ``topology.flow.vlm`` block declares its own
     preprocessing (dynamic-resolution VLM); otherwise the video
     contract applies: ``global.image`` = I2V VAE-conditioning clip
     [1,3,T,H,W] in [-1,1] (T>1 zero-padded only when the model's
-    vae_encoder declares ``pad_image_to_num_frames`` — Wan-I2V
+    vae_encoder declares ``pad_image_to_num_frames`` - Wan-I2V
     temporal-VAE class), and ``global.pixel_values`` = the CLIP view
     of the SAME image when the build embeds
     ``modules/image_processor/preprocessor_config.json``.

@@ -6,8 +6,8 @@
         --interval 600 --record ~/nbx/campaigns/<date>_<name>/RUN.md
 
 Three mains cuts in three days (2026-09-11, 09-12, 09-13) each found hundreds
-of certified entries on disk and nowhere else — 971 on the Friday, 1 222 on
-the Saturday night — because the certifier wrote its files entry by entry and
+of certified entries on disk and nowhere else - 971 on the Friday, 1 222 on
+the Saturday night - because the certifier wrote its files entry by entry and
 nothing carried them to a remote before the pass ended. They survived by the
 file system's journal; a truncated write at the wrong moment would have cost a
 file, and a dead disk the whole pass. A cut must cost minutes, not a pass.
@@ -18,7 +18,7 @@ certifier:
 * ONE checkpointer per repository. Two certifiers write two disjoint sets of
   files at once (one card per kernel), and two `git commit`s racing on one
   index lock would each fail the other; a single committer serialises them.
-  The engine's certifier stays what it is — a measurement that writes JSON —
+  The engine's certifier stays what it is - a measurement that writes JSON -
   and never learns what git is.
 * It holds its producers (register entry 55): every `--producer-pid` is
   watched with the start-time check of `tools/wait_for.py`; when the last one
@@ -28,19 +28,19 @@ certifier:
   check --dir`) behind the no-card door (`CUDA_VISIBLE_DEVICES=` in the gate's
   environment: it cannot open a context on a real card whatever the stack
   does). A file the gate refuses is NAMED and left uncommitted; the others are
-  committed — each ONLY on its own explicit `ok` line. The gate's exit codes are
+  committed - each ONLY on its own explicit `ok` line. The gate's exit codes are
   0 (all ok) and 1 (some REFUSED), but a Python crash exits 1 too, so the code is
   never read alone: a file without a verdict (or with both), a Python crash
   header ("(most recent call last):") in the gate's output, any other exit code,
-  a 1 naming no refusal or a 0 naming one, and NOTHING is committed — said as
+  a 1 naming no refusal or a 0 naming one, and NOTHING is committed - said as
   "the gate did not judge <files>: nothing committed" and retried at the next
-  tick. Nothing is ever restamped or rewritten here — the certifier is the only
+  tick. Nothing is ever restamped or rewritten here - the certifier is the only
   writer of those files.
 * The commit carries the counts measured AFTER the add (entries added,
   changed and dropped per file against HEAD), never a number written before the
   measurement. Only the directory's files are committed (`git commit --
   <paths>`); anything else in the tree stays where it is.
-* Each remote is pushed and then READ BACK (`git ls-remote`) — a push that
+* Each remote is pushed and then READ BACK (`git ls-remote`) - a push that
   printed nothing is not a push that landed. A remote that refuses is said,
   and retried at the next tick; the commit exists locally either way.
 
@@ -64,7 +64,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from wait_for import producer_alive, producer_name  # noqa: E402  — the one liveness brick
+from wait_for import producer_alive, producer_name  # noqa: E402  - the one liveness brick
 
 DEFAULT_GATE = [sys.executable, "-c", "import sys; from neurobrix.cli import main; sys.exit(main())",
                 "autotune", "check", "--dir"]
@@ -141,9 +141,9 @@ def run_gate(repo: str, abs_dir: str, gate_cmd: List[str], env_extra: Optional[D
     if r.returncode not in (GATE_ALL_OK, GATE_SOME_REFUSED):
         raise GateFault(f"the gate failed to run (rc={r.returncode}): {tail}")
     if r.returncode == GATE_SOME_REFUSED and not refused:
-        raise GateFault(f"the gate exited 1 and named no refused file — a failure, not a refusal: {tail or 'no output'}")
+        raise GateFault(f"the gate exited 1 and named no refused file \u2014 a failure, not a refusal: {tail or 'no output'}")
     if r.returncode == GATE_ALL_OK and refused:
-        raise GateFault(f"the gate exited 0 yet named {len(refused)} refused file(s) — its status contradicts its lines")
+        raise GateFault(f"the gate exited 0 yet named {len(refused)} refused file(s) \u2014 its status contradicts its lines")
     return {"refused": refused, "ok": ok}
 
 
@@ -192,7 +192,7 @@ def current_branch(repo: str) -> str:
 
 def _unpushed(repo: str, remotes) -> int:
     """How many local commits the furthest-behind remote lacks (0 when every remote has HEAD, or when a
-    remote does not know the branch yet — counted as behind by the whole branch)."""
+    remote does not know the branch yet - counted as behind by the whole branch)."""
     branch = _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
     worst = 0
     for r in remotes or []:
@@ -324,7 +324,7 @@ def checkpoint(repo: str, rel_dir: str, remotes: List[str], gate_cmd: List[str],
     files = changed_files(repo, rel_dir)
     result: Dict[str, object] = {"committed": [], "refused": [], "sha": None, "remotes": {}, "files": files}
     if not files:
-        # Nothing new — but a commit an earlier checkpoint left unpushed (its window was closed) is
+        # Nothing new - but a commit an earlier checkpoint left unpushed (its window was closed) is
         # carried now if the remotes are given, i.e. the window is open: the push is a cadence, the
         # commit is the proof, and the next open window pays the debt.
         behind = _unpushed(repo, remotes)
@@ -362,7 +362,7 @@ def checkpoint(repo: str, rel_dir: str, remotes: List[str], gate_cmd: List[str],
     deltas = {f: entry_delta(repo, f, snap[f]) for f in to_commit}   # measured on the committed bytes
     added = sum(d["added"] for d in deltas.values()); changed = sum(d["changed"] for d in deltas.values())
     dropped = sum(d["removed"] for d in deltas.values())   # said in the headline: a filing that drops 3 904 entries
-    lines = [f"certified: checkpoint{(' ' + label) if label else ''} — {added} entries added, {changed} changed, "
+    lines = [f"certified: checkpoint{(' ' + label) if label else ''} \u2014 {added} entries added, {changed} changed, "
              f"{dropped} dropped, {len(to_commit)} file(s), written while the certifier runs", ""]
     for f, d in deltas.items():
         lines.append(f"- {Path(f).name}: +{d['added']} ~{d['changed']} -{d['removed']}")
@@ -373,15 +373,15 @@ def checkpoint(repo: str, rel_dir: str, remotes: List[str], gate_cmd: List[str],
         lines += ["", *trailers]
     rr = _commit_blobs(repo, {f: snap[f] for f in to_commit}, "\n".join(lines))
     if rr.returncode != 0:
-        # the commit itself failed — a moved HEAD, a hook — said, retried at the next tick
-        _record(record, f"== checkpoint {stamp}: commit FAILED — {(rr.stderr or rr.stdout).strip()[-300:]}", say)
+        # the commit itself failed - a moved HEAD, a hook - said, retried at the next tick
+        _record(record, f"== checkpoint {stamp}: commit FAILED \u2014 {(rr.stderr or rr.stdout).strip()[-300:]}", say)
         return result
     sha = _git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
     result["sha"] = sha; result["committed"] = to_commit
     branch = current_branch(repo)
     status = []
     if remotes and branch == "main":
-        # an unattended process never pushes main (the supervisor, 2026-09-28 06:16) — checked HERE, where
+        # an unattended process never pushes main (the supervisor, 2026-09-28 06:16) - checked HERE, where
         # the push is, on the branch as it is now; it used to be checked once, in main(), at start only
         for remote in remotes:
             result["remotes"][remote] = "REFUSED: main is never pushed by an unattended process"
@@ -418,11 +418,11 @@ def run(repo: str, rel_dir: str, producers: List[int], interval: float, remotes:
     rather than leave a proof only where it was written."""
     holder = hold_the_repository(repo)
     if holder is None:
-        say(f"[checkpoint] REFUSED: another checkpointer holds {repo} ({_holder_line(repo)}) — one per repository")
+        say(f"[checkpoint] REFUSED: another checkpointer holds {repo} ({_holder_line(repo)}) \u2014 one per repository")
         return 2
     for pid in producers:
         if not producer_alive(pid):
-            say(f"[checkpoint] producer {pid} ({producer_name(pid)}) is already gone at start — one last checkpoint, then exit")
+            say(f"[checkpoint] producer {pid} ({producer_name(pid)}) is already gone at start \u2014 one last checkpoint, then exit")
     stop = {"now": False}
     signal.signal(signal.SIGTERM, lambda *_: stop.__setitem__("now", True))
     # A checkpointer outlives the terminal that launched it: a tmux window closing when its chain
@@ -443,7 +443,7 @@ def run(repo: str, rel_dir: str, producers: List[int], interval: float, remotes:
                 return max(0.0, push_interval - (time.time() - last_push_time(repo)))
             # The final checkpoint never waits for the window: it commits, and a push inside the window
             # is left to the next batched push (the operator's, or the next checkpointer's), recorded as
-            # NOT pushed. It used to sleep out the window — 13 minutes behind a certifier that had
+            # NOT pushed. It used to sleep out the window - 13 minutes behind a certifier that had
             # certified nothing (2026-09-28 09:31), and a chain's GPU idle behind every pass that ended
             # inside a window. The commit is what keeps the proof; the push is a cadence.
             push_now = bool(remotes) and seconds_until_push_window() == 0
@@ -459,11 +459,11 @@ def run(repo: str, rel_dir: str, producers: List[int], interval: float, remotes:
                                     f"{seconds_until_push_window():.0f} s)", say)
             if final:
                 if res.get("gate_failed"):
-                    say(f"[checkpoint] final checkpoint: {res['gate_failed']} — rc {RC_GATE_DID_NOT_JUDGE}")
+                    say(f"[checkpoint] final checkpoint: {res['gate_failed']} \u2014 rc {RC_GATE_DID_NOT_JUDGE}")
                     return RC_GATE_DID_NOT_JUDGE
                 failed = [r for r, why in (res.get("remotes") or {}).items() if why]
                 if failed:
-                    say(f"[checkpoint] final checkpoint did not reach: {', '.join(failed)} — rc 3")
+                    say(f"[checkpoint] final checkpoint did not reach: {', '.join(failed)} \u2014 rc 3")
                     return 3
                 return 0
         time.sleep(poll)
@@ -497,7 +497,7 @@ def _holder_line(repo: str) -> str:
 
 def hold_the_repository(repo: str):
     """ONE checkpointer per worktree (the index it commits through is the worktree's own): an exclusive,
-    non-blocking lock held for this process's life. None when another process holds it — the rule
+    non-blocking lock held for this process's life. None when another process holds it - the rule
     was written in a skill and enforced nowhere (the tools audit, 2026-09-29); two checkpointers
     collided on the index lock. Idempotent within one process."""
     import fcntl
@@ -521,8 +521,8 @@ def refuse_a_repo_this_tool_is_not_from(repo: str, tool: Optional[str] = None) -
     The push window, the hangup immunity and every later rule live in this file; a checkpointer run
     from another tree's copy applies that tree's rules to this one. Measured 2026-09-28 18:55: two
     chains launched from tmux windows (cwd: the main checkout) ran `tools/certified_checkpoint.py` by
-    a relative path after a backgrounded `cd` — main's copy, older than the certify tree's, without
-    the push window — and two unattended pushes of one branch went out 97 s apart. A repo without a
+    a relative path after a backgrounded `cd` - main's copy, older than the certify tree's, without
+    the push window - and two unattended pushes of one branch went out 97 s apart. A repo without a
     copy of its own (a test's scratch repo) has no rules of its own to lose, and passes."""
     me = Path(tool or __file__).resolve()
     top = _git(repo, "rev-parse", "--show-toplevel", check=False).stdout.strip()
@@ -530,7 +530,7 @@ def refuse_a_repo_this_tool_is_not_from(repo: str, tool: Optional[str] = None) -
     if own is None or not own.exists() or own.resolve() == me or own.read_bytes() == me.read_bytes():
         return ""
     return (f"REFUSED: --repo {top} carries its own checkpointer ({own}), different from this one ({me});\n"
-            f"  the tree's rules live in its own copy — run {own}.")
+            f"  the tree's rules live in its own copy \u2014 run {own}.")
 
 
 def refuse_a_producer_that_will_wait_for_us(producer_pids, parent_pid) -> str:
@@ -544,13 +544,13 @@ def refuse_a_producer_that_will_wait_for_us(producer_pids, parent_pid) -> str:
 
     That is not hypothetical. `reproof_t38_v2.sh` passed `--producer-pid $$`
     and then ran `wait` over its own job table. All four certifiers finished
-    (card 3 at 02:53, card 1 at 02:57, card 2 at 04:13 — 4172 and 5942 shapes
+    (card 3 at 02:53, card 1 at 02:57, card 2 at 04:13 - 4172 and 5942 shapes
     proven) and the chain never wrote `== reproof t38 done`. It sat there for
     the eight hours after its work was complete, and a waiter on that marker
-    would have starved behind a chain that had already succeeded — register 55
+    would have starved behind a chain that had already succeeded - register 55
     exactly, from the other side.
 
-    The producers are the processes doing the WORK — the certifiers — not the
+    The producers are the processes doing the WORK - the certifiers - not the
     shell that schedules them. When those are launched later and their pids are
     not known up front, the shell should `wait` for them itself and let this
     process go when it exits, passing `--allow-parent-as-producer` to say that
@@ -607,12 +607,12 @@ def main(argv=None) -> int:
     branch = _git(a.repo, "rev-parse", "--abbrev-ref", "HEAD", check=False).stdout.strip()
     if branch == "main" and [r for r in a.remotes.split(",") if r]:
         # an unattended process never pushes main (the supervisor, 2026-09-28 06:16)
-        print("REFUSED: an unattended checkpointer never pushes main — run it on a working branch", file=sys.stderr)
+        print("REFUSED: an unattended checkpointer never pushes main \u2014 run it on a working branch", file=sys.stderr)
         return 2
     gate = json.loads(a.gate_cmd) if a.gate_cmd else DEFAULT_GATE
     d = Path(a.repo) / a.dir
     if not a.touch_push and not d.is_dir():
-        print(f"REFUSED: --dir {a.dir}: no such directory under {a.repo} — a checkpointer over nothing "
+        print(f"REFUSED: --dir {a.dir}: no such directory under {a.repo} \u2014 a checkpointer over nothing "
               f"commits nothing forever", file=sys.stderr)
         return 2
     if a.touch_push:

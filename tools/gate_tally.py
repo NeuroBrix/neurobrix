@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""gate_tally.py — THE gate tally, committed (CPU, reads only).
+"""gate_tally.py - THE gate tally, committed (CPU, reads only).
 
 Per class (the validation regime: ONE class per gate, the card's real VRAM), in the scope tool's gate layout
 (tools/gate_scope.yml `gate:`): the gate's wanted cells (<gate>/gate2/gate_<cls>.list, native + triton), the cells
@@ -43,7 +43,7 @@ def latest_rows(matrix_dir):
 
 def carried_through(base_gate, cls, model, mode, depth=16):
     """(row, rows dir) of a cell the base gate itself CARRIED (its scope/carried.tsv names the rows it was carried from),
-    followed back gate by gate to the one that measured it — or (None, None). The stable gate carried 28 cells from the
+    followed back gate by gate to the one that measured it - or (None, None). The stable gate carried 28 cells from the
     lot gate before it; its successor read the stable gate's rows only and called the 28 "never measured" (lot gate
     2026-10-28: "carried from base 0, never measured 28" on both classes)."""
     from pathlib import Path
@@ -99,7 +99,7 @@ def known(path, cls):
 
 
 def judgments(paths):
-    """{output sha256: judgment} — the latest per OUTPUT over the committed record and the gate's own files. A judgment
+    """{output sha256: judgment} - the latest per OUTPUT over the committed record and the gate's own files. A judgment
     names the sha of what was looked at; one without a sha judged an output nobody can name, and judges nothing here
     (the supervisor, 2026-10-26 23:20: a pair judged once let every later output of that pair pass as judged)."""
     out = {}
@@ -134,7 +134,7 @@ def compute_s(r):
 
 
 def slower(r, b, factor):
-    """`(new, base, field)` when the row is over `factor` times its base on the same measure — the compute seconds
+    """`(new, base, field)` when the row is over `factor` times its base on the same measure - the compute seconds
     when both rows carry them (loads removed: storage contention is not the engine's speed), else exec_s, else wall_s;
     None otherwise or when either row has no time."""
     for field, get in (("compute_s", compute_s), ("exec_s", lambda x: x.get("exec_s")), ("wall_s", lambda x: x.get("wall_s"))):
@@ -170,7 +170,7 @@ def tally(a) -> int:
         base = latest_rows(f"{a.base}/{lay['rows'].format(cls=cls)}")
         if not base:
             # an empty or mis-named base compares nothing and every cell passes its time check: refused by name
-            print(f"{cls}: REFUSED — the base {a.base}/{lay['rows'].format(cls=cls)} holds no rows")
+            print(f"{cls}: REFUSED \u2014 the base {a.base}/{lay['rows'].format(cls=cls)} holds no rows")
             return 2
         kn = known(f"{a.tree}/docs/reference/known-cause-reds.{cls}.yml", cls)
         scope = scope_cells(f"{a.scope}/queue_{cls}.txt") if a.scope else None

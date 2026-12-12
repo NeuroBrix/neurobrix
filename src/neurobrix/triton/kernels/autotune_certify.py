@@ -1,4 +1,4 @@
-"""`neurobrix autotune certify --profile <profile>` — fills the certified autotune directory.
+"""`neurobrix autotune certify --profile <profile>` - fills the certified autotune directory.
 
 For one vendor profile, on the machine that carries it: every candidate
 config of every autotuned kernel is run on every shape the zoo encountered,
@@ -13,8 +13,8 @@ and timed; `nbxtensor.tuning.oracles()`: the references and the deviation).
 This module keeps the campaign: which keys, at which tolerance, under which
 witness protocol, priced against which card and budget, written where.
 
-The shapes come from the machine's replay cache — the accumulation of every
-key the zoo's runs resolved on this machine — or from a census file. Nothing
+The shapes come from the machine's replay cache - the accumulation of every
+key the zoo's runs resolved on this machine - or from a census file. Nothing
 here names a backend or a model.
 
 Made to be run by us on our machines and by a contributor on theirs: the
@@ -52,7 +52,7 @@ ORACLE = "fp64: the op in float64 (numpy), the reference bank's definition"
 BENCH_WARMUP_MS = 10
 BENCH_REP_MS = 40
 # Every candidate config runs once against the oracle, and that run is timed; only the
-# CONTENDERS — the configs within this factor of the fastest run — go to the stopwatch.
+# CONTENDERS - the configs within this factor of the fastest run - go to the stopwatch.
 # A register-spilling config on a 1024² convolution runs tens of times slower than the
 # winners and cannot win: on 2026-09-07 the bench of all 18 took 557 s of a 672 s shape.
 BENCH_CONTENDER_FACTOR = 2.0
@@ -82,7 +82,7 @@ def witnessed_bench(contenders, time_one, witness_ms, spec: Dict[str, Any], labe
     whose bracket drifts past `drift_tolerance` is timed again, up to `chunk_attempts` times, then the
     key is refused (WitnessDrift). Across chunks each time is ranked by its ratio to its own chunk's
     witness; the ranking's two best are then timed again together inside ONE bracket, and that bracket
-    alone decides the winner and states best_ms and second_ms — the decision is never taken across two
+    alone decides the winner and states best_ms and second_ms - the decision is never taken across two
     regimes. A protocol that does not state `chunk` and `chunk_attempts` is refused by name."""
     missing = [k for k in ("drift_tolerance", "chunk", "chunk_attempts") if k not in spec]
     if missing:
@@ -110,7 +110,7 @@ def witnessed_bench(contenders, time_one, witness_ms, spec: Dict[str, Any], labe
         raise WitnessDrift(
             f"{label}: the witness drifted past {tol*100:.0f}% on every one of {attempts} timings of "
             f"{what} ({len(rows)} contenders; drifts {', '.join(f'{d*100:.1f}%' for d in drifts)}): the "
-            f"GPU regime moved while those candidates were being compared. Refused — not a measurement.")
+            f"GPU regime moved while those candidates were being compared. Refused \u2014 not a measurement.")
 
     rows = list(contenders)
     ranked = []                                   # (ratio to the chunk's witness, cfg, dev, ms)
@@ -139,7 +139,7 @@ def witnessed_bench(contenders, time_one, witness_ms, spec: Dict[str, Any], labe
 # ---------------------------------------------------------------------------
 def keys_file(path: str) -> Dict[str, List[tuple]]:
     """{kernel qualname: [key, ...]} from a file of "<qualname>::<key repr>" lines or the local sweep store (its keys)
-    — the keys a coverage check found missing, a launch record formed: certified exactly, no census table read (the
+    - the keys a coverage check found missing, a launch record formed: certified exactly, no census table read (the
     maintainer, 2026-10-26 12:35: the coverage check's list suffices). An empty file, a malformed line or a
     kernel the certifier has no tuner for is refused by name: a list that certified nothing must not read green."""
     import ast
@@ -147,7 +147,7 @@ def keys_file(path: str) -> Dict[str, List[tuple]]:
     lines = ([str(k) for k in json.loads(Path(path).read_text(encoding="utf-8"))] if str(path).endswith(".json")   # the sweep store
              else [l.strip() for l in open(path, encoding="utf-8") if l.strip()])
     if not lines:
-        raise RuntimeError(f"--keys {path}: the file names no key — nothing would be certified")
+        raise RuntimeError(f"--keys {path}: the file names no key \u2014 nothing would be certified")
     for n, line in enumerate(lines, 1):
         qual, sep, key = line.partition("::")
         if not sep or not qual or not key:
@@ -166,19 +166,19 @@ def keys_file(path: str) -> Dict[str, List[tuple]]:
 
 def census(vendor: str, profile: str, memory_class: int, models: Optional[List[str]] = None) -> Dict[str, List[tuple]]:
     """{kernel qualname: [key, ...]} from THE census table of this profile and memory class
-    (`config/census/<vendor>/<profile>/<class>g.jsonl`, `kernels/census_table.py`) — and from nothing
+    (`config/census/<vendor>/<profile>/<class>g.jsonl`, `kernels/census_table.py`) - and from nothing
     else. It used to default to the machine's replay cache (earlier runtime sweeps) or take any census
     JSON: the owner's method (2026-09-28) certifies exactly the committed table."""
     from neurobrix.kernels import census_table as T
     path = T.table_path(vendor, profile, memory_class)
     if not path.exists():
         raise RuntimeError(f"there is no census table {path}: the certifier certifies the table and nothing "
-                           f"else — take the census for {vendor}/{profile} {memory_class} GB first")
+                           f"else \u2014 take the census for {vendor}/{profile} {memory_class} GB first")
     out: Dict[str, List[tuple]] = {}
     seen = set()
     want = set(models) if models else None
     for row in T.read(path):
-        # `models`: only the rows of these containers — the keys a re-certification needs first (a kernel change
+        # `models`: only the rows of these containers - the keys a re-certification needs first (a kernel change
         # re-sweeps ~7 500 Apple conv keys at ~29 s: the video VAEs' first, the rest after)
         if want is not None and row.get("model") not in want:
             continue
@@ -197,12 +197,12 @@ def census(vendor: str, profile: str, memory_class: int, models: Optional[List[s
 # ---------------------------------------------------------------------------
 class WitnessDrift(RuntimeError):
     """The regime witness moved beyond its tolerance across a sweep or a re-prove: not a measurement.
-    A key refused for this is neither certified nor swept — its retry pass re-proves it (inbox 60, 65)."""
+    A key refused for this is neither certified nor swept - its retry pass re-proves it (inbox 60, 65)."""
 
 
 def _room(card_bytes) -> "H.Room":
     """The capacity a key on a DISCRETE card is drawn within: the card's bytes at the share Prism plans against
-    (`PRISM_DEFAULTS["safety_margin"]`) — never the card's whole bytes: Sana 4K's 16g rms_norm key (16 252 928 rows of
+    (`PRISM_DEFAULTS["safety_margin"]`) - never the card's whole bytes: Sana 4K's 16g rms_norm key (16 252 928 rows of
     128 fp32, in and out 15.5 GiB of a 16 GiB card) passed a door at the whole card, then failed its output's allocation
     at every pass (2026-10-23); a key no plan of the class can form is one no run of it presents. None: unbounded (a
     unified-memory device is bounded by its phase price, `_refuse_unified`)."""
@@ -236,7 +236,7 @@ def record_refusal(path: Path, qual: str, ktext: str, asked: int, usable: int, c
 
 def _unified_padded_row(qual: str, tuner, key: tuple, card_bytes) -> tuple:
     """On a unified-memory device, the key a padded-row kernel is DRAWN at: the class's top where its phase price fits
-    the card, else the shortest row that forms the key — `Room.row_shape`'s rule, which a unified device skipped: its
+    the card, else the shortest row that forms the key - `Room.row_shape`'s rule, which a unified device skipped: its
     bound is the phase price, so it was called with no card and drew every softmax at its top; Apple silicon's census on
     00e31765 refused HAT-L's 1 572 864 - 2 621 440 rows of 1 024 at 21-27 GB of a 19 GB card while the shortest row of
     the class (513) holds them (2026-10-24 07:18). The key filed is the census's; only the drawn row length moves.
@@ -269,14 +269,14 @@ def _unified_padded_row(qual: str, tuner, key: tuple, card_bytes) -> tuple:
 def _refuse_unified(qual: str, tuner, key: tuple, card_bytes) -> None:
     """On a device whose memory IS the host's, the host copies live in the same pool as the
     device buffers (a conv sized at 3 GB of device bytes took Apple silicon's certifier past 14 GB,
-    2026-09-27), so the bound is the key's phase price — host draws, device copies, oracle —
+    2026-09-27), so the bound is the key's phase price - host draws, device copies, oracle -
     against the card. Checked before any draw.
 
     It was a constant, 10 bytes per element of every operand and of the output (a float32 host
     draw, the device copy, a float32 readback). The draws are held at the kernel's width since
     2026-10-05 and the output is read back on the oracle's windows only, and the constant refused
-    eight keys of the Apple table — convolutions at 4224-5120 px, a VAE conv at batch 162, an
-    fp32 addmm at M=163840 — that the planner places whole on the same 18 GB profile (the rack,
+    eight keys of the Apple table - convolutions at 4224-5120 px, a VAE conv at batch 162, an
+    fp32 addmm at M=163840 - that the planner places whole on the same 18 GB profile (the rack,
     2026-10-05 13:40)."""
     if card_bytes is None:
         return
@@ -299,7 +299,7 @@ def unit_owed(qual: str, key: tuple, stored: Optional[Dict[str, Any]]) -> bool:
     """A served FMA certificate of an `mm` / `addmm` key the matrix unit can take, made before the unit was a
     candidate beside the FMA configurations (1.8): its proof names no unit measurement, so the runtime serves the FMA
     kernel where, until 1.8, the unit ran keyless by threshold (2026-11-04: ~880 keys a class, 41 models). The unit's
-    tiles are owed — measured beside the stored configuration, kept (the owner's rule 2026-11-03 17:48: only the new
+    tiles are owed - measured beside the stored configuration, kept (the owner's rule 2026-11-03 17:48: only the new
     candidate is measured, the certificate stays). Read at the operands `synthesize` draws (`H.gemm_rows`)."""
     if not stored or not stored.get("config") or "unit_measured" in (stored.get("proof") or {}):
         return False
@@ -319,7 +319,7 @@ def unit_owed(qual: str, key: tuple, stored: Optional[Dict[str, Any]]) -> bool:
 
 
 def _refuse_unpriced(qual: str, tuner, key: tuple, budget_bytes: int, floor_bytes: int) -> None:
-    """Refuse a key whose priced peak, over the process's floor, exceeds the working-set budget —
+    """Refuse a key whose priced peak, over the process's floor, exceeds the working-set budget -
     before a value is drawn, naming the phases and the budget."""
     pr = price_key(qual, tuner, key)
     if pr is None:
@@ -341,21 +341,21 @@ def _draw_bytes(dt: str) -> int:
 
 
 def price_key(qual: str, tuner, key: tuple) -> Optional[Dict[str, int]]:
-    """The bytes a certification of `key` holds, phase by phase, from what the code allocates —
+    """The bytes a certification of `key` holds, phase by phase, from what the code allocates -
     never a constant per element. Measured on Apple silicon 2026-09-28 (`NBX_CERTIFY_PHASES=1`,
     results/certifier_price): a depthwise key's peak is the windowed fp64 conv oracle (three
     output windows, each an fp64 input slab, its padded copy and a kept fp64 block), a matmul
     key's is its draws and the row-windowed launch oracle, and none of it is 10 bytes per element.
 
     Phases, each held in full while the next one is built:
-      draws     — every input held on the host at its own width (`_draw_bytes`), alive for the
+      draws     - every input held on the host at its own width (`_draw_bytes`), alive for the
                   whole key (the oracle closures read them);
-      device    — every operand and the output on the device at the key's width, plus `do_bench`'s
+      device    - every operand and the output on the device at the key's width, plus `do_bench`'s
                   256 MiB flush buffer; on a unified-memory device these bytes are the host's;
-      oracle    — the fp64 reference: whole under F.ORACLE_MAX_MACS, windowed above it
+      oracle    - the fp64 reference: whole under F.ORACLE_MAX_MACS, windowed above it
                   (`F.row_windows` / `F.conv_windows`), with the transient of one window's build on
                   top of the blocks kept;
-      deviation — the kept oracle plus one candidate's readback of what is compared (fp32 read,
+      deviation - the kept oracle plus one candidate's readback of what is compared (fp32 read,
                   float64 cast), whole or on the windows.
     `peak` = draws + device + max(oracle, deviation). The process's own floor (its memory before
     the key) is not in it: the caller adds what it measures."""
@@ -483,16 +483,16 @@ def price_key(qual: str, tuner, key: tuple) -> Optional[Dict[str, int]]:
 def synthesize(qual: str, tuner, key: tuple, rng, card_bytes: Optional[int] = None, unified: bool = False,
                budget_bytes: Optional[int] = None,
                floor_bytes: int = 0) -> Optional[Tuple[Callable[[], Any], Optional[Callable[[], Any]], str]]:
-    """(call, oracle_fn, output_arg_name) for `key` — the library's synthesis (`nbxtensor.tuning.autotune_harness().
+    """(call, oracle_fn, output_arg_name) for `key` - the library's synthesis (`nbxtensor.tuning.autotune_harness().
     synthesize`: the wrapper run on operands of the key's shape and dtypes, and its LAZY fp64 oracle) behind the
     campaign's doors, all before any draw:
 
     - `budget_bytes`: THE PRICE BEFORE ANY DRAW (maintainer, 2026-09-28 05:41): what this key's certification will hold
-      at its peak phase, over the process's measured floor, against the budget the run is gated on — the same figure
+      at its peak phase, over the process's measured floor, against the budget the run is gated on - the same figure
       its guard kills at; refused by name, with the phases (`_refuse_unpriced`). The key DRAWN is priced, not the key
       filed: on a unified device the open element class (its label, 68 719 476 736 elements) asked 2.2 TB of an 18 GB
       Mac at its filed top and was refused at every re-proof (2026-11-07).
-    - `unified`: the host draws and the device copies share one pool — a padded-row or element-wise class is drawn at
+    - `unified`: the host draws and the device copies share one pool - a padded-row or element-wise class is drawn at
       the size its phase price fits (`_unified_padded_row`) and the key is refused over the card by its phase price
       (`_refuse_unified`);
     - else `card_bytes`: each operand and the output against the card's share Prism plans against (`_room`)."""
@@ -543,11 +543,11 @@ def _certifying_device() -> Optional[Dict[str, Any]]:
 
 
 def _read_certifying_device() -> Optional[Dict[str, Any]]:
-    """The card the certifying run executes on — the device `from_numpy`
+    """The card the certifying run executes on - the device `from_numpy`
     places the synthesized inputs on (`nbxtensor.device.current()`), read in
     the Prism hardware profile in force: index, name, memory. The proof says
     which card's memory it was made on: served first to that memory class, then to the
-    other class of the same profile (one die). None when the card is not in the profile —
+    other class of the same profile (one die). None when the card is not in the profile -
     the certifier then REFUSES to write the entry (`file_certification`)."""
     try:
         from nbxtensor import device
@@ -579,7 +579,7 @@ def _clocks_mhz():
     the cards ran at is a condition of the result exactly as the platform and the
     hardware profile already recorded here are. Without it a proof cannot say
     what regime produced its `best_ms`, and the question becomes unanswerable the
-    moment the machine reboots — which is how the 2026-09-11 entries came to
+    moment the machine reboots - which is how the 2026-09-11 entries came to
     carry timings whose clock is unrecoverable.
 
     It records what it read and never asserts a protocol: whether a reading is
@@ -588,7 +588,7 @@ def _clocks_mhz():
     field quietly absent is indistinguishable from a machine that had no clocks.
 
     READ ONCE for the whole run, not once per shape. `_machine()` is called for
-    every certified key — 7,137 of them in this directory — and a driver query
+    every certified key - 7,137 of them in this directory - and a driver query
     per key is the anti-pattern this project has already paid for once. So this
     is the reading at the run's START, and it says nothing about whether the
     clock HELD: holding is the sampler's job (`ClockWatch` in bench_row.py),
@@ -607,13 +607,13 @@ class UnreachableCensusKey(RuntimeError):
     NOT a failure of the certification, and the distinction is the whole point of
     the class. The census accumulates across engine versions; when a wrapper
     changes how it computes its autotune key, every entry recorded under the old
-    rule becomes unreachable — no run will ever present that key again, so there
+    rule becomes unreachable - no run will ever present that key again, so there
     is nothing to certify and refusing is correct.
 
     It is separated from a real break because an exit code that conflates the two
     stops being read. On 2026-09-12 the certification refused 184 such keys, all
     of them the known debt D-CENSUS-HOLDS-KEYS-THE-ENGINE-CANNOT-PRODUCE, and
-    exited 1 — the same 1 a genuine break would produce. A status that says
+    exited 1 - the same 1 a genuine break would produce. A status that says
     "something is wrong" on every run of a directory that is in fact healthy will
     be ignored, and the day it tells the truth nobody will listen.
     """
@@ -661,26 +661,26 @@ def _current_backend() -> Optional[str]:
     """The backend this machine targets (`cuda`, `metal`, `hip`), or None.
 
     A protocol is scoped to a backend, so selecting the file needs the backend
-    name — and it must be the ENGINE's name for the backend, not the Triton
+    name - and it must be the ENGINE's name for the backend, not the Triton
     target's.
 
     This used to read `launcher.target().backend`. Those two agree on NVIDIA
     (both say `cuda`), which is why the difference stayed invisible, and they
     diverge on Apple: `gpu_backend()` says `metal` while the Triton
-    target says whatever the installed Triton backend calls itself — `metal`
+    target says whatever the installed Triton backend calls itself - `metal`
     under the archived fork, `mps` under triton-ext.
 
     So swapping the Triton backend silently renamed the thing the protocol is
     scoped by, `rig_protocol.metal.json` stopped being found, and certify ran on
     2026-09-17 reporting "this machine declares no measurement protocol for
-    backend 'mps' — the regime is RECORDED in every proof but checked against
+    backend 'mps' - the regime is RECORDED in every proof but checked against
     nothing". Six shapes were certified that way. **The witness is the whole
     reason Apple certification is trustworthy** (the clocks cannot be locked, so
     stability is proven by re-timing a reference kernel), and it was not being
     checked.
 
-    A measurement regime is a property of the MACHINE AND ITS GPU — "Apple GPU
-    clocks are OS-managed" is true whatever Triton calls the target — so it is
+    A measurement regime is a property of the MACHINE AND ITS GPU - "Apple GPU
+    clocks are OS-managed" is true whatever Triton calls the target - so it is
     scoped by the engine's own vendor name, which is stable across Triton
     backend swaps. The old proofs agree: they record `backend.name = "metal"`
     and `target = "metal-apple-m4-pro"`.
@@ -703,13 +703,13 @@ def _protocol_file() -> Optional[Path]:
     SCOPED BY BACKEND so it cannot LEAK across machines: the file is
     `rig_protocol.<backend>.json`, and a Mac (metal) never reads the reference GPU host's
     `rig_protocol.cuda.json`. The un-suffixed `rig_protocol.json` was a leak by
-    construction — the checkout carried one machine's V100 protocol and every
+    construction - the checkout carried one machine's V100 protocol and every
     other machine inherited it (2026-09-16: a Mac refused certification because
     it could not read the NVIDIA clocks the reference GPU host's committed protocol named).
 
     Order: an explicit env pointer, then the backend file in a source checkout,
     then the machine's dotfile. A legacy un-suffixed file is honoured ONLY if it
-    declares this backend, never blindly — the leak does not come back.
+    declares this backend, never blindly - the leak does not come back.
     """
     backend = _current_backend()
     env = os.environ.get(_PROTOCOL_ENV)
@@ -751,8 +751,8 @@ def rig_protocol_refusal(allow_off_protocol: bool = False, say=print) -> None:
     Certification picks a configuration BY TIMING candidates. That makes it a
     measurement exactly as a benchmark row is one, and its `best_ms` values carry
     a regime whether or not anyone recorded which. On 2026-09-11 this machine lost
-    mains twice in nine minutes, came back at 1312/1312/1290/1290 — each SKU at
-    its OWN factory default — and a certification ran across all four cards with
+    mains twice in nine minutes, came back at 1312/1312/1290/1290 - each SKU at
+    its OWN factory default - and a certification ran across all four cards with
     no harness reading the clocks at entry.
 
     WHY A DOOR AND NOT A CENSUS
@@ -769,7 +769,7 @@ def rig_protocol_refusal(allow_off_protocol: bool = False, say=print) -> None:
     at the protocol value by pure manufacturer coincidence. A check that samples
     one card goes green on a rig that is half wrong, and one that samples card 2
     or 3 here goes green ALWAYS. Both SKUs advertise byte-identical supported-clock
-    lists, so no capability query reveals the disagreement — only the reading does.
+    lists, so no capability query reveals the disagreement - only the reading does.
 
     A machine that declares NO protocol is not refused: there is nothing for it to
     diverge from, and the proof still records the clocks it read. But it is told
@@ -781,7 +781,7 @@ def rig_protocol_refusal(allow_off_protocol: bool = False, say=print) -> None:
         be = _current_backend()
         say(f"[certify] this machine declares no measurement protocol for backend "
             f"{be!r} (no {_PROTOCOL_ENV}, no tools/rig_protocol.{be}.json, no "
-            f"~/.neurobrix/rig_protocol.{be}.json) — the regime is RECORDED in "
+            f"~/.neurobrix/rig_protocol.{be}.json) \u2014 the regime is RECORDED in "
             f"every proof but checked against nothing.")
         return
 
@@ -795,7 +795,7 @@ def rig_protocol_refusal(allow_off_protocol: bool = False, say=print) -> None:
 
     # The stability regime: a recorded LOCK (NVIDIA, clocks held to a protocol
     # and read at entry) or a recorded WITNESS (Apple, where the clock cannot be
-    # locked, so stability is PROVEN per-sweep by a reference kernel's drift —
+    # locked, so stability is PROVEN per-sweep by a reference kernel's drift -
     # checked in `certify_key`, not here). The contract stays whole and single:
     # both are proofs, both are recorded, an entry without a recorded regime is
     # not served.
@@ -863,7 +863,7 @@ def rig_protocol_refusal(allow_off_protocol: bool = False, say=print) -> None:
 
     raise RuntimeError("\n".join(lines) +
                        f"\n\n  To certify off protocol deliberately, pass "
-                       f"{OFF_PROTOCOL_OPT} — the run then says so in its own output.")
+                       f"{OFF_PROTOCOL_OPT} \u2014 the run then says so in its own output.")
 
 
 _REGIME = _UNREAD
@@ -891,8 +891,8 @@ def _regime():
 
 
 def _witness_time_ms(proto: Dict[str, Any]) -> float:
-    """Time the protocol's witness kernel — a fixed-shape matmul, always the
-    same — with the sweep's own timer (`L.do_bench`). The one number whose only
+    """Time the protocol's witness kernel - a fixed-shape matmul, always the
+    same - with the sweep's own timer (`L.do_bench`). The one number whose only
     variable across a sweep's open and close is the GPU regime: same shape, same
     inputs, same timer, so a change in it is a change in the machine (`autotune_harness.witness_ms`)."""
     spec = proto["witness"]
@@ -906,7 +906,7 @@ def _witness_time_ms(proto: Dict[str, Any]) -> float:
 def _witness_entry_refusal(proto: Dict[str, Any], path: Path, say) -> None:
     """Entry condition for the witness regime: the reference kernel must RUN, so
     the per-sweep drift check has a baseline it can take. It does NOT read or
-    hold a clock — Apple's clock is OS-managed and unlockable; stability is
+    hold a clock - Apple's clock is OS-managed and unlockable; stability is
     proven per sweep in `certify_key`, not asserted here."""
     if "witness" not in proto:
         raise RuntimeError(
@@ -919,7 +919,7 @@ def _witness_entry_refusal(proto: Dict[str, Any], path: Path, say) -> None:
         raise RuntimeError(
             f"the witness kernel from {path} could not be timed ({exc}). A "
             f"certification whose stability cannot be measured is not a "
-            f"measurement — the same rule the clock lock enforces, by its own "
+            f"measurement \u2014 the same rule the clock lock enforces, by its own "
             f"means on this backend.")
     spec = proto["witness"]
     say(f"[certify] regime WITNESS ({path}): reference {spec.get('kernel','matmul')} "
@@ -929,13 +929,13 @@ def _witness_entry_refusal(proto: Dict[str, Any], path: Path, say) -> None:
 
 
 def _backend() -> Dict[str, Any]:
-    """The proof's generator stamp — C.generator_identity(), the ONE DOOR the
+    """The proof's generator stamp - C.generator_identity(), the ONE DOOR the
     gate reads back. Writing a different spelling here is how ec938641's gate
     refused all 945 Apple entries once, and how a pin move stayed invisible to
     it once more; both are documented on the door itself.
 
     ZERO FALLBACK: when the door cannot identify the generator it RAISES, and
-    that must propagate — a certification stamped `{"name": "?"}` (the old
+    that must propagate - a certification stamped `{"name": "?"}` (the old
     silent fallback) mis-certifies under an unknown generator, exactly the
     mis-spelling this docstring warns against. A run that cannot say which
     compiler it is has no business writing a proof."""
@@ -965,7 +965,7 @@ def keep_ruled_unit(state: Dict[str, Any], runs: list, units: list, fma_ms: floa
     runs a launch is never a timing. `runs` (`H.unit_runs`) is not empty exactly where the rule gives the launch to
     the unit (`launch_keys.matrix_unit_operands` at the drawn rows), one run per tile the profile declares; `units`
     are those proven against the oracle, timed ((tile, deviation, ms), `sweep_units`). The entry then names the
-    fastest proven tile — the timing chooses only among the declared tiles — so the runtime serves it and refuses
+    fastest proven tile - the timing chooses only among the declared tiles - so the runtime serves it and refuses
     nothing. A ruled launch none of whose tiles proves is refused: an entry naming the FMA kernel would be refused at
     run time. `config` (the FMA sweep) stays in the entry: the directory's format requires it
     (`autotune_certified` files `cert["config"]`), and the rows of the same key the rule leaves to the FMA kernel (a
@@ -994,14 +994,14 @@ def unit_tile(cert: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
 
 
 def shipped_unit_runs(runs: list, shipped: Optional[Dict[str, Any]], what: str) -> list:
-    """The unit runs (`H.unit_runs`) a RE-PROOF may time: the shipped tile's alone — the re-proof proves the tile as
+    """The unit runs (`H.unit_runs`) a RE-PROOF may time: the shipped tile's alone - the re-proof proves the tile as
     shipped and makes no new choice among the declared tiles. Raises when the shipped certification and the rule
     disagree (a shipped tile and no unit run, a unit run and no shipped tile, a shipped tile the profile no longer
     declares): that is not a re-proof, and the key goes to the full recertification."""
     if shipped is None:
         if runs:
             raise RuntimeError(f"{what}: the rule gives this launch to the matrix unit and the shipped certification "
-                               f"names no unit tile — a re-proof would choose one; not re-proven")
+                               f"names no unit tile \u2014 a re-proof would choose one; not re-proven")
         return []
     if not runs:
         raise RuntimeError(f"{what}: the shipped certification names the unit tile {shipped} and the rule gives this "
@@ -1024,7 +1024,7 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
 
     With `only_config` (a stored configuration, as the directory records it) the
     candidates are THAT one configuration: the oracle and one timing under the
-    witness — a certificate made under a retired code generator is re-PROVEN, not
+    witness - a certificate made under a retired code generator is re-PROVEN, not
     re-swept (the owner, 2026-09-29 01:37, release-decisions); the proof then
     carries `reproven_from`, the generator label it was first proven under.
 
@@ -1049,12 +1049,12 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
         if tuple(seen) != tuple(key):
             raise UnreachableCensusKey(
                 f"the wrapper computed key {seen!r} for inputs synthesized from {key!r}: the census "
-                f"and the kernel disagree — nothing certified for this key")
+                f"and the kernel disagree \u2014 nothing certified for this key")
         names0 = list(tuner.arg_names)
         out_idx0 = next((i for i, n in enumerate(names0) if n == out_name), None)
         out0 = args[out_idx0] if out_idx0 is not None and out_idx0 < len(args) else None
         if "config" in state:
-            # A LATER launch of the same key inside one wrapper call — a band of a product the
+            # A LATER launch of the same key inside one wrapper call - a band of a product the
             # wrapper streams (see `H.launch_oracle`). It runs the configuration chosen on the
             # first launch, exactly as the runtime serves it, AND IS MEASURED against its own
             # oracle: the last band has another M, another grid and another edge mask, and an
@@ -1063,7 +1063,7 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
             oracle_k = H.launch_oracle(qual, tuner, kwargs, out0)
             if oracle_k is None:
                 raise RuntimeError(f"{qual} at {key!r}: a second launch of this key inside one "
-                                   f"wrapper call, and no launch oracle covers it — nothing can "
+                                   f"wrapper call, and no launch oracle covers it \u2014 nothing can "
                                    f"vouch for that band; not certified")
             ret, dev_k = H.launch_and_measure(tuner, args, kwargs, state["best_config"], out0, oracle_k)
             state["launches"] = int(state.get("launches", 1)) + 1
@@ -1071,7 +1071,7 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
             if not (dev_k <= state["tolerance"]):
                 raise RuntimeError(f"{qual} at {key!r}: launch {state['launches']} of this key "
                                    f"({oracle_k.describe}) diverges from the fp64 oracle: "
-                                   f"{dev_k:.3g} against {state['tolerance']:g} — the chosen "
+                                   f"{dev_k:.3g} against {state['tolerance']:g} \u2014 the chosen "
                                    f"configuration does not hold on every band; not certified")
             state["deviation"] = max(float(state["deviation"]), float(dev_k))
             return ret
@@ -1105,7 +1105,7 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
             # (2026-09-22: 21 depthwise bf16 keys refused, every config excluded, and the
             # message named no number to act on).
             best = min((e["deviation"] for e in excluded), default=float("nan"))
-            # `tolerance` of 0 is legitimate — a profile may demand an exact match — and
+            # `tolerance` of 0 is legitimate - a profile may demand an exact match - and
             # `_tolerance` accepts it (it refuses a MISSING one, not a zero one). Dividing by
             # it would raise ZeroDivisionError INSIDE this error path and replace the
             # diagnosis with a traceback: exactly the failure this message was added to fix
@@ -1136,15 +1136,15 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
             computes the witness's own key and compares it to the candidate's.
 
             Measured 2026-09-17, the first run after the protocol became
-            findable at all: every fp16 matmul shape came back "UNREACHABLE —
+            findable at all: every fp16 matmul shape came back "UNREACHABLE -
             the wrapper computed key (512, 512, 512)", which is the witness's
             shape and not the census's, and the (512,512,512) shape itself
             FAILED with all ten configs "diverging from the fp64 oracle"
             because the witness's own launches were being taken for candidate
             runs. 0 certified where the unwitnessed run had certified 6.
 
-            Suspending the patch keeps the witness on the real path — it must
-            measure the same machine the candidates are measured on — while
+            Suspending the patch keeps the witness on the real path - it must
+            measure the same machine the candidates are measured on - while
             stopping it from being mistaken for one of them.
             """
             tuner.run = saved_run
@@ -1184,7 +1184,7 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
 
     # The wrappers decide the kernel's dtypes and flags (PROMOTE_B, IEEE_PRECISION,
     # a conv's output dtype) from the hardware profile and the component's compute
-    # dtype the engine hands them — reproduce that context, or the wrapper computes
+    # dtype the engine hands them - reproduce that context, or the wrapper computes
     # another key than the census's (the first dry run: every matmul key mismatched
     # because a bare process reads `has_native_bf16` as True).
     from nbxtensor import DType
@@ -1205,18 +1205,18 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
         # to compile it and fall back to the CPU?
         #
         # The screen cannot answer that. A CPU fallback COMPUTES CORRECTLY, so
-        # its deviation against the fp64 oracle is excellent — 1e-6 like any
-        # sound path — and an entry certified on it would record a
+        # its deviation against the fp64 oracle is excellent - 1e-6 like any
+        # sound path - and an entry certified on it would record a
         # configuration chosen for a path that never runs. Measured
         # 2026-09-11: 30 of 30 entries do build, but the proof did not say so,
         # and a reader six months from now could not redo the check.
         #
         # What is measured and not written does not exist.
         # The other context a wrapper reads: the component's fp16 precision contract
-        # (`nbxtensor.dtype.policy.compute().activations_fp16_safe`, the calibration's verdict) — under it an fp16 GEMM
+        # (`nbxtensor.dtype.policy.compute().activations_fp16_safe`, the calibration's verdict) - under it an fp16 GEMM
         # stores fp16 on hardware without native bf16 (`launch_keys.matmul_out_dtype(contract_half)`),
         # and the census keys such a component's GEMMs so. The key does not name the flag: it is
-        # tried off first (the plain context), then on — the context that forms THIS key is the one
+        # tried off first (the plain context), then on - the context that forms THIS key is the one
         # certified, and the proof says which (2026-10-26: 178 fp16-store keys read unreachable with
         # the flag never set, the census right and the certifier blind to the contract).
         _prev_safe = get_activations_fp16_safe()
@@ -1301,7 +1301,7 @@ def _num_stages_space(vendor: str, profile: str) -> Optional[Tuple[int, ...]]:
     """The software-pipelining depths the profile allows certification to try
     (`autotune.certify_num_stages`), or None when it declares none (every depth the kernel's
     configurations carry, as before). Read from the device whole (the library's device file merged with the engine's
-    vendor file, `loader.vendor_file`): `autotune` is the library's half — read from the engine's file alone it would
+    vendor file, `loader.vendor_file`): `autotune` is the library's half - read from the engine's file alone it would
     vanish and every depth be tried (and a missing or unreadable file is a refusal, not a space of every depth)."""
     from neurobrix.core.config.loader import vendor_file
     cfg = vendor_file(Path(__file__).resolve().parents[2] / "config" / "vendors" / vendor / f"{profile}.yml")
@@ -1315,7 +1315,7 @@ def _num_stages_space(vendor: str, profile: str) -> Optional[Tuple[int, ...]]:
 
 
 def restrict_num_stages(configs: list, depths: Optional[Tuple[int, ...]]) -> list:
-    """Every tile shape of `configs`, at each allowed pipelining depth — not the configurations
+    """Every tile shape of `configs`, at each allowed pipelining depth - not the configurations
     that happen to carry an allowed depth. Filtering would drop a tile the kernel only listed at
     depth 3 or 4; the depth is a separate axis of the space, so each tile is re-offered at each
     allowed depth, duplicates removed, order kept. None leaves the list untouched."""
@@ -1347,11 +1347,11 @@ def _write_file(path: Path, vendor: str, profile: str, qual: str, dtype: str, fr
     """Place this writer's FRESH certifications (key -> config, proof, excluded) into the kernel's
     file as it stands on disk now, each by the memory class its proof names, and write it back.
 
-    Two certifiers write one kernel's file at once — one per memory class, pinned to two cards
+    Two certifiers write one kernel's file at once - one per memory class, pinned to two cards
     of one profile. The first repair (2026-09-21) merged by KEY: the disk's entries were added
     to the writer's own only where the writer had none. That kept disjoint keys, but a key both
     classes hold is ONE entry (a primary and its class variants): the writer's copy, read at the
-    start of its pass, won whole — and erased every variant the other card had filed since. On
+    start of its pass, won whole - and erased every variant the other card had filed since. On
     2026-09-28/29 the 16 GB GEMM pass rewrote `baddbmm_kernel.fp32.json` after each of its keys
     for two hours; the 32 GB card's variant of eleven shared keys was absent from every
     checkpoint in that window, and the 32 GB card certified the same eleven again on every pass.
@@ -1383,7 +1383,7 @@ def _file_entries(cache: Dict[str, Dict[str, Dict]], dtype: str, path: Path) -> 
     """The certify loop's view of one kernel file, READ ONCE per dtype and pass. It was
     `cache.setdefault(dtype, _read_file(path))`, whose default is evaluated on every call: every
     key of the census re-read and re-parsed its whole kernel file (up to 21 MB, 0.25 s) and threw
-    it away — the 16 and 32 GB GEMM certifiers sat 8-10 minutes in it before their first key, the
+    it away - the 16 and 32 GB GEMM certifiers sat 8-10 minutes in it before their first key, the
     card idle (py-spy, 2026-09-29), which the maintainer saw as the cards waiting between passes. The view is refreshed by `_write_file` after
     each certification, so reading it once loses nothing."""
     entries = cache.get(dtype)
@@ -1411,7 +1411,7 @@ def sticky_cuda_error(exc: BaseException) -> bool:
     with the same error, so nothing after it is a measurement: on 2026-09-14
     07:38 a certifier met one such key (a 2.19e9-element matmul on a kernel
     that still wrapped) and went on to report 227 further keys FAILED for
-    "GPU malloc failed (error 700) for 256 bytes" — 227 shapes lost to a
+    "GPU malloc failed (error 700) for 256 bytes" - 227 shapes lost to a
     fault that happened once."""
     text = str(exc)
     return any(m in text for m in _STICKY_MARKS)
@@ -1427,7 +1427,7 @@ def oversize_for_class(exc: BaseException):
     This is not a certification failure, it is a CENSUS defect arriving late: Wan2.1-T2V's
     video VAE projects 81 frames of 722x1282x96 to RGB, whose input alone is 28.8 GB, and the
     16 GB census recorded it because the shadow planned the op at its graph shape. A real
-    16 GB run never forms that key — Prism tiles the decode long before it — so no certified
+    16 GB run never forms that key - Prism tiles the decode long before it - so no certified
     entry is owed for it and reporting it beside genuine failures buries both. Named, counted
     apart, and left for the census to stop recording (2026-09-22)."""
     if isinstance(exc, H.KeyTooLargeForClass):
@@ -1467,7 +1467,7 @@ def _release_between_keys() -> None:
 
     The certifier held nothing deliberately and freed nothing either: a key's synthetic
     operands are released when Python collects them, which had not happened by the time the
-    next key asked for its own. Measured 2026-09-22 on the 16 GB class — a matmul needing
+    next key asked for its own. Measured 2026-09-22 on the 16 GB class - a matmul needing
     11.0 GiB was refused on a 15.8 GiB card with `live_tracked=5632MB` still resident from
     the key before it. The same day, a drain looked up by guessed names resolved to nothing
     and a whole Apple campaign ran with it inert: the library's release is called by name."""
@@ -1495,7 +1495,7 @@ def _after_failed_key(exc, summary, log, note, path, ktext, t0, qual, dtype, tun
     no traceback): its memory given back first (`_release_after_failure`), then said, noted, its size refusal recorded
     when it is one; True when the run must stop (`after_key_failure`)."""
     _release_after_failure(exc)
-    log(f"[certify] {qual} {dtype} {C.describe_key(tuner, key)}: FAILED — {exc}")
+    log(f"[certify] {qual} {dtype} {C.describe_key(tuner, key)}: FAILED \u2014 {exc}")
     note(path, ktext, "failed", t0, f"{type(exc).__name__}: {exc}")
     big = oversize_for_class(exc)
     if big is not None:
@@ -1516,14 +1516,14 @@ def after_key_failure(exc: BaseException, summary: Dict[str, Any], key_text: str
         usable = getattr(exc, "usable", card)
         log(f"[certify] TOO LARGE FOR THIS CLASS at {key_text}: the key's tensors ask "
             f"{asked / 2**30:.1f} GiB of the {usable / 2**30:.1f} GiB a {card / 2**30:.1f} GiB card plans against. "
-            f"No entry is owed — a run "
+            f"No entry is owed \u2014 a run "
             f"of this class never forms this key, because the plan tiles before it. The CENSUS "
             f"recorded a shape this class cannot reach; that is where it is fixed.")
         return False
     summary["failed"] = summary.get("failed", 0) + 1
     if sticky_cuda_error(exc):
         summary["aborted"] = {"key": key_text, "reason": str(exc)[:300]}
-        log(f"[certify] ABORTED at {key_text}: the CUDA context is poisoned ({str(exc)[:160]}) — "
+        log(f"[certify] ABORTED at {key_text}: the CUDA context is poisoned ({str(exc)[:160]}) \u2014 "
             f"every launch after this would fail the same way; nothing after it is a measurement. "
             f"Re-run from this key once the cause is fixed.")
         return True
@@ -1595,7 +1595,7 @@ REPROVE_LEDGER = "reprove_epoch_ledger.tsv"
 def census_tuners(shapes) -> Dict[str, Any]:
     """{kernel qual: its Autotuner} for every kernel the census names, its module loaded first: a kernel module the
     wrappers import lazily (inside the call that launches it) is not in the process until a launch, and
-    `autotune_cache._autotuners` only sees what is loaded — every key of `gemv_vec_kernel` read "not an autotuner"
+    `autotune_cache._autotuners` only sees what is loaded - every key of `gemv_vec_kernel` read "not an autotuner"
     and was skipped (2026-10-22)."""
     atc = _tuning.autotune_cache()
     kernel_names.declared()             # imports every kernel module of the library: every tuner is in the process
@@ -1612,12 +1612,12 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
             reprove_epoch_from: Optional[str] = None) -> Dict[str, Any]:
     """Certify every census shape for `profile` on this machine; write the files.
 
-    `working_set_mb`: the budget this run may hold — every key is priced by its phases before any
+    `working_set_mb`: the budget this run may hold - every key is priced by its phases before any
     draw and refused by name over it (`price_key`, `_refuse_unpriced`). It is the figure the run's
     guard kills at, passed by the same script, so the door and the guard agree on one number.
 
     `reprove_epoch_from` (a certified tree, normally the shipped one): RE-PROVE, NOT RE-SWEEP, the keys whose
-    certification for this card's class carries another bits epoch than the library's (`stored_epoch_keys`) — the
+    certification for this card's class carries another bits epoch than the library's (`stored_epoch_keys`) - the
     stored configuration alone, by the oracle and one timing, as `--reprove-generator` does. The proofs go into the
     DRAFT tree `out`, which must be another directory: the shipped tree is only read. A key whose stored
     configuration does not re-prove is not swept: it is written to the draft's ledger (`ReproveLedger`) for the full
@@ -1640,13 +1640,13 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
                            f"certification is measured on the profile it names")
     root = Path(out) if out else C.directory()
     hw_id = _bind_hardware_profile()
-    log(f"[certify] hardware profile {hw_id}: has_native_bf16={_policy.has_native_bf16()} — the wrappers' dtype policy in force")
+    log(f"[certify] hardware profile {hw_id}: has_native_bf16={_policy.has_native_bf16()} \u2014 the wrappers' dtype policy in force")
     atc = _tuning.autotune_cache()
     tuners = {qual: t for qual, t in atc._autotuners()}
     # The card this run certifies on, read once: every proof names the class
     # it was made on, `--only-missing` asks the library (a proof on either
     # class of the profile covers the key), and a card the
-    # profile in force does not describe is refused at entry — an entry made
+    # profile in force does not describe is refused at entry - an entry made
     # on it could never say its class and would be served to no card.
     certifying_device = _certifying_device()
     certifying_class = C.memory_gb((certifying_device or {}).get("memory_mb"))
@@ -1661,12 +1661,12 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
             f"phases before any draw")
     if certifying_class is None:
         raise RuntimeError("the certifying card is not described by the hardware profile in force "
-                           f"(device {certifying_device}): refused — a proof must say which card's memory it was made on")
+                           f"(device {certifying_device}): refused \u2014 a proof must say which card's memory it was made on")
     log(f"[certify] certifying on {certifying_device['name']} ordinal {certifying_device['ordinal']} "
         f"(CUDA_VISIBLE_DEVICES={certifying_device['visible_devices']}), "
         f"{certifying_device['memory_mb']} MB = memory class {certifying_class} GB; entries serve that class only")
     if census_path:
-        raise RuntimeError(f"--census {census_path}: REFUSED — the certifier certifies the committed census table of "
+        raise RuntimeError(f"--census {census_path}: REFUSED \u2014 the certifier certifies the committed census table of "
                            f"the profile and the card's memory class, and nothing else (the owner's method, 2026-09-28)")
     _refuse_unknown_models(vendor, profile, certifying_class, models)
     shapes, reprove_from, ledger, key_source = _key_source(vendor, profile, certifying_class, models, keys_path,
@@ -1698,8 +1698,8 @@ class _BoundedWriter:
     """When a certification reaches its kernel file. A kernel file is 13-21 MB of JSON, and
     rewriting it after every key took 36.7 % of a 16 GB conv pass (py-spy, 2026-09-29: `_write_file`
     beside 36.2 % of bench waits) while the card sat idle. A file is written when the time since its
-    last write reaches that write's own duration over `_WRITE_SHARE` — the rewrites then cost at most
-    that share of the pass — and `flush_all` writes whatever is pending. Each write still places only
+    last write reaches that write's own duration over `_WRITE_SHARE` - the rewrites then cost at most
+    that share of the pass - and `flush_all` writes whatever is pending. Each write still places only
     what this writer proved into the file as it stands, under the file's lock (`_write_file`)."""
 
     def __init__(self, vendor: str, profile: str, share: float = _WRITE_SHARE, write=None, clock=time.time):
@@ -1753,7 +1753,7 @@ def _refuse_unknown_models(vendor: str, profile: str, certifying_class, models) 
     from neurobrix.kernels import census_table as _T
     unknown = sorted(set(models) - {r.get("model") for r in _T.read(_T.table_path(vendor, profile, certifying_class))})
     if unknown:
-        raise RuntimeError(f"--models {', '.join(unknown)}: no row of the census table names it — a filter that "
+        raise RuntimeError(f"--models {', '.join(unknown)}: no row of the census table names it \u2014 a filter that "
                            f"matched nothing would certify nothing and report success")
 
 
@@ -1794,7 +1794,7 @@ def _key_source(vendor, profile, certifying_class, models, keys_path, reprove_ep
     """(shapes, reprove_from, ledger, key source) of a certification: the stored tree's keys of another bits epoch (an
     epoch re-prove, its ledger opened in the draft `out` with the unreadable keys noted), a key list, the census table of
     the profile and the card's class, or, when no census table ships for them, this machine's local sweep store
-    (`local_sweep_store`, its proofs marked `key_source: local-store`) — said in one line."""
+    (`local_sweep_store`, its proofs marked `key_source: local-store`) - said in one line."""
     from neurobrix.kernels import census_table as T
     reprove_from = ledger = None
     key_source = "census"
@@ -1828,8 +1828,8 @@ def _ledger_note(ledger, root, certifying_class, path, ktext, outcome, t0, reaso
 
 
 def _stored_head(qual, ktext, entries, reprove_from, reprove_generator, certifying_class):
-    """(the stored class head a key is re-proven from, its label) — of the stored tree for an epoch re-prove (labelled by
-    its bits epochs), of this class's entry under another generator for `--reprove-generator` — or (…, None)."""
+    """(the stored class head a key is re-proven from, its label) - of the stored tree for an epoch re-prove (labelled by
+    its bits epochs), of this class's entry under another generator for `--reprove-generator` - or (…, None)."""
     if reprove_from is not None:
         stored = reprove_from.get((qual, ktext))
         label = (f"bits epoch " + ", ".join(sorted("none" if e is None else str(e) for e in {
@@ -1842,7 +1842,7 @@ def _stored_head(qual, ktext, entries, reprove_from, reprove_generator, certifyi
 
 def _reprove_epoch(qual, tuner, key, tol, rng, stored, stored_label, common, summary):
     """The epoch re-prove of one key: the stored configuration alone, its unit tile kept; a failure, or a configuration
-    or tile that is not the stored one, is raised to the loop's handlers and noted for the full recertification —
+    or tile that is not the stored one, is raised to the loop's handlers and noted for the full recertification -
     never swept here."""
     entry = certify_key(qual, tuner, key, tol, rng, only_config=stored["config"],
                         reproven_from=stored_label, keep_unit=unit_tile(stored), **common)
@@ -1882,7 +1882,7 @@ def _count_certified(summary, qual, entry, tuner, key, dtype, tol, t0, log) -> N
     k["certified"] += 1; k["excluded_configs"] += len(entry["excluded"])
     p = entry["proof"]
     log(f"[certify] {qual} {dtype} {C.describe_key(tuner, key)}: {entry['config']['kwargs']} "
-        f"warps={entry['config']['num_warps']} stages={entry['config']['num_stages']} — deviation {p['deviation']:.2e} "
+        f"warps={entry['config']['num_warps']} stages={entry['config']['num_stages']} \u2014 deviation {p['deviation']:.2e} "
         f"(tol {tol:g}), {p['best_ms']:.4f} ms, {p['accepted']}/{p['candidates']} accepted, "
         f"{len(entry['excluded'])} excluded, {time.time() - t0:.1f} s "
         f"(oracle {p['seconds']['oracle']}, runs {p['seconds']['runs']}, bench {p['seconds']['bench']}; "
@@ -1890,7 +1890,7 @@ def _count_certified(summary, qual, entry, tuner, key, dtype, tol, t0, log) -> N
 
 
 def _read_skip_keys(path: Optional[str]):
-    """{(kernel qualname, key repr)} from a file of `<qualname> <key repr>` lines — the keys a resumed sweep has done
+    """{(kernel qualname, key repr)} from a file of `<qualname> <key repr>` lines - the keys a resumed sweep has done
     (when a re-proof since has re-dated every entry, a date cannot tell them apart). None without a file; a missing file
     is refused by name."""
     if not path:
@@ -1911,7 +1911,7 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                   reprove_generator, certifying_device, certifying_class, budget_bytes, floor_bytes,
                   rng, summary, log, writer, bench, skip_proven_since=None, skip_keys=None,
                   reprove_from=None, ledger=None):
-    # `reprove_from`, {(qual, key text): the stored class head} (`stored_epoch_keys`): the epoch re-prove — each
+    # `reprove_from`, {(qual, key text): the stored class head} (`stored_epoch_keys`): the epoch re-prove - each
     # stored configuration proven again alone, into the draft tree `root`; every key tried is noted in `ledger`
     note = functools.partial(_ledger_note, ledger, root, certifying_class)
     attempts = 0
@@ -1925,7 +1925,7 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
     for qual, keys in shapes.items():
         tuner = tuners.get(qual)
         if tuner is None:
-            log(f"[certify] {qual}: not an autotuner in this engine — skipped ({len(keys)} shapes)")
+            log(f"[certify] {qual}: not an autotuner in this engine \u2014 skipped ({len(keys)} shapes)")
             summary["skipped"] += len(keys)
             continue
         per_dtype: Dict[str, Dict[str, Dict]] = {}
@@ -1940,7 +1940,7 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                 continue                      # listed done by the caller (a resumed sweep: `--skip-keys`)
             if skip_proven_since is not None:
                 # resume a sweep: a key this card's class re-proved at or after the given time (ISO, UTC like the
-                # proofs) is done — a stopped re-sweep restarts where it was instead of from the first key
+                # proofs) is done - a stopped re-sweep restarts where it was instead of from the first key
                 if C.class_proven_since(C.entry_for_memory_gb(entries.get(ktext), certifying_class), skip_proven_since):
                     continue
             owed = None
@@ -1949,7 +1949,7 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
             if C.coverage_asked(entries, ktext, certifying_class, only_missing, reprove_unclocked, reprove_generator,
                                 C.proof_backend({"backend": _backend()})):
                 # certified FOR THIS CARD's memory class already, under the running code generator (the one the
-                # runtime serves; --only-missing asks it too), and, with --reprove-unclocked, at a recorded clock —
+                # runtime serves; --only-missing asks it too), and, with --reprove-unclocked, at a recorded clock -
                 # unless the matrix unit's measurement is still owed to it (`unit_owed`): then the stored
                 # configuration is kept, proven and timed once, and the unit's tiles are measured beside it
                 owed = (C.certification_for_generator(C.entry_for_memory_gb(entries.get(ktext), certifying_class),
@@ -1961,7 +1961,7 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                 summary["refused_known"] = summary.get("refused_known", 0) + 1
                 continue                      # refused by size at this very bound: named in the register, not owed
             # RE-PROVE, NOT RE-SWEEP (the owner, 2026-09-29 01:37): a certificate this class holds under
-            # another code generator keeps its configuration — proven again here by the oracle and one
+            # another code generator keeps its configuration - proven again here by the oracle and one
             # timing under the witness. A sweep only where that configuration fails the oracle, or where
             # there is no entry at all; the summary says how many of each and why.
             # The class head's configuration is re-proven; its proof is ADDED beside the other generators' (`file_certification`).
@@ -1970,7 +1970,7 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
             attempts += 1
             t0 = time.time()
             if budget_bytes is not None:
-                # the floor is the process NOW, before this key — never the one read at the start
+                # the floor is the process NOW, before this key - never the one read at the start
                 from neurobrix.triton.prism.host_footprint import process_footprint_now
                 floor_bytes = process_footprint_now()
             failed = None
@@ -2001,7 +2001,7 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                 # Known debt, not a break: no run will ever present this key
                 # again. Counted apart so the exit code can still mean something.
                 summary["unreachable"] += 1
-                log(f"[certify] {qual} {dtype} {C.describe_key(tuner, key)}: UNREACHABLE — {exc}")
+                log(f"[certify] {qual} {dtype} {C.describe_key(tuner, key)}: UNREACHABLE \u2014 {exc}")
                 note(path, ktext, "failed", t0, f"unreachable: {exc}")
                 continue
             except Exception as exc:
@@ -2016,7 +2016,7 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                 C.file_certification(entries, ktext, mark_key_source(entry, summary.get("key_source")))   # by its class
             except ValueError as exc:
                 summary["failed"] += 1
-                log(f"[certify] {qual} {dtype} {C.describe_key(tuner, key)}: REFUSED — {exc}")
+                log(f"[certify] {qual} {dtype} {C.describe_key(tuner, key)}: REFUSED \u2014 {exc}")
                 note(path, ktext, "failed", t0, f"refused at filing: {exc}")
                 continue
             writer.add(path, qual, dtype, entries, ktext, entry)

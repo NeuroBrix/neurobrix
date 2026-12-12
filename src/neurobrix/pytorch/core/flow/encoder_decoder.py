@@ -1,5 +1,5 @@
 """
-EncoderDecoderEngine — Encoder-Decoder with Cross-Attention Flow
+EncoderDecoderEngine - Encoder-Decoder with Cross-Attention Flow
 
 Handles models like Whisper: encoder processes input features,
 decoder generates tokens autoregressively with cross-attention
@@ -54,7 +54,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         if encoder_stage is None or decoder_stage is None:
             raise RuntimeError("ZERO FALLBACK: encoder_decoder flow requires one 'forward' stage (encoder) and one 'autoregressive' stage (decoder).")
         # Long-form (D-STT-LONGFORM-CHUNKING): audio longer than one
-        # window runs the vendor's timestamp-seek algorithm — decode a
+        # window runs the vendor's timestamp-seek algorithm - decode a
         # window with timestamps, seek to the end of its last complete
         # segment, decode again from there (rules in
         # core/module/audio/stt_longform.py, shared with the triton
@@ -84,7 +84,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         if encoder_output is not None:
             # Store encoder output for cross-attention
             self.ctx.variable_resolver.resolved[f"{enc_name}.output_0"] = encoder_output
-        # gated diagnostic — compiled encoder ref
+        # gated diagnostic - compiled encoder ref
         prog0 = __import__("os").environ.get("NBX_DECODE_PROGRESS")
         if prog0 and encoder_output is not None:
             try:
@@ -147,7 +147,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         return self.ctx.variable_resolver.resolve_all()
 
     def _decoder_kv_wrapper(self, dec_name: str, max_tokens: int):
-        """The decoder's KV cache for one window — the shared opener of every decoding flow
+        """The decoder's KV cache for one window - the shared opener of every decoding flow
         (`core/flow/decoder_cache.py`), or None (recompute oracle, or no self-attention)."""
         from neurobrix.core.flow.decoder_cache import open_decoder_cache
         return open_decoder_cache(self.ctx, dec_name, max_tokens)
@@ -173,7 +173,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         samp_cfg, samp_explicit = _effective_sampling(self.ctx, defaults)
         enforce_sampling_support("encoder_decoder (compiled)", ("temperature", "repetition_penalty"), samp_cfg, explicit=samp_explicit)
         # Forced decoder positions (language/task tokens) and the prompt
-        # length — in long-form the vendor drops a forced
+        # length - in long-form the vendor drops a forced
         # <|notimestamps|> (stt_longform.whisper_forced_map).
         forced_map = whisper_forced_map(defaults, ts_ids, timestamps=seek_ctx is not None)
         return (
@@ -187,7 +187,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
     @staticmethod
     def _log_decode_step(step: int, next_token: int, decoder_output) -> None:
         """Write optional NBX_DECODE_PROGRESS diagnostic line for a decoder step."""
-        # gated diagnostic — compiled decoder ref trajectory
+        # gated diagnostic - compiled decoder ref trajectory
         prog = __import__("os").environ.get("NBX_DECODE_PROGRESS")
         if not prog:
             return
@@ -211,7 +211,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
             adv_idx, keep = whisper_seek(generated_ids, begin, ts_ids[1], eos_token_id)
             if adv_idx is not None and not encoder_frames:
                 raise RuntimeError("ZERO FALLBACK: long-form seek needs the encoder output frame count.")
-            # Timestamp seek — the vendor's rule (stt_longform.whisper_seek):
+            # Timestamp seek - the vendor's rule (stt_longform.whisper_seek):
             # an unfinished trailing segment is dropped and decoded again
             # from the last complete segment's end in the next window; a
             # single stamp at the very end, or no stamp pairs, consume the
@@ -253,7 +253,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         # self-attentions cache their keys/values, the cross-attentions keep
         # the native path (their K/V are the encoder's, constant per window),
         # the positional arange is offset by the cache length, and every step
-        # feeds ONE token — the prompt is forced token by token, so the first
+        # feeds ONE token - the prompt is forced token by token, so the first
         # step is a one-token prefill. Without it the decoder re-ran the whole
         # growing sequence every token (31 passes for 31 tokens, 2026-09-05).
         # NBX_KV_RECOMPUTE=1 keeps the recompute path as the oracle.
@@ -355,7 +355,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
                     last_logits[0, tid] *= repetition_penalty
 
         # Vendor logit rules (suppression lists; the timestamp grammar
-        # in long-form) — data the build carries; a container without
+        # in long-form) - data the build carries; a container without
         # them keeps the exact device argmax path.
         if defaults is not None and (timestamps or defaults.get("suppress_tokens")
                                      or defaults.get("begin_suppress_tokens")):

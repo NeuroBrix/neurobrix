@@ -1,6 +1,6 @@
 """A softmax key carries its row length's CLASS (the padded row): it is certified at the class's top when the card
-holds it in and out within the capacity Prism plans against, else at the longest row of the class that does — a
-length that forms the same key — and refused by name when none does. HAT-L at 2048 px on 16 GB forms 2 097 152 rows
+holds it in and out within the capacity Prism plans against, else at the longest row of the class that does - a
+length that forms the same key - and refused by name when none does. HAT-L at 2048 px on 16 GB forms 2 097 152 rows
 of 576 (class 1 024): drawn at 1 024 the key asked the class's whole 16 GiB and its certification failed at malloc
 (2026-10-22).
 

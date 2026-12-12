@@ -1,10 +1,10 @@
-"""The memory budget — one law for every device kind, every machine.
+"""The memory budget - one law for every device kind, every machine.
 
 Hocine Benkelaya's memory doctrine (the owner, 2026-09-21), as it stands for a Mac, this rack, Windows, a
 CPU-only host, all of them:
 
-* On a SHARED device — unified memory, a GPU driving a display, or a card part of whose memory
-  another process holds — the budget is the FREE reading rounded DOWN onto the commercial
+* On a SHARED device - unified memory, a GPU driving a display, or a card part of whose memory
+  another process holds - the budget is the FREE reading rounded DOWN onto the commercial
   memory ladder, never a value off the ladder.
 * On a DEDICATED compute card that nothing else uses, the card is used whole, less only the
   runtime's own context.
@@ -13,20 +13,20 @@ CPU-only host, all of them:
 * The same law governs host RAM, which is always shared with the operating system.
 
 The ladder is DATA (`PRISM_DEFAULTS["memory_ladder_gb"]`, 4 GB to 512 GB), never a literal
-here. The dedicated-or-shared decision is read from the DEVICE — its display activity, the
-memory other processes hold, whether its memory is unified — never from a brand or a model
+here. The dedicated-or-shared decision is read from the DEVICE - its display activity, the
+memory other processes hold, whether its memory is unified - never from a brand or a model
 name. A reading that cannot be taken is answered as SHARED: rounding the free figure down is
 the safe side, and the plan says which side it took.
 
 What this replaces (measured on main before this brick): a literal ladder that stopped at
 128 GB; a rung function that passed any reading under 4 GB through untouched; a capacity door
 that took the minimum of (capacity − max(3072 MB, 12 %)) and the rung of the free reading, so an
-idle V100-16GB reading ~15.7 GB free was budgeted at 12 GB and an idle V100-32GB at 24 GB — a
+idle V100-16GB reading ~15.7 GB free was budgeted at 12 GB and an idle V100-32GB at 24 GB - a
 quarter of each card never used, the margin stacked on a rounding that already was the
 headroom; and host RAM budgeted as 0.7 × the installed figure, never through the ladder.
 
 The tile a plan cuts is derived from the RUNG (Hocine Benkelaya's tiling standard): on a dedicated card
-the card's own nominal rung, on a shared device the rung of the free reading — so the tile is a
+the card's own nominal rung, on a shared device the rung of the free reading - so the tile is a
 pure function of (component, rung), the input size creates no extra shapes, and a census can
 enumerate every rung up to a card's capacity.
 
@@ -59,7 +59,7 @@ class DeviceReading:
 
 
 def memory_ladder_mb() -> List[int]:
-    """The commercial ladder in MB, ascending, from configuration — never a literal here."""
+    """The commercial ladder in MB, ascending, from configuration - never a literal here."""
     rungs = PRISM_DEFAULTS.get("memory_ladder_gb")
     if not rungs:
         raise RuntimeError("ZERO HARDCODE: PRISM_DEFAULTS['memory_ladder_gb'] declares no memory ladder")
@@ -71,7 +71,7 @@ def memory_ladder_mb() -> List[int]:
 
 def rung_down_mb(mb: float) -> int:
     """The largest rung ≤ `mb`; 0 when the reading is under the lowest rung (nothing to size
-    against there — the caller refuses or streams in its own words). Never a value off the
+    against there - the caller refuses or streams in its own words). Never a value off the
     ladder: a reading under 4 GB used to pass through untouched, exactly where standard rungs
     matter most."""
     rung = 0
@@ -90,7 +90,7 @@ def door_mb() -> Optional[int]:
 def sized_by_the_moment(r: DeviceReading) -> bool:
     """The pools whose budget is still the FREE reading rounded onto the ladder: host RAM (no profile states what a
     plan may hold of it) and a device whose facts could not be read at all. Every device pool with a declared capacity
-    — dedicated, unified, a display on it, another process on it — is budgeted by that fact (the owner, 2026-10-25
+    - dedicated, unified, a display on it, another process on it - is budgeted by that fact (the owner, 2026-10-25
     15:16: a plan must be reproducible from one run to the next; the moment's free reading is the DOOR at execution,
     `execution_door`, never the budget). Until then a unified pool's budget was its free memory rounded down, and
     Janus-Pro-7B on Apple silicon moved from a resident plan to layer_streaming (six times slower) for 0.3 GB less free
@@ -100,7 +100,7 @@ def sized_by_the_moment(r: DeviceReading) -> bool:
 
 def budget_mb(r: DeviceReading) -> int:
     """What a plan may be budgeted against on this pool: the pool's declared capacity less the runtime's own context
-    (a fact of the profile and of this process), or — host RAM and an unreadable device — the free reading rounded
+    (a fact of the profile and of this process), or - host RAM and an unreadable device - the free reading rounded
     down onto the ladder."""
     door = door_mb()
     if door is not None:
@@ -123,7 +123,7 @@ def tile_rung_mb(r: DeviceReading) -> int:
 
 def execution_door(r: DeviceReading, planned_mb: float) -> Optional[str]:
     """The door the moment's reading keeps: a plan sized by the pool's facts that does not fit what is FREE now is
-    refused by name — what holds the memory is said — never traded for a slower plan. None when the reading is no
+    refused by name - what holds the memory is said - never traded for a slower plan. None when the reading is no
     live one (a census shadow, an unreadable device) or the plan fits."""
     if door_mb() is not None or r.kind != "device" or not r.measured or planned_mb <= r.free_mb:
         return None
@@ -133,7 +133,7 @@ def execution_door(r: DeviceReading, planned_mb: float) -> Optional[str]:
               else "the device's free memory is below its declared capacity")
     return (f"ZERO FALLBACK: the plan places {planned_mb:.0f} MB on this pool and {r.free_mb:.0f} MB are free now "
             f"({holder}); the plan is sized by the pool's declared {r.capacity_mb:.0f} MB and is not traded for a "
-            f"slower one — free the memory or plan under a smaller profile" + (f" [{r.source}]" if r.source else ""))
+            f"slower one \u2014 free the memory or plan under a smaller profile" + (f" [{r.source}]" if r.source else ""))
 
 
 def describe(r: DeviceReading) -> str:
@@ -157,9 +157,9 @@ def read_device_sharing(index: int) -> DeviceReading:
     seam (`neurobrix.pytorch.prism.autodetect.device_sharing`): its capacity and free memory, display activity, memory
     other processes hold, the runtime's own context. The tool answers WITHOUT a context on the card: reading a card
     through the runtime (torch's `mem_get_info`, `torch_device_memory.card_memory`) creates this process's context
-    there, and a plan that then never names the card kept it — 306 MiB on the second card of a two-card profile for a
+    there, and a plan that then never names the card kept it - 306 MiB on the second card of a two-card profile for a
     model planned on the first (2026-11-10). The runtime is asked only when no seam answers; the card is then read as shared
-    (`measured=False`) — the plan rounds the free figure down, the safe side."""
+    (`measured=False`) - the plan rounds the free figure down, the safe side."""
     from neurobrix.pytorch.prism import autodetect
     facts = autodetect.device_sharing(index)
     if facts is not None and facts.get("total_mb") and facts.get("free_mb") is not None:
@@ -196,8 +196,8 @@ def host_reading() -> DeviceReading:
 
 
 def host_budget_known(profile, budget: Callable[[object], float]) -> Optional[float]:
-    """The host budget `budget(profile)` (the solver's, `PrismSolver._host_budget_mb`) where something gives it — a host
-    reading, the installed figure, the budget door, a unified pool — a zero included (a reading under the lowest rung);
+    """The host budget `budget(profile)` (the solver's, `PrismSolver._host_budget_mb`) where something gives it - a host
+    reading, the installed figure, the budget door, a unified pool - a zero included (a reading under the lowest rung);
     None where nothing does: the capacity refusal then says it is not measured, never a zero it did not read."""
     installed = float(getattr(getattr(profile, "cpu", None), "ram_mb", 0) or 0)
     unified = any(getattr(d, "has_unified_memory", False) for d in (getattr(profile, "devices", None) or []))
@@ -221,7 +221,7 @@ DEFERRED_DRAIN_COUNT = 512
 
 
 def refused_card(memory: dict) -> None:
-    """A card the Triton branch has no code for (below sm_70: Maxwell, Pascal — the project lead, 2026-11-24): its vendor
+    """A card the Triton branch has no code for (below sm_70: Maxwell, Pascal - the project lead, 2026-11-24): its vendor
     file's `memory.triton_refused` says so and names the remedy; raised by name before any drain figure is read."""
     if (memory or {}).get("triton_refused"):
         raise KeyError(str(memory["triton_refused"]))
@@ -246,7 +246,7 @@ def _log_uncertified_drain_once(profile_label: str, key: str) -> None:
 
 def deferred_drain_policy_of(memory: dict, *, profile_label: str = "") -> tuple:
     """The Triton engine's deferred-free drain policy from ONE vendor profile's `memory:` section,
-    as `(cliff_bytes, floor_bytes, pressure_reserve_bytes, freecheck_interval)` — the pure reading
+    as `(cliff_bytes, floor_bytes, pressure_reserve_bytes, freecheck_interval)` - the pure reading
     shared by the runtime (`deferred_drain_policy` below, which the hot loops drain by) and the
     plan (`PrismSolver._deferred_drain_mb`, which prices it). One function, so the two can never
     read two figures.
@@ -281,7 +281,7 @@ def deferred_drain_retained_bytes(memory: dict, *, profile_label: str = "") -> i
 
     Why the cliff bounds it exactly: the loop appends an op's evicted tensors AFTER the op ran and
     tests the cliff right there, so every allocation an op makes sees a queue below the cliff. The
-    pressure branch only drains earlier, and under the allocator pool (the default) it is off — so
+    pressure branch only drains earlier, and under the allocator pool (the default) it is off - so
     the cliff, not the floor, is what a card must hold room for. The door pins it as it pins the
     run's cliff."""
     door = _drain_door_bytes()
@@ -304,7 +304,7 @@ def deferred_drain_floor_of(memory: dict, *, profile_label: str = "") -> int:
     `deferred_drain_floor_bytes`, clamped to the cliff.
 
     Source: the same key the runtime's pressure branch drains early at (`deferred_drain_policy_of`)
-    — the profile's statement of the queue size below which draining costs more than it frees
+    - the profile's statement of the queue size below which draining costs more than it frees
     (each drain is a device sync, then a free per dead tensor). On an uncertified profile that
     omits `deferred_drain_cliff_bytes` or `deferred_drain_floor_bytes`, no figure is guessed and
     the card is not refused: 0 is returned and logged once per profile/key."""

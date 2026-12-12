@@ -1,19 +1,19 @@
-"""Upscaler competitor cell — the model's vendor/reference stack, pinned.
+"""Upscaler competitor cell - the model's vendor/reference stack, pinned.
 
 Runs inside the row's pinned venv (`upscaler_venv`, invoked by
 run_bench.cell_vendor_upscaler) and prints ONE JSON object on its last
 stdout line: {"cold_start_s": float, "requests": [...], "pins": {...}}
-— same shape as every other cell. Media artifacts go under the R29
+- same shape as every other cell. Media artifacts go under the R29
 tree; shas inside the JSON.
 
 Stacks implemented:
-  realesrgan — realesrgan==0.3.0 RealESRGANer (basicsr 1.4.2 RRDBNet),
+  realesrgan - realesrgan==0.3.0 RealESRGANer (basicsr 1.4.2 RRDBNet),
                half=True on CUDA (the vendor's CUDA default -> fp16
                class, matches the nbx arms' hardware dtype).
-  swin2sr    — transformers Swin2SRForImageSuperResolution, vendor
+  swin2sr    - transformers Swin2SRForImageSuperResolution, vendor
                default fp32 (precision class LABELED in pins; the
                model is 12M params).
-  swinir/hat — NOT implemented yet: refused loudly with the missing
+  swinir/hat - NOT implemented yet: refused loudly with the missing
                pieces named (SwinIR repo vendoring; HAT basicsr
                1.3.4.9 venv + Drive-hosted weights). The refusal is a
                capability gate, never a silent skip.
@@ -118,7 +118,7 @@ def run_swinir(row: dict, n: int, repo: Path, media_dir: Path) -> dict:
     """Official JingyunLiang/SwinIR route: network_swinir.py imported
     from the NAS-cloned repo, classical-SR M-model config (the
     main_test_swinir.py define_model args for task=classical_sr,
-    training_patch_size 48, window 8), vendor default fp32 —
+    training_patch_size 48, window 8), vendor default fp32 -
     precision class labeled."""
     import sys as _sys
 
@@ -182,7 +182,7 @@ def run_hat(row: dict, n: int, repo: Path, media_dir: Path) -> dict:
     repo setup.py develop). HAT-L SRx4 arch args from the repo's
     options/test/HAT-L_SRx4_ImageNet-pretrain.yml. Weights: community
     HF mirror of the Drive-hosted official checkpoint
-    (anchuang/HAT-L_SRx4_ImageNet-pretrain) — labeled in pins;
+    (anchuang/HAT-L_SRx4_ImageNet-pretrain) - labeled in pins;
     byte-verification vs the Drive original pending. Vendor default
     fp32, class-labeled."""
     import numpy as np
@@ -254,7 +254,7 @@ def main() -> int:
     stack = row.get("upscaler_stack", "")
     fn = STACKS.get(stack)
     if fn is None:
-        print(f"upscaler_cell: stack '{stack}' not implemented yet — "
+        print(f"upscaler_cell: stack '{stack}' not implemented yet \u2014 "
               f"swinir needs the official repo vendored into the bench "
               f"assets; hat needs the basicsr==1.3.4.9 venv plus the "
               f"Drive-hosted weights (see the S3 R16 synthesis). The "

@@ -1,7 +1,7 @@
 """Frozen-plan replayer for the triton hot loop (Phase 4a: E1+E2+E6).
 
 ONE-SHOT REQUESTS: recording is opt-in, off by default, and should stay off for
-a single request — the plan does not outlive this process (only the slab SIZE
+a single request - the plan does not outlive this process (only the slab SIZE
 cache is written; there is no plan serialiser and no loader). Measured on an
 M4 Pro, 120 tokens, byte-identical output: **+7.6% at a short prompt, 8.0x at
 ~480 tokens of context**. The cost is context-dependent; a single number
@@ -9,40 +9,40 @@ misstates it. Full record and the reasoning:
 the library's docs/replay-recording-in-a-one-shot-request.md
 
 Removes the per-launch Python band (wrapper dtype protocol, arg
-resolvers, allocation, autotune lookup, triton's Python launcher —
+resolvers, allocation, autotune lookup, triton's Python launcher -
 measured ~0.57 ms/launch on the Ming denoiser) by recording the FINAL
 launch tuples of one execution and replaying them as direct C-launcher
 calls. Design + byte/lifecycle contract:
 internal documentation "Phase 4a".
 
 Per-bucket state machine (bucket = shape/symbol/interceptor signature):
-  1st run  MEASURE  — normal execution, autotune warms (E2), the
+  1st run  MEASURE  - normal execution, autotune warms (E2), the
                       malloc/free watermark is measured (E6 sizing).
-  2nd run  RECORD   — normal machinery executes under three seams:
+  2nd run  RECORD   - normal machinery executes under three seams:
                       every device allocation is served from ONE slab
                       (free-list reuse mirroring the run's own free
-                      order — replay-safe because the launch order is
+                      order - replay-safe because the launch order is
                       identical), every kernel launch's FINAL tuple is
                       captured with tensor args flattened to RAW
-                      POINTER INTS (no Tensor retained — the
+                      POINTER INTS (no Tensor retained - the
                       recorded run's intermediates die on schedule, so
                       the slab footprint equals a NORMAL run's peak,
                       not the no-kill footprint: probe 1 measured
                       31.3 GB retained vs ~13 GB normal on Sana DiT),
                       and D2D/H2D memcpys+memsets are captured as
                       actions.
-  3rd+     REPLAY   — copy new inputs into the frozen input buffers,
+  3rd+     REPLAY   - copy new inputs into the frozen input buffers,
                       iterate the action list as direct C calls,
                       restore the recorded arena view.
 
-Plan-breakers (loud, capability-gate class — the graph keeps the
+Plan-breakers (loud, capability-gate class - the graph keeps the
 normal path forever): any host read of device data during recording
 (Tensor.item, D2H memcpy), slab exhaustion after the data-driven
 retry, any exception mid-recording (the step is then re-executed
-normally — a recording failure never corrupts a user run).
+normally - a recording failure never corrupts a user run).
 
 R33: zero torch. The compiled engine is untouched (D2-legit; its
-launch band is ~10x smaller — Phase 4b may revisit it separately).
+launch band is ~10x smaller - Phase 4b may revisit it separately).
 """
 
 from __future__ import annotations
@@ -67,16 +67,16 @@ ENABLED = True
 # THE COMPARISON IS A DIVERGENCE GUARD, NOT A PROOF (the maintainer's decision 2026-11-06 21:30). The verify step replays
 # the plan, then runs the normal path on the same inputs and compares the graph outputs: it catches a plan that departs
 # from the normal path (it refused whisper-large's noinv plan and Qwen3-30B-A3B's expert tail). It CANNOT see an error both
-# passes share — a stale value both read, a wrong input both receive: on 2026-11-06 it matched 237 times on a wrong text.
+# passes share - a stale value both read, a wrong input both receive: on 2026-11-06 it matched 237 times on a wrong text.
 # Its line therefore says what it observed and no more; no report, register or gate cites it as proof that an output is
-# right — that proof is the entry point's run and its output looked at.
+# right - that proof is the entry point's run and its output looked at.
 PLAN_MATCHED_LINE = ("[Replay] plan matches the normal path on this step (not a proof of the output) "
-                     "({launches} launches) — replaying this bucket")
+                     "({launches} launches) \u2014 replaying this bucket")
 
 # A RECORDED PLAN DOES NOT OUTLIVE ITS PROCESS: plans live on the sequence object (`seq.__dict__["_replay_plans"]`),
 # reused across the steps of one generation and discarded with the sequence (`retire_sequence_plans`). The only thing
 # written to disk is the slab SIZE cache (`_store_slab_size`). The M4 Pro's 8.0x at ~480 tokens of context (2026-09-18)
-# was measured before the paged KV decode replayed — every decode step then re-recorded; on the rack at a ~600-word
+# was measured before the paged KV decode replayed - every decode step then re-recorded; on the rack at a ~600-word
 # prompt the replay is 5.6x FASTER (2026-10-28, above).
 
 
@@ -87,11 +87,11 @@ def _decline(seq, reason: str) -> None:
         return None
     said.add(reason)
     comp = str((getattr(seq, "dag", None) or {}).get("component_name", "?"))
-    _log.debug(f"[Replay] {comp}: not replayed — {reason}; the normal path runs")
+    _log.debug(f"[Replay] {comp}: not replayed \u2014 {reason}; the normal path runs")
     return None
 
 # Multi-device replay is LOCKED by default and this flag is how the lock is
-# exercised for its equivalence proof — it is not a feature switch.
+# exercised for its equivalence proof - it is not a feature switch.
 #
 # The lock exists because a replay without the device action ran kernels on
 # whatever card was current, and the slab served the wrong card's memory: both
@@ -197,16 +197,16 @@ def _stabilize_tick(seq) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Seams — installed once; routed by the module-level state below
+# Seams - installed once; routed by the module-level state below
 # ---------------------------------------------------------------------------
 
 
 
 # Sequences that hold recorded plans (weak registry: the dict dies with
-# the sequence, the SLABS do not — `retire_sequence_plans` is the release
+# the sequence, the SLABS do not - `retire_sequence_plans` is the release
 # path an executor calls when it drops a sequence). The KV cache reaches
 # the plans through `drop_plans_by_contribution` when it replaces a
-# layer's buffers for a longer request — every plan recorded against the
+# layer's buffers for a longer request - every plan recorded against the
 # old addresses must go (D-SERVE-WARM-KV-GROWTH-ASYMMETRY: "replay-plan
 # invalidation on growth"): a plan that survived the swap would replay
 # kernel tuples, memcpys and captured graphs against freed or re-served
@@ -217,7 +217,7 @@ import weakref as _weakref
 _PLAN_SEQS: "_weakref.WeakSet" = _weakref.WeakSet()
 
 
-# segment). 33db72ee appended the segment after the flag and this read stayed at -2 — the flag, never a tuple — so a
+# segment). 33db72ee appended the segment after the flag and this read stayed at -2 - the flag, never a tuple - so a
 # KV pool's growth retired none of its previous generation's plans (test_kv_prompt_aware_sizing, red since)
 _CONTRIB_AT = -3
 
@@ -230,7 +230,7 @@ def _contributions(sig):
 
 def drop_plans_by_contribution(pred) -> int:
     """Retire every recorded plan one of whose owner contributions
-    satisfies `pred(contribution)` — frozen plans and pending VERIFY
+    satisfies `pred(contribution)` - frozen plans and pending VERIFY
     plans (slab retired, captured graph destroyed), plus the measuring /
     unreplayable states behind the same keys. Returns the number of keys
     dropped. Called by `PagedKVCache` at a pool growth with a
@@ -248,7 +248,7 @@ def drop_plans_by_contribution(pred) -> int:
 
 def release_idle_slabs(dev: int) -> int:
     """A malloc refused on `dev` after the pool's flush (`DeviceAllocator.alloc_device`): every recorded plan holding a
-    slab on `dev` between its runs is retired — a slab carries no live tensor between two runs of its sequence, it is
+    slab on `dev` between its runs is retired - a slab carries no live tensor between two runs of its sequence, it is
     cached memory exactly as the pool's free blocks are, and the plan Prism priced runs each component's activations,
     not a frozen copy of another's beside them. The sequence measures and records again at its next run. Returns the
     bytes released at once (a slab whose carved outputs are still alive frees when they die)."""
@@ -266,7 +266,7 @@ def release_idle_slabs(dev: int) -> int:
             _drop_plan(plans, sig)
             freed += now
             comp = str((getattr(seq, "dag", None) or {}).get("component_name", "?"))
-            _log.debug(f"[Replay] {comp}: a recorded plan's slab released on device {dev} ({now / 2**20:.0f} MB at once) — "
+            _log.debug(f"[Replay] {comp}: a recorded plan's slab released on device {dev} ({now / 2**20:.0f} MB at once) \u2014 "
                        f"an allocation there needed the room; it records again at its next run")
     return freed
 
@@ -276,7 +276,7 @@ _nbx_memory.register_idle_reclaimer(release_idle_slabs)
 
 def retire_sequence_plans(seq) -> int:
     """Release every plan a sequence holds (its slabs and captured
-    graphs) — the executor's teardown path when it drops the sequence.
+    graphs) - the executor's teardown path when it drops the sequence.
     The weak registry alone does not free them: a retired-less slab
     stays in `nbxtensor.memory.slab.ACTIVE_SLABS` with its base allocation for the process."""
     plans = seq.__dict__.get("_replay_plans")
@@ -296,14 +296,14 @@ def retire_sequence_plans(seq) -> int:
 # Triton branch nothing calls that any more: the NeuroBrix launcher goes from its own
 # binder straight to the driver (R33, third peel 2026-09-05). A step recorded through
 # that seam alone holds the copies and NO kernel; the frozen plan then computes
-# nothing and the verify gate rejects it — which is exactly what it did, costing the
+# nothing and the verify gate rejects it - which is exactly what it did, costing the
 # decode its CUDA-graph path without ever being wrong (measured 2026-09-08 on
 # TinyLlama at a locked clock: 71.9 ms/token against 7.1 under Triton's launcher).
 #
 # So the launch is recorded in exactly the shape `_KERNEL` already carries, behind a
 # small object that speaks `CompiledKernel`'s calling convention and dispatches to the
-# engine's own driver. Every consumer — the direct replay, the graph capture, the
-# tuple census, the error naming — therefore works unchanged, on either launcher.
+# engine's own driver. Every consumer - the direct replay, the graph capture, the
+# tuple census, the error naming - therefore works unchanged, on either launcher.
 
 
 
@@ -314,7 +314,7 @@ def _input_slot_range(seq) -> range:
 
 
 def _output_hashes(seq) -> Dict[str, str]:
-    """sha256 of every graph-output tensor's LOGICAL values (its shape, then its elements in order; D2H once — verify
+    """sha256 of every graph-output tensor's LOGICAL values (its shape, then its elements in order; D2H once - verify
     runs once per bucket per process). Hashed from the storage, a view's bytes matched a scrambled copy of them, and a
     plan whose permuted output came back in the wrong order matched (Allegro-TI2V's encoder, 2026-11-04)."""
     out: Dict[str, str] = {}
@@ -361,7 +361,7 @@ def _sync_verify_rng(seq, seed: Optional[int] = None) -> Optional[int]:
 def _restore_verify_state(seq, owners, snaps, tail, boundary) -> None:
     # Registration contract: rewind the replayed pass's
     # non-idempotent device writes (e.g. KV position counters) so
-    # the normal re-run below operates on the SAME state — it then
+    # the normal re-run below operates on the SAME state - it then
     # advances host+device consistently itself.
     if tail:
         for o, sn in snaps:
@@ -381,7 +381,7 @@ def signature(seq) -> Optional[tuple]:
         return _decline(seq, "its ops run on several cards and a multi-device replay is not proven bit-identical yet "
                              "(only an expert store's card-held tail is)")
     # Stage-driven sequences (the VibeVoice tokenizers the next_token_diffusion
-    # flow marks — formerly the core/flow/stages/ calling convention) live outside the standard
+    # flow marks - formerly the core/flow/stages/ calling convention) live outside the standard
     # flow contract: five falsified byte-divergence mechanisms on the
     # VibeVoice tokenizers (2026-08-13 adjudication log) put them
     # behind the capability gate until the residual is root-caused.
@@ -394,7 +394,7 @@ def signature(seq) -> Optional[tuple]:
         return _decline(seq, "it frees the inputs its caller hands over at their last use (a layer-streamed piece)")
     # STATEFUL interceptors (KV-cache attention class) advance internal
     # state per call while the sequence's input signature stays
-    # constant — a recorded step would bake one cache length and replay
+    # constant - a recorded step would bake one cache length and replay
     # it forever (battery adjudication 2026-08-13: tinyllama_triton
     # text diff + vibevoice_triton wav diff, both KV-decode legs).
     # Registration contract (P-REPLAY-KV-DECODE): interceptors whose
@@ -429,7 +429,7 @@ def signature(seq) -> Optional[tuple]:
             return _decline(seq, "its invariant state is evaluated at this run (kept for the next)")
         contrib.append(("invariant",) + ident)
     # v1 eligibility: in-graph RNG ops draw fresh values per step from
-    # host-advanced generator state baked into launch scalars — a
+    # host-advanced generator state baked into launch scalars - a
     # recorded draw would replay ONE step's noise forever (battery
     # adjudication 2026-08-13: vibevoice_triton wav diff, DDPM class).
     if _has_uncapturable_rng(seq):
@@ -443,7 +443,7 @@ def signature(seq) -> Optional[tuple]:
             parts.append((s, tuple(t.shape), _slot_dtype_key(t)))
     # Every symbol's bound value: a launch bakes the extents its symbols resolved to, so two runs whose bindings differ
     # are two plans. The Triton resolver's are `bindings` (`triton/symbols.SymbolResolver`); this line read a
-    # `resolved` it never had, so no symbol ever entered the signature — deepseek-moe-16b-chat's rotary table,
+    # `resolved` it never had, so no symbol ever entered the signature - deepseek-moe-16b-chat's rotary table,
     # `arange(nbx_rope_len + 1)` with `nbx_rope_len` bound per step from position_ids, was recorded at one step's length
     # and replayed at the next step's position: index_select out of range, CUresult 710 (gate 2026-11-01, bisected to
     # 18fb11c2, the first commit that replayed that component's decode step).
@@ -456,7 +456,7 @@ def signature(seq) -> Optional[tuple]:
     parts.append(tuple(sorted(seq._op_uid_interceptors)))
     parts.append(tuple(sorted(seq._op_interceptors)))
     # Registration-contract state (e.g. the KV decode bucket): a state
-    # change — bucket boundary crossed — lands the run in a NEW bucket
+    # change - bucket boundary crossed - lands the run in a NEW bucket
     # (measure/record/verify again) instead of replaying stale extents.
     parts.append(tuple(contrib))
     parts.append(bool(getattr(seq, "_activations_fp16_safe", False)))
@@ -483,7 +483,7 @@ _AT_SEEDED = False
 
 def _seed_autotune_once() -> None:
     """E2-full: seed the sanctioned Autotuner caches from the
-    arch-keyed artifact once per process — a seeded key means run()
+    arch-keyed artifact once per process - a seeded key means run()
     never benches (kills first-request tuning cost AND the tuning
     timing-variance surface on recorded shapes)."""
     global _AT_SEEDED
@@ -507,9 +507,9 @@ def _census_tick(seq) -> None:
     surface ONCE per sequence, arm the next capture. Enabled by
     NBX_TRITON_REPLAY=1 + NBX_REPLAY_TUPLE_CENSUS=1 together (the
     sequence only consults the replayer under the first flag; the
-    second short-circuits every plan path — observation only)."""
+    second short-circuits every plan path - observation only)."""
     # Bank the finished capture into the seq that RAN it (the owner
-    # armed at the previous tick) — banking into the ticking seq
+    # armed at the previous tick) - banking into the ticking seq
     # misattributed every window once several sequences interleaved
     # (decode / lm_head / sampler) and made every tuple "vary".
     if STATE.census_current is not None and STATE.census_owner is not None:
@@ -525,10 +525,10 @@ def _census_tick(seq) -> None:
 def _census_report(seq) -> None:
     prev_runs = seq.__dict__.get("_census_runs", [])
     # Compare runs 3 vs 4 (two STEADY decode steps): run 1 is the
-    # prefill (different shape class by design — vLLM never captures
+    # prefill (different shape class by design - vLLM never captures
     # it either) and run 2 is the first decode (warmup/autotune).
     # Under B1 stabilization, run 3 measures (heap) and run 4 is the
-    # FIRST slab run — compare runs 5 vs 6 (two stabilized steps).
+    # FIRST slab run - compare runs 5 vs 6 (two stabilized steps).
     min_runs = 6 if os.environ.get("NBX_REPLAY_KV_DECODE") == "1" else 4
     if len(prev_runs) < min_runs or seq.__dict__.get("_census_printed"):
         return
@@ -536,7 +536,7 @@ def _census_report(seq) -> None:
     comp = str((seq.dag or {}).get("component_name", "?"))
     if len(a) != len(b):
         _log.debug(f"[TupleCensus] {comp}: launch COUNT varies "
-                   f"({len(a)} vs {len(b)}) — structural per-step change")
+                   f"({len(a)} vs {len(b)}) \u2014 structural per-step change")
         seq.__dict__["_census_printed"] = True
         return
     varying = []
@@ -571,7 +571,7 @@ def _advance_what_the_recording_moved(plan, owners) -> None:
     """After a replayed run: mirror onto each state owner's host state what the recorded NORMAL run moved there, and
     nothing else (`replay_advance(before, after)`, the owner's marks around the recorded run). A replay that mirrored a
     fixed "one step" was right only for a sequence holding the whole step. A layer-streamed model replays the one piece
-    that frees no input its caller hands over — its first piece, with the first layer's attention in it: its replay
+    that frees no input its caller hands over - its first piece, with the first layer's attention in it: its replay
     advanced the cache's length although no last layer ran, and did NOT count the attention call it made, so every
     later piece's attention took the layer number of the one before it (keys and values written into the wrong layer)
     and the last layer's never came (TinyLlama, Triton, a 1 600 MB card: "The capital of Francephстутяш86488ш",
@@ -586,16 +586,16 @@ def would_replay(seq, pre_op_callback) -> bool:
     """Side-effect-free: would `maybe_run` take the frozen-plan path?
 
     Exists so the caller can SKIP the per-step setup that only serves
-    op-by-op execution — `bind_weights` and the `compute_op_devices` it
-    ends with — when this step will replay a frozen plan anyway. The
+    op-by-op execution - `bind_weights` and the `compute_op_devices` it
+    ends with - when this step will replay a frozen plan anyway. The
     host profile of the captured decode step put that setup at the heart
     of the ~65 ms/token of host time: the replay executes BAKED
     pointers, so re-binding weights every token was pure redundancy *by
-    the replay's own trust model* — if the weights had actually moved,
+    the replay's own trust model* - if the weights had actually moved,
     the frozen launches would already be invalid.
 
     Deliberately conservative: every path this predicate cannot vouch
-    for (census mode, pre_op callbacks — the zero3 class —, multi-device,
+    for (census mode, pre_op callbacks - the zero3 class -, multi-device,
     stage-driven, unregistered stateful interceptors, no frozen plan
     yet) returns False and the caller binds exactly as before. And the
     skip is guarded end-to-end: the caller parks the weights on the
@@ -762,7 +762,7 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
             FP.retire(plan)
             plans[sig] = "UNREPLAYABLE"
             _log.debug("[Replay] plan REJECTED at verify (outputs differ "
-                       "from the normal path) — normal path keeps this "
+                       "from the normal path) \u2014 normal path keeps this "
                        "graph")
         return True
     if state == "UNREPLAYABLE":
@@ -773,7 +773,7 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
     if state is None:
         cached = _load_slab_size(seq, sig)
         if cached:
-            # Warm restart: size known — skip the measure pass, this
+            # Warm restart: size known - skip the measure pass, this
             # run becomes the pre-record warmup (autotune still needs
             # one eager pass per process).
             plans[sig] = ("MEASURED", int(cached), 1)
@@ -789,14 +789,14 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
         _mem_diag("post-measure")
         return True
 
-    # ("MEASURED", slab_bytes, attempt) — record this execution.
+    # ("MEASURED", slab_bytes, attempt) - record this execution.
     _, slab_bytes, attempt = state
     if slab_bytes <= 0:
         plans[sig] = "UNREPLAYABLE"
         return False
     # The slab is the recording's whole memory: the blocks the measured run left in the pool (and the expandable
     # range's free chunks) go back to the driver first, and the recording is made only where its slab AND the verify
-    # pass that runs the normal path beside it fit what the card has free — a plan that cannot is the normal path's,
+    # pass that runs the normal path beside it fit what the card has free - a plan that cannot is the normal path's,
     # never an out-of-memory (Allegro-TI2V's encoder tile, 2026-11-04: the measured run's 9.9 GB stayed cached under a
     # 12.7 GB slab, and the verify pass beside them, with the pipeline's resident weights, overran a 32 GB card).
     _dev = seq.device_idx if seq.device_idx is not None else _nbx_device.current()
@@ -804,7 +804,7 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
     _fits, _free = FP.room_for(_dev, slab_bytes, _verify)
     if not _fits:
         comp = str((getattr(seq, "dag", None) or {}).get("component_name", "?"))
-        _log.debug(f"[Replay] {comp}: not recorded — its slab ({slab_bytes / 2**20:.0f} MB) and the verify pass beside it "
+        _log.debug(f"[Replay] {comp}: not recorded \u2014 its slab ({slab_bytes / 2**20:.0f} MB) and the verify pass beside it "
                    f"({_verify / 2**20:.0f} MB) need more than the {_free / 2**20:.0f} MB free on device {_dev}; the normal "
                    f"path keeps this graph")
         plans[sig] = "UNREPLAYABLE"
@@ -813,7 +813,7 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
         slab, others = FP.slabs(slab_bytes, seq.device_idx, seq.__dict__.get("_replay_dev_hw", {}).get(sig) or {})
     except Exception as e:
         _log.debug(f"[Replay] slab alloc failed ({slab_bytes/1e6:.0f} MB, or on another card): "
-                   f"{e} — bucket keeps the normal path")
+                   f"{e} \u2014 bucket keeps the normal path")
         plans[sig] = "UNREPLAYABLE"
         return False
     _marks = [o.replay_host_mark() for o in owners]
@@ -835,11 +835,11 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
             # Data-driven retry: the failed attempt measured the exact
             # extra bytes needed.
             plans[sig] = ("MEASURED", slab_bytes + shortfall, attempt + 1)
-            _log.debug(f"[Replay] slab undersized by {shortfall/1e6:.0f} MB — "
+            _log.debug(f"[Replay] slab undersized by {shortfall/1e6:.0f} MB \u2014 "
                        f"will re-record at {(slab_bytes+shortfall)/1e6:.0f} MB")
             return True  # the recording run still executed correctly
         plans[sig] = "UNREPLAYABLE"
-        _log.debug(f"[Replay] bucket UNREPLAYABLE ({reason}) — normal path "
+        _log.debug(f"[Replay] bucket UNREPLAYABLE ({reason}) \u2014 normal path "
                    f"keeps this graph")
         if failed is not None:
             # The failed partial run may have left the arena mid-state:
@@ -865,7 +865,7 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
                     for tid in seq.dag.get("output_tensor_ids") or [])
         if s is not None)
     plans[sig] = ("VERIFY", plan)
-    # The RECORDING run's own outputs are slab-carved — the caller is
+    # The RECORDING run's own outputs are slab-carved - the caller is
     # about to gather and may RETAIN them, and every later replay
     # rewrites the slab (battery adjudication 2026-08-13: VibeVoice's
     # chunk-2 audio, recorded-run output, was corrupted retroactively
@@ -875,7 +875,7 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
     plan.hand_out_outputs(seq._arena)
     _store_slab_size(seq, sig, slab.size)
     # E2-full: the recording pass just warmed the sanctioned autotuners
-    # for every shape in this graph — persist the selected configs into
+    # for every shape in this graph - persist the selected configs into
     # the arch-keyed artifact (seeded back on the next process's
     # install; immune to triton's source-hash invalidation).
     try:

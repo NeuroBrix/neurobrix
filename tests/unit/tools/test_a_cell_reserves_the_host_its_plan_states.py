@@ -4,19 +4,19 @@ The owner's rule (2026-09-27 14:27): a cell's host figure is what the plan the e
 will hold. The matrix reserved container bytes x 1.7 for every cell; on 2026-09-28 07:49 two such
 reservations (65 GB and 97 GB of estimate) held a gate's card idle while the host used 17 GB. A tree
 carrying Prism's host estimate states it in `--explain-plan --json` (`plan.host_footprint`); a tree
-before it states nothing and keeps the static estimate — said in the row either way.
+before it states nothing and keeps the static estimate - said in the row either way.
 
 Since the owner's rule of 2026-10-12 22:45 (commit c8ddcfd36) a correctness cell is never admitted
 against host memory: `run_cell` no longer calls the ledger (`reserve_host`), so the last two tests no
 longer read the figure from a mocked reservation (they raised KeyError 'need': the mock was never called).
 What still holds is that the ROW states the plan's figure and where it came from (`host_reserved`,
 `host_reserved_from`), so it can be compared with the measured `host_peak_rss`; they now check that,
-with the ledger made a trap — a run_cell that admitted the cell against host memory is RED as well.
+with the ledger made a trap - a run_cell that admitted the cell against host memory is RED as well.
 
 What each test would do if the code were wrong: a tool that ignored the plan writes the static
-estimate — the first and third RED; a tool that invented a figure for a tree stating none — the second
-RED; a tool that ignored price_src writes the estimate — the fourth RED; a tool that called the ledger
-again — the third and fourth RED (seen: c8ddcfd36's run_cell hunk reverted, both fail on the trap).
+estimate - the first and third RED; a tool that invented a figure for a tree stating none - the second
+RED; a tool that ignored price_src writes the estimate - the fourth RED; a tool that called the ledger
+again - the third and fourth RED (seen: c8ddcfd36's run_cell hunk reverted, both fail on the trap).
 """
 from __future__ import annotations
 

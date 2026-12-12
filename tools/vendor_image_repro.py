@@ -13,7 +13,7 @@ family: the same integer seed gives two different latents across two RNG
 implementations, so without it PSNR compares two valid samples and can never be
 a bound. Our engine dumps the array with NBX_DUMP_INIT_LATENT=<dir>; the file is
 the raw N(0,1) draw, and diffusers applies `init_noise_sigma` to it exactly as
-our flow does — each arm scales once.
+our flow does - each arm scales once.
 """
 import argparse
 import json
@@ -57,7 +57,7 @@ def main() -> int:
         extra["latents"] = torch.from_numpy(np.ascontiguousarray(arr)).to(
             device="cuda", dtype=dtype)
         print(f"[vendor] starting from our latent {tuple(arr.shape)} {arr.dtype}"
-              f" — the seed drives only the later stochastic draws")
+              f" \u2014 the seed drives only the later stochastic draws")
     t0 = time.time()
     img = pipe(prompt=a.prompt, num_inference_steps=a.steps, guidance_scale=a.guidance,
                height=a.height, width=a.width, generator=gen, **extra).images[0]

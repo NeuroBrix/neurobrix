@@ -38,7 +38,7 @@ LABEL = "Intel Level Zero backend"
 #: the build log's share of the sentence, in characters (the whole log is in the error and in the daemon's log)
 LOG_CHARS = 300
 #: ze_result_t values (oneapi-src/level-zero include/ze_api.h, `ze_result_t`, each with its `[Core]` comment) that say
-#: the driver cannot do what was asked of this device — the same answer at every run under the same driver and library,
+#: the driver cannot do what was asked of this device - the same answer at every run under the same driver and library,
 #: which is exactly what a record is keyed by: "generic error code for unsupported versions / features", "error
 #: occurred when building / linking module, see build log for details", "native binary is not supported by the
 #: device". Every other result is not a verdict on the chip: lost device, memory, uninitialised driver, an argument or
@@ -54,7 +54,7 @@ def _record_dir() -> Path:
 
 
 def _versions() -> Optional[Dict[str, str]]:
-    """The Level Zero driver's version and nbxtensor's — what a refusal is recorded under; None when the machine has
+    """The Level Zero driver's version and nbxtensor's - what a refusal is recorded under; None when the machine has
     no Level Zero loader any more (no record can hold there: detection refuses the chip for the missing loader)."""
     import nbxtensor
     from nbxtensor.device import level_zero as _level_zero
@@ -105,7 +105,7 @@ def planned_devices(hardware_id: Optional[str]) -> List[Dict[str, Any]]:
 
 def refused_devices(devices: List[Dict[str, Any]], err) -> List[Dict[str, Any]]:
     """The device `err` names among `devices` (the profile's index is the runtime's); the only one when the error
-    names none; [] when it names none of several, or one the profile does not plan — nothing is refused by guess."""
+    names none; [] when it names none of several, or one the profile does not plan - nothing is refused by guess."""
     if err.device is None:
         return list(devices) if len(devices) == 1 else []
     return [d for d in devices if d.get("index") == err.device]
@@ -114,7 +114,7 @@ def refused_devices(devices: List[Dict[str, Any]], err) -> List[Dict[str, Any]]:
 def sentence(devices: List[Dict[str, Any]], err, then: str) -> str:
     names = ", ".join(f"{d.get('model') or 'Intel GPU'} ({d['pci_id']})" for d in devices) or "the Intel GPU"
     log = f" [{err.log[:LOG_CHARS]}]" if getattr(err, "log", "") else ""
-    return (f"Intel GPU {names} refused at run time: {err.call}: {err.result}{log} — {LABEL}; {then} "
+    return (f"Intel GPU {names} refused at run time: {err.call}: {err.result}{log} \u2014 {LABEL}; {then} "
             f"Please report it: {REPORT_URL} with the output of `neurobrix doctor`.")
 
 
@@ -153,7 +153,7 @@ def recorded(pci_id: str) -> Optional[str]:
 
 
 def stale() -> bool:
-    """Records made under another driver or nbxtensor version, or on a machine whose loader is gone: dropped — the
+    """Records made under another driver or nbxtensor version, or on a machine whose loader is gone: dropped - the
     caller removes the generated profile so the chip is tried again. False, at no cost, when nothing is recorded."""
     data = _read()
     if not data:
@@ -168,7 +168,7 @@ def stale() -> bool:
 def handle(exc: BaseException, hardware_id: Optional[str], hardware_given: bool, argv: List[str],
            release: Optional[Callable[[], None]] = None) -> None:
     """`neurobrix run`'s answer to an exception. Returns when the exception is not a refusal of an Intel chip this
-    module may act on (the caller raises it as it is — after the named sentence, when one is due). Otherwise the
+    module may act on (the caller raises it as it is - after the named sentence, when one is due). Otherwise the
     refusal is said and recorded and the request starts again in a fresh process (`process_restart.start_again`, the
     card given back first; `release`: the caller's, for a system where no exec replaces the process): this call does
     not return."""
@@ -194,7 +194,7 @@ def announce() -> None:
     """The first line of a process started again after a refusal: why it runs again."""
     said = os.environ.get(ENV)
     if said:
-        print(f"Running again — {said}", file=sys.stderr, flush=True)
+        print(f"Running again \u2014 {said}", file=sys.stderr, flush=True)
 
 
 def doctor_lines() -> List[str]:
@@ -205,9 +205,9 @@ def doctor_lines() -> List[str]:
     planned = [d for p in sorted(Path(HARDWARE_DIR).glob("default*.yml")) for d in planned_devices(p.stem)]
     if planned:
         names = sorted({f"{d.get('model')} ({d.get('pci_id')})" for d in planned})
-        out.append(f"Intel GPU:      {', '.join(names)} — {LABEL}; reports welcome: {REPORT_URL}")
+        out.append(f"Intel GPU:      {', '.join(names)} \u2014 {LABEL}; reports welcome: {REPORT_URL}")
     for pci, entry in sorted(_read().items()):
         out.append(f"Intel GPU:      {pci} {entry['reason']} under Level Zero driver {entry['driver']}, nbxtensor "
-                   f"{entry['nbxtensor']} — planned without it until either version changes; please report it: "
+                   f"{entry['nbxtensor']} \u2014 planned without it until either version changes; please report it: "
                    f"{REPORT_URL}")
     return out

@@ -38,8 +38,8 @@ def test_the_served_engine_supplies_no_number_of_its_own():
 
 def test_the_served_agent_turn_decodes_the_trimmed_bound_and_carries_the_note():
     """InferenceEngine.complete_turn (the agent path of /v1/chat/completions): a max_tokens past what the real
-    rendered prompt leaves of the session's reach is decoded up to the context end — the generation is handed the
-    trimmed bound, the result carries it and the note — and a bound that fits carries no note."""
+    rendered prompt leaves of the session's reach is decoded up to the context end - the generation is handed the
+    trimmed bound, the result carries it and the note - and a bound that fits carries no note."""
     from types import SimpleNamespace
     from neurobrix.serving.engine import InferenceEngine
 

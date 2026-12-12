@@ -1,10 +1,10 @@
-"""Run a component in temporal chunks through the stream the container builder derived from its graph — one brick, both engines (R30).
+"""Run a component in temporal chunks through the stream the container builder derived from its graph - one brick, both engines (R30).
 
 The plan (`ExecutionPlan.component_stream`, `pytorch/prism/temporal_stream.py`) names the schedule: the first chunk's
 input frames, then each next chunk's. The container carries the two graphs: the first chunk's (the clip graph plus the
 states it leaves) and every later chunk's (the states in and out), and the declaration (`stream.json`) naming the
 input, the output and its time axis, and the states. This brick feeds each chunk with the states the previous one
-left and writes each chunk's output into the clip's output at its place on the time axis — the vendor's own loop
+left and writes each chunk's output into the clip's output at its place on the time axis - the vendor's own loop
 (Wan's `feat_cache`, CogVideoX's `conv_cache`), with no vendor code and no knowledge of the model.
 
 Mode-polymorphic: a chunk is a slice of the input (torch or NBXTensor), an output buffer is allocated in the input's
@@ -12,7 +12,7 @@ own tensor kind on the chunk output's device, a state is copied out of the run t
 reuse that memory at the next run). No torch here (R33): a torch tensor is allocated by the PyTorch branch's own module.
 
 ZERO FALLBACK: a chunk whose output does not have the frames its graph's dims give, a state the run did not return, a
-schedule that does not cover the input — each raises by name.
+schedule that does not cover the input - each raises by name.
 """
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ def _copy(t: Any) -> Any:
 
 def materialize_state(x: Any, dim: int, start: int, end: int, step: int = 1, *rest, **kwargs) -> Any:
     """A state's suffix slice, COPIED where it is produced. As the slice view an engine makes of `aten::slice`, a
-    chunk's state kept its whole source alive to the end of the run — every causal site's input at the chunk's full
+    chunk's state kept its whole source alive to the end of the run - every causal site's input at the chunk's full
     extent (mochi's VAE: 14.5 GB at a chunk Prism priced at 10.2 GB, its 38 sources pinned). Copied, the source dies at
     its last consumer, as the chunk's profile assumes. Registered on each state's op uid (`stream.state_out::<k>`)."""
     rank = len(x.shape)
@@ -76,7 +76,7 @@ materialize_state.self_manages_dtype = True        # a copy keeps its source's d
 class ParkedTensor:
     """A tensor waiting in host memory between two runs (strategy D, Hocine Benkelaya 2026-10-27 11:01): a temporal stream's
     state, copied to pinned host memory by the op that makes it and handed to the next chunk, whose engine binds it
-    right before the first op that reads it (`GraphExecutor`, the sequences' `defer_inputs`) — on the card from that
+    right before the first op that reads it (`GraphExecutor`, the sequences' `defer_inputs`) - on the card from that
     op only, as the plan prices it (`ActivationProfiler.estimate_peak_memory` parked_outputs / deferred_inputs).
     mochi-1-preview's VAE carries 38 states, 5 GB at 480x848, beside chunks of 6 GB.
 
@@ -84,7 +84,7 @@ class ParkedTensor:
     upload is refused by name, never a stale copy."""
 
     __slots__ = ("_host", "shape", "dtype", "_device")
-    #: the device bytes it holds — none: an engine's arena that retires the slot it sat in (the Triton loops' deferred
+    #: the device bytes it holds - none: an engine's arena that retires the slot it sat in (the Triton loops' deferred
     #: frees count `_nbytes`) frees nothing on the card for it
     _nbytes = 0
 
@@ -137,7 +137,7 @@ def _key(t_meta: Dict[str, Any], tid: str) -> str:
 
 
 def handed_inputs(dag: Dict[str, Any]) -> frozenset:
-    """The inputs of a chunk graph the runner HANDS to the run that reads them — every one: the chunk and the states
+    """The inputs of a chunk graph the runner HANDS to the run that reads them - every one: the chunk and the states
     (`GraphExecutor._consumed_input_tids`), so each frees at its last use there, as the plan prices them."""
     return frozenset(t for t in dag.get("input_tensor_ids", []) if str(t).startswith("input::"))
 

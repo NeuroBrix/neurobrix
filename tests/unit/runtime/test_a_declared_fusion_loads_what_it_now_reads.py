@@ -2,7 +2,7 @@
 
 2026-09-13: Ming-Lite-Omni under --triton, quiet rig, frozen tree. The MoE
 fusion of a LM packaged under a non-llm family runs when the flow declares
-it, at execute time — after the weights were loaded from the un-fused graph,
+it, at execute time - after the weights were loaded from the un-fused graph,
 in which no op consumes the experts the build never routed to. The fused
 kernel read them all and met None. Register entry 54: after the declared
 fusion the executor recomputes the consumed set and loads the difference
@@ -84,7 +84,7 @@ def test_the_declared_fusion_loads_the_experts_it_adds_compiled(tmp_path, monkey
 def test_the_declared_fusion_loads_the_experts_it_adds_triton(tmp_path, monkeypatch):
     # The triton path resolves its device and compute dtype from the plan and
     # needs a card; the seam under test is WHICH KEYS it is asked for and
-    # that the second load merges — so the loader call is stood in for.
+    # that the second load merges - so the loader call is stood in for.
     calls = []
 
     def fake_triton_load(self, nbx_path, component, shard_map, only=None):

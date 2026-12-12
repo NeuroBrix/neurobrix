@@ -1,5 +1,5 @@
 """/v1/embeddings and the embedding family (point 9b, route B validated by the owner 2026-11-09 21:25): the vectors are
-the flow's hidden states pooled as the CONTAINER declares (runtime/defaults.json `embedding`), on a fake graph — no
+the flow's hidden states pooled as the CONTAINER declares (runtime/defaults.json `embedding`), on a fake graph - no
 catalogue model is an embedding model yet, and no embedding is derived from a chat model.
 
 What this test would do if the code were wrong: a pooling the engine chose (red: the declaration refused when absent), a

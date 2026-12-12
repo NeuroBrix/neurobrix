@@ -3,14 +3,14 @@
 Twice in one day a `DIFFERENT` verdict accused a change of what the model does
 on its own:
 
-* `CogVideoX-2b` carries `nondeterministic: ["A", "B"]` — three repetitions,
-  three shas, in BOTH arms — and the video comparison agrees at 43.6 dB;
+* `CogVideoX-2b` carries `nondeterministic: ["A", "B"]` - three repetitions,
+  three shas, in BOTH arms - and the video comparison agrees at 43.6 dB;
 * `Kokoro-82M` was printed DIFFERENT by a `--paired 1` tree gate against
   `7de1560`, a commit touching one file, `pytorch/prism/solver.py`. Two runs of the
   SAME tree then gave two shas. The change could not have moved it and did not.
 
 With one run per arm there is no repetition, so nothing in the record separates
-the two cases. The verdict must say which question it answered — and the way to
+the two cases. The verdict must say which question it answered - and the way to
 turn it into an attribution costs exactly one more run.
 
 Run: PYTHONPATH=src:tools python -m pytest tests/unit/tools/test_a_difference_is_not_yet_an_attribution.py

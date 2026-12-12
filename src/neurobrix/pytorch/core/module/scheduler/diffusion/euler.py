@@ -90,11 +90,11 @@ class EulerDiscreteScheduler(DiffusionSchedulerBase):
                 timesteps.append(idx.item())
             self.timesteps = torch.tensor(timesteps)
         elif self.timestep_spacing == "linspace":
-            # Euler-family linspace — VENDOR PARITY (diffusers EulerDiscrete /
+            # Euler-family linspace - VENDOR PARITY (diffusers EulerDiscrete /
             # EulerAncestral): FLOAT timesteps linspace(0, T-1, n) reversed,
             # INCLUDING t=0, with sigmas INTERPOLATED at the fractional
             # positions. The shared get_timesteps keeps the DPM/DDIM integer
-            # n+1-drop-last convention — the two families genuinely differ in
+            # n+1-drop-last convention - the two families genuinely differ in
             # diffusers, and conflating them was the Allegro #30 root cause:
             # the ladder never reached t=0 (last DiT call at t=125, sigma
             # 0.43 -> 0 in ONE Euler jump) and every intermediate sigma sat
@@ -174,12 +174,12 @@ class EulerDiscreteScheduler(DiffusionSchedulerBase):
         sigma = self.sigmas[self._step_index]
         sigma_next = self.sigmas[self._step_index + 1]
 
-        # Upcast to fp32 for the step arithmetic — VENDOR PARITY (diffusers
+        # Upcast to fp32 for the step arithmetic - VENDOR PARITY (diffusers
         # "Upcast to avoid precision issues when computing prev_sample").
         # At low sigma, (sample - denoised) / sigma is a catastrophic
         # cancellation amplified by 1/sigma: in fp16 the rounding of
         # sigma*model_output inside `denoised` re-emerges divided by sigma
-        # (error ~ eps_fp16 * |sample| / sigma — tens of percent of the
+        # (error ~ eps_fp16 * |sample| / sigma - tens of percent of the
         # derivative in the final steps). prev_sample is cast back to the
         # model dtype at the end, exactly like the vendor.
         _out_dtype = model_output.dtype
@@ -304,7 +304,7 @@ class EulerAncestralDiscreteScheduler(DiffusionSchedulerBase):
         """Set timesteps for inference."""
         self.num_inference_steps = num_inference_steps
         if self.timestep_spacing == "linspace":
-            # Euler-family linspace — VENDOR PARITY (see the EulerDiscrete
+            # Euler-family linspace - VENDOR PARITY (see the EulerDiscrete
             # set_timesteps comment; the Allegro #30 root cause): FLOAT
             # timesteps down to t=0 inclusive, sigmas interpolated at the
             # fractional positions.
@@ -365,14 +365,14 @@ class EulerAncestralDiscreteScheduler(DiffusionSchedulerBase):
             generator = self._diag_gen
         from neurobrix.pytorch import run_stream
         from neurobrix.pytorch.rng_pin import pinned_seed, pinned_normal
-        # Draw on the generator's device then move — diffusers
+        # Draw on the generator's device then move - diffusers
         # randn_tensor semantics (a torch.Generator is device-bound; on a
         # multi-device plan the sample may live elsewhere).
         if pinned_seed() is not None:
             # The diagnostic pin (NBX_FORCE_RAND_SEED; this branch's pytorch/rng_pin, the library's stream) is a
             # contract of BOTH engines: the Triton scheduler draws its ancestral noise from that stream
             # (randn_like_wrapper), so this one does too, in the same
-            # order and shape — a pinned cross-engine drift that parted at the second step's input (Allegro-TI2V on
+            # order and shape - a pinned cross-engine drift that parted at the second step's input (Allegro-TI2V on
             # Metal, 2026-10-25) was this draw, not a kernel.
             return torch.from_numpy(pinned_normal(tuple(sample.shape))).to(device=sample.device, dtype=out_dtype)
         if run_stream.active() and not _aseed:
@@ -407,7 +407,7 @@ class EulerAncestralDiscreteScheduler(DiffusionSchedulerBase):
         sigma = self.sigmas[self._step_index]
         sigma_next = self.sigmas[self._step_index + 1]
 
-        # Upcast to fp32 for the step arithmetic — VENDOR PARITY (diffusers
+        # Upcast to fp32 for the step arithmetic - VENDOR PARITY (diffusers
         # EulerAncestralDiscreteScheduler.step: "Upcast to avoid precision
         # issues when computing prev_sample"). The fp16 derivative
         # (sample - denoised) / sigma cancels catastrophically at low sigma
@@ -439,7 +439,7 @@ class EulerAncestralDiscreteScheduler(DiffusionSchedulerBase):
         prev_sample = sample + dt * d
 
         # Add noise (generated at the MODEL dtype, exactly like the vendor
-        # randn_tensor(dtype=model_output.dtype) — keeps the noise stream
+        # randn_tensor(dtype=model_output.dtype) - keeps the noise stream
         # bit-comparable with vendor sampling for a given generator)
         if sigma_next > 0:
             prev_sample = prev_sample + sigma_up * self._draw_ancestral_noise(sample, _out_dtype, generator).to(torch.float32)
@@ -474,7 +474,7 @@ class EulerAncestralDiscreteScheduler(DiffusionSchedulerBase):
 
     def checkpoint_state(self):
         """NOT resumable. Ancestral sampling draws fresh noise at every step,
-        so resuming would need the RNG state as well as the solver state —
+        so resuming would need the RNG state as well as the solver state -
         and a resume that re-draws different noise produces a different image
         while reporting success. Refusing is the correct answer until the
         generator state travels too."""

@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Migrate conv2d_forward_kernel keys to the right `fp16` flag, in place — the owner's decision of
+"""Migrate conv2d_forward_kernel keys to the right `fp16` flag, in place - the owner's decision of
 2026-09-29 02:49, after the IR proof.
 
 The wrapper computed the key's `fp16` flag as `x.dtype == NBXDtype.float16`, a Triton element type
 compared to an IntEnum: False for every launch. Fixed at the source, an fp16 input now keys True.
-The flag's only effect in the kernel casts the loaded blocks to fp16 before tl.dot — a no-op on an
+The flag's only effect in the kernel casts the loaded blocks to fp16 before tl.dot - a no-op on an
 fp16 input: TTIR, TTGIR, LLIR and PTX are IDENTICAL with the flag False and True (sm_70, three
 shapes; the same comparison sees the real cast on fp32 pointers). So a certification made under the
 wrong key proves the right one: every entry whose INPUT tag is 'fp16' and whose flag reads False is
-re-keyed with the flag True — its configuration and proof kept, the proof's `shape` re-keyed with
-it — and every census-table row the same. Nothing is swept or re-proven.
+re-keyed with the flag True - its configuration and proof kept, the proof's `shape` re-keyed with
+it - and every census-table row the same. Nothing is swept or re-proven.
 
     python tools/migrate_conv_fp16_key.py --directory src/neurobrix/config/autotune/nvidia/volta \\
         --tables src/neurobrix/config/census/nvidia/volta [--dry-run]
@@ -29,7 +29,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 
-import neurobrix  # noqa: E402,F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
+import neurobrix  # noqa: E402,F401 - the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
 from nbxtensor import kernel_names  # noqa: E402
 
 #: the conv kernel's rows and files carry the name it declares (read from the library, never written here)
@@ -66,7 +66,7 @@ def migrate_directory(directory: Path, dry: bool) -> int:
                         continue
                     ntext = C.key_repr(new)
                     if ntext in entries:
-                        raise SystemExit(f"{path}: {ntext} already exists beside {ktext} — refused, nothing written")
+                        raise SystemExit(f"{path}: {ntext} already exists beside {ktext} \u2014 refused, nothing written")
                     _rekey_proof(entry, new)
                     entries[ntext] = entries.pop(ktext)
                     moved += 1

@@ -1,7 +1,7 @@
 """First launch on a consumer machine with an integrated GPU: the profile is generated from what the operating system
 ships (the PCI bus in sysfs, Windows' Win32_VideoController), never from a vendor tool the user did not install; a
 chip a backend drives is described as unified memory with its facts asked of the device; a chip no backend drives is
-refused BY NAME and the machine plans on its CPU — never refused whole.
+refused BY NAME and the machine plans on its CPU - never refused whole.
 
 The owner, 2026-11-08: a contributor's Tiger Lake laptop (Iris Xe, no discrete card) had every plan refused with "no
 vendor profile for intel/unknown". Measured on main 13480627: the Linux cascade asked xpu-smi and sycl-ls (oneAPI
@@ -13,7 +13,7 @@ No Intel machine is in the lab. Every output below is a REAL one, cited:
 - METEOR_LAKE: `lspci -nn`, https://bbs.archlinux.org/viewtopic.php?id=307264 (the domain `0000:` is what -D prefixes)
 - PHOENIX: `lspci -nn` of an AMD Phoenix APU, https://github.com/isc30/ryzen-7000-series-proxmox/discussions/27
 - UHD_730: Win32_VideoController of a UHD 730 desktop (Name, PNPDeviceID), https://gist.github.com/Lapish/f15f4dcbcd3ecdb5d82551ba4e6036bd
-  — the values of that dump in ConvertTo-Json's form.
+  - the values of that dump in ConvertTo-Json's form.
 - Iris Xe on Windows: the dxdiag card name of a Dell XPS 17 (https://www.dell.com/community/en/conversations/xps/drop-in-vram-clk-from-9001mhz-to-405mhz/677ced26db356218a151c1df)
   and the hardware id PCI\\VEN_8086&DEV_9A49&SUBSYS_3F9B17AA&REV_01 (driveridentifier.com, a search snippet).
 The facts of a driven chip are not an observed output (none was found): they follow compute-runtime's own formula for
@@ -25,7 +25,7 @@ file runs the PyTorch twin; the same machine is faked to both.
 
 What this file does if the code were wrong: an Intel GPU written as "unknown", an invented memory, a vendor tool asked,
 a chip no backend drives planned on, the machine refused whole, a driven integrated chip not unified, a unified profile
-without its largest allocation loaded by the Triton loader, a refusal without its reason, the Display-controller class (0x0380) missed — red.
+without its largest allocation loaded by the Triton loader, a refusal without its reason, the Display-controller class (0x0380) missed - red.
 """
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ GIB = 1 << 30
 
 
 def _lspci_rows(text):
-    """(bus, class, vendor, device) of each `lspci -Dnn` line — the sysfs facts the same machine shows."""
+    """(bus, class, vendor, device) of each `lspci -Dnn` line - the sysfs facts the same machine shows."""
     import re
     out = []
     for line in text.strip().splitlines():
@@ -240,7 +240,7 @@ def test_windows_states_its_memory_through_cim_or_the_profile_is_refused(monkeyp
 
 def test_a_unified_profile_without_its_largest_allocation_is_refused_by_the_triton_loader(monkeypatch, tmp_path):
     """The PyTorch side's Intel profile carries no largest allocation (torch states none); the Triton loader, whose
-    engine's arena it bounds, refuses it by name — unless the Triton side completed it first (`hardware_facts.complete`,
+    engine's arena it bounds, refuses it by name - unless the Triton side completed it first (`hardware_facts.complete`,
     test_the_triton_side_completes_the_largest_allocation_the_pytorch_side_could_not_read)."""
     _machine(monkeypatch, tmp_path, lspci=METEOR_LAKE, level_zero=_ze(0x7D55, "Intel(R) Arc(TM) Graphics"))
     profile = _profile(monkeypatch)
@@ -329,7 +329,7 @@ def test_an_ice_lake_laptop_is_refused_naming_the_legacy_runtime(monkeypatch, tm
 
 
 def test_a_tiger_lake_laptop_with_its_level_zero_runtime_is_tried(monkeypatch, tmp_path):
-    """The owner, 2026-11-10 13:09: the chip is tried when its Level Zero driver is present — a device of the profile,
+    """The owner, 2026-11-10 13:09: the chip is tried when its Level Zero driver is present - a device of the profile,
     one memory pool with the host, never refused at detection."""
     _machine(monkeypatch, tmp_path, windows=[IRIS_XE_WINDOWS], level_zero=_ze(0x9A49, IRIS_XE_WINDOWS["Name"],
                                                                               ram_mb=16 * 1024))

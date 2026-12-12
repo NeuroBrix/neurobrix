@@ -4,7 +4,7 @@ call, is decoded ONCE more with the call forced by the grammar (tool_choice requ
 raw block is never the answer, streamed or not; a second turn is never asked again.
 
 What this test does if the code is wrong: the raw block comes back as the answer (no retry), the retry is not forced by
-the grammar, the stream leaks the block before the retry, or a turn that parsed (or a forced one) is decoded twice —
+the grammar, the stream leaks the block before the retry, or a turn that parsed (or a forced one) is decoded twice -
 red, naming it.
 """
 import json

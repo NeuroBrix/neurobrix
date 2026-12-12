@@ -1,4 +1,4 @@
-"""The graph as the PyTorch engine will actually run it — for anyone who must plan on it (the PyTorch branch's
+"""The graph as the PyTorch engine will actually run it - for anyone who must plan on it (the PyTorch branch's
 Prism and its layer streaming).
 
 Prism partitions the container graph, and a `layer_streaming` segment boundary must name an op the executor
@@ -16,11 +16,11 @@ plan is normalized by the Triton branch's own normalizer.
 Two OPT-IN load-time passes rewrite the execution order and are NOT mirrored here:
 `NBX_OPTIM_DEAD_CODE` and `NBX_OPTIM_FUSION_HORIZONTAL` (`GraphExecutor`). With either on, the
 graph the strategy cuts differs from the one planned and `layer_streaming` refuses at its
-fingerprint check — a refusal, not a wrong cut.
+fingerprint check - a refusal, not a wrong cut.
 
 That is a real limit and it is stated rather than hidden: a boundary removed by one of those
-would still go absent. The gate asserts the INVARIANT — every boundary present in the graph that
-will run — so if one of them ever takes a boundary, the gate says so instead of passing.
+would still go absent. The gate asserts the INVARIANT - every boundary present in the graph that
+will run - so if one of them ever takes a boundary, the gate says so instead of passing.
 """
 from __future__ import annotations
 from typing import Any, Dict, Optional
@@ -40,7 +40,7 @@ def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
     is skipped and a MoE model's boundaries will still move. `declared_moe` is the declaration
     a flow makes for a MoE LM packaged under another family (`GraphExecutor.set_moe_config`):
     None when there is none, else the `norm_topk_prob` the fused op carries. The runtime fuses
-    such an LM, so a plan for it must cut the fused graph too — and the pieces must be cut from
+    such an LM, so a plan for it must cut the fused graph too - and the pieces must be cut from
     it, whatever order the flow declares in (the vlm flows declare AFTER the pieces exist).
 
     The PyTorch modes (compiled, sequential) get a copy with the MoE and Gated Delta Rule fusions applied and nothing
@@ -52,8 +52,8 @@ def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
                            f"{mode!r} is normalized by the Triton branch's planner (chosen through neurobrix.branch_door)")
     out = graph_copy(graph)
 
-    # FIRST, and in every mode: the MoE fusion. It is not a branch rewrite — the doctrine is
-    # that it runs in all modes — and it is by far the largest: measured on
+    # FIRST, and in every mode: the MoE fusion. It is not a branch rewrite - the doctrine is
+    # that it runs in all modes - and it is by far the largest: measured on
     # DeepSeek-Coder-V2-Lite, 11 722 ops -> 2 678, folding the expert matmuls into 26
     # `custom::moe_fused` ops. `aten.mm::2648`, the boundary the executor could not find once
     # the swiglu fusion was accounted for, is among what it removes. The `Plan` dataclass has
@@ -71,11 +71,11 @@ def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
                 f"normalize_for_branch: the MoE fusion failed on this graph "
                 f"({type(exc).__name__}: {str(exc)[:160]}).\n"
                 f"  Planning on the un-fused graph would hand the executor boundaries it "
-                f"cannot find — a refusal rather than a silent fallback."
+                f"cannot find \u2014 a refusal rather than a silent fallback."
             ) from exc
 
     # Gated Delta Rule fusion runs in ALL modes (GraphExecutor.__init__),
-    # and is 100% pure over the graph — apply it here so Prism layer cuts
+    # and is 100% pure over the graph - apply it here so Prism layer cuts
     # and runtime execution see the exact same fused graph.
     from neurobrix.core.runtime.graph.gated_delta_rule_fusion import detect_and_fuse_gated_delta_rule
     detect_and_fuse_gated_delta_rule(out)

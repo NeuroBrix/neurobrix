@@ -8,7 +8,7 @@ every cell carries how it was obtained:
                   OUTSIDE this engine, and the line links the file and the
                   written verdict (R29, hardened by the owner 2026-09-16)
     measured      an artefact on this machine holds a number, and the line names
-                  which — including every AGREEMENT between two arms of this
+                  which - including every AGREEMENT between two arms of this
                   engine (bytes identical, PSNR, pixel dynamics): two arms
                   agreeing says they agree, never that either is right, because
                   one broken graph upstream breaks both the same way
@@ -17,9 +17,9 @@ every cell carries how it was obtained:
 
 The four sources, and none of them is prose:
 
-  meet.json        the 2026-09-11 catalogue pass — state, wall clock, shapes
+  meet.json        the 2026-09-11 catalogue pass - state, wall clock, shapes
                    swept at runtime, shapes the screen excluded, per model
-  CAMPAIGN_TABLE   the certified-directory campaign — eleven paired cells with
+  CAMPAIGN_TABLE   the certified-directory campaign - eleven paired cells with
                    their base, their sweep and their key counts
   the censuses     run live against the local graphs: symbol collisions at the
                    input, depth collisions, the temporal unroll
@@ -52,7 +52,7 @@ TABLE = (_atelier.root("campaigns") / "prepared/CAMPAIGN_TABLE.md")
 #: must be removed here by hand, with the reason in the commit.
 CAMPAIGNS = [
     # 2026-09-12 night: one model per card, four cards in parallel, other cards
-    # busy — the record of every cell says so (its flightrec note), and the
+    # busy - the record of every cell says so (its flightrec note), and the
     # numbers are comparable among themselves, not with a cell that had the rig.
     (_atelier.root("campaigns") / "2026_09_12_night_catalogue"),
 ]
@@ -67,27 +67,27 @@ PY_BIN = _atelier.interpreter(_TOOL)                        # the builder's inte
 #: local container, then by the census's own axis string; the note is appended
 #: to the cell, and a flagged axis with no note stays flagged. An adjudication
 #: transfers to another container only when the graphs are byte-identical
-#: (md5 of the component's graph.json) — said in the note, never assumed.
+#: (md5 of the component's graph.json) - said in the note, never assumed.
 ADJUDICATED_AXES = {
     "PixArt-Sigma-XL-1024": {
-        "vae `height`@128 (weight-extent)": "bound — spatial differential 2026-09-13 on PixArt-Sigma-XL-2-1024-MS, whose vae graph.json is byte-identical to this container's",
-        "vae `width`@128 (weight-extent)": "bound — same run, same identical graph",
+        "vae `height`@128 (weight-extent)": "bound \u2014 spatial differential 2026-09-13 on PixArt-Sigma-XL-2-1024-MS, whose vae graph.json is byte-identical to this container's",
+        "vae `width`@128 (weight-extent)": "bound \u2014 same run, same identical graph",
     },
     "PixArt-Sigma-XL-2-1024-MS": {
-        "vae `height`@128 (weight-extent)": "bound — spatial differential 2026-09-13 (14,22 vs 31,47: 0 dims followed the extent)",
-        "vae `width`@128 (weight-extent)": "bound — same run",
+        "vae `height`@128 (weight-extent)": "bound \u2014 spatial differential 2026-09-13 (14,22 vs 31,47: 0 dims followed the extent)",
+        "vae `width`@128 (weight-extent)": "bound \u2014 same run",
     },
     "PixArt-XL-2-1024-MS": {
-        "vae `height`@128 (weight-extent)": "bound — spatial differential 2026-09-13 (14,22 vs 31,47: 0 dims followed the extent)",
-        "vae `width`@128 (weight-extent)": "bound — same run",
+        "vae `height`@128 (weight-extent)": "bound \u2014 spatial differential 2026-09-13 (14,22 vs 31,47: 0 dims followed the extent)",
+        "vae `width`@128 (weight-extent)": "bound \u2014 same run",
     },
     "PixArt-XL-1024": {
         "vae `height`@128 (weight-extent)": "the current container builder binds this axis (differential 2026-09-13 on PixArt-XL-2-1024-MS); this container's graph (built 2026-08-26) is a different build and stays flagged until rebuilt",
         "vae `width`@128 (weight-extent)": "same",
     },
     "Flex.1-alpha": {
-        "text_encoder `seq_len`@77 (weight-extent)": "bound — differential 2026-09-12 (77 vs 71: 0 dims moved)",
-        "transformer `seq_len`@4096 (weight-extent)": "UNADJUDICATED — the differential's override has no seam on a "
+        "text_encoder `seq_len`@77 (weight-extent)": "bound \u2014 differential 2026-09-12 (77 vs 71: 0 dims moved)",
+        "transformer `seq_len`@4096 (weight-extent)": "UNADJUDICATED \u2014 the differential's override has no seam on a "
             "transformer built inside a pipeline: both arms recorded trace_value=4096 again on 2026-09-13 16:05 "
             "(instrument defect named in the census; 'fixed by the model' on 2026-09-12 read the same silence as a fact)",
     },
@@ -108,27 +108,27 @@ VITRINE = {
     "Qwen3-Coder-30B-A3B-Instruct": dict(
         artefact="qwen3_coder/answer.txt",
         instrument="the function it wrote was extracted and EXECUTED against eight cases it never saw",
-        answer="8 of 8 — overlapping, touching, contained, empty, single, unsorted, disjoint and degenerate inputs all return exactly what they must (execution.json); 3591 s for 160 tokens, the model streaming per token on one 32 GB card"),
+        answer="8 of 8 \u2014 overlapping, touching, contained, empty, single, unsorted, disjoint and degenerate inputs all return exactly what they must (execution.json); 3591 s for 160 tokens, the model streaming per token on one 32 GB card"),
     "Wan2.1-T2V-1.3B": dict(
         artefact="wan_t2v/sailboat.mp4",
         instrument="the frames assembled and watched as a sequence (contact_sheet.png), beside the per-frame facts",
-        answer="a wooden boat on a calm bay at sunrise, coherent and moving (frame-to-frame change 9.3, 12.9, 3.6, 4.1); two things named — the model drew a rowing boat where the request said sailboat, and five frames came back for eight asked (the VAE's temporal grid; the engine now says so)"),
+        answer="a wooden boat on a calm bay at sunrise, coherent and moving (frame-to-frame change 9.3, 12.9, 3.6, 4.1); two things named \u2014 the model drew a rowing boat where the request said sailboat, and five frames came back for eight asked (the VAE's temporal grid; the engine now says so)"),
     "Kokoro-82M": dict(
         artefact="kokoro_en/lighthouse.wav",
         instrument="faster-whisper 1.2.1 (a third-party ASR) reading the synthesised WAV back",
-        answer="word error rate 0.0 against the sentence asked for (14 words, 0 edits) IN ENGLISH — the container's only lexicon; the French voice on the same lexicon said other words (WER 1.42) and is now refused by name, D-KOKORO-G2P-ONE-LANGUAGE"),
+        answer="word error rate 0.0 against the sentence asked for (14 words, 0 edits) IN ENGLISH \u2014 the container's only lexicon; the French voice on the same lexicon said other words (WER 1.42) and is now refused by name, D-KOKORO-G2P-ONE-LANGUAGE"),
     "PixArt-XL-1024": dict(
         artefact="pixart_xl_1024/bench.png",
         instrument="looked at, beside the degeneracy facts",
-        answer="the request's own scene — a red wooden bench under a blossoming cherry tree, petals drifted on the path, park behind, afternoon light; not flat, not banded (image_facts.json)"),
+        answer="the request's own scene \u2014 a red wooden bench under a blossoming cherry tree, petals drifted on the path, park behind, afternoon light; not flat, not banded (image_facts.json)"),
     "PixArt-XL-2-1024-MS": dict(
         artefact="pixart/bench.png",
         instrument="looked at, beside the degeneracy facts",
-        answer="the request's own scene — a red wooden bench under a blossoming cherry tree, petals on the ground, afternoon light; std 75.28, 525 544 distinct colours, 0 uniform rows"),
+        answer="the request's own scene \u2014 a red wooden bench under a blossoming cherry tree, petals on the ground, afternoon light; std 75.28, 525 544 distinct colours, 0 uniform rows"),
     "Real-ESRGAN-x4": dict(
         artefact="real_esrgan/apple_x4.png",
         instrument="looked at, beside the degeneracy facts and the correlation with the input's bicubic upscale",
-        answer="the input's scene at 1792x1792, sharp: correlation 0.998, std 104.65, 199 358 distinct colours — not white, not flat"),
+        answer="the input's scene at 1792x1792, sharp: correlation 0.998, std 104.65, 199 358 distinct colours \u2014 not white, not flat"),
 }
 
 
@@ -145,7 +145,7 @@ def vitrine_cell(container: str) -> str:
         return ""
     root = v.get("dir", VITRINE_DIR)
     verdict = v.get("verdict", f"{v['artefact'].rsplit('/', 1)[0]}/VERDICT.md")
-    return (f"**proven** — [{v['artefact'].split('/')[-1]}]({root}/{v['artefact']}), "
+    return (f"**proven** \u2014 [{v['artefact'].split('/')[-1]}]({root}/{v['artefact']}), "
             f"judged by {v['instrument']}: {v['answer']} "
             f"([verdict]({root}/{verdict}))")
 
@@ -159,12 +159,12 @@ CROSS_CUTTING = [
     "`[s0, 3, s1//2, 2, s2//2, 2]`. `real-esrgan-x8` carries the identical loss at its first "
     "`upsample_nearest2d` and renders correctly anyway, because that operator records "
     "`scales_h`/`scales_w` BESIDE the frozen size and both engines recompute from the scale "
-    "(`sequential_dispatcher.py:356`, `compiled_ops.py:748`) — a run-time repair of a "
+    "(`sequential_dispatcher.py:356`, `compiled_ops.py:748`) \u2014 a run-time repair of a "
     "build-time loss, which is why the same defect is invisible in one and fatal in the "
     "other. Repair: a REBUILD at the collision-free upscaler stimulus (112x80), which the "
     "container builder has shipped since 2026-08-29 and the four other upscalers carry; the container builder "
     "gained nothing, its window-split branch was correct the whole time. Proven by artefact "
-    "at three sizes that are not the build-time size, two of them non-square — x2: 96x96 -> "
+    "at three sizes that are not the build-time size, two of them non-square \u2014 x2: 96x96 -> "
     "192x192, 160x112 -> 320x224, 208x144 -> 416x288, correlations 0.997/0.998/0.999 against "
     "the bicubic and looked at; x8 the same three at eight times. The weights were verified "
     "first, 702/702 and 704/704 tensors bit-identical to the snapshot the containers were "
@@ -175,22 +175,22 @@ CROSS_CUTTING = [
     "`nbx/campaigns/2026_09_16_symbol_chains/REPORT.md`.",
     "**The strategy change moves no byte** (budget-unified gate, 2026-09-13 15:35-16:03, "
     "after-arm rebuilt on the trunk at run time): five pinned pairs whose Prism strategy "
-    "changes between the arms — PixArt-XL-1024, PixArt-XL-2-1024-MS, PixArt-Sigma-XL-1024, "
-    "PixArt-Sigma-XL-2-1024-MS on a 16 GB card, Flex.1-alpha on a 32 GB card — rendered "
+    "changes between the arms \u2014 PixArt-XL-1024, PixArt-XL-2-1024-MS, PixArt-Sigma-XL-1024, "
+    "PixArt-Sigma-XL-2-1024-MS on a 16 GB card, Flex.1-alpha on a 32 GB card \u2014 rendered "
     "byte-identical images on both arms, three cold repetitions each, triton. The byte "
     "matrix over the whole catalogue ran 2026-09-14 09:11-15:12 (register 52's re-arm): "
     "30 cells identical, 0 adjudicated differences, 2 unadjudicated on the two models "
-    "whose own nondeterminism is on record — orpheus-3b-0.1-ft (its sampler draws off the "
+    "whose own nondeterminism is on record \u2014 orpheus-3b-0.1-ft (its sampler draws off the "
     "executor's RNG stream, D-ORPHEUS-SEED-NOT-PINNED) and CogVideoX-2b (differs run to "
     "run on both engines with no RNG op in its graph; cause not yet named, "
-    "D-COGVIDEOX-2B-NONDETERMINISTIC-PER-RUN) — and 16 cells unmeasurable on this pair "
+    "D-COGVIDEOX-2B-NONDETERMINISTIC-PER-RUN) \u2014 and 16 cells unmeasurable on this pair "
     "because its before tree (5ca23b1) cannot load today's containers. **Re-posed on "
     "2026-09-16** (before 46479ae, the loader fix; after the merged trunk 291c3b8; two 16 GB "
     "cards, triton, cold pairs): GLM-4.1V-9B-Thinking, Janus-Pro-7B and MiniCPM-o-4_5 "
     "IDENTICAL (833eb058f3ae, 9a30d277cf21, 35d48303f4e7; each faster on the trunk, 143→127 s, "
     "93→87 s, 59→49 s). Still unmeasurable, said by name: Qwen3-VL-30B-A3B-Thinking and "
     "Qwen3-Omni-30B-A3B-Instruct (both arms refuse at the deepstack zero-length bind until "
-    "their rebuild), Ming-Lite-Omni-1.5 triton (the before arm refuses at a freed arena — the "
+    "their rebuild), Ming-Lite-Omni-1.5 triton (the before arm refuses at a freed arena \u2014 the "
     "defect the trunk fixed today, so the pair has no before). Determinism per mode is a "
     "public claim: the two nondeterministic models are its named exceptions until their "
     "causes are. `nbx/campaigns/prepared/budget_unified_gate_20260913_1535/RUN.md`, "
@@ -207,19 +207,19 @@ CROSS_CUTTING = [
 
 OVERLAY = {
     "SANA-Video_2B_720p": dict(
-        now="met (catalogue pass) — paired cell CUT 2026-09-13 11:27, no certified cost",
+        now="met (catalogue pass) \u2014 paired cell CUT 2026-09-13 11:27, no certified cost",
         evidence="night bench card 3: arm A rc=0; arm B (sweeping, 25 video conv keys at 720p) "
                  "killed at the campaign's 5400 s run timeout on repetition 0 and cut by hand at "
-                 "53 min into repetition 1 — 19 keys swept in 45 min, a sweep this cell cannot "
+                 "53 min into repetition 1 \u2014 19 keys swept in 45 min, a sweep this cell cannot "
                  "finish under that clock; the cell was stopped so the night's queue (proofs, "
                  "Open-Sora, budget gate) could take the rig",
         note="A sweep of video conv keys at 720p costs minutes a key; the 90-minute run "
              "timeout that fits every other family cuts this one (and chatterbox's and "
              "openaudio's 674/693-key sweeps). Re-measuring needs a per-cell timeout sized "
-             "by keys — a decision, not tonight's.",
+             "by keys \u2014 a decision, not tonight's.",
         line="measured"),
     "Allegro-TI2V": dict(
-        now="RUNS — repaired and delivered",
+        now="RUNS \u2014 repaired and delivered",
         evidence="validation_outputs/allegro_image_sets_resolution_20260912/out.mp4 "
                  "(8 frames at 448x448, rc=0, inter-frame diff 23.3); hub replaced "
                  "15:13:48; docs/reference/catalogue-repairs.md entry 1",
@@ -227,14 +227,14 @@ OVERLAY = {
              "from the container when the backbone's latent is flattened or the flow "
              "is named something else, and the conditioning image did not set the "
              "resolution. Bounded above: renders to 80 frames, fails at its own "
-             "declared 88 asking 25.27 GiB in one allocation — decided 2026-09-13: "
+             "declared 88 asking 25.27 GiB in one allocation \u2014 decided 2026-09-13: "
              "PyTorch's native 3-D conv fallback buffer, taken because cuDNN 9.1 "
              "refuses a large non-batch-splittable convolution (needs >= 9.3); a "
              "workspace cap and the V8 flag change nothing. 88 is a declared limit "
              "on this stack until cuDNN >= 9.3 or a per-tile conv bound lands (DETTE D2).",
         line="measured"),
     "CogVideoX-5b-I2V": dict(
-        now="RUNS — corrected at the source, published, installed; run to completion (MEASURED: no artefact judged outside the engine, R29 hardened 2026-09-16)",
+        now="RUNS \u2014 corrected at the source, published, installed; run to completion (MEASURED: no artefact judged outside the engine, R29 hardened 2026-09-16)",
         evidence="hub record THUDM/CogVideoX-5b-I2V fileSize 23126413914, updatedAt "
                  "2026-09-12T22:09:39Z (replace through the internal entry point, "
                  "2498 s); installed manifest 22:10:26 UTC; the installed "
@@ -251,9 +251,9 @@ OVERLAY = {
              "0.02 GB. 389 -> 265 ops.",
         line="measured"),
     "Open-Sora-v2": dict(
-        now="GRAPH REBUILT, CONTAINER REBUILT, PUBLISHED, INSTALLED, ran to completion (triton, 9 frames, 2026-09-13 15:33) — MEASURED: no artefact judged outside the engine (R29 hardened 2026-09-16)",
+        now="GRAPH REBUILT, CONTAINER REBUILT, PUBLISHED, INSTALLED, ran to completion (triton, 9 frames, 2026-09-13 15:33) \u2014 MEASURED: no artefact judged outside the engine (R29 hardened 2026-09-16)",
         evidence="graph rebuild on the fifth attempt of 2026-09-13 (12:50, unpinned): transformer 5089 ops, "
-                 "vae 237 (June: 11 017 — an unrolled graph; the new graph is FLAT in T, 237 ops "
+                 "vae 237 (June: 11 017 \u2014 an unrolled graph; the new graph is FLAT in T, 237 ops "
                  "at T=9 and T=25, measured on card 0), text encoders 1594/490; container rebuild 682 s on the "
                  "export; regression gate 1.000x on three components, vae 0.959x opened with "
                  "--allow-shrink on a measurement (248 tensors identical, the graph shrank); "
@@ -266,12 +266,12 @@ OVERLAY = {
              "the weights. The June container's 11 017-op VAE was an unrolled graph; the new one is flat in T.",
         line="measured"),
     "mochi-1-preview": dict(
-        now="RENDERS on triton at 9 frames (1 step, 118 s) — the CUDA 700 was three int32 index wraps past 2^31 elements, a defect of EVERY kernel for ANY model whose tensor exceeds two billion elements (the next family to meet it will not be called Mochi), fixed for the class at the kernels; at its default 84 frames the VAE decoder OOMs where Prism planned 3.2 GB (estimator debt)",
+        now="RENDERS on triton at 9 frames (1 step, 118 s) \u2014 the CUDA 700 was three int32 index wraps past 2^31 elements, a defect of EVERY kernel for ANY model whose tensor exceeds two billion elements (the next family to meet it will not be called Mochi), fixed for the class at the kernels; at its default 84 frames the VAE decoder OOMs where Prism planned 3.2 GB (estimator debt)",
         evidence="two compute-sanitizer runs (7 200 s 09-13, 18 000 s 09-14) measured nothing; "
                  "--triton-sequential + CUDA_LAUNCH_BLOCKING=1 named aten.mm::1 of the VAE in 19 min "
-                 "(M=1 068 480 x N=2048: 2.19e9 output elements, stride_cm * offs_cm wrapped in int32 — "
+                 "(M=1 068 480 x N=2048: 2.19e9 output elements, stride_cm * offs_cm wrapped in int32 \u2014 "
                  "triton-lang/triton#832); then aten.add::14, then aten.native_group_norm::26, the same "
-                 "wrap in the flat and tile forms — every GEMM offset, every flat offset and every program "
+                 "wrap in the flat and tile forms \u2014 every GEMM offset, every flat offset and every program "
                  "id now 64-bit (90fefd4, 7ee3d7c, aa60c5c; register 58; beyond-2^31 tests red then green; "
                  "four models byte-identical, timings within 3 %). With the wraps gone the op-by-op run "
                  "reaches the decoder and OOMs at aten.silu::26: 8.75 GB asked, 25.97 GB live, 5.6 GB free "
@@ -286,22 +286,22 @@ OVERLAY = {
              "estimate carrying the runtime frame count.",
         line="measured"),
     "Wan2.2-I2V-A14B": dict(
-        now="RUNS — compiled ran to completion at the default guidance (MEASURED, R29 hardened 2026-09-16); triton renders at cfg 1.0, does not fit one 32 GB card at batched CFG (Prism finding) — and a second line",
+        now="RUNS \u2014 compiled ran to completion at the default guidance (MEASURED, R29 hardened 2026-09-16); triton renders at cfg 1.0, does not fit one 32 GB card at batched CFG (Prism finding) \u2014 and a second line",
         evidence="rebuild 22:11-22:22 (676 s, 118.07 GB); regression gate 1.000x on all "
                  "five components; upload through the internal entry point 22:22:46 -> "
                  "rc=0 after 5144 s (126.77 GB, ~24.6 MB/s mean, zero SlowDownWrite), hub "
                  "updatedAt 23:48:30Z; install 23:48:30 -> rc=0 after 312 s, five "
                  "components in the cache; the proof needs the whole rig and runs after "
-                 "proof 2026-09-13: compiled 9 frames 448x448, diff 3.91, PASSED; triton at cfg 1.0 renders (diff 1.01, byte-identical on both engines); at default CFG triton reaches 31 327 MB on the one 32 GB card Prism chose and OOMs at the first attention (1.77 GB scores), Prism refusing component_placement and weight_sharding on a 96 GB rig — DETTE D-PRISM-WAN22-TRITON-ONE-CARD; VAE encoder UNROLLED, MEASURED 2026-09-13 04:44 on "
+                 "proof 2026-09-13: compiled 9 frames 448x448, diff 3.91, PASSED; triton at cfg 1.0 renders (diff 1.01, byte-identical on both engines); at default CFG triton reaches 31 327 MB on the one 32 GB card Prism chose and OOMs at the first attention (1.77 GB scores), Prism refusing component_placement and weight_sharding on a 96 GB rig \u2014 DETTE D-PRISM-WAN22-TRITON-ONE-CARD; VAE encoder UNROLLED, MEASURED 2026-09-13 04:44 on "
                  "card 0: 1237 ops at T=9, 3305 at T=25 -> 517 ops per chunk (second line)",
         note="TWO lines, not one. The rebuild resolves its output size. Its VAE "
              "ENCODER stays unrolled over the temporal axis, which no rebuild "
-             "changes — DETTE D-TEMPORAL-UNROLL. Delivering the first without "
+             "changes \u2014 DETTE D-TEMPORAL-UNROLL. Delivering the first without "
              "saying the second would be delivering a fix for the error we found "
              "and hiding the one underneath.",
         line="measured (topology) / inferred (unroll)"),
     "Wan2.1-VACE-1.3B": dict(
-        now="NAMED DEBT — not corrected, and no stimulus corrects it",
+        now="NAMED DEBT \u2014 not corrected, and no stimulus corrects it",
         evidence="validation_outputs/wan_class_e_20260912/VERDICT.md; "
                  "docs/reference/temporal-unroll-census.md",
         note="Its VAE encoder unrolls its temporal chunk loop: 517 ops per chunk, "
@@ -315,7 +315,7 @@ OVERLAY = {
                  "identically: {2:1, 3:9, 6:12, 8:22, 12:1, 21:22}",
         note="No local snapshot, so no second build-time point and no fitted slope. The "
              "claim rests on six module groups agreeing exactly on two numbers each, "
-             "while the groups ABOVE the loop differ — different VAE sizes carrying "
+             "while the groups ABOVE the loop differ \u2014 different VAE sizes carrying "
              "the same loop. One snapshot and two 15-second builds convert it.",
         line="inferred"),
 }
@@ -361,7 +361,7 @@ def campaign_cells() -> dict:
 # one memory class serves the other (owner 2026-12-05, reversing register 56)
 # unless the key is in that class's size-refusal register; "served" is still a
 # per-card-class answer on this rack (16 GB cards 0 and 1, 32 GB cards 2 and 3). The model's census is
-# the MEET pass's own log — it ran with the directory OFF, so every shape the
+# the MEET pass's own log - it ran with the directory OFF, so every shape the
 # run met is a `no certified setting for` line.
 # ---------------------------------------------------------------------------
 _CENSUS_LINE = re.compile(r"no certified setting for (\S+) (\S+) \((.*?)\) on ")
@@ -370,7 +370,7 @@ _CENSUS_LINE = re.compile(r"no certified setting for (\S+) (\S+) \((.*?)\) on ")
 def _key_from_description(text: str):
     """`M=1024 N=3840 K=1280 IEEE_PRECISION=True PROMOTE_B=True fp32,fp16,fp16,fp32`
     → (1024, 3840, 1280, True, True, 'fp32', 'fp16', 'fp16', 'fp32'): the inverse
-    of `autotune_certified.describe_key` — named fields in order, then the
+    of `autotune_certified.describe_key` - named fields in order, then the
     dtype list."""
     key = []
     for tok in text.split():
@@ -390,7 +390,7 @@ def memory_class_coverage(container: str):
     if not log.exists():
         return None
     sys.path.insert(0, str(REPO / "src"))
-    import neurobrix.triton  # noqa: F401 — its start-up installs nbxtensor's host services
+    import neurobrix.triton  # noqa: F401 - its start-up installs nbxtensor's host services
     from nbxtensor.ops import autotune_certified as C
     from nbxtensor.ops.autotune_settings import directory
     root = directory() / "nvidia" / "volta"
@@ -433,7 +433,7 @@ def memory_class_coverage(container: str):
 
 
 def apple_directory_summary() -> dict:
-    """What the certified directory holds for Apple silicon — read from the
+    """What the certified directory holds for Apple silicon - read from the
     live tree (`config/autotune/apple/<profile>/`), the Mac branch's own
     proofs. No model run is measured on this rack for it: there is no Apple
     device here, and the Volta census's shape keys are not the keys a Mac
@@ -485,7 +485,7 @@ def coverage_cell(cov) -> str:
 
 
 # ---------------------------------------------------------------------------
-# the debts named beside the line they hold — the A rows of
+# the debts named beside the line they hold - the A rows of
 # the internal debts triage, not published (a debt that blocks a catalogue line), keyed by
 # container. A line with none says "none named"; a debt named here and not in
 # DETTE.md is a defect of this table.
@@ -600,7 +600,7 @@ CENSUS_CACHE = _atelier.root("campaigns") / "catalogue_state_census.json"
 
 
 def blind_axes(from_cache: bool = False) -> dict:
-    """{container: [reasons]} — where a defect would be invisible, per model.
+    """{container: [reasons]} - where a defect would be invisible, per model.
 
     The census reads 182 graphs off the NFS export. When the export is carrying
     one heavy stream (an upload, a build) that read is a second one, and the
@@ -648,7 +648,7 @@ def main() -> int:
     # every line below is joined under today's name (container_renames).
     blind = by_current_name(blind_axes(from_cache=args.from_cache))
 
-    print("# The catalogue, one line per model — 2026-09-12\n")
+    print("# The catalogue, one line per model \u2014 2026-09-12\n")
     print("**47 entries on the registry.** Every cell is read from an artefact on this")
     print("machine, and every cell says how it was obtained. A cell that says *not")
     print("measured* is not an omission: a blank and a zero read the same, and only one")
@@ -659,7 +659,7 @@ def main() -> int:
              "the rule is one at a time)" if args.from_cache else "") + ".\n")
     print("The run column is the catalogue pass of **2026-09-11** at engine `4c119b5`")
     print("unless a later line overrides it, in which case the override names the")
-    print("artefact that proves it. The pass's own record is never edited — it stays")
+    print("artefact that proves it. The pass's own record is never edited \u2014 it stays")
     print("what it was on the day it ran.\n")
 
     states = {}
@@ -693,15 +693,15 @@ def main() -> int:
             clock = f"{wall:.0f} s" if isinstance(wall, (int, float)) else "no clock"
             run = {"met": f"met in {clock}",
                    "failed": (f"FAILED rc={r.get('rc', '?')}"
-                              + (f" — killed at {clock}"
+                              + (f" \u2014 killed at {clock}"
                                  if r.get("rc") == -9 else f" in {clock}")),
-                   "not runnable": "not runnable — catalogue decision"}.get(
+                   "not runnable": "not runnable \u2014 catalogue decision"}.get(
                        r.get("state", "?"), r.get("state", "?"))
             line = "measured" if wall is not None else "not measured"
         if not cell:
             cost = "not measured"
         elif cell.get("failed"):
-            cost = f"paired cell {cell['failed']} — no cost"
+            cost = f"paired cell {cell['failed']} \u2014 no cost"
         else:
             base = f", base {cell['base_s']:.0f} s" if cell.get("base_s") else ""
             cost = (f"{cell['cost_s']:.0f} s, {cell['ratio']}x, {cell['certified']}/"
@@ -712,7 +712,7 @@ def main() -> int:
             if cell.get("contradictions"):
                 cost += (f"; {cell['contradictions']} certified choice(s) contradicted by the "
                          f"runtime sweep ({cell.get('near_ties', 0)} near-ties within the timer's "
-                         f"noise) — a finding, keys in the campaign record")
+                         f"noise) \u2014 a finding, keys in the campaign record")
         axes = blind.get(container, [])
         notes = ADJUDICATED_AXES.get(container, {})
         shown = [a + (f" → {notes[a]}" if a in notes else "") for a in axes[:2]]
@@ -741,47 +741,47 @@ def main() -> int:
 
     print("\n## The lines that carry a later verdict\n")
     for slug, ov in sorted(OVERLAY.items()):
-        print(f"### `{slug}` — {ov['now']}\n")
+        print(f"### `{slug}` \u2014 {ov['now']}\n")
         print(f"{ov['note']}\n")
         print(f"*Evidence:* {ov['evidence']}  ·  *line:* {ov['line']}\n")
 
     print("## How to read the columns\n")
-    print("**line** — the last column is the verdict on the line itself, and since")
+    print("**line** \u2014 the last column is the verdict on the line itself, and since")
     print("2026-09-16 it distinguishes two things that were being written as one.")
-    print("*proven* means an ARTEFACT of a real request — not a build stimulus — was")
+    print("*proven* means an ARTEFACT of a real request \u2014 not a build stimulus \u2014 was")
     print("judged by an instrument OUTSIDE this engine, and the cell links the file and")
     print("the written verdict: a transcription against a text known in advance and a")
     print("third-party ASR, a synthesised voice read back by that ASR, code that was")
     print("executed, an image or a sequence of frames looked at. *measured* is")
     print("everything else that rests on an artefact of this machine: a wall clock, a")
-    print("shape count, a PSNR — and every AGREEMENT between two arms of this engine.")
+    print("shape count, a PSNR \u2014 and every AGREEMENT between two arms of this engine.")
     print("Bytes identical between the Triton and the PyTorch path say the two paths")
     print("agree; a graph broken upstream breaks both the same way and the matrix still")
     print("reads *identical*. Lines that said \"proven by run\" before that date and rest")
     print("on a run or an agreement were demoted here to *measured* and keep their")
     print("evidence; each returns to *proven* when its artefact is produced and judged")
     print("(`nbx/campaigns/2026_09_16_vitrine`).\n")
-    print("**debts named** — the entries of `DETTE.md` that hold this line (the A rows of")
+    print("**debts named** \u2014 the entries of `DETTE.md` that hold this line (the A rows of")
     print("internal debts triage), so a reader of the line sees what it waits on")
     print("without opening the debt file. A line that runs and measures may still name one:")
     print("a debt that bounds it (frames, a card class) rather than blocks it.\n")
-    print("**certified for this card's memory** — of the shapes this model's catalogue")
+    print("**certified for this card's memory** \u2014 of the shapes this model's catalogue")
     print("run met (its own log, directory off), how many the directory certifies for a")
     print("16 GB card and how many for a 32 GB card, read on the day this document was")
     print("rendered. One profile is one die: since 2026-12-05 a proof made on one memory")
     print("class serves the other, except for a key in that class's size-refusal register")
     print("(too large for it), and a shape proven on the rig with the card unknown serves")
     print("no card until re-proven. The two numbers are what a")
-    print("request on each SKU of this rack is served without a sweep — not what the")
+    print("request on each SKU of this rack is served without a sweep \u2014 not what the")
     print("directory holds. *Proven under* names the code generator (the Triton version)")
     print("each served proof was made with, so a rank reads with its date: a setting stays")
-    print("correct under any generator — the fp64 oracle proved the SOURCE, not the")
-    print("compiler — and what a Triton upgrade may age is its rank as the fastest, by a few")
+    print("correct under any generator \u2014 the fp64 oracle proved the SOURCE, not the")
+    print("compiler \u2014 and what a Triton upgrade may age is its rank as the fastest, by a few")
     print("percent. A re-proof under a new generator is an optimisation pass on this rack,")
     print("incremental, checkpointed, invisible to a request; the old proofs serve meanwhile")
     print("(owner, 2026-09-16).\n")
     apple = apple_directory_summary()
-    print("**Apple M4 Pro** — every cell says *not measured here*, and that is the")
+    print("**Apple M4 Pro** \u2014 every cell says *not measured here*, and that is the")
     print("whole truth of this rack: it has no Apple device, and a Mac's shape keys are")
     print("not this rack's (the dtype policy differs), so nothing is inferred from the")
     print("Volta census either. What the trunk carries for Apple since the Mac branch")
@@ -795,22 +795,22 @@ def main() -> int:
             print("that carries the card, by its own matrix runner (`tools/apple_matrix*.py`), and")
             print("lands here as a row when it does.\n")
     else:
-        print("nothing — the live tree carries no `config/autotune/apple/` directory.\n")
-    print("**swept** — shape keys this model had to sweep AT RUNTIME because the")
+        print("nothing \u2014 the live tree carries no `config/autotune/apple/` directory.\n")
+    print("**swept** \u2014 shape keys this model had to sweep AT RUNTIME because the")
     print("certified directory did not hold them. On a row that MET, `0` is the")
     print("per-model measure of certified coverage: it was served entirely from the")
     print("directory. `n/m` is a model that was never run.\n")
     print("**† marks a row whose run did not complete**, and it changes what the two")
     print("columns mean there. They count what the run REACHED, and a run that died")
-    print("in five seconds reached nothing — so a `0†` is not coverage, it is the")
+    print("in five seconds reached nothing \u2014 so a `0†` is not coverage, it is the")
     print("shape of the failure. Reading it as coverage would credit the directory")
     print("for work no one asked it to do.\n")
-    print("**screened** — candidate configurations the correctness screen excluded")
+    print("**screened** \u2014 candidate configurations the correctness screen excluded")
     print("before timing. Zero across the whole catalogue, on 998 keys.\n")
-    print("**certified cost** — from the paired certified-directory campaigns: the")
+    print("**certified cost** \u2014 from the paired certified-directory campaigns: the")
     print("hand-kept table of 2026-09-11, then every campaign listed in `CAMPAIGNS`")
     print("read straight from its cells through the table's own arithmetic. A night")
-    print("cell also carries its base time (arm A median) and its byte gate — `same`,")
+    print("cell also carries its base time (arm A median) and its byte gate \u2014 `same`,")
     print("`N dB`, `DIFFER`, `nondet both` or `did not run`; a cell whose arm failed")
     print("or whose lever did not move says so and carries no cost. The 2026-09-12")
     print("night ran one model per card with the other cards busy: its numbers are")
@@ -838,11 +838,11 @@ def main() -> int:
         print(f"The 2026-09-11 table quoted 3–12 s a shape on GEMM-class keys. Tonight the")
         print(f"spread runs from {low['sweep']/low['keys']:.0f} s a shape (`{low['model']}`) to")
         print(f"{top['sweep']/top['keys']:.0f} s (`{top['model']}`, conv2d shapes at 448² screened")
-        print(f"against the fp64 oracle) — so a {top['a_med']:.0f} s run of the latter pays")
+        print(f"against the fp64 oracle) \u2014 so a {top['a_med']:.0f} s run of the latter pays")
         print(f"{top['sweep']:.0f} s of sweep. The per-shape cost is a property of the kernel")
         print("class and the shape, not a constant; the law (shapes met per second of")
         print("served run) holds with that coefficient per cell, not a single one.\n")
-    print("**where a defect would be invisible** — axes built at a value where two")
+    print("**where a defect would be invisible** \u2014 axes built at a value where two")
     print("distinct rules give the same number, so the check at the build-time point cannot tell")
     print("them apart. This is NOT a defect list. An axis here needs its rule asserted")
     print("structurally or a rebuild outside the collision; a test at the flagged")
@@ -863,7 +863,7 @@ def main() -> int:
     print("* **Whether the flagged axes are wrong.** They are places a defect could")
     print("  not be seen. Converting one into a verdict costs a second build at a")
     print("  value outside the collision, and the instrument that does it refuses when")
-    print("  the stimulus does not actually move — a tree compared with itself agrees")
+    print("  the stimulus does not actually move \u2014 a tree compared with itself agrees")
     print("  with itself.")
     print("* **Anything about hardware other than this rack**: four V100s, two of 16 GB")
     print("  and two of 32, at 1290/877 MHz.\n")

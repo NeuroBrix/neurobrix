@@ -70,7 +70,7 @@ def test_the_refusal_names_the_environment(tmp_path, monkeypatch):
 
 
 def test_the_engine_refuses_the_selected_backend_rather_than_warns(monkeypatch):
-    """The predicate is not a guard until the engine raises on it — on the backend the library SELECTED, whose module
+    """The predicate is not a guard until the engine raises on it - on the backend the library SELECTED, whose module
     the library names (`metal_backend.backend_module`); the library itself asks nothing (API.md section 11)."""
     from nbxtensor.backend import metal_backend as mb
     from neurobrix.core import paths

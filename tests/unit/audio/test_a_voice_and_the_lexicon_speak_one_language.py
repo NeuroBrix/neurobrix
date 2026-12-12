@@ -3,13 +3,13 @@ lexicon does not is refused by name, before a phoneme is produced.
 
 Measured 2026-09-16 (vitrine, Kokoro-82M): the French voice `ff_siwis` with the
 American-English lexicon synthesised 4.97 s of fluent French-sounding speech in
-which faster-whisper heard none of the sentence asked for — word error rate
+which faster-whisper heard none of the sentence asked for - word error rate
 1.42. No instrument inside the engine could see it: level, duration and silence
 were all normal, and a byte gate between the two arms would have read
 IDENTICAL, both arms saying the same wrong words.
 
 Injection: `refusal_for_language` returning None for every pair → the first test
-read no refusal — RED."""
+read no refusal - RED."""
 import pytest
 
 from neurobrix.core.module.audio.g2p import (VOICE_LANGUAGE, language_of,
@@ -46,7 +46,7 @@ def test_an_absent_voice_gates_nothing_and_an_unknown_letter_still_refuses():
 def test_both_engines_ask_the_gate_before_phonemising(monkeypatch):
     """R30: the gate exists on the compiled path AND on the Triton mirror. It
     was written on the compiled path alone, and the vitrine's Triton run walked
-    past it (2026-09-16 17:47, `[Phonemizer·np]`) — a gate in one mode is no
+    past it (2026-09-16 17:47, `[Phonemizer·np]`) - a gate in one mode is no
     gate. Both engines now phonemise through ONE function, `phoneme_ids`, and
     that function refuses before it phonemises: the sources are read for the
     one call, the function is run with a g2p that fails if reached."""
@@ -74,7 +74,7 @@ def test_the_ids_are_framed_and_keep_only_known_phonemes(monkeypatch):
 
 def test_the_plan_binds_a_phonemizer_request_at_its_phoneme_count(monkeypatch, tmp_path):
     """The one InputConfig a run plans with (`run.request_input_config`) carries the
-    phonemizer request's length — len(phoneme_ids) — so every `seq_len` symbol of the text
+    phonemizer request's length - len(phoneme_ids) - so every `seq_len` symbol of the text
     components binds to the length the flow will run, not the build's. Measured 2026-09-28:
     Kokoro planned 23 phonemes and ran 94, and the derived census, binding from this same
     config, derived the build's keys. Injection: the seq_len line removed -> None, RED."""

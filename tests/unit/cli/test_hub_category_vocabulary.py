@@ -10,7 +10,7 @@ The CLI carried a *copy* of the taxonomy in an argparse `choices=` list. The
 copy drifted: it still offered `AUDIO` and `SPEECH`, which the registry had
 retired and answers with a 400, and it had no value at all for `TTS`, `STT`
 or `AUDIO_LLM`. **11 of the 45 published models could not be reached by
-category** — the three audio modalities, which is exactly the support users
+category** - the three audio modalities, which is exactly the support users
 were concluding did not exist.
 
 A hardcoded copy of someone else's vocabulary drifts by construction, so the
@@ -18,7 +18,7 @@ fix is not to correct the list: it is to stop keeping one. The value is
 validated by the registry, which publishes its vocabulary on every
 rejection.
 
-These pins hold both halves — the CLI accepts anything the registry serves,
+These pins hold both halves - the CLI accepts anything the registry serves,
 and a rejection is reported as a rejection rather than as a network failure.
 """
 
@@ -93,7 +93,7 @@ def test_the_three_audio_categories_specifically(category):
 
 def test_lowercase_is_still_accepted():
     """The old list carried lowercase variants; dropping it must not remove
-    that convenience — the command upper-cases before the request."""
+    that convenience - the command upper-cases before the request."""
     parser = _parser()
     assert parser.parse_args(["hub", "-c", "tts"]).category == "tts"
 
@@ -142,7 +142,7 @@ def test_a_real_transport_failure_still_says_the_hub_did_not_answer(monkeypatch,
     from neurobrix.cli.commands import registry as reg
 
     # The registry speaks through `requests` (b58ab485: one HTTP client, TLS no
-    # longer reported as connectivity); a urlopen patch no longer intercepts it —
+    # longer reported as connectivity); a urlopen patch no longer intercepts it -
     # measured on the merged tree 2026-09-20: the LAN registry answered and this
     # cell read DID NOT RAISE. The transport failure is raised at that seam.
     import requests as _requests
@@ -172,7 +172,7 @@ def test_the_recorded_vocabulary_still_matches_the_live_registry():
     """Catches the registry adding or retiring a category.
 
     Skipped without network; when it runs and fails, the fix is to update
-    REGISTRY_CATEGORIES here — the CLI itself needs no change, which is the
+    REGISTRY_CATEGORIES here - the CLI itself needs no change, which is the
     whole point of the design."""
     try:
         request = urllib.request.Request(

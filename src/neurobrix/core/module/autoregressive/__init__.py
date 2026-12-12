@@ -1,5 +1,5 @@
 # core/module/autoregressive/__init__.py
-"""Autoregressive Generation Module — shared config (`SamplerConfig`).
+"""Autoregressive Generation Module - shared config (`SamplerConfig`).
 
 PyTorch implementations live in `neurobrix.pytorch.core.module.autoregressive`.
 """

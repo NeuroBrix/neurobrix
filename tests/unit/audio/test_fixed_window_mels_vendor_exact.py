@@ -56,7 +56,7 @@ def test_fixed_window_mels_matches_the_vendor_extractor(tmp_path):
     # (3) Numerics vs the vendor extractor: the engine's whisper log-mel
     # core deviates from transformers' STFT by ≤ 0.02 on ~1 % of the
     # frames on the CLASSIC single-window path too (measured 2026-09-03;
-    # the STT gates are word-level) — the long-form windows inherit
+    # the STT gates are word-level) - the long-form windows inherit
     # exactly that baseline, no more.
     classic = fe(audio[: cfg["chunk_length"] * sr], sampling_rate=sr, return_tensors="np")["input_features"][0]
     from neurobrix.core.module.audio.mel_dsp import _whisper_mel

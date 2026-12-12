@@ -2,7 +2,7 @@
 token axis, and answers what it answers whole.
 
 The case: SANA-Video_2B_720p's transformer on the 16 GB V100 profile, triton and
-triton-sequential, at the 4 096 / 6 144 / 8 192 rungs — refused after the guidance split ("activations
+triton-sequential, at the 4 096 / 6 144 / 8 192 rungs - refused after the guidance split ("activations
 alone peak at ... This needs a smaller batch or context"), its linear-attention blocks holding the
 whole video's tokens at once. Prism now plans such a stretch in PASSES along the axis
 (pytorch/prism/chunked_region.py `plan_region`): a contraction over the axis (the linear attention's
@@ -20,10 +20,10 @@ contraction over the tokens, its product with Q, a residual):
     recording the stretch, its slice, its passes and a peak under the budget;
   * a stretch the plan names that is not one of the plan's pieces is refused by name.
 
-Injections (seen red, then restored green — STATE.md of the op_tiler campaign):
+Injections (seen red, then restored green - STATE.md of the op_tiler campaign):
   A. `ChunkedPiece.run` keeps the last slice's contraction instead of the sum -> the value test red.
   B. `plan_region` does not lift a contraction's readers to a later pass -> the value test red
-     (the product reads a partial K^T V) — and the pass count no longer matches the plan.
+     (the product reads a partial K^T V) - and the pass count no longer matches the plan.
 """
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ def _op(uid, typ, args):
 
 def _graph():
     """h = x*wp (the piece before) | q = h*wq; kv = q^T @ h (over the tokens); y = q @ kv;
-    z = y + h; out = z*wo — a linear-attention block fed by a seam."""
+    z = y + h; out = z*wo - a linear-attention block fed by a seam."""
     bsd, bds, bdd = [B, T_BUILD, D], [B, D, T_BUILD], [B, D, D]
     sbsd, sbds, sbdd = [S0, S1, D], [S0, D, S1], [S0, D, D]
     tensors = {X: _t(X, bsd, sbsd, is_input=True, input_name="hidden_states")}
@@ -280,7 +280,7 @@ def test_a_contraction_s_slices_are_summed_in_the_engine_s_accumulator(mode, mon
     """K^T V computes in bf16 on the pass, as on a card. Its first partial comes at bf16, narrower than the
     accumulator the pass executor's DtypeEngine names (`accumulation_dtype`: float32 for a half partial),
     so its producer is pinned at that width (`GraphExecutor.pin_fp32_ops`) and the pass runs again: every
-    partial summed is unrounded float32, and the sum is stored once in the op's own bf16 — as the whole
+    partial summed is unrounded float32, and the sum is stored once in the op's own bf16 - as the whole
     op, accumulating inside and rounding once. A partial rounded at bf16 before the sum rounds once per
     slice: one value of 200 off by 0.096 (one bf16 step at that magnitude) against the whole run.
 
@@ -369,7 +369,7 @@ def test_the_triton_stitch_sums_at_the_accumulator_and_stores_the_op_s_own_dtype
     accumulator's width the TritonDtypeEngine names (`accumulation_dtype`, which reads the triton.language
     dtype a Tensor hands), the sum is stored once in the dtype the engine gave the op unpinned, and
     the piece answers what the whole stretch answers. (On V100 fp16 this graph's K^T V comes fp32
-    already — the matmul store rule — so no pin is needed; the pin itself is held below.)
+    already - the matmul store rule - so no pin is needed; the pin itself is held below.)
 
     Injection (seen red, then restored green, 2026-10-21): `accumulation_dtype` on `DType(dtype)`
     as on main -> "triton.language.float32 is not a valid DType" at the first partial, both modes."""
@@ -408,7 +408,7 @@ def test_the_triton_stitch_sums_at_the_accumulator_and_stores_the_op_s_own_dtype
 @pytest.mark.parametrize("mode", ["sequential", "compiled", "triton", "triton_sequential"])
 def test_a_pinned_op_computes_and_keeps_fp32_from_the_next_run(mode, monkeypatch, request):
     """`GraphExecutor.pin_fp32_ops` in every mode: the op's output, half before, is fp32 from the next
-    run on — compiled and triton rebuild their sequence with the pin, triton-sequential and
+    run on - compiled and triton rebuild their sequence with the pin, triton-sequential and
     sequential resolve it through the contract (`precision_contract`) at the run.
 
     Injection (seen red, then restored green, 2026-10-21): `precision_contract` returns the resolved

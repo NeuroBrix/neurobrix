@@ -1,12 +1,12 @@
 #!/bin/bash
 # Ming double-unlock + Wan warm-fix campaign (drift discipline).
 # Ming row (machine config): OFF / replay / replay+cache(0.15, 0.25)
-#   — the device-scalar path made the denoiser bucket replay-eligible;
+#   - the device-scalar path made the denoiser bucket replay-eligible;
 #   the image_gen leg now carries the F1 cache brick.
-# Wan row (pinned gpu2): same four arms — P-WARM-TRITON-VIDEO fixed
+# Wan row (pinned gpu2): same four arms - P-WARM-TRITON-VIDEO fixed
 #   (lazy_sequential CPU-staged input placement), triton column un-FAILs.
 # Wan fairness arm: diffusers FirstBlockCache ON at their default
-#   threshold 0.05 (their best weapon, documented in pins — clause 6).
+#   threshold 0.05 (their best weapon, documented in pins - clause 6).
 # All arms N=5 warm-daemon requests; artifacts in the R29 media tree.
 set -uo pipefail
 cd "${NBX_CHECKOUT:?the checkout this campaign runs from}"

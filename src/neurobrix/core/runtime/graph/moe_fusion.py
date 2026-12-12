@@ -1,5 +1,5 @@
 """
-MoE Fusion Pass — DAG Rewrite for Mixture-of-Experts Models
+MoE Fusion Pass - DAG Rewrite for Mixture-of-Experts Models
 
 Detects MoE routing subgraphs (topk → sort → bincount → per-expert FFN → scatter_reduce)
 and replaces them with a single fused moe_dispatch op that executes dynamically at runtime.
@@ -24,7 +24,7 @@ import os
 import logging
 _log = logging.getLogger(__name__)
 
-# The expert weights' key tokens, AS THE PARSER NAMES THEM — the neurotaxe has one reader.
+# The expert weights' key tokens, AS THE PARSER NAMES THEM - the neurotaxe has one reader.
 # Spelled here once, a renamed canonical token (the SwiGLU gate's `gate` -> `ffn_gate`,
 # 2026-09-26) would leave this reader matching nothing and the fusion silently off.
 # GIVEN BY THE CALLER, from its own branch's NeuroTax engine (`neurotax.moe_tokens()`): this file imports nothing of
@@ -80,7 +80,7 @@ def _fuse_plain_router_layer(
         # Stacked expert parameters (two [E, ., .] slabs, no per-expert
         # tensors): softmax after topk with a sorted dispatch, or softmax
         # before topk with the dense all-experts combine. Structurally
-        # disjoint from the walk above, so it gets its own matcher — and
+        # disjoint from the walk above, so it gets its own matcher - and
         # its refusals carry their reason.
         result = _fuse_one_stacked_layer(
             dag, ops, execution_order, tensors,
@@ -91,7 +91,7 @@ def _fuse_plain_router_layer(
             if refusals is not None:
                 refusals[topk_uid] = result.reason
             if os.environ.get("NBX_DEBUG") or os.environ.get("NBX_MOE_FUSION_LOG"):
-                _log.debug(f"[MoE Fusion] {topk_uid}: not fused — {result.reason}")
+                _log.debug(f"[MoE Fusion] {topk_uid}: not fused \u2014 {result.reason}")
             result = None
     return result, swept_whole
 
@@ -104,7 +104,7 @@ def detect_and_fuse_moe(dag: Dict[str, Any], family: str, norm_topk_prob: bool =
 
     Guards:
         - family "llm" (the historical fast path) OR an EXPLICIT MoE
-          declaration (`declared=True` — the flow read num_experts > 1
+          declaration (`declared=True` - the flow read num_experts > 1
           from lm_config, registry-driven). MoE LMs are packaged under
           other families too (Qwen3-Omni thinker → multimodal); a family
           branch alone on this universal primitive silently skipped them
@@ -119,7 +119,7 @@ def detect_and_fuse_moe(dag: Dict[str, Any], family: str, norm_topk_prob: bool =
         norm_topk_prob: Whether to normalize routing weights after topk selection.
             DeepSeek: False (raw softmax scores). Qwen3/Mixtral: True (default).
         declared: The caller declared this component a MoE LM (lm_config
-            num_experts > 1) — admits non-llm families to the pass.
+            num_experts > 1) - admits non-llm families to the pass.
         refusals: When given, receives {topk op_uid: reason} for every router
             the stacked-expert matcher declined (the per-expert matcher's
             refusals are silent by design: most of them are "no per-expert
@@ -143,7 +143,7 @@ def detect_and_fuse_moe(dag: Dict[str, Any], family: str, norm_topk_prob: bool =
     moe_topk_uids = _wide_topks(ops, execution_order)
 
     if not moe_topk_uids:
-        return dag  # Not MoE — unchanged
+        return dag  # Not MoE - unchanged
 
     # Build maps ONCE, then update incrementally after each fusion
     consumer_map = _build_consumer_map(ops, execution_order)
@@ -159,7 +159,7 @@ def detect_and_fuse_moe(dag: Dict[str, Any], family: str, norm_topk_prob: bool =
 
     # Multi-gate routers (one MoE layer driven by N sibling gates whose
     # topk results are blended by per-token modality masks). Empty dict on
-    # every single-gate model — the legacy path below is then bit-identical.
+    # every single-gate model - the legacy path below is then bit-identical.
     plain_topk_uids = [u for u in moe_topk_uids if u not in choice]
     blends = _detect_gate_blends(ops, execution_order, consumer_map,
                                  tensors, plain_topk_uids)
@@ -202,7 +202,7 @@ def detect_and_fuse_moe(dag: Dict[str, Any], family: str, norm_topk_prob: bool =
 
     # A DECLARED MoE (the registry says num_experts > 1) with a router left
     # unfused would run it as built: build-frozen routing, or every expert for
-    # every token — in silence. Refused by name instead, whichever matcher (or
+    # every token - in silence. Refused by name instead, whichever matcher (or
     # none) looked at it. A router is covered when its topk left the order (its
     # layer was fused) or a fused op names it in its gate group (a multi-gate
     # layer keeps its gates in the graph and binds their blend).
@@ -215,7 +215,7 @@ def detect_and_fuse_moe(dag: Dict[str, Any], family: str, norm_topk_prob: bool =
                 for u in left[:3])
             raise RuntimeError(
                 f"ZERO FALLBACK: [MoE Fusion] {len(left)} router(s) of a declared MoE "
-                f"left unfused — {named}. Extend the matcher to this block rather "
+                f"left unfused \u2014 {named}. Extend the matcher to this block rather "
                 "than letting the graph's unfused routing run.")
 
     # Update DAG
@@ -234,7 +234,7 @@ def detect_and_fuse_moe(dag: Dict[str, Any], family: str, norm_topk_prob: bool =
 
 def unfused_routers(dag: Dict[str, Any]) -> List[str]:
     """The MoE routers (topk with k > 1) still in the execution order that no
-    custom::moe_fused op covers — a fused layer's topk leaves the order; a
+    custom::moe_fused op covers - a fused layer's topk leaves the order; a
     multi-gate layer's gates stay and are named in its fused op's gate group."""
     ops = dag.get("ops", {})
     order = dag.get("execution_order", [])
@@ -266,7 +266,7 @@ def _wide_topks(ops: Dict[str, Any], order: List[str]) -> List[str]:
 # scores, a choice bias of the expert count added before the selection, a group
 # mask that zeroes the experts of the groups not kept. Both matchers would bind
 # the top-k input as the gate scores and the dispatch would re-select and
-# renormalise those biased, masked scores — wrong weights, no error. Refused by
+# renormalise those biased, masked scores - wrong weights, no error. Refused by
 # name until a routing op that reads this cluster is bound.
 _SCORE_VIEW = frozenset(("aten::view", "aten::reshape", "aten::_unsafe_view",
                          "aten::_to_copy", "aten::clone"))
@@ -407,7 +407,7 @@ def _fuse_one_moe_layer(
     _trace_routing_ops(ops, execution_order, consumer_map,
                        seed_weights_tid, seed_indices_tid, moe_op_uids)
 
-    # num_experts from topk input shape (gate_scores last dim) — ZERO HARDCODE
+    # num_experts from topk input shape (gate_scores last dim) - ZERO HARDCODE
     num_experts = _count_total_experts(tensors, topk_uid, ops, tok)
 
     # Step 2: Extract expert weight IDs BEFORE removing boundary ops
@@ -417,7 +417,7 @@ def _fuse_one_moe_layer(
         _trace_expert_blocks(ops, execution_order, tensors, consumer_map,
                              producer_map, moe_op_uids, topk_uid, num_experts, tok=tok)
 
-    # Step 3: Remove boundary ops — ops whose outputs have consumers OUTSIDE the MoE subgraph.
+    # Step 3: Remove boundary ops - ops whose outputs have consumers OUTSIDE the MoE subgraph.
     # These ops must stay in execution_order. This happens AFTER weight extraction.
     boundary_ops = set()
     for op_uid in list(moe_op_uids):
@@ -436,11 +436,11 @@ def _fuse_one_moe_layer(
     # ═══════════════════════════════════════════════════════════════════════════
     # DeepSeek v2 architecture decouples routing from expert execution.
     # The mm ops with expert weights are NOT in the topk-derived subgraph.
-    # In this case, we SKIP fusion — the model runs correctly without it.
+    # In this case, we SKIP fusion - the model runs correctly without it.
     if num_experts_found == 0:
         return None
 
-    # Step 3: Find MoE output tensor — DATA-DRIVEN (works for v1 scatter_reduce AND v2 index_put+sum)
+    # Step 3: Find MoE output tensor - DATA-DRIVEN (works for v1 scatter_reduce AND v2 index_put+sum)
     last_scatter_tid = _find_moe_output(
         ops, execution_order, tensors, consumer_map, producer_map,
         moe_op_uids, boundary_ops
@@ -457,16 +457,16 @@ def _fuse_one_moe_layer(
     # the chosen exit tensor is guaranteed dead after the removal pass
     # (its producers vanish with the subgraph) and its death cascades
     # into the combine tail. Qwen3-Omni talker: the gated shared expert
-    # interposes an aten::add (excluded from MOE_OP_TYPES — residual
+    # interposes an aten::add (excluded from MOE_OP_TYPES - residual
     # escape) between the last index_add and the reshape, so the last
-    # combine op lands on the boundary consuming removed internals —
+    # combine op lands on the boundary consuming removed internals -
     # measured effect: 1/20 layers fused, ~41k downstream ops killed,
     # the graph output left with no producer in execution_order.
     # Absorb exactly those ops back into the subgraph and rebind the
     # exit tensor to their output. The trigger condition is precisely
     # "this op would be declared dead by the removal pass", so clean
     # graphs (thinker/deepseek/qwen3: a view boundary consuming ONLY
-    # the exit tensor) never match — fused sets stay bit-identical
+    # the exit tensor) never match - fused sets stay bit-identical
     # (verified on thinker 48/48, deepseek-moe 27/27, V2-Lite 26/26,
     # Qwen3-30B 48/48, Ming multi-gate 28/28).
     _absorb_changed = True
@@ -487,7 +487,7 @@ def _fuse_one_moe_layer(
             if not doomed:
                 continue
             # Absorption requires every non-weight input to be subgraph-
-            # internal (or the exit tensor) — an op with a live external
+            # internal (or the exit tensor) - an op with a live external
             # activation input (the shared-expert combine add) stays out.
             external = [t for t in in_tids
                         if t not in internal_ins
@@ -512,7 +512,7 @@ def _fuse_one_moe_layer(
 
     routing_tids = resolve_one_layer_routing_tids(blend, choice_plan, declared_norm, topk_uid, gate_scores_tid)
 
-    # Build args list for liveness analysis — all input tensors must be declared
+    # Build args list for liveness analysis - all input tensors must be declared
     # so _extract_input_slots_from_dag can track them and prevent premature GC
     liveness_args = [{"type": "tensor", "tensor_id": hidden_states_tid}]
     liveness_args += [{"type": "tensor", "tensor_id": t} for t in routing_tids]
@@ -619,7 +619,7 @@ def _fuse_one_moe_layer(
     # internal MoE ops will get None inputs → remove them.
     # The fused op produces last_scatter_tid; any other internal tensor is gone.
     #
-    # PROTECTION: Never remove shared_expert ops — they have consumers outside
+    # PROTECTION: Never remove shared_expert ops - they have consumers outside
     # the MoE subgraph (residual connections). The parent_module heuristic
     # catches "shared_expert" or "shared" in the module path.
     fused_output_tids = set(fused_op.get("output_tensor_ids", []))
@@ -631,7 +631,7 @@ def _fuse_one_moe_layer(
 
     # Remove the ops whose inputs depend on removed tensors: the forward closure from the
     # removed tensors, walked through the consumer map (a worklist, not a rescan of the whole
-    # order until nothing changes — that rescan was O(layers x ops x passes): 64 s of a
+    # order until nothing changes - that rescan was O(layers x ops x passes): 64 s of a
     # Qwen3-30B-A3B plan read, 48 layers over ~30k ops, 2026-10-05). The closure is the same
     # set the rescan reached: an op of the order, neither the fused op nor a shared path, with
     # an input among the removed tensors.
@@ -649,7 +649,7 @@ def _fuse_one_moe_layer(
             if "shared_expert" in parent_module or "shared" in parent_module:
                 continue
             dead_ops.add(uid)
-            # This dead op's outputs are also removed — EXCEPT the fused op's own
+            # This dead op's outputs are also removed - EXCEPT the fused op's own
             # outputs (same exemption as the seeding above): cascading a fused output
             # tid into removed_producers self-poisons every consumer of the fused result.
             for out_tid in op_data.get("output_tensor_ids", []):
@@ -664,7 +664,7 @@ def _fuse_one_moe_layer(
     # inputs (hidden_states_tid, gate_scores_tid, expert weight tids) are
     # counted as live consumers during the local_consumer_map build below.
     # Inserting it here (before the sweep) rather than at the very end of
-    # the function doesn't affect the rest of the flow — new_order still
+    # the function doesn't affect the rest of the flow - new_order still
     # references fused_uid, and the final execution_order swap still
     # happens atomically.
     ops[fused_uid] = fused_op
@@ -677,7 +677,7 @@ def _fuse_one_moe_layer(
     # they run at execution, store a .t() view in the arena whose `_base` pins
     # the CPU-offloaded expert weight to GPU memory under zero3 pipelining.
     # Pass 1 (input-side) misses them because their INPUTS are still weight
-    # params (not in removed_producers) — only their OUTPUT consumer is gone.
+    # params (not in removed_producers) - only their OUTPUT consumer is gone.
     # Fixed-point iteration so chains (t → t → mm) collapse in one call.
     #
     # PROTECTS: fused_uid, shared_expert paths, DAG-level output tids.
@@ -703,7 +703,7 @@ def _fuse_one_moe_layer(
     # lost their last consumer with it. Removing an op only ever makes more ops removable, so
     # the set reached is the one the whole-order fixed point reached, in any order. After one
     # whole sweep (`whole_sweep`, the caller's first fusion) the graph is at that fixed point, so
-    # a later layer can only kill what lost a consumer to THIS layer — the producers of the
+    # a later layer can only kill what lost a consumer to THIS layer - the producers of the
     # inputs of the ops it fused away or removed above: every op of the order at every layer was
     # 48 x 115 419 visits on Qwen3-30B-A3B, 2.8 M liveness checks, ~8 s of one core per fusion
     # (2026-10-30); the fused graph is the same (tested on the catalogue's MoE graphs).
@@ -762,20 +762,20 @@ def _fuse_one_moe_layer(
 # The blend is ordinary ATen compute over runtime inputs (the masks are
 # graph inputs), so it STAYS in the DAG and the fused op binds the blend
 # RESULT. Absorbing the blend into the fused op would force the universal
-# MoE primitive to re-implement per-modality gate selection — model
+# MoE primitive to re-implement per-modality gate selection - model
 # semantics inside a hardware primitive, forbidden.
 #
-# Structural criterion for "this op belongs to the routing blend" — no
+# Structural criterion for "this op belongs to the routing blend" - no
 # model name, no op count, no parent_module string:
 #   1. op_type is a pure elementwise / dtype / shape op (no reduction, no
-#      gather, no matmul) — `_BLEND_OP_TYPES`;
+#      gather, no matmul) - `_BLEND_OP_TYPES`;
 #   2. it has exactly ONE output and that output's shape is EXACTLY the
 #      topk output shape (…, k). This is the bound that keeps the walk
 #      from escaping through residual `add`s (activations are (…, hidden))
 #      and through the post-dispatch combine ((…, k, hidden));
 #   3. every tensor operand broadcasts into that routing shape (the
 #      modality masks come in as (…, 1)).
-# Two gates are siblings when their blend closures share a tensor — i.e.
+# Two gates are siblings when their blend closures share a tensor - i.e.
 # they converge into the same blended routing tensor.
 
 _BLEND_OP_TYPES = {
@@ -806,7 +806,7 @@ def _broadcasts_into(shape: Optional[List[Any]],
                      target: Optional[List[Any]]) -> bool:
     """True when `shape` broadcasts into `target` (numpy right-aligned rules).
 
-    Symbolic dims (strings) compare by identity — a symbol only broadcasts
+    Symbolic dims (strings) compare by identity - a symbol only broadcasts
     into itself or into a literal 1.
     """
     if shape is None or target is None:
@@ -922,7 +922,7 @@ def _detect_gate_blends(
 
     for members in grouped.values():
         if len(members) < 2:
-            continue  # single gate — legacy path
+            continue  # single gate - legacy path
         members.sort(key=lambda u: order_index.get(u, 0))
         representative = members[0]
 
@@ -938,7 +938,7 @@ def _detect_gate_blends(
         for u in members:
             union_ops |= closures[u][0]
 
-        # Terminals: closure outputs with no consumer inside the closure —
+        # Terminals: closure outputs with no consumer inside the closure -
         # the tensors the sort/scatter actually reads.
         terminals: List[str] = []
         for op_uid in union_ops:
@@ -957,7 +957,7 @@ def _detect_gate_blends(
                 f"{members} does not resolve to exactly one blended index "
                 f"tensor and one blended weight tensor "
                 f"(int={sorted(int_terms)}, float={sorted(float_terms)}). "
-                "The blend topology is unsupported — extend "
+                "The blend topology is unsupported \u2014 extend "
                 "_detect_gate_blends (workstream P-MOE-MULTIGATE) rather than "
                 "letting the routing frozen at build time run."
             )
@@ -994,7 +994,7 @@ def _trace_routing_ops(
     Phase 2: Backward pass to collect ops whose outputs are ONLY consumed by MoE ops
              (e.g., zeros_like that feeds scatter_reduce).
     """
-    # MoE op types — any op with these types that consumes a topk-derived tensor
+    # MoE op types - any op with these types that consumes a topk-derived tensor
     # is part of the MoE subgraph
     MOE_OP_TYPES = {
         # Routing infrastructure
@@ -1011,7 +1011,7 @@ def _trace_routing_ops(
         "aten::slice", "aten::index", "aten::t", "aten::mm", "aten::silu",
         "aten::scatter_reduce", "aten::repeat",
         "aten::index_put", "aten::scatter_add", "aten::index_add",
-        # V2 aggregation pattern: cat + scatter (NOT aten::add — escapes via residuals)
+        # V2 aggregation pattern: cat + scatter (NOT aten::add - escapes via residuals)
         "aten::cat", "aten::scatter",
         # Accumulation setup (buffers for expert outputs)
         "aten::zeros_like", "aten::zeros", "aten::full",
@@ -1057,7 +1057,7 @@ def _find_moe_output(
 
     Instead of hardcoding op_type (scatter_reduce for v1, index_put for v2, etc.),
     we find the last MoE op whose output has consumers OUTSIDE the MoE subgraph.
-    This is the definition of "MoE output" — the tensor that continues in the network.
+    This is the definition of "MoE output" - the tensor that continues in the network.
 
     Strategy 1: Find op in moe_op_uids whose output exits the subgraph
     Strategy 2: If boundary_ops contains the exit op, find it there
@@ -1084,7 +1084,7 @@ def _find_moe_output(
                     return out_tid
 
     # Strategy 2: boundary_ops were removed from moe_op_uids because they have external consumers.
-    # One of them IS the MoE output — find the one whose input comes from moe_op_uids.
+    # One of them IS the MoE output - find the one whose input comes from moe_op_uids.
     for op_uid in reversed(execution_order):
         if op_uid not in boundary_ops:
             continue
@@ -1106,7 +1106,7 @@ def _find_moe_output(
                 if len(shape) >= 2 and shape[-1] > 1:
                     return out_tids[0]
 
-    # Strategy 3: Fallback — last MoE op with activation-sized output
+    # Strategy 3: Fallback - last MoE op with activation-sized output
     for op_uid in reversed(execution_order):
         if op_uid not in moe_op_uids:
             continue
@@ -1160,7 +1160,7 @@ def _trace_expert_blocks(
     # DETERMINISM: iterate in EXECUTION ORDER, never in `moe_op_uids` set
     # order. Set iteration over op_uid strings is randomized per process by
     # PYTHONHASHSEED, and the `hidden_states_tid` pick below is "first match
-    # wins" — Qwen3-MoE offers 128 equivalent `unsqueeze(view)` candidates
+    # wins" - Qwen3-MoE offers 128 equivalent `unsqueeze(view)` candidates
     # per layer, so the bound tid (and hence the surviving op / arena slot /
     # execution_order) changed on every process. Values were unaffected (the
     # candidates are views of the same tensor) but the plan was not
@@ -1278,7 +1278,7 @@ def _trace_expert_blocks(
                     }
         elif block_prefix is not None:
             # Expert absent from graph (never activated during build)
-            # Construct tensor ID from pattern — weights ARE in the checkpoint
+            # Construct tensor ID from pattern - weights ARE in the checkpoint
             gate_tid = tok.tid(block_prefix, expert_id, "gate")
             up_tid = tok.tid(block_prefix, expert_id, "up")
             down_tid = tok.tid(block_prefix, expert_id, "down")
@@ -1441,12 +1441,12 @@ def _collect_input_tids(op_data: Dict[str, Any]) -> List[str]:
 #     cat -> split -> silu -> mul                       fused gate|up halves
 #     split_with_sizes -> E x (select(W_out[E,H,F], e) -> t -> mm) -> cat
 #     mul by sorted routing weights -> zeros -> index_add[T,H]
-#   The baked sizes are build-time ROUTING — any other prompt routes
+#   The baked sizes are build-time ROUTING - any other prompt routes
 #   differently and the graph refuses (split_with_sizes sums mismatch).
 #   granite's softmax(topk(logits)) equals softmax(logits) -> topk ->
 #   renormalize EXACTLY (exp(x_i)/sum_top exp is invariant to the
 #   full-softmax denominator), so the rewrite inserts one aten::_softmax on
-#   the logits and sets norm_topk_prob=True — no dispatcher learns new math.
+#   the logits and sets norm_topk_prob=True - no dispatcher learns new math.
 #
 #   softmax BEFORE topk, dense all-experts combine (the inference form of
 #   transformers' Qwen3VLMoeTextExperts, 4.57; 48 layers of
@@ -1456,7 +1456,7 @@ def _collect_input_tids(op_data: Dict[str, Any]) -> List[str]:
 #     hidden -> repeat(E, 1) -> view[E,T,H] -> bmm(W_in[E,H,2F])
 #     -> split(F, -1) -> silu(gate) * up -> bmm(W_out[E,F,H])
 #     -> view -> mul by the routing matrix -> sum over the expert axis
-#   Correct as built — unrouted experts are multiplied by 0 — but every
+#   Correct as built - unrouted experts are multiplied by 0 - but every
 #   expert is READ and COMPUTED for every token (E/k x the routed FLOPs,
 #   9.94x the active bytes per decode token, measured 2026-10-04). Its
 #   routing is already the fused op's own (topk of the softmax scores, then
@@ -1464,14 +1464,14 @@ def _collect_input_tids(op_data: Dict[str, Any]) -> List[str]:
 #   rewrite binds the softmax output as `gate_scores` and inserts nothing.
 #
 # Either way the fused op carries a `stacked_experts` spec and every
-# dispatcher resolves its weight lists through `expert_weight_lists` below —
+# dispatcher resolves its weight lists through `expert_weight_lists` below -
 # zero-copy select/narrow/transpose views into the two stacked parameters.
 # The spec names the slab GEOMETRY the graph read; the reader never assumes
 # one (transformers itself flipped Qwen3-VL's slab from [E, H, 2F] in 4.57
 # to [E, 2F, H] in 5.x).
 
 # The spec fields every stacked fused op carries (written by the matcher,
-# required by the reader — a spec without them is refused by name).
+# required by the reader - a spec without them is refused by name).
 _STACKED_SPEC_FIELDS = ("input_linear_tid", "output_linear_tid", "ffn_dim",
                         "input_linear_in_axis", "gate_offset",
                         "output_linear_in_axis")
@@ -1480,18 +1480,18 @@ _STACKED_SPEC_FIELDS = ("input_linear_tid", "output_linear_tid", "ffn_dim",
 def expert_weight_lists(attrs: Dict[str, Any], fetch):
     """Resolve the fused op's per-expert (gate, up, down) weight lists.
 
-    `fetch(tid)` returns the tensor for a tensor id (torch or NBXTensor —
+    `fetch(tid)` returns the tensor for a tensor id (torch or NBXTensor -
     both carry select/narrow/t views). Every dispatcher consumes the
     nn.Linear layout: gate and up [F, H], down [H, F] (out x in).
 
     Stacked layout, from the spec the matcher read off the graph:
-      * W_in[E, a, b] — per expert a 2-D matrix whose `input_linear_in_axis`
+      * W_in[E, a, b] - per expert a 2-D matrix whose `input_linear_in_axis`
         (0 or 1) indexes the hidden (contraction) dim H; the other axis holds
         the 2F projection, the gate half at `gate_offset` (0 or F), the up
         half the other F;
-      * W_out[E, c, d] — per expert, `output_linear_in_axis` indexes F (the
+      * W_out[E, c, d] - per expert, `output_linear_in_axis` indexes F (the
         down projection's contraction), the other axis H.
-    A per-expert matrix stored (in x out) is returned transposed — a view.
+    A per-expert matrix stored (in x out) is returned transposed - a view.
     """
     st = attrs.get("stacked_experts")
     if not st:
@@ -1501,7 +1501,7 @@ def expert_weight_lists(attrs: Dict[str, Any], fetch):
     missing = [f for f in _STACKED_SPEC_FIELDS if f not in st]
     if missing:
         raise RuntimeError(
-            f"ZERO FALLBACK: stacked expert spec lacks {missing} — the slab "
+            f"ZERO FALLBACK: stacked expert spec lacks {missing} \u2014 the slab "
             "geometry is read from the graph by the matcher, never assumed "
             "by the reader.")
     w_in = fetch(st["input_linear_tid"])
@@ -1510,7 +1510,7 @@ def expert_weight_lists(attrs: Dict[str, Any], fetch):
         raise RuntimeError(
             "ZERO FALLBACK: stacked expert parameters "
             f"{st['input_linear_tid']!r} / {st['output_linear_tid']!r} not "
-            "loaded — the fused op declared them as inputs; a loader that "
+            "loaded \u2014 the fused op declared them as inputs; a loader that "
             "dropped them is a defect, not a fallback.")
     F = int(st["ffn_dim"])
     E = int(attrs["num_experts"])
@@ -1596,7 +1596,7 @@ def _stacked_fused_op(tensors, fused_uid, *, top_k, num_experts, F, H,
                       extra_attrs, choice_bias_tid: Optional[str] = None):
     """The ONE emission of a stacked-expert custom::moe_fused op, whichever
     built form the matcher recognised. The per-expert entries carry the
-    slab's own dtype — a parameter the graph describes."""
+    slab's own dtype - a parameter the graph describes."""
     sdt = tensors[in_tid]["dtype"]
     syn = lambda half, e: f"{in_tid}::stacked::{half}::{e}"
     syn_down = lambda e: f"{out_tid}::stacked::down::{e}"
@@ -1650,7 +1650,7 @@ def _fuse_one_stacked_layer(dag, ops, execution_order, tensors,
                             declared_norm=None, *, tok):
     """Match and fuse one stacked-expert MoE layer, either routing order.
     Returns like `_fuse_one_moe_layer`, or a `Declined` naming why this is
-    not such a block — every check REFUSES rather than guessing."""
+    not such a block - every check REFUSES rather than guessing."""
     topk_data = ops[topk_uid]
     outs = topk_data.get("output_tensor_ids", [])
     if len(outs) < 2:
@@ -1672,7 +1672,7 @@ def _fuse_softmax_after_topk_layer(dag, ops, execution_order, tensors,
                                    consumer_map, producer_map, topk_uid):
     """Match and fuse one softmax-after-topk, sorted-dispatch stacked block
     (granite). Returns like `_fuse_one_moe_layer`, or a `Declined` when this
-    is not that block — every check below REFUSES to fuse rather than
+    is not that block - every check below REFUSES to fuse rather than
     guessing, and an unfused granite graph then fails loudly at its baked
     split sizes."""
     D = Declined
@@ -1801,7 +1801,7 @@ def _fuse_softmax_after_topk_layer(dag, ops, execution_order, tensors,
     gate_offset = _halves[0]
 
     # Every remaining external input must be the hidden states or the
-    # routing logits — anything else means this is not the block we know.
+    # routing logits - anything else means this is not the block we know.
     for uid in interior:
         for tid in _collect_input_tids(ops[uid]):
             pu = producer_map.get(tid)
@@ -1915,7 +1915,7 @@ def _fuse_softmax_first_dense_layer(dag, ops, execution_order, tensors,
     """Match and fuse one softmax-before-topk stacked block built in its dense
     all-experts form (see the section header). Returns like
     `_fuse_one_moe_layer`, or a `Declined` naming the first structural
-    mismatch. The fused op's routing is the graph's own — topk of the softmax
+    mismatch. The fused op's routing is the graph's own - topk of the softmax
     scores, renormalised exactly when the graph divides by the top-k sum.
     `declared_norm` is the registry's norm_topk_prob when the caller declares
     it (a declared pass), None otherwise; a contradiction is raised by name."""
@@ -2120,7 +2120,7 @@ def _fuse_softmax_first_dense_layer(dag, ops, execution_order, tensors,
     interior.add(rep_uid)
 
     # The hidden states: back from the repeat through views that feed only this
-    # chain, to the first tensor shaped like the block's output — the fused op
+    # chain, to the first tensor shaped like the block's output - the fused op
     # returns its result in its input's shape, which the residual reads.
     t = _get_input_tensor_id(rp, 0)
     hidden_tid = None
@@ -2162,7 +2162,7 @@ def _fuse_softmax_first_dense_layer(dag, ops, execution_order, tensors,
             f"ZERO FALLBACK: [MoE Fusion] {topk_uid}: the registry declares "
             f"norm_topk_prob={bool(declared_norm)} but the container's graph computes "
             f"norm_topk_prob={renorm} (it {'divides' if renorm else 'does not divide'} "
-            "the top-k scores by their sum) — fix the data at its source.")
+            "the top-k scores by their sum) \u2014 fix the data at its source.")
 
     # --- the fused op -------------------------------------------------------
     parent = topk.get("parent_module", "") or ""
@@ -2178,7 +2178,7 @@ def _fuse_softmax_first_dense_layer(dag, ops, execution_order, tensors,
         in_axis=0, gate_offset=gate_offset, out_in_axis=0,
         norm_topk_prob=renorm,
         # The renormalisation is what the GRAPH computes (sum + div present or
-        # not) — the built vendor code, not the registry flag, decides it.
+        # not) - the built vendor code, not the registry flag, decides it.
         extra_attrs={"routing_from_graph": "softmax_before_topk"})
 
     # --- placement: inside the dependence window ---------------------------

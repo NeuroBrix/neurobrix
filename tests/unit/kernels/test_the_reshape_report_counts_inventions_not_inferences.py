@@ -5,7 +5,7 @@ no longer matches its input, we need to know how many of the 59 containers fall 
 `NBX_RESHAPE_REPORT=<file>` records the sites that would be refused.
 
 What it must NOT count is the whole catalogue. A target carrying a `-1` fails the exact-match
-test by construction — `static_elements` skips the -1 — so it reaches the same code as a real
+test by construction - `static_elements` skips the -1 - so it reaches the same code as a real
 invention. A refusing implementation would still infer it happily. Counting those would report
 every container as falling and measure nothing, which is the failure mode this repository has
 a register for.

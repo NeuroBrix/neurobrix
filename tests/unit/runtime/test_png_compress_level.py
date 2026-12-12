@@ -1,5 +1,5 @@
 """The PNG encoder level is a family-config product default (lossless), read
-at save time — never a constant in the writer."""
+at save time - never a constant in the writer."""
 import numpy as np
 from PIL import Image
 

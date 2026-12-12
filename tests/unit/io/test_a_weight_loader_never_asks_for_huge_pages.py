@@ -6,7 +6,7 @@ may compact memory synchronously, and under a page cache full of weight shards Q
 their first buffer.
 
 What this test would do if the code were wrong: a loader that does not apply the policy leaves numpy's switch
-on — red at the switch read-back of that loader (inject: drop `apply_host_huge_pages()` from either loader).
+on - red at the switch read-back of that loader (inject: drop `apply_host_huge_pages()` from either loader).
 """
 from __future__ import annotations
 

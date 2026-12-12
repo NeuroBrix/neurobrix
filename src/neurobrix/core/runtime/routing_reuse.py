@@ -1,12 +1,12 @@
 """The routing reuse curve of a routed (MoE) component: the fraction of the experts a decode token routes to that a
 least-recently-used cache of `s` slots per routed layer already holds, for every `s` of a ladder read from the model
-(multiples of its top_k up to its expert count). Measured from the engine's own decode — an expert store notes each
-decode call's routed set (`ExpertTrace`), and its release writes the curve once per model and component — and kept
+(multiples of its top_k up to its expert count). Measured from the engine's own decode - an expert store notes each
+decode call's routed set (`ExpertTrace`), and its release writes the curve once per model and component - and kept
 in the engine store beside the calibration records (`core/dtype/calibration.STORE_ROOT`). Prism sizes an expert cache
 and prices its misses from it; while a model has none, the plan says so (no default curve).
 
 Qwen3-30B-A3B-Thinking, 256 decode tokens, 17 store layers (2026-10-28): 8 slots 0.30, 26 slots 0.67, 64 slots 0.93,
-128 slots 0.96 — a cache of 60 slots over 14 layers missed almost every routed expert (tpot 381 -> 468 ms).
+128 slots 0.96 - a cache of 60 slots over 14 layers missed almost every routed expert (tpot 381 -> 468 ms).
 
 Pure Python, torch-free: both engines' stores import it (R33)."""
 from __future__ import annotations
@@ -47,7 +47,7 @@ def curve(traces: Dict[str, List[List[int]]], top_k: int, n_experts: int) -> Dic
     """{slots per layer: mean hit rate over the traced layers} for every slot count of the ladder."""
     layers = [calls for calls in traces.values() if calls]
     if not layers:
-        raise ValueError("ZERO FALLBACK: no recorded decode call — a routing reuse curve needs the decode's routed sets")
+        raise ValueError("ZERO FALLBACK: no recorded decode call \u2014 a routing reuse curve needs the decode's routed sets")
     return {s: round(sum(lru_hit_rate(c, s) for c in layers) / len(layers), 4) for s in slot_ladder(top_k, n_experts)}
 
 
@@ -97,7 +97,7 @@ def recorded_frequency(cache_path, component: str,
                        n_experts: Optional[Union[int, Mapping[str, int]]] = None) -> Optional[Dict[str, List[int]]]:
     """{layer key: [calls per expert]} of a routed component, or None when nothing states it: the ARTIFACT's own
     section first (components/<component>/profile.json `routing_reuse.frequency`), else this engine store's record
-    (`record`'s `frequency`) — the order an expert store fills its places in (`expert_residency.expert_fill_order`)."""
+    (`record`'s `frequency`) - the order an expert store fills its places in (`expert_residency.expert_fill_order`)."""
     if cache_path is None:
         return None
     f = Path(cache_path) / "components" / component / "profile.json"
@@ -122,7 +122,7 @@ def record(model: str, component: str, traces: Dict[str, List[List[int]]], top_k
            source: str, sequence: Optional[Dict[str, List[List[int]]]] = None) -> Optional[Path]:
     """Write the curve of `traces` (the decode calls) for `model`/`component` unless one is recorded already, with,
     when `sequence` is given (every call of the run in order, a prompt's routed set included), each layer's routing
-    `frequency` per expert and the `sequence` itself — what an expert cache's policy is chosen on (the maintainer
+    `frequency` per expert and the `sequence` itself - what an expert cache's policy is chosen on (the maintainer
     2026-11-03 12:25: one record, no new mechanism); returns the path written. Under the census shadow nothing is
     written: its routing is read from values the shadow invents."""
     from neurobrix.kernels import census

@@ -87,7 +87,7 @@ def build_slow_consent_message(
 ) -> str:
     """Build the human-readable slow-plan warning sentence; `engine`: the engine the plan runs under when it is not the
     one the run resolved to (`CpuPlanUnderPyTorch`), named. A plan with an estimate says the estimate only; a plan
-    without one says "no estimate" and that it may take a very long time (`SLOW_CONSENT_WARNING`) — beside a figure
+    without one says "no estimate" and that it may take a very long time (`SLOW_CONSENT_WARNING`) - beside a figure
     of seconds that sentence misled."""
     estimate = f"estimated: {estimate_display}" if estimate_display else "no estimate"
     caveat = "" if estimate_display else f" {SLOW_CONSENT_WARNING}"

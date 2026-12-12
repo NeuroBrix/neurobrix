@@ -10,7 +10,7 @@ import pytest
 
 
 class T:
-    """A host stand-in for a Tensor: shape, narrow, cast, cat — what the Triton decode loops touch."""
+    """A host stand-in for a Tensor: shape, narrow, cast, cat - what the Triton decode loops touch."""
 
     def __init__(self, shape=(1, 1, 4)):
         self.shape = shape

@@ -1,12 +1,12 @@
 """A GEMM key is priced and synthesised at a row count whose launch forms it (`launch_keys.gemm_row_representative`).
 
 On Volta the M classes of eight below the matrix unit key the rows 57..64 of an fp32 GEMM as M_BUCKET 64, and at 64
-itself the split matrix unit takes the GEMM — no key. The certifier synthesised every key at its bucket's top: 172 keys
+itself the split matrix unit takes the GEMM - no key. The certifier synthesised every key at its bucket's top: 172 keys
 of lot (b) FAILED "the wrapper never reached the autotuner" (2026-10-19 13:35). The representative is the largest row
 count of the bucket the unit does not take; a bucket the unit takes whole has none and is refused by name.
 
-What this test would do if the code were wrong: the bucket's top returned (64) — red at the launcher check (the launch
-at 64 forms no key); a row outside the bucket returned — red at the bucket assertion.
+What this test would do if the code were wrong: the bucket's top returned (64) - red at the launcher check (the launch
+at 64 forms no key); a row outside the bucket returned - red at the bucket assertion.
 """
 from __future__ import annotations
 
@@ -65,7 +65,7 @@ def apple_profile():
 def test_a_batched_gemm_of_a_few_rows_is_certified_at_its_own_rows(apple_profile):
     """A decode step's attention is a bmm of one query row per head: `bmm_launches` keys it at M_BUCKET 1 (no GEMV
     route for a batched GEMM). The representative stopped at five rows and refused those keys as census defects (80
-    on the Mac, 2026-10-20) — red here with the old bound."""
+    on the Mac, 2026-10-20) - red here with the old bound."""
     from nbxtensor import tuning
     LK = tuning.launch_keys()
     from nbxtensor import DType as D

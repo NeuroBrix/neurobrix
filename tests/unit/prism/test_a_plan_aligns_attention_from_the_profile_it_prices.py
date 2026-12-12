@@ -2,7 +2,7 @@
 
 Prism's width estimate asks `launch_keys.sdpa_operand_dtypes` how an attention whose q, k, v
 disagree in dtype is aligned (`precision.attention_operands`, 481c0c1d). Until 2026-10-12 that
-function read only `active_vendor_profile()` — the card THIS process drives. A plan for a V100 made
+function read only `active_vendor_profile()` - the card THIS process drives. A plan for a V100 made
 on a host with CUDA_VISIBLE_DEVICES='' (every CPU-only unit run), or a plan for the Mac made on the
 rack, read either nothing ("hardware profile None: precision.attention_operands is None") or the
 wrong machine: 30 Prism gates refused their plan with PlanNotComputable at activation profiling.

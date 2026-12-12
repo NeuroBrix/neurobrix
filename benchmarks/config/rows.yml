@@ -1,10 +1,10 @@
-# Benchmark rows — BLOC E v3 (2026-08-08 supervisor directives).
+# Benchmark rows - BLOC E v3 (2026-08-08 supervisor directives).
 #
 # REFERENCE rows (reference: true) are the public optimization curve:
 # milestone reports and every published number measure HERE, on big
-# known models — the most publicly used per family, NEVER hub-coverage
+# known models - the most publicly used per family, NEVER hub-coverage
 # sweeps. PROBE rows (probe: true) are internal fast iteration probes
-# (non-regression, pass development) — never a public number.
+# (non-regression, pass development) - never a public number.
 #
 # v3 revisions (supervisor, 2026-08-08):
 #   - llm_heavy_qwen3_coder REPLACED and llm_moe_deepseek DROPPED.
@@ -14,14 +14,14 @@
 #     model exceeds one 32 GB V100: "pinned" = single visible GPU +
 #     matching single-GPU hardware profile (battery closure-config
 #     pattern); "machine" = the full rig visible (4x V100, 96 GB),
-#     NO CUDA pin, NO --hardware (autodetect) — Prism places freely,
+#     NO CUDA pin, NO --hardware (autodetect) - Prism places freely,
 #     and competitors also get the whole machine with their best
 #     weapons. Rows <= 32 GB stay single-config (machine == pinned).
 #   - DNR capability matrix: a competitor cell that cannot run on the
 #     V100 rig is a first-class recorded verdict (status "dnr" +
 #     evidenced cause: arch missing at pin, flash-attn sm_80+ hard
 #     requirement, bf16-only stack, no runtime serves the family).
-#     The public table renders DNR prominently — the capability axis
+#     The public table renders DNR prominently - the capability axis
 #     ("they cannot run model X on V100; we do") leads, speed follows.
 #
 # Every column of a row serves the SAME upstream checkpoint in fp16,
@@ -29,14 +29,14 @@
 # the seed, N repetitions, dated committed baseline.
 #
 # Diffusion-family metric is seconds/image (or /video) and
-# seconds/step at identical config — never tok/s. STT metric is wall +
+# seconds/step at identical config - never tok/s. STT metric is wall +
 # RTF vs the pinned 11.00 s input. Omni metric is wall prompt→wav
 # (voice) or wall prompt→png (image-out).
 #
 # Column vocabulary:
 #   vllm / ollama            third-party runtimes (pins: backends.yml)
 #   diffusers                HF diffusers competitor (image/video rows)
-#   vendor_transformers      the model's official HF code, pinned —
+#   vendor_transformers      the model's official HF code, pinned -
 #                            the competitor when no third-party
 #                            runtime serves the family (supervisor
 #                            rule: no third party ⇒ measure vs vendor)
@@ -59,7 +59,7 @@ rows:
     checkpoint: openai/whisper-large-v3-turbo
     neurobrix_model: whisper-large-v3-turbo
     audio: benchmarks/assets/jfk_11s.wav
-    audio_duration_s: 11.00   # RTF denominator — cells read THIS field
+    audio_duration_s: 11.00   # RTF denominator - cells read THIS field
     # jfk_11s.wav: whisper.cpp canonical sample (public domain), mono
     # 16 kHz, 11.00 s, sha256 59dfb9a4acb36fe2a2affc14bacbee2920ff435c
     # b13cc314a08c13f66ba7860e
@@ -74,24 +74,24 @@ rows:
     # Ollama column rides the LIBRARY route (their packaging = their
     # best weapon): qwen3-vl needs Ollama >= 0.12.7 (release notes),
     # our pin 0.24.0 qualifies; bf16 tag = their full-precision
-    # variant (documented — llama.cpp converts bf16 on Volta at a
+    # variant (documented - llama.cpp converts bf16 on Volta at a
     # cost that is theirs to carry). The ollama-create-from-GGUF
     # import path is documented-broken for qwen3vlmoe with no fix by
-    # the pin (ollama#12896, #13480, #16264) — recorded, not used.
+    # the pin (ollama#12896, #13480, #16264) - recorded, not used.
     ollama_pull: qwen3-vl:30b-a3b-thinking-bf16
     prompt: "What fruit is shown in this image? Answer briefly."
     input_image: benchmarks/assets/apple_448.png
     # apple_448.png: 448x448 RGB, sha256 34210187f5db3ed5d02b02f81ac3
     # 6319ad912d3d57de3b0a03537a06442427a8 (promoted from the Qwen3-VL
-    # validation asset — committed so every column reads ONE input).
+    # validation asset - committed so every column reads ONE input).
     max_new_tokens: 64
     serving_configs: [pinned, machine]   # 58 GB fp16 > one 32 GB V100
     # ollama column: qwen3-vl support at the v0.24.0 era pin to be
-    # verified (GGUF + mmproj acquisition) — if the pin cannot serve
+    # verified (GGUF + mmproj acquisition) - if the pin cannot serve
     # it on V100, the cell records a DNR verdict with evidence.
     dnr_columns:
       vllm: "vllm==0.7.3 (era pin, 2025-02) predates the qwen3_vl
-        architecture entirely — no model class exists at this pin
+        architecture entirely - no model class exists at this pin
         (qwen3 family support landed in vLLM 0.8.x)."
     columns: [ollama, vendor_transformers,
               neurobrix_pytorch, neurobrix_triton]
@@ -114,14 +114,14 @@ rows:
       PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
     # Audio-in -> speech-out = this model's VALIDATED closure class
     # (the deepstack vlm branch requires a modality input; text-only
-    # prompt->speech on that class is a NAMED engine gap — the
+    # prompt->speech on that class is a NAMED engine gap - the
     # staged-splice class has an inert-stub text form, deepstack does
     # not yet). The AR-diversion guard (2026-08-08) makes the gap
     # LOUD instead of a silent tokens-only answer.
     serving_configs: [pinned, machine]   # 66 GB fp16 > one 32 GB V100
     # THE headline capability row (R16 verdict 2026-08-08): no
     # third-party runtime serves omni speech-out AND the vendor's own
-    # official stack cannot run this model on the V100 rig — NeuroBrix
+    # official stack cannot run this model on the V100 rig - NeuroBrix
     # is the only engine that serves Qwen3-Omni speech on this
     # hardware (4-mode validated, hub fresh).
     dnr_columns:
@@ -129,7 +129,7 @@ rows:
         this rig: documented theoretical minimum 78.85 GB measured
         WITH flash_attention_2 (Qwen3-Omni memory-table footnote);
         FlashAttention-2 does not exist on sm_70 (Dao-AILab
-        flash-attention#524/#148/#228 — Ampere+ only), and the
+        flash-attention#524/#148/#228 - Ampere+ only), and the
         sdpa/eager fallback costs MORE than that minimum on the 96 GB
         heterogeneous pool; vendor-validated dtype is bf16, emulated
         (not native) on Volta (pytorch#124996). Weights alone: 70.5 GB
@@ -145,12 +145,12 @@ rows:
     prompt: "What fruit is shown in this image? Answer briefly."
     input_image: benchmarks/assets/apple_448.png
     max_new_tokens: 64
-    # 20 GB fp16 — fits resident on one V100-32G: single config.
+    # 20 GB fp16 - fits resident on one V100-32G: single config.
     # vendor_transformers is the third-party competitor; the two
     # runtime columns below are sourced DNR (R16 verdict 2026-08-08).
     dnr_columns:
       vllm: "vllm==0.7.3 (era pin, 2025-02) predates GLM-4.1V
-        (released 2025-07) — no glm4v model class exists at this pin."
+        (released 2025-07) - no glm4v model class exists at this pin."
       ollama: "Ollama has NO glm4v support at the v0.24.0 pin (or
         any version): model request ollama#11858 closed as duplicate
         with no development; no published GGUF carries the vision
@@ -173,7 +173,7 @@ rows:
     seed: 42
     # 384x384 / 30 FlowMatchEuler steps / CFG 5.0 / seed 42 = the
     # closure-config geometry from the 4/4 matrix verdict
-    # (models/_agents/archives/dell/validation_outputs_pre_2026_09_01/ming_imagegen_smoke_2026_08_01) — geometry
+    # (models/_agents/archives/dell/validation_outputs_pre_2026_09_01/ming_imagegen_smoke_2026_08_01) - geometry
     # and CFG come from package data (topology.flow.image_gen +
     # defaults), so the row does NOT pass height/width.
     serving_configs: [pinned, machine]   # 50 GB fp16 > one 32 GB V100
@@ -181,11 +181,11 @@ rows:
       # Step-cache drift verdict (Hocine Benkelaya 2026-08-15, delegated eye on
       # the campaign PNGs): thr=0.15 = ROW DEFAULT (36.48 dB,
       # indistinguishable vs the exact replay reference). 0.25 = NO as
-      # default (visible skin-texture smoothing) — opt-up per case only.
+      # default (visible skin-texture smoothing) - opt-up per case only.
       NBX_STEP_CACHE_THRESHOLD: "0.15"
       NBX_STEP_CACHE_MAX_SKIPS: "3"
     # Capability row (R16 verdict 2026-08-08): no third-party runtime
-    # serves Ming, and the vendor's own stack cannot run it on V100 —
+    # serves Ming, and the vendor's own stack cannot run it on V100 -
     # NeuroBrix renders Ming t2i on this hardware (4/4 matrix,
     # models/_agents/archives/dell/validation_outputs_pre_2026_09_01/ming_imagegen_smoke_2026_08_01).
     dnr_columns:
@@ -194,7 +194,7 @@ rows:
         (model card) > 32 GB, with NO published multi-GPU HF recipe;
         official snippets hard-pass attn_implementation=
         'flash_attention_2' installed from an sm_80+ cu12/torch2.4
-        wheel — impossible on sm_70 (Dao-AILab #524); vendor
+        wheel - impossible on sm_70 (Dao-AILab #524); vendor
         validation hardware is H800-80GB/H20-96G, bf16-only
         (inclusionAI/Ming v1.5 requirements + model card)."
     columns: [neurobrix_pytorch, neurobrix_triton]
@@ -204,12 +204,12 @@ rows:
     metric_class: image
     reference: true
     # 2026-09-04: the NBX_STEP_CACHE_* pins (0.15 / 3) that rode these rows since
-    # the F1 campaign are REMOVED — the verbatim-reuse cache skips 12/20 steps and
+    # the F1 campaign are REMOVED - the verbatim-reuse cache skips 12/20 steps and
     # fails the quality gate (PSNR 9.8 dB vs cache-off; one skip already 17.5 dB),
     # and the diffusers arm never carried it. validation_outputs/image_fp16_2026_09_04.
     checkpoint: Efficient-Large-Model/Sana_1600M_1024px_MultiLing
     diffusers_checkpoint: Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers
-    # 2026-08-26: local artifact renamed to the hub slug — the legacy
+    # 2026-08-26: local artifact renamed to the hub slug - the legacy
     # Sana_1600M_1024px_MultiLing cache copy was PROVEN byte-identical
     # and removed (models/_agents/archives/dell/validation_outputs_pre_2026_09_01/hub_benchmark_2026_08/
     # SANA_DUPLICATE_PROOF.md). Same artifact, same row identity.
@@ -226,7 +226,7 @@ rows:
     metric_class: image
     reference: true
     # 2026-09-04: the NBX_STEP_CACHE_* pins (0.15 / 3) that rode these rows since
-    # the F1 campaign are REMOVED — the verbatim-reuse cache skips 12/20 steps and
+    # the F1 campaign are REMOVED - the verbatim-reuse cache skips 12/20 steps and
     # fails the quality gate (PSNR 9.8 dB vs cache-off; one skip already 17.5 dB),
     # and the diffusers arm never carried it. validation_outputs/image_fp16_2026_09_04.
     checkpoint: PixArt/PixArt-XL-1024
@@ -244,7 +244,7 @@ rows:
     metric_class: image
     reference: true
     # 2026-09-04: the NBX_STEP_CACHE_* pins (0.15 / 3) that rode these rows since
-    # the F1 campaign are REMOVED — the verbatim-reuse cache skips 12/20 steps and
+    # the F1 campaign are REMOVED - the verbatim-reuse cache skips 12/20 steps and
     # fails the quality gate (PSNR 9.8 dB vs cache-off; one skip already 17.5 dB),
     # and the diffusers arm never carried it. validation_outputs/image_fp16_2026_09_04.
     checkpoint: PixArt/PixArt-Sigma-XL-1024
@@ -271,13 +271,13 @@ rows:
     height: 480
     width: 832
     diffusers_recipe:
-      vae_fp32: true   # Wan doctrine (sm_70, sourced) — reproduces the banked cell byte-for-byte
+      vae_fp32: true   # Wan doctrine (sm_70, sourced) - reproduces the banked cell byte-for-byte
     # 480x832 = the Wan pipeline's native default, pinned EXPLICITLY
     # so both columns run the identical resolution.
     # 13 frames / 10 steps = the battery closure config proven to fit
     # one V100-32G on both engines; s/step + s/frame normalize.
     # Step-cache VIDEO verdict (Hocine Benkelaya 2026-08-15, frames eyeballed):
-    # 0.15 NO and 0.25 NO categorical — the subject washes out at 0.15
+    # 0.15 NO and 0.25 NO categorical - the subject washes out at 0.15
     # and dissolves at 0.25 mid-sequence; temporal accumulation makes
     # IMAGE thresholds non-transferable to VIDEO. This row stays
     # REPLAY-ONLY (no NBX_STEP_CACHE_* pin, ever, without a fresh R29
@@ -296,7 +296,7 @@ rows:
     max_new_tokens: 32
     env:
       NBX_FORCE_RAND_SEED: "1234"   # battery closure pin (voice draw)
-    # No third-party runtime serves omni voice-out — the competitor is
+    # No third-party runtime serves omni voice-out - the competitor is
     # the vendor's own HF code on the same machine (supervisor rule).
     columns: [vendor_transformers, neurobrix_pytorch, neurobrix_triton]
 
@@ -305,7 +305,7 @@ rows:
   - id: llm_dense_tinyllama
     family: llm
     metric_class: tokens
-    probe: true   # fast iteration probe — NEVER a public number
+    probe: true   # fast iteration probe - NEVER a public number
     checkpoint: TinyLlama/TinyLlama-1.1B-Chat-v1.0
     neurobrix_model: TinyLlama-1.1B-Chat-v1.0
     gguf: tinyllama-1.1b-chat-v1.0.f16.gguf
@@ -316,10 +316,10 @@ rows:
   # ---- S3 upscaler segment (hub benchmark 2026-08; prereg:
   # models/_agents/archives/dell/validation_outputs_pre_2026_09_01/hub_benchmark_2026_08/S3_IMAGE_PREREG.md).
   # Competitor = the vendor/reference stack in its pinned venv
-  # (upscaler_cell.py; venv name per row — basicsr version conflicts
+  # (upscaler_cell.py; venv name per row - basicsr version conflicts
   # force separate venvs, see the R16 synthesis). Same pinned input
   # for every arm; metric = seconds/image at the row's scale.
-  # ── S4 VIDEO rows (prereg 2026-08-30; short pinned configs — the
+  # ── S4 VIDEO rows (prereg 2026-08-30; short pinned configs - the
   # wan13b precedent; I2V rows carry the versioned conditioning image;
   # n=3 declared in the prereg, dispersion gate 3%) ─────────────────
   - id: video_cog2b_t2v
@@ -371,10 +371,10 @@ rows:
     width: 832
     input_image: benchmarks/assets/apple_448.png
     # The nbx VACE container is built WITH image conditioning
-    # (global.image is a required graph input — 08-30 FAILS-CONFIG);
+    # (global.image is a required graph input - 08-30 FAILS-CONFIG);
     # the diffusers arm must run the SAME task, which for WanVACE is
     # reference_images (its pipeline has no `image` kwarg; prompt-only
-    # is a different task — the 08-30 27.9 s prompt-only vendor cell
+    # is a different task - the 08-30 27.9 s prompt-only vendor cell
     # is superseded by this row's re-run).
     diffusers_recipe:
       vae_fp32: true   # Wan doctrine
@@ -398,17 +398,17 @@ rows:
     input_image: benchmarks/assets/apple_448.png
     diffusers_recipe:
       # Full Wan-I2V vendor recipe. The float!=Half failure was in the
-      # CLIP image encoder (visual_projection), NOT the VAE — the
+      # CLIP image encoder (visual_projection), NOT the VAE - the
       # first-cell hypothesis blaming vae_fp32 was wrong (full
       # traceback 2026-09-01 21:06 named the site). The pipeline casts
       # image_embeds and condition latents to the transformer dtype,
       # so both fp32 islands stay contained.
       vae_fp32: true
       image_encoder_fp32: true
-      sequential_offload: true  # model-level offload still OOMs: the 27 GB transformer ALONE + activations exceeds the card (2026-09-01) — layer-level is the vendor weapon at this size
+      sequential_offload: true  # model-level offload still OOMs: the 27 GB transformer ALONE + activations exceeds the card (2026-09-01) - layer-level is the vendor weapon at this size
 
     # nbx arms run the MACHINE config: the 31 GB model is the proven
-    # sharded case (cuda:2+3, commit 1d00037) — a pinned single-GPU
+    # sharded case (cuda:2+3, commit 1d00037) - a pinned single-GPU
     # row was the 08-30 FAILS-CONFIG hole, not an engine gap.
     serving_configs: [pinned, machine]
     columns: [diffusers, neurobrix_pytorch, neurobrix_triton]
@@ -431,7 +431,7 @@ rows:
       # All-fp16 MEASURED OK on this pipeline (2026-09-01 cell, R29
       # frame coherent): Wan2.2 A14B conditions without a CLIP image
       # encoder, so the wan14b dtype edge does not exist here.
-      cpu_offload: true  # two A14B transformers (high/low noise) — far beyond one-card residency
+      cpu_offload: true  # two A14B transformers (high/low noise) - far beyond one-card residency
     # nbx arms need the machine config (57 GB MoE placement = the D7
     # Prism-selection dependency; a FAIL here is the D7 record, not a cell).
     serving_configs: [pinned, machine]
@@ -466,7 +466,7 @@ rows:
     steps: 6
     num_frames: 8   # vendor contract: the Allegro VAE encoder's temporal downsample
                   # (x[:, :, ::2] + stride-2 causal conv) agrees only for a
-                  # multiple of 4 — 9 frames fails in the vendor's own code
+                  # multiple of 4 - 9 frames fails in the vendor's own code
                   # (D-ALLEGRO-TI2V-ADD5 re-read 2026-09-02)
     seed: 0
     height: 368
@@ -521,11 +521,11 @@ rows:
     # 2026-09-01), but THIS 720p checkpoint needs 0.38.0: its
     # model_index references AutoencoderKLLTX2Video (first shipped
     # v0.37.0), and only v0.38.0's SanaVideoPipeline branches on the
-    # LTX2-VAE config keys (temporal_compression_ratio) — 0.36 and
+    # LTX2-VAE config keys (temporal_compression_ratio) - 0.36 and
     # 0.37 cells both failed at load (2026-09-01 campaign log).
     # torch 2.5.1 stays in-range.
     # Upstream mandates bf16 transformer + fp32 VAE (fp16 tests
-    # skipped for numerical instability) — bf16 is functional but
+    # skipped for numerical instability) - bf16 is functional but
     # UNACCELERATED on sm_70, so this competitor number carries that
     # framing note in its annex row.
     diffusers_venv: diffusers_video
@@ -537,7 +537,7 @@ rows:
       diffusers: >-
         DNR-VERSION-CASCADE (five dated cells, 2026-09-01, logs in the
         campaign dir): the vendor stack does not run this checkpoint at
-        the row's pinned config on any tested stable release —
+        the row's pinned config on any tested stable release -
         diffusers 0.35.2 lacks SanaVideoPipeline; 0.36.0 lacks the
         checkpoint's AutoencoderKLLTX2Video; 0.37.0's pipeline reads
         scale_factor_temporal keys the LTX2-VAE config does not carry;
@@ -549,7 +549,7 @@ rows:
         exact row config in 39.5 s.
     columns: [diffusers, neurobrix_pytorch, neurobrix_triton]
 
-  # Open-Sora-v2: NO diffusers pipeline (prereg DNR) — nbx-capacity
+  # Open-Sora-v2: NO diffusers pipeline (prereg DNR) - nbx-capacity
   # columns only.
   - id: video_opensora_t2v
     family: video
@@ -561,7 +561,7 @@ rows:
       diffusers: >-
         Open-Sora-v2 has no diffusers pipeline at any release (the
         vendor serves it through its own hpcai-tech/Open-Sora repo
-        code only) — S4 prereg DNR, recorded declaratively 2026-09-01.
+        code only) - S4 prereg DNR, recorded declaratively 2026-09-01.
     prompt: "a red fox running through snow"
     steps: 8
     num_frames: 9
@@ -595,7 +595,7 @@ rows:
     upscaler_stack: swin2sr
     upscaler_venv: diffusers   # transformers route (4.49.0), shares the bloc-E venv
     swin2sr_checkpoint: caidas/swin2SR-classical-sr-x4-64
-    # Vendor default precision is fp32 (12M params) — precision class
+    # Vendor default precision is fp32 (12M params) - precision class
     # LABELED (nbx runs the hardware dtype); noted in the annex.
     columns: [vendor_upscaler, neurobrix_pytorch, neurobrix_triton]
 
@@ -667,7 +667,7 @@ rows:
     prompt: "a red apple on a wooden table"
     # steps pinned explicitly on BOTH arms (FLUX-dev convention; the
     # build carries guidance 3.5 in topology and FluxPipeline defaults
-    # to the same 3.5 — equal by construction, recorded here).
+    # to the same 3.5 - equal by construction, recorded here).
     steps: 28
     seed: 42
     height: 1024
@@ -675,13 +675,13 @@ rows:
     # diffusers arm: fp16 transformer + fp32 text encoders + the vendor's
     # sequential (layer-level) cpu offload: model-level offload left
     # 31.5 GB resident in the transformer's forward on one V100-32G
-    # (2026-09-07 yardstick, OOM at 1024²) — the finer weapon the video
+    # (2026-09-07 yardstick, OOM at 1024²) - the finer weapon the video
     # rows already use for an over-card single component; slow by
     # construction, the honest V100 reference.
     diffusers_recipe:
       sequential_offload: true
     # Snapshot on the NAS (hf_snapshots/Flex.1-alpha, all-in-one file
     # excluded). R29 standing instruction: triton-vs-compiled
-    # sharpness compared explicitly on the measured renders — the
+    # sharpness compared explicitly on the measured renders - the
     # Flex-triton softness reserve is ON TRIAL at this row.
     columns: [diffusers, neurobrix_pytorch, neurobrix_triton]

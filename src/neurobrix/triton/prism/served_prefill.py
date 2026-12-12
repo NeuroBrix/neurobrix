@@ -8,13 +8,13 @@ are the fastest turn.
 Contract.
 - In: `solve(input_config) -> ExecutionPlan`, the caller's own served solve (Prism decides every plan; this module
   only asks; `solve_served` builds it on a PrismSolver), and the session's `input_config` (a dataclass with `seq_len`, the rows a turn's prefill is priced at).
-- Out: `(plan, input_config)` — the plan of the largest priced rows, doubling from the first plan's chunk up to the
+- Out: `(plan, input_config)` - the plan of the largest priced rows, doubling from the first plan's chunk up to the
   cache's reach, at which the plan HOLDS (`resident_signature` unchanged), and the config that plan was solved with:
   the caller keeps it, so a later re-plan prices the same rows. Every plan it returns for a kept or raised chunk is
   solved with the chunk's rows AND the cached keys it attends (`InputConfig.seq_len`, `prefill_keys` = the first
-  plan's reach, `prefill_key_dtype`), so the reserve its attention over the whole cache spends — one figure,
+  plan's reach, `prefill_key_dtype`), so the reserve its attention over the whole cache spends - one figure,
   `price.session_chunk_attention_bytes`, which both engines' wrappers read from the plan's own chunk, reach and dtype
-  — is in the price (`chunk_mask_bytes`), and the scores its attention writes over those keys, at the dearest key
+  - is in the price (`chunk_mask_bytes`), and the scores its attention writes over those keys, at the dearest key
   length up to the reach, are in the decoder's walk (`ActivationProfiler._attention_scratch_of`, `cached_keys`); the
   plan the raise holds is the first one priced so.
 - Unchanged, the first plan and the caller's config, when the plan has no KV cache, no chunk, or a chunk chosen from
@@ -37,7 +37,7 @@ def resident_signature(plan) -> tuple:
     """What of a served plan must not move when its prefill is priced at more rows: the strategy, each component's
     placement and what it keeps RESIDENT (its weights, the blocks whose experts each card holds), the cache's reach and
     the execution door. The experts' cache is not in it: it is the remainder of the card after the residents and the
-    activations, so it is what a larger chunk's activations are taken from — until the solver would have to give up a
+    activations, so it is what a larger chunk's activations are taken from - until the solver would have to give up a
     resident block to keep it, which moves the signature."""
     kv = plan.kv_cache_plan
     return (plan.strategy, plan.loading_mode, None if kv is None else int(kv.max_cache_len),
@@ -61,8 +61,8 @@ def chunk_mask_bytes(input_config, mode: str) -> int:
 
 
 def price_chunk_mask(component_memory, declared, input_config, mode: str, overhead: Callable) -> None:
-    """Add `chunk_mask_bytes` to the priced activations of the flow's decoder — `declared[0]`, the solver's
-    `_kv_declared` (None: the flow decodes nothing) — in `component_memory` {name: ComponentMemory}, and restate its
+    """Add `chunk_mask_bytes` to the priced activations of the flow's decoder - `declared[0]`, the solver's
+    `_kv_declared` (None: the flow decodes nothing) - in `component_memory` {name: ComponentMemory}, and restate its
     overhead by the solver's own rule (`overhead(weight_bytes, activation_bytes, profiled)`)."""
     mem, more = (component_memory.get(declared[0]) if declared else None), chunk_mask_bytes(input_config, mode)
     if mem is None or not more:
@@ -72,7 +72,7 @@ def price_chunk_mask(component_memory, declared, input_config, mode: str, overhe
 
 
 def solve_served(container, profile, input_config, mode: str = "compiled", replan: bool = True, *, ssd_stream_budget_mb: int = 0) -> Tuple[Any, Any]:
-    """(plan, input config) of a serving session — what the daemon calls: Prism's served plan, the prefill chunk
+    """(plan, input config) of a serving session - what the daemon calls: Prism's served plan, the prefill chunk
     raised while the plan holds. `replan=False`: the plan of the pool's facts, never re-solved on what is free now (a
     prompt-less --explain-plan, as `solve_smart`'s)."""
     from neurobrix.triton.prism.solver import PrismSolver
@@ -86,7 +86,7 @@ def solve_served(container, profile, input_config, mode: str = "compiled", repla
 
 
 def raise_while_the_plan_holds(solve: Callable[[Any], Any], input_config) -> Tuple[Any, Any]:
-    """(plan, input config) of the largest priced rows at which the served plan holds — the module's contract."""
+    """(plan, input config) of the largest priced rows at which the served plan holds - the module's contract."""
     plan = solve(input_config)
     kv = plan.kv_cache_plan
     if kv is None or not kv.prefill_chunk or UNTIMED not in str(kv.prefill_chunk_reason):
@@ -99,11 +99,11 @@ def raise_while_the_plan_holds(solve: Callable[[Any], Any], input_config) -> Tup
         try:
             trial = solve(trial_cfg)
         except RuntimeError as exc:
-            log.info("Prism: the served prefill chunk stays at %d rows — no plan at %d rows (%s)",
+            log.info("Prism: the served prefill chunk stays at %d rows \u2014 no plan at %d rows (%s)",
                      rows // 2, rows, (str(exc).splitlines() or [""])[0])
             break
         if held is not None and resident_signature(trial) != held:
-            log.info("Prism: the served prefill chunk stays at %d rows — at %d the plan gives up a resident",
+            log.info("Prism: the served prefill chunk stays at %d rows \u2014 at %d the plan gives up a resident",
                      rows // 2, rows)
             break
         held, plan, cfg, rows = (resident_signature(trial) if held is None else held), trial, trial_cfg, rows * 2

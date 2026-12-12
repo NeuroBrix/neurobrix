@@ -1,7 +1,7 @@
 """An empty visible GPU set is a CPU host, not a detection failure.
 
-2026-09-13: `neurobrix upscale` under `CUDA_VISIBLE_DEVICES=""` — exactly what a
-GPU-less machine looks like — died with "No CUDA GPUs are available". The
+2026-09-13: `neurobrix upscale` under `CUDA_VISIBLE_DEVICES=""` - exactly what a
+GPU-less machine looks like - died with "No CUDA GPUs are available". The
 per-environment profile tag read an EMPTY device list as "detection
 unavailable" and served the shared `default.yml`, which on this rack describes
 four V100s; Prism then planned `cuda:0` on a process that could see no card.

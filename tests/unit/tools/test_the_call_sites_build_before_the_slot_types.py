@@ -1,7 +1,7 @@
 """The scope tool's call sites can be built FIRST, before any receiver typing (2026-10-26: gate tha4's scope died on
-"sites() re-entered while building" — a commit touching a module global made `gate_constants` ask `Program.sites()`
+"sites() re-entered while building" - a commit touching a module global made `gate_constants` ask `Program.sites()`
 before anything had built the attribute slots; the first call on an attribute receiver, `self.a.go()`, typed it,
-`_ensure_slots` asked `sites()` again). What this test would do if the code were wrong: RuntimeError — RED. And the
+`_ensure_slots` asked `sites()` again). What this test would do if the code were wrong: RuntimeError - RED. And the
 answer may only be WIDER while the sites are built, never narrower: the call reaches the method it names."""
 import sys
 from pathlib import Path

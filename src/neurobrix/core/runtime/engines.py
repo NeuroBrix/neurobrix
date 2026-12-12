@@ -3,7 +3,7 @@
 The Triton branch (`triton`, `triton_sequential`) runs on nbxtensor, triton and numpy; torch is not among its
 dependencies (R33). The PyTorch branch (`compiled`, `sequential`) is torch itself, installed for the host's OS, GPU,
 and driver by `neurobrix setup --branch pytorch` (or `neurobrix setup`). A PyTorch-branch mode asked for where torch is not installed is refused here,
-by name, before anything is loaded — never a ModuleNotFoundError from deep inside a run, never a silent switch to the
+by name, before anything is loaded - never a ModuleNotFoundError from deep inside a run, never a silent switch to the
 other branch (ZERO FALLBACK). With no mode asked for, the run takes the Triton engine where a GPU is in sight, whether
 torch is installed or not (the default engine, orders row 251), the PyTorch engine on Windows and on a machine with no
 GPU in sight (the Triton branch computes on a device, and its CPU backend is a separate package), and says so on its
@@ -44,13 +44,13 @@ class CensusShadowNotCoveredError(RuntimeError):
 
 def require_engine(mode: str) -> None:
     """Refuse, by name, a mode no engine answers, a mode whose branch (torch, triton) is not installed, or a PyTorch
-    mode in a census shadow — before any profile is read, any plan solved or any weight loaded.
+    mode in a census shadow - before any profile is read, any plan solved or any weight loaded.
 
     The census shadow (2026-09-24): a shadow enumerates the keys a plan demands and EXECUTES NOTHING. The Triton
     branch is held to that by `metal_device.py`, which refuses to open the Metal runtime under NBX_CENSUS=1. The ATen
     path has no pure key-formation walk: run on, it measured the device into the generated profile and planned on live
     free memory, and `_prepare_devices` skipped the host-availability clamp, so a plan the real run refuses was
-    ACCEPTED and the engine went on to load mmap'd weights — on NFS a SIGBUS with no traceback and no output
+    ACCEPTED and the engine went on to load mmap'd weights - on NFS a SIGBUS with no traceback and no output
     (PixArt-XL-1024, 2026-09-24). Every command that runs a model asks this (`run`, `upscale` and `calibrate` through
     `cli/engine_choice.choose_engine`, `serve`, the executor), so the door stands before all of them."""
     if mode in PYTORCH_MODES and os.environ.get("NBX_CENSUS") == "1":

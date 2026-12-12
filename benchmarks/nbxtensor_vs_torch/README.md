@@ -14,13 +14,13 @@ and reported apart; median of N with N and spread printed; outputs compared
 (a faster wrong result is a red, not a win); peak memory recorded with time.
 Output: one TSV per device and level where the run says (`--out`, the run's campaign directory), every row
 also appended as it is written to the dated, cumulative registry (`--registry`: `nbxtensor_vs_torch.kernel.tsv`,
-`nbxtensor_vs_torch.model.tsv`, each row with its date, device and engine commit — `registry.py`), and a markdown
+`nbxtensor_vs_torch.model.tsv`, each row with its date, device and engine commit - `registry.py`), and a markdown
 summary naming every cell where nbxtensor loses. No figure is written into a document before the bench has run.
 
 This harness lives OUTSIDE the nbxtensor library on purpose: it imports torch to measure against it, and nbxtensor
 never imports torch (R-NBXT 6). The two sides run in two environments (the supervisor, 2026-11-02 11:55): torch in an
 oracle environment (`venv-vendor-oracle-*`: torch, no triton), nbxtensor in the library's torch-free one
-(`venv-notorch-*`) — the nbxtensor rows are also the proof that the library ran without torch.
+(`venv-notorch-*`) - the nbxtensor rows are also the proof that the library ran without torch.
 
 ## The harness
 
@@ -33,7 +33,7 @@ oracle environment (`venv-vendor-oracle-*`: torch, no triton), nbxtensor in the 
 | `summary.py` | the markdown table of every loss: kernel instances where nbxtensor is wrong, refused or slower than the best right torch contender (with the ratio), model cells where the Triton run fails, disagrees or is slower |
 
 What a row does NOT say: an instance runs the op WHOLE at the request's shapes, where a run may cut it (Prism's op-level
-tiling, a streamed piece, a temporal chunk) — the census keys of a cut op are the cut's; a key missing from the
+tiling, a streamed piece, a temporal chunk) - the census keys of a cut op are the cut's; a key missing from the
 certified directory is swept at the first call, which `first_ms` carries. Torch reads one floating dtype per call:
 an op the Triton engine runs at mixed widths (an fp32 island beside half weights) is given to torch at the widest.
 On Apple, MPS keeps no peak counter: torch's peak is the driver sampled every 2 ms (`sampled driver`), blind to an

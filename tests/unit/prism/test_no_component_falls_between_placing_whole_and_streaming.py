@@ -69,9 +69,9 @@ _BANDS = {}
 
 def band_for(mode):
     """[lo, hi): the rungs at which the component is too big for `total > rung` streaming and
-    too big to place whole — derived from the solver's own figures, at a neutral rung, FOR THE
+    too big to place whole - derived from the solver's own figures, at a neutral rung, FOR THE
     MODE the cell plans in. The two engines price the component differently (the triton estimate
-    reads a weight's transpose in place, the compiled one keeps it — 2026-10-04: text_encoder
+    reads a weight's transpose in place, the compiled one keeps it - 2026-10-04: text_encoder
     9 630 MB compiled, 9 234 MB triton), so a band derived in one mode is not a band in the other:
     the triton cell at 0.9 of the compiled band sat ABOVE the triton component and planned it
     whole, correctly."""
@@ -82,9 +82,9 @@ def band_for(mode):
             dev = s._prepare_devices(profile(APPLE))[0]
             whole = s._whole_component_mb(c, COMP, seen[COMP], dev)
             total = seen[COMP].total_mb
-            # The top of the band is the rung whose WHOLE part (`_whole_usable_mb`: the rung's part — the
-            # whole rung under Triton, its fraction under compiled, `_rung_part_mb` — less the smallest drain
-            # the Triton plan may leave, the profile's floor — 0 under compiled) equals `whole`
+            # The top of the band is the rung whose WHOLE part (`_whole_usable_mb`: the rung's part - the
+            # whole rung under Triton, its fraction under compiled, `_rung_part_mb` - less the smallest drain
+            # the Triton plan may leave, the profile's floor - 0 under compiled) equals `whole`
             # (merge-queue-25 option B).
             part = s._rung_part_mb(dev) / s._effective_capacity_mb(dev)
             _BANDS[mode] = (total, (whole + s._deferred_drain_floor_mb(dev)) / part)
@@ -106,7 +106,7 @@ def band(mode):
 def test_the_band_exists_for_this_component(band, mode):
     lo, hi = band
     assert hi - lo > 50, (f"the band [{lo:.1f}, {hi:.1f}) MB is too thin to put three rungs in; "
-                          f"the component or the fraction moved — re-derive the scenario")
+                          f"the component or the fraction moved \u2014 re-derive the scenario")
 
 
 @pytest.mark.parametrize("where", [0.1, 0.5, 0.9])
@@ -122,11 +122,11 @@ def test_a_rung_inside_the_band_streams_on_the_card(monkeypatch, band, where, mo
 
 def test_and_the_streamed_peak_stays_inside_the_usable_part_of_the_rung(monkeypatch, band, mode):
     """CHANGED 2026-09-28 (e4b1370a's rule). It asserted peak + the TOTAL of every other component
-    <= usable — the all-at-once reserve, which counts the VAE's decode peak beside the text
+    <= usable - the all-at-once reserve, which counts the VAE's decode peak beside the text
     encoder's segments though the iterative flow never holds them together. It now asserts peak +
     what the flow holds beside the segments, read through the SOLVER's own
     `_resident_beside_streamed`. Seen: with no reserve at all in the solver it goes RED. With the
-    solver back on the OLD reserve it stays green here — that reserve is larger, the segments
+    solver back on the OLD reserve it stays green here - that reserve is larger, the segments
     shrink, the peak stays inside the rung; that regression is caught where it refuses a plan
     (test_a_component_over_the_rung_is_streamed_on_the_card, and
     test_a_streamed_component_reserves_only_what_runs_beside_it)."""

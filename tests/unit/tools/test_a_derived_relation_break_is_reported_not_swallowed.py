@@ -1,8 +1,8 @@
 """A symbol whose chain breaks on `v*2` is a QUESTION, and the census used to answer it silently.
 
 `where_the_symbol_chain_breaks.py` classifies a break by how the literal relates to the
-symbol's build value: `v`, `v*2`, `v*4`, `v//2`, `v-1`, … Only `v` — the literal EQUAL to the
-build value — was reported by `certified_census.frozen_dims`. Everything else vanished, and
+symbol's build value: `v`, `v*2`, `v*4`, `v//2`, `v-1`, … Only `v` - the literal EQUAL to the
+build value - was reported by `certified_census.frozen_dims`. Everything else vanished, and
 the census printed `frozen: []` and harvested the model as if it had been inspected.
 
 The tool's reason for not calling a derived relation a defect is sound and is KEPT: an
@@ -11,12 +11,12 @@ tell the two apart. What was wrong was calling it CLEAN.
 
 WHAT THE SILENCE COST, measured on 2026-09-22
 ---------------------------------------------
-mochi-1-preview's VAE breaks `height` and `width` at `aten._unsafe_view::1` on `v*2` — literal
+mochi-1-preview's VAE breaks `height` and `width` at `aten._unsafe_view::1` on `v*2` - literal
 28 for a build of 14, 44 for 22. 180 of its 353 five-dimensional activation tensors then carry
 CONCRETE spatial dims. The consequence is arithmetic, not opinion:
 
 * the profiler sizes `aten.silu::26` at `[1, 256, 84, 56, 88]` = 0.20 GiB;
-* the run allocates `[1, 128, 84, 480, 848]` — and `1*128*84*480*848*2 == 8752988160`, exactly
+* the run allocates `[1, 128, 84, 480, 848]` - and `1*128*84*480*848*2 == 8752988160`, exactly
   the byte count the allocator refused;
 * so Prism plans against a figure **40x** too small, accepts a plan that cannot run, and the
   engine dies for lack of memory in a VAE the estimator called comfortable.
@@ -24,7 +24,7 @@ CONCRETE spatial dims. The consequence is arithmetic, not opinion:
 The census said `status: ok`, `frozen: []` over the top of that.
 
 BLAST RADIUS, measured across this cache: **20 of 59 containers** carry at least one
-derived-relation break and every one of them read `frozen: []` before this split existed —
+derived-relation break and every one of them read `frozen: []` before this split existed -
 Ming-Lite-Omni (8), the PixArt family (5, 5, 4, 4), Flex.1-alpha (4), Sana 4Kpx (4),
 mochi (3), Wan, Allegro. Five carry an EXACT break, which was already caught.
 
@@ -44,14 +44,14 @@ from tests.unit.workshop_configuration import the_workshop_configuration  # noqa
 CACHE = Path(os.environ.get("NEUROBRIX_CACHE_DIR") or (Path.home() / ".neurobrix" / "ca" "che"))
 
 #: The cell used to pin `mochi-1-preview`, whose VAE broke `height` and `width` on `v*2`. On
-#: 2026-09-22 at 17:44 that container was REBUILT and the spatial breaks went away — good news,
+#: 2026-09-22 at 17:44 that container was REBUILT and the spatial breaks went away - good news,
 #: and it left this file asserting something no longer true of the cache. It stayed red from
 #: then until 2026-09-23 and nothing noticed, because it was red for a reason nobody read.
 #:
 #: A gate pinned to ONE container is hostage to that container's next rebuild. The class is what
 #: matters and the class is alive: 9 of 59 containers still report a derived spatial break
 #: (Flex.1-alpha v//4, Open-Sora-v2 v+2, four PixArt v//8, SANA-Video v-1, Sana-1600M v*2). So
-#: the subject is DISCOVERED, and the cell skips loudly if the whole class ever disappears —
+#: the subject is DISCOVERED, and the cell skips loudly if the whole class ever disappears -
 #: which would be a real event worth noticing rather than a silent green.
 SPATIAL = ("height", "width")
 
@@ -69,7 +69,7 @@ def _census():
 
 
 def _derived(rows):
-    """Rows whose break is a DERIVED relation — the ones that used to vanish silently."""
+    """Rows whose break is a DERIVED relation - the ones that used to vanish silently."""
     return [r for r in rows if r.get("name") in SPATIAL
             and (r.get("first_break") or {}).get("relation", "") not in ("", "v")]
 
@@ -83,11 +83,11 @@ def subject():
     for name in sorted(p.name for p in CACHE.iterdir() if (p / "components").is_dir()):
         try:
             rows = m.frozen_dims(name)
-        except Exception:            # noqa: BLE001 — an unreadable container is not the subject
+        except Exception:            # noqa: BLE001 - an unreadable container is not the subject
             continue
         if _derived(rows):
             return name, rows
-    pytest.skip("no container in this cache reports a derived spatial break any more — if that "
+    pytest.skip("no container in this cache reports a derived spatial break any more \u2014 if that "
                 "is real, every one has been rebuilt and this cell has done its job")
 
 
@@ -131,7 +131,7 @@ def test_the_relation_is_ARITHMETIC_on_the_build_value(subject):
 
 
 def test_split_frozen_keeps_the_two_classes_apart(rows):
-    """A rebuild is queued by an ADJUDICATED row only — an unadjudicated one must not stop a
+    """A rebuild is queued by an ADJUDICATED row only - an unadjudicated one must not stop a
     census, or 20 of 59 containers stop at once on a question nobody has answered."""
     m = _census()
     adjudicated, unadjudicated = m.split_frozen(rows)
@@ -144,7 +144,7 @@ def test_split_frozen_keeps_the_two_classes_apart(rows):
 
 
 def test_the_arithmetic_that_makes_this_matter():
-    """Not a graph fact — the reason the silence cost something, as one assertion.
+    """Not a graph fact - the reason the silence cost something, as one assertion.
 
     The estimator's shape against the shape the allocator actually refused.
     """

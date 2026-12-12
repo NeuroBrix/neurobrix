@@ -1,9 +1,9 @@
-"""Prism prices a latent at the VAE scale the container declares — the one derivation the CLI binds
+"""Prism prices a latent at the VAE scale the container declares - the one derivation the CLI binds
 the request with and the executor sizes its latents with (`container_size.vae_scale_factor`).
 
 MEASURED 2026-10-05: SANA-Video_2B_720p declares 32 (`spatial_compression_ratio`; patch_size 4 on
 top of its 4 blocks); Prism took 8 from the VAE's arch (`2 ** (len(block_out_channels) - 1)`) and
-priced its transformer at 84x168 latents where the runtime runs 21x42 — 16x over: a 16 GB plan of
+priced its transformer at 84x168 latents where the runtime runs 21x42 - 16x over: a 16 GB plan of
 layer streaming, a guidance split and op-level bands, where the right scale plans lazy_sequential.
 
 Injection (seen red, then restored green): `_declared_vae_scale` returning the arch formula ->

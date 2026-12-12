@@ -145,7 +145,7 @@ def _main(monkeypatch, tmp_path, *args):
 ])
 def test_an_input_that_names_nothing_is_refused_by_name(tmp_path, monkeypatch, capsys, args, said):
     """Injection: the input checks removed -> an empty --models censuses the whole cache, a
-    missing model ends in a traceback, an empty --modes writes no row and exits 0 — RED."""
+    missing model ends in a traceback, an empty --modes writes no row and exits 0 - RED."""
     monkeypatch.setattr(CC, "CACHE", _cache(tmp_path, "A", "B"))
     monkeypatch.setattr(CC, "census_model", lambda *a, **k: pytest.fail("a shadow ran"))
     assert _main(monkeypatch, tmp_path, *args) == 2

@@ -6,7 +6,7 @@ A long transcript is judged against an independent full-work reference
 N evenly spaced 8-word phrases are sampled from the reference and each
 must appear, normalized (lower-case, punctuation stripped, whitespace
 collapsed), in the candidate. The gate passes at >= min_hits / N. Two
-ASR engines disagree on rare words, so the bar is 8/10 by default —
+ASR engines disagree on rare words, so the bar is 8/10 by default -
 strict enough to refuse a truncated or scrambled transcript outright
 (a 105-byte truncation hits 0-1/10), loose enough to survive honest
 per-engine word choices. Also prints the byte ratio (candidate /

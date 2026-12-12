@@ -1,6 +1,6 @@
 """Prism prices a Triton arena at the library's layout of the weights the loader places in it (M3, COST.md section 2):
 each weight at the dtype the Triton loader holds it in (`expert_files.held_dtype(..., "triton")`), each on the arena's
-256-byte boundary (`nbxtensor.memory.layout.arena_layout`) — the very bump allocation `ComponentArena` performs. It
+256-byte boundary (`nbxtensor.memory.layout.arena_layout`) - the very bump allocation `ComponentArena` performs. It
 priced the component's stored bytes times one dtype multiplier, with no alignment: a figure the allocator never asks
 for.
 

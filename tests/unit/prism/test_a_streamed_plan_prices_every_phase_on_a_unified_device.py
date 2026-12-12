@@ -5,8 +5,8 @@ Rebuilt 2026-10-08 on the M4 Pro from the request of CogVideoX-2b's native run
 (`native_2026_10_08/measure/CogVideoX-2b.native.log`, 480x720, 49 frames, 4 steps, 16 981 MB free):
 layer_streaming streams only `text_encoder`; the unified device term was its window, 4 610 MB,
 while the flow's next phases hold the transformer whole (4 622 MB) and then the VAE at its tiled
-cost (4 436 MB). The window is the right figure for cutting segments — a component in another
-phase is beside nothing (`_resident_beside_streamed`) — and the wrong one for what the run holds
+cost (4 436 MB). The window is the right figure for cutting segments - a component in another
+phase is beside nothing (`_resident_beside_streamed`) - and the wrong one for what the run holds
 at its worst moment, which the host price adds on a unified device.
 
 The oracle reads the plan's own components: each phase without a streamed component holds at least

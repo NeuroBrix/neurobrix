@@ -3,13 +3,13 @@
 `chunked_region.TokenAxis` gives a same-padded convolution a halo (`Verdict.halo` = dilation * (kernel - 1) / 2 rows of
 its input) and carries nearest upsampling / pixel shuffle as a constant scale of the axis; `plan_region` sums the
 receptive field in units of the axis symbol exactly and rounds it up once (`RegionPlan.margin`); the executor
-(`chunked_piece`) reads [a - margin, b + margin] clipped at the axis' true ends and keeps [a, b) — NIST's exact
+(`chunked_piece`) reads [a - margin, b + margin] clipped at the axis' true ends and keeps [a, b) - NIST's exact
 tile-based inference (halo = half the receptive field, zones of responsibility). Sana 4K's VAE decoder: no mixing op
 along its height, its last stage a margin of 1 latent row.
 
-What this test would do if the code were wrong: a margin one short — the rows next to each interior cut read the
+What this test would do if the code were wrong: a margin one short - the rows next to each interior cut read the
 convolutions' zero padding instead of their neighbours: red at the comparison (a large error at the cut rows); a
-planner that let a contraction into a halo stretch — red at the refusal row.
+planner that let a contraction into a halo stretch - red at the refusal row.
 """
 from __future__ import annotations
 
@@ -106,7 +106,7 @@ def test_slices_with_the_halo_equal_the_whole_and_one_row_short_does_not():
 
 def test_a_halo_stretch_never_holds_a_contraction():
     """The planner's rule itself: the same stretch with its middle op a contraction (the k^T v of a linear attention)
-    is refused — its widened slices overlap, and their partial sums would count the margin rows twice."""
+    is refused - its widened slices overlap, and their partial sums would count the margin rows twice."""
     ax = CR.TokenAxis(_graph(), "s1")
     assert CR.plan_region(ax, 0, 4)[0] is not None
     ax.verdicts[1] = CR.Verdict(CR.CONTRACT)

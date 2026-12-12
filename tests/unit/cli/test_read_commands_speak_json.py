@@ -1,9 +1,9 @@
-"""Every read command speaks one JSON record on stdout under `--json` — the
+"""Every read command speaks one JSON record on stdout under `--json` - the
 contract a client (the TUI, Studio) reads with zero engine logic. Each record
 carries `schema` ("neurobrix.<command>/<version>", the version table in
 `neurobrix/cli/json_out.py`) and `engine`; human lines go to stderr. The
 test refuses an output that does not parse, or one that parses but carries no
-schema — a record that reads as prose is a client that guesses.
+schema - a record that reads as prose is a client that guesses.
 
 Injection (2026-09-16): a stray `print("hello")` on stdout inside `info`'s
 JSON branch made `test_info_speaks_one_record` RED (the output no longer

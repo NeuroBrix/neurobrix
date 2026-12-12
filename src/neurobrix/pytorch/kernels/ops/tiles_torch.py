@@ -42,7 +42,7 @@ class TileBlend:
 
     `like`: a tile's result (the accumulators take its dtype and device). `out_shape`: the whole. `weight_shape`: the
     summed weights, of the whole's rank (size 1 on an axis every tile covers whole, so the final divide broadcasts).
-    `axes`: one `(axis, starts, length)` per tiled axis of the result — the output start of every tile along it, in
+    `axes`: one `(axis, starts, length)` per tiled axis of the result - the output start of every tile along it, in
     order, and a tile's output length. `add(result, index)` places a tile given its position index along each of
     `axes`; `result()` is the whole."""
 

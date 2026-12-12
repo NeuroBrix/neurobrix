@@ -1,6 +1,6 @@
 """The gate is ONE committed script (the validation regime, Hocine Benkelaya 2026-10-14 14:20 / 18:05): the computed scope,
 one class, two scheduler instances (the any-card instance recording under the gate's class), the tally reading the
-committed records — judgments included.
+committed records - judgments included.
 
 What this test does if the code is wrong: the any-card cell fails when the scheduler records a cell under the card's
 class instead of the gate's (`--out-class`); the class cell fails when a plain instance stops recording under the

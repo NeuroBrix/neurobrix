@@ -1,10 +1,10 @@
 """The triton fused MoE computes the dense softmax-first block from transposed slab views.
 
-The op-level probe before any whole-model run (CARD REQUIRED — skipped without one).
+The op-level probe before any whole-model run (CARD REQUIRED - skipped without one).
 Qwen3-VL's stacked slabs are W_in [E, H, 2F] and W_out [E, F, H] (transformers
 4.57): the per-expert matrices the grouped GEMM reads are transposed VIEWS out of
 them (`expert_weight_lists`, spec in_axis 0), so the kernel's B tile walks n
-contiguously and k by the slab's row stride — a stride pattern no other model
+contiguously and k by the slab's row stride - a stride pattern no other model
 hands it. This probe runs `execute_moe_fused` (the engine's own entry, both the
 resident path and the zero3 promotion of host-resident views, which now crosses
 `Tensor.to_cuda` for non-dense views) against the fp64 oracle of the BUILT

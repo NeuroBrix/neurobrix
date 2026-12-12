@@ -1,5 +1,5 @@
 """The owner's ruling of 2026-09-29 01:37 (release-decisions): a certificate made under a retired
-code generator is not thrown away — `--reprove-generator` re-PROVES that stored configuration under
+code generator is not thrown away - `--reprove-generator` re-PROVES that stored configuration under
 the served generator (the fp64 oracle and one timing under the witness: one configuration), serves it
 recorded as re-proven, and sweeps only where the stored configuration fails the oracle or no entry
 exists. Red under the old behaviour: the whole configuration space was benched again for such a key
@@ -93,10 +93,10 @@ def test_a_stored_configuration_is_re_proven_under_the_served_generator_with_one
 
 def test_a_stored_configuration_that_fails_the_oracle_is_swept_and_the_reason_counted(root, monkeypatch):
     """The other branch of the ruling: a stored configuration the fp64 oracle rejects under the served
-    generator is not served — the key is swept, and the summary says why. Injection: the stored entry's
+    generator is not served - the key is swept, and the summary says why. Injection: the stored entry's
     configuration is made wrong for this kernel (a block size outside its config space is refused by the
     membership gate; a configuration inside the space that computes wrongly is what a compiler change
-    would produce — here the stored kwargs are replaced by ones the kernel's own configs do not carry, so
+    would produce - here the stored kwargs are replaced by ones the kernel's own configs do not carry, so
     the single-candidate re-prove cannot pass)."""
     qual = "matmul"
     tuner, key = _matmul_key()
@@ -133,7 +133,7 @@ def test_a_stored_configuration_that_fails_the_oracle_is_swept_and_the_reason_co
 
 def test_a_drift_on_the_single_re_prove_timing_is_a_refusal_for_the_retry_never_a_sweep(root, monkeypatch):
     """Inbox 60 and 65 together: a key is never certified on a drifting witness and never left without its
-    retry — and a drift is not an oracle failure, so it must not open a sweep. Injection: the witness
+    retry - and a drift is not an oracle failure, so it must not open a sweep. Injection: the witness
     reads two values 30 % apart around the single timing."""
     qual = "matmul"
     tuner, key = _matmul_key()

@@ -2,7 +2,7 @@
 
 MEASURED 2026-10-05, SANA-Video_2B_720p on a 16 GB V100, triton certified-only: the plan streamed
 the transformer AND banded its `aten.convolution::3` (`runtime_op_tiling`); the census keyed the
-bands, the piece launched the whole conv (11, 6720, 21, 42) — a refused key. The runtime
+bands, the piece launched the whole conv (11, 6720, 21, 42) - a refused key. The runtime
 registers op-level tiling on the component's executor, whose `run` the streaming strategy
 replaces with a walk over its pieces; nothing carried the interceptors to the pieces.
 
@@ -14,7 +14,7 @@ test_a_streamed_component_returns_what_it_would_whole), compiled and sequential:
   * a proxy-handing group split across two pieces is refused by name.
 
 Injection (seen red, then restored green): `_forward_op_level_tiling` not called -> the
-interceptor never ran in either engine — RED.
+interceptor never ran in either engine - RED.
 """
 from __future__ import annotations
 
@@ -88,7 +88,7 @@ def test_a_group_split_across_pieces_is_refused_by_name():
 
 def test_a_planned_band_no_piece_holds_is_refused_by_name():
     """A band the plan tiles on an op no piece of the streamed graph holds would silently run
-    whole — the failure this forward exists to end.
+    whole - the failure this forward exists to end.
 
     Injection (seen red, then restored green, 2026-10-05): the `nowhere` refusal disabled."""
     with pytest.raises(RuntimeError, match=r"no piece of the streamed graph holds"):
@@ -102,7 +102,7 @@ def test_the_forward_is_the_executor_s_hook_not_a_replaced_method(mode):
     (`GraphExecutor.follow_interceptor_registrations`), never by assigning over the executor's
     own `register_*` methods.
 
-    Injections (seen red, then restored green — STATE.md of the op_tiler campaign, 2026-10-05):
+    Injections (seen red, then restored green - STATE.md of the op_tiler campaign, 2026-10-05):
       A. the follower loop removed from `register_op_uid_interceptors` -> red here and in
          test_a_band_registered_after_the_install_reaches_its_piece;
       B. the instance assignment put back in `_forward_op_level_tiling` -> red here."""

@@ -4,7 +4,7 @@
 Run any request with ``NBX_PRECISION_ISLANDS=<tsv>`` set: at load, the
 precision contract appends one line per op it pins fp32 (component, op_uid,
 op_type, parent_module, calibrated magnitude). This tool groups that dump by
-component, op type and module suffix — the activation proof of a calibration
+component, op type and module suffix - the activation proof of a calibration
 record, as the runtime decided it, not as a re-derivation would.
 
     NBX_PRECISION_ISLANDS=/path/islands.tsv neurobrix run --model M ...

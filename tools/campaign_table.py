@@ -18,14 +18,14 @@ against a 544 s base and gains x1.74; `DeepSeek-Coder-V2-Lite` sweeps 137 keys
 for 1,346 s against an 86 s base and gains x16.64. Same engine, opposite ends,
 and the key count alone predicts neither.
 
-So the table carries BOTH columns — keys and base time — and the ratio between
+So the table carries BOTH columns - keys and base time - and the ratio between
 them, because that ratio is the explanation and the keys alone are not.
 
 NO MEDIAN OVER A BROKEN DISTRIBUTION
 
 This campaign's gains are **bimodal**: four cells under x2.4, four above x11.6,
 and nothing between. A median would read x7 and would describe no model that
-exists — a lie by summary statistic, which is exactly what a document built on
+exists - a lie by summary statistic, which is exactly what a document built on
 "no cell lies" cannot publish.
 
 So the tool measures the break rather than assuming one: it takes the largest
@@ -61,7 +61,7 @@ from pathlib import Path
 #: printed with every table rather than left to the reader's memory.
 SCOPE = (
     "Everything below concerns `nvidia/volta` and nothing else. On every other "
-    "target the runtime sweeps and the guarantee is the consensus screen — where "
+    "target the runtime sweeps and the guarantee is the consensus screen \u2014 where "
     '"screened" means the candidates agreed with each other, never that anything '
     "was proved. See docs/reference/what-certified-means.md."
 )
@@ -104,7 +104,7 @@ def _row(cell: dict) -> dict:
     diff = gate.get("diff") or {}
     # A model that differs from ITSELF across repetitions cannot be adjudicated
     # by a byte gate, and printing DIFFER for it reads as "the directory changed
-    # the output" — which is false and is the kind of cell this project does not
+    # the output" - which is false and is the kind of cell this project does not
     # ship. CogVideoX-2b, 2026-09-11: three repetitions, three shas, in BOTH
     # arms, and the video comparison agrees at 43.6 dB mean PSNR.
     if len(nondet) >= 2:
@@ -190,7 +190,7 @@ def _regimes(rows):
     biggest step dwarfs every other has two regimes, and a median describes
     neither. The factor is 2.5 because that sits comfortably above every
     within-regime step this campaign produced (largest 1.37x) and below the
-    break it found (4.9x) — and it is printed with every verdict so a reader can
+    break it found (4.9x) - and it is printed with every verdict so a reader can
     disagree with it on the evidence rather than on trust.
     """
     scored = [r for r in rows if r["ratio"]]
@@ -219,7 +219,7 @@ def main() -> int:
                          "population is identical")
     ap.add_argument("--markdown", action="store_true")
     ap.add_argument("--sort", default="keys", choices=["keys"],
-                    help="keys, and only keys — the key count is the law this "
+                    help="keys, and only keys \u2014 the key count is the law this "
                          "table exists to show, and a name sort invites the "
                          "reader to invent one about model size")
     args = ap.parse_args()
@@ -248,9 +248,9 @@ def main() -> int:
                   f"largest gap of {_second_gap(ratios):.2f}x anywhere else. A "
                   f"median would read x{statistics.median(ratios):.2f} and would "
                   f"describe no model on this list.\n")
-            for label, group in (("AMORTISED — the sweep is small beside the run",
+            for label, group in (("AMORTISED \u2014 the sweep is small beside the run",
                                   low),
-                                 ("DOMINATED — the sweep dwarfs the run", high)):
+                                 ("DOMINATED \u2014 the sweep dwarfs the run", high)):
                 print(f"  {label}")
                 for r in sorted(group, key=lambda x: x["ratio"]):
                     print(f"    x{r['ratio']:<6.2f} {r['model']:<34} "
@@ -260,11 +260,11 @@ def main() -> int:
             print("  The boundary is not a gain threshold, it is the sweep-to-base "
                   "ratio: every AMORTISED cell sits under 1.4, every DOMINATED "
                   "cell over 10. Nothing measured lands between.")
-            print("  If one number is wanted, there isn't one — and that is the "
+            print("  If one number is wanted, there isn't one \u2014 and that is the "
                   "result, not a gap in it.")
         else:
             print(f"Median gain: x{statistics.median(ratios):.2f} "
-                  f"over {len(ratios)} cells — and that number means nothing "
+                  f"over {len(ratios)} cells \u2014 and that number means nothing "
                   f"detached from this population:")
             for name in population:
                 keys = next(r["keys"] for r in rows if r["model"] == name)
@@ -275,7 +275,7 @@ def main() -> int:
             if r["ratio"]:
                 continue
             if r["bytes"] == "did not run":
-                why = (f"both arms exited non-zero — the cell FAILED, it did not "
+                why = (f"both arms exited non-zero \u2014 the cell FAILED, it did not "
                        f"measure a small gain")
             else:
                 why = ("the lever moved nothing: an arm that served nothing and "
@@ -291,7 +291,7 @@ def main() -> int:
         if other_pop != population:
             only_here = sorted(set(population) - set(other_pop))
             only_there = sorted(set(other_pop) - set(population))
-            print("\nCOMPARISON REFUSED — the two populations differ.", file=sys.stderr)
+            print("\nCOMPARISON REFUSED \u2014 the two populations differ.", file=sys.stderr)
             if only_there:
                 print(f"  only in {args.compare.name}: {', '.join(only_there)}",
                       file=sys.stderr)
@@ -301,7 +301,7 @@ def main() -> int:
             print("  A median moves when the population moves. Comparing these "
                   "would say something about which models were run, in the "
                   "grammar of a statement about the engine. Re-run the missing "
-                  "cells, or compare the models present in both — explicitly, "
+                  "cells, or compare the models present in both \u2014 explicitly, "
                   "and say so.", file=sys.stderr)
             return 2
         o = statistics.median([r["ratio"] for r in other_rows if r["ratio"]])

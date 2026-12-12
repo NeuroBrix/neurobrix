@@ -50,7 +50,7 @@ class SPTokenizer:
         Raises:
             RuntimeError: If required config values are missing
         """
-        # R34 (Zero Outsider): pure-Python SentencePiece — no `sentencepiece` lib.
+        # R34 (Zero Outsider): pure-Python SentencePiece - no `sentencepiece` lib.
         # PySentencePiece parses the .model protobuf directly from bytes (Unigram
         # Viterbi + BPE), byte-exact vs sentencepiece on natural text.
         from .sp_proto import PySentencePiece
@@ -118,7 +118,7 @@ class SPTokenizer:
 
         Accepts either 'text' or 'prompt' as input.
         Returns dict with 'input_ids' and 'attention_mask' as int64 arrays
-        [1, L] — the tokenizer engine's container; the variable resolver puts
+        [1, L] - the tokenizer engine's container; the variable resolver puts
         them in the executing engine's container (R33: no torch here).
 
         If complex_human_instruction is configured (Sana-style models),
@@ -473,7 +473,7 @@ class BPETokenizer:
 
         Accepts either 'text' or 'prompt' as input.
         Returns dict with 'input_ids' and 'attention_mask' as int64 arrays
-        [1, L] — the tokenizer engine's container; the variable resolver puts
+        [1, L] - the tokenizer engine's container; the variable resolver puts
         them in the executing engine's container (R33: no torch here).
 
         Args:
@@ -701,7 +701,7 @@ class HFTokenizer:
             tokenizer_path: Path to tokenizer.json file
             config: Optional config from tokenizer_config.json
         """
-        # R34 (Zero Outsider): pure-Python tokenizer.json interpreter — no Rust
+        # R34 (Zero Outsider): pure-Python tokenizer.json interpreter - no Rust
         # `tokenizers` lib. PyTokenizer is byte-exact vs tokenizers.Tokenizer
         # (BPE byte-level + byte_fallback, normalizers, pre-tokenizers, decoders,
         # TemplateProcessing, added_tokens) across all embedded models.
@@ -714,7 +714,7 @@ class HFTokenizer:
         self._tokenizer.prefix_only_at_start = self._config.get("legacy", True) is False
 
         # Merge config-only added tokens (added_tokens_decoder) into the
-        # matcher — PreTrainedTokenizerFast does this at load; some vendors
+        # matcher - PreTrainedTokenizerFast does this at load; some vendors
         # (GLM-4V class) declare <|image|>/<|video|> ONLY in
         # tokenizer_config.json, not in tokenizer.json's added_tokens.
         for tid, entry in (self._config.get("added_tokens_decoder") or {}).items():
@@ -733,7 +733,7 @@ class HFTokenizer:
         self._chat_template = self._config.get("chat_template")
 
         # BOS/EOS behavior from tokenizer_config.json (DATA-DRIVEN)
-        # The raw tokenizers library doesn't add BOS/EOS — that's handled by
+        # The raw tokenizers library doesn't add BOS/EOS - that's handled by
         # the transformers PreTrainedTokenizerFast wrapper. We replicate it.
         self._add_bos = self._config.get("add_bos_token", False)
         self._add_eos = self._config.get("add_eos_token", False)
@@ -815,7 +815,7 @@ class HFTokenizer:
             messages: List of message dicts [{"role": "user", "content": "..."}]
             tokenize: If True, return token IDs; if False, return formatted string
             add_generation_prompt: If True, add assistant prompt suffix
-            **kwargs: Forwarded into the template render context — HF
+            **kwargs: Forwarded into the template render context - HF
                 semantics (templates read e.g. `tools` for the tool
                 contract, `enable_thinking`, ...)
 
@@ -872,7 +872,7 @@ class HFTokenizer:
 
         assert isinstance(max_length, int), "max_length must be int"
 
-        # Encode (raw tokenizers library doesn't add BOS/EOS — we handle it)
+        # Encode (raw tokenizers library doesn't add BOS/EOS - we handle it)
         encoding = self._tokenizer.encode(text)
         ids = encoding.ids
 
@@ -948,7 +948,7 @@ class HFTokenizer:
 
         Accepts either 'text' or 'prompt' as input.
         Returns dict with 'input_ids' and 'attention_mask' as int64 arrays
-        [1, L] — the tokenizer engine's container; the variable resolver puts
+        [1, L] - the tokenizer engine's container; the variable resolver puts
         them in the executing engine's container (R33: no torch here).
 
         Args:
@@ -1002,7 +1002,7 @@ class HFTokenizer:
         # Build chat-formatted string with special token markers
         formatted = f"[SYSTEM_PROMPT]{system_message}[/SYSTEM_PROMPT][INST]{prompt}[/INST]"
 
-        # Encode — the tokenizer handles special tokens like [INST], [SYSTEM_PROMPT]
+        # Encode - the tokenizer handles special tokens like [INST], [SYSTEM_PROMPT]
         # as single tokens (they're in the vocabulary as added_tokens).
         # BOS is prepended automatically if add_bos_token=True in config.
         encoding = self._tokenizer.encode(formatted)
@@ -1165,7 +1165,7 @@ class TiktokenTokenizer:
             with open(st_path, encoding="utf-8") as f:
                 special_tokens = json.load(f)
 
-        # R34 (Zero Outsider): pure-Python tiktoken BPE — no `tiktoken` lib.
+        # R34 (Zero Outsider): pure-Python tiktoken BPE - no `tiktoken` lib.
         # PyTiktoken parses the .tiktoken ranks + special_tokens.json and runs
         # the Qwen2 byte-level BPE, byte-exact vs tiktoken.
         from .tiktoken_bpe import PyTiktoken
@@ -1243,7 +1243,7 @@ class TekkenTokenizer:
         config = config or {}
         self.max_length = config.get("model_max_length", 2048)
 
-        # R34 (Zero Outsider): pure-Python Tekken BPE — no `mistral_common`.
+        # R34 (Zero Outsider): pure-Python Tekken BPE - no `mistral_common`.
         # PyTekken reproduces Tekkenizer id semantics (special-token offset,
         # vocab truncation) and is byte-exact vs mistral_common.
         from .tekken_bpe import PyTekken
@@ -1324,7 +1324,7 @@ def load_tokenizer_from_path(
 
     # DATA-DRIVEN TYPE DETECTION
     # Priority 0: If chat_template exists AND tokenizer.json exists, prefer HFTokenizer.
-    # HFTokenizer supports apply_chat_template() — SentencePiece does not.
+    # HFTokenizer supports apply_chat_template() - SentencePiece does not.
     # This is critical for LLM chat mode. Image/audio models are unaffected
     # (they have no chat_template in tokenizer_config.json).
     has_chat_template = config.get("chat_template") is not None
@@ -1374,7 +1374,7 @@ def load_tokenizer_from_path(
     if tiktoken_files:
         return TiktokenTokenizer(tiktoken_files[0], tokenizer_dir, config)
 
-    # Priority 5: Tekken (tekken.json) — Mistral tokenizer format
+    # Priority 5: Tekken (tekken.json) - Mistral tokenizer format
     tekken_path = tokenizer_dir / "tekken.json"
     if tekken_path.exists():
         return TekkenTokenizer(tekken_path, config)

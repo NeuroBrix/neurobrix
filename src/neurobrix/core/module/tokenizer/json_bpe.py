@@ -623,7 +623,7 @@ class _BPE:
                 # space-separated; split on the FIRST space only (tokens may
                 # themselves contain spaces? GPT-2 merges never do, but the
                 # SentencePiece byte-fallback merges are token pairs joined by
-                # a single space — split once from the left is correct).
+                # a single space - split once from the left is correct).
                 parts = m.split(" ")
                 if len(parts) != 2:
                     # be robust: rsplit fallback
@@ -705,7 +705,7 @@ class _BPE:
                     out.append(self.unk_token)
                     pending_unk = True
             # if no unk_token, the symbol is dropped (matches tokenizers when
-            # there is genuinely no representation — should not happen for our
+            # there is genuinely no representation - should not happen for our
             # byte-level models since every byte maps).
         return out
 
@@ -815,7 +815,7 @@ class _Decoder:
 
     def token_bytes(self, tok: str) -> bytes:
         """The bytes one token stands for inside a text (constrained decoding's vocabulary): the chain's per-token steps
-        applied, up to `Fuse` — Fuse and the steps after it act on the whole text, and a first token's stripped space
+        applied, up to `Fuse` - Fuse and the steps after it act on the whole text, and a first token's stripped space
         (Metaspace's, a Strip after Fuse) is a sequence rule, not the token's."""
         steps = (self.spec.get("decoders", []) if self.spec and self.spec.get("type") == "Sequence"
                  else ([self.spec] if self.spec else []))
@@ -934,7 +934,7 @@ class PyTokenizer:
         Replicates PreTrainedTokenizerFast merging tokenizer_config.json's
         `added_tokens_decoder` entries into the matcher: some vendors (GLM-4V
         class) declare tokens like <|image|> ONLY there, not in
-        tokenizer.json's added_tokens — without this they BPE-split into
+        tokenizer.json's added_tokens - without this they BPE-split into
         pieces and placeholder scans miss them. Returns True if added."""
         content = entry.get("content")
         if not content or content in self._added_content_to_id:
@@ -1092,7 +1092,7 @@ class PyTokenizer:
                 ids, tokens = self._apply_post(sub, ids, tokens)
             return ids, tokens
         if t == "ByteLevel":
-            # post-processor ByteLevel only adjusts offsets — id no-op
+            # post-processor ByteLevel only adjusts offsets - id no-op
             return ids, tokens
         if t == "TemplateProcessing":
             return self._apply_template(spec, ids, tokens)

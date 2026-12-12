@@ -1,9 +1,9 @@
-"""A component the flow feeds a stack of independent items runs them as its vendor's reference does — in passes of the
-declared size — priced per pass and joined on the batch axis.
+"""A component the flow feeds a stack of independent items runs them as its vendor's reference does - in passes of the
+declared size - priced per pass and joined on the batch axis.
 
 VACE's control pair (inactive, reactive) is built by the CLI on the encoder's batch axis and was encoded in ONE pass of
 two; diffusers' WanVACEPipeline.prepare_video_latents encodes them as two calls of one item. The stacked pass doubles
-the encoder's live set — on a 24 GB Mac the chunked encoder ran out of memory where the vendor's way fits (2026-10-18).
+the encoder's live set - on a 24 GB Mac the chunked encoder ran out of memory where the vendor's way fits (2026-10-18).
 The container declares the vendor's passes (`vace_control_conditioning.items_per_pass`, from the registry with its
 source); the bindings price the component at that batch (`FlowBindings.pass_batch`), the plan records the split
 (`ExecutionPlan.batch_split_components`), and the executor runs the items group by group (`Executor._run_in_item_passes`).
@@ -126,7 +126,7 @@ def test_the_plan_records_the_split_and_prices_the_encoder_per_pass(monkeypatch)
     ic = request_input_config(args, man, man.get("family"), c.cache_path)
     topo = json.loads((root / "topology.json").read_text())
     # both cases stated here: the container itself declares items_per_pass since its single write (2026-10-18),
-    # so the request as cached is already the split one — the whole case removes the declaration
+    # so the request as cached is already the split one - the whole case removes the declaration
     vcc = topo["extracted_values"]["transformer"]["vace_control_conditioning"]
     whole_topo = json.loads(json.dumps(topo))
     whole_topo["extracted_values"]["transformer"]["vace_control_conditioning"].pop("items_per_pass", None)
@@ -152,6 +152,6 @@ def test_the_plan_records_the_split_and_prices_the_encoder_per_pass(monkeypatch)
     # One item per pass prices under the stacked pair. Re-stated 2026-10-22 on the measurement: the cell had pinned the
     # encoder streamed in chunks because it was priced at the guidance-doubled batch (33 300.7 MB); the encoder is not
     # inside the guided loop, and Metal MEASURED it whole at this request in passes of one item, its pool at 15 762 MB
-    # (Mac 04:46; CUDA 24 395 MB at its gate's request, Dell 04:15) — priced 16 704.0 MB once the guidance batch is
+    # (Mac 04:46; CUDA 24 395 MB at its gate's request, Dell 04:15) - priced 16 704.0 MB once the guidance batch is
     # undone outside the loop. So the split's price is judged, not a streaming schedule that no longer exists.
     assert split_bytes < whole_bytes, (split_bytes, whole_bytes)

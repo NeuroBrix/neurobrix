@@ -116,14 +116,14 @@ class DiffusionSchedulerBase(ABC):
     num_inference_steps: Optional[int]
 
     # ------------------------------------------------------------------
-    # Resumable renders — see core/runtime/render_checkpoint.py
+    # Resumable renders - see core/runtime/render_checkpoint.py
     # ------------------------------------------------------------------
     #
     # A render checkpoint can only resume correctly if the scheduler's
     # per-step state is carried with the latent. Multistep solvers (UniPC,
     # DPM++) keep a history of previous model outputs, so a resume that
     # restored only the latent would silently produce a DIFFERENT image
-    # from the uninterrupted run — the exact class of silent-wrong result
+    # from the uninterrupted run - the exact class of silent-wrong result
     # this engine refuses.
     #
     # The default is therefore "cannot be resumed". A scheduler opts in by
@@ -134,7 +134,7 @@ class DiffusionSchedulerBase(ABC):
         """Per-step state to carry across a resume, or None if not resumable.
 
         Returns plain, serialisable values only (ints, lists, numpy arrays)
-        — the triton engine has the same need and R33 keeps torch out of
+        - the triton engine has the same need and R33 keeps torch out of
         that tree, so the state crosses as data, not as tensors.
 
         An empty dict means "resumable, and I carry nothing"; None means
@@ -210,14 +210,14 @@ class FlowSchedulerBase(ABC):
     timesteps: Any
 
     # ------------------------------------------------------------------
-    # Resumable renders — see core/runtime/render_checkpoint.py
+    # Resumable renders - see core/runtime/render_checkpoint.py
     # ------------------------------------------------------------------
     #
     # A render checkpoint can only resume correctly if the scheduler's
     # per-step state is carried with the latent. Multistep solvers (UniPC,
     # DPM++) keep a history of previous model outputs, so a resume that
     # restored only the latent would silently produce a DIFFERENT image
-    # from the uninterrupted run — the exact class of silent-wrong result
+    # from the uninterrupted run - the exact class of silent-wrong result
     # this engine refuses.
     #
     # The default is therefore "cannot be resumed". A scheduler opts in by
@@ -228,7 +228,7 @@ class FlowSchedulerBase(ABC):
         """Per-step state to carry across a resume, or None if not resumable.
 
         Returns plain, serialisable values only (ints, lists, numpy arrays)
-        — the triton engine has the same need and R33 keeps torch out of
+        - the triton engine has the same need and R33 keeps torch out of
         that tree, so the state crosses as data, not as tensors.
 
         An empty dict means "resumable, and I carry nothing"; None means

@@ -5,7 +5,7 @@ and ``custom::gated_delta_rule`` recurrent state matrices (``[B, Hv, dk, dv]``
 in float32) across prefill, chunked prefill, and ``L=1`` autoregressive decode
 steps.
 
-All ops are discovered structurally via ``discover_recurrent_ops`` — zero
+All ops are discovered structurally via ``discover_recurrent_ops`` - zero
 model-name hardcoding and zero magic layer counts.
 """
 from __future__ import annotations

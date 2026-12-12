@@ -96,7 +96,7 @@ def _installed(model):
 @pytest.mark.parametrize("model", ["CogVideoX-5b-I2V"])
 def test_the_encoder_graph_already_carries_the_scale(model):
     """The convention read from the data: the installed container's vae_encoder graph ends with a mul by the
-    vae profile's scaling_factor, then the frames-first permute — so the builder must not scale again."""
+    vae profile's scaling_factor, then the frames-first permute - so the builder must not scale again."""
     root = _installed(model)
     if root is None:
         pytest.skip(f"{model} is not installed here")

@@ -1,5 +1,5 @@
 """A key-padding mask that BROADCASTS over the query axis ([B, 1, 1, Sk]) is applied
-as a mask by the compiled engine's attention — never mistaken for a build-time
+as a mask by the compiled engine's attention - never mistaken for a build-time
 constant shorter than the sequence and replaced by `is_causal=True`.
 
 That mistake ran mochi-1-preview's joint video/text attention causally over the
@@ -10,7 +10,7 @@ Under the old test (any extent below the sequence is short) the [B, 1, 1, S] and
 [B, 1, S, 1] cases take the causal branch and their equality assertions fail, as does
 the extent-1 row of the parametrized helper test (seen failing on injection,
 2026-10-04: 4 failed / 5 passed). The expanded zero-stride case is NOT a guard of this
-fix — it passes under both conditions; it pins `_cast_attn_mask`'s broadcast path.
+fix - it passes under both conditions; it pins `_cast_attn_mask`'s broadcast path.
 """
 import pytest
 import torch
@@ -64,7 +64,7 @@ def test_an_expanded_zero_stride_padding_mask_is_applied():
 
 
 def test_a_key_axis_broadcast_mask_is_applied():
-    """[B, 1, Sq, 1] — a per-query bias broadcast over keys — is not short either."""
+    """[B, 1, Sq, 1] - a per-query bias broadcast over keys - is not short either."""
     q, k, v = _qkv(3)
     mask = torch.randn(B, 1, S, 1)
     ours = _attention()(q, k, v, mask)

@@ -2,13 +2,13 @@
 
 TRITON-side mirror of the compiled brick
 `pytorch/core/runtime/resolution/vace_control_conditioning.py`. Same SEMANTICS, but it
-lives entirely in the triton branch and computes end-to-end with Tensor — no
+lives entirely in the triton branch and computes end-to-end with Tensor - no
 torch, no `F.*`, no reach into `core/` compute (Hocine Benkelaya's architecture invariant:
 the two branches are separate; this is the R30 mirror).
 
 WanVACE feeds the denoiser two extra inputs each step:
   * control_hidden_states  = cat([inactive_latent(16), reactive_latent(16),
-    reshaped_mask(64)], dim=1) — 96 channels.
+    reshaped_mask(64)], dim=1) - 96 channels.
   * control_hidden_states_scale = ones(len(vace_layers)).
 
 All-generate path (zeros control clip, all-white mask): inactive == reactive ==
@@ -71,7 +71,7 @@ def build_control(ctx: Any, spec: dict) -> Optional[Tensor]:
 
     # Normalize as the vendor: (x - mean) * (1/std). Pre-broadcast the per-channel
     # stats to the full latent shape in numpy so the Tensor elementwise kernels
-    # run same-shape (no broadcast dependency) — same discipline as the i2v brick.
+    # run same-shape (no broadcast dependency) - same discipline as the i2v brick.
     if mean is not None and std is not None:
         shape = (b, latent_channels, lt, lh, lw)
         mean_full = np.ascontiguousarray(
@@ -103,13 +103,13 @@ def build_scale(spec: dict, dev_idx: int) -> Tensor:
     import os as _os
     # Diagnostic (default-off, zero impact when unset): NBX_VACE_SCALE_ZERO=1
     # forces the per-layer injection scale to zeros, so the vace-block "hints"
-    # are not injected into the main hidden — the VACE forward collapses to its
+    # are not injected into the main hidden - the VACE forward collapses to its
     # pure T2V base (coherent in triton). A differential to localize the triton
     # vace GRAY degeneracy: coherent at scale=0 => bug is in the vace-block
     # hints / injection; still gray => bug is in the main path's response to
     # the vace inputs (e.g. patch-embedding side effect).
     if _os.environ.get("NBX_VACE_SCALE_ZERO") == "1":
-        _log.debug("   [NBX-VACE-SCALE] forced to ZEROS (NBX_VACE_SCALE_ZERO=1) — "
+        _log.debug("   [NBX-VACE-SCALE] forced to ZEROS (NBX_VACE_SCALE_ZERO=1) \u2014 "
                    "vace injection disabled (pure-T2V differential)")
         return Tensor.from_numpy(np.zeros((int(spec["vace_layers"]),), dtype=np.float32), device=dev_idx)
     return Tensor.from_numpy(np.ones((int(spec["vace_layers"]),), dtype=np.float32), device=dev_idx)

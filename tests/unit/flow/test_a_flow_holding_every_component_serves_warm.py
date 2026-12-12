@@ -2,8 +2,8 @@
 Qwen3-Coder-30B-A3B reloaded 57.6 GB and recopied 31 GB of experts at every request, ~150 s of a 170 s answer).
 
 What this test would do if the code were wrong: a text decode (the language model and its head, no phases) reads as
-not held together — RED; an image decode, which releases its language model before its decoder loads, reads as held
-together — RED (it would keep both and overrun the plan)."""
+not held together - RED; an image decode, which releases its language model before its decoder loads, reads as held
+together - RED (it would keep both and overrun the plan)."""
 from neurobrix.core.flow.base import holds_every_component
 
 TEXT = {"flow": {"type": "autoregressive_generation", "generation": {"type": "autoregressive"}}}

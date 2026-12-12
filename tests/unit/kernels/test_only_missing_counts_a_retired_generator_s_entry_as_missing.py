@@ -4,7 +4,7 @@ Apple directory held proofs under a retired generator; `--only-missing` counted 
 nothing, and HAT's cells were withheld until `--reprove-generator` re-proved them.
 
 What this test would do if the code were wrong: with `--only-missing` ignoring the generator (the behaviour before),
-the first assertion fails — the retired entry reads as coverage. Injection seen red on 2026-10-25, restored green.
+the first assertion fails - the retired entry reads as coverage. Injection seen red on 2026-10-25, restored green.
 """
 from nbxtensor.ops import autotune_certified as C
 

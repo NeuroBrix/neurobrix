@@ -1,10 +1,10 @@
-"""Lazy Sequential Strategy — triton path (NBXTensor, zero torch).
+"""Lazy Sequential Strategy - triton path (NBXTensor, zero torch).
 
 Behavioural duplicate of pytorch/strategies/lazy_sequential.py. One component
 resident at a time; peak GPU = max(single component), not sum(all). The
 zero3 sub-strategy CPU-pinning is handled by the NBX weight loader (host
 allocation via cudaMallocHost at load time), so the strategy-level pin is a
-no-op here — unlike the torch path which pins via torch.Tensor.pin_memory().
+no-op here - unlike the torch path which pins via torch.Tensor.pin_memory().
 """
 
 import logging
@@ -54,14 +54,14 @@ class LazySequentialStrategy(LazySequentialSteps, TritonStrategy):
             self._loaded_components.add(component_name)
 
         # zero3 sub-strategy: NBX weight loader already allocates host
-        # weights in pinned memory (cudaMallocHost) for fast DMA — no
+        # weights in pinned memory (cudaMallocHost) for fast DMA - no
         # torch.pin_memory() needed. Mark as handled.
         comp_strategy = self._get_component_strategy(component_name)
         if comp_strategy in ("zero3", "expert_store"):
             self._pinned_components.add(component_name)
 
         # Ensure inputs on the component's EXECUTION device (no-op when
-        # already there) — see _execution_device for the CPU-staged rule.
+        # already there) - see _execution_device for the CPU-staged rule.
         if inputs:
             inputs = self.transfer_dict(
                 inputs, self._execution_device(component_name))
@@ -72,7 +72,7 @@ class LazySequentialStrategy(LazySequentialSteps, TritonStrategy):
         """Execution device for a component. The plan device rules when
         it names a GPU; for a CPU-staged lazy component the plan device
         ('cpu', no GPU index) is a WEIGHT-STAGING location, never an
-        execution device — NBX kernels are GPU-only, so the triton
+        execution device - NBX kernels are GPU-only, so the triton
         weight loader resolved the actual GPU at load time and persisted
         it on the executor (graph_executor CPU-staged branch). Inputs
         follow the executor, not the staging plan: transferring them to
@@ -88,7 +88,7 @@ class LazySequentialStrategy(LazySequentialSteps, TritonStrategy):
         raise RuntimeError(
             f"ZERO FALLBACK: '{component_name}' resolved no GPU execution "
             f"device (plan device {device!r} carries no GPU index and "
-            f"executor.device={ex_device!r}) — NBX kernels are GPU-only; "
+            f"executor.device={ex_device!r}) \u2014 NBX kernels are GPU-only; "
             f"the weight loader must resolve the GPU before inputs can "
             f"be placed.")
 
@@ -104,14 +104,14 @@ class LazySequentialStrategy(LazySequentialSteps, TritonStrategy):
 
     def install_for_executor(self, component_name: str, executor) -> None:
         """Engage the FULL zero3 machinery for a zero3-mapped
-        sub-component — R30 mirror of the compiled LazySequential
+        sub-component - R30 mirror of the compiled LazySequential
         wiring. Without it, the triton multi-device path grinds every
         CPU-weighted mm through host contiguous materializations
         instead of the block ratchet (measured: the qwen3vl pinned
         triton cell crawled for 3 h inside _contiguous_cpu under
-        wrappers.mm — the 2026-08-18 SIGABRT stack). The Zero3Strategy
+        wrappers.mm - the 2026-08-18 SIGABRT stack). The Zero3Strategy
         brick already carries the triton leg (NBX pinning is loader-
-        side; ratchet/prefetch/flip all have is_triton branches —
+        side; ratchet/prefetch/flip all have is_triton branches -
         proven on Qwen3-Coder-30B under lazy_sequential)."""
         if self._get_component_strategy(component_name) not in ("zero3", "expert_store"):
             return

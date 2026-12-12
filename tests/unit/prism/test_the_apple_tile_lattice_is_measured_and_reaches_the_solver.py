@@ -2,10 +2,10 @@
 
 Before this the Apple profile carried no `tiling.extent_lattice`, so
 `_tile_extent_lattice()` returned 0 and a tiled spatial extent reached the
-conv kernels unaligned — running masked at every scale, ~3x slower (measured
+conv kernels unaligned - running masked at every scale, ~3x slower (measured
 synthetic conv 64->64 3x3 bf16, fixed config: odd 457 -> 20.9 ms, aligned
 448 -> 7.9 ms; and 201 -> 4.6 ms, 208 -> 2.08 ms). The unit is 16, measured
-on Metal the way volta.yml measured it for the V100 — Metal's 32-wide SIMD
+on Metal the way volta.yml measured it for the V100 - Metal's 32-wide SIMD
 notwithstanding, ÷32 buys nothing per unit area over ÷16.
 
 The value is data in the profile, read through the one door the solver uses.
@@ -26,12 +26,12 @@ def test_the_profile_declares_the_measured_unit():
     lattice = (prof.get("tiling") or {}).get("extent_lattice")
     assert lattice == 16, (
         f"apple_m4_pro.tiling.extent_lattice is {lattice!r}, not the measured "
-        f"16 — a change here moves how every tiled upscaler aligns; re-measure "
+        f"16 \u2014 a change here moves how every tiled upscaler aligns; re-measure "
         f"before editing (the two-band sweep is in the profile comment)")
 
 
 def test_the_yaml_carries_the_value_off_apple_too():
-    """The file is data, checkable on any machine — the CI that is not a Mac
+    """The file is data, checkable on any machine - the CI that is not a Mac
     must still catch a lattice silently dropped from the profile."""
     import pathlib
     import yaml

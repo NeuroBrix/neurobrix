@@ -1,4 +1,4 @@
-"""F1 step cache — delayed-signal whole-output reuse (drift tier).
+"""F1 step cache - delayed-signal whole-output reuse (drift tier).
 
 Shared flow brick consumed by every compiled-engine step loop that
 denoises iteratively (iterative_process driver loop, image_gen leg).
@@ -8,7 +8,7 @@ Design + the six-clause drift discipline: optimization scoping doc
 Opt-in only: activation requires BOTH threshold and
 max_consecutive_skips from registry-driven defaults
 (defaults.step_cache), CLI --set global.step_cache_*, or the
-NBX_STEP_CACHE_* env pins used by benchmark rows. ABSENT = inactive —
+NBX_STEP_CACHE_* env pins used by benchmark rows. ABSENT = inactive -
 no engine-side constants for a drift-tier pass (thresholds are data,
 R15). Flow-specific eligibility (single loop component, no
 dual-denoiser) stays in the calling flow.
@@ -41,7 +41,7 @@ class StepCache:
     def setup(cls, ctx, num_steps: int) -> Optional["StepCache"]:
         """Config channels, highest precedence first: --set
         global.step_cache_* > NBX_STEP_CACHE_* env > registry defaults.
-        Explicit `is not None` checks — a --set value of 0/0.0 is a
+        Explicit `is not None` checks - a --set value of 0/0.0 is a
         legitimate override, never a fall-through. Returns None when no
         channel opts in; raises on a partial config (ZERO FALLBACK)."""
         cfg = ctx.pkg.defaults.get("step_cache")
@@ -63,7 +63,7 @@ class StepCache:
             raise RuntimeError(
                 "ZERO FALLBACK: step_cache needs BOTH threshold and "
                 "max_consecutive_skips (registry defaults or --set "
-                "global.step_cache_*) — no engine-side constants for a "
+                "global.step_cache_*) \u2014 no engine-side constants for a "
                 "drift-tier pass")
         return cls(float(cfg["threshold"]),
                    int(cfg["max_consecutive_skips"]), int(num_steps))

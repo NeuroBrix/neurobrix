@@ -1,4 +1,4 @@
-"""Parser dialect tests — XML and JSON tool-call formats + data-driven selection."""
+"""Parser dialect tests - XML and JSON tool-call formats + data-driven selection."""
 
 from neurobrix.serving.tool_calls.parsers import (
     JsonToolCallParser,

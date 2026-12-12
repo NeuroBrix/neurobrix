@@ -3,13 +3,13 @@ it answers from the engine's own torch-free detection (the Prism the branch door
 a branch's compute stack.
 
 Measured on the M4 Pro (2026-10-11): `info --json` took 0.62 s, 0.46 s of it importing torch at
-cli/commands/info.py, and reported `gpus: []` on a machine with one Apple GPU — torch-CUDA was its only probe.
+cli/commands/info.py, and reported `gpus: []` on a machine with one Apple GPU - torch-CUDA was its only probe.
 
 The cells run `info` in a child interpreter where importing torch RAISES a RuntimeError (an ImportError would be
 swallowed by the old `except ImportError`), with the detection pinned to a fixed device so the cell does not
 depend on this host's cards nor on autodetect's own last-resort probe.
 
-SEEN RED (2026-10-11): on origin/main 4dd80924 both cells fail — the child dies on the torch import.
+SEEN RED (2026-10-11): on origin/main 4dd80924 both cells fail - the child dies on the torch import.
 """
 import json
 import os

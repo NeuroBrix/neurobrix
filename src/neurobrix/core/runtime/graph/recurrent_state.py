@@ -1,6 +1,6 @@
 """Pure-stdlib recurrent / causal-conv1d state manager base class and spec re-exports.
 
-Zero torch / numpy / nbxtensor imports — safe to import from both the PyTorch
+Zero torch / numpy / nbxtensor imports - safe to import from both the PyTorch
 (``core/``) and Triton zero-Torch (``triton/``) branches.
 """
 from __future__ import annotations

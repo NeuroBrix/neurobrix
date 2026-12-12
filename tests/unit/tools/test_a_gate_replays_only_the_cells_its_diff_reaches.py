@@ -10,8 +10,8 @@ The contract:
   * BACKTESTS against the mq24 gate (skipped where the gate, the shared cache or the commits are absent):
       - the daemon-only range 192a41cf..6ce86b39 selects no model cell;
       - a29261aa (the triton `storage_dtype` change) selects every triton cell of the containers whose graphs
-        pass bool as an explicit dtype argument — the oracle is read from the containers' records, never a
-        list of names — and no cell of any other container, plus whatever the plan differential measured; every
+        pass bool as an explicit dtype argument - the oracle is read from the containers' records, never a
+        list of names - and no cell of any other container, plus whatever the plan differential measured; every
         other cell is carried with its row. Their native cells may be selected too: the static reach of the
         native process holds `TritonSequence._parse_dtype` through `normalize_for_branch`, whose mode argument
         it cannot fold (named in the report, an over-approximation, never a miss);
@@ -22,7 +22,7 @@ The contract:
 
 What would these do if the code were wrong? Dropping the dtype dimension (the cells no longer carry the dtypes
 their graphs hold) leaves a29261aa's differing points with no holder: the selected set loses the bool models
-and the a29261aa backtest goes red — proved clean -> injected -> restored (see the commit).
+and the a29261aa backtest goes red - proved clean -> injected -> restored (see the commit).
 
 Runnable: PYTHONNOUSERSITE=1 ~/venvs/nbx_t214/bin/python -m pytest \
     tests/unit/tools/test_a_gate_replays_only_the_cells_its_diff_reaches.py -v
@@ -94,7 +94,7 @@ def test_a_region_inside_a_loop_has_no_parameter_guard():
 
 def test_a_module_level_call_site_carries_no_parameter_guard():
     """A callee reached from a module-level statement (`X = f(...)` at import) has no caller parameters to
-    guard over: the site carries no guard (None — treated as reached), never a crash building one."""
+    guard over: the site carries no guard (None - treated as reached), never a crash building one."""
     callee = _fn("def f(a):\n    return a\n")
     caller = ast.parse("X = f(1)\n")
     node = caller.body[0].value
@@ -269,7 +269,7 @@ READS_PROFILE = ("def f(x):\n"
 
 def test_a_probe_point_reads_the_racks_vendor_profile_and_not_an_empty_one(cfg):
     """Behind the door no driver answers; before 2026-10-12 the rack left the vendor profile to the driver, every
-    point re-probed it (37.6 ms each, measured) and was answered under `{}` — the matrix unit unread."""
+    point re-probed it (37.6 ms each, measured) and was answered under `{}` - the matrix unit unread."""
     tree = _rack_tree()
     rack = dict(cfg["rack"], package=cfg["package"])
     job = {"id": "p", "kind": "points", "module": "nbxtensor.ops.launch_keys", "source": READS_PROFILE,

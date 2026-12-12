@@ -1,6 +1,6 @@
 """The accelerators' vendor files (`config/vendors/<vendor>/<arch>.yml` whose device is not the host CPU): what every
 "each profile declares X" test reads. A `cpu/` vendor file describes the host CPU as an execution device and holds only
-the keys the CPU path reads (cpu/x86_64.yml, cpu/arm64.yml — the key census of 2026-11-01); the accelerator contracts
+the keys the CPU path reads (cpu/x86_64.yml, cpu/arm64.yml - the key census of 2026-11-01); the accelerator contracts
 (shared memory, compute capability, flash, conv layout, fp64 per branch, attention scores) are not its to state."""
 from pathlib import Path
 

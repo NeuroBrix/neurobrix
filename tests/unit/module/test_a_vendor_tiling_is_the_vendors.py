@@ -3,13 +3,13 @@
 The brick reproduces two vendor algorithms from declared numbers: diffusers' AutoencoderKL-family `tiled_decode`
 (`ramp_crop`: CogVideoX's, DC-AE's) and Allegro's `tiled_decode` (`mask_sum`). Run here against the VENDOR's
 method on the vendor's own model (random weights, float64, the CPU), the tile function being the vendor's own decode
-of one tile — so what is compared is the cut and the blend alone, the part the brick owns. The geometry is shrunk
+of one tile - so what is compared is the cut and the blend alone, the part the brick owns. The geometry is shrunk
 through the vendor's own knobs (`enable_tiling(...)` for CogVideoX; Allegro's `kernel` / `stride` attributes) so a
 small latent makes two tiles on each axis.
 
 What each test would do if the code were wrong:
   * a blend weight reversed, a blend over the wrong rows, `blend_h` reading the left tile before its own vertical
-    blend (the vendor blends in place), a crop of the wrong size: the seams differ — red, measured in place;
+    blend (the vendor blends in place), a crop of the wrong size: the seams differ - red, measured in place;
   * a mask ramp on the wrong end, a tile placed at the input stride instead of the output's, the output not zero where
     no tile reaches: red.
 
@@ -88,7 +88,7 @@ def test_mask_sum_is_allegro_tiled_decode():
 def test_mask_sum_is_allegro_tiled_encode_with_its_affine_tail_per_tile():
     """The vendor blends its encoder's tiles BEFORE quant_conv (and the latent's mean); the engine's tile graph ends
     with them. quant_conv is affine and the ramps sum to one wherever tiles cover, so the two orders agree there to
-    float noise — the one place they could not is outside every tile, which the vendor's documented sizes never leave
+    float noise - the one place they could not is outside every tile, which the vendor's documented sizes never leave
     (the tiles cover 88 x 720 x 1280 exactly)."""
     from diffusers import AutoencoderKLAllegro
     torch.manual_seed(0)
@@ -115,7 +115,7 @@ def test_mask_sum_is_allegro_tiled_encode_with_its_affine_tail_per_tile():
     assert got.shape == ref.shape, (got.shape, ref.shape)
     # The vendor's ramps are float32 (`torch.arange(n).float() / n`): a head and a tail weight sum to one within a
     # float32 rounding, so quant_conv's bias, counted once by the vendor and once per weight here, differs by that
-    # rounding — measured 1.05e-8 of the latent's range in float64, under the float32 resolution (1.2e-7) the
+    # rounding - measured 1.05e-8 of the latent's range in float64, under the float32 resolution (1.2e-7) the
     # engine runs at.
     assert float((got - ref).abs().max()) <= 1.2e-7 * float(ref.abs().max())
 

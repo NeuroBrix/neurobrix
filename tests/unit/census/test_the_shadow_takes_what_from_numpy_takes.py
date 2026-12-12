@@ -2,7 +2,7 @@
 
 `Tensor.from_numpy` grew a `device` argument (89a2cbb5c, 2026-11-12); the shadow kept the old signature and every
 walked census died at its first host array (TinyLlama on the Mac: "_from_numpy_shadow() got an unexpected keyword
-argument 'device'"). The shadow wraps the real function, so the two signatures are compared — the next parameter the
+argument 'device'"). The shadow wraps the real function, so the two signatures are compared - the next parameter the
 real one grows turns this red before a census does. Run in a subprocess: `census.install` patches the process for good.
 
 What this test does if the code is wrong: it fails when the installed shadow lacks a parameter of the real function

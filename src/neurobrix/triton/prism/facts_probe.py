@@ -1,4 +1,4 @@
-"""The hardware facts Prism's time estimate reads, MEASURED (the device's speeds by nbxtensor's backend.device_measure) — ONE code for the
+"""The hardware facts Prism's time estimate reads, MEASURED (the device's speeds by nbxtensor's backend.device_measure) - ONE code for the
 measuring tool (`tools/profile_facts.py`, the full measurement a committed profile records) and for the first launch on
 a machine (`autodetect.ensure_measured_facts`: the quick measurement a generated profile records), so a machine whose
 profile and vendor file carry no measured facts is measured where it runs instead of planned without them (the
@@ -16,7 +16,7 @@ maintainer's S2, 2026-10-27 22:20).
                           (`nbxtensor.memory.chunk_rule`, `ruled_chunk`) is READ; a class it does not answer is swept
                           once (`sweep_chunk`) and kept: the device's allocation granularity x k, k the smallest whose
                           map + unmap costs no more than an ordinary allocation of the same bytes (its median plus its
-                          spread) — the maintainer's criterion of 2026-11-02 06:40; absent when the device has no VMM
+                          spread) - the maintainer's criterion of 2026-11-02 06:40; absent when the device has no VMM
   expert_copy             the expert store's miss copy, measured by the library next to its kernel
                           (`nbxtensor.inspect.measure_miss_copy`, autodetect's first launch)
   weight_load_gbps        the ENGINE'S OWN LOADER on a component's first block weights: bytes landed / time, per engine,
@@ -57,7 +57,7 @@ def matmul_tflops_for_engine(
 def gemv_gbps(dtype: str, engine: str, k: int, n: int, reps: int) -> float:
     """The weight bandwidth one decode step's matrix-vector product reaches on the ENGINE: x[1, k] @ W[n, k]^T, the
     linear of a generated token, timed over `reps` launches; W's bytes / time. A decode is weight-bound and an engine
-    reaches a fraction of the device's copy bandwidth on it (Apple silicon, 2026-10-27 23:02: Triton on the M4 Pro ~1/15 —
+    reaches a fraction of the device's copy bandwidth on it (Apple silicon, 2026-10-27 23:02: Triton on the M4 Pro ~1/15 -
     Janus-Pro-7B estimated 41-47 s at the device bandwidth, measured 445 s)."""
     if engine != "triton":
         raise ValueError(f"gemv_gbps: engine {engine!r} is the PyTorch branch's, measured by its own Prism "
@@ -68,7 +68,7 @@ def gemv_gbps(dtype: str, engine: str, k: int, n: int, reps: int) -> float:
 
 
 def block_keys(root: Path, comp: str, gb: float) -> Tuple[List[str], int, List[Path]]:
-    """(keys, stored bytes, shard files) — the component's first block weights, in shard order, up to `gb` GB stored.
+    """(keys, stored bytes, shard files) - the component's first block weights, in shard order, up to `gb` GB stored.
     Refuses a component with no shard or no block weight by name."""
     from neurobrix.nbx.weight_presence import is_block_key, read_safetensors_header as _read_header
     wdir = Path(root) / "components" / comp / "weights"
@@ -96,7 +96,7 @@ def block_keys(root: Path, comp: str, gb: float) -> Tuple[List[str], int, List[P
 
 
 def stored_dtype(shards: Iterable[Path], keys: Iterable[str]) -> str:
-    """The safetensors dtype holding most of `keys`' stored bytes ("BF16", "F32", "F16") — a loader's rate depends on
+    """The safetensors dtype holding most of `keys`' stored bytes ("BF16", "F32", "F16") - a loader's rate depends on
     what it converts from (bf16 widened on the card, fp32 narrowed by numpy, fp16 as is)."""
     from neurobrix.nbx.weight_presence import read_safetensors_header as _read_header
     want, by = set(keys), {}
@@ -128,7 +128,7 @@ def _triton_loader(root: Path, comp: str, used: List[Path]):
 
 
 def weight_load_gbps(root: Path, comp: str, gb: float) -> dict:
-    """{"dtype": stored dtype, "stored_bytes", "weights", engine: {"device"|"host": {"cold": GB/s, "warm": GB/s}}} —
+    """{"dtype": stored dtype, "stored_bytes", "weights", engine: {"device"|"host": {"cold": GB/s, "warm": GB/s}}} -
     the engine's own loader on the component's first block weights up to `gb` GB stored, bytes LANDED per second."""
     root = Path(root)
     keys, stored, used = block_keys(root, comp, gb)
@@ -212,7 +212,7 @@ def card_facts_in_a_child(index: int) -> dict:
     """`autodetect.runtime_card_facts` taken in its OWN short process that sees the card ALONE (the backend's
     `visible_env`, `nbxtensor.device.install_help().one_device_env`, as the chunk probe's replay child): it reads the card
     as its device 0 and opens no context on any other. Reading what the runtime takes on a card means initialising it,
-    and a launch holds a context only on the cards its plan names — neither the launching process nor this child may
+    and a launch holds a context only on the cards its plan names - neither the launching process nor this child may
     open one on every card of the profile for having completed it. The facts are written to the generated profile
     (`engine_facts.complete_runtime_card_facts`, the context under its engine) and READ from it at every later launch.
     {} when the child cannot answer; a backend that cannot show one card alone is refused by name (`one_device_env`)."""
@@ -231,8 +231,8 @@ def card_facts_in_a_child(index: int) -> dict:
 
 def card_facts_reader(devices):
     """The reader of the runtime's card facts at a first launch (reset 22/11 point 1: a read, never a measure): THIS
-    process's own reading (`autodetect.runtime_card_facts`) when it sees ONE card and the profile names one — its launch
-    opens its context there whatever the plan names, so the read costs no child and no second context — else `card_facts_in_a_child`, one short
+    process's own reading (`autodetect.runtime_card_facts`) when it sees ONE card and the profile names one - its launch
+    opens its context there whatever the plan names, so the read costs no child and no second context - else `card_facts_in_a_child`, one short
     process per card model that sees that card alone (no context on a card the plan may not name)."""
     from nbxtensor import device as _dev
     from neurobrix.triton.prism import autodetect as A
@@ -244,7 +244,7 @@ def card_facts_reader(devices):
 
 
 def card_facts_readers(devices):
-    """(read now, read after the chunk is written) — one of them None: `card_facts_reader`'s in-process reading is
+    """(read now, read after the chunk is written) - one of them None: `card_facts_reader`'s in-process reading is
     taken FIRST, before any measure of this process holds memory on the card (review finding-1: read after torch's GEMM and
     copies it kept 564 MiB against 306); the child, which reads the profile's chunk, after it is written."""
     reader = card_facts_reader(devices)

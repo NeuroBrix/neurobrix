@@ -9,7 +9,7 @@ and after every model AND every family, so the record shows that accumulation
 never decided which model got skipped.
 
 A model too large to stage is NOT a skipped line. It is measured where it can
-be — Prism plans from metadata alone, without staging — and recorded with the
+be - Prism plans from metadata alone, without staging - and recorded with the
 budget arithmetic that says why it could not run here: weights, activations,
 what the chosen strategy promises to hold, and what the disk allowed.
 
@@ -52,8 +52,8 @@ def dir_identity(path: Path) -> dict:
     metadata files. It is NOT a hash of the weights: re-reading tens of GB
     twice over a degraded NFS link to prove a copy that the filesystem already
     reports complete would cost more than it establishes. What it does
-    establish — the full file list, every size, and the exact manifest,
-    topology and weight indices — is stated rather than implied.
+    establish - the full file list, every size, and the exact manifest,
+    topology and weight indices - is stated rather than implied.
     """
     h = hashlib.sha256()
     files = sorted(p for p in path.rglob("*") if p.is_file())
@@ -108,13 +108,13 @@ def clear_caches() -> None:
     The autotune config store is one of the three, and it is also the census
     the certified directory is built from (`autotune_certify.census` reads it
     by default). Clearing it before every arm is right for the measurement and
-    destroys the material for the certification — measured 2026-09-11, a
+    destroys the material for the certification - measured 2026-09-11, a
     four-model campaign left a census of ZERO shapes where the shapes had
     passed through it one arm at a time.
 
     So it is KEPT ASIDE before being cleared, merged into one file per
-    campaign. The measurement stays cold — the store the engine reads is
-    genuinely empty at every launch — and the shapes the catalogue demanded
+    campaign. The measurement stays cold - the store the engine reads is
+    genuinely empty at every launch - and the shapes the catalogue demanded
     survive the campaign that demanded them. Certifying shapes nobody asked
     for is the alternative, and it is the wrong one.
     """
@@ -142,7 +142,7 @@ def clear_caches() -> None:
 
 # What each family's run actually needs. run.py validates the invocation
 # against the family YAML's `inputs.required`, so passing --prompt to an
-# upscaler is not a near miss — it is a refused run that would have been
+# upscaler is not a near miss - it is a refused run that would have been
 # recorded as a failure of the engine rather than of the harness.
 ASSETS = {
     "--input-image": REPO / "benchmarks" / "assets" / "apple_448.png",
@@ -153,8 +153,8 @@ ASSETS = {
 def family_output_ext(family: str) -> str | None:
     """The extension this family's output must carry, from its own YAML.
 
-    `resolve_output_path` refuses a mismatch outright — "output extension
-    '.txt' incompatible with family 'upscaler' mode 'image'" — which is the
+    `resolve_output_path` refuses a mismatch outright - "output extension
+    '.txt' incompatible with family 'upscaler' mode 'image'" - which is the
     engine behaving well and a harness that hardcodes .txt behaving badly.
     `mode_dependent` means the family cannot say in advance, so the extension
     is left to the engine by omitting --output.
@@ -177,7 +177,7 @@ def declared_choices(model: str) -> list:
     Kokoro ships 54 voicepacks and declares no default `voice` in
     runtime/defaults.json. The stage used to pick one by a literal
     (`af_heart`) on every run, silently. The engine now refuses an
-    undeclared voice, which is right — so the choice moves here, where it is
+    undeclared voice, which is right - so the choice moves here, where it is
     visible, deterministic and written into the results.
     """
     voices = CACHE / model / "modules" / "voices"
@@ -261,7 +261,7 @@ def render(doc: dict) -> str:
     the component table is the deliverable and the per-model line is the
     index into it.
     """
-    L = [f"# Hub family `{doc['family']}` — both branches",
+    L = [f"# Hub family `{doc['family']}` \u2014 both branches",
          "",
          f"Generated **{doc['generated']}** by `{doc['tool']}` on {doc['machine']}.",
          "**No public claim is made from any number here.**",
@@ -274,7 +274,7 @@ def render(doc: dict) -> str:
          ""]
     if doc.get("manifest_unreadable"):
         L += ["## Models whose manifest could not be read", "",
-              "Not absent, and not skipped — listed so the family cannot look "
+              "Not absent, and not skipped \u2014 listed so the family cannot look "
               "complete while it is not.", "",
               "| model | error |", "|---|---|"]
         L += [f"| {u['model']} | {u['manifest_error']} |" for u in doc["manifest_unreadable"]]
@@ -289,11 +289,11 @@ def render(doc: dict) -> str:
         cells = []
         for a in doc["arms"]:
             r = runs.get(a)
-            cells.append("—" if r is None else
+            cells.append("\u2014" if r is None else
                          (f"ok {r['wall_s']}s" if r["rc"] == 0 else f"**rc={r['rc']}**"))
         L.append(f"| {m['model']} | {m.get('source', {}).get('gb', '?')} | {m.get('status')} | "
-                 f"{m.get('cell', '—')} | " + " | ".join(cells) +
-                 f" | {m.get('outputs_identical', '—')} | {m.get('disk_free_gb_after', '?')} |")
+                 f"{m.get('cell', '-')} | " + " | ".join(cells) +
+                 f" | {m.get('outputs_identical', '-')} | {m.get('disk_free_gb_after', '?')} |")
 
     L += ["", "## Per engine component", "",
           "| model | component | family | dtype | staged identity |",
@@ -302,11 +302,11 @@ def render(doc: dict) -> str:
         for c in (m.get("components") or ["(not read)"]):
             L.append(f"| {m['model']} | `{c}` | {m.get('family', '?')} | "
                      f"{m.get('dtype', '?')} | "
-                     f"{m.get('staged', {}).get('listing_sha256', '—')} |")
+                     f"{m.get('staged', {}).get('listing_sha256', '-')} |")
 
     unstaged = [m for m in doc["models"] if m.get("status") == "not_staged_disk_bound"]
     if unstaged:
-        L += ["", "## Not staged — the arithmetic, not a skipped line", "",
+        L += ["", "## Not staged \u2014 the arithmetic, not a skipped line", "",
               "| model | artefact GB | free GB | headroom | reason |",
               "|---|---:|---:|---:|---|"]
         for m in unstaged:
@@ -318,7 +318,7 @@ def render(doc: dict) -> str:
     if failed:
         L += ["", "## Failures, with what they said", ""]
         for m in failed:
-            L.append(f"**{m['model']}** — {m.get('status')}")
+            L.append(f"**{m['model']}** \u2014 {m.get('status')}")
             L.append("")
             for r in m.get("runs", []):
                 if r["rc"] != 0:
@@ -396,7 +396,7 @@ def main() -> int:
                 # Not a skip: measured where it can be, with the arithmetic.
                 rec["status"] = "not_staged_disk_bound"
                 rec["reason"] = (f"{src_id['gb']} GB artefact against {free_gb} GB free "
-                                 f"leaves {headroom:.2f} GB — under the 5 GB the run "
+                                 f"leaves {headroom:.2f} GB \u2014 under the 5 GB the run "
                                  f"itself needs for caches and output")
                 doc["models"].append(rec)
                 print(f"  {name}: NOT STAGED (disk) {src_id['gb']} GB vs {free_gb} GB free")
@@ -430,7 +430,7 @@ def main() -> int:
                     # artefact takes two hours, and any stop lands mid-copy.
                     #
                     # This branch used to compute the flag, record it, and
-                    # then run the arms anyway — a verdict on a truncated
+                    # then run the arms anyway - a verdict on a truncated
                     # model, with the field that says so sitting right beside
                     # it. The fresh-staging path refuses on the same
                     # condition; this one did not.
@@ -447,7 +447,7 @@ def main() -> int:
                     }
                     print(f"  {name}: local copy is {rec['staged']['gb']} GB / "
                           f"{rec['staged']['files']} files against the source's "
-                          f"{src_id['gb']} GB / {src_id['files']} — re-staging",
+                          f"{src_id['gb']} GB / {src_id['files']} \u2014 re-staging",
                           flush=True)
                     shutil.rmtree(dest, ignore_errors=True)
                     t0 = time.time()
@@ -463,7 +463,7 @@ def main() -> int:
                         doc["models"].append(rec)
                         shutil.rmtree(dest, ignore_errors=True)
                         (args.out / "records.json").write_text(json.dumps(doc, indent=2))
-                        print(f"  {name}: STAGE MISMATCH after a fresh copy — "
+                        print(f"  {name}: STAGE MISMATCH after a fresh copy \u2014 "
                               f"not measured, the source is suspect")
                         continue
 
@@ -496,8 +496,8 @@ def main() -> int:
             print(f"  {name}: ERROR {rec['error'][:120]}")
         finally:
             # Streaming: what this run pulled down, this run removes. A copy
-            # that was already here and matched the source is left alone —
-            # it is not ours to delete — and that is recorded rather than
+            # that was already here and matched the source is left alone -
+            # it is not ours to delete - and that is recorded rather than
             # left to be inferred from the disk numbers.
             rec["staged_by_this_run"] = staged_here
             if staged_here and dest.exists():

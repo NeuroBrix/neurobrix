@@ -2,7 +2,7 @@
 
 5 628 proofs of 2026-09-07 record no `clocks_mhz`: made before the clock door
 at a frequency nothing recorded, their timings read 1.176× a proof at the
-protocol lock (register 56, adjudicated 2026-09-14 01:47 — the 32 GB and
+protocol lock (register 56, adjudicated 2026-09-14 01:47 - the 32 GB and
 16 GB cards agree at 0.998 the same night). `--only-missing` keeps them;
 `--reprove-unclocked` re-proves them and keeps the ones behind the door.
 

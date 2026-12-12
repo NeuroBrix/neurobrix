@@ -5,7 +5,7 @@ to a power of two (a 3 MB expert takes 4 MB, 2.6 GiB takes 4 GiB, measured 2026-
 Qwen3-Coder-30B's native expert store held 60.5 GB of originals beside 76.5 GB of pinned copies for 57.6 GB of weights.
 One block registered at its exact size: steady 61 GB, the same output. What this test does if the code were wrong: a
 view that is not pinned, a value that changed, a block larger than the weights' bytes (rounded), or a block left
-registered once its holder goes — red. Needs a card (the driver registers host memory)."""
+registered once its holder goes - red. Needs a card (the driver registers host memory)."""
 import pytest
 
 torch = pytest.importorskip("torch")
@@ -51,7 +51,7 @@ def test_the_block_is_unregistered_when_its_holder_goes(monkeypatch):
 def test_the_block_is_registered_once_filled(monkeypatch):
     # Registering pins every page at once: a block registered empty held the weights twice until the copies dropped
     # the originals (Qwen3-Coder-30B native: 118 GB anonymous for 57.6 GB of weights, 2026-11-06). Wrong code (the
-    # register before the copies) finds the block's bytes not yet the weights' — red.
+    # register before the copies) finds the block's bytes not yet the weights' - red.
     import ctypes
     from neurobrix.pytorch.strategies import pinned_block as PB
     w = {"a": torch.full((1 << 12,), 7.0)}

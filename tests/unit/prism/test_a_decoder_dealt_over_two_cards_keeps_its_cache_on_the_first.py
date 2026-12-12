@@ -1,6 +1,6 @@
 """The decode cache of a decoder whose weight files are dealt over two cards is sized against the card that holds it.
 
-Under `weight_sharding` the decoder's weightless ops — the cache's appends and reads — run on its first card
+Under `weight_sharding` the decoder's weightless ops - the cache's appends and reads - run on its first card
 (`RuntimeFactory._extract_device`), so the whole cache lives there. The check summed the room of every card the
 decoder's files sit on: Qwen3-Coder-30B-A3B on two V100-32GB (Triton engine, 2026-11-11) was planned with a
 3 084 MB cache beside 29 016 MB of weights on the first card, and the run ran out of memory at layer 43 of its first
@@ -10,7 +10,7 @@ The files were accepted against the USABLE part of the card; the cache beside th
 (granted from the whole rung it took the margin: the PyTorch engine ran out of memory at 31.7 GB on that plan).
 
 What this test would do if the code were wrong: the cache planned with the first card's files exceeds what one
-component may hold there — RED (seen twice: 3 084 MB + 28 999 MB summed over both cards; then 2 366 MB + 28 999 MB
+component may hold there - RED (seen twice: 3 084 MB + 28 999 MB summed over both cards; then 2 366 MB + 28 999 MB
 against the whole rung)."""
 from neurobrix.pytorch.prism import InputConfig, PrismSolver
 from neurobrix.pytorch.prism.loader import load_profile

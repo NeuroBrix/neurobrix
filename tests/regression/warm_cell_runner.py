@@ -1,11 +1,11 @@
 """One warm serve cell in a fresh process.
 
-Invoked by tests/regression/test_serve_warm.py as a subprocess — one
+Invoked by tests/regression/test_serve_warm.py as a subprocess - one
 model per process, which is BOTH the production serve shape (one
 daemon per model) and the isolation the in-process sweep needs:
 sequential load/unload cycles in a single process accumulate the
 triton live set even after `unload()` + gc (module-global holders
-retain Tensor refs — named workstream P-SERVE-UNLOAD-LIVE-SET,
+retain Tensor refs - named workstream P-SERVE-UNLOAD-LIVE-SET,
 warm-sweep finding 2026-08-26; the doctrine gc.collect in unload()
 is necessary but not sufficient).
 
@@ -44,12 +44,12 @@ def main() -> int:
     if verify == "text":
         text = result.get("text")
         assert isinstance(text, str) and text.strip(), (
-            f"{tag}: empty/missing text in warm result — keys "
+            f"{tag}: empty/missing text in warm result \u2014 keys "
             f"{sorted(result)}")
     else:
         kind = verify.split(":", 1)[1]
         assert "outputs" in result, (
-            f"{tag}: no outputs in warm result — keys {sorted(result)}")
+            f"{tag}: no outputs in warm result \u2014 keys {sorted(result)}")
         with tempfile.TemporaryDirectory() as td:
             out_path = Path(td) / f"warm_{tag}.{kind}"
             saved = engine.save_output(result["outputs"], str(out_path),

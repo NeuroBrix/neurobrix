@@ -1,4 +1,4 @@
-"""A weight is read and cast by the loader's workers, one tensor at a time — the same bytes.
+"""A weight is read and cast by the loader's workers, one tensor at a time - the same bytes.
 
 The triton loader read each tensor with one `f.read` and cast it with one numpy loop: 0.40 GB/s on
 Wan2.2-I2V-A14B's fp32 shards over the RDMA cache, 4.7 min of a 2-step gate cell spent loading one
@@ -7,7 +7,7 @@ element spans, across the weight reader's threads (`core.workspace.weight_reader
 measure on the load: the cells below split at a fixed width of 8, the reader's own reads are checked too). What this holds: the bytes are exactly the ones a single
 read and a single `astype` give, at every split boundary (an empty tensor, under one page per worker,
 an odd tail); a short read is refused by name, never returned shorter; and the split really happens
-(more than one span) — a pool of one would pass every equality while sharing nothing.
+(more than one span) - a pool of one would pass every equality while sharing nothing.
 """
 
 from __future__ import annotations

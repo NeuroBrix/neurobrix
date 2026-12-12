@@ -1,11 +1,11 @@
-"""Triton UniPC multistep — zero-torch mirror of
+"""Triton UniPC multistep - zero-torch mirror of
 pytorch/core/module/scheduler/diffusion/unipc_multistep.py.
 
 Same predictor (UniP) / corrector (UniC) B(h) algorithm and the same flow-sigma
 schedule, but: the noise schedule + every per-step coefficient (sigma, alpha,
 lambda, h, h_phi, B_h, rks, rhos) is computed in numpy/Python float (CPU,
 init/step time), and the only tensor operands (sample, model_output, the
-multistep buffer) are Tensor — whose +,-,*,/ dispatch to triton kernels. No
+multistep buffer) are Tensor - whose +,-,*,/ dispatch to triton kernels. No
 torch anywhere (R33).
 
 Scope: solver_order <= 2 (the closed-form rhos: predictor 2nd-order uses
@@ -27,7 +27,7 @@ def _safelog(v: float) -> float:
     math.log raises instead). The flow-matching schedule drives sigma_t -> 0 at
     the final step; torch propagates the resulting -inf so the predictor
     coefficients collapse (h -> +inf, h_phi_1 = expm1(-inf) = -1) and the step
-    returns the predicted clean sample x0 — the intended behaviour. The scalar
+    returns the predicted clean sample x0 - the intended behaviour. The scalar
     port must reproduce that, not abort on it."""
     if v > 0.0:
         return math.log(v)

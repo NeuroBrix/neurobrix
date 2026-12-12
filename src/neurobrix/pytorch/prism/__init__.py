@@ -31,7 +31,7 @@ from .autodetect import load_default_profile, get_or_create_default_profile, det
 from .solver import (
     # Main solver
     PrismSolver,
-    # Dataclasses — single source of truth
+    # Dataclasses - single source of truth
     ComponentAllocation,
     ComponentMemory,
     DeviceState,

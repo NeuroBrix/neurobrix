@@ -6,12 +6,12 @@ The bookkeeping only, one rule for both engines: which pieces are held, the read
 the release, and the decoded graph constants every streamed piece keeps between its loads (`decoded_constant`). What
 a held piece IS and how it reaches the card is each engine's loader's (`GraphExecutor.
 _load_weights_native` with `pytorch/strategies/pinned_block.held_weights`; `GraphExecutor._load_weights_triton` with
-`triton/weight_loader.held_component_weights`). Standard library only: no torch, no library, no device — a host
+`triton/weight_loader.held_component_weights`). Standard library only: no torch, no library, no device - a host
 without a card runs it.
 
-A piece the plan meant page-locked (`"pinned"`) whose page-locking is refused — the device has no page-locking (the
+A piece the plan meant page-locked (`"pinned"`) whose page-locking is refused - the device has no page-locking (the
 engine hands no `pin`), the driver refuses the registration (the pin's answer is not `pinned`), or the bytes would pass
-the process's pinned-memory cap — stays in pageable memory with the same bytes, never an error, and the component says
+the process's pinned-memory cap - stays in pageable memory with the same bytes, never an error, and the component says
 so once in the log. A pin is a named answer, never an exception: `pinned` (page-locked by this call) and `reason`.
 """
 from __future__ import annotations
@@ -96,7 +96,7 @@ class HeldPiece:
 
     def keep(self, host: Any, nbytes: int, pin: Optional[Callable[[Any], Any]]) -> Any:
         """Hold `host`, the piece as its engine's loader read it from the container (`nbytes`), and page-lock it with
-        `pin(host)` when the plan meant it so — None: the device has no page-locking. A refusal leaves it pageable.
+        `pin(host)` when the plan meant it so - None: the device has no page-locking. A refusal leaves it pageable.
         Returns it."""
         self.host, self.nbytes, self.reads = host, int(nbytes), self.reads + 1
         if self.meant_pinned:

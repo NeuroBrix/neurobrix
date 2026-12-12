@@ -585,7 +585,7 @@ def test_b7_multi_shard_zero3_and_image_parity_in_both_twins(tmp_path, monkeypat
 
         def outcome(container, cdir):
             # the plan's record, or the named refusal (the Triton engine on a card none of its plans fits: the
-            # PyTorch engine's CPU plan, `CpuPlanUnderPyTorch`) — the same from the index as from the shards
+            # PyTorch engine's CPU plan, `CpuPlanUnderPyTorch`) - the same from the index as from the shards
             from neurobrix.core.slow_consent import CpuPlanUnderPyTorch
             ic = request_input_config(args, container.get_manifest(), "llm", cdir)
             try:

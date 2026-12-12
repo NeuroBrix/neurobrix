@@ -7,8 +7,8 @@ directory the same way, with no new code: this machine resolves
 `apple/apple_m4_pro/`, and an M1 resolves `apple/apple_m1/`.
 
 That is the property worth pinning, because it is the one that would rot
-quietly. If a variant file ever stopped being the exact match — a renamed
-key, a `compute_capability` that no longer equals the reported target — the
+quietly. If a variant file ever stopped being the exact match - a renamed
+key, a `compute_capability` that no longer equals the reported target - the
 engine would fall back to the family profile and start serving `apple_silicon`
 entries to every Mac, which is precisely the averaging this cut removed. The
 numbers would still be plausible.
@@ -49,7 +49,7 @@ def test_this_machine_certifies_under_its_own_variant():
 def test_the_active_profile_is_the_exact_one_not_the_family():
     prof = tuning.hardware_file()
     assert prof.get("_exact") is True, (
-        "the family profile is serving this machine. It will run — an unknown "
-        "chip must — but a variant that HAS its own file should never reach "
+        "the family profile is serving this machine. It will run \u2014 an unknown "
+        "chip must \u2014 but a variant that HAS its own file should never reach "
         "the fallback, and the fallback announcement in the log is the only "
         "thing that would have told you.")

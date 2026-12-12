@@ -1,7 +1,7 @@
 """'trailing' timestep spacing is the vendor's: round(arange(T, 0, -T/N)) - 1, for every scheduler that asks for it.
 
-The shared helper computed the 'linspace' formula under the trailing name — its body was the linspace one, word for
-word (the engine-slim scan found the two functions identical, 2026-10-30) — off by one on several timesteps against
+The shared helper computed the 'linspace' formula under the trailing name - its body was the linspace one, word for
+word (the engine-slim scan found the two functions identical, 2026-10-30) - off by one on several timesteps against
 diffusers' DPMSolverMultistepScheduler, EulerDiscreteScheduler and DDIMScheduler with timestep_spacing='trailing'
 (DDIM carried its own correct formula beside it). No catalogue model reached it (the two trailing configs are
 CogVideoX's DDIM). What would this file do on that code? 999, 874, 749, 624, 500 against the vendor's ..., 499: RED."""

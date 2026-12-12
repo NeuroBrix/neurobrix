@@ -13,7 +13,7 @@ its author and for its users until the flag rides in the `.nbx`.
 
 The build writes each declared flag into the container's `extracted_values`
 under the component it is declared on (topology.json, an existing free-form
-per-component dict of build-time values — no new field, R18). This module is
+per-component dict of build-time values - no new field, R18). This module is
 the table those values land in when a container is opened, and the place the
 flag reader (`core.runtime.registry_flags`) consults after the developer's
 registry and before the documented default. It imports nothing from the

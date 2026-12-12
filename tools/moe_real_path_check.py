@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MoE routing — verdict on the real path, against the vendor.
+"""MoE routing - verdict on the real path, against the vendor.
 
 The alert: a MoE build burns the build batch's per-expert token counts into
 `aten::slice` bounds. If those bounds are executed, every generation routes with
@@ -11,11 +11,11 @@ prompt, greedy on both sides.
 
 Two independent signals, so the verdict does not rest on the vendor alone:
 
-  1. LENGTH SWEEP — frozen bounds would make coherence depend on the sequence
+  1. LENGTH SWEEP - frozen bounds would make coherence depend on the sequence
      length, and the build length (23) is the only one where the burned bounds
      match the buffer. Prompts render to 22 / 23 / 24 tokens (one word apart)
      plus 10/12/16/43/68: a defect shows as "coherent at 23, broken elsewhere".
-  2. RUNTIME ROUTING SHAPES — `NBX_MOE_DIAG=1` prints the shapes the fused op
+  2. RUNTIME ROUTING SHAPES - `NBX_MOE_DIAG=1` prints the shapes the fused op
      actually routes. Recomputed bounds give [seq_len, top_k] at the REAL
      seq_len; build bounds would stay pinned at the build's 23.
 
@@ -38,7 +38,7 @@ from one_name import cli_name  # noqa: E402  (the one name a command line passes
 
 # Rendered length under the container's own chat template (bos + "User: " +
 # content + "\n\n" + "Assistant:"), measured with the tokenizer embedded in the
-# .nbx — never a guess, and 23 is present ON PURPOSE as the control.
+# .nbx - never a guess, and 23 is present ON PURPOSE as the control.
 PROMPTS = [
     (10, "Say hi."),
     (12, "Name three primary colours."),
@@ -108,7 +108,7 @@ def run_ollama(tag: str, prompt: str, max_tokens: int, seed: int,
         "messages": [{"role": "user", "content": prompt}],
         "stream": False,
         # num_gpu 0: the vendor arm runs on CPU so it can never contend with a
-        # timed campaign on the rig — a correctness cell must not cost a timing.
+        # timed campaign on the rig - a correctness cell must not cost a timing.
         "options": {"temperature": 0, "seed": seed, "num_predict": max_tokens,
                     "num_gpu": 0},
     }).encode()
@@ -144,7 +144,7 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--timeout", type=int, default=3600)
     ap.add_argument("--diag", action="store_true",
-                    help="NBX_MOE_DIAG=1 — routing shapes on the real path")
+                    help="NBX_MOE_DIAG=1 \u2014 routing shapes on the real path")
     ap.add_argument("--only-lengths", default=None,
                     help="comma-separated rendered lengths to run")
     ap.add_argument("--skip-vendor", action="store_true")

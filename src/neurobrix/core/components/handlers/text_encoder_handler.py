@@ -26,7 +26,7 @@ def _cat(tensors, dim):
 
 def finalized_text_length(tokenizer_config: Optional[Dict[str, Any]], encoded: int) -> int:
     """The sequence length `finalize_embeddings` hands the denoiser for an encoder output of
-    `encoded` positions — the ONE rule, which the handler asserts and the derived census binds
+    `encoded` positions - the ONE rule, which the handler asserts and the derived census binds
     the denoiser's text axis with: a complex-human-instruction prefix is sliced down to
     `max_sequence_length` (Sana), `zero_pad_embeddings` pads up to it (Wan); otherwise the
     encoder's length. A flag without the length it needs is refused by name."""
@@ -199,7 +199,7 @@ class TextEncoderComponentHandler(ComponentHandler):
             return result
 
         complex_human_instruction = tokenizer_config.get("complex_human_instruction")
-        # The length this finalization produces — the pure rule, read by the derived census too.
+        # The length this finalization produces - the pure rule, read by the derived census too.
         target_len = finalized_text_length(tokenizer_config, hidden_state.shape[1])
         max_sequence_length = tokenizer_config.get("max_sequence_length")
 
@@ -247,7 +247,7 @@ class TextEncoderComponentHandler(ComponentHandler):
         # match the vendor's trim+re-pad-to-max contract. The Wan I2V/T2V DiTs
         # cross-attend to the FULL max_sequence_length UNMASKED (no attention_mask
         # reaches the transformer blocks), so the COUNT of trailing zero-pad
-        # tokens is part of the trained conditioning — diffusers Wan
+        # tokens is part of the trained conditioning - diffusers Wan
         # `_get_t5_prompt_embeds` pads every prompt to max_sequence_length. The
         # text-encoder graph was built at a shorter stimulus length (e.g. 226),
         # so the runtime output is shorter than the model's design length; pad it

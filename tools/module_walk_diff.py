@@ -9,7 +9,7 @@ structural and inside one pass, and this walk is what names where.
 HOW THE TWO SIDES ALIGN
 -----------------------
 No hand-written correspondence table. Our container records `parent_module` per
-op — the vendor module path the op was built from — and `NBX_DUMP_TIDS` writes
+op - the vendor module path the op was built from - and `NBX_DUMP_TIDS` writes
 `(component, op_uid, op_type, shape, head10, l2_norm)` per op. The vendor side
 (`tools/vendor_module_walk.py`) writes one record per module invocation. The two
 join on the module name the builder already wrote down.
@@ -19,13 +19,13 @@ Our stand-in for "the module's output" is the LAST recorded op whose
 not a certainty: a module whose final op is fused away, or whose last op is a
 view, will be represented by whatever recorded last. The walk therefore reports
 the shape on both sides, and a shape mismatch is called out rather than folded
-into the deviation — comparing two different tensors and printing a percentage
+into the deviation - comparing two different tensors and printing a percentage
 is exactly the kind of confident nonsense this repository has been paying for.
 
 THE VERDICT IT GIVES
 --------------------
 The first module, in execution order, whose relative L2 deviation exceeds the
-bound — with every module behind it listed, because the ops after the first are
+bound - with every module behind it listed, because the ops after the first are
 cascade until proven otherwise (the three-class discipline: root, cascade,
 common baseline).
 """
@@ -122,7 +122,7 @@ def main() -> int:
           f"vendor: {len(theirs['per'])} on call {a.call}; "
           f"{len(common)} join by name\n")
     if not common:
-        print("  NOTHING JOINS — the two sides do not share module names. That is "
+        print("  NOTHING JOINS \u2014 the two sides do not share module names. That is "
               "the finding: the walk cannot be aligned, and no deviation printed "
               "here would mean anything.")
         return 2
@@ -154,13 +154,13 @@ def main() -> int:
     mism = [r for r in rows if not r["same_shape"]]
     if mism:
         print(f"\n  {len(mism)} module(s) compared different shapes and were NOT "
-              f"scored — e.g. {mism[0]['module']}: ours {mism[0]['ours_shape']} "
+              f"scored \u2014 e.g. {mism[0]['module']}: ours {mism[0]['ours_shape']} "
               f"vs vendor {mism[0]['theirs_shape']}")
     if first:
         print(f"\n  FIRST DEPARTURE beyond {a.bound*100:.0f}%: {first['module']}")
         print(f"     our op {first['op_uid']} ({first['op_type']}), shape "
               f"{first['ours_shape']}, l2 {first['ours_l2']:.3f} vs "
-              f"{first['theirs_l2']:.3f} — {first['rel_dev']*100:.2f}%")
+              f"{first['theirs_l2']:.3f} \u2014 {first['rel_dev']*100:.2f}%")
         print("     everything after it is cascade until proven otherwise")
     else:
         print(f"\n  no module departs beyond {a.bound*100:.0f}% on the compared set")

@@ -1,5 +1,5 @@
 """
-Audio Flow Utilities — Shared preprocessing and postprocessing.
+Audio Flow Utilities - Shared preprocessing and postprocessing.
 
 Used by encoder_decoder, audio_llm, dual_ar, and audio flows.
 
@@ -35,7 +35,7 @@ def dual_ar_prompt_ids(input_ids: List[int], bos_id, interleave_id, tokenizer) -
     """The dual-AR slow model's prompt column ids (fish_speech ContentSequence.encode_for_inference,
     verified by the flows): the text ids without a leading BOS, after <|interleave|> and the TEXT
     subwords of "<|speaker:0|>" (not a special token). Both dual-AR flows and the derived census
-    call it — the census's grid starts at its length."""
+    call it - the census's grid starts at its length."""
     ids = [int(x) for x in input_ids]
     if bos_id is not None and ids and ids[0] == bos_id:
         ids = ids[1:]
@@ -86,7 +86,7 @@ def crop_waveform_to_content_ratio(waveform, ratio):
 
     Shared by the compiled (`AudioEngine`) and triton output paths so the crop
     is symmetric across modes (R30). Works for both `torch.Tensor` and
-    `NBXTensor` — only `.shape` and a trailing-axis slice are used.
+    `NBXTensor` - only `.shape` and a trailing-axis slice are used.
     """
     if not isinstance(ratio, (int, float)) or not (0.0 < ratio < 1.0):
         return waveform
@@ -138,7 +138,7 @@ def refuses_a_cloned_voice_without_its_clip(execute):
 def refuse_without_reference_clip(defaults) -> None:
     """The run of a container that declares its voice is cloned from a reference clip, refused by name: this version
     takes no clip (`--reference-audio` is refused at the command line, cli/utils.UNREAD_FLAGS), and the model has no
-    voice of its own to speak in — nothing is invented in its place (maintainer 23/11 08:00, order B)."""
+    voice of its own to speak in - nothing is invented in its place (maintainer 23/11 08:00, order B)."""
     if declared_voice(defaults)[0] == "clip_required":
         raise RuntimeError("ZERO FALLBACK: this model speaks only in a voice cloned from a reference recording "
                            '(runtime/defaults.json: voice {"reference_clip_required": true}), and cloning from a '
@@ -146,7 +146,7 @@ def refuse_without_reference_clip(defaults) -> None:
 
 
 def voices_to_choose(cache_path, defaults) -> List[str]:
-    """The voices a request must choose from — the container ships them and declares no default — else []: what
+    """The voices a request must choose from - the container ships them and declares no default - else []: what
     `requested_voice` would refuse inside the run, known before it (a served request missing `voice` is a 400)."""
     vdir = Path(cache_path) / "modules" / "voices"
     return [] if declared_voice(defaults)[0] == "name" or not vdir.is_dir() else shipped_voices(cache_path)[1]
@@ -160,7 +160,7 @@ def requested_voice(engine, available) -> str:
     cli/commands/run.py) and then from the artefact's runtime defaults. It is
     NOT chosen here: `defaults.get("voice", "af_heart")` picked one of the 54
     voicepacks this artefact ships by a literal in the code, on every run,
-    without a word — and if that one was missing it silently substituted
+    without a word - and if that one was missing it silently substituted
     another. Asking for one voice and getting another is a wrong answer.
     """
     resolved = getattr(engine.ctx.variable_resolver, "resolved", {}) or {}

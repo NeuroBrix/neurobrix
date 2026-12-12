@@ -1,6 +1,6 @@
 """An expert store's setup is part of its component's load, never of the first request (S3 1c, 2026-10-28): when zero3
 installs on an `expert_store` component, the Triton sequence is compiled, the store built (its other cards' blocks
-copied there) and the dense part primed — inside the weight load, a load span. Before: built at the first op of the
+copied there) and the dense part primed - inside the weight load, a load span. Before: built at the first op of the
 first run, 7.7 s of copies and 3.4 s of compile counted in Qwen3-30B-A3B's 19 s time to first token. No card."""
 from types import SimpleNamespace
 

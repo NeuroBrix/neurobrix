@@ -5,8 +5,8 @@ last is gone, "so a chain can wait on IT". Naming the chain as the producer
 inverts that into a mutual wait.
 
 Measured, 2026-09-17: `reproof_t38_v2.sh` passed `--producer-pid $$` and then
-ran `wait` over its own job table. All four certifiers finished — card 3 at
-02:53 and card 1 at 02:57, card 2 at 04:13, 4172 and 5942 shapes proven — and
+ran `wait` over its own job table. All four certifiers finished - card 3 at
+02:53 and card 1 at 02:57, card 2 at 04:13, 4172 and 5942 shapes proven - and
 the chain never wrote `== reproof t38 done`. It sat in `wait` for the eight
 hours after its work was complete. Nothing starved on it only by luck; a waiter
 on that marker would have waited for ever behind a chain that had SUCCEEDED,
@@ -51,7 +51,7 @@ def test_no_producers_at_all_is_not_a_mutual_wait():
 
 
 def test_the_door_has_a_deliberate_opening():
-    """The escape exists and reads as deliberate — a shell that launches the
+    """The escape exists and reads as deliberate - a shell that launches the
     checkpointer and then exits without waiting is a legitimate caller."""
     import argparse
     src = TOOL.read_text()
@@ -65,7 +65,7 @@ def test_the_door_is_WIRED_not_merely_correct(tmp_path):
     """Register 17: a helper whose every test passes can still have no seam.
 
     This runs the tool for real, from a shell that names ITSELF as the
-    producer — the exact shape that deadlocked — and requires the refusal to
+    producer - the exact shape that deadlocked - and requires the refusal to
     come out of `main()`, not just out of the function above.
     """
     import subprocess

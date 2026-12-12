@@ -27,8 +27,8 @@ from pathlib import Path
 
 #: A refusal the screen or the certification recorded, and what it refused.
 _SCREEN = re.compile(
-    r"NeuroBrix autotune screen: (\w+) at key \(([^)]*(?:\)[^)]*)*?)\)\s*—\s*(.+)")
-_CERTIFY = re.compile(r"\[certify\] (\w+) (\w+) ([^:]+): FAILED — (.+)")
+    r"NeuroBrix autotune screen: (\w+) at key \(([^)]*(?:\)[^)]*)*?)\)\s*\u2014\s*(.+)")
+_CERTIFY = re.compile(r"\[certify\] (\w+) (\w+) ([^:]+): FAILED \u2014 (.+)")
 
 #: The line that carries the OPERAND dtypes, emitted for the same kernel just
 #: before the screen runs. Without it a screen refusal cannot be classified.
@@ -162,9 +162,9 @@ def main() -> int:
         if nbytes is None:
             tag, unknown = "taille inconnue", unknown + 1
         elif nbytes >= _TWO_GIB:
-            tag, big = f"{nbytes} o — AU-DESSUS du seuil", big + 1
+            tag, big = f"{nbytes} o \u2014 AU-DESSUS du seuil", big + 1
         else:
-            tag, small = f"{nbytes} o — sous le seuil", small + 1
+            tag, small = f"{nbytes} o \u2014 sous le seuil", small + 1
         print(f"  [{where}] {kernel}  <{tag}>")
         print(f"      key: {key}")
         print(f"      why: {why}")

@@ -18,7 +18,7 @@ BEFORE_S = {"compiled": 160.0, "triton": 203.0}
 def _solve(monkeypatch, prof, mode):
     no_door(monkeypatch)
     # the routing's reuse curve the Dell measured (2026-10-28): the store is timed with it (without it, the plan says
-    # it is not timed — test_an_expert_cache_is_priced_by_the_routing_reuse)
+    # it is not timed - test_an_expert_cache_is_priced_by_the_routing_reuse)
     import neurobrix.pytorch.prism.expert_topology as ET
     monkeypatch.setattr(ET, "routing_reuse", lambda cache_path, comp: [(8.0, 0.30), (16.0, 0.53), (32.0, 0.74),
                                                                          (64.0, 0.93), (96.0, 0.96)])
@@ -79,8 +79,8 @@ def test_the_cards_travel_with_the_plan(tmp_path):
 
 def test_a_card_with_no_room_for_one_block_takes_none(monkeypatch):
     """Card 3 read with 1 000 MB free NOW, under one block's experts (1 152 MB at fp16) (another process holds the rest): the facts' plan puts blocks there, the
-    execution door sees it (an expert card is not one of the plan's devices) and the busy re-plan — on what is free
-    now — gives card 3 no block while the others still hold theirs (at 1 500 MB free it takes one block, 1 152 MB)."""
+    execution door sees it (an expert card is not one of the plan's devices) and the busy re-plan - on what is free
+    now - gives card 3 no block while the others still hold theirs (at 1 500 MB free it takes one block, 1 152 MB)."""
     import neurobrix.pytorch.prism.solver as solver_mod
     from neurobrix.pytorch.prism.memory_budget import DeviceReading
     no_door(monkeypatch)

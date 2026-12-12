@@ -1,5 +1,5 @@
 """Roadmap C3: the tl.dot flash on an arch whose profile MEASURED it at every head dim (`flash.any_head_dim_correct`)
-takes a head dim that is not a power of two like a power of two — on the device's scores budget — instead of routing it
+takes a head dim that is not a power of two like a power of two - on the device's scores budget - instead of routing it
 on `sdpa.non_pow2_head_scores_bytes` to the math attention, which writes the scores (Allegro's 96: 28 min of its
 transformer on Apple); and its tile is certified per key where the profile declares no hand table (`sdpa_thresholds`).
 What this test would do if the code were wrong: a measured arch routing 96 to math, an unmeasured one (every NVIDIA

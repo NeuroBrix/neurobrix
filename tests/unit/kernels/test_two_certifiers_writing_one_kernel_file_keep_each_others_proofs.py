@@ -1,8 +1,8 @@
-"""Two certifiers write one kernel's certified file at once — one per memory class of a profile,
+"""Two certifiers write one kernel's certified file at once - one per memory class of a profile,
 pinned to two cards. Each writes after every key it proves; neither may erase the other's proofs.
 
 The first repair (2026-09-21) merged by KEY and was tested only on DISJOINT keys, so it passed
-while a key BOTH classes hold — one entry, a primary and its class variants — was overwritten
+while a key BOTH classes hold - one entry, a primary and its class variants - was overwritten
 whole by whichever writer's copy was older (2026-09-28/29: the 16 GB GEMM pass erased the 32 GB
 card's variant of eleven shared baddbmm keys for two hours, and the 32 GB card re-certified them
 on every pass). The writer now places only what it just proved into the file as it stands.

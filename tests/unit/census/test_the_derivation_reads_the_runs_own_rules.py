@@ -1,5 +1,5 @@
 """The derived census binds a run's extents and dtypes through the functions the run itself
-calls — never through copies. These are the rules measured against the census walk
+calls - never through copies. These are the rules measured against the census walk
 (2026-09-29): Wan's denoiser reads its text at the FINALIZED length (512, not the encoder's
 226), and the attention wrapper aligns disagreeing operands to the narrowest before it launches
 (the compiled engine's alignment, 2026-10-08).
@@ -51,7 +51,7 @@ def test_the_text_axis_is_finalized_as_the_handler_finalizes_it():
 
 
 def test_the_handler_produces_the_length_the_rule_names():
-    """`finalize_embeddings` refuses to hand on a length the rule does not name — the door
+    """`finalize_embeddings` refuses to hand on a length the rule does not name - the door
     that keeps the census's binding and the run's tensor one number."""
     torch = pytest.importorskip("torch")
     from neurobrix.core.components.handlers.text_encoder_handler import TextEncoderComponentHandler
@@ -94,9 +94,9 @@ def test_a_conv_row_over_the_band_budget_is_refused_not_recursed():
                                                (29, 1, 1, 1, 0, 2)])
 def test_the_tiled_conv_band_cut_rebuilds_the_whole_conv(IH, kh, sh, dh, ph, tf):
     """`launch_keys.tiled_conv2d_bands` is the band cut `tiled_conv2d` iterates (and
-    the derived census keys the tiled conv with): a convolution rebuilt band by band from it —
+    the derived census keys the tiled conv with): a convolution rebuilt band by band from it -
     each band read with its halo, padded only at the image edges, run at padding 0, its halo
-    rows skipped — equals the whole convolution exactly. Injection: pad_h added again on the edge
+    rows skipped - equals the whole convolution exactly. Injection: pad_h added again on the edge
     bands (the 2026-05-14 defect) -> the rebuilt rows shift, RED; the halo unrounded -> the
     stride-2 case, RED (the defect this test found)."""
     torch = pytest.importorskip("torch")
@@ -112,7 +112,7 @@ def test_the_tiled_conv_band_cut_rebuilds_the_whole_conv(IH, kh, sh, dh, ph, tf)
         n = min(o1 - o0, cb.shape[2] - skip)
         out[:, :, o0:o0 + n] = cb[:, :, skip:skip + n]
     # float64, 1e-12: a band's sums may be ordered differently from the whole conv's by the CPU
-    # library (last-bit differences on the Mac, 2026-09-29) — a shifted row is O(1) off
+    # library (last-bit differences on the Mac, 2026-09-29) - a shifted row is O(1) off
     torch.testing.assert_close(out, full, rtol=0, atol=1e-12)
 
 
@@ -192,7 +192,7 @@ def test_the_extent_bisection_evaluates_both_ends_of_a_short_range():
 
 def test_a_spatial_downscaler_reads_pixels_whatever_its_time_map():
     """`is_downscale_graph`: a rank-5 graph whose output is spatially smaller than its input reads
-    PIXELS — its docstring's rule. It required a temporal class, so CogVideoX-5b-I2V's image encoder
+    PIXELS - its docstring's rule. It required a temporal class, so CogVideoX-5b-I2V's image encoder
     (time a concrete 1) and Allegro-TI2V's / Wan2.1-I2V's (a time map neither class recognises)
     were bound latent-side: priced 8 x 8 too small per frame and derived at the latent grid while
     the walk encoded 160 x 352 pixels. Injection: the temporal-class requirement restored -> RED."""
@@ -210,7 +210,7 @@ def test_a_spatial_downscaler_reads_pixels_whatever_its_time_map():
 
 
 def test_the_denoisers_packed_inputs_are_the_flows_own_shapes():
-    """The FLUX packing and conditioning the Triton flow builds — the derived census binds the
+    """The FLUX packing and conditioning the Triton flow builds - the derived census binds the
     denoiser with the same functions: Open-Sora's [1, 16, 13, 4, 8] latent packs to 104 tokens of 64
     (the walk's 208 = 2 x 104 rows under CFG), its ids and cond follow; Flex's [1, 16, 48, 64] packs to
     768 tokens. Injection: a pack that forgets the /2 of either side -> RED."""
@@ -224,7 +224,7 @@ def test_the_denoisers_packed_inputs_are_the_flows_own_shapes():
 
 def test_a_diffusion_prompt_is_tokenized_to_the_encoders_declared_length():
     """`diffusion_max_length` (TextProcessor's cascade): the encoder's declared input shape, then the
-    tokenizer's max — Open-Sora's T5 runs at 512 where its graph was built at 31."""
+    tokenizer's max - Open-Sora's T5 runs at 512 where its graph was built at 31."""
     from neurobrix.core.module.text.processor import diffusion_max_length
     topo = {"components": {"text_encoder": {"shapes": {"input_ids": [1, 512]}}, "t2": {}}}
     assert diffusion_max_length(topo, "text_encoder", {}) == 512
@@ -234,7 +234,7 @@ def test_a_diffusion_prompt_is_tokenized_to_the_encoders_declared_length():
 
 def test_a_guidance_embedding_denoiser_runs_no_cfg_batch():
     """`guidance_embedding_component` (the CFG engine's rule): a loop denoiser that takes `guidance`
-    embeds the scale — no batch-2 pass (Flex's walk: 512 text rows, not 1024)."""
+    embeds the scale - no batch-2 pass (Flex's walk: 512 text rows, not 1024)."""
     from neurobrix.triton.cfg.engine import guidance_embedding_component
     topo = {"flow": {"loop": {"components": ["transformer"]}},
             "components": {"transformer": {"interface": {"inputs": ["hidden_states", "guidance"]}}}}
@@ -245,7 +245,7 @@ def test_a_guidance_embedding_denoiser_runs_no_cfg_batch():
 
 def test_the_plan_is_sized_at_the_resolution_bin_the_run_uses(tmp_path):
     """`run.request_input_config` bins the request as the executor does (`bin_request`): Sana-1024
-    at 320 x 512 runs — and is now planned — at its 768 x 1280 bin. Injection: the binning removed
+    at 320 x 512 runs - and is now planned - at its 768 x 1280 bin. Injection: the binning removed
     from request_input_config -> 320 x 512, RED."""
     import json
     from neurobrix.cli import create_parser
@@ -289,7 +289,7 @@ def test_the_speech_prompt_is_the_flows_own_context():
 
 
 def test_the_decode_cache_is_the_sessions_own_choice():
-    """`session_kv_params`: the plan's cache, and nothing else — a decoding flow's plan always
+    """`session_kv_params`: the plan's cache, and nothing else - a decoding flow's plan always
     carries one (`core.runtime.lm_facts`); the LM facts from `session_lm_config` (extracted values
     when the package has no `lm_config`). The derived census keys the decode from the same.
     Injection: the plan branch ignored -> RED; a plan without a cache accepted -> RED."""
@@ -334,7 +334,7 @@ def test_an_image_ar_generation_is_keyed_by_the_strategys_own_rules():
     """The image strategy's facts the census keys Janus from (25/25 walked keys): its fixed token
     count (image / patch)^2, the guidance weight (CLI over package; above 1 the LM runs at batch
     2), the session's LM. Injections: the count as image // patch, the CLI weight ignored, the LM
-    rule returning the first component — each RED."""
+    rule returning the first component - each RED."""
     import ast
     import inspect
     import textwrap

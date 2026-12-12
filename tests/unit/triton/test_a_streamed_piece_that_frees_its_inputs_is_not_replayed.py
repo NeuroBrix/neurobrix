@@ -5,7 +5,7 @@ granite-speech-3.3-8b triton on the M4 Pro (the Mac's Metal gate, 2026-11-06): r
 the freed input None ("Failed at aten.bmm::0: None args at positions [1]", red since 2026-10-03); a plan that kept it
 transcribed garbage after four tokens (the freed memory reused); with the replay off, the native transcription (880038ec).
 
-What this test does if the code were wrong: a piece handing over inputs given a signature — red."""
+What this test does if the code were wrong: a piece handing over inputs given a signature - red."""
 from neurobrix.triton import replay
 
 

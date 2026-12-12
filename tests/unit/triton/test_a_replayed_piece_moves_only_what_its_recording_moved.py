@@ -1,14 +1,14 @@
-"""A replayed run mirrors onto a state owner's host state what its recorded normal run moved there — nothing more.
+"""A replayed run mirrors onto a state owner's host state what its recorded normal run moved there - nothing more.
 
 The attention interceptor numbers the layers by the calls it counts in a step, and the KV cache's host length moves
 when the LAST layer decodes. A layer-streamed model replays the one piece that frees no input its caller hands over:
 its first piece, holding the first layer's attention. Its replay advanced the length (no last layer ran) and counted
-no call, so every later piece's attention took the number of the layer before it — keys and values written into the
+no call, so every later piece's attention took the number of the layer before it - keys and values written into the
 wrong layer, the last layer's never coming (TinyLlama, Triton, a 1 600 MB card, 2026-11-11: "The capital of
 Francephстутяш86488шutelyxt"; at 2 000 MB no piece replays and the text is right). No card.
 
 What this test would do if the code were wrong: after one recorded and one replayed run of a first piece, the call
-count stays behind (the next layer is numbered 0) and the length moved — RED (seen, with the replay mirroring a fixed
+count stays behind (the next layer is numbered 0) and the length moved - RED (seen, with the replay mirroring a fixed
 step: one position, no call)."""
 from neurobrix.triton import replay as R
 from neurobrix.triton.kv_cache import TritonAttentionInterceptor

@@ -1,7 +1,7 @@
 """The allocator's refusal carries its numbers, not only a sentence about them.
 
 `DeviceAllocator.alloc_device` already computes the requested size, the live set,
-the pool's cached bytes and the driver's free figure — it needs all four to write
+the pool's cached bytes and the driver's free figure - it needs all four to write
 its message. They were then discarded into an f-string, so a caller that wanted to
 RESHAPE the work rather than give up had to parse them back out of English.
 
@@ -39,7 +39,7 @@ def _cuda_total_bytes():
     to that copy instead of the one torch ships, and every later module in the
     session that imports torch fails to import. The sibling cell
     `test_a_finalizer_does_not_import_at_shutdown` did exactly that on
-    2026-09-18 and cost eleven collection errors in this directory — each of
+    2026-09-18 and cost eleven collection errors in this directory - each of
     which passed when run alone, which is what makes the shape hard to see.
 
     Same question, same answer, no second CUDA runtime in the process.
@@ -98,13 +98,13 @@ def test_an_unanswerable_driver_reads_as_none_and_never_as_zero():
     """`0 bytes free` is a legitimate reading and a controller would act on it.
 
     "The runtime would not tell me" must therefore be a different value, or the
-    controller cannot distinguish a full card from a broken query — and it would
+    controller cannot distinguish a full card from a broken query - and it would
     refuse to reshape in exactly the case that needs reshaping most.
 
     The unanswerable path is FORCED here rather than waited for. On this rack the
     driver always answers, so a version of this cell that simply allocated and
     checked `driver_total > 0` would assert the branch that is trivially true and
-    never once execute the branch it is named after — green whatever the code did.
+    never once execute the branch it is named after - green whatever the code did.
     So `cudaMemGetInfo` is hidden from the runtime handle for the duration, which
     is exactly the condition the `except`/`hasattr` fallback in `alloc_device`
     exists for.
@@ -112,7 +112,7 @@ def test_an_unanswerable_driver_reads_as_none_and_never_as_zero():
     Injection that turns it red: pass `driver_total=driver_total` instead of
     `driver_total or None` in `alloc_device`, so an unanswerable query arrives as 0.
     Measured in that state: `driver_total=0 driver_free=0 shortfall=70368744177664`
-    — a controller reading it would believe the card had nothing free and say so.
+    - a controller reading it would believe the card had nothing free and say so.
     """
     import nbxtensor.tensor as M
     import nbxtensor.backend.runtime as _nbx_runtime

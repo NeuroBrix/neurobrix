@@ -141,7 +141,7 @@ def attach_disk_stream_to_plan(
     plan.disk_stream_tensors = copy.deepcopy(disk_stream_tensors or {})
     if plan.disk_stream_tensors:
         names = ", ".join(f"{c}:{k}" for c, ks in sorted(plan.disk_stream_tensors.items()) for k in sorted(ks))
-        plan.selection_reason = f"{plan.selection_reason} — disk-streamed: {names}"
+        plan.selection_reason = f"{plan.selection_reason} \u2014 disk-streamed: {names}"
 
 
 def disk_stream_saved_mb(container: Any, comp_name: str, disk_stream_tensors: Optional[Mapping[str, Any]]) -> float:

@@ -3,12 +3,12 @@
 the container builder derives, from a causal video component's built clip graph, two graphs and a declaration
 (`components/<c>/stream_first.json`, `stream_next.json`, `stream.json`, written by the container build): the
 first chunk's graph (the clip graph plus the states it leaves) and the graph of every later chunk (the states in and
-out). Run chunk by chunk they ARE the clip graph — proven in the container builder, float64 — where no op is global over time; where one
+out). Run chunk by chunk they ARE the clip graph - proven in the container builder, float64 - where no op is global over time; where one
 is (a group norm over [C, T, H, W]), they are the vendor's own chunked function, and the declaration carries the
 vendor's schedule with its source (`vendor_chunks`).
 
 Prism reads here: which chunk lengths are exact (the conditions the declaration writes: a strided window's alignment, a
-leading slice's offset — never a model name), the schedule a request runs (the vendor's when declared, else the largest
+leading slice's offset - never a model name), the schedule a request runs (the vendor's when declared, else the largest
 exact chunk whose activations fit), and a chunk's price (the activation profiler on the chunk graph, its time symbol
 bound to the chunk). Pure Python, no torch (R33): the plan reads files and arithmetic.
 
@@ -44,7 +44,7 @@ def load(cache_path: Path, comp: str) -> Optional[Dict[str, Any]]:
     if sha != decl.get("clip_graph_sha256"):
         raise StreamDeclarationError(
             f"{path}: derived from a graph of sha256 {decl.get('clip_graph_sha256')}, the component's graph.json is "
-            f"{sha} — a stale stream runs another function; re-derive it with the container builder")
+            f"{sha} \u2014 a stale stream runs another function; re-derive it with the container builder")
     decl["dags"] = {k: json.loads((d / name).read_text(encoding="utf-8")) for k, name in decl["graphs"].items()}
     return decl
 
@@ -82,7 +82,7 @@ def broken(decl: Dict[str, Any], lengths: List[int]) -> List[str]:
 
 def vendor_schedule(decl: Dict[str, Any], frames: int) -> List[int]:
     """The vendor's chunk lengths over `frames` input frames (`vendor_chunks`: chunks of `length`, the remainder in
-    the first — CogVideoX's `_decode`)."""
+    the first - CogVideoX's `_decode`)."""
     vc = decl["vendor_chunks"]
     n = int(vc["length"])
     if vc.get("remainder", "first") != "first":
@@ -110,7 +110,7 @@ def exact_schedule(decl: Dict[str, Any], frames: int, next_len: int) -> Optional
 
 def choose(decl: Dict[str, Any], frames: int, fits: Callable[[List[int]], bool]) -> Optional[List[int]]:
     """The schedule a request runs: the vendor's when declared (whether it fits is the caller's to judge), else the
-    exact schedule of the LONGEST next chunk that `fits` — fewest chunks, the optimum (R5). None: no exact schedule
+    exact schedule of the LONGEST next chunk that `fits` - fewest chunks, the optimum (R5). None: no exact schedule
     fits."""
     if decl.get("vendor_chunks"):
         return vendor_schedule(decl, frames)
@@ -163,10 +163,10 @@ def load_vendor_tiling(cache_path: Path, comp: str) -> Optional[Dict[str, Any]]:
                                      f"component's graph.json is {sha}; re-derive it")
     if "when" in decl:
         # A vendor declaration says "the reference is cut this way" or does not exist (decision 2026-10-17 20:08): a
-        # vendor's optional low-memory path, shipped off, is no reference — DC-AE's tiled decode drew a grid on Sana
+        # vendor's optional low-memory path, shipped off, is no reference - DC-AE's tiled decode drew a grid on Sana
         # 4K where the vendor's own 4K path is exact. The engine and the vendor files Apple silicon wrote never read one.
         raise StreamDeclarationError(f"{path}: carries 'when' ({decl['when']!r}); a vendor tiling declaration is the "
-                                     f"vendor's reference cut or does not exist — re-derive it with the "
+                                     f"vendor's reference cut or does not exist \u2014 re-derive it with the "
                                      f"container builder")
     return decl
 

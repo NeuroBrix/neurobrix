@@ -2,14 +2,14 @@
 """Measure what a bucketed autotune key costs against the per-size optimum.
 
 The owner's decision (2026-09-21): request-dependent dimensions are bucketed in the
-launcher's key — the bucket selects the configuration, the kernel runs the true size with
+launcher's key - the bucket selects the configuration, the kernel runs the true size with
 its masks. The ladder is chosen by measurement, the way the tile unit was: for one kernel
 and one fixed shape, sweep the request-dependent dimension over the sizes a request can
 produce; at every size the autotuner benches EVERY viable configuration (the sweep the
 engine already runs on a miss, with its consensus screen), so one sweep per size yields
 the per-size optimum AND the time of any other configuration at that size. A ladder is
 then evaluated offline: each size is served the configuration certified for its bucket's
-representative (the bucket's TOP — proven at a size at least as large as any it serves),
+representative (the bucket's TOP - proven at a size at least as large as any it serves),
 and the loss is time(bucket config at size) / time(optimum at size) - 1.
 
     CUDA_VISIBLE_DEVICES=0 NBX_AUTOTUNE_CERTIFIED=off NEUROBRIX_REPLAY_CACHE=/tmp/x \\
@@ -98,7 +98,7 @@ def ladder_Wq(v):
 
 
 def ladder_Woct(v):
-    """The same, one octave a bucket above 8 192 — the coarsest ladder that still has a top."""
+    """The same, one octave a bucket above 8 192 - the coarsest ladder that still has a top."""
     if v <= 8192:
         return _fine(v)
     p = 8192
@@ -112,7 +112,7 @@ def ladder_Wq1k(v):
     2 560, ... 8 192, then Wq's rows): the candidate for 1 024-8 192, where Wq and Woct keep the fine
     step and an audio codec's widths spend ~95 % of their classes (chatterbox's census walk,
     2026-09-28: 95 of its largest conv family's 101 widths below 8 192). Never measured before
-    2026-09-28 — Wq and Woct both equal the fine ladder there."""
+    2026-09-28 - Wq and Woct both equal the fine ladder there."""
     if v <= 1024:
         return _fine(v)
     if v <= 8192:
@@ -162,7 +162,7 @@ def _synth(rng, shape, dtype):
     numpy has no bfloat16. The engine carries bf16 as its BITS in a uint16 container
     (`Tensor.from_numpy(arr, dtype=DType.bfloat16)` declares what the bits ARE and
     never converts), so a bf16 sweep builds fp32 values and rounds them to bf16 the way the
-    hardware does — round-to-nearest-even on the top 16 bits. Before this, every bf16 sweep
+    hardware does - round-to-nearest-even on the top 16 bits. Before this, every bf16 sweep
     died on `.astype('bfloat16')` with "data type 'bfloat16' not understood", on a profile
     whose `preferred_dtype` IS bfloat16 and whose certified directory holds 285 bf16 entries
     of 1 205 (Apple M4 Pro, 2026-09-22).
@@ -227,8 +227,8 @@ def sweep_matmul(M, N, K, dtype, dev):
 
 def sweep_bmm(B, M, N, K, dtype):
     """The batched GEMM of the SDPA math path: scores = Q @ K^T at [B, M, K] x [B, K, N]. The
-    replay census (302 baddbmm keys on this machine) has M > 1 in 301 of them — the prefill
-    scores at the request's length — with N the key length and K the head dim."""
+    replay census (302 baddbmm keys on this machine) has M > 1 in 301 of them - the prefill
+    scores at the request's length - with N the key length and K the head dim."""
     import numpy as np
     import nbxtensor
     baddbmm_kernel = _tuner(".baddbmm_kernel")
@@ -259,7 +259,7 @@ def sweep_bmm(B, M, N, K, dtype):
 
 def sweep_conv(B, C_in, C_out, H, W, k, dtype, kh=None, kw=None):
     """conv2d_forward_kernel: [B, C_in, H, W] x [C_out, C_in, kh, kw], stride 1, padding
-    (kh//2, kw//2) — the VAE decoder's 3x3 convolutions at a tile's extents, and with
+    (kh//2, kw//2) - the VAE decoder's 3x3 convolutions at a tile's extents, and with
     `kh=1` the 1-D convolutions a vocoder runs over a sequence, whose width is the request's.
     Request-dependent: B (frames as batch), H, W (resolution, tile extent, sequence length)."""
     import numpy as np
@@ -294,7 +294,7 @@ def sweep_conv(B, C_in, C_out, H, W, k, dtype, kh=None, kw=None):
 def measure(a):
     # The wrappers' dtype policy exactly as before a request (IEEE precision, operand
     # promotion, the store dtype): without it the tool sweeps a kernel variant no model
-    # meets — the first run keyed (M, N, K, False, False, fp16, fp16, fp16) where
+    # meets - the first run keyed (M, N, K, False, False, fp16, fp16, fp16) where
     # TinyLlama's live keys read (M, N, K, True, True, fp16, fp16, fp32).
     from neurobrix.triton.kernels.autotune_certify import _bind_hardware_profile
     print(f"[bucket_loss] hardware profile bound: {_bind_hardware_profile()}", flush=True)
@@ -340,7 +340,7 @@ def measure(a):
 
 def _loss_tolerance():
     """[(up_to_ms, pct)] below which a bucket loss is not distinguishable from this chip's
-    own run-to-run noise, read from the PROFILE — never a constant here.
+    own run-to-run noise, read from the PROFILE - never a constant here.
 
     A ladder verdict is only as good as the band it was taken in. On Apple the measured p95
     of the run-to-run spread is 51 % below 1 ms and 5.08 % in 2-5 ms, so the same 20 % reading
@@ -361,7 +361,7 @@ def _loss_tolerance():
 
 def evaluate(a):
     # The `profile` ladder reads the engine's own `bucket_of`, which answers EXACT when no
-    # vendor profile is bound — an evaluation run behind a door would then report every
+    # vendor profile is bound - an evaluation run behind a door would then report every
     # ladder as costless and mean nothing. Bind first and say which profile the numbers
     # belong to (`feedback_a_shadow_behind_a_door_must_be_told_who_it_is`).
     from neurobrix.triton.kernels.autotune_certify import _bind_hardware_profile

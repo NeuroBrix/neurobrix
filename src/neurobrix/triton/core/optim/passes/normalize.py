@@ -1,4 +1,4 @@
-"""The graph as the branch's sequence will actually run it — for anyone who must plan on it.
+"""The graph as the branch's sequence will actually run it - for anyone who must plan on it.
 
 Prism partitions the RAW container graph. Each sequence then transforms that graph IN PLACE
 before the executor runs it. So a `layer_streaming` segment boundary names an op id that the
@@ -10,7 +10,7 @@ fusions have already rewritten away, and the strategy refuses at execution:
 Measured 2026-09-22 on this rack, under Apple silicon's own unified profile (the census shadow
 reads the PROFILE, not the card, so another machine's plan is reproducible here):
 `_fuse_swiglu_ops` alone takes DeepSeek-Coder-V2-Lite from 11 722 ops to 10 745 in the
-execution order, folding 977 silu+mul pairs into `custom.swiglu_fused` — and both
+execution order, folding 977 silu+mul pairs into `custom.swiglu_fused` - and both
 `aten.silu::843` and `aten.silu::890`, the two boundary ids Apple silicon measured at two different
 rungs, are among what it removes.
 
@@ -21,13 +21,13 @@ same ops.
 
 WHAT IS AND IS NOT APPLIED HERE
 -------------------------------
-Only the rewrites that are **pure over the graph** — they take `(tensors, ops, order)` and
+Only the rewrites that are **pure over the graph** - they take `(tensors, ops, order)` and
 touch nothing else. Verified by reading them: `_eliminate_dead_causal_mask_ops`,
 `_fuse_swiglu_ops` and `_fuse_rope_ops` carry no `self.*` reference at all.
 
 The others are deliberately NOT applied, and the reason is not tidiness:
 
-* `_eliminate_weight_transpose_ops` calls `_pretranspose_weights` — it MUTATES WEIGHTS. At
+* `_eliminate_weight_transpose_ops` calls `_pretranspose_weights` - it MUTATES WEIGHTS. At
   plan time there are no weights (a census shadow never loads any), so running it here would
   either fail or, worse, quietly plan against a graph the executor cannot reproduce.
 * `_eliminate_detach_ops`, `_extract_const_fold_partition`, `_apply_cse_plan` and
@@ -36,24 +36,24 @@ The others are deliberately NOT applied, and the reason is not tidiness:
 
 WHICH GRAPH THE STRATEGY CUTS (2026-09-24). The header above assumed the executor's graph is
 rewritten before `layer_streaming` reads it. A streamed component's base executor holds no
-weights and never compiles, so its graph is the one loaded — and Apple silicon's 26 "boundaries not in
+weights and never compiles, so its graph is the one loaded - and Apple silicon's 26 "boundaries not in
 the graph" refusals were exactly the boundaries the partition had put ON a fused op
 (`custom.swiglu_fused::15` and `::31` of granite-speech at 4 096 MB: 2 of 16, both absent, the
 base graph holding no fused op at all). So the strategy now cuts `normalize_for_branch(base
-graph)` — this function, both sides — and each piece's own sequence compiles what it receives.
+graph)` - this function, both sides - and each piece's own sequence compiles what it receives.
 
 ONLY `triton` REWRITES. The rewrites below are performed by `TritonSequence.compile`, which only
-mode `triton` builds. `triton_sequential` executes the graph as loaded, op by op — the kernel
-oracle — so its plan must cut that graph, not a fused one it never runs.
+mode `triton` builds. `triton_sequential` executes the graph as loaded, op by op - the kernel
+oracle - so its plan must cut that graph, not a fused one it never runs.
 
 Two OPT-IN load-time passes rewrite the execution order and are NOT mirrored here:
 `NBX_OPTIM_DEAD_CODE` and `NBX_OPTIM_FUSION_HORIZONTAL` (`GraphExecutor`). With either on, the
 graph the strategy cuts differs from the one planned and `layer_streaming` refuses at its
-fingerprint check — a refusal, not a wrong cut.
+fingerprint check - a refusal, not a wrong cut.
 
 That is a real limit and it is stated rather than hidden: a boundary removed by one of those
 would still go absent. The measured cases all fall to the swiglu fusion, and the gate asserts
-the INVARIANT — every boundary present in the graph that will run — so if one of the others
+the INVARIANT - every boundary present in the graph that will run - so if one of the others
 ever takes a boundary, the gate says so instead of passing.
 
 The env gates of the three rewrites below are honoured exactly as the sequence honours them: a fusion the run will not
@@ -112,16 +112,16 @@ def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
     is skipped and a MoE model's boundaries will still move. `declared_moe` is the declaration
     a flow makes for a MoE LM packaged under another family (`GraphExecutor.set_moe_config`):
     None when there is none, else the `norm_topk_prob` the fused op carries. The runtime fuses
-    such an LM, so a plan for it must cut the fused graph too — and the pieces must be cut from
+    such an LM, so a plan for it must cut the fused graph too - and the pieces must be cut from
     it, whatever order the flow declares in (the vlm flows declare AFTER the pieces exist).
 
-    Any mode but `triton` (compiled, sequential, triton_sequential) returns a copy with the MoE fusion applied and nothing else — the compiled branch's two
+    Any mode but `triton` (compiled, sequential, triton_sequential) returns a copy with the MoE fusion applied and nothing else - the compiled branch's two
     transforms both need weights or a built sequence, so there is nothing pure to apply.
     """
     out = graph_copy(graph)
 
-    # FIRST, and in every mode: the MoE fusion. It is not a branch rewrite — the doctrine is
-    # that it runs in all modes — and it is by far the largest: measured on
+    # FIRST, and in every mode: the MoE fusion. It is not a branch rewrite - the doctrine is
+    # that it runs in all modes - and it is by far the largest: measured on
     # DeepSeek-Coder-V2-Lite, 11 722 ops -> 2 678, folding the expert matmuls into 26
     # `custom::moe_fused` ops. `aten.mm::2648`, the boundary the executor could not find once
     # the swiglu fusion was accounted for, is among what it removes. The `Plan` dataclass has
@@ -140,11 +140,11 @@ def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
                 f"normalize_for_branch: the MoE fusion failed on this graph "
                 f"({type(exc).__name__}: {str(exc)[:160]}).\n"
                 f"  Planning on the un-fused graph would hand the executor boundaries it "
-                f"cannot find — a refusal rather than a silent fallback."
+                f"cannot find \u2014 a refusal rather than a silent fallback."
             ) from exc
 
     # Gated Delta Rule fusion runs in ALL modes (GraphExecutor.__init__),
-    # and is 100% pure over the graph — apply it here so Prism layer cuts
+    # and is 100% pure over the graph - apply it here so Prism layer cuts
     # and runtime execution see the exact same fused graph.
     from neurobrix.core.runtime.graph.gated_delta_rule_fusion import detect_and_fuse_gated_delta_rule
     detect_and_fuse_gated_delta_rule(out)
@@ -168,7 +168,7 @@ def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
                 f"normalize_for_branch({mode!r}): the {name!r} rewrite failed on this graph "
                 f"({type(exc).__name__}: {str(exc)[:160]}).\n"
                 f"  Planning on an un-normalized graph would hand the executor boundaries it "
-                f"cannot find, which is the defect this pass exists to remove — so this is a "
+                f"cannot find, which is the defect this pass exists to remove \u2014 so this is a "
                 f"refusal rather than a silent fallback to the raw graph."
             ) from exc
     out["execution_order"] = order

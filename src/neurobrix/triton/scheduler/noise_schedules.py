@@ -1,8 +1,8 @@
-"""Noise-schedule math for the triton schedulers — pure numpy (zero torch).
+"""Noise-schedule math for the triton schedulers - pure numpy (zero torch).
 
 Mirror of pytorch/core/module/scheduler/utils/noise_schedules.py with torch -> numpy.
 These run ONCE at scheduler construction / set_timesteps on tiny 1-D arrays
-(betas/alphas/sigmas of length num_train_timesteps), never on the GPU latent —
+(betas/alphas/sigmas of length num_train_timesteps), never on the GPU latent -
 so numpy on CPU is correct and torch-free.
 """
 import math
@@ -51,7 +51,7 @@ def get_timesteps_leading(num_inference_steps: int, num_train_timesteps: int) ->
 
 def get_timesteps_np(spacing: str, num_inference_steps: int,
                      num_train_timesteps: int) -> np.ndarray:
-    """Timestep schedule by spacing — numpy mirror of core get_timesteps
+    """Timestep schedule by spacing - numpy mirror of core get_timesteps
     (linspace / trailing share diffusers' linspace formula; leading is arange)."""
     if spacing in ("linspace", "trailing"):
         return get_timesteps_linspace(num_inference_steps, num_train_timesteps)
@@ -73,7 +73,7 @@ def karras_sigmas(num_inference_steps: int, sigma_min: float,
 
 def sigma_to_alpha_sigma_t(sigma: float, flow: bool):
     """(alpha_t, sigma_t) of a noise level `sigma`: (1 - sigma, sigma) on a flow-matching schedule, else the variance-
-    preserving pair (1 / sqrt(sigma^2 + 1), sigma / sqrt(sigma^2 + 1)) — the DPM-Solver++ and UniPC rule."""
+    preserving pair (1 / sqrt(sigma^2 + 1), sigma / sqrt(sigma^2 + 1)) - the DPM-Solver++ and UniPC rule."""
     if flow:
         return (1.0 - sigma), sigma
     alpha_t = 1.0 / (sigma ** 2 + 1.0) ** 0.5

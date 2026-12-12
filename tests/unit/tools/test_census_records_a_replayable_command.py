@@ -8,7 +8,7 @@ Kokoro-82M's recorded command gave
 
 because `--prompt The quick brown fox ...` split at every space and only `The` reached the
 flag. 45 of the 59 censused models carry a multi-word argument, so most of the census's
-commands could not be replayed at all — including three of the ten verification cells, which
+commands could not be replayed at all - including three of the ten verification cells, which
 is how it was found.
 
 `shlex.join` is the whole fix: it is the inverse of `shlex.split`, which is what a shell (and

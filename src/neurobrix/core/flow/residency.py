@@ -1,4 +1,4 @@
-"""Which components' weights are on the device while a component runs — the flow's release schedule, read by the flow
+"""Which components' weights are on the device while a component runs - the flow's release schedule, read by the flow
 that releases (`core/flow/iterative_process`) and by Prism that prices (`PrismSolver._try_op_level_tiling`): one rule.
 
 An iterative flow outside serve mode runs its stages in order and releases as it goes: each pre-loop component is
@@ -10,7 +10,7 @@ it for a post-loop one. Measured (Allegro, compiled, 2026-10-21): text encoder l
 against the room the text encoder's and transformer's weights would have left, which they never take.
 
 Serve mode (`persistent_mode`) releases nothing, and a flow with no stated schedule is not known to release: None, the
-caller counts every component — the rule before this one. Standard library only (the Triton branch imports it, R33)."""
+caller counts every component - the rule before this one. Standard library only (the Triton branch imports it, R33)."""
 from __future__ import annotations
 
 from typing import Any, FrozenSet, List, Mapping, Optional

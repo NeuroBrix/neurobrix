@@ -13,7 +13,7 @@ summary:
   total_gpus: 1
   total_vram_gb: 16
   topology: Single-GPU
-# CPU section enables the Doctrine R35 cascade — `_place_component`
+# CPU section enables the Doctrine R35 cascade - `_place_component`
 # Strategy 4 (CPU placement for components that overflow the GPU)
 # and `cpu_execution` (last-resort whole-model CPU) both consult the
 # host RAM budget here.
@@ -50,11 +50,11 @@ devices:
     h2d_gbps: {compiled: 8.1, triton: 8.1}
     d2h_gbps: {compiled: 3.7, triton: 3.7}
     h2d_pageable_gbps: {compiled: 4.6, triton: 4.6}
-    # a decode step's matrix-vector product, GB/s of weights streamed — measured 2026-10-27 23:4x CET on the rack, card 0, alone (pytorch/prism/facts_probe.gemv_gbps: x[1,4096] @ W[14336,4096]^T, 50 launches; W's bytes / time)
+    # a decode step's matrix-vector product, GB/s of weights streamed - measured 2026-10-27 23:4x CET on the rack, card 0, alone (pytorch/prism/facts_probe.gemv_gbps: x[1,4096] @ W[14336,4096]^T, 50 launches; W's bytes / time)
     gemv_gbps:
       triton: {float16: 763.2, float32: 822.4}
       compiled: {float16: 694.8, float32: 846.0}
-    # the engines' loaders, GB/s landed — measured 2026-10-27 21:57-21:59 CET on the rack, card 0, alone (tools/profile_facts.py --weights, loader-rates-tool 4ee138b0 on the loader of 93b01e1c): Qwen3-30B-A3B:model BF16, Wan2.2-I2V-A14B:transformer F32, Sana_1600M:transformer F16, 3 GB each, cold = pages evicted (posix_fadvise DONTNEED)
+    # the engines' loaders, GB/s landed - measured 2026-10-27 21:57-21:59 CET on the rack, card 0, alone (tools/profile_facts.py --weights, loader-rates-tool 4ee138b0 on the loader of 93b01e1c): Qwen3-30B-A3B:model BF16, Wan2.2-I2V-A14B:transformer F32, Sana_1600M:transformer F16, 3 GB each, cold = pages evicted (posix_fadvise DONTNEED)
     weight_load_gbps:
       triton:
         BF16: {device: {cold: 0.95, warm: 1.39}, host: {cold: 0.42, warm: 0.53}}

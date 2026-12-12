@@ -300,7 +300,7 @@ class HostSpill:
             raise RuntimeError(
                 f"ZERO FALLBACK: spilling to {end} positions in host memory; the host budget "
                 f"({self.budget_bytes / 2 ** 20:.0f} MB, {self.position_bytes()} bytes a position across "
-                f"{self.num_layers} layers) holds {self.reach()} — the request is past the cache's reach"
+                f"{self.num_layers} layers) holds {self.reach()} \u2014 the request is past the cache's reach"
             )
         cap = 0 if self.k[layer] is None else self.k[layer].shape[1]
         if end > cap:

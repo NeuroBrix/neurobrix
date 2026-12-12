@@ -1,20 +1,20 @@
 """The shared `default.yml` is the MACHINE's profile. A process that sees part
 of the machine may not write it.
 
-`default.yml` is what a process with no `CUDA_VISIBLE_DEVICES` reads — the
+`default.yml` is what a process with no `CUDA_VISIBLE_DEVICES` reads - the
 battery is such a process. On 2026-09-17 it read `2 x Tesla V100-SXM2-16GB`,
 32 GB total, on a rack of two 16 GB and two 32 GB cards: 96 GB, two thirds of
 it invisible, written by a run pinned to `CUDA_VISIBLE_DEVICES=0,1`.
 
 The branch that writes it is only reached by a process that HAS a mask set, so
 its only writers are by construction the ones most likely to be partial. The
-guard was `tag != "cpu"` — the single partial view that had been caught, a
+guard was `tag != "cpu"` - the single partial view that had been caught, a
 process seeing no card at all (2026-09-13). Naming the instance instead of the
 class left every other partial view holding the pen.
 
 Pairs with `tests/unit/kernels/test_the_device_classes_come_from_the_visible_mask.py`:
 NVML is the authority for what the RACK has and the wrong one for what THIS
-PROCESS may touch; here the wrong direction is the other one — a process-scoped
+PROCESS may touch; here the wrong direction is the other one - a process-scoped
 answer overwriting a rack-scoped file.
 """
 
@@ -82,7 +82,7 @@ def test_an_existing_profile_is_reused_and_nothing_is_written(rig, monkeypatch):
 
 
 def test_the_machine_count_ignores_the_mask(monkeypatch):
-    """It must ask NVML, which is blind to CUDA_VISIBLE_DEVICES — that
+    """It must ask NVML, which is blind to CUDA_VISIBLE_DEVICES - that
     blindness is the whole reason it is the right authority here."""
     seen = {}
 
@@ -102,7 +102,7 @@ def test_the_machine_count_ignores_the_mask(monkeypatch):
 
 
 def test_a_missing_nvidia_smi_is_none_not_zero(monkeypatch):
-    # None means "unknown" and zero would mean "a machine with no GPUs" — and
+    # None means "unknown" and zero would mean "a machine with no GPUs" - and
     # zero would compare equal to a cpu-only detection and grant the write.
     def boom(*a, **kw):
         raise FileNotFoundError("nvidia-smi")

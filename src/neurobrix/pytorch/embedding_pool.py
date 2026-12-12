@@ -3,9 +3,9 @@ one vector per sequence, as the model's own pooling declares it (runtime/default
 container; the engine never chooses it). Torch on the host: the pooled output is [B, H], read once per request.
 
 Kinds, bounded to what embedding models ship (sentence-transformers' 1_Pooling modes):
-  mean — the average over the positions the attention mask keeps (padding excluded);
-  cls  — position 0;
-  last — each sequence's last kept position (left or right padding alike).
+  mean - the average over the positions the attention mask keeps (padding excluded);
+  cls  - position 0;
+  last - each sequence's last kept position (left or right padding alike).
 A kind outside these, a mask that keeps no position of a sequence, or shapes that disagree: refused by name.
 
 The rules and the refusals are the Triton branch's; `tests/unit/runtime/test_the_pytorch_embedding_pool_pools_as_

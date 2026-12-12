@@ -18,10 +18,10 @@ usage: streamed_component_vs_whole.py MODEL COMPONENT MODE BATCH SEQ HOST_FREE_M
 
 The component's inputs: token ids with a full attention mask when it takes exactly those; any
 other component (an LM stage fed `inputs_embeds`) gets inputs built from its OWN declared graph
-inputs — every symbolic dim bound by the symbol's declared NAME (`batch` -> BATCH, `seq_len`
--> SEQ, any other name refused; BATCH and SEQ both `build` bind every symbol — the batch among
-them — at its own build value instead,
-for a build whose names cannot be bound — Flex.1-alpha names its 512-token text axis and its
+inputs - every symbolic dim bound by the symbol's declared NAME (`batch` -> BATCH, `seq_len`
+-> SEQ, any other name refused; BATCH and SEQ both `build` bind every symbol - the batch among
+them - at its own build value instead,
+for a build whose names cannot be bound - Flex.1-alpha names its 512-token text axis and its
 4 096-token image axis both `seq_len`, and a coordinate width of 3 `seq_len` too), floating inputs
 drawn N(0, 0.02) in float32 (the executor casts
 component inputs to its compute dtype), integer inputs counting 0..n-1 along their last axis
@@ -63,7 +63,7 @@ def _plan(model, mode, host_free, rung, h, w):
 
 def _to_engine(arr, mode, device):
     if mode.startswith("triton"):
-        import neurobrix.triton  # noqa: F401 — its start-up installs nbxtensor's host services
+        import neurobrix.triton  # noqa: F401 - its start-up installs nbxtensor's host services
         import nbxtensor
         return nbxtensor.tensor(np.ascontiguousarray(arr), device=device)
     import torch
@@ -71,7 +71,7 @@ def _to_engine(arr, mode, device):
 
 
 def _to_numpy(t):
-    """Host copy, float32 — the triton tensor's own `numpy()` (R33: no torch on that side)."""
+    """Host copy, float32 - the triton tensor's own `numpy()` (R33: no torch on that side)."""
     if type(t).__module__.startswith("torch"):
         return t.detach().float().cpu().numpy()
     from nbxtensor.dtype.nbx_dtype import parse_dtype
@@ -133,7 +133,7 @@ def main():
     from neurobrix.pytorch.strategies.base import StrategyContext
     from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
     family = json.loads((root / "manifest.json").read_text()).get("family", "")
-    # The card this runs on, from this machine's own detected profile — never a vendor or an
+    # The card this runs on, from this machine's own detected profile - never a vendor or an
     # architecture written here (R23). The PLAN is the Mac's; the EXECUTION is this card's.
     from neurobrix.pytorch.prism.autodetect import load_default_profile
     here = load_default_profile().devices[0]
@@ -156,7 +156,7 @@ def main():
     if sorted(wanted) == ["attention_mask", "input_ids"]:
         if seq == "build":
             raise SystemExit("SEQ `build` binds a component's declared inputs; a token component "
-                             "takes BATCH x SEQ ids — give SEQ a number")
+                             "takes BATCH x SEQ ids \u2014 give SEQ a number")
         arrays = {"input_ids": rng.integers(0, 32000, size=(batch, seq), dtype=np.int64),
                   "attention_mask": np.ones((batch, seq), dtype=np.int64)}
     else:

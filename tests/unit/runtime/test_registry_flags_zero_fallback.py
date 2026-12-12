@@ -1,9 +1,9 @@
-"""P-ZERO-FALLBACK-SWEEP — registry_flags absent-vs-malformed boundary.
+"""P-ZERO-FALLBACK-SWEEP - registry_flags absent-vs-malformed boundary.
 
 Pins the HIGH finding of engine audit #2 (2026-07-05): the registry
 reader's former "never raises" contract meant a MALFORMED
 the build toolchain's config/model_registry.yml silently disabled every per-component
-annotation engine-wide (activations_fp16_safe, requires_fp32_compute —
+annotation engine-wide (activations_fp16_safe, requires_fp32_compute -
 the fp32-overflow protection).
 
 Boundary under test:

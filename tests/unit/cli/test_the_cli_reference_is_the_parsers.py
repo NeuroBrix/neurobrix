@@ -6,7 +6,7 @@ changed and none of the developer commands. It is now written by tools/cli_refer
 change without a regeneration is red, naming the command that regenerates it.
 
 What would it do if the code were wrong? A stale page (the hand-kept one of 0.3.0) fails `test_the_page_is_the_
-parsers` — seen red on main c747d030d before the first regeneration. A rendering that depended on the machine (the
+parsers` - seen red on main c747d030d before the first regeneration. A rendering that depended on the machine (the
 registry URL a help string names comes from NEUROBRIX_REGISTRY) fails `test_the_page_does_not_depend_on_the_machine`.
 A rendering that lost a command fails `test_every_command_has_its_section`.
 

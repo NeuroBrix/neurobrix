@@ -2,8 +2,8 @@
 
 Before: the run's input gate asked every request for the family's required inputs, a plan as much as a run, and the
 command ended on "ZERO FALLBACK: family 'llm' requires --prompt or --turns" (DeepSeek-Coder-V2-Lite, a V100 smoke run).
-A plan needs no prompt's words: without one it is the plan of a session at the context the model declares — its
-config's `max_position_embeddings`, capped by `--max-context` — the plan `neurobrix serve` makes (the decode cache sized
+A plan needs no prompt's words: without one it is the plan of a session at the context the model declares - its
+config's `max_position_embeddings`, capped by `--max-context` - the plan `neurobrix serve` makes (the decode cache sized
 up to that window, a prompt prefilled in chunks). The plan text says which context it was made for. With a prompt the
 plan is still the run's own, priced at that prompt.
 

@@ -1,5 +1,5 @@
 """The Triton engine's refusal is typed as an engine switch (`CpuPlanUnderPyTorch`: the command's door offers the
-PyTorch engine's CPU plan) only where the failed solve established that plan — both twins of `prism/slow_plan`.
+PyTorch engine's CPU plan) only where the failed solve established that plan - both twins of `prism/slow_plan`.
 
   * the busy re-plan (`busy_refusal`): its solve's refusal said the CPU plan fits (typed); a refusal that said it does
     not (its largest component over the host RAM available), or any other refusal, stays what it is;

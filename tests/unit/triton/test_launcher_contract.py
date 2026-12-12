@@ -1,4 +1,4 @@
-"""The launcher contract, checked against Metal — and written for CUDA.
+"""The launcher contract, checked against Metal - and written for CUDA.
 
 `triton/launcher_contract.py` says what a driver must present to the engine's
 kernel launcher. That launcher is a Dell-side component with CUDA as its first
@@ -10,7 +10,7 @@ Apple GPU.
 change nothing else. If a backend needs the checker relaxed, the contract is
 wrong and this file is where that argument happens.
 
-R33 — no torch here either. The buffers come from `DeviceAllocator`, on every
+R33 - no torch here either. The buffers come from `DeviceAllocator`, on every
 backend, which is the whole reason the launcher passes pointer integers.
 """
 
@@ -48,7 +48,7 @@ def _cuda_driver():
     """Placeholder for the CUDA implementation.
 
     Returns None until it exists. When it does, this returns it and the whole
-    file runs against CUDA with no other change — which is the property the
+    file runs against CUDA with no other change - which is the property the
     contract is for.
     """
     nbx_tensor = pytest.importorskip("nbxtensor.tensor")
@@ -171,7 +171,7 @@ def test_the_contract_declares_a_backend_name(driver):
     """Through `target()`, which is what the launcher asks.
 
     This read `driver.backend` until 2026-09-17. That attribute belonged to the
-    archived fork's driver object; the launcher has never used it — it calls
+    archived fork's driver object; the launcher has never used it - it calls
     `target()` and reads `.backend` off the GPUTarget. A test asserting an
     attribute the engine does not use certifies a surface nobody drives."""
     backend = driver.target().backend

@@ -43,7 +43,7 @@ class DeviceBrand(Enum):
         """Every prefix a Prism device string can start with.
 
         Derived from the brand mapping itself, so a new brand cannot be added
-        without every guard built on this set learning about it — which is
+        without every guard built on this set learning about it - which is
         exactly how the cuda-only guards came to exclude AMD and Apple.
         """
         return frozenset(b.to_device_prefix() for b in cls)
@@ -88,14 +88,14 @@ class AllocationStrategy(Enum):
 
     Prism scores ALL strategies and selects the best viable one for the
     given hardware profile. Every strategy listed here is a first-class
-    citizen — NeuroBrix is universal and must handle any hardware combination.
+    citizen - NeuroBrix is universal and must handle any hardware combination.
 
     === Granularity Hierarchy ===
     Single GPU → Component Placement → Pipeline Parallel (layer) → Block Scatter → Weight Sharding
 
     === Interconnect ===
     Scoring uses bandwidth_gbps (continuous value), NOT technology name.
-    No _nvlink/_pcie suffixes — interconnect speed is a scoring factor, not a strategy variant.
+    No _nvlink/_pcie suffixes - interconnect speed is a scoring factor, not a strategy variant.
 
     === Memory Modes ===
     Eager: weights stay in VRAM permanently (fast serving)
@@ -107,25 +107,25 @@ class AllocationStrategy(Enum):
     SINGLE_GPU = "single_gpu"                       # All components on 1 GPU
     SINGLE_GPU_LIFECYCLE = "single_gpu_lifecycle"   # Persistent + transient classification on 1 GPU
 
-    # === Component Placement — whole-component distribution ===
+    # === Component Placement - whole-component distribution ===
     # Each component (text_encoder, transformer, vae) on its assigned GPU.
     # Activations transfer between GPUs at component boundaries.
     COMPONENT_PLACEMENT = "component_placement"
     COMPONENT_PLACEMENT_LAZY = "component_placement_lazy"  # + lazy weight swap between phases
 
-    # === Pipeline Parallel — per-layer sequential fill ===
+    # === Pipeline Parallel - per-layer sequential fill ===
     # Layers distributed sequentially across GPUs (like Accelerate device_map="auto").
     # Layers 0..N on GPU0, N+1..M on GPU1, etc. Only N-1 boundary crossings for N GPUs.
     # Needed when a component exceeds single GPU but layers are sequential.
     PIPELINE_PARALLEL = "pipeline_parallel"
 
-    # === Block Scatter — block-level best-fit distribution ===
+    # === Block Scatter - block-level best-fit distribution ===
     # Individual transformer blocks distributed across GPUs using best-fit-decreasing.
     # Blocks can land on any GPU (not necessarily sequential).
     # Needed when a single component exceeds any single GPU's VRAM.
     BLOCK_SCATTER = "block_scatter"
 
-    # === Weight Sharding — weight-file-level round-robin ===
+    # === Weight Sharding - weight-file-level round-robin ===
     # Single component's weight files distributed across GPUs.
     # CompiledSequence handles cross-device execution with automatic device alignment.
     WEIGHT_SHARDING = "weight_sharding"
@@ -138,7 +138,7 @@ class AllocationStrategy(Enum):
     # All weights and activations on host RAM; compute via PyTorch ATen
     # native CPU dispatcher (branch A) or Triton-CPU (branch B, when
     # integrated). Wall-time is unbounded but availability is guaranteed
-    # on any host with sufficient RAM. R34 generic — works for any model.
+    # on any host with sufficient RAM. R34 generic - works for any model.
     CPU_EXECUTION = "cpu_execution"
 
     @property
@@ -194,19 +194,19 @@ _ARCHITECTURE_IS_UNIFIED = {
 # legacy proof) call these, so the name's grammar cannot drift from its reading.
 # ---------------------------------------------------------------------------
 def memory_class_gb(memory_mb) -> Optional[int]:
-    """Memory in MB → its class in GB, `round(mb / 1024)`; None when unknown — the class
+    """Memory in MB → its class in GB, `round(mb / 1024)`; None when unknown - the class
     the certified store keys proofs by: one figure for one card."""
     from neurobrix.core.config import system as _cfg_sys
     return _cfg_sys.memory_class_gb(memory_mb)
 
 
 def single_card_profile_id(model_short: str, memory_mb) -> str:
-    """`auto-<model>-<N>g` — one visible card, N its memory class."""
+    """`auto-<model>-<N>g` - one visible card, N its memory class."""
     return f"auto-{model_short}-{memory_class_gb(memory_mb)}g"
 
 
 def rig_profile_id(num_gpus: int, model_short: str, total_vram_gb) -> str:
-    """`auto-<n>x<model>-<total>g` — several cards; names a SUM and the first
+    """`auto-<n>x<model>-<total>g` - several cards; names a SUM and the first
     card's model, not the card a kernel ran on."""
     return f"auto-{num_gpus}x{model_short}-{total_vram_gb}g"
 
@@ -252,14 +252,14 @@ class DeviceSpec:
     # A dedicated card as the RUNTIME sees it, measured when the profile is generated (autodetect): the total its
     # allocator reports (cudaMemGetInfo: 16 151 MB on a V100-SXM2-16GB whose nvidia-smi total is 16 384) and the
     # runtime's own context on it. A run reads both live; the census shadow, which reads nothing, plans against them
-    # (`_device_reading`) — before, it planned the nominal 16 384 against the run's 15 845 and the coverage check missed
+    # (`_device_reading`) - before, it planned the nominal 16 384 against the run's 15 845 and the coverage check missed
     # the band keys the real plan forms (Sana 4K triton 16g, gate ebm, 2026-10-27). None: not measured.
     runtime_total_mb: Optional[int] = None
     runtime_context_mb: Optional[int] = None
 
     @property
     def memory_class_gb(self) -> Optional[int]:
-        """The card's memory class — the ONE rounding every reader of a
+        """The card's memory class - the ONE rounding every reader of a
         card's memory shares (the auto-profile name, the certified autotune
         directory's coverage)."""
         return memory_class_gb(self.memory_mb)
@@ -274,8 +274,8 @@ class DeviceSpec:
         bytes, and "offload" moves nothing.
 
         The profile's own `unified_memory` wins when it says anything. When
-        it is silent — every profile written before the field existed, this
-        machine's included — the architecture decides, because unified
+        it is silent - every profile written before the field existed, this
+        machine's included - the architecture decides, because unified
         memory is a property OF the architecture and is already recorded in
         every profile. Guessing from the brand would be wrong in both
         directions: a discrete Radeon is not unified and an APU is.
@@ -432,7 +432,7 @@ class InterconnectTopology:
 class ClusterNode:
     """One machine of a profile (the state engine's step 6, docs/design/state-engine.md §3.3 point 6): its devices, its
     host memory, its own working set and state pool. A profile that declares no nodes is ONE node holding every device
-    and the profile's CPU — the single machine is the one-node case, never a special one."""
+    and the profile's CPU - the single machine is the one-node case, never a special one."""
     id: str
     device_indices: List[int]
     cpu: Optional["CPUConfig"] = None
@@ -477,7 +477,7 @@ class PrismProfile:
         missing = sorted({d.index for d in self.devices} - set(seen))
         twice = sorted({i for i in seen if seen.count(i) > 1})
         if missing or twice:
-            raise ValueError(f"ZERO FALLBACK: profile {self.id!r}: every device belongs to exactly one node — "
+            raise ValueError(f"ZERO FALLBACK: profile {self.id!r}: every device belongs to exactly one node \u2014 "
                              f"unplaced {missing}, in two nodes {twice}")
         names = {n.id for n in self.nodes}
         for link in self.node_links:
@@ -520,11 +520,11 @@ class PrismProfile:
         fp16 ops need the fp32-output overflow protection (native's AMP
         engine already does this unconditionally on pre-Ampere hardware).
         On Ampere+ (SM 8.0+), H100, Blackwell, Ada, AMD CDNA3, Apple M2+,
-        Intel Ponte Vecchio — this is True and the protection path is a
-        no-op. On Volta / Turing / older AMD — False, fp16 mm/bmm/addmm
+        Intel Ponte Vecchio - this is True and the protection path is a
+        no-op. On Volta / Turing / older AMD - False, fp16 mm/bmm/addmm
         get fp32 output.
 
-        Edge case: empty device list returns False for safety — callers
+        Edge case: empty device list returns False for safety - callers
         would otherwise treat "no evidence" as "full capability".
         """
         if not self.devices:
@@ -537,11 +537,11 @@ class PrismProfile:
         disagree in dtype (`precision.attention_operands`, read by this branch's reader
         `pytorch/torch_dtypes.attention_operand_alignment` over every device, in the engine's one brick
         `core/dtype/config.profile_attention_operand_alignment`). Prism prices a plan's attention widths with
-        THIS profile's answer — the profile it plans for, never the one the planning process
+        THIS profile's answer - the profile it plans for, never the one the planning process
         happens to run on (stage B P3). Devices that declare different alignments are refused
         by name. A profile with no device (a CPU plan) declares none: its answer is a word that
         is no alignment, so an attention whose operands agree is priced unchanged and one whose
-        operands disagree is refused by name at the decision — as the compiled DtypeEngine
+        operands disagree is refused by name at the decision - as the compiled DtypeEngine
         refuses when it was given no hardware."""
         from neurobrix.core.dtype.config import profile_attention_operand_alignment
         from neurobrix.pytorch.torch_dtypes import attention_operand_alignment
@@ -555,7 +555,7 @@ class PrismProfile:
         """The unit a tiled spatial extent is snapped down onto: every device's vendor profile
         `tiling.extent_lattice` (data, R7/R24), 0 when none declares one. Read from the profile
         the plan is FOR, never the planning process's active one (stage B P3). Devices that
-        declare different units are refused by name — one plan tiles on one lattice; a profile with
+        declare different units are refused by name - one plan tiles on one lattice; a profile with
         no device (a CPU plan) declares none, 0."""
         from neurobrix.core.config.loader import get_vendor_config
         said = {int(((get_vendor_config(getattr(d.brand, "value", d.brand), d.architecture) or {})
@@ -565,7 +565,7 @@ class PrismProfile:
             return 0
         if len(said) != 1:
             raise ValueError(f"hardware profile {self.id!r}: its devices declare tile extent "
-                             f"lattices {sorted(said)} — one plan tiles on one")
+                             f"lattices {sorted(said)} \u2014 one plan tiles on one")
         return said.pop()
 
 
@@ -573,7 +573,7 @@ class PrismProfile:
         """Get minimum bandwidth between any pair of devices (Gbps).
 
         If device_indices is None, considers all devices.
-        Returns the bottleneck bandwidth — the slowest link in the set.
+        Returns the bottleneck bandwidth - the slowest link in the set.
         """
         if device_indices is None:
             device_indices = [d.index for d in self.devices]
@@ -592,7 +592,7 @@ class PrismProfile:
 # =============================================================================
 #
 # The authoritative ComponentAllocation and ExecutionPlan are defined in
-# solver.py — they use plain strings for strategy (matching Prism's scoring
+# solver.py - they use plain strings for strategy (matching Prism's scoring
 # system) and are the active runtime types.
 #
 # Legacy re-exports below provide backward compatibility for code that
