@@ -351,6 +351,56 @@ class TritonLMSession:
             hidden = hidden.squeeze(0)
         return hidden
 
+    def decode_multi_step(self, input_ids: Tensor,
+                          inputs_embeds: Optional[Tensor] = None) -> Tensor:
+        """Verify multiple tokens in one forward pass over whole-page KV cache."""
+        if self.kv_wrapper is None or self.recurrent_state is not None:
+            raise RuntimeError("ZERO FALLBACK: decode_multi_step requires a non-recurrent paged KV cache session")
+        batch_size = int(input_ids.shape[0])
+        seq_len = int(input_ids.shape[1])
+        self.kv_wrapper.update_position_offset()
+        cache_len = int(self.kv_wrapper.get_cache_len())
+        if self.uses_absolute_position:
+            pos_row = np.arange(cache_len, cache_len + seq_len, dtype=np.int64)
+            pos_np = np.broadcast_to(pos_row[None, :], (batch_size, seq_len)).copy()
+        else:
+            pos_np = np.zeros((batch_size, seq_len), dtype=np.int64)
+        _nbx_device.select(self.device_idx)
+        position_ids = Tensor.from_numpy(self._lift_positions(pos_np))
+
+        if self.uses_embeds:
+            embeds = inputs_embeds if inputs_embeds is not None else self._embed_from_ids(input_ids)
+            run_inputs = {"inputs_embeds": embeds}
+            if "position_ids" in self.graph_inputs:
+                run_inputs["position_ids"] = position_ids
+        elif "position_ids" in self.graph_inputs:
+            run_inputs = {"input_ids": input_ids, "position_ids": position_ids}
+        else:
+            run_inputs = {"input_ids": input_ids}
+
+        self._add_visual_stubs(run_inputs)
+        if hasattr(self.executor, "enable_hidden_states_capture"):
+            self.executor.enable_hidden_states_capture()
+        self.kv_wrapper.begin_chunk(cache_len, seq_len, whole_pages=True)
+        try:
+            outputs = self.executor.run(run_inputs, skip_kills=True)
+        finally:
+            self.kv_wrapper.end_chunk()
+
+        hidden = None
+        if hasattr(self.executor, "get_hidden_states"):
+            hidden = self.executor.get_hidden_states(
+                expected_hidden_dim=self.hidden_dim,
+                expected_batch_size=batch_size,
+            )
+        if hidden is None:
+            hidden = self._extract_hidden(outputs)
+        if hidden is None:
+            raise RuntimeError("decode_multi_step could not extract hidden_states.")
+        while hidden.ndim > 3:
+            hidden = hidden.squeeze(0)
+        return hidden
+
     def _to_session_device(self, t: Tensor) -> Tensor:
         """Move a tensor to the session device if it lives elsewhere
         (e.g. produced by a head/aligner executor pinned to another GPU,

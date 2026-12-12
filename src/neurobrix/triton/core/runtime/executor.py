@@ -69,6 +69,8 @@ class RuntimeExecutor:
     kv_tier = None      # the serving daemon's KV host tier (core/state/kv_tier.py), set by serving per instance
     kv_quant = "none"
     chunked_prefill_tokens = 0
+    speculative = "none"
+    quantize_weights = "none"
 
     def __init__(self, runtime_package: RuntimePackage, execution_plan: Any, mode: str = "triton",
                  keep_host_tier: bool = False):
@@ -427,6 +429,7 @@ class RuntimeExecutor:
             kv_session=kv_session,
             kv_tier=self.kv_tier, constraint=constraint,
             kv_quant=self.kv_quant, chunked_prefill_tokens=int(self.chunked_prefill_tokens or 0),
+            speculative=self.speculative,
         )
 
         self._arm_random_streams(inputs, merged_defaults)
@@ -919,6 +922,7 @@ class RuntimeExecutor:
         # concurrent deferred-free drains → layout-dependent illegal
         # access at the first cross-device fused-MoE; D9 layer 2).
         executor._persistent = self._persistent_mode
+        executor.quantize_weights = getattr(self, "quantize_weights", "none")
         return executor
 
     def _get_allocation(self, comp_name: str) -> Optional[Any]:
