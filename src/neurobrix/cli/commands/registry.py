@@ -1,5 +1,5 @@
 """
-neurobrix import/list/remove/clean/hub — Registry and model management commands.
+neurobrix import/list/remove/clean/hub - Registry and model management commands.
 
 All commands that manage ~/.neurobrix/store/ and ~/.neurobrix/cache/.
 """
@@ -52,7 +52,7 @@ IMPORT_DISK_MARGIN = 2 * 1024 ** 3
 
 
 def _nearest_existing(path):
-    """The closest existing ancestor — `disk_usage` needs a path that exists,
+    """The closest existing ancestor - `disk_usage` needs a path that exists,
     and the store or cache may not have been created yet."""
     p = Path(path)
     while not p.exists() and p != p.parent:
@@ -64,7 +64,7 @@ def import_peak_bytes(archive_bytes: int, keep: bool = True) -> int:
     """Bytes the disk must hold at the WORST moment of an import.
 
     The archive is written to the store, then extracted to the cache, and only
-    deleted afterwards. So the peak is store + cache — about twice the archive —
+    deleted afterwards. So the peak is store + cache - about twice the archive -
     and removing the archive (the default) does not lower it: that frees space
     AFTER the extraction, not during it. Reporting the archive's size as the requirement
     would understate the moment that actually fails by half.
@@ -76,8 +76,8 @@ def disk_refusal(needed_bytes, free_bytes):
     """Why this import must not start, or None if it may.
 
     A user lost a 30.6 GB import at 98 % on a full disk: nothing had checked.
-    The check goes BEFORE, and it declares BOTH numbers — what it needs and what
-    there is — because a refusal that names only one of them cannot be acted on.
+    The check goes BEFORE, and it declares BOTH numbers - what it needs and what
+    there is - because a refusal that names only one of them cannot be acted on.
 
     An unknown size refuses nothing: the hub does not always publish one, and
     blocking on a number nobody has would stop imports that would have worked.
@@ -103,7 +103,7 @@ CONTAINER_FILE_MODE = 0o644
 
 
 class IncompleteDownload(RuntimeError):
-    """The stream ended before the announced size — kept as a partial, never renamed."""
+    """The stream ended before the announced size - kept as a partial, never renamed."""
 
 
 def partial_path(dest):
@@ -270,7 +270,7 @@ def refuse_unverified(args, store_path, want, hub_name) -> None:
 
 def _download_container(args, url, store_path, file_size, want, hub_name) -> int:
     """`_fetch_container` holding the archive's download marker (`download_marker`) from its first byte to the end of
-    its sha256 check, so `clean --store` never removes an archive or a partial an import is writing or reading — a slow
+    its sha256 check, so `clean --store` never removes an archive or a partial an import is writing or reading - a slow
     download can leave its partial's mtime unchanged for minutes, so the file's age says nothing. Released on any exit;
     a second import of the same archive refuses while the first holds it."""
     from neurobrix.nbx.atomic_install import holding, InstallHeldByAnother
@@ -338,11 +338,11 @@ def download_resumable(url, dest, total_hint=0, desc="", get=None, progress=None
 
       * bytes go to `<dest>.part`; the final name appears only when the size the
         server announced has been reached (or, when it announced none, when the
-        stream ended cleanly) — so a file named `.nbx` is never a fragment;
+        stream ended cleanly) - so a file named `.nbx` is never a fragment;
       * a `.part` found at entry is resumed with `Range: bytes=<have>-`; a server
         that answers 206 with a matching `Content-Range` gets appended to, one
         that answers 200 (no range support) is read from zero and the partial
-        replaced — never appended to, which would splice two streams;
+        replaced - never appended to, which would splice two streams;
       * a stream that ends short of the announced size raises
         IncompleteDownload and KEEPS the partial, so the next run resumes;
       * a partial larger than the announced size is not trusted: it is dropped
@@ -399,7 +399,7 @@ def _download_attempt(url, dest, total_hint, desc, get, progress, chunk_size):
             raise IncompleteDownload(f"server resumed at byte {start}, partial holds {have}")
         mode = "ab"
     else:
-        # 200 — the server ignored the range (or there was none): start over.
+        # 200 - the server ignored the range (or there was none): start over.
         have = 0
         total = int(resp.headers.get("content-length", 0) or 0) or int(total_hint or 0)
     if total and have > total:
@@ -436,7 +436,7 @@ CONTAINER_DIR_MODE = 0o755
 
 def is_installed_model_dir(d) -> bool:
     """A cache entry that counts as a model: a directory with a manifest that is
-    none of the things an install leaves beside the final name — a staging tree,
+    none of the things an install leaves beside the final name - a staging tree,
     a lock, or a tree renamed aside during the swap. Each of those can carry a
     `manifest.json` while being incomplete or on its way out, so the test is
     `is_install_artifact`, never an equality against one suffix."""
@@ -449,7 +449,7 @@ def is_installed_model_dir(d) -> bool:
 def installing_path(cache_path) -> "Path":
     """Where an import extracts before the final name exists, beside it.
 
-    The name carries THIS host and THIS pid — `<name>.installing.<host>.<pid>` —
+    The name carries THIS host and THIS pid - `<name>.installing.<host>.<pid>` -
     because the old shared `<name>.installing` let two machines extract into one
     directory and each remove the other's tree as "a previous import that died".
     Model discovery keys on `<dir>/manifest.json`, and a staging tree carries one
@@ -465,7 +465,7 @@ def extract_container(store_path, cache_path, progress=None):
 
     `zipfile.extractall` does NOT apply the permission bits stored in the
     archive: every file takes the umask of whatever process ran the import.
-    Measured on this machine — two models imported in May carried their whole
+    Measured on this machine - two models imported in May carried their whole
     content owner-only (manifest, profile, weights index, topology, twelve
     files) while a third imported in August was world-readable. Same engine,
     same archives, different shell. In an engine that sells determinism, the
@@ -505,7 +505,7 @@ def extract_container(store_path, cache_path, progress=None):
             if bar:
                 bar.close()
 
-    # umask applies at creation, so the mode is set afterwards — on the tree as
+    # umask applies at creation, so the mode is set afterwards - on the tree as
     # it now stands, directories included.
     for dirpath, dirnames, filenames in os.walk(str(cache_path)):
         os.chmod(dirpath, CONTAINER_DIR_MODE)
@@ -543,7 +543,7 @@ def cmd_import(args):
     """Download model from NeuroBrix registry and extract to local cache.
     Under --json: one NDJSON event per phase on stdout (`info`, `license`,
     `download` with real byte counts, `downloaded`, `extracting`, `installed`,
-    `done` — or `error`), every human line on stderr (Studio requests 5, 6)."""
+    `done` - or `error`), every human line on stderr (Studio requests 5, 6)."""
     from neurobrix.cli.json_out import wants_json, human_lines_to_stderr
     with human_lines_to_stderr(wants_json(args)):
         _import_body(args)
@@ -659,12 +659,12 @@ def _import_body(args):
             for _p in {_nearest_existing(_store_dir()), _nearest_existing(_cache_dir())})
         _refusal = disk_refusal(_need, _free)
         if _refusal:
-            _die(args, f"ERROR: not enough disk for this import — {_refusal}.",
+            _die(args, f"ERROR: not enough disk for this import - {_refusal}.",
                  "       Free space, or import to a device that has it.")
         log.debug(f"   Disk: {format_size(_need)} needed at peak, "
                   f"{format_size(_free)} free")
 
-    # License acceptance — hub is the source of truth; every model WITH a license is accepted at import (Hocine Benkelaya
+    # License acceptance - hub is the source of truth; every model WITH a license is accepted at import (Hocine Benkelaya
     # 2026-11-01), gated or not: the hub's `gated` flag only says whether the hub itself asks a login first. A model
     # without one is free: no question.
     if license_id and not _is_license_accepted(org, name):
@@ -698,7 +698,7 @@ def _import_body(args):
         else:
             # A client never answers a prompt: under --json the licence is
             # an explicit parameter (--accept-license) or a refusal that
-            # names it — the prompt is for a person at a terminal.
+            # names it - the prompt is for a person at a terminal.
             if wants_json(args) or not sys.stdin.isatty():
                 _print_noninteractive_license_help(model_ref, license_name, full_url)
                 _die(args, f"ERROR: license '{license_id}' requires explicit acceptance: "
@@ -727,7 +727,7 @@ def _import_body(args):
         # 2. Get signed download URL
         log.debug("[2/4] Getting download URL...")
         try:
-            # Who asks: the engine's command line, by name and version — the hub serves the engine client without a
+            # Who asks: the engine's command line, by name and version - the hub serves the engine client without a
             # session (the user accepted at this terminal) and sends a browser without one to its login (the owner,
             # 2026-11-02 15:01); the acceptance itself only when there is a licence, accepted above.
             from neurobrix import __version__ as _nbx_version
@@ -761,7 +761,7 @@ def _import_body(args):
         actual_size = _download_container(args, download_url, store_path, file_size,
                                           download_info.get("sha256") or hub_sha, hub_name)
 
-    # 4. Extract to cache/ — into a staging directory beside the final name,
+    # 4. Extract to cache/ - into a staging directory beside the final name,
     # renamed in one motion at the end: a model is visible (to `list`, to
     # `run`, to a client) only after its extraction succeeded, never as a
     # half-written directory that already carries a manifest (Studio request 6).
@@ -786,7 +786,7 @@ def _import_body(args):
         log.debug(f"   The container declares model_name {_declared!r}; the hub record is named "
                   f"{cache_path.name!r}. Installing under the container's own name.")
         cache_path = _cache_dir() / _declared
-        # The "already installed" answer, asked again on the name that will be written — the
+        # The "already installed" answer, asked again on the name that will be written - the
         # pre-check above could only ask on the slug, before the archive existed. `--force`
         # keeps its contract: without it nothing installed is swapped over.
         if cache_path.exists() and (cache_path / "manifest.json").exists() and not args.force:
@@ -838,7 +838,7 @@ def _keeps_archive(args) -> bool:
 def _settle_archive(args, store_path, given, size: int) -> dict:
     """After a successful install (verified, extracted, renamed into place): one copy per model. The archive this
     import downloaded or reused from the store leaves the store unless it is kept by choice; a container the person
-    gave (`--container`) is theirs and never deleted, wherever it lies — told by how the path arrived, not by where it
+    gave (`--container`) is theirs and never deleted, wherever it lies - told by how the path arrived, not by where it
     is. Called only once the install succeeded: a failed verification or extraction exits before, keeping the archive
     for the next try. Returns the `done` event's archive fields."""
     if given is not None or _keeps_archive(args):
@@ -855,7 +855,7 @@ def _suggest_run_command(name: str, cache_path) -> str:
 
     It used to assume every model is prompt-driven and printed
     `--prompt "..."` for all of them, so the last line a newcomer read before
-    their first run was a command that could not work — an upscaler answered
+    their first run was a command that could not work - an upscaler answered
     it with `ZERO FALLBACK: family 'upscaler' requires --input-image`
     (hub walkthrough, 2026-09-03).
 
@@ -901,7 +901,7 @@ def _strip_build_stamp(stem: str) -> str:
 
 
 def _installed_line(hub_name: str, asked: str, cache_path) -> str:
-    """What `import` says last: the model's one name and the command that runs it — and, first, that the hub names the
+    """What `import` says last: the model's one name and the command that runs it - and, first, that the hub names the
     model otherwise than it was asked, when it does (the name typed is then not one `run` accepts)."""
     other = "" if hub_name.lower() == asked.lower() else f"The hub names this model {hub_name} (asked: {asked}).\n"
     return f"{other}Installed {hub_name} · run: {_suggest_run_command(hub_name, cache_path)}"
@@ -1034,8 +1034,8 @@ def cmd_list(args):
 
     # Also show store-only entries (downloaded but not extracted).
     #
-    # The store filename carries a build stamp — "Swin2SR-Classical-x4
-    # .20260828T183831.nbx" — while the extracted cache directory is the bare
+    # The store filename carries a build stamp - "Swin2SR-Classical-x4
+    # .20260828T183831.nbx" - while the extracted cache directory is the bare
     # model name. Comparing the two directly never matched, so a model that
     # HAD just been extracted was listed as installed and as "store only (not
     # extracted)" on the same screen, with an instruction to import it again
@@ -1120,7 +1120,7 @@ def _remove_body(args, record):
         removed = True
     elif do_cache and not cache_path.exists():
         if not do_store:
-            # Cache-only mode but nothing in cache — check if in store
+            # Cache-only mode but nothing in cache - check if in store
             store_matches = _find_store_files(model_name)
             if store_matches:
                 log.error(f"Error: {model_name} is not installed, but its archive is in the store "
@@ -1196,7 +1196,7 @@ class CleanPlan:
 
 @dataclass
 class CleanTally:
-    """What `clean` removed (or, in a dry run, would remove) — kept current as it goes, so a run stopped midway by an
+    """What `clean` removed (or, in a dry run, would remove) - kept current as it goes, so a run stopped midway by an
     error still states exactly what it did."""
     store_dir: Optional[Path] = None
     cache_dir: Optional[Path] = None
@@ -1292,8 +1292,8 @@ def _cache_kind(d: Path):
 
 
 def _cache_survey(cache: Path):
-    """([model CleanEntry], [leftover CleanEntry], [(path, why)]): what `clean --cache` removes — the installed models
-    and its own leftovers — and everything it leaves, each with its reason."""
+    """([model CleanEntry], [leftover CleanEntry], [(path, why)]): what `clean --cache` removes - the installed models
+    and its own leftovers - and everything it leaves, each with its reason."""
     models, leftovers, kept = [], [], []
     for d in (sorted(cache.iterdir()) if cache.is_dir() else []):
         kind, why = _cache_kind(d)
@@ -1310,7 +1310,7 @@ def _archive_of(path: Path) -> Path:
 
 
 def _clean_refusals(plan: CleanPlan) -> list:
-    """Why `clean` must not run now, one line per holder — empty when nothing holds what it would remove.
+    """Why `clean` must not run now, one line per holder - empty when nothing holds what it would remove.
     An import holds its model's install lock while it extracts (reading the store's archive into the cache) and the
     archive's download marker while it downloads and checks it; a serve daemon that answers reads its model's cache."""
     from neurobrix.nbx.atomic_install import live_holder
@@ -1332,7 +1332,7 @@ def _clean_refusals(plan: CleanPlan) -> list:
 
 
 def clean_plan(do_store: bool, do_cache: bool) -> CleanPlan:
-    """The one survey `clean` acts on: taken to show what it would do, and taken AGAIN after the person confirms —
+    """The one survey `clean` acts on: taken to show what it would do, and taken AGAIN after the person confirms -
     a prompt can wait as long as they like, and an import or a serve started meanwhile must be seen. Nothing is
     created: a store or a cache that does not exist is empty."""
     plan = CleanPlan()
@@ -1453,7 +1453,7 @@ def _remove_tree(entry: CleanEntry, counter: str, tally: CleanTally) -> None:
 def _clean_record(dry_run: bool, tally: CleanTally, error: Optional[str] = None) -> dict:
     """The `clean` record (docs/reference/json-output.md): `store` / `cache` null when not asked (or not reached
     before an error); `freed_bytes` the bytes removed, 0 in a dry run; `kept` and `failed` each with its path;
-    `error` when anything failed — the counts are still what was done."""
+    `error` when anything failed - the counts are still what was done."""
     rec = {"dry_run": dry_run,
            "store": None if tally.store is None else {"dir": str(tally.store_dir), **tally.store,
                                                       "bytes": tally.store_bytes},
@@ -1480,7 +1480,7 @@ def _say_plan(plan: CleanPlan) -> int:
         extra = f" and {len(plan.leftovers)} leftover(s) of an earlier clean" if plan.leftovers else ""
         print(f"  Cache: {len(plan.models)} model(s){extra} ({format_size(size)})  ({plan.cache_dir})")
     for path, why in plan.kept:
-        print(f"  Kept: {path.name} — {why}")
+        print(f"  Kept: {path.name} - {why}")
     return total
 
 
@@ -1554,7 +1554,7 @@ def _clean_body(args, tally: CleanTally):
     tally.start(again, counted=False)
     go = _confirmed(plan, again, tally)
     for path, why in tally.kept[len(again.kept):]:
-        print(f"  Kept: {path.name} — {why}")
+        print(f"  Kept: {path.name} - {why}")
     _remove_store_files(go.store or {}, tally)
     for counter, entries in (("models", go.models or []), ("leftovers", go.leftovers)):
         for e in entries:
@@ -1574,7 +1574,7 @@ def _cmd_hub(args):
     # `requests`, like every other registry call in this file, and NOT raw
     # urllib. urllib verifies against OpenSSL's default CA file, and on a
     # python.org macOS install that file does not exist until the user runs
-    # `Install Certificates.command` — measured here 2026-09-18:
+    # `Install Certificates.command` - measured here 2026-09-18:
     #
     #   ssl default verify paths: .../Python.framework/.../etc/openssl/cert.pem
     #   that file exists: False
@@ -1613,7 +1613,7 @@ def _cmd_hub(args):
     except requests.HTTPError as e:
         # HTTPError subclasses URLError, so it used to land in the branch
         # below and every rejected request was reported as a connectivity
-        # failure — sending a user who had merely mistyped a category off to
+        # failure - sending a user who had merely mistyped a category off to
         # check their firewall. The registry answered, and it answered
         # usefully: the body carries the reason and the vocabulary.
         detail = {}

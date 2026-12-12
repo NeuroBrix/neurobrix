@@ -1,5 +1,5 @@
 """
-neurobrix validate — NBX integrity check command.
+neurobrix validate - NBX integrity check command.
 """
 
 import sys

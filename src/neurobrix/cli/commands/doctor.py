@@ -1,4 +1,4 @@
-"""`neurobrix doctor` — diagnose an installation before it wastes the user's time: is the engine installed, can each of
+"""`neurobrix doctor` - diagnose an installation before it wastes the user's time: is the engine installed, can each of
 its two engines (Triton on nbxtensor; PyTorch, optional) see the GPU, and if not, exactly which command fixes it. A false
 all-clear is the fault it exists to prevent (until 2026-09-03 it checked PATH only, on machines whose torch build could
 not see the card); it exits non-zero when nothing can run, so it is usable in a script."""
@@ -26,7 +26,7 @@ log = logging.getLogger(__name__)
 
 
 def _nvidia_smi_gpus() -> list[tuple[str, str]]:
-    """(name, compute capability) per physical GPU, straight from the driver — asked of neither engine: when one sees
+    """(name, compute capability) per physical GPU, straight from the driver - asked of neither engine: when one sees
     no CUDA, the question is whether a GPU is physically present."""
     if not shutil.which("nvidia-smi"):
         return []
@@ -59,13 +59,13 @@ def _driver_version() -> str | None:
 
 #: Single setup remedy when the PyTorch build is missing, mismatched, or CPU-only.
 _PYTORCH_SETUP_HINT = (
-    "run `neurobrix setup --branch pytorch` (or `neurobrix setup` on Windows) — "
+    "run `neurobrix setup --branch pytorch` (or `neurobrix setup` on Windows) - "
     "it installs the validated PyTorch build matched to your OS, GPU, and driver"
 )
 
 
 #: what a Mac needs for the Triton engine: PyPI publishes no Triton for macOS; nbxtensor's release carries it
-_MAC_TRITON = "Triton for Metal not installed — run: python -m nbxtensor install-metal"
+_MAC_TRITON = "Triton for Metal not installed - run: python -m nbxtensor install-metal"
 
 
 def _apple_silicon() -> bool:
@@ -198,12 +198,12 @@ def check_compute_environment() -> list[str]:
         print(f"  PyTorch engine: {torch.__version__} (Apple GPU, mps)")
         return problems
 
-    # No CUDA: no GPU, GPUs the environment hides, or GPUs this torch build cannot use — three different answers
+    # No CUDA: no GPU, GPUs the environment hides, or GPUs this torch build cannot use - three different answers
     print(f"  PyTorch engine: {torch.__version__} ({built}), no GPU visible{_hidden_said()}: it runs on the CPU")
     if not gpus or _hidden_said():
         if cuda_build and not gpus:
             # several GB of CUDA wheels nothing uses
-            print(f"    Note: PyTorch is installed with CUDA {cuda_build} on a machine with no NVIDIA GPU — several GB of "
+            print(f"    Note: PyTorch is installed with CUDA {cuda_build} on a machine with no NVIDIA GPU - several GB of "
                   f"unused wheels. For a CPU-only install: {_PYTORCH_SETUP_HINT}")
         return problems
 

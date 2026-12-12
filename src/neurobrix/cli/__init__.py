@@ -1,5 +1,5 @@
 """
-NeuroBrix CLI — Package entry point.
+NeuroBrix CLI - Package entry point.
 
 Commands: run, info, inspect, validate, import, list, remove, clean, hub
 """
@@ -131,7 +131,7 @@ def _add_run_arguments(p):
     p.add_argument('--model', default=None, help='Model name (auto-detected from running daemon if omitted)')
     p.add_argument('--hardware', default=None, help='Hardware profile ID (e.g., "v100-32g"). Auto-detected if omitted.')
     p.add_argument('--explain-plan', action='store_true', dest='explain_plan',
-                   help='Print the placement plan — the strategy, why it won and what it beat, every component with its device and memory — then exit without loading anything')
+                   help='Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything')
     p.add_argument('--json', action='store_true', help='with --explain-plan: the plan as one JSON record on stdout')
     p.add_argument('--prompt', default=None, help='Text prompt for generation')
     p.add_argument('--audio', default=None, help='Input audio file path (for speech-to-text models)')
@@ -162,7 +162,7 @@ def _add_run_arguments(p):
     p.add_argument('--certified-only', action='store_true', dest='certified_only',
                             help='Confirmation run: every autotuned kernel is served from the '
                                  'certified directory, or the run fails naming the missing key '
-                                 'and its census row — never a runtime sweep, never the local '
+                                 'and its census row - never a runtime sweep, never the local '
                                  'replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1).')
     # --max-tokens and --max-context are added by _add_run_engine_and_context_flags(p)
     p.add_argument('--turns', default=None, metavar='FILE',
@@ -268,7 +268,7 @@ def _add_processor_parser(subparsers) -> None:
 #: the help of `autotune certify`'s two re-prove flags, kept beside the parser that reads them
 _REPROVE_GENERATOR_HELP = ('skip only the shapes certified for this card\'s class UNDER THE RUNNING code generator '
                            '(the Triton version and the backend hash); a proof made under another one is re-proven by this '
-                           'pass — until then the RUNTIME DOES NOT SERVE IT (a configuration is a property of the compiler '
+                           'pass - until then the RUNTIME DOES NOT SERVE IT (a configuration is a property of the compiler '
                            'that produced it: the shape sweeps at runtime and lands in the local replay cache; '
                            'NBX_AUTOTUNE_ANY_GENERATOR=1 serves it anyway, at the caller\'s risk)')
 _REPROVE_EPOCH_HELP = ('re-prove, into the draft tree --out (required, apart from this one), every key whose '
@@ -331,7 +331,7 @@ def _add_setup_subparser(subparsers):
                     'show the one-line plan, ask [y/N], install it, and verify it.'
     )
     p.add_argument('--branch', default='auto', choices=['auto', 'triton', 'pytorch'],
-                   help='Target compute branch (default: auto — Triton on Linux/macOS, PyTorch on Windows)')
+                   help='Target compute branch (default: auto - Triton on Linux/macOS, PyTorch on Windows)')
     p.add_argument('-y', '--yes', action='store_true', help='Install without interactive [y/N] confirmation')
     p.add_argument('--plan-only', action='store_true', dest='plan_only', help='Print plan and exit without installing')
     p.add_argument('--json', action='store_true', help='Emit the resolved plan as JSON on stdout')
@@ -362,7 +362,7 @@ def _add_clean_subparser(subparsers):
 
 def _add_upscale_subparser(subparsers):
     # ========================================
-    # UPSCALE command — image super-resolution
+    # UPSCALE command - image super-resolution
     # ========================================
     upscale_parser = subparsers.add_parser(
         'upscale',
@@ -425,7 +425,7 @@ def create_parser(show_dev: bool = False):
     _add_run_command_arguments(run_parser)
 
     # ========================================
-    # CALIBRATE command — the precision calibration record (DtypeEngine fp32 islands)
+    # CALIBRATE command - the precision calibration record (DtypeEngine fp32 islands)
     # ========================================
     calibrate_parser = subparsers.add_parser(
         'calibrate',
@@ -466,7 +466,7 @@ def create_parser(show_dev: bool = False):
                                 'draw and refused by name over it; pass the figure the run\'s guard kills at '
                                 '(default: no price door, the operand bound alone)')
     certify_p.add_argument('--allow-uncheckpointed', action='store_true',
-                           help='certify with no checkpointer holding the repository — the proofs '
+                           help='certify with no checkpointer holding the repository - the proofs '
                                 'then exist only where they are written, which three mains cuts have '
                                 'already cost; say it deliberately or start tools/certified_checkpoint.py')
     certify_p.add_argument('--reprove-unclocked', action='store_true',
@@ -490,7 +490,7 @@ def create_parser(show_dev: bool = False):
         help='Name the first op where the Triton engine drifts from the ATen oracle on one request',
         description='Run the same request on the ATen oracle (sequential by default) and on the Triton '
                     'engine, each writing its per-op record, and name the first op in the oracle\'s '
-                    'order whose values depart beyond the bound — the site to open. Same request '
+                    'order whose values depart beyond the bound - the site to open. Same request '
                     'arguments as `run`.'
     )
     drift_parser.add_argument('--out', default=None, help='report directory (default ~/.neurobrix/drift/<model>)')
@@ -511,7 +511,7 @@ def create_parser(show_dev: bool = False):
         description='Census the installed containers for an ATen op or a metadata field. '
                     'A test that exercises nothing is green, and this answers, before a '
                     'cell is written, whether a model run can reach the code it claims to '
-                    'validate. It reads graphs, so it answers questions about the graph — '
+                    'validate. It reads graphs, so it answers questions about the graph - '
                     'never about a runtime decision such as which attention branch was '
                     'taken, which is chosen while running and is not a node in any graph.'
     )
@@ -624,7 +624,7 @@ Examples:
     _add_config_parser(subparsers)
 
     # ========================================
-    # HUB command — Browse registry
+    # HUB command - Browse registry
     # ========================================
     hub_parser = subparsers.add_parser(
         'hub',
@@ -859,8 +859,8 @@ def main():
     args = parser.parse_args()
     _configure(getattr(args, "verbose", 0) or 0, bool(getattr(args, "json", False)))
     if os.environ.get("NBX_CENSUS") == "1":
-        # The certification census (kernels/census.py): this process becomes a shadow —
-        # no device memory, no launch, no value, no weight file — and records every key
+        # The certification census (kernels/census.py): this process becomes a shadow -
+        # no device memory, no launch, no value, no weight file - and records every key
         # the dispatch would hand the launcher. Only requested here: the Triton branch's
         # start-up installs it when the branch is chosen, before any of its own services.
         from neurobrix.kernels import census as _census
@@ -885,7 +885,7 @@ def main():
         elif args.command == 'run':
             from neurobrix.cli.commands.run import run_command as cmd_run
             # cmd_run returns a non-zero status on refusal paths (mode-flag
-            # conflict, gate errors) — a loud refusal that exits 0 turns
+            # conflict, gate errors) - a loud refusal that exits 0 turns
             # every harness cell into a silent false-green (the tseq
             # `--triton --sequential` no-op class, 2026-09-02).
             _rc = cmd_run(args)     # under --explain-plan --json the record is its only stdout line (the rest logs)
@@ -943,7 +943,7 @@ def fail(e, trace: bool = True, unexpected: bool = False, exc=None, what: str = 
     try:
         drain and drain()
     except Exception as late:
-        e = RuntimeError(f"{e} — the device then reported: {late}")
+        e = RuntimeError(f"{e} - the device then reported: {late}")
     from neurobrix.core.slow_consent import engine_switch_question
     if not isinstance(e, str) and engine_switch_question(e, "model") is not None:
         e, trace, unexpected = str(e), False, False      # a named refusal (the CPU plan is another engine's), said once

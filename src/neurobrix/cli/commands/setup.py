@@ -1,4 +1,4 @@
-"""`neurobrix setup` CLI command — data-driven runtime build installer & verifier."""
+"""`neurobrix setup` CLI command - data-driven runtime build installer & verifier."""
 from __future__ import annotations
 
 import json

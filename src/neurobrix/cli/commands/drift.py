@@ -1,4 +1,4 @@
-"""`neurobrix drift` — the drift-site detector on one request: the same
+"""`neurobrix drift` - the drift-site detector on one request: the same
 request on the ATen oracle (sequential, op by op) and on the Triton engine,
 both writing their per-op record (NBX_DUMP_TIDS), then the first op in the
 oracle's order whose window departs beyond the bound.
@@ -60,7 +60,7 @@ def cmd_drift(args) -> int:
     arms = (("oracle", [f"--{args.oracle}"], out / "oracle.jsonl"),
             ("engine", ["--triton"], out / "engine.jsonl"))
     print("=" * 70)
-    print(f"NeuroBrix Drift — {args.model}: the ATen oracle ({args.oracle}) against the Triton engine, per op")
+    print(f"NeuroBrix Drift - {args.model}: the ATen oracle ({args.oracle}) against the Triton engine, per op")
     print(f"   request: {printable(request)}")
     print(f"   dumps and report: {out}")
     print("=" * 70)
@@ -77,9 +77,9 @@ def cmd_drift(args) -> int:
             fh.write("$ " + shlex.join(cmd) + "\n")      # the record is replayed with shlex.split: POSIX quoting
             fh.flush()
             rc = subprocess.run(cmd, env=env, stdout=fh, stderr=subprocess.STDOUT).returncode
-        print(f"[drift] {name} arm exited {rc}; dump {dump} ({dump.stat().st_size if dump.exists() else 0} bytes) — log {log}")
+        print(f"[drift] {name} arm exited {rc}; dump {dump} ({dump.stat().st_size if dump.exists() else 0} bytes) - log {log}")
         if rc:
-            print(f"[drift] the {name} arm failed — no site named")
+            print(f"[drift] the {name} arm failed - no site named")
             return int(rc)
     report = D.detect(arms[0][2], arms[1][2], bound=args.bound, top=args.top)
     text = D.describe(report)
