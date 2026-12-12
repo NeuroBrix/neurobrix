@@ -198,6 +198,12 @@ class GraphLMSession:
         if self.kv_wrapper is None:
             raise RuntimeError("ZERO FALLBACK: a prefill from a cached position (or in planned chunks) needs the KV "
                                "cache path; this session runs without one")
+        kv_rt = getattr(self.executor, "serving_kv_runtime", None)
+        if kv_rt is not None:
+            rt_plan = kv_rt.prepare_request(f"sess-{id(self)}", ids)
+            if chunk is None and rt_plan.get("chunk_tokens"):
+                pt = max(1, int(self.kv_wrapper.cache.page_tokens))
+                chunk = max(pt, (int(rt_plan["chunk_tokens"]) // pt) * pt)
         if batch_size != 1:
             raise RuntimeError(f"ZERO FALLBACK: a chunked prefill serves one sequence (batch {batch_size})")
         total = len(ids)

@@ -47,7 +47,7 @@ def test_radix_longest_prefix_split_pin_and_lru_eviction():
 
 
 def test_int8_kv_quant_cosine_similarity_and_memory_reduction():
-    torch = pytest.importorskip("torch")
+    import torch
     import torch.nn.functional as F
     from neurobrix.pytorch.core.flow.kv_quant import (
         KVQuantAdapter,
@@ -91,3 +91,60 @@ def test_int8_kv_quant_cosine_similarity_and_memory_reduction():
     for bad in ("int2", "2bit", "fp4", "unknown"):
         with pytest.raises(ValueError, match="ZERO FALLBACK"):
             KVQuantAdapter(mode=bad)
+
+
+
+def test_kv_quant_fp8_and_serving_kv_runtime_e2e_cli_wiring(tmp_path):
+    from types import SimpleNamespace
+    import torch
+    import pytest
+    from neurobrix.cli import create_parser
+    from neurobrix.cli.commands.run import _attach_serving_kv_runtime
+    from neurobrix.pytorch.core.flow.kv_quant import KVQuantAdapter
+    from neurobrix.pytorch.core.flow.serving_kv_runtime import ServingKVConfig, ServingKVRuntime
+
+    # 1. FP8 support + 2-bit refusal
+    k = torch.randn(1, 4, 8, 16, dtype=torch.float32)
+    v = torch.randn(1, 4, 8, 16, dtype=torch.float32)
+    fp8_adapter = KVQuantAdapter(mode="fp8")
+    q_payload = fp8_adapter.quantize(k, v)
+    k_rec, v_rec = fp8_adapter.dequantize(q_payload, out_dtype=torch.float32)
+    assert torch.allclose(k_rec, k, atol=0.35, rtol=0.2)
+    assert torch.allclose(v_rec, v, atol=0.35, rtol=0.2)
+
+    for bad in ("int2", "2-bit", "2bit"):
+        with pytest.raises(ValueError, match="2-bit|int2|unsupported"):
+            ServingKVConfig(kv_quant=bad)
+
+    # 2. CLI parser parity across run, serve, chat
+    parser = create_parser()
+    for sub in ("run", "serve", "chat"):
+        parsed = parser.parse_args([
+            sub, "--model", "dummy",
+            "--kv-quant", "int8",
+            "--hicache-l2-mb", "4",
+            "--hicache-l3-dir", str(tmp_path),
+            "--chunked-prefill-tokens", "64",
+        ])
+        assert parsed.kv_quant == "int8"
+        assert parsed.hicache_l2_mb == 4
+        assert parsed.hicache_l3_dir == str(tmp_path)
+        assert parsed.chunked_prefill_tokens == 64
+
+    # 3. Runtime attachment via CLI helper + prefix cache/HiCache/scheduler/prefill E2E
+    exec_stub = SimpleNamespace()
+    _attach_serving_kv_runtime(exec_stub, parsed, "compiled")
+    rt: ServingKVRuntime = exec_stub.serving_kv_runtime
+    try:
+        handle = rt.store_kv_prefix([10, 20, 30, 40], k, v)
+        prep = rt.prepare_request("req-1", [10, 20, 30, 40, 50], max_new_tokens=8)
+        assert prep["matched_prefix_len"] == 4
+        assert prep["kv_handle"] == handle
+        assert prep["chunk_tokens"] == 64
+        assert prep["prefill_step"] is not None
+        restored = rt.restore_kv_prefix(handle, out_dtype=torch.float32)
+        assert restored is not None
+        assert torch.allclose(restored[0], k, atol=0.1, rtol=0.1)
+        rt.complete_request("req-1", token_id=99)
+    finally:
+        rt.close()

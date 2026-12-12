@@ -124,7 +124,7 @@ def _should_use_ephemeral(args, *, turns=None) -> bool:
 def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
     """Route through the serving daemon by default, or guard an ephemeral in-process run."""
     if not _should_use_ephemeral(args, turns=turns):
-        from neurobrix.cli.commands.serve import ensure_serving
+        from neurobrix.cli.commands.serve import ensure_serving, kv_runtime_kwargs_from
         try:
             ensure_serving(
                 args.model,
@@ -133,6 +133,7 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
                 max_context=getattr(args, "max_context", None),
                 accept_slow=bool(getattr(args, "accept_slow", False)),
                 ssd_stream_budget_mb=int(getattr(args, "ssd_stream_budget_mb", 0) or 0),
+                **kv_runtime_kwargs_from(args),
             )
         except Exception as exc:
             from neurobrix.cli.slow_consent import (EXIT_SLOW_PLAN_CONSENT_REQUIRED, SlowPlanConsentRequired,
@@ -797,6 +798,29 @@ def _say_the_plan(args, planned: dict) -> int:
     return 0
 
 
+def _create_executor(RuntimeExecutor, pkg, execution_plan, execution_mode: str, args):
+    executor = RuntimeExecutor(pkg, execution_plan, mode=execution_mode)
+    _attach_serving_kv_runtime(executor, args, execution_mode)
+    return executor
+
+
+def _attach_serving_kv_runtime(executor, args, execution_mode: str) -> None:
+    """Attach `ServingKVRuntime` to `executor` when any opt-in KV flag is active."""
+    from neurobrix.cli.commands.serve import kv_runtime_kwargs_from
+    kv_kw = kv_runtime_kwargs_from(args)
+    if not kv_kw:
+        return
+    try:
+        ServingKVConfig, ServingKVRuntime = _branch_door.names(
+            "core.flow", "serving_kv_runtime", "ServingKVConfig", "ServingKVRuntime"
+        )
+    except Exception as exc:
+        raise ValueError(
+            f"KV runtime flags ({sorted(kv_kw)}) are not supported by mode {execution_mode!r} on this branch yet"
+        ) from exc
+    executor.serving_kv_runtime = ServingKVRuntime(ServingKVConfig(**kv_kw))
+
+
 def _solve(container, hw_profile, input_config, execution_mode: str, replan: bool, context,
            *, ssd_stream_budget_mb: int = 0):
     """(plan, input config): a serving session's plan at `context` (the prism's `solve_served`), else the request's."""
@@ -1275,7 +1299,7 @@ def cmd_run(args):
     # What the runtime itself grows to during the run, outside every allocator (core/runtime/runtime_growth.py): read
     # before the executor exists and at the run's end, on the Triton engine with accelerators; recorded per model.
     _growth = growth_baseline(execution_mode, hw_profile)
-    executor = RuntimeExecutor(pkg, execution_plan, mode=execution_mode)
+    executor = _create_executor(RuntimeExecutor, pkg, execution_plan, execution_mode, args)
 
     def _drain_device():
         # The wall clock below brackets the device work: each engine drains

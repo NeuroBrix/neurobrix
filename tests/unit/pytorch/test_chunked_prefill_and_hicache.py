@@ -47,7 +47,7 @@ def test_chunked_prefill_token_budget_and_decode_interleaving():
 
 
 def test_hicache_l1_l2_l3_demote_promote_exact_fidelity_and_radix_prefetch(tmp_path):
-    torch = pytest.importorskip("torch")
+    import torch
     from neurobrix.pytorch.core.flow.hicache import HiCacheConfig, HiCacheManager
 
     torch.manual_seed(99)

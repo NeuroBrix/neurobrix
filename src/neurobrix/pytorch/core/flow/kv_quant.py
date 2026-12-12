@@ -10,7 +10,7 @@ from typing import Optional, Tuple
 
 import torch
 
-ALLOWED_KV_QUANT_MODES = ("none", "int8", "int4_asymmetric")
+ALLOWED_KV_QUANT_MODES = ("none", "int8", "fp8", "int4_asymmetric")
 
 
 @dataclass(frozen=True)
@@ -74,6 +74,30 @@ def dequantize_kv_int8(
     restored = qtensor.data.float() * qtensor.scale
     return restored.to(dtype=target_dtype) if restored.dtype != target_dtype else restored
 
+
+def quantize_kv_fp8(tensor: torch.Tensor) -> QuantizedKVTensor:
+    """Quantize a floating-point KV tensor symmetrically to `float8_e4m3fn` along the head-dim axis."""
+    if tensor.ndim < 2:
+        raise ValueError(f"ZERO FALLBACK: quantize_kv_fp8 requires ndim >= 2, got {tensor.ndim}")
+    if not tensor.is_floating_point():
+        raise ValueError(f"ZERO FALLBACK: quantize_kv_fp8 requires floating tensor, got {tensor.dtype}")
+    fp8_max = 448.0
+    fp32 = tensor.float()
+    absmax = fp32.abs().amax(dim=-1, keepdim=True)
+    scale = torch.where(absmax > 0.0, absmax / fp8_max, torch.ones_like(absmax))
+    quantized = torch.clamp(fp32 / scale, -fp8_max, fp8_max).to(torch.float8_e4m3fn)
+    return QuantizedKVTensor(data=quantized, scale=scale, orig_dtype=tensor.dtype)
+
+
+def dequantize_kv_fp8(
+    qtensor: QuantizedKVTensor,
+    *,
+    out_dtype: Optional[torch.dtype] = None,
+) -> torch.Tensor:
+    """Dequantize an FP8 `QuantizedKVTensor` in `FP32` and cast to `out_dtype` (or `orig_dtype`)."""
+    target_dtype = out_dtype if out_dtype is not None else qtensor.orig_dtype
+    restored = qtensor.data.float() * qtensor.scale
+    return restored.to(dtype=target_dtype) if restored.dtype != target_dtype else restored
 
 def _pack_u4(q: torch.Tensor) -> torch.Tensor:
     last_len = q.shape[-1]
@@ -171,6 +195,8 @@ class KVQuantAdapter:
             return {"mode": "none", "k": k, "v": v}
         if self.mode == "int8":
             return {"mode": "int8", "k": quantize_kv_int8(k), "v": quantize_kv_int8(v)}
+        if self.mode == "fp8":
+            return {"mode": "fp8", "k": quantize_kv_fp8(k), "v": quantize_kv_fp8(v)}
         return {
             "mode": "int4_asymmetric",
             "k": quantize_kv_kivi_int4(k, quant_axis="channel", residual_window=self.residual_window),
@@ -192,6 +218,11 @@ class KVQuantAdapter:
             return (
                 dequantize_kv_int8(k_packed, out_dtype=out_dtype),
                 dequantize_kv_int8(v_packed, out_dtype=out_dtype),
+            )
+        if mode == "fp8":
+            return (
+                dequantize_kv_fp8(k_packed, out_dtype=out_dtype),
+                dequantize_kv_fp8(v_packed, out_dtype=out_dtype),
             )
         return (
             dequantize_kv_kivi_int4(k_packed, out_dtype=out_dtype),
