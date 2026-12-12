@@ -782,6 +782,13 @@ class LayerStreamingStrategy(ExecutionStrategy):
             tensors_meta,
             getattr(self.context, "topology", None),
         )
+        resolved_roles = {k for k in (embed_key, head_key) if k is not None}
+        unresolved = sorted(k for k in streamed_keys if k not in resolved_roles)
+        if unresolved:
+            raise RuntimeError(
+                f"ZERO FALLBACK: disk_stream_tensors for '{component_name}' contains key(s) "
+                f"{unresolved} with no resolvable embedding or head streaming role"
+            )
 
         if embed_key is not None:
             executor.disk_stream_embed_key = embed_key

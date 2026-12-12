@@ -130,7 +130,9 @@ def stream_embedding(
         raise ValueError(f"stream_embedding requires positive dimensions, got {source.shape}")
 
     row_bytes = embed_dim * source.element_size
-    rows_per_chunk = max(1, int(chunk_bytes) // row_bytes)
+    if int(chunk_bytes) < row_bytes:
+        raise ValueError(f"ZERO FALLBACK: chunk_bytes ({chunk_bytes}) is smaller than one row ({row_bytes} bytes)")
+    rows_per_chunk = int(chunk_bytes) // row_bytes
     out_dtype = _resolve_dtype(target_dtype) if target_dtype is not None else source.torch_dtype
     out_device = torch.device(device) if device is not None else indices.device
 
@@ -200,7 +202,9 @@ def stream_linear(
         )
 
     row_bytes = in_features * weight_source.element_size
-    rows_per_chunk = max(1, int(chunk_bytes) // row_bytes)
+    if int(chunk_bytes) < row_bytes:
+        raise ValueError(f"ZERO FALLBACK: chunk_bytes ({chunk_bytes}) is smaller than one row ({row_bytes} bytes)")
+    rows_per_chunk = int(chunk_bytes) // row_bytes
     compute_dtype = _resolve_dtype(target_dtype) if target_dtype is not None else x.dtype
     x_cast = x.to(dtype=compute_dtype) if x.dtype != compute_dtype else x
 

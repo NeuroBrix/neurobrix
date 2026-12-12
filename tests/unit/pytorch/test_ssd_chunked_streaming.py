@@ -712,18 +712,25 @@ def test_streamed_head_component_is_not_loaded_whole_under_layer_streaming(tmp_p
     assert disk_plan1 == {}
     assert seg_budget1 <= 0
 
-    # Pass 2: llm.lm_head promoted to streamed -> resident_beside == 0 -> both oversized weights stream from disk
+    # Pass 2: llm.lm_head promoted to streamed -> resident_beside == 0 -> stops as soon as it fits; tighter avail promotes both
     defer2 = has_promotable_beside(0, sorted_comps, {"llm.model", "llm.lm_head"}, {}, set(), graphs, sized)
     assert defer2 is False
     flow_read_bytes, disk_plan, seg_budget = resolve_flow_read_budget(
         ["llm.lm_head", "llm.model"], sizes_by_comp, is_block_key,
         avail_for_flow=int(1.68 * gib), ssd_stream_budget_mb=64, defer_to_crowding=defer2,
     )
-    assert "token_embed.weight" in disk_plan["llm.model"]
-    assert "norm.weight" not in disk_plan["llm.model"]
     assert "weight" in disk_plan["llm.lm_head"]
     assert is_fully_disk_streamed("llm.lm_head", sizes_by_comp, disk_plan, is_block_key)
-    assert seg_budget > 0 and flow_read_bytes == mb64 + 8192
+    assert seg_budget > 0 and flow_read_bytes < int(1.68 * gib)
+
+    flow_read_tight, disk_plan_tight, seg_budget_tight = resolve_flow_read_budget(
+        ["llm.lm_head", "llm.model"], sizes_by_comp, is_block_key,
+        avail_for_flow=int(0.8 * gib), ssd_stream_budget_mb=64, defer_to_crowding=defer2,
+    )
+    assert "weight" in disk_plan_tight["llm.lm_head"]
+    assert "token_embed.weight" in disk_plan_tight["llm.model"]
+    assert "norm.weight" not in disk_plan_tight["llm.model"]
+    assert seg_budget_tight > 0 and flow_read_tight == mb64 + 8192
 
     nbx_dir = tmp_path / "vlm_head_stream.nbx"
     wdir = nbx_dir / "components" / "llm.lm_head" / "weights"
@@ -811,6 +818,11 @@ def test_coderabbit_validation_and_bare_bias_fixes(tmp_path):
     src = DiskTensorSource(str(blob), "weight", (16, 8), "float32")
     with pytest.raises(ValueError, match="integer indices"):
         stream_embedding(torch.tensor([1.5]), src, chunk_bytes=1024, evict_pages=False)
+    with pytest.raises(ValueError, match="smaller than one row"):
+        stream_embedding(torch.tensor([0]), src, chunk_bytes=4, evict_pages=False)
+    from neurobrix.pytorch.strategies.disk_tensor_stream import stream_linear
+    with pytest.raises(ValueError, match="smaller than one row"):
+        stream_linear(torch.randn(1, 8), src, chunk_bytes=4, evict_pages=False)
 
     nbx_dir = tmp_path / "bare.nbx"
     wdir = nbx_dir / "components" / "llm.lm_head" / "weights"
@@ -864,3 +876,47 @@ def test_has_promotable_beside_does_not_defer_on_zero_gain_candidate():
     )
     assert "token_embed.weight" in disk_plan["llm.model"]
     assert seg_budget > 0
+
+
+def test_choose_disk_stream_keys_stops_once_one_promotion_fits():
+    from neurobrix.pytorch.prism.disk_stream_plan import choose_disk_stream_keys
+
+    gib = 1024 * 1024 * 1024
+    mb64 = 64 * 1024 * 1024
+    promoted, effective = choose_disk_stream_keys(
+        {"a": gib, "b": gib, "c": gib},
+        available_bytes=int(2.2 * gib),
+        max_chunk_bytes=mb64,
+    )
+    assert promoted == {"a": mb64}
+    assert effective == 2 * gib + mb64
+
+
+def test_wire_disk_stream_sources_refuses_unresolvable_key(tmp_path):
+    import json
+    from neurobrix.pytorch.strategies.base import StrategyContext
+    from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
+
+    nbx_dir = tmp_path / "bad_role.nbx"
+    comp_dir = nbx_dir / "components" / "llm.model"
+    comp_dir.mkdir(parents=True)
+    (comp_dir / "weights_index.json").write_text(
+        json.dumps({
+            "version": "0.2.0",
+            "tensors": {
+                "mystery.weight": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [16, 8], "size_bytes": 512, "semantic": {}},
+            },
+        }),
+        encoding="utf-8",
+    )
+    ctx = StrategyContext(
+        strategy_name="layer_streaming",
+        allocations={"llm.model": ("cpu", None)},
+        topology={"flow": {}},
+        disk_stream_tensors={"llm.model": {"mystery.weight": 256}},
+    )
+    strat = LayerStreamingStrategy(ctx, "layer_streaming")
+    strat._nbx_path = lambda _comp: str(nbx_dir)
+    ex = SimpleNamespace(_weights={}, weight_loader=None, _dag={"tensors": {}})
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK.*no resolvable"):
+        strat._wire_disk_stream_sources("llm.model", ex)

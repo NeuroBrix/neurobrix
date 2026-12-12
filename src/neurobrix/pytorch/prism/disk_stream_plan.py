@@ -46,16 +46,11 @@ def choose_disk_stream_keys(
         sz = int(size)
         if sz <= 0:
             continue
-        if max_chunk_bytes is not None and sz <= aligned_budget:
-            if not promoted and total_bytes <= available_bytes:
-                return {}, total_bytes
-            if promoted and (residual + max(promoted.values(), default=0)) <= available_bytes:
-                break
         chunk_bytes = min(sz, aligned_budget)
         promoted[key] = chunk_bytes
         residual -= sz
         effective = residual + max(promoted.values(), default=0)
-        if max_chunk_bytes is None and effective <= available_bytes:
+        if effective <= available_bytes:
             return promoted, effective
 
     effective = residual + max(promoted.values(), default=0)
