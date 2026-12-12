@@ -171,7 +171,7 @@ def test_disk_stream_plan_uses_pagesize_and_builds_specs(tmp_path: Path):
     bf16_u16 = np.full((8, 4), 0x3F80, dtype=np.uint16)
     _write_safetensors(shard, {"token_embed.weight": ("BF16", (8, 4), bf16_u16.tobytes())})
     (comp_dir / "weights_index.json").write_text(
-        json.dumps({"tensors": {"token_embed.weight": {"shard": "model.safetensors", "size_bytes": 64}}}),
+        json.dumps({"tensors": {"token_embed.weight": {"shard": "model.safetensors", "size_bytes": 64, "semantic": {"module": "token", "block_type": "emb"}}}}),
         encoding="utf-8",
     )
     container = SimpleNamespace(cache_path=str(tmp_path))
@@ -412,10 +412,14 @@ def test_coderabbit_guards_unaligned_row_budget_negative_cli_and_weight_free_pla
     comp_dir = tmp_path / "hub_plan" / "components" / "model"
     comp_dir.mkdir(parents=True)
     (comp_dir / "weights_index.json").write_text(
-        json.dumps({"tensors": {"token_embed.weight": {"shard": "missing.safetensors", "shape": [100, 64], "dtype": "bfloat16", "size_bytes": 12800}}}),
+        json.dumps({"tensors": {"token_embed.weight": {"shard": "missing.safetensors", "shape": [100, 64], "dtype": "bfloat16", "size_bytes": 12800, "semantic": {"module": "token", "block_type": "emb"}}, "unknown.weight": {"shard": "missing.safetensors", "shape": [10, 10], "dtype": "bfloat16", "size_bytes": 200}}}),
         encoding="utf-8",
     )
-    specs, skipped = build_disk_stream_specs(SimpleNamespace(cache_path=str(tmp_path / "hub_plan")), {"model": {"token_embed.weight": 4096}})
-    assert skipped == 0
+    specs, skipped = build_disk_stream_specs(
+        SimpleNamespace(cache_path=str(tmp_path / "hub_plan")),
+        {"model": {"token_embed.weight": 4096, "unknown.weight": 4096}},
+        sizes_by_comp={"model": {"token_embed.weight": 12800, "unknown.weight": 200}},
+    )
+    assert skipped == 200 and "unknown.weight" not in specs["model"]
     assert specs["model"]["token_embed.weight"]["sf_dtype"] == "BF16"
     assert specs["model"]["token_embed.weight"]["shape"] == [100, 64]

@@ -99,13 +99,39 @@ _DTYPE_TO_SF = {
 }
 
 
+def _head_component_from_topology(base_dir: Path) -> Optional[str]:
+    topo_path = base_dir / "topology.json"
+    if not topo_path.is_file():
+        return None
+    topo = json.loads(topo_path.read_text(encoding="utf-8"))
+    vlm = ((topo.get("flow") or {}).get("vlm") or {})
+    hc = vlm.get("head_component")
+    return str(hc) if hc else None
+
+
+def _role_from_facts(comp: str, entry: Mapping[str, Any], head_component: Optional[str]) -> Optional[str]:
+    sem = entry.get("semantic") or {}
+    block_type = sem.get("block_type")
+    module = sem.get("module")
+    if block_type == "emb" and module in (None, "", "token"):
+        return "embed"
+    if block_type == "head" or (head_component and comp == head_component):
+        return "lm_head"
+    return None
+
+
 def _spec_for_entry(
+    comp: str,
     key: str,
     chunk_bytes: int,
     entry: Mapping[str, Any],
     shard_path: Optional[Path],
     header_cache: Dict[Path, Tuple[int, Dict[str, Any]]],
+    head_component: Optional[str],
 ) -> Optional[Dict[str, Any]]:
+    kind = _role_from_facts(comp, entry, head_component)
+    if kind is None:
+        return None
     if shard_path is None or not shard_path.is_file():
         shape = entry.get("shape") or ()
         raw_dt = str(entry.get("dtype", ""))
@@ -127,7 +153,7 @@ def _spec_for_entry(
             return None
         base_offset = int(8 + header_len + offsets[0])
     return {
-        "kind": "embed" if "embed" in key.lower() else "lm_head",
+        "kind": kind,
         "weight_key": key,
         "chunk_bytes": int(chunk_bytes),
         "shard_path": str(shard_path) if shard_path is not None else "",
@@ -147,6 +173,7 @@ def build_disk_stream_specs(
     if base is None or not promoted_by_comp:
         return {}, 0
     base_dir = Path(base)
+    head_component = _head_component_from_topology(base_dir)
     specs_by_comp: Dict[str, Dict[str, Dict[str, Any]]] = {}
     skipped_bytes = 0
     header_cache: Dict[Path, Tuple[int, Dict[str, Any]]] = {}
@@ -161,7 +188,7 @@ def build_disk_stream_specs(
             entry = tensors.get(key) or {}
             shard_name = entry.get("shard")
             shard_path = base_dir / "components" / comp / "weights" / shard_name if shard_name else None
-            spec = _spec_for_entry(key, chunk_bytes, entry, shard_path, header_cache)
+            spec = _spec_for_entry(comp, key, chunk_bytes, entry, shard_path, header_cache, head_component)
             if spec is None:
                 skipped_bytes += int((sizes_by_comp or {}).get(comp, {}).get(key, 0))
             else:
@@ -225,20 +252,13 @@ def resolve_flow_read_budget(
             read_components, sizes_by_comp, is_block_key, avail_for_flow,
             budget_mb=budget_mb,
         )
-        if promoted:
-            if getattr(container, "cache_path", None) is not None:
-                disk_stream_tensors, skipped_bytes = build_disk_stream_specs(
-                    container, promoted, sizes_by_comp
-                )
+        if promoted and getattr(container, "cache_path", None) is not None:
+            disk_stream_tensors, skipped_bytes = build_disk_stream_specs(
+                container, promoted, sizes_by_comp
+            )
+            if disk_stream_tensors:
                 flow_read_bytes = effective_bytes + skipped_bytes
-            else:
-                disk_stream_tensors = {
-                    comp: {k: {"kind": "embed" if "embed" in k.lower() else "lm_head", "weight_key": k, "chunk_bytes": int(cb)}
-                           for k, cb in ks.items()}
-                    for comp, ks in promoted.items()
-                }
-                flow_read_bytes = effective_bytes
-            segment_budget = avail_for_flow - flow_read_bytes
+                segment_budget = avail_for_flow - flow_read_bytes
     return flow_read_bytes, disk_stream_tensors, segment_budget
 
 def attach_disk_stream_to_plan(
