@@ -250,9 +250,10 @@ the engine does not read is refused by name before anything runs. The full field
 [Methods](reference/wire-protocol.md#6-methods).
 
 **One inference at a time, on one thread.** Every engine call - the load, `generate`, `chat`, `complete`,
-`new_chat`, the unload - runs on one long-lived inference thread of the daemon, in arrival order, whichever door
+`new_chat`, the unload - runs on one long-lived inference thread of the daemon, whichever door
 (the socket or [the HTTP API](#openai-compatible-http-api)) and connection sent it: a work request that arrives while
-another runs waits (its state is `queued`). `status`, `cancel`, `template` and `shutdown` are answered while a
+another runs waits (its state is `queued`), with queued text-generation requests ordered by shared prompt/message
+prefix (bounded by `max_skips=4`) and `load`, `unload` and `new_chat` acting as strict FIFO barriers. `status`, `cancel`, `template` and `shutdown` are answered while a
 generation runs, from any other connection.
 
 **Operations.** Every work request is an operation with an id: the client's (`op_id` in the request) or one the daemon
