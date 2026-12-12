@@ -7,7 +7,7 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Optional, Union
+from typing import Any, Dict, Optional, Set, Tuple, Union
 
 from neurobrix.core.paths import engine_home
 
@@ -170,3 +170,86 @@ def exclusive_component_lock_nonblocking(nbx_path: str, component: str):
             yield
         finally:
             release_file_lock(fh)
+
+
+_SHARD_SUFFIXES = (".safetensors", ".bin", ".pt")
+
+
+def _dir_size_bytes(path: Path) -> int:
+    return sum(item.stat().st_size for item in path.rglob("*") if item.is_file())
+
+
+def _resolve_extracted_root(nbx_path: str) -> Path:
+    raw = Path(nbx_path)
+    if raw.is_file():
+        from neurobrix.nbx.cache import ensure_extracted
+        return ensure_extracted(raw)
+    return raw
+
+
+def _scan_original_shards(extracted_root: Path) -> Tuple[bool, int, Dict[str, dict]]:
+    comp_root = extracted_root / "components"
+    orig_bytes, has_orig, dropped = 0, False, {}
+    if not comp_root.is_dir():
+        return has_orig, orig_bytes, dropped
+    for comp_dir in sorted(p for p in comp_root.iterdir() if p.is_dir()):
+        marker = read_dropped_marker(str(extracted_root), comp_dir.name)
+        if marker is not None:
+            dropped[comp_dir.name] = marker
+        for f in comp_dir.iterdir():
+            if f.is_file() and f.suffix in _SHARD_SUFFIXES:
+                has_orig = True
+                orig_bytes += f.stat().st_size
+    return has_orig, orig_bytes, dropped
+
+
+def _matches_model_cache(payload: dict, targets: Set[str]) -> bool:
+    idx_nbx = payload.get("nbx_path")
+    return isinstance(idx_nbx, str) and bool(idx_nbx.strip()) and str(Path(idx_nbx).resolve()) in targets
+
+
+def _scan_quant_caches(extracted_root: Path, raw_path: Path) -> Dict[str, int]:
+    q_root = engine_home() / "cache" / "quant"
+    if not q_root.is_dir():
+        return {}
+    targets = {str(extracted_root.resolve()), str(raw_path.resolve())}
+    model_prefix = f"{extracted_root.name}_"
+    bytes_by_mode: Dict[str, int] = {}
+    for cdir in sorted(p for p in q_root.iterdir() if p.is_dir()):
+        idx_path = cdir / "component_index.json"
+        if not idx_path.is_file():
+            continue
+        try:
+            payload = json.loads(idx_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            # Fingerprints are named <model_name>_<component>_<hash>; models sharing an underscore prefix (A / A_B) share refusal scope.
+            if cdir.name.startswith(model_prefix):
+                raise RuntimeError(f"ZERO FALLBACK: unreadable quant cache index at {idx_path}: {exc}") from exc
+            continue
+        if not isinstance(payload, dict):
+            if cdir.name.startswith(model_prefix):
+                raise RuntimeError(f"ZERO FALLBACK: invalid quant cache index at {idx_path}")
+            continue
+        if not _matches_model_cache(payload, targets):
+            continue
+        mode = str(payload.get("mode") or "").strip().lower()
+        if not mode:
+            raise RuntimeError(f"ZERO FALLBACK: incomplete quant cache index at {idx_path} (missing mode)")
+        bytes_by_mode[mode] = bytes_by_mode.get(mode, 0) + _dir_size_bytes(cdir)
+    return bytes_by_mode
+
+
+def inspect_quant_disk_cache(nbx_path: str) -> Dict[str, Any]:
+    """Inspect on-disk original weight shards and NBXQ1 quant caches for a model container."""
+    raw_path = Path(nbx_path)
+    extracted_root = _resolve_extracted_root(nbx_path)
+    has_orig, orig_bytes, dropped = _scan_original_shards(extracted_root)
+    bytes_by_mode = _scan_quant_caches(extracted_root, raw_path)
+    return {
+        "has_original_weights": has_orig,
+        "original_weights_bytes": orig_bytes,
+        "dropped_components": dropped,
+        "cached_quant_modes": sorted(bytes_by_mode),
+        "quant_cache_bytes_by_mode": bytes_by_mode,
+        "total_quant_cache_bytes": sum(bytes_by_mode.values()),
+    }

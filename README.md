@@ -120,7 +120,7 @@ and run; without PyTorch the run takes the Triton engine (`engine: triton (torch
 The CUDA runtime library comes with nbxtensor; nothing else is needed.
 
 **PyTorch engine (Linux / Windows).** Install NeuroBrix, then run `neurobrix setup --branch pytorch`
-(or `neurobrix setup` on Windows, where PyTorch is the default branch) — it detects your OS,
+(or `neurobrix setup` on Windows, where PyTorch is the default branch) - it detects your OS,
 GPU, and driver and installs the matching PyTorch build automatically (avoiding the default PyPI
 wheel mismatch where PyTorch cannot see your GPU):
 
@@ -202,7 +202,7 @@ every use say so in one line.
 A run prints its result on stdout (the generated text, the transcript, or `SAVED: <path>` for a file) and a few
 status lines on stderr: the engine in use and the run time. On the first launch on a machine that has no hardware
 profile, NeuroBrix creates that profile once; every later launch reads it. A profile given with `--hardware` is read
-as it is. `-v` adds the engine's developer lines — the plan, the loaders, the kernel directory, the timings — `-vv`
+as it is. `-v` adds the engine's developer lines - the plan, the loaders, the kernel directory, the timings - `-vv`
 the full Python error detail of an error, and `NBX_LOG=debug` in the environment both.
 
 ### Serve and chat
@@ -448,7 +448,7 @@ commands, are in nbxtensor's README,
    [certificate template](./.github/PULL_REQUEST_TEMPLATE/certificate.md) (`?template=certificate.md`):
    your GPU, driver, the commands and the output of step 3.
 
-Certified your GPU? Share your certificates — every class certified is a class nobody autotunes
+Certified your GPU? Share your certificates - every class certified is a class nobody autotunes
 again.
 
 ---
