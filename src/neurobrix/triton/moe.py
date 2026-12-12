@@ -19,7 +19,9 @@ import numpy as np
 import nbxtensor as nt
 from nbxtensor import DType, Tensor
 from nbxtensor.inspect import host_values
+import nbxtensor
 from nbxtensor.nn.functional import fused_moe
+from neurobrix.triton.strategies.two_batch_moe import TwoBatchMoeRunner
 
 _log = logging.getLogger(__name__)
 
@@ -249,6 +251,27 @@ def execute_moe_fused(
             weights_per_call=weights_per_call, store=expert_store, layer=expert_layer,
             int4_band=_INT4_BAND, split_down=_SPLIT_DOWN,
             dump=_dump_for(cache_key), label=cache_key, log_memory=_LOG_MEMORY)
+    if (
+        os.environ.get("NBX_TWO_BATCH_MOE") == "1"
+        and topk_indices is None
+        and gate_scores is not None
+        and getattr(hidden_states, "ndim", 0) == 2
+        and hidden_states.shape[0] >= 2
+    ):
+        runner = TwoBatchMoeRunner(
+            lambda pair: pair,
+            lambda pair: fused_moe(
+                pair[0], pair[1], gate_weights, up_weights, down_weights, top_k, num_experts,
+                norm_topk_prob=norm_topk_prob, topk_indices=None, topk_weights=None,
+                weights_per_call=weights_per_call, store=expert_store, layer=expert_layer,
+                int4_band=_INT4_BAND, split_down=_SPLIT_DOWN,
+                dump=_dump_for(cache_key), label=cache_key, log_memory=_LOG_MEMORY,
+            ),
+        )
+        m_len = int(hidden_states.shape[0])
+        mid = m_len // 2
+        b1, b2 = runner.run_microbatches([(gate_scores[:mid], hidden_states[:mid]), (gate_scores[mid:], hidden_states[mid:])])
+        return nbxtensor.cat([b1, b2], dim=0)
     return fused_moe(
         gate_scores, hidden_states, gate_weights, up_weights, down_weights, top_k, num_experts,
         norm_topk_prob=norm_topk_prob, topk_indices=topk_indices, topk_weights=topk_weights,

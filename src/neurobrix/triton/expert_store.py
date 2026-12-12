@@ -17,18 +17,24 @@ import logging
 import os
 
 from nbxtensor.memory import ExpertSlotStore
+from neurobrix.triton.strategies.expert_lookahead import ExpertLookaheadCache
+from neurobrix.triton.strategies.two_batch_moe import ExpertLoadTracker
 
 
 class NBXExpertStore(ExpertSlotStore):
-    def __init__(self, residency, device_idx: int, like, in_place: bool = False):
+    def __init__(self, residency, device_idx: int, like, in_place: bool = False, lookahead_cache: ExpertLookaheadCache | None = None):
         self.trace = None     # an ExpertTrace (core/runtime/routing_reuse.py) the store notes each decode call into
         self.hosts = {}       # layer -> host expert reader, registered by its call
         self.host_homes = {}  # {layer: {expert: "pinned" | "file"}}, set by its strategy: plan text and log only
+        self.load_trackers = {}  # layer -> ExpertLoadTracker
+        self.lookahead_cache = lookahead_cache
         super().__init__(residency, device_idx, like, in_place=in_place)
 
     def _acquire(self, layer, routed, n_experts: int, host):
         if self.trace is not None:
             self.trace.note(layer, routed)      # the routing reuse curve (core/runtime/routing_reuse.py)
+        tracker = self.load_trackers.setdefault(layer, ExpertLoadTracker(n_experts))
+        tracker.record(int(e) for e in routed)
         return super()._acquire(layer, routed, n_experts, host)
 
     def decodes_on_card(self, layer) -> bool:
@@ -54,6 +60,8 @@ class NBXExpertStore(ExpertSlotStore):
         experts = self.residency.plan_prefetch(nxt, protect)
         if not experts:
             return 0
+        if self.lookahead_cache is not None:
+            self.lookahead_cache.prefetch_next_layer(nxt, experts)
         return self.prefetch(nxt, experts, self.hosts[nxt], protect)
 
     def release(self) -> None:
@@ -62,4 +70,9 @@ class NBXExpertStore(ExpertSlotStore):
             self.trace = None
         if self.residency.hits or self.residency.misses:
             logging.getLogger(__name__).debug(f"   {self.summary()}")
+        if self.load_trackers:
+            peak_skew = max(t.skew_ratio() for t in self.load_trackers.values())
+            logging.getLogger(__name__).debug(f"   [MoELoad] layers={len(self.load_trackers)} max_skew={peak_skew:.2f}")
+        if self.lookahead_cache is not None:
+            self.lookahead_cache.close()
         super().release()

@@ -23,8 +23,9 @@ class ExpertLoadTracker:
         """Record dispatched expert indices."""
         for eid in expert_ids:
             idx = int(eid)
-            if 0 <= idx < self.num_experts:
-                self.counts[idx] += 1
+            if not (0 <= idx < self.num_experts):
+                raise ValueError(f"expert_id {idx} out of range [0, {self.num_experts})")
+            self.counts[idx] += 1
 
     def skew_ratio(self) -> float:
         """Return max/mean dispatch ratio (1.0 when perfectly balanced, 0.0 when empty)."""
@@ -44,6 +45,10 @@ class TwoBatchMoeRunner:
 
     def __init__(self, prepare_fn: Callable[[Sequence[B]], P], execute_fn: Callable[[P], R]):
         self._pipeline = OneBatchAheadPipeline(prepare_fn, execute_fn)
+
+    def run_microbatches(self, batches: Sequence[Sequence[B]]) -> List[R]:
+        """Run pre-split microbatches through `OneBatchAheadPipeline`."""
+        return self._pipeline.run(batches)
 
     def run_two_batch(self, items: Sequence[B]) -> Tuple[R, ...]:
         """Split `items` into up to two halves and run via `OneBatchAheadPipeline`."""

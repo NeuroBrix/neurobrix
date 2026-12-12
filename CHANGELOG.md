@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
-- **Triton Stage 3 TwoBatchMoE, ExpertLookahead, and BatchOverlap**: add OneBatchAheadPipeline (triton/flow/batch_overlap.py), ExpertLookaheadCache with 3-tier VRAM/RAM/DISK LRU and L+1 predictive prefetch (triton/strategies/expert_lookahead.py), and TwoBatchMoeRunner + ExpertLoadTracker (triton/strategies/two_batch_moe.py).
+- **Triton MoE load tracking, opt-in two-batch overlap, and device-backed ExpertLookaheadCache**: wire ExpertLoadTracker and optional ExpertLookaheadCache into NBXExpertStore, add opt-in NBX_TWO_BATCH_MOE=1 TwoBatchMoeRunner overlap in triton/moe.py, and back ExpertLookaheadCache's VRAM tier with nbxtensor device tensors.
 
 ## [0.8.1] - 2026-12-12
 ### Fixed
