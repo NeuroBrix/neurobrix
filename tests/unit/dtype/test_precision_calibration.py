@@ -149,18 +149,24 @@ def test_bind_freezes_the_signature_before_the_executor_rewrites_its_graph():
 
 def test_non_floating_unobserved_ops_are_not_pinned_conservative_fp32():
     dag = {
-        "execution_order": ["aten.tril::0", "aten.add::0", "aten.mm::0"],
+        "execution_order": ["aten.tril::0", "aten.add::0", "aten.mm::0", "aten.mul::0", "aten.fft::0"],
         "tensors": {
             "m": {"dtype": "bool"},
             "y": {"dtype": "float32"},
+            "no_dtype": {"shape": [2]},
+            "c": {"dtype": "complex64"},
         },
         "ops": {
             "aten.tril::0": {"op_type": "aten::tril", "input_tensor_ids": [], "output_tensor_ids": ["m"]},
             "aten.add::0": {"op_type": "aten::add", "input_tensor_ids": ["x"], "output_tensor_ids": ["y"]},
             "aten.mm::0": {"op_type": "aten::mm", "input_tensor_ids": ["y"], "output_tensor_ids": ["z"]},
+            "aten.mul::0": {"op_type": "aten::mul", "input_tensor_ids": ["y"], "output_tensor_ids": ["no_dtype"]},
+            "aten.fft::0": {"op_type": "aten::fft_rfft", "input_tensor_ids": ["y"], "output_tensor_ids": ["c"]},
         },
     }
     pinned = cal.islands_from_calibration(dag, {"aten.add::0": 1.0}, bound=16376.0)
     assert "aten.tril::0" not in pinned
     assert "aten.add::0" not in pinned
     assert "aten.mm::0" in pinned
+    assert "aten.mul::0" in pinned
+    assert "aten.fft::0" in pinned

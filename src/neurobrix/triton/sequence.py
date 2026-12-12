@@ -530,9 +530,8 @@ class TritonSequence(SequenceSteps):
         # NBX_DISABLE_SWIGLU_FUSION=1 — diagnostic gate to isolate fused-swiglu
         # numerical divergence (custom::swiglu_fused fp32-intermediate vs the
         # unfused silu→fp16-store→mul chain the op-by-op path runs).
-        if os.environ.get("NBX_DISABLE_SWIGLU_FUSION") != "1":
-            self._fuse_swiglu_ops(tensors, ops_by_uid, exec_order, self._dtype_engine.fp32_op_uids)
-        apply_fusion_store_passes(tensors, ops_by_uid, exec_order, self._dtype_engine.fp32_op_uids)
+        apply_sequence_fusion_passes(
+            self.dag, tensors, ops_by_uid, exec_order, self._dtype_engine.fp32_op_uids, self._fuse_swiglu_ops)
 
         # Phase -0.28: fusion_vertical lowering (optim Phase 3) — fold
         # planner-annotated matmul+unary-epilogue groups into

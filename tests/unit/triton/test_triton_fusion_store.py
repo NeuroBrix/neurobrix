@@ -384,3 +384,79 @@ def test_residual_rms_norm_preserves_explicit_zero_epsilon():
     assert fuse_residual_rms_norm_ops(tensors, ops, order) == 1
     fused = ops["custom.residual_rms_norm_fused::0"]
     assert fused["attributes"]["kwargs"]["epsilon"]["value"] == 0.0
+
+
+def test_triton_sequence_skips_fusion_store_during_active_calibration():
+    import copy
+    import numpy as np
+    import nbxtensor
+    from nbxtensor import DType
+    from neurobrix.core.dtype import calibration as cal
+    from neurobrix.triton.sequence import TritonSequence
+
+    base_dag = {
+        "component_name": "model",
+        "ops": {
+            "op_add": {
+                "op_uid": "op_add",
+                "op_type": "aten::add",
+                "input_tensor_ids": ["x", "r"],
+                "output_tensor_ids": ["h"],
+            },
+            "op_norm": {
+                "op_uid": "op_norm",
+                "op_type": "custom::rms_norm",
+                "input_tensor_ids": ["h", "param::w"],
+                "output_tensor_ids": ["n"],
+                "attributes": {"kwargs": {"epsilon": {"type": "scalar", "value": 1e-6}}},
+            },
+            "op_silu": {
+                "op_uid": "op_silu",
+                "op_type": "aten::silu",
+                "input_tensor_ids": ["n"],
+                "output_tensor_ids": ["s"],
+            },
+            "op_mul": {
+                "op_uid": "op_mul",
+                "op_type": "aten::mul",
+                "input_tensor_ids": ["s", "n"],
+                "output_tensor_ids": ["y"],
+            },
+        },
+        "execution_order": ["op_add", "op_norm", "op_silu", "op_mul"],
+        "tensors": {
+            "x": {"shape": [2, 4], "dtype": "float16", "is_input": True},
+            "r": {"shape": [2, 4], "dtype": "float16", "is_input": True},
+            "param::w": {"shape": [4], "dtype": "float16", "is_weight": True},
+            "h": {"shape": [2, 4], "dtype": "float16"},
+            "n": {"shape": [2, 4], "dtype": "float16"},
+            "s": {"shape": [2, 4], "dtype": "float16"},
+            "y": {"shape": [2, 4], "dtype": "float16", "is_output": True},
+        },
+        "input_tensor_ids": ["x", "r"],
+        "output_tensor_ids": ["y"],
+    }
+
+    # Active calibration: swiglu + fusion store skipped so all 4 ops remain and are observed.
+    dag_cal = copy.deepcopy(base_dag)
+    cal.begin_calibration()
+    try:
+        seq_cal = TritonSequence(dag_cal, device_idx=-1, compute_dtype=DType.float16, stores_fp64=True)
+        seq_cal.compile()
+        assert dag_cal["execution_order"] == ["op_add", "op_norm", "op_silu", "op_mul"]
+        seq_cal.bind_weights({"param::w": nbxtensor.from_numpy(np.ones(4, dtype=np.float16))})
+        seq_cal.bind_inputs({
+            "x": nbxtensor.from_numpy(np.ones((2, 4), dtype=np.float16)),
+            "r": nbxtensor.from_numpy(np.ones((2, 4), dtype=np.float16)),
+        })
+        seq_cal.run()
+        observed = cal.active_census("model").finalize()
+        assert set(observed.keys()) == {"op_add", "op_norm", "op_silu", "op_mul"}
+    finally:
+        cal.end_calibration()
+
+    # Outside calibration: both residual_rms_norm and swiglu fuse.
+    dag_run = copy.deepcopy(base_dag)
+    seq_run = TritonSequence(dag_run, device_idx=-1, compute_dtype=DType.float16, stores_fp64=True)
+    seq_run.compile()
+    assert len(dag_run["execution_order"]) == 2
