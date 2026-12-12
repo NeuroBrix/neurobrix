@@ -91,11 +91,39 @@ def collect_linear_weight_ids(dag: Optional[dict]) -> Set[str]:
     return eligible
 
 
+def collect_pretransposed_linear_ids(dag: Optional[dict]) -> Set[str]:
+    """Return linear weight names consumed exclusively via `aten::t` (so caching pretransposed avoids duplicate VRAM)."""
+    if not isinstance(dag, dict):
+        return set()
+    ops_raw = dag.get("ops_metadata") or dag.get("ops") or {}
+    ops_iter = ops_raw.values() if isinstance(ops_raw, dict) else ops_raw
+    consumers: Dict[str, Set[str]] = {}
+    for op_data in ops_iter:
+        if not isinstance(op_data, dict):
+            continue
+        op_type = str(op_data.get("op_type") or "").replace("aten.", "aten::")
+        for tid in (op_data.get("input_tensor_ids") or []):
+            consumers.setdefault(tid, set()).add(op_type)
+    tensors_meta = dag.get("tensors") or {}
+    out: Set[str] = set()
+    for tid, ops in consumers.items():
+        if tid.startswith("param::") and ops == {"aten::t"}:
+            bare = tid[len("param::"):]
+            out.add(bare)
+            for pfx in ("model.", "encoder."):
+                if bare.startswith(pfx):
+                    out.add(bare[len(pfx):])
+            wname = (tensors_meta.get(tid) or {}).get("weight_name") if isinstance(tensors_meta, dict) else None
+            if wname:
+                out.add(str(wname))
+    return out
+
+
 def _quant_fingerprint(
     model_name: str, component: str, mode: str, group_size: int, entries: Dict[str, Tensor]
 ) -> str:
     h = hashlib.sha256()
-    h.update(f"triton|{model_name}|{component}|{mode}|{group_size}|NBXQ1\n".encode("utf-8"))
+    h.update(f"triton|{model_name}|{component}|{mode}|{group_size}|NBXQ1-PT1\n".encode("utf-8"))
     for k in sorted(entries.keys()):
         t = entries[k]
         dt_s = parse_dtype(t.dtype).name
@@ -115,7 +143,7 @@ def _fingerprint_from_index(
     if not isinstance(index_tensors, dict):
         return None
     h = hashlib.sha256()
-    h.update(f"triton|{model_name}|{component}|{mode}|{group_size}|{compute_dtype_name}|NBXQ1\n".encode("utf-8"))
+    h.update(f"triton|{model_name}|{component}|{mode}|{group_size}|{compute_dtype_name}|NBXQ1-PT1\n".encode("utf-8"))
     for k in sorted(keys):
         info = index_tensors.get(k)
         if not isinstance(info, dict):
@@ -221,10 +249,13 @@ def _quantize_entry_to_cache(
     norm_mode: str,
     group_size: int,
     dev_str: str,
+    pretranspose: bool = False,
 ) -> Tuple[QuantizedWeight, int, float]:
     orig_bytes = _weight_nbytes(orig)
     tq = time.perf_counter()
     qw = quantize_weight_2d(orig, mode=norm_mode, group_size=int(group_size))
+    if pretranspose:
+        qw = qw.with_pretransposed(True)
     qt = time.perf_counter() - tq
     save_quantized_weight(qw, nbxq_path)
     if str(getattr(orig, "device", "")).startswith("cpu"):
@@ -329,6 +360,7 @@ def _quantize_eligible_map(
     model_name: str,
     component: str,
     dev_str: str,
+    pretrans_keys: Optional[Set[str]] = None,
 ) -> Tuple[int, int, float]:
     root.mkdir(parents=True, exist_ok=True)
     new_index: Dict[str, str] = {}
@@ -336,7 +368,7 @@ def _quantize_eligible_map(
     for idx, k in enumerate(sorted(eligible.keys())):
         orig = eligible.pop(k)
         nbxq_path = root / f"w_{idx:05d}.nbxq1"
-        qw, saved, qt = _quantize_entry_to_cache(orig, nbxq_path, norm_mode, group_size, dev_str)
+        qw, saved, qt = _quantize_entry_to_cache(orig, nbxq_path, norm_mode, group_size, dev_str, pretranspose=bool(pretrans_keys and k in pretrans_keys))
         del orig
         out_weights[k] = qw
         new_index[k] = nbxq_path.name
@@ -361,6 +393,7 @@ def load_or_quantize_triton_linear_weights(
     krsc: Optional[Set[str]] = None,
     load_fn: Optional[Callable] = None,
     shard_map: Optional[Dict[str, str]] = None,
+    pretrans_keys: Optional[Set[str]] = None,
 ) -> Tuple[Dict[str, Any], int, float]:
     """Load cached NBXQ1 weights directly to GPU or quantize via CPU staging without keeping dense FP16 on GPU."""
     t0 = time.perf_counter()
@@ -402,7 +435,7 @@ def load_or_quantize_triton_linear_weights(
         fp = _quant_fingerprint(model_name, component, norm_mode, int(group_size), eligible)
     root = Path(cache_dir) if cache_dir is not None else (_quant_cache_root() / fp)
     n_quant, saved_bytes, quant_time_s = _quantize_eligible_map(
-        eligible, out_weights, root, norm_mode, int(group_size), compute_dtype.name, model_name, component, dev_str
+        eligible, out_weights, root, norm_mode, int(group_size), compute_dtype.name, model_name, component, dev_str, pretrans_keys=pretrans_keys
     )
     del kept_arenas
     _log.info(
@@ -447,9 +480,10 @@ def load_triton_weights_split(
         if (only_dense is None or len(only_dense) > 0)
         else {}
     )
+    pretrans_keys = collect_pretransposed_linear_ids(dag)
     q_weights, _, _ = load_or_quantize_triton_linear_weights(
         nbx_path, component, device_idx, compute_dtype, only_quant, qw_mode,
-        model_name=str(model_name or ""), krsc=krsc, load_fn=load_fn, shard_map=shard_map,
+        model_name=str(model_name or ""), krsc=krsc, load_fn=load_fn, shard_map=shard_map, pretrans_keys=pretrans_keys,
     )
     return loaded, q_weights
 
