@@ -456,3 +456,41 @@ def test_triton_sequence_skips_fusion_store_during_active_calibration():
     dag_run = copy.deepcopy(base_dag)
     apply_sequence_fusion_passes(dag_run, dag_run["tensors"], dag_run["ops"], dag_run["execution_order"], set())
     assert len(dag_run["execution_order"]) == 2
+
+
+def test_normalize_for_container_skips_fusion_store_during_active_calibration(tmp_path):
+    from types import SimpleNamespace
+    from neurobrix.core.dtype import calibration as cal
+    from neurobrix.triton.core.optim.passes.normalize import normalize_for_container
+
+    graph = {
+        "tensors": {
+            "x": {"shape": [2, 16], "dtype": "float16"},
+            "r": {"shape": [2, 16], "dtype": "float16"},
+            "w": {"shape": [16], "dtype": "float16"},
+            "sum0": {"shape": [2, 16], "dtype": "float16"},
+            "norm0": {"shape": [2, 16], "dtype": "float16"},
+            "g": {"shape": [2, 8], "dtype": "float16"},
+            "u": {"shape": [2, 8], "dtype": "float16"},
+            "g_out": {"shape": [2, 8], "dtype": "float16"},
+            "out": {"shape": [2, 8], "dtype": "float16"},
+        },
+        "ops": {
+            "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"]},
+            "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum0", "w"], "output_tensor_ids": ["norm0"]},
+            "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"], "attributes": {"kwargs": {}}},
+            "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["g_out", "u"], "output_tensor_ids": ["out"]},
+        },
+        "execution_order": ["add0", "rms0", "gelu0", "mul0"],
+    }
+    container = SimpleNamespace(cache_path=tmp_path)
+
+    cal.begin_calibration()
+    try:
+        active = normalize_for_container(graph, "triton", "", container, "lm", compute_dtype="bfloat16")
+        assert active["execution_order"] == ["add0", "rms0", "gelu0", "mul0"]
+    finally:
+        cal.end_calibration()
+
+    inactive = normalize_for_container(graph, "triton", "", container, "lm", compute_dtype="bfloat16")
+    assert inactive["execution_order"] == ["custom.residual_rms_norm_fused::0", "custom.geglu_fused::0"]

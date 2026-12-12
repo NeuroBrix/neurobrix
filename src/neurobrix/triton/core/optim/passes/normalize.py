@@ -65,32 +65,31 @@ from typing import Any, Dict, Optional, Set
 from neurobrix.core.optim.passes.normalize import sequence_rewrites_graph, graph_copy  # this file's pure names: one object, shared state
 
 
-def _triton_pure_passes(fp32_op_uids=None):
-    """The triton branch's graph-pure rewrites, in the order `sequence.py` applies them.
-
-    Imported lazily: `normalize.py` is shared across branches (`pytorch/prism` plans for PyTorch
-    modes, `triton/prism` plans for Triton modes), and a module-level import of `neurobrix.triton`
-    here would pull the Triton branch onto the compiled path's import graph for no reason.
-    """
+def _triton_pure_passes(fp32_op_uids: Optional[Set[str]] = None, skip_fusion_store: bool = False):
     from neurobrix.triton.fusion_store import elide_norm_casts, fuse_geglu_ops, fuse_residual_rms_norm_ops
     from neurobrix.triton.sequence import TritonSequence as _TS
-    return [
-        # Phase -0.4 — the flash kernel handles causality itself, so the mask chain is dead.
+    passes = [
+        # Phase -0.4: the flash kernel handles causality itself, so the mask chain is dead.
         ("dead_causal_mask", _TS._eliminate_dead_causal_mask_ops, None),
-        # Phase -0.3 — silu + mul -> custom::swiglu_fused. THIS is the one that takes the
-        # boundaries in every case measured so far.
-        ("swiglu", lambda _s, t, o, e: _TS._fuse_swiglu_ops(_s, t, o, e, fp32_op_uids), "NBX_DISABLE_SWIGLU_FUSION"),
-        # Phase -0.2 — the rotate_half chain -> custom::rope_fused.
-        ("geglu", lambda _s, t, o, e: fuse_geglu_ops(t, o, e, fp32_op_uids), "NBX_DISABLE_GEGLU_FUSION"),
-        ("elide_norm_casts", lambda _s, t, o, e: elide_norm_casts(t, o, e, fp32_op_uids), "NBX_DISABLE_RESIDUAL_RMSNORM_FUSION"),
-        ("residual_rms_norm", lambda _s, t, o, e: fuse_residual_rms_norm_ops(t, o, e, fp32_op_uids), "NBX_DISABLE_RESIDUAL_RMSNORM_FUSION"),
-        ("rope", _TS._fuse_rope_ops, "NBX_DISABLE_ROPE_FUSION"),
     ]
+    if not skip_fusion_store:
+        passes.extend([
+            # Phase -0.3: silu + mul -> custom::swiglu_fused. THIS is the one that takes the
+            # boundaries in every case measured so far.
+            ("swiglu", lambda _s, t, o, e: _TS._fuse_swiglu_ops(_s, t, o, e, fp32_op_uids), "NBX_DISABLE_SWIGLU_FUSION"),
+            ("geglu", lambda _s, t, o, e: fuse_geglu_ops(t, o, e, fp32_op_uids), "NBX_DISABLE_GEGLU_FUSION"),
+            ("elide_norm_casts", lambda _s, t, o, e: elide_norm_casts(t, o, e, fp32_op_uids), "NBX_DISABLE_RESIDUAL_RMSNORM_FUSION"),
+            ("residual_rms_norm", lambda _s, t, o, e: fuse_residual_rms_norm_ops(t, o, e, fp32_op_uids), "NBX_DISABLE_RESIDUAL_RMSNORM_FUSION"),
+        ])
+    # Phase -0.2: the rotate_half chain -> custom::rope_fused.
+    passes.append(("rope", _TS._fuse_rope_ops, "NBX_DISABLE_ROPE_FUSION"))
+    return passes
 
 
 def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
                          declared_moe: Optional[bool] = None,
-                         fp32_op_uids: Optional[Set[str]] = None) -> Dict[str, Any]:
+                         fp32_op_uids: Optional[Set[str]] = None,
+                         skip_fusion_store: bool = False) -> Dict[str, Any]:
     """A COPY of `graph` rewritten the way `mode`'s sequence will rewrite it.
 
     Never mutates the caller's graph: the container's graph is read by other components and
@@ -147,7 +146,7 @@ def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
     if not isinstance(tensors, dict) or not isinstance(ops, dict) or not isinstance(order, list):
         return out                      # not a shape we can normalize; the caller plans as before
 
-    for name, fn, gate in _triton_pure_passes(fp32_op_uids=fp32_op_uids):
+    for name, fn, gate in _triton_pure_passes(fp32_op_uids=fp32_op_uids, skip_fusion_store=skip_fusion_store):
         if gate and os.environ.get(gate) == "1":
             continue                    # the run will not do it, so neither does the plan
         try:
@@ -179,4 +178,6 @@ def normalize_for_container(
         from neurobrix.triton.prism.runtime_widths import plan_time_contract
 
         fp32_uids = plan_time_contract(cache_path, component_name, graph, compute_dtype).fp32_op_uids
-    return normalize_for_branch(graph, mode, family, fp32_op_uids=fp32_uids)
+    from neurobrix.core.dtype import calibration as _cal
+    skip_fusion_store = _cal.active_census(component_name) is not None
+    return normalize_for_branch(graph, mode, family, fp32_op_uids=fp32_uids, skip_fusion_store=skip_fusion_store)
