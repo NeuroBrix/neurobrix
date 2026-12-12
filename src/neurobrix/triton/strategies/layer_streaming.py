@@ -204,7 +204,7 @@ class LayerStreamingStrategy(TritonStrategy):
         flow that fuses what the plan did not is refused rather than run on unfused pieces.
         """
         from neurobrix.core.optim.passes.normalize import graph_fingerprint
-        from neurobrix.triton.core.optim.passes.normalize import normalize_for_branch
+        from neurobrix.triton.core.optim.passes.normalize import normalize_for_branch, skip_fusion_store_for_component
         dag = getattr(base, "_dag", None)
         if not isinstance(dag, dict):
             raise RuntimeError(
@@ -212,7 +212,8 @@ class LayerStreamingStrategy(TritonStrategy):
         dag = normalize_for_branch(dag, base.mode, base.family,
                                    declared_moe=(getattr(self.context, "layer_moe", None) or {})
                                    .get(component_name),
-                                   fp32_op_uids=_resolve_layer_fp32_op_uids(base, component_name, dag))
+                                   fp32_op_uids=_resolve_layer_fp32_op_uids(base, component_name, dag),
+                                   skip_fusion_store=skip_fusion_store_for_component(component_name))
         planned = (getattr(self.context, "layer_graphs", None) or {}).get(component_name)
         here = graph_fingerprint(dag)
         if planned is None:

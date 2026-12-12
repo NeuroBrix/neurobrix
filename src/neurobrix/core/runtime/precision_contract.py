@@ -271,8 +271,13 @@ def resolve(cache_path: Optional[str], component_name: str,
         return False, frozenset(), frozenset()
     pinned_set = frozenset(pinned)
     narrow = narrowable_op_uids(dag) - pinned_set
-    unrecorded = sum(1 for uid, op in ((dag or {}).get("ops") or {}).items()
-                     if _cal.pinnable(op.get("op_type", "")) and uid not in record.max_abs)
+    tensors = (dag or {}).get("tensors") or {}
+    unrecorded = sum(
+        1 for uid, op in ((dag or {}).get("ops") or {}).items()
+        if _cal.pinnable(op.get("op_type", ""))
+        and uid not in record.max_abs
+        and _cal.has_floating_output(op.get("output_tensor_ids") or [], tensors)
+    )
     _log.debug(f"[DtypeEngine] {component_name}: precision contract from calibration "
                f"{record.graph_signature} ({record.passes} pass(es), reference "
                f"{record.reference}): {len(pinned_set)} op(s) islanded fp32 above "

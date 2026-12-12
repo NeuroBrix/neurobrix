@@ -384,3 +384,163 @@ def test_residual_rms_norm_preserves_explicit_zero_epsilon():
     assert fuse_residual_rms_norm_ops(tensors, ops, order) == 1
     fused = ops["custom.residual_rms_norm_fused::0"]
     assert fused["attributes"]["kwargs"]["epsilon"]["value"] == 0.0
+
+
+def test_triton_sequence_skips_fusion_store_during_active_calibration():
+    import copy
+    import inspect
+    from neurobrix.core.dtype import calibration as cal
+    from neurobrix.triton.fusion_store import apply_sequence_fusion_passes
+    from neurobrix.triton.sequence import TritonSequence
+
+    assert "apply_sequence_fusion_passes(" in inspect.getsource(TritonSequence.compile)
+
+    base_dag = {
+        "component_name": "model",
+        "ops": {
+            "op_add": {
+                "op_uid": "op_add",
+                "op_type": "aten::add",
+                "input_tensor_ids": ["x", "r"],
+                "output_tensor_ids": ["h"],
+            },
+            "op_norm": {
+                "op_uid": "op_norm",
+                "op_type": "custom::rms_norm",
+                "input_tensor_ids": ["h", "param::w"],
+                "output_tensor_ids": ["n"],
+                "attributes": {"kwargs": {"epsilon": {"type": "scalar", "value": 1e-6}}},
+            },
+            "op_silu": {
+                "op_uid": "op_silu",
+                "op_type": "aten::silu",
+                "input_tensor_ids": ["n"],
+                "output_tensor_ids": ["s"],
+            },
+            "op_mul": {
+                "op_uid": "op_mul",
+                "op_type": "aten::mul",
+                "input_tensor_ids": ["s", "n"],
+                "output_tensor_ids": ["y"],
+            },
+        },
+        "execution_order": ["op_add", "op_norm", "op_silu", "op_mul"],
+        "tensors": {
+            "x": {"shape": [2, 4], "dtype": "float16", "is_input": True},
+            "r": {"shape": [2, 4], "dtype": "float16", "is_input": True},
+            "param::w": {"shape": [4], "dtype": "float16", "is_weight": True},
+            "h": {"shape": [2, 4], "dtype": "float16"},
+            "n": {"shape": [2, 4], "dtype": "float16"},
+            "s": {"shape": [2, 4], "dtype": "float16"},
+            "y": {"shape": [2, 4], "dtype": "float16", "is_output": True},
+        },
+        "input_tensor_ids": ["x", "r"],
+        "output_tensor_ids": ["y"],
+    }
+
+    # Active calibration: swiglu + fusion store skipped so all 4 ops remain and can be observed.
+    dag_cal = copy.deepcopy(base_dag)
+    cal.begin_calibration()
+    try:
+        apply_sequence_fusion_passes(dag_cal, dag_cal["tensors"], dag_cal["ops"], dag_cal["execution_order"], set())
+        assert dag_cal["execution_order"] == ["op_add", "op_norm", "op_silu", "op_mul"]
+        census = cal.active_census("model")
+        for uid in dag_cal["execution_order"]:
+            census.observe_host(uid, 1.0, False)
+        observed = census.finalize()
+        assert set(observed.keys()) == {"op_add", "op_norm", "op_silu", "op_mul"}
+    finally:
+        cal.end_calibration()
+
+    # Outside calibration: both residual_rms_norm and swiglu fuse.
+    dag_run = copy.deepcopy(base_dag)
+    apply_sequence_fusion_passes(dag_run, dag_run["tensors"], dag_run["ops"], dag_run["execution_order"], set())
+    assert len(dag_run["execution_order"]) == 2
+
+
+def test_normalize_for_container_skips_fusion_store_during_active_calibration(tmp_path):
+    from types import SimpleNamespace
+    from neurobrix.core.dtype import calibration as cal
+    from neurobrix.triton.core.optim.passes.normalize import normalize_for_container
+
+    graph = {
+        "tensors": {
+            "x": {"shape": [2, 16], "dtype": "float16"},
+            "r": {"shape": [2, 16], "dtype": "float16"},
+            "w": {"shape": [16], "dtype": "float16"},
+            "sum0": {"shape": [2, 16], "dtype": "float16"},
+            "norm0": {"shape": [2, 16], "dtype": "float16"},
+            "g": {"shape": [2, 8], "dtype": "float16"},
+            "u": {"shape": [2, 8], "dtype": "float16"},
+            "g_out": {"shape": [2, 8], "dtype": "float16"},
+            "out": {"shape": [2, 8], "dtype": "float16"},
+        },
+        "ops": {
+            "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"]},
+            "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum0", "w"], "output_tensor_ids": ["norm0"]},
+            "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"], "attributes": {"kwargs": {}}},
+            "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["g_out", "u"], "output_tensor_ids": ["out"]},
+        },
+        "execution_order": ["add0", "rms0", "gelu0", "mul0"],
+    }
+    container = SimpleNamespace(cache_path=tmp_path)
+
+    cal.begin_calibration()
+    try:
+        active = normalize_for_container(graph, "triton", "", container, "lm", compute_dtype="bfloat16")
+        assert active["execution_order"] == ["add0", "rms0", "gelu0", "mul0"]
+    finally:
+        cal.end_calibration()
+
+    inactive = normalize_for_container(graph, "triton", "", container, "lm", compute_dtype="bfloat16")
+    assert inactive["execution_order"] == ["custom.residual_rms_norm_fused::0", "custom.geglu_fused::0"]
+
+
+def test_layer_streaming_normalize_matches_plan_normalize_under_active_calibration(tmp_path):
+    import copy
+    from types import SimpleNamespace
+    from neurobrix.core.dtype import calibration as cal
+    from neurobrix.core.optim.passes.normalize import graph_fingerprint
+    from neurobrix.triton.core.optim.passes.normalize import normalize_for_container
+    from neurobrix.triton.strategies.layer_streaming import LayerStreamingStrategy
+
+    graph = {
+        "tensors": {
+            "x": {"shape": [2, 16], "dtype": "float16"},
+            "r": {"shape": [2, 16], "dtype": "float16"},
+            "w": {"shape": [16], "dtype": "float16"},
+            "sum0": {"shape": [2, 16], "dtype": "float16"},
+            "norm0": {"shape": [2, 16], "dtype": "float16"},
+            "g": {"shape": [2, 8], "dtype": "float16"},
+            "u": {"shape": [2, 8], "dtype": "float16"},
+            "g_out": {"shape": [2, 8], "dtype": "float16"},
+            "out": {"shape": [2, 8], "dtype": "float16"},
+        },
+        "ops": {
+            "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"]},
+            "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum0", "w"], "output_tensor_ids": ["norm0"]},
+            "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"], "attributes": {"kwargs": {}}},
+            "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["g_out", "u"], "output_tensor_ids": ["out"]},
+        },
+        "execution_order": ["add0", "rms0", "gelu0", "mul0"],
+    }
+    container = SimpleNamespace(cache_path=tmp_path)
+
+    cal.begin_calibration()
+    try:
+        plan_dag = normalize_for_container(graph, "triton", "", container, "lm", compute_dtype="bfloat16")
+        me = SimpleNamespace(context=SimpleNamespace(
+            layer_moe={},
+            layer_graphs={"lm": graph_fingerprint(plan_dag)},
+        ))
+        base = SimpleNamespace(
+            _dag=copy.deepcopy(graph),
+            mode="triton",
+            family="",
+            _dtype_engine=SimpleNamespace(fp32_op_uids=set()),
+        )
+        cut_dag = LayerStreamingStrategy._graph_prism_cut(me, "lm", base)
+        assert cut_dag["execution_order"] == ["add0", "rms0", "gelu0", "mul0"]
+        assert graph_fingerprint(cut_dag) == graph_fingerprint(plan_dag)
+    finally:
+        cal.end_calibration()

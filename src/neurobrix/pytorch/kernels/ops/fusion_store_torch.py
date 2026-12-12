@@ -345,6 +345,10 @@ def _fuse_glu_and_residual_norm(
         execution_order[:] = [uid for uid in execution_order if uid not in drop_uids]
 
 
+def _empty_fusion_counts() -> Dict[str, int]:
+    return {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
+
+
 def apply_pytorch_fusion_store(
     tensors: Dict[str, Any],
     ops_metadata: Dict[str, Any],
@@ -355,7 +359,7 @@ def apply_pytorch_fusion_store(
     excluded_op_types: FrozenSet[str] = frozenset(),
 ) -> Dict[str, int]:
     """Rewrite redundant norm fp32 casts, SwiGLU, GeGLU, and residual+RMSNorm chains in place."""
-    counts = {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
+    counts = _empty_fusion_counts()
     if os.environ.get("NBX_DISABLE_FUSION") == "1" or not execution_order:
         return counts
     blocked_uids = fp32_op_uids | excluded_op_uids
@@ -386,6 +390,9 @@ def apply_sequence_fusion_store(
     op_interceptors: Dict[str, Any],
 ) -> Dict[str, int]:
     """Apply the PyTorch Kernel Fusion Store to a ``CompiledSequence`` during ``compile()``."""
+    from neurobrix.core.dtype import calibration as _cal
+    if _cal.active_census(dag.get("component_name")) is not None:
+        return _empty_fusion_counts()
     counts = apply_pytorch_fusion_store(
         tensors,
         ops_metadata,

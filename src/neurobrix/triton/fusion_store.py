@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Callable, Dict, List, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 _log = logging.getLogger(__name__)
 
@@ -516,3 +516,23 @@ def apply_fusion_store_passes(
             "[FusionStore] triton: swiglu=%d geglu=%d residual_rms_norm=%d elided_norm_casts=%d",
             swiglu_n, geglu_n, res_rms_n, elided_n,
         )
+
+
+def apply_sequence_fusion_passes(
+    dag: Dict[str, Any],
+    tensors: Dict[str, Any],
+    ops_by_uid: Dict[str, Any],
+    exec_order: List[str],
+    fp32_op_uids: Optional[Set[str]],
+) -> None:
+    """Run Triton sequence fusion passes (SwiGLU + fusion store) unless a calibration census is active.
+
+    NBX_DISABLE_SWIGLU_FUSION=1 is the diagnostic gate to isolate fused SwiGLU
+    from the unfused silu -> fp16-store -> mul chain.
+    """
+    from neurobrix.core.dtype import calibration as _cal
+    if _cal.active_census(dag.get("component_name")) is not None:
+        return
+    if os.environ.get("NBX_DISABLE_SWIGLU_FUSION") != "1":
+        fuse_swiglu_ops(tensors, ops_by_uid, exec_order, fp32_op_uids)
+    apply_fusion_store_passes(tensors, ops_by_uid, exec_order, fp32_op_uids)
