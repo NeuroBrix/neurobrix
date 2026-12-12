@@ -44,7 +44,7 @@ def rms_norm_fp32(x: torch.Tensor, weight: torch.Tensor, eps: float = 1e-6) -> t
     is a dtype-protection decision, owned by the engine. This consolidates three
     formerly byte-duplicated copies (the compiled reassembled ``custom::rms_norm``
     op, the sequential dispatcher, and the VibeVoice stage handler) into one
-    source — an R30 divergence-by-copy risk removed.
+    source: an R30 divergence-by-copy risk removed.
 
     Same-dtype inputs delegate to native ``torch.nn.functional.rms_norm``
     (restricted to contiguous tensors for ``fp32`` so non-contiguous ``fp32``
