@@ -113,15 +113,15 @@ class TritonLMSession:
         return eff
 
     def prefill(self, input_ids: Tensor, batch_size: int, start: int = 0, chunk: Optional[int] = None,
-                ids: Optional[List[int]] = None, chunked_prefill_tokens: int = 0) -> Tensor:
+                ids: Optional[List[int]] = None) -> Tensor:
         """Run prefill pass, switch to decode mode, return hidden states.
 
         `start` > 0: the cache already holds the request's first `start` positions (a serving session's, matched by
         ids — core/state/kv_session.py) and only the rest is prefilled. `chunk`: the plan's prefill chunk
-        (KVCachePlan.prefill_chunk). Either one (or `chunked_prefill_tokens` > 0 when prompt exceeds `eff_chunk`)
-        takes the chunked path (`_prefill_chunks`), even when `start == 0`."""
+        (KVCachePlan.prefill_chunk). Either one (or `self.chunked_prefill_tokens` > 0 when prompt exceeds
+        `eff_chunk`) takes the chunked path (`_prefill_chunks`), even when `start == 0`."""
         cache = getattr(self.kv_wrapper, "cache", None)
-        req_chunk = int(chunked_prefill_tokens or getattr(self, "chunked_prefill_tokens", 0) or 0)
+        req_chunk = int(getattr(self, "chunked_prefill_tokens", 0) or 0)
         eff_chunk = self._resolve_prefill_chunk(cache, chunk, req_chunk)
         # a one-pass prompt past a served card's pages (its host spill beyond them) takes the chunked path, cut to them
         past_the_card = getattr(cache, "host_spill", None) is not None and \
@@ -129,10 +129,13 @@ class TritonLMSession:
         chunk_needed = eff_chunk is not None and (int(input_ids.shape[1]) - int(start) > eff_chunk)
         if chunk_needed and req_chunk > 0:
             import logging as _logging
-            _logging.getLogger(__name__).info("[ChunkedPrefill] active: chunk_tokens=%d prompt_len=%d start=%d", eff_chunk, int(input_ids.shape[1]), int(start))
+            _logging.getLogger(__name__).info(
+                "[ChunkedPrefill] active: chunk_tokens=%d prompt_len=%d start=%d",
+                eff_chunk, int(input_ids.shape[1]), int(start),
+            )
         if start or chunk or past_the_card or chunk_needed:
-            if ids is None and hasattr(input_ids, "numpy"):
-                ids = input_ids.numpy().reshape(-1).tolist()
+            if ids is None:
+                raise ValueError("ZERO FALLBACK: chunked/offset prefill requires explicit token ids")
             return self._prefill_chunks(ids, batch_size, int(start), eff_chunk)
         if self.kv_wrapper is not None:
             self.kv_wrapper.reset()
@@ -244,8 +247,7 @@ class TritonLMSession:
         if hasattr(self.executor, "enable_hidden_states_capture"):
             self.executor.enable_hidden_states_capture()
         from nbxtensor.memory import chunk_rows
-        rt_chunk = getattr(getattr(self, "kv_serving_runtime", None), "prefill_planner", None)
-        rows_planned = int(chunk) if chunk else (int(rt_chunk.chunk_size) if rt_chunk is not None else total - start)
+        rows_planned = int(chunk) if chunk else total - start
         outputs, s, rows_run = None, start, 0
         # a card bounded to its pages (a served session's host spill past them, nbxtensor memory/paged_kv): every whole
         # page already written spills before a chunk, so a chunk at s writes at most the card's pages less the part of

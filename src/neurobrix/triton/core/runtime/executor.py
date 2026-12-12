@@ -425,7 +425,8 @@ class RuntimeExecutor:
             persistent_mode=self._persistent_mode,
             binned_request=self._binned_request,
             kv_session=kv_session,
-            kv_tier=self.kv_tier, constraint=constraint, kv_quant=getattr(self, "kv_quant", "none"), chunked_prefill_tokens=int(getattr(self, "chunked_prefill_tokens", 0) or 0),
+            kv_tier=self.kv_tier, constraint=constraint,
+            kv_quant=self.kv_quant, chunked_prefill_tokens=int(self.chunked_prefill_tokens or 0),
         )
 
         self._arm_random_streams(inputs, merged_defaults)
@@ -985,7 +986,8 @@ class RuntimeExecutor:
                             (getattr(self.plan, "layer_stream_resident", None) or {}).items()},
             layer_host_held=dict(getattr(self.plan, "layer_stream_host_held", None) or {}),
             cpu_ram_mb=int(getattr(self.plan, "cpu_ram_mb", 0) or 0), keep_host_tier=self.keep_host_tier,
-            disk_stream_tensors=dict(getattr(self.plan, "disk_stream_tensors", None) or {}), kv_quant=getattr(self, "kv_quant", "none"), chunked_prefill_tokens=int(getattr(self, "chunked_prefill_tokens", 0) or 0),
+            disk_stream_tensors=dict(getattr(self.plan, "disk_stream_tensors", None) or {}),
+            kv_quant=self.kv_quant, chunked_prefill_tokens=int(self.chunked_prefill_tokens or 0),
             mode=self.mode,
             residency_plan=getattr(self.plan, "residency_plan", None),
         )
