@@ -152,3 +152,50 @@ def test_apply_fusion_store_passes_honors_disable_gates(monkeypatch):
     apply_fusion_store_passes(tensors, ops, order)
     assert order == ["gelu0", "mul0"]
     assert fuse_swiglu_ops(tensors, ops, order) == 0
+
+def test_fuse_residual_rms_norm_elides_intervening_fp32_to_copy(caplog):
+    import logging
+
+    tensors = {
+        "x": {"shape": [2, 16], "dtype": "float16"},
+        "r": {"shape": [2, 16], "dtype": "float16"},
+        "w": {"shape": [16], "dtype": "float16"},
+        "sum0": {"shape": [2, 16], "dtype": "float16"},
+        "sum0_f32": {"shape": [2, 16], "dtype": "float32"},
+        "norm0": {"shape": [2, 16], "dtype": "float16"},
+    }
+    ops = {
+        "add0": {
+            "op_uid": "add0",
+            "op_type": "aten::add",
+            "input_tensor_ids": ["x", "r"],
+            "output_tensor_ids": ["sum0"],
+            "output_shapes": [[2, 16]],
+            "output_dtypes": ["float16"],
+        },
+        "cast0": {
+            "op_uid": "cast0",
+            "op_type": "aten::_to_copy",
+            "input_tensor_ids": ["sum0"],
+            "output_tensor_ids": ["sum0_f32"],
+            "attributes": {"kwargs": {"dtype": {"type": "scalar", "value": "torch.float32"}}},
+        },
+        "rms0": {
+            "op_uid": "rms0",
+            "op_type": "custom::rms_norm",
+            "input_tensor_ids": ["sum0_f32", "w"],
+            "output_tensor_ids": ["norm0"],
+            "output_shapes": [[2, 16]],
+            "output_dtypes": ["float16"],
+            "attributes": {
+                "args": [{"type": "tensor", "tensor_id": "sum0_f32"}, {"type": "tensor", "tensor_id": "w"}],
+                "kwargs": {"epsilon": {"type": "scalar", "value": 1e-5}},
+            },
+        },
+    }
+    order = ["add0", "cast0", "rms0"]
+    with caplog.at_level(logging.INFO):
+        apply_fusion_store_passes(tensors, ops, order)
+    assert order == ["custom.residual_rms_norm_fused::0"]
+    assert "cast0" not in ops and "rms0" not in ops and "add0" not in ops
+    assert "[FusionStore] triton: swiglu=0 geglu=0 residual_rms_norm=1 elided_norm_casts=1" in caplog.text

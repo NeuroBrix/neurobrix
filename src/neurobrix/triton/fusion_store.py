@@ -1,8 +1,11 @@
 """Triton Kernel Fusion Store backed by public `nbxtensor` fused kernels."""
 from __future__ import annotations
 
+import logging
 import os
 from typing import Any, Callable, Dict, List, Set, Tuple
+
+_log = logging.getLogger(__name__)
 
 
 def _build_io_index(
@@ -69,13 +72,56 @@ def _extract_kw(op_data: Dict[str, Any], name: str, default: Any) -> Any:
     return val
 
 
+def _is_pure_fp32_cast(op_data: Dict[str, Any]) -> bool:
+    if op_data.get("op_type") != "aten::_to_copy":
+        return False
+    in_tids = op_data.get("input_tensor_ids") or ()
+    out_tids = op_data.get("output_tensor_ids") or ()
+    if len(in_tids) != 1 or len(out_tids) != 1:
+        return False
+    kwargs = (op_data.get("attributes") or {}).get("kwargs") or {}
+    if set(kwargs) - {"dtype"}:
+        return False
+    dt = _extract_kw(op_data, "dtype", None)
+    return dt in ("torch.float32", "float32")
+
+
+def _add_alpha_is_one(op_data: Dict[str, Any]) -> bool:
+    alpha = (op_data.get("attributes") or {}).get("alpha")
+    if alpha is None:
+        alpha = _extract_kw(op_data, "alpha", None)
+    if isinstance(alpha, dict):
+        alpha = alpha.get("value")
+    if alpha is None:
+        return True
+    try:
+        return float(alpha) == 1.0
+    except (TypeError, ValueError):
+        return False
+
+
+def _has_intervening_mutation(
+    execution_order: List[str],
+    ops_metadata: Dict[str, Any],
+    pos: int,
+    c_pos: int,
+) -> bool:
+    for mid_pos in range(pos + 1, c_pos):
+        mid_op = ops_metadata.get(execution_order[mid_pos])
+        op_type = (mid_op or {}).get("op_type", "")
+        base = op_type.split("::", 1)[-1].split(".", 1)[0]
+        if base.endswith("_"):
+            return True
+    return False
+
+
 def _rewrite_execution_order(
     ops_metadata: Dict[str, Any],
     execution_order: List[str],
     to_drop: Set[str],
     replacements: Dict[str, Tuple[str, Dict[str, Any]]],
 ) -> int:
-    if not replacements:
+    if not replacements and not to_drop:
         return 0
     new_order: List[str] = []
     for uid in execution_order:
@@ -89,6 +135,58 @@ def _rewrite_execution_order(
         ops_metadata.pop(uid, None)
     execution_order[:] = new_order
     return len(replacements)
+
+
+def _try_elide_one_norm_cast(
+    pos: int,
+    uid: str,
+    ops_metadata: Dict[str, Any],
+    execution_order: List[str],
+    consumers: Dict[str, List[str]],
+    order_pos: Dict[str, int],
+) -> bool:
+    op_data = ops_metadata.get(uid)
+    if op_data is None or not _is_pure_fp32_cast(op_data):
+        return False
+    src_tid = op_data["input_tensor_ids"][0]
+    out_tid = op_data["output_tensor_ids"][0]
+    cs = consumers.get(out_tid, [])
+    if len(cs) != 1:
+        return False
+    c_uid = cs[0]
+    c_pos = order_pos.get(c_uid)
+    c_op = ops_metadata.get(c_uid)
+    if c_pos is None or c_pos <= pos or c_op is None:
+        return False
+    if c_op.get("op_type") != "custom::rms_norm":
+        return False
+    if _has_intervening_mutation(execution_order, ops_metadata, pos, c_pos):
+        return False
+    c_in = c_op.get("input_tensor_ids") or []
+    if len(c_in) != 2 or c_in[0] != out_tid:
+        return False
+    c_op["input_tensor_ids"] = [src_tid, c_in[1]]
+    c_attrs = c_op.get("attributes")
+    if isinstance(c_attrs, dict) and isinstance(c_attrs.get("args"), list) and c_attrs["args"]:
+        arg0 = c_attrs["args"][0]
+        if isinstance(arg0, dict) and arg0.get("tensor_id") == out_tid:
+            arg0["tensor_id"] = src_tid
+    return True
+
+
+def elide_norm_casts(
+    _tensors: Dict[str, Any],
+    ops_metadata: Dict[str, Any],
+    execution_order: List[str],
+) -> int:
+    """Elide single-consumer fp32 `aten::_to_copy` casts feeding `custom::rms_norm`."""
+    _, consumers, order_pos = _build_io_index(ops_metadata, execution_order)
+    to_drop: Set[str] = set()
+    for pos, uid in enumerate(list(execution_order)):
+        if _try_elide_one_norm_cast(pos, uid, ops_metadata, execution_order, consumers, order_pos):
+            to_drop.add(uid)
+    _rewrite_execution_order(ops_metadata, execution_order, to_drop, {})
+    return len(to_drop)
 
 
 def _match_glu_pair(
@@ -178,8 +276,7 @@ def fuse_swiglu_ops(
             new_uid, "custom::swiglu_fused", gate_tid, up_tid, out_tid,
             ops_metadata[silu_uid], mul_op, tensors,
         )
-        to_drop.add(silu_uid)
-        to_drop.add(mul_uid)
+        to_drop.update((silu_uid, mul_uid))
         replacements[mul_uid] = (new_uid, fused_op)
     return _rewrite_execution_order(ops_metadata, execution_order, to_drop, replacements)
 
@@ -216,8 +313,7 @@ def fuse_geglu_ops(
             gelu_op, mul_op, tensors,
             kwargs={"approximate": {"type": "scalar", "value": approx}},
         )
-        to_drop.add(gelu_uid)
-        to_drop.add(mul_uid)
+        to_drop.update((gelu_uid, mul_uid))
         replacements[mul_uid] = (new_uid, fused_op)
     return _rewrite_execution_order(ops_metadata, execution_order, to_drop, replacements)
 
@@ -226,6 +322,7 @@ def _find_downstream_rms_norm(
     sum_tid: str,
     add_pos: int,
     ops_metadata: Dict[str, Any],
+    execution_order: List[str],
     consumers: Dict[str, List[str]],
     order_pos: Dict[str, int],
     fp32_op_uids: Set[str],
@@ -233,13 +330,16 @@ def _find_downstream_rms_norm(
 ) -> str | None:
     for cid in consumers.get(sum_tid, []):
         c_pos = order_pos.get(cid)
-        if c_pos is None or c_pos < add_pos:
+        if c_pos is None or c_pos <= add_pos:
             continue
         cop = ops_metadata.get(cid)
-        if cop is not None and cop.get("op_type") == "custom::rms_norm":
-            if cid in used_ops or cid in fp32_op_uids:
-                return None
-            return cid
+        if cop is None or cop.get("op_type") != "custom::rms_norm":
+            continue
+        if cid in used_ops or cid in fp32_op_uids:
+            return None
+        if _has_intervening_mutation(execution_order, ops_metadata, add_pos, c_pos):
+            return None
+        return cid
     return None
 
 
@@ -287,6 +387,7 @@ def _build_residual_rms_op(
 def _match_residual_rms_pair(
     add_uid: str,
     ops_metadata: Dict[str, Any],
+    execution_order: List[str],
     tensors: Dict[str, Any],
     producer: Dict[str, str],
     consumers: Dict[str, List[str]],
@@ -296,6 +397,8 @@ def _match_residual_rms_pair(
 ) -> Tuple[str, Dict[str, Any]] | None:
     add_op = ops_metadata.get(add_uid)
     if add_op is None or add_op.get("op_type") != "aten::add" or add_uid in used_ops:
+        return None
+    if not _add_alpha_is_one(add_op):
         return None
     add_ins, add_outs = add_op.get("input_tensor_ids", []), add_op.get("output_tensor_ids", [])
     if len(add_ins) != 2 or len(add_outs) != 1:
@@ -309,7 +412,7 @@ def _match_residual_rms_pair(
         return None
     add_pos = order_pos[add_uid]
     rms_uid = _find_downstream_rms_norm(
-        sum_tid, add_pos, ops_metadata, consumers, order_pos, fp32_op_uids, used_ops
+        sum_tid, add_pos, ops_metadata, execution_order, consumers, order_pos, fp32_op_uids, used_ops
     )
     if rms_uid is None:
         return None
@@ -341,7 +444,7 @@ def fuse_residual_rms_norm_ops(
     fuse_idx = 0
     for add_uid in list(execution_order):
         matched = _match_residual_rms_pair(
-            add_uid, ops_metadata, tensors, producer, consumers, order_pos, fp32_set, used_ops
+            add_uid, ops_metadata, execution_order, tensors, producer, consumers, order_pos, fp32_set, used_ops
         )
         if matched is None:
             continue
@@ -361,8 +464,18 @@ def apply_fusion_store_passes(
     execution_order: List[str],
     fp32_op_uids: Set[str] | None = None,
 ) -> None:
-    """Apply enabled Triton Kernel Fusion Store graph passes."""
+    """Apply enabled Triton Kernel Fusion Store graph passes and log counts."""
+    geglu_n = 0
+    elided_n = 0
+    res_rms_n = 0
     if os.environ.get("NBX_DISABLE_GEGLU_FUSION") != "1":
-        fuse_geglu_ops(tensors, ops_metadata, execution_order)
+        geglu_n = fuse_geglu_ops(tensors, ops_metadata, execution_order)
     if os.environ.get("NBX_DISABLE_RESIDUAL_RMSNORM_FUSION") != "1":
-        fuse_residual_rms_norm_ops(tensors, ops_metadata, execution_order, fp32_op_uids)
+        elided_n = elide_norm_casts(tensors, ops_metadata, execution_order)
+        res_rms_n = fuse_residual_rms_norm_ops(tensors, ops_metadata, execution_order, fp32_op_uids)
+    swiglu_n = sum(1 for uid in execution_order if uid.startswith("custom.swiglu_fused::"))
+    if swiglu_n or geglu_n or res_rms_n or elided_n:
+        _log.info(
+            "[FusionStore] triton: swiglu=%d geglu=%d residual_rms_norm=%d elided_norm_casts=%d",
+            swiglu_n, geglu_n, res_rms_n, elided_n,
+        )

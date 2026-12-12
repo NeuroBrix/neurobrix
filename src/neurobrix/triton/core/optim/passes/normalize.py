@@ -72,7 +72,7 @@ def _triton_pure_passes():
     modes, `triton/prism` plans for Triton modes), and a module-level import of `neurobrix.triton`
     here would pull the Triton branch onto the compiled path's import graph for no reason.
     """
-    from neurobrix.triton.fusion_store import fuse_geglu_ops, fuse_residual_rms_norm_ops
+    from neurobrix.triton.fusion_store import elide_norm_casts, fuse_geglu_ops, fuse_residual_rms_norm_ops
     from neurobrix.triton.sequence import TritonSequence as _TS
     return [
         # Phase -0.4 — the flash kernel handles causality itself, so the mask chain is dead.
@@ -82,6 +82,7 @@ def _triton_pure_passes():
         ("swiglu", _TS._fuse_swiglu_ops, "NBX_DISABLE_SWIGLU_FUSION"),
         # Phase -0.2 — the rotate_half chain -> custom::rope_fused.
         ("geglu", lambda _s, t, o, e: fuse_geglu_ops(t, o, e), "NBX_DISABLE_GEGLU_FUSION"),
+        ("elide_norm_casts", lambda _s, t, o, e: elide_norm_casts(t, o, e), "NBX_DISABLE_RESIDUAL_RMSNORM_FUSION"),
         ("residual_rms_norm", lambda _s, t, o, e: fuse_residual_rms_norm_ops(t, o, e), "NBX_DISABLE_RESIDUAL_RMSNORM_FUSION"),
         ("rope", _TS._fuse_rope_ops, "NBX_DISABLE_ROPE_FUSION"),
     ]
