@@ -386,6 +386,20 @@ class ServingDaemon:
                *(["--accept-slow"] if getattr(self, "_accept_slow", False) else []),
                *(["--ssd-stream-budget-mb", str(self._ssd_stream_budget_mb)]
                  if getattr(self, "_ssd_stream_budget_mb", 0) > 0 else []),
+               *(["--kv-quant", str(self._kv_runtime_kw["kv_quant"])]
+                 if "kv_quant" in getattr(self, "_kv_runtime_kw", {}) else []),
+               *(["--hicache-l2-mb", str(self._kv_runtime_kw["hicache_l2_mb"])]
+                 if "hicache_l2_mb" in getattr(self, "_kv_runtime_kw", {}) else []),
+               *(["--hicache-l3-dir", str(self._kv_runtime_kw["hicache_l3_dir"])]
+                 if "hicache_l3_dir" in getattr(self, "_kv_runtime_kw", {}) else []),
+               *(["--chunked-prefill-tokens", str(self._kv_runtime_kw["chunked_prefill_tokens"])]
+                 if "chunked_prefill_tokens" in getattr(self, "_kv_runtime_kw", {}) else []),
+               *(["--speculative", str(self._kv_runtime_kw["speculative"])]
+                 if "speculative" in getattr(self, "_kv_runtime_kw", {}) else []),
+               *(["--quantize-weights", str(self._kv_runtime_kw["quantize_weights"])]
+                 if "quantize_weights" in getattr(self, "_kv_runtime_kw", {}) else []),
+               *(["--drop-original-weights"]
+                 if getattr(self, "_kv_runtime_kw", {}).get("drop_original_weights") else []),
                "--foreground"]
         if self._http is not None:
             cmd.append("--http")

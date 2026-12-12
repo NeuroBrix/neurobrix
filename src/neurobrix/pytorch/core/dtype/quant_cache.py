@@ -49,7 +49,10 @@ def _atomic_write_bytes(target: Path, data: bytes) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.parent / f".{target.name}.{uuid.uuid4().hex[:8]}.tmp"
     try:
-        tmp.write_bytes(data)
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp, target)
     finally:
         if tmp.exists():
@@ -62,7 +65,10 @@ def _atomic_torch_save(target: Path, obj: dict) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.parent / f".{target.name}.{uuid.uuid4().hex[:8]}.tmp"
     try:
-        torch.save(obj, tmp)
+        with open(tmp, "wb") as fh:
+            torch.save(obj, fh)
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp, target)
     finally:
         if tmp.exists():
@@ -192,41 +198,46 @@ def _declared_component_tensors(nbx_path: str, component: str) -> Optional[Set[s
     return None
 
 
-def _try_load_complete_quant_cache(
-    cdir: Path,
-    fingerprint: str,
-    mode: str,
-    *,
-    device: Union[str, torch.device],
-    shard_map: Optional[dict],
-    only_keys: Optional[Set[str]],
-) -> Optional[Dict[str, Union[torch.Tensor, QuantizedWeight]]]:
-    """Load 100% from persistent NBXQ1 + `nonquant.pt` if the component cache is complete."""
+def _resolve_complete_cache_paths(
+    cdir: Path, fingerprint: str, mode: str, nbx_path: str, component: str, only_keys: Optional[Set[str]],
+):
+    """Verify component_index coverage and payload file presence; return `(want_n, nonquant_path, cpaths)` or None."""
     idx_path = cdir / "component_index.json"
     if not idx_path.is_file():
         return None
     idx = json.loads(idx_path.read_text(encoding="utf-8"))
     if idx.get("mode") != mode:
         return None
-
-    q_keys = list(idx.get("quantized_keys") or [])
-    n_keys = list(idx.get("native_keys") or [])
+    q_keys, n_keys = list(idx.get("quantized_keys") or []), list(idx.get("native_keys") or [])
     all_keys = set(q_keys) | set(n_keys)
-    if only_keys is not None and not only_keys.issubset(all_keys):
-        return None
-
+    if only_keys is not None:
+        if not only_keys.issubset(all_keys):
+            return None
+    else:
+        declared = _declared_component_tensors(nbx_path, component)
+        if declared is not None and not declared.issubset(all_keys):
+            return None
     want_q = [k for k in q_keys if only_keys is None or k in only_keys]
     want_n = [k for k in n_keys if only_keys is None or k in only_keys]
     nonquant_path = cdir / "nonquant.pt"
     if want_n and not nonquant_path.is_file():
         return None
+    cpaths = {k: cache_key_path(cdir, fingerprint, k, mode) for k in want_q}
+    if any(not cp.is_file() for cp in cpaths.values()):
+        return None
+    return want_n, nonquant_path, cpaths
 
-    cpaths = {}
-    for k in want_q:
-        cp = cache_key_path(cdir, fingerprint, k, mode)
-        if not cp.is_file():
-            return None
-        cpaths[k] = cp
+
+def _try_load_complete_quant_cache(
+    cdir: Path, fingerprint: str, mode: str, *, nbx_path: str, component: str,
+    device: Union[str, torch.device], shard_map: Optional[dict], only_keys: Optional[Set[str]],
+) -> Optional[Dict[str, Union[torch.Tensor, QuantizedWeight]]]:
+    """Load 100% from persistent NBXQ1 + `nonquant.pt` if the component cache is complete."""
+    resolved = _resolve_complete_cache_paths(cdir, fingerprint, mode, nbx_path, component, only_keys)
+    if resolved is None:
+        return None
+    want_n, nonquant_path, cpaths = resolved
+    want_q = list(cpaths.keys())
 
     t0 = time.perf_counter()
     out: Dict[str, Union[torch.Tensor, QuantizedWeight]] = {}
@@ -277,8 +288,6 @@ def _unlink_shards_under_lock(
         return
     try:
         with exclusive_component_lock_nonblocking(nbx_path, component):
-            for shard in shards:
-                shard.unlink()
             marker = {
                 "component": component,
                 "fingerprint": fingerprint,
@@ -289,6 +298,8 @@ def _unlink_shards_under_lock(
             _atomic_write_bytes(dropped_marker_path(nbx_path, component), json.dumps(marker, indent=2).encode("utf-8"))
             idx_payload["shards_dropped"] = True
             _atomic_write_bytes(idx_path, json.dumps(idx_payload, indent=2).encode("utf-8"))
+            for shard in shards:
+                shard.unlink()
             _log.info(f"[RuntimeQuant] dropped {len(shards)} extracted shard(s) for component={component!r}")
     except BlockingIOError:
         _log.warning(
@@ -446,16 +457,21 @@ def load_native_or_quantized(executor, read_fn, held_weights_fn, nbx_path: str, 
     if drop_orig and qmode == "none":
         raise ValueError("ZERO FALLBACK: --drop-original-weights requires --quantize-weights (e.g. int8)")
     if qmode == "none":
-        refuse_if_shards_dropped(nbx_path, component, requested_mode="none", requested_dtype=str(torch_dtype))
-        return held_weights_fn(executor.host_held, lambda: read_fn("cpu"), executor.device) if (executor.host_held is not None and only is None) else read_fn(executor.device)
+        with shared_component_lock(nbx_path, component):
+            refuse_if_shards_dropped(nbx_path, component, requested_mode="none", requested_dtype=str(torch_dtype))
+            return held_weights_fn(executor.host_held, lambda: read_fn("cpu"), executor.device) if (executor.host_held is not None and only is None) else read_fn(executor.device)
     if executor.host_held is not None:
         raise RuntimeError("ZERO FALLBACK: --quantize-weights is not supported with host_held pieces")
     fp = container_quant_fingerprint(nbx_path, component, torch_dtype)
     cdir = quant_cache_dir(fp)
     cached_full = _try_load_complete_quant_cache(
-        cdir, fp, qmode, device=executor.device, shard_map=shard_map, only_keys=only_keys,
+        cdir, fp, qmode, nbx_path=nbx_path, component=component, device=executor.device, shard_map=shard_map, only_keys=only_keys,
     )
     if cached_full is not None:
+        if drop_orig:
+            idx_path = cdir / "component_index.json"
+            idx_payload = json.loads(idx_path.read_text(encoding="utf-8"))
+            _unlink_shards_under_lock(idx_path, idx_payload, fp, qmode, nbx_path, component, str(torch_dtype))
         return cached_full
 
     refuse_if_shards_dropped(nbx_path, component, requested_mode=qmode, requested_dtype=str(torch_dtype))

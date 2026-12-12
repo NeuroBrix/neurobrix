@@ -54,7 +54,13 @@ def _has_valid_dropped_quant_cache(cache_path: Path, component: str) -> bool:
         idx = json.loads(idx_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    return bool(idx.get("shards_dropped") and idx.get("mode") == info.get("mode"))
+    if not (idx.get("shards_dropped") and idx.get("mode") == info.get("mode")):
+        return False
+    cdir = idx_path.parent
+    if idx.get("native_keys") and not (cdir / "nonquant.pt").is_file():
+        return False
+    q_keys = idx.get("quantized_keys") or []
+    return len(list(cdir.glob("*.nbxq1"))) >= len(q_keys)
 
 
 def missing_files(cache_path: Path, manifest: Dict[str, Any]) -> List[str]:

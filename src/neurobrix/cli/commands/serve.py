@@ -307,6 +307,19 @@ def _build_daemon_kwargs(max_context, ssd_stream_budget_mb: int, kv_kwargs=None)
     return kw
 
 
+def _can_reuse_daemon(st: dict, model_name: str, mode, hardware_id, max_context, kv_kwargs: dict) -> bool:
+    """True when the running daemon matches model, mode, hardware, context, and accel flags."""
+    return (
+        st.get("model") == model_name
+        and (mode is None or st.get("mode") == mode)
+        and (hardware_id is None or st.get("hardware") == hardware_id)
+        and (max_context is None or st.get("max_context") == max_context)
+        and not (kv_kwargs.get("drop_original_weights") and not st.get("drop_original_weights", False))
+        and kv_kwargs.get("quantize_weights") in (None, st.get("quantize_weights", "none"))
+        and kv_kwargs.get("speculative") in (None, st.get("speculative", "none"))
+    )
+
+
 def ensure_serving(
     model_name: str,
     *,
@@ -340,10 +353,7 @@ def ensure_serving(
     if daemon_running:
         st = _query_running_daemon()
         current_model = st.get("model")
-        if (current_model == model_name
-                and (mode is None or st.get("mode") == mode)
-                and (hardware_id is None or st.get("hardware") == hardware_id)
-                and (max_context is None or st.get("max_context") == max_context)):
+        if _can_reuse_daemon(st, model_name, mode, hardware_id, max_context, kv_kwargs):
             return "reused"
 
     if mode is None:

@@ -1,6 +1,8 @@
 """CPU unit tests for validate_weight_quant_option, NBXQ1 persistent cache, and int8 linear ops."""
 from __future__ import annotations
 
+import sys
+
 from types import SimpleNamespace
 import pytest
 import torch
@@ -232,6 +234,7 @@ def test_drop_original_weights_real_layout_and_100pct_nbxq1_reload(tmp_path, mon
     assert any("cache_hits=1" in r.message and "quant_time_s=0.000" in r.message for r in caplog.records)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX fcntl.flock required")
 def test_drop_original_weights_skips_when_component_locked(tmp_path, monkeypatch, caplog):
     """Concurrent reader holding shared flock on .weights.lock must prevent shard unlink."""
     import fcntl
@@ -446,6 +449,7 @@ def test_completeness_allows_dropped_shards_with_valid_nbxq1_cache(tmp_path, mon
         refuse_incomplete(container, manifest)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX fcntl.flock required")
 def test_readers_hold_shared_component_lock_blocking_drop(tmp_path, monkeypatch):
     """Active WeightLoader.load_component and Triton load_component_weights hold shared lock blocking drop."""
     from neurobrix.core.state.quant_cache_layout import exclusive_component_lock_nonblocking
@@ -470,3 +474,34 @@ def test_readers_hold_shared_component_lock_blocking_drop(tmp_path, monkeypatch)
     monkeypatch.setattr(twl, "read_weights_index", lambda *a, **kw: (_probe_locked("triton") or None))
     twl.load_component_weights(str(container), "model", 0)
     assert observed.get("triton") is True
+
+
+def test_serving_foreground_command_and_sequential_refusal():
+    """ServingDaemon._foreground_command forwards quantize/drop flags; sequential serving refuses drop."""
+    from types import SimpleNamespace
+    from neurobrix.serving.engine import InferenceEngine
+    from neurobrix.serving.server import ServingDaemon
+
+    d = object.__new__(ServingDaemon)
+    d._engine = SimpleNamespace(hardware_id=None, mode="compiled", max_context=None)
+    d._idle_timeout = 300
+    d._keep_alive = None
+    d._accept_slow = False
+    d._ssd_stream_budget_mb = 0
+    d._http = None
+    d._kv_runtime_kw = {"quantize_weights": "int8", "drop_original_weights": True}
+    d.served_name = lambda: "TinyLlama/TinyLlama-1.1B-Chat-v1.0"
+    cmd = d._foreground_command()
+    assert "--quantize-weights" in cmd and "int8" in cmd
+    assert "--drop-original-weights" in cmd
+
+    eng = object.__new__(InferenceEngine)
+    eng.mode = "sequential"
+    eng._pkg = None
+    eng._plan = None
+    eng._kv_opts = {"kv_quant": "none", "chunked_prefill_tokens": 0}
+    eng._speculative = "none"
+    eng._quantize_weights = "int8"
+    eng._drop_original_weights = True
+    with pytest.raises(ValueError, match="not supported in mode .sequential."):
+        eng._build_serving_executor(lambda *a, **k: SimpleNamespace(speculative="none", quantize_weights="none"))
