@@ -168,9 +168,15 @@ class InferenceEngine:
         executor = RuntimeExecutor(self._pkg, self._plan, mode=self.mode, keep_host_tier=True)
         executor.kv_quant = self._kv_opts["kv_quant"]
         executor.chunked_prefill_tokens = self._kv_opts["chunked_prefill_tokens"]
-        executor.speculative = self._speculative
-        executor.quantize_weights = self._quantize_weights
-        executor.drop_original_weights = self._drop_original_weights
+        if self._speculative != "none" or self._quantize_weights != "none" or self._drop_original_weights:
+            if not hasattr(executor, "speculative"):
+                raise ValueError(
+                    f"ZERO FALLBACK: --speculative / --quantize-weights / --drop-original-weights "
+                    f"are not supported in mode {self.mode!r}"
+                )
+            executor.speculative = self._speculative
+            executor.quantize_weights = self._quantize_weights
+            executor.drop_original_weights = self._drop_original_weights
         return executor
 
     def _plan_and_gate_slow(self, hw_profile, input_config):

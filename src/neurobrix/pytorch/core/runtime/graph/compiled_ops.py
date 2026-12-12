@@ -198,7 +198,7 @@ class CompiledOpResolver:
     def __init__(self, device: torch.device, dtype: torch.dtype, graph_dtype: Optional[torch.dtype] = None,
                  amp_enabled: bool = True, use_triton: bool = False,
                  activations_fp16_safe: bool = False, fp32_op_uids=None,
-                 narrow_op_uids=None, hardware=None, attention_budget=None):
+                 narrow_op_uids=None, hardware=None, attention_budget=None, use_quantized_weights: bool = False):
         self.device = device
         # Prism's attention scores budget (pytorch/prism/attention_scratch.py): the figure a device writing full scores
         # cuts its attention at; None where the plan states none.
@@ -206,6 +206,7 @@ class CompiledOpResolver:
         self.dtype = dtype
         self.use_triton = False  # triton mode now uses triton/ package directly
         self._op_cache: Dict[str, Callable] = {}
+        self.use_quantized_weights = bool(use_quantized_weights)
 
         # DtypeEngine: single entry point for all dtype decisions
         from neurobrix.pytorch.core.dtype.engine import DtypeEngine
@@ -1080,7 +1081,7 @@ class CompiledOpResolver:
         if op_name in self._op_cache:
             return self._op_cache[op_name]
 
-        if op_name in ("mm", "addmm", "matmul", "linear"):
+        if self.use_quantized_weights and op_name in ("mm", "addmm", "matmul", "linear"):
             from neurobrix.pytorch.core.dtype.runtime_quant import resolve_quantized_linear_op
             return resolve_quantized_linear_op(op_name)
         # Priority 1: torch.ops.aten

@@ -782,16 +782,17 @@ class AutoregressiveHandler(FlowHandler):
         self._active_session: Optional[GraphLMSession] = None
 
     def _can_speculate_ngram(self, session, strategy, generator, batch_size: int) -> bool:
-        return (
-            getattr(self.ctx, "speculative", "none") == "ngram"
-            and batch_size == 1
-            and float(getattr(generator, "temperature", 1.0)) == 0.0
-            and getattr(generator, "constraint", None) is None
-            and session.kv_wrapper is not None
-            and getattr(session.kv_wrapper, "cache", None) is not None
-            and session.recurrent_state is None
-            and isinstance(strategy, TextStrategy)
-        )
+        if getattr(self.ctx, "speculative", "none") != "ngram":
+            return False
+        if batch_size != 1 or float(getattr(generator, "temperature", 1.0)) != 0.0:
+            raise RuntimeError("ZERO FALLBACK: --speculative ngram requires batch_size == 1 and temperature == 0.0")
+        if getattr(generator, "constraint", None) is not None:
+            raise RuntimeError("ZERO FALLBACK: --speculative ngram is not supported with grammar constraints")
+        if session.kv_wrapper is None or getattr(session.kv_wrapper, "cache", None) is None:
+            raise RuntimeError("ZERO FALLBACK: --speculative ngram requires a paged KV cache")
+        if session.recurrent_state is not None or not isinstance(strategy, TextStrategy):
+            raise RuntimeError("ZERO FALLBACK: --speculative ngram requires a non-recurrent TextStrategy")
+        return True
 
     def _speculate_verify_step(self, session, strategy, generator, next_token: torch.Tensor,
                                draft: List[int], step_idx: int, device) -> tuple:

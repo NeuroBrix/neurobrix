@@ -173,6 +173,7 @@ def compile_execution_sequence(self) -> None:
         hardware=self._dtype_engine.hardware,
         attention_budget=self._attention_scores_budget_bytes,
     )
+    self._compiled_seq.op_resolver.use_quantized_weights = (getattr(self, "quantize_weights", "none") != "none")
 
     # Register any op interceptors BEFORE compilation (Phase 2.2: KV cache support)
     for op_type, interceptor in self._op_interceptors.items():

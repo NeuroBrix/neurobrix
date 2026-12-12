@@ -13,7 +13,6 @@ from neurobrix.pytorch.core.dtype.quant_cache import (
     save_quantized_tensor,
 )
 from neurobrix.pytorch.core.dtype.runtime_quant import (
-    measure_quant_loss,
     quantize_tensor,
     quantized_addmm,
     quantized_linear,
@@ -43,7 +42,7 @@ def test_runtime_quant_accuracy_and_nbxq1_roundtrip(tmp_path, mode, hadamard):
     x = torch.randn(4, 64, dtype=torch.float16)
     y_ref = F.linear(x, w)
     y_q = quantized_linear(x, loaded)
-    assert measure_quant_loss(y_ref, y_q)["cosine_similarity"] > 0.98
+    assert float(F.cosine_similarity(y_ref.float().reshape(-1), y_q.float().reshape(-1), dim=0).item()) > 0.98
 
     qw_t = loaded.with_pretransposed(True)
     assert torch.allclose(quantized_mm(x, qw_t), y_q, atol=1e-2, rtol=1e-2)
@@ -66,23 +65,32 @@ def test_persistent_nbxq1_cache_hits_under_neurobrix_home(tmp_path, monkeypatch,
     assert "cache_hits=1" in caplog.text
 
 
-def test_runtime_executor_propagates_quantize_weights():
+def test_nbxq1_cache_refuses_shape_mismatch_and_host_held(tmp_path, monkeypatch):
     from types import SimpleNamespace
-    from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
+    from neurobrix.pytorch.core.dtype.quant_cache import container_quant_fingerprint, load_native_or_quantized
 
-    ex = RuntimeExecutor.__new__(RuntimeExecutor)
-    ex.quantize_weights = "int4_hadamard"
-    ex.kv_quant = "none"
-    ex.chunked_prefill_tokens = 0
-    ex.keep_host_tier = False
-    ex.mode = "compiled"
-    ex._strategy_name = "single_gpu"
-    ex.executors = {"lm": SimpleNamespace()}
-    ex.variable_resolver = None
-    ex.pkg = SimpleNamespace(topology=None)
-    ex.plan = SimpleNamespace(get_allocation=lambda _c: ("cuda:0", {}, "float16", "single_gpu"))
-    ex._init_strategy()
-    assert ex.executors["lm"].quantize_weights == "int4_hadamard"
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    loaded_a = {"param::w": torch.randn(16, 64, dtype=torch.float16)}
+    quantize_loaded_linear_weights(loaded_a, {"param::w"}, "int8", device="cpu", fingerprint="fp_mismatch")
+
+    loaded_b = {"param::w": torch.randn(32, 64, dtype=torch.float16)}
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        quantize_loaded_linear_weights(loaded_b, {"param::w"}, "int8", device="cpu", fingerprint="fp_mismatch")
+
+    m1 = tmp_path / "m1"
+    (m1 / "components" / "model").mkdir(parents=True)
+    (m1 / "components" / "model" / "weights_index.json").write_text("{\"v\": 1}")
+    fp1 = container_quant_fingerprint(str(m1), "model", torch.float16)
+    (m1 / "components" / "model" / "weights_index.json").write_text("{\"v\": 2}")
+    fp2 = container_quant_fingerprint(str(m1), "model", torch.float16)
+    assert fp1 != fp2
+
+    ex = SimpleNamespace(quantize_weights="int8", drop_original_weights=False, host_held=object(), _dag={}, device="cpu")
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        load_native_or_quantized(
+            ex, lambda _d: {}, lambda *_a: {}, str(m1), "model",
+            None, None, weight_loader_cls=lambda _p: None, torch_dtype=torch.float16, only_keys=None,
+        )
 
 
 def test_eligible_linear_weight_ids_matches_loader_space():
@@ -125,7 +133,7 @@ def test_dag_ops_and_nonempty_shard_map_quantize(tmp_path, monkeypatch, caplog):
             assert dev == "cpu"
             return {"w_lin": torch.randn(16, 64, dtype=torch.float16)}
 
-    ex = SimpleNamespace(quantize_weights="int8", host_held=None, _dag=dag, device="cpu")
+    ex = SimpleNamespace(quantize_weights="int8", drop_original_weights=False, host_held=None, _dag=dag, device="cpu")
     with caplog.at_level("INFO"):
         res = load_native_or_quantized(
             ex, lambda _d: {}, lambda *_a: {}, str(tmp_path / "m"), "model",

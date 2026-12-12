@@ -305,9 +305,6 @@ class RuntimeExecutor:
             "bound_to_imposed_rung", mode="compiled")
         configure_torch_allocator(self.plan)
         bound_to_imposed_rung(self.plan, declared=configure_memory_fraction(self.plan))
-        for _ge in self.executors.values():
-            _ge.quantize_weights = str(getattr(self, "quantize_weights", "none") or "none")
-            _ge.drop_original_weights = bool(getattr(self, "drop_original_weights", False))
         self._setup_modules()
         self._setup_executors()
         self._init_strategy()
@@ -939,10 +936,7 @@ class RuntimeExecutor:
     def _init_strategy(self) -> None:
         """Initialize execution strategy from Prism's allocation decision."""
         allocations = {}
-        qmode = str(getattr(self, "quantize_weights", "none") or "none")
-        for comp_name, ge in self.executors.items():
-            ge.quantize_weights = qmode
-            ge.drop_original_weights = bool(getattr(self, "drop_original_weights", False))
+        for comp_name in self.executors:
             alloc = self._get_allocation(comp_name)
             if alloc is not None:
                 allocations[comp_name] = self._allocation_entry(alloc)

@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 import struct
-from typing import Dict, Optional, Tuple, Union
+from typing import Optional, Tuple, Union
 
 import torch
 import torch.nn.functional as F
@@ -203,7 +203,7 @@ def _materialize_weight(
 ) -> torch.Tensor:
     if isinstance(weight, QuantizedWeight):
         return dequantize_tensor(weight, out_dtype=dtype, apply_hadamard=apply_hadamard)
-    return weight.to(dtype=dtype) if weight.dtype != dtype else weight
+    return weight
 
 
 def quantized_linear(
@@ -212,7 +212,9 @@ def quantized_linear(
     bias: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
     """Apply linear projection; for `hadamard` weights, rotate `x` instead of `W`."""
-    if isinstance(weight, QuantizedWeight) and weight.hadamard and not weight.pretransposed:
+    if not isinstance(weight, QuantizedWeight):
+        return torch.ops.aten.linear(x, weight, bias)
+    if weight.hadamard and not weight.pretransposed:
         x = _apply_group_hadamard(x, weight.group_size)
         return F.linear(x, _materialize_weight(weight, x.dtype, apply_hadamard=False), bias)
     return F.linear(x, _materialize_weight(weight, x.dtype), bias)
@@ -256,15 +258,6 @@ def quantized_matmul(a: torch.Tensor, b: Union[torch.Tensor, QuantizedWeight]) -
         return torch.ops.aten.matmul(a_rot, _materialize_weight(b, a_rot.dtype, apply_hadamard=False))
     dtype = a.dtype if isinstance(a, torch.Tensor) else b.dtype
     return torch.ops.aten.matmul(_materialize_weight(a, dtype), _materialize_weight(b, dtype))
-
-
-def measure_quant_loss(original: torch.Tensor, restored: torch.Tensor) -> Dict[str, float]:
-    """Return reconstruction `mse`, `rmse`, and `cosine_similarity` in FP32."""
-    a = original.float().reshape(-1)
-    b = restored.float().reshape(-1)
-    mse = float(F.mse_loss(b, a).item())
-    cos = float(F.cosine_similarity(b, a, dim=0).item())
-    return {"mse": mse, "rmse": math.sqrt(mse), "cosine_similarity": cos}
 
 
 def resolve_quantized_linear_op(op_name: str):

@@ -110,3 +110,26 @@ def test_autoregressive_ngram_loop_byte_identical_and_truncates_on_mismatch(capl
     assert cache.truncated_to
     assert "[Speculative] ngram:" in caplog.text
     assert "accepted=2" in caplog.text
+
+
+def test_ngram_and_triton_zero_fallback_refusals():
+    from neurobrix.serving.engine import InferenceEngine
+
+    h = AutoregressiveHandler.__new__(AutoregressiveHandler)
+    h.ctx = SimpleNamespace(speculative="ngram")
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        h._can_speculate_ngram(
+            SimpleNamespace(kv_wrapper=SimpleNamespace(cache=object()), recurrent_state=None),
+            SimpleNamespace(), SimpleNamespace(temperature=0.7, constraint=None), 1,
+        )
+
+    eng = InferenceEngine.__new__(InferenceEngine)
+    eng._pkg = None
+    eng._plan = None
+    eng.mode = "triton"
+    eng._kv_opts = {"kv_quant": "none", "chunked_prefill_tokens": 0}
+    eng._speculative = "ngram"
+    eng._quantize_weights = "none"
+    eng._drop_original_weights = False
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        eng._build_serving_executor(lambda *_a, **_kw: SimpleNamespace(kv_quant="none", chunked_prefill_tokens=0))
