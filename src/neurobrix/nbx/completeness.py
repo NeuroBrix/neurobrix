@@ -38,6 +38,30 @@ def _shards(index_path: Path) -> List[str]:
     return list(shards) if isinstance(shards, dict) else [s if isinstance(s, str) else s.get("file") for s in shards]
 
 
+def _has_valid_dropped_quant_cache(comp: Path) -> bool:
+    """True when shards were intentionally dropped by `--drop-original-weights` with a complete NBXQ1 index."""
+    marker = comp / ".shards_dropped.json"
+    if not marker.is_file():
+        return False
+    try:
+        info = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    fp = str(info.get("fingerprint") or "").strip()
+    if not fp:
+        return False
+    from neurobrix.core.paths import engine_home
+    safe_fp = "".join(ch if (ch.isalnum() or ch in "._-") else "_" for ch in fp)
+    idx_path = engine_home() / "cache" / "quant" / safe_fp / "component_index.json"
+    if not idx_path.is_file():
+        return False
+    try:
+        idx = json.loads(idx_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return bool(idx.get("shards_dropped") and idx.get("mode") == info.get("mode"))
+
+
 def missing_files(cache_path: Path, manifest: Dict[str, Any]) -> List[str]:
     """Every file this container's records name that its directory does not hold, as relative POSIX paths."""
     root = Path(cache_path)
@@ -47,7 +71,7 @@ def missing_files(cache_path: Path, manifest: Dict[str, Any]) -> List[str]:
         if not (comp / "graph.json").is_file():
             missing.append(f"components/{name}/graph.json")
         index = comp / "weights_index.json"
-        if index.is_file():
+        if index.is_file() and not _has_valid_dropped_quant_cache(comp):
             missing += [f"components/{name}/weights/{s}" for s in _shards(index)
                         if s and not (comp / "weights" / s).is_file()]
     for module in (manifest.get("modules") or {}).values():

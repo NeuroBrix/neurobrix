@@ -384,3 +384,57 @@ def test_drop_original_weights_cli_and_serving_refusals():
     eng._drop_original_weights = True
     with pytest.raises(ValueError, match="--drop-original-weights"):
         eng._build_serving_executor(lambda *a, **k: SimpleNamespace(kv_quant="none", chunked_prefill_tokens=0))
+
+
+def test_completeness_allows_dropped_shards_with_valid_nbxq1_cache(tmp_path, monkeypatch):
+    """completeness.missing_files allows dropped shards when .shards_dropped.json + NBXQ1 index are valid."""
+    import json
+    from types import SimpleNamespace
+    from neurobrix.nbx.completeness import IncompleteContainer, missing_files, refuse_incomplete
+    from neurobrix.pytorch.core.dtype.quant_cache import load_native_or_quantized
+
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    container = tmp_path / "container"
+    shard = _make_extracted_container(container)
+    comp_dir = container / "components" / "model"
+    (comp_dir / "graph.json").write_text("{}", encoding="utf-8")
+    (comp_dir / "weights_index.json").write_text(
+        json.dumps({"shards": {"shard_000.safetensors": {}}, "weight_map": {"w_lin": "shard_000.safetensors", "norm.weight": "shard_000.safetensors"}}),
+        encoding="utf-8",
+    )
+    manifest = {"components": {"model": {}}}
+
+    class _StubLoader:
+        def __init__(self, path):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def load_component(self, component, device, torch_dtype, only=None):
+            return {"w_lin": torch.randn(16, 32, dtype=torch.float16), "norm.weight": torch.ones(32, dtype=torch.float16)}
+
+    ex_drop = SimpleNamespace(
+        quantize_weights="int8",
+        drop_original_weights=True,
+        host_held=None,
+        device="cpu",
+        _dag={"ops_metadata": {"0": {"op_type": "aten::linear", "input_tensor_ids": ["x", "param::w_lin"]}}},
+    )
+    load_native_or_quantized(
+        ex_drop, lambda dev: {}, lambda *a: {}, str(container), "model", None, None,
+        weight_loader_cls=_StubLoader, torch_dtype=torch.float16, only_keys=None,
+    )
+    assert not shard.exists()
+
+    # Valid .shards_dropped.json + NBXQ1 component_index.json -> completeness passes
+    assert missing_files(container, manifest) == []
+    refuse_incomplete(container, manifest)
+
+    # If NBXQ1 component_index.json is removed -> completeness still refuses IncompleteContainer
+    (comp_dir / ".shards_dropped.json").unlink()
+    with pytest.raises(IncompleteContainer):
+        refuse_incomplete(container, manifest)
