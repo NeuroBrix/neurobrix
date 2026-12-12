@@ -93,6 +93,50 @@ def _read_safetensors_header(shard_path: Path) -> Tuple[int, Dict[str, Any]]:
     return header_len, header
 
 
+_DTYPE_TO_SF = {
+    "float32": "F32", "float16": "F16", "bfloat16": "BF16", "float64": "F64",
+    "int32": "I32", "int64": "I64", "int16": "I16", "int8": "I8", "uint8": "U8",
+}
+
+
+def _spec_for_entry(
+    key: str,
+    chunk_bytes: int,
+    entry: Mapping[str, Any],
+    shard_path: Optional[Path],
+    header_cache: Dict[Path, Tuple[int, Dict[str, Any]]],
+) -> Optional[Dict[str, Any]]:
+    if shard_path is None or not shard_path.is_file():
+        shape = entry.get("shape") or ()
+        raw_dt = str(entry.get("dtype", ""))
+        sf_dtype = _DTYPE_TO_SF.get(raw_dt, raw_dt)
+        if len(shape) != 2 or sf_dtype not in SF_DTYPE_INFO:
+            return None
+        base_offset = 0
+    else:
+        if shard_path not in header_cache:
+            header_cache[shard_path] = _read_safetensors_header(shard_path)
+        header_len, header = header_cache[shard_path]
+        meta = header.get(key)
+        if not isinstance(meta, dict):
+            return None
+        shape = meta.get("shape") or ()
+        sf_dtype = str(meta.get("dtype", ""))
+        offsets = meta.get("data_offsets") or ()
+        if len(shape) != 2 or sf_dtype not in SF_DTYPE_INFO or len(offsets) != 2:
+            return None
+        base_offset = int(8 + header_len + offsets[0])
+    return {
+        "kind": "embed" if "embed" in key.lower() else "lm_head",
+        "weight_key": key,
+        "chunk_bytes": int(chunk_bytes),
+        "shard_path": str(shard_path) if shard_path is not None else "",
+        "base_offset": base_offset,
+        "shape": [int(shape[0]), int(shape[1])],
+        "sf_dtype": sf_dtype,
+    }
+
+
 def build_disk_stream_specs(
     container: Any,
     promoted_by_comp: Mapping[str, Mapping[str, int]],
@@ -110,39 +154,18 @@ def build_disk_stream_specs(
     for comp, key_chunks in promoted_by_comp.items():
         wi_path = base_dir / "components" / comp / "weights_index.json"
         if not wi_path.is_file():
-            for key in key_chunks:
-                skipped_bytes += int((sizes_by_comp or {}).get(comp, {}).get(key, 0))
+            skipped_bytes += sum(int((sizes_by_comp or {}).get(comp, {}).get(k, 0)) for k in key_chunks)
             continue
         tensors = json.loads(wi_path.read_text(encoding="utf-8")).get("tensors") or {}
         for key, chunk_bytes in key_chunks.items():
             entry = tensors.get(key) or {}
             shard_name = entry.get("shard")
             shard_path = base_dir / "components" / comp / "weights" / shard_name if shard_name else None
-            if shard_path is None or not shard_path.is_file():
+            spec = _spec_for_entry(key, chunk_bytes, entry, shard_path, header_cache)
+            if spec is None:
                 skipped_bytes += int((sizes_by_comp or {}).get(comp, {}).get(key, 0))
-                continue
-            if shard_path not in header_cache:
-                header_cache[shard_path] = _read_safetensors_header(shard_path)
-            header_len, header = header_cache[shard_path]
-            meta = header.get(key)
-            if not isinstance(meta, dict):
-                skipped_bytes += int((sizes_by_comp or {}).get(comp, {}).get(key, 0))
-                continue
-            shape = meta.get("shape") or ()
-            sf_dtype = str(meta.get("dtype", ""))
-            offsets = meta.get("data_offsets") or ()
-            if len(shape) != 2 or sf_dtype not in SF_DTYPE_INFO or len(offsets) != 2:
-                skipped_bytes += int((sizes_by_comp or {}).get(comp, {}).get(key, 0))
-                continue
-            specs_by_comp.setdefault(comp, {})[key] = {
-                "kind": "embed" if "embed" in key.lower() else "lm_head",
-                "weight_key": key,
-                "chunk_bytes": int(chunk_bytes),
-                "shard_path": str(shard_path),
-                "base_offset": int(8 + header_len + offsets[0]),
-                "shape": [int(shape[0]), int(shape[1])],
-                "sf_dtype": sf_dtype,
-            }
+            else:
+                specs_by_comp.setdefault(comp, {})[key] = spec
     return specs_by_comp, skipped_bytes
 
 

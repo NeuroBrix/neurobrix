@@ -857,7 +857,12 @@ class LayerStreamingStrategy(TritonStrategy):
     def run_disk_stream_embed(self, specs: Dict[str, Any], input_ids, *, device: str):
         """Stream embedding rows for `input_ids` from `specs` without loading the full table."""
         from neurobrix.triton.strategies.disk_tensor_stream import stream_embedding_rows
-        embed_spec = next((s for s in specs.values() if s.get("kind") == "embed"), None)
+        embed_candidates = [(k, s) for k, s in specs.items() if s.get("kind") == "embed"]
+        embed_spec = next((s for k, s in embed_candidates if "token_embed" in k or "embed_tokens" in k or k == "embed.weight"), None)
+        if embed_spec is None and len(embed_candidates) == 1:
+            embed_spec = embed_candidates[0][1]
+        elif embed_spec is None and len(embed_candidates) > 1:
+            raise RuntimeError(f"ZERO FALLBACK: ambiguous disk-stream embed specs {[k for k, _ in embed_candidates]}")
         if embed_spec is None:
             return None
         ids = input_ids.numpy().reshape(-1).tolist() if hasattr(input_ids, "numpy") else list(input_ids)

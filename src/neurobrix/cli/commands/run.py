@@ -801,6 +801,8 @@ def _solve(container, hw_profile, input_config, execution_mode: str, replan: boo
     """(plan, input config): a serving session's plan at `context` (the prism's `solve_served`), else the request's."""
     import inspect
     budget = int(ssd_stream_budget_mb or 0)
+    if budget < 0:
+        raise ValueError(f"ZERO FALLBACK: --ssd-stream-budget-mb must be >= 0, got {budget}")
     kw = {"ssd_stream_budget_mb": budget} if budget > 0 else {}
     if context is not None:
         solve_served = _branch_door.names("prism", "served_prefill", "solve_served")[0]

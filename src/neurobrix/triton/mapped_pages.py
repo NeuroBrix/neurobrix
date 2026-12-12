@@ -11,14 +11,9 @@ from nbxtensor.device import device_names as _device_names
 from nbxtensor.io import SF_DTYPE_INFO, ShardMaps, can_drop_pages, mapped_view
 
 _SF_DTYPE_BY_NP = {
-    np.dtype(np.float32): "F32",
-    np.dtype(np.float16): "F16",
-    np.dtype(np.float64): "F64",
-    np.dtype(np.int32): "I32",
-    np.dtype(np.int64): "I64",
-    np.dtype(np.int16): "I16",
-    np.dtype(np.int8): "I8",
-    np.dtype(np.uint8): "U8",
+    np.dtype(info[0]): name
+    for name, info in SF_DTYPE_INFO.items()
+    if info[0] is not None
 }
 
 
@@ -31,6 +26,8 @@ def read_mapped_slice(
 ) -> np.ndarray:
     """Copy `nbytes` at `offset` from `shard_path` via `nbxtensor.io.mapped_view` and give back the span's pages."""
     dt = np.dtype(np_dtype)
+    if nbytes < 0 or nbytes % dt.itemsize != 0:
+        raise ValueError(f"Unaligned mapped slice: nbytes={nbytes} is not a multiple of {dt.itemsize} ({dt!r})")
     count = nbytes // dt.itemsize
     if count <= 0:
         return np.empty((0,), dtype=dt)

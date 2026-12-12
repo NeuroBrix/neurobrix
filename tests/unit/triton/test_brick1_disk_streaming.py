@@ -14,7 +14,6 @@ import nbxtensor
 from nbxtensor.io import ShardMaps
 from neurobrix.triton.mapped_pages import read_mapped_slice, read_mapped_tensor
 from neurobrix.triton.prism.disk_stream_plan import (
-    build_disk_stream_specs,
     choose_disk_stream_keys,
     effective_key_sizes,
     resolve_flow_read_budget,
@@ -376,7 +375,6 @@ def test_vlm_shared_steps_disk_stream_embed_ref_and_logits(tmp_path: Path, monke
     np.testing.assert_allclose(logits.numpy()[0], np.ones((1, 4), dtype=np.float32) @ emb.T)
 
 def test_read_mapped_tensor_transfers_to_named_device_not_dtype_noop(tmp_path: Path, monkeypatch):
-    import neurobrix.triton.mapped_pages as mp_mod
 
     shard = tmp_path / "model.safetensors"
     arr = np.arange(8, dtype=np.float32).reshape(2, 4)
@@ -388,6 +386,36 @@ def test_read_mapped_tensor_transfers_to_named_device_not_dtype_noop(tmp_path: P
         seen.append((str(tensor.device), dev_str, tensor.shape))
         return tensor
 
-    monkeypatch.setattr(mp_mod, "_device_names", lambda: SimpleNamespace(to_named_device=fake_to_named_device))
+    monkeypatch.setattr("neurobrix.triton.mapped_pages._device_names", lambda: SimpleNamespace(to_named_device=fake_to_named_device))
     read_mapped_tensor(maps, str(shard), offsets["w"], (2, 4), "F32", device="cuda:0")
     assert seen == [("cpu:0", "cuda:0", (2, 4))]
+
+def test_coderabbit_guards_unaligned_row_budget_negative_cli_and_weight_free_plan(tmp_path: Path):
+    from neurobrix.cli.commands.run import _solve
+    from neurobrix.triton.prism.disk_stream_plan import build_disk_stream_specs
+
+    shard = tmp_path / "m.safetensors"
+    arr = np.arange(8, dtype=np.float32).reshape(2, 4)
+    offsets = _write_safetensors(shard, {"w": ("F32", (2, 4), arr.tobytes())})
+    maps = ShardMaps(access=mmap.ACCESS_READ, no_cache=True)
+
+    with pytest.raises(ValueError, match="Unaligned mapped slice"):
+        read_mapped_slice(maps, str(shard), offsets["w"], 6, np.float32)
+
+    hidden = nbxtensor.from_numpy(np.ones((1, 4), dtype=np.float32), device="cpu")
+    with pytest.raises(ValueError, match="smaller than one weight row"):
+        stream_linear_chunks(maps, str(shard), offsets["w"], hidden, 2, 4, "F32", chunk_bytes=8)
+
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        _solve(None, None, None, "triton", False, None, ssd_stream_budget_mb=-1)
+
+    comp_dir = tmp_path / "hub_plan" / "components" / "model"
+    comp_dir.mkdir(parents=True)
+    (comp_dir / "weights_index.json").write_text(
+        json.dumps({"tensors": {"token_embed.weight": {"shard": "missing.safetensors", "shape": [100, 64], "dtype": "bfloat16", "size_bytes": 12800}}}),
+        encoding="utf-8",
+    )
+    specs, skipped = build_disk_stream_specs(SimpleNamespace(cache_path=str(tmp_path / "hub_plan")), {"model": {"token_embed.weight": 4096}})
+    assert skipped == 0
+    assert specs["model"]["token_embed.weight"]["sf_dtype"] == "BF16"
+    assert specs["model"]["token_embed.weight"]["shape"] == [100, 64]

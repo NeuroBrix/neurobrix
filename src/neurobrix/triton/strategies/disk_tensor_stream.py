@@ -70,6 +70,8 @@ def stream_linear_chunks(
         raise ValueError(f"chunk_bytes must be > 0, got {chunk_bytes}")
     info = _require_sf_dtype(sf_dtype)
     row_bytes = int(in_features) * info[2]
+    if row_bytes > 0 and int(chunk_bytes) < row_bytes:
+        raise ValueError(f"ZERO FALLBACK: chunk_bytes ({chunk_bytes}) is smaller than one weight row ({row_bytes} bytes)")
     chunk_rows = max(1, int(chunk_bytes) // max(1, row_bytes))
     dev = str(getattr(hidden, "device", "cpu"))
     dev_chunks = []
@@ -79,6 +81,7 @@ def stream_linear_chunks(
         w_t = read_mapped_tensor(shard_maps, shard_path, offset, (nrows, in_features), sf_dtype, device=dev)
         h_cast = hidden if getattr(hidden, "dtype", None) == w_t.dtype else hidden.to(w_t.dtype)
         dev_chunks.append(nbxtensor.matmul(h_cast, nbxtensor.transpose(w_t, 0, 1)))
+        del w_t
     return nbxtensor.cat(dev_chunks, dim=-1) if len(dev_chunks) > 1 else dev_chunks[0]
 
 
