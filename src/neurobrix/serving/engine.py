@@ -500,7 +500,7 @@ class InferenceEngine:
         try:
             outputs = self._execute(inputs)
         finally:
-            self._finish_generate_request(token_ids)
+            self._release_cold_request()
 
         device_sync(self._device)
         _phase_mark("engine.execute.end")
@@ -576,7 +576,7 @@ class InferenceEngine:
             outputs = self._execute(inputs, kv_session=kv_session,
                                     **({"constraint": constraint} if constraint is not None else {}))
         finally:
-            self._release_cold_request()
+            self._finish_generate_request(token_ids)
 
         device_sync(self._device)
         _phase_mark("engine.execute.end")
