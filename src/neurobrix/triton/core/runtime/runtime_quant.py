@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import logging
 import os
+import shutil
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Set, Tuple
 
-from nbxtensor.dtype import parse_dtype
+import nbxtensor
 from nbxtensor import (
     DType,
     QuantizedWeight,
@@ -22,6 +24,8 @@ from nbxtensor import (
     quantized_matmul,
     save_quantized_weight,
 )
+from nbxtensor.device import gpu_backend
+from nbxtensor.dtype import parse_dtype
 
 from neurobrix.core.paths import engine_home
 from neurobrix.core.state.price import validate_weight_quant_option
@@ -29,18 +33,27 @@ from neurobrix.core.state.price import validate_weight_quant_option
 _log = logging.getLogger("neurobrix.triton.runtime_quant")
 
 _FLOAT_DTYPES = (DType.float16, DType.bfloat16, DType.float32)
+_MAX_CACHE_ENTRIES = 16
+_MAX_CACHE_BYTES = 8 * 1024 * 1024 * 1024
 
 
 def _quant_cache_root() -> Path:
     return engine_home() / "cache" / "quant"
 
 
-def _weight_nbytes(tensor: Any) -> int:
+def _default_group_size() -> int:
+    return int(inspect.signature(quantize_weight_2d).parameters["group_size"].default)
+
+
+def _library_quant_format_tag() -> str:
+    return f"nbxtensor:{getattr(nbxtensor, '__version__', 'unknown')}:pt1"
+
+
+def triton_tensor_nbytes(tensor: Any) -> int:
+    """Return byte size for either a `QuantizedWeight` or a dense `Tensor`."""
     if isinstance(tensor, QuantizedWeight):
         return int(tensor.nbytes_total())
-    if hasattr(tensor, "nbytes") and callable(tensor.nbytes):
-        return int(tensor.nbytes())
-    return int(getattr(tensor, "numel", lambda: 0)()) * 2
+    return int(tensor.nbytes())
 
 
 def _is_eligible_linear(tensor: Any, norm_mode: str, group_size: int) -> bool:
@@ -53,11 +66,17 @@ def _is_eligible_linear(tensor: Any, norm_mode: str, group_size: int) -> bool:
     return True
 
 
+def _require_dag(dag: Optional[dict], norm_mode: str) -> dict:
+    if not isinstance(dag, dict):
+        raise RuntimeError(f"ZERO FALLBACK: --quantize-weights={norm_mode} requires a compiled DAG")
+    return dag
+
+
 def collect_linear_weight_ids(dag: Optional[dict]) -> Set[str]:
     """Return linear-eligible weight IDs in both DAG (`param::...`) and loader key spaces."""
     if not isinstance(dag, dict):
         return set()
-    ops_raw = dag.get("ops_metadata") or dag.get("ops") or {}
+    ops_raw = dag.get("ops") or {}
     ops_iter = ops_raw.values() if isinstance(ops_raw, dict) else ops_raw
     consumers: Dict[str, Set[str]] = {}
     t_map: Dict[str, str] = {}
@@ -91,11 +110,11 @@ def collect_linear_weight_ids(dag: Optional[dict]) -> Set[str]:
     return eligible
 
 
-def collect_pretransposed_linear_ids(dag: Optional[dict]) -> Set[str]:
-    """Return linear weight names consumed exclusively via `aten::t` (so caching pretransposed avoids duplicate VRAM)."""
+def collect_pretransposed_linear_ids(dag: Optional[dict], component: str = "") -> Set[str]:
+    """Return linear weight names consumed exclusively via `aten::t`."""
     if not isinstance(dag, dict):
         return set()
-    ops_raw = dag.get("ops_metadata") or dag.get("ops") or {}
+    ops_raw = dag.get("ops") or {}
     ops_iter = ops_raw.values() if isinstance(ops_raw, dict) else ops_raw
     consumers: Dict[str, Set[str]] = {}
     for op_data in ops_iter:
@@ -105,25 +124,54 @@ def collect_pretransposed_linear_ids(dag: Optional[dict]) -> Set[str]:
         for tid in (op_data.get("input_tensor_ids") or []):
             consumers.setdefault(tid, set()).add(op_type)
     tensors_meta = dag.get("tensors") or {}
+    comp_pfx = f"{component}." if component else ""
     out: Set[str] = set()
     for tid, ops in consumers.items():
         if tid.startswith("param::") and ops == {"aten::t"}:
             bare = tid[len("param::"):]
             out.add(bare)
-            for pfx in ("model.", "encoder."):
-                if bare.startswith(pfx):
-                    out.add(bare[len(pfx):])
+            if comp_pfx and bare.startswith(comp_pfx):
+                out.add(bare[len(comp_pfx):])
             wname = (tensors_meta.get(tid) or {}).get("weight_name") if isinstance(tensors_meta, dict) else None
             if wname:
                 out.add(str(wname))
     return out
 
 
+def _shard_content_digest(nbx_path: str, component: str, index_tensors: dict, keys: Set[str]) -> str:
+    h = hashlib.sha256()
+    weights_dir = Path(nbx_path) / "components" / component / "weights"
+    seen_shards: Set[str] = set()
+    for k in sorted(keys):
+        info = index_tensors.get(k) or {}
+        shard_name = info.get("shard") or info.get("file") or ""
+        if shard_name and shard_name not in seen_shards:
+            seen_shards.add(shard_name)
+            shard_path = weights_dir / shard_name
+            if shard_path.is_file():
+                st = shard_path.stat()
+                h.update(f"shard:{shard_name}:{st.st_size}:".encode("utf-8"))
+                with shard_path.open("rb") as fh:
+                    h.update(hashlib.sha256(fh.read(65536)).digest())
+                    if st.st_size > 65536:
+                        fh.seek(max(0, st.st_size - 65536))
+                        h.update(hashlib.sha256(fh.read(65536)).digest())
+                continue
+        h.update(json.dumps(info, sort_keys=True).encode("utf-8"))
+    return h.hexdigest()[:16]
+
+
 def _quant_fingerprint(
-    model_name: str, component: str, mode: str, group_size: int, entries: Dict[str, Tensor]
+    model_name: str,
+    component: str,
+    mode: str,
+    group_size: int,
+    compute_dtype_name: str,
+    entries: Dict[str, Tensor],
 ) -> str:
     h = hashlib.sha256()
-    h.update(f"triton|{model_name}|{component}|{mode}|{group_size}|NBXQ1-PT1\n".encode("utf-8"))
+    fmt_tag = _library_quant_format_tag()
+    h.update(f"triton|{model_name}|{component}|{mode}|{group_size}|{compute_dtype_name}|{fmt_tag}\n".encode("utf-8"))
     for k in sorted(entries.keys()):
         t = entries[k]
         dt_s = parse_dtype(t.dtype).name
@@ -133,6 +181,7 @@ def _quant_fingerprint(
 
 def _fingerprint_from_index(
     model_name: str,
+    nbx_path: str,
     component: str,
     mode: str,
     group_size: int,
@@ -143,7 +192,13 @@ def _fingerprint_from_index(
     if not isinstance(index_tensors, dict):
         return None
     h = hashlib.sha256()
-    h.update(f"triton|{model_name}|{component}|{mode}|{group_size}|{compute_dtype_name}|NBXQ1-PT1\n".encode("utf-8"))
+    fmt_tag = _library_quant_format_tag()
+    shard_sig = _shard_content_digest(nbx_path, component, index_tensors, keys)
+    h.update(
+        f"triton|{model_name}|{nbx_path}|{component}|{mode}|{group_size}|{compute_dtype_name}|{fmt_tag}|{shard_sig}\n".encode(
+            "utf-8"
+        )
+    )
     for k in sorted(keys):
         info = index_tensors.get(k)
         if not isinstance(info, dict):
@@ -152,6 +207,36 @@ def _fingerprint_from_index(
         dt_s = info.get("dtype", "")
         h.update(f"{k}:{shape}:{dt_s}\n".encode("utf-8"))
     return h.hexdigest()[:24]
+
+
+def _evict_quant_cache(
+    cache_root: Path,
+    *,
+    keep_dir: Optional[Path] = None,
+    max_entries: int = _MAX_CACHE_ENTRIES,
+    max_bytes: int = _MAX_CACHE_BYTES,
+) -> None:
+    if not cache_root.is_dir():
+        return
+    dirs = [d for d in cache_root.iterdir() if d.is_dir()]
+    if len(dirs) <= max_entries and max_bytes <= 0:
+        return
+    sized = []
+    total_bytes = 0
+    for d in dirs:
+        d_bytes = sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
+        total_bytes += d_bytes
+        sized.append((d.stat().st_mtime, d, d_bytes))
+    sized.sort(key=lambda item: item[0])
+    remaining = len(sized)
+    for _mtime, d, d_bytes in sized:
+        if remaining <= max_entries and total_bytes <= max_bytes:
+            break
+        if keep_dir is not None and d.resolve() == keep_dir.resolve():
+            continue
+        shutil.rmtree(d, ignore_errors=True)
+        remaining -= 1
+        total_bytes -= d_bytes
 
 
 def _write_nbxq1_manifest(
@@ -171,6 +256,7 @@ def _write_nbxq1_manifest(
         json.dumps(
             {
                 "format": "NBXQ1",
+                "format_tag": _library_quant_format_tag(),
                 "backend": "triton",
                 "mode": norm_mode,
                 "group_size": int(group_size),
@@ -194,16 +280,14 @@ def _read_cached_index(root: Path, norm_mode: str, group_size: int) -> Tuple[Dic
     index_path = root / "weights_index.json"
     if not (manifest_path.is_file() and index_path.is_file()):
         return {}, 0
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if (
-            manifest.get("format") == "NBXQ1"
-            and manifest.get("mode") == norm_mode
-            and int(manifest.get("group_size", group_size)) == int(group_size)
-        ):
-            return json.loads(index_path.read_text(encoding="utf-8")), int(manifest.get("saved_bytes", 0))
-    except Exception as exc:
-        _log.warning(f"[RuntimeQuant] ignoring corrupt cache index in {root}: {exc}")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if (
+        manifest.get("format") == "NBXQ1"
+        and manifest.get("format_tag") == _library_quant_format_tag()
+        and manifest.get("mode") == norm_mode
+        and int(manifest.get("group_size", -1)) == int(group_size)
+    ):
+        return json.loads(index_path.read_text(encoding="utf-8")), int(manifest.get("saved_bytes", 0))
     return {}, 0
 
 
@@ -225,22 +309,21 @@ def _try_warm_nbxq1_load(
     cached_index, saved_bytes = _read_cached_index(root, norm_mode, group_size)
     if not cached_index or not all((root / rel).is_file() for rel in cached_index.values()):
         return None
-    try:
-        out_weights: Dict[str, Any] = {
-            k: load_quantized_weight(root / rel, device=dev_str) for k, rel in cached_index.items()
-        }
-        remaining = set(only_quant) - set(cached_index.keys())
-        if remaining:
-            out_weights.update(load_fn(nbx_path, component, device_idx, compute_dtype, shard_map=shard_map, only=remaining, krsc=krsc))
-        _log.info(
-            f"[RuntimeQuant] active: mode={norm_mode} quantized_tensors={len(cached_index)} "
-            f"cache_hits={len(cached_index)} saved_mb={saved_bytes / (1024 * 1024):.1f} "
-            f"quant_time_s=0.000 load_s={time.perf_counter() - t0:.3f}"
+    out_weights: Dict[str, Any] = {
+        k: load_quantized_weight(root / rel, device=dev_str) for k, rel in cached_index.items()
+    }
+    remaining = set(only_quant) - set(cached_index.keys())
+    if remaining:
+        out_weights.update(
+            load_fn(nbx_path, component, device_idx, compute_dtype, shard_map=shard_map, only=remaining, krsc=krsc)
         )
-        return out_weights, len(cached_index), 0.0
-    except Exception as exc:
-        _log.warning(f"[RuntimeQuant] warm cache reload failed in {root}, re-quantizing: {exc}")
-        return None
+    os.utime(root, None)
+    _log.info(
+        f"[RuntimeQuant] active: mode={norm_mode} quantized_tensors={len(cached_index)} "
+        f"cache_hits={len(cached_index)} saved_mb={saved_bytes / (1024 * 1024):.1f} "
+        f"quant_time_s=0.000 load_s={time.perf_counter() - t0:.3f}"
+    )
+    return out_weights, len(cached_index), 0.0
 
 
 def _quantize_entry_to_cache(
@@ -251,17 +334,19 @@ def _quantize_entry_to_cache(
     dev_str: str,
     pretranspose: bool = False,
 ) -> Tuple[QuantizedWeight, int, float]:
-    orig_bytes = _weight_nbytes(orig)
+    orig_bytes = triton_tensor_nbytes(orig)
     tq = time.perf_counter()
     qw = quantize_weight_2d(orig, mode=norm_mode, group_size=int(group_size))
     if pretranspose:
         qw = qw.with_pretransposed(True)
     qt = time.perf_counter() - tq
-    save_quantized_weight(qw, nbxq_path)
+    tmp_path = nbxq_path.with_name(f".{nbxq_path.name}.{os.getpid()}.tmp")
+    save_quantized_weight(qw, tmp_path)
+    os.replace(tmp_path, nbxq_path)
     if str(getattr(orig, "device", "")).startswith("cpu"):
         del qw
         qw = load_quantized_weight(nbxq_path, device=dev_str)
-    return qw, max(0, orig_bytes - _weight_nbytes(qw)), qt
+    return qw, max(0, orig_bytes - triton_tensor_nbytes(qw)), qt
 
 
 def quantize_loaded_linear_weights_triton(
@@ -272,7 +357,8 @@ def quantize_loaded_linear_weights_triton(
     device: str,
     model_name: str = "",
     component: str = "",
-    group_size: int = 64,
+    compute_dtype: Any = DType.float16,
+    group_size: Optional[int] = None,
     cache_dir: Optional[Path] = None,
 ) -> Tuple[Dict[str, Any], int, float]:
     """Quantize eligible 2D linear weights via `nbxtensor` public API with persistent NBXQ1 caching."""
@@ -281,19 +367,22 @@ def quantize_loaded_linear_weights_triton(
     if norm_mode == "none":
         return loaded_weights, 0, 0.0
     parse_weight_quant_mode(norm_mode)
+    gs = _default_group_size() if group_size is None else int(group_size)
+    compute_dtype_name = parse_dtype(compute_dtype).name
 
-    linear_tids = collect_linear_weight_ids(dag) if dag else set(loaded_weights.keys())
+    dag_obj = _require_dag(dag, norm_mode)
+    linear_tids = collect_linear_weight_ids(dag_obj)
     eligible = {
         k: v for k, v in loaded_weights.items()
-        if k in linear_tids and _is_eligible_linear(v, norm_mode, int(group_size))
+        if k in linear_tids and _is_eligible_linear(v, norm_mode, gs)
     }
     if not eligible:
         return loaded_weights, 0, 0.0
 
-    fp = _quant_fingerprint(model_name, component, norm_mode, int(group_size), eligible)
+    fp = _quant_fingerprint(model_name, component, norm_mode, gs, compute_dtype_name, eligible)
     root = Path(cache_dir) if cache_dir is not None else (_quant_cache_root() / fp)
     root.mkdir(parents=True, exist_ok=True)
-    cached_index, _ = _read_cached_index(root, norm_mode, int(group_size))
+    cached_index, _ = _read_cached_index(root, norm_mode, gs)
 
     out_weights = dict(loaded_weights)
     new_index: Dict[str, str] = dict(cached_index)
@@ -305,23 +394,22 @@ def quantize_loaded_linear_weights_triton(
         nbxq_path = (root / rel) if rel else (root / f"w_{idx:05d}.nbxq1")
         qw: Optional[QuantizedWeight] = None
         if rel and nbxq_path.is_file():
-            try:
-                qw = load_quantized_weight(nbxq_path, device=device)
-                cache_hits += 1
-            except Exception as exc:
-                _log.warning(f"[RuntimeQuant] cache reload failed for {k}: {exc}")
+            qw = load_quantized_weight(nbxq_path, device=device)
+            cache_hits += 1
         if qw is None:
-            qw, saved, qt = _quantize_entry_to_cache(orig, nbxq_path, norm_mode, int(group_size), device)
+            qw, saved, qt = _quantize_entry_to_cache(orig, nbxq_path, norm_mode, gs, device)
             quant_time_s += qt
             new_index[k] = nbxq_path.name
         else:
-            saved = max(0, _weight_nbytes(orig) - _weight_nbytes(qw))
+            saved = max(0, triton_tensor_nbytes(orig) - triton_tensor_nbytes(qw))
         out_weights[k] = qw
         n_quant += 1
         saved_bytes += saved
 
     if cache_hits < n_quant:
-        _write_nbxq1_manifest(root, norm_mode, int(group_size), "float16", model_name, component, n_quant, saved_bytes, new_index)
+        _write_nbxq1_manifest(root, norm_mode, gs, compute_dtype_name, model_name, component, n_quant, saved_bytes, new_index)
+        if cache_dir is None:
+            _evict_quant_cache(_quant_cache_root(), keep_dir=root)
 
     _log.info(
         f"[RuntimeQuant] active: mode={norm_mode} quantized_tensors={n_quant} "
@@ -368,7 +456,10 @@ def _quantize_eligible_map(
     for idx, k in enumerate(sorted(eligible.keys())):
         orig = eligible.pop(k)
         nbxq_path = root / f"w_{idx:05d}.nbxq1"
-        qw, saved, qt = _quantize_entry_to_cache(orig, nbxq_path, norm_mode, group_size, dev_str, pretranspose=bool(pretrans_keys and k in pretrans_keys))
+        qw, saved, qt = _quantize_entry_to_cache(
+            orig, nbxq_path, norm_mode, group_size, dev_str,
+            pretranspose=bool(pretrans_keys and k in pretrans_keys),
+        )
         del orig
         out_weights[k] = qw
         new_index[k] = nbxq_path.name
@@ -388,7 +479,7 @@ def load_or_quantize_triton_linear_weights(
     mode: str,
     *,
     model_name: str = "",
-    group_size: int = 64,
+    group_size: Optional[int] = None,
     cache_dir: Optional[Path] = None,
     krsc: Optional[Set[str]] = None,
     load_fn: Optional[Callable] = None,
@@ -401,6 +492,7 @@ def load_or_quantize_triton_linear_weights(
     if norm_mode == "none":
         return {}, 0, 0.0
     parse_weight_quant_mode(norm_mode)
+    gs = _default_group_size() if group_size is None else int(group_size)
     if not only_quant:
         raise RuntimeError(f"ZERO FALLBACK: --quantize-weights {norm_mode} matched 0 linear weights in '{component}'")
 
@@ -409,35 +501,60 @@ def load_or_quantize_triton_linear_weights(
         load_fn = load_component_weights
     from neurobrix.nbx.weight_presence import read_weights_index
 
-    from nbxtensor.backend.runtime import gpu_backend
     dev_str = f"{gpu_backend()}:{device_idx}"
     index_tensors = read_weights_index(component, Path(nbx_path) / "components" / component)
     fp = _fingerprint_from_index(
-        model_name, component, norm_mode, int(group_size), compute_dtype.name, only_quant, index_tensors
+        model_name, nbx_path, component, norm_mode, gs, compute_dtype.name, only_quant, index_tensors
     )
     if fp is not None:
+        warm_root = Path(cache_dir) if cache_dir is not None else (_quant_cache_root() / fp)
         warm = _try_warm_nbxq1_load(
-            Path(cache_dir) if cache_dir is not None else (_quant_cache_root() / fp),
-            norm_mode, int(group_size), dev_str, only_quant, nbx_path, component, device_idx, compute_dtype, krsc, load_fn, t0, shard_map=shard_map
+            warm_root, norm_mode, gs, dev_str, only_quant, nbx_path, component,
+            device_idx, compute_dtype, krsc, load_fn, t0, shard_map=shard_map,
         )
         if warm is not None:
             return warm
 
+    return _cold_quantize_and_log(
+        nbx_path, component, device_idx, compute_dtype, only_quant, norm_mode, gs,
+        dev_str, fp, model_name, cache_dir, krsc, load_fn, pretrans_keys, t0,
+    )
+
+
+def _cold_quantize_and_log(
+    nbx_path: str,
+    component: str,
+    device_idx: int,
+    compute_dtype: DType,
+    only_quant: Set[str],
+    norm_mode: str,
+    gs: int,
+    dev_str: str,
+    fp: Optional[str],
+    model_name: str,
+    cache_dir: Optional[Path],
+    krsc: Optional[Set[str]],
+    load_fn: Callable,
+    pretrans_keys: Optional[Set[str]],
+    t0: float,
+) -> Tuple[Dict[str, Any], int, float]:
     loaded_q = load_fn(
         nbx_path, component, device_idx, compute_dtype, shard_map={"__all__": "cpu"}, only=only_quant, krsc=krsc
     )
-    eligible, out_weights, kept_arenas = _partition_cpu_loaded(loaded_q, norm_mode, int(group_size), dev_str)
+    eligible, out_weights, kept_arenas = _partition_cpu_loaded(loaded_q, norm_mode, gs, dev_str)
     if not eligible:
         del kept_arenas
         raise RuntimeError(f"ZERO FALLBACK: --quantize-weights {norm_mode} found 0 eligible 2D linear weights in '{component}'")
-
     if fp is None:
-        fp = _quant_fingerprint(model_name, component, norm_mode, int(group_size), eligible)
+        fp = _quant_fingerprint(model_name, component, norm_mode, gs, compute_dtype.name, eligible)
     root = Path(cache_dir) if cache_dir is not None else (_quant_cache_root() / fp)
     n_quant, saved_bytes, quant_time_s = _quantize_eligible_map(
-        eligible, out_weights, root, norm_mode, int(group_size), compute_dtype.name, model_name, component, dev_str, pretrans_keys=pretrans_keys
+        eligible, out_weights, root, norm_mode, gs, compute_dtype.name,
+        model_name, component, dev_str, pretrans_keys=pretrans_keys,
     )
     del kept_arenas
+    if cache_dir is None:
+        _evict_quant_cache(_quant_cache_root(), keep_dir=root)
     _log.info(
         f"[RuntimeQuant] active: mode={norm_mode} quantized_tensors={n_quant} "
         f"cache_hits=0 saved_mb={saved_bytes / (1024 * 1024):.1f} "
@@ -461,14 +578,16 @@ def load_triton_weights_split(
     shard_map: Optional[Dict[str, str]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Load non-linear weights onto GPU and quantized linear weights via NBXQ1/CPU staging."""
-    qw_mode = str(quantize_weights or "none").strip().lower()
-    lin_ids = collect_linear_weight_ids(dag)
+    qw_mode = validate_weight_quant_option(quantize_weights, execution_mode="triton")
+    dag_obj = _require_dag(dag, qw_mode)
+    lin_ids = collect_linear_weight_ids(dag_obj)
     lin_bare = {lid for lid in lin_ids if not lid.startswith("param::")}
+    comp_pfx = f"{component}." if component else ""
     lin_stripped = set(lin_bare)
-    for lid in lin_bare:
-        for pfx in ("model.", "encoder."):
-            if lid.startswith(pfx):
-                lin_stripped.add(lid[len(pfx):])
+    if comp_pfx:
+        for lid in lin_bare:
+            if lid.startswith(comp_pfx):
+                lin_stripped.add(lid[len(comp_pfx):])
     if only is not None:
         only_quant = {k for k in only if k in lin_stripped}
     else:
@@ -480,7 +599,7 @@ def load_triton_weights_split(
         if (only_dense is None or len(only_dense) > 0)
         else {}
     )
-    pretrans_keys = collect_pretransposed_linear_ids(dag)
+    pretrans_keys = collect_pretransposed_linear_ids(dag_obj, component=component)
     q_weights, _, _ = load_or_quantize_triton_linear_weights(
         nbx_path, component, device_idx, compute_dtype, only_quant, qw_mode,
         model_name=str(model_name or ""), krsc=krsc, load_fn=load_fn, shard_map=shard_map, pretrans_keys=pretrans_keys,
@@ -516,27 +635,6 @@ def maybe_wrap_quantized_op(enabled: bool, op_name: str, fallback_func: Callable
     return fallback_func
 
 
-def apply_runtime_quant_triton(
-    weights: Dict[str, Any],
-    quant_weights: Dict[str, Any],
-    qw_mode: str,
-    dag: Optional[dict],
-    device: str,
-    model_name: str,
-    component: str,
-    join_fn: Callable,
-) -> Dict[str, Any]:
-    """Merge pre-quantized weights or quantize loaded weights in place."""
-    if quant_weights:
-        weights.update(join_fn(weights, quant_weights))
-        return weights
-    if qw_mode != "none":
-        weights, _, _ = quantize_loaded_linear_weights_triton(
-            weights, dag, qw_mode, device=device, model_name=model_name, component=component,
-        )
-    return weights
-
-
 def wrap_compiled_op(dtype_engine: Any, use_quantized: bool, bare_name: str, func: Callable, op_uid: str, op_data: dict) -> Callable:
     """Wrap compiled op with dtype engine and optional quantized linear dispatch."""
     wrapped = dtype_engine.wrap_op(bare_name, func, op_uid=op_uid, op_record=op_data)
@@ -559,9 +657,56 @@ def load_triton_component_or_quant(
     join_fn: Callable,
 ) -> Dict[str, Any]:
     """Load component weights on GPU, splitting quantized linear weights when enabled."""
-    is_cpu_offload = bool(shard_map) and all(str(v).lower() == "cpu" for v in shard_map.values())
-    if qw_mode != "none" and not is_cpu_offload:
-        loaded, qw = load_triton_weights_split(qw_mode, dag, model_name, consumed_fn, nbx_path, component, device_idx, compute_dtype, only, krsc, load_fn, shard_map=shard_map)
+    is_cpu_offload = bool(shard_map) and all(str(v).lower().startswith("cpu") for v in shard_map.values())
+    if qw_mode != "none":
+        if is_cpu_offload:
+            raise RuntimeError(
+                f"ZERO FALLBACK: --quantize-weights={qw_mode} is not supported with all-CPU shard_map"
+            )
+        loaded, qw = load_triton_weights_split(
+            qw_mode, dag, model_name, consumed_fn, nbx_path, component,
+            device_idx, compute_dtype, only, krsc, load_fn, shard_map=shard_map,
+        )
         loaded.update(join_fn(loaded, qw))
         return loaded
     return load_fn(nbx_path, component, device_idx, compute_dtype, shard_map=shard_map, only=only, krsc=krsc)
+
+
+def load_triton_weights_entry(
+    qw_mode: str,
+    host_held: Any,
+    dag: Optional[dict],
+    model_id: str,
+    consumed_fn: Callable,
+    nbx_path: str,
+    component: str,
+    device_idx: int,
+    compute_dtype: Any,
+    shard_map: Optional[Dict[str, str]],
+    only: Optional[Set[str]],
+    effective_only: Optional[Set[str]],
+    krsc: Optional[Set[str]],
+    held_fn: Callable,
+    load_fn: Callable,
+    join_fn: Callable,
+) -> Dict[str, Any]:
+    """Dispatch component weight load with ZERO FALLBACK guards for runtime quantization."""
+    if qw_mode != "none" and host_held is not None:
+        raise RuntimeError(
+            f"ZERO FALLBACK: --quantize-weights={qw_mode} is not supported with host-held layer streaming"
+        )
+    if qw_mode != "none" and only is not None:
+        raise RuntimeError(
+            f"ZERO FALLBACK: --quantize-weights={qw_mode} is not supported with partial component loads"
+        )
+    if host_held is not None and only is None:
+        return held_fn(host_held, nbx_path, component, device_idx, compute_dtype, effective_only, krsc)
+    if only is None:
+        return load_triton_component_or_quant(
+            qw_mode, dag, model_id, consumed_fn, nbx_path, component,
+            device_idx, compute_dtype, shard_map, effective_only, krsc, load_fn, join_fn,
+        )
+    return load_fn(
+        nbx_path, component, device_idx, compute_dtype,
+        shard_map=shard_map, only=effective_only, krsc=krsc,
+    )

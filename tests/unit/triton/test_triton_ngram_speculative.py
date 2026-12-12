@@ -10,5 +10,5 @@ def test_validate_speculative_option_refuses_ngram_on_triton():
     for mode in ("triton", "triton-sequential"):
         with pytest.raises(ValueError, match="ZERO FALLBACK"):
             validate_speculative_option("ngram", execution_mode=mode)
-    with pytest.raises(ValueError, match="expected one of \(\x27none\x27,\)"):
+    with pytest.raises(ValueError, match=r"expected one of \(\x27none\x27,\)"):
         validate_speculative_option("eagle3", execution_mode="triton")

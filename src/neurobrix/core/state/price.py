@@ -273,7 +273,7 @@ def validate_speculative_option(mode: Optional[str], *, execution_mode: Optional
     is_triton = execution_mode in ("triton", "triton-sequential")
     allowed = ("none",) if is_triton else ALLOWED_SPECULATIVE_MODES
     if norm not in allowed:
-        hint = " (0.46x control without FrozenPlan CUDA Graph; use --compiled)" if (norm == "ngram" and is_triton) else ""
+        hint = " (unsupported on Triton without FrozenPlan CUDA Graph; use --compiled)" if (norm == "ngram" and is_triton) else ""
         raise ValueError(
             f"ZERO FALLBACK: unsupported --speculative={mode!r} for {execution_mode or 'default'!r}; "
             f"expected one of {allowed}{hint}"

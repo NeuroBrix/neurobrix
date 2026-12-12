@@ -119,7 +119,8 @@ def _triton_loader(root: Path, comp: str, used: List[Path]):
             w = load_component_weights(str(root), comp, 0, DType.float16, only=only,
                                        shard_map=rel if host else None)
             _nbx_device.synchronize()
-            n = sum((t.nbytes() if hasattr(t, "nbytes") else t.nbytes_total()) for k, t in w.items() if k != "_arenas")
+            from neurobrix.triton.core.runtime.runtime_quant import triton_tensor_nbytes
+            n = sum(triton_tensor_nbytes(t) for k, t in w.items() if k != "_arenas")
             del w
             return n
         return load

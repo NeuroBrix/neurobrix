@@ -13,6 +13,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
+from neurobrix.core.runtime.fingerprint import hashed_span
 from neurobrix.core.runtime.sequence_steps import SequenceSteps   # the steps both sequences share
 from neurobrix.triton.kernels.classification import kernel_for as _kernel_for
 from neurobrix.triton.range_census import observe as _observe_census
@@ -32,7 +33,7 @@ from neurobrix.triton.prism.memory_budget import DEFERRED_DRAIN_COUNT, deferred_
 from .symbols import SymbolResolver, impossible_extent_context
 from .dtype import TritonDtypeEngine
 from . import replay as _replay
-from neurobrix.triton.core.runtime.runtime_quant import wrap_compiled_op
+from neurobrix.triton.core.runtime.runtime_quant import triton_tensor_nbytes, wrap_compiled_op
 import logging
 _log = logging.getLogger(__name__)
 
@@ -386,7 +387,10 @@ class TritonSequence(SequenceSteps):
 
         # Weight tensor IDs that need .t() at bind time (from
         # _eliminate_weight_transpose_ops pass).
-        self._pretranspose_weights, self.use_quantized_weights = set(), False  # Cache for get_op_blocks below — lazy populated on first call, safe
+        self._pretranspose_weights = set()
+        # Enables quantized linear op dispatch when runtime weight quant is active.
+        self.use_quantized_weights = False
+        # Cache for get_op_blocks below — lazy populated on first call, safe
         # because the compiled op list is immutable after compile().
         self._op_blocks_cache: Optional[Dict[int, Dict[str, Any]]] = None
 
@@ -3307,18 +3311,14 @@ class TritonSequence(SequenceSteps):
             for out_slot in op.output_slots:
                 t = arena[out_slot] if arena else None
                 self._fp_idx += 1
-                _clsg = type(self)
-                _clsg._fp_global = getattr(_clsg, "_fp_global", 0) + 1
+                type(self)._fp_global = getattr(type(self), "_fp_global", 0) + 1
                 tid = self._slot_to_tid.get(out_slot, f"slot::{out_slot}")
                 if t is None or not hasattr(t, "data_ptr"):
-                    recs.append({"i": self._fp_idx, "op_uid": op.op_uid,
-                                 "op_type": op.op_type, "tid": tid,
-                                 "sha": "none"})
+                    recs.append({"i": self._fp_idx, "op_uid": op.op_uid, "op_type": op.op_type, "tid": tid, "sha": "none"})
                     continue
-                nb = t.nbytes() if hasattr(t, "nbytes") else t.nbytes_total()
+                nb = triton_tensor_nbytes(t)
                 # The whole tensor unless a cap is asked for by name (core/runtime/fingerprint.py, the one door of
                 # both engines): a prefix named the wrong first differing op for Kokoro (2026-09-20)
-                from neurobrix.core.runtime.fingerprint import hashed_span
                 hb = hashed_span(nb)
                 recs.append({
                     "i": self._fp_idx, "op_uid": op.op_uid,

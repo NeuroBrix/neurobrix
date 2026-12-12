@@ -173,8 +173,8 @@ def test_load_triton_component_or_quant_with_cuda_shard_map(tmp_path, monkeypatc
             "layers.0.q.weight": {"shape": [16, 64], "dtype": "float16"},
         },
     )
-    import nbxtensor.backend.runtime as rt_mod
-    monkeypatch.setattr(rt_mod, "gpu_backend", lambda: "cpu")
+    import nbxtensor.device as dev_mod
+    monkeypatch.setattr(dev_mod, "gpu_backend", lambda: "cpu")
     import neurobrix.triton.core.runtime.runtime_quant as rq_mod
     orig_load_qw = rq_mod.load_quantized_weight
     monkeypatch.setattr(rq_mod, "load_quantized_weight", lambda p, device="cpu": orig_load_qw(p, device="cpu"))
@@ -245,3 +245,79 @@ def test_load_or_quantize_keeps_arenas_alive_until_quantized(tmp_path, monkeypat
         cache_dir=tmp_path / "qc", load_fn=_fake_load,
     )
     assert events == ["quantize", "arena_freed"]
+
+
+def test_fingerprint_distinguishes_model_and_shard_content(tmp_path):
+    from neurobrix.triton.core.runtime.runtime_quant import _fingerprint_from_index
+
+    def _make_nbx(name: str, payload: bytes) -> str:
+        root = tmp_path / name
+        wdir = root / "components" / "model" / "weights"
+        wdir.mkdir(parents=True)
+        (wdir / "model-00001.bin").write_bytes(payload)
+        return str(root)
+
+    nbx_a = _make_nbx("a", b"AAAA" * 128)
+    nbx_b = _make_nbx("b", b"BBBB" * 128)
+    idx = {"layers.0.q.weight": {"shape": [16, 64], "dtype": "float16", "shard": "model-00001.bin"}}
+    keys = {"layers.0.q.weight"}
+
+    fp_a1 = _fingerprint_from_index("model_one", nbx_a, "model", "int8", 64, "float16", keys, idx)
+    fp_a2 = _fingerprint_from_index("model_two", nbx_a, "model", "int8", 64, "float16", keys, idx)
+    fp_b1 = _fingerprint_from_index("model_one", nbx_b, "model", "int8", 64, "float16", keys, idx)
+    assert fp_a1 != fp_a2
+    assert fp_a1 != fp_b1
+    assert fp_a2 != fp_b1
+
+
+def test_runtime_quant_refuses_cpu_offload_partial_host_held_and_missing_dag():
+    from nbxtensor import DType
+    from neurobrix.triton.core.runtime.runtime_quant import load_triton_component_or_quant
+
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        quantize_loaded_linear_weights_triton({}, None, "int8", device="cpu")
+
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        load_triton_component_or_quant(
+            "int8",
+            {"ops": {}},
+            "tiny",
+            lambda *_a: set(),
+            "/tmp/nbx",
+            "model",
+            0,
+            DType.float16,
+            {"__all__": "cpu"},
+            None,
+            None,
+            lambda *_a, **_kw: {},
+            lambda a, b: b,
+        )
+
+
+def test_evict_quant_cache_bounds_entries(tmp_path):
+    import os
+    from neurobrix.triton.core.runtime.runtime_quant import _evict_quant_cache
+
+    for i, mtime in enumerate((100.0, 200.0, 300.0)):
+        d = tmp_path / f"entry_{i}"
+        d.mkdir()
+        (d / "w_00000.nbxq1").write_bytes(b"x" * 16)
+        os.utime(d, (mtime, mtime))
+
+    _evict_quant_cache(tmp_path, keep_dir=tmp_path / "entry_2", max_entries=2, max_bytes=1024)
+    remaining = sorted(p.name for p in tmp_path.iterdir() if p.is_dir())
+    assert remaining == ["entry_1", "entry_2"]
+
+
+def test_load_triton_weights_entry_refuses_host_held_and_partial_loads():
+    from nbxtensor import DType
+    from neurobrix.triton.core.runtime.runtime_quant import load_triton_weights_entry
+
+    for host_held, only in ((object(), None), (None, {"a"})):
+        with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+            load_triton_weights_entry(
+                "int8", host_held, {"ops": {}}, "tiny", lambda *_a: set(),
+                "/tmp/nbx", "model", 0, DType.float16, None, only, only, None,
+                lambda *_a: {}, lambda *_a, **_kw: {}, lambda a, b: b,
+            )
