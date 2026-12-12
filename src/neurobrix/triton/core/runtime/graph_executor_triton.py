@@ -234,7 +234,7 @@ def _load_weights_triton(self, nbx_path, component, shard_map, only=None):
         _nbx_device.synchronize()
         _host = bool(shard_map) and all(str(v).startswith("cpu") for v in shard_map.values())
         self._note_loader_rate("triton", nbx_path, component, "host" if _host else "device",
-                               sum(t.nbytes() for k, t in loaded.items() if k != "_arenas"),
+                               sum((t.nbytes() if hasattr(t, "nbytes") else t.nbytes_total()) for k, t in loaded.items() if k != "_arenas"),
                                time.perf_counter() - _t_load)
     if _mapped:
         loaded.update(self._expert_file_views(nbx_path, component, _mapped, compute_dtype))
@@ -1139,7 +1139,7 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
                                          "op_type": op_type, "tid": _ot,
                                          "sha": "none"})
                         continue
-                    _nb = _t.nbytes()
+                    _nb = _t.nbytes() if hasattr(_t, "nbytes") else _t.nbytes_total()
                     _hb = _span_sq(_nb)          # the whole tensor unless a cap is asked by name
                     _recs_sq.append({
                         "i": self._fp_idx_sq, "op_uid": op_uid,

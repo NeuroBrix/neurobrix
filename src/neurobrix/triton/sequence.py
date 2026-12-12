@@ -3315,7 +3315,7 @@ class TritonSequence(SequenceSteps):
                                  "op_type": op.op_type, "tid": tid,
                                  "sha": "none"})
                     continue
-                nb = t.nbytes()
+                nb = t.nbytes() if hasattr(t, "nbytes") else t.nbytes_total()
                 # The whole tensor unless a cap is asked for by name (core/runtime/fingerprint.py, the one door of
                 # both engines): a prefix named the wrong first differing op for Kokoro (2026-09-20)
                 from neurobrix.core.runtime.fingerprint import hashed_span

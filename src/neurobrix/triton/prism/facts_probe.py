@@ -119,7 +119,7 @@ def _triton_loader(root: Path, comp: str, used: List[Path]):
             w = load_component_weights(str(root), comp, 0, DType.float16, only=only,
                                        shard_map=rel if host else None)
             _nbx_device.synchronize()
-            n = sum(t.nbytes() for k, t in w.items() if k != "_arenas")
+            n = sum((t.nbytes() if hasattr(t, "nbytes") else t.nbytes_total()) for k, t in w.items() if k != "_arenas")
             del w
             return n
         return load
