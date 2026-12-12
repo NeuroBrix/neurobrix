@@ -207,3 +207,40 @@ def test_load_triton_component_or_quant_with_cuda_shard_map(tmp_path, monkeypatc
     assert "layers.0.q.weight" in loaded and "embed.weight" in loaded
     assert calls[0] == ({"__all__": "cuda:0"}, {"embed.weight"})
     assert calls[1] == ({"__all__": "cpu"}, {"layers.0.q.weight"})
+
+
+def test_load_or_quantize_keeps_arenas_alive_until_quantized(tmp_path, monkeypatch):
+    import numpy as np
+    from nbxtensor import DType, Tensor
+    import neurobrix.nbx.weight_presence as wp_mod
+    import neurobrix.triton.core.runtime.runtime_quant as rq_mod
+
+    comp_dir = tmp_path / "model"
+    (comp_dir / "components" / "model").mkdir(parents=True)
+    monkeypatch.setattr(wp_mod, "read_weights_index", lambda _c, _d: None)
+
+    events = []
+
+    class _ArenaSentinel:
+        def __del__(self):
+            events.append("arena_freed")
+
+    orig_q2d = rq_mod.quantize_weight_2d
+
+    def _spy_q2d(t, mode="int8", *, group_size=64):
+        events.append("quantize")
+        return orig_q2d(t, mode=mode, group_size=group_size)
+
+    monkeypatch.setattr(rq_mod, "quantize_weight_2d", _spy_q2d)
+
+    def _fake_load(_p, _c, _d, _dt, **_kw):
+        return {
+            "_arenas": _ArenaSentinel(),
+            "lm_head.weight": Tensor.from_numpy(np.ones((16, 64), dtype=np.float16), device="cpu"),
+        }
+
+    rq_mod.load_or_quantize_triton_linear_weights(
+        str(comp_dir), "model", 0, DType.float16, {"lm_head.weight"}, "int8",
+        cache_dir=tmp_path / "qc", load_fn=_fake_load,
+    )
+    assert events == ["quantize", "arena_freed"]

@@ -298,12 +298,11 @@ def quantize_loaded_linear_weights_triton(
 
 def _partition_cpu_loaded(
     loaded_q: Dict[str, Any], norm_mode: str, group_size: int, dev_str: str
-) -> Tuple[Dict[str, Tensor], Dict[str, Any]]:
+) -> Tuple[Dict[str, Tensor], Dict[str, Any], Any]:
+    arenas = loaded_q.pop("_arenas", None)
     eligible: Dict[str, Tensor] = {}
     passthrough: Dict[str, Any] = {}
     for k in sorted(list(loaded_q.keys())):
-        if k == "_arenas":
-            continue
         v = loaded_q.pop(k)
         if _is_eligible_linear(v, norm_mode, group_size):
             eligible[k] = v
@@ -313,7 +312,7 @@ def _partition_cpu_loaded(
         else:
             passthrough[k] = v
     loaded_q.clear()
-    return eligible, passthrough
+    return eligible, passthrough, arenas
 
 
 def _quantize_eligible_map(
@@ -390,8 +389,9 @@ def load_or_quantize_triton_linear_weights(
     loaded_q = load_fn(
         nbx_path, component, device_idx, compute_dtype, shard_map={"__all__": "cpu"}, only=only_quant, krsc=krsc
     )
-    eligible, out_weights = _partition_cpu_loaded(loaded_q, norm_mode, int(group_size), dev_str)
+    eligible, out_weights, kept_arenas = _partition_cpu_loaded(loaded_q, norm_mode, int(group_size), dev_str)
     if not eligible:
+        del kept_arenas
         raise RuntimeError(f"ZERO FALLBACK: --quantize-weights {norm_mode} found 0 eligible 2D linear weights in '{component}'")
 
     if fp is None:
@@ -400,6 +400,7 @@ def load_or_quantize_triton_linear_weights(
     n_quant, saved_bytes, quant_time_s = _quantize_eligible_map(
         eligible, out_weights, root, norm_mode, int(group_size), compute_dtype.name, model_name, component, dev_str
     )
+    del kept_arenas
     _log.info(
         f"[RuntimeQuant] active: mode={norm_mode} quantized_tensors={n_quant} "
         f"cache_hits=0 saved_mb={saved_bytes / (1024 * 1024):.1f} "
