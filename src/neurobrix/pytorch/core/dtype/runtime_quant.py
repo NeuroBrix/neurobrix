@@ -14,8 +14,9 @@ import torch.nn.functional as F
 
 from neurobrix.core.state.price import validate_weight_quant_option
 
-VALID_RUNTIME_QUANT_MODES = ("none", "int8", "int4")
-_MODE_CODES = {"none": 0, "int8": 1, "int4": 2}
+VALID_RUNTIME_QUANT_MODES = ("int8", "int4")
+_MODE_CODES = {"int8": 1, "int4": 2}
+DEFAULT_INT4_GROUP_SIZE = 64
 QUANT_CACHE_MAGIC = b"NBXQ1"
 
 
@@ -135,7 +136,7 @@ def quantize_tensor(
     tensor: torch.Tensor,
     mode: str = "int8",
     *,
-    group_size: int = 64,
+    group_size: int = DEFAULT_INT4_GROUP_SIZE,
     hadamard: bool = False,
 ) -> QuantizedWeight:
     """Quantize `tensor` using `none`, symmetric `int8`, or group `int4` (+ optional Hadamard)."""

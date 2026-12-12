@@ -18,6 +18,7 @@ import torch
 
 from neurobrix.core.paths import engine_home
 from neurobrix.pytorch.core.dtype.runtime_quant import (
+    DEFAULT_INT4_GROUP_SIZE,
     QUANT_CACHE_MAGIC,
     QuantizedWeight,
     VALID_RUNTIME_QUANT_MODES,
@@ -26,7 +27,7 @@ from neurobrix.pytorch.core.dtype.runtime_quant import (
 )
 
 _log = logging.getLogger(__name__)
-_CODE_TO_MODE = {0: "none", 1: "int8", 2: "int4"}
+_CODE_TO_MODE = {1: "int8", 2: "int4"}
 _DTYPE_CODES = {
     torch.float16: 0,
     torch.bfloat16: 1,
@@ -55,7 +56,10 @@ def container_quant_fingerprint(nbx_path: str, component: str, torch_dtype) -> s
             h.update(p.read_bytes())
             hashed_file = True
     if not hashed_file:
-        h.update(str(root).encode("utf-8"))
+        raise RuntimeError(
+            f"ZERO FALLBACK: cannot derive NBXQ1 fingerprint for {nbx_path}/{component}; "
+            "neither manifest.json nor weights_index.json exists"
+        )
     return f"{root.name}_{component}_{h.hexdigest()[:16]}"
 
 
@@ -65,7 +69,7 @@ def cache_key_path(
     tensor_name: str,
     mode: str,
     *,
-    group_size: int = 64,
+    group_size: int = DEFAULT_INT4_GROUP_SIZE,
     hadamard: bool = False,
 ) -> Path:
     """Return deterministic `.nbxq1` cache path for `(fingerprint, tensor_name, mode, ...)`."""
@@ -142,10 +146,7 @@ def load_quantized_tensor(path: Union[str, os.PathLike]) -> QuantizedWeight:
     scale_flat = torch.frombuffer(bytearray(scale_raw), dtype=torch.uint8).view(torch.float32).clone()
 
     mode = _CODE_TO_MODE[mode_id]
-    if mode == "none":
-        data_tensor = data_flat.reshape(orig_shape)
-        scale_tensor = scale_flat
-    elif mode == "int8":
+    if mode == "int8":
         last_dim = orig_shape[-1] if orig_shape else 1
         rows = data_flat.numel() // last_dim
         data_tensor = data_flat.reshape(rows, last_dim)
@@ -175,65 +176,6 @@ def _verify_cached_meta(cpath: Path, key: str, qw: QuantizedWeight, tensor: torc
         )
 
 
-def _try_load_from_nbxq1(
-    keys,
-    eligible_tids: Set[str],
-    cdir: Path,
-    fingerprint: str,
-    base_mode: str,
-    use_hadamard: bool,
-    group_size: int,
-    device: Union[str, torch.device],
-    shard_map: Optional[dict],
-) -> Optional[tuple]:
-    """Return `(loaded_dict, n_quant, cache_hits, saved_bytes)` if ALL `keys` exist in NBXQ1."""
-    if not keys or not cdir.is_dir():
-        return None
-    out: Dict[str, Union[torch.Tensor, QuantizedWeight]] = {}
-    n_quant, cache_hits, saved_bytes = 0, 0, 0
-    for k in keys:
-        target_dev = shard_map.get(k, device) if shard_map else device
-        if isinstance(target_dev, str) and not (target_dev == "cpu" or target_dev.startswith(("cuda", "mps"))):
-            raise RuntimeError(f"ZERO FALLBACK: --quantize-weights does not support shard target {target_dev!r} for {k!r}")
-        if k in eligible_tids:
-            cpath = cache_key_path(cdir, fingerprint, k, base_mode, group_size=group_size, hadamard=use_hadamard)
-            if not cpath.is_file():
-                return None
-            qw = load_quantized_tensor(cpath).to(target_dev)
-            orig_bytes = 1
-            for d in qw.orig_shape:
-                orig_bytes *= int(d)
-            orig_bytes *= int(torch.empty((), dtype=qw.orig_dtype).element_size())
-            saved_bytes += max(0, orig_bytes - qw.nbytes_total())
-            n_quant += 1
-            cache_hits += 1
-            out[k] = qw
-        else:
-            cpath = cache_key_path(cdir, fingerprint, k, "none", group_size=0, hadamard=False)
-            if not cpath.is_file():
-                return None
-            qw = load_quantized_tensor(cpath)
-            out[k] = qw.data.to(device=target_dev, dtype=qw.orig_dtype)
-    return out, n_quant, cache_hits, saved_bytes
-
-
-def _unlink_extracted_shards(nbx_path: str, component: str) -> int:
-    """Unlink extracted `.safetensors`/`.bin` files in `nbx_path` cache dir; never touch symlinks or `.nbx` files."""
-    root = Path(nbx_path)
-    if root.is_symlink() or not root.is_dir():
-        return 0
-    comp_dir = root / "components" / component
-    if not comp_dir.is_dir():
-        return 0
-    removed = 0
-    for pat in ("*.safetensors", "*.bin"):
-        for f in comp_dir.glob(pat):
-            if f.is_file() and not f.is_symlink():
-                f.unlink()
-                removed += 1
-    return removed
-
-
 def quantize_loaded_linear_weights(
     loaded: Dict[str, torch.Tensor],
     eligible_tids: Set[str],
@@ -241,9 +183,8 @@ def quantize_loaded_linear_weights(
     *,
     device: Union[str, torch.device],
     fingerprint: str,
-    group_size: int = 64,
+    group_size: int = DEFAULT_INT4_GROUP_SIZE,
     shard_map: Optional[dict] = None,
-    drop_original_weights: bool = False,
 ) -> Dict[str, Union[torch.Tensor, QuantizedWeight]]:
     """Quantize eligible 2D linear weights on CPU with persistent NBXQ1 caching, then move to `device`."""
     t0 = time.perf_counter()
@@ -268,10 +209,6 @@ def quantize_loaded_linear_weights(
             and (base_mode == "int8" or int(t.shape[-1]) % group_size == 0)
         )
         if not can_quant:
-            if drop_original_weights and isinstance(t, torch.Tensor) and t.dtype in _DTYPE_CODES:
-                cpath = cache_key_path(cdir, fingerprint, k, "none", group_size=0, hadamard=False)
-                if not cpath.is_file():
-                    save_quantized_tensor(cpath, quantize_tensor(t, "none"))
             out[k] = t.to(target_dev) if isinstance(t, torch.Tensor) else t
             continue
 
@@ -339,32 +276,10 @@ def load_native_or_quantized(executor, read_fn, held_weights_fn, nbx_path: str, 
         return held_weights_fn(executor.host_held, lambda: read_fn("cpu"), executor.device) if (executor.host_held is not None and only is None) else read_fn(executor.device)
     if executor.host_held is not None:
         raise RuntimeError("ZERO FALLBACK: --quantize-weights is not supported with host_held pieces")
-    drop_orig = bool(getattr(executor, "drop_original_weights", False))
-    base_mode, use_hadamard = parse_weight_quant_mode(qmode)
     fp = container_quant_fingerprint(nbx_path, component, torch_dtype)
     eligible = eligible_linear_weight_ids(getattr(executor, "_dag", None))
-    if drop_orig and only_keys:
-        t0 = time.perf_counter()
-        hit = _try_load_from_nbxq1(
-            only_keys, eligible, quant_cache_dir(fp), fp, base_mode, use_hadamard, 64, executor.device, shard_map,
-        )
-        if hit is not None:
-            out, n_quant, cache_hits, saved_bytes = hit
-            load_s = time.perf_counter() - t0
-            _log.info(
-                f"[RuntimeQuant] active: mode={qmode} quantized_tensors={n_quant} "
-                f"cache_hits={cache_hits} saved_mb={saved_bytes / (1024 * 1024):.1f} "
-                f"quant_time_s=0.000 load_s={load_s:.3f}"
-            )
-            return out
     with weight_loader_cls(nbx_path) as loader:
         raw_cpu = loader.load_component(component, "cpu", torch_dtype, only=only_keys)
-    out = quantize_loaded_linear_weights(
-        raw_cpu, eligible, qmode, device=executor.device,
-        fingerprint=fp, shard_map=shard_map, drop_original_weights=drop_orig,
+    return quantize_loaded_linear_weights(
+        raw_cpu, eligible, qmode, device=executor.device, fingerprint=fp, shard_map=shard_map,
     )
-    if drop_orig:
-        removed = _unlink_extracted_shards(nbx_path, component)
-        if removed:
-            _log.info(f"[RuntimeQuant] dropped {removed} extracted shard(s) for {component} after NBXQ1 cache write")
-    return out

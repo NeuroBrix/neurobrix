@@ -52,7 +52,7 @@ class RuntimeExecutor:
     kv_tier = None      # the serving daemon's KV host tier (core/state/kv_tier.py), set by serving per instance
 
     def __init__(self, runtime_package: RuntimePackage, execution_plan: Any, mode: str = "compiled",
-                 keep_host_tier: bool = False, speculative: str = "none", quantize_weights: str = "none", drop_original_weights: bool = False):
+                 keep_host_tier: bool = False):
         """
         Args:
             runtime_package: Loaded NBX package (immutable).
@@ -119,10 +119,8 @@ class RuntimeExecutor:
         self.keep_host_tier = keep_host_tier
         self.kv_quant = "none"
         self.chunked_prefill_tokens = 0
-        from neurobrix.core.state.price import validate_speculative_option, validate_weight_quant_option
-        self.speculative = validate_speculative_option(speculative)
-        self.quantize_weights = validate_weight_quant_option(quantize_weights)
-        self.drop_original_weights = bool(drop_original_weights)
+        self.speculative = "none"
+        self.quantize_weights = "none"
 
         # the recovery from a device out-of-memory at a component (core/runtime/replan.py), armed by the entry point
         self.replan, self._completed, self._replanned, self._flow_ctx = None, set(), set(), None
@@ -896,8 +894,7 @@ class RuntimeExecutor:
         # concurrent deferred-free drains → layout-dependent illegal
         # access at the first cross-device fused-MoE; D9 layer 2).
         executor._persistent = self._persistent_mode
-        executor.quantize_weights = str(getattr(self, "quantize_weights", "none") or "none")
-        executor.drop_original_weights = bool(getattr(self, "drop_original_weights", False))
+        executor.quantize_weights = self.quantize_weights
         return executor
 
     def _get_allocation(self, comp_name: str) -> Optional[Any]:

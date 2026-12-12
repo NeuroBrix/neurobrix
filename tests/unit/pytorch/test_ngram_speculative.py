@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from neurobrix.core.state.ngram_speculative import lookup_ngram_draft, verify_greedy_draft
+from neurobrix.core.state.ngram_speculative import lookup_ngram_draft
 from neurobrix.core.state.price import ALLOWED_SPECULATIVE_MODES, validate_speculative_option
 from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler, TextStrategy
 
@@ -20,18 +20,10 @@ def test_validate_speculative_option_refuses_eagle3_and_unknown():
             validate_speculative_option(bad)
 
 
-def test_lookup_and_verify_greedy_draft_roundtrip():
+def test_lookup_ngram_draft_roundtrip():
     ctx = [10, 20, 30, 40, 50, 10, 20]
     draft = lookup_ngram_draft(ctx, min_ngram=2, max_ngram=4, max_draft_tokens=3)
     assert draft == [30, 40, 50]
-
-    emitted_all, acc_all = verify_greedy_draft([30, 40, 50], [30, 40, 50, 99])
-    assert emitted_all == [30, 40, 50, 99]
-    assert acc_all == 3
-
-    emitted_mis, acc_mis = verify_greedy_draft([30, 40, 50], [30, 77, 50, 99])
-    assert emitted_mis == [30, 77]
-    assert acc_mis == 1
 
 
 def test_autoregressive_ngram_loop_byte_identical_and_truncates_on_mismatch(caplog):
@@ -130,6 +122,5 @@ def test_ngram_and_triton_zero_fallback_refusals():
     eng._kv_opts = {"kv_quant": "none", "chunked_prefill_tokens": 0}
     eng._speculative = "ngram"
     eng._quantize_weights = "none"
-    eng._drop_original_weights = False
     with pytest.raises(ValueError, match="ZERO FALLBACK"):
         eng._build_serving_executor(lambda *_a, **_kw: SimpleNamespace(kv_quant="none", chunked_prefill_tokens=0))

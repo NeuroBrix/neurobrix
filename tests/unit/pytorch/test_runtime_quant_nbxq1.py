@@ -85,7 +85,7 @@ def test_nbxq1_cache_refuses_shape_mismatch_and_host_held(tmp_path, monkeypatch)
     fp2 = container_quant_fingerprint(str(m1), "model", torch.float16)
     assert fp1 != fp2
 
-    ex = SimpleNamespace(quantize_weights="int8", drop_original_weights=False, host_held=object(), _dag={}, device="cpu")
+    ex = SimpleNamespace(quantize_weights="int8", host_held=object(), _dag={}, device="cpu")
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         load_native_or_quantized(
             ex, lambda _d: {}, lambda *_a: {}, str(m1), "model",
@@ -133,7 +133,9 @@ def test_dag_ops_and_nonempty_shard_map_quantize(tmp_path, monkeypatch, caplog):
             assert dev == "cpu"
             return {"w_lin": torch.randn(16, 64, dtype=torch.float16)}
 
-    ex = SimpleNamespace(quantize_weights="int8", drop_original_weights=False, host_held=None, _dag=dag, device="cpu")
+    (tmp_path / "m").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "m" / "manifest.json").write_text("{\"v\": 1}")
+    ex = SimpleNamespace(quantize_weights="int8", host_held=None, _dag=dag, device="cpu")
     with caplog.at_level("INFO"):
         res = load_native_or_quantized(
             ex, lambda _d: {}, lambda *_a: {}, str(tmp_path / "m"), "model",
@@ -158,47 +160,11 @@ def test_hadamard_activation_side_matmul_and_timing_logs(tmp_path, monkeypatch, 
     assert "quant_time_s=" in caplog.text and "load_s=" in caplog.text
 
 
-def test_drop_original_weights_unlinks_and_reloads_from_nbxq1(tmp_path, monkeypatch, caplog):
-    from types import SimpleNamespace
-    from neurobrix.pytorch.core.dtype.quant_cache import load_native_or_quantized
 
-    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
-    model_dir = tmp_path / "extracted_model"
-    comp_dir = model_dir / "components" / "model"
-    comp_dir.mkdir(parents=True)
-    shard = comp_dir / "model.safetensors"
-    shard.write_bytes(b"dummy")
+def test_container_fingerprint_refuses_missing_manifest(tmp_path):
+    from neurobrix.pytorch.core.dtype.quant_cache import container_quant_fingerprint
 
-    dag = {"ops": {"t0": {"op_type": "aten::t", "input_tensor_ids": ["param::w_lin"], "output_tensor_ids": ["t0_out"]},
-                   "mm0": {"op_type": "aten::mm", "input_tensor_ids": ["x", "t0_out"]}}}
-    weights = {"w_lin": torch.randn(16, 64, dtype=torch.float16), "emb": torch.randn(8, 16, dtype=torch.float16)}
-
-    class _Loader:
-        def __init__(self, _p):
-            pass
-        def __enter__(self):
-            return self
-        def __exit__(self, *_a):
-            pass
-        def load_component(self, _c, _dev, _dt, only=None):
-            return dict(weights)
-
-    class _FailLoader:
-        def __init__(self, _p):
-            raise AssertionError("Run 2 must reload directly from NBXQ1 without opening WeightLoader")
-
-    ex = SimpleNamespace(quantize_weights="int8", drop_original_weights=True, host_held=None, _dag=dag, device="cpu")
-    load_native_or_quantized(
-        ex, lambda _d: {}, lambda *_a: {}, str(model_dir), "model",
-        None, None, weight_loader_cls=_Loader, torch_dtype=torch.float16, only_keys=["w_lin", "emb"],
-    )
-    assert not shard.exists()
-
-    with caplog.at_level("INFO"):
-        res2 = load_native_or_quantized(
-            ex, lambda _d: {}, lambda *_a: {}, str(model_dir), "model",
-            None, None, weight_loader_cls=_FailLoader, torch_dtype=torch.float16, only_keys=["w_lin", "emb"],
-        )
-    assert "cache_hits=1" in caplog.text
-    assert res2["w_lin"].nbytes_total() < 16 * 64 * 2
-    assert isinstance(res2["emb"], torch.Tensor)
+    empty_dir = tmp_path / "empty_container"
+    empty_dir.mkdir()
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        container_quant_fingerprint(str(empty_dir), "model", torch.float16)

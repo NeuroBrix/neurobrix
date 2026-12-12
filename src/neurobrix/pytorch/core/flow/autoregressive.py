@@ -796,7 +796,6 @@ class AutoregressiveHandler(FlowHandler):
 
     def _speculate_verify_step(self, session, strategy, generator, next_token: torch.Tensor,
                                draft: List[int], step_idx: int, device) -> tuple:
-        from neurobrix.core.state.ngram_speculative import verify_greedy_draft
         kv_before = session.kv_wrapper.cache.get_seq_len()
         verify_ids = torch.tensor([[int(next_token.item()), *draft]], dtype=torch.long, device=device)
         hidden_multi = session.decode_multi_step(verify_ids)
@@ -816,9 +815,6 @@ class AutoregressiveHandler(FlowHandler):
                     break
                 continue
             break
-        if float(getattr(generator, "repetition_penalty", 1.0)) == 1.0 and len(emitted_ids) == len(draft) + 1:
-            greedy = [int(t) for t in logits_multi[0].argmax(dim=-1).tolist()]
-            _, _ = verify_greedy_draft(draft, greedy)
         if acc < len(draft):
             session.kv_wrapper.cache.truncate(kv_before + 1 + acc)
         return emitted_ids, acc, is_done, last_tok
