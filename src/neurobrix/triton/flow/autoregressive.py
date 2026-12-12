@@ -669,112 +669,10 @@ class TritonAutoregressiveHandler:
         # re-running the whole context every token while its PyTorch oracle
         # used the cache (R30). NBX_KV_RECOMPUTE=1 keeps the O(n) path as the
         # same-shape reference, the compiled flow's diagnostic, mirrored.
-        import os as _os_kv
-        kv_interceptor = None
         kv_session = getattr(self.ctx, "kv_session", None)
-        if kv_session is not None and not (has_sdpa and self.ctx.mode in ("triton", "triton_sequential")
-                                           and _os_kv.environ.get("NBX_KV_RECOMPUTE") != "1"):
-            raise RuntimeError("ZERO FALLBACK: a serving session keeps the KV cache between turns, and this decode "
-                               "runs without one (no attention in the graph, or NBX_KV_RECOMPUTE=1)")
-        if has_sdpa and self.ctx.mode in ("triton", "triton_sequential") \
-                and _os_kv.environ.get("NBX_KV_RECOMPUTE") != "1":
-            from neurobrix.triton.kv_cache import TritonAttentionInterceptor
-
-            # Prompt-aware sizing inputs (S1 finding TINYLLAMA-KVCAP):
-            # the model window bounds the cache and the decode budget
-            # sizes the first-prefill allocation when the prompt
-            # exceeds the plan's margin — both data-driven, read here
-            # and consumed by the paged cache when it sizes its pools at the prefill.
-            from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
-            _window = int(lm_config.get("max_position_embeddings") or 0)
-            # Decode budget mirrors the generator's resolver cascade
-            # (R30 — the compiled generator honors global.max_tokens):
-            # a CLI --max-tokens larger than defaults must size the
-            # cache too, not just the loop.
-            _mt = max_tokens_of(getattr(self.ctx.variable_resolver, "resolved", {}), self.ctx.pkg.defaults)
-            _decode_budget = decode_bound(int(_mt))
-            kv_params = session_kv_params(getattr(self.ctx.plan, 'kv_cache_plan', None),
-                                          _window, _decode_budget)
-
-            # EXECUTOR-scoped cache persistence: the KV BUFFERS must
-            # outlive the per-request session — warm serving creates a
-            # session (and interceptor) per request, but replay plans
-            # record the cache buffers' device addresses into frozen
-            # launch tuples. A per-request cache would silently split
-            # the state (prefill writes the new buffers, replayed
-            # decode appends to the old — measured on the warm N=5
-            # row) and churns ~0.6 GB of alloc/free per request. The
-            # interceptor stays per-request (its _is_prefill /
-            # call-count state is request-local); the buffers persist
-            # and clear() resyncs their device state in place.
-            # Memo key = STRUCTURAL params only. window_ceiling and
-            # decode_budget are per-request sizing inputs (the budget
-            # follows the resolver cascade): keying on them would mint
-            # a NEW cache when a warm request changes --max-tokens —
-            # buffers the recorded replay tuples do not point at (the
-            # silently-split-state failure the comment above records).
-            # The FIRST request's cache stands for the executor's
-            # lifetime; a later longer need REPLACES the layers' buffers
-            # at that request's prefill and retires the replay plans of
-            # the previous generation (D-SERVE-WARM-KV-GROWTH-ASYMMETRY,
-            # closed 2026-09-03 with the serve initial-size fix).
-            key = tuple(sorted(
-                (k, str(v)) for k, v in kv_params.items()
-                if k not in ("window_ceiling", "decode_budget")))
-            memo = executor.__dict__.setdefault("_kv_cache_memo", {})
-            kv_cache = memo.get(key)
-            if kv_cache is None:
-                kv_cache = paged_kv_cache(kv_params, getattr(self.ctx.plan, 'kv_cache_plan', None))
-                memo[key] = kv_cache
-                from neurobrix.core.state.kv_tier import attach_spill
-                _log.info(attach_spill(kv_cache, self.ctx.kv_tier, getattr(self.ctx.plan, 'kv_cache_plan', None),
-                                       _window))
-            else:
-                # Warm hit: the per-request sizing inputs follow THIS
-                # request (a larger --max-tokens must size the need the
-                # replacement rule measures at the prefill — gardien
-                # 2026-09-03), then the contents reset in place.
-                kv_cache.decode_budget = int(kv_params.get("decode_budget") or 0)
-                kv_cache.window_ceiling = int(kv_params.get("window_ceiling") or 0)
-                # a serving session's positions stay while it holds the cache (core/state/kv_session.py); every
-                # other request starts empty
-                if kv_session is None or kv_session.held(executor) is not kv_cache:
-                    prev = kv_cache.holder           # the conversation the clear drops, parked first when a tier serves
-                    if self.ctx.kv_tier is not None and prev is not None and kv_cache.tier_length():
-                        self.ctx.kv_tier.park(prev.token_ids, kv_cache)
-                    kv_cache.clear()
-            if kv_session is not None:
-                kv_session.bind(executor, kv_cache, kv_cache)
-            else:
-                kv_cache.holder = None
-
-            kv_interceptor = TritonAttentionInterceptor(
-                cache=kv_cache, num_heads=num_heads)
-
-            # Register interceptor on executor (applied when triton sequence compiles).
-            # Per-variant: the efficient/cudnn/flash ATen ops have shifted positional
-            # signatures (extra compute_log_sumexp / return_debug_mask arg) vs plain
-            # SDPA; route each to its matching remap so is_causal / scale bind
-            # correctly (else intercept() raises "multiple values for 'scale'").
-            _variant_intercept = {
-                "aten::_scaled_dot_product_efficient_attention": kv_interceptor.intercept_efficient,
-                "aten::_scaled_dot_product_cudnn_attention": kv_interceptor.intercept_efficient,
-                "aten::_scaled_dot_product_flash_attention": kv_interceptor.intercept_flash,
-            }
-            interceptors = {st: _variant_intercept.get(st, kv_interceptor.intercept)
-                            for st in sdpa_types}
-            # RoPE position fix for position_ids-LESS models (e.g. orpheus): RoPE
-            # positions come from an internal aten::arange(0, seq_len), which at
-            # decode (seq_len=1) yields [0] every step → every token encoded at
-            # position 0 → KV cache fills with mis-rotated keys → garbage ramble.
-            # Shift the arange by cache_len during decode. Models WITH a
-            # position_ids input (TinyLlama, chatterbox t3, MoE LLMs) drive RoPE
-            # from that input and MUST NOT have their aranges shifted (R23). This
-            # mirrors the compiled-core kv_cache_wrapper, which registers
-            # intercept_arange — the missing R30 half on the triton side.
-            if not uses_abs_pos:
-                interceptors["aten::arange"] = kv_interceptor.intercept_arange
-            executor.register_triton_interceptors(interceptors)
+        kv_interceptor = self._setup_kv_interceptor(
+            executor, lm_config, num_heads, uses_abs_pos, has_sdpa, sdpa_types, kv_session
+        )
 
         return self._finalize_session(
             executor, dag, kv_session, kv_interceptor,
@@ -782,6 +680,136 @@ class TritonAutoregressiveHandler:
             uses_abs_pos, device_idx, position_ids_rank,
             visual_stub_specs, _phase_mark, _phase_mem_note,
         )
+
+    def _setup_kv_interceptor(
+        self, executor, lm_config, num_heads, uses_abs_pos, has_sdpa, sdpa_types, kv_session
+    ):
+        """Validate KV cache mode and wire PagedKVCache + SDPA/RoPE interceptors."""
+        import os as _os_kv
+        kv_quant_mode = getattr(self.ctx, "kv_quant", "none")
+        use_paged_kv = (
+            has_sdpa and self.ctx.mode in ("triton", "triton_sequential")
+            and _os_kv.environ.get("NBX_KV_RECOMPUTE") != "1"
+        )
+        if not use_paged_kv and kv_quant_mode != "none":
+            raise ValueError(
+                f"ZERO FALLBACK: kv_quant={kv_quant_mode!r} requires an active paged KV cache "
+                "(cannot run on recompute or no-SDPA path)"
+            )
+        if kv_session is not None and not use_paged_kv:
+            raise RuntimeError("ZERO FALLBACK: a serving session keeps the KV cache between turns, and this decode "
+                               "runs without one (no attention in the graph, or NBX_KV_RECOMPUTE=1)")
+        if not use_paged_kv:
+            return None
+        kv_cache = self._get_or_create_kv_cache(executor, lm_config, kv_quant_mode, kv_session)
+        return self._register_kv_interceptors(executor, kv_cache, num_heads, uses_abs_pos, sdpa_types)
+
+    def _get_or_create_kv_cache(self, executor, lm_config, kv_quant_mode, kv_session):
+        """Initialize or reuse executor-scoped PagedKVCache for this request."""
+        # Prompt-aware sizing inputs (S1 finding TINYLLAMA-KVCAP):
+        # the model window bounds the cache and the decode budget
+        # sizes the first-prefill allocation when the prompt
+        # exceeds the plan's margin — both data-driven, read here
+        # and consumed by the paged cache when it sizes its pools at the prefill.
+        from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
+        _window = int(lm_config.get("max_position_embeddings") or 0)
+        # Decode budget mirrors the generator's resolver cascade
+        # (R30 — the compiled generator honors global.max_tokens):
+        # a CLI --max-tokens larger than defaults must size the
+        # cache too, not just the loop.
+        _mt = max_tokens_of(getattr(self.ctx.variable_resolver, "resolved", {}), self.ctx.pkg.defaults)
+        _decode_budget = decode_bound(int(_mt))
+        kv_params = session_kv_params(getattr(self.ctx.plan, 'kv_cache_plan', None),
+                                      _window, _decode_budget)
+        kv_params["kv_quant"] = kv_quant_mode
+
+        # EXECUTOR-scoped cache persistence: the KV BUFFERS must
+        # outlive the per-request session — warm serving creates a
+        # session (and interceptor) per request, but replay plans
+        # record the cache buffers' device addresses into frozen
+        # launch tuples. A per-request cache would silently split
+        # the state (prefill writes the new buffers, replayed
+        # decode appends to the old — measured on the warm N=5
+        # row) and churns ~0.6 GB of alloc/free per request. The
+        # interceptor stays per-request (its _is_prefill /
+        # call-count state is request-local); the buffers persist
+        # and clear() resyncs their device state in place.
+        # Memo key = STRUCTURAL params only. window_ceiling and
+        # decode_budget are per-request sizing inputs (the budget
+        # follows the resolver cascade): keying on them would mint
+        # a NEW cache when a warm request changes --max-tokens —
+        # buffers the recorded replay tuples do not point at (the
+        # silently-split-state failure the comment above records).
+        # The FIRST request's cache stands for the executor's
+        # lifetime; a later longer need REPLACES the layers' buffers
+        # at that request's prefill and retires the replay plans of
+        # the previous generation (D-SERVE-WARM-KV-GROWTH-ASYMMETRY,
+        # closed 2026-09-03 with the serve initial-size fix).
+        key = tuple(sorted(
+            (k, str(v)) for k, v in kv_params.items()
+            if k not in ("window_ceiling", "decode_budget")))
+        memo = executor.__dict__.setdefault("_kv_cache_memo", {})
+        kv_cache = memo.get(key)
+        if kv_cache is None:
+            kv_cache = paged_kv_cache(kv_params, getattr(self.ctx.plan, 'kv_cache_plan', None))
+            memo[key] = kv_cache
+            from neurobrix.core.state.kv_tier import attach_spill
+            _log.info(attach_spill(kv_cache, self.ctx.kv_tier, getattr(self.ctx.plan, 'kv_cache_plan', None),
+                                   _window))
+        else:
+            # Warm hit: the per-request sizing inputs follow THIS
+            # request (a larger --max-tokens must size the need the
+            # replacement rule measures at the prefill — gardien
+            # 2026-09-03), then the contents reset in place.
+            kv_cache.decode_budget = int(kv_params.get("decode_budget") or 0)
+            kv_cache.window_ceiling = int(kv_params.get("window_ceiling") or 0)
+            # a serving session's positions stay while it holds the cache (core/state/kv_session.py); every
+            # other request starts empty
+            if kv_session is None or kv_session.held(executor) is not kv_cache:
+                prev = kv_cache.holder           # the conversation the clear drops, parked first when a tier serves
+                if self.ctx.kv_tier is not None and prev is not None and kv_cache.tier_length():
+                    self.ctx.kv_tier.park(prev.token_ids, kv_cache)
+                kv_cache.clear()
+        if kv_session is not None:
+            kv_session.bind(executor, kv_cache, kv_cache)
+        else:
+            kv_cache.holder = None
+
+        return kv_cache
+
+    def _register_kv_interceptors(self, executor, kv_cache, num_heads, uses_abs_pos, sdpa_types):
+        """Create TritonAttentionInterceptor and register SDPA/RoPE interceptors on executor."""
+        from neurobrix.triton.kv_cache import TritonAttentionInterceptor
+        if getattr(kv_cache, "kv_quant", "none") != "none":
+            _log.info("[KVQuant] PagedKVCache active: mode=%s", kv_cache.kv_quant)
+        kv_interceptor = TritonAttentionInterceptor(cache=kv_cache, num_heads=num_heads)
+
+        # Register interceptor on executor (applied when triton sequence compiles).
+        # Per-variant: the efficient/cudnn/flash ATen ops have shifted positional
+        # signatures (extra compute_log_sumexp / return_debug_mask arg) vs plain
+        # SDPA; route each to its matching remap so is_causal / scale bind
+        # correctly (else intercept() raises "multiple values for 'scale'").
+        _variant_intercept = {
+            "aten::_scaled_dot_product_efficient_attention": kv_interceptor.intercept_efficient,
+            "aten::_scaled_dot_product_cudnn_attention": kv_interceptor.intercept_efficient,
+            "aten::_scaled_dot_product_flash_attention": kv_interceptor.intercept_flash,
+        }
+        interceptors = {st: _variant_intercept.get(st, kv_interceptor.intercept)
+                        for st in sdpa_types}
+        # RoPE position fix for position_ids-LESS models (e.g. orpheus): RoPE
+        # positions come from an internal aten::arange(0, seq_len), which at
+        # decode (seq_len=1) yields [0] every step → every token encoded at
+        # position 0 → KV cache fills with mis-rotated keys → garbage ramble.
+        # Shift the arange by cache_len during decode. Models WITH a
+        # position_ids input (TinyLlama, chatterbox t3, MoE LLMs) drive RoPE
+        # from that input and MUST NOT have their aranges shifted (R23). This
+        # mirrors the compiled-core kv_cache_wrapper, which registers
+        # intercept_arange — the missing R30 half on the triton side.
+        if not uses_abs_pos:
+            interceptors["aten::arange"] = kv_interceptor.intercept_arange
+        executor.register_triton_interceptors(interceptors)
+
+        return kv_interceptor
 
     def _finalize_session(
         self, executor, dag, kv_session, kv_interceptor,
@@ -799,6 +827,7 @@ class TritonAutoregressiveHandler:
             uses_absolute_position=uses_abs_pos, device_idx=device_idx,
             position_ids_rank=position_ids_rank, visual_stub_specs=visual_stub_specs,
             recurrent_state=recurrent_state,
+            chunked_prefill_tokens=int(getattr(self.ctx, "chunked_prefill_tokens", 0) or 0),
         )
 
     def _create_strategy(self, gen_info: Dict,

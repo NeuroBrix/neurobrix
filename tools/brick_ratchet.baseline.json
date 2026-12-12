@@ -707,8 +707,8 @@
     5
    ],
    "src/neurobrix/triton/flow/autoregressive.py::TritonAutoregressiveHandler._create_session": [
-    114,
-    4
+    67,
+    3
    ],
    "src/neurobrix/triton/flow/autoregressive.py::TritonAutoregressiveHandler.execute": [
     107,
@@ -959,7 +959,7 @@
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._solve_at_rung": [
-    573,
+    568,
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._spatial_component_tiling": [
@@ -975,11 +975,11 @@
     5
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._try_layer_streaming_against": [
-    261,
+    260,
     3
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._try_layer_streaming_against._cut": [
-    133,
+    132,
     5
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._try_op_level_tiling": [
@@ -1214,6 +1214,7 @@
    "src/neurobrix/triton/prism/common/block_index.py": "src/neurobrix/pytorch/prism/common/block_index.py",
    "src/neurobrix/triton/prism/common/dtype_resolver.py": "src/neurobrix/pytorch/prism/common/dtype_resolver.py",
    "src/neurobrix/triton/prism/cpu_config.py": "src/neurobrix/pytorch/prism/cpu_config.py",
+   "src/neurobrix/triton/prism/disk_stream_plan.py": "src/neurobrix/pytorch/prism/disk_stream_plan.py",
    "src/neurobrix/triton/prism/expert_topology.py": "src/neurobrix/pytorch/prism/expert_topology.py",
    "src/neurobrix/triton/prism/facts_probe.py": "src/neurobrix/pytorch/prism/facts_probe.py",
    "src/neurobrix/triton/prism/flow_bindings.py": "src/neurobrix/pytorch/prism/flow_bindings.py",
@@ -1253,6 +1254,7 @@
    "src/neurobrix/triton/strategies/chunked_piece.py": "src/neurobrix/pytorch/strategies/chunked_piece.py",
    "src/neurobrix/triton/strategies/component_placement.py": "src/neurobrix/pytorch/strategies/component_placement.py",
    "src/neurobrix/triton/strategies/cpu_execution.py": "src/neurobrix/pytorch/strategies/cpu_execution.py",
+   "src/neurobrix/triton/strategies/disk_tensor_stream.py": "src/neurobrix/pytorch/strategies/disk_tensor_stream.py",
    "src/neurobrix/triton/strategies/expert_store.py": "src/neurobrix/pytorch/strategies/expert_store.py",
    "src/neurobrix/triton/strategies/layer_streaming.py": "src/neurobrix/pytorch/strategies/layer_streaming.py",
    "src/neurobrix/triton/strategies/lazy_sequential.py": "src/neurobrix/pytorch/strategies/lazy_sequential.py",

@@ -94,6 +94,8 @@ class StrategyContext:
     # False (a one-shot run): given back with the component (`uninstall_for_executor`).
     keep_host_tier: bool = False
     disk_stream_tensors: Dict[str, Dict[str, Dict[str, Any]]] = field(default_factory=dict)
+    kv_quant: str = "none"
+    chunked_prefill_tokens: int = 0
 
     # Execution mode: "triton" | "triton_sequential" on this branch (`get_strategy` refuses another by name).
     mode: str = "triton"

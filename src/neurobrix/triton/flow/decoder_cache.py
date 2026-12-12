@@ -45,7 +45,8 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
         hw = (executor.vendor, executor.arch) if getattr(executor, "vendor", None) and getattr(executor, "arch", None) else None
         cache = paged_kv_cache(dict(num_layers=kv.num_layers, num_kv_heads=kv.num_kv_heads,
                                     k_head_dim=kv.k_head_dim, v_head_dim=kv.v_head_dim,
-                                    max_cache_len=int(kv.max_cache_len), dtype=dtype),
+                                    max_cache_len=int(kv.max_cache_len), dtype=dtype,
+                                    kv_quant=getattr(ctx, "kv_quant", "none") or "none"),
                                getattr(ctx.plan, "kv_cache_plan", None), hardware=hw)
         interceptor = TritonAttentionInterceptor(cache=cache, num_heads=plan["num_heads"])
         variant = {
