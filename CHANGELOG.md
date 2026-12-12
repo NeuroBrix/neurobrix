@@ -7,9 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
-### Added
 - **Bounded prefix-affinity job ordering in InferenceWorker**: prefer queued text-generation requests sharing the longest prompt/message prefix ahead of strict FIFO lifecycle barriers (`max_skips=4` starvation bound) across socket and HTTP serving doors.
-
 - **Triton --drop-original-weights, cache inspector, and --purge-quant-cache**: add --drop-original-weights support to the Triton runtime quantization path with atomic shard removal, .shards_dropped.json markers, and nonquant.npz persistence; extend quant_cache_layout._scan_quant_caches to report Triton caches under cache/quant/triton/; and add --purge-quant-cache to neurobrix remove under per-component exclusive locks.
 
 ## [0.8.1] - 2026-12-12
