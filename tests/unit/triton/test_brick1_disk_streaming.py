@@ -516,6 +516,8 @@ def test_session_embed_from_ids_prefers_disk_stream_over_resident_positional_and
     with pytest.raises(ValueError, match="invalid safetensors byte span"):
         build_disk_stream_specs(SimpleNamespace(cache_path=str(tmp_path / "bad")), {"m": {"token_embed.weight": 4096}})
 
-    # Over-subtraction in host_ram_ledger must raise ValueError instead of silent clamp
+    # Streamed GPU component with entry_mb == 0.0 was not charged to per_comp and must return 0.0
+    assert subtract_disk_stream_saved_mb(0.0, 1121.53, "llm.model") == 0.0
+    # Over-subtraction when entry_mb > 0 must raise ValueError instead of silent clamp
     with pytest.raises(ValueError, match="exceeds host ledger entry"):
         subtract_disk_stream_saved_mb(10.0, 20.0, "m")

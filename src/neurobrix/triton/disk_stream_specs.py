@@ -162,7 +162,9 @@ def disk_stream_saved_mb(container: Any, comp_name: str, disk_stream_tensors: Op
 
 
 def subtract_disk_stream_saved_mb(entry_mb: float, saved_mb: float, comp_name: str) -> float:
-    """Subtract `saved_mb` from `entry_mb`, refusing over-subtraction rather than clamping silently."""
+    """Subtract `saved_mb` when `entry_mb > 0` (component charged to `per_comp`), refusing over-subtraction."""
+    if float(entry_mb) <= 0.0:
+        return 0.0
     if saved_mb > entry_mb + 1e-3:
         raise ValueError(
             f"ZERO FALLBACK: disk_stream_saved_mb ({saved_mb:.2f} MB) exceeds host ledger entry "
