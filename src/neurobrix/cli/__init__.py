@@ -44,6 +44,7 @@ def _add_run_command_arguments(p):
 def _add_size_arguments(p):
     """The output size a request asks, and whether the vendor's resolution binning applies to it."""
     _add_ssd_stream_argument(p)
+    _add_kv_cache_flags(p)
     p.add_argument('--height', type=int, default=None, help='Output height in pixels')
     p.add_argument('--width', type=int, default=None, help='Output width in pixels')
     p.add_argument('--no-resolution-binning', action='store_true', dest='no_resolution_binning',
@@ -75,6 +76,7 @@ def _add_serve_tuning_flags(serve_parser):
     from neurobrix.cli.slow_consent import add_accept_slow_argument
     add_accept_slow_argument(serve_parser)
     _add_ssd_stream_argument(serve_parser)
+    _add_kv_cache_flags(serve_parser)
 
 
 def _add_chat_serving_flags(chat_parser):
@@ -92,11 +94,23 @@ def _add_chat_serving_flags(chat_parser):
     from neurobrix.cli.slow_consent import add_accept_slow_argument
     add_accept_slow_argument(chat_parser)
     _add_ssd_stream_argument(chat_parser)
+    _add_kv_cache_flags(chat_parser)
 
 
 def _add_ssd_stream_argument(p):
     p.add_argument('--ssd-stream-budget-mb', type=int, default=0, dest='ssd_stream_budget_mb',
                    help='Chunk buffer budget in MB for disk-backed tensor streaming (0 = off)')
+
+
+def _add_kv_cache_flags(p):
+    p.add_argument("--kv-quant", default="none", dest="kv_quant",
+                   help="KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none)")
+    p.add_argument("--hicache-l2-mb", type=int, default=0, dest="hicache_l2_mb",
+                   help="Host RAM L2 KV prefix cache budget in MB (0 = off)")
+    p.add_argument("--hicache-l3-dir", default=None, dest="hicache_l3_dir",
+                   help="Directory for L3 disk KV prefix cache (optional)")
+    p.add_argument("--chunked-prefill-tokens", type=int, default=0, dest="chunked_prefill_tokens",
+                   help="Chunk size in tokens for chunked prefill (0 = off)")
 
 
 def _add_run_arguments(p):

@@ -30,6 +30,7 @@ class TritonLMSession:
         self.executor = executor
         self.kv_wrapper = kv_wrapper
         self.recurrent_state = recurrent_state
+        self.kv_serving_runtime = kv_serving_runtime
         self.hidden_dim = hidden_dim
         self.graph_inputs = graph_inputs
         self.uses_embeds = uses_embeds
@@ -220,7 +221,8 @@ class TritonLMSession:
         if hasattr(self.executor, "enable_hidden_states_capture"):
             self.executor.enable_hidden_states_capture()
         from nbxtensor.memory import chunk_rows
-        rows_planned = int(chunk) if chunk else total - start
+        rt_chunk = getattr(getattr(self, "kv_serving_runtime", None), "prefill_planner", None)
+        rows_planned = int(chunk) if chunk else (int(rt_chunk.chunk_size) if rt_chunk is not None else total - start)
         outputs, s, rows_run = None, start, 0
         # a card bounded to its pages (a served session's host spill past them, nbxtensor memory/paged_kv): every whole
         # page already written spills before a chunk, so a chunk at s writes at most the card's pages less the part of

@@ -141,6 +141,10 @@ def cmd_serve(args):
     try:
         max_context = validate_max_context(getattr(args, 'max_context', None))
         keep_alive = validate_keep_alive(getattr(args, 'keep_alive', None))
+        kv_runtime = None
+        if mode in ("triton", "triton_sequential"):
+            from neurobrix.triton.flow.kv_serving_runtime import build_kv_serving_runtime_from_args
+            kv_runtime = build_kv_serving_runtime_from_args(args)
     except ValueError as exc:
         log.error(f"Error: {exc}")
         sys.exit(1)
@@ -171,7 +175,8 @@ def cmd_serve(args):
             lambda allow_slow: ServingDaemon(
                 model_name=args.model, hardware_id=hardware_id, mode=mode,
                 idle_timeout=float(timeout), http=http,
-                keep_alive=keep_alive, accept_slow=allow_slow, **extra_kw,
+                keep_alive=keep_alive, accept_slow=allow_slow,
+                kv_serving_runtime=kv_runtime, **extra_kw,
             ),
             lambda daemon: daemon.start(
                 foreground=foreground, ready_fd=getattr(args, 'ready_fd', None),

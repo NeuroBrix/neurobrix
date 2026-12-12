@@ -70,6 +70,10 @@ neurobrix run [options]
 | `--steps` `STEPS` | — | Number of inference steps |
 | `--cfg` `CFG` | — | Guidance scale |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
+| `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
+| `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Host RAM L2 KV prefix cache budget in MB (0 = off) |
+| `--hicache-l3-dir` `HICACHE_L3_DIR` | — | Directory for L3 disk KV prefix cache (optional) |
+| `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--height` `HEIGHT` | — | Output height in pixels |
 | `--width` `WIDTH` | — | Output width in pixels |
 | `--no-resolution-binning` | off | Generate at the size asked. A model whose vendor bins its sizes (the container records it) otherwise generates at its nearest trained size and resizes back, said on the launch line |
@@ -354,6 +358,10 @@ neurobrix serve [options]
 | `--max-context` `MAX_CONTEXT` | — | Cap the serving KV cache context window in tokens (e.g. 4096; clamped to model max_position_embeddings) |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
+| `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
+| `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Host RAM L2 KV prefix cache budget in MB (0 = off) |
+| `--hicache-l3-dir` `HICACHE_L3_DIR` | — | Directory for L3 disk KV prefix cache (optional) |
+| `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--foreground` | off | Run in foreground (block terminal, for debugging) |
 | `--ready-fd` `READY_FD` | — | POSIX: an inherited pipe fd; the ready record (one JSON line) is written there once the daemon accepts, then the fd is closed |
 | `--http` | off | Also serve the OpenAI-compatible HTTP API (/v1/...) on this daemon (default address: serving.http_host:http_port in config/system.yml) |
@@ -395,6 +403,10 @@ neurobrix chat [options]
 | `--max-context` `MAX_CONTEXT` | — | Cap the serving KV cache context window when auto-starting or swapping the daemon (e.g. 4096) |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
+| `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
+| `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Host RAM L2 KV prefix cache budget in MB (0 = off) |
+| `--hicache-l3-dir` `HICACHE_L3_DIR` | — | Directory for L3 disk KV prefix cache (optional) |
+| `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--temperature` `TEMPERATURE` | — | Sampling temperature |
 | `--repetition-penalty` `REPETITION_PENALTY` | — | Repetition penalty (1.0 = none) |
 | `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
@@ -573,6 +585,10 @@ neurobrix calibrate [options]
 | `--steps` `STEPS` | — | Number of inference steps |
 | `--cfg` `CFG` | — | Guidance scale |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
+| `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
+| `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Host RAM L2 KV prefix cache budget in MB (0 = off) |
+| `--hicache-l3-dir` `HICACHE_L3_DIR` | — | Directory for L3 disk KV prefix cache (optional) |
+| `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--height` `HEIGHT` | — | Output height in pixels |
 | `--width` `WIDTH` | — | Output width in pixels |
 | `--no-resolution-binning` | off | Generate at the size asked. A model whose vendor bins its sizes (the container records it) otherwise generates at its nearest trained size and resizes back, said on the launch line |
@@ -709,6 +725,10 @@ neurobrix drift [options]
 | `--steps` `STEPS` | — | Number of inference steps |
 | `--cfg` `CFG` | — | Guidance scale |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
+| `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
+| `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Host RAM L2 KV prefix cache budget in MB (0 = off) |
+| `--hicache-l3-dir` `HICACHE_L3_DIR` | — | Directory for L3 disk KV prefix cache (optional) |
+| `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--height` `HEIGHT` | — | Output height in pixels |
 | `--width` `WIDTH` | — | Output width in pixels |
 | `--no-resolution-binning` | off | Generate at the size asked. A model whose vendor bins its sizes (the container records it) otherwise generates at its nearest trained size and resizes back, said on the launch line |
