@@ -119,6 +119,7 @@ class WeightLoader:
         self._manifest: Optional[Dict] = None
         self._file_list_cache: Optional[List[str]] = None
         self._weights_index_cache: Dict[str, Optional[Dict]] = {}  # component → index
+        self._evict_streamed_pages: bool = False
 
         # Cache system for fast loading
         self.use_cache = use_cache and HAS_CACHE
@@ -939,6 +940,10 @@ class WeightLoader:
                     # MPS/XPU: direct .to() transfer (no pinned DMA — unified memory)
                     t = t.to(device)
                 weights[k] = t
+
+        if getattr(self, "_evict_streamed_pages", False):
+            from neurobrix.pytorch.mapped_pages import evict_path_pages
+            evict_path_pages(file_path)
 
         return weights
 

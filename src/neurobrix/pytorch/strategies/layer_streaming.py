@@ -682,6 +682,30 @@ class LayerStreamingStrategy(ExecutionStrategy):
             self._host_tiers[component_name] = HostHeldPieces(component_name, entry, cap)
         return self._host_tiers[component_name]
 
+    def disk_stream_plan_for(self, component_name: str) -> Dict[str, int]:
+        """Return  planned for disk-backed chunk streaming of ."""
+        return dict((getattr(self.context, "disk_stream_tensors", None) or {}).get(component_name) or {})
+
+    def run_disk_stream_embedding(self, component_name: str, tensor_name: str, indices, source,
+                                  *, target_dtype=None, device=None):
+        plan = self.disk_stream_plan_for(component_name)
+        chunk_bytes = plan.get(tensor_name)
+        if not chunk_bytes:
+            return None
+        from neurobrix.pytorch.strategies.disk_tensor_stream import stream_embedding
+        return stream_embedding(indices, source, chunk_bytes=chunk_bytes,
+                                target_dtype=target_dtype, device=device)
+
+    def run_disk_stream_linear(self, component_name: str, tensor_name: str, x, weight_source,
+                               bias_source=None, *, target_dtype=None):
+        plan = self.disk_stream_plan_for(component_name)
+        chunk_bytes = plan.get(tensor_name)
+        if not chunk_bytes:
+            return None
+        from neurobrix.pytorch.strategies.disk_tensor_stream import stream_linear
+        return stream_linear(x, weight_source, bias_source, chunk_bytes=chunk_bytes,
+                             target_dtype=target_dtype)
+
     def _load_piece(self, component_name: str, index: int, seg_exec, nbx_path: str) -> None:
         """Piece `index`'s weights loaded for its run: a piece Prism holds in host RAM (`_host_tier`) from its host copy,
         read from the container at its first run only (`GraphExecutor.load_weights(host_held=)`); any other from the

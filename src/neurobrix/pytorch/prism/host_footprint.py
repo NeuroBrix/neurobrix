@@ -77,6 +77,7 @@ from __future__ import annotations
 from typing import Collection, Dict, Mapping, Optional, Sequence
 
 from neurobrix.branch_door import engine_of as engine_of
+from neurobrix.pytorch.prism.disk_stream_plan import effective_key_sizes
 
 #: Copies of one tensor the triton loader holds: as read and as converted (triton/weight_loader.py).
 TRITON_COPIES_PER_TENSOR = 2
@@ -158,9 +159,9 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
     """
     if engine not in ENGINES:
         raise ValueError(f"ZERO FALLBACK: no host rules for engine {engine!r} (known: {ENGINES})")
+    key_sizes = effective_key_sizes(key_sizes, getattr(plan, "disk_stream_tensors", None))
     steady = _steady(plan, key_sizes, shard_sizes, engine, dtype_bytes, is_block_key)
-    steady_bytes = (max(steady.values(), default=0) if plan.loading_mode == "lazy"
-                    else sum(steady.values()))
+    steady_bytes = max(steady.values(), default=0) if plan.loading_mode == "lazy" else sum(steady.values())
     if engine == "compiled":
         def _passes_through(name, stored_bytes):
             alloc = plan.components.get(name)

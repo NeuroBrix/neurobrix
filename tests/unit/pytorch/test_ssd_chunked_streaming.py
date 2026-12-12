@@ -1,0 +1,319 @@
+"""CPU unit tests for PyTorch disk-backed chunked streaming, page-cache eviction, and slow_plan estimates."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+import pytest
+
+torch = pytest.importorskip("torch")
+safetensors_torch = pytest.importorskip("safetensors.torch")
+import torch.nn.functional as F  # noqa: E402
+
+from neurobrix.pytorch import mapped_pages  # noqa: E402
+from neurobrix.pytorch.prism.slow_plan import (  # noqa: E402
+    assess_slow_plan,
+    stamp_plan,
+)
+from neurobrix.pytorch.strategies import disk_tensor_stream as dts  # noqa: E402
+from neurobrix.pytorch.strategies.disk_tensor_stream import (  # noqa: E402
+    DiskTensorSource,
+    choose_chunk_bytes,
+    needs_disk_tensor_stream,
+    stream_embedding,
+    stream_linear,
+)
+
+
+def test_chunk_budget_and_threshold_helpers():
+    row_bytes = 64 * 4
+    chunk = choose_chunk_bytes(free_bytes=4096, row_bytes=row_bytes, budget_fraction=0.25)
+    assert chunk == 1024
+    assert chunk % row_bytes == 0
+    assert needs_disk_tensor_stream(tensor_bytes=2000, free_bytes=3000, safety_fraction=0.5) is True
+    assert needs_disk_tensor_stream(tensor_bytes=1000, free_bytes=3000, safety_fraction=0.5) is False
+
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        choose_chunk_bytes(free_bytes=0, row_bytes=row_bytes)
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        needs_disk_tensor_stream(tensor_bytes=100, free_bytes=100, safety_fraction=1.5)
+
+
+def test_stream_embedding_bit_exact_and_bounded_slices(tmp_path, monkeypatch):
+    torch.manual_seed(7)
+    vocab_size, embed_dim = 67, 16
+    weight = torch.randn(vocab_size, embed_dim, dtype=torch.float32)
+    shard = tmp_path / "embed.safetensors"
+    safetensors_torch.save_file({"model.embed_tokens.weight": weight}, str(shard))
+
+    source = DiskTensorSource(
+        file_path=str(shard),
+        tensor_name="model.embed_tokens.weight",
+        shape=tuple(weight.shape),
+        dtype=weight.dtype,
+    )
+    row_bytes = embed_dim * 4
+    chunk_bytes = row_bytes * 7  # 7 rows per chunk -> 10 chunks for 67 rows
+
+    observed_slice_bytes = []
+    from safetensors import safe_open as real_safe_open
+
+    class _TrackedSlice:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getitem__(self, item):
+            tensor = self._inner[item]
+            observed_slice_bytes.append(tensor.numel() * tensor.element_size())
+            return tensor
+
+    class _TrackedFile:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __enter__(self):
+            self._inner.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self._inner.__exit__(*args)
+
+        def get_slice(self, name):
+            return _TrackedSlice(self._inner.get_slice(name))
+
+    monkeypatch.setattr("safetensors.safe_open", lambda *a, **kw: _TrackedFile(real_safe_open(*a, **kw)))
+
+    indices = torch.tensor([[0, 6, 7, 66], [14, 15, 0, 65]], dtype=torch.long)
+    actual = stream_embedding(indices, source, chunk_bytes=chunk_bytes)
+    expected = F.embedding(indices, weight)
+
+    assert torch.equal(actual, expected)
+    assert observed_slice_bytes
+    assert max(observed_slice_bytes) <= chunk_bytes
+    assert max(observed_slice_bytes) < weight.numel() * weight.element_size()
+
+    empty_idx = torch.empty((2, 0), dtype=torch.long)
+    assert torch.equal(stream_embedding(empty_idx, source, chunk_bytes=chunk_bytes), F.embedding(empty_idx, weight))
+
+
+def test_stream_linear_bit_exact_and_bounded_slices(tmp_path, monkeypatch):
+    torch.manual_seed(11)
+    out_features, in_features = 53, 12
+    weight = torch.randn(out_features, in_features, dtype=torch.float32)
+    bias = torch.randn(out_features, dtype=torch.float32)
+    shard = tmp_path / "lm_head.safetensors"
+    safetensors_torch.save_file({"lm_head.weight": weight, "lm_head.bias": bias}, str(shard))
+
+    w_src = DiskTensorSource(str(shard), "lm_head.weight", tuple(weight.shape), weight.dtype)
+    b_src = DiskTensorSource(str(shard), "lm_head.bias", tuple(bias.shape), bias.dtype)
+    row_bytes = in_features * 4
+    chunk_bytes = row_bytes * 5
+
+    observed_weight_bytes = []
+    from safetensors import safe_open as real_safe_open
+
+    class _TrackedSlice:
+        def __init__(self, inner, is_weight: bool):
+            self._inner = inner
+            self._is_weight = is_weight
+
+        def __getitem__(self, item):
+            tensor = self._inner[item]
+            if self._is_weight:
+                observed_weight_bytes.append(tensor.numel() * tensor.element_size())
+            return tensor
+
+    class _TrackedFile:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __enter__(self):
+            self._inner.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self._inner.__exit__(*args)
+
+        def get_slice(self, name):
+            return _TrackedSlice(self._inner.get_slice(name), name == "lm_head.weight")
+
+    monkeypatch.setattr("safetensors.safe_open", lambda *a, **kw: _TrackedFile(real_safe_open(*a, **kw)))
+
+    x = torch.randn(2, 4, in_features, dtype=torch.float32)
+    actual_with_bias = stream_linear(x, w_src, b_src, chunk_bytes=chunk_bytes)
+    expected_with_bias = F.linear(x, weight, bias)
+    assert torch.allclose(actual_with_bias, expected_with_bias, atol=1e-5, rtol=1e-5)
+
+    actual_no_bias = stream_linear(x, w_src, None, chunk_bytes=chunk_bytes)
+    expected_no_bias = F.linear(x, weight, None)
+    assert torch.allclose(actual_no_bias, expected_no_bias, atol=1e-5, rtol=1e-5)
+
+    assert observed_weight_bytes
+    assert max(observed_weight_bytes) <= chunk_bytes
+    assert max(observed_weight_bytes) < weight.numel() * weight.element_size()
+
+
+def test_synthetic_lm_graph_end_to_end_bit_exact(tmp_path):
+    torch.manual_seed(42)
+    vocab, hidden = 97, 24
+    embed_w = torch.randn(vocab, hidden, dtype=torch.float32)
+    mlp_w = torch.randn(hidden, hidden, dtype=torch.float32)
+    head_w = torch.randn(vocab, hidden, dtype=torch.float32)
+    head_b = torch.randn(vocab, dtype=torch.float32)
+
+    shard = tmp_path / "model.safetensors"
+    safetensors_torch.save_file(
+        {"embed.weight": embed_w, "head.weight": head_w, "head.bias": head_b},
+        str(shard),
+    )
+
+    tokens = torch.tensor([[1, 19, 44, 96], [0, 33, 72, 8]], dtype=torch.long)
+
+    # Resident execution
+    res_h = F.relu(F.linear(F.embedding(tokens, embed_w), mlp_w))
+    res_logits = F.linear(res_h, head_w, head_b)
+
+    # Disk-streamed execution for oversized non-block tensors (embed + lm_head)
+    chunk_bytes = hidden * 4 * 8
+    emb_src = DiskTensorSource(str(shard), "embed.weight", tuple(embed_w.shape), embed_w.dtype)
+    head_w_src = DiskTensorSource(str(shard), "head.weight", tuple(head_w.shape), head_w.dtype)
+    head_b_src = DiskTensorSource(str(shard), "head.bias", tuple(head_b.shape), head_b.dtype)
+
+    strm_h = F.relu(F.linear(stream_embedding(tokens, emb_src, chunk_bytes=chunk_bytes), mlp_w))
+    strm_logits = stream_linear(strm_h, head_w_src, head_b_src, chunk_bytes=chunk_bytes)
+
+    assert torch.allclose(strm_logits, res_logits, atol=1e-5, rtol=1e-5)
+
+
+def test_page_cache_eviction_helpers_and_stream_hook(tmp_path, monkeypatch):
+    blob = tmp_path / "weights.safetensors"
+    safetensors_torch.save_file({"w": torch.ones(16, 8, dtype=torch.float32)}, str(blob))
+
+    with open(blob, "rb") as handle:
+        assert mapped_pages.advise_nocache_fd(handle.fileno()) is True
+        assert mapped_pages.evict_file_pages(handle.fileno()) is True
+    assert mapped_pages.evict_path_pages(blob) is True
+    assert mapped_pages.evict_path_pages(tmp_path / "missing.safetensors") is False
+
+    evicted = []
+    monkeypatch.setattr(dts, "evict_path_pages", lambda p: evicted.append(str(p)) or True)
+    src = DiskTensorSource(str(blob), "w", (16, 8), torch.float32)
+
+    stream_embedding(torch.tensor([0, 1]), src, chunk_bytes=8 * 4 * 4, evict_pages=False)
+    assert evicted == []
+
+    stream_embedding(torch.tensor([0, 1]), src, chunk_bytes=8 * 4 * 4, evict_pages=True)
+    assert evicted == [str(blob)]
+
+
+def test_a_slow_plan_prism_refused_keeps_no_estimate():
+    plan = SimpleNamespace(
+        strategy="layer_streaming",
+        estimated_s=None,
+        total_memory_mb=None,
+        component_memory={"language_model": SimpleNamespace(weight_bytes=4_000_000_000)},
+        components={},
+    )
+    hw_profile = SimpleNamespace(
+        devices=[SimpleNamespace(has_unified_memory=False, measured={"h2d_gbps": 8.0})],
+        host_measured={"storage_read_gbps": 2.0},
+    )
+
+    # When plan.estimated_s is None (Prism refused/unestimated), assess_slow_plan returns None ("no estimate")
+    assessment = assess_slow_plan(plan, hw_profile, tokens=10)
+    assert assessment.requires_slow_consent is True
+    assert assessment.estimate_s is None
+    assert assessment.estimate_rate is None
+    assert assessment.estimate_display is None
+
+    stamp_plan(plan, hw_profile, tokens=10)
+    assert plan.estimate_s is None
+
+    # Without measured storage bandwidth, no invented number is fabricated
+    fresh_plan = SimpleNamespace(strategy="layer_streaming", estimated_s=None, total_weight_bytes=4_000_000_000, components={})
+    no_fact_assessment = assess_slow_plan(fresh_plan, SimpleNamespace(devices=[], host_measured={}), tokens=10)
+    assert no_fact_assessment.estimate_s is None
+    assert no_fact_assessment.estimate_display is None
+
+
+def _count_resident_pages(path) -> int:
+    import ctypes
+    import mmap
+    import os
+    import sys
+
+    size = os.path.getsize(path)
+    n_pages = (size + mmap.PAGESIZE - 1) // mmap.PAGESIZE
+    if n_pages == 0:
+        return 0
+    libc = ctypes.CDLL(None)
+    vec_t = (ctypes.c_char if sys.platform == "darwin" else ctypes.c_ubyte) * n_pages
+    vec = vec_t()
+    libc.mincore.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(vec_t._type_)]
+    libc.mincore.restype = ctypes.c_int
+    libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_longlong]
+    libc.mmap.restype = ctypes.c_void_p
+    libc.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+    libc.munmap.restype = ctypes.c_int
+    with open(path, "rb") as fh:
+        ptr = libc.mmap(None, size, 1, 1, fh.fileno(), 0)
+        assert ptr not in (None, ctypes.c_void_p(-1).value)
+        try:
+            assert libc.mincore(ctypes.c_void_p(ptr), ctypes.c_size_t(size), vec) == 0
+        finally:
+            libc.munmap(ctypes.c_void_p(ptr), ctypes.c_size_t(size))
+    return sum(1 for b in vec if (int.from_bytes(b, "little") if isinstance(b, bytes) else b) & 1)
+
+
+def test_evict_path_pages_drops_resident_pages_via_mincore(tmp_path):
+    import mmap
+    import os
+
+    blob = tmp_path / "resident.bin"
+    payload = b"\x5a" * (mmap.PAGESIZE * 32)
+    with open(blob, "wb") as fh:
+        fh.write(payload)
+        fh.flush()
+        os.fsync(fh.fileno())
+    # Fault pages into page cache via read.
+    assert len(blob.read_bytes()) == len(payload)
+    before = _count_resident_pages(blob)
+    assert before > 0
+    assert mapped_pages.evict_path_pages(blob) is True
+    after = _count_resident_pages(blob)
+    assert after < before
+
+
+def test_evict_file_pages_darwin_uses_msync_invalidate(tmp_path, monkeypatch):
+    import ctypes
+    import sys
+
+    blob = tmp_path / "darwin.bin"
+    blob.write_bytes(b"\x01" * 8192)
+    calls = []
+
+    class _FakeLibc:
+        class _Fn:
+            def __init__(self, name):
+                self.name = name
+                self.argtypes = None
+                self.restype = None
+
+            def __call__(self, *args):
+                calls.append((self.name, args))
+                if self.name == "mmap":
+                    return 0x1000
+                return 0
+
+        def __init__(self):
+            self.mmap = self._Fn("mmap")
+            self.msync = self._Fn("msync")
+            self.munmap = self._Fn("munmap")
+
+    monkeypatch.setattr(mapped_pages.sys, "platform", "darwin")
+    monkeypatch.setattr(mapped_pages.fcntl, "fcntl", lambda fd, cmd, arg: calls.append(("fcntl", (fd, cmd, arg))) or 0)
+    monkeypatch.setattr(ctypes, "CDLL", lambda _name: _FakeLibc())
+
+    with open(blob, "rb") as fh:
+        assert mapped_pages.evict_file_pages(fh.fileno()) is True
+    assert any(name == "fcntl" and args[1] == mapped_pages.F_NOCACHE for name, args in calls)
+    assert any(name == "msync" and args[2] == mapped_pages._MS_INVALIDATE for name, args in calls)
+    assert any(name == "munmap" for name, _ in calls)

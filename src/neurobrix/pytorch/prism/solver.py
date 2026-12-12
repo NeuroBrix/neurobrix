@@ -42,8 +42,8 @@ from neurobrix.pytorch.prism.per_card_kv import (
 )
 from neurobrix.pytorch.prism import owed_facts as OF
 from neurobrix.pytorch.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
-from neurobrix.pytorch.prism import load_ceiling
-from neurobrix.pytorch.prism import slow_plan as SP
+from neurobrix.pytorch.prism import load_ceiling, slow_plan as SP
+from neurobrix.pytorch.prism.disk_stream_plan import resolve_flow_read_budget, validate_ssd_stream_budget_mb
 from neurobrix.pytorch.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
 from neurobrix.core.host_memory import MemoryState, memory_state
 from neurobrix.pytorch.prism.memory_budget import (DeviceReading, budget_mb as _budget_mb, tile_rung_mb as _tile_rung_mb,
@@ -511,6 +511,7 @@ class ExecutionPlan:
     # weight bytes, "pinned": the indices meant page-locked within the pinned-memory cap, "pinned_bytes"}; the rest of a
     # host-held component's pieces stays pageable. Priced as steady host bytes (`host_footprint`). Empty: none held.
     layer_stream_host_held: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    disk_stream_tensors: Dict[str, Dict[str, int]] = field(default_factory=dict)
     # Op-level tiling — per-component plan emitted when a single op's
     # output+workspace exceeds the assigned GPU's safe VRAM budget. Picked
     # up by RuntimeExecutor to wire op_uid interceptors on the component's
@@ -881,14 +882,14 @@ class PrismSolver:
     - Automatic strategy selection with fallbacks
     """
 
-    def __init__(self, overhead_factor: float = 0.05):
+    def __init__(self, overhead_factor: float = 0.05, *, ssd_stream_budget_mb: int = 0):
         prism_defaults = get_prism_defaults()
         # `safety_margin` (0.95, config/system.yml) multiplied every device's capacity before the budget law and
         # its reserves — a coefficient hedging what the measured reserve (`_margin_mb`, the runtime's own context in
         # `memory_budget.budget_mb`) already hedges, 909 MB of Apple silicon's pool and 819 MB of a V100-16GB taken from
         # every plan (Apple silicon, 2026-10-25 18:10: 17 277 where the device declares 18 186). The budget is the pool's
         # declared figure less MEASURED facts (the owner, 15:16); the coefficient is gone.
-        self.overhead_factor = overhead_factor
+        self.overhead_factor, self.ssd_stream_budget_mb = overhead_factor, validate_ssd_stream_budget_mb(ssd_stream_budget_mb)
         # Driver/library overhead reserve. Value + empirical derivation:
         # PRISM_DEFAULTS["oom_reserve_mb"] (config/system.py). Where it is READ today (2026-09-24):
         # the single-GPU KV-cache budget in the post-scoring check, and `_margin_mb` (the margin a
@@ -7563,12 +7564,11 @@ class PrismSolver:
     #: declined split leaves the plan exactly as the guidance batch made it.
     _RUNG_STATE = (
         "_strategies_tried", "_layer_streaming_declined", "_rejected", "_component_tiling", "_component_stream",
-        "_stream_declined",
-        "_host_device_tilings", "_host_device_overflow", "_host_device_card", "_tiling_declined",
+        "_stream_declined", "_host_device_tilings", "_host_device_overflow", "_host_device_card", "_tiling_declined",
         "_tiling_declined_by_rung", "_arena_declined", "_tiling_rung_figure", "_input_config",
         "_output_elements", "_op_tiling_declined", "_op_tiling_plans", "_op_tiling_from_rung", "_op_tiling_priced",
         "_layer_stream_partitions", "_layer_stream_cut_graphs", "_layer_stream_graphs", "_layer_stream_moe",
-        "_layer_stream_tilings", "_layer_stream_window_bytes", "_layer_stream_kv_reserve_bytes",
+        "_layer_stream_tilings", "_layer_stream_window_bytes", "_layer_stream_kv_reserve_bytes", "_layer_stream_disk_tensors",
         "_layer_stream_constant_bytes", "_lifecycle_transient", "_request_sizing",
         "_unified_rung_cap_mb", "_layer_stream_orders", "_layer_stream_cost",
     )
@@ -8821,9 +8821,7 @@ class PrismSolver:
                 return _no(
                     f"{_unsized} must be streamed and their weights index gives no sizes: the weights "
                     f"their flow reads by name, held beside the pieces, cannot be reserved")
-            flow_read_bytes = sum(int(size) for name in _read
-                                  for key, size in sizes_by_comp[name].items()
-                                  if not is_block_key(key))
+
             # The base's flow-read weights are themselves ONE arena per streamed component, held
             # beside every piece: over the device's largest allocation, no cut of the blocks helps.
             if _cap_mb is not None:
@@ -8866,7 +8864,10 @@ class PrismSolver:
                         "rather than sizing it at an invented one")
                 kv_bytes, kv_in_window = self._kv_reserve_beside(container, sorted_comps, streamed,
                                                                  resident_beside, cost)
-            segment_budget = budget_bytes - resident_beside - constant_bytes - flow_read_bytes - kv_bytes
+            _avail_flow = budget_bytes - resident_beside - constant_bytes - kv_bytes
+            flow_read_bytes, self._layer_stream_disk_tensors, segment_budget = resolve_flow_read_budget(
+                _read, sizes_by_comp, is_block_key, _avail_flow, ssd_stream_budget_mb=self.ssd_stream_budget_mb
+            )
             if segment_budget <= 0:
                 return _no(
                     f"no room for a single segment: the usable {budget_bytes / _mb:.0f} MB of the "
@@ -9704,12 +9705,10 @@ class PrismSolver:
             # the door imposed a rung far enough below it.
             loading_mode = "lazy"
 
-        # Determine primary dtype
         primary_dtype = "float16"
         for dt in comp_dtypes.values():
             if dt == "float32":
-                primary_dtype = "float32"
-                break
+                primary_dtype = "float32"; break
 
         return ExecutionPlan(
             components=components,
@@ -9726,6 +9725,7 @@ class PrismSolver:
             time_estimates=dict(getattr(self, "_time_estimates", {}) or {}),
             cpu_ram_mb=profile.cpu.ram_mb if profile.cpu else 0,
             refused_devices=list(getattr(profile, "refused_devices", None) or []),
+            disk_stream_tensors=dict(getattr(self, "_layer_stream_disk_tensors", None) or {}),
         )
 
     # =========================================================================
