@@ -434,11 +434,10 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         self._ensure_weights_loaded(lm_name)
         embed_weight = self._get_embed_weight(lm_name)
         if embed_weight is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: vlm stage '{lm_name}' requires embed_tokens weight.")
-
-        def _embed(ids: List[int]) -> torch.Tensor:
-            return gather_rows(embed_weight, [ids], device=device, dtype=dtype)
+            _embed = self._make_disk_embed_fn(lm_name, device, dtype)
+        else:
+            def _embed(ids: List[int]) -> torch.Tensor:
+                return gather_rows(embed_weight, [ids], device=device, dtype=dtype)
 
         parts = []
         if prefix_ids:
@@ -950,12 +949,11 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         self._ensure_weights_loaded(lm_name)
         embed_weight = self._get_embed_weight(lm_name)
         if embed_weight is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: vlm stage '{lm_name}' requires embed "
-                "weight.")
-
-        def _embed(token_ids: List[int]) -> torch.Tensor:
-            return gather_rows(embed_weight, [token_ids], device=device, dtype=dtype)
+            _embed = self._make_disk_embed_fn(lm_name, device, dtype)
+        else:
+            def _embed(token_ids: List[int]) -> torch.Tensor:
+                return gather_rows(
+                    embed_weight, [token_ids], device=device, dtype=dtype)
 
         # --mode audio on a hidden_text_merge speech contract: the vendor
         # tts template ends the assistant prefix with the tts-bos marker
@@ -1433,12 +1431,11 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         self._ensure_weights_loaded(lm_name)
         embed_weight = self._get_embed_weight(lm_name)
         if embed_weight is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: vlm stage '{lm_name}' requires the token "
-                "embedding weight.")
-
-        def _embed(token_ids: List[int]) -> torch.Tensor:
-            return gather_rows(embed_weight, [token_ids], device=device, dtype=dtype)
+            _embed = self._make_disk_embed_fn(lm_name, device, dtype)
+        else:
+            def _embed(token_ids: List[int]) -> torch.Tensor:
+                return gather_rows(
+                    embed_weight, [token_ids], device=device, dtype=dtype)
 
         # Placeholder rows are overwritten IN-GRAPH by masked_scatter —
         # the context embeds the full ids, placeholders included.
@@ -1864,6 +1861,30 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         from neurobrix.pytorch.core.flow.audio_utils import get_compute_dtype
         return get_compute_dtype(self.ctx)
 
+    def _make_disk_embed_fn(self, lm_name: str, device: torch.device, dtype: torch.dtype):
+        """Return a disk-streamed embedding lookup callable, or refuse if no disk source is wired."""
+        lm_exec = self.ctx.executors.get(lm_name)
+        stream_strat = getattr(lm_exec, "disk_stream_strategy", None) if lm_exec is not None else None
+        comp_name = getattr(lm_exec, "disk_stream_component", None) if lm_exec is not None else None
+        stream_src = getattr(lm_exec, "disk_stream_embed_source", None) if lm_exec is not None else None
+        embed_key = getattr(lm_exec, "disk_stream_embed_key", None) if lm_exec is not None else None
+        if stream_strat is not None and comp_name is not None and stream_src is not None:
+            if not embed_key:
+                raise RuntimeError(f"ZERO FALLBACK: vlm stage '{lm_name}' missing disk_stream_embed_key.")
+            self._disk_stream_lm_exec = lm_exec
+
+            def _embed_disk(ids: List[int]) -> torch.Tensor:
+                t_ids = torch.tensor([ids], dtype=torch.long, device=device)
+                out = stream_strat.run_disk_stream_embedding(
+                    comp_name, embed_key, t_ids, stream_src, target_dtype=dtype, device=device
+                )
+                if out is None:
+                    raise RuntimeError(f"ZERO FALLBACK: vlm stage '{lm_name}' disk stream returned None.")
+                return out
+
+            return _embed_disk
+        raise RuntimeError(f"ZERO FALLBACK: vlm stage '{lm_name}' requires embed_tokens weight.")
+
     @staticmethod
     def _head_logits(last_hidden: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
         """The projection at the head weight's dtype — the one the DtypeEngine placed it at — the hidden row cast to
@@ -1882,6 +1903,22 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             for key, tensor in (executor._weights or {}).items():
                 if tensor is not None and tensor.ndim == 2:
                     return self._head_logits(last_hidden, tensor)
+            stream_strat = getattr(executor, "disk_stream_strategy", None)
+            comp_name = getattr(executor, "disk_stream_component", None)
+            stream_src = getattr(executor, "disk_stream_head_source", None)
+            head_key = getattr(executor, "disk_stream_head_key", None)
+            if stream_strat is not None and comp_name is not None and stream_src is not None:
+                if not head_key:
+                    raise RuntimeError(f"ZERO FALLBACK: head component '{head_name}' missing disk_stream_head_key.")
+                stream_out = stream_strat.run_disk_stream_linear(
+                    comp_name,
+                    head_key,
+                    last_hidden,
+                    stream_src,
+                    bias_source=getattr(executor, "disk_stream_head_bias_source", None),
+                )
+                if stream_out is not None:
+                    return stream_out
             # ZERO FALLBACK: the flow names this head as the logits' source; a head executor that
             # holds no 2-D weight is a load defect, not a tied model. Falling through to the token
             # embedding decoded garbage with GLM-4.1V and MiniCPM-o streamed (2026-10-08: the head's
@@ -1892,6 +1929,20 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 f"projecting with the token embedding instead would decode another model's logits.")
         if embed_weight is not None:
             return self._head_logits(last_hidden, embed_weight)
+        lm_exec = getattr(self, "_disk_stream_lm_exec", None)
+        if lm_exec is not None:
+            stream_strat = getattr(lm_exec, "disk_stream_strategy", None)
+            comp_name = getattr(lm_exec, "disk_stream_component", None)
+            stream_src = getattr(lm_exec, "disk_stream_embed_source", None)
+            embed_key = getattr(lm_exec, "disk_stream_embed_key", None)
+            if stream_strat is not None and comp_name is not None and stream_src is not None:
+                if not embed_key:
+                    raise RuntimeError("ZERO FALLBACK: disk_stream_embed_key missing for tied VLM logits.")
+                stream_out = stream_strat.run_disk_stream_linear(
+                    comp_name, embed_key, last_hidden, stream_src
+                )
+                if stream_out is not None:
+                    return stream_out
         raise RuntimeError(
             "ZERO FALLBACK: no lm_head weight and no embed weight — "
             "cannot project hidden states to logits.")

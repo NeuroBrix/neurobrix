@@ -132,6 +132,7 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
                 mode=explicit_engine_mode(args),
                 max_context=getattr(args, "max_context", None),
                 accept_slow=bool(getattr(args, "accept_slow", False)),
+                ssd_stream_budget_mb=int(getattr(args, "ssd_stream_budget_mb", 0) or 0),
             )
         except Exception as exc:
             from neurobrix.cli.slow_consent import (EXIT_SLOW_PLAN_CONSENT_REQUIRED, SlowPlanConsentRequired,
@@ -796,14 +797,18 @@ def _say_the_plan(args, planned: dict) -> int:
     return 0
 
 
-def _solve(container, hw_profile, input_config, execution_mode: str, replan: bool, context):
+def _solve(container, hw_profile, input_config, execution_mode: str, replan: bool, context,
+           *, ssd_stream_budget_mb: int = 0):
     """(plan, input config): a serving session's plan at `context` (the prism's `solve_served`), else the request's."""
+    from neurobrix.core.state.price import require_ssd_stream_support
     if context is not None:
         solve_served = _branch_door.names("prism", "served_prefill", "solve_served")[0]
-        return solve_served(container, hw_profile, input_config, mode=execution_mode, replan=replan)
+        kw = require_ssd_stream_support(solve_served, execution_mode, ssd_stream_budget_mb)
+        return solve_served(container, hw_profile, input_config, mode=execution_mode, replan=replan, **kw)
     PrismSolver = _branch_door.names("prism", "", "PrismSolver")[0]
-    return PrismSolver().solve_smart(container, hw_profile, input_config, mode=execution_mode,
-                                     replan=replan), input_config
+    kw = require_ssd_stream_support(PrismSolver.__init__, execution_mode, ssd_stream_budget_mb)
+    return PrismSolver(**kw).solve_smart(container, hw_profile, input_config, mode=execution_mode,
+                                         replan=replan), input_config
 
 
 def plan_container(
@@ -861,7 +866,7 @@ def plan_container(
     note_the_size(cached_defaults, args)
     input_config = request_input_config(args, manifest, family, cache_path)
 
-    execution_plan, input_config = _solve(container, hw_profile, input_config, execution_mode, replan, context)
+    execution_plan, input_config = _solve(container, hw_profile, input_config, execution_mode, replan, context, ssd_stream_budget_mb=int(getattr(args, "ssd_stream_budget_mb", 0) or 0))
     if check_execution_door and getattr(execution_plan, "execution_door", None):
         raise RuntimeError(execution_plan.execution_door)
     return {
