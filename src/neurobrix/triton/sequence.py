@@ -527,6 +527,8 @@ class TritonSequence(SequenceSteps):
         # unfused silu→fp16-store→mul chain the op-by-op path runs).
         if os.environ.get("NBX_DISABLE_SWIGLU_FUSION") != "1":
             self._fuse_swiglu_ops(tensors, ops_by_uid, exec_order)
+        from .fusion_store import apply_fusion_store_passes
+        apply_fusion_store_passes(tensors, ops_by_uid, exec_order, self._dtype_engine.fp32_op_uids)
 
         # Phase -0.28: fusion_vertical lowering (optim Phase 3) — fold
         # planner-annotated matmul+unary-epilogue groups into
@@ -1194,137 +1196,10 @@ class TritonSequence(SequenceSteps):
         tensors: Dict[str, Any],
         ops_metadata: Dict[str, Any],
         execution_order: List[str],
-    ) -> None:
-        """Fuse aten::silu + aten::mul into custom::swiglu_fused.
-
-        Pattern (per FFN layer):
-            gate = ...                  # typically _unsafe_view / mm
-            up   = ...                  # typically _unsafe_view / mm
-            silu_out = silu(gate)
-            result   = mul(silu_out, up)
-
-        Replaced by a single custom::swiglu_fused op backed by
-        silu_mul_split_kernel (see kernels/wrappers.py:swiglu_fused_wrapper).
-
-        Safety:
-        - silu output must be consumed ONLY by one aten::mul
-        - that mul must have exactly 2 tensor inputs, one of which is the
-          silu output
-        - silu op is dropped only if its output has no other consumer
-        - universal: works for Llama-family (TinyLlama, Qwen, DeepSeek dense)
-          and any model with the silu(gate) * up SwiGLU pattern.
-        """
-        # Index producer + consumers.
-        producer: Dict[str, str] = {}
-        consumers: Dict[str, List[str]] = {}
-        for op_uid in execution_order:
-            od = ops_metadata.get(op_uid)
-            if od is None:
-                continue
-            for t in od.get("output_tensor_ids", []):
-                producer[t] = op_uid
-            for t in od.get("input_tensor_ids", []):
-                consumers.setdefault(t, []).append(op_uid)
-
-        to_drop: set = set()
-        new_ops: List[Tuple[str, str, Dict[str, Any]]] = []  # (silu_uid, new_uid, op_data)
-
-        fuse_idx = 0
-        for silu_uid in list(execution_order):
-            silu_op = ops_metadata.get(silu_uid)
-            if silu_op is None or silu_op.get("op_type") != "aten::silu":
-                continue
-            silu_outs = silu_op.get("output_tensor_ids", [])
-            if len(silu_outs) != 1:
-                continue
-            silu_out_tid = silu_outs[0]
-
-            # silu input (gate).
-            silu_ins = silu_op.get("input_tensor_ids", [])
-            if len(silu_ins) != 1:
-                continue
-            gate_tid = silu_ins[0]
-
-            # silu output must have exactly one consumer — an aten::mul.
-            cs = consumers.get(silu_out_tid, [])
-            if len(cs) != 1:
-                continue
-            mul_uid = cs[0]
-            mul_op = ops_metadata.get(mul_uid)
-            if mul_op is None or mul_op.get("op_type") != "aten::mul":
-                continue
-            mul_ins = mul_op.get("input_tensor_ids", [])
-            if len(mul_ins) != 2:
-                continue
-            if silu_out_tid not in mul_ins:
-                continue
-            up_tid = mul_ins[0] if mul_ins[1] == silu_out_tid else mul_ins[1]
-
-            # Output of the mul becomes output of the fused op.
-            mul_outs = mul_op.get("output_tensor_ids", [])
-            if len(mul_outs) != 1:
-                continue
-            fused_out_tid = mul_outs[0]
-
-            # Build fused op. Reuse mul's device/dtype + output tensor id.
-            new_uid = f"custom.swiglu_fused::{fuse_idx}"
-            fuse_idx += 1
-            fused_op: Dict[str, Any] = {
-                "op_uid": new_uid,
-                "op_type": "custom::swiglu_fused",
-                "input_tensor_ids": [gate_tid, up_tid],
-                "output_tensor_ids": [fused_out_tid],
-                "input_shapes": [
-                    tensors.get(gate_tid, {}).get("shape", []),
-                    tensors.get(up_tid, {}).get("shape", []),
-                ],
-                "output_shapes": [mul_op.get("output_shapes", [None])[0]],
-                "input_dtypes": [
-                    tensors.get(gate_tid, {}).get("dtype"),
-                    tensors.get(up_tid, {}).get("dtype"),
-                ],
-                "output_dtypes": mul_op.get("output_dtypes", []),
-                "device": mul_op.get("device") or silu_op.get("device"),
-                "attributes": {
-                    "args": [
-                        {"type": "tensor", "tensor_id": gate_tid},
-                        {"type": "tensor", "tensor_id": up_tid},
-                    ],
-                    "kwargs": {},
-                },
-            }
-
-            fused_op["_pair_mul_uid"] = mul_uid
-            to_drop.add(silu_uid)
-            to_drop.add(mul_uid)
-            new_ops.append((silu_uid, new_uid, fused_op))
-
-        if not new_ops:
-            return
-
-        # Register new ops in metadata.
-        for _, new_uid, fused_op in new_ops:
-            ops_metadata[new_uid] = fused_op
-
-        # Rebuild execution_order: drop the silu, replace the mul with the
-        # fused op. The mul is AFTER both gate and up are produced (silu
-        # position may be before up_mm completes), so scheduling the fused
-        # op at the mul's slot is safe.
-        mul_to_new: Dict[str, str] = {}
-        silu_drops: set = set()
-        for silu_uid, new_uid, fused_op in new_ops:
-            mul_to_new[fused_op["_pair_mul_uid"]] = new_uid
-            silu_drops.add(silu_uid)
-        new_order: List[str] = []
-        for uid in execution_order:
-            if uid in silu_drops:
-                continue
-            if uid in mul_to_new:
-                new_order.append(mul_to_new[uid])
-            else:
-                new_order.append(uid)
-        execution_order.clear()
-        execution_order.extend(new_order)
+    ) -> int:
+        """Fuse aten::silu + aten::mul into custom::swiglu_fused."""
+        from .fusion_store import fuse_swiglu_ops
+        return fuse_swiglu_ops(tensors, ops_metadata, execution_order)
 
     def _lower_fusion_vertical(
         self,

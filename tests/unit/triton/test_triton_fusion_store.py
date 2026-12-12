@@ -1,0 +1,154 @@
+"""Unit tests for the Triton Kernel Fusion Store and graph fusion passes."""
+from __future__ import annotations
+
+import nbxtensor
+
+from neurobrix.kernels.classification import ATEN_CLASSIFICATION, OpExecution
+from neurobrix.triton.fusion_store import (
+    apply_fusion_store_passes,
+    fuse_geglu_ops,
+    fuse_residual_rms_norm_ops,
+    fuse_swiglu_ops,
+    resolve_fused_kernel,
+)
+from neurobrix.triton.kernels.classification import kernel_for
+
+
+def test_fusion_store_resolves_public_nbxtensor_kernels():
+    assert ATEN_CLASSIFICATION["custom::swiglu_fused"] == OpExecution.TRITON
+    assert ATEN_CLASSIFICATION["custom::geglu_fused"] == OpExecution.TRITON
+    assert ATEN_CLASSIFICATION["custom::residual_rms_norm_fused"] == OpExecution.TRITON
+
+    for op_type, expected_fn in (
+        ("custom::swiglu_fused", nbxtensor.fused_swiglu),
+        ("custom::geglu_fused", nbxtensor.fused_geglu),
+        ("custom::residual_rms_norm_fused", nbxtensor.fused_residual_rms_norm),
+    ):
+        resolved = resolve_fused_kernel(op_type)
+        assert resolved is not None
+        assert kernel_for(op_type) is resolved
+        assert expected_fn.__name__ in resolved.__name__
+
+
+def test_fuse_swiglu_and_geglu_ops_and_safety_guards():
+    tensors = {
+        "g": {"shape": [2, 8], "dtype": "float16"},
+        "u": {"shape": [2, 8], "dtype": "float16"},
+        "g_out": {"shape": [2, 8], "dtype": "float16"},
+        "out": {"shape": [2, 8], "dtype": "float16"},
+        "u_bad": {"shape": [2, 4], "dtype": "float16"},
+        "g2_out": {"shape": [2, 8], "dtype": "float16"},
+        "out2": {"shape": [2, 8], "dtype": "float16"},
+    }
+    ops = {
+        "gelu0": {
+            "op_uid": "gelu0",
+            "op_type": "aten::gelu",
+            "input_tensor_ids": ["g"],
+            "output_tensor_ids": ["g_out"],
+            "attributes": {"kwargs": {"approximate": {"type": "scalar", "value": "tanh"}}},
+        },
+        "mul0": {
+            "op_uid": "mul0",
+            "op_type": "aten::mul",
+            "input_tensor_ids": ["g_out", "u"],
+            "output_tensor_ids": ["out"],
+            "output_shapes": [[2, 8]],
+            "output_dtypes": ["float16"],
+        },
+        "gelu1": {
+            "op_uid": "gelu1",
+            "op_type": "aten::gelu",
+            "input_tensor_ids": ["g"],
+            "output_tensor_ids": ["g2_out"],
+            "attributes": {"kwargs": {}},
+        },
+        "mul1": {
+            "op_uid": "mul1",
+            "op_type": "aten::mul",
+            "input_tensor_ids": ["g2_out", "u_bad"],
+            "output_tensor_ids": ["out2"],
+            "output_shapes": [[2, 8]],
+            "output_dtypes": ["float16"],
+        },
+    }
+    order = ["gelu0", "mul0", "gelu1", "mul1"]
+    count = fuse_geglu_ops(tensors, ops, order)
+    assert count == 1
+    assert order == ["custom.geglu_fused::0", "gelu1", "mul1"]
+    fused = ops["custom.geglu_fused::0"]
+    assert fused["op_type"] == "custom::geglu_fused"
+    assert fused["input_tensor_ids"] == ["g", "u"]
+    assert fused["output_tensor_ids"] == ["out"]
+    assert fused["attributes"]["kwargs"]["approximate"]["value"] == "tanh"
+
+
+def test_fuse_residual_rms_norm_ops_preserves_skip_and_respects_fp32_pins():
+    tensors = {
+        "x": {"shape": [2, 16], "dtype": "float16"},
+        "r": {"shape": [2, 16], "dtype": "float16"},
+        "w": {"shape": [16], "dtype": "float16"},
+        "sum0": {"shape": [2, 16], "dtype": "float16"},
+        "norm0": {"shape": [2, 16], "dtype": "float16"},
+        "sum1": {"shape": [2, 16], "dtype": "float16"},
+        "norm1": {"shape": [2, 16], "dtype": "float16"},
+    }
+    ops = {
+        "add0": {
+            "op_uid": "add0",
+            "op_type": "aten::add",
+            "input_tensor_ids": ["x", "r"],
+            "output_tensor_ids": ["sum0"],
+            "output_shapes": [[2, 16]],
+            "output_dtypes": ["float16"],
+        },
+        "rms0": {
+            "op_uid": "rms0",
+            "op_type": "custom::rms_norm",
+            "input_tensor_ids": ["sum0", "w"],
+            "output_tensor_ids": ["norm0"],
+            "output_shapes": [[2, 16]],
+            "output_dtypes": ["float16"],
+            "attributes": {"kwargs": {"epsilon": {"type": "scalar", "value": 1e-5}}},
+        },
+        "add1": {
+            "op_uid": "add1",
+            "op_type": "aten::add",
+            "input_tensor_ids": ["sum0", "norm0"],
+            "output_tensor_ids": ["sum1"],
+            "output_shapes": [[2, 16]],
+            "output_dtypes": ["float16"],
+        },
+        "rms1": {
+            "op_uid": "rms1",
+            "op_type": "custom::rms_norm",
+            "input_tensor_ids": ["sum1", "w"],
+            "output_tensor_ids": ["norm1"],
+            "output_shapes": [[2, 16]],
+            "output_dtypes": ["float16"],
+            "attributes": {"kwargs": {"epsilon": {"type": "scalar", "value": 1e-5}}},
+        },
+    }
+    order = ["add0", "rms0", "add1", "rms1"]
+    count = fuse_residual_rms_norm_ops(tensors, ops, order, fp32_op_uids={"rms1"})
+    assert count == 1
+    assert order == ["custom.residual_rms_norm_fused::0", "add1", "rms1"]
+    fused = ops["custom.residual_rms_norm_fused::0"]
+    assert fused["op_type"] == "custom::residual_rms_norm_fused"
+    assert fused["input_tensor_ids"] == ["x", "r", "w"]
+    assert fused["output_tensor_ids"] == ["norm0", "sum0"]
+    assert fused["attributes"]["kwargs"]["epsilon"]["value"] == 1e-5
+
+
+def test_apply_fusion_store_passes_honors_disable_gates(monkeypatch):
+    monkeypatch.setenv("NBX_DISABLE_GEGLU_FUSION", "1")
+    monkeypatch.setenv("NBX_DISABLE_RESIDUAL_RMSNORM_FUSION", "1")
+    tensors = {"g": {"shape": [2, 8], "dtype": "float16"}, "u": {"shape": [2, 8], "dtype": "float16"}}
+    ops = {
+        "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"]},
+        "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["g_out", "u"], "output_tensor_ids": ["out"]},
+    }
+    order = ["gelu0", "mul0"]
+    apply_fusion_store_passes(tensors, ops, order)
+    assert order == ["gelu0", "mul0"]
+    assert fuse_swiglu_ops(tensors, ops, order) == 0
