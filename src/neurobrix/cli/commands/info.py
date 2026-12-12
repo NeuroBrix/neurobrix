@@ -136,7 +136,7 @@ def _emit_inspect_json(nbx_cls, nbx_path: Path) -> None:
     emit("inspect", {
         "path": str(nbx_path), "model": manifest.get("model_name"),
         "nbx_container_version": manifest.get("nbx_container_version"), "family": manifest.get("family"),
-        "components": comps, "quant_disk_cache": inspect_quant_disk_cache(str(nbx_path)),
+        "components": comps, "quant_disk_cache": inspect_quant_disk_cache(str(container.cache_path or nbx_path)),
     })
 
 
