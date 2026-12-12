@@ -749,7 +749,7 @@ class TritonAutoregressiveHandler:
                 kv_cache.holder = None
 
             kv_interceptor = TritonAttentionInterceptor(
-                cache=kv_cache, num_heads=num_heads)
+                cache=kv_cache, num_heads=num_heads, kv_quant=self._kv_quant_adapter())
 
             # Register interceptor on executor (applied when triton sequence compiles).
             # Per-variant: the efficient/cudnn/flash ATen ops have shifted positional
@@ -783,6 +783,10 @@ class TritonAutoregressiveHandler:
             visual_stub_specs, _phase_mark, _phase_mem_note,
         )
 
+    def _kv_quant_adapter(self):
+        from neurobrix.triton.flow.kv_quant import KVQuantAdapter
+        return KVQuantAdapter(getattr(self.ctx, "kv_quant", "none"))
+
     def _finalize_session(
         self, executor, dag, kv_session, kv_interceptor,
         hidden_dim, graph_inputs, uses_embeds,
@@ -799,6 +803,7 @@ class TritonAutoregressiveHandler:
             uses_absolute_position=uses_abs_pos, device_idx=device_idx,
             position_ids_rank=position_ids_rank, visual_stub_specs=visual_stub_specs,
             recurrent_state=recurrent_state,
+            chunked_prefill_tokens=int(getattr(self.ctx, "chunked_prefill_tokens", 0) or 0),
         )
 
     def _create_strategy(self, gen_info: Dict,

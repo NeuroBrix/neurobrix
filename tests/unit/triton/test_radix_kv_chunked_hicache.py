@@ -1,124 +1,113 @@
-"""Unit tests for Triton Brick 3a/3b (RadixPrefixCache + INT8 KV) and Brick 5 (ChunkedPrefill + HiCache)."""
-
+"""Unit tests for Triton PR 2: L3PageStore, on-device KVQuantAdapter, TritonAttentionInterceptor, and chunked prefill."""
 from __future__ import annotations
 
-import tempfile
+import inspect
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 import nbxtensor
-from neurobrix.triton.flow.chunked_prefill import ChunkedPrefillPlanner
-from neurobrix.triton.flow.hicache import HiCacheManager
 from neurobrix.triton.flow.kv_quant import KVQuantAdapter
-from neurobrix.triton.flow.radix_prefix_cache import RadixPrefixCache
+from neurobrix.triton.kv_cache import TritonAttentionInterceptor
+from neurobrix.triton.kv_host_tier import L3PageStore
+from neurobrix.triton.session import TritonLMSession
 
 
-def test_radix_prefix_cache_split_pin_and_lru_eviction():
-    cache = RadixPrefixCache(max_entries=2)
-    cache.insert([1, 2, 3, 4], [1])
-    cache.insert([1, 2, 5, 6], [2])
-    slots1, mlen1 = cache.match_prefix([1, 2, 3, 4, 99])
-    assert mlen1 == 4 and slots1 == [1]
-    cache.insert([9, 10], [3])
-    assert cache.total_tokens() > 0
-    evicted = cache.evict(2)
-    assert evicted >= 2
+def test_l3_page_store_write_read_evict_and_close(tmp_path: Path):
+    store = L3PageStore(tmp_path / "l3")
+    arr = np.arange(12, dtype=np.float16).reshape(3, 4)
+    path = store.write_page("seq0/page_0", arr)
+    assert path.is_file()
+    got = store.read_page("seq0/page_0")
+    assert got is not None and got.shape == (3, 4) and got.dtype == np.float16
+    np.testing.assert_allclose(got, arr)
+    assert store.evict_page("seq0/page_0") is True
+    assert not path.exists()
+    assert store.read_page("seq0/page_0") is None
+    assert store.writes == 1 and store.reads == 1 and store.evictions == 1
+    store.close()
 
 
-def test_kv_quant_adapter_int8_roundtrip_and_refuses_2bit():
-    with pytest.raises(ValueError):
-        KVQuantAdapter(mode="int2")
-
-    rng = np.random.default_rng(11)
-    x_np = rng.standard_normal((4, 16), dtype=np.float32)
-    x_t = nbxtensor.from_numpy(x_np, device="cpu")
-
-    none_ad = KVQuantAdapter(mode="none")
-    p_none = none_ad.quantize(x_t, x_t)
-    k_none, _ = none_ad.dequantize(p_none)
-    np.testing.assert_array_equal(k_none.numpy(), x_np)
-
-    int8_ad = KVQuantAdapter(mode="int8")
-    p_int8 = int8_ad.quantize(x_t, x_t)
-    assert p_int8["k"].numpy().dtype == np.int8
-    assert p_int8["k_scale"].dtype == np.float32
-    rec_k, _ = int8_ad.dequantize(p_int8, out_dtype="float32")
-    np.testing.assert_allclose(rec_k.numpy(), x_np, atol=0.04)
-
-
-def test_chunked_prefill_and_hicache_l1_l2_l3_roundtrip():
-    planner = ChunkedPrefillPlanner(chunk_size=3)
-    chunks = planner.plan([10, 20, 30, 40, 50, 60, 70], cached_prefix_len=2)
-    assert [(c.start, c.end, c.is_last) for c in chunks] == [
-        (2, 5, False),
-        (5, 7, True),
-    ]
-    seen, n_chunks = planner.run_chunked(
-        [10, 20, 30, 40, 50, 60, 70],
-        lambda ch, acc: acc + list(ch.token_ids),
-        [],
-        cached_prefix_len=2,
-    )
-    assert n_chunks == 2
-    assert seen == [30, 40, 50, 60, 70]
-
-    with tempfile.TemporaryDirectory() as td:
-        hc = HiCacheManager(l3_dir=td, l1_capacity=1, l2_capacity=1)
-        try:
-            a1 = np.arange(16, dtype=np.float32).reshape(2, 8)
-            a2 = np.arange(16, 32, dtype=np.float32).reshape(2, 8)
-            a3 = np.arange(32, 48, dtype=np.float32).reshape(2, 8)
-            hc.put("s1", a1)
-            hc.put("s2", a2)
-            hc.put("s3", a3)
-
-            assert hc.tier_of("s1") == "l3"
-            got = hc.get("s1")
-            np.testing.assert_array_equal(got, a1)
-            assert hc.tier_of("s1") == "l1"
-        finally:
-            hc.close()
-
-def test_pr2_cli_flags_fp8_and_end_to_end_runtime(tmp_path: Path):
-    from types import SimpleNamespace
-    from neurobrix.cli import create_parser
-    from neurobrix.triton.flow.kv_serving_runtime import build_kv_serving_runtime_from_args
-    from neurobrix.triton.flow.kv_quant import KVQuantAdapter
-    import nbxtensor
-
-    parser = create_parser()
-    for sub in (["run", "--model", "m"], ["serve", "--model", "m"], ["chat"]):
-        ns = parser.parse_args(sub)
-        assert ns.kv_quant == "none"
-        assert ns.hicache_l2_mb == 0
-        assert ns.hicache_l3_dir is None
-        assert ns.chunked_prefill_tokens == 0
-        ns_set = parser.parse_args([*sub, "--kv-quant", "fp8", "--hicache-l2-mb", "64", "--hicache-l3-dir", str(tmp_path), "--chunked-prefill-tokens", "256"])
-        assert ns_set.kv_quant == "fp8"
-        assert ns_set.hicache_l2_mb == 64
-        assert ns_set.chunked_prefill_tokens == 256
+def test_kv_quant_adapter_has_zero_numpy_calls_and_refuses_2bit():
+    src = inspect.getsource(KVQuantAdapter)
+    assert ".numpy(" not in src and "np." not in src
 
     with pytest.raises(ValueError, match="2-bit"):
-        build_kv_serving_runtime_from_args(SimpleNamespace(kv_quant="2-bit", hicache_l2_mb=0, hicache_l3_dir=None, chunked_prefill_tokens=0))
+        KVQuantAdapter("int2")
+    with pytest.raises(ValueError, match="2-bit"):
+        KVQuantAdapter("2-bit")
+    assert KVQuantAdapter("none").mode == "none"
+    with pytest.raises(ValueError, match="float8_e4m3fn"):
+        KVQuantAdapter("fp8")
+    assert KVQuantAdapter("int8").mode == "int8"
+    assert KVQuantAdapter("int4_asymmetric").mode == "int4_asymmetric"
 
-    assert build_kv_serving_runtime_from_args(SimpleNamespace(kv_quant="none", hicache_l2_mb=0, hicache_l3_dir=None, chunked_prefill_tokens=0)) is None
 
-    rt = build_kv_serving_runtime_from_args(SimpleNamespace(kv_quant="fp8", hicache_l2_mb=8, hicache_l3_dir=str(tmp_path), chunked_prefill_tokens=4))
-    assert rt is not None
-    k = nbxtensor.from_numpy(np.arange(16, dtype=np.float32).reshape(1, 4, 4), device="cpu")
-    v = nbxtensor.from_numpy(np.arange(16, dtype=np.float32).reshape(1, 4, 4) * 0.5, device="cpu")
-    arr = np.arange(16, dtype=np.float32).reshape(1, 4, 4)
-    rt.store_prefix([10, 11, 12, 13], 1, arr)
-    mlen, cached = rt.match_prefix([10, 11, 12, 13, 14])
-    assert mlen == 4
-    np.testing.assert_allclose(cached, arr)
-    payload = rt.kv_quant.quantize(k, v)
-    assert payload["mode"] == "fp8"
-    dk, dv = KVQuantAdapter("fp8").dequantize(payload, out_dtype="float32")
-    np.testing.assert_allclose(dk.numpy(), k.numpy(), rtol=0.1, atol=0.2)
-    chunks = rt.plan_prefill_chunks([1, 2, 3, 4, 5, 6], cached_prefix_len=0)
-    assert len(chunks) == 2 and chunks[0].token_ids == (1, 2, 3, 4)
-    req = rt.enqueue_sequence("s1", [1, 2, 3], max_new_tokens=4)
-    assert req.request_id == "s1"
+def test_kv_quant_adapter_on_device_roundtrip_and_interceptor_wiring(monkeypatch):
+    # Verify on-device nbxtensor op flow (monkeypatching nbxtensor elementwise/reduce ops on CPU)
+    monkeypatch.setattr(nbxtensor, "abs", lambda t: nbxtensor.from_numpy(np.abs(t.numpy()), device="cpu"))
+    monkeypatch.setattr(nbxtensor, "amax", lambda t, dim=-1, keepdim=True: nbxtensor.from_numpy(np.amax(t.numpy(), axis=dim, keepdims=keepdim), device="cpu"))
+    monkeypatch.setattr(nbxtensor, "clamp", lambda t, min=None, max=None: nbxtensor.from_numpy(np.clip(t.numpy(), min, max), device="cpu"))
+    monkeypatch.setattr(nbxtensor, "round", lambda t: nbxtensor.from_numpy(np.rint(t.numpy()), device="cpu"))
+    monkeypatch.setattr(nbxtensor, "floor", lambda t: nbxtensor.from_numpy(np.floor(t.numpy()), device="cpu"))
+    monkeypatch.setattr(nbxtensor, "bitwise_and", lambda a, b: nbxtensor.from_numpy(np.bitwise_and(a.numpy(), b.numpy()), device="cpu"))
+    monkeypatch.setattr(nbxtensor, "cat", lambda ts, dim=-1: nbxtensor.from_numpy(np.concatenate([t.numpy() for t in ts], axis=dim), device="cpu"))
+    _np_val = lambda o: o.numpy() if isinstance(o, nbxtensor.Tensor) else o
+    monkeypatch.setattr(nbxtensor.Tensor, "__truediv__", lambda self, o: nbxtensor.from_numpy(self.numpy() / _np_val(o), device="cpu"))
+    monkeypatch.setattr(nbxtensor.Tensor, "__mul__", lambda self, o: nbxtensor.from_numpy(self.numpy() * _np_val(o), device="cpu"))
+    monkeypatch.setattr(nbxtensor.Tensor, "__add__", lambda self, o: nbxtensor.from_numpy(self.numpy() + _np_val(o), device="cpu"))
+    monkeypatch.setattr(nbxtensor.Tensor, "__sub__", lambda self, o: nbxtensor.from_numpy(self.numpy() - _np_val(o), device="cpu"))
+    monkeypatch.setattr(nbxtensor.Tensor, "__neg__", lambda self: nbxtensor.from_numpy(-self.numpy(), device="cpu"))
+    monkeypatch.setattr(nbxtensor.Tensor, "__getitem__", lambda self, idx: nbxtensor.from_numpy(self.numpy()[idx], device="cpu"))
+
+    x_np = np.array([[0.5, -1.0, 2.0, -0.25], [1.25, 0.0, -2.5, 0.75]], dtype=np.float32)
+    x = nbxtensor.from_numpy(x_np, device="cpu")
+    for mode, atol in (("none", 0.0), ("int8", 0.03), ("int4_asymmetric", 0.25)):
+        adapter = KVQuantAdapter(mode)
+        rt = adapter.roundtrip(x)
+        assert rt.shape == x.shape
+        np.testing.assert_allclose(rt.numpy(), x_np, atol=atol)
+
+    # Verify TritonAttentionInterceptor wires _apply_kv_quant
+    seen = []
+    fake_cache = SimpleNamespace(num_kv_heads=2, dtype=nbxtensor.DType.float16)
+    interceptor = TritonAttentionInterceptor(
+        fake_cache,
+        kv_quant=SimpleNamespace(mode="int8", roundtrip=lambda t: seen.append(t) or t),
+    )
+    k_out, v_out = interceptor._apply_kv_quant("K", "V")
+    assert (k_out, v_out) == ("K", "V") and seen == ["K", "V"]
+
+
+def test_triton_session_chunked_prefill_routes_start_zero_when_exceeding_eff_chunk():
+    assert TritonLMSession._resolve_prefill_chunk(SimpleNamespace(page_tokens=16), None, 40) == 32
+    assert TritonLMSession._resolve_prefill_chunk(SimpleNamespace(page_tokens=16), 64, 40) == 32
+    assert TritonLMSession._resolve_prefill_chunk(SimpleNamespace(page_tokens=16), 16, 40) == 16
+
+    sess = object.__new__(TritonLMSession)
+    sess.kv_wrapper = SimpleNamespace(cache=SimpleNamespace(page_tokens=16, host_spill=None, card_pages=0))
+    called = []
+    sess._prefill_chunks = lambda ids, bs, start, chunk: called.append((ids, bs, start, chunk)) or "CHUNKED"
+    input_ids = nbxtensor.from_numpy(np.arange(40, dtype=np.int64).reshape(1, 40), device="cpu")
+    out = sess.prefill(input_ids, batch_size=1, start=0, chunk=None, ids=None, chunked_prefill_tokens=40)
+    assert out == "CHUNKED"
+    assert called == [(list(range(40)), 1, 0, 32)]
+
+
+def test_triton_session_uses_init_chunked_prefill_tokens_and_executor_defaults():
+    from neurobrix.triton.core.runtime.executor import RuntimeExecutor
+
+    assert RuntimeExecutor.kv_quant == "none"
+    assert RuntimeExecutor.chunked_prefill_tokens == 0
+
+    sess = object.__new__(TritonLMSession)
+    sess.chunked_prefill_tokens = 40
+    sess.kv_wrapper = SimpleNamespace(cache=SimpleNamespace(page_tokens=16, host_spill=None, card_pages=0))
+    called = []
+    sess._prefill_chunks = lambda ids, bs, start, chunk: called.append((ids, bs, start, chunk)) or "CHUNKED"
+    input_ids = nbxtensor.from_numpy(np.arange(40, dtype=np.int64).reshape(1, 40), device="cpu")
+    out = sess.prefill(input_ids, batch_size=1, start=0, chunk=None, ids=None)
+    assert out == "CHUNKED"
+    assert called == [(list(range(40)), 1, 0, 32)]

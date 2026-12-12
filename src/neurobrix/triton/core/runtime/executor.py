@@ -67,6 +67,8 @@ class RuntimeExecutor:
     Helper classes handle input resolution, synthesis, output extraction, and CFG.
     """
     kv_tier = None      # the serving daemon's KV host tier (core/state/kv_tier.py), set by serving per instance
+    kv_quant = "none"
+    chunked_prefill_tokens = 0
 
     def __init__(self, runtime_package: RuntimePackage, execution_plan: Any, mode: str = "triton",
                  keep_host_tier: bool = False):
