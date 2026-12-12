@@ -88,24 +88,28 @@ def _rms_epsilon(op_data: Dict[str, Any]) -> float:
     return float(eps)
 
 
-def apply_pytorch_fusion_store(
-    dag: Dict[str, Any],
-    tensors: Dict[str, Any],
-    ops_metadata: Dict[str, Any],
+def _is_pure_fp32_cast(op_data: Dict[str, Any]) -> bool:
+    """True when op is a device-preserving ``aten::_to_copy(..., dtype=torch.float32)``."""
+    if op_data.get("op_type") != "aten::_to_copy":
+        return False
+    in_tids = op_data.get("input_tensor_ids") or ()
+    out_tids = op_data.get("output_tensor_ids") or ()
+    if len(in_tids) != 1 or len(out_tids) != 1:
+        return False
+    attrs = op_data.get("attributes") or {}
+    kwargs = attrs.get("kwargs") or {}
+    if "device" in kwargs:
+        return False
+    dt = kwargs.get("dtype", attrs.get("dtype"))
+    if isinstance(dt, dict):
+        dt = dt.get("value")
+    return dt in ("torch.float32", "float32")
+
+
+def _build_consumer_maps(
     execution_order: List[str],
-    graph_output_ids: Set[str],
-    fp32_op_uids: FrozenSet[str] = frozenset(),
-) -> Dict[str, int]:
-    """Rewrite unfused SwiGLU, GeGLU, and residual+RMSNorm chains in place on ``execution_order``."""
-    counts = {"swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
-    if os.environ.get("NBX_DISABLE_FUSION") == "1" or not execution_order:
-        return counts
-
-    protected: Set[str] = set(graph_output_ids)
-    for tid, tmeta in tensors.items():
-        if isinstance(tmeta, dict) and tmeta.get("is_output"):
-            protected.add(tid)
-
+    ops_metadata: Dict[str, Any],
+) -> Tuple[Dict[str, int], Dict[str, int]]:
     consumer_count: Dict[str, int] = {}
     first_consumer_pos: Dict[str, int] = {}
     for pos, uid in enumerate(execution_order):
@@ -117,6 +121,68 @@ def apply_pytorch_fusion_store(
                 consumer_count[tid] = consumer_count.get(tid, 0) + 1
                 if tid not in first_consumer_pos:
                     first_consumer_pos[tid] = pos
+    return consumer_count, first_consumer_pos
+
+
+def apply_pytorch_fusion_store(
+    dag: Dict[str, Any],
+    tensors: Dict[str, Any],
+    ops_metadata: Dict[str, Any],
+    execution_order: List[str],
+    graph_output_ids: Set[str],
+    fp32_op_uids: FrozenSet[str] = frozenset(),
+) -> Dict[str, int]:
+    """Rewrite redundant norm fp32 casts, SwiGLU, GeGLU, and residual+RMSNorm chains in place."""
+    counts = {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
+    if os.environ.get("NBX_DISABLE_FUSION") == "1" or not execution_order:
+        return counts
+
+    protected: Set[str] = set(graph_output_ids)
+    for tid, tmeta in tensors.items():
+        if isinstance(tmeta, dict) and tmeta.get("is_output"):
+            protected.add(tid)
+
+    consumer_count, first_consumer_pos = _build_consumer_maps(execution_order, ops_metadata)
+    cast_drop_uids: Set[str] = set()
+
+    # Step A: Elide single-consumer fp32 aten::_to_copy casts feeding custom::rms_norm so
+    # rms_norm_fp32 hits native F.rms_norm and aten::add -> custom::rms_norm is exposed.
+    for pos, uid in enumerate(execution_order):
+        if uid in fp32_op_uids:
+            continue
+        op_data = ops_metadata.get(uid)
+        if not op_data or not _is_pure_fp32_cast(op_data):
+            continue
+        src_tid = op_data["input_tensor_ids"][0]
+        out_tid = op_data["output_tensor_ids"][0]
+        if not _is_tensor_tid(src_tid, tensors) or not isinstance(out_tid, str) or out_tid in protected:
+            continue
+        if consumer_count.get(out_tid, 0) != 1:
+            continue
+        c_pos = first_consumer_pos.get(out_tid)
+        if c_pos is None or c_pos <= pos:
+            continue
+        c_uid = execution_order[c_pos]
+        if c_uid in fp32_op_uids:
+            continue
+        c_op = ops_metadata.get(c_uid)
+        if not c_op or c_op.get("op_type") not in ("custom::rms_norm", "rms_norm"):
+            continue
+        c_in = c_op.get("input_tensor_ids") or ()
+        if len(c_in) != 2 or c_in[0] != out_tid:
+            continue
+        c_op["input_tensor_ids"] = [src_tid, c_in[1]]
+        c_attrs = c_op.get("attributes")
+        if isinstance(c_attrs, dict) and isinstance(c_attrs.get("args"), list) and c_attrs["args"]:
+            arg0 = c_attrs["args"][0]
+            if isinstance(arg0, dict) and arg0.get("tensor_id") == out_tid:
+                arg0["tensor_id"] = src_tid
+        cast_drop_uids.add(uid)
+        counts["norm_cast"] += 1
+
+    if cast_drop_uids:
+        execution_order[:] = [uid for uid in execution_order if uid not in cast_drop_uids]
+        consumer_count, first_consumer_pos = _build_consumer_maps(execution_order, ops_metadata)
 
     drop_uids: Set[str] = set()
 

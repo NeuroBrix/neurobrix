@@ -156,7 +156,7 @@ def test_fusion_store_safety_guards(monkeypatch):
         output_ids=["y1", "y2"],
     )
     c1 = apply_pytorch_fusion_store(dag, dag["tensors"], dag["ops"], dag["execution_order"], {"y1", "y2"})
-    assert c1 == {"swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
+    assert c1 == {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
 
     # Single consumer but fp32_op_uids blocks fusion
     dag_fp32 = copy.deepcopy(dag)
@@ -165,17 +165,114 @@ def test_fusion_store_safety_guards(monkeypatch):
         dag_fp32, dag_fp32["tensors"], dag_fp32["ops"], dag_fp32["execution_order"], {"y1"},
         fp32_op_uids=frozenset({"op_silu"}),
     )
-    assert c2 == {"swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
+    assert c2 == {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
 
     # Graph output blocks fusion
     c3 = apply_pytorch_fusion_store(
         dag_fp32, dag_fp32["tensors"], dag_fp32["ops"], dag_fp32["execution_order"], {"s_out", "y1"},
     )
-    assert c3 == {"swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
+    assert c3 == {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
 
     # NBX_DISABLE_FUSION=1 blocks fusion
     monkeypatch.setenv("NBX_DISABLE_FUSION", "1")
     c4 = apply_pytorch_fusion_store(
         dag_fp32, dag_fp32["tensors"], dag_fp32["ops"], dag_fp32["execution_order"], {"y1"},
     )
-    assert c4 == {"swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
+    assert c4 == {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
+
+
+def test_compiled_sequence_norm_cast_elision_and_residual_rms_norm(monkeypatch):
+    torch.manual_seed(3)
+    x = torch.randn(2, 8, 16, dtype=torch.float16) * 15.0
+    res = torch.randn(2, 8, 16, dtype=torch.float16) * 15.0
+    w = torch.randn(16, dtype=torch.float16)
+
+    # 1. aten::add -> aten::_to_copy(fp32) -> custom::rms_norm (3 ops -> 1 fused op)
+    dag = _make_base_dag(
+        ops={
+            "op_add": {
+                "op_type": "aten::add",
+                "input_tensor_ids": ["x", "res"],
+                "output_tensor_ids": ["res_next"],
+                "args": [],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "x"}, {"type": "tensor", "tensor_id": "res"}]},
+            },
+            "op_cast": {
+                "op_type": "aten::_to_copy",
+                "input_tensor_ids": ["res_next"],
+                "output_tensor_ids": ["res_fp32"],
+                "args": [],
+                "attributes": {
+                    "args": [{"type": "tensor", "tensor_id": "res_next"}],
+                    "kwargs": {"dtype": {"type": "dtype", "value": "torch.float32"}},
+                },
+            },
+            "op_norm": {
+                "op_type": "custom::rms_norm",
+                "input_tensor_ids": ["res_fp32", "param::w"],
+                "output_tensor_ids": ["normed"],
+                "args": [],
+                "attributes": {
+                    "args": [{"type": "tensor", "tensor_id": "res_fp32"}, {"type": "tensor", "tensor_id": "param::w"}],
+                    "epsilon": 1e-5,
+                },
+            },
+            "op_out": {
+                "op_type": "aten::add",
+                "input_tensor_ids": ["res_next", "normed"],
+                "output_tensor_ids": ["y"],
+                "args": [],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "res_next"}, {"type": "tensor", "tensor_id": "normed"}]},
+            },
+        },
+        execution_order=["op_add", "op_cast", "op_norm", "op_out"],
+        tensors={
+            "x": {"shape": [2, 8, 16], "dtype": "float16", "is_input": True},
+            "res": {"shape": [2, 8, 16], "dtype": "float16", "is_input": True},
+            "param::w": {"shape": [16], "dtype": "float16", "is_weight": True},
+            "res_next": {"shape": [2, 8, 16], "dtype": "float16"},
+            "res_fp32": {"shape": [2, 8, 16], "dtype": "float32"},
+            "normed": {"shape": [2, 8, 16], "dtype": "float16"},
+            "y": {"shape": [2, 8, 16], "dtype": "float16", "is_output": True},
+        },
+        input_ids=["x", "res"],
+        output_ids=["y"],
+    )
+    monkeypatch.setenv("NBX_DISABLE_FUSION", "1")
+    ref, seq_off = _run_compiled(dag, {"x": x, "res": res}, weights={"param::w": w})
+    monkeypatch.delenv("NBX_DISABLE_FUSION", raising=False)
+    got, seq_on = _run_compiled(dag, {"x": x, "res": res}, weights={"param::w": w})
+    assert len(seq_off._ops) == 4
+    assert len(seq_on._ops) == 2
+    assert torch.isfinite(got["y"]).all()
+    torch.testing.assert_close(got["y"], ref["y"], rtol=1e-2, atol=1e-2)
+
+    # 2. Standalone aten::_to_copy(fp32) -> custom::rms_norm (2 ops -> 1 op)
+    dag_cast_only = _make_base_dag(
+        ops={
+            "op_cast": dict(dag["ops"]["op_cast"], input_tensor_ids=["x"], attributes={"args": [{"type": "tensor", "tensor_id": "x"}], "kwargs": {"dtype": {"type": "dtype", "value": "torch.float32"}}}),
+            "op_norm": dict(dag["ops"]["op_norm"], output_tensor_ids=["y"]),
+        },
+        execution_order=["op_cast", "op_norm"],
+        tensors={
+            "x": {"shape": [2, 8, 16], "dtype": "float16", "is_input": True},
+            "param::w": {"shape": [16], "dtype": "float16", "is_weight": True},
+            "res_fp32": {"shape": [2, 8, 16], "dtype": "float32"},
+            "y": {"shape": [2, 8, 16], "dtype": "float16", "is_output": True},
+        },
+        input_ids=["x"],
+        output_ids=["y"],
+    )
+    monkeypatch.setenv("NBX_DISABLE_FUSION", "1")
+    ref2, seq_off2 = _run_compiled(dag_cast_only, {"x": x}, weights={"param::w": w})
+    monkeypatch.delenv("NBX_DISABLE_FUSION", raising=False)
+    got2, seq_on2 = _run_compiled(dag_cast_only, {"x": x}, weights={"param::w": w})
+    assert len(seq_off2._ops) == 2
+    assert len(seq_on2._ops) == 1
+    torch.testing.assert_close(got2["y"], ref2["y"], rtol=1e-2, atol=1e-2)
+
+    # 3. _to_copy with device kwarg must NOT be elided
+    dag_dev = copy.deepcopy(dag_cast_only)
+    dag_dev["ops"]["op_cast"]["attributes"]["kwargs"]["device"] = "cuda:0"
+    c_dev = apply_pytorch_fusion_store(dag_dev, dag_dev["tensors"], dag_dev["ops"], dag_dev["execution_order"], {"y"})
+    assert c_dev["norm_cast"] == 0
