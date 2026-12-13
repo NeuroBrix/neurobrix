@@ -42,11 +42,11 @@ def claim_the_executor(ctx, session, generator) -> None:
     if not ctx.persistent_mode:
         scope.demand_alone("a non-persistent executor unloads its language model when a request ends, which the other "
                            "request still decodes with")
-    if getattr(ctx, "kv_session", None) is not None:
+    if ctx.kv_session is not None:
         scope.demand_alone("a serving session keeps the executor's one cache wrapper between its turns")
-    if str(getattr(ctx, "speculative", "none") or "none") != "none":
+    if ctx.speculative != "none":
         scope.demand_alone("speculative decoding verifies drafts over the executor's one cache")
-    if float(getattr(generator, "temperature", 0.0) or 0.0) != 0.0:
+    if generator.temperature != 0.0:
         scope.demand_alone("a sampling request draws from the process-wide random stream")
     if getattr(session, "recurrent_state", None) is not None:
         scope.demand_alone("a recurrent state has no slot per sequence")

@@ -379,7 +379,6 @@ class RuntimeExecutor:
         from neurobrix.pytorch.core.runtime.graph import run_generator
         return [Slot("run_stream", run_stream.held, run_stream.hold), Slot("run_generator", run_generator.armed, run_generator.arm)]
 
-
     def _request_state(self):
         """The slots this executor's requests hold per request, built once."""
         shared = self.__dict__.get("_request_shared")

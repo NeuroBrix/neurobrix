@@ -90,12 +90,30 @@ class RequestScope:
         self.label = label
         self.state: Optional[list] = None
         self.alone_reason: Optional[str] = None
+        self._ends: List[Callable[[], None]] = []
 
     @contextmanager
     def turn(self) -> Generator[None, None, None]:
         """Entered around each unit of the request."""
         self.shared.acquire(self)
         yield
+
+    def at_end(self, cleanup: Callable[[], None]) -> None:
+        """`cleanup()` runs when this request ends, however it ends (after its steps closed, before it leaves the
+        object): what the request made for itself alone, taken back."""
+        self._ends.append(cleanup)
+
+    def _end(self) -> None:
+        """The request's cleanups, last made first. Every one runs; the first that raised is raised after them."""
+        pending, self._ends = self._ends, []
+        failed: List[BaseException] = []
+        for cleanup in reversed(pending):
+            try:
+                cleanup()
+            except Exception as error:               # noqa: BLE001 - re-raised below, after the others ran
+                failed.append(error)
+        if failed:
+            raise failed[0]
 
     def alone(self) -> bool:
         """No other request is alive on the object."""
@@ -128,7 +146,10 @@ class RequestScope:
                 with self.turn():
                     steps.close()
             finally:
-                self.shared.release(self)       # a cleanup that raises is seen, and the request still leaves the object
+                try:
+                    self._end()
+                finally:
+                    self.shared.release(self)       # a cleanup that raises is seen, and the request still leaves the object
 
 
 def executor_slots(executor: Any, attributes: Sequence[str], extra: Sequence[Slot] = ()) -> List[Slot]:

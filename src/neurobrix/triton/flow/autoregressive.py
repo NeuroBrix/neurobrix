@@ -800,9 +800,14 @@ class TritonAutoregressiveHandler:
         memo = executor.__dict__.setdefault("_kv_cache_memo", {})
         kv_cache = memo.get(key) if alone else None
         if kv_cache is None:
+            if not alone:
+                from neurobrix.triton.flow import private_cache
+                private_cache.admit(getattr(self.ctx.plan, 'kv_cache_plan', None))
             kv_cache = paged_kv_cache(kv_params, getattr(self.ctx.plan, 'kv_cache_plan', None))
             if alone:
                 memo[key] = kv_cache
+            else:
+                private_cache.retire_plans_at_end(self.ctx.scope, kv_cache)
             from neurobrix.core.state.kv_tier import attach_spill
             _log.info(attach_spill(kv_cache, self.ctx.kv_tier, getattr(self.ctx.plan, 'kv_cache_plan', None),
                                    _window))

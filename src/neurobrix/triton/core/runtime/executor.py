@@ -400,7 +400,6 @@ class RuntimeExecutor:
         request that draws from it - a sampling one - demands to run alone for)."""
         return []
 
-
     def _request_state(self):
         """The slots this executor's requests hold per request, built once."""
         shared = self.__dict__.get("_request_shared")

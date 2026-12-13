@@ -40,6 +40,8 @@ def _make_ar_handler(monkeypatch, kv_sess=None):
         plan=SimpleNamespace(kv_cache_plan=None),
         persistent_mode=True,
         executors={},
+        scope=None,
+        speculative="none",
     )
     noop = lambda *_a, **_k: None
     handler = ar_mod.AutoregressiveHandler(ctx, noop, noop, noop)
@@ -78,6 +80,7 @@ def test_autoregressive_execute_runs_through_session_turn_steps(monkeypatch):
     )
     fake_gen = SimpleNamespace(
         constraint=None,
+        temperature=0.0,
         set_generation_params=lambda **_k: None,
         set_prompt_ids=lambda _ids: None,
         get_generated_tokens=lambda: [1],
