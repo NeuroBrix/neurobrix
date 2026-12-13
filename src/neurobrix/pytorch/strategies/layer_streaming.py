@@ -65,6 +65,15 @@ def _reset_segment_peak(seg_exec) -> None:
 
 
 def _segment_memory_line(seg_exec) -> str:
+    """`_device_line` and, on Windows, the host commit figures (`core.host_memory.commit_line`): a run refused by
+    the OS for commit (os error 1455) shows what it had committed against the limit, segment by segment."""
+    from neurobrix.core.host_memory import commit_line
+    device = _device_line(seg_exec)
+    commit = commit_line()
+    return f"{device}; {commit}" if commit else device
+
+
+def _device_line(seg_exec) -> str:
     """The device memory a streamed segment leaves when it has computed, before its release - said per segment so a
     per-second trace can tell live tensors from an allocator's cache (Apple silicon, 2026-10-15 01:58: Allegro's first
     transformer segment held 1.3 GB of weights while the footprint sat at 19 GB wired during its compute). The
