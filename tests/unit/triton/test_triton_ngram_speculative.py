@@ -32,9 +32,13 @@ class _T:
         self.rows = list(rows)
     def numpy(self):
         return np.asarray(self.rows, dtype=np.int64)
+    dense, copies = True, 0
     def select(self, dim, i):
         return _T([self.rows[i]])
+    def is_contiguous(self):
+        return self.dense
     def contiguous(self):
+        type(self).copies += 1
         return self
 
 
@@ -314,3 +318,14 @@ def test_nbx_dump_logits_reaches_the_speculative_start_through_decode_steps(tmp_
     s, g = _Session(prompt), _Generator(8)
     list(flow.TritonAutoregressiveHandler._decode_steps(owner, s, _RowStrategy(), g, _T([_next_id(prompt)]), 1, prompt))
     assert not path.exists()
+
+
+@pytest.mark.parametrize("dense", [True, False])
+def test_a_verify_row_is_copied_only_when_it_is_not_already_contiguous(monkeypatch, dense):
+    """`logits_all.select(1, i)` of a [1, rows, vocab] tensor is already one dense row: no copy launch for it."""
+    monkeypatch.setattr(_T, "dense", dense)
+    monkeypatch.setattr(_T, "copies", 0)
+    prompt = [5, 6, 7, 8, 9, 5, 6]
+    s, g = _Session(prompt), _Generator(8)
+    ngram._verify(s, _Strategy(), g, _T([_next_id(prompt)]), [_next_id(prompt + [_next_id(prompt)]), 1], 0)
+    assert (_T.copies == 0) == dense

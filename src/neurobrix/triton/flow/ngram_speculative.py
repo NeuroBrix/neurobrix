@@ -76,7 +76,9 @@ def _verify(session, strategy, generator, next_token, draft: List[int], step_idx
     emitted: List[int] = []
     accepted, is_done, last = 0, False, next_token
     for i in range(len(draft) + 1):
-        row = logits_all.select(1, i).contiguous()                    # [1, vocab]
+        row = logits_all.select(1, i)                                 # [1, vocab]
+        if not row.is_contiguous():
+            row = row.contiguous()
         last, is_done = generator.step(row, step_idx + i)
         tid = _token_id(last)
         emitted.append(tid)
