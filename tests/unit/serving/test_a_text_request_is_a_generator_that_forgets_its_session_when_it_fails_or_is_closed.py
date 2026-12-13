@@ -1,7 +1,7 @@
 """A text request run as a generator (a unit per prefill chunk and per token step) keeps the session's contract and yields
 where a scheduler can interleave it.
 
-`session_turn_steps` is `session_turn` for a generator: a turn that returns leaves its session; a turn that raises, or that
+`session_turn_steps` decorates a generator: a turn that returns leaves its session; a turn that raises, or that
 is closed before its end (a cancelled request), leaves the session holding nothing (`forget`). Both branches' sessions give
 `prefill_steps`: a chunked prefill is a unit per chunk and returns the last chunk's rows, a one-pass prefill is one unit
 that yields nothing and returns its rows.

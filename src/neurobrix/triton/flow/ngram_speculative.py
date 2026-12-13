@@ -1,6 +1,6 @@
 """N-gram speculative decoding on the Triton branch (lossless, greedy, one sequence).
 
-Twin of `AutoregressiveHandler._run_ngram_speculative_loop` (pytorch/core/flow/autoregressive.py); the draft lookup is
+Twin of `AutoregressiveHandler._ngram_speculative_steps` (pytorch/core/flow/autoregressive.py); the draft lookup is
 the shared torch-free `core/state/ngram_speculative.lookup_ngram_draft`. One responsibility: given a prefilled session,
 emit the same tokens the one-token decode loop emits, verifying up to `MAX_DRAFT` drafted tokens per forward pass.
 

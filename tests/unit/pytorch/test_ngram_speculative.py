@@ -63,12 +63,15 @@ def test_autoregressive_ngram_loop_byte_identical_and_truncates_on_mismatch(capl
         def __init__(self, c):
             self.kv_wrapper = SimpleNamespace(cache=c)
             self.recurrent_state = None
+            self.passes = []                  # "step" / "verify", one per loop iteration
 
         def decode_step(self, ids, inputs_embeds=None):
+            self.passes.append("step")
             self.kv_wrapper.cache.seq_len += int(ids.shape[1])
             return torch.zeros((1, int(ids.shape[1]), 4), dtype=torch.float32)
 
         def decode_multi_step(self, ids):
+            self.passes.append("verify")
             self.kv_wrapper.cache.seq_len += int(ids.shape[1])
             return torch.zeros((1, int(ids.shape[1]), 4), dtype=torch.float32)
 
@@ -92,13 +95,15 @@ def test_autoregressive_ngram_loop_byte_identical_and_truncates_on_mismatch(capl
     h = AutoregressiveHandler.__new__(AutoregressiveHandler)
     h.ctx = SimpleNamespace(speculative="ngram")
     gen = _FakeGen()
+    session = _FakeSession(cache)
     with caplog.at_level(logging.INFO):
         units = list(h._ngram_speculative_steps(
-            _FakeSession(cache), _FakeStrategy(), gen,
+            session, _FakeStrategy(), gen,
             torch.tensor([[1, 2, 3, 4]], dtype=torch.long),
             torch.zeros((1, 4, 4), dtype=torch.float32),
         ))
-    assert len(units) >= 2          # a yield per draft-and-verify iteration, so a scheduler can run something between
+    # a yield per iteration of the loop, the verify pass of a draft included, so a scheduler can run something between
+    assert "verify" in session.passes and len(units) == len(session.passes)
     assert gen._state.generated_tokens == oracle
     assert cache.truncated_to
     assert "[Speculative] ngram:" in caplog.text

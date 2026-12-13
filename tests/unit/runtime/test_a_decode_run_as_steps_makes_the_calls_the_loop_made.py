@@ -64,8 +64,11 @@ def handler_and_stand_in(path, steps):
 def test_the_steps_yield_once_per_token_and_make_the_loops_calls(handler):
     h, c = handler_and_stand_in(handler, 3)
     session = SimpleNamespace(decode_step=c.decode_step, kv_wrapper=None)
-    method = h.decode_steps if "pytorch" in handler else h._decode_steps
-    steps = method(session, c, c, Hidden(), 1)
+    if "pytorch" in handler:
+        steps = h.decode_steps(session, c, c, Hidden(), 1)
+    else:                                           # the Triton flow also takes the prompt's ids (its speculative loop reads them)
+        h.ctx = SimpleNamespace(speculative="none")
+        steps = h._decode_steps(session, c, c, Hidden(), 1, [1, 2, 3])
     seen = list(steps)
     assert seen == [0, 1]                          # the last step ends the request before it decodes: two yields
     assert c.log == [("logits", 0), ("step", 0), ("embed", 0), ("decode", "tok0"),
@@ -125,11 +128,11 @@ def test_the_triton_flow_drops_its_prefill_rows_before_it_drains_the_decode():
     import neurobrix
     tree = ast.parse((Path(neurobrix.__file__).parent / "triton/flow/autoregressive.py").read_text(encoding="utf-8"))
     execute = next(n for c in ast.walk(tree) if isinstance(c, ast.ClassDef) and c.name == "TritonAutoregressiveHandler"
-                   for n in c.body if isinstance(n, ast.FunctionDef) and n.name == "execute")
+                   for n in c.body if isinstance(n, ast.FunctionDef) and n.name == "execute_steps")
     lines = {}
     for n in ast.walk(execute):
         if isinstance(n, ast.Delete) and any(getattr(t, "id", "") == "hidden" for t in n.targets):
             lines["del"] = n.lineno
-        if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "drain":
-            lines["drain"] = n.lineno
+        if isinstance(n, ast.YieldFrom) and getattr(n.value, "id", "") == "steps":
+            lines["drain"] = n.lineno       # the decode generator is run by `yield from steps`
     assert lines["del"] < lines["drain"]
