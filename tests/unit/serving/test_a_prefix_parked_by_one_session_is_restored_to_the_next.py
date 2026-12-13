@@ -21,7 +21,7 @@ import pytest
 from neurobrix.core.state.kv_tier import KVTier
 from nbxtensor.memory.kv_session import KVSession
 
-backend = pytest.importorskip("neurobrix.triton.kv_host_tier")
+from neurobrix.triton import kv_host_tier as backend      # an import failure is a collection failure, never a skip
 
 TPP, LAYERS, KB, VB = 4, 2, 16, 16          # positions a page, layers, K bytes and V bytes a page of one layer
 
