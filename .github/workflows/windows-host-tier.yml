@@ -30,7 +30,7 @@ jobs:
       - name: Install the minimal test dependencies (no torch)
         run: >-
           python -m pip install numpy pyyaml pytest
-          "nbxtensor @ git+https://github.com/NeuroBrix/nbxtensor.git@b80068c4171c282d86b014652f3f6b8c16189266"
+          "nbxtensor @ git+https://github.com/NeuroBrix/nbxtensor.git@29323c2b6f87e98d79db7cc5b4e9e313842bc852"
       - name: Run the host tier tests
         shell: bash
         env:
