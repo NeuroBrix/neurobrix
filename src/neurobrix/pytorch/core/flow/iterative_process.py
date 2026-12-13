@@ -556,6 +556,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         # F1 step cache (delayed-signal whole-output reuse, drift-tier,
         # per-model opt-in via registry defaults - scoping doc "F1").
         _sc = self._setup_step_cache(components, dual, num_steps)
+        _fbc = self._setup_first_block_cache(components, dual, num_steps)
 
         # Main loop
         # Heartbeat. A 100-step 720p render takes ~14 h on a V100 and printed
@@ -581,6 +582,8 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             if isinstance(timestep, torch.Tensor) and timestep.dim() == 0:
                 timestep = timestep.unsqueeze(0)
             self.ctx.variable_resolver.loop_state[self.ctx.loop_id] = timestep
+            if _fbc is not None:
+                _fbc.begin_step(step_idx)
 
             # Dual-denoiser: run ONLY the active expert this step (high-noise for
             # t >= boundary, low-noise for t < boundary); non-denoiser loop
@@ -614,17 +617,8 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                 # timestep normally. Mirrors the driver-step tail.
                 if (_sc is not None and self._is_loop_component(comp_name)
                         and _sc.should_skip(step_idx)):
-                    model_output = _sc.prev_pred
-                    step_result = driver.step(
-                        model_output, timestep, current_state,
-                        generator=self.ctx.variable_resolver.sampling_generator())
-                    if isinstance(step_result, dict):
-                        current_state = step_result["prev_sample"]
-                    else:
-                        current_state = step_result.prev_sample
-                    _gate_loop_state_finite(current_state, step_idx,
-                                            timestep, comp_name)
-                    self.ctx.variable_resolver.set(state_key, current_state)
+                    current_state = self._advance_on(driver, _sc.prev_pred, timestep, current_state, step_idx,
+                                                     comp_name, state_key)
                     continue
 
                 # Scale model input
@@ -802,6 +796,8 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         # F1 rates line (clause 4): activation + skip-rate proof.
         if _sc is not None:
             _sc.report()
+        if _fbc is not None:
+            _fbc.report()
 
     # ------------------------------------------------------------------
     # F1 step cache - delayed-signal whole-output reuse (drift tier).
@@ -938,6 +934,29 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         except Exception as exc:                       # noqa: BLE001
             _log.warning(f"   [checkpoint] save skipped ({exc})")
 
+
+    def _advance_on(self, driver, model_output, timestep, current_state, step_idx, comp_name, state_key):
+        """One scheduler step taken on an already-known model prediction (the step cache's skip path, which mirrors
+        the driver-step tail); returns the new loop state."""
+        step_result = driver.step(model_output, timestep, current_state,
+                                  generator=self.ctx.variable_resolver.sampling_generator())
+        current_state = step_result["prev_sample"] if isinstance(step_result, dict) else step_result.prev_sample
+        _gate_loop_state_finite(current_state, step_idx, timestep, comp_name)
+        self.ctx.variable_resolver.set(state_key, current_state)
+        return current_state
+
+    def _setup_first_block_cache(self, components, dual, num_steps):
+        """The first-block cache (core/flow/first_block_cache.py) armed on the one loop component's compiled sequence:
+        the same flow eligibility as the step cache (single loop component, no dual-denoiser)."""
+        loop_comps = [c for c in components if self._is_loop_component(c)]
+        if dual is not None or len(loop_comps) != 1:
+            return None
+        from neurobrix.core.flow.first_block_cache import FirstBlockCache
+        cache = FirstBlockCache.setup(self.ctx, num_steps)
+        if cache is not None:
+            from neurobrix.pytorch.core.runtime import graph_executor_torch as _gx
+            _gx.arm_first_block(self.ctx.executors[loop_comps[0]], cache)
+        return cache
 
     def _setup_step_cache(self, components, dual, num_steps):
         """Flow eligibility (v1 scope: single loop component, no

@@ -115,6 +115,14 @@ def accumulation_dtype(self, dtype):
     return eng.accumulation_dtype(dtype)
 
 
+def arm_first_block(self, cache) -> None:
+    """The component's first-block cache (core/flow/first_block_cache.py): armed on its compiled sequence now, or when
+    the sequence is compiled; a component with no repeated block stack is refused by name."""
+    self._first_block_cache = cache
+    if cache is not None and getattr(self, "_triton_seq", None) is not None:
+        self._triton_seq.arm_first_block(cache)
+
+
 def end_triton_run_tensors(self) -> None:
     """Release per-request arena slots held by `self._triton_seq.slot_store`, if any."""
     seq = getattr(self, "_triton_seq", None)
@@ -1405,6 +1413,7 @@ def _ensure_triton_compiled(self, device_idx: int):
     self._triton_seq._consumed_input_tids = self._consumed_input_tids
     self._triton_seq.use_quantized_weights = (str(getattr(self, "quantize_weights", "none") or "none").lower() != "none")
     self._triton_seq.compile()
+    arm_first_block(self, getattr(self, "_first_block_cache", None))      # asked before the sequence was compiled
 
     # Weights already loaded as NBXTensor by load_weights(). The constants
     # every consumer computes in fp32 are bound in fp32 here, under the

@@ -607,6 +607,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
         # per-model opt-in via registry defaults - scoping doc "F1").
         # R30 mirror of pytorch/core/flow/iterative_process.py.
         _sc = self._setup_step_cache(components, dual, num_steps)
+        _fbc = self._setup_first_block_cache(components, dual, num_steps)
 
         # Main loop
         # Heartbeat. A 100-step 720p render takes ~14 h on a V100 and printed
@@ -633,6 +634,8 @@ class TritonIterativeProcessHandler(IterativeSteps):
             if isinstance(timestep, Tensor) and timestep.dim() == 0:
                 timestep = timestep.unsqueeze(0)
             self.ctx.variable_resolver.loop_state[self.ctx.loop_id] = timestep
+            if _fbc is not None:
+                _fbc.begin_step(step_idx)
 
             # Dual-denoiser: run ONLY the active expert this step (high-noise
             # for t >= boundary, low-noise for t < boundary); non-denoiser loop
@@ -665,13 +668,8 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 # skip path mirrors the driver-step tail EXACTLY.
                 if (_sc is not None and self._is_loop_component(comp_name)
                         and _sc.should_skip(step_idx)):
-                    model_output = _sc.prev_pred
-                    step_result = driver.step(model_output, timestep, current_state)
-                    prev = step_result["prev_sample"] if isinstance(step_result, dict) else step_result.prev_sample
-                    current_state = _torch_interop.torch_to_nbx(prev)
-                    _gate_loop_state_finite(current_state, step_idx,
-                                            timestep, comp_name)
-                    self.ctx.variable_resolver.set(state_key, current_state)
+                    current_state = self._advance_on(driver, _sc.prev_pred, timestep, current_state, step_idx,
+                                                     comp_name, state_key)
                     continue
 
                 # Scale model input - triton scheduler is Tensor-native (zero torch).
@@ -805,6 +803,8 @@ class TritonIterativeProcessHandler(IterativeSteps):
         # F1 rates line (clause 4): activation + skip-rate proof.
         if _sc is not None:
             _sc.report()
+        if _fbc is not None:
+            _fbc.report()
 
     # ------------------------------------------------------------------
     # F1 step cache - delayed-signal whole-output reuse (drift tier).
@@ -946,6 +946,29 @@ class TritonIterativeProcessHandler(IterativeSteps):
             return None
         from neurobrix.triton.flow.step_cache import StepCache
         return StepCache.setup(self.ctx, num_steps)
+
+    def _advance_on(self, driver, model_output, timestep, current_state, step_idx, comp_name, state_key):
+        """One scheduler step taken on an already-known model prediction (the step cache's skip path, which mirrors
+        the driver-step tail exactly); returns the new loop state."""
+        step_result = driver.step(model_output, timestep, current_state)
+        prev = step_result["prev_sample"] if isinstance(step_result, dict) else step_result.prev_sample
+        current_state = _torch_interop.torch_to_nbx(prev)
+        _gate_loop_state_finite(current_state, step_idx, timestep, comp_name)
+        self.ctx.variable_resolver.set(state_key, current_state)
+        return current_state
+
+    def _setup_first_block_cache(self, components, dual, num_steps):
+        """The first-block cache (core/flow/first_block_cache.py) armed on the one loop component's sequence: the
+        same flow eligibility as the step cache (single loop component, no dual-denoiser)."""
+        loop_comps = [c for c in components if self._is_loop_component(c)]
+        if dual is not None or len(loop_comps) != 1:
+            return None
+        from neurobrix.core.flow.first_block_cache import FirstBlockCache
+        cache = FirstBlockCache.setup(self.ctx, num_steps)
+        if cache is not None:
+            from neurobrix.triton.core.runtime import graph_executor_triton as _gx
+            _gx.arm_first_block(self.ctx.executors[loop_comps[0]], cache)
+        return cache
 
     def _apply_latent_affine(self, state_key: str, decoder_name: str) -> None:
         import numpy as np

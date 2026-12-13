@@ -45,7 +45,15 @@ def _resolve_fused_residual_rms_norm(x, residual, weight=None, epsilon: float = 
     return nbxtensor.fused_residual_rms_norm(x, residual, weight, eps=float(epsilon))
 
 
+def _resolve_fused_adaln_modulate(x_normed, scale, shift):
+    import nbxtensor
+
+    return nbxtensor.fused_adaln_modulate(x_normed, scale, shift)
+
+
 FUSION_KERNEL_STORE: Dict[str, Callable[..., Any]] = {
+    "custom::adaln_modulate_fused": _resolve_fused_adaln_modulate,
+    "adaln_modulate_fused": _resolve_fused_adaln_modulate,
     "custom::swiglu_fused": _resolve_fused_swiglu,
     "swiglu_fused": _resolve_fused_swiglu,
     "custom::geglu_fused": _resolve_fused_geglu,
@@ -495,6 +503,35 @@ def fuse_residual_rms_norm_ops(
     return _rewrite_execution_order(ops_metadata, execution_order, to_drop, replacements)
 
 
+def fuse_adaln_modulate_ops(
+    tensors: Dict[str, Any],
+    ops_metadata: Dict[str, Any],
+    execution_order: List[str],
+    fp32_op_uids: Set[str] | None = None,
+) -> int:
+    """Fuse `norm_out * (scale + 1) + shift` chains (adaLN) into `custom::adaln_modulate_fused`."""
+    from neurobrix.core.optim.adaln_match import find_adaln_chains
+    to_drop: Set[str] = set()
+    replacements: Dict[str, Tuple[str, Dict[str, Any]]] = {}
+    for idx, ch in enumerate(find_adaln_chains(tensors, ops_metadata, execution_order, set(fp32_op_uids or ()))):
+        last = ops_metadata[ch.shift_add_uid]
+        ins = [ch.x_tid, ch.scale_tid, ch.shift_tid]
+        replacements[ch.shift_add_uid] = (f"custom.adaln_modulate_fused::{idx}", {
+            "op_uid": f"custom.adaln_modulate_fused::{idx}",
+            "op_type": "custom::adaln_modulate_fused",
+            "input_tensor_ids": ins,
+            "output_tensor_ids": [ch.out_tid],
+            "input_shapes": [tensors.get(t, {}).get("shape", []) for t in ins],
+            "output_shapes": last.get("output_shapes", []),
+            "input_dtypes": [tensors.get(t, {}).get("dtype") for t in ins],
+            "output_dtypes": last.get("output_dtypes", []),
+            "device": last.get("device"),
+            "attributes": {"args": [{"type": "tensor", "tensor_id": t} for t in ins], "kwargs": {}},
+        })
+        to_drop.update((ch.scale_add_uid, ch.mul_uid, ch.shift_add_uid))   # the replaced op's record goes too
+    return _rewrite_execution_order(ops_metadata, execution_order, to_drop, replacements)
+
+
 def apply_fusion_store_passes(
     tensors: Dict[str, Any],
     ops_metadata: Dict[str, Any],
@@ -505,16 +542,19 @@ def apply_fusion_store_passes(
     geglu_n = 0
     elided_n = 0
     res_rms_n = 0
+    adaln_n = 0
+    if os.environ.get("NBX_DISABLE_ADALN_FUSION") != "1":
+        adaln_n = fuse_adaln_modulate_ops(tensors, ops_metadata, execution_order, fp32_op_uids)
     if os.environ.get("NBX_DISABLE_GEGLU_FUSION") != "1":
         geglu_n = fuse_geglu_ops(tensors, ops_metadata, execution_order, fp32_op_uids)
     if os.environ.get("NBX_DISABLE_RESIDUAL_RMSNORM_FUSION") != "1":
         elided_n = elide_norm_casts(tensors, ops_metadata, execution_order, fp32_op_uids)
         res_rms_n = fuse_residual_rms_norm_ops(tensors, ops_metadata, execution_order, fp32_op_uids)
     swiglu_n = sum(1 for uid in execution_order if uid.startswith("custom.swiglu_fused::"))
-    if swiglu_n or geglu_n or res_rms_n or elided_n:
+    if swiglu_n or geglu_n or res_rms_n or elided_n or adaln_n:
         _log.info(
-            "[FusionStore] triton: swiglu=%d geglu=%d residual_rms_norm=%d elided_norm_casts=%d",
-            swiglu_n, geglu_n, res_rms_n, elided_n,
+            "[FusionStore] triton: swiglu=%d geglu=%d residual_rms_norm=%d elided_norm_casts=%d adaln_modulate=%d",
+            swiglu_n, geglu_n, res_rms_n, elided_n, adaln_n,
         )
 
 

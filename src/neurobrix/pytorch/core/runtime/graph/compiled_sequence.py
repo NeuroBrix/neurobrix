@@ -29,6 +29,7 @@ from neurobrix.pytorch.core.dtype.config import parse_dtype as _cfg_parse_dtype,
 from neurobrix.core.runtime import symexpr as _symexpr, liveness as _liveness
 from neurobrix.pytorch.core.runtime.card_handoff import to_card
 from .compiled_ops import CompiledOpResolver
+from .first_block_torch import FirstBlockHostTorch
 # R30: the same "what would have fit" sentence as the triton sequence. It fires on
 # a DeviceOOMError, which this path raises wherever an NBXTensor allocation sits in
 # it. A torch OOM passes through untouched, deliberately: torch's own message
@@ -330,7 +331,7 @@ def _placement_of(op, args, ops=()) -> str:
 from neurobrix.pytorch.core.runtime.graph.moe_choice_routing import resolve_choice_routing_slot, route_choice_on_device  # noqa: E402
 
 
-class CompiledSequence(SequenceSteps):
+class CompiledSequence(SequenceSteps, FirstBlockHostTorch):
     """
     Pre-compiled execution sequence with zero runtime isinstance() checks.
 
@@ -367,6 +368,7 @@ class CompiledSequence(SequenceSteps):
         '_is_multi_device',  # FGP: True when weights span multiple devices
         '_persistent_tensor_ids',  # Protected from liveness GC (e.g., hidden states for LLM)
         '_consumed_input_tids',  # inputs handed over to the run: freed at their last use, not protected
+        '_first_block',  # the armed first-block cache run (first_block_torch.py), or None
         '_deferred_at',  # {op index: [(tid, provider)]}: parked inputs bound right before their first reader
         '_config_constants',  # profile.json architectural ints, protected from value-matched shape rewrites
         '_op_interceptors',  # Op interceptors for KV cache (maps op_type -> interceptor)
@@ -498,7 +500,7 @@ class CompiledSequence(SequenceSteps):
         # op instance, e.g. only aten.convolution::62 for Sana 4Kpx fusion).
         # Checked BEFORE op_type interceptors so a per-uid hook wins.
         self._op_uid_interceptors: Dict[str, Callable] = {}
-        self._deferred_at = None
+        self._deferred_at = self._first_block = None
         # The graph's recorded K/V layout per attention op (filled at compile;
         # see GraphExecutor._mark_sdpa_k_layout). It is a slot like every
         # other piece of per-instance state on this class - assigning an
@@ -3510,15 +3512,12 @@ class CompiledSequence(SequenceSteps):
         """Inner loop extracted for inference_mode wrapping. ``census`` is the
         precision-calibration observer (core/dtype/calibration.RangeCensus)
         while a calibration runs, None otherwise."""
-        trace_nan = _TRACE_NAN
+        trace_nan, nan_guard, nan_guard_verbose, trace_zeros = _TRACE_NAN, _NAN_GUARD, _NAN_GUARD_VERBOSE, _TRACE_ZEROS
         # Diagnostic switches read ONCE per run, not once per op: two
         # os.environ lookups per op were 7,800 reads on a warm whisper
         # request (2026-09-05 profile).
         oplog_path = os.environ.get("NBX_OPLOG")
         dump_tids = bool(os.environ.get("NBX_DUMP_TIDS"))
-        nan_guard = _NAN_GUARD
-        nan_guard_verbose = _NAN_GUARD_VERBOSE
-        trace_zeros = _TRACE_ZEROS
         # Set CUDA device to match component placement
         if self._is_multi_device:
             self._run_inner_multi_device(arena, debug, pre_op_callback, census, skip)
@@ -3859,6 +3858,7 @@ class CompiledSequence(SequenceSteps):
             # These slots are no longer needed after this op
             # Setting to None allows Python GC to release GPU memory
             self._kill(arena, op.kill_slots, op.op_uid)
+            skip = self._first_block.after_op(op_idx, arena, lambda _t: None, skip) if self._first_block else skip
 
         # NaN-guard summary at end of execution (verbose mode only)
         if nan_guard_triggers:

@@ -43,6 +43,14 @@ RESERVED_PEAK_BEFORE_RESET: Dict[int, int] = {}
 # The run's device peak and the load line
 # =========================================================================
 
+def arm_first_block(self, cache) -> None:
+    """The component's first-block cache (core/flow/first_block_cache.py): armed on its compiled sequence now, or when
+    the sequence is compiled; a component with no repeated block stack is refused by name."""
+    self._first_block_cache = cache
+    if cache is not None and getattr(self, "_compiled_seq", None) is not None:
+        self._compiled_seq.arm_first_block(cache)
+
+
 def reset_cuda_peak(device) -> None:
     """Restart CUDA's peak counter once a compiled component is loaded: its release then states the component's own
     worst op (a whole-component plan prints no segment line). The counter's reading so far is kept first: the run's
@@ -185,6 +193,7 @@ def compile_execution_sequence(self) -> None:
 
     self._compiled_seq._consumed_input_tids = self._consumed_input_tids
     self._compiled_seq.compile()
+    arm_first_block(self, getattr(self, "_first_block_cache", None))      # asked before the sequence was compiled
     self._interceptors_dirty = False
 
     # Apply persistent tensor protections registered before compilation (lazy compile)
