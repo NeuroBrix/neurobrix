@@ -360,6 +360,7 @@ neurobrix serve [options]
 | `--timeout` `TIMEOUT` | `1800` | Idle timeout in seconds (default: 1800) |
 | `--keep-alive` `KEEP_ALIVE` | - | Idle VRAM auto-unload TTL in seconds (0 = unload after each request, -1 = stay resident until --timeout/stop) |
 | `--max-context` `MAX_CONTEXT` | - | Cap the serving KV cache context window in tokens (e.g. 4096; clamped to model max_position_embeddings) |
+| `--max-concurrent` `MAX_CONCURRENT` | `1` | Requests whose decode steps interleave on the one model (default 1: one at a time). Above 1, greedy text requests that keep no session run side by side; every other request still runs alone, in its place in the queue |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |

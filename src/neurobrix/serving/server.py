@@ -53,7 +53,6 @@ import functools
 import json
 import math
 import os
-import queue
 import sys
 import select
 import signal
@@ -64,12 +63,12 @@ import traceback
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from neurobrix import decode_progress, decode_stop
-from neurobrix.core.slow_consent import request_consent
+from neurobrix import decode_progress
 from neurobrix.serving.engine import InferenceEngine
 from neurobrix.serving.operations import OperationTable, Operation, serving_settings
 from neurobrix.serving.fault_watchdog import abort_on_sticky_fault
-from neurobrix.serving.worker import InferenceWorker, PrefixKey, request_prefix_key
+from neurobrix.serving.operation_run import OperationRun, Seams
+from neurobrix.serving.worker import InferenceWorker, PrefixKey, Work, request_prefix_key
 from neurobrix.serving.protocol import (
     SOCKET_PATH, PID_PATH, LOG_PATH, DAEMON_DIR,
     IPC_FAMILY, IS_WINDOWS, INSTANCE,
@@ -194,6 +193,7 @@ class ServingDaemon:
         speculative: str = "none",
         quantize_weights: str = "none",
         drop_original_weights: bool = False,
+        max_concurrent: int = 1,
     ):
         from neurobrix.core.state.price import validate_max_context, validate_ssd_stream_budget_mb
         max_context = validate_max_context(max_context)
@@ -237,7 +237,11 @@ class ServingDaemon:
         self._settings = serving_settings()
         self._ops = OperationTable(self._settings["operations_retained"])
         # The one thread every engine call runs on (serving/worker.py).
-        self._worker = InferenceWorker()
+        # `--max-concurrent` above 1: the requests `engine.batchable` names interleave their units on it, within a token
+        # budget of the chunked-prefill size when one is set (a unit costs a token: the budget then never bounds a tick
+        # below the number of requests that may be live).
+        self._max_concurrent = max_concurrent
+        self._worker = self._build_worker(max_concurrent)
         # The OpenAI-compatible HTTP door, when asked (`serve --http`): {host, port, api_key_file}, each None
         # for the setting's own value (serving/openai_api/door.py), set before the engine is built (`_build_engine`).
         # Opened after the load, beside the socket.
@@ -247,6 +251,14 @@ class ServingDaemon:
         self._connections: Dict[socket.socket, threading.Thread] = {}
         self._last_activity = time.monotonic()
         self._unload_pending = False
+
+    def _build_worker(self, max_concurrent) -> InferenceWorker:
+        """The inference worker: `--max-concurrent` an integer >= 1, above 1 with a token budget of the chunked-prefill size
+        when one is set (a unit costs a token, so the budget then never bounds a tick below the number of live requests)."""
+        if isinstance(max_concurrent, bool) or not isinstance(max_concurrent, int) or max_concurrent < 1:
+            raise ValueError(f"--max-concurrent must be an integer >= 1, got {max_concurrent!r}")
+        budget = max(max_concurrent, int(self._kv_runtime_kw.get("chunked_prefill_tokens", 0))) if max_concurrent > 1 else None
+        return InferenceWorker(max_concurrent=max_concurrent, token_budget=budget)
 
     def start(self, foreground: bool = False, ready_fd: Optional[int] = None,
               ready_file=None, exit_parent: bool = True) -> None:
@@ -383,6 +395,7 @@ class ServingDaemon:
                  if getattr(self._engine, "max_context", None) is not None else []),
                *(["--keep-alive", str(self._keep_alive)]
                  if self._keep_alive is not None else []),
+               *(["--max-concurrent", str(self._max_concurrent)] if self._max_concurrent > 1 else []),
                *(["--accept-slow"] if getattr(self, "_accept_slow", False) else []),
                *(["--ssd-stream-budget-mb", str(self._ssd_stream_budget_mb)]
                  if getattr(self, "_ssd_stream_budget_mb", 0) > 0 else []),
@@ -917,7 +930,10 @@ class ServingDaemon:
         watcher = threading.Thread(target=self._watch_client, args=(conn, op),
                                    name=f"nbx-watch-{op.op_id}", daemon=True)
         watcher.start()
-        state, result = self.run_operation(op, lambda: self._call_engine(method, params),
+        steps = None
+        if self.batches_requests() and method in ("generate", "complete") and self._engine.batchable(method, params):
+            steps = functools.partial(self._call_engine_steps, method, dict(params))
+        state, result = self.run_operation(op, Work(lambda: self._call_engine(method, params), steps),
                                            deliver, prefix_key=request_prefix_key(method, params))
         return self._work_reply(op, state, result)
 
@@ -932,72 +948,20 @@ class ServingDaemon:
         the work runs: the worker only queues the event, it never blocks on a
         client. The stop seam (`decode_stop`) and the step listener
         (`decode_progress`) are thread-local: they are bound on the worker,
-        around the call."""
-        events: "queue.Queue" = queue.Queue()
-        end = object()
+        around the call.
 
-        def _body():
-            try:
-                if not self._ops.start(op):
-                    # Stopped while it waited behind other work: nothing ran.
-                    return None, None
-
-                def _on_token(step: int, n: int, token_id: int, done: bool) -> None:
-                    self._ops.step(op, n)
-                    if deliver is not None:
-                        events.put((step, n, token_id, done))
-
-                decode_progress.set_listener(_on_token)
-                decode_stop.bind(op.stop_event)
-                result, error, api_code, failure = None, None, None, None
-                try:
-                    self._ensure_loaded()
-                    with request_consent(op.accept_slow):          # this request's consent, for its work only
-                        result = work()
-                except Exception as e:
-                    traceback.print_exc()
-                    failure = e
-                    api_code = getattr(e, "api_code", None)        # the request's fault, said as such to the door
-                    self._check_sticky_fault(e)
-                    try:                                           # on the worker: the daemon's engine thread
-                        said = self._reload_after_intel_refusal(e)
-                        error = f"{said} This request was not served: send it again." if said else str(e)
-                    except Exception as e2:                        # the reload itself failed: both are the answer
-                        traceback.print_exc()
-                        self._check_sticky_fault(e2)
-                        error = f"{e}; and the reload after the Intel GPU's refusal failed: {e2}"
-                        api_code = None                            # an engine failure too: no longer the request's alone
-                finally:
-                    honoured = decode_stop.honoured_at()
-                    decode_stop.unbind()
-                    decode_progress.clear_listener()
-                # The devices are synced BEFORE the operation is finished: a cancel
-                # waiting on `op.done` is acknowledged only after this returns.
-                try:
-                    self._engine.sync_devices()
-                except Exception as e:
-                    traceback.print_exc()
-                    self._check_sticky_fault(e)
-                    error = f"{error}; device sync failed: {e}" if error else f"device sync failed: {e}"
-                    api_code = None                                # an engine failure: never answered as the request's 400
-                    failure = e                                    # nor as the consent the request was asked (409)
-                    honoured = None   # an unsynced device is never an acknowledged stop
-                self._last_activity = time.monotonic()
-                if self._keep_alive == 0.0:
-                    self._unload_weights("keep-alive=0")
-                state = self._ops.finish(op, honoured, error, api_code, _asked_consent(failure))
-                return state, result
-            finally:
-                events.put(end)
-
-        job = self._worker.submit(_body, name=op.op_id, prefix_key=prefix_key)
-        while True:
-            item = events.get()
-            if item is end:
-                break
-            deliver(*item)
-        job.done.wait()
-        return job.outcome()
+        A `work` that carries `steps` (a `Work`: the same request as a factory of its units, `engine.batchable`) is, with
+        `--max-concurrent` above 1, submitted as stepped work and interleaved with the other live requests
+        (serving/operation_run.py); at 1 `work` runs as always."""
+        run = OperationRun(Seams(self._ops, lambda: self._engine, self._ensure_loaded, self._check_sticky_fault,
+                                 self._reload_after_intel_refusal, self._unload_weights, self._keep_alive == 0.0,
+                                 self._touched), op, deliver)
+        steps = getattr(work, "steps", None)
+        if steps is not None and self._worker.max_concurrent > 1:
+            job = self._worker.submit_stepped(run.stepped(steps), name=op.op_id, prefix_key=prefix_key)
+        else:
+            job = self._worker.submit(lambda: run.whole(work), name=op.op_id, prefix_key=prefix_key)
+        return run.deliver_until_end(job)
 
     def _watch_client(self, conn: socket.socket, op: Operation) -> None:
         """While `op` runs, notice a client that vanished (its connection
@@ -1067,6 +1031,28 @@ class ServingDaemon:
         tools = params.get("tools")
         kwargs = {k: v for k, v in params.items() if k not in ("messages", "tools")}
         return {"text": self._engine.complete(messages, tools=tools, **kwargs)}
+
+    def _touched(self) -> None:
+        self._last_activity = time.monotonic()
+
+    def batches_requests(self) -> bool:
+        """Whether requests may interleave: `--max-concurrent` above 1, and a daemon that keeps its weights between
+        requests (keep-alive 0 unloads them after each one)."""
+        return self._max_concurrent > 1 and self._keep_alive != 0.0
+
+    def _call_engine_steps(self, method: str, params: Dict[str, Any]):
+        """`_call_engine` of a `generate` or `complete` request as its units: the same answer (text families only: the
+        text is in the reply, no output file)."""
+        if method == "generate":
+            params.pop("output_path", None)
+            result = yield from self._engine.generate_steps(**params)
+            result.pop("outputs", None)
+            return result
+        messages = params.get("messages") or []
+        tools = params.get("tools")
+        kwargs = {k: v for k, v in params.items() if k not in ("messages", "tools")}
+        reply = yield from self._engine.complete_turn_steps(messages, tools=tools, **kwargs)
+        return {"text": reply["text"]}
 
     def _work_reply(self, op: Operation, state: Optional[str], result) -> Dict[str, Any]:
         snap = self._ops.snapshot(op)
@@ -1293,15 +1279,6 @@ def wait_ready(proc, read_fd: Optional[int] = None, ready_file=None,
     if code == EXIT_SLOW_PLAN_CONSENT_REQUIRED:
         rec["error_code"] = SLOW_CONSENT_ERROR_CODE
     return rec
-
-
-def _asked_consent(failure: Optional[BaseException]) -> Optional[Dict[str, Any]]:
-    """The record of the slow-plan consent a failed request was asked mid-way (a re-plan's slower plan,
-    `Replan.consent`), for its door's structured answer; None for any other failure."""
-    from neurobrix.core.runtime.replan import first_in_chain
-    from neurobrix.core.slow_consent import SlowPlanConsentRequired
-    asked = first_in_chain(failure, lambda e: isinstance(e, SlowPlanConsentRequired) and not e.engine)
-    return asked.to_record() if asked is not None else None
 
 
 def _raise_if_slow_consent(record: Dict[str, Any]) -> None:

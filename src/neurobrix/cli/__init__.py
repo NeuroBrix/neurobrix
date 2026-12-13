@@ -74,6 +74,10 @@ def _add_serve_tuning_flags(serve_parser):
                                    '-1 = stay resident until --timeout/stop)')
     serve_parser.add_argument('--max-context', type=int, default=None, dest='max_context',
                               help='Cap the serving KV cache context window in tokens (e.g. 4096; clamped to model max_position_embeddings)')
+    serve_parser.add_argument('--max-concurrent', type=int, default=1, dest='max_concurrent',
+                              help='Requests whose decode steps interleave on the one model (default 1: one at a time). '
+                                   'Above 1, greedy text requests that keep no session run side by side; every other '
+                                   'request still runs alone, in its place in the queue')
     from neurobrix.cli.slow_consent import add_accept_slow_argument
     add_accept_slow_argument(serve_parser)
     _add_ssd_stream_argument(serve_parser)

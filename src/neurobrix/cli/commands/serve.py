@@ -174,6 +174,9 @@ def cmd_serve(args):
 
     try:
         extra_kw = _build_daemon_kwargs(max_context, int(getattr(args, "ssd_stream_budget_mb", 0) or 0))
+        max_concurrent = getattr(args, "max_concurrent", 1)
+        if max_concurrent != 1:
+            extra_kw["max_concurrent"] = max_concurrent          # validated by the daemon (an integer >= 1)
         _start_with_slow_consent(
             lambda allow_slow: ServingDaemon(
                 model_name=args.model, hardware_id=hardware_id, mode=mode,

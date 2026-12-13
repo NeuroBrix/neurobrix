@@ -630,10 +630,6 @@
     95,
     2
    ],
-   "src/neurobrix/serving/engine.py::InferenceEngine.generate": [
-    72,
-    1
-   ],
    "src/neurobrix/serving/engine.py::InferenceEngine.load": [
     72,
     1

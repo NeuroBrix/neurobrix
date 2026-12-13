@@ -402,13 +402,22 @@ class InferenceEngine:
         """
         Single-shot generation. Reused executor, fresh variable resolution.
 
-        Works for ALL families. Returns structured result dict.
+        Works for ALL families. Returns structured result dict. It is `generate_steps` run to its end.
         """
-        if not self._is_loaded:
-            raise RuntimeError("ZERO FALLBACK: Engine not loaded. Call load() first.")
+        from neurobrix.core.runtime.steps import drain
+        return drain(self.generate_steps(prompt, **kwargs))
 
-        # Build inputs dict (same structure as cmd_run)
-        kwargs = _ReadKeys(kwargs)
+    #: A request key that rides to the executor as the input of the same name; a key left out of the request is not sent.
+    _GENERATE_INPUTS = {"steps": "global.num_inference_steps", "height": "global.height", "width": "global.width",
+                        "cfg": "global.guidance_scale", "temperature": "global.temperature",
+                        "repetition_penalty": "global.repetition_penalty", "top_k": "global.top_k", "top_p": "global.top_p",
+                        "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker",
+                        "num_frames": "global.num_frames"}
+
+    def _request_inputs(self, prompt: str, kwargs):
+        """The executor inputs of a `generate` request (the same structure `cmd_run` builds) and the upscaler's original
+        size, when its image rides; every key of the request is read here, and one nobody read is refused before the model
+        runs (to_mac 2026-10-11 21:12, ZERO FALLBACK)."""
         inputs = {}
         if prompt:
             inputs["global.prompt"] = prompt
@@ -416,59 +425,35 @@ class InferenceEngine:
             inputs["global.audio_path"] = kwargs.pop("audio_path")
         _upscale_orig_hw = None
         if "image_path" in kwargs and kwargs["image_path"]:
-            # Image input through the shared CLI/daemon brick - single
-            # source of truth (output_dispatch pattern, R30-agnostic:
-            # preprocessing is boundary I/O feeding both engines).
-            from neurobrix.core.module.vision.input_processor import (
-                prepare_image_inputs,
-            )
+            # Image input through the shared CLI/daemon brick - single source of truth (output_dispatch pattern,
+            # R30-agnostic: preprocessing is boundary I/O feeding both engines).
+            from neurobrix.core.module.vision.input_processor import prepare_image_inputs
             inputs.update(prepare_image_inputs(
                 self._pkg.topology, self._pkg.manifest.get("model_name"),
                 kwargs.pop("image_path"), self._container._cache_path,
                 height=kwargs.get("height"), width=kwargs.get("width"),
                 num_frames=kwargs.get("num_frames")))
-            # Upscaler metadata, not a runtime input: rides on the
-            # result so save_output can crop to exactly orig x scale
+            # Upscaler metadata, not a runtime input: rides on the result so save_output can crop to exactly orig x scale
             # (D-UPSCALE-SERVING-CROP).
             _upscale_orig_hw = inputs.pop("_upscale_orig_hw", None)
-        if "steps" in kwargs and kwargs["steps"] is not None:
-            inputs["global.num_inference_steps"] = kwargs["steps"]
-        if "height" in kwargs and kwargs["height"] is not None:
-            inputs["global.height"] = kwargs["height"]
-        if "width" in kwargs and kwargs["width"] is not None:
-            inputs["global.width"] = kwargs["width"]
-        if "cfg" in kwargs and kwargs["cfg"] is not None:
-            inputs["global.guidance_scale"] = kwargs["cfg"]
-        if "temperature" in kwargs and kwargs["temperature"] is not None:
-            inputs["global.temperature"] = kwargs["temperature"]
-        if "repetition_penalty" in kwargs and kwargs["repetition_penalty"] is not None:
-            inputs["global.repetition_penalty"] = kwargs["repetition_penalty"]
-        # top-k and top-p ride like the temperature: every decode resolves the four alike (sampling_contract)
-        if "top_k" in kwargs and kwargs["top_k"] is not None:
-            inputs["global.top_k"] = kwargs["top_k"]
-        if "top_p" in kwargs and kwargs["top_p"] is not None:
-            inputs["global.top_p"] = kwargs["top_p"]
-        if "max_tokens" in kwargs and kwargs["max_tokens"] is not None:
-            inputs["global.max_tokens"] = kwargs["max_tokens"]
+        for key, name in self._GENERATE_INPUTS.items():
+            if key in kwargs and kwargs[key] is not None:
+                inputs[name] = kwargs[key]
         if "chat_mode" in kwargs:
             inputs["global.chat_mode"] = kwargs["chat_mode"]
-        if "mode" in kwargs and kwargs["mode"] is not None:
-            # Multimodal-strict families resolve their generation mode
-            # from this input (same key the CLI cold path sets).
-            inputs["global.mode"] = kwargs["mode"]
-        if "speaker" in kwargs and kwargs["speaker"] is not None:
-            # Speech-leg speaker selection (same key the CLI cold path
-            # sets; the warm client already forwards it).
-            inputs["global.speaker"] = kwargs["speaker"]
-        if "num_frames" in kwargs and kwargs["num_frames"] is not None:
-            inputs["global.num_frames"] = kwargs["num_frames"]
         if "seed" in kwargs and kwargs["seed"] is not None:
-            seed = kwargs["seed"]
-            inputs["global.seed"] = seed
-            device_seed(self._device, seed)
-        # Every key was looked at by now: one nobody read is refused before
-        # the model runs (to_mac 2026-10-11 21:12, ZERO FALLBACK).
+            inputs["global.seed"] = kwargs["seed"]
+            device_seed(self._device, kwargs["seed"])
         kwargs.refuse_unread(also_read=("prompt",))
+        return inputs, _upscale_orig_hw
+
+    def generate_steps(self, prompt: str = "", **kwargs):
+        """`generate` as the units of its request (a generator that returns the result dict): what a worker that
+        interleaves requests drives (serving/worker.py)."""
+        if not self._is_loaded:
+            raise RuntimeError("ZERO FALLBACK: Engine not loaded. Call load() first.")
+        kwargs = _ReadKeys(kwargs)
+        inputs, _upscale_orig_hw = self._request_inputs(prompt, kwargs)
 
         # Execute
         from neurobrix.core.runtime.phase_trace import mark as _phase_mark
@@ -479,7 +464,7 @@ class InferenceEngine:
         _phase_mark("engine.execute.begin")
 
         try:
-            outputs = self._execute(inputs)
+            outputs = yield from self._execute_steps(inputs)
         finally:
             self._release_cold_request()
 
@@ -522,6 +507,11 @@ class InferenceEngine:
 
     def _generate_from_token_ids(self, token_ids: list, decode: Dict[str, Any], kv_session=None,
                                  constraint=None) -> Dict[str, Any]:
+        """The chat path's generation from token ids, run to its end (`_generate_from_token_ids_steps` drained)."""
+        from neurobrix.core.runtime.steps import drain
+        return drain(self._generate_from_token_ids_steps(token_ids, decode, kv_session=kv_session, constraint=constraint))
+
+    def _generate_from_token_ids_steps(self, token_ids: list, decode: Dict[str, Any], kv_session=None, constraint=None):
         """
         Generate from pre-tokenized token IDs (chat path).
 
@@ -554,8 +544,8 @@ class InferenceEngine:
         _phase_mark("engine.execute.begin")
 
         try:
-            outputs = self._execute(inputs, kv_session=kv_session,
-                                    **({"constraint": constraint} if constraint is not None else {}))
+            outputs = yield from self._execute_steps(inputs, kv_session=kv_session,
+                                                     **({"constraint": constraint} if constraint is not None else {}))
         finally:
             self._release_cold_request()
 
@@ -635,9 +625,15 @@ class InferenceEngine:
         return decode_bound(rendered, reach, source, self._max_tokens(decode))
 
     def _execute(self, inputs: Dict[str, Any], **kwargs) -> Dict[str, Any]:
-        """One request through the executor with `run`'s recovery armed (cli/commands/run.py arm_replan): a device
-        out-of-memory at a component re-plans once and re-enters there, the new plan served warm or cold as this daemon
-        decides (`_resolve_warm_serving`, applied before the executor rebuilds a component); it then serves under it."""
+        """One request through the executor, run to its end: `_execute_steps` drained."""
+        from neurobrix.core.runtime.steps import drain
+        return drain(self._execute_steps(inputs, **kwargs))
+
+    def _execute_steps(self, inputs: Dict[str, Any], **kwargs):
+        """One request through the executor as units (`executor.execute_steps`), with `run`'s recovery armed
+        (cli/commands/run.py arm_replan): a device out-of-memory at a component re-plans once and re-enters there, the new
+        plan served warm or cold as this daemon decides (`_resolve_warm_serving`, applied before the executor rebuilds a
+        component); it then serves under it. Returns the executor's outputs."""
         from neurobrix.cli.commands.run import arm_replan, compiled_sampler
         sampler = compiled_sampler(self.mode)
         arm_replan(self._executor, self.mode, self._container, self._hw_profile, self._input_config,
@@ -646,7 +642,7 @@ class InferenceEngine:
                    consented=self._slow_consented,
                    consent=lambda plan: self._gate_slow(plan, self._hw_profile))
         try:
-            return self._executor.execute(inputs, **kwargs)
+            return (yield from self._executor.execute_steps(inputs, **kwargs))
         finally:
             if sampler is not None:
                 sampler.stop()
@@ -815,6 +811,11 @@ class InferenceEngine:
         from neurobrix.core.state.constraint import constraint_for      # the request's grammar, its vocabulary kept
         constraint = constraint_for(grammar, tokenizer, self._pkg.defaults, self.__dict__.setdefault("_grammar_vocabs", {}))
         result = self._generate_from_token_ids(token_ids, decode, kv_session=self._agent_kv, constraint=constraint)
+        turn = self._agent_kv.last_turn or {}
+        return self._turn_reply(result, tools, tokenizer, token_ids, max_tokens, note, int(turn.get("matched", 0)), compaction)
+
+    def _turn_reply(self, result, tools, tokenizer, token_ids, max_tokens, note, cached, compaction) -> Dict[str, Any]:
+        """The reply of one `complete` turn from its generation `result` (the agent path's and the stateless one's alike)."""
         generated = result.get("token_ids") or []
         from neurobrix.serving.tool_calls.parsers import select_parser
         from neurobrix.serving.text_stream import MarkerDecoder
@@ -823,10 +824,64 @@ class InferenceEngine:
         from neurobrix.core.runtime.reply_boundary import reply_gap
         text = (MarkerDecoder(tokenizer, keep, gap=reply_gap(tokenizer)).decode(generated) if keep
                 else result.get("text", ""))
-        turn = self._agent_kv.last_turn or {}
         return {"text": text, "token_ids": list(generated), "prompt_tokens": len(token_ids),
-                "cached_tokens": int(turn.get("matched", 0)), "max_tokens": max_tokens, **({"note": note} if note else {}),
+                "cached_tokens": int(cached), "max_tokens": max_tokens, **({"note": note} if note else {}),
                 "compaction": compaction.as_reply() if compaction else None}
+
+    def batchable(self, method: str, params: Dict[str, Any]) -> bool:
+        """Whether a request may run beside others (serving/worker.py, `--max-concurrent`): a stateless text decode on a
+        warm model - `generate` or `complete` of a text-decoding family, greedy (a temperature the request or the
+        container sets to 0), no seed, no grammar, no speculation, no weight quantisation. Everything else (a chat on the
+        session, a sampled decode, a cold plan, another family) runs alone, in its place in the queue. What this cannot
+        see - a recurrent state, a cache that is not paged, a decoder cache hooking uids, a history that needs compacting -
+        is refused or handed to the agent path by the request itself when it starts beside another."""
+        if not self._is_loaded or not self._warm_serving or self._family != "llm":
+            return False
+        if method not in ("generate", "complete") or self._speculative != "none" or self._quantize_weights != "none":
+            return False
+        if params.get("seed") is not None or params.get("grammar") is not None or params.get("stream_options") is not None:
+            return False
+        temperature = params.get("temperature")
+        if temperature is None:
+            temperature = self._pkg.defaults.get("temperature")
+        return temperature is not None and float(temperature) == 0.0
+
+    def complete_turn_steps(self, messages: list, tools: Optional[list] = None, grammar=None,
+                            chat_template_kwargs: Optional[Dict[str, Any]] = None, **kwargs):
+        """`complete_turn` as the units of a request that keeps no state between calls (a generator returning the same
+        reply): no agent cache - the prompt is prefilled whole - so it can run beside other requests. A history that
+        must be compacted first is the agent path's work: it runs there, as one unit, which needs the executor to itself
+        (a request that starts beside another waits, `MustWait`)."""
+        from neurobrix.core.config import get_family_config
+        supported = (get_family_config(self._family or "").get("modes") or {}).get("supported", [])
+        if "agent" not in supported:
+            raise RuntimeError(f"ZERO FALLBACK: complete() requires a family declaring 'agent' in modes.supported; "
+                               f"family '{self._family}' declares {supported or 'none'}.")
+        if sum(m.get("role") != "system" for m in messages) > 1:
+            from neurobrix.core.runtime.prompt_length import declared_context_keeps
+            declared_context_keeps(self._pkg.defaults, "a request with its history")
+        decode = self._decode_inputs(kwargs)
+        ceiling, source = self.session_reach()
+
+        class _NeedsAgentPath(Exception):
+            pass
+
+        def _no_summary(request, bound):
+            raise _NeedsAgentPath()
+        try:
+            fitted, compaction = fit_conversation(
+                list(messages), lambda m: self._rendered(m, tools, chat_template_kwargs=chat_template_kwargs),
+                ceiling, source, self._max_tokens(decode), _no_summary,
+                lambda: compaction_policy(self._pkg.defaults, self._family))
+        except _NeedsAgentPath:
+            return self.complete_turn(messages, tools=tools, grammar=grammar, chat_template_kwargs=chat_template_kwargs, **kwargs)
+        token_ids = self._rendered(fitted, tools, chat_template_kwargs=chat_template_kwargs)
+        max_tokens = self._decode_bound(decode, len(token_ids), ceiling, source)
+        from neurobrix.core.runtime.prompt_length import bound_note
+        note = bound_note(len(token_ids), ceiling, source, self._max_tokens(decode), max_tokens)
+        tokenizer = self._executor.modules["tokenizer"]
+        result = yield from self._generate_from_token_ids_steps(token_ids, decode, kv_session=None)
+        return self._turn_reply(result, tools, tokenizer, token_ids, max_tokens, note, 0, compaction)
 
     def reply_gap(self, chat_mode=None) -> str:
         """The template's gap before a reply (core/runtime/reply_boundary) for a request that runs in chat mode: the
