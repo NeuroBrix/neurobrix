@@ -567,6 +567,22 @@ def test_an_image_generation_answers_base64_png_and_refuses_urls(make):
                   code="model_does_not_serve_endpoint")
 
 
+def test_an_image_generation_takes_the_openai_client_output_format_and_quality(make):
+    """The OpenAI client sends `output_format` and `quality` by default tiers of its own; png and the neutral tiers are
+    what the engine writes anyway, so they are taken. Any other value is refused by name, never silently ignored."""
+    engine = FakeEngine(family="image")
+    _, base = make(engine)
+    url = base + "/v1/images/generations"
+    for extra in ({}, {"output_format": None}, {"output_format": "png"}, {"quality": None}, {"quality": "auto"},
+                  {"quality": "standard"}, {"output_format": "png", "quality": "standard"}):
+        status, body, _ = _post(url, {"model": "fake-model", "prompt": "a lighthouse", **extra})
+        assert status == 200, (extra, body)
+    for extra, param in (({"output_format": "webp"}, "output_format"), ({"output_format": "jpeg"}, "output_format"),
+                         ({"quality": "hd"}, "quality"), ({"quality": "high"}, "quality")):
+        _assert_error(*_post(url, {"model": "fake-model", "prompt": "x", **extra})[:2], 400, param=param,
+                      code="unsupported_parameter")
+
+
 def test_speech_answers_wav_bytes(make):
     engine = FakeEngine(family="tts")
     _, base = make(engine)

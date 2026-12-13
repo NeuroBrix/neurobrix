@@ -43,7 +43,8 @@ _CHAT_KEYS = {"model", "messages", "response_format", "stream", "stream_options"
               "parallel_tool_calls", "stop", "chat_template_kwargs", "user"}
 _COMPLETION_KEYS = {"model", "prompt", "stream", "stream_options", "max_tokens", "temperature", "top_p", "top_k",
                     "repetition_penalty", "seed", "stop", "user"}
-_IMAGE_KEYS = {"model", "prompt", "n", "size", "response_format", "user", "seed", "steps", "guidance_scale"}
+_IMAGE_KEYS = {"model", "prompt", "n", "size", "response_format", "user", "seed", "steps", "guidance_scale",
+               "output_format", "quality"}
 _SPEECH_KEYS = {"model", "input", "voice", "response_format", "seed", "temperature"}
 _EMBEDDING_KEYS = {"model", "input", "encoding_format", "dimensions", "user"}
 _TRANSCRIPTION_KEYS = {"model", "file", "prompt", "response_format", "temperature"}
@@ -475,10 +476,14 @@ def model_record(door) -> Dict[str, Any]:
 
 def _context_length(engine) -> Optional[int]:
     """The positions a served session of the model holds (InferenceEngine.session_reach: the container's context
-    window as the plan serves it), for a client to display; None before the model is loaded. The server trims a
-    max_tokens past it to the context end: no client clamps."""
+    window as the plan serves it), for a client to display; None before the model is loaded, and None for a model
+    that holds no decode session (an image model whose text encoder carries a chat template has no KV cache plan: it
+    has no context to state). The server trims a max_tokens past it to the context end: no client clamps."""
     reach = getattr(engine, "session_reach", None)
     if not callable(reach) or not _engine_template_loaded(engine):
+        return None
+    holds = getattr(engine, "holds_decode_session", None)
+    if callable(holds) and not holds():
         return None
     return int(reach()[0])
 
@@ -897,6 +902,11 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
     fmt = body.get("response_format")
     if fmt not in (None, "b64_json"):
         raise errors.unsupported("response_format", "only b64_json: the server hosts no files to link to")
+    if body.get("output_format") not in (None, "png"):
+        raise errors.unsupported("output_format", "only png: the engine writes PNG images")
+    if body.get("quality") not in (None, "auto", "standard"):
+        raise errors.unsupported("quality", "only auto or standard: the engine has no quality tiers; "
+                                            "`steps` and `guidance_scale` set the render")
     n = _number(body, "n", int, 1) or 1
     params: Dict[str, Any] = {"prompt": body["prompt"], **served.mode_arg(mode)}
     size = body.get("size")

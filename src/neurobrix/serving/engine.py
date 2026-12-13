@@ -357,7 +357,7 @@ class InferenceEngine:
         from neurobrix.core.state.kv_tier import kv_tier_for
         self._executor.kv_tier, tier_note = kv_tier_for(self._plan, hw_profile, backend=_branch_door.module("kv_host_tier"), hicache_l2_mb=self._kv_opts["hicache_l2_mb"] or None, hicache_l3_dir=self._kv_opts["hicache_l3_dir"])
         _log.debug(f"[NeuroBrix] {tier_note}")
-        if getattr(self._plan, "kv_cache_plan", None) is not None:
+        if self.holds_decode_session():
             reach, source = self.session_reach()
             _log.info(f"[NeuroBrix] served context: up to {reach} positions a session ({source})")
 
@@ -572,6 +572,10 @@ class InferenceEngine:
         from neurobrix.core.state.price import effective_kv_window
         raw = int(((self._pkg.defaults or {}).get("lm_config") or {}).get("max_position_embeddings") or 0)
         return effective_kv_window(raw, self.max_context)
+
+    def holds_decode_session(self) -> bool:
+        """The plan carries a KV cache for a decode session (a flow that decodes); an image or audio model does not."""
+        return getattr(self._plan, "kv_cache_plan", None) is not None
 
     def session_reach(self) -> "tuple[int, str]":
         """The positions a served session may hold and their source: core/state/kv_tier.served_reach (the card, then
