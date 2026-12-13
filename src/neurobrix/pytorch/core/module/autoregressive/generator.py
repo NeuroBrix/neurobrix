@@ -137,6 +137,8 @@ class AutoregressiveGenerator:
         # Without prompt context, repetition penalty only sees generated tokens,
         # causing degraded output quality with sampling (temp > 0).
         self._prompt_ids: List[int] = []
+        self._seen: Optional[set] = None            # distinct ids the repetition penalty has seen (`_penalty_context`)
+        self._seen_generated = 0
 
         # Initialize state
         self._state = GenerationState()
@@ -172,10 +174,27 @@ class AutoregressiveGenerator:
     def set_prompt_ids(self, prompt_ids: List[int]) -> None:
         """Set prompt token IDs for repetition penalty context."""
         self._prompt_ids = prompt_ids
+        self._seen = None
+
+    def _penalty_context(self) -> Optional[List[int]]:
+        """The token ids the repetition penalty reads this step: None when there is no penalty (nothing is built or
+        uploaded), else the DISTINCT ids of the prompt and of what was generated, kept as a set that grows by one id a
+        step instead of the whole sequence being rebuilt. The penalty acts once per distinct id, so this is the same
+        logits as reading the full sequence, bit for bit."""
+        if self.repetition_penalty == 1.0:
+            return None
+        if self._seen is None:
+            self._seen = set(self._prompt_ids)
+            self._seen_generated = 0
+        generated = self._state.generated_tokens
+        self._seen.update(generated[self._seen_generated:])
+        self._seen_generated = len(generated)
+        return sorted(self._seen) or None
 
     def reset(self) -> None:
         """Reset generator state for new generation."""
         self._state = GenerationState(device=self._state.device)
+        self._seen = None
 
     def __iter__(self) -> Iterator[int]:
         """
@@ -220,10 +239,9 @@ class AutoregressiveGenerator:
 
         # Build full token context for repetition penalty (prompt + generated).
         # HuggingFace penalizes tokens from the ENTIRE sequence, not just generated.
-        all_context = self._prompt_ids + self._state.generated_tokens
-        context_ids = (
-            torch.tensor([all_context], device=logits.device) if all_context else None
-        )
+        # Only when a penalty reads it, and then as the distinct ids (`_penalty_context`).
+        distinct = self._penalty_context()
+        context_ids = torch.tensor([distinct], device=logits.device) if distinct else None
 
         # NBX_DECODE_TOPK=<jsonl>: per-step top-4 raw logits + top-2 margin
         # (src/neurobrix/project guidelines §8) - the measuring tool for a greedy

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from neurobrix import decode_progress, decode_stop
-from nbxtensor import DType, Tensor, device as _nbx_device
+from nbxtensor import DType, Tensor
 
 from .samplers import CombinedSampler
 
@@ -53,6 +53,8 @@ class TritonGenerator:
         else:
             self._eos_ids = frozenset()
         self._prompt_ids: List[int] = []
+        self._seen: Optional[set] = None            # distinct ids the repetition penalty has seen (`_penalty_context`)
+        self._seen_generated = 0
         self._state = GenerationState()
         self._sampler = self._create_sampler()
 
@@ -72,9 +74,26 @@ class TritonGenerator:
 
     def set_prompt_ids(self, prompt_ids: List[int]):
         self._prompt_ids = prompt_ids
+        self._seen = None
+
+    def _penalty_context(self) -> Optional[List[int]]:
+        """The token ids the repetition penalty reads this step: None when there is no penalty (nothing is built or
+        uploaded), else the DISTINCT ids of the prompt and of what was generated, kept as a set that grows by one id a
+        step instead of the whole sequence being rebuilt. The penalty acts once per distinct id, so this is the same
+        logits as reading the full sequence, bit for bit."""
+        if self.repetition_penalty == 1.0:
+            return None
+        if self._seen is None:
+            self._seen = set(self._prompt_ids)
+            self._seen_generated = 0
+        generated = self._state.generated_tokens
+        self._seen.update(generated[self._seen_generated:])
+        self._seen_generated = len(generated)
+        return sorted(self._seen) or None
 
     def reset(self):
         self._state = GenerationState(device_idx=self._state.device_idx)
+        self._seen = None
 
     def __iter__(self) -> Iterator[int]:
         self.reset()
@@ -105,21 +124,20 @@ class TritonGenerator:
         # (`logits.to(torch.float32)` before any processing; the owner, 2026-10-26 19:21): the logits are read at
         # their width ONCE here, whatever the head stored (fp16 under the precision contract, bf16 on bf16
         # hardware), and never re-encoded in half. Cost: vocab x 4 bytes per step.
-        if logits.nbx_dtype != DType.float32:
+        # A pure greedy step (no temperature, no penalty, no constraint, no diagnostic) is an argmax, which reads the
+        # logits at the width they have: widening to fp32 is exact and monotonic, the first of equal maxima wins in
+        # every width, so the cast would change no token and costs vocab x 4 bytes a step.
+        _topk_path = os.environ.get("NBX_DECODE_TOPK")
+        pure_greedy = (self.temperature <= 0 and self.repetition_penalty == 1.0 and self.constraint is None
+                       and not _topk_path)
+        if logits.nbx_dtype != DType.float32 and not pure_greedy:
             logits = logits.to(DType.float32)
 
-        # Build context IDs for repetition penalty
-        all_context = self._prompt_ids + self._state.generated_tokens
-        if all_context:
-            ctx_np = np.array([all_context], dtype=np.int64)
-            _nbx_device.select(self._state.device_idx)
-            context_ids = Tensor.from_numpy(ctx_np)
-        else:
-            context_ids = None
+        # The context ids of the repetition penalty (None, and nothing uploaded, without one)
+        context_ids = self._penalty_context()
 
         # NBX_DECODE_TOPK diagnostic - mirror of the compiled generator
         # (numpy at the diagnostic boundary, R33-safe).
-        _topk_path = os.environ.get("NBX_DECODE_TOPK")
         if _topk_path:
             import json as _json
             _row = np.asarray(logits.numpy(), dtype=np.float64).reshape(-1, logits.shape[-1])[0]
