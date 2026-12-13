@@ -7,10 +7,12 @@ emit the same tokens the one-token decode loop emits, verifying up to `MAX_DRAFT
 Contract
   inputs : the session (prefilled, paged KV cache, no recurrent state), the text strategy, the generator
            (temperature 0, no grammar constraint), the prompt ids, the prefill hidden states.
-  output : the generator holds the generated tokens, the KV cache holds exactly the positions of the tokens before the
-           last emitted one (the state the one-token loop leaves).
+  output : the generator holds the generated tokens. The KV cache holds the positions of every token whose K/V was
+           verified: the one-token loop leaves the last emitted token uncached, and so does this loop, except when the
+           last emitted token is a stop token that was an ACCEPTED draft row: its K/V is real and stays (only the
+           rejected rows are cut), so the cache then holds that token too. `held_ids` stays consistent either way.
   refuses (by name, ZERO FALLBACK): a batch above one, a sampling temperature, a grammar constraint, a missing paged
-           KV cache, a recurrent state, a non-text strategy.
+           KV cache, a cache bounded to its card pages (host spill: a verify pass is not cut to the card), a recurrent state, a non-text strategy.
 No torch import: tokens are read through numpy, tensors are nbxtensor's.
 """
 from __future__ import annotations
@@ -37,6 +39,9 @@ def can_speculate(ctx, session, strategy, generator, batch_size: int, text_strat
         raise RuntimeError("ZERO FALLBACK: --speculative ngram is not supported with grammar constraints")
     if session.kv_wrapper is None or getattr(session.kv_wrapper, "cache", None) is None:
         raise RuntimeError("ZERO FALLBACK: --speculative ngram requires a paged KV cache")
+    if getattr(session.kv_wrapper.cache, "host_spill", None) is not None:
+        raise RuntimeError("ZERO FALLBACK: --speculative ngram is not supported with a KV cache bounded to its card pages "
+                           "(host spill): the verify pass is not cut to the card")
     if session.recurrent_state is not None or not isinstance(strategy, text_strategy_type):
         raise RuntimeError("ZERO FALLBACK: --speculative ngram requires a non-recurrent text strategy")
     return True

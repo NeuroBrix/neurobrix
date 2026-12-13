@@ -2,7 +2,6 @@
 loop proven lossless against the one-token loop on a deterministic fake model (no GPU, no torch)."""
 from __future__ import annotations
 
-import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -157,7 +156,6 @@ def test_refusals_by_name():
 
 
 def test_the_brick_imports_no_torch():
-    assert "torch" not in sys.modules or "neurobrix.triton.flow.ngram_speculative" in sys.modules
     src = open(ngram.__file__, encoding="utf-8").read()
     assert "import torch" not in src and "from torch" not in src
     assert chr(0x2014) not in src
@@ -168,3 +166,36 @@ def test_the_triton_flow_context_carries_the_speculative_mode():
     import neurobrix.triton.core.runtime.executor as ex
     src = open(ex.__file__, encoding="utf-8").read()
     assert src.count('speculative=str(self.speculative or "none")') == 1
+
+
+@pytest.mark.parametrize("eos", sorted(set(ORACLE)))
+@pytest.mark.parametrize("prompt", [[5, 6, 7, 8, 9, 5, 6], [9, 5, 6, 7, 8, 9, 5, 6, 7], [3, 4, 5, 6, 7, 8, 9, 5, 6]])
+def test_a_stop_token_inside_a_draft_ends_the_stream_exactly_where_the_one_token_loop_ends(eos, prompt):
+    """The stop id is, over the cases, a drafted and accepted row, the bonus row, or a rejected one: nothing follows it."""
+    want = _plain(prompt, 40, eos)
+    s, g = _Session(prompt), _Generator(40, eos)
+    ngram.run(s, _Strategy(), g, prompt, _T([_next_id(prompt)]))
+    assert g.tokens == want
+    assert eos not in g.tokens[:-1] and (g.tokens[-1] == eos or len(g.tokens) == 40)
+    stream = prompt + g.tokens
+    assert s.cache.n in (len(stream) - 1, len(stream)), "uncached last token, or the accepted stop token kept"
+    assert s.ctx == stream[:s.cache.n]                    # what the cache holds is the real stream
+
+
+def test_a_stop_token_that_is_an_accepted_draft_row_stays_in_the_cache():
+    """The documented contract in the one case where it differs from the one-token loop."""
+    kept = []
+    for eos in sorted(set(ORACLE)):
+        for prompt in ([5, 6, 7, 8, 9, 5, 6], [9, 5, 6, 7, 8, 9, 5, 6, 7], [3, 4, 5, 6, 7, 8, 9, 5, 6]):
+            s, g = _Session(prompt), _Generator(40, eos)
+            ngram.run(s, _Strategy(), g, prompt, _T([_next_id(prompt)]))
+            if g.tokens[-1] == eos and s.cache.n == len(prompt) + len(g.tokens):
+                kept.append((eos, prompt))
+    assert kept, "no case puts the stop token inside an accepted draft"
+
+
+def test_a_cache_bounded_to_its_card_pages_is_refused_by_name():
+    sess = _Session([1, 2, 3])
+    sess.cache.host_spill = object()
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK.*bounded to its card pages"):
+        ngram.can_speculate(SimpleNamespace(speculative="ngram"), sess, _Strategy(), _Generator(4), 1, _Strategy)
