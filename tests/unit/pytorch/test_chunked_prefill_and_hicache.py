@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import torch
 
 from neurobrix.core.state.kv_tier import KVTier
+from nbxtensor.memory.kv_session import KVSession
 from neurobrix.pytorch import kv_host_tier
 from neurobrix.pytorch.core.flow.autoregressive import GraphLMSession
 from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheConfig
@@ -43,13 +44,11 @@ def test_kv_tier_l2_cap_and_l3_spill_restore_and_close(tmp_path):
     assert list(l3_dir.glob("*.kvpage"))
 
     # Conversation A returns -> L3 restores [1,2,3,4] back into L2 & GPU!
-    def match(ids, held=list(sess_b.token_ids)):          # the session's own prefix match: the ids it shares with the held ones
-        n = 0
-        while n < min(len(ids), len(held)) and ids[n] == held[n]:
-            n += 1
-        return n
-    restored = tier.prepare(SimpleNamespace(token_ids=list(sess_b.token_ids), match=match), cache, [1, 2, 3, 4, 9])
+    session = KVSession(1 << 20, "test")                  # the real session: `_restore` rewrites its ids before `prepare` reads `match`
+    session.token_ids = list(sess_b.token_ids)
+    restored = tier.prepare(session, cache, [1, 2, 3, 4, 9])
     assert restored == 4
+    assert (tier.reused_positions, tier.restored_positions, tier.requests) == (4, 4, 1)
     assert tier.l3_restored_pages >= 1
     assert tier.status()["l3_restored"] >= 1
 
