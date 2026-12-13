@@ -1,0 +1,107 @@
+"""N-gram speculative decoding on the Triton branch (lossless, greedy, one sequence).
+
+Twin of `AutoregressiveHandler._run_ngram_speculative_loop` (pytorch/core/flow/autoregressive.py); the draft lookup is
+the shared torch-free `core/state/ngram_speculative.lookup_ngram_draft`. One responsibility: given a prefilled session,
+emit the same tokens the one-token decode loop emits, verifying up to `MAX_DRAFT` drafted tokens per forward pass.
+
+Contract
+  inputs : the session (prefilled, paged KV cache, no recurrent state), the text strategy, the generator
+           (temperature 0, no grammar constraint), the prompt ids, the prefill hidden states.
+  output : the generator holds the generated tokens, the KV cache holds exactly the positions of the tokens before the
+           last emitted one (the state the one-token loop leaves).
+  refuses (by name, ZERO FALLBACK): a batch above one, a sampling temperature, a grammar constraint, a missing paged
+           KV cache, a recurrent state, a non-text strategy.
+No torch import: tokens are read through numpy, tensors are nbxtensor's.
+"""
+from __future__ import annotations
+
+import logging
+from typing import List, Tuple
+
+import numpy as np
+
+from neurobrix.core.state.ngram_speculative import lookup_ngram_draft
+
+_log = logging.getLogger(__name__)
+
+MAX_DRAFT = 4   # tokens drafted per verify pass: the PyTorch branch's value, so both branches draft alike
+
+
+def can_speculate(ctx, session, strategy, generator, batch_size: int, text_strategy_type) -> bool:
+    """True when the request asked `--speculative ngram` and every condition holds; a condition that fails raises."""
+    if getattr(ctx, "speculative", "none") != "ngram":
+        return False
+    if batch_size != 1 or float(getattr(generator, "temperature", 1.0)) != 0.0:
+        raise RuntimeError("ZERO FALLBACK: --speculative ngram requires batch_size == 1 and temperature == 0.0")
+    if getattr(generator, "constraint", None) is not None:
+        raise RuntimeError("ZERO FALLBACK: --speculative ngram is not supported with grammar constraints")
+    if session.kv_wrapper is None or getattr(session.kv_wrapper, "cache", None) is None:
+        raise RuntimeError("ZERO FALLBACK: --speculative ngram requires a paged KV cache")
+    if session.recurrent_state is not None or not isinstance(strategy, text_strategy_type):
+        raise RuntimeError("ZERO FALLBACK: --speculative ngram requires a non-recurrent text strategy")
+    return True
+
+
+def _token_id(token) -> int:
+    return int(np.asarray(token.numpy()).reshape(-1)[0])
+
+
+def _verify(session, strategy, generator, next_token, draft: List[int], step_idx: int) -> Tuple[List[int], int, bool, object]:
+    """One forward pass over [next_token, *draft]; sample each row; keep the rows the draft agrees with."""
+    cache = session.kv_wrapper.cache
+    kv_before = cache.get_cache_len()
+    hidden = session.decode_multi_step([_token_id(next_token), *draft])
+    logits_all = strategy.get_logits_all(hidden)                     # [1, 1 + len(draft), vocab]
+    emitted: List[int] = []
+    accepted, is_done, last = 0, False, next_token
+    for i in range(len(draft) + 1):
+        row = logits_all.select(1, i).contiguous()                    # [1, vocab]
+        last, is_done = generator.step(row, step_idx + i)
+        tid = _token_id(last)
+        emitted.append(tid)
+        if i < len(draft) and tid == int(draft[i]):
+            accepted += 1
+            if is_done:
+                break
+            continue
+        break
+    if accepted < len(draft):
+        cache.truncate(kv_before + 1 + accepted)                      # the rejected rows' K/V are dropped
+    return emitted, accepted, is_done, last
+
+
+def run_if_asked(ctx, session, strategy, generator, text_strategy_type, prompt_ids: List[int], hidden, batch_size: int) -> bool:
+    """The request's decode when `--speculative ngram` was asked (True: tokens are generated, the one-token loop is skipped)."""
+    if not can_speculate(ctx, session, strategy, generator, batch_size, text_strategy_type):
+        return False
+    run(session, strategy, generator, prompt_ids, hidden, batch_size)
+    return True
+
+
+def run(session, strategy, generator, prompt_ids: List[int], hidden, batch_size: int = 1) -> None:
+    """The decode loop of one request: the one-token step when nothing is drafted, a verify pass when a draft exists."""
+    max_new = int(getattr(generator, "max_tokens", 0) or 0)
+    if max_new <= 0:
+        return
+    generator.reset()
+    logits = strategy.get_logits(hidden, 0)
+    next_token, is_done = generator.step(logits, 0)
+    context = [int(t) for t in prompt_ids] + [_token_id(next_token)]
+    step_idx, drafted, accepted_total = 1, 0, 0
+    while not is_done and len(generator.get_generated_tokens()) < max_new:
+        remaining = max_new - len(generator.get_generated_tokens())
+        draft = lookup_ngram_draft(context, max_draft_tokens=min(MAX_DRAFT, remaining - 1)) if remaining > 1 else []
+        if not draft:
+            embed = strategy.embed_token(next_token, step_idx)
+            ids, embeds = strategy.prepare_decode_input(next_token, embed, batch_size)
+            h = session.decode_step(ids, inputs_embeds=embeds)
+            next_token, is_done = generator.step(strategy.get_logits(h, step_idx), step_idx)
+            context.append(_token_id(next_token))
+            step_idx += 1
+            continue
+        emitted, accepted, is_done, next_token = _verify(session, strategy, generator, next_token, draft, step_idx)
+        drafted += len(draft)
+        accepted_total += accepted
+        context.extend(emitted)
+        step_idx += len(emitted)
+    _log.info("[Speculative] ngram: drafted=%d accepted=%d forward_passes_saved=%d", drafted, accepted_total, accepted_total)

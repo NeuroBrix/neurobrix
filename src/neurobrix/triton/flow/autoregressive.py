@@ -6,6 +6,7 @@ native mode uses torch tensors, triton mode uses Tensor throughout.
 No torch imports in this file.
 """
 
+import os
 import numpy as np
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Tuple
@@ -30,6 +31,7 @@ from neurobrix.core.flow.decoder_cache import session_dag   # both branches read
 from neurobrix.core.runtime.prompt_length import _flatten_tokenizer_output, declared_chat_mode, prompt_token_ids
 from neurobrix.core.runtime.graph.recurrent_state import reusable_prefix
 import logging
+from neurobrix.triton.flow import ngram_speculative as _ngram   # `--speculative ngram`: the verify loop
 from nbxtensor import device as _nbx_device, memory as _nbx_memory
 from neurobrix.triton import census as _triton_census   # the shadow's pace and extent walk (the Triton branch's census)
 _log = logging.getLogger(__name__)
@@ -274,10 +276,9 @@ class TritonAutoregressiveHandler:
                         "global.transcription": rv["global.transcription"],
                         "output_tokens": []}
 
-            # Decode loop
-            import os as _os_dl
-            _dump_path = _os_dl.environ.get("NBX_DUMP_LOGITS")
-            for step_idx in generator:
+            _dump_path = os.environ.get("NBX_DUMP_LOGITS")
+            _speculating = _ngram.run_if_asked(self.ctx, session, strategy, generator, TritonTextStrategy, prompt_ids, hidden, batch_size)   # --speculative ngram
+            for step_idx in (() if _speculating else generator):
                 logits = strategy.get_logits(hidden, step_idx)
                 if _dump_path and step_idx == 0:
                     import json as _json_dl
@@ -324,7 +325,7 @@ class TritonAutoregressiveHandler:
 
                 # Per-step token diagnostic (mirrors the compiled flow's NBX_DEBUG_DECODE)
                 # for triton-seq-vs-sequential decode parity: the first id, read through the library.
-                if _os_dl.environ.get("NBX_DEBUG_DECODE") == "1" and step_idx < 15:
+                if os.environ.get("NBX_DEBUG_DECODE") == "1" and step_idx < 15:
                     _log.debug(f"  [DBG-TRITON] step={step_idx} token={int(next_token.numpy().reshape(-1)[0])}")
 
                 if is_done:

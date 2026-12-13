@@ -430,6 +430,7 @@ class RuntimeExecutor:
             kv_session=kv_session,
             kv_tier=self.kv_tier, constraint=constraint,
             kv_quant=self.kv_quant, chunked_prefill_tokens=int(self.chunked_prefill_tokens or 0),
+            speculative=str(self.speculative or "none"),
         )
 
         self._arm_random_streams(inputs, merged_defaults)

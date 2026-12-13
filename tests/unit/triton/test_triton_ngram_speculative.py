@@ -1,14 +1,170 @@
-"""CPU unit tests verifying --speculative ngram refusal on Triton branches."""
+"""CPU unit tests for `--speculative ngram` on the Triton branch: the option gate, the refusals by name, and the verify
+loop proven lossless against the one-token loop on a deterministic fake model (no GPU, no torch)."""
+from __future__ import annotations
+
+import sys
+from types import SimpleNamespace
+
+import numpy as np
 import pytest
 
 from neurobrix.core.state.price import validate_speculative_option
+from neurobrix.triton.flow import ngram_speculative as ngram
 
 
-def test_validate_speculative_option_refuses_ngram_on_triton():
+def test_validate_speculative_option_triton_gate():
     assert validate_speculative_option("none", execution_mode="triton") == "none"
+    assert validate_speculative_option("ngram", execution_mode="triton") == "ngram"
     assert validate_speculative_option("ngram", execution_mode="compiled") == "ngram"
-    for mode in ("triton", "triton-sequential", "triton_sequential"):
-        with pytest.raises(ValueError, match="ZERO FALLBACK"):
+    for mode in ("triton-sequential", "triton_sequential"):
+        with pytest.raises(ValueError, match="ZERO FALLBACK.*sequential"):
             validate_speculative_option("ngram", execution_mode=mode)
-    with pytest.raises(ValueError, match=r"expected one of \(\x27none\x27,\)"):
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
         validate_speculative_option("eagle3", execution_mode="triton")
+
+
+# ---- a deterministic fake model: the token after a context is ORACLE[len(context) % len(ORACLE)] -----------------
+ORACLE = [5, 6, 7, 8, 9, 5, 6, 7, 8, 9, 5, 6, 7, 3, 4]    # repeats, so the n-gram lookup drafts and sometimes misses
+
+
+class _T:
+    """A tensor stand-in holding rows of token ids (one id per row = the argmax of that row's logits)."""
+    def __init__(self, rows):
+        self.rows = list(rows)
+    def numpy(self):
+        return np.asarray(self.rows, dtype=np.int64)
+    def select(self, dim, i):
+        return _T([self.rows[i]])
+    def contiguous(self):
+        return self
+
+
+class _Cache:
+    def __init__(self, n, held):
+        self.n, self.truncations, self.held = n, [], held
+    def get_cache_len(self):
+        return self.n
+    def truncate(self, length):
+        assert 0 <= length <= self.n
+        self.truncations.append(length)
+        self.n = length
+        del self.held[length:]                      # the rejected rows' K/V are gone
+
+
+def _next_id(context):
+    return ORACLE[len(context) % len(ORACLE)]
+
+
+class _Session:
+    def __init__(self, prompt):
+        self.ctx = list(prompt)           # the tokens whose K/V the cache holds
+        self.cache = _Cache(len(prompt), self.ctx)
+        self.kv_wrapper = SimpleNamespace(cache=self.cache)
+        self.recurrent_state = None
+        self.verify_passes = 0
+    def decode_step(self, ids, inputs_embeds=None):
+        self.ctx.append(int(ids.numpy().reshape(-1)[0]))
+        self.cache.n += 1
+        return _T([_next_id(self.ctx)])
+    def decode_multi_step(self, token_ids):
+        self.verify_passes += 1
+        rows = []
+        for t in token_ids:
+            self.ctx.append(int(t))
+            self.cache.n += 1
+            rows.append(_next_id(self.ctx))
+        return _T(rows)
+
+
+class _Strategy:
+    def get_logits(self, hidden, step_idx):
+        return _T([hidden.rows[-1]])
+    def get_logits_all(self, hidden):
+        return hidden
+    def embed_token(self, token, step_idx):
+        return None
+    def prepare_decode_input(self, token, embed, batch):
+        return token, None
+
+
+class _Generator:
+    temperature, constraint = 0.0, None
+    def __init__(self, max_tokens, eos=None):
+        self.max_tokens, self.eos, self.tokens = max_tokens, eos, []
+    def reset(self):
+        self.tokens = []
+    def get_generated_tokens(self):
+        return self.tokens
+    def step(self, logits, step_idx):
+        tid = int(logits.rows[0])
+        self.tokens.append(tid)
+        return _T([tid]), (tid == self.eos or len(self.tokens) >= self.max_tokens)
+
+
+def _plain(prompt, max_tokens, eos=None):
+    s, g = _Session(prompt), _Generator(max_tokens, eos)
+    tok, done = g.step(_Strategy().get_logits(_T([_next_id(prompt)]), 0), 0)
+    i = 1
+    while not done:
+        h = s.decode_step(tok)
+        tok, done = g.step(_Strategy().get_logits(h, i), i)
+        i += 1
+    return g.tokens
+
+
+@pytest.mark.parametrize("max_tokens", [1, 2, 7, 24])
+@pytest.mark.parametrize("eos", [None, 3])
+def test_verify_loop_emits_exactly_the_one_token_loop(max_tokens, eos):
+    prompt = [5, 6, 7, 8, 9, 5, 6]
+    want = _plain(prompt, max_tokens, eos)
+    s, g = _Session(prompt), _Generator(max_tokens, eos)
+    ngram.run(s, _Strategy(), g, prompt, _T([_next_id(prompt)]))
+    assert g.tokens == want
+    assert len(g.tokens) <= max_tokens
+
+
+def test_rejected_draft_rows_are_truncated_and_passes_are_saved():
+    prompt = [5, 6, 7, 8, 9, 5, 6]
+    s, g = _Session(prompt), _Generator(24)
+    ngram.run(s, _Strategy(), g, prompt, _T([_next_id(prompt)]))
+    assert s.verify_passes > 0
+    assert s.cache.truncations, "the oracle breaks the repetition: a draft must have been cut"
+    assert s.cache.n == len(prompt) + len(g.tokens) - 1      # the one-token loop leaves the last emitted token uncached
+    assert s.ctx == (prompt + g.tokens)[:len(s.ctx)]          # the cache holds exactly the real stream
+
+
+def test_refusals_by_name():
+    ok = SimpleNamespace(speculative="ngram")
+    gen, sess, strat = _Generator(4), _Session([1, 2, 3]), _Strategy()
+    assert ngram.can_speculate(SimpleNamespace(speculative="none"), sess, strat, gen, 1, _Strategy) is False
+    assert ngram.can_speculate(ok, sess, strat, gen, 1, _Strategy) is True
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK.*batch_size == 1"):
+        ngram.can_speculate(ok, sess, strat, gen, 2, _Strategy)
+    hot = _Generator(4); hot.temperature = 0.7
+    with pytest.raises(RuntimeError, match="temperature"):
+        ngram.can_speculate(ok, sess, strat, hot, 1, _Strategy)
+    con = _Generator(4); con.constraint = object()
+    with pytest.raises(RuntimeError, match="grammar"):
+        ngram.can_speculate(ok, sess, strat, con, 1, _Strategy)
+    nokv = _Session([1]); nokv.kv_wrapper = None
+    with pytest.raises(RuntimeError, match="paged KV"):
+        ngram.can_speculate(ok, nokv, strat, gen, 1, _Strategy)
+    rec = _Session([1]); rec.recurrent_state = object()
+    with pytest.raises(RuntimeError, match="non-recurrent"):
+        ngram.can_speculate(ok, rec, strat, gen, 1, _Strategy)
+    with pytest.raises(RuntimeError, match="non-recurrent"):
+        ngram.can_speculate(ok, sess, object(), gen, 1, _Strategy)
+
+
+def test_the_brick_imports_no_torch():
+    assert "torch" not in sys.modules or "neurobrix.triton.flow.ngram_speculative" in sys.modules
+    src = open(ngram.__file__, encoding="utf-8").read()
+    assert "import torch" not in src and "from torch" not in src
+    assert chr(0x2014) not in src
+
+
+def test_the_triton_flow_context_carries_the_speculative_mode():
+    """A mode the executor holds but the flow context never receives is ignored in silence."""
+    import neurobrix.triton.core.runtime.executor as ex
+    src = open(ex.__file__, encoding="utf-8").read()
+    assert src.count('speculative=str(self.speculative or "none")') == 1

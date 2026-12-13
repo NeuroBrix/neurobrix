@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- **`--speculative ngram` on the Triton branch**: lossless n-gram (prompt lookup) speculative decoding now runs with `--triton` as it does with `--compiled`: up to four drafted tokens are checked in one forward pass over the paged KV cache and the rejected rows are dropped, so the greedy output is the one the one-token loop gives. It needs one sequence at temperature 0 with no grammar constraint and a non-recurrent text model; anything else is refused by name. The op-by-op `--triton-sequential` branch still refuses it by name.
 - **Bounded prefix-affinity job ordering in InferenceWorker**: prefer queued text-generation requests sharing the longest prompt/message prefix ahead of strict FIFO lifecycle barriers (`max_skips=4` starvation bound) across socket and HTTP serving doors.
 - **Triton --drop-original-weights, cache inspector, and --purge-quant-cache**: add --drop-original-weights support to the Triton runtime quantization path with atomic shard removal, .shards_dropped.json markers, and nonquant.npz persistence; extend quant_cache_layout._scan_quant_caches to report Triton caches under cache/quant/triton/; and add --purge-quant-cache to neurobrix remove under per-component exclusive locks.
 
