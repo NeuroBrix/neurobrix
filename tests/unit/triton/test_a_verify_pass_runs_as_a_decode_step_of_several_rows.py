@@ -85,7 +85,6 @@ class _Executor:
         return {}
 
     def get_hidden_states(self, expected_hidden_dim=None, expected_batch_size=None):
-        import numpy as np
         return _Host(np.zeros((1, self.seen[-1][2], 4), dtype=np.float32))
 
 
@@ -135,7 +134,6 @@ def test_a_cache_that_cannot_take_rows_refuses_the_verify_pass_by_name_and_runs_
 
 @pytest.mark.parametrize("rows,want", [(3, "rows"), (1, "one")])
 def test_the_decode_attention_calls_decode_rows_for_several_rows_and_decode_for_one(rows, want):
-    import numpy as np
     calls = []
 
     class _C(_Cache):
