@@ -11,7 +11,6 @@ import os
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from .first_block import FirstBlockHost
 from .fusion_store import apply_sequence_fusion_passes, fuse_swiglu_ops as _store_fuse_swiglu_ops
 
 from neurobrix.core.runtime import symexpr as _symexpr
@@ -310,7 +309,7 @@ def _fingerprint(t):
         return f"<{type(e).__name__}>"
 
 
-class TritonSequence(SequenceSteps, FirstBlockHost):
+class TritonSequence(SequenceSteps):
     """Compiled execution sequence for triton mode.
 
     Ported from CompiledSequence. Same two-phase design:
@@ -3258,7 +3257,8 @@ class TritonSequence(SequenceSteps, FirstBlockHost):
         # of the per-op hot loop - read ONCE per run. Same gate
         # semantics as the previous per-op reads (diagnostics are set
         # before launch; changing an env var mid-run no longer applies).
-        _live_dump_n = int(os.environ.get("NBX_LIVE_DUMP_EVERY", "0"))
+        _live_dump_env = os.environ.get("NBX_LIVE_DUMP_EVERY", "0")
+        _live_dump_n = int(_live_dump_env) if _live_dump_env != "0" else 0
         _wm_path = os.environ.get("NBX_LIVE_WATERMARK_TRACE", "")
         _wm_every = int(os.environ.get("NBX_LIVE_WATERMARK_EVERY", "50"))
         _trace_nan_on = os.environ.get("NBX_TRITON_TRACE_NAN") == "1"
@@ -3272,15 +3272,16 @@ class TritonSequence(SequenceSteps, FirstBlockHost):
         _trace_tids_env = os.environ.get("NBX_TRACE_TIDS", "")
         _trace_tids = (set(t.strip() for t in _trace_tids_env.split(","))
                        if _trace_tids_env else set())
-        _gc_int = int(os.environ.get("NBX_FORCE_GC", "0"))
+        _gc_env = os.environ.get("NBX_FORCE_GC", "0")
+        _gc_int = int(_gc_env) if _gc_env != "0" else 0
 
 
-        _vdump = int(os.environ.get("NBX_VALUE_DUMP_EVERY", "0") or "0")
+        import os as _os_vd
+        _vdump = int(_os_vd.environ.get("NBX_VALUE_DUMP_EVERY", "0") or "0")
         from neurobrix.kernels import census as _key_census
         _key_ops = _key_census.recording()
         _skip = getattr(self, "_run_skip", None)
         _defer = getattr(self, "_deferred_at", None)
-        _fb = getattr(self, "_first_block", None)       # the first-block cache (triton/first_block.py), when armed
         for op_idx, op in enumerate(self._ops):
             if _defer and op_idx in _defer:
                 self._bind_deferred(op_idx)     # a parked input comes back right before its first reader
@@ -3490,7 +3491,6 @@ class TritonSequence(SequenceSteps, FirstBlockHost):
                 import gc as _gc_force
                 _gc_force.collect()
 
-            _skip = _fb.after_op(op_idx, arena, _defer_free, _skip) if _fb is not None else _skip
             _drained = _frees.step(op_idx)
             if _drained is not None and _drain_stats is not None:
                 _drain_stats[0] += 1

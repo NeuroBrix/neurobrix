@@ -267,7 +267,7 @@
     4
    ],
    "src/neurobrix/pytorch/core/flow/iterative_process.py::IterativeProcessHandler._execute_main_loop": [
-    269,
+    273,
     7
    ],
    "src/neurobrix/pytorch/core/flow/iterative_process.py::IterativeProcessHandler._execute_negative_encoding": [
@@ -387,7 +387,7 @@
     7
    ],
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._run_inner": [
-    278,
+    280,
     8
    ],
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._run_inner_multi_device": [
@@ -1063,7 +1063,7 @@
     4
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence._run_single_device": [
-    161,
+    162,
     6
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence.compute_op_devices": [

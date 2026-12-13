@@ -638,8 +638,6 @@ def _unobservable_reason(seq, pre_op_callback):
     if pre_op_callback is not None:
         return ("a per-op callback runs beside its ops (a zero3 ratchet, a calibration), which a frozen launch "
                 "plan cannot call")
-    if getattr(seq, "_first_block", None) is not None:
-        return "a first-block cache skips ops step by step, which a recorded plan replays in full"
     if _cal.active_census((seq.dag or {}).get("component_name")) is not None:
         return ("a precision calibration census is active for this component, which a frozen launch plan "
                 "cannot observe")
