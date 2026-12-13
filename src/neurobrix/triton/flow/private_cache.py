@@ -26,13 +26,13 @@ def live_caches(executor: Any, memo: dict) -> List[Any]:
 def lm_headroom(plan: Any, executor: Any, executors: dict) -> int:
     """What the plan priced the language model beyond its KV cache: its activations and overhead (`ComponentMemory`)."""
     name = next((n for n, e in executors.items() if e is executor), None)
-    mem = (getattr(plan, "component_memory", None) or {}).get(name)
+    mem = plan.component_memory.get(name)
     if mem is None:
         raise RuntimeError(
             f"ZERO FALLBACK: a second request cannot get a KV cache of its own beside the live one: the plan carries no "
             f"memory figures for the component '{name}' that decodes, so nothing says what it needs beside the live "
             f"request; run it after the live one")
-    return max(0, int(mem.activation_bytes) - int(mem.kv_bytes or 0)) + int(mem.overhead_bytes)
+    return max(0, int(mem.activation_bytes) - int(mem.kv_bytes)) + int(mem.overhead_bytes)
 
 
 def admit(kv_plan, live: List[Any], headroom: int) -> None:
@@ -57,6 +57,20 @@ def admit(kv_plan, live: List[Any], headroom: int) -> None:
             f"{len(live)} live cache(s) may still take {still_to_grow / 2 ** 20:.0f} MB; that is "
             f"{need / 2 ** 20:.0f} MB and the card has {free / 2 ** 20:.0f} MB free; run it after the live one, or "
             f"serve with a smaller context")
+
+
+def refuse_beyond_price(kv_plan, cache: Any, prompt_len: int) -> None:
+    """Called once the prompt is known, before the prefill allocates: the positions this request will reserve
+    (`cache.capacity_for`: the prompt and its decode budget, bounded by the window) must be within the positions the plan
+    priced, which is what `admit` checked the card for. A longer reservation is refused by name here, never an allocation
+    that runs out of memory or eats the growth the live caches were counted for."""
+    priced = int(getattr(kv_plan, "max_cache_len", 0) or 0)
+    reserved = int(cache.capacity_for(int(prompt_len)))
+    if reserved > priced:
+        raise RuntimeError(
+            f"ZERO FALLBACK: a second request beside the live one reserves {reserved} KV positions (its {int(prompt_len)}-token "
+            f"prompt and its decode budget) and the plan priced {priced}; the card was checked for the priced cache only; "
+            f"run it after the live one, or shorten the prompt or the decode budget")
 
 
 def keep_until_end(scope, executor: Any, cache: Any) -> None:

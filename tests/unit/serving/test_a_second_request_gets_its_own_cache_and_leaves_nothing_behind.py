@@ -107,12 +107,18 @@ def test_a_request_beside_another_gets_a_cache_of_its_own_and_the_memo_stays_the
     assert alone_h._get_or_create_kv_cache(executor, lm, "none", None) is cache_a      # a lone request reuses the memo
     assert len(made) == 1
     second = shared.scope("second")
-    next(second.run(_units()))
-    beside_h = _handler(second)
-    cache_b = beside_h._get_or_create_kv_cache(executor, lm, "none", None)
-    assert cache_b is not cache_a and len(made) == 2
-    assert next(iter(executor.__dict__["_kv_cache_memo"].values())) is cache_a          # the memo is still the first's
-    run.close()
+    ending = second.run(_units())          # kept: a temporary generator is finalised at once and would end `second`
+    next(ending)
+    try:
+        beside_h = _handler(second)
+        cache_b = beside_h._get_or_create_kv_cache(executor, lm, "none", None)
+        assert cache_b is not cache_a and len(made) == 2
+        assert next(iter(executor.__dict__["_kv_cache_memo"].values())) is cache_a      # the memo is still the first's
+        assert executor.__dict__["_private_kv_caches"] == [cache_b]
+    finally:
+        ending.close()
+        run.close()
+    assert executor.__dict__["_private_kv_caches"] == []             # the private cache left with its request
 
 
 def _free(monkeypatch, nbytes):
@@ -154,12 +160,67 @@ def test_the_flow_refuses_a_second_cache_before_it_allocates_it(monkeypatch):
     _free(monkeypatch, 1 << 10)                                # the plan prices 1 MB
     shared, first, run = _live_pair()
     second = shared.scope("second")
-    next(second.run(_units()))
-    h = _handler(second)
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK.*KV cache of its own"):
-        h._get_or_create_kv_cache(EXECUTOR, {"max_position_embeddings": 128}, "none", None)
-    assert made == []
-    run.close()
+    ending = second.run(_units())
+    next(ending)
+    try:
+        h = _handler(second)
+        with pytest.raises(RuntimeError, match="ZERO FALLBACK.*KV cache of its own"):
+            h._get_or_create_kv_cache(EXECUTOR, {"max_position_embeddings": 128}, "none", None)
+        assert made == []
+    finally:
+        ending.close()
+        run.close()
+
+
+def _second_request_asks(monkeypatch, free):
+    """The flow's own admission for a second request, beside a lone first one whose cache holds nothing yet. The plan
+    prices 1 MB, the language model's headroom is 250_000, the live cache may still take its 1 MB."""
+    made = _patch_cache(monkeypatch)
+    _free(monkeypatch, free)
+    EXECUTOR.__dict__.pop("_kv_cache_memo", None)
+    EXECUTOR.__dict__.pop("_private_kv_caches", None)
+    shared, first, run = _live_pair()
+    lm = {"max_position_embeddings": 128}
+    _handler(None)._get_or_create_kv_cache(EXECUTOR, lm, "none", None)       # the first request's memoised cache
+    second = shared.scope("second")
+    ending = second.run(_units())
+    next(ending)
+    try:
+        _handler(second)._get_or_create_kv_cache(EXECUTOR, lm, "none", None)
+        return len(made)
+    finally:
+        ending.close()
+        run.close()
+
+
+def test_the_flow_counts_the_live_caches_growth_when_it_admits_a_second_request(monkeypatch):
+    """Free = the newcomer's price + headroom: enough alone, not with the live cache's growth. Injection: the flow hands
+    `admit` an empty list of live caches (`live_caches(executor, memo)` replaced by `[]`)."""
+    with pytest.raises(RuntimeError, match=r"1 live cache\(s\) may still take"):
+        _second_request_asks(monkeypatch, (1 << 20) + 250_000)
+    assert _second_request_asks(monkeypatch, 2 * (1 << 20) + 250_000) == 2          # with the growth free too: admitted
+
+
+def test_the_flow_counts_the_language_models_headroom_when_it_admits_a_second_request(monkeypatch):
+    """Free = price + the live cache's growth, no headroom. Injection: `lm_headroom(...)` replaced by 0."""
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK.*MB of activations"):
+        _second_request_asks(monkeypatch, 2 * (1 << 20))
+    assert _second_request_asks(monkeypatch, 2 * (1 << 20) + 250_000) == 2
+
+
+def test_a_reservation_beyond_what_the_plan_priced_is_refused_by_name_before_the_prefill_allocates():
+    """The plan priced 1024 positions; a 2048-token prompt with a decode budget of 16 under a 4096 window reserves 2064.
+    Injection: `refuse_beyond_price` returns without comparing (the request passes admission and OOMs at its prefill)."""
+    from neurobrix.triton.flow import private_cache
+    plan = SimpleNamespace(max_cache_len=1024, memory_bytes=1 << 20)
+
+    def capacity_for(prompt_end, budget=16, window=4096):
+        return max(1024, min(prompt_end + budget, window))
+    cache = SimpleNamespace(capacity_for=capacity_for)
+    private_cache.refuse_beyond_price(plan, cache, 100)             # 116 positions: within the price
+    private_cache.refuse_beyond_price(plan, cache, 1008)            # 1024: exactly the price
+    with pytest.raises(RuntimeError, match=r"ZERO FALLBACK.*reserves 2064 KV positions.*plan priced 1024"):
+        private_cache.refuse_beyond_price(plan, cache, 2048)
 
 
 def test_a_live_private_cache_is_counted_for_the_next_request_and_leaves_the_count_with_its_request(monkeypatch):
@@ -226,6 +287,26 @@ def test_every_cleanup_of_a_request_runs_and_the_first_failure_is_raised():
     with pytest.raises(ValueError, match="first failure"):
         run.close()
     assert order == ["c", "boom", "a"]                         # last made first, all of them
+    assert scope not in shared._live
+
+
+def test_an_interrupt_in_one_cleanup_does_not_stop_the_earlier_ones():
+    """A KeyboardInterrupt is a BaseException. Injection: `_end` catches `Exception` only (the cleanups made before the
+    interrupted one never run, a private cache stays registered)."""
+    shared = SharedState([], name="executor")
+    scope = shared.scope("mine")
+    order = []
+
+    def interrupted():
+        order.append("interrupted")
+        raise KeyboardInterrupt
+    scope.at_end(lambda: order.append("a"))
+    scope.at_end(interrupted)
+    run = scope.run(_units())
+    next(run)
+    with pytest.raises(KeyboardInterrupt):
+        run.close()
+    assert order == ["interrupted", "a"]
     assert scope not in shared._live
 
 

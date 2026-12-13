@@ -120,11 +120,15 @@ def _second_open_is_refused(monkeypatch):
     other_run = other.run(units())
     next(other_run)                                            # another request is alive on the executor
     mine = shared.scope("mine")
-    next(mine.run(units()))
+    running = mine.run(units())          # kept: a temporary generator is finalised at once and would end `mine`
+    next(running)
     h.ctx.scope = mine
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK.*decoder cache hooks the executor's ops by uid"):
-        _kv(h, "dec", max_tokens=64)                           # the second open: the cache is built, the claim still holds
-    other_run.close()
+    try:
+        with pytest.raises(RuntimeError, match="ZERO FALLBACK.*decoder cache hooks the executor's ops by uid"):
+            _kv(h, "dec", max_tokens=64)                       # the second open: the cache is built, the claim still holds
+    finally:
+        running.close()
+        other_run.close()
 
 
 def test_a_second_open_is_refused_on_the_triton_branch(monkeypatch):

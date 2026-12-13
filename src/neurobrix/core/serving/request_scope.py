@@ -110,7 +110,7 @@ class RequestScope:
         for cleanup in reversed(pending):
             try:
                 cleanup()
-            except Exception as error:               # noqa: BLE001 - re-raised below, after the others ran
+            except BaseException as error:           # noqa: BLE001 - an interrupt too: the others still run, the first is re-raised below
                 failed.append(error)
         if failed:
             raise failed[0]

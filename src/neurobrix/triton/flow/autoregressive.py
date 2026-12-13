@@ -231,6 +231,7 @@ class TritonAutoregressiveHandler:
         self._input_synthesizer = input_synthesizer
         self._output_extractor = output_extractor
         self._active_session = None
+        self._private_kv = None          # the KV cache this request owns beside another request (private_cache.py)
 
     def execute(self) -> Dict[str, Any]:
         """Execute autoregressive generation - zero torch hot path: `execute_steps` run to its end."""
@@ -278,6 +279,7 @@ class TritonAutoregressiveHandler:
 
         _mem_note = _phase_mem_note      # module-level: the session stamps use it too
 
+        self._private_kv = None
         session = self._create_session(gen_info)
         self._active_session = session
         _phase_mark("flow.session.created", _dev_sync, _mem_note)
@@ -296,6 +298,9 @@ class TritonAutoregressiveHandler:
 
         prompt_ids = [int(t) for t in self._read_ids_to_list(input_ids)]
         generator.set_prompt_ids(prompt_ids)
+        if self._private_kv is not None:          # a cache of its own: its reservation must be what admission priced
+            from neurobrix.triton.flow import private_cache
+            private_cache.refuse_beyond_price(getattr(self.ctx.plan, "kv_cache_plan", None), self._private_kv, len(prompt_ids))
 
         # Prefill: a serving session's cache already holds the positions its ids match (core/state/kv_session.py);
         # only the rest is prefilled, in the plan's chunks when it plans one (KVCachePlan.prefill_chunk)
@@ -809,6 +814,7 @@ class TritonAutoregressiveHandler:
                 memo[key] = kv_cache
             else:
                 private_cache.keep_until_end(self.ctx.scope, executor, kv_cache)
+                self._private_kv = kv_cache
             from neurobrix.core.state.kv_tier import attach_spill
             _log.info(attach_spill(kv_cache, self.ctx.kv_tier, getattr(self.ctx.plan, 'kv_cache_plan', None),
                                    _window))
