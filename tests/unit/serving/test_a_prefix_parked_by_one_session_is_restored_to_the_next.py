@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 
 from neurobrix.core.state.kv_tier import KVTier
+from nbxtensor.memory.kv_session import KVSession
 
 backend = pytest.importorskip("neurobrix.triton.kv_host_tier")
 
@@ -74,23 +75,21 @@ def tier():
 
 
 def serve(t, cache, session, ids):
-    """What a flow does for one request: prepare, then the cache holds the ids' reused prefix; the rest is prefilled."""
+    """What a flow does for one request: `prepare` (which counts it), then the cache holds the ids' reused prefix; the
+    rest is prefilled. Returns (positions not prefilled, positions restored from the host)."""
+    before = t.reused_positions
     restored = t.prepare(session, cache, ids)
-    held = min(len(session.token_ids), cache.length)
-    common = 0
-    while common < min(held, len(ids)) and session.token_ids[common] == ids[common]:
-        common += 1
-    t.note_request(len(ids), common, restored)
-    cache.prefill(ids, common)
+    reused = t.reused_positions - before
+    cache.prefill(ids, reused)
     session.token_ids = list(ids)
-    return common, restored
+    return reused, restored
 
 
 SYSTEM = list(range(100, 100 + 4 * TPP))          # a prompt shared by every session: 4 whole pages
 
 
 def test_a_prefix_parked_by_one_session_is_restored_to_the_next_byte_for_byte():
-    t, cache, session = tier(), FakeCache(), SimpleNamespace(token_ids=[])
+    t, cache, session = tier(), FakeCache(), KVSession(1 << 20, 'test')
     first = SYSTEM + [1, 2, 3, 4, 5]
     other = list(range(500, 500 + 8 * TPP + 1))
     third = SYSTEM + [9, 8, 7, 6, 5]
@@ -108,7 +107,7 @@ def test_a_prefix_parked_by_one_session_is_restored_to_the_next_byte_for_byte():
 
 
 def test_a_prefix_is_never_restored_past_the_ids_that_match_it():
-    t, cache, session = tier(), FakeCache(), SimpleNamespace(token_ids=[])
+    t, cache, session = tier(), FakeCache(), KVSession(1 << 20, 'test')
     serve(t, cache, session, SYSTEM + [1, 2, 3, 4, 5])
     serve(t, cache, session, list(range(900, 900 + 3 * TPP + 1)))
     diverging = SYSTEM[:2 * TPP] + [7777] * (2 * TPP) + [1]              # the first 2 pages match, the 3rd does not
@@ -117,7 +116,7 @@ def test_a_prefix_is_never_restored_past_the_ids_that_match_it():
 
 
 def test_the_counters_say_what_each_request_reused():
-    t, cache, session = tier(), FakeCache(), SimpleNamespace(token_ids=[])
+    t, cache, session = tier(), FakeCache(), KVSession(1 << 20, 'test')
     assert t.prefix_status()["reuse_rate"] == 0.0
     a = SYSTEM + [1, 2, 3, 4, 5]
     serve(t, cache, session, a)

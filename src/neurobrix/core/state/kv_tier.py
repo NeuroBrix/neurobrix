@@ -128,10 +128,19 @@ class KVTier:
         self.parked_pages += len(todo)
         return len(todo)
 
-    def prepare(self, kv_session, cache, prompt_ids: Sequence[int]) -> int:
+    def prepare(self, kv_session, cache, prompt_ids: Sequence[int], recurrent_state=None) -> int:
         """Before a session's prefill: the cache's held conversation parked where the request leaves it, then the
         parked continuation of `prompt_ids` restored. Returns the positions restored (0: none). A spilled held sequence
-        is neither parked nor replaced by a parked one: the session's own prefix match keeps what it shares."""
+        is neither parked nor replaced by a parked one: the session's own prefix match keeps what it shares.
+        The request is counted (`note_request`) with the positions its flow will not prefill: the session's match, none
+        when a hybrid model's `recurrent_state` cannot rewind to it (`reusable_prefix`)."""
+        from neurobrix.core.runtime.graph.recurrent_state import reusable_prefix
+        restored = self._restore(kv_session, cache, prompt_ids)
+        reused = reusable_prefix(kv_session.match(prompt_ids), recurrent_state)
+        self.note_request(len(prompt_ids), reused, min(restored, reused))
+        return restored
+
+    def _restore(self, kv_session, cache, prompt_ids: Sequence[int]) -> int:
         if cache.spilled:
             return 0
         held = list(kv_session.token_ids)
