@@ -128,3 +128,18 @@ def test_a_graph_without_the_pattern_is_not_touched():
     before = copy.deepcopy((ops, order))
     assert fs.fuse_adaln_modulate_ops(tensors, ops, order) == 0
     assert (ops, order) == before
+
+
+def test_the_plan_time_graph_gets_the_same_adaln_pass_the_run_applies(monkeypatch):
+    """The plan-time copy of the graph (normalize.py) is rewritten the way the sequence will rewrite it: the run's
+    adaLN pass is in its list, behind the same gate, and gives the same graph."""
+    from neurobrix.triton.core.optim.passes.normalize import _triton_pure_passes
+    from neurobrix.triton import fusion_store as fs
+    (adaln,) = [p for p in _triton_pure_passes() if p[0] == "adaln_modulate"]
+    assert adaln[2] == "NBX_DISABLE_ADALN_FUSION"
+    planned = _graph()
+    assert adaln[1](None, *planned) == 1
+    run = _graph()
+    fs.apply_fusion_store_passes(*run, set())
+    assert planned[2] == run[2] and planned[1].keys() == run[1].keys()
+    assert not [p for p in _triton_pure_passes(skip_fusion_store=True) if p[0] == "adaln_modulate"]
