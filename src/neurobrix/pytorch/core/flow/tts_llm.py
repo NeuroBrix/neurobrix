@@ -379,8 +379,8 @@ class TTSLLMEngine(ComponentFlowHandler):
             release_flow_memory(self.ctx.primary_device)
         return speech_ids, speech_tokens
 
-    def _run_tts_vocoder(self, vocoder_stage: Optional[Dict[str, Any]], speech_ids: List[int], speech_tokens: torch.Tensor, defaults: Dict[str, Any], device) -> None:
-        """Run the vocoder stage on generated speech tokens and save the resulting WAV."""
+    def _run_tts_vocoder(self, vocoder_stage: Optional[Dict[str, Any]], speech_ids: List[int], speech_tokens: torch.Tensor, device) -> None:
+        """Run the vocoder stage on generated speech tokens and bind its audio as `global.output_audio` (the output dispatch writes it)."""
         if vocoder_stage is None:
             return
         voc_name = vocoder_stage["component"]
@@ -417,8 +417,6 @@ class TTSLLMEngine(ComponentFlowHandler):
         log.debug(f"   [{voc_name}] Done in {(time.perf_counter() - start) * 1000:.0f}ms")
         if audio_output is not None:
             self.ctx.variable_resolver.resolved["global.output_audio"] = audio_output
-            # Save as WAV
-            self._save_audio(audio_output, defaults.get("sample_rate", 24000))
         if not self.ctx.persistent_mode:
             self._unload_component_weights(voc_name)
             release_flow_memory(self.ctx.primary_device)
@@ -439,7 +437,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         # ── Step 3: Autoregressive speech token generation ──
         speech_ids, speech_tokens = self._run_t3_decode_loop(lm_stage["component"], lm_stage, defaults, speaker_emb, input_ids, vocoder_stage, device, dtype)
         # ── Step 4: Vocoder (speech tokens → audio) ──
-        self._run_tts_vocoder(vocoder_stage, speech_ids, speech_tokens, defaults, device)
+        self._run_tts_vocoder(vocoder_stage, speech_ids, speech_tokens, device)
         return self.ctx.variable_resolver.resolve_all()
 
     # ─── Helpers ──────────────────────────────────────────────────────────────
@@ -581,33 +579,3 @@ class TTSLLMEngine(ComponentFlowHandler):
             self._unload_component_weights(cond_name)
             release_flow_memory(self.ctx.primary_device)
         return cond_emb
-
-    def _save_audio(self, audio_tensor: torch.Tensor, sample_rate: int) -> None:
-        """Save audio tensor to WAV file."""
-        import numpy as np
-
-        audio = audio_tensor.detach().cpu().float()
-        if audio.dim() > 1:
-            audio = audio.squeeze()
-        audio_np = audio.numpy()
-
-        # Normalize to [-1, 1]
-        max_val = max(abs(audio_np.max()), abs(audio_np.min()))
-        if max_val > 0:
-            audio_np = audio_np / max_val
-
-        output_path = Path.cwd() / "output_chatterbox.wav"
-        try:
-            import soundfile as sf
-            sf.write(str(output_path), audio_np, sample_rate)
-        except ImportError:
-            import wave
-            import struct
-            audio_int16 = (audio_np * 32767).astype(np.int16)
-            with wave.open(str(output_path), 'w') as wf:
-                wf.setnchannels(1)
-                wf.setsampwidth(2)
-                wf.setframerate(sample_rate)
-                wf.writeframes(struct.pack(f'<{len(audio_int16)}h', *audio_int16))
-
-        log.debug(f"   [Audio] Saved: {output_path} ({len(audio_np)/sample_rate:.1f}s @ {sample_rate}Hz)")

@@ -453,8 +453,6 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
 
                 if audio_output is not None:
                     self.ctx.variable_resolver.resolved["global.output_audio"] = audio_output
-                    sample_rate = defaults.get("sample_rate", 24000)
-                    _save_audio_np(audio_output, sample_rate)
 
                 if not self.ctx.persistent_mode:
                     self._unload_component_weights(voc_name)
@@ -685,29 +683,3 @@ def _dump_t3_logits_np(path, step, cond, uncond, comb) -> None:
         _j.dump({"step": step, "cond": _st(cond),
                  "uncond": _st(uncond), "comb": _st(comb)}, _fh)
         _fh.write("\n")
-
-
-def _save_audio_np(audio_tensor, sample_rate: int) -> None:
-    """Save audio tensor to WAV file (numpy path)."""
-    audio_np = float32_host(audio_tensor).astype(np.float32).squeeze()
-
-    # Normalize to [-1, 1]
-    max_val = max(abs(audio_np.max()), abs(audio_np.min()))
-    if max_val > 0:
-        audio_np = audio_np / max_val
-
-    output_path = Path.cwd() / "output_chatterbox.wav"
-    try:
-        import soundfile as sf
-        sf.write(str(output_path), audio_np, sample_rate)
-    except ImportError:
-        import wave
-        import struct
-        audio_int16 = (audio_np * 32767).astype(np.int16)
-        with wave.open(str(output_path), 'w') as wf:
-            wf.setnchannels(1)
-            wf.setsampwidth(2)
-            wf.setframerate(sample_rate)
-            wf.writeframes(struct.pack(f'<{len(audio_int16)}h', *audio_int16))
-
-    _log.debug(f"   [Audio] Saved: {output_path} ({len(audio_np) / sample_rate:.1f}s @ {sample_rate}Hz)")
