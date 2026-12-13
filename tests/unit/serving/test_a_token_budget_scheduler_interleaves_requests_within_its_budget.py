@@ -12,7 +12,8 @@ What this test does if the code is wrong:
 6. a cancelled request keeps running, or its generator is not closed (its `finally` not run): red;
 7. a context a generator entered is left between two of its units (the scheduler does not own it): red;
 8. the module imports Torch or the library: red;
-9. a budget of zero, a duplicate id, a job with no phase are accepted: red.
+9. a phase's `around` is not entered around each unit, is held across the yields, or is left open by a unit that raises: red;
+10. a budget of zero, a duplicate id, a job with no phase are accepted: red.
 Stand-in generators that record what ran. Run: python -m pytest tests/unit/serving/test_a_token_budget_scheduler_interleaves_requests_within_its_budget.py
 """
 import contextlib
@@ -228,3 +229,50 @@ def test_a_duplicate_id_and_a_job_with_no_phase_are_refused():
         s.submit("x", [decode([], "x", 1)])
     with pytest.raises(ValueError):
         s.submit("y", [])
+
+
+class ThreadFlag:
+    """A stand-in for Torch's inference mode: thread state that a context sets and restores to what it found."""
+    on = False
+    seen = []
+
+    @classmethod
+    @contextlib.contextmanager
+    def mode(cls):
+        before, cls.on = cls.on, True
+        try:
+            yield
+        finally:
+            cls.on = before
+
+
+def _flagged(name, steps, raise_at=None):
+    def start(carry):
+        def gen():
+            for i in range(steps):
+                if i == raise_at:
+                    raise RuntimeError("boom")
+                ThreadFlag.seen.append((name, i, ThreadFlag.on))
+                yield i
+        return gen()
+    return Phase("decode", start, 1, per_step(1), around=ThreadFlag.mode)
+
+
+def test_the_thread_s_mode_is_entered_around_each_unit_so_interleaved_requests_all_run_in_it():
+    ThreadFlag.on, ThreadFlag.seen = False, []
+    s = TokenBudgetScheduler(token_budget=10)
+    s.submit("a", [_flagged("a", 3)])
+    s.submit("b", [_flagged("b", 3)])
+    s.run()
+    assert [e[2] for e in ThreadFlag.seen] == [True] * 6 and len(ThreadFlag.seen) == 6
+    assert ThreadFlag.on is False                      # nothing is left open between or after the units
+
+
+def test_the_thread_s_mode_is_left_by_a_unit_that_raises():
+    ThreadFlag.on, ThreadFlag.seen = False, []
+    s = TokenBudgetScheduler(token_budget=10)
+    bad = s.submit("bad", [_flagged("bad", 3, raise_at=1)])
+    s.submit("ok", [_flagged("ok", 2)])
+    s.run()
+    assert bad.state == FAILED and ThreadFlag.on is False
+    assert all(on for *_, on in ThreadFlag.seen)
