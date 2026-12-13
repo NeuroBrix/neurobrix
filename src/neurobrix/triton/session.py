@@ -361,8 +361,8 @@ class TritonLMSession:
 
     def decode_multi_step(self, token_ids: List[int]) -> Tensor:
         """Evaluate `n` tokens in ONE forward pass at the cache's end (a speculative verify): a decode step of `n` rows
-        (`PagedKVCache.decode_rows`) where the cache takes it, else a prefill chunk of exactly `n` real rows over the
-        cached keys gathered as whole pages; row i attends to the cache and rows 0..i. Returns the `[1, n, hidden]` states; the cache then holds `n` more positions - the caller truncates what
+        (`PagedKVCache.decode_rows`); a cache that cannot take it is refused by name (never a prefill chunk in its
+        place); row i attends to the cache and rows 0..i. Returns the `[1, n, hidden]` states; the cache then holds `n` more positions - the caller truncates what
         it does not keep (`cache.truncate`)."""
         if self.kv_wrapper is None or self.recurrent_state is not None:
             raise RuntimeError("ZERO FALLBACK: a multi-token verify step needs the paged KV cache of a non-recurrent model")

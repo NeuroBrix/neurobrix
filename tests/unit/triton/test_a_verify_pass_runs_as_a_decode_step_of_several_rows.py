@@ -3,6 +3,7 @@ leaves prefill mode, the replay key carries the rows, and a cache that cannot (q
 too many rows) is refused by name rather than run through a different path unannounced."""
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from neurobrix.triton.kv_cache import TritonAttentionInterceptor
@@ -49,6 +50,28 @@ def test_a_step_the_cache_cannot_take_is_refused_by_name(cache, n):
     assert i._is_prefill is True
 
 
+class _Host:
+    """A tensor stand-in on the host (numpy behind it): the session and the interceptor only read its shape and hand it
+    on, so these tests need no GPU runtime and run card-less in CI."""
+
+    def __init__(self, a):
+        self.a = np.asarray(a)
+
+    @classmethod
+    def from_numpy(cls, a, *args, **kwargs):
+        return cls(a)
+
+    shape = property(lambda self: self.a.shape)
+    ndim = property(lambda self: self.a.ndim)
+    dtype = property(lambda self: self.a.dtype)
+
+    def numpy(self):
+        return self.a
+
+    def squeeze(self, dim):
+        return _Host(self.a.squeeze(dim))
+
+
 class _Executor:
     """What the session's run is, for the verify pass: it records the interceptor's state AT the run."""
 
@@ -63,13 +86,13 @@ class _Executor:
 
     def get_hidden_states(self, expected_hidden_dim=None, expected_batch_size=None):
         import numpy as np
-        from nbxtensor.tensor import Tensor
-        return Tensor.from_numpy(np.zeros((1, self.seen[-1][2], 4), dtype=np.float32))
+        return _Host(np.zeros((1, self.seen[-1][2], 4), dtype=np.float32))
 
 
 def _session(monkeypatch, **cache):
     import neurobrix.triton.session as sess
     monkeypatch.setattr(sess, "_nbx_device", SimpleNamespace(select=lambda i: None))
+    monkeypatch.setattr(sess, "Tensor", _Host)
     c = _Cache()
     c.calls = []
     c.replay_key = lambda bucket, *rows: (c.calls.append(rows), ("key", bucket) + rows)[1]
@@ -113,7 +136,6 @@ def test_a_cache_that_cannot_take_rows_refuses_the_verify_pass_by_name_and_runs_
 @pytest.mark.parametrize("rows,want", [(3, "rows"), (1, "one")])
 def test_the_decode_attention_calls_decode_rows_for_several_rows_and_decode_for_one(rows, want):
     import numpy as np
-    from nbxtensor.tensor import Tensor
     calls = []
 
     class _C(_Cache):
@@ -127,6 +149,6 @@ def test_the_decode_attention_calls_decode_rows_for_several_rows_and_decode_for_
 
     kv = TritonAttentionInterceptor(_C(), num_heads=2)
     kv._is_prefill, kv._rows = False, rows
-    x = Tensor.from_numpy(np.zeros((1, 2, rows, 4), dtype=np.float16))
+    x = _Host(np.zeros((1, 2, rows, 4), dtype=np.float16))
     assert kv.intercept(x, x, x, layer_idx=0) == "out"
     assert calls == [want]
