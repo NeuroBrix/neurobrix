@@ -75,9 +75,10 @@ def test_native_paged_kv_quant_modes_and_refusals():
     c_none = PagedKVCache(1, 4, 64, 64, 128, DType.float16, 16, False, kv_quant="none")
     c_int8 = PagedKVCache(1, 4, 64, 64, 128, DType.float16, 16, False, kv_quant="int8")
     c_int4 = PagedKVCache(1, 4, 64, 64, 128, DType.float16, 16, False, kv_quant="int4_asymmetric")
-    assert (c_none.kv_quant, c_int8.kv_quant, c_int4.kv_quant) == ("none", "int8", "int4_asymmetric")
+    c_fp8 = PagedKVCache(1, 4, 64, 64, 128, DType.float16, 16, False, kv_quant="fp8")
+    assert (c_none.kv_quant, c_int8.kv_quant, c_int4.kv_quant, c_fp8.kv_quant) == ("none", "int8", "int4_asymmetric", "fp8")
 
-    for bad in ("int2", "2-bit", "fp8"):
+    for bad in ("int2", "2-bit"):
         with pytest.raises(ValueError, match="ZERO FALLBACK"):
             PagedKVCache(1, 4, 64, 64, 128, DType.float16, 16, False, kv_quant=bad)
 
