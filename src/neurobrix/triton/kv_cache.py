@@ -48,8 +48,7 @@ class TritonAttentionInterceptor:
         """Whether the cache takes a decode step of `n` new positions (`PagedKVCache.decode_rows`): one sequence, the
         fp cache, nothing spilled, `n` within what it declares."""
         c = self.cache
-        return (1 < n <= getattr(c, "max_decode_rows", 1) and getattr(c, "batch", 0) == 1 and not c.spilled
-                and c.kv_quant == "none")
+        return 1 < n <= c.max_decode_rows and c.batch == 1 and not c.spilled and c.kv_quant == "none"
 
     def begin_rows(self, n: int) -> None:
         """The next run is a decode step of `n` new positions (a speculative verify pass): it appends and attends at
@@ -60,8 +59,7 @@ class TritonAttentionInterceptor:
         self._rows = int(n)
 
     def end_rows(self) -> None:
-        self._rows = 1
-        self._position_offset = self.get_cache_len()
+        self._rows = 1                  # the position offset is the session's `set_decode_mode` after the run
 
     def begin_chunk(self, start: int, real: int, whole_pages: bool) -> None:
         """The next prefill run is one chunk: positions start .. start+rows-1 of which `real` are the request's, the
@@ -385,7 +383,8 @@ class TritonAttentionInterceptor:
             return None
         if any(getattr(f, "__func__", None) in position_funcs for f in registered_funcs) and not self._device_len():
             return None       # positions only on the host: a recorded step would bake one
-        return self.cache.replay_key(int(os.environ.get("NBX_KV_BUCKET", "256")), self._rows)
+        bucket = int(os.environ.get("NBX_KV_BUCKET", "256"))
+        return self.cache.replay_key(bucket, self._rows) if self._rows > 1 else self.cache.replay_key(bucket)
 
     def skip_positions(self, n: int) -> None:
         """A census shadow skips `n` positions of the decode at once (triton/census.py::pace):
