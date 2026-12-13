@@ -204,6 +204,12 @@ def _first_logits_sink(path):
     return (lambda logits: _dump_first_logits(logits, path)) if path else None
 
 
+def _start_speculation(ctx, session, strategy, generator, prompt_ids, hidden, batch_size, dump_path) -> bool:
+    """`--speculative ngram`: run the verify loop when it was asked for (True), handing it the first-logits dump."""
+    return _ngram.run_if_asked(ctx, session, strategy, generator, TritonTextStrategy, prompt_ids, hidden, batch_size,
+                               _first_logits_sink(dump_path))
+
+
 class TritonAutoregressiveHandler:
     """Zero-torch autoregressive generation handler.
 
@@ -311,7 +317,7 @@ class TritonAutoregressiveHandler:
                         "output_tokens": []}
 
             _dump_path = os.environ.get("NBX_DUMP_LOGITS")
-            _speculating = _ngram.run_if_asked(self.ctx, session, strategy, generator, TritonTextStrategy, prompt_ids, hidden, batch_size, _first_logits_sink(_dump_path))
+            _speculating = _start_speculation(self.ctx, session, strategy, generator, prompt_ids, hidden, batch_size, _dump_path)
             for step_idx in (() if _speculating else generator):
                 logits = strategy.get_logits(hidden, step_idx)
                 if _dump_path and step_idx == 0:

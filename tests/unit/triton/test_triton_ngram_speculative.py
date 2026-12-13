@@ -240,3 +240,42 @@ def test_a_cache_bounded_to_its_card_pages_is_refused_by_name():
     sess.cache.host_spill = object()
     with pytest.raises(RuntimeError, match="ZERO FALLBACK.*bounded to its card pages"):
         ngram.can_speculate(SimpleNamespace(speculative="ngram"), sess, _Strategy(), _Generator(4), 1, _Strategy)
+
+
+class _Row(_T):
+    """First-token logits as a flat row (what the dump reads): a one-hot over 16 ids at the token the model picks."""
+    _shape = (16,)
+    ndim = 1
+    def to(self, _dtype):
+        return self
+    def numpy(self):
+        out = np.zeros(16, dtype=np.float32)
+        out[int(self.rows[0])] = 1.0
+        return out
+
+
+class _RowStrategy(_Strategy):
+    def get_logits(self, hidden, step_idx):
+        return _Row([hidden.rows[-1]])
+
+
+@pytest.mark.parametrize("asked", [True, False])
+def test_the_handlers_speculative_start_writes_the_first_token_dump_when_asked(asked, tmp_path, monkeypatch):
+    """The handler's call site, with NBX_DUMP_LOGITS set: a speculative run writes the file with the first token's
+    argmax (before, it wrote none and a parity read met a stale one); with no dump asked it writes none."""
+    import json
+    from neurobrix.triton.flow import autoregressive as flow
+    monkeypatch.setattr(flow, "TritonTextStrategy", _RowStrategy)
+    prompt = [5, 6, 7, 8, 9, 5, 6]
+    path = tmp_path / "first_logits.json"
+    path.write_text("stale")
+    s, g = _Session(prompt), _Generator(8)
+    ctx = SimpleNamespace(speculative="ngram")
+    started = flow._start_speculation(ctx, s, _RowStrategy(), g, prompt, _T([_next_id(prompt)]), 1,
+                                      str(path) if asked else None)
+    assert started is True and g.tokens == _plain(prompt, 8)
+    if asked:
+        rec = json.loads(path.read_text())
+        assert rec["engine"] == "triton" and rec["argmax"] == _next_id(prompt) and len(rec["logits"]) == 16
+    else:
+        assert path.read_text() == "stale"
