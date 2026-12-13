@@ -26,6 +26,7 @@ class TritonAttentionInterceptor:
     _chunk_start = 0
     _chunk_real = None
     _whole_pages = False
+    _rows = 1               # new positions the decode step under way brings (`begin_rows`)
 
     def __init__(self, cache, num_heads: int = 0):
         self.cache = cache
@@ -42,6 +43,25 @@ class TritonAttentionInterceptor:
         self._chunk_real = None
         self._whole_pages = False
         self._chunk_masks = {}
+
+    def rows_supported(self, n: int) -> bool:
+        """Whether the cache takes a decode step of `n` new positions (`PagedKVCache.decode_rows`): one sequence, the
+        fp cache, nothing spilled, `n` within what it declares."""
+        c = self.cache
+        return (1 < n <= getattr(c, "max_decode_rows", 1) and getattr(c, "batch", 0) == 1 and not c.spilled
+                and c.kv_quant == "none")
+
+    def begin_rows(self, n: int) -> None:
+        """The next run is a decode step of `n` new positions (a speculative verify pass): it appends and attends at
+        the device length like a one-token step, `n` rows at once - the same kernels, the same replay."""
+        if not self.rows_supported(n):
+            raise RuntimeError(f"ZERO FALLBACK: a decode step of {n} rows needs the fp, unspilled, one-sequence paged cache")
+        self.set_decode_mode()
+        self._rows = int(n)
+
+    def end_rows(self) -> None:
+        self._rows = 1
+        self._position_offset = self.get_cache_len()
 
     def begin_chunk(self, start: int, real: int, whole_pages: bool) -> None:
         """The next prefill run is one chunk: positions start .. start+rows-1 of which `real` are the request's, the
@@ -180,7 +200,8 @@ class TritonAttentionInterceptor:
                 f"apply ({tuple(attn_mask.shape)}); the paged cache reads each sequence's own length")
         import math
         s = float(scale) if scale is not None else 1.0 / math.sqrt(int(q.shape[-1]))
-        return self.cache.decode(layer_idx, q, k, v, s, q_round=self.cache.dtype)
+        step = self.cache.decode_rows if self._rows > 1 else self.cache.decode
+        return step(layer_idx, q, k, v, s, q_round=self.cache.dtype)
 
     def intercept_efficient(self, q, k, v, attn_bias=None, compute_log_sumexp=False,
                             dropout_p=0.0, is_causal=False, scale=None,
@@ -364,7 +385,7 @@ class TritonAttentionInterceptor:
             return None
         if any(getattr(f, "__func__", None) in position_funcs for f in registered_funcs) and not self._device_len():
             return None       # positions only on the host: a recorded step would bake one
-        return self.cache.replay_key(int(os.environ.get("NBX_KV_BUCKET", "256")))
+        return self.cache.replay_key(int(os.environ.get("NBX_KV_BUCKET", "256")), self._rows)
 
     def skip_positions(self, n: int) -> None:
         """A census shadow skips `n` positions of the decode at once (triton/census.py::pace):

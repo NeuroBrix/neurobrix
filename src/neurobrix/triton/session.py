@@ -352,9 +352,9 @@ class TritonLMSession:
         return hidden
 
     def decode_multi_step(self, token_ids: List[int]) -> Tensor:
-        """Evaluate `n` tokens in ONE forward pass at the cache's end (a speculative verify): the run is a prefill chunk
-        of exactly `n` real rows over the cached keys gathered as whole pages, so row i attends to the cache and rows
-        0..i. Returns the `[1, n, hidden]` states; the cache then holds `n` more positions - the caller truncates what
+        """Evaluate `n` tokens in ONE forward pass at the cache's end (a speculative verify): a decode step of `n` rows
+        (`PagedKVCache.decode_rows`) where the cache takes it, else a prefill chunk of exactly `n` real rows over the
+        cached keys gathered as whole pages; row i attends to the cache and rows 0..i. Returns the `[1, n, hidden]` states; the cache then holds `n` more positions - the caller truncates what
         it does not keep (`cache.truncate`)."""
         if self.kv_wrapper is None or self.recurrent_state is not None:
             raise RuntimeError("ZERO FALLBACK: a multi-token verify step needs the paged KV cache of a non-recurrent model")
@@ -373,7 +373,14 @@ class TritonLMSession:
         else:
             run_inputs = {"input_ids": input_ids}
         self._add_visual_stubs(run_inputs)
-        outputs = self._run_prefill_chunk(run_inputs, start, n)
+        if self.kv_wrapper.rows_supported(n):
+            self.kv_wrapper.begin_rows(n)           # a decode step of n rows: replayable, no page re-reserved per pass
+            try:
+                outputs = self.executor.run(run_inputs, skip_kills=False)
+            finally:
+                self.kv_wrapper.end_rows()
+        else:
+            outputs = self._run_prefill_chunk(run_inputs, start, n)
         self.kv_wrapper.set_decode_mode()
         hidden = None
         if hasattr(self.executor, "get_hidden_states"):
