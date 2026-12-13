@@ -120,6 +120,24 @@ class TritonLMSession:
         ids - core/state/kv_session.py) and only the rest is prefilled. `chunk`: the plan's prefill chunk
         (KVCachePlan.prefill_chunk). Either one (or `self.chunked_prefill_tokens` > 0 when prompt exceeds
         `eff_chunk`) takes the chunked path (`_prefill_chunks`), even when `start == 0`."""
+        eff_chunk, chunked = self._prefill_plan(input_ids, start, chunk, ids)
+        if chunked:
+            return self._prefill_chunks(ids, batch_size, int(start), eff_chunk)
+        return self._prefill_one_pass(input_ids, batch_size)
+
+    def prefill_steps(self, input_ids: Tensor, batch_size: int, start: int = 0, chunk: Optional[int] = None,
+                      ids: Optional[List[int]] = None):
+        """`prefill` as a generator that yields after each chunk (`prefill_chunk_steps`) and returns the hidden states;
+        the one-pass prefill is one unit that yields nothing (core/runtime/steps.drain runs it whole)."""
+        eff_chunk, chunked = self._prefill_plan(input_ids, start, chunk, ids)
+        if chunked:
+            return (yield from self.prefill_chunk_steps(ids, batch_size, int(start), eff_chunk))
+        return self._prefill_one_pass(input_ids, batch_size)
+
+    def _prefill_plan(self, input_ids: Tensor, start: int, chunk: Optional[int], ids: Optional[List[int]]):
+        """(chunk, chunked): the prefill's chunk once the request's own size is resolved, and whether it takes the
+        chunked path (`start` > 0, a `chunk`, a one-pass prompt past a served card's pages, or a prompt over the
+        requested chunk)."""
         cache = getattr(self.kv_wrapper, "cache", None)
         req_chunk = int(getattr(self, "chunked_prefill_tokens", 0) or 0)
         eff_chunk = self._resolve_prefill_chunk(cache, chunk, req_chunk)
@@ -133,10 +151,13 @@ class TritonLMSession:
                 "[ChunkedPrefill] active: chunk_tokens=%d prompt_len=%d start=%d",
                 eff_chunk, int(input_ids.shape[1]), int(start),
             )
-        if start or chunk or past_the_card or chunk_needed:
-            if ids is None:
-                raise ValueError("ZERO FALLBACK: chunked/offset prefill requires explicit token ids")
-            return self._prefill_chunks(ids, batch_size, int(start), eff_chunk)
+        chunked = bool(start or chunk or past_the_card or chunk_needed)
+        if chunked and ids is None:
+            raise ValueError("ZERO FALLBACK: chunked/offset prefill requires explicit token ids")
+        return eff_chunk, chunked
+
+    def _prefill_one_pass(self, input_ids: Tensor, batch_size: int) -> Tensor:
+        """The whole prompt in one run: reset the sequence, run it, switch to decode mode, return its hidden states."""
         if self.kv_wrapper is not None:
             self.kv_wrapper.reset()
         if self.recurrent_state is not None:

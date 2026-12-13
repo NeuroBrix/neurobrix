@@ -109,9 +109,13 @@ def test_the_prefill_rows_are_freed_after_the_first_decode_step():
         alive.append(ref() is not None)
         return Rows()
     c.decode_step = decode_step
-    session = SimpleNamespace(prefill=lambda *a, **k: held.pop(), decode_step=decode_step, kv_wrapper=None)
+    def prefill_steps(*a, **k):
+        return held.pop()
+        yield    # a generator that returns the rows without yielding, as a one-pass prefill does
+    session = SimpleNamespace(prefill_steps=prefill_steps, decode_step=decode_step, kv_wrapper=None)
     h._can_speculate_ngram = lambda *a: False
-    h._run_decode_loop(session, c, c, None, 1, 0, None, None, None)
+    from neurobrix.core.runtime.steps import drain
+    drain(h._request_steps(session, c, c, None, 1, 0, None, None, None))
     assert alive == [True, False, False, False]          # in the first step the generator still holds them
 
 

@@ -93,11 +93,12 @@ def test_autoregressive_ngram_loop_byte_identical_and_truncates_on_mismatch(capl
     h.ctx = SimpleNamespace(speculative="ngram")
     gen = _FakeGen()
     with caplog.at_level(logging.INFO):
-        h._run_ngram_speculative_loop(
+        units = list(h._ngram_speculative_steps(
             _FakeSession(cache), _FakeStrategy(), gen,
             torch.tensor([[1, 2, 3, 4]], dtype=torch.long),
             torch.zeros((1, 4, 4), dtype=torch.float32),
-        )
+        ))
+    assert len(units) >= 2          # a yield per draft-and-verify iteration, so a scheduler can run something between
     assert gen._state.generated_tokens == oracle
     assert cache.truncated_to
     assert "[Speculative] ngram:" in caplog.text
