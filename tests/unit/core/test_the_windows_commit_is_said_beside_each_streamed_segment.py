@@ -4,9 +4,10 @@
 What this test does if the code is wrong:
 1. `commit_line` says nothing on Windows, or says something elsewhere (the guard removed): red;
 2. the phrase loses the machine figure, its limit or the process's private bytes: red;
-3. a reading that fails gives a phrase instead of nothing: red;
+3. a reading that fails on Windows is silent instead of saying the call and the error (or kernel32 is missing and nothing is said): red;
 4. either engine's `layer_streaming` stops adding it to the `segment N computed` line: red;
-5. a Windows struct has the wrong size (the OS refuses the call or reads garbage): red.
+5. the process-wide kernel32 prototypes are rewritten instead of a private handle taken: red;
+6. a Windows struct has the wrong size (the OS refuses the call or reads garbage): red.
 No Windows, no device: the OS reading is a stand-in. Run: python -m pytest tests/unit/core/test_the_windows_commit_is_said_beside_each_streamed_segment.py"""
 import ctypes
 import inspect
@@ -30,8 +31,21 @@ def test_other_platforms_say_nothing_and_never_read(platform):
     assert H.commit_line(read=boom, platform=platform) == ""
 
 
-def test_a_reading_that_failed_says_nothing():
-    assert H.commit_line(read=lambda: None, platform="win32") == ""
+def test_a_reading_that_failed_on_windows_says_which_call_and_the_error():
+    def failed():
+        raise H.CommitUnreadable("K32GetPerformanceInfo failed, error 5")
+    assert H.commit_line(read=failed, platform="win32") == (
+        "host commit unreadable (K32GetPerformanceInfo failed, error 5)")
+
+
+def test_kernel32_missing_on_a_windows_platform_is_said_too(monkeypatch):
+    monkeypatch.setattr(H, "_private_kernel32", lambda: (_ for _ in ()).throw(AttributeError("no WinDLL")))
+    assert "host commit unreadable (kernel32 unavailable" in H.commit_line(platform="win32")
+
+
+def test_the_shared_kernel32_prototypes_are_never_touched():
+    assert "windll" not in inspect.getsource(H._private_kernel32)
+    assert "use_last_error=True" in inspect.getsource(H._private_kernel32)
 
 
 def test_the_windows_structures_have_the_sizes_the_os_expects():
