@@ -19,6 +19,7 @@ def test_the_sampler_receives_fp32_logits(dt):
         pytest.skip("the generator class is not named TritonGenerator")
     gen._sampler = lambda logits, **kw: (seen.append(logits._dtype), logits.select(1, 0))[1]
     gen._prompt_ids, gen._state = [1], type("S", (), {"generated_tokens": [], "device_idx": 0})()
+    gen.temperature, gen.repetition_penalty, gen._seen = 0.7, 1.0, None   # a sampling step: greedy reads the half width
     logits = Tensor.from_numpy(np.arange(8, dtype=np.float32).reshape(1, 8)).to("cuda").to(dt)
     try:
         gen.step(logits, 0)
