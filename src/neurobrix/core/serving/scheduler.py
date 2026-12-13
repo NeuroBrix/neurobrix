@@ -14,13 +14,17 @@ two of them. What the scheduler decides, and nothing else:
             the next tick: a long chunk is never starved by a stream of short ones;
   failure   a request whose unit raises fails alone, its generators closed; the others go on.
 
-Contexts a unit needs (inference mode, a recurrent-state reset) live INSIDE the phase's generator, so they stay entered
-across the yields and are left when it ends, fails or is cancelled (`close()` runs its `finally`); this module enters
-none. The budget is the caller's: it is a constructor argument with no default."""
+Contexts a unit needs come in two kinds. State of the REQUEST (a recurrent-state reset on error) lives inside the phase's
+generator: it stays entered across the yields and is left when the generator ends, fails or is cancelled (`close()` runs
+its `finally`). State of the THREAD (Torch's inference mode) must not be held across a yield: two requests' generators
+interleave on one thread, their exits no longer nest, and one request would run on without the mode the other left. It is
+the phase's `around`, entered by the scheduler around each unit and left before the next request's unit. The scheduler
+enters nothing else. The budget is the caller's: it is a constructor argument with no default."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Generator, List, Optional, Sequence
+from typing import Any, Callable, ContextManager, Dict, Generator, List, Optional, Sequence
 
 WAITING, RUNNING, DONE, FAILED, CANCELLED = "waiting", "running", "done", "failed", "cancelled"
 _ENDED = (DONE, FAILED, CANCELLED)
@@ -40,12 +44,14 @@ def per_step(tokens: int) -> Callable[[Any, Any], int]:
 class Phase:
     """One stretch of a request. `start(carry)` returns its generator, `carry` being what the previous phase returned
     (None for the first); `estimate` is the tokens a unit is expected to cost, `measure(previous, now)` the tokens it
-    cost, from its two last yields."""
+    cost, from its two last yields; `around()`, when given, returns the context manager (the thread's inference mode) the
+    scheduler enters around each unit of this phase."""
     name: str
     start: Callable[[Any], Generator]
     estimate: int
     measure: Callable[[Any, Any], int]
     priority: int = 0
+    around: Optional[Callable[[], ContextManager]] = None
 
 
 @dataclass(frozen=True)
@@ -95,7 +101,8 @@ class Job:
             if self._gen is None:
                 self._gen, self._last = self.phase.start(self._carry), None
             try:
-                now = next(self._gen)
+                with (self.phase.around or nullcontext)():
+                    now = next(self._gen)
             except StopIteration as done:
                 self._carry, self._gen = done.value, None
                 self._index += 1

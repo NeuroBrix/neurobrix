@@ -19,7 +19,7 @@ from nbxtensor.memory import parse_device_idx, transfer_tensor
 from neurobrix.core.runtime.steps import drain
 from neurobrix.triton.generator import TritonGenerator
 from neurobrix.triton.session import TritonLMSession
-from neurobrix.core.state.kv_session import session_turn   # a serving session's turn (pure Python)
+from neurobrix.core.state.kv_session import session_turn_steps   # a serving session's turn (pure Python)
 
 # The rule and its history live in core.runtime_values.
 from neurobrix.core.runtime_values import max_tokens_of
@@ -157,7 +157,7 @@ def retire_replay_plans(uid: int, generation: int) -> None:
                                        and c[3] == uid and c[4] == generation)
 
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 
 @contextmanager
@@ -205,9 +205,9 @@ def _first_logits_sink(path):
     return (lambda logits: _dump_first_logits(logits, path)) if path else None
 
 
-def _start_speculation(ctx, session, strategy, generator, prompt_ids, hidden, batch_size, dump_path) -> bool:
-    """`--speculative ngram`: run the verify loop when it was asked for (True), handing it the first-logits dump."""
-    return _ngram.run_if_asked(ctx, session, strategy, generator, TritonTextStrategy, prompt_ids, hidden, batch_size,
+def _start_speculation(ctx, session, strategy, generator, prompt_ids, hidden, batch_size, dump_path):
+    """`--speculative ngram`: the verify loop's steps when it was asked for, handing it the first-logits dump; else None."""
+    return _ngram.steps_if_asked(ctx, session, strategy, generator, TritonTextStrategy, prompt_ids, hidden, batch_size,
                                _first_logits_sink(dump_path))
 
 
@@ -231,11 +231,19 @@ class TritonAutoregressiveHandler:
         self._output_extractor = output_extractor
         self._active_session = None
 
-    @session_turn
-    def execute(self, kv_session) -> Dict[str, Any]:
-        """Execute autoregressive generation - zero torch hot path. A serving session's request (`ctx.kv_session`,
-        core/state/kv_session.py) that fails leaves the session holding nothing: the cache's contents are no longer
-        known to be its."""
+    def execute(self) -> Dict[str, Any]:
+        """Execute autoregressive generation - zero torch hot path: `execute_steps` run to its end."""
+        return drain(self.execute_steps())
+
+    def unit_context(self):
+        """The thread state each unit of `execute_steps` must run in (core/serving `Phase.around`): none on this branch."""
+        return nullcontext()
+
+    @session_turn_steps
+    def execute_steps(self, kv_session):
+        """`execute` as a generator, one yield per prefill chunk and per token step; it returns the flow's outputs. A
+        serving session's request (`ctx.kv_session`, core/state/kv_session.py) that fails, or is closed early, leaves
+        the session holding nothing: the cache's contents are no longer known to be its."""
         gen_info = self.ctx.pkg.topology.get("flow", {}).get("generation", {})
         if not gen_info:
             raise RuntimeError("autoregressive_generation requires flow.generation info.")
@@ -298,7 +306,7 @@ class TritonAutoregressiveHandler:
         with _reset_triton_recurrent_on_error(session):
             start = reusable_prefix(kv_session.match(prompt_ids) if kv_session is not None else 0, session.recurrent_state)
             # the host ids always: a prompt past a served card's pages takes the chunked path too (TritonLMSession.prefill)
-            hidden = session.prefill(input_ids, batch_size, start=start, chunk=chunk, ids=prompt_ids)
+            hidden = yield from session.prefill_steps(input_ids, batch_size, start=start, chunk=chunk, ids=prompt_ids)
             _phase_mark("flow.prefill.done", _dev_sync, _mem_note)
 
             # Teacher-forced scoring mode (quant-ppl-scoring, tier row
@@ -319,8 +327,13 @@ class TritonAutoregressiveHandler:
             # Decode loop (core/runtime/steps: the token-by-token generator, run whole by a request that owns the device)
             steps = self._decode_steps(session, strategy, generator, hidden, batch_size, prompt_ids)
             del hidden                 # the prefill's rows are the generator's alone: its first decode step frees them
-            drain(steps)
+            yield from steps
 
+        return self._finalize_execute(gen_info, session, strategy, generator, input_ids, prompt_ids, kv_session, start)
+
+    def _finalize_execute(self, gen_info, session, strategy, generator, input_ids, prompt_ids, kv_session, start):
+        """The request's end: free the language model's memory for a post-loop component, hand the tokens to the strategy,
+        run the codec stage, release what a non-persistent run holds, and record the turn in the serving session."""
         # Free LM + KV cache VRAM before the VQ decoder runs.  Janus's
         # language_model alone is ~13 GB bf16; adding the 249-op conv
         # decoder on top OOMs a 32 GB V100 unless the LM's arena is
@@ -363,8 +376,10 @@ class TritonAutoregressiveHandler:
         """The token-by-token decode of a prefilled request, as a generator that yields after each token's step (the
         step index) and ends when the generator is done (core/runtime/steps.drain runs it whole)."""
         _dump_path = os.environ.get("NBX_DUMP_LOGITS")
-        if _start_speculation(self.ctx, session, strategy, generator, prompt_ids, hidden, batch_size, _dump_path):
-            return                       # `--speculative ngram`: the verify loop ran the generator whole
+        speculation = _start_speculation(self.ctx, session, strategy, generator, prompt_ids, hidden, batch_size, _dump_path)
+        if speculation is not None:
+            yield from speculation       # `--speculative ngram`: the verify loop is the decode, a yield per iteration
+            return
         for step_idx in generator:
             logits = strategy.get_logits(hidden, step_idx)
             if _dump_path and step_idx == 0:

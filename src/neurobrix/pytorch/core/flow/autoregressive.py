@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 from neurobrix.core.flow.base import FlowHandler, FlowContext, register_flow
 from neurobrix.pytorch.core.flow.table_gather import gather_rows
 from neurobrix.core.memory.manager import release_flow_memory
-from neurobrix.core.state.kv_session import session_turn   # a serving session's turn (pure Python)
+from neurobrix.core.state.kv_session import session_turn_steps   # a serving session's turn (pure Python)
 from neurobrix.core.flow.decoder_cache import session_dag   # both branches read the session's DAG alike
 from neurobrix.pytorch.core.runtime.card_handoff import to_card
 from neurobrix.core.runtime.graph.recurrent_state import reusable_prefix
@@ -285,20 +285,38 @@ class GraphLMSession:
         # no window to pad to: a rest that fits runs as it is (`_prefill_chunks`, or the one-pass prefill from 0)
         return eff_chunk if cut or (chunk is not None and int(chunk) > 0) else chunk
 
+    def _prefill_plan(self, input_ids: torch.Tensor, start: int, chunk: Optional[int]) -> Tuple[Optional[int], bool]:
+        """(chunk, chunked): the prefill's chunk once the request's own size is resolved, and whether it takes the chunked
+        path. `start` > 0 (the cache already holds the request's first positions), a `chunk`, or a one-pass prompt past a
+        served card's pages (its host spill beyond them, cut to them) take it; otherwise the one-pass prefill runs."""
+        cache = getattr(self.kv_wrapper, "cache", None)
+        chunk = self._resolve_prefill_chunk(cache, input_ids, start, chunk)
+        past_the_card = getattr(cache, "host_spill", None) is not None and \
+            0 < int(cache.card_pages or 0) * cache.page_tokens < int(input_ids.shape[1])
+        return chunk, bool(start or chunk or past_the_card)
+
     def prefill(self, input_ids: torch.Tensor, batch_size: int, start: int = 0,
                 chunk: Optional[int] = None) -> torch.Tensor:
         """Reset cache → run prefill → switch to decode mode → return hidden_states.
 
         `start` > 0: the cache already holds the request's first `start` positions (a serving session's, matched by
         ids - core/state/kv_session.py) and only the rest is prefilled. `chunk`: the plan's prefill chunk
-        (KVCachePlan.prefill_chunk). Either one takes the chunked path; neither keeps the one-pass prefill below."""
-        cache = getattr(self.kv_wrapper, "cache", None)
-        # a one-pass prompt past a served card's pages (its host spill beyond them) takes the chunked path, cut to them
-        chunk = self._resolve_prefill_chunk(cache, input_ids, start, chunk)
-        past_the_card = getattr(cache, "host_spill", None) is not None and \
-            0 < int(cache.card_pages or 0) * cache.page_tokens < int(input_ids.shape[1])
-        if start or chunk or past_the_card:
+        (KVCachePlan.prefill_chunk). Either one takes the chunked path; neither keeps the one-pass prefill."""
+        chunk, chunked = self._prefill_plan(input_ids, start, chunk)
+        if chunked:
             return self._prefill_chunks([int(t) for t in input_ids[0].tolist()], batch_size, int(start), chunk)
+        return self._prefill_one_pass(input_ids, batch_size)
+
+    def prefill_steps(self, input_ids: torch.Tensor, batch_size: int, start: int = 0, chunk: Optional[int] = None):
+        """`prefill` as a generator that yields after each chunk (`prefill_chunk_steps`) and returns the hidden states;
+        the one-pass prefill is one unit that yields nothing (core/runtime/steps.drain runs it whole)."""
+        chunk, chunked = self._prefill_plan(input_ids, start, chunk)
+        if chunked:
+            return (yield from self.prefill_chunk_steps([int(t) for t in input_ids[0].tolist()], batch_size, int(start), chunk))
+        return self._prefill_one_pass(input_ids, batch_size)
+
+    def _prefill_one_pass(self, input_ids: torch.Tensor, batch_size: int) -> torch.Tensor:
+        """The whole prompt in one run: reset the sequence, run it, switch to decode mode, return its hidden states."""
         self._reset_sequence_state()
 
         # Find correct device from executor weights (FGP may have distributed weights)
@@ -834,8 +852,10 @@ class AutoregressiveHandler(FlowHandler):
             session.kv_wrapper.cache.truncate(kv_before + 1 + acc)
         return emitted_ids, acc, is_done, last_tok
 
-    def _run_ngram_speculative_loop(self, session, strategy, generator, input_ids: torch.Tensor,
-                                    hidden: torch.Tensor) -> None:
+    def _ngram_speculative_steps(self, session, strategy, generator, input_ids: torch.Tensor,
+                                 hidden: torch.Tensor):
+        """The n-gram speculative decode as a generator that yields after each draft-and-verify iteration (or plain
+        step), so a scheduler can interleave it; core/runtime/steps.drain runs it whole."""
         from neurobrix.core.state.ngram_speculative import lookup_ngram_draft
         max_new = int(getattr(generator, "max_tokens", 0) or 0)
         if max_new <= 0:
@@ -856,6 +876,7 @@ class AutoregressiveHandler(FlowHandler):
                 next_token, is_done = generator.step(logits, step_idx)
                 context_tokens.append(int(next_token.item()))
                 step_idx += 1
+                yield step_idx
                 continue
             emitted, acc, is_done, next_token = self._speculate_verify_step(
                 session, strategy, generator, next_token, draft, step_idx, device,
@@ -864,24 +885,25 @@ class AutoregressiveHandler(FlowHandler):
             accepted_total += acc
             context_tokens.extend(emitted)
             step_idx += len(emitted)
+            yield step_idx
         log.info(
             f"[Speculative] ngram: drafted={drafted} accepted={accepted_total} forward_passes_saved={accepted_total}"
         )
 
-    def _run_decode_loop(self, session, strategy, generator, input_ids: torch.Tensor,
-                         batch_size: int, start: int, chunk, dev_sync, mem_note) -> None:
-        """Run prefill and the token-by-token autoregressive decode loop (owning prefill hidden lifetime)."""
+    def _request_steps(self, session, strategy, generator, input_ids: torch.Tensor,
+                       batch_size: int, start: int, chunk, dev_sync, mem_note):
+        """The request's prefill and token-by-token decode as one generator, a yield per chunk and per token step (owning
+        the prefill hidden's lifetime); a speculating request (ngram) yields once per draft-and-verify iteration."""
         from neurobrix.core.runtime.phase_trace import mark as _phase_mark
         # ── PREFILL ────────────────────────────────────
-        hidden = session.prefill(input_ids, batch_size, start=start, chunk=chunk)
+        hidden = yield from session.prefill_steps(input_ids, batch_size, start=start, chunk=chunk)
         _phase_mark("flow.prefill.done", dev_sync, mem_note)
         if self._can_speculate_ngram(session, strategy, generator, batch_size):
-            self._run_ngram_speculative_loop(session, strategy, generator, input_ids, hidden)
+            yield from self._ngram_speculative_steps(session, strategy, generator, input_ids, hidden)
             return
-        from neurobrix.core.runtime.steps import drain
         steps = self.decode_steps(session, strategy, generator, hidden, batch_size)
         del hidden                     # the prefill's rows are the generator's alone: its first decode step frees them
-        drain(steps)
+        yield from steps
 
     def decode_steps(self, session, strategy, generator, hidden: torch.Tensor, batch_size: int):
         """The token-by-token decode of a prefilled request, as a generator that yields after each token's step (the
@@ -949,10 +971,22 @@ class AutoregressiveHandler(FlowHandler):
         self._unload_non_lm_weights(gen_info)
         return self._resolved_with_the_prefilled_ids(input_ids)
 
-    @session_turn
-    def execute(self, kv_session) -> Dict[str, Any]:
-        """Execute autoregressive_generation flow - universal for all models. A serving session's request
-        (`ctx.kv_session`, core/state/kv_session.py) that fails leaves the session holding nothing."""
+    def execute(self) -> Dict[str, Any]:
+        """Execute autoregressive_generation flow - universal for all models: `execute_steps` run to its end, in the
+        inference mode a request that owns the device runs in (a scheduler enters it around each unit instead)."""
+        from neurobrix.core.runtime.steps import drain
+        with torch.inference_mode():
+            return drain(self.execute_steps())
+
+    def unit_context(self):
+        """The thread state each unit of `execute_steps` must run in (core/serving `Phase.around`): Torch's inference mode."""
+        return torch.inference_mode()
+
+    @session_turn_steps
+    def execute_steps(self, kv_session):
+        """`execute` as a generator, one yield per prefill chunk and per token step; it returns the flow's outputs. A serving
+        session's request (`ctx.kv_session`, core/state/kv_session.py) that fails, or is closed early, leaves the session
+        holding nothing."""
         # ── SETUP ──────────────────────────────────────────
         gen_info = self.ctx.pkg.topology.get("flow", {}).get("generation", {})
         if not gen_info:
@@ -996,8 +1030,8 @@ class AutoregressiveHandler(FlowHandler):
         if kv_session is not None and self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
             self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)   # a parked continuation restored
         start = reusable_prefix(kv_session.match(prompt_ids) if kv_session is not None else 0, session.recurrent_state)
-        with reset_recurrent_on_error(session), torch.inference_mode():
-            self._run_decode_loop(session, strategy, generator, input_ids, batch_size, start, chunk, _dev_sync, _mem_note)
+        with reset_recurrent_on_error(session):
+            yield from self._request_steps(session, strategy, generator, input_ids, batch_size, start, chunk, _dev_sync, _mem_note)
         _dev_sync()
         # ── OUTPUT + CLEANUP ───────────────────────────────
         return self._finalize_execute(gen_info, session, strategy, generator, input_ids, prompt_ids, kv_session, start)

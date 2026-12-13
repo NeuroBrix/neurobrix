@@ -1,6 +1,6 @@
 """N-gram speculative decoding on the Triton branch (lossless, greedy, one sequence).
 
-Twin of `AutoregressiveHandler._run_ngram_speculative_loop` (pytorch/core/flow/autoregressive.py); the draft lookup is
+Twin of `AutoregressiveHandler._ngram_speculative_steps` (pytorch/core/flow/autoregressive.py); the draft lookup is
 the shared torch-free `core/state/ngram_speculative.lookup_ngram_draft`. One responsibility: given a prefilled session,
 emit the same tokens the one-token decode loop emits, verifying up to `MAX_DRAFT` drafted tokens per forward pass.
 
@@ -93,17 +93,17 @@ def _verify(session, strategy, generator, next_token, draft: List[int], step_idx
     return emitted, accepted, is_done, last
 
 
-def run_if_asked(ctx, session, strategy, generator, text_strategy_type, prompt_ids: List[int], hidden, batch_size: int,
-                 on_first_logits=None) -> bool:
-    """The request's decode when `--speculative ngram` was asked (True: tokens are generated, the one-token loop is skipped)."""
+def steps_if_asked(ctx, session, strategy, generator, text_strategy_type, prompt_ids: List[int], hidden, batch_size: int,
+                   on_first_logits=None):
+    """The request's decode as `steps` when `--speculative ngram` was asked (the one-token loop is then skipped), else None."""
     if not can_speculate(ctx, session, strategy, generator, batch_size, text_strategy_type):
-        return False
-    run(session, strategy, generator, prompt_ids, hidden, batch_size, on_first_logits)
-    return True
+        return None
+    return steps(session, strategy, generator, prompt_ids, hidden, batch_size, on_first_logits)
 
 
-def run(session, strategy, generator, prompt_ids: List[int], hidden, batch_size: int = 1, on_first_logits=None) -> None:
-    """The decode loop of one request: the one-token step when nothing is drafted, a verify pass when a draft exists."""
+def steps(session, strategy, generator, prompt_ids: List[int], hidden, batch_size: int = 1, on_first_logits=None):
+    """The decode loop of one request, a generator that yields after each iteration (core/runtime/steps.drain runs it
+    whole): the one-token step when nothing is drafted, a verify pass when a draft exists."""
     max_new = int(decode_bound(int(getattr(generator, "max_tokens", 0) or 0)))      # the budget the one-token loop runs
     if max_new <= 0:
         return
@@ -124,10 +124,12 @@ def run(session, strategy, generator, prompt_ids: List[int], hidden, batch_size:
             next_token, is_done = generator.step(strategy.get_logits(h, step_idx), step_idx)
             context.append(_token_id(next_token))
             step_idx += 1
+            yield step_idx
             continue
         emitted, accepted, is_done, next_token = _verify(session, strategy, generator, next_token, draft, step_idx)
         drafted += len(draft)
         accepted_total += accepted
         context.extend(emitted)
         step_idx += len(emitted)
+        yield step_idx
     _log.info("[Speculative] ngram: drafted=%d accepted=%d forward_passes_saved=%d", drafted, accepted_total, accepted_total)

@@ -1,6 +1,6 @@
 """Regression tests for PR #286:
-1. AutoregressiveHandler.execute keeps @session_turn (0-arg call + kv_session.forget on failure).
-2. AutoregressiveHandler._run_decode_loop drops prefill hidden tensor before decode ends (weakref).
+1. AutoregressiveHandler.execute (drain of execute_steps, which keeps @session_turn_steps) is a 0-arg call and calls kv_session.forget on failure.
+2. AutoregressiveHandler._request_steps drops prefill hidden tensor before decode ends (weakref).
 3. AudioLLMEngine._run_audio_ar_loop drops swapped embed_weight before loop ends (weakref).
 4. DualAREngine._setup_dual_ar breaks on the first matching `inp` tensor for n_rows.
 5. AudioLLMEngine.execute selects the last `autoregressive` stage.
@@ -50,7 +50,7 @@ def _make_ar_handler(monkeypatch, kv_sess=None):
     return handler
 
 
-def test_autoregressive_execute_runs_through_session_turn(monkeypatch):
+def test_autoregressive_execute_runs_through_session_turn_steps(monkeypatch):
     class _FakeKVSession:
         def __init__(self):
             self.forgotten = False
@@ -88,19 +88,20 @@ def test_autoregressive_execute_runs_through_session_turn(monkeypatch):
     )
     handler._create_session = lambda _g: fake_session
     handler._create_strategy = lambda _g, _s: fake_strat
-    handler._run_decode_loop = lambda *_a: None
+    handler._request_steps = lambda *_a: iter(())
 
-    # Must be callable with 0 args because @session_turn injects kv_session from self.ctx.
+    # Must be callable with 0 args because @session_turn_steps (on execute_steps) injects kv_session from self.ctx.
     out = handler.execute()
     assert "global.input_ids" in out
     assert kv_sess.recorded is True
     assert kv_sess.forgotten is False
 
-    # And on decode failure, @session_turn on execute() must call kv_session.forget().
+    # And on decode failure, @session_turn_steps on execute_steps() must call kv_session.forget().
     def _boom(*_a):
         raise RuntimeError("boom")
+        yield    # a generator, as `_request_steps` is
 
-    handler._run_decode_loop = _boom
+    handler._request_steps = _boom
     with pytest.raises(RuntimeError, match="boom"):
         handler.execute()
     assert kv_sess.forgotten is True
@@ -125,11 +126,12 @@ def test_autoregressive_prefill_hidden_is_collected_before_decode_loop_ends(monk
         obj = _BoxedTensor(torch.zeros((1, 4, 4)))
         prefill_ref = weakref.ref(obj)
         return obj
+        yield    # a generator that returns the rows without yielding, as a one-pass prefill does
 
     fake_session = SimpleNamespace(
         recurrent_state=None,
         kv_wrapper=None,
-        prefill=_prefill,
+        prefill_steps=_prefill,
         decode_step=lambda *_a, **_k: _BoxedTensor(torch.ones((1, 1, 4))),
         cleanup=lambda **_k: None,
     )
