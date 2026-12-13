@@ -161,11 +161,52 @@ def test_the_brick_imports_no_torch():
     assert chr(0x2014) not in src
 
 
-def test_the_triton_flow_context_carries_the_speculative_mode():
-    """A mode the executor holds but the flow context never receives is ignored in silence."""
+def _drive_execute(speculative, flow_type):
+    """Run the executor's `execute` up to the flow handler on a stand-in, returning the FlowContext the handler got."""
+    from unittest.mock import MagicMock
     import neurobrix.triton.core.runtime.executor as ex
-    src = open(ex.__file__, encoding="utf-8").read()
-    assert src.count('speculative=str(self.speculative or "none")') == 1
+    seen = {}
+    me = MagicMock()
+    me.mode, me.speculative, me._binned_request = "triton", speculative, None
+    me._detect_flow_type.return_value = flow_type
+    me._create_flow_handler.side_effect = lambda ft, ctx: (seen.update(ctx=ctx), MagicMock())[1]
+    ex.RuntimeExecutor.execute(me, {})
+    return seen["ctx"]
+
+
+@pytest.mark.parametrize("mode", ["ngram", "none"])
+def test_the_triton_flow_context_carries_the_speculative_mode(mode):
+    """A mode the executor holds but the flow context never receives is ignored in silence."""
+    assert _drive_execute(mode, "autoregressive_generation").speculative == mode
+
+
+def test_a_speculative_mode_on_a_flow_that_does_not_read_it_is_refused_by_name():
+    with pytest.raises(RuntimeError, match="needs an autoregressive flow.*forward_pass"):
+        _drive_execute("ngram", "forward_pass")
+    assert _drive_execute("none", "forward_pass").speculative == "none"
+
+
+def test_the_decode_bound_harness_bounds_the_speculative_budget(monkeypatch):
+    prompt = [5, 6, 7, 8, 9, 5, 6]
+    monkeypatch.setenv("NBX_DECODE_BOUND", "2")
+    s, g = _Session(prompt), _Generator(24)
+    ngram.run(s, _Strategy(), g, prompt, _T([_next_id(prompt)]))
+    assert g.tokens == _plain(prompt, 2)
+    assert len(g.tokens) == 2
+
+
+def test_the_first_logits_reach_the_dump_callback_once():
+    prompt = [5, 6, 7, 8, 9, 5, 6]
+    got = []
+    s, g = _Session(prompt), _Generator(8)
+    ngram.run(s, _Strategy(), g, prompt, _T([_next_id(prompt)]), 1, got.append)
+    assert len(got) == 1 and int(got[0].rows[0]) == _next_id(prompt)
+
+
+def test_the_dump_callback_exists_only_when_a_dump_is_asked(tmp_path):
+    from neurobrix.triton.flow.autoregressive import _first_logits_sink
+    assert _first_logits_sink(None) is None and _first_logits_sink("") is None
+    assert callable(_first_logits_sink(str(tmp_path / "d.json")))
 
 
 @pytest.mark.parametrize("eos", sorted(set(ORACLE)))

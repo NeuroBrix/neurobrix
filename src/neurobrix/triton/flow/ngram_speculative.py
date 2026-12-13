@@ -22,11 +22,19 @@ from typing import List, Tuple
 
 import numpy as np
 
+from neurobrix.core.runtime.decode_bound import decode_bound   # NBX_DECODE_BOUND harness, as the one-token loop
 from neurobrix.core.state.ngram_speculative import lookup_ngram_draft
 
 _log = logging.getLogger(__name__)
 
 MAX_DRAFT = 4   # tokens drafted per verify pass: the PyTorch branch's value, so both branches draft alike
+
+
+def refuse_unsupported_flow(speculative: str, flow_type: str) -> None:
+    """A speculative mode is read by the autoregressive flow alone: any other flow would finish without it, in silence."""
+    if str(speculative or "none") != "none" and flow_type != "autoregressive_generation":
+        raise RuntimeError(f"ZERO FALLBACK: --speculative {speculative} needs an autoregressive flow; this "
+                           f"container's flow is '{flow_type}'")
 
 
 def can_speculate(ctx, session, strategy, generator, batch_size: int, text_strategy_type) -> bool:
@@ -75,21 +83,24 @@ def _verify(session, strategy, generator, next_token, draft: List[int], step_idx
     return emitted, accepted, is_done, last
 
 
-def run_if_asked(ctx, session, strategy, generator, text_strategy_type, prompt_ids: List[int], hidden, batch_size: int) -> bool:
+def run_if_asked(ctx, session, strategy, generator, text_strategy_type, prompt_ids: List[int], hidden, batch_size: int,
+                 on_first_logits=None) -> bool:
     """The request's decode when `--speculative ngram` was asked (True: tokens are generated, the one-token loop is skipped)."""
     if not can_speculate(ctx, session, strategy, generator, batch_size, text_strategy_type):
         return False
-    run(session, strategy, generator, prompt_ids, hidden, batch_size)
+    run(session, strategy, generator, prompt_ids, hidden, batch_size, on_first_logits)
     return True
 
 
-def run(session, strategy, generator, prompt_ids: List[int], hidden, batch_size: int = 1) -> None:
+def run(session, strategy, generator, prompt_ids: List[int], hidden, batch_size: int = 1, on_first_logits=None) -> None:
     """The decode loop of one request: the one-token step when nothing is drafted, a verify pass when a draft exists."""
-    max_new = int(getattr(generator, "max_tokens", 0) or 0)
+    max_new = int(decode_bound(int(getattr(generator, "max_tokens", 0) or 0)))      # the budget the one-token loop runs
     if max_new <= 0:
         return
     generator.reset()
     logits = strategy.get_logits(hidden, 0)
+    if on_first_logits is not None:
+        on_first_logits(logits)
     next_token, is_done = generator.step(logits, 0)
     context = [int(t) for t in prompt_ids] + [_token_id(next_token)]
     step_idx, drafted, accepted_total = 1, 0, 0

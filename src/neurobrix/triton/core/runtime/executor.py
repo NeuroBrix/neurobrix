@@ -405,6 +405,8 @@ class RuntimeExecutor:
         if kv_session is not None and flow_type != "autoregressive_generation":
             raise RuntimeError(f"ZERO FALLBACK: a serving session's turn needs an autoregressive flow; this "
                                f"container's flow is '{flow_type}'")
+        from neurobrix.triton.flow.ngram_speculative import refuse_unsupported_flow
+        refuse_unsupported_flow(self.speculative, flow_type)
         if self._binned_request is not None and flow_type != "iterative_process":
             raise RuntimeError(
                 f"ZERO FALLBACK: flow.resolution_binning is active but the '{flow_type}' flow does not "

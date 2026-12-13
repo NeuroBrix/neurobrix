@@ -170,6 +170,40 @@ def _reset_triton_recurrent_on_error(session):
         raise
 
 
+def _dump_first_logits(logits, path: str) -> None:
+    """`NBX_DUMP_LOGITS`: the first token's logits (top 10, argmax, the whole row) as one JSON record - the identity proof
+    of a prefill class compares them bit for bit. Both decode loops (one-token and speculative) write it."""
+    import json as _json_dl
+    # logits shape may be (B, V) or (B, S, V); flatten to (V,)
+    arr = logits
+    if hasattr(arr, '_shape'):
+        flat = arr
+        while flat.ndim > 1:
+            flat = flat[0]
+        vals = flat.to(DType.float32).numpy().reshape(-1).tolist()
+    else:
+        # Triton logits are always Tensor (the branch above). A
+        # non-NBX tensor here would mean a wiring bug, not a torch
+        # path - skip the diagnostic rather than import torch (R33).
+        vals = []
+    # top-10
+    idx_sorted = sorted(range(len(vals)), key=lambda i: -vals[i])[:10]
+    top10 = [(i, vals[i]) for i in idx_sorted]
+    with open(path, 'w', encoding="utf-8") as _f:
+        # the whole first-token logits too: the identity proof of a prefill class (a row count
+        # keyed by its bucket vs exactly) compares them bit for bit (2026-10-19)
+        _json_dl.dump({"engine": "triton", "vocab_size": len(vals),
+                       "top10": top10,
+                       "argmax": idx_sorted[0],
+                       "logits": vals}, _f)
+    _log.debug(f"[NBX_DUMP_LOGITS] triton dumped top10 to {path}")
+
+
+def _first_logits_sink(path):
+    """The callback that writes the first logits to `path` (`NBX_DUMP_LOGITS`), or None when no dump is asked."""
+    return (lambda logits: _dump_first_logits(logits, path)) if path else None
+
+
 class TritonAutoregressiveHandler:
     """Zero-torch autoregressive generation handler.
 
@@ -277,34 +311,11 @@ class TritonAutoregressiveHandler:
                         "output_tokens": []}
 
             _dump_path = os.environ.get("NBX_DUMP_LOGITS")
-            _speculating = _ngram.run_if_asked(self.ctx, session, strategy, generator, TritonTextStrategy, prompt_ids, hidden, batch_size)   # --speculative ngram
+            _speculating = _ngram.run_if_asked(self.ctx, session, strategy, generator, TritonTextStrategy, prompt_ids, hidden, batch_size, _first_logits_sink(_dump_path))
             for step_idx in (() if _speculating else generator):
                 logits = strategy.get_logits(hidden, step_idx)
                 if _dump_path and step_idx == 0:
-                    import json as _json_dl
-                    # logits shape may be (B, V) or (B, S, V); flatten to (V,)
-                    arr = logits
-                    if hasattr(arr, '_shape'):
-                        flat = arr
-                        while flat.ndim > 1:
-                            flat = flat[0]
-                        vals = flat.to(DType.float32).numpy().reshape(-1).tolist()
-                    else:
-                        # Triton logits are always Tensor (the branch above). A
-                        # non-NBX tensor here would mean a wiring bug, not a torch
-                        # path - skip the diagnostic rather than import torch (R33).
-                        vals = []
-                    # top-10
-                    idx_sorted = sorted(range(len(vals)), key=lambda i: -vals[i])[:10]
-                    top10 = [(i, vals[i]) for i in idx_sorted]
-                    with open(_dump_path, 'w', encoding="utf-8") as _f:
-                        # the whole first-token logits too: the identity proof of a prefill class (a row count
-                        # keyed by its bucket vs exactly) compares them bit for bit (2026-10-19)
-                        _json_dl.dump({"engine": "triton", "vocab_size": len(vals),
-                                       "top10": top10,
-                                       "argmax": idx_sorted[0],
-                                       "logits": vals}, _f)
-                    _log.debug(f"[NBX_DUMP_LOGITS] triton dumped top10 to {_dump_path}")
+                    _dump_first_logits(logits, _dump_path)
                 # `flow.first_token` is stamped inside the step, at the per-token
                 # emit site every decoding flow shares (decode_progress.emit).
                 next_token, is_done = generator.step(logits, step_idx)
