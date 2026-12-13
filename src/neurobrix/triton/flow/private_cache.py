@@ -64,7 +64,7 @@ def refuse_beyond_price(kv_plan, cache: Any, prompt_len: int) -> None:
     (`cache.capacity_for`: the prompt and its decode budget, bounded by the window) must be within the positions the plan
     priced, which is what `admit` checked the card for. A longer reservation is refused by name here, never an allocation
     that runs out of memory or eats the growth the live caches were counted for."""
-    priced = int(getattr(kv_plan, "max_cache_len", 0) or 0)
+    priced = int(kv_plan.max_cache_len)
     reserved = int(cache.capacity_for(int(prompt_len)))
     if reserved > priced:
         raise RuntimeError(

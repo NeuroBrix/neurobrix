@@ -298,9 +298,7 @@ class TritonAutoregressiveHandler:
 
         prompt_ids = [int(t) for t in self._read_ids_to_list(input_ids)]
         generator.set_prompt_ids(prompt_ids)
-        if self._private_kv is not None:          # a cache of its own: its reservation must be what admission priced
-            from neurobrix.triton.flow import private_cache
-            private_cache.refuse_beyond_price(getattr(self.ctx.plan, "kv_cache_plan", None), self._private_kv, len(prompt_ids))
+        self._refuse_oversized_reservation(len(prompt_ids))
 
         # Prefill: a serving session's cache already holds the positions its ids match (core/state/kv_session.py);
         # only the rest is prefilled, in the plan's chunks when it plans one (KVCachePlan.prefill_chunk)
@@ -753,6 +751,12 @@ class TritonAutoregressiveHandler:
             return None
         kv_cache = self._get_or_create_kv_cache(executor, lm_config, kv_quant_mode, kv_session)
         return self._register_kv_interceptors(executor, kv_cache, num_heads, uses_abs_pos, sdpa_types)
+
+    def _refuse_oversized_reservation(self, prompt_len: int) -> None:
+        """A request that owns a cache beside another reserves what admission priced, or is refused before its prefill."""
+        if self._private_kv is not None:
+            from neurobrix.triton.flow import private_cache
+            private_cache.refuse_beyond_price(self.ctx.plan.kv_cache_plan, self._private_kv, prompt_len)
 
     def _get_or_create_kv_cache(self, executor, lm_config, kv_quant_mode, kv_session):
         """Initialize or reuse executor-scoped PagedKVCache for this request."""

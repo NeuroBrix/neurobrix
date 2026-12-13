@@ -111,6 +111,7 @@ def _second_open_is_refused(monkeypatch):
     ex = _Executor()
     h = _handler(ex)
     assert _kv(h, "dec", max_tokens=64) is not None            # the first open builds the cache and registers the hooks
+
     def units():
         yield 1
         yield 2

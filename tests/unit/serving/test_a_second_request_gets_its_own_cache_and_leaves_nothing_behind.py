@@ -69,7 +69,7 @@ def _handler(scope):
     h = object.__new__(ar.TritonAutoregressiveHandler)
     memory = SimpleNamespace(activation_bytes=300_000, kv_bytes=100_000, overhead_bytes=50_000)     # headroom 250_000
     h.ctx = SimpleNamespace(scope=scope, executors={"lm": EXECUTOR},
-                            plan=SimpleNamespace(kv_cache_plan=SimpleNamespace(memory_bytes=1 << 20),
+                            plan=SimpleNamespace(kv_cache_plan=SimpleNamespace(memory_bytes=1 << 20, max_cache_len=128),
                                                  component_memory={"lm": memory}),
                             variable_resolver=SimpleNamespace(resolved={}), pkg=SimpleNamespace(defaults={}), kv_tier=None)
     return h
@@ -206,6 +206,54 @@ def test_the_flow_counts_the_language_models_headroom_when_it_admits_a_second_re
     with pytest.raises(RuntimeError, match="ZERO FALLBACK.*MB of activations"):
         _second_request_asks(monkeypatch, 2 * (1 << 20))
     assert _second_request_asks(monkeypatch, 2 * (1 << 20) + 250_000) == 2
+
+
+def test_the_flow_refuses_a_long_prompt_on_a_private_cache_before_its_prefill(monkeypatch):
+    """The flow's own path: the private cache is built beside a live request, then the prompt's length is checked against
+    the plan's price. The plan prices 64 positions; the stand-in cache reserves the prompt plus a decode budget of 16.
+    Injection M10b: `self._private_kv = kv_cache` removed (the check never finds a private cache)."""
+    made = _patch_cache(monkeypatch)
+    _free(monkeypatch, 64 << 20)
+    EXECUTOR.__dict__.pop("_kv_cache_memo", None)
+    EXECUTOR.__dict__.pop("_private_kv_caches", None)
+    shared, first, run = _live_pair()
+    lm = {"max_position_embeddings": 128}
+    _handler(None)._get_or_create_kv_cache(EXECUTOR, lm, "none", None)
+    second = shared.scope("second")
+    ending = second.run(_units())
+    next(ending)
+    try:
+        h = _handler(second)
+        h.ctx.plan.kv_cache_plan.max_cache_len = 64
+        h._private_kv = None
+        h._refuse_oversized_reservation(10_000)                      # no private cache: nothing to check
+        h._get_or_create_kv_cache(EXECUTOR, lm, "none", None)
+        made[-1].capacity_for = lambda prompt_end: max(64, prompt_end + 16)
+        h._refuse_oversized_reservation(48)                          # 64 positions: the price
+        with pytest.raises(RuntimeError, match=r"ZERO FALLBACK.*reserves 116 KV positions.*plan priced 64"):
+            h._refuse_oversized_reservation(100)
+    finally:
+        ending.close()
+        run.close()
+
+
+@pytest.mark.parametrize("path", ["src/neurobrix/triton/flow/autoregressive.py"])
+def test_the_flow_checks_the_reservation_once_the_prompt_is_known_and_before_it_prefills(path):
+    """Injection M10: the call skipped. The check is a call in `execute_steps`, after the prompt ids are handed to the
+    generator and before the flow's first yield."""
+    import ast
+    from pathlib import Path
+    tree = ast.parse((Path(__file__).resolve().parents[3] / path).read_text())
+    fn = next(f for c in ast.walk(tree) if isinstance(c, ast.ClassDef) for f in c.body
+              if isinstance(f, ast.FunctionDef) and f.name == "execute_steps")
+    calls = {}
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Call) and getattr(n.func, "attr", "") in ("set_prompt_ids", "_refuse_oversized_reservation"):
+            calls[n.func.attr] = n.lineno
+    assert set(calls) == {"set_prompt_ids", "_refuse_oversized_reservation"}, calls
+    assert calls["set_prompt_ids"] < calls["_refuse_oversized_reservation"]
+    first_yield = min((n.lineno for n in ast.walk(fn) if isinstance(n, (ast.Yield, ast.YieldFrom))), default=10 ** 9)
+    assert calls["_refuse_oversized_reservation"] < first_yield
 
 
 def test_a_reservation_beyond_what_the_plan_priced_is_refused_by_name_before_the_prefill_allocates():
