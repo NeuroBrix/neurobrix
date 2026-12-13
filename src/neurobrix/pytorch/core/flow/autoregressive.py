@@ -192,8 +192,15 @@ class GraphLMSession:
         return device
 
     def _prefill_chunks(self, ids: List[int], batch_size: int, start: int, chunk: Optional[int]) -> torch.Tensor:
-        """The prefill of positions [start, len(ids)) in chunks (docs/design/prism_kv.md §5bis; R30 mirror of
-        triton/session.TritonLMSession._prefill_chunks): `chunk` rows each, the last completed with copies of its last
+        """`prefill_chunk_steps` run to its end: the whole prefill of positions [start, len(ids)), one chunk after the other."""
+        from neurobrix.core.runtime.steps import drain
+        return drain(self.prefill_chunk_steps(ids, batch_size, start, chunk))
+
+    def prefill_chunk_steps(self, ids: List[int], batch_size: int, start: int, chunk: Optional[int]):
+        """The prefill of positions [start, len(ids)) in chunks, as a generator that yields after each chunk (the rows
+        run so far) and returns the last chunk's real rows (core/runtime/steps.drain runs it whole).
+        See docs/design/prism_kv.md §5bis (R30 mirror of
+        triton/session.TritonLMSession.prefill_chunk_steps): `chunk` rows each, the last completed with copies of its last
         real row whose K/V the next chunk or the decode overwrites - or one chunk of the request's own rows; on a card
         bounded to its pages (a served session's host spill) each chunk is cut to what the card holds.
         Every chunk attends over the cache's keys gathered as whole pages. Returns the last chunk's real rows."""
@@ -241,6 +248,7 @@ class GraphLMSession:
             if real < rows:
                 cache.truncate(s + real)
             s, rows_run = s + real, rows_run + rows
+            yield rows_run
         self.prefilled_rows, self.padded_rows = total - start, rows_run - (total - start)
         self.kv_wrapper.set_decode_mode(actual_seq_len=1)
         hidden_states = self.executor.get_hidden_states(expected_hidden_dim=self.hidden_dim,
@@ -867,6 +875,12 @@ class AutoregressiveHandler(FlowHandler):
         if self._can_speculate_ngram(session, strategy, generator, batch_size):
             self._run_ngram_speculative_loop(session, strategy, generator, input_ids, hidden)
             return
+        from neurobrix.core.runtime.steps import drain
+        drain(self.decode_steps(session, strategy, generator, hidden, batch_size))
+
+    def decode_steps(self, session, strategy, generator, hidden: torch.Tensor, batch_size: int):
+        """The token-by-token decode of a prefilled request, as a generator that yields after each token's step (the
+        step index) and ends when the generator is done (core/runtime/steps.drain runs it whole)."""
         # ── DECODE LOOP ────────────────────────────────
         _debug_decode = os.environ.get("NBX_DEBUG_DECODE", "0") == "1"
         for step_idx in generator:
@@ -904,6 +918,7 @@ class AutoregressiveHandler(FlowHandler):
             token_embed = strategy.embed_token(next_token, step_idx)
             decode_ids, decode_embeds = strategy.prepare_decode_input(next_token, token_embed, batch_size)
             hidden = session.decode_step(decode_ids, inputs_embeds=decode_embeds)
+            yield step_idx
 
     def _finalize_execute(self, gen_info: Dict, session, strategy, generator, input_ids: torch.Tensor,
                           prompt_ids: List[int], kv_session, start: int) -> Dict[str, Any]:
