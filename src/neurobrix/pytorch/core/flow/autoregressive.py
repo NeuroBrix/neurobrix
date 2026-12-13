@@ -265,10 +265,14 @@ class GraphLMSession:
         import logging
         _ar_log = logging.getLogger(__name__)
         _ar_log.info(f"[ChunkedPrefill] configured: requested={cp_tokens} page_tokens={pt} eff_chunk={eff_chunk} prompt_len={int(input_ids.shape[1])} start={start}")
-        if int(input_ids.shape[1]) - int(start) > eff_chunk:
+        cut = int(input_ids.shape[1]) - int(start) > eff_chunk
+        if cut:
             _ar_log.info(f"[ChunkedPrefill] active: chunk_tokens={eff_chunk} prompt_len={int(input_ids.shape[1])} start={start}")
-            return eff_chunk
-        return chunk
+        # the requested size bounds every request, a tail shorter than it or a short first turn too: the plan's chunk
+        # would pad it to the whole window (a 13-row tail ran a 32 768-row forward, 54 s on a V100); the Triton
+        # session's `_resolve_prefill_chunk` returns the same min(plan chunk, requested). With no plan chunk there is
+        # no window to pad to: a rest that fits runs as it is (`_prefill_chunks`, or the one-pass prefill from 0)
+        return eff_chunk if cut or (chunk is not None and int(chunk) > 0) else chunk
 
     def prefill(self, input_ids: torch.Tensor, batch_size: int, start: int = 0,
                 chunk: Optional[int] = None) -> torch.Tensor:
