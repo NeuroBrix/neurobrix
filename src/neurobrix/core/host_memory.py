@@ -189,3 +189,63 @@ def memory_state() -> MemoryState:
     if sys.platform == "win32":
         return _windows_state()
     return MemoryState(source=f"no reader for platform {sys.platform!r}")
+
+
+class _PerformanceInformation(ctypes.Structure):
+    _fields_ = [
+        ("cb", ctypes.c_uint32),
+        ("CommitTotal", ctypes.c_size_t), ("CommitLimit", ctypes.c_size_t), ("CommitPeak", ctypes.c_size_t),
+        ("PhysicalTotal", ctypes.c_size_t), ("PhysicalAvailable", ctypes.c_size_t), ("SystemCache", ctypes.c_size_t),
+        ("KernelTotal", ctypes.c_size_t), ("KernelPaged", ctypes.c_size_t), ("KernelNonpaged", ctypes.c_size_t),
+        ("PageSize", ctypes.c_size_t),
+        ("HandleCount", ctypes.c_uint32), ("ProcessCount", ctypes.c_uint32), ("ThreadCount", ctypes.c_uint32),
+    ]
+
+
+class _ProcessMemoryCountersEx(ctypes.Structure):
+    _fields_ = [
+        ("cb", ctypes.c_uint32), ("PageFaultCount", ctypes.c_uint32),
+        ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+        ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t),
+        ("PrivateUsage", ctypes.c_size_t),
+    ]
+
+
+def _windows_commit() -> Optional[Dict[str, int]]:
+    """{commit_mb, commit_limit_mb, process_private_mb} read from the OS on Windows (`GetPerformanceInfo`: the
+    machine's commit charge and its limit, RAM plus page files; `GetProcessMemoryInfo`: the bytes THIS process has
+    committed, `PrivateUsage`), or None when a reading fails."""
+    kernel32 = getattr(getattr(ctypes, "windll", None), "kernel32", None)
+    if kernel32 is None:
+        return None
+    perf = _PerformanceInformation()
+    perf.cb = ctypes.sizeof(perf)
+    proc = _ProcessMemoryCountersEx()
+    proc.cb = ctypes.sizeof(proc)
+    from ctypes import wintypes
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.K32GetPerformanceInfo.argtypes = [wintypes.LPVOID, wintypes.DWORD]
+    kernel32.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD]
+    if not kernel32.K32GetPerformanceInfo(ctypes.byref(perf), perf.cb):
+        return None
+    if not kernel32.K32GetProcessMemoryInfo(kernel32.GetCurrentProcess(), ctypes.byref(proc), proc.cb):
+        return None
+    page = int(perf.PageSize)
+    return {"commit_mb": int(perf.CommitTotal) * page // _MB, "commit_limit_mb": int(perf.CommitLimit) * page // _MB,
+            "process_private_mb": int(proc.PrivateUsage) // _MB}
+
+
+def commit_line(read=None, platform: Optional[str] = None) -> str:
+    """The Windows commit figures as one log phrase, '' on any other platform or when they cannot be read. Windows
+    refuses an allocation (os error 1455) when the machine's commit charge reaches its limit, whatever RAM is free:
+    said beside the device figures of every streamed segment, the commit charge and this process's private bytes show
+    what a held tier really commits against what the plan priced. `read`/`platform`: the readers' seams."""
+    if (platform or sys.platform) != "win32":
+        return ""
+    figures = (read or _windows_commit)()
+    if not figures:
+        return ""
+    return (f"host commit {figures['commit_mb']} of {figures['commit_limit_mb']} MB, "
+            f"this process private {figures['process_private_mb']} MB")
