@@ -205,9 +205,9 @@ def _first_logits_sink(path):
     return (lambda logits: _dump_first_logits(logits, path)) if path else None
 
 
-def _start_speculation(ctx, session, strategy, generator, prompt_ids, hidden, batch_size, dump_path) -> bool:
-    """`--speculative ngram`: run the verify loop when it was asked for (True), handing it the first-logits dump."""
-    return _ngram.run_if_asked(ctx, session, strategy, generator, TritonTextStrategy, prompt_ids, hidden, batch_size,
+def _start_speculation(ctx, session, strategy, generator, prompt_ids, hidden, batch_size, dump_path):
+    """`--speculative ngram`: the verify loop's steps when it was asked for, handing it the first-logits dump; else None."""
+    return _ngram.steps_if_asked(ctx, session, strategy, generator, TritonTextStrategy, prompt_ids, hidden, batch_size,
                                _first_logits_sink(dump_path))
 
 
@@ -329,6 +329,11 @@ class TritonAutoregressiveHandler:
             del hidden                 # the prefill's rows are the generator's alone: its first decode step frees them
             yield from steps
 
+        return self._finalize_execute(gen_info, session, strategy, generator, input_ids, prompt_ids, kv_session, start)
+
+    def _finalize_execute(self, gen_info, session, strategy, generator, input_ids, prompt_ids, kv_session, start):
+        """The request's end: free the language model's memory for a post-loop component, hand the tokens to the strategy,
+        run the codec stage, release what a non-persistent run holds, and record the turn in the serving session."""
         # Free LM + KV cache VRAM before the VQ decoder runs.  Janus's
         # language_model alone is ~13 GB bf16; adding the 249-op conv
         # decoder on top OOMs a 32 GB V100 unless the LM's arena is
@@ -371,8 +376,10 @@ class TritonAutoregressiveHandler:
         """The token-by-token decode of a prefilled request, as a generator that yields after each token's step (the
         step index) and ends when the generator is done (core/runtime/steps.drain runs it whole)."""
         _dump_path = os.environ.get("NBX_DUMP_LOGITS")
-        if _start_speculation(self.ctx, session, strategy, generator, prompt_ids, hidden, batch_size, _dump_path):
-            return                       # `--speculative ngram`: the verify loop ran the generator whole
+        speculation = _start_speculation(self.ctx, session, strategy, generator, prompt_ids, hidden, batch_size, _dump_path)
+        if speculation is not None:
+            yield from speculation       # `--speculative ngram`: the verify loop is the decode, a yield per iteration
+            return
         for step_idx in generator:
             logits = strategy.get_logits(hidden, step_idx)
             if _dump_path and step_idx == 0:

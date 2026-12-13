@@ -9,6 +9,11 @@ import pytest
 
 from neurobrix.core.state.price import validate_speculative_option
 from neurobrix.triton.flow import ngram_speculative as ngram
+from neurobrix.core.runtime.steps import drain
+
+
+def _run(*a):
+    return drain(ngram.steps(*a))
 
 
 def test_validate_speculative_option_triton_gate():
@@ -123,7 +128,7 @@ def test_verify_loop_emits_exactly_the_one_token_loop(max_tokens, eos):
     prompt = [5, 6, 7, 8, 9, 5, 6]
     want = _plain(prompt, max_tokens, eos)
     s, g = _Session(prompt), _Generator(max_tokens, eos)
-    ngram.run(s, _Strategy(), g, prompt, _T([_next_id(prompt)]))
+    _run(s, _Strategy(), g, prompt, _T([_next_id(prompt)]))
     assert g.tokens == want
     assert len(g.tokens) <= max_tokens
 
@@ -131,7 +136,7 @@ def test_verify_loop_emits_exactly_the_one_token_loop(max_tokens, eos):
 def test_rejected_draft_rows_are_truncated_and_passes_are_saved():
     prompt = [5, 6, 7, 8, 9, 5, 6]
     s, g = _Session(prompt), _Generator(24)
-    ngram.run(s, _Strategy(), g, prompt, _T([_next_id(prompt)]))
+    _run(s, _Strategy(), g, prompt, _T([_next_id(prompt)]))
     assert s.verify_passes > 0
     assert s.cache.truncations, "the oracle breaks the repetition: a draft must have been cut"
     assert s.cache.n == len(prompt) + len(g.tokens) - 1      # the one-token loop leaves the last emitted token uncached
@@ -196,7 +201,7 @@ def test_the_decode_bound_harness_bounds_the_speculative_budget(monkeypatch):
     prompt = [5, 6, 7, 8, 9, 5, 6]
     monkeypatch.setenv("NBX_DECODE_BOUND", "2")
     s, g = _Session(prompt), _Generator(24)
-    ngram.run(s, _Strategy(), g, prompt, _T([_next_id(prompt)]))
+    _run(s, _Strategy(), g, prompt, _T([_next_id(prompt)]))
     assert g.tokens == _plain(prompt, 2)
     assert len(g.tokens) == 2
 
@@ -205,7 +210,7 @@ def test_the_first_logits_reach_the_dump_callback_once():
     prompt = [5, 6, 7, 8, 9, 5, 6]
     got = []
     s, g = _Session(prompt), _Generator(8)
-    ngram.run(s, _Strategy(), g, prompt, _T([_next_id(prompt)]), 1, got.append)
+    _run(s, _Strategy(), g, prompt, _T([_next_id(prompt)]), 1, got.append)
     assert len(got) == 1 and int(got[0].rows[0]) == _next_id(prompt)
 
 
@@ -221,7 +226,7 @@ def test_a_stop_token_inside_a_draft_ends_the_stream_exactly_where_the_one_token
     """The stop id is, over the cases, a drafted and accepted row, the bonus row, or a rejected one: nothing follows it."""
     want = _plain(prompt, 40, eos)
     s, g = _Session(prompt), _Generator(40, eos)
-    ngram.run(s, _Strategy(), g, prompt, _T([_next_id(prompt)]))
+    _run(s, _Strategy(), g, prompt, _T([_next_id(prompt)]))
     assert g.tokens == want
     assert eos not in g.tokens[:-1] and (g.tokens[-1] == eos or len(g.tokens) == 40)
     stream = prompt + g.tokens
@@ -235,7 +240,7 @@ def test_a_stop_token_that_is_an_accepted_draft_row_stays_in_the_cache():
     for eos in sorted(set(ORACLE)):
         for prompt in ([5, 6, 7, 8, 9, 5, 6], [9, 5, 6, 7, 8, 9, 5, 6, 7], [3, 4, 5, 6, 7, 8, 9, 5, 6]):
             s, g = _Session(prompt), _Generator(40, eos)
-            ngram.run(s, _Strategy(), g, prompt, _T([_next_id(prompt)]))
+            _run(s, _Strategy(), g, prompt, _T([_next_id(prompt)]))
             if g.tokens[-1] == eos and s.cache.n == len(prompt) + len(g.tokens):
                 kept.append((eos, prompt))
     assert kept, "no case puts the stop token inside an accepted draft"
@@ -290,7 +295,9 @@ def test_the_handlers_speculative_start_writes_the_first_token_dump_when_asked(a
     ctx = SimpleNamespace(speculative="ngram")
     started = flow._start_speculation(ctx, s, _RowStrategy(), g, prompt, _T([_next_id(prompt)]), 1,
                                       str(path) if asked else None)
-    assert started is True and g.tokens == _plain(prompt, 8)
+    assert started is not None
+    drain(started)
+    assert g.tokens == _plain(prompt, 8)
     if asked:
         rec = json.loads(path.read_text())
         assert rec["engine"] == "triton" and rec["argmax"] == _next_id(prompt) and len(rec["logits"]) == 16
@@ -309,8 +316,9 @@ def test_nbx_dump_logits_reaches_the_speculative_start_through_decode_steps(tmp_
     prompt = [5, 6, 7, 8, 9, 5, 6]
     s, g = _Session(prompt), _Generator(8)
     owner = SimpleNamespace(ctx=SimpleNamespace(speculative="ngram"))
-    assert list(flow.TritonAutoregressiveHandler._decode_steps(owner, s, _RowStrategy(), g, _T([_next_id(prompt)]), 1,
-                                                               prompt)) == []
+    units = list(flow.TritonAutoregressiveHandler._decode_steps(owner, s, _RowStrategy(), g, _T([_next_id(prompt)]), 1,
+                                                                prompt))
+    assert len(units) >= 2        # a unit per draft-and-verify iteration, so a scheduler can run something between them
     rec = json.loads(path.read_text())
     assert rec["engine"] == "triton" and rec["argmax"] == _next_id(prompt) and g.tokens == _plain(prompt, 8)
     monkeypatch.delenv("NBX_DUMP_LOGITS")
