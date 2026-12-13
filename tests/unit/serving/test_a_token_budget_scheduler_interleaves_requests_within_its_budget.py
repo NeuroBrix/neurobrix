@@ -85,17 +85,23 @@ def test_the_cost_is_what_the_unit_yielded_not_the_estimate():
     assert s.jobs["q"].skipped
 
 
-def test_a_chunk_larger_than_the_budget_still_runs_and_a_skipped_one_runs_next_tick():
-    log = []
+def test_a_chunk_larger_than_the_budget_still_runs_when_it_is_the_tick_s_first_unit():
     s = TokenBudgetScheduler(token_budget=2)
-    s.submit("big", [prefill(log, "big", 2, 8)])
-    assert [u.job_id for u in s.tick()] == ["big"]
-    s2 = TokenBudgetScheduler(token_budget=5)
-    s2.submit("chat", [decode(log, "chat", 6)])
-    s2.submit("p", [prefill(log, "p", 1, 5)])
-    ran = [[u.job_id for u in s2.tick()] for _ in range(3)]
-    assert ran[0] == ["chat", "p"] or ran[1] == ["chat", "p"], ran
-    assert ("p", "chunk", 0) in log
+    s.submit("big", [prefill([], "big", 2, 8)])
+    assert [(u.job_id, u.cost) for u in s.tick()] == [("big", 8)]
+
+
+def test_a_skipped_chunk_runs_first_in_its_class_next_tick_and_is_held_to_the_budget_after():
+    log = []
+    s = TokenBudgetScheduler(token_budget=4)
+    s.submit("d", [decode(log, "d", 5)])
+    s.submit("b", [prefill(log, "b", 5, 2)])      # older, small chunks: they fit
+    s.submit("a", [prefill(log, "a", 2, 4)])      # younger, 4-row chunks: skipped while the budget is short
+    ids = [[u.job_id for u in s.tick()] for _ in range(3)]
+    assert ids[0] == ["d", "b"]
+    assert ids[1] == ["d", "a"], ids             # skipped: first of its class, over the budget (then b no longer fits)
+    assert "a" not in ids[2], ids                # its next chunk is held to the budget again (not a standing pass)
+    assert ids[2] == ["d", "b"]
 
 
 def test_a_chunk_skipped_for_budget_is_not_starved_by_a_stream_of_decodes():
