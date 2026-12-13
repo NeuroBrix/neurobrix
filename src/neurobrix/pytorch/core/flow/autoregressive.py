@@ -876,7 +876,9 @@ class AutoregressiveHandler(FlowHandler):
             self._run_ngram_speculative_loop(session, strategy, generator, input_ids, hidden)
             return
         from neurobrix.core.runtime.steps import drain
-        drain(self.decode_steps(session, strategy, generator, hidden, batch_size))
+        steps = self.decode_steps(session, strategy, generator, hidden, batch_size)
+        del hidden                     # the prefill's rows are the generator's alone: its first decode step frees them
+        drain(steps)
 
     def decode_steps(self, session, strategy, generator, hidden: torch.Tensor, batch_size: int):
         """The token-by-token decode of a prefilled request, as a generator that yields after each token's step (the

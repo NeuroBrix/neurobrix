@@ -276,7 +276,9 @@ class TritonAutoregressiveHandler:
 
             # Decode loop (core/runtime/steps: the token-by-token generator, run whole by a request that owns the device)
             from neurobrix.core.runtime.steps import drain
-            drain(self._decode_steps(session, strategy, generator, hidden, batch_size))
+            steps = self._decode_steps(session, strategy, generator, hidden, batch_size)
+            del hidden                 # the prefill's rows are the generator's alone: its first decode step frees them
+            drain(steps)
 
         # Free LM + KV cache VRAM before the VQ decoder runs.  Janus's
         # language_model alone is ~13 GB bf16; adding the 249-op conv

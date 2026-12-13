@@ -83,3 +83,49 @@ def test_drain_returns_what_the_generator_returns_and_runs_it_once():
         return "done"
 
     assert drain(steps()) == "done" and ran == [0, 1, 2]
+
+
+class Rows:
+    """A prefill's rows: weak-referenceable, a slice of it is a new object."""
+    def __getitem__(self, key):
+        return Rows()
+
+
+def test_the_prefill_rows_are_freed_after_the_first_decode_step():
+    """The loop rebound `hidden` in the frame that prefilled; the flow must not keep its own reference while the
+    generator runs, or the last chunk's rows (a view of the whole chunk's output) stay resident through every decode."""
+    import gc
+    import weakref
+    from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
+    h = object.__new__(AutoregressiveHandler)
+    c = Calls(5)
+    held = [Rows()]
+    ref = weakref.ref(held[0])
+    alive = []
+    c.get_logits = lambda hidden, step_idx: "logits"
+
+    def decode_step(ids, inputs_embeds=None):
+        gc.collect()
+        alive.append(ref() is not None)
+        return Rows()
+    c.decode_step = decode_step
+    session = SimpleNamespace(prefill=lambda *a, **k: held.pop(), decode_step=decode_step, kv_wrapper=None)
+    h._can_speculate_ngram = lambda *a: False
+    h._run_decode_loop(session, c, c, None, 1, 0, None, None, None)
+    assert alive == [True, False, False, False]          # in the first step the generator still holds them
+
+
+def test_the_triton_flow_drops_its_prefill_rows_before_it_drains_the_decode():
+    import ast
+    from pathlib import Path
+    import neurobrix
+    tree = ast.parse((Path(neurobrix.__file__).parent / "triton/flow/autoregressive.py").read_text(encoding="utf-8"))
+    execute = next(n for c in ast.walk(tree) if isinstance(c, ast.ClassDef) and c.name == "TritonAutoregressiveHandler"
+                   for n in c.body if isinstance(n, ast.FunctionDef) and n.name == "execute")
+    lines = {}
+    for n in ast.walk(execute):
+        if isinstance(n, ast.Delete) and any(getattr(t, "id", "") == "hidden" for t in n.targets):
+            lines["del"] = n.lineno
+        if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "drain":
+            lines["drain"] = n.lineno
+    assert lines["del"] < lines["drain"]
