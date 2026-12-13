@@ -224,6 +224,7 @@ class GraphLMSession:
         device = self._graph_device()
         self.executor.enable_hidden_states_capture()
         from neurobrix.pytorch.kv_session import chunk_rows
+        from neurobrix.core.state.price import tail_chunk_rows
         rows_planned = int(chunk) if chunk else total - start
         s, rows_run = start, 0
         # a card bounded to its pages (a served session's host spill past them, core/state/kv_tier.attach_spill): every
@@ -231,7 +232,9 @@ class GraphLMSession:
         # part of a page the card's positions already fill - cut there, the older pages spilling as the chunks write
         bound = cache.card_pages * cache.page_tokens if getattr(cache, "host_spill", None) is not None else 0
         while s < total:
-            rows = min(rows_planned, bound - (s - cache.spilled) % cache.page_tokens) if bound else rows_planned
+            # the tail pads to a page multiple, never to the plan's whole chunk (price.tail_chunk_rows)
+            rows_here = tail_chunk_rows(cache.page_tokens, rows_planned, total - s) if chunk else rows_planned
+            rows = min(rows_here, bound - (s - cache.spilled) % cache.page_tokens) if bound else rows_here
             (s, real, ids_, pos), = chunk_rows(ids[:s + rows], s, rows, self.uses_absolute_position)
             chunk_ids = torch.tensor([ids_], dtype=torch.long, device=device)
             position_ids = torch.tensor([pos], dtype=torch.long, device=device)
