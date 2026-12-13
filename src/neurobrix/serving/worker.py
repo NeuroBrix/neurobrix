@@ -33,10 +33,9 @@ from collections import deque
 import logging
 import threading
 from contextlib import AbstractContextManager
-from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, Optional, Tuple
 
-from neurobrix.core.serving.request_scope import MustWait
-from neurobrix.core.serving.scheduler import DONE, Phase, TokenBudgetScheduler, per_step
+from neurobrix.serving.batch import Batch
 
 _log = logging.getLogger(__name__)
 PrefixKey = Tuple[str, ...]
@@ -284,61 +283,6 @@ class InferenceWorker:
         return None
 
     def _run_stepped(self, first: Job) -> None:
-        """`first`, and the stepped jobs that follow it in the queue, run as one batch to its end. With `max_concurrent`
-        1 the batch is the one job (its units one after the other, as a plain call)."""
-        sched = TokenBudgetScheduler(self._token_budget or 1)
-        live: Dict[str, Job] = {}
-        held: List[Job] = []
-        attempts: Dict[int, int] = {}
-
-        def start(job: Job) -> None:
-            work = job.stepped
-            try:
-                with work.around():
-                    began = work.begin()
-            except BaseException as error:        # a begin that raises ends the job with it
-                job.error = error
-                self._ended(job)
-                return
-            if not began:
-                job.result = (None, None)
-                self._ended(job)
-                return
-            attempts[id(job)] = attempts.get(id(job), 0) + 1
-            key = f"{job.name}#{attempts[id(job)]}"
-            sched.submit(key, [Phase("request", lambda carry, w=work: w.steps(), 1, per_step(1), around=work.around)])
-            live[key] = job
-
-        def finish(key: str) -> None:
-            job, sj = live.pop(key), sched.jobs[key]
-            if sj.state != DONE and isinstance(sj.error, MustWait) and live:
-                held.append(job)                  # not beside the others: it starts again when one of them ends
-                return
-            result, error = sj.result, sj.error
-            try:
-                with job.stepped.around():
-                    job.result = job.stepped.end(result, error)
-            except BaseException as e:
-                job.error = e
-            self._ended(job)
-
-        start(first)
-        while live or held:
-            while len(live) < self._max_concurrent:
-                if held and not live:
-                    start(held.pop(0))
-                    continue
-                nxt = self._take_stepped()
-                if nxt is None:
-                    break
-                start(nxt)
-            if not live:
-                continue
-            sched.tick()
-            ended = False
-            for key in [k for k in live if sched.jobs[k].ended]:
-                deferred = len(held)
-                finish(key)
-                ended = ended or len(held) == deferred      # a request that was held did not end
-            if ended and held:                    # one ended: what was held starts again
-                start(held.pop(0))
+        """`first`, and the stepped jobs that follow it in the queue, run as one batch to its end (serving/batch.py).
+        With `max_concurrent` 1 the batch is the one job (its units one after the other, as a plain call)."""
+        Batch(self._max_concurrent, self._token_budget or 1, self._take_stepped, self._ended).run(first)

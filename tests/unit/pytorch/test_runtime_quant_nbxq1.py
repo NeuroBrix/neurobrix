@@ -485,6 +485,7 @@ def test_serving_foreground_command_and_sequential_refusal():
     d = object.__new__(ServingDaemon)
     d._engine = SimpleNamespace(hardware_id=None, mode="compiled", max_context=None)
     d._idle_timeout = 300
+    d._max_concurrent = 1
     d._keep_alive = None
     d._accept_slow = False
     d._ssd_stream_budget_mb = 0

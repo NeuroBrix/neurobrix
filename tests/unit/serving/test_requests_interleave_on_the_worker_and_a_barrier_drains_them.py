@@ -209,3 +209,72 @@ def test_max_concurrent_above_one_needs_its_budget_and_refuses_a_bad_value():
         InferenceWorker("t", max_concurrent=2)
     with pytest.raises(ValueError, match="max_concurrent must be >= 1"):
         InferenceWorker("t", max_concurrent=0)
+
+
+@pytest.mark.parametrize("interrupt", [KeyboardInterrupt, SystemExit, GeneratorExit])
+def test_an_interrupt_in_a_unit_ends_every_live_and_held_request_and_the_worker_goes_on(interrupt):
+    """The scheduler catches Exception only: an interrupt in one unit ended the thread and left both clients waiting.
+    Injection (seen red): no guard around `sched.tick()` - the jobs never end and the next job never runs."""
+    gate = threading.Event()
+    w, j0 = _held_worker(2, gate)
+    results = []
+
+    def boom_work():
+        def steps():
+            yield 0
+            raise interrupt("stop")
+        return SteppedWork(lambda: True, steps, _work([], "x", 1).around, lambda r, e: results.append(("boom", e)))
+    a = w.submit_stepped(boom_work(), "boom")
+    b = w.submit_stepped(_work([], "b", 3, results=results), "b")
+    c = w.submit_stepped(_work([], "c", 1, wait_while={"b"}, results=results), "c")   # held behind b when the interrupt hits
+    gate.set()
+    for j in (j0, a, b, c):
+        assert j.done.wait(10), j.name
+    for j in (a, b):
+        assert isinstance(j.error, interrupt)
+    after = w.submit(lambda: "still serving", "after")
+    assert after.done.wait(10) and after.outcome() == "still serving"      # the thread lived
+    w.stop()
+
+
+def test_every_held_request_starts_again_when_siblings_end():
+    """Two requests held behind one live request both run after it, none is dropped."""
+    gate = threading.Event()
+    w, j0 = _held_worker(3, gate)
+    log = []
+    a = w.submit_stepped(_work(log, "a", 2), "a")
+    b = w.submit_stepped(_work(log, "b", 1, wait_while={"a"}), "b")
+    c = w.submit_stepped(_work(log, "c", 1, wait_while={"a"}), "c")
+    gate.set()
+    _run(w, j0, a, b, c)
+    assert sorted(n for n, _, _ in log) == ["a", "a", "b", "c"]
+
+
+def test_two_live_requests_may_carry_the_same_operation_id():
+    """The scheduler's keys belong to the worker, not to the client's operation id: a client that reuses an id while
+    the first request still runs must not stop the worker. Injection (seen red): the key built from the job's name
+    and an attempt count (the second `a#1` is a duplicate, ValueError, the thread dies)."""
+    gate = threading.Event()
+    w, j0 = _held_worker(2, gate)
+    log = []
+    a = w.submit_stepped(_work(log, "a", 6), "a")
+    a2 = w.submit_stepped(_work(log, "a2", 2), "a")             # the same operation id, live at the same time
+    b = w.submit_stepped(_work(log, "b", 8), "b")
+    gate.set()
+    for j in (j0, a, b, a2):
+        assert j.done.wait(10), j.name
+    assert a2.error is None and b.error is None
+    w.stop()
+
+
+def test_the_scheduler_keeps_no_record_of_a_request_that_ended():
+    """Continuous traffic keeps a batch live for long: an ended request leaves the scheduler at once (memory and the
+    per-tick scan stay bounded). Injection (seen red): `sched.jobs.pop` read as `sched.jobs[...]`."""
+    from neurobrix.serving.batch import Batch
+    from neurobrix.serving.worker import Job
+    queue = [Job(None, f"r{i}", stepped=_work([], f"r{i}", 2 + i)) for i in range(5)]       # staggered: the batch never empties
+    ended = []
+    batch = Batch(2, 2, lambda: queue.pop(0) if queue else None, ended.append)
+    batch.run(queue.pop(0))
+    assert len(ended) == 5 and all(j.error is None for j in ended)
+    assert batch._sched.jobs == {}

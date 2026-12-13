@@ -57,7 +57,6 @@ class FakeEngine:
         return gen
 
     def call(self, name, base, n):
-        out = None
         for _ in self.steps(name, base, n)():
             pass
         return {"text": name}
@@ -160,7 +159,7 @@ def test_a_request_that_is_not_stepped_runs_alone_between_the_stepped_ones(daemo
     oa, ra, ta = _go(d, "generate", Work(lambda: e.call("a", 100, 3), e.steps("a", 100, 3)), lambda *x: None)
     on, rn, tn = _go(d, "chat", Work(lambda: e.call("chat", 300, 2)), lambda *x: None)       # no steps: a barrier
     _wait_queued(d, 2)
-    oc, rc, tc = _go(d, "generate", Work(lambda: e.call("c", 400, 2), e.steps("c", 400, 2)), lambda *x: None)
+    _oc, _rc, tc = _go(d, "generate", Work(lambda: e.call("c", 400, 2), e.steps("c", 400, 2)), lambda *x: None)
     _wait_queued(d, 3)
     gate.set()
     ta.join(10), tn.join(10), tc.join(10)

@@ -844,7 +844,10 @@ class InferenceEngine:
         temperature = params.get("temperature")
         if temperature is None:
             temperature = self._pkg.defaults.get("temperature")
-        return temperature is not None and float(temperature) == 0.0
+        try:
+            return temperature is not None and float(temperature) == 0.0
+        except (TypeError, ValueError):
+            return False                          # not a number: the request runs as one call, which refuses it by name
 
     def complete_turn_steps(self, messages: list, tools: Optional[list] = None, grammar=None,
                             chat_template_kwargs: Optional[Dict[str, Any]] = None, **kwargs):
@@ -868,9 +871,10 @@ class InferenceEngine:
 
         def _no_summary(request, bound):
             raise _NeedsAgentPath()
+        messages, reused = reuse_folds(list(messages), self.__dict__.get("_agent_folds", []))   # read only: this path keeps no state
         try:
             fitted, compaction = fit_conversation(
-                list(messages), lambda m: self._rendered(m, tools, chat_template_kwargs=chat_template_kwargs),
+                messages, lambda m: self._rendered(m, tools, chat_template_kwargs=chat_template_kwargs),
                 ceiling, source, self._max_tokens(decode), _no_summary,
                 lambda: compaction_policy(self._pkg.defaults, self._family))
         except _NeedsAgentPath:
@@ -881,7 +885,7 @@ class InferenceEngine:
         note = bound_note(len(token_ids), ceiling, source, self._max_tokens(decode), max_tokens)
         tokenizer = self._executor.modules["tokenizer"]
         result = yield from self._generate_from_token_ids_steps(token_ids, decode, kv_session=None)
-        return self._turn_reply(result, tools, tokenizer, token_ids, max_tokens, note, 0, compaction)
+        return self._turn_reply(result, tools, tokenizer, token_ids, max_tokens, note, 0, compaction or reused)
 
     def reply_gap(self, chat_mode=None) -> str:
         """The template's gap before a reply (core/runtime/reply_boundary) for a request that runs in chat mode: the
