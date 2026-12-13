@@ -239,21 +239,36 @@ def test_the_flow_refuses_a_long_prompt_on_a_private_cache_before_its_prefill(mo
 
 @pytest.mark.parametrize("path", ["src/neurobrix/triton/flow/autoregressive.py"])
 def test_the_flow_checks_the_reservation_once_the_prompt_is_known_and_before_it_prefills(path):
-    """Injection M10: the call skipped. The check is a call in `execute_steps`, after the prompt ids are handed to the
-    generator and before the flow's first yield."""
+    """The check is a bare statement of `execute_steps` itself (never under an `if`, never in a boolean), fed the length of
+    the very ids the generator was given, after them and before the first yield; and the request's cache slot is cleared
+    before its session is created. Injections: the call skipped (M10), `0 and call` (M13), the call with 0 (M14), the call
+    under `if False` (M15), the reset removed (M16)."""
     import ast
     from pathlib import Path
     tree = ast.parse((Path(__file__).resolve().parents[3] / path).read_text())
     fn = next(f for c in ast.walk(tree) if isinstance(c, ast.ClassDef) for f in c.body
               if isinstance(f, ast.FunctionDef) and f.name == "execute_steps")
-    calls = {}
-    for n in ast.walk(fn):
-        if isinstance(n, ast.Call) and getattr(n.func, "attr", "") in ("set_prompt_ids", "_refuse_oversized_reservation"):
-            calls[n.func.attr] = n.lineno
-    assert set(calls) == {"set_prompt_ids", "_refuse_oversized_reservation"}, calls
-    assert calls["set_prompt_ids"] < calls["_refuse_oversized_reservation"]
+
+    def method(stmt):
+        call = stmt.value if isinstance(stmt, ast.Expr) else None
+        return call.func.attr if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) else None
+    body = fn.body
+    given = next(s for s in body if method(s) == "set_prompt_ids")
+    ids = given.value.args[0]
+    assert isinstance(ids, ast.Name), ast.dump(ids)
+    checks = [s for s in body if method(s) == "_refuse_oversized_reservation"]
+    assert len(checks) == 1, "the check is not one bare statement of execute_steps"
+    arg = checks[0].value.args
+    assert len(arg) == 1 and isinstance(arg[0], ast.Call) and getattr(arg[0].func, "id", "") == "len" \
+        and [ast.dump(a) for a in arg[0].args] == [ast.dump(ids)], "the check is not given the length of the prompt ids"
+    assert given.lineno < checks[0].lineno
     first_yield = min((n.lineno for n in ast.walk(fn) if isinstance(n, (ast.Yield, ast.YieldFrom))), default=10 ** 9)
-    assert calls["_refuse_oversized_reservation"] < first_yield
+    assert checks[0].lineno < first_yield
+    reset = next((s for s in body if isinstance(s, ast.Assign) and ast.dump(s.targets[0]).endswith("attr='_private_kv', ctx=Store())")
+                  and isinstance(s.value, ast.Constant) and s.value.value is None), None)
+    create = next(s for s in body if isinstance(s, ast.Assign) and any(
+        isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "_create_session" for n in ast.walk(s)))
+    assert reset is not None and reset.lineno < create.lineno, "the request's private cache slot is not cleared before its session"
 
 
 def test_a_reservation_beyond_what_the_plan_priced_is_refused_by_name_before_the_prefill_allocates():
