@@ -228,9 +228,9 @@ def validate_ssd_stream_budget_mb(ssd_stream_budget_mb: int) -> int:
 
 
 ALLOWED_KV_QUANT_MODES = ("none", "int8", "fp8", "int4_asymmetric")
-#: the modes the Triton branch's paged KV pool stores (nbxtensor's `VALID_KV_QUANT_MODES`): its pool has no float8 storage
+#: the modes the Triton branch's paged KV pool stores (nbxtensor's `VALID_KV_QUANT_MODES`); `fp8` is its e4m3fn pool
 TRITON_EXECUTION_MODES = ("triton", "triton-sequential", "triton_sequential")
-ALLOWED_TRITON_KV_QUANT_MODES = ("none", "int8", "int4_asymmetric")
+ALLOWED_TRITON_KV_QUANT_MODES = ("none", "int8", "int4_asymmetric", "fp8")
 
 
 def validate_kv_runtime_options(
