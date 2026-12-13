@@ -183,6 +183,18 @@ def prefill_chunk_candidates(page: int, priced_rows: int) -> List[int]:
     return [int(page) * k for k in range(1, max(1, int(priced_rows) // int(page)) + 1)]
 
 
+def tail_chunk_rows(page: int, chunk: int, remaining: int) -> int:
+    """The rows the next prefill chunk runs: the plan's `chunk` while at least that many positions remain, else the
+    smallest of `prefill_chunk_candidates(page, chunk)` that holds the `remaining` ones. The tail then pads to a page
+    multiple and no further: a 13-row tail ran a whole 32 768-row forward (54 s on a V100) when the chunk was padded to
+    the plan's. Every size is a candidate the plan priced (whole pages, at most the plan's chunk)."""
+    if int(remaining) <= 0:
+        raise ValueError(f"tail_chunk_rows: {remaining} positions remain")
+    if int(remaining) >= int(chunk):
+        return int(chunk)
+    return next(c for c in prefill_chunk_candidates(page, chunk) if c >= int(remaining))
+
+
 def session_prefill_rows(defaults: Mapping[str, Any]) -> int:
     """The prefill rows the plan prices a serving session's activations at: the container's prompt margin, the state
     engine's prompt budget (`flow_bindings.FlowBindings.prompt_prefill_length` when the request states no prompt)."""
