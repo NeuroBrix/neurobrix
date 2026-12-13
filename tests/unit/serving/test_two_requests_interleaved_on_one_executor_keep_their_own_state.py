@@ -212,3 +212,46 @@ def test_an_executors_units_run_through_its_scope_on_both_branches(path):
     assert any(isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", "")) == "run"
                for n in ast.walk(fns["execute_steps"])), "execute_steps does not run the units through the scope"
     assert any(isinstance(n, ast.Call) and getattr(n.func, "id", "") == "drain" for n in ast.walk(fns["execute"]))
+
+
+def _chunk_loop(path, cls_fn):
+    tree = ast.parse((ROOT / path).read_text())
+    fn = next(f for c in ast.walk(tree) if isinstance(c, ast.ClassDef) for f in c.body
+              if isinstance(f, ast.FunctionDef) and f.name == cls_fn)
+    return next(n for n in ast.walk(fn) if isinstance(n, ast.While))
+
+
+@pytest.mark.parametrize("path, fn", [("pytorch/core/flow/autoregressive.py", "prefill_chunk_steps"),
+                                      ("triton/session.py", "prefill_chunk_steps")])
+def test_the_last_chunk_s_rows_are_read_before_the_unit_yields_on_both_branches(path, fn):
+    """The executor keeps only its LAST run: a request that reads its last chunk's hidden states after the yield reads
+    whatever another request ran in between (a 1-row decode, in the measured failure)."""
+    loop = _chunk_loop(path, fn)
+    body = loop.body
+    reads = [i for i, st in enumerate(body) if any(isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "_last_chunk_rows"
+                                                    for n in ast.walk(st))]
+    yields = [i for i, st in enumerate(body) if any(isinstance(n, ast.Yield) for n in ast.walk(st))]
+    assert reads and yields and reads[0] < yields[0], "the last chunk's rows are not read inside its own unit"
+
+
+def test_a_prefill_whose_last_chunk_is_followed_by_another_request_s_run_still_returns_its_own_rows():
+    torch = pytest.importorskip("torch")
+    from neurobrix.pytorch.core.flow.autoregressive import GraphLMSession
+    last_run = []
+    s = GraphLMSession.__new__(GraphLMSession)
+    cache = SimpleNamespace(page_tokens=4, host_spill=None, card_pages=0, spilled=0, truncate=lambda n: None)
+    s.kv_wrapper = SimpleNamespace(cache=cache, set_decode_mode=lambda actual_seq_len: None)
+    s.executor = SimpleNamespace(enable_hidden_states_capture=lambda: None,
+                                 get_hidden_states=lambda **k: torch.zeros(1, last_run[-1], 3))
+    s.hidden_dim, s.uses_embeds, s.uses_absolute_position, s.graph_inputs = 3, False, False, {"input_ids"}
+    s._reset_sequence_state = lambda: None
+    s._graph_device = lambda: "cpu"
+    s._add_visual_stubs = lambda run_inputs: None
+    s._run_prefill_chunk = lambda run_inputs, start_pos, real: last_run.append(int(run_inputs["input_ids"].shape[1]))
+    steps = s.prefill_chunk_steps(list(range(13)), 1, 0, 8)
+    next(steps)                       # the first chunk
+    next(steps)                       # the last chunk (5 real rows, padded to 8)
+    last_run.append(1)                # another request's decode step runs between the units
+    with pytest.raises(StopIteration) as done:
+        next(steps)
+    assert tuple(done.value.value.shape) == (1, 5, 3)
