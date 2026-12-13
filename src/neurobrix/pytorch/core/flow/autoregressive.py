@@ -268,7 +268,9 @@ class GraphLMSession:
         if int(input_ids.shape[1]) - int(start) > eff_chunk:
             _ar_log.info(f"[ChunkedPrefill] active: chunk_tokens={eff_chunk} prompt_len={int(input_ids.shape[1])} start={start}")
             return eff_chunk
-        return chunk
+        # the tail of a request whose prefix the cache holds is bounded by the requested size too: the plan's chunk
+        # would pad it to the whole window (a 13-row tail ran a 32 768-row forward, 54 s on a V100)
+        return eff_chunk if start > 0 else chunk
 
     def prefill(self, input_ids: torch.Tensor, batch_size: int, start: int = 0,
                 chunk: Optional[int] = None) -> torch.Tensor:
