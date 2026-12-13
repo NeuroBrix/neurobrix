@@ -147,7 +147,6 @@ def test_the_plan_time_graph_is_rewritten_like_the_run_where_two_passes_match(bl
     """The plan-time copy of the graph (normalize.py) is rewritten the way the sequence rewrites it: the same passes,
     behind the same gates, in the same order, with the same blocked uids."""
     from neurobrix.triton.core.optim.passes.normalize import _triton_pure_passes
-    from neurobrix.triton.sequence import TritonSequence
     from neurobrix.triton import fusion_store as fs
     names = [p[0] for p in _triton_pure_passes(set())]
     assert names.index("swiglu") < names.index("adaln_modulate") < names.index("geglu")
@@ -159,6 +158,5 @@ def test_the_plan_time_graph_is_rewritten_like_the_run_where_two_passes_match(bl
         if name in ("swiglu", "adaln_modulate", "geglu", "elide_norm_casts", "residual_rms_norm"):
             run_pass(None, *planned)
     run = _silu_fed(blocked)[:3]
-    TritonSequence._fuse_swiglu_ops(None, *run, fp32)
-    fs.apply_fusion_store_passes(*run, fp32)
+    fs.apply_sequence_fusion_passes({}, *run, fp32)      # the entry the sequence calls
     assert planned[2] == run[2] and planned[1].keys() == run[1].keys()
