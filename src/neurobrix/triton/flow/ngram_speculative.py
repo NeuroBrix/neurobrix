@@ -50,6 +50,14 @@ def can_speculate(ctx, session, strategy, generator, batch_size: int, text_strat
     if getattr(session.kv_wrapper.cache, "host_spill", None) is not None:
         raise RuntimeError("ZERO FALLBACK: --speculative ngram is not supported with a KV cache bounded to its card pages "
                            "(host spill): the verify pass is not cut to the card")
+    cache = session.kv_wrapper.cache
+    if cache.kv_quant != "none":
+        raise RuntimeError(f"ZERO FALLBACK: --speculative ngram is not supported with a quantised KV cache "
+                           f"(kv_quant={cache.kv_quant!r}): the verify pass is a decode step of several rows, which the "
+                           f"quantised pools do not take")
+    if cache.max_decode_rows < MAX_DRAFT + 1:
+        raise RuntimeError(f"ZERO FALLBACK: --speculative ngram verifies up to {MAX_DRAFT + 1} rows a pass and this KV "
+                           f"cache takes {cache.max_decode_rows} (max_decode_rows)")
     if session.recurrent_state is not None or not isinstance(strategy, text_strategy_type):
         raise RuntimeError("ZERO FALLBACK: --speculative ngram requires a non-recurrent text strategy")
     return True

@@ -39,6 +39,8 @@ class _T:
 
 
 class _Cache:
+    kv_quant, max_decode_rows = "none", 8
+
     def __init__(self, n, held):
         self.n, self.truncations, self.held = n, [], held
     def get_cache_len(self):
@@ -242,6 +244,17 @@ def test_a_cache_bounded_to_its_card_pages_is_refused_by_name():
         ngram.can_speculate(SimpleNamespace(speculative="ngram"), sess, _Strategy(), _Generator(4), 1, _Strategy)
 
 
+@pytest.mark.parametrize("fact,value,match", [("kv_quant", "int8", "quantised KV cache.*kv_quant='int8'"),
+                                              ("kv_quant", "fp8", "quantised KV cache.*kv_quant='fp8'"),
+                                              ("max_decode_rows", 4, "5 rows a pass.*takes 4")])
+def test_a_cache_that_cannot_take_the_verify_pass_is_refused_by_name_before_any_draft(fact, value, match):
+    sess = _Session([1, 2, 3])
+    setattr(sess.cache, fact, value)
+    with pytest.raises(RuntimeError, match=f"ZERO FALLBACK.*{match}"):
+        ngram.can_speculate(SimpleNamespace(speculative="ngram"), sess, _Strategy(), _Generator(4), 1, _Strategy)
+    assert sess.verify_passes == 0
+
+
 class _Row(_T):
     """First-token logits as a flat row (what the dump reads): a one-hot over 16 ids at the token the model picks."""
     _shape = (16,)
@@ -279,3 +292,25 @@ def test_the_handlers_speculative_start_writes_the_first_token_dump_when_asked(a
         assert rec["engine"] == "triton" and rec["argmax"] == _next_id(prompt) and len(rec["logits"]) == 16
     else:
         assert path.read_text() == "stale"
+
+
+def test_nbx_dump_logits_reaches_the_speculative_start_through_decode_steps(tmp_path, monkeypatch):
+    """The environment variable to the callback, through the flow's own `_decode_steps`: the file holds the first
+    token's argmax, written by the speculative loop (the env read, `_first_logits_sink` and the loop's call)."""
+    import json
+    from neurobrix.triton.flow import autoregressive as flow
+    monkeypatch.setattr(flow, "TritonTextStrategy", _RowStrategy)
+    path = tmp_path / "first_logits.json"
+    monkeypatch.setenv("NBX_DUMP_LOGITS", str(path))
+    prompt = [5, 6, 7, 8, 9, 5, 6]
+    s, g = _Session(prompt), _Generator(8)
+    owner = SimpleNamespace(ctx=SimpleNamespace(speculative="ngram"))
+    assert list(flow.TritonAutoregressiveHandler._decode_steps(owner, s, _RowStrategy(), g, _T([_next_id(prompt)]), 1,
+                                                               prompt)) == []
+    rec = json.loads(path.read_text())
+    assert rec["engine"] == "triton" and rec["argmax"] == _next_id(prompt) and g.tokens == _plain(prompt, 8)
+    monkeypatch.delenv("NBX_DUMP_LOGITS")
+    path.unlink()
+    s, g = _Session(prompt), _Generator(8)
+    list(flow.TritonAutoregressiveHandler._decode_steps(owner, s, _RowStrategy(), g, _T([_next_id(prompt)]), 1, prompt))
+    assert not path.exists()

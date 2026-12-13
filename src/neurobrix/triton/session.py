@@ -388,7 +388,9 @@ class TritonLMSession:
             finally:
                 self.kv_wrapper.end_rows()
         else:
-            outputs = self._run_prefill_chunk(run_inputs, start, n)
+            raise RuntimeError(f"ZERO FALLBACK: a verify pass of {n} rows needs a KV cache that takes a decode step of "
+                               f"{n} rows (one sequence, unspilled, unquantised, max_decode_rows >= {n}); "
+                               f"`--speculative ngram` refuses such a cache before it drafts")
         self.kv_wrapper.set_decode_mode()
         hidden = None
         if hasattr(self.executor, "get_hidden_states"):
