@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`neurobrix calibrate --time-arms` times its runs in its own process**: the timed conservative and calibrated runs are no longer handed to a serving daemon, which printed no timing line and left the arms untimed.
 - **Windows: the streamed-segment log line says the host commit**: with `-vv`, each `segment N computed` line now ends with the machine's commit charge against its limit and this process's private bytes (Windows only), so a run that stops with `os error 1455` (commit refused, whatever RAM is free) shows what it had committed beside what the plan held.
 - **Windows `--triton` runs no longer fail with `WinError 10038`**: the `nbxtensor` dependency moves to a revision whose element-wise proof worker waits for its replies without `select` on a pipe (Windows allows `select` on sockets only).
+- **Runtime messages of the `nbxtensor` library print ASCII punctuation**: the dependency moves to a revision whose autotune, oracle, launcher and allocator messages no longer contain the U+2014 character, so the Triton logs print a hyphen.
 
 ## [0.8.1] - 2026-12-12
 ### Fixed
