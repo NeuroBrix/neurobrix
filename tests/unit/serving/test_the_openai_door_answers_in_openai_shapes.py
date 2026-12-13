@@ -67,6 +67,9 @@ class FakeEngine:
 
     def grant_slow_consent(self, asked):
         return True
+
+    def holds_decode_session(self):
+        return True
     _warm_serving = True
     _session = None
     hardware_id = "none"

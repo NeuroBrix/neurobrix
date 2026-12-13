@@ -482,8 +482,7 @@ def _context_length(engine) -> Optional[int]:
     reach = getattr(engine, "session_reach", None)
     if not callable(reach) or not _engine_template_loaded(engine):
         return None
-    holds = getattr(engine, "holds_decode_session", None)
-    if callable(holds) and not holds():
+    if not engine.holds_decode_session():
         return None
     return int(reach()[0])
 
