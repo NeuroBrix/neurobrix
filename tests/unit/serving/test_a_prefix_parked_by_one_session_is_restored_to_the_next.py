@@ -1,0 +1,194 @@
+"""The KV host tier hands one session's prompt prefix to the next session byte for byte, and counts the reuse.
+
+A serving daemon's cache holds one conversation at a time. When a request leaves the held conversation, its whole pages
+are parked in host memory (`KVTier.park`); when a later request's ids continue a parked prefix, `KVTier.prepare` copies
+the pages back and the flow prefills only what follows. `note_request` then counts the positions that were not prefilled.
+
+What this test does if the code is wrong:
+1. a restored page that differs from the page parked (wrong page order, a stale host page, a block matched on the wrong
+   ids): the bytes read back from the cache differ from the bytes the first session computed: red;
+2. a prefix restored for ids that do not start with it: the restored length is more than the ids' common prefix: red;
+3. the counters count a request twice, or not at all, or divide by the wrong total: red.
+No device and no model: the cache is a stand-in that keeps each page's bytes in a numpy array; the host tier is the
+Triton branch's own (torch-free) page pool, index and host pages.
+Run: python -m pytest tests/unit/serving/test_a_prefix_parked_by_one_session_is_restored_to_the_next.py
+"""
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from neurobrix.core.state.kv_tier import KVTier
+from nbxtensor.memory.kv_session import KVSession
+
+from neurobrix.triton import kv_host_tier as backend      # an import failure is a collection failure, never a skip
+
+TPP, LAYERS, KB, VB = 4, 2, 16, 16          # positions a page, layers, K bytes and V bytes a page of one layer
+
+
+def page_bytes(block):
+    """The bytes a page computed for these ids holds: a function of the ids alone, as a real page's are of its prefix."""
+    seed = int(np.sum(np.array(block, dtype=np.int64) * np.arange(1, len(block) + 1)))
+    return np.random.default_rng(seed).integers(0, 255, LAYERS * (KB + VB), dtype=np.uint8)
+
+
+class FakeCache:
+    """The tier's cache contract (`tier_layout`, `tier_length`, `tier_offload`, `tier_restore`, `truncate`,
+    `tier_resume`, `tables`, `batch`, `spilled`, `page_tokens`) over numpy pages."""
+    page_tokens, batch, spilled = TPP, 1, False
+
+    def __init__(self, n_pages=16):
+        self.store = np.zeros((n_pages, LAYERS * (KB + VB)), dtype=np.uint8)
+        self.tables = [SimpleNamespace(pages=list(range(n_pages)))]
+        self.length = 0
+
+    def tier_layout(self):
+        return LAYERS, KB, VB
+
+    def tier_length(self):
+        return self.length
+
+    def truncate(self, n):
+        self.length = min(self.length, n)
+
+    def tier_resume(self, n):
+        self.length = n
+
+    def tier_offload(self, device_pages, host, host_pages):
+        for dp, hp in zip(device_pages, host_pages):
+            host.page_view(hp)[:] = self.store[dp]
+
+    def tier_restore(self, host, host_pages, device_pages):
+        for hp, dp in zip(host_pages, device_pages):
+            self.store[dp] = host.page_view(hp)
+
+    def prefill(self, ids, start):
+        """A session computed `ids` from position `start` (the reused prefix is not computed again): every whole page
+        from there holds its block's bytes."""
+        for i in range(start // TPP, len(ids) // TPP):
+            self.store[i] = page_bytes(ids[i * TPP:(i + 1) * TPP])
+        self.length = len(ids)
+
+
+def tier():
+    return KVTier(1, False, "test", 64, backend=backend)
+
+
+def serve(t, cache, session, ids):
+    """What a flow does for one request: `prepare` (which counts it), then the cache holds the ids' reused prefix; the
+    rest is prefilled. Returns (positions not prefilled, positions restored from the host)."""
+    before = t.reused_positions
+    restored = t.prepare(session, cache, ids)
+    reused = t.reused_positions - before
+    cache.prefill(ids, reused)
+    session.token_ids = list(ids)
+    return reused, restored
+
+
+SYSTEM = list(range(100, 100 + 4 * TPP))          # a prompt shared by every session: 4 whole pages
+
+
+def test_a_prefix_parked_by_one_session_is_restored_to_the_next_byte_for_byte():
+    t, cache, session = tier(), FakeCache(), KVSession(1 << 20, 'test')
+    first = SYSTEM + [1, 2, 3, 4, 5]
+    other = list(range(500, 500 + 8 * TPP + 1))
+    third = SYSTEM + [9, 8, 7, 6, 5]
+
+    assert serve(t, cache, session, first) == (0, 0)                     # nothing held, nothing parked
+    reused, restored = serve(t, cache, session, other)                   # another session takes the cache
+    assert (reused, restored) == (0, 0)
+    cache.store[:] = 0                                                   # the cache's own pages are gone
+    reused, restored = serve(t, cache, session, third)                   # the system prompt comes back from the host
+    assert reused == restored == len(SYSTEM)
+    want = np.stack([page_bytes(SYSTEM[i * TPP:(i + 1) * TPP]) for i in range(len(SYSTEM) // TPP)])
+    # the prefill after `prepare` computed only the pages past the reused prefix: these bytes are the tier's
+    assert t.restored_pages == len(SYSTEM) // TPP and t.parked_pages >= len(SYSTEM) // TPP
+    assert np.array_equal(cache.store[:len(SYSTEM) // TPP], want)
+
+
+def test_a_prefix_is_never_restored_past_the_ids_that_match_it():
+    t, cache, session = tier(), FakeCache(), KVSession(1 << 20, 'test')
+    serve(t, cache, session, SYSTEM + [1, 2, 3, 4, 5])
+    serve(t, cache, session, list(range(900, 900 + 3 * TPP + 1)))
+    diverging = SYSTEM[:2 * TPP] + [7777] * (2 * TPP) + [1]              # the first 2 pages match, the 3rd does not
+    reused, restored = serve(t, cache, session, diverging)
+    assert reused == restored == 2 * TPP
+
+
+def test_the_counters_say_what_each_request_reused():
+    t, cache, session = tier(), FakeCache(), KVSession(1 << 20, 'test')
+    assert t.prefix_status()["reuse_rate"] == 0.0
+    a = SYSTEM + [1, 2, 3, 4, 5]
+    serve(t, cache, session, a)
+    serve(t, cache, session, SYSTEM + [9, 8, 7, 6, 5])                   # the held conversation shares the system prompt
+    s = t.status()
+    assert (s["requests"], s["hit_requests"]) == (2, 1)
+    assert s["prompt_positions"] == len(a) * 2 and s["reused_positions"] == len(SYSTEM)
+    assert s["reuse_rate"] == round(len(SYSTEM) / (len(a) * 2), 4)
+
+
+# ---- a hybrid model's recurrent state, the daemon's status, and the flows' call sites -------------------------------
+
+class State:
+    """A hybrid model's recurrent state as `reusable_prefix` reads it: the number of tokens it holds."""
+    def __init__(self, seq_len):
+        self.seq_len = seq_len
+
+
+def test_a_recurrent_state_that_cannot_rewind_reuses_nothing_and_restores_nothing_it_may_use():
+    t, cache, session = tier(), FakeCache(), KVSession(1 << 20, 'test')
+    first = SYSTEM + [1, 2, 3, 4, 5]
+    serve(t, cache, session, first)
+    # the held conversation matches the whole system prompt, but the state holds another number of tokens: no rewind
+    t.prepare(session, cache, SYSTEM + [9, 8, 7, 6, 5], State(len(first)))
+    assert t.reused_positions == 0 and t.hit_requests == 0 and t.restored_positions == 0
+    # a state that holds exactly the matched prefix rewinds to it: the match counts
+    session.token_ids = list(first)
+    t.prepare(session, cache, SYSTEM + [9, 8, 7, 6, 5], State(len(SYSTEM)))
+    assert t.reused_positions == len(SYSTEM) and t.hit_requests == 1
+
+
+def test_the_restored_positions_are_clipped_to_the_reused_ones():
+    t, cache, session = tier(), FakeCache(), KVSession(1 << 20, 'test')
+    serve(t, cache, session, SYSTEM + [1, 2, 3, 4, 5])
+    serve(t, cache, session, list(range(900, 900 + 3 * TPP + 1)))        # the system prompt is parked
+    t.prepare(session, cache, SYSTEM + [9, 8, 7, 6, 5], State(1))        # restored from the host, but the state cannot follow
+    assert t.restored_pages == len(SYSTEM) // TPP
+    assert t.reused_positions == 0 and t.restored_positions == 0
+
+
+def test_the_status_without_host_pages_still_carries_the_prefix_counters():
+    t = tier()
+    assert t.host is None                                                # nothing parked yet: the no-host branch
+    t.note_request(10, 4, 2)
+    s = t.status()
+    assert s["pages"] == 0 and s["requests"] == 1 and s["reused_positions"] == 4 and s["restored_positions"] == 2
+    assert s["reuse_rate"] == 0.4
+
+
+def test_the_daemon_status_returns_the_tier_s_prefix_counters_as_kv_prefix():
+    from neurobrix.serving.engine import InferenceEngine
+    t = tier()
+    t.note_request(10, 4, 0)
+    e = InferenceEngine.__new__(InferenceEngine)
+    e.model_name, e.mode, e.hardware_id, e._family, e._is_loaded = "fake", "triton", "hw", "llm", False
+    e.max_context, e._warm_serving, e._plan, e._device, e._session = 0, False, None, None, None
+    e._executor = SimpleNamespace(kv_tier=t)
+    e.one_name = lambda: "fake"
+    assert e.get_status()["kv_prefix"]["requests"] == 1
+    e._executor = SimpleNamespace(kv_tier=None)                          # tier off: nothing counted, nothing reported
+    assert "kv_prefix" not in e.get_status()
+
+
+@pytest.mark.parametrize("flow", ["triton/flow/autoregressive.py", "pytorch/core/flow/autoregressive.py"])
+def test_each_flow_hands_its_recurrent_state_to_prepare(flow):
+    """Both flows call `kv_tier.prepare(kv_session, cache, prompt_ids, session.recurrent_state)`: without the state the
+    count would credit a hybrid model with a prefix its state cannot rewind to."""
+    import ast
+    from pathlib import Path
+    import neurobrix
+    tree = ast.parse((Path(neurobrix.__file__).parent / flow).read_text(encoding="utf-8"))
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+             and n.func.attr == "prepare" and ast.unparse(n.func.value) == "self.ctx.kv_tier"]
+    assert len(calls) == 1
+    assert [ast.unparse(a) for a in calls[0].args][3:] == ["session.recurrent_state"]

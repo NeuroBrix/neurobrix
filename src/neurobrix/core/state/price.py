@@ -216,6 +216,9 @@ def validate_ssd_stream_budget_mb(ssd_stream_budget_mb: int) -> int:
 
 
 ALLOWED_KV_QUANT_MODES = ("none", "int8", "fp8", "int4_asymmetric")
+#: the modes the Triton branch's paged KV pool stores (nbxtensor's `VALID_KV_QUANT_MODES`): its pool has no float8 storage
+TRITON_EXECUTION_MODES = ("triton", "triton-sequential", "triton_sequential")
+ALLOWED_TRITON_KV_QUANT_MODES = ("none", "int8", "int4_asymmetric")
 
 
 def validate_kv_runtime_options(
@@ -224,14 +227,22 @@ def validate_kv_runtime_options(
     hicache_l2_mb: int = 0,
     hicache_l3_dir: object = None,
     chunked_prefill_tokens: int = 0,
+    execution_mode: Optional[str] = None,
 ) -> dict:
-    """Validate KV quantization, HiCache L2/L3, and chunked prefill options (`ZERO FALLBACK`)."""
+    """Validate KV quantization, HiCache L2/L3, and chunked prefill options (`ZERO FALLBACK`). With the request's
+    `execution_mode` a KV mode the branch cannot store is refused here, by name, before any weight is loaded (the
+    Triton branch's pool holds `ALLOWED_TRITON_KV_QUANT_MODES`; the library would refuse it only when the cache is built)."""
     norm_q = str(kv_quant or "none").strip().lower()
     if "2" in norm_q and ("bit" in norm_q or norm_q == "int2"):
         raise ValueError(f"ZERO FALLBACK: 2-bit/int2 kv_quant mode {kv_quant!r} is refused")
     if norm_q not in ALLOWED_KV_QUANT_MODES:
         raise ValueError(
             f"ZERO FALLBACK: unsupported kv_quant mode {kv_quant!r}; allowed={ALLOWED_KV_QUANT_MODES}"
+        )
+    if execution_mode in TRITON_EXECUTION_MODES and norm_q not in ALLOWED_TRITON_KV_QUANT_MODES:
+        raise ValueError(
+            f"ZERO FALLBACK: --kv-quant={kv_quant!r} is not supported on the Triton branch (its paged KV pool has no "
+            f"{norm_q} storage); expected one of {ALLOWED_TRITON_KV_QUANT_MODES}, or run with --compiled"
         )
     l2_mb = int(hicache_l2_mb or 0)
     if l2_mb < 0:
@@ -270,7 +281,7 @@ ALLOWED_WEIGHT_QUANT_MODES = ("none", "int8")
 def validate_speculative_option(mode: Optional[str], *, execution_mode: Optional[str] = None) -> str:
     """Validate `--speculative` option (`none` or `ngram` on PyTorch and compiled Triton; `none` only on triton-sequential).
 
-    The Triton verify pass is a prefill chunk over the paged KV cache (`TritonLMSession.decode_multi_step`), so it needs
+    The Triton verify pass is a decode step of several rows on the paged KV cache (`TritonLMSession.decode_multi_step`), so it needs
     the compiled Triton branch; the op-by-op sequential branch has no paged cache path and refuses by name."""
     norm = str("none" if mode is None else mode).strip().lower()
     is_triton_sequential = execution_mode in ("triton-sequential", "triton_sequential")
@@ -290,7 +301,7 @@ ALLOWED_TRITON_WEIGHT_QUANT_MODES = ("none", "int8", "int4", "int4_hadamard")
 def validate_weight_quant_option(mode: Optional[str], *, execution_mode: Optional[str] = None) -> str:
     """Validate `--quantize-weights` option (`none`/`int8` on PyTorch; `none`/`int8`/`int4`/`int4_hadamard` on Triton)."""
     norm = str("none" if mode is None else mode).strip().lower()
-    is_triton = execution_mode in ("triton", "triton-sequential", "triton_sequential")
+    is_triton = execution_mode in TRITON_EXECUTION_MODES
     allowed = ALLOWED_TRITON_WEIGHT_QUANT_MODES if is_triton else ALLOWED_WEIGHT_QUANT_MODES
     if norm in ("2-bit", "2bit", "int2") or "2bit" in norm or "2-bit" in norm:
         raise ValueError(

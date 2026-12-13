@@ -275,9 +275,16 @@ def stop_daemon(quiet: bool = False) -> bool:
     return True
 
 
+def _requested_exec_mode(obj) -> str | None:
+    """The execution mode the request names (`--compiled`, `--triton`, ...), None when it leaves it to the default."""
+    exec_mode = getattr(obj, "mode", None) or _selected_serve_mode(obj)[0]
+    return None if exec_mode == "auto" else exec_mode
+
+
 def kv_runtime_kwargs_from(obj) -> dict:
     from neurobrix.core.state.price import validate_kv_runtime_options
     opts = validate_kv_runtime_options(
+        execution_mode=_requested_exec_mode(obj),
         kv_quant=getattr(obj, "kv_quant", "none"),
         hicache_l2_mb=getattr(obj, "hicache_l2_mb", 0),
         hicache_l3_dir=getattr(obj, "hicache_l3_dir", None),
@@ -288,9 +295,7 @@ def kv_runtime_kwargs_from(obj) -> dict:
 
 def accel_runtime_kwargs_from(obj) -> dict:
     from neurobrix.core.state.price import validate_speculative_option, validate_weight_quant_option
-    exec_mode = getattr(obj, "mode", None) or _selected_serve_mode(obj)[0]
-    if exec_mode == "auto":
-        exec_mode = None
+    exec_mode = _requested_exec_mode(obj)
     spec = validate_speculative_option(getattr(obj, "speculative", "none"), execution_mode=exec_mode)
     qw = validate_weight_quant_option(getattr(obj, "quantize_weights", "none"), execution_mode=exec_mode)
     drop = bool(getattr(obj, "drop_original_weights", False))
