@@ -216,7 +216,7 @@ def test_an_interrupt_in_a_unit_ends_every_live_and_held_request_and_the_worker_
     """The scheduler catches Exception only: an interrupt in one unit ended the thread and left both clients waiting.
     Injection (seen red): no guard around `sched.tick()` - the jobs never end and the next job never runs."""
     gate = threading.Event()
-    w, j0 = _held_worker(2, gate)
+    w, j0 = _held_worker(3, gate)
     results = []
 
     def boom_work():
@@ -226,28 +226,34 @@ def test_an_interrupt_in_a_unit_ends_every_live_and_held_request_and_the_worker_
         return SteppedWork(lambda: True, steps, _work([], "x", 1).around, lambda r, e: results.append(("boom", e)))
     a = w.submit_stepped(boom_work(), "boom")
     b = w.submit_stepped(_work([], "b", 3, results=results), "b")
-    c = w.submit_stepped(_work([], "c", 1, wait_while={"b"}, results=results), "c")   # held behind b when the interrupt hits
+    # c starts with the others, is refused on its first unit while b is live (held, so it never reaches `end`), and the
+    # interrupt of the next tick finds it held. Injection (seen red): the held jobs not ended in `Batch._abort`.
+    c = w.submit_stepped(_work([], "c", 1, wait_while={"b"}, results=results), "c")
     gate.set()
     for j in (j0, a, b, c):
         assert j.done.wait(10), j.name
-    for j in (a, b):
+    assert not any(name == "c" for name, *_ in results), results       # c was held: its `end` never ran before the abort
+    for j in (a, b, c):
         assert isinstance(j.error, interrupt)
     after = w.submit(lambda: "still serving", "after")
     assert after.done.wait(10) and after.outcome() == "still serving"      # the thread lived
     w.stop()
 
 
-def test_every_held_request_starts_again_when_siblings_end():
-    """Two requests held behind one live request both run after it, none is dropped."""
+def test_every_held_request_starts_again_when_two_requests_end_in_the_same_tick():
+    """a and b end together; c and d, held behind them, both start again at once (their units interleave). Injection
+    (seen red): one held request restarted per tick (d then waits for c to end)."""
     gate = threading.Event()
-    w, j0 = _held_worker(3, gate)
+    w, j0 = _held_worker(4, gate)
     log = []
     a = w.submit_stepped(_work(log, "a", 2), "a")
-    b = w.submit_stepped(_work(log, "b", 1, wait_while={"a"}), "b")
-    c = w.submit_stepped(_work(log, "c", 1, wait_while={"a"}), "c")
+    b = w.submit_stepped(_work(log, "b", 2), "b")
+    c = w.submit_stepped(_work(log, "c", 2, wait_while={"a", "b"}), "c")
+    d = w.submit_stepped(_work(log, "d", 2, wait_while={"a", "b"}), "d")
     gate.set()
-    _run(w, j0, a, b, c)
-    assert sorted(n for n, _, _ in log) == ["a", "a", "b", "c"]
+    _run(w, j0, a, b, c, d)
+    names = [n for n, _, _ in log]
+    assert names[-4:] == ["c", "d", "c", "d"], names
 
 
 def test_two_live_requests_may_carry_the_same_operation_id():
