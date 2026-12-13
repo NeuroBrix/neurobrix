@@ -24,6 +24,12 @@ from contextlib import contextmanager
 from typing import Any, Callable, Generator, List, NamedTuple, Optional, Sequence
 
 
+class MustWait(RuntimeError):
+    """A refusal that means "not beside the requests that run now": the request may start once they have ended (the object
+    belongs to a live request that needs it alone, or the card has no room for a second cache). A scheduler that holds
+    the request until a sibling ends reads it; alone, it is the request's refusal by name, as any RuntimeError."""
+
+
 class Slot(NamedTuple):
     """One piece of shared state: `read()` returns its current value, `write(value)` installs one."""
     name: str
@@ -54,7 +60,7 @@ class SharedState:
         """The request goes alive, refused by name when a live one demanded to run alone."""
         for other in self._live:
             if other.alone_reason is not None:
-                raise RuntimeError(
+                raise MustWait(
                     f"ZERO FALLBACK: a request cannot start on this {self.name} while '{other.label}' runs: it needs the "
                     f"{self.name} to itself ({other.alone_reason}); wait for it to finish")
         self._live.append(scope)
@@ -123,7 +129,7 @@ class RequestScope:
         """This request needs the object to itself for as long as it lives; refused by name when another is alive."""
         others = self.shared.others_live(self)
         if others:
-            raise RuntimeError(
+            raise MustWait(
                 f"ZERO FALLBACK: '{self.label}' needs the {self.shared.name} to itself ({reason}) and "
                 f"{', '.join(repr(o.label) for o in others)} "
                 f"{'is' if len(others) == 1 else 'are'} running on it; run it alone, or after them")

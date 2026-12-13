@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from neurobrix.serving.openai_api import constraint_policy as policy, errors
-from neurobrix.serving.worker import request_prefix_key
+from neurobrix.serving.worker import Work, request_prefix_key
 
 _log = logging.getLogger(__name__)
 from neurobrix.serving.openai_api.turn import TurnReader, reasoning_gap, select_reasoning, typed_arguments
@@ -608,7 +608,7 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
             handler.note = engine.check_context(messages, tools=tools, chat_template_kwargs=ctk or None, **decode)
         except (ContextLengthExceeded, ConversationNotKept) as e:    # the request's fault: a 400 naming it
             raise errors.ApiError(400, str(e), param="messages", code=e.api_code) from e
-        work = lambda: engine.complete_turn(messages, tools=tools, chat_template_kwargs=ctk or None, **extra, **decode)   # noqa: E731
+        work = _agent_work(door, engine, messages, tools, ctk, extra, decode)
         spool = None
     else:
         spool, reader, work, tools = _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer)
@@ -624,6 +624,15 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
         if spool is not None:
             shutil.rmtree(spool, ignore_errors=True)
     return _finalize_nonstream_chat(op, result, turn, stopper, tools, created, model)
+
+
+def _agent_work(door, engine, messages, tools, ctk, extra, decode) -> Work:
+    """The agent turn as work: its call, and - when this daemon interleaves requests and this one may run beside others
+    (`engine.batchable`) - the same turn as units that keep no session."""
+    steps = None
+    if door.daemon.batches_requests() and engine.batchable("complete", {**extra, **decode}):
+        steps = lambda: engine.complete_turn_steps(messages, tools=tools, chat_template_kwargs=ctk or None, **decode)   # noqa: E731
+    return Work(lambda: engine.complete_turn(messages, tools=tools, chat_template_kwargs=ctk or None, **extra, **decode), steps)
 
 
 def _retry_of(constrained, body, engine, messages, tools, parser, reasoning, opens, ctk, decode):

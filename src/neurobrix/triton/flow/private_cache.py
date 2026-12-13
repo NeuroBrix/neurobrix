@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import Any, List
 
+from neurobrix.core.serving.request_scope import MustWait
+
 _LIVE = "_private_kv_caches"      # on the executor: the private caches of its live requests
 
 
@@ -51,7 +53,7 @@ def admit(kv_plan, live: List[Any], headroom: int) -> None:
     need = price + int(headroom) + still_to_grow
     free = int(device_free_bytes())
     if need > free:
-        raise RuntimeError(
+        raise MustWait(
             f"ZERO FALLBACK: a second request needs a KV cache of its own beside the live one: the plan prices "
             f"{price / 2 ** 20:.0f} MB for one cache, {int(headroom) / 2 ** 20:.0f} MB of activations, and the "
             f"{len(live)} live cache(s) may still take {still_to_grow / 2 ** 20:.0f} MB; that is "

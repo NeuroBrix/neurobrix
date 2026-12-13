@@ -15,7 +15,16 @@ Lifecycle/control jobs (`prefix_key=None`) are strict FIFO barriers: no queued j
 consecutive text-generation jobs ahead of the next barrier, the worker prefers the queued job sharing the longest
 prefix with the most recently executed job, bounded by `max_skips` to prevent starvation.
 
-stdlib only: it carries jobs, never compute.
+Continuous batching (`max_concurrent` > 1, the daemon's `--max-concurrent`): a job submitted as a STEPPED work
+(`SteppedWork`: the request as a generator of units, `core/runtime/steps`) joins a batch the worker ticks with the
+`TokenBudgetScheduler` - one unit of each live request per tick, their units interleaved on this one thread. The queue
+keeps its FIFO barriers: the batch takes the next queued job only when it is a stepped one, stops taking at the first
+barrier (a load, an unload, a stateful chat, a sampling request ...), runs every live request to its end, and only then
+runs the barrier alone. A request refused with `MustWait` while others are live (the object belongs to a request that
+needs it alone, the card has no room beside them) is HELD and started again when one of them ends; alone, the refusal is
+its answer. With `max_concurrent` 1 nothing of this runs: every job is one call, as before.
+
+stdlib only (and the scheduler, itself stdlib only): it carries jobs, never compute.
 """
 
 from __future__ import annotations
@@ -23,7 +32,10 @@ from __future__ import annotations
 from collections import deque
 import logging
 import threading
+from contextlib import AbstractContextManager
 from typing import Any, Callable, Deque, Dict, Optional, Tuple
+
+from neurobrix.serving.batch import Batch
 
 _log = logging.getLogger(__name__)
 PrefixKey = Tuple[str, ...]
@@ -65,18 +77,47 @@ def _shared_prefix_len(a: Optional[PrefixKey], b: Optional[PrefixKey]) -> int:
     return matched
 
 
+class SteppedWork:
+    """A request the worker can interleave with others: its four moments, each a callable the owner of the request wrote.
+
+    `begin()`   the request starts (False: it was stopped while it waited, nothing ran; `end` is not called);
+    `steps()`   the request's units, a generator that returns the request's result (a new one at each (re)start);
+    `around()`  the context entered around EVERY unit and around `begin` and `end` - the request's own thread-local state
+                (its stream listener, its stop flag, its consent), so that no unit reads another request's;
+    `end(result, error)`  after the last unit, whatever ended it: what the job's `result` is (its `error` stays the
+                job's only when `end` raises)."""
+
+    def __init__(self, begin: Callable[[], bool], steps: Callable[[], Any],
+                 around: Callable[[], AbstractContextManager], end: Callable[[Any, Optional[BaseException]], Any]) -> None:
+        self.begin, self.steps, self.around, self.end = begin, steps, around, end
+
+
+class Work:
+    """A request's work: callable (the engine call, run to its end) and, for a request that may run beside others, its
+    `steps` (a zero-argument factory of the same request's units, returning what the call returns). A door that does not
+    know about interleaving keeps calling it."""
+
+    def __init__(self, call: Callable[[], Any], steps: Optional[Callable[[], Any]] = None) -> None:
+        self.call, self.steps = call, steps
+
+    def __call__(self) -> Any:
+        return self.call()
+
+
 class Job:
     """One submitted call: its result or its exception, and the moment it ended."""
 
     def __init__(
         self,
-        fn: Callable[[], Any],
+        fn: Optional[Callable[[], Any]],
         name: str,
         *,
         prefix_key: Optional[PrefixKey] = None,
+        stepped: Optional[SteppedWork] = None,
     ) -> None:
         self.fn = fn
         self.name = name
+        self.stepped = stepped
         self.prefix_key = prefix_key
         self.skips = 0
         self.done = threading.Event()
@@ -98,8 +139,15 @@ _STOP = object()
 class InferenceWorker:
     """One thread, one FIFO-barrier + prefix-affinity job queue."""
 
-    def __init__(self, name: str = "nbx-inference", *, max_skips: int = 4) -> None:
+    def __init__(self, name: str = "nbx-inference", *, max_skips: int = 4, max_concurrent: int = 1,
+                 token_budget: Optional[int] = None) -> None:
         self._name = name
+        if int(max_concurrent) < 1:
+            raise ValueError(f"max_concurrent must be >= 1, got {max_concurrent}")
+        self._max_concurrent = int(max_concurrent)
+        if self._max_concurrent > 1 and (token_budget is None or int(token_budget) <= 0):
+            raise ValueError(f"ZERO FALLBACK: max_concurrent {max_concurrent} needs a positive token budget, got {token_budget!r}")
+        self._token_budget = int(token_budget) if token_budget else 0
         if int(max_skips) < 1:
             raise ValueError(f"max_skips must be >= 1, got {max_skips}")
         self._max_skips = int(max_skips)
@@ -111,6 +159,10 @@ class InferenceWorker:
         self.idle.set()
         self._pending = 0
         self._last_prefix_key: Optional[PrefixKey] = None
+
+    @property
+    def max_concurrent(self) -> int:
+        return self._max_concurrent
 
     @property
     def thread(self) -> Optional[threading.Thread]:
@@ -134,6 +186,18 @@ class InferenceWorker:
         """Queue `fn`; it runs on the worker thread respecting barriers and prefix affinity."""
         self.start()
         job = Job(fn, name, prefix_key=prefix_key)
+        with self._cv:
+            self._pending += 1
+            self.idle.clear()
+            self._jobs.append(job)
+            self._cv.notify()
+        return job
+
+    def submit_stepped(self, work: SteppedWork, name: str = "job", *, prefix_key: Optional[PrefixKey] = None) -> Job:
+        """Queue a request as stepped work: interleaved with the others when `max_concurrent` > 1, else run to its end as
+        one job (the same units, drained)."""
+        self.start()
+        job = Job(None, name, prefix_key=prefix_key, stepped=work)
         with self._cv:
             self._pending += 1
             self.idle.clear()
@@ -194,13 +258,31 @@ class InferenceWorker:
                 job = self._pop_next_locked()
             if job is _STOP:
                 return
+            if job.stepped is not None:
+                self._run_stepped(job)
+                continue
             try:
                 job.result = job.fn()
             except BaseException as e:   # handed to the caller, which decides; never swallowed here
                 job.error = e
             finally:
-                job.done.set()
-                with self._cv:
-                    self._pending -= 1
-                    if self._pending == 0:
-                        self.idle.set()
+                self._ended(job)
+
+    def _ended(self, job: Job) -> None:
+        job.done.set()
+        with self._cv:
+            self._pending -= 1
+            if self._pending == 0:
+                self.idle.set()
+
+    def _take_stepped(self) -> Optional[Job]:
+        """The next queued job when it is a stepped one (never one past a barrier), else None; never blocks."""
+        with self._cv:
+            if self._jobs and self._jobs[0] is not _STOP and self._jobs[0].stepped is not None:
+                return self._jobs.popleft()
+        return None
+
+    def _run_stepped(self, first: Job) -> None:
+        """`first`, and the stepped jobs that follow it in the queue, run as one batch to its end (serving/batch.py).
+        With `max_concurrent` 1 the batch is the one job (its units one after the other, as a plain call)."""
+        Batch(self._max_concurrent, self._token_budget or 1, self._take_stepped, self._ended).run(first)

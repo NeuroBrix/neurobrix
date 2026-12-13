@@ -25,8 +25,9 @@ class _Reached(Exception):
 class _Executor:
     kv_tier = None          # as RuntimeExecutor: no KV host tier unless serving sets one
 
-    def execute(self, inputs, kv_session=None):
+    def execute_steps(self, inputs, kv_session=None):      # the engine runs a request as the executor's units
         raise _Reached(inputs)
+        yield
 
 
 def _engine() -> InferenceEngine:

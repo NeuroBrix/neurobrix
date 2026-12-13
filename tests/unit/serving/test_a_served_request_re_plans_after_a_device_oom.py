@@ -22,7 +22,8 @@ class _Executor:
     def __init__(self, plan, replans_to=None):
         self.plan, self.replan, self._persistent_mode, self._to, self.armed_at_call = plan, None, True, replans_to, None
 
-    def execute(self, inputs, **kw):
+    def execute_steps(self, inputs, **kw):          # the engine runs a request as the executor's units
+        yield
         self.armed_at_call = self.replan
         if self._to is not None:              # what RuntimeExecutor._replan_after_oom leaves: its new plan, and the
             self.plan = self._to              # daemon's warm or cold decision for it, taken before it rebuilds

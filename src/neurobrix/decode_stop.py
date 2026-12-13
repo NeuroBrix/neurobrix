@@ -61,3 +61,27 @@ def honoured_at() -> Optional[int]:
     """The token count at which this thread's decode loop honoured the stop,
     or None when no loop read a set flag since the last ``bind``."""
     return getattr(_local, "honoured_at", None)
+
+
+class Binding:
+    """One request's stop flag, held by that request and entered around each unit of its work.
+
+    A worker that interleaves several requests' units on one thread cannot `bind` once for the thread: each unit must see
+    ITS request's event, and the step at which the stop was honoured must be that request's own. `with binding:` binds the
+    event and the request's record of where its stop was honoured; leaving it keeps the record on the binding and leaves
+    the thread with nothing bound, so a unit of another request never reads this one's flag."""
+
+    def __init__(self, event: threading.Event) -> None:
+        self.event = event
+        self.honoured_at: Optional[int] = None
+
+    def __enter__(self) -> "Binding":
+        _local.event = self.event
+        _local.honoured_at = self.honoured_at
+        return self
+
+    def __exit__(self, *exc) -> bool:
+        self.honoured_at = getattr(_local, "honoured_at", None)
+        _local.event = None
+        _local.honoured_at = None
+        return False
