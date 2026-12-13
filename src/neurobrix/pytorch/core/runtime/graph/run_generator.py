@@ -44,6 +44,11 @@ def arm(provider: Optional[Callable[[], Optional[Any]]]) -> None:
     _PROVIDER = provider
 
 
+def armed() -> Optional[Callable[[], Optional[Any]]]:
+    """The provider armed now (what `arm` was given): a request that interleaves with another holds its own."""
+    return _PROVIDER
+
+
 def generator() -> Optional[Any]:
     return _PROVIDER() if _PROVIDER is not None else None
 

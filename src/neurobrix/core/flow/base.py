@@ -72,6 +72,11 @@ class FlowContext:
     # the decoder. None when the request is not binned.
     binned_request: Any = None
 
+    # The request's scope on its executor (core/serving/request_scope.RequestScope): what a flow that cannot share the
+    # executor with another live request demands by name (`demand_alone`), and what it asks to know whether it is alone.
+    # None for a request run outside the executor's steps.
+    scope: Any = None
+
     # A serving session's KV cache record (pytorch/kv_session.KVSession or nbxtensor.memory.kv_session.KVSession): the autoregressive flows keep the
     # session's positions between its turns and prefill only what they do not hold. None for every other request.
     kv_session: Any = None

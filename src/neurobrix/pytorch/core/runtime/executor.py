@@ -39,6 +39,12 @@ def _release_device_memory(device) -> None:
     release_flow_memory(device)
 
 
+#: what one request sets up on the executor and its units read back: held per request while requests interleave
+#: (core/serving/request_scope.py); the graph executors' interceptors and the branch's run streams ride with them
+_PER_REQUEST = ("variable_resolver", "_input_resolver", "_input_synthesizer", "_output_extractor", "_flow_ctx",
+                "_completed", "_replanned", "_oom_strategies", "_binned_request", "_family_layer", "_loop_id")
+
+
 class RuntimeExecutor:
     """
     NeuroBrix Runtime Executor - Coordinator Only
@@ -343,20 +349,72 @@ class RuntimeExecutor:
         return seed
 
     def execute(self, inputs: Dict[str, Any], kv_session: Any = None, constraint: Any = None) -> Dict[str, Any]:
-        """
-        Main execution entry point. `kv_session`: a serving session's KV cache record
-        (pytorch/kv_session.KVSession) - the request is one turn of that session, and only an
-        autoregressive flow takes one.
+        """A request run to its end: `execute_steps` drained, the same operations in the same order."""
+        from neurobrix.core.runtime.steps import drain
+        return drain(self.execute_steps(inputs, kv_session, constraint))
+
+    def execute_steps(self, inputs: Dict[str, Any], kv_session: Any = None, constraint: Any = None):
+        """Main execution entry point as a generator, a yield per unit of the request (a prefill chunk, a token step; a
+        flow without units is one). `kv_session`: a serving session's KV cache record (pytorch/kv_session.KVSession or
+        nbxtensor.memory.kv_session.KVSession) - the request is one turn of that session, and only an autoregressive
+        flow takes one.
 
         1. Setup modules & executors (idempotent - skipped if already done)
         2. Initialize variables and helpers
         3. Dispatch to appropriate flow handler
-        """
+
+        The request is a `RequestScope` on this executor: what it sets up here, and the KV interceptors its ops call,
+        are held per request while the units of several requests interleave (core/serving/request_scope.py)."""
         # 1. Setup Phase (no-op if already called by serving layer) - time the
-        # run spends becoming ready (core/runtime/run_timings.py)
+        # run spends becoming ready (core/runtime/run_timings.py); before the first unit, outside any unit's thread state
         with load_span():
             self.setup()
+        scope = self._request_state().scope(f"{self.mode} request")
+        return scope.run(self._request_units(scope, inputs, kv_session, constraint))
 
+    def _process_wide_slots(self):
+        """The branch's process-wide request state: the run stream and the graph's random-op generator."""
+        from neurobrix.core.serving.request_scope import Slot
+        from neurobrix.pytorch import run_stream
+        from neurobrix.pytorch.core.runtime.graph import run_generator
+        return [Slot("run_stream", run_stream.held, run_stream.hold), Slot("run_generator", run_generator.armed, run_generator.arm)]
+
+
+    def _request_state(self):
+        """The slots this executor's requests hold per request, built once."""
+        shared = self.__dict__.get("_request_shared")
+        if shared is None:
+            from neurobrix.core.serving.request_scope import SharedState, executor_slots
+            shared = SharedState(executor_slots(self, _PER_REQUEST, self._process_wide_slots()), name="executor")
+            self._request_shared = shared
+        return shared
+
+    def _flow_context(self, kv_session: Any, constraint: Any, scope: Any) -> FlowContext:
+        """The request's FlowContext: the executor's shared parts, and the request's own (session, constraint, scope)."""
+        return FlowContext(
+            pkg=self.pkg,
+            plan=self.plan,
+            variable_resolver=self.variable_resolver,
+            executors=self.executors,
+            modules=self.modules,
+            strategy=self.strategy,
+            kv_quant=getattr(self, "kv_quant", "none"),
+            chunked_prefill_tokens=int(getattr(self, "chunked_prefill_tokens", 0) or 0),
+            speculative=str(getattr(self, "speculative", "none") or "none"),
+            connections_index=self._connections_index,
+            loop_id=self._loop_id,
+            nbx_path_str=self._nbx_path_str,
+            mode=self.mode,
+            primary_device=self._get_primary_device(),
+            persistent_mode=self._persistent_mode,
+            binned_request=self._binned_request,
+            kv_session=kv_session, scope=scope,
+            kv_tier=self.kv_tier,
+            constraint=constraint,
+        )
+
+    def _request_units(self, scope, inputs: Dict[str, Any], kv_session: Any, constraint: Any):
+        """The request's setup and its flow's units, one generator (`execute_steps` runs it a unit per turn)."""
         # 2. Variable Resolution Phase
         # The input boundary: arrays from the media processors (image,
         # audio, tokens) enter the engine's container here - torch on the
@@ -390,27 +448,7 @@ class RuntimeExecutor:
         assert self.variable_resolver is not None, "variable_resolver must be initialized"
         assert self.strategy is not None, "strategy must be initialized"
 
-        ctx = FlowContext(
-            pkg=self.pkg,
-            plan=self.plan,
-            variable_resolver=self.variable_resolver,
-            executors=self.executors,
-            modules=self.modules,
-            strategy=self.strategy,
-            kv_quant=getattr(self, "kv_quant", "none"),
-            chunked_prefill_tokens=int(getattr(self, "chunked_prefill_tokens", 0) or 0),
-            speculative=str(getattr(self, "speculative", "none") or "none"),
-            connections_index=self._connections_index,
-            loop_id=self._loop_id,
-            nbx_path_str=self._nbx_path_str,
-            mode=self.mode,
-            primary_device=self._get_primary_device(),
-            persistent_mode=self._persistent_mode,
-            binned_request=self._binned_request,
-            kv_session=kv_session,
-            kv_tier=self.kv_tier,
-            constraint=constraint,
-        )
+        ctx = self._flow_context(kv_session, constraint, scope)
 
         self._arm_random_streams(inputs, merged_defaults)
         self._flow_ctx = ctx
@@ -418,15 +456,23 @@ class RuntimeExecutor:
         # Get and execute flow handler
         handler = self._create_flow_handler(flow_type, ctx)
         try:
-            return handler.execute()
+            if not hasattr(handler, "execute_steps"):
+                return handler.execute()              # a flow without units: the whole request is one
+            from neurobrix.core.runtime.steps import in_context
+            return (yield from in_context(handler.execute_steps(), handler.unit_context))
         finally:
-            # The invariant state each repeated component kept for this request (state engine step 4) ends with it.
-            for _ex in (self.executors or {}).values():
-                _rel = getattr(_ex, "release_invariant_state", None)
-                if _rel is not None:
-                    _rel()
-            from neurobrix.pytorch.core.runtime.graph import run_generator
-            run_generator.arm(None)
+            self._end_of_request(scope)
+
+    def _end_of_request(self, scope: Any) -> None:
+        """What ends with a request, in whatever way it ends."""
+        # The invariant state each repeated component kept for this request (state engine step 4) ends with it,
+        # when no other request is alive to use it (the last one out drops it).
+        for _ex in (self.executors or {}).values() if scope.alone() else ():
+            _rel = getattr(_ex, "release_invariant_state", None)
+            if _rel is not None:
+                _rel()
+        from neurobrix.pytorch.core.runtime.graph import run_generator
+        run_generator.arm(None)
 
     def _prepare_defaults(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         """Prepare merged defaults from family config, pkg defaults, and user inputs."""

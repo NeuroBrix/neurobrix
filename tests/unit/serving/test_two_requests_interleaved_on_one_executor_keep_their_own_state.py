@@ -1,0 +1,214 @@
+"""Two requests whose units interleave on one executor each keep their own state; a request that cannot share it is refused by name.
+
+`core/serving/request_scope` holds, per request, what a request sets up on a shared object (the executor's resolver, the
+interceptors its graph executors call) and swaps it only when the request that runs is not the one that ran last.
+
+What this test does if the code is wrong:
+1. a unit reads the state the other request left (the swap on an owner change removed): red;
+2. a request that runs alone reads or writes a slot (the swap is not lazy): red;
+3. a request that raises mid-flight leaves its state to the other, keeps the object alive, or skips its own cleanup: red;
+4. a request that demands to run alone is joined (or joins one that did): red; the refusal does not name why: red;
+5. a served session, a sampling request, speculation, a recurrent state or a non-paged cache shares the executor: red;
+6. an executor's units are not wired through the scope on either branch (`scope=` in the context, `in_context`): red.
+No device, no model: stand-in requests record what they read. Run: python -m pytest tests/unit/serving/test_two_requests_interleaved_on_one_executor_keep_their_own_state.py
+"""
+import ast
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from neurobrix.core.flow.autoregressive import claim_the_executor
+from neurobrix.core.serving import FAILED, DONE, Phase, TokenBudgetScheduler, per_step
+from neurobrix.core.serving.request_scope import SharedState, executor_slots
+
+ROOT = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
+
+
+class Graph:
+    """A graph executor's interceptor registry, as `core/runtime/held_interceptors` reads and installs it."""
+    def __init__(self):
+        self._op_interceptors, self.writes = {}, 0
+
+    @property
+    def ops(self):
+        return self._op_interceptors
+
+    def register_op_interceptors(self, ops):
+        self.writes += 1
+        self._op_interceptors.update(ops)
+
+
+class Executor:
+    def __init__(self):
+        self.variable_resolver = None
+        self.executors = {"lm": Graph()}
+        self.shared = SharedState(executor_slots(self, ("variable_resolver",)))
+
+
+def request(ex, name, units, log, fail_at=None):
+    """The steps of a request: the first unit sets its state up, every unit checks it reads its own."""
+    def steps():
+        try:
+            ex.variable_resolver = f"resolver-{name}"
+            ex.executors["lm"].ops["sdpa"] = f"kv-{name}"
+            for i in range(units):
+                log.append((name, i, ex.variable_resolver, ex.executors["lm"].ops["sdpa"]))
+                if fail_at == i:
+                    raise ValueError(f"{name} fails")
+                yield i
+            return name
+        finally:
+            log.append((name, "closed", ex.variable_resolver))
+    return steps()
+
+
+def job(ex, scheduler, name, units, log, fail_at=None):
+    scope = ex.shared.scope(name)
+    scheduler.submit(name, [Phase("decode", lambda carry: scope.run(request(ex, name, units, log, fail_at)), 1, per_step(1))])
+    return scope
+
+
+def own_state_everywhere(log):
+    return all(r[2] == f"resolver-{r[0]}" and (len(r) < 4 or r[3] == f"kv-{r[0]}") for r in log)
+
+
+def test_two_interleaved_requests_each_read_their_own_state():
+    ex, log = Executor(), []
+    s = TokenBudgetScheduler(token_budget=8)
+    job(ex, s, "a", 4, log)
+    job(ex, s, "b", 4, log)
+    s.run()
+    assert [r[0] for r in log if r[1] != "closed"][:4] == ["a", "b", "a", "b"], "the units did not interleave"
+    assert own_state_everywhere(log), log
+    assert s.jobs["a"].result == "a" and s.jobs["b"].result == "b"
+    assert ex.shared._live == []
+
+
+def test_the_test_sees_the_state_leak_when_the_swap_is_removed(monkeypatch):
+    monkeypatch.setattr(SharedState, "acquire", lambda self, scope: None)
+    ex, log = Executor(), []
+    s = TokenBudgetScheduler(token_budget=8)
+    job(ex, s, "a", 3, log)
+    job(ex, s, "b", 3, log)
+    s.run()
+    assert not own_state_everywhere(log)
+
+
+def test_a_request_that_runs_alone_swaps_nothing():
+    ex, log = Executor(), []
+    s = TokenBudgetScheduler(token_budget=8)
+    job(ex, s, "a", 5, log)
+    s.run()
+    assert ex.executors["lm"].writes == 0 and own_state_everywhere(log)
+
+
+def test_a_request_that_raises_leaves_the_other_its_own_state_and_closes_itself():
+    ex, log = Executor(), []
+    s = TokenBudgetScheduler(token_budget=8)
+    job(ex, s, "a", 4, log, fail_at=1)
+    job(ex, s, "b", 4, log)
+    s.run()
+    assert s.jobs["a"].state == FAILED and isinstance(s.jobs["a"].error, ValueError)
+    assert s.jobs["b"].state == DONE and s.jobs["b"].result == "b"
+    assert own_state_everywhere([r for r in log if r[1] != "closed"])
+    assert ("a", "closed", "resolver-a") in log, "the failed request's cleanup ran without its own state"
+    assert ex.shared._live == []
+
+
+def test_a_cancelled_request_runs_its_cleanup_under_its_own_state_and_leaves():
+    ex, log = Executor(), []
+    s = TokenBudgetScheduler(token_budget=8)
+    job(ex, s, "a", 6, log)
+    job(ex, s, "b", 6, log)
+    s.tick()
+    s.cancel("a")
+    s.run()
+    assert ("a", "closed", "resolver-a") in log and s.jobs["b"].result == "b"
+    assert ex.shared._live == []
+
+
+def test_a_request_that_demands_to_be_alone_is_not_joined_and_does_not_join():
+    ex = Executor()
+    first = ex.shared.scope("served turn")
+    steps = first.run(iter_steps(first, "needs the executor's one cache wrapper"))
+    next(steps)
+    second = ex.shared.scope("chat")
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK.*served turn.*one cache wrapper"):
+        next(second.run(iter_steps(second, None)))
+    steps.close()
+    next(ex.shared.scope("chat").run(iter_steps(None, None)))     # after it, the object is free again
+
+    ex2 = Executor()
+    running = ex2.shared.scope("chat")
+    gen = running.run(iter_steps(running, None))
+    next(gen)
+    sampler = ex2.shared.scope("sampler")
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK.*'sampler' needs the executor to itself \\(sampling\\).*'chat'"):
+        next(sampler.run(iter_steps(sampler, "sampling")))
+    gen.close()
+
+
+def iter_steps(scope, reason):
+    def steps():
+        if reason is not None:
+            scope.demand_alone(reason)
+        yield 1
+        yield 2
+    return steps()
+
+
+def ctx(**kw):
+    base = dict(kv_session=None, speculative="none", scope=None)
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+def session(recurrent=None, paged=True):
+    return SimpleNamespace(recurrent_state=recurrent, kv_wrapper=SimpleNamespace(cache=SimpleNamespace(paged=paged)))
+
+
+@pytest.mark.parametrize("make, why", [
+    (lambda: (ctx(kv_session=object()), session(), SimpleNamespace(temperature=0.0)), "serving session"),
+    (lambda: (ctx(speculative="ngram"), session(), SimpleNamespace(temperature=0.0)), "speculative decoding"),
+    (lambda: (ctx(), session(), SimpleNamespace(temperature=0.7)), "sampling request"),
+    (lambda: (ctx(), session(recurrent=object()), SimpleNamespace(temperature=0.0)), "recurrent state"),
+    (lambda: (ctx(), session(paged=False), SimpleNamespace(temperature=0.0)), "not paged"),
+])
+def test_a_request_the_executor_cannot_share_is_refused_by_name_while_another_runs(make, why):
+    ex = Executor()
+    other = ex.shared.scope("other")
+    other_steps = other.run(iter_steps(other, None))
+    next(other_steps)
+    mine = ex.shared.scope("mine")
+    next(mine.run(iter_steps(None, None)))      # admitted while `other` is alive: nothing demanded yet
+    c, sess, gen = make()
+    c.scope = mine
+    with pytest.raises(RuntimeError, match=f"ZERO FALLBACK.*{why}|ZERO FALLBACK.*{why}"):
+        claim_the_executor(c, sess, gen)
+    other_steps.close()
+
+
+def test_a_greedy_request_with_a_paged_cache_shares_the_executor():
+    ex = Executor()
+    other = ex.shared.scope("other")
+    other_steps = other.run(iter_steps(other, None))
+    next(other_steps)
+    mine = ex.shared.scope("mine")
+    next(mine.run(iter_steps(None, None)))
+    c = ctx(scope=mine)
+    claim_the_executor(c, session(), SimpleNamespace(temperature=0.0))
+    other_steps.close()
+
+
+@pytest.mark.parametrize("path", ["pytorch/core/runtime/executor.py", "triton/core/runtime/executor.py"])
+def test_an_executors_units_run_through_its_scope_on_both_branches(path):
+    tree = ast.parse((ROOT / path).read_text())
+    fns = {f.name: f for c in tree.body if isinstance(c, ast.ClassDef) for f in c.body if isinstance(f, ast.FunctionDef)}
+    assert {"execute", "execute_steps", "_request_units", "_request_state", "_flow_context", "_end_of_request"} <= set(fns)
+    units = fns["_request_units"]
+    assert any(isinstance(n, ast.YieldFrom) for n in ast.walk(units)), "the request's units are not yielded"
+    assert any(isinstance(n, ast.keyword) and n.arg == "scope" for n in ast.walk(fns["_flow_context"])), "the flow context has no scope"
+    assert any(isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", "")) == "run"
+               for n in ast.walk(fns["execute_steps"])), "execute_steps does not run the units through the scope"
+    assert any(isinstance(n, ast.Call) and getattr(n.func, "id", "") == "drain" for n in ast.walk(fns["execute"]))

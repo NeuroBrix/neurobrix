@@ -32,6 +32,26 @@ def reset_recurrent_on_error(session):
         raise
 
 
+def claim_the_executor(ctx, session, generator) -> None:
+    """What a text request cannot share its executor for, named (core/serving/request_scope.py): another live request
+    refuses it, or it refuses the next one, by that name. ZERO FALLBACK: never a silent serialisation. A request run
+    outside the executor's steps has no scope and nothing to share."""
+    scope = ctx.scope
+    if scope is None:
+        return
+    if getattr(ctx, "kv_session", None) is not None:
+        scope.demand_alone("a serving session keeps the executor's one cache wrapper between its turns")
+    if str(getattr(ctx, "speculative", "none") or "none") != "none":
+        scope.demand_alone("speculative decoding verifies drafts over the executor's one cache")
+    if float(getattr(generator, "temperature", 0.0) or 0.0) != 0.0:
+        scope.demand_alone("a sampling request draws from the process-wide random stream")
+    if getattr(session, "recurrent_state", None) is not None:
+        scope.demand_alone("a recurrent state has no slot per sequence")
+    cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
+    if cache is not None and not getattr(cache, "paged", False):
+        scope.demand_alone("the KV cache is not paged, one sequence owns its buffers")
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # Module-Level Helpers
 # ═══════════════════════════════════════════════════════════════════════════════

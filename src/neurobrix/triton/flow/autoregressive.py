@@ -27,6 +27,7 @@ from neurobrix.core.runtime_values import max_tokens_of
 # both engines' sessions (core/runtime/lm_facts.py)
 from neurobrix.core.runtime.lm_facts import (  # noqa: F401  (re-exported for the census)
     image_guidance_weight as image_cfg_weight, lm_config_of as session_lm_config, session_lm_name)
+from neurobrix.core.flow.autoregressive import claim_the_executor
 from neurobrix.core.flow.decoder_cache import session_dag   # both branches read the session's DAG alike
 # the prompt as the flow tokenizes it: one rule for the flow, the plan and the derived census (pure Python)
 from neurobrix.core.runtime.prompt_length import _flatten_tokenizer_output, declared_chat_mode, prompt_token_ids
@@ -284,6 +285,7 @@ class TritonAutoregressiveHandler:
         generator = strategy.create_generator(
             self.ctx.pkg.defaults, self.ctx.variable_resolver)
         generator.constraint = self.ctx.constraint          # the request's decode constraint, or None
+        claim_the_executor(self.ctx, session, generator)
 
         device_idx = parse_device_idx(self.ctx.primary_device)
         generator.set_generation_params(device_idx=device_idx)
@@ -791,11 +793,16 @@ class TritonAutoregressiveHandler:
         key = tuple(sorted(
             (k, str(v)) for k, v in kv_params.items()
             if k not in ("window_ceiling", "decode_budget")))
+        # A request that starts while another is alive on this executor (core/serving/request_scope.py) cannot take the
+        # memoised cache: the other holds its positions, and this one's prefill would clear them. It owns a cache of its
+        # own for its life; the memo stays for a request that runs alone.
+        alone = self.ctx.scope is None or self.ctx.scope.alone()
         memo = executor.__dict__.setdefault("_kv_cache_memo", {})
-        kv_cache = memo.get(key)
+        kv_cache = memo.get(key) if alone else None
         if kv_cache is None:
             kv_cache = paged_kv_cache(kv_params, getattr(self.ctx.plan, 'kv_cache_plan', None))
-            memo[key] = kv_cache
+            if alone:
+                memo[key] = kv_cache
             from neurobrix.core.state.kv_tier import attach_spill
             _log.info(attach_spill(kv_cache, self.ctx.kv_tier, getattr(self.ctx.plan, 'kv_cache_plan', None),
                                    _window))
