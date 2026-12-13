@@ -37,6 +37,11 @@ class KVTier:
         self.restored_pages = 0
         self.l3_spilled_pages = 0
         self.l3_restored_pages = 0
+        self.requests = 0               # served requests that went through `note_request`
+        self.hit_requests = 0           # ... of which reused at least one position
+        self.prompt_positions = 0       # their prompt positions, summed
+        self.reused_positions = 0       # positions not prefilled (held on the card or restored from the host)
+        self.restored_positions = 0     # of those, the positions this tier copied back from host memory
 
     @staticmethod
     def _node_prefix_ids(node) -> tuple:
@@ -170,13 +175,37 @@ class KVTier:
         self.restored_pages += len(chain) - first
         return end - common
 
+    def note_request(self, prompt_positions: int, reused_positions: int, restored_positions: int = 0) -> None:
+        """One served request's prefix reuse, as its flow settled it: `reused_positions` of the `prompt_positions` were
+        not prefilled (the cache's held ones after `prepare`, a hybrid state's rewind limit applied), `restored_positions`
+        of them copied back from host memory by `prepare`. Counted, said on one line, and read from `status()`."""
+        prompt, reused = int(prompt_positions), int(reused_positions)
+        self.requests += 1
+        self.hit_requests += 1 if reused > 0 else 0
+        self.prompt_positions += prompt
+        self.reused_positions += reused
+        self.restored_positions += int(restored_positions)
+        _log.info(f"[KVTier] prefix reuse: {reused} of {prompt} prompt positions not prefilled "
+                  f"({int(restored_positions)} restored from host memory); "
+                  f"{self.reused_positions}/{self.prompt_positions} positions over {self.requests} requests "
+                  f"({self.hit_requests} with a hit)")
+
+    def prefix_status(self) -> dict:
+        """The prefix reuse the served requests got: requests, requests with a hit, positions asked, reused and
+        restored from host memory, and the share of asked positions that were reused (0.0 before the first request)."""
+        return {"requests": self.requests, "hit_requests": self.hit_requests, "prompt_positions": self.prompt_positions,
+                "reused_positions": self.reused_positions, "restored_positions": self.restored_positions,
+                "reuse_rate": round(self.reused_positions / self.prompt_positions, 4) if self.prompt_positions else 0.0}
+
     def status(self) -> dict:
+        prefix = self.prefix_status()
         if self.host is None:
             return {"pages": 0, "mb": 0, "l3_spilled": self.l3_spilled_pages,
-                    "l3_restored": self.l3_restored_pages, "source": self.source}
+                    "l3_restored": self.l3_restored_pages, "source": self.source, **prefix}
         return {"pages": self.pool.capacity, "free": self.pool.free_pages, "mb": round(self.budget_bytes / 2 ** 20),
                 "parked": self.parked_pages, "restored": self.restored_pages,
-                "l3_spilled": self.l3_spilled_pages, "l3_restored": self.l3_restored_pages, "source": self.source}
+                "l3_spilled": self.l3_spilled_pages, "l3_restored": self.l3_restored_pages, "source": self.source,
+                **prefix}
 
     def close(self) -> None:
         if self.l3_store is not None:

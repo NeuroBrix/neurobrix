@@ -1,0 +1,128 @@
+"""The KV host tier hands one session's prompt prefix to the next session byte for byte, and counts the reuse.
+
+A serving daemon's cache holds one conversation at a time. When a request leaves the held conversation, its whole pages
+are parked in host memory (`KVTier.park`); when a later request's ids continue a parked prefix, `KVTier.prepare` copies
+the pages back and the flow prefills only what follows. `note_request` then counts the positions that were not prefilled.
+
+What this test does if the code is wrong:
+1. a restored page that differs from the page parked (wrong page order, a stale host page, a block matched on the wrong
+   ids): the bytes read back from the cache differ from the bytes the first session computed: red;
+2. a prefix restored for ids that do not start with it: the restored length is more than the ids' common prefix: red;
+3. the counters count a request twice, or not at all, or divide by the wrong total: red.
+No device and no model: the cache is a stand-in that keeps each page's bytes in a numpy array; the host tier is the
+Triton branch's own (torch-free) page pool, index and host pages.
+Run: python -m pytest tests/unit/serving/test_a_prefix_parked_by_one_session_is_restored_to_the_next.py
+"""
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from neurobrix.core.state.kv_tier import KVTier
+
+backend = pytest.importorskip("neurobrix.triton.kv_host_tier")
+
+TPP, LAYERS, KB, VB = 4, 2, 16, 16          # positions a page, layers, K bytes and V bytes a page of one layer
+
+
+def page_bytes(block):
+    """The bytes a page computed for these ids holds: a function of the ids alone, as a real page's are of its prefix."""
+    seed = int(np.sum(np.array(block, dtype=np.int64) * np.arange(1, len(block) + 1)))
+    return np.random.default_rng(seed).integers(0, 255, LAYERS * (KB + VB), dtype=np.uint8)
+
+
+class FakeCache:
+    """The tier's cache contract (`tier_layout`, `tier_length`, `tier_offload`, `tier_restore`, `truncate`,
+    `tier_resume`, `tables`, `batch`, `spilled`, `page_tokens`) over numpy pages."""
+    page_tokens, batch, spilled = TPP, 1, False
+
+    def __init__(self, n_pages=16):
+        self.store = np.zeros((n_pages, LAYERS * (KB + VB)), dtype=np.uint8)
+        self.tables = [SimpleNamespace(pages=list(range(n_pages)))]
+        self.length = 0
+
+    def tier_layout(self):
+        return LAYERS, KB, VB
+
+    def tier_length(self):
+        return self.length
+
+    def truncate(self, n):
+        self.length = min(self.length, n)
+
+    def tier_resume(self, n):
+        self.length = n
+
+    def tier_offload(self, device_pages, host, host_pages):
+        for dp, hp in zip(device_pages, host_pages):
+            host.page_view(hp)[:] = self.store[dp]
+
+    def tier_restore(self, host, host_pages, device_pages):
+        for hp, dp in zip(host_pages, device_pages):
+            self.store[dp] = host.page_view(hp)
+
+    def prefill(self, ids, start):
+        """A session computed `ids` from position `start` (the reused prefix is not computed again): every whole page
+        from there holds its block's bytes."""
+        for i in range(start // TPP, len(ids) // TPP):
+            self.store[i] = page_bytes(ids[i * TPP:(i + 1) * TPP])
+        self.length = len(ids)
+
+
+def tier():
+    return KVTier(1, False, "test", 64, backend=backend)
+
+
+def serve(t, cache, session, ids):
+    """What a flow does for one request: prepare, then the cache holds the ids' reused prefix; the rest is prefilled."""
+    restored = t.prepare(session, cache, ids)
+    held = min(len(session.token_ids), cache.length)
+    common = 0
+    while common < min(held, len(ids)) and session.token_ids[common] == ids[common]:
+        common += 1
+    t.note_request(len(ids), common, restored)
+    cache.prefill(ids, common)
+    session.token_ids = list(ids)
+    return common, restored
+
+
+SYSTEM = list(range(100, 100 + 4 * TPP))          # a prompt shared by every session: 4 whole pages
+
+
+def test_a_prefix_parked_by_one_session_is_restored_to_the_next_byte_for_byte():
+    t, cache, session = tier(), FakeCache(), SimpleNamespace(token_ids=[])
+    first = SYSTEM + [1, 2, 3, 4, 5]
+    other = list(range(500, 500 + 8 * TPP + 1))
+    third = SYSTEM + [9, 8, 7, 6, 5]
+
+    assert serve(t, cache, session, first) == (0, 0)                     # nothing held, nothing parked
+    reused, restored = serve(t, cache, session, other)                   # another session takes the cache
+    assert (reused, restored) == (0, 0)
+    cache.store[:] = 0                                                   # the cache's own pages are gone
+    reused, restored = serve(t, cache, session, third)                   # the system prompt comes back from the host
+    assert reused == restored == len(SYSTEM)
+    want = np.stack([page_bytes(SYSTEM[i * TPP:(i + 1) * TPP]) for i in range(len(SYSTEM) // TPP)])
+    # the prefill after `prepare` computed only the pages past the reused prefix: these bytes are the tier's
+    assert t.restored_pages == len(SYSTEM) // TPP and t.parked_pages >= len(SYSTEM) // TPP
+    assert np.array_equal(cache.store[:len(SYSTEM) // TPP], want)
+
+
+def test_a_prefix_is_never_restored_past_the_ids_that_match_it():
+    t, cache, session = tier(), FakeCache(), SimpleNamespace(token_ids=[])
+    serve(t, cache, session, SYSTEM + [1, 2, 3, 4, 5])
+    serve(t, cache, session, list(range(900, 900 + 3 * TPP + 1)))
+    diverging = SYSTEM[:2 * TPP] + [7777] * (2 * TPP) + [1]              # the first 2 pages match, the 3rd does not
+    reused, restored = serve(t, cache, session, diverging)
+    assert reused == restored == 2 * TPP
+
+
+def test_the_counters_say_what_each_request_reused():
+    t, cache, session = tier(), FakeCache(), SimpleNamespace(token_ids=[])
+    assert t.prefix_status()["reuse_rate"] == 0.0
+    a = SYSTEM + [1, 2, 3, 4, 5]
+    serve(t, cache, session, a)
+    serve(t, cache, session, SYSTEM + [9, 8, 7, 6, 5])                   # the held conversation shares the system prompt
+    s = t.status()
+    assert (s["requests"], s["hit_requests"]) == (2, 1)
+    assert s["prompt_positions"] == len(a) * 2 and s["reused_positions"] == len(SYSTEM)
+    assert s["reuse_rate"] == round(len(SYSTEM) / (len(a) * 2), 4)

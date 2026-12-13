@@ -923,6 +923,10 @@ class InferenceEngine:
         if self._session is not None:
             status["context"] = self._session.get_context_info()
 
+        tier = getattr(self._executor, "kv_tier", None)
+        if tier is not None:
+            status["kv_prefix"] = tier.status()       # the host tier's pages and the prefix reuse the requests got
+
         return status
 
     def one_name(self) -> str:

@@ -970,8 +970,12 @@ class AutoregressiveHandler(FlowHandler):
             if kv_session is not None else None
         )
         if kv_session is not None and self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
-            self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids)   # a parked continuation restored
+            restored = self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids)   # a parked continuation restored
+        else:
+            restored = 0
         start = reusable_prefix(kv_session.match(prompt_ids) if kv_session is not None else 0, session.recurrent_state)
+        if kv_session is not None and self.ctx.kv_tier is not None:
+            self.ctx.kv_tier.note_request(len(prompt_ids), start, min(restored, start))
         with reset_recurrent_on_error(session), torch.inference_mode():
             self._run_decode_loop(session, strategy, generator, input_ids, batch_size, start, chunk, _dev_sync, _mem_note)
         _dev_sync()
