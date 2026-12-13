@@ -10,7 +10,8 @@ What this test does if the code is wrong:
 1. the mode is not passed on (the check removed or the keyword ignored): a mode the pool lacks is accepted: red;
 2. a mode the Triton pool does store is refused with it (`fp8` included): red;
 3. a mode on `--compiled` or with no mode named is refused: red;
-4. the engine or the serving daemon does not pass the mode (built with Triton and a missing mode, it is accepted): red.
+4. the engine or the serving daemon does not pass the mode (built with Triton and a missing mode, it is accepted): red;
+5. the engine or the serving daemon refuses `fp8` built with a Triton mode, or does not keep it: red.
 No device and no model.
 Run: python -m pytest tests/unit/serving/test_a_kv_mode_the_branch_cannot_store_is_refused_before_a_weight_loads.py
 """
@@ -69,3 +70,17 @@ def test_the_daemon_doors_refuse_a_missing_mode_on_triton_at_construction(pool_w
     extra = {} if door == "engine" else {"engine": SimpleNamespace()}      # an injected engine: only the daemon's own check runs
     with pytest.raises(ValueError, match=r"is not supported on the Triton branch"):
         build("fake-model", "fake-hw", mode="triton", kv_quant=MISSING, **extra)
+
+
+@pytest.mark.parametrize("door", ["engine", "daemon"])
+def test_the_daemon_doors_accept_fp8_on_triton_at_construction_and_keep_it(door):
+    """Built with a Triton mode and `fp8`, the engine and the serving daemon pass their construction check (no refusal by
+    name) and hold the mode they will hand to the cache."""
+    from neurobrix.serving.engine import InferenceEngine
+    from neurobrix.serving.server import ServingDaemon
+    if door == "engine":
+        built = InferenceEngine("fake-model", "fake-hw", mode="triton", kv_quant="fp8")
+        assert built._kv_opts["kv_quant"] == "fp8"
+    else:
+        built = ServingDaemon("fake-model", "fake-hw", mode="triton", kv_quant="fp8", engine=SimpleNamespace())
+        assert built._kv_runtime_kw["kv_quant"] == "fp8"
