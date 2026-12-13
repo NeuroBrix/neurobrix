@@ -163,7 +163,7 @@ def _ctx(ex):
     f = decoder_cache_facts(ex._dag)
     plan = types.SimpleNamespace(num_layers=f["num_layers"], num_kv_heads=f["num_heads"], k_head_dim=f["head_dim"],
                                  v_head_dim=f["head_dim"], max_cache_len=448, memory_bytes=1 << 30)
-    return types.SimpleNamespace(executors={"dec": ex}, plan=types.SimpleNamespace(kv_cache_plan=plan))
+    return types.SimpleNamespace(executors={"dec": ex}, scope=None, plan=types.SimpleNamespace(kv_cache_plan=plan))
 
 
 def test_the_opener_registers_the_self_attentions_and_the_positional_op_the_plan_names(monkeypatch):
