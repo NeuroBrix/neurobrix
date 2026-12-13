@@ -17,3 +17,15 @@ def drain(steps: Generator[object, None, R]) -> R:
             next(steps)
         except StopIteration as done:
             return done.value
+
+
+def in_context(steps: Generator[object, None, R], context) -> Generator[object, None, R]:
+    """`steps`, each unit of it advanced inside `context()` (a context manager factory) and left before the yield: thread
+    state such as Torch's inference mode cannot be held across a yield, another request's code runs there."""
+    while True:
+        with context():
+            try:
+                next(steps)
+            except StopIteration as done:
+                return done.value
+        yield

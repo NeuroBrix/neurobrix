@@ -34,6 +34,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
                      f"positional arange, table slice or count the cache could offset - recompute path "
                      f"(D-STT-KV-WHISPER-LARGE)")
         return None
+    _claim_for_uid_hooks(ctx)                # on every open: the hooks of an earlier decode stay registered on the executor
     from neurobrix.triton.kv_cache import TritonAttentionInterceptor
     interceptor = getattr(executor, "_decoder_kv_interceptor", None)
     if interceptor is None:
@@ -73,7 +74,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
     return interceptor
 
 
-from neurobrix.core.flow.decoder_cache import DecodeSteps as _SharedDecodeSteps   # the steps both branches share (torch-free)
+from neurobrix.core.flow.decoder_cache import claim_for_uid_hooks as _claim_for_uid_hooks, DecodeSteps as _SharedDecodeSteps   # the steps both branches share (torch-free)
 
 class DecodeSteps(_SharedDecodeSteps):
     """The step protocol of a cached decode loop, for one sequence of the cache (a branch) - mirror of

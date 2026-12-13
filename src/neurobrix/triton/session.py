@@ -300,9 +300,15 @@ class TritonLMSession:
             if real < rows:
                 cache.truncate(s + real)
             s, rows_run = s + real, rows_run + rows
+            if s >= total:       # the last chunk's rows are read in the unit that made them: the executor keeps only its last run
+                last_rows = self._last_chunk_rows(outputs, rows, real)
             yield rows_run
         self.prefilled_rows, self.padded_rows = total - start, rows_run - (total - start)
         self.kv_wrapper.set_decode_mode()
+        return last_rows
+
+    def _last_chunk_rows(self, outputs, rows: int, real: int):
+        """The hidden states of the chunk the executor ran last, its `real` rows (`rows` were run)."""
         hidden = None
         if hasattr(self.executor, "get_hidden_states"):
             hidden = self.executor.get_hidden_states(expected_hidden_dim=self.hidden_dim, expected_batch_size=1)

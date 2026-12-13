@@ -177,10 +177,13 @@ def _drive_execute(speculative, flow_type):
     from unittest.mock import MagicMock
     import neurobrix.triton.core.runtime.executor as ex
     seen = {}
+    import types
     me = MagicMock()
     me.mode, me.speculative, me._binned_request = "triton", speculative, None
     me._detect_flow_type.return_value = flow_type
-    me._create_flow_handler.side_effect = lambda ft, ctx: (seen.update(ctx=ctx), MagicMock())[1]
+    me._create_flow_handler.side_effect = lambda ft, ctx: (seen.update(ctx=ctx), types.SimpleNamespace(execute=lambda: {}))[1]
+    for name in ("execute_steps", "_request_state", "_request_units", "_flow_context", "_end_of_request", "_process_wide_slots"):
+        setattr(me, name, types.MethodType(getattr(ex.RuntimeExecutor, name), me))     # the executor's own, on the stand-in
     ex.RuntimeExecutor.execute(me, {})
     return seen["ctx"]
 

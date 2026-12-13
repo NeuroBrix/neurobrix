@@ -20,6 +20,14 @@ import logging
 _log = logging.getLogger(__name__)
 
 
+def claim_for_uid_hooks(ctx) -> None:
+    """A decoder cache hooks the executor's ops by uid, a registration a request holds for its whole decode that the
+    per-request swap (core/runtime/held_interceptors) does not carry: such a request needs the executor to itself
+    (core/serving/request_scope.py). A request run outside the executor's steps has no scope and nothing to share."""
+    if ctx.scope is not None:
+        ctx.scope.demand_alone("a decoder cache hooks the executor's ops by uid for the whole decode")
+
+
 def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
     """Build (once per executor) and reset the decoder's KV cache, interceptors registered on its
     self-attentions and positional ops; None when the recompute oracle is requested, when the graph
@@ -39,6 +47,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
                      f"positional arange, table slice or count the cache could offset - recompute path "
                      f"(D-STT-KV-WHISPER-LARGE)")
         return None
+    claim_for_uid_hooks(ctx)                 # on every open: the hooks of an earlier decode stay registered on the executor
     from neurobrix import branch_door
     KVCacheAttentionWrapper, KVCacheConfig = branch_door.names("core.runtime.graph.kv_cache_wrapper", "", "KVCacheAttentionWrapper", "KVCacheConfig", mode="compiled")
     wrapper = getattr(executor, "_decoder_kv_wrapper", None)

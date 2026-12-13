@@ -22,6 +22,17 @@ def set_run_seed(seed) -> None:
     _GENERATOR = None if seed is None else torch.Generator(device="cpu").manual_seed(int(seed))
 
 
+def held() -> Optional[torch.Generator]:
+    """The armed generator itself (None when unarmed): a request that interleaves with another holds its own."""
+    return _GENERATOR
+
+
+def hold(generator: Optional[torch.Generator]) -> None:
+    """Install a generator `held` returned."""
+    global _GENERATOR
+    _GENERATOR = generator
+
+
 def active() -> bool:
     """Whether a seeded run armed the stream."""
     return _GENERATOR is not None

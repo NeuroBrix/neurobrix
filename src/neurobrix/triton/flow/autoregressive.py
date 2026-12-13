@@ -27,6 +27,7 @@ from neurobrix.core.runtime_values import max_tokens_of
 # both engines' sessions (core/runtime/lm_facts.py)
 from neurobrix.core.runtime.lm_facts import (  # noqa: F401  (re-exported for the census)
     image_guidance_weight as image_cfg_weight, lm_config_of as session_lm_config, session_lm_name)
+from neurobrix.core.flow.autoregressive import claim_the_executor
 from neurobrix.core.flow.decoder_cache import session_dag   # both branches read the session's DAG alike
 # the prompt as the flow tokenizes it: one rule for the flow, the plan and the derived census (pure Python)
 from neurobrix.core.runtime.prompt_length import _flatten_tokenizer_output, declared_chat_mode, prompt_token_ids
@@ -153,8 +154,8 @@ def paged_kv_cache(kv_params: Dict[str, Any], kv_plan, hardware=None):
 def retire_replay_plans(uid: int, generation: int) -> None:
     """A paged cache's pools were reallocated: every replay plan recorded against its previous generation retires."""
     from neurobrix.triton import replay as _replay
-    _replay.drop_plans_by_contribution(lambda c: isinstance(c, tuple) and len(c) >= 5 and c[0] == "kv_decode_paged"
-                                       and c[3] == uid and c[4] == generation)
+    from neurobrix.triton.flow.private_cache import retire_predicate
+    _replay.drop_plans_by_contribution(retire_predicate(uid, generation))
 
 
 from contextlib import contextmanager, nullcontext
@@ -230,6 +231,7 @@ class TritonAutoregressiveHandler:
         self._input_synthesizer = input_synthesizer
         self._output_extractor = output_extractor
         self._active_session = None
+        self._private_kv = None          # the KV cache this request owns beside another request (private_cache.py)
 
     def execute(self) -> Dict[str, Any]:
         """Execute autoregressive generation - zero torch hot path: `execute_steps` run to its end."""
@@ -277,6 +279,7 @@ class TritonAutoregressiveHandler:
 
         _mem_note = _phase_mem_note      # module-level: the session stamps use it too
 
+        self._private_kv = None
         session = self._create_session(gen_info)
         self._active_session = session
         _phase_mark("flow.session.created", _dev_sync, _mem_note)
@@ -284,6 +287,7 @@ class TritonAutoregressiveHandler:
         generator = strategy.create_generator(
             self.ctx.pkg.defaults, self.ctx.variable_resolver)
         generator.constraint = self.ctx.constraint          # the request's decode constraint, or None
+        claim_the_executor(self.ctx, session, generator)
 
         device_idx = parse_device_idx(self.ctx.primary_device)
         generator.set_generation_params(device_idx=device_idx)
@@ -294,6 +298,7 @@ class TritonAutoregressiveHandler:
 
         prompt_ids = [int(t) for t in self._read_ids_to_list(input_ids)]
         generator.set_prompt_ids(prompt_ids)
+        self._refuse_oversized_reservation(len(prompt_ids))
 
         # Prefill: a serving session's cache already holds the positions its ids match (core/state/kv_session.py);
         # only the rest is prefilled, in the plan's chunks when it plans one (KVCachePlan.prefill_chunk)
@@ -747,6 +752,12 @@ class TritonAutoregressiveHandler:
         kv_cache = self._get_or_create_kv_cache(executor, lm_config, kv_quant_mode, kv_session)
         return self._register_kv_interceptors(executor, kv_cache, num_heads, uses_abs_pos, sdpa_types)
 
+    def _refuse_oversized_reservation(self, prompt_len: int) -> None:
+        """A request that owns a cache beside another reserves what admission priced, or is refused before its prefill."""
+        if self._private_kv is not None:
+            from neurobrix.triton.flow import private_cache
+            private_cache.refuse_beyond_price(self.ctx.plan.kv_cache_plan, self._private_kv, prompt_len)
+
     def _get_or_create_kv_cache(self, executor, lm_config, kv_quant_mode, kv_session):
         """Initialize or reuse executor-scoped PagedKVCache for this request."""
         # Prompt-aware sizing inputs (S1 finding TINYLLAMA-KVCAP):
@@ -791,11 +802,23 @@ class TritonAutoregressiveHandler:
         key = tuple(sorted(
             (k, str(v)) for k, v in kv_params.items()
             if k not in ("window_ceiling", "decode_budget")))
+        # A request that starts while another is alive on this executor (core/serving/request_scope.py) cannot take the
+        # memoised cache: the other holds its positions, and this one's prefill would clear them. It owns a cache of its
+        # own for its life; the memo stays for a request that runs alone.
+        alone = self.ctx.scope is None or self.ctx.scope.alone()
         memo = executor.__dict__.setdefault("_kv_cache_memo", {})
-        kv_cache = memo.get(key)
+        kv_cache = memo.get(key) if alone else None
         if kv_cache is None:
+            if not alone:
+                from neurobrix.triton.flow import private_cache
+                private_cache.admit(getattr(self.ctx.plan, 'kv_cache_plan', None), private_cache.live_caches(executor, memo),
+                                    private_cache.lm_headroom(self.ctx.plan, executor, self.ctx.executors))
             kv_cache = paged_kv_cache(kv_params, getattr(self.ctx.plan, 'kv_cache_plan', None))
-            memo[key] = kv_cache
+            if alone:
+                memo[key] = kv_cache
+            else:
+                private_cache.keep_until_end(self.ctx.scope, executor, kv_cache)
+                self._private_kv = kv_cache
             from neurobrix.core.state.kv_tier import attach_spill
             _log.info(attach_spill(kv_cache, self.ctx.kv_tier, getattr(self.ctx.plan, 'kv_cache_plan', None),
                                    _window))

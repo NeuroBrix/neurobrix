@@ -26,7 +26,7 @@ from neurobrix.core.flow.decoder_cache import session_dag   # both branches read
 from neurobrix.pytorch.core.runtime.card_handoff import to_card
 from neurobrix.core.runtime.graph.recurrent_state import reusable_prefix
 from neurobrix.pytorch.torch_dtypes import itemsize as _itemsize   # this branch's width reader
-from neurobrix.core.flow.autoregressive import build_generator_config, detect_int_arange_for_rope, get_graph_input_name, log, reset_recurrent_on_error  # this file's pure names: one object, shared state
+from neurobrix.core.flow.autoregressive import claim_the_executor, build_generator_config, detect_int_arange_for_rope, get_graph_input_name, log, reset_recurrent_on_error  # this file's pure names: one object, shared state
 
 
 
@@ -251,9 +251,15 @@ class GraphLMSession:
             if real < rows:
                 cache.truncate(s + real)
             s, rows_run = s + real, rows_run + rows
+            if s >= total:       # the last chunk's rows are read in the unit that made them: the executor keeps only its last run
+                last_rows = self._last_chunk_rows(batch_size, rows, real)
             yield rows_run
         self.prefilled_rows, self.padded_rows = total - start, rows_run - (total - start)
         self.kv_wrapper.set_decode_mode(actual_seq_len=1)
+        return last_rows
+
+    def _last_chunk_rows(self, batch_size: int, rows: int, real: int):
+        """The hidden states of the chunk the executor ran last, its `real` rows (`rows` were run)."""
         hidden_states = self.executor.get_hidden_states(expected_hidden_dim=self.hidden_dim,
                                                         expected_batch_size=batch_size)
         if hidden_states is None:
@@ -1009,6 +1015,7 @@ class AutoregressiveHandler(FlowHandler):
         strategy = self._create_strategy(gen_info, session)
         generator: Any = strategy.create_generator(self.ctx.pkg.defaults, self.ctx.variable_resolver)
         generator.constraint = self.ctx.constraint          # the request's decode constraint, or None
+        claim_the_executor(self.ctx, session, generator)
         device = self._parse_device()
         generator.set_generation_params(device=torch.device(device))
         input_ids = self._tokenize(gen_info, device)

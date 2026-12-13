@@ -41,7 +41,7 @@ def _handler(executor, with_plan=True, max_cache_len=448):
     kv_plan = None if not with_plan or facts is None else types.SimpleNamespace(
         num_layers=facts["num_layers"], num_kv_heads=facts["num_heads"], k_head_dim=facts["head_dim"],
         v_head_dim=facts["head_dim"], max_cache_len=max_cache_len, memory_bytes=1 << 30)
-    h.ctx = types.SimpleNamespace(executors={"dec": executor}, plan=types.SimpleNamespace(kv_cache_plan=kv_plan))
+    h.ctx = types.SimpleNamespace(executors={"dec": executor}, scope=None, plan=types.SimpleNamespace(kv_cache_plan=kv_plan))
     return h
 
 
@@ -101,3 +101,41 @@ def test_a_plan_without_the_decoders_cache_is_refused_by_name(monkeypatch):
         (getattr(_handler(_Executor(), with_plan=False), "_decoder_kv_wrapper", None) or getattr(_handler(_Executor(), with_plan=False), "_decoder_kv_interceptor"))("dec", max_tokens=64)
     with pytest.raises(RuntimeError, match="holds 8 positions"):
         (getattr(_handler(_Executor(), max_cache_len=8), "_decoder_kv_wrapper", None) or getattr(_handler(_Executor(), max_cache_len=8), "_decoder_kv_interceptor"))("dec", max_tokens=64)
+
+
+def _second_open_is_refused(monkeypatch):
+    """The uid hooks of the first decode stay registered on the executor: EVERY open claims it, not only the one that
+    builds the cache. Injection: the claim moved back inside the build-once branch (the second open sails through)."""
+    from neurobrix.core.serving.request_scope import SharedState
+    monkeypatch.delenv("NBX_KV_RECOMPUTE", raising=False)
+    ex = _Executor()
+    h = _handler(ex)
+    assert _kv(h, "dec", max_tokens=64) is not None            # the first open builds the cache and registers the hooks
+
+    def units():
+        yield 1
+        yield 2
+
+    shared = SharedState([], name="executor")
+    other = shared.scope("other")
+    other_run = other.run(units())
+    next(other_run)                                            # another request is alive on the executor
+    mine = shared.scope("mine")
+    running = mine.run(units())          # kept: a temporary generator is finalised at once and would end `mine`
+    next(running)
+    h.ctx.scope = mine
+    try:
+        with pytest.raises(RuntimeError, match="ZERO FALLBACK.*decoder cache hooks the executor's ops by uid"):
+            _kv(h, "dec", max_tokens=64)                       # the second open: the cache is built, the claim still holds
+    finally:
+        running.close()
+        other_run.close()
+
+
+def test_a_second_open_is_refused_on_the_triton_branch(monkeypatch):
+    _second_open_is_refused(monkeypatch)
+
+
+@pytest.mark.branch_side("pytorch")
+def test_a_second_open_is_refused_on_the_compiled_branch(monkeypatch):
+    _second_open_is_refused(monkeypatch)
