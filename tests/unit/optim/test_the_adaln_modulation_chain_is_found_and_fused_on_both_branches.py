@@ -130,16 +130,35 @@ def test_a_graph_without_the_pattern_is_not_touched():
     assert (ops, order) == before
 
 
-def test_the_plan_time_graph_gets_the_same_adaln_pass_the_run_applies(monkeypatch):
-    """The plan-time copy of the graph (normalize.py) is rewritten the way the sequence will rewrite it: the run's
-    adaLN pass is in its list, behind the same gate, and gives the same graph."""
+def _silu_fed(blocked=False):
+    """The modulation's x is a silu output, so the swiglu pass and the adaLN pass both match its product: the order
+    they run in decides the graph."""
+    tensors, ops, order = _graph(dtype="float16")
+    tensors["h2"] = _tensor((2, 64, 32), "float16")
+    ops["act"] = {"op_type": "aten::silu", "input_tensor_ids": ["h2"], "output_tensor_ids": ["n0"],
+                  "attributes": {"args": []}}
+    order[0] = "act"
+    del ops["norm"]
+    return tensors, ops, order, ({"mul"} if blocked else set())
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_the_plan_time_graph_is_rewritten_like_the_run_where_two_passes_match(blocked):
+    """The plan-time copy of the graph (normalize.py) is rewritten the way the sequence rewrites it: the same passes,
+    behind the same gates, in the same order, with the same blocked uids."""
     from neurobrix.triton.core.optim.passes.normalize import _triton_pure_passes
+    from neurobrix.triton.sequence import TritonSequence
     from neurobrix.triton import fusion_store as fs
-    (adaln,) = [p for p in _triton_pure_passes() if p[0] == "adaln_modulate"]
-    assert adaln[2] == "NBX_DISABLE_ADALN_FUSION"
-    planned = _graph()
-    assert adaln[1](None, *planned) == 1
-    run = _graph()
-    fs.apply_fusion_store_passes(*run, set())
+    names = [p[0] for p in _triton_pure_passes(set())]
+    assert names.index("swiglu") < names.index("adaln_modulate") < names.index("geglu")
+    assert dict((p[0], p[2]) for p in _triton_pure_passes(set()))["adaln_modulate"] == "NBX_DISABLE_ADALN_FUSION"
+    assert "adaln_modulate" not in [p[0] for p in _triton_pure_passes(set(), skip_fusion_store=True)]
+    planned = _silu_fed(blocked)[:3]
+    fp32 = _silu_fed(blocked)[3]
+    for name, run_pass, _gate in _triton_pure_passes(fp32):
+        if name in ("swiglu", "adaln_modulate", "geglu", "elide_norm_casts", "residual_rms_norm"):
+            run_pass(None, *planned)
+    run = _silu_fed(blocked)[:3]
+    TritonSequence._fuse_swiglu_ops(None, *run, fp32)
+    fs.apply_fusion_store_passes(*run, fp32)
     assert planned[2] == run[2] and planned[1].keys() == run[1].keys()
-    assert not [p for p in _triton_pure_passes(skip_fusion_store=True) if p[0] == "adaln_modulate"]
