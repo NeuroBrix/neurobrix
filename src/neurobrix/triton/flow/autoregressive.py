@@ -15,6 +15,7 @@ from nbxtensor import DType, Tensor
 from nbxtensor.dtype import parse_dtype
 from nbxtensor.memory import parse_device_idx, transfer_tensor
 
+from neurobrix.core.runtime.steps import drain
 from neurobrix.triton.generator import TritonGenerator
 from neurobrix.triton.session import TritonLMSession
 from neurobrix.core.state.kv_session import session_turn   # a serving session's turn (pure Python)
@@ -268,14 +269,12 @@ class TritonAutoregressiveHandler:
                 if kv_session is not None:
                     raise RuntimeError("ZERO FALLBACK: a scoring request (global.score_mode) is not a session turn")
                 self._execute_score(strategy, hidden, input_ids)
-                rv = self.ctx.variable_resolver.resolved
                 session.cleanup()
                 return {"status": "success",
-                        "global.transcription": rv["global.transcription"],
+                        "global.transcription": self.ctx.variable_resolver.resolved["global.transcription"],
                         "output_tokens": []}
 
             # Decode loop (core/runtime/steps: the token-by-token generator, run whole by a request that owns the device)
-            from neurobrix.core.runtime.steps import drain
             steps = self._decode_steps(session, strategy, generator, hidden, batch_size)
             del hidden                 # the prefill's rows are the generator's alone: its first decode step frees them
             drain(steps)
