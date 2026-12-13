@@ -34,6 +34,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
                      f"positional arange, table slice or count the cache could offset - recompute path "
                      f"(D-STT-KV-WHISPER-LARGE)")
         return None
+    _claim_for_uid_hooks(ctx)                # on every open: the hooks of an earlier decode stay registered on the executor
     from neurobrix.triton.kv_cache import TritonAttentionInterceptor
     interceptor = getattr(executor, "_decoder_kv_interceptor", None)
     if interceptor is None:
@@ -62,7 +63,6 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
             per_uid[uid] = interceptor.intercept_position_slice
         for uid in plan["position_cumsum_uids"]:
             per_uid[uid] = interceptor.intercept_position_cumsum
-        _claim_for_uid_hooks(ctx)
         executor.register_op_uid_interceptors(per_uid)
         executor._decoder_kv_interceptor = interceptor
         how = ("positions from the caller" if plan["positions_input"] else

@@ -47,6 +47,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
                      f"positional arange, table slice or count the cache could offset - recompute path "
                      f"(D-STT-KV-WHISPER-LARGE)")
         return None
+    claim_for_uid_hooks(ctx)                 # on every open: the hooks of an earlier decode stay registered on the executor
     from neurobrix import branch_door
     KVCacheAttentionWrapper, KVCacheConfig = branch_door.names("core.runtime.graph.kv_cache_wrapper", "", "KVCacheAttentionWrapper", "KVCacheConfig", mode="compiled")
     wrapper = getattr(executor, "_decoder_kv_wrapper", None)
@@ -80,7 +81,6 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
             per_uid[uid] = wrapper.intercept_position_slice
         for uid in plan["position_cumsum_uids"]:
             per_uid[uid] = wrapper.intercept_position_cumsum
-        claim_for_uid_hooks(ctx)
         executor.register_op_uid_interceptors(per_uid)
         executor._decoder_kv_wrapper = wrapper
         how = ("positions from the caller" if plan["positions_input"] else

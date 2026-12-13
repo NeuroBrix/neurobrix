@@ -154,8 +154,8 @@ def paged_kv_cache(kv_params: Dict[str, Any], kv_plan, hardware=None):
 def retire_replay_plans(uid: int, generation: int) -> None:
     """A paged cache's pools were reallocated: every replay plan recorded against its previous generation retires."""
     from neurobrix.triton import replay as _replay
-    _replay.drop_plans_by_contribution(lambda c: isinstance(c, tuple) and len(c) >= 5 and c[0] == "kv_decode_paged"
-                                       and c[3] == uid and c[4] == generation)
+    from neurobrix.triton.flow.private_cache import retire_predicate
+    _replay.drop_plans_by_contribution(retire_predicate(uid, generation))
 
 
 from contextlib import contextmanager, nullcontext
@@ -802,12 +802,13 @@ class TritonAutoregressiveHandler:
         if kv_cache is None:
             if not alone:
                 from neurobrix.triton.flow import private_cache
-                private_cache.admit(getattr(self.ctx.plan, 'kv_cache_plan', None))
+                private_cache.admit(getattr(self.ctx.plan, 'kv_cache_plan', None), private_cache.live_caches(executor, memo),
+                                    private_cache.lm_headroom(self.ctx.plan, executor, self.ctx.executors))
             kv_cache = paged_kv_cache(kv_params, getattr(self.ctx.plan, 'kv_cache_plan', None))
             if alone:
                 memo[key] = kv_cache
             else:
-                private_cache.retire_plans_at_end(self.ctx.scope, kv_cache)
+                private_cache.keep_until_end(self.ctx.scope, executor, kv_cache)
             from neurobrix.core.state.kv_tier import attach_spill
             _log.info(attach_spill(kv_cache, self.ctx.kv_tier, getattr(self.ctx.plan, 'kv_cache_plan', None),
                                    _window))

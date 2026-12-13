@@ -61,10 +61,16 @@ def test_the_invariant_state_ends_with_the_last_request_out_and_not_before(branc
     assert released == [1]
 
 
+EXECUTOR = SimpleNamespace()
+
+
 def _handler(scope):
     from neurobrix.triton.flow import autoregressive as ar
     h = object.__new__(ar.TritonAutoregressiveHandler)
-    h.ctx = SimpleNamespace(scope=scope, plan=SimpleNamespace(kv_cache_plan=SimpleNamespace(memory_bytes=1 << 20)),
+    memory = SimpleNamespace(activation_bytes=300_000, kv_bytes=100_000, overhead_bytes=50_000)     # headroom 250_000
+    h.ctx = SimpleNamespace(scope=scope, executors={"lm": EXECUTOR},
+                            plan=SimpleNamespace(kv_cache_plan=SimpleNamespace(memory_bytes=1 << 20),
+                                                 component_memory={"lm": memory}),
                             variable_resolver=SimpleNamespace(resolved={}), pkg=SimpleNamespace(defaults={}), kv_tier=None)
     return h
 
@@ -74,8 +80,8 @@ def _patch_cache(monkeypatch):
     made = []
 
     def make(kv_params, plan, hardware=None):
-        cache = SimpleNamespace(holder=None, cleared=0, decode_budget=0, window_ceiling=0, _uid=len(made) + 1,
-                                clear=lambda: None, tier_length=lambda: 0)
+        cache = SimpleNamespace(holder=None, cleared=0, decode_budget=0, window_ceiling=0, uid=len(made) + 1,
+                                held_bytes=lambda: 0, clear=lambda: None, tier_length=lambda: 0)
         made.append(cache)
         return cache
     monkeypatch.setattr(ar, "paged_kv_cache", make)
@@ -93,7 +99,7 @@ def test_a_request_beside_another_gets_a_cache_of_its_own_and_the_memo_stays_the
     """Injection: the private cache removed (`memo.get(key)` for a request that is not alone): the two requests share
     one cache and the second's prefill clears the first's positions."""
     made = _patch_cache(monkeypatch)
-    executor = SimpleNamespace()
+    executor = EXECUTOR
     lm = {"max_position_embeddings": 128}
     shared, first, run = _live_pair()
     alone_h = _handler(None)
@@ -109,38 +115,73 @@ def test_a_request_beside_another_gets_a_cache_of_its_own_and_the_memo_stays_the
     run.close()
 
 
-def test_a_second_cache_the_card_cannot_hold_is_refused_by_name(monkeypatch):
-    """Injection: `admit` removed (the allocation runs into an out-of-memory instead of a refusal)."""
-    from neurobrix.triton.flow import private_cache
+def _free(monkeypatch, nbytes):
     import nbxtensor.memory as nm
-    plan = SimpleNamespace(memory_bytes=100 << 20)
-    monkeypatch.setattr(nm, "device_free_bytes", lambda device_idx=None: 99 << 20)
-    with pytest.raises(RuntimeError, match=r"ZERO FALLBACK.*100 MB for one cache.*99 MB free"):
-        private_cache.admit(plan)
-    monkeypatch.setattr(nm, "device_free_bytes", lambda device_idx=None: 100 << 20)
-    private_cache.admit(plan)                                  # fits exactly: admitted
+    monkeypatch.setattr(nm, "device_free_bytes", lambda device_idx=None: nbytes)
+
+
+def test_a_second_cache_is_admitted_against_the_price_of_both_requests(monkeypatch):
+    """The newcomer's cache at full price, its activations, and what each live cache may still grow into must be free.
+    Injection: `admit` compares the price alone with the free bytes (the live request's growth is handed to the newcomer)."""
+    from neurobrix.triton.flow import private_cache
+    plan = SimpleNamespace(memory_bytes=100)
+    half = SimpleNamespace(held_bytes=lambda: 40)              # a live cache holding 40 of its 100: 60 still to take
+    _free(monkeypatch, 100 + 25 + 60 - 1)
+    with pytest.raises(RuntimeError, match=r"ZERO FALLBACK.*1 live cache\(s\) may still take"):
+        private_cache.admit(plan, [half], 25)
+    _free(monkeypatch, 100 + 25 + 60)
+    private_cache.admit(plan, [half], 25)                      # fits exactly: admitted
+    _free(monkeypatch, 100 + 25)
+    private_cache.admit(plan, [SimpleNamespace(held_bytes=lambda: 100)], 25)       # a live cache at full price needs no more
     with pytest.raises(RuntimeError, match="the plan prices none"):
-        private_cache.admit(SimpleNamespace(memory_bytes=0))
+        private_cache.admit(SimpleNamespace(memory_bytes=0), [], 0)
     with pytest.raises(RuntimeError, match="the plan prices none"):
-        private_cache.admit(None)
+        private_cache.admit(None, [], 0)
+
+
+def test_the_headroom_is_the_language_models_activations_and_overhead_beside_its_cache():
+    """Injection: the cache's own bytes counted again as headroom (`kv_bytes` not taken off)."""
+    from neurobrix.triton.flow import private_cache
+    lm = object()
+    plan = SimpleNamespace(component_memory={"lm": SimpleNamespace(activation_bytes=300, kv_bytes=100, overhead_bytes=50)})
+    assert private_cache.lm_headroom(plan, lm, {"other": object(), "lm": lm}) == 250
+    with pytest.raises(RuntimeError, match="no memory figures for the component 'None'"):
+        private_cache.lm_headroom(plan, lm, {"other": object()})
 
 
 def test_the_flow_refuses_a_second_cache_before_it_allocates_it(monkeypatch):
     made = _patch_cache(monkeypatch)
-    import nbxtensor.memory as nm
-    monkeypatch.setattr(nm, "device_free_bytes", lambda device_idx=None: 1 << 10)       # the plan prices 1 MB
+    _free(monkeypatch, 1 << 10)                                # the plan prices 1 MB
     shared, first, run = _live_pair()
     second = shared.scope("second")
     next(second.run(_units()))
     h = _handler(second)
     with pytest.raises(RuntimeError, match="ZERO FALLBACK.*KV cache of its own"):
-        h._get_or_create_kv_cache(SimpleNamespace(), {"max_position_embeddings": 128}, "none", None)
+        h._get_or_create_kv_cache(EXECUTOR, {"max_position_embeddings": 128}, "none", None)
     assert made == []
     run.close()
 
 
+def test_a_live_private_cache_is_counted_for_the_next_request_and_leaves_the_count_with_its_request(monkeypatch):
+    """The second request's cache still to grow weighs on a third. Injection: the private cache not registered."""
+    from neurobrix.triton import replay
+    from neurobrix.triton.flow import private_cache
+    monkeypatch.setattr(replay, "drop_plans_by_contribution", lambda pred: 0)
+    executor = SimpleNamespace()
+    shared, first, run = _live_pair()
+    second = shared.scope("second")
+    ending = second.run(_units())
+    next(ending)
+    cache = SimpleNamespace(uid=7)
+    private_cache.keep_until_end(second, executor, cache)
+    assert private_cache.live_caches(executor, {"k": "memo"}) == ["memo", cache]
+    ending.close()
+    assert private_cache.live_caches(executor, {}) == []
+    run.close()
+
+
 def test_the_replay_plans_of_a_private_cache_are_dropped_when_its_request_ends(monkeypatch):
-    """Injection: `retire_plans_at_end` not registered (the plans, graphs and slabs of every interleaved request stay)."""
+    """Injection: `keep_until_end` registers no cleanup (the plans, graphs and slabs of every interleaved request stay)."""
     from neurobrix.triton import replay
     from neurobrix.triton.flow import private_cache
     dropped = []
@@ -149,7 +190,7 @@ def test_the_replay_plans_of_a_private_cache_are_dropped_when_its_request_ends(m
     second = shared.scope("second")
     ending = second.run(_units())
     next(ending)
-    private_cache.retire_plans_at_end(second, SimpleNamespace(_uid=7))
+    private_cache.keep_until_end(second, SimpleNamespace(), SimpleNamespace(uid=7))
     assert dropped == []                                       # not before the request ends
     ending.close()
     assert len(dropped) == 1
@@ -157,7 +198,15 @@ def test_the_replay_plans_of_a_private_cache_are_dropped_when_its_request_ends(m
     assert pred(("kv_decode_paged", 2, 1, 7, 3)) and pred(("kv_decode_paged", 4, 1, 7, 9, 2))     # any generation of ITS cache
     assert not pred(("kv_decode_paged", 2, 1, 8, 3))                                              # another cache's stay
     assert not pred(("other", 2, 1, 7, 3)) and not pred("kv")
-    run.close()
+
+
+def test_one_reading_of_the_replay_key_serves_the_growth_and_the_end_of_a_request():
+    """`retire_replay_plans` (a pool growth: one generation) and the end-of-request drop read the key through the same
+    predicate. Injection: a generation given and ignored."""
+    from neurobrix.triton.flow.private_cache import retire_predicate
+    growth = retire_predicate(7, 3)
+    assert growth(("kv_decode_paged", 2, 1, 7, 3)) and not growth(("kv_decode_paged", 2, 1, 7, 4))
+    assert retire_predicate(7)(("kv_decode_paged", 2, 1, 7, 4))
 
 
 def test_every_cleanup_of_a_request_runs_and_the_first_failure_is_raised():
