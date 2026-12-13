@@ -124,9 +124,11 @@ class RequestScope:
                         return done.value
                 yield
         finally:
-            with self.turn():
-                steps.close()
-            self.shared.release(self)
+            try:
+                with self.turn():
+                    steps.close()
+            finally:
+                self.shared.release(self)       # a cleanup that raises is seen, and the request still leaves the object
 
 
 def executor_slots(executor: Any, attributes: Sequence[str], extra: Sequence[Slot] = ()) -> List[Slot]:

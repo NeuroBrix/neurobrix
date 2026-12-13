@@ -62,6 +62,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
             per_uid[uid] = interceptor.intercept_position_slice
         for uid in plan["position_cumsum_uids"]:
             per_uid[uid] = interceptor.intercept_position_cumsum
+        _claim_for_uid_hooks(ctx)
         executor.register_op_uid_interceptors(per_uid)
         executor._decoder_kv_interceptor = interceptor
         how = ("positions from the caller" if plan["positions_input"] else
@@ -73,7 +74,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
     return interceptor
 
 
-from neurobrix.core.flow.decoder_cache import DecodeSteps as _SharedDecodeSteps   # the steps both branches share (torch-free)
+from neurobrix.core.flow.decoder_cache import claim_for_uid_hooks as _claim_for_uid_hooks, DecodeSteps as _SharedDecodeSteps   # the steps both branches share (torch-free)
 
 class DecodeSteps(_SharedDecodeSteps):
     """The step protocol of a cached decode loop, for one sequence of the cache (a branch) - mirror of

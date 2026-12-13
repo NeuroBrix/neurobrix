@@ -16,6 +16,8 @@ import ast
 from pathlib import Path
 from types import SimpleNamespace
 
+import importlib.util
+
 import pytest
 
 from neurobrix.core.flow.autoregressive import claim_the_executor
@@ -159,7 +161,7 @@ def iter_steps(scope, reason):
 
 
 def ctx(**kw):
-    base = dict(kv_session=None, speculative="none", scope=None)
+    base = dict(kv_session=None, speculative="none", scope=None, persistent_mode=True)
     base.update(kw)
     return SimpleNamespace(**base)
 
@@ -174,6 +176,7 @@ def session(recurrent=None, paged=True):
     (lambda: (ctx(), session(), SimpleNamespace(temperature=0.7)), "sampling request"),
     (lambda: (ctx(), session(recurrent=object()), SimpleNamespace(temperature=0.0)), "recurrent state"),
     (lambda: (ctx(), session(paged=False), SimpleNamespace(temperature=0.0)), "not paged"),
+    (lambda: (ctx(persistent_mode=False), session(), SimpleNamespace(temperature=0.0)), "non-persistent executor unloads"),
 ])
 def test_a_request_the_executor_cannot_share_is_refused_by_name_while_another_runs(make, why):
     ex = Executor()
@@ -235,7 +238,9 @@ def test_the_last_chunk_s_rows_are_read_before_the_unit_yields_on_both_branches(
 
 
 def test_a_prefill_whose_last_chunk_is_followed_by_another_request_s_run_still_returns_its_own_rows():
-    torch = pytest.importorskip("torch")
+    if importlib.util.find_spec("torch") is None:
+        pytest.skip("torch is not installed: this check drives the compiled branch's tensors")
+    import torch
     from neurobrix.pytorch.core.flow.autoregressive import GraphLMSession
     last_run = []
     s = GraphLMSession.__new__(GraphLMSession)
@@ -255,3 +260,52 @@ def test_a_prefill_whose_last_chunk_is_followed_by_another_request_s_run_still_r
     with pytest.raises(StopIteration) as done:
         next(steps)
     assert tuple(done.value.value.shape) == (1, 5, 3)
+
+
+def test_a_request_whose_cleanup_raises_still_leaves_the_executor():
+    """`steps.close()` raising at the end of a request is seen, and the request no longer counts as alive: a later
+    request is admitted, even one that demanded the executor to itself."""
+    ex = Executor()
+
+    def steps():
+        try:
+            yield 1
+            yield 2
+        finally:
+            raise ValueError("cleanup failed")
+
+    mine = ex.shared.scope("mine")
+    run = mine.run(steps())
+    next(run)
+    mine.demand_alone("test")
+    with pytest.raises(ValueError, match="cleanup failed"):
+        run.close()
+    assert ex.shared.others_live(ex.shared.scope("next")) == []
+    next(ex.shared.scope("next").run(iter_steps(None, None)))       # admitted: nothing alive demands the executor
+
+
+def test_a_decoder_cache_claims_the_executor_for_the_uid_hooks_it_registers():
+    from neurobrix.core.flow.decoder_cache import claim_for_uid_hooks
+    ex = Executor()
+    other = ex.shared.scope("other")
+    other_steps = other.run(iter_steps(other, None))
+    next(other_steps)
+    mine = ex.shared.scope("mine")
+    next(mine.run(iter_steps(None, None)))
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK.*decoder cache hooks the executor's ops by uid"):
+        claim_for_uid_hooks(SimpleNamespace(scope=mine))
+    claim_for_uid_hooks(SimpleNamespace(scope=None))                # no scope: nothing to share, nothing to refuse
+    other_steps.close()
+
+
+@pytest.mark.parametrize("path", ["src/neurobrix/core/flow/decoder_cache.py", "src/neurobrix/triton/flow/decoder_cache.py"])
+def test_both_branches_claim_before_they_register_the_uid_hooks(path):
+    """AST guard: in each branch's `open_decoder_cache` the claim precedes `register_op_uid_interceptors`."""
+    root = Path(__file__).resolve().parents[3]
+    tree = ast.parse((root / path).read_text(encoding="utf-8"))
+    fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "open_decoder_cache")
+    calls = sorted((c.lineno, c.func.id if isinstance(c.func, ast.Name) else c.func.attr)
+                   for c in ast.walk(fn) if isinstance(c, ast.Call) and isinstance(c.func, (ast.Name, ast.Attribute)))
+    names = [n for _, n in calls]
+    claim = next(i for i, n in enumerate(names) if n in ("claim_for_uid_hooks", "_claim_for_uid_hooks"))
+    assert claim < names.index("register_op_uid_interceptors")

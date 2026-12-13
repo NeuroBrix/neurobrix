@@ -39,6 +39,9 @@ def claim_the_executor(ctx, session, generator) -> None:
     scope = ctx.scope
     if scope is None:
         return
+    if not ctx.persistent_mode:
+        scope.demand_alone("a non-persistent executor unloads its language model when a request ends, which the other "
+                           "request still decodes with")
     if getattr(ctx, "kv_session", None) is not None:
         scope.demand_alone("a serving session keeps the executor's one cache wrapper between its turns")
     if str(getattr(ctx, "speculative", "none") or "none") != "none":

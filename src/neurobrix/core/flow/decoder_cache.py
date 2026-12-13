@@ -20,6 +20,14 @@ import logging
 _log = logging.getLogger(__name__)
 
 
+def claim_for_uid_hooks(ctx) -> None:
+    """A decoder cache hooks the executor's ops by uid, a registration a request holds for its whole decode that the
+    per-request swap (core/runtime/held_interceptors) does not carry: such a request needs the executor to itself
+    (core/serving/request_scope.py). A request run outside the executor's steps has no scope and nothing to share."""
+    if ctx.scope is not None:
+        ctx.scope.demand_alone("a decoder cache hooks the executor's ops by uid for the whole decode")
+
+
 def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
     """Build (once per executor) and reset the decoder's KV cache, interceptors registered on its
     self-attentions and positional ops; None when the recompute oracle is requested, when the graph
@@ -72,6 +80,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
             per_uid[uid] = wrapper.intercept_position_slice
         for uid in plan["position_cumsum_uids"]:
             per_uid[uid] = wrapper.intercept_position_cumsum
+        claim_for_uid_hooks(ctx)
         executor.register_op_uid_interceptors(per_uid)
         executor._decoder_kv_wrapper = wrapper
         how = ("positions from the caller" if plan["positions_input"] else
