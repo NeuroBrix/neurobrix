@@ -359,6 +359,50 @@ class TritonLMSession:
             hidden = hidden.squeeze(0)
         return hidden
 
+    def decode_multi_step(self, token_ids: List[int]) -> Tensor:
+        """Evaluate `n` tokens in ONE forward pass at the cache's end (a speculative verify): a decode step of `n` rows
+        (`PagedKVCache.decode_rows`); a cache that cannot take it is refused by name (never a prefill chunk in its
+        place); row i attends to the cache and rows 0..i. Returns the `[1, n, hidden]` states; the cache then holds `n` more positions - the caller truncates what
+        it does not keep (`cache.truncate`)."""
+        if self.kv_wrapper is None or self.recurrent_state is not None:
+            raise RuntimeError("ZERO FALLBACK: a multi-token verify step needs the paged KV cache of a non-recurrent model")
+        n = len(token_ids)
+        start = int(self.kv_wrapper.get_cache_len())
+        pos = list(range(start, start + n)) if self.uses_absolute_position else list(range(n))
+        _nbx_device.select(self.device_idx)
+        input_ids = Tensor.from_numpy(np.asarray([[int(t) for t in token_ids]], dtype=np.int64))
+        position_ids = Tensor.from_numpy(self._lift_positions(np.asarray([pos], dtype=np.int64)))
+        if self.uses_embeds:
+            run_inputs = {"inputs_embeds": self._embed_from_ids(input_ids)}
+            if "position_ids" in self.graph_inputs:
+                run_inputs["position_ids"] = position_ids
+        elif "position_ids" in self.graph_inputs:
+            run_inputs = {"input_ids": input_ids, "position_ids": position_ids}
+        else:
+            run_inputs = {"input_ids": input_ids}
+        self._add_visual_stubs(run_inputs)
+        if self.kv_wrapper.rows_supported(n):
+            self.kv_wrapper.begin_rows(n)           # a decode step of n rows: replayable, no page re-reserved per pass
+            try:
+                outputs = self.executor.run(run_inputs, skip_kills=False)
+            finally:
+                self.kv_wrapper.end_rows()
+        else:
+            raise RuntimeError(f"ZERO FALLBACK: a verify pass of {n} rows needs a KV cache that takes a decode step of "
+                               f"{n} rows (one sequence, unspilled, unquantised, max_decode_rows >= {n}); "
+                               f"`--speculative ngram` refuses such a cache before it drafts")
+        self.kv_wrapper.set_decode_mode()
+        hidden = None
+        if hasattr(self.executor, "get_hidden_states"):
+            hidden = self.executor.get_hidden_states(expected_hidden_dim=self.hidden_dim, expected_batch_size=1)
+        if hidden is None:
+            hidden = self._extract_hidden(outputs)
+        if hidden is None:
+            raise RuntimeError("Speculative verify step could not extract hidden_states.")
+        while hidden.ndim > 3:
+            hidden = hidden.squeeze(0)
+        return hidden
+
     def _to_session_device(self, t: Tensor) -> Tensor:
         """Move a tensor to the session device if it lives elsewhere
         (e.g. produced by a head/aligner executor pinned to another GPU,
