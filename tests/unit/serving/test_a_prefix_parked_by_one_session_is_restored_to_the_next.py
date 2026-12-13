@@ -158,7 +158,7 @@ def test_the_restored_positions_are_clipped_to_the_reused_ones():
 
 
 def test_the_status_without_host_pages_still_carries_the_prefix_counters():
-    t, cache, session = tier(), FakeCache(), KVSession(1 << 20, 'test')
+    t = tier()
     assert t.host is None                                                # nothing parked yet: the no-host branch
     t.note_request(10, 4, 2)
     s = t.status()
