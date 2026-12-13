@@ -221,7 +221,14 @@ class TritonLMSession:
 
     def _prefill_chunks(self, ids: Optional[List[int]], batch_size: int, start: int,
                         chunk: Optional[int]) -> Tensor:
-        """The prefill of positions [start, len(ids)) in chunks (docs/design/prism_kv.md §5bis): `chunk` rows each, the
+        """`prefill_chunk_steps` run to its end: the whole prefill of positions [start, len(ids)), one chunk after the other."""
+        from neurobrix.core.runtime.steps import drain
+        return drain(self.prefill_chunk_steps(ids, batch_size, start, chunk))
+
+    def prefill_chunk_steps(self, ids: Optional[List[int]], batch_size: int, start: int, chunk: Optional[int]):
+        """The prefill of positions [start, len(ids)) in chunks, as a generator that yields after each chunk (the rows
+        run so far) and returns the last chunk's real rows (core/runtime/steps.drain runs it whole).
+        See docs/design/prism_kv.md §5bis: `chunk` rows each, the
         last completed with copies of its last real row (its token and position) whose K/V the next chunk or the
         decode overwrites - or, with no chunk planned, one chunk of the request's own rows; on a card bounded to its
         pages (a served session's host spill) each chunk is cut to what the card holds. Every chunk attends
@@ -272,6 +279,7 @@ class TritonLMSession:
             if real < rows:
                 cache.truncate(s + real)
             s, rows_run = s + real, rows_run + rows
+            yield rows_run
         self.prefilled_rows, self.padded_rows = total - start, rows_run - (total - start)
         self.kv_wrapper.set_decode_mode()
         hidden = None

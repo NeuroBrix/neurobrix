@@ -135,7 +135,7 @@ class InferenceEngine:
             raise ValueError(f"--ssd-stream-budget-mb must be >= 0, got {self.ssd_stream_budget_mb}")
         _branch_door.choose(mode)               # the daemon runs one branch: common code asks the door for its side
         from neurobrix.core.state.price import validate_kv_runtime_options
-        self._kv_opts = validate_kv_runtime_options(kv_quant=kv_quant, hicache_l2_mb=hicache_l2_mb, hicache_l3_dir=hicache_l3_dir, chunked_prefill_tokens=chunked_prefill_tokens)
+        self._kv_opts = validate_kv_runtime_options(execution_mode=mode, kv_quant=kv_quant, hicache_l2_mb=hicache_l2_mb, hicache_l3_dir=hicache_l3_dir, chunked_prefill_tokens=chunked_prefill_tokens)
         from neurobrix.core.state.price import validate_speculative_option, validate_weight_quant_option
         self._speculative = validate_speculative_option(speculative, execution_mode=mode)
         self._quantize_weights = validate_weight_quant_option(quantize_weights, execution_mode=mode)
@@ -922,6 +922,10 @@ class InferenceEngine:
 
         if self._session is not None:
             status["context"] = self._session.get_context_info()
+
+        tier = getattr(self._executor, "kv_tier", None)
+        if tier is not None:
+            status["kv_prefix"] = tier.status()       # the host tier's pages and the prefix reuse the requests got
 
         return status
 
