@@ -47,6 +47,17 @@ def fused_residual_rms_norm(
     return rms_norm_fp32(res, weight, eps), res
 
 
+def fused_adaln_modulate(x_normed: torch.Tensor, scale: torch.Tensor, shift: torch.Tensor) -> torch.Tensor:
+    """adaLN modulation `x * (scale + 1) + shift`: the three ops of the chain, each rounded as torch rounds it (the
+    PyTorch branch is the referee the Triton kernel is held to, bit for bit)."""
+    return torch.add(torch.mul(x_normed, torch.add(scale, 1)), shift)
+
+
+#: the fused ops `CompiledOpResolver` hands to `resolve_fused_op`
+FUSED_OP_NAMES = frozenset({"custom::swiglu", "swiglu", "custom::geglu", "geglu", "custom::residual_rms_norm",
+                            "residual_rms_norm", "custom::adaln_modulate", "adaln_modulate"})
+
+
 def resolve_fused_op(op_name: str, attrs: Dict[str, Any]) -> Callable[..., Any]:
     """Return the callable implementing a fused custom op for ``CompiledOpResolver``."""
     if op_name in ("custom::swiglu", "swiglu"):
@@ -54,6 +65,8 @@ def resolve_fused_op(op_name: str, attrs: Dict[str, Any]) -> Callable[..., Any]:
     if op_name in ("custom::geglu", "geglu"):
         approx = attrs.get("approximate", "none")
         return lambda gate, up, _a=approx: fused_geglu(gate, up, approximate=_a)
+    if op_name in ("custom::adaln_modulate", "adaln_modulate"):
+        return fused_adaln_modulate
     if op_name in ("custom::residual_rms_norm", "residual_rms_norm"):
         eps = float(attrs.get("epsilon", attrs.get("kwargs", {}).get("epsilon", 1e-6)))
         return lambda x, residual, weight, _e=eps: fused_residual_rms_norm(x, residual, weight, _e)
@@ -345,8 +358,34 @@ def _fuse_glu_and_residual_norm(
         execution_order[:] = [uid for uid in execution_order if uid not in drop_uids]
 
 
+def _fuse_adaln(
+    tensors: Dict[str, Any],
+    ops_metadata: Dict[str, Any],
+    execution_order: List[str],
+    protected: Set[str],
+    blocked_uids: FrozenSet[str],
+    excluded_op_types: FrozenSet[str],
+) -> int:
+    """Rewrite each `x * (scale + 1) + shift` chain into one `custom::adaln_modulate` op (shared matcher)."""
+    from neurobrix.core.optim.adaln_match import find_adaln_chains
+    if {"aten::add", "aten::mul"} & excluded_op_types:
+        return 0
+    drop: Set[str] = set()
+    chains = find_adaln_chains(tensors, ops_metadata, execution_order, set(blocked_uids), protected)
+    for ch in chains:
+        last = ops_metadata[ch.shift_add_uid]
+        last["op_type"] = "custom::adaln_modulate"
+        last["input_tensor_ids"] = [ch.x_tid, ch.scale_tid, ch.shift_tid]
+        last["attributes"] = {"args": [{"type": "tensor", "tensor_id": t} for t in last["input_tensor_ids"]]}
+        last["args"] = []
+        drop.update((ch.scale_add_uid, ch.mul_uid))
+    if drop:
+        execution_order[:] = [uid for uid in execution_order if uid not in drop]
+    return len(chains)
+
+
 def _empty_fusion_counts() -> Dict[str, int]:
-    return {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
+    return {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0, "adaln_modulate": 0}
 
 
 def apply_pytorch_fusion_store(
@@ -377,6 +416,9 @@ def apply_pytorch_fusion_store(
         tensors, ops_metadata, execution_order, protected,
         consumer_count, first_consumer_pos, blocked_uids, excluded_op_types, counts,
     )
+    if os.environ.get("NBX_DISABLE_ADALN_FUSION") != "1":
+        counts["adaln_modulate"] = _fuse_adaln(tensors, ops_metadata, execution_order, protected, blocked_uids,
+                                               excluded_op_types)
     return counts
 
 

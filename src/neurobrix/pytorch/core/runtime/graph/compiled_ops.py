@@ -303,8 +303,8 @@ class CompiledOpResolver:
             return self._make_scatter_ops(op_name)
         if op_name == "custom::rms_norm" or op_name == "rms_norm":
             return self._make_rms_norm(attrs)
-        if op_name in ("custom::swiglu", "swiglu", "custom::geglu", "geglu", "custom::residual_rms_norm", "residual_rms_norm"):
-            from neurobrix.pytorch.kernels.ops.fusion_store_torch import resolve_fused_op
+        from neurobrix.pytorch.kernels.ops.fusion_store_torch import FUSED_OP_NAMES, resolve_fused_op
+        if op_name in FUSED_OP_NAMES:
             return resolve_fused_op(op_name, attrs)
         if op_name == "custom::gated_delta_rule" or op_name == "gated_delta_rule":
             return self._make_gated_delta_rule(attrs)

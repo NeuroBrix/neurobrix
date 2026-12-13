@@ -78,7 +78,8 @@ def _triton_pure_passes(fp32_op_uids: Optional[Set[str]] = None, skip_fusion_sto
     modes, `triton/prism` plans for Triton modes), and a module-level import of `neurobrix.triton`
     here would pull the Triton branch onto the compiled path's import graph for no reason.
     """
-    from neurobrix.triton.fusion_store import elide_norm_casts, fuse_geglu_ops, fuse_residual_rms_norm_ops
+    from neurobrix.triton.fusion_store import (
+        elide_norm_casts, fuse_adaln_modulate_ops, fuse_geglu_ops, fuse_residual_rms_norm_ops)
     from neurobrix.triton.sequence import TritonSequence as _TS
     passes = [
         # Phase -0.4: the flash kernel handles causality itself, so the mask chain is dead.
@@ -89,6 +90,7 @@ def _triton_pure_passes(fp32_op_uids: Optional[Set[str]] = None, skip_fusion_sto
             # Phase -0.3: silu + mul -> custom::swiglu_fused. THIS is the one that takes the
             # boundaries in every case measured so far.
             ("swiglu", lambda _s, t, o, e: _TS._fuse_swiglu_ops(_s, t, o, e, fp32_op_uids), "NBX_DISABLE_SWIGLU_FUSION"),
+            ("adaln_modulate", lambda _s, t, o, e: fuse_adaln_modulate_ops(t, o, e, fp32_op_uids), "NBX_DISABLE_ADALN_FUSION"),
             ("geglu", lambda _s, t, o, e: fuse_geglu_ops(t, o, e, fp32_op_uids), "NBX_DISABLE_GEGLU_FUSION"),
             ("elide_norm_casts", lambda _s, t, o, e: elide_norm_casts(t, o, e, fp32_op_uids), "NBX_DISABLE_RESIDUAL_RMSNORM_FUSION"),
             ("residual_rms_norm", lambda _s, t, o, e: fuse_residual_rms_norm_ops(t, o, e, fp32_op_uids), "NBX_DISABLE_RESIDUAL_RMSNORM_FUSION"),

@@ -161,7 +161,7 @@ def test_fusion_store_safety_guards(monkeypatch):
         output_ids=["y1", "y2"],
     )
     c1 = apply_pytorch_fusion_store(dag["tensors"], dag["ops"], dag["execution_order"], {"y1", "y2"})
-    assert c1 == {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
+    assert c1 == {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0, "adaln_modulate": 0}
 
     # Single consumer but fp32_op_uids blocks fusion
     dag_fp32 = copy.deepcopy(dag)
@@ -169,18 +169,18 @@ def test_fusion_store_safety_guards(monkeypatch):
     c2 = apply_pytorch_fusion_store(dag_fp32["tensors"], dag_fp32["ops"], dag_fp32["execution_order"], {"y1"},
         fp32_op_uids=frozenset({"op_silu"}),
     )
-    assert c2 == {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
+    assert c2 == {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0, "adaln_modulate": 0}
 
     # Graph output blocks fusion
     c3 = apply_pytorch_fusion_store(dag_fp32["tensors"], dag_fp32["ops"], dag_fp32["execution_order"], {"s_out", "y1"},
     )
-    assert c3 == {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
+    assert c3 == {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0, "adaln_modulate": 0}
 
     # NBX_DISABLE_FUSION=1 blocks fusion
     monkeypatch.setenv("NBX_DISABLE_FUSION", "1")
     c4 = apply_pytorch_fusion_store(dag_fp32["tensors"], dag_fp32["ops"], dag_fp32["execution_order"], {"y1"},
     )
-    assert c4 == {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
+    assert c4 == {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0, "adaln_modulate": 0}
 
 
 def test_compiled_sequence_norm_cast_elision_and_residual_rms_norm(monkeypatch):
