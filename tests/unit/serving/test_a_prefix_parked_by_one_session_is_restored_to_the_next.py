@@ -125,3 +125,70 @@ def test_the_counters_say_what_each_request_reused():
     assert (s["requests"], s["hit_requests"]) == (2, 1)
     assert s["prompt_positions"] == len(a) * 2 and s["reused_positions"] == len(SYSTEM)
     assert s["reuse_rate"] == round(len(SYSTEM) / (len(a) * 2), 4)
+
+
+# ---- a hybrid model's recurrent state, the daemon's status, and the flows' call sites -------------------------------
+
+class State:
+    """A hybrid model's recurrent state as `reusable_prefix` reads it: the number of tokens it holds."""
+    def __init__(self, seq_len):
+        self.seq_len = seq_len
+
+
+def test_a_recurrent_state_that_cannot_rewind_reuses_nothing_and_restores_nothing_it_may_use():
+    t, cache, session = tier(), FakeCache(), KVSession(1 << 20, 'test')
+    first = SYSTEM + [1, 2, 3, 4, 5]
+    serve(t, cache, session, first)
+    # the held conversation matches the whole system prompt, but the state holds another number of tokens: no rewind
+    t.prepare(session, cache, SYSTEM + [9, 8, 7, 6, 5], State(len(first)))
+    assert t.reused_positions == 0 and t.hit_requests == 0 and t.restored_positions == 0
+    # a state that holds exactly the matched prefix rewinds to it: the match counts
+    session.token_ids = list(first)
+    t.prepare(session, cache, SYSTEM + [9, 8, 7, 6, 5], State(len(SYSTEM)))
+    assert t.reused_positions == len(SYSTEM) and t.hit_requests == 1
+
+
+def test_the_restored_positions_are_clipped_to_the_reused_ones():
+    t, cache, session = tier(), FakeCache(), KVSession(1 << 20, 'test')
+    serve(t, cache, session, SYSTEM + [1, 2, 3, 4, 5])
+    serve(t, cache, session, list(range(900, 900 + 3 * TPP + 1)))        # the system prompt is parked
+    t.prepare(session, cache, SYSTEM + [9, 8, 7, 6, 5], State(1))        # restored from the host, but the state cannot follow
+    assert t.restored_pages == len(SYSTEM) // TPP
+    assert t.reused_positions == 0 and t.restored_positions == 0
+
+
+def test_the_status_without_host_pages_still_carries_the_prefix_counters():
+    t, cache, session = tier(), FakeCache(), KVSession(1 << 20, 'test')
+    assert t.host is None                                                # nothing parked yet: the no-host branch
+    t.note_request(10, 4, 2)
+    s = t.status()
+    assert s["pages"] == 0 and s["requests"] == 1 and s["reused_positions"] == 4 and s["restored_positions"] == 2
+    assert s["reuse_rate"] == 0.4
+
+
+def test_the_daemon_status_returns_the_tier_s_prefix_counters_as_kv_prefix():
+    from neurobrix.serving.engine import InferenceEngine
+    t = tier()
+    t.note_request(10, 4, 0)
+    e = InferenceEngine.__new__(InferenceEngine)
+    e.model_name, e.mode, e.hardware_id, e._family, e._is_loaded = "fake", "triton", "hw", "llm", False
+    e.max_context, e._warm_serving, e._plan, e._device, e._session = 0, False, None, None, None
+    e._executor = SimpleNamespace(kv_tier=t)
+    e.one_name = lambda: "fake"
+    assert e.get_status()["kv_prefix"]["requests"] == 1
+    e._executor = SimpleNamespace(kv_tier=None)                          # tier off: nothing counted, nothing reported
+    assert "kv_prefix" not in e.get_status()
+
+
+@pytest.mark.parametrize("flow", ["triton/flow/autoregressive.py", "pytorch/core/flow/autoregressive.py"])
+def test_each_flow_hands_its_recurrent_state_to_prepare(flow):
+    """Both flows call `kv_tier.prepare(kv_session, cache, prompt_ids, session.recurrent_state)`: without the state the
+    count would credit a hybrid model with a prefix its state cannot rewind to."""
+    import ast
+    from pathlib import Path
+    import neurobrix
+    tree = ast.parse((Path(neurobrix.__file__).parent / flow).read_text(encoding="utf-8"))
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+             and n.func.attr == "prepare" and ast.unparse(n.func.value) == "self.ctx.kv_tier"]
+    assert len(calls) == 1
+    assert [ast.unparse(a) for a in calls[0].args][3:] == ["session.recurrent_state"]

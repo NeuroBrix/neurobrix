@@ -185,7 +185,7 @@ class KVTier:
         return end - common
 
     def note_request(self, prompt_positions: int, reused_positions: int, restored_positions: int = 0) -> None:
-        """One session request's prefix reuse (`prepare` calls this), as its flow settled it: `reused_positions` of the `prompt_positions` were
+        """One session request's prefix reuse (`prepare` calls this, so only while the host tier is on), as its flow settled it: `reused_positions` of the `prompt_positions` were
         not prefilled (the cache's held ones after `prepare`, a hybrid state's rewind limit applied), `restored_positions`
         of them copied back from host memory by `prepare`. Counted, said on one line, and read from `status()`."""
         prompt, reused = int(prompt_positions), int(reused_positions)
@@ -200,8 +200,9 @@ class KVTier:
                   f"({self.hit_requests} with a hit)")
 
     def prefix_status(self) -> dict:
-        """The prefix reuse the served requests that carry a KV session got (a conversation or an agent's messages; a
-        request with no session never consults the cache and is not counted): requests, requests with a hit, positions
+        """The prefix reuse the served requests that carry a KV session got while the host tier is on (the count lives in
+        `prepare`, which only runs with a tier: with the tier off nothing is counted or reported, though the card still
+        reuses what its session matches); a request with no session never consults the cache and is not counted: requests, requests with a hit, positions
         asked, reused and restored from host memory, and the share of asked positions that were reused (0.0 before
         the first)."""
         return {"requests": self.requests, "hit_requests": self.hit_requests, "prompt_positions": self.prompt_positions,
