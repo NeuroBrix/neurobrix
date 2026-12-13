@@ -55,3 +55,25 @@ def test_the_callers_arguments_are_left_as_they_were(reference_run):
     before = bool(args.ephemeral)
     C.cmd_calibrate(args)
     assert bool(args.ephemeral) is before and reference_run[0] is not args
+
+
+def test_the_timed_arms_run_in_process_too(tmp_path, monkeypatch):
+    """`--time-arms` reads the [Timing] line of its runs from this process: a run handed to a daemon prints none."""
+    import logging
+    from neurobrix.core.dtype import calibration as cal
+    seen, log = [], logging.getLogger("neurobrix.test.timed_arms_in_process")
+    log.setLevel(logging.INFO)
+    monkeypatch.setattr(cal, "hardware_arch_key", lambda: "sm70")
+    monkeypatch.setattr(cal.CalibrationRecord, "load", staticmethod(
+        lambda p: SimpleNamespace(timing={}, prefer={}, save=lambda path: None)))
+
+    def run(args):
+        seen.append(args)
+        log.info("[Timing] Total execution: 0.500s")
+        open(args.output, "wb").write(b"x")
+        return 0
+    monkeypatch.setattr("neurobrix.cli.commands.run.cmd_run", run)
+    args = create_parser().parse_args(["calibrate", "--model", "m", "--output", str(tmp_path / "o.png")])
+    C._time_arms(args, "m", "llm", [tmp_path / "r.json"], reps=1)
+    assert len(seen) == 2 and all(a.ephemeral is True for a in seen)
+    assert not args.ephemeral

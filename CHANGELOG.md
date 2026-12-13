@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **`neurobrix calibrate` always measures in its own process**: the reference run is now forced in-process, so it can no longer be handed to a serving daemon (auto-started when none ran), which spent a full reference run and measured nothing.
+- **`neurobrix calibrate --time-arms` times its runs in its own process**: the timed conservative and calibrated runs are no longer handed to a serving daemon, which printed no timing line and left the arms untimed.
 - **Windows `--triton` runs no longer fail with `WinError 10038`**: the `nbxtensor` dependency moves to a revision whose element-wise proof worker waits for its replies without `select` on a pipe (Windows allows `select` on sockets only).
 
 ## [0.8.1] - 2026-12-12

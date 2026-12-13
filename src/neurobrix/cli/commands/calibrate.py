@@ -199,7 +199,7 @@ def _time_arms(args, model_name: str, family: str, record_paths: list, reps: int
         best, out_path = None, base_out.with_name(f"{base_out.stem}.{arm}{base_out.suffix}")
         with _arm(flag):
             for _ in range(reps):
-                run_args = copy.copy(args)
+                run_args = _in_process(args)       # a daemon's run prints no [Timing] line to read here
                 run_args.output = str(out_path)
                 # The census run already ran/consented; timing the conservative/calibrated arms
                 # must not exit 75 (EXIT_SLOW_PLAN_CONSENT_REQUIRED) on slow-plan models.
