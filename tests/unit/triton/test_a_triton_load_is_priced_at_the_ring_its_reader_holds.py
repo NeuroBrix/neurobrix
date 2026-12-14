@@ -126,16 +126,22 @@ class _CountingCard:
         pass
 
 
+def _read_at(fd: int, offset: int, buf: np.ndarray) -> np.ndarray:
+    """Read `buf.nbytes` bytes at `offset` into `buf` itself, through calls every platform has (no pread)."""
+    os.lseek(fd, offset, os.SEEK_SET)
+    with open(fd, "rb", buffering=0, closefd=False) as fh:
+        assert fh.readinto(memoryview(buf).cast("B")) == buf.nbytes
+    return buf
+
+
 class _CountingReader:
     """A positioned reader: a buffer it returns is host bytes for as long as the reader's caller holds it."""
     io = None
 
     def read_bytes(self, fd: int, offset: int, nbytes: int, out=None):
-        data = np.frombuffer(os.pread(fd, nbytes, offset), np.uint8)
         if out is not None:
-            out[:] = data
-            return out
-        buf = data.copy()
+            return _read_at(fd, offset, out)
+        buf = _read_at(fd, offset, np.empty(nbytes, np.uint8))
         _Counted.add(nbytes)
         weakref.finalize(buf, _Counted.add, -nbytes)
         return buf
@@ -186,9 +192,7 @@ class _ReadIntoReader:
     io = None
 
     def read_bytes(self, fd: int, offset: int, nbytes: int, out=None):
-        buf = np.empty(nbytes, np.uint8) if out is None else out
-        os.preadv(fd, [buf], offset)
-        return buf
+        return _read_at(fd, offset, np.empty(nbytes, np.uint8) if out is None else out)
 
 
 class _Arena:
@@ -353,7 +357,7 @@ def test_a_chunk_converted_on_the_host_is_priced_with_its_workspace(monkeypatch,
         os.close(fd)
     pair = {"BF16": "bfloat16", "F16": "float16", "F32": "float32"}[stored], held
     price = H.triton_load_transient_bytes({"lm": {"w": n * width}}, unified=unified, conversions={"lm": {pair}})
-    assert peak <= price + _INTERPRETER_SLACK, (peak, price)
+    assert bound <= peak <= price + _INTERPRETER_SLACK, (bound, peak, price)   # the read happened, and is priced
 
 
 def test_a_load_is_staged_when_any_card_it_places_on_has_memory_of_its_own():
