@@ -1,23 +1,32 @@
-"""The PyTorch Prism prices the device memory the compiled engine's captured decode steps hold
+"""The PyTorch Prism prices the device memory the compiled engine's captured decode step holds
 (`ComponentMemory.command_graph_bytes`, pytorch/prism/command_graph_reserve.py), beside the decoder's weights, and only
 where a decode step is captured.
 
-Why: the compiled engine replays the stateful decoder's decode step as a command graph
-(pytorch/core/runtime/graph/command_graph.py); each kept step key holds a memory pool of its own and the warm-up
-stream holds its own blocks, for as long as the decoder is loaded. Unpriced, a plan priced to a card's edge ran out of
-room with the graphs on: a V100 measured +326 MB of device peak for TinyLlama-1.1B and +166 MB for
-granite-3.1-1b-a400m (128 tokens, temperature 0, batch 1), graphs on against off.
+Why: the compiled engine replays the stateful decoder's decode step as command graphs
+(pytorch/core/runtime/graph/command_graph.py). A V100-SXM2-16GB measured, graphs on against off (128 tokens,
+temperature 0, batch 1, one step key captured): torch's reserved peak +204 MiB for TinyLlama-1.1B and +44 MiB for
+granite-3.1-1b-a400m, the device's used memory +326 and +166 - the 122 MiB beyond torch's pool identical for both, the
+driver's.
 
-What the reserve is: the decoder's activation walk bound at one decode token, once per kept step key (`STEPS_KEPT`)
-and once for the warm-up stream. Where it counts: in `total_bytes`, in the whole-component figure (`_whole_component_mb`)
-and in the lifecycle rung's resident sum, on a device the engine's own gate captures on (`command_graph_refusal`).
+What the price is: torch's caching allocator (pytorch/prism/caching_pool_replay.py) replayed on the captured step's
+allocations at one decode token, once for the graphs' private pool and once for the warm-up stream's blocks
+(`command_graph_reserve.step_events`), plus the driver's graph memory where the device measured it
+(`memory.compiled_command_graph_driver_mb`, `hardware_facts.command_graph_driver_measured`), said unpriced where it did
+not. Where it counts: in `total_bytes`, in the whole-component figure (`_whole_component_mb`) and in the lifecycle rung's
+resident sum, on a device the engine's own gate captures on (`command_graph_refusal`).
 
 What this file does if the code is wrong:
-1. `total_bytes` leaves the reserve out, or a saved plan drops it - red;
+1. `total_bytes` leaves the reserve out, or a saved plan drops it or its sentence - red;
 2. the whole-component figure or the lifecycle rung accepts a decoder whose reserve does not fit - red;
-3. a CPU or Apple silicon placement, the sequential engine, the diagnostic switch or a component that is not the
+3. the allocator replay leaves a freed block unreused, reuses a block it should not, misrounds a segment or a page,
+   or returns bytes to the device - red, on hand-made sequences with their literal bytes;
+4. the step's sequence counts a view, misses the strided operand's second copy, frees a tensor read past its segment
+   in the pool or keeps it past its segment on the warm-up stream, or prices an eager op's tensors - red;
+5. the driver's measured memory is not added, or an unmeasured one is invented or left unsaid - red;
+6. a CPU or Apple silicon placement, the sequential engine, the diagnostic switch or a component that is not the
    stateful decoder is charged a reserve - red;
-4. the reserve stops scaling with the kept step keys or with the one-token walk - red.
+7. on the installed TinyLlama-1.1B and granite-3.1-1b-a400m, the v100-16g price is not the card's reserved rise
+   (204 and 44 MiB) - red.
 
 No card. Run: python -m pytest tests/unit/prism/test_the_captured_decode_steps_are_priced_where_they_are_captured.py
 """
@@ -29,73 +38,38 @@ import pytest
 
 from neurobrix.pytorch.core.runtime.graph import command_graph as cg
 from neurobrix.pytorch.prism import command_graph_reserve as cgr
+from neurobrix.pytorch.prism.caching_pool_replay import CachingPool, expandable_segments, reserved_bytes
 from neurobrix.pytorch.prism.profiler import ActivationProfiler, InputConfig
+from neurobrix.pytorch.prism.runtime_widths import ExecutedWidths
 from neurobrix.pytorch.prism.solver import ComponentMemory, DeviceState, ExecutionPlan, PrismSolver
 from tests.unit.prism._pinned_machine import APPLE_M4_PRO, V100_16GB, profile
 
 pytestmark = [pytest.mark.usefixtures("branch_side"), pytest.mark.branch_side("pytorch")]   # tests/conftest.py
 
 _MB = 1024 * 1024
-HIDDEN, FFN = 64, 256         # a toy decoder layer: its projection's output is the walk's dearest tensor
+_KB = 1024
 
 
 @pytest.fixture(autouse=True)
 def _switch_unset(monkeypatch):
     monkeypatch.delenv(cg.DISABLE_SWITCH, raising=False)
-
-
-def _profile_on(*device_strings):
-    return SimpleNamespace(devices=[SimpleNamespace(get_device_string=lambda d=d: d) for d in device_strings])
-
-
-def _dims(last):
-    """[1, seq_len, last], seq_len the symbol s1 traced at 23."""
-    return {"dims": [1, {"type": "symbol", "id": "s1", "trace": 23}, last], "concrete": [1, 23, last]}
-
-
-def _op(kind, inputs, outputs):
-    return {"op_type": kind, "input_tensor_ids": inputs, "output_tensor_ids": outputs, "attributes": {"args": []}}
-
-
-def _decoder_graph(ffn=FFN):
-    """input [batch, seq_len, HIDDEN] -> x @ W^T ([ffn, HIDDEN]) -> silu: one decode layer's projection."""
-    t = {"input::x": {"shape": [1, 23, HIDDEN], "dtype": "float32", "is_input": True, "symbolic_shape": _dims(HIDDEN)},
-         "param::w": {"shape": [ffn, HIDDEN], "dtype": "float32", "is_parameter": True},
-         "wt": {"shape": [HIDDEN, ffn], "dtype": "float32", "producer_op_uid": "aten.t::0"},
-         "y": {"shape": [1, 23, ffn], "dtype": "float32", "producer_op_uid": "aten.matmul::0", "symbolic_shape": _dims(ffn)},
-         "o": {"shape": [1, 23, ffn], "dtype": "float32", "producer_op_uid": "aten.silu::0", "symbolic_shape": _dims(ffn)}}
-    ops = {"aten.t::0": _op("aten::t", ["param::w"], ["wt"]),
-           "aten.matmul::0": _op("aten::matmul", ["input::x", "wt"], ["y"]),
-           "aten.silu::0": _op("aten::silu", ["y"], ["o"])}
-    return {"tensors": t, "ops": ops, "execution_order": list(ops), "input_tensor_ids": ["input::x"],
-            "output_tensor_ids": ["o"],
-            "symbolic_context": {"symbols": {"s0": {"name": "batch", "trace_value": 1},
-                                             "s1": {"name": "seq_len", "trace_value": 23}}}}
-
-
-def _reserve(is_decode=True, prof=None, mode="compiled", ffn=FFN):
-    request = InputConfig(batch_size=1, seq_len=23)
-    return cgr.decode_reserve_bytes(ActivationProfiler(_decoder_graph(ffn)), request, is_decode,
-                                    prof or _profile_on("cuda:0"), mode, dtype_bytes=4)
-
-
-def _one_token_walk(ffn=FFN):
-    return ActivationProfiler(_decoder_graph(ffn)).estimate_peak_memory(
-        input_config=InputConfig(batch_size=1, seq_len=1), dtype_bytes=4).peak_bytes
+    for name in ("PYTORCH_ALLOC_CONF", "PYTORCH_CUDA_ALLOC_CONF", "PYTORCH_HIP_ALLOC_CONF"):
+        monkeypatch.delenv(name, raising=False)
 
 
 # --- 1. the record: total_bytes and a saved plan ---
 
-def test_the_reserve_is_in_total_bytes_and_a_saved_plan_keeps_it(tmp_path):
+def test_the_reserve_is_in_total_bytes_and_a_saved_plan_keeps_it_and_its_sentence(tmp_path):
     m = ComponentMemory("model", weight_bytes=2000 * _MB, activation_bytes=80 * _MB, overhead_bytes=0,
-                        command_graph_bytes=330 * _MB)
-    assert m.total_bytes == (2000 + 80 + 330) * _MB
+                        command_graph_bytes=204 * _MB, command_graph_note="captured decode step: ...")
+    assert m.total_bytes == (2000 + 80 + 204) * _MB
     plan = ExecutionPlan(components={}, target_dtype="float16", total_memory_mb=m.total_mb, strategy="single_gpu",
                          component_memory={"model": m})
     path = tmp_path / "plan.json"
     plan.save(path)
     back = ExecutionPlan.load(path).component_memory["model"]
-    assert back.command_graph_bytes == 330 * _MB and back.total_bytes == m.total_bytes
+    assert back.command_graph_bytes == 204 * _MB and back.total_bytes == m.total_bytes
+    assert back.command_graph_note == "captured decode step: ..."
 
 
 # --- 2. the two rungs read it where the step is captured ---
@@ -143,48 +117,205 @@ def test_the_lifecycle_rung_holds_the_reserve_with_the_weights(monkeypatch, pers
     assert s._try_single_gpu_lifecycle(comps, {"model": _DECODER}, card(), {}, None, None) is not None
 
 
-# --- 3. the figure: the walk at one decode token, per kept key and the warm-up stream, and nowhere else ---
+# --- 3. torch's caching allocator, replayed: hand-made sequences, literal bytes ---
 
-def test_the_reserve_is_the_one_token_walk_per_kept_step_and_the_warm_up_stream():
-    walk = _one_token_walk()
-    assert walk > 0
-    assert _reserve() == (cg.STEPS_KEPT + 1) * walk
-    # bound at one token, not at the request's 23 (this walk is linear in the tokens)
-    request_walk = ActivationProfiler(_decoder_graph()).estimate_peak_memory(
-        input_config=InputConfig(batch_size=1, seq_len=23), dtype_bytes=4).peak_bytes
-    assert request_walk == 23 * walk
+def _pool(expandable, *events):
+    return reserved_bytes(events, expandable)
 
 
-def test_the_reserve_scales_with_the_kept_steps_and_with_the_walk(monkeypatch):
-    base = _reserve()
-    monkeypatch.setattr(cg, "STEPS_KEPT", cg.STEPS_KEPT * 2)
-    assert _reserve() == (cg.STEPS_KEPT + 1) * _one_token_walk() > base
-    monkeypatch.undo()
-    assert _reserve(ffn=FFN * 4) == (cg.STEPS_KEPT + 1) * _one_token_walk(FFN * 4) > base
+def test_a_freed_large_block_serves_a_later_request_it_holds():
+    seq = [("alloc", "a", 16 * _MB), ("free", "a"), ("alloc", "b", 2 * _MB), ("free", "b"),
+           ("alloc", "c", 44 * _MB), ("alloc", "d", 44 * _MB)]
+    # fixed segments: a's 16 MiB segment serves b; c and d each take a segment of their size
+    assert _pool(False, *seq) == (16 + 44 + 44) * _MB
+    # expandable: one segment of 20 MiB pages: 16 -> 20, c grows the free tail to 60, d to 100
+    assert _pool(True, *seq) == 100 * _MB
+
+
+def test_fixed_segments_round_by_their_class():
+    assert _pool(False, ("alloc", "a", 4 * _MB)) == 20 * _MB                       # 1-10 MiB: a 20 MiB segment
+    assert _pool(False, ("alloc", "a", 4 * _MB), ("alloc", "b", 4 * _MB)) == 20 * _MB    # its rest serves the next
+    assert _pool(False, ("alloc", "a", 11 * _MB + 1)) == 12 * _MB                  # from 10 MiB: 2 MiB rounding
+    assert _pool(False, ("alloc", "a", 600), ("alloc", "b", 600)) == 2 * _MB        # small: one 2 MiB segment
+    assert _pool(False, ("alloc", "a", _MB), ("alloc", "b", _MB + 512)) == 22 * _MB  # 1 MiB is small, past it large
+    # a large block's rest under 1 MiB serves no large request: the 20 MiB segment held by 19.5 MiB serves no other
+    assert _pool(False, ("alloc", "a", 19 * _MB + 512 * _KB), ("alloc", "b", 2 * _MB)) == 40 * _MB
+
+
+def test_expandable_segments_map_pages_and_grow_their_free_tail():
+    assert _pool(True, ("alloc", "a", 600)) == 2 * _MB
+    assert _pool(True, ("alloc", "a", 4 * _MB), ("alloc", "b", 17 * _MB)) == 40 * _MB    # b past a's page
+    # a held last block: the next request is mapped after it, whole pages
+    assert _pool(True, ("alloc", "a", 20 * _MB), ("alloc", "b", 1 * _MB + 512)) == 40 * _MB
+    # a block's rest is split off: free at the segment's end, the next growth starts in it (19.5 + 20.5: 40 MiB, where
+    # a rest kept in the block would put b on fresh pages, 60)
+    assert _pool(True, ("alloc", "a", 19 * _MB + 512 * _KB), ("alloc", "b", 20 * _MB + 512 * _KB)) == 40 * _MB
+    # nothing goes back: what was reserved at the peak stays reserved after every free
+    assert _pool(True, ("alloc", "a", 30 * _MB), ("free", "a"), ("alloc", "b", 2 * _MB)) == 40 * _MB
+
+
+def test_a_freed_block_merges_with_its_free_neighbours():
+    pool = CachingPool(expandable=False)
+    for key in "abc":
+        pool.alloc(key, 4 * _MB)              # three blocks of one 20 MiB segment, 8 MiB free after them
+    pool.free("a")
+    pool.free("b")                            # a and b merge: 8 MiB at the segment's head
+    pool.alloc("d", 8 * _MB)
+    assert pool.reserved == 20 * _MB
+    pool.alloc("e", 8 * _MB + 512)            # neither 8 MiB hole holds it: a new segment
+    assert pool.reserved == 40 * _MB
+
+
+@pytest.mark.parametrize("settings, expected", [("expandable_segments:True", True), ("expandable_segments:False", False),
+                                                (None, False), ("max_split_size_mb:128,expandable_segments:true", True)])
+def test_the_allocator_settings_say_whether_segments_expand(settings, expected):
+    assert expandable_segments(settings) is expected
+
+
+# --- 4. the captured step's sequence, from the graph ---
+
+H, F = 1024, 2816                          # a feed-forward projection: its fp32 weight copy is 11 MiB
+
+
+def _t(shape, dtype="float16", **kw):
+    return {"shape": shape, "dtype": dtype, **kw}
+
+
+def _op(kind, inputs, outputs):
+    return {"op_type": kind, "input_tensor_ids": inputs, "output_tensor_ids": outputs, "attributes": {"args": []}}
+
+
+def _step_graph(attention=False):
+    """x [1, 1, H] -> mm(x, W^T) under the fp32 wrapper (its operands copied to fp32, the weight's transpose strided)
+    -> silu -> the output; with `attention`, an eager attention reads the mm's output between the two."""
+    t = {"input::x": _t([1, H], is_input=True), "param::w": _t([F, H], is_parameter=True),
+         "wt": _t([H, F]), "y": _t([1, F], "float32"), "o": _t([1, F]), "a": _t([1, F])}
+    ops = {"aten.t::0": _op("aten::t", ["param::w"], ["wt"]),
+           "aten.mm::0": _op("aten::mm", ["input::x", "wt"], ["y"])}
+    if attention:
+        ops["aten.scaled_dot_product_attention::0"] = _op("aten::scaled_dot_product_attention", ["y", "y", "y"], ["a"])
+    ops["aten.silu::0"] = _op("aten::silu", ["y"], ["o"])
+    outputs = ["o", "a"] if attention else ["o"]
+    return {"tensors": t, "ops": ops, "execution_order": list(ops), "input_tensor_ids": ["input::x"],
+            "output_tensor_ids": outputs}
+
+
+def _widths(graph):
+    w = ExecutedWidths({tid: (4 if meta["dtype"] == "float32" else 2) for tid, meta in graph["tensors"].items()})
+    w.casts = {"aten.mm::0": [("input::x", 4), ("wt", 4)]}       # `_make_fp32_wrapper`: every float operand to fp32
+    return w
+
+
+def _events(graph, executed_ops=None):
+    return cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), _widths(graph),
+                           cgr.eager_rule(executed_ops))
+
+
+def test_the_step_sequence_is_its_ops_allocations_a_strided_copy_twice_and_no_view():
+    pool, side = _events(_step_graph())
+    weight = F * H * 4
+    assert pool == side == [
+        ("alloc", ("copy", "aten.mm::0", 0), H * 4),                  # x to fp32
+        ("alloc", ("copy", "aten.mm::0", 1), weight),                 # W^T to fp32, strided as its view
+        ("alloc", ("dense", "aten.mm::0", 1), weight),                # ... then contiguous, both held a moment
+        ("free", ("copy", "aten.mm::0", 1)),
+        ("alloc", "y", F * 4),
+        ("free", ("copy", "aten.mm::0", 0)), ("free", ("dense", "aten.mm::0", 1)),
+        ("alloc", "o", F * 2),                                         # the transpose allocated nothing
+        ("free", "y"),                                                 # o is handed to the caller: held
+    ]
+    # expandable: the two 11 MiB copies map two 20 MiB pages, the small tensors one 2 MiB page; fixed: two 12 MiB
+    # segments and a 2 MiB one
+    assert reserved_bytes(pool, True) == 42 * _MB and reserved_bytes(pool, False) == 26 * _MB
+
+
+def test_a_tensor_an_eager_op_reads_is_held_by_the_pool_and_dropped_by_the_warm_up_at_its_segment_end():
+    pool, side = _events(_step_graph(attention=True))
+    assert not any(e[1] == "a" for e in pool + side), "the eager attention's output is no graph tensor"
+    assert ("free", "y") not in pool, "read past its segment: the graph holds it"
+    # the warm-up's y is replaced by the capture's before the next segment warms up
+    assert side[side.index(("alloc", "y", F * 4)) + 1:] == [
+        ("free", ("copy", "aten.mm::0", 0)), ("free", ("dense", "aten.mm::0", 1)),
+        ("free", "y"),                                                 # segment 0 ends at the eager attention
+        ("alloc", "o", F * 2)]
+
+
+def test_an_op_the_executed_graph_folds_runs_eagerly_and_allocates_nothing_in_the_pool():
+    graph = _step_graph()
+    pool, _ = _events(graph, executed_ops={"aten.t::0", "aten.silu::0"})      # the mm folded into a fused eager op
+    assert pool == [("alloc", "o", F * 2)]
+
+
+def test_the_eager_rule_reads_the_engines_tables():
+    from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import INTERCEPTED_OPS
+    eager = cgr.eager_rule({"kept"})
+    assert eager("folded", {"op_type": "aten::mm"}, set())                       # outside the graph as executed
+    eager = cgr.eager_rule()
+    assert all(eager("u", {"op_type": kind}, set()) for kind in INTERCEPTED_OPS)
+    assert eager("u", {"op_type": "aten::item"}, set()) and eager("u", {"op_type": "aten::randn"}, set())
+    assert eager("u", {"op_type": "aten::index_put_", "input_tensor_ids": ["cache"]}, set())
+    assert not eager("u", {"op_type": "aten::index_put_", "input_tensor_ids": ["mine"]}, {"mine"})
+    assert not eager("u", {"op_type": "aten::mm", "input_tensor_ids": ["x"]}, set())
+
+
+# --- 5. the price: the two pools and the driver's measured memory ---
+
+def _priced(monkeypatch, driver_mb=None, settings=None, prof=None, mode="compiled", is_decode=True):
+    from neurobrix.pytorch.prism import attention_scratch
+    memory = {"compiled_allocator_settings": "expandable_segments:True"}
+    if driver_mb is not None:
+        memory[cgr.DRIVER_KEY] = driver_mb
+    monkeypatch.setattr(attention_scratch, "vendor_memory", lambda device: dict(memory))
+    if settings is not None:
+        monkeypatch.setenv("PYTORCH_ALLOC_CONF", settings)
+    graph = _step_graph()
+    return cgr.decode_reserve(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), is_decode,
+                              prof or profile(V100_16GB), mode, _widths(graph))
+
+
+def test_an_unmeasured_driver_is_not_priced_and_the_plan_says_so(monkeypatch):
+    price = _priced(monkeypatch)
+    assert (price.pool_bytes, price.warm_up_bytes, price.driver_bytes) == (42 * _MB, 42 * _MB, None)
+    assert price.total_bytes == 84 * _MB
+    assert "memory.compiled_command_graph_driver_mb is unmeasured on nvidia/volta" in price.note
+    assert "pool 42 MiB and the warm-up stream's blocks 42 MiB (expandable segments)" in price.note
+
+
+def test_a_measured_driver_is_priced_beside_the_pools(monkeypatch):
+    price = _priced(monkeypatch, driver_mb=122)
+    assert price.driver_bytes == 122 * _MB and price.total_bytes == (42 + 42 + 122) * _MB
+    assert "the driver's graph memory 122 MiB, measured on nvidia/volta" in price.note
+
+
+def test_the_operators_allocator_settings_win_over_the_vendor_files(monkeypatch):
+    price = _priced(monkeypatch, settings="expandable_segments:False")
+    assert price.total_bytes == 2 * 26 * _MB and "(fixed segments)" in price.note
 
 
 @pytest.mark.parametrize("case", ["not the decoder", "host only", "apple silicon", "sequential", "switch"])
 def test_no_reserve_where_no_step_is_captured(monkeypatch, case):
-    kw = {"not the decoder": {"is_decode": False},
-          "host only": {"prof": _profile_on("cpu")},
-          "apple silicon": {"prof": profile(APPLE_M4_PRO)},
-          "sequential": {"mode": "sequential"},
-          "switch": {}}[case]
+    host = SimpleNamespace(devices=[SimpleNamespace(get_device_string=lambda: "cpu", memory_mb=0)])
+    kw = {"not the decoder": {"is_decode": False}, "host only": {"prof": host},
+          "apple silicon": {"prof": profile(APPLE_M4_PRO)}, "sequential": {"mode": "sequential"}, "switch": {}}[case]
     if case == "switch":
         monkeypatch.setenv(cg.DISABLE_SWITCH, "1")
-    assert _reserve(**kw) == 0
+    price = _priced(monkeypatch, driver_mb=122, **kw)
+    assert price.total_bytes == 0 and price.note == ""
 
 
-def test_a_pinned_v100_profile_captures_and_its_gate_is_the_engines():
-    assert _reserve(prof=profile(V100_16GB)) == (cg.STEPS_KEPT + 1) * _one_token_walk()
+def test_the_gate_is_the_engines():
     assert cg.command_graph_refusal("cuda") == "" and cg.command_graph_refusal("cpu") != ""
 
 
-# --- 4. the wiring on a real decoder: `_compute_memory` records it for the decoder alone ---
+# --- 6. on the installed decoders: the card's reserved rise ---
 
-def test_compute_memory_records_the_reserve_for_the_decoder_alone(monkeypatch):
+@pytest.mark.parametrize("model, reserved_mb", [("TinyLlama-1.1B-Chat-v1.0", 204), ("granite-3.1-1b-a400m-instruct", 44)])
+def test_compute_memory_prices_the_cards_reserved_rise_for_the_decoder_alone(monkeypatch, model, reserved_mb):
+    """V100-SXM2-16GB, --compiled, 128 tokens, batch 1: torch's reserved peak rose by 204 MiB (TinyLlama) and 44 MiB
+    (granite, its experts in the fused eager op) with the graphs on; the committed v100-16g profile measured no driver
+    memory, so the price is the two pools."""
     from tests.conftest import installed_container
-    cache = installed_container("TinyLlama-1.1B-Chat-v1.0")
+    cache = installed_container(model)
     from neurobrix.nbx import NBXContainer
     from neurobrix.pytorch.prism.loader import load_profile
     container = NBXContainer.load(str(cache))
@@ -197,11 +328,12 @@ def test_compute_memory_records_the_reserve_for_the_decoder_alone(monkeypatch):
         return s._compute_memory(container, comps, request, "float16", profile=load_profile("v100-16g"))
 
     on = priced()
-    assert on["lm_head"].command_graph_bytes == 0
-    assert on["model"].command_graph_bytes > 0 and on["model"].command_graph_bytes % (cg.STEPS_KEPT + 1) == 0
-    print(f"TinyLlama-1.1B decoder on v100-16g: captured-step reserve {on['model'].command_graph_bytes / _MB:.1f} MB")
-    assert priced("sequential")["model"].command_graph_bytes == 0
+    decoder = next(n for n, m in on.items() if m.command_graph_bytes)
+    assert all(m.command_graph_bytes == 0 for n, m in on.items() if n != decoder)
+    assert on[decoder].command_graph_bytes == reserved_mb * _MB
+    assert "is unmeasured on nvidia/volta" in on[decoder].command_graph_note
+    assert priced("sequential")[decoder].command_graph_bytes == 0
     monkeypatch.setenv(cg.DISABLE_SWITCH, "1")
     off = priced()
-    assert off["model"].command_graph_bytes == 0
-    assert on["model"].total_bytes - off["model"].total_bytes == on["model"].command_graph_bytes
+    assert off[decoder].command_graph_bytes == 0
+    assert on[decoder].total_bytes - off[decoder].total_bytes == on[decoder].command_graph_bytes

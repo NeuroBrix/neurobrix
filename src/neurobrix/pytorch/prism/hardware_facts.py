@@ -106,6 +106,9 @@ MEASURED_ONCE = {
                                   "memory.compiled_conv3d_workspace_floor_bytes"),
                          "platforms": frozenset({"cuda", "rocm", "xpu"})},
     "private_reserve": {"keys": ("memory.compiled_private_reserve_mb",), "platforms": frozenset({"mps"})},
+    # what the driver holds for the compiled engine's captured decode step outside torch's allocator (instantiated
+    # graphs, the capture stream): the platforms whose torch drives command graphs (`command_graph._graph_module`)
+    "command_graph_driver": {"keys": ("memory.compiled_command_graph_driver_mb",), "platforms": frozenset({"cuda", "rocm"})},
 }
 MEASURED_KEYS = frozenset(k for probe in MEASURED_ONCE.values() for k in probe["keys"])
 
@@ -331,9 +334,11 @@ def device_memory_budget_bytes(index: int = 0) -> int:
 # this file alone (`facts_probe.compiled_memory_in_a_child`, red line 34)
 # ---------------------------------------------------------------------------------------------------------------------
 #: the small fixed graphs: one fp32 activation for the op workspace (N, C, H, W), two conv3d inputs (N, C, T, H, W),
-#: small then larger, with a 3x3x3 kernel of C to C channels; MPS's private reserve is read over the same ops
+#: small then larger, with a 3x3x3 kernel of C to C channels; MPS's private reserve is read over the same ops; the
+#: command graphs' driver memory over a [1, width] x [width, width] contraction
 COMPILED_MEMORY_PROBE = {"activation": (2, 32, 128, 128), "groups": 8, "conv3d_inputs": ((1, 16, 4, 32, 32),
-                                                                                         (1, 16, 8, 64, 64))}
+                                                                                         (1, 16, 8, 64, 64)),
+                         "graph_width": 1024}
 #: an op whose bytes beyond its tensors stay under this share of its input holds no workspace (allocator rounding)
 WORKSPACE_NOISE = 0.005
 #: what the probing child prints before its answer
@@ -418,10 +423,49 @@ def private_reserve_measured(api, device) -> int:
     return int(math.ceil(peak / (1 << 20)))
 
 
+def command_graph_driver_measured(api, device) -> int:
+    """MB the device's driver holds beyond torch's pool once a decode step's command graphs are captured and replayed
+    as the compiled engine captures them (pytorch/core/runtime/graph/command_graph.py `DeviceGraphBackend`: each
+    segment warmed up on a side stream, then recorded into one private pool and replayed): the rise of the device's
+    used memory (`mem_get_info`) less the rise of torch's reserved bytes, over two segments of a contraction and an
+    elementwise op, the eager path's library state taken first. Rounded up; 0 when the driver holds nothing more."""
+    import math
+    import torch
+    x = torch.randn(1, COMPILED_MEMORY_PROBE["graph_width"], device=device)
+    w = torch.randn(COMPILED_MEMORY_PROBE["graph_width"], COMPILED_MEMORY_PROBE["graph_width"], device=device)
+    step = lambda: torch.relu(x @ w.t())                                         # noqa: E731
+    step()
+    api.synchronize(device)
+
+    def held():
+        free, total = api.mem_get_info(device)
+        return int(total) - int(free), int(api.memory_reserved(device))
+    used0, reserved0 = held()
+    side, pool, graphs = api.Stream(device=device), api.graph_pool_handle(), []
+    for _ in range(2):
+        for record in (False, True):
+            side.wait_stream(api.current_stream(device))
+            with api.stream(side):
+                graph = api.CUDAGraph() if record else None
+                if graph is not None:
+                    graph.capture_begin(pool=pool)
+                out = step()
+                if graph is not None:
+                    graph.capture_end()
+                    graphs.append((graph, out))
+            api.current_stream(device).wait_stream(side)
+        graphs[-1][0].replay()
+    api.synchronize(device)
+    used1, reserved1 = held()
+    return int(math.ceil(max(0, (used1 - used0) - (reserved1 - reserved0)) / (1 << 20)))
+
+
 #: probe name (`MEASURED_ONCE`) -> {measured key leaf: value} of this device
 _MEASURES = {"op_workspace": lambda api, dev: {"compiled_op_workspace": op_workspace_measured(api, dev)},
              "conv3d_workspace": conv3d_workspace_measured,
-             "private_reserve": lambda api, dev: {"compiled_private_reserve_mb": private_reserve_measured(api, dev)}}
+             "private_reserve": lambda api, dev: {"compiled_private_reserve_mb": private_reserve_measured(api, dev)},
+             "command_graph_driver": lambda api, dev: {
+                 "compiled_command_graph_driver_mb": command_graph_driver_measured(api, dev)}}
 
 
 def compiled_memory_here(kind: str, index: int, probes: Sequence[str]) -> Dict[str, dict]:

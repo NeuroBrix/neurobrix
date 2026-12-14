@@ -24,7 +24,7 @@ from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
 from neurobrix.core.memory.observed_demand import arena_activation_mb, declared_activation, priced_at_observed, tiled_peak_at_observed
 from neurobrix.pytorch.prism.host_footprint import engine_of, streamed_loads
-from neurobrix.pytorch.prism.command_graph_reserve import decode_reserve_bytes, held_mb
+from neurobrix.pytorch.prism.command_graph_reserve import CapturedStepPrice, decode_reserve, held_mb, plan_fields
 from neurobrix.pytorch.mapped_pages import can_drop_pages
 from neurobrix.pytorch.prism.zero3_window import held_blocks, zero3_admission_mb, zero3_window_mb
 from neurobrix.pytorch.prism.expert_topology import (
@@ -302,9 +302,11 @@ class ComponentMemory:
     # Set where `activation_bytes` was raised to a demand observed at a device out-of-memory (`observed_demand`): the
     # estimate it replaced. The observed figure is already in the allocator's units; the arena factor applies to this.
     activation_estimate_bytes: Optional[int] = None
-    # What the captured decode steps' command graphs hold where the component is the stateful decoder and its device
-    # captures them (`command_graph_reserve.py`): resident as long as the component is loaded, beside its weights; 0 elsewhere.
+    # What the captured decode step's command graphs hold where the component is the stateful decoder and its device
+    # captures them (`command_graph_reserve.py`): resident as long as the component is loaded, beside its weights; 0
+    # elsewhere. `command_graph_note`: what the figure holds and what it leaves unpriced, as the plan states it.
     command_graph_bytes: int = 0
+    command_graph_note: str = ""
 
     @property
     def total_bytes(self) -> int:
@@ -658,7 +660,7 @@ class ExecutionPlan:
                     "dense_arena_bytes": mem.dense_arena_bytes,
                     "held_peak_bytes": mem.held_peak_bytes,
                     "pool_ratio": mem.pool_ratio,
-                    "command_graph_bytes": mem.command_graph_bytes,
+                    "command_graph_bytes": mem.command_graph_bytes, "command_graph_note": mem.command_graph_note,
                 }
                 for name, mem in self.component_memory.items()
             },
@@ -715,7 +717,7 @@ class ExecutionPlan:
                 dense_arena_bytes=mem.get("dense_arena_bytes"),
                 held_peak_bytes=mem.get("held_peak_bytes"),
                 pool_ratio=mem.get("pool_ratio"),
-                command_graph_bytes=int(mem.get("command_graph_bytes") or 0),
+                command_graph_bytes=int(mem.get("command_graph_bytes") or 0), command_graph_note=mem.get("command_graph_note") or "",
             )
             for name, mem in data.get("memory_breakdown", {}).items()
         }
@@ -4211,7 +4213,7 @@ class PrismSolver:
 
             # Activation memory; `_kept`: the ActivationProfile the activation figure is kept from
             activation_bytes, peak_op_uid, peak_step, activation_profiled, _kept = 0, "", 0, False, None
-            attn_per_block, attn_dominates, graph_bytes = 0, False, 0
+            attn_per_block, attn_dominates, graph_price = 0, False, CapturedStepPrice()
 
             if comp.graph is not None and comp.name not in unloaded:
                 try:
@@ -4266,10 +4268,9 @@ class PrismSolver:
                         attention_scratch=self._attention_scratch(profile, comp_dtype_str), conv3d_workspace=self._conv3d_workspace(profile, comp_dtype_str), op_workspace=self._op_workspace(profile), pool=_pool_rules, cached_keys=self._cached_keys(container, comp.name, input_config),
                     )
                     self.__dict__.setdefault("_output_elements", {})[comp.name] = int(ap.output_elements)
-                    # what the captured decode steps hold (command_graph_reserve.py): the walk at one decode token
-                    graph_bytes = decode_reserve_bytes(
-                        profiler, input_config, needs_kv_cache and comp.name == lm_component_name, profile,
-                        getattr(self, "_mode", "compiled"), dtype_bytes=dtype_bytes, widths=widths, in_place_weight_reads=_in_place)
+                    # what the captured decode step holds (command_graph_reserve.py): its pools replayed at one token
+                    graph_price = decode_reserve(profiler, input_config, needs_kv_cache and comp.name == lm_component_name, profile,
+                                                 getattr(self, "_mode", "compiled"), widths, _executed is not comp and set(_executed.graph["ops"]))
                     # The request's symbols, compute width AND each activation's runtime width, for
                     # every other place that sizes this component's activations (the layer
                     # partitioner): one resolver, one request, one width rule.
@@ -4486,7 +4487,7 @@ class PrismSolver:
                 held_peak_bytes=held_peak_bytes,
                 pool_ratio=pool_ratio,
                 kv_bytes=int(kv_estimate),
-                command_graph_bytes=int(graph_bytes),
+                command_graph_bytes=graph_price.total_bytes, command_graph_note=graph_price.note,
             )
 
         return result
@@ -9956,7 +9957,7 @@ def plan_record(plan: "ExecutionPlan") -> dict:
         if mem is not None:
             entry.update({"weight_bytes": int(mem.weight_bytes), "activation_bytes": int(mem.activation_bytes),
                           "overhead_bytes": int(mem.overhead_bytes), "peak_op_uid": mem.peak_op_uid or None,
-                          "activation_profiled": bool(mem.activation_profiled)})
+                          "activation_profiled": bool(mem.activation_profiled), **plan_fields(mem)})
         comps.append(entry)
     rec = {"strategy": plan.strategy, "loading_mode": plan.loading_mode, "dtype": plan.target_dtype,
            "why": plan.selection_reason or None,

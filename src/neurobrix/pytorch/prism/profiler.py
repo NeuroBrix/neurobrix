@@ -964,6 +964,11 @@ class ActivationProfiler:
         return int(tiled_conv2d_band_bytes(x_shape, w_shape, attrs["stride"], attrs["padding"], attrs["dilation"],
                                            int(factor), int(width), int(width)))
 
+    def tensor_shape(self, tid: str, symbol_map: Dict[str, int]) -> List[int]:
+        """`tid`'s shape bound by `symbol_map` (the walk's own resolution), for a reader that walks the graph its own
+        way (pytorch/prism/command_graph_reserve.py)."""
+        return [int(d) for d in self._resolve_shape(self.tensors.get(tid, {}), symbol_map)]
+
     @staticmethod
     def weight_transposes_free(mode: str, input_config, comp_name: str) -> bool:
         """True when the engine that will run `comp_name` reads a transposed weight in place, so its `aten::t` is no

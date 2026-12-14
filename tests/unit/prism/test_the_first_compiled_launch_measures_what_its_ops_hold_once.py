@@ -1,6 +1,7 @@
 """What the compiled engine's ops hold beyond the tensors a plan prices, MEASURED ONCE at the first --compiled launch on
 a device whose vendor file does not state it (design 1815 §5, RL15: once, announced, kept): the op workspace and the
-conv3d workspace on CUDA, ROCm and XPU, the MPS private reserve on Apple (`pytorch/prism/facts_probe.
+conv3d workspace on CUDA, ROCm and XPU, the command graphs' driver memory on CUDA and ROCm, the MPS private reserve on
+Apple (`pytorch/prism/facts_probe.
 measure_compiled_memory`, its keys and platforms in `pytorch/prism/hardware_facts.MEASURED_ONCE`).
 
 No card: the probing child is a stand-in that answers as the device would, and the measures themselves run on host
@@ -38,7 +39,10 @@ V100 = {"brand": "nvidia", "model": "Tesla V100-SXM2-16GB", "architecture": "vol
 ANSWERS = {"op_workspace": {"values": {"compiled_op_workspace": {"aten::linalg_vector_norm": 0.5}}},
            "conv3d_workspace": {"values": {"compiled_conv3d_workspace_input_fraction": 0.25,
                                            "compiled_conv3d_workspace_floor_bytes": 1048576}},
-           "private_reserve": {"values": {"compiled_private_reserve_mb": 301}}}
+           "private_reserve": {"values": {"compiled_private_reserve_mb": 301}},
+           "command_graph_driver": {"values": {"compiled_command_graph_driver_mb": 122}}}
+#: the probes a CUDA or ROCm card whose vendor file states none of them owes
+CUDA_PROBES = ("op_workspace", "conv3d_workspace", "command_graph_driver")
 CHILD = []
 
 
@@ -88,11 +92,12 @@ def test_an_amd_card_without_the_keys_measures_them_at_its_first_compiled_launch
     _device_answers(monkeypatch, ANSWERS)
     with caplog.at_level(logging.INFO, logger="neurobrix"):    # a quiet terminal set before leaves it at WARNING
         added, profile = _launch(hw, "default-mi300x", MI300X)
-    assert CHILD == [("cuda", 0, ("op_workspace", "conv3d_workspace"))]       # ROCm's torch answers on torch.cuda
+    assert CHILD == [("cuda", 0, CUDA_PROBES)]       # ROCm's torch answers on torch.cuda
     memory = profile["devices"][0]["measured"]["memory"]
     assert memory == {"compiled_op_workspace": {"aten::linalg_vector_norm": 0.5},
                       "compiled_conv3d_workspace_input_fraction": 0.25,
-                      "compiled_conv3d_workspace_floor_bytes": 1048576}
+                      "compiled_conv3d_workspace_floor_bytes": 1048576,
+                      "compiled_command_graph_driver_mb": 122}
     assert set(profile["devices"][0]["measured"]["memory_source"]) == set(memory)
     assert sorted(added["compiled_memory"]) == sorted(f"memory.{k}" for k in memory)
     said = caplog.text
@@ -103,6 +108,7 @@ def test_an_amd_card_without_the_keys_measures_them_at_its_first_compiled_launch
     resolved = get_vendor_config("amd", "cdna3")["memory"]
     assert op_workspace_fractions(resolved) == {"aten::linalg_vector_norm": 0.5}
     assert resolved["compiled_conv3d_workspace_floor_bytes"] == 1048576
+    assert resolved["compiled_command_graph_driver_mb"] == 122
 
 
 def test_a_second_launch_does_not_measure_again(hw, monkeypatch):
@@ -115,7 +121,7 @@ def test_a_second_launch_does_not_measure_again(hw, monkeypatch):
 
 def test_a_failed_measure_is_refused_by_name_and_writes_no_default(hw, monkeypatch, caplog):
     refused = {"refused": "OutOfMemoryError: HIP out of memory"}
-    _device_answers(monkeypatch, {"op_workspace": refused, "conv3d_workspace": refused})
+    _device_answers(monkeypatch, {name: refused for name in CUDA_PROBES})
     with caplog.at_level(logging.WARNING):
         added, profile = _launch(hw, "default-mi300x", MI300X)
     assert "memory" not in profile["devices"][0]["measured"] and "compiled_memory" not in added
@@ -126,14 +132,16 @@ def test_a_failed_measure_is_refused_by_name_and_writes_no_default(hw, monkeypat
     CHILD.clear()
     _device_answers(monkeypatch, ANSWERS)
     A.ensure_measured_facts("default-mi300x", "compiled")
-    assert CHILD == [("cuda", 0, ("op_workspace", "conv3d_workspace"))]   # never kept: the next launch measures
+    assert CHILD == [("cuda", 0, CUDA_PROBES)]   # never kept: the next launch measures
 
 
 def test_a_triton_launch_and_a_stated_family_measure_nothing(hw, monkeypatch):
     _device_answers(monkeypatch, ANSWERS)
     _launch(hw, "default-mi300x", MI300X, engine="triton")                  # the Triton branch has no torch
-    _launch(hw, "default-v100", V100)                                        # Volta states all three (and the policy)
     assert CHILD == []
+    _, profile = _launch(hw, "default-v100", V100)     # Volta states the workspaces (and the policy), not the driver's
+    assert CHILD == [("cuda", 0, ("command_graph_driver",))]
+    assert profile["devices"][0]["measured"]["memory"] == {"compiled_command_graph_driver_mb": 122}
 
 
 def test_an_apple_chip_without_its_private_reserve_measures_it_on_mps(hw, monkeypatch, caplog):
@@ -164,9 +172,10 @@ def test_a_measured_value_resolves_after_the_stated_and_before_the_policy():
 
 
 def test_the_keys_owed_follow_the_file_and_what_is_kept():
-    assert P._owed(MI300X, {}) == ["op_workspace", "conv3d_workspace"]
-    assert P._owed(MI300X, {"memory": ANSWERS["op_workspace"]["values"]}) == ["conv3d_workspace"]
-    assert P._owed(V100, {}) == []
+    assert P._owed(MI300X, {}) == list(CUDA_PROBES)
+    assert P._owed(MI300X, {"memory": ANSWERS["op_workspace"]["values"]}) == ["conv3d_workspace", "command_graph_driver"]
+    assert P._owed(V100, {}) == ["command_graph_driver"]
+    assert P._owed(V100, {"memory": ANSWERS["command_graph_driver"]["values"]}) == []
     assert P._owed(M1, {}) == ["private_reserve"]
     assert P._owed(dict(M1, model="Apple M4 Pro", architecture="apple_m4_pro"), {}) == []   # stated
 
@@ -183,10 +192,9 @@ def test_another_card_model_measures_on_its_own_first_card_and_keeps_its_own_val
     (hw / "default-mixed.yml").write_text(yaml.safe_dump({"id": "default-mixed",
                                                           "devices": [dict(MI300X), dict(MI250X)]}))
     A.ensure_measured_facts("default-mixed", "compiled")
-    assert CHILD == [("cuda", 0, ("op_workspace", "conv3d_workspace")),
-                     ("cuda", 1, ("op_workspace", "conv3d_workspace"))]
+    assert CHILD == [("cuda", 0, CUDA_PROBES), ("cuda", 1, CUDA_PROBES)]
     devices = yaml.safe_load((hw / "default-mixed.yml").read_text())["devices"]
-    both = {**ANSWERS["op_workspace"]["values"], **ANSWERS["conv3d_workspace"]["values"]}
+    both = {k: v for name in CUDA_PROBES for k, v in ANSWERS[name]["values"].items()}
     assert devices[0]["measured"]["memory"] == devices[1]["measured"]["memory"] == both
     hf.declare(devices, vendor_profile_for_device)
     assert op_workspace_fractions(get_vendor_config("amd", "cdna2")["memory"]) == {"aten::linalg_vector_norm": 0.5}
@@ -219,7 +227,7 @@ def test_the_probes_owed_are_those_of_the_profile_launched_not_of_one_loaded_bef
     measured = {**ANSWERS["op_workspace"]["values"], **ANSWERS["conv3d_workspace"]["values"]}
     hf.declare([dict(MI300X, measured={"memory": measured})], vendor_profile_for_device)
     _launch(hw, "default-other-mi300x", MI300X)
-    assert CHILD == [("cuda", 0, ("op_workspace", "conv3d_workspace"))]
+    assert CHILD == [("cuda", 0, CUDA_PROBES)]
 
 
 def test_a_policy_refused_by_name_is_not_read_as_nothing_owed(monkeypatch):
@@ -301,6 +309,67 @@ def test_the_mps_private_reserve_is_the_drivers_bytes_beyond_torchs_at_the_peak(
         def current_allocated_memory(self):
             return 1 << 30
     assert hf.private_reserve_measured(Mps(), torch.device("cpu")) == 301
+
+
+class _Graphs:
+    """A stand-in for `torch.cuda`'s command-graph calls over host tensors: the device's used memory and torch's
+    reserved bytes read before the captures (`before`) and after them (`after`), each (used, reserved); the stand-in
+    records the warm-ups and captures it is asked for."""
+
+    def __init__(self, before, after):
+        self.readings, self.calls = iter([before, after]), []
+        self.reserved = None
+        outer = self
+
+        class Graph:
+            def capture_begin(self, pool=None):
+                outer.calls.append(("capture", pool))
+
+            def capture_end(self):
+                pass
+
+            def replay(self):
+                outer.calls.append(("replay",))
+
+        class Stream:
+            def __init__(self, device=None):
+                pass
+
+            def wait_stream(self, other):
+                pass
+        self.CUDAGraph, self.Stream = Graph, Stream
+
+    def synchronize(self, device=None):
+        pass
+
+    def current_stream(self, device=None):
+        return self.Stream()
+
+    def stream(self, s):
+        import contextlib
+        return contextlib.nullcontext()
+
+    def graph_pool_handle(self):
+        return "pool"
+
+    def mem_get_info(self, device=None):
+        used, self.reserved = next(self.readings)
+        return (32 << 30) - used, 32 << 30
+
+    def memory_reserved(self, device=None):
+        return self.reserved
+
+
+def test_the_command_graph_driver_memory_is_the_device_rise_less_torchs_reserved_rise():
+    """The device's used memory rose by 130 MiB + 1 byte over the captures, torch's reserved bytes by 8 MiB: the driver
+    holds the rest, 122 MiB and a byte, rounded up. Two segments, each warmed up then recorded into ONE pool and
+    replayed (`DeviceGraphBackend`). Red: the reserved rise not taken off (131), a pool per capture, no replay."""
+    import torch
+    api = _Graphs(before=(1000 << 20, 200 << 20), after=((1130 << 20) + 1, 208 << 20))
+    assert hf.command_graph_driver_measured(api, torch.device("cpu")) == 123
+    assert api.calls == [("capture", "pool"), ("replay",), ("capture", "pool"), ("replay",)]
+    api = _Graphs(before=(1000 << 20, 200 << 20), after=(1000 << 20, 240 << 20))     # torch's own bytes only
+    assert hf.command_graph_driver_measured(api, torch.device("cpu")) == 0
 
 
 def test_the_probing_child_loads_neither_the_engine_nor_the_library(monkeypatch):

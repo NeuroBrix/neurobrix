@@ -61,6 +61,9 @@ MEASURED_ONCE = {
                                   "memory.compiled_conv3d_workspace_floor_bytes"),
                          "platforms": frozenset({"cuda", "rocm", "xpu"})},
     "private_reserve": {"keys": ("memory.compiled_private_reserve_mb",), "platforms": frozenset({"mps"})},
+    # what the driver holds for the compiled engine's captured decode step outside torch's allocator (instantiated
+    # graphs, the capture stream): the platforms whose torch drives command graphs (`command_graph._graph_module`)
+    "command_graph_driver": {"keys": ("memory.compiled_command_graph_driver_mb",), "platforms": frozenset({"cuda", "rocm"})},
 }
 MEASURED_KEYS = frozenset(k for probe in MEASURED_ONCE.values() for k in probe["keys"])
 
