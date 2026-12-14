@@ -2,59 +2,61 @@
 
 A pinned block goes back to PyTorch's host cache only once its copy is done, and that cache never gives
 memory back: unbounded, deepseek-moe layer_streaming grew RssShmem 1.0 -> 3.7 GB over one run
-(2026-10-10). Every upload is recorded by an event; before a new one, the oldest past the depth is
-waited on. Injection: the `len(in_flight) >= PINNED_IN_FLIGHT` wait removed -> the first test goes red
-(outstanding reaches every tensor of the shard).
+(2026-10-10). The loader streams a card's tensors through a ring of that many pinned slots
+(`core/io/direct_safetensors._Ring`): every chunk's copies are recorded by an event, and a slot is
+handed out again only once its event has completed. Driven on the CPU through the loader's own staged
+path (the events counted by a stand-in for `_record`). Injection: drop the wait in `_Ring.take` -> the
+first test goes red (outstanding reaches every chunk of the shard).
 """
 import pytest
 import torch
-from safetensors.torch import save_file
+from safetensors.torch import load_file, save_file
 
 from neurobrix.core import workspace
+from neurobrix.pytorch.core.io import direct_safetensors as ds
 from neurobrix.pytorch.core.io import weight_loader as wl
 
 
 class _Events:
-    """torch.cuda.Event stand-in: counts the uploads recorded and not yet waited on."""
+    """Counts the uploads recorded and not yet waited on."""
 
     def __init__(self):
-        self.outstanding = 0
-        self.most = 0
-        self.waits = 0
+        self.outstanding = self.most = self.waits = self.records = 0
         ledger = self
 
         class _Event:
-            def record(self):
-                ledger.outstanding += 1
-                ledger.most = max(ledger.most, ledger.outstanding)
-
             def synchronize(self):
                 ledger.outstanding -= 1
                 ledger.waits += 1
 
-        self.Event = _Event
+        def record(cuda):
+            ledger.records += 1
+            ledger.outstanding += 1
+            ledger.most = max(ledger.most, ledger.outstanding)
+            return _Event()
+
+        self.record = record
 
 
 @pytest.fixture
 def events(monkeypatch):
     e = _Events()
-    monkeypatch.setattr(torch.cuda, "Event", e.Event)
-    monkeypatch.setattr(torch.Tensor, "pin_memory", lambda self: self)
-    real_to = torch.Tensor.to
-    monkeypatch.setattr(torch.Tensor, "to",
-                        lambda self, *a, **k: self if a and str(a[0]).startswith("cuda") else real_to(self, *a, **k))
+    monkeypatch.setattr(ds, "_record", e.record)
+    monkeypatch.setattr(ds, "direct_read_bound", lambda largest, chunk=None: 4096)     # one slot = one page
     return e
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a card: the loader enters torch.cuda.device on the target card")
 def test_no_more_uploads_are_outstanding_than_configured(events, tmp_path):
-    n = 7                                   # more tensors than any depth worth configuring
-    save_file({f"w{i}": torch.ones(4, 4) for i in range(n)}, str(tmp_path / "s.safetensors"))
+    n = 7                                   # more chunks than any depth worth configuring
+    path = tmp_path / "s.safetensors"
+    save_file({f"w{i}": torch.full((32, 32), float(i)) for i in range(n)}, str(path))   # 4 KiB each
     loader = wl.WeightLoader.__new__(wl.WeightLoader)
-    out = loader._load_with_pinned_dma(str(tmp_path / "s.safetensors"), "cuda:0", None, True)
-    assert len(out) == n
+    out = loader._load_with_pinned_dma(str(path), "cpu", None, True)       # is_cuda: the staged path
+    ref = load_file(str(path))
+    assert sorted(out) == sorted(ref) and all(torch.equal(out[k], ref[k]) for k in ref)
+    assert events.records >= n
     assert events.most == wl.PINNED_IN_FLIGHT, (events.most, wl.PINNED_IN_FLIGHT)
-    assert events.waits == n - wl.PINNED_IN_FLIGHT
+    assert events.waits == events.records - wl.PINNED_IN_FLIGHT
 
 
 def test_a_missing_depth_is_refused_by_name(monkeypatch, tmp_path):
@@ -63,3 +65,11 @@ def test_a_missing_depth_is_refused_by_name(monkeypatch, tmp_path):
     monkeypatch.setattr(workspace, "SYSTEM_YML", y)
     with pytest.raises(RuntimeError, match="pinned_uploads_in_flight"):
         workspace.pinned_uploads_in_flight()
+
+
+def test_a_missing_read_size_is_refused_by_name(monkeypatch, tmp_path):
+    y = tmp_path / "system.yml"
+    y.write_text("io:\n  num_workers: 8\n")
+    monkeypatch.setattr(workspace, "SYSTEM_YML", y)
+    with pytest.raises(RuntimeError, match="direct_read_chunk_bytes"):
+        workspace.direct_read_chunk_bytes()

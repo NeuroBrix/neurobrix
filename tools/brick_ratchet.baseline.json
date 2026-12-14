@@ -171,7 +171,7 @@
     5
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_compiled_graph": [
-    74,
+    63,
     4
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._init_from_dag": [
@@ -323,7 +323,7 @@
     4
    ],
    "src/neurobrix/pytorch/core/io/weight_loader.py::WeightLoader._load_component_fgp": [
-    92,
+    83,
     4
    ],
    "src/neurobrix/pytorch/core/module/scheduler/diffusion/unipc_multistep.py::UniPCMultistepScheduler.multistep_uni_c_bh_update": [
@@ -387,7 +387,7 @@
     7
    ],
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._run_inner": [
-    280,
+    204,
     8
    ],
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._run_inner_multi_device": [
@@ -479,7 +479,7 @@
     4
    ],
    "src/neurobrix/pytorch/prism/host_footprint.py::host_footprint": [
-    102,
+    96,
     3
    ],
    "src/neurobrix/pytorch/prism/layer_partition.py::LayerPartitioner._chunk_regions": [
@@ -1088,8 +1088,8 @@
    ]
   },
   "modules": {
-   "src/neurobrix/core/runtime/graph_executor.py": 1956,
-   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2479,
+   "src/neurobrix/core/runtime/graph_executor.py": 1954,
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2442,
    "src/neurobrix/pytorch/prism/autodetect.py": 1765,
    "src/neurobrix/pytorch/prism/solver.py": 5899,
    "src/neurobrix/triton/prism/autodetect.py": 1810,

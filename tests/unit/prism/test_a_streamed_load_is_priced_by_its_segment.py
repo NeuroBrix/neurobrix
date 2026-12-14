@@ -1,12 +1,12 @@
 """A component the compiled engine STREAMS is priced by what one load holds, not by the whole component.
 
 deepseek-moe-16b-chat forced to layer_streaming on V100 (2026-10-10): the whole-component rule priced
-61 670 MB of loading; the run held RssFile 9.4 GB (16 GB card, 12.9 GB segment) and 14.7 GB (32 GB
-card, a 27.5 GB segment read through 2 GB shards by 8 workers), RssShmem flat at 0.8 GB once the loader
-bounds its pinned uploads. The rule: file pages = min(largest load, the shards the workers hold open)
-+ the workers x (1 + uploads in flight) largest tensors, as read, converted and pinned.
-Injection: `_streams_through` bypassed (the whole-component `_passes_through` for every component) ->
-the first test goes red.
+61 670 MB of loading, where the mapped reader of the day held RssFile 9.4-14.7 GB. The direct reader
+(core/io/direct_safetensors.py) maps nothing: a load holds, per worker (one shard each), one read of at most
+the bound (`io.direct_read_chunk_bytes`, never above the largest tensor) and a ring of `pinned_in_flight`
+pinned slots of the bound at its power-of-two class, twice where a worker reads more than one shard; a
+conversion adds nothing on the host (of the stored width on the card, of another width into the slot).
+Injection: the whole component priced for a streamed one -> the first test goes red.
 """
 from types import SimpleNamespace as NS
 
@@ -38,20 +38,21 @@ def _price(workers, in_flight, stored="float16", shards=SHARDS):
                             load_workers=workers, pinned_in_flight=in_flight)["transient_bytes"]
 
 
-def test_the_largest_segment_and_the_tensors_in_flight():
-    # largest load 240 MB (6 blocks; the rest is the 50 MB embedding); 1 worker x (1 + 1) in flight:
-    # the embedding and one 10 MB tensor, each as read and pinned (same width: no converted copy)
-    assert _price(1, 1, shards={"s0": 400 * MB}) == min(240 * MB, 400 * MB) + 2 * (50 + 10) * MB
+def test_a_load_holds_a_read_and_a_ring_not_its_segment():
+    # the bound: the 50 MB embedding (the largest tensor, under the 64 MiB read size), pinned at 64 MiB; one worker
+    # on one shard: a read of the bound + 1 slot - never the 240 MB segment
+    assert _price(1, 1, shards={"s0": 400 * MB}) == (50 + 64) * MB
 
 
-def test_the_mapped_pages_never_exceed_the_shards_held_open():
-    # 2 workers hold two 90 MB shards open: 180 MB < the 240 MB segment
-    assert _price(2, 1) == 180 * MB + 2 * (50 + 3 * 10) * MB
+def test_a_worker_reading_more_than_one_shard_is_priced_two_rings():
+    # 2 workers over 5 shards: each a read of the bound + 1 slot, twice (a ring of a smaller class may stay cached)
+    assert _price(2, 1) == 2 * (50 + 2 * 64) * MB
 
 
-def test_a_converted_tensor_is_priced_three_times():
-    # stored bf16 -> plan fp16: as read, as converted, pinned
-    assert _price(1, 1, stored="bfloat16", shards={"s0": 400 * MB}) == 240 * MB + 3 * (50 + 10) * MB
+@pytest.mark.parametrize("stored", ["bfloat16", "float32"])
+def test_a_conversion_adds_nothing_on_the_host(stored):
+    # bf16 -> fp16 converts on the card, fp32 -> fp16 on the host straight into the slot
+    assert _price(1, 1, stored=stored, shards={"s0": 400 * MB}) == _price(1, 1, shards={"s0": 400 * MB})
 
 
 def test_a_segment_in_another_key_space_is_refused():

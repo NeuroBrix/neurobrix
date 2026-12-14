@@ -113,8 +113,8 @@ def weight_reader_said() -> Optional[str]:
 
 def pinned_uploads_in_flight() -> int:
     """How many non-blocking uploads one loader worker keeps outstanding (`io.pinned_uploads_in_flight`
-    in config/system.yml) - read by the compiled loader AND by Prism's host estimate, which prices the
-    pinned bytes of a load as workers x this x the largest tensor."""
+    in config/system.yml), the slots of its pinned staging ring - read by the compiled loader AND by Prism's host
+    estimate, which prices the pinned bytes of a load as workers x this x one slot (`direct_read_bound`)."""
     cfg = yaml.safe_load(SYSTEM_YML.read_text(encoding="utf-8")) or {}
     n = (cfg.get("io") or {}).get("pinned_uploads_in_flight")
     if not isinstance(n, int) or n < 1:
@@ -122,6 +122,34 @@ def pinned_uploads_in_flight() -> int:
             f"ZERO FALLBACK: no pinned upload depth is configured: looked at {SYSTEM_YML} under "
             f"`io.pinned_uploads_in_flight` (got {n!r}).")
     return n
+
+
+def direct_read_chunk_bytes() -> int:
+    """The most bytes the compiled loader asks the weight reader for at once: a run of adjacent tensors, one slot of
+    its pinned staging ring (`io.direct_read_chunk_bytes` in config/system.yml)."""
+    cfg = yaml.safe_load(SYSTEM_YML.read_text(encoding="utf-8")) or {}
+    n = (cfg.get("io") or {}).get("direct_read_chunk_bytes")
+    if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+        raise RuntimeError(
+            f"ZERO FALLBACK: no direct read size is configured: looked at {SYSTEM_YML} under "
+            f"`io.direct_read_chunk_bytes` (got {n!r}; an integer >= 1).")
+    return n
+
+
+#: a direct load's bound is a multiple of this, which every dtype's width divides: a cut at a multiple of the bound (or
+#: of the bound over a widening's ratio) from a tensor's start holds whole elements
+DIRECT_READ_ALIGN = 4096
+
+
+def direct_read_bound(largest: int, chunk: Optional[int] = None) -> int:
+    """The bound of one direct load (pytorch/core/io/direct_safetensors.py), ONE rule for the loader that reads at it
+    and Prism's host estimate that prices it: `chunk` (default `io.direct_read_chunk_bytes`), never above `largest`
+    (the largest tensor the load reads), rounded up to a multiple of `DIRECT_READ_ALIGN`; a `chunk` given that is not
+    an integer >= 1 is refused, as the configured one is."""
+    if chunk is not None and (isinstance(chunk, bool) or not isinstance(chunk, int) or chunk < 1):
+        raise ValueError(f"ZERO FALLBACK: a direct read size of {chunk!r} bytes (an integer >= 1)")
+    n = max(1, min(direct_read_chunk_bytes() if chunk is None else chunk, largest))
+    return -(-n // DIRECT_READ_ALIGN) * DIRECT_READ_ALIGN
 
 
 def expert_host_compute_max_tokens() -> int:
