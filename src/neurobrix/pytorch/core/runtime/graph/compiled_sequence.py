@@ -29,6 +29,7 @@ from neurobrix.pytorch.core.dtype.config import parse_dtype as _cfg_parse_dtype,
 from neurobrix.core.runtime import symexpr as _symexpr, liveness as _liveness
 from neurobrix.pytorch.core.runtime.card_handoff import to_card
 from .compiled_ops import CompiledOpResolver
+from neurobrix.pytorch.core.runtime.graph.decode_steps import CONST, FN, NOP, SLOT, DecodeSteps, join_list
 # R30: the same "what would have fit" sentence as the triton sequence. It fires on
 # a DeviceOOMError, which this path raises wherever an NBXTensor allocation sits in
 # it. A torch OOM passes through untouched, deliberately: torch's own message
@@ -76,9 +77,6 @@ _TRACE_NAN = os.environ.get("NBX_TRACE_NAN", "0") == "1"
 _NAN_GUARD = os.environ.get("NBX_NAN_GUARD", "0") == "1"
 _NAN_GUARD_VERBOSE = os.environ.get("NBX_NAN_GUARD_VERBOSE", "0") == "1"
 _TRACE_ZEROS = os.environ.get("NBX_TRACE_ZEROS", "0") == "1"
-
-#: what `CompiledSequence._call_op` returns for an op on a dead MoE path: its outputs are None and its dead slots freed
-_NOP = object()
 
 
 # ============================================================================
@@ -238,50 +236,6 @@ class ExprArg:
     trace_value: Any            # int for an extent, float for a real bound
 
 
-# The kinds of a compiled argument's part (`CompiledSequence._arg_part`): a constant, an arena slot, a closure of the arena
-_CONST, _SLOT, _FN = object(), object(), object()
-#: the step shapes (bindings of the shape symbols) a sequence keeps a resolved dispatch for (`CompiledSequence._dispatch`)
-_DISPATCH_KEYS_KEPT = 16
-
-
-def _join_list(parts) -> Callable[["TensorArena"], List[Any]]:
-    """The closure that builds a list of its own at each call from `parts` ((kind, payload) of `_arg_part`): constants
-    copied from one template, arena slots read straight from the arena's list, closures called."""
-    tmpl = [v if kind is _CONST else None for kind, v in parts]
-    slots = tuple((i, v) for i, (kind, v) in enumerate(parts) if kind is _SLOT)
-    fns = tuple((i, v) for i, (kind, v) in enumerate(parts) if kind is _FN)
-    if not slots and not fns:
-        return lambda _arena: tmpl.copy()
-    if not fns and len(slots) == len(tmpl):
-        order = tuple(s for _, s in slots)
-        if len(order) == 1:
-            (s0,) = order
-            return lambda arena: [arena._memory[s0]]
-        if len(order) == 2:
-            s0, s1 = order
-            return lambda arena: [arena._memory[s0], arena._memory[s1]]
-        return lambda arena: [arena._memory[s] for s in order]
-    if not fns and len(slots) == 1:
-        ((i0, s0),) = slots
-
-        def one_slot(arena):
-            out = tmpl.copy()
-            out[i0] = arena._memory[s0]
-            return out
-        return one_slot
-
-    def build(arena):
-        out = tmpl.copy()
-        if slots:
-            mem = arena._memory
-            for i, s in slots:
-                out[i] = mem[s]
-        for i, f in fns:
-            out[i] = f(arena)
-        return out
-    return build
-
-
 # ============================================================================
 # TENSOR ARENA WITH __slots__ FOR MAXIMUM SPEED
 # ============================================================================
@@ -292,40 +246,43 @@ class TensorArena:
 
     Slot ordering: [weights...][inputs...][intermediates...]
     This allows efficient clear_intermediates() by only clearing tail slots.
+    The slot list (`memory`) and the layout (`num_weights`, `num_inputs`) are read
+    directly by the hot path (`decode_steps.join_list`, the run loop, the decode
+    command graph): one list index per read, no method call.
     """
-    __slots__ = ('_memory', '_num_weights', '_num_inputs')
+    __slots__ = ('memory', 'num_weights', 'num_inputs')
 
     def __init__(self, size: int, num_weights: int = 0, num_inputs: int = 0):
-        self._memory: List[Optional[torch.Tensor]] = [None] * size
-        self._num_weights = num_weights
-        self._num_inputs = num_inputs
+        self.memory: List[Optional[torch.Tensor]] = [None] * size
+        self.num_weights = num_weights
+        self.num_inputs = num_inputs
 
     def __getitem__(self, idx: int) -> Optional[torch.Tensor]:
-        return self._memory[idx]
+        return self.memory[idx]
 
     def __setitem__(self, idx: int, value: Optional[torch.Tensor]) -> None:
-        self._memory[idx] = value
+        self.memory[idx] = value
 
     def __len__(self) -> int:
-        return len(self._memory)
+        return len(self.memory)
 
     def clear_intermediates(self) -> None:
         """Clear only intermediate tensors (keep weights and inputs)."""
-        start = self._num_weights + self._num_inputs
-        for i in range(start, len(self._memory)):
-            self._memory[i] = None
+        start = self.num_weights + self.num_inputs
+        for i in range(start, len(self.memory)):
+            self.memory[i] = None
 
     def clear_inputs(self) -> None:
         """Clear input tensors (for next inference)."""
-        start = self._num_weights
-        end = self._num_weights + self._num_inputs
+        start = self.num_weights
+        end = self.num_weights + self.num_inputs
         for i in range(start, end):
-            self._memory[i] = None
+            self.memory[i] = None
 
     def clear_all(self) -> None:
         """Clear all tensors."""
-        for i in range(len(self._memory)):
-            self._memory[i] = None
+        for i in range(len(self.memory)):
+            self.memory[i] = None
 
 
 # ============================================================================
@@ -379,7 +336,7 @@ def _placement_of(op, args, ops=()) -> str:
 from neurobrix.pytorch.core.runtime.graph.moe_choice_routing import resolve_choice_routing_slot, route_choice_on_device  # noqa: E402
 
 
-class CompiledSequence(SequenceSteps):
+class CompiledSequence(SequenceSteps, DecodeSteps):
     """
     Pre-compiled execution sequence with zero runtime isinstance() checks.
 
@@ -432,8 +389,8 @@ class CompiledSequence(SequenceSteps):
         '_expert_cards',  # {layer key: (card, (gate, up, down))} held whole on other cards (S3), else None
         '_invariant',     # core/state/invariant.InvariantState of the declared invariant inputs (state engine step 4), else None
         '_inv_skip',      # its per-op skip flags, else None
-        '_generic_dispatch',  # every op's compile-time (args, kwargs) resolvers, built at the first run (`_dispatch`)
-        '_dispatch_seen',     # bindings of the shape symbols run once, kept to tell a repeated one (`_dispatch`)
+        '_generic_dispatch',  # every op's compile-time (args, kwargs) resolvers, built at the first run (`dispatch`)
+        '_dispatch_seen',     # bindings of the shape symbols run once, kept to tell a repeated one (`dispatch`)
         '_dispatch_plans',    # {binding: resolvers with its symbols as constants} of the repeated bindings
         '_command_graph',     # the DecodeCommandGraph of the decode steps (command_graph.py), built at the first
         '_weights_placed',    # the weights dict and slots the last bind placed, to skip an unchanged rebind
@@ -480,8 +437,7 @@ class CompiledSequence(SequenceSteps):
         # use_triton parameter kept for backward compat but triton mode uses triton/ package
 
         # Extract graph's built dtype for AMP policy decision
-        graph_dtype_str = dag.get("torch_dtype", "")
-        graph_dtype = _cfg_parse_dtype(graph_dtype_str) if graph_dtype_str else None
+        graph_dtype = _cfg_parse_dtype(dag["torch_dtype"]) if dag.get("torch_dtype", "") else None
 
         # 100% Autonomous op resolution - no sequential_dispatcher dependency
         self.op_resolver = CompiledOpResolver(
@@ -562,15 +518,7 @@ class CompiledSequence(SequenceSteps):
         self._sdpa_kv_layout: Dict[str, tuple] = {}
         self._invariant = None          # set at compile (_plan_invariant_state)
         self._inv_skip = None
-        # The resolved dispatch per step shape (`_dispatch`): the compile-time resolvers, the bindings seen once,
-        # the resolvers built for a binding seen again
-        self._generic_dispatch = None
-        self._dispatch_seen: Dict[tuple, None] = {}
-        self._dispatch_plans: Dict[tuple, tuple] = {}
-        # The decode step's device command graph (command_graph.DecodeCommandGraph), made at the first decode step
-        self._command_graph = None
-        # The last weight map bound and the (slot, tensor) it placed (`bind_weights`)
-        self._weights_placed = None
+        self._init_decode_steps()       # the dispatch per step shape, the decode command graph (decode_steps.py)
 
         # Weight tensor IDs that need pre-transposition (set by _eliminate_weight_transpose_ops)
         self._pretranspose_weights: set = set()
@@ -2032,10 +1980,6 @@ class CompiledSequence(SequenceSteps):
         compiled_args = self._compile_args(attrs.get("args", []), tensors)
         compiled_kwargs = self._compile_kwargs(attrs.get("kwargs", {}), tensors)
 
-        # Generate closure resolvers (KEY INNOVATION)
-        args_resolver = self._make_args_resolver(compiled_args)
-        kwargs_resolver = self._make_kwargs_resolver(compiled_kwargs)
-
         # Extract input slots for device derivation and cross-device detection
         all_input_slots = self._extract_input_slots_from_dag(op_data)
         weight_slots = []
@@ -2048,8 +1992,9 @@ class CompiledSequence(SequenceSteps):
             op_uid=op_uid,
             op_type=op_type,
             func=func,
-            args_resolver=args_resolver,
-            kwargs_resolver=kwargs_resolver,
+            # closure resolvers (KEY INNOVATION)
+            args_resolver=self._make_args_resolver(compiled_args),
+            kwargs_resolver=self._make_kwargs_resolver(compiled_kwargs),
             output_slots=tuple(output_slots),
             kill_slots=kill_slots,
             weight_input_slots=tuple(weight_slots),
@@ -2449,10 +2394,10 @@ class CompiledSequence(SequenceSteps):
         directly read slots or return constant values. `frozen`: a shape
         resolver whose bound values this resolver may answer once, here -
         a symbol or an expression it can evaluate becomes a constant (the
-        dispatch of one step shape, `_dispatch`); None keeps every symbol
+        dispatch of one step shape, `dispatch`); None keeps every symbol
         resolved at each call.
         """
-        return _join_list([self._arg_part(a, _symexpr.SCALAR, frozen) for a in compiled_args])
+        return join_list([self._arg_part(a, _symexpr.SCALAR, frozen) for a in compiled_args])
 
     def _make_kwargs_resolver(self, compiled_kwargs: Dict[str, Any],
                               frozen=None) -> Callable[[TensorArena], Dict[str, Any]]:
@@ -2464,10 +2409,10 @@ class CompiledSequence(SequenceSteps):
             return lambda _arena: {}
         keys = tuple(compiled_kwargs.keys())
         parts = [self._arg_part(compiled_kwargs[k], _symexpr.SCALAR, frozen) for k in keys]
-        if all(kind is _CONST for kind, _ in parts):
+        if all(kind is CONST for kind, _ in parts):
             fixed = {k: v for k, (_, v) in zip(keys, parts)}
             return lambda _arena: dict(fixed)
-        values = _join_list(parts)
+        values = join_list(parts)
         return lambda arena: dict(zip(keys, values(arena)))
 
     def _arg_part(self, arg: Any, slot: str, frozen) -> Tuple[object, Any]:
@@ -2475,56 +2420,28 @@ class CompiledSequence(SequenceSteps):
         always a closure (each call builds a list of its own); `slot` is where an expression evaluates (SCALAR for a
         top-level argument, SHAPE for a list element)."""
         if isinstance(arg, TensorSlot):
-            return _SLOT, arg.slot
+            return SLOT, arg.slot
         if isinstance(arg, ScalarArg):
-            return _CONST, arg.value
+            return CONST, arg.value
         if isinstance(arg, DtypeArg):
-            return _CONST, arg.dtype
+            return CONST, arg.dtype
         if isinstance(arg, SymbolArg):
             if frozen is not None:
                 value = frozen.bound(arg.symbol_id)
                 if value is not None:
-                    return _CONST, value + arg.offset
-            return _FN, self._make_symbol_resolver(arg.symbol_id, arg.trace_value, arg.offset)
+                    return CONST, value + arg.offset
+            return FN, self._make_symbol_resolver(arg.symbol_id, arg.trace_value, arg.offset)
         if isinstance(arg, ExprArg):
             if frozen is not None:
                 try:
-                    return _CONST, frozen._resolve_symint_dict(arg.expr_dict, slot)
+                    return CONST, (frozen.resolve_scalar(arg.expr_dict) if slot == _symexpr.SCALAR
+                                   else frozen.resolve(arg.expr_dict))
                 except Exception:
                     pass        # a refusal stays where the generic path raises it: at its op
-            return _FN, self._make_expr_resolver(arg.expr_dict, arg.trace_value, slot)
+            return FN, self._make_expr_resolver(arg.expr_dict, arg.trace_value, slot)
         if isinstance(arg, ListArg):
-            return _FN, _join_list([self._arg_part(item, _symexpr.SHAPE, frozen) for item in arg.items])
-        return _CONST, arg
-
-    def _dispatch(self) -> Tuple[Tuple[Callable, Callable], ...]:
-        """The (args, kwargs) resolver of every op for this run. The first run of a binding of the shape symbols reads
-        the compile-time resolvers (a symbol resolved at each call); a binding seen again gets resolvers built once for
-        it, where every symbol and expression it binds is a constant and only the arena's slots are read per call - a
-        decode step repeats one binding token after token. A binding that never repeats (each prefill length) pays
-        nothing. Same values, same calls: only where they are computed moves."""
-        if self._generic_dispatch is None:
-            self._generic_dispatch = tuple((op.args_resolver, op.kwargs_resolver) for op in self._ops)
-        r = self._shape_resolver
-        if r is None:
-            return self._generic_dispatch
-        key = r.binding_key()
-        plan = self._dispatch_plans.get(key)
-        if plan is not None:
-            return plan
-        if key not in self._dispatch_seen:
-            if len(self._dispatch_seen) >= _DISPATCH_KEYS_KEPT:
-                self._dispatch_seen.pop(next(iter(self._dispatch_seen)))
-            self._dispatch_seen[key] = None
-            return self._generic_dispatch
-        plan = tuple(
-            (self._make_args_resolver(op.arg_specs, r), self._make_kwargs_resolver(dict(op.kwarg_specs), r))
-            if op.arg_specs is not None else (op.args_resolver, op.kwargs_resolver)
-            for op in self._ops)
-        if len(self._dispatch_plans) >= _DISPATCH_KEYS_KEPT:
-            self._dispatch_plans.pop(next(iter(self._dispatch_plans)))
-        self._dispatch_plans[key] = plan
-        return plan
+            return FN, join_list([self._arg_part(item, _symexpr.SHAPE, frozen) for item in arg.items])
+        return CONST, arg
 
     def _make_symbol_resolver(self, symbol_id: str, trace_value: int, offset: int = 0) -> Callable[[TensorArena], int]:
         """
@@ -2741,7 +2658,7 @@ class CompiledSequence(SequenceSteps):
         # map every token): nothing to place. A slot any other writer changed binds the whole map again.
         placed = self._weights_placed
         if placed is not None and placed[0] is weights:
-            mem = self._arena._memory
+            mem = self._arena.memory
             if all(mem[s] is t for s, t in placed[1]):
                 return
         # A fresh weight bind invalidates every cached seq-dependent-constant
@@ -3429,21 +3346,20 @@ class CompiledSequence(SequenceSteps):
         Gated by NBX_DUMP_TIDS=/path and NBX_DUMP_TIDS_FILTER=sub1,sub2.
         Uses module-level state (CompiledSequence has __slots__).
         """
-        import os as _os_d
         import json as _json_d
         global _DUMP_STATE_NATIVE
         try:
             _DUMP_STATE_NATIVE
         except NameError:
             return
-        dump_path = _os_d.environ.get("NBX_DUMP_TIDS")
+        dump_path = os.environ.get("NBX_DUMP_TIDS")
         if not dump_path:
             return
         state = _DUMP_STATE_NATIVE.setdefault(id(self),
             {"seen": set(), "records": [],
              "slot_to_tid": {s: t for t, s in self._tensor_id_to_slot.items()}})
         tid = state["slot_to_tid"].get(out_slot, f"slot::{out_slot}")
-        filters = [f for f in _os_d.environ.get(
+        filters = [f for f in os.environ.get(
             "NBX_DUMP_TIDS_FILTER", "").split(",") if f]
         # Match filter against tid OR op_uid (op_uid lets us select by op,
         # e.g. all custom.rms_norm outputs across the network).
@@ -3452,7 +3368,7 @@ class CompiledSequence(SequenceSteps):
         # NBX_DUMP_TIDS_PASS=<k>: dump ONLY during pass k of this sequence
         # (every op once in that pass) - the per-step differential for a
         # decode divergence located at step k. Without it: first pass only.
-        _pass_sel = _os_d.environ.get("NBX_DUMP_TIDS_PASS")
+        _pass_sel = os.environ.get("NBX_DUMP_TIDS_PASS")
         if _pass_sel not in (None, "all") and state.get("pass", 0) != int(_pass_sel):
             return
         # Dedup by op_uid, NOT tid: CompiledSequence reuses arena slots, so many
@@ -3555,91 +3471,6 @@ class CompiledSequence(SequenceSteps):
         except Exception as e:
             _log.debug(f"[NBX_DUMP_TIDS compiled] failed on {tid}: {e}")
 
-    def _store_result(self, arena, op: "CompiledOp", op_idx: int, result, args, nan_guard: bool = False,
-                      nan_guard_verbose: bool = False, nan_guard_triggers=None, dump_tids: bool = False):
-        """An op's result into its output slots (a one-slot op's 1-tuple unwrapped, a multi-output op's missing items
-        None), under the run's NaN guard and tid dump when they are on; the result as stored is returned."""
-        slots = op.output_slots
-        if len(slots) == 1:
-            # ================================================================
-            # NaN-GUARD for single tensor output (handled above)
-            # ================================================================
-            # A multi-output op (split / chunk / unbind) can return a
-            # 1-element tuple when a data-dependent split yields a single
-            # chunk at the runtime resolution (e.g. HunyuanVAE
-            # chunk_nearest_interpolate -> n_chunks == 1 -> torch.chunk
-            # returns `(x,)`). The build recorded one output slot, so the
-            # tuple must be unwrapped to the tensor - single-tensor ops never
-            # return a tuple/list, so this is unambiguous. Reassign `result`
-            # so the downstream NaN/range trace sees the real tensor.
-            if isinstance(result, (tuple, list)):
-                result = result[0] if len(result) >= 1 else None
-            arena[slots[0]] = result
-            # === TEMP TID DUMP: compare native vs triton per-op output ===
-            if dump_tids:
-                self._maybe_dump_tid_native(op, slots[0], result)
-            # ==============================================================
-        elif len(slots) > 1:
-            # ================================================================
-            # NaN-GUARD for TUPLE outputs (split, chunk, attention, etc.)
-            # Dynamic output: result may have fewer elements than slots
-            # (e.g., MoE unbind with variable expert activation counts)
-            # ================================================================
-            result_len = len(result) if isinstance(result, (tuple, list)) else 0
-            for i, s in enumerate(slots):
-                if i >= result_len:
-                    arena[s] = None  # Dynamic: fewer outputs than build-time
-                    continue
-                item = result[i]
-                if nan_guard and isinstance(item, torch.Tensor) and item.is_floating_point():
-                    if torch.isnan(item).any().item():
-                        nan_count = torch.isnan(item).sum().item()
-
-                        # Check if this op CREATED the NaN
-                        inputs_had_nan = any(
-                            isinstance(a, torch.Tensor) and a.is_floating_point() and torch.isnan(a).any().item()
-                            for a in args
-                        )
-                        is_creator = not inputs_had_nan
-
-                        # Replace NaN
-                        item = torch.nan_to_num(item, nan=0.0)
-
-                        if nan_guard_verbose:
-                            marker = "★ CREATOR" if is_creator else "propagator"
-                            _log.debug(f"[NaN-GUARD TUPLE] Op {op_idx}/{len(self._ops)}: {op.op_type} output[{i}] [{marker}]")
-                            _log.debug(f"  UID: {op.op_uid}")
-                            _log.debug(f"  Output[{i}]: shape={list(item.shape)}, dtype={item.dtype}, NaN={nan_count}")
-                            # Show input info
-                            for j, a in enumerate(args):
-                                if isinstance(a, torch.Tensor) and a.is_floating_point():
-                                    _log.debug(f"  Input[{j}]: shape={list(a.shape)}, "
-                                               f"range=[{a.min().item():.4g}, {a.max().item():.4g}], "
-                                               f"nan={torch.isnan(a).any().item()}, inf={torch.isinf(a).any().item()}")
-
-                        if nan_guard_triggers is not None:
-                            nan_guard_triggers.append({
-                                'op_idx': op_idx,
-                                'op_type': f"{op.op_type}[{i}]",
-                                'op_uid': op.op_uid,
-                                'nan_count': nan_count,
-                                'is_creator': is_creator,
-                            })
-
-                arena[s] = item
-        return result
-
-    def _step_op(self, arena, op_idx: int, dispatch) -> None:
-        """One op as the run loop runs it outside its per-op diagnostics: resolved by `dispatch`, called, stored, its
-        dead slots freed (a decode step's command graph runs its eager ops through this)."""
-        op = self._ops[op_idx]
-        args_of, kwargs_of = dispatch[op_idx]
-        args = args_of(arena)
-        result = self._call_op(arena, op, args, kwargs_of(arena))
-        if result is not _NOP:
-            self._store_result(arena, op, op_idx, result, args)
-            self._kill(arena, op.kill_slots, op.op_uid)
-
     @staticmethod
     def per_op_diagnostic() -> str:
         """The per-op diagnostic switch on for this run, or '' (a replayed command graph runs no op one at a time)."""
@@ -3652,24 +3483,9 @@ class CompiledSequence(SequenceSteps):
                 return name
         return ""
 
-    def _decode_command_graph(self):
-        """The command graph of this sequence's decode steps (command_graph.DecodeCommandGraph), made once."""
-        if self._command_graph is None:
-            from neurobrix.pytorch.core.runtime.graph.command_graph import DecodeCommandGraph
-            self._command_graph = DecodeCommandGraph(self)
-        return self._command_graph
-
-    def _call_op(self, arena, op: "CompiledOp", args, kwargs) -> Any:
-        """One op's call on its resolved arguments: its result, or `_NOP` when a dead MoE path set its outputs to None
-        and freed its dead slots (`_recover_op`). A failure is raised with the op's name."""
-        try:
-            return op.func(*args, **kwargs)
-        except Exception as e:
-            return self._recover_op(arena, op, args, e)
-
     def _recover_op(self, arena, op: "CompiledOp", args, e: Exception) -> Any:
         """An op's call raised `e`: the result a dead MoE path propagates (its base tensor for an accumulator, else
-        `_NOP` after its outputs were set to None and its dead slots freed), or `e` raised with the op's name."""
+        `NOP` after its outputs were set to None and its dead slots freed), or `e` raised with the op's name."""
         # DEBUG: catch CPU tensor errors in triton mode
         if "cpu tensor" in str(e).lower() or "Pointer argument" in str(e):
             _log.debug(f"[TRITON-DEBUG] CPU tensor at op {op.op_uid} ({op.op_type})")
@@ -3690,7 +3506,7 @@ class CompiledSequence(SequenceSteps):
             for s in op.output_slots:
                 arena[s] = None
             self._kill(arena, op.kill_slots, op.op_uid)
-            return _NOP
+            return NOP
         elif _has_none_arg(args):
             # None inside list args (e.g. index(t, [None])) - MoE-related
             has_none_in_list = any(
@@ -3703,7 +3519,7 @@ class CompiledSequence(SequenceSteps):
                 for s in op.output_slots:
                     arena[s] = None
                 self._kill(arena, op.kill_slots, op.op_uid)
-                return _NOP
+                return NOP
             else:
                 _live_dump_on_oom(e, locals().get('arena'), getattr(self, '_tid_of_slot', None) or {})
                 raise RuntimeError(
@@ -3767,9 +3583,9 @@ class CompiledSequence(SequenceSteps):
         nan_guard_triggers = [] if nan_guard_verbose else None
 
         _defer = getattr(self, "_deferred_at", None)
-        dispatch = self._dispatch()
+        dispatch = self.dispatch()
         ops = self._ops
-        mem = arena._memory
+        mem = arena.memory
         for op_idx in range(start, len(ops)):
             op = ops[op_idx]
             if _defer and op_idx in _defer:
@@ -3784,7 +3600,7 @@ class CompiledSequence(SequenceSteps):
                 result = op.func(*args, **kwargs)
             except Exception as e:
                 result = self._recover_op(arena, op, args, e)
-                if result is _NOP:
+                if result is NOP:
                     continue
 
             # ================================================================
@@ -3889,9 +3705,9 @@ class CompiledSequence(SequenceSteps):
             # ============================================================
             slots = op.output_slots
             if len(slots) == 1 and not dump_tids and not isinstance(result, (tuple, list)):
-                mem[slots[0]] = result          # the common case of `_store_result`, without its call
+                mem[slots[0]] = result          # the common case of `store_result`, without its call
             else:
-                result = self._store_result(arena, op, op_idx, result, args, nan_guard, nan_guard_verbose,
+                result = self.store_result(arena, op, op_idx, result, args, nan_guard, nan_guard_verbose,
                                             nan_guard_triggers, dump_tids)
 
             # Precision calibration census: the final result of this op

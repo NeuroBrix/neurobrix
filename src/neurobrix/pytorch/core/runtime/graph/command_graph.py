@@ -10,8 +10,8 @@ step's kernels once and replays them for every token after:
   random op, a host read, an op writing in place into memory the step does not own, and any op a capture refused. What
   grows runs eagerly between replays, so no cache-length class is kept: one graph serves every length.
 * A segment's inputs from outside it are copied into static buffers before its replay (a graph input, an eager op's
-  output); the weights it reads are checked where they are (address, shape, strides, dtype - a moved weight drops the
-  captured step and the next one captures again); its outputs read past it are the graph's own tensors, published into
+  output); the weights it reads are checked where they are (storage and offset in it, shape, strides, dtype - a moved
+  weight drops the captured step and the next one captures again); its outputs read past it are the graph's own tensors, published into
   the arena after each replay.
 * The step key is the binding of the shape symbols and the shapes of the sequence's inputs. The first step of a key
   runs eagerly (the warm-up); the second is captured - each segment runs once more on a side stream, checked op by op,
@@ -87,6 +87,12 @@ def _dense(t: torch.Tensor) -> bool:
 
 def _storage(t: torch.Tensor) -> int:
     return t.untyped_storage().data_ptr()
+
+
+def _placement(t: torch.Tensor) -> tuple:
+    """Where a recorded kernel reads `t`: its storage, its element offset in it, its shape, strides and dtype. Two
+    tensors of one placement have one address: the storage's plus the offset times the dtype's size."""
+    return _storage(t), t.storage_offset(), t.shape, t.stride(), t.dtype
 
 
 def _slots_of(spec, out: List[int]) -> None:
@@ -236,7 +242,7 @@ class DecodeCommandGraph:
 
     # -- the run ---------------------------------------------------------------------------------------------------
     def step(self, arena, pre_op_callback=None, census=None, inv=None) -> bool:
-        why = self._off or self._declined(pre_op_callback, census, inv)
+        why = self._off or self._seq.decode_eager_reason(pre_op_callback, census, inv)
         if why:
             self._say(f"{self._name()}: decode steps run eagerly - {why}")
             return False
@@ -269,23 +275,6 @@ class DecodeCommandGraph:
         self._part = None
 
     # -- decisions -------------------------------------------------------------------------------------------------
-    def _declined(self, pre_op_callback, census, inv) -> str:
-        seq = self._seq
-        if seq._is_multi_device:
-            return "the sequence runs across devices"
-        if pre_op_callback is not None:
-            return "a per-op callback streams its weights"
-        if inv is not None:
-            return "it holds an invariant partition"
-        if census is not None:
-            return "a precision calibration observes every op"
-        if getattr(seq, "_deferred_at", None):
-            return "it binds deferred inputs at their readers"
-        switch = seq.per_op_diagnostic()
-        if switch:
-            return f"the per-op diagnostic {switch} is on"
-        return ""
-
     def _say(self, msg: str) -> None:
         if msg not in self._said:
             self._said.add(msg)
@@ -295,27 +284,20 @@ class DecodeCommandGraph:
         return str(self._seq.dag.get("component_name") or "sequence")
 
     def _key(self, arena) -> tuple:
-        seq = self._seq
-        r = seq._shape_resolver
-        mem = arena._memory
-        lo = seq._num_weights
+        lo = arena.num_weights
         inputs = tuple((t.shape, t.dtype, t.stride()) if isinstance(t, torch.Tensor) else None
-                       for t in mem[lo:lo + seq._num_inputs])
-        return (r.binding_key() if r is not None else (), inputs)
+                       for t in arena.memory[lo:lo + arena.num_inputs])
+        return (self._seq.binding_key(), inputs)
 
     def _statically_eager(self, idx: int, op) -> bool:
-        seq = self._seq
-        return (idx in self._learnt_eager or op.arg_specs is None
-                or op.op_uid in seq._op_uid_interceptors or op.op_type in seq._op_interceptors
+        return (idx in self._learnt_eager or op.arg_specs is None or self._seq.intercepted(op)
                 or op.op_type in RANDOM_OPS or op.op_type in HOST_READ_OPS)
 
     def _partition(self) -> _Partition:
         """The step's ops as eager op indices and segments, read again when the eager set or the protected outputs
         change (a changed partition drops the captured steps)."""
-        seq = self._seq
-        ops = seq._ops
-        outputs = frozenset(s for tid in list(seq._output_tensor_ids) + sorted(seq._persistent_tensor_ids)
-                            for s in (seq._tensor_id_to_slot.get(tid),) if s is not None)
+        ops = self._seq.ops
+        outputs = self._seq.protected_slots()
         base_eager = frozenset(i for i, op in enumerate(ops) if self._statically_eager(i, op))
         key = (base_eager, outputs)
         if self._part is not None and self._part.key == key:
@@ -363,7 +345,7 @@ class DecodeCommandGraph:
         return self._part
 
     def _segment(self, start: int, end: int, reads, last_reader, outputs) -> _Segment:
-        ops = self._seq._ops
+        ops = self._seq.ops
         produced: set = set()
         consts: set = set()
         inputs: List[int] = []
@@ -385,19 +367,19 @@ class DecodeCommandGraph:
     # -- capture ---------------------------------------------------------------------------------------------------
     def _capture(self, arena, key: tuple, part: _Partition) -> None:
         seq = self._seq
-        dispatch = seq._dispatch()
+        dispatch = seq.dispatch()
         step = _Step(self._backend.new_pool())
         owned: Dict[int, torch.Tensor] = {}
         replayed = 0
         for item in part.items:
             if type(item) is int:
-                seq._step_op(arena, item, dispatch)
+                seq.step_op(arena, item, dispatch)
                 step.items.append(item)
                 continue
             rec, why, bad = self._capture_segment(arena, item, step, dispatch, owned)
             if rec is None:
                 self._attempts += 1
-                culprit = seq._ops[bad] if bad is not None else None
+                culprit = seq.ops[bad] if bad is not None else None
                 if culprit is not None:
                     self._learnt_eager.add(bad)
                     self._part = None
@@ -407,7 +389,7 @@ class DecodeCommandGraph:
                 if self._attempts >= CAPTURE_ATTEMPTS:
                     self._off = f"{self._attempts} captures were refused"
                     self._say(f"{self._name()}: decode steps run eagerly - {self._off}")
-                seq._run_inner(arena, start=item.end)
+                seq.run_from(arena, item.end)
                 return
             step.items.append(rec)
             replayed += item.end - item.start
@@ -419,14 +401,13 @@ class DecodeCommandGraph:
         self._finish(arena, step, part)
         segments = sum(1 for it in step.items if type(it) is not int)
         self._say(f"{self._name()}: decode step captured as a command graph - {segments} segments replay "
-                  f"{replayed} of {len(seq._ops)} ops, {part.n_eager} run eagerly between them")
+                  f"{replayed} of {len(seq.ops)} ops, {part.n_eager} run eagerly between them")
 
     def _capture_segment(self, arena, seg: _Segment, step: _Step, dispatch, owned):
         """The segment warmed up, captured and replayed: (its record, "", None); or (None, why, the op to run eagerly
         from now on or None) after the segment ran eagerly in its place."""
-        seq = self._seq
-        mem = arena._memory
-        nw = seq._num_weights
+        mem = arena.memory
+        nw = arena.num_weights
         copies, weights, reads_owned = [], [], []
         for s in seg.inputs:
             t = mem[s]
@@ -436,7 +417,7 @@ class DecodeCommandGraph:
             if s in owned:
                 reads_owned.append((s, t))
             elif s < nw:
-                weights.append([s, t, t.data_ptr(), t.shape, t.stride(), t.dtype])
+                weights.append([s, t, _placement(t)])
             elif not _dense(t):
                 self._run_eagerly(arena, seg, dispatch)
                 return None, "it reads a tensor with overlapping or gapped memory", seg.first_reader[s]
@@ -477,8 +458,8 @@ class DecodeCommandGraph:
         for a second pass). `outside`: the storages of its inputs - the warm-up checks each op against them; None
         (the capture) checks nothing."""
         seq = self._seq
-        ops = seq._ops
-        mem = arena._memory
+        ops = seq.ops
+        mem = arena.memory
         for n, i in enumerate(range(seg.start, seg.end)):
             op = ops[i]
             args_of, kwargs_of = dispatch[i]
@@ -487,8 +468,8 @@ class DecodeCommandGraph:
             if outside is not None:
                 self._check_before(i, op, seg, n, args, mem, outside)
             self._capturing = i
-            result = seq._call_op(arena, op, args, kwargs)
-            result = seq._store_result(arena, op, i, result, args)
+            result = seq.call_op(arena, op, args, kwargs)
+            result = seq.store_result(arena, op, i, result, args)
             if outside is not None:
                 self._check_after(i, result, seg, n)
             for s in seg.kills[n]:
@@ -520,22 +501,22 @@ class DecodeCommandGraph:
     def _run_eagerly(self, arena, seg: _Segment, dispatch) -> None:
         seq = self._seq
         for i in range(seg.start, seg.end):
-            seq._step_op(arena, i, dispatch)
+            seq.step_op(arena, i, dispatch)
 
     # -- replay ----------------------------------------------------------------------------------------------------
     def _replay(self, arena, key: tuple, step: _Step) -> None:
         seq = self._seq
-        mem = arena._memory
-        dispatch = seq._dispatch()
+        mem = arena.memory
+        dispatch = seq.dispatch()
         for item in step.items:
             if type(item) is int:
-                seq._step_op(arena, item, dispatch)
+                seq.step_op(arena, item, dispatch)
                 continue
             why = self._feed(mem, item)
             if why:
                 self._steps.pop(key, None)
                 self._say(f"{self._name()}: a captured decode step was dropped - {why}")
-                seq._run_inner(arena, start=item.seg.start)
+                seq.run_from(arena, item.seg.start)
                 return
             item.graph.replay()
             for s, t in item.exports:
@@ -560,8 +541,7 @@ class DecodeCommandGraph:
             t = mem[w[0]]
             if t is w[1]:
                 continue
-            if not isinstance(t, torch.Tensor) or t.data_ptr() != w[2] or t.shape != w[3] \
-                    or t.stride() != w[4] or t.dtype != w[5]:
+            if not isinstance(t, torch.Tensor) or _placement(t) != w[2]:
                 return f"weight slot {w[0]} moved or changed"
             w[1] = t
         for s, t in rec.owned:
@@ -571,7 +551,7 @@ class DecodeCommandGraph:
 
     def _finish(self, arena, step: _Step, part: Optional[_Partition]) -> None:
         """A sequence output that lives in graph memory leaves as a copy of its own."""
-        mem = arena._memory
+        mem = arena.memory
         for s in (part.outputs if part is not None else ()):
             t = mem[s]
             if isinstance(t, torch.Tensor) and _storage(t) in step.storages:

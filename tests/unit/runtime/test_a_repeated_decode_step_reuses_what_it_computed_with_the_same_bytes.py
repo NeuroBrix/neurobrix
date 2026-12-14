@@ -1,7 +1,7 @@
 """What a decode step repeats token after token is computed once and reused, with the bytes of recomputing it:
 
   * the op dispatch: a binding of the shape symbols seen again runs resolvers built once for it, where its symbols are
-    constants (compiled_sequence.CompiledSequence._dispatch) - outputs equal the generic resolvers' at every binding;
+    constants (compiled_sequence.CompiledSequence.dispatch, decode_steps.py) - outputs equal the generic resolvers' at every binding;
   * a fixed-content mask's causal proof (attention_mask.hold_fixed_content) is read once, and only for a held mask;
   * a sequence's page ids are uploaded to the device once per page list, not at every layer of every step
     (paged_kv_cache.PagedKVCache._device_pages).
@@ -78,7 +78,7 @@ def test_a_repeated_binding_runs_frozen_resolvers_with_the_generic_resolvers_byt
     w = torch.randn(4, 4, generator=torch.Generator().manual_seed(0))
     frozen, fr = _sequence(w)
     generic, gr = _sequence(w)
-    generic._dispatch = lambda: tuple((op.args_resolver, op.kwargs_resolver) for op in generic._ops)
+    generic.dispatch = lambda: tuple((op.args_resolver, op.kwargs_resolver) for op in generic._ops)
     g = torch.Generator().manual_seed(1)
     for batch in (1, 1, 1, 2, 2, 1, 2, 3, 3):
         x = torch.randn(batch, 4, generator=g)

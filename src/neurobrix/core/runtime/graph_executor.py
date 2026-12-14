@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Any, Optional, Sequence, Union
 
 from neurobrix.core.runtime.op_execution import OpExecution
+from neurobrix.core.runtime.graph_weight_map import graph_weight_map
 
 if TYPE_CHECKING:
     from neurobrix.core.components.base import ComponentHandler
@@ -3027,7 +3028,9 @@ class GraphExecutor:
         # param by stripping its leading prefix segments, longest-suffix first; the
         # trailing suffix is unique per tensor so this cannot mis-bind.
         assert self._compiled_seq is not None
-        self._compiled_seq.bind_weights(self._graph_weight_map(tensors))
+        weight_map, self._weight_map_held = graph_weight_map(
+            self._weights, tensors, getattr(self, "_weight_map_held", None), GraphExecutor.resolve_by_trailing_suffix)
+        self._compiled_seq.bind_weights(weight_map)
 
         # FGP: Derive per-op device from weight tensor placement
         # Only run once - device layout is static after load_weights.
@@ -3120,32 +3123,6 @@ class GraphExecutor:
             persistent_outputs = self._compiled_seq.gather_outputs(list(self._persistent_tensor_ids))
             for tid, tensor in persistent_outputs.items():
                 self._ctx.tensor_store[tid] = tensor
-
-    def _graph_weight_map(self, tensors: Dict[str, Any]) -> Dict[str, Any]:
-        """Every param / buffer tensor id of the graph -> the weight bound to it (`resolve_by_trailing_suffix`). Built
-        again only when the weight dict, its keys or its tensors, or the graph's tensors changed: a decode step binds
-        the same map every token, and its walk over the graph's tensors was ~0.9 ms of each."""
-        sig = (id(self._weights), tuple(self._weights), tuple(map(id, self._weights.values())),
-               id(tensors), len(tensors))
-        held = getattr(self, "_weight_map_held", None)
-        if held is not None and held[0] == sig:
-            return held[1]
-
-        def _resolve_weight(name: str):
-            key = GraphExecutor.resolve_by_trailing_suffix(name, self._weights)
-            return None if key is None else self._weights.get(key)
-        weight_map = {}
-        for tid in tensors:
-            if tid.startswith("param::"):
-                t = _resolve_weight(tid[7:])
-                if t is not None:
-                    weight_map[tid] = t
-            elif tid.startswith("buffer::"):
-                t = _resolve_weight(tid[8:])
-                if t is not None:
-                    weight_map[tid] = t
-        self._weight_map_held = (sig, weight_map)
-        return weight_map
 
     def _compute_last_use(self) -> Dict[str, int]:
         """
@@ -3733,7 +3710,7 @@ class GraphExecutor:
             assert hasattr(self._compiled_seq, '_arena')
             self._compiled_seq.drop_slots(weights=True)
             self._compiled_seq = None
-        self._weight_map_held = None        # the weights the arena held (`_graph_weight_map`) go with it
+        self._weight_map_held = None        # the weights the arena held (`graph_weight_map`) go with it
 
         # Step 1b: Clear triton sequence arena (NBXTensor refs).
         # Sync before releasing NBXTensor Python refs so __del__ → free_device
@@ -3797,7 +3774,7 @@ class GraphExecutor:
         if self._compiled_seq is not None:
             assert hasattr(self._compiled_seq, '_arena')
             self._compiled_seq.drop_slots(weights=True)
-        self._weight_map_held = None        # the weights the arena held (`_graph_weight_map`) go with it
+        self._weight_map_held = None        # the weights the arena held (`graph_weight_map`) go with it
         if getattr(self, "_triton_seq", None) is not None:
             self._triton_side().release_triton_store(self)
         if hasattr(self, '_tritonseq_captured'):
