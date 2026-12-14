@@ -15,7 +15,8 @@ bound at once (the device stood in by `meta`); every read goes through the proce
 `WeightLoader` (whole file, selected keys, a file-path shard_map over several shards, a key shard_map) with
 `mmap.mmap`, `load_file`, `safe_open` and `UntypedStorage.from_file` all made to raise; an absent weight still refused
 by name; a dtype code torch lacks, a truncated file and an overlap refused by name. On a card (skipped without one):
-the device conversion is bit-identical to the host's, every bf16 and fp8 pattern and the fp32 edges. Injection:
+the device conversion is bit-identical to the host's on every bf16 and fp8 pattern but a NaN (a NaN either
+way) and on the fp32 edges. Injection:
 route `_load_with_pinned_dma` back to `safe_open` -> the no-mapping tests go red; convert on the host before the
 upload -> the device-conversion test goes red.
 """
@@ -172,7 +173,10 @@ def test_the_device_conversion_is_bit_identical_to_the_host_one(tmp_path):
                 continue
             host = safe_dtype_convert(t, want)
             card = safe_dtype_convert(t.cuda(), want).cpu()
-            assert torch.equal(_bytes(card), _bytes(host)), (name, want)
+            # a NaN stays a NaN; its payload bits are the device's own (254 bf16 NaN patterns differ on a V100)
+            nan = t.isnan()
+            assert torch.equal(card.isnan(), nan) and torch.equal(host.isnan(), nan), (name, want)
+            assert torch.equal(_bytes(card[~nan]), _bytes(host[~nan])), (name, want)
     p = tmp_path / "big.safetensors"
     save_file(_floats(), str(p))
     host = read_safetensors(p, hold_as=_to_half, convert=safe_dtype_convert)
