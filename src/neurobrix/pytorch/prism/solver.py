@@ -790,13 +790,9 @@ def _graph_constant_bytes(graph: Optional[Dict], stores_fp64: bool) -> int:
     """
     if not isinstance(graph, dict):
         return 0
-    from neurobrix.core.runtime.stored_constants import carries_constant
+    from neurobrix.core.runtime.stored_constants import held_constants
     total = 0
-    for tdata in (graph.get("tensors") or {}).values():
-        if not isinstance(tdata, dict):
-            continue
-        if tdata.get("is_computable") or not tdata.get("constant") or not carries_constant(tdata):
-            continue
+    for tdata in held_constants(graph.get("tensors") or {}):
         shape = tdata.get("shape") or []
         if not shape or not all(isinstance(d, int) and d > 0 for d in shape):
             continue
