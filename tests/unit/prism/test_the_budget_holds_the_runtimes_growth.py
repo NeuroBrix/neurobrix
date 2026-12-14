@@ -66,8 +66,10 @@ def test_the_whole_rung_is_one_components_only_where_the_growth_is_measured(monk
 def test_a_unified_rung_holds_the_loaders_copies_in_flight(monkeypatch):
     """On a unified device the Triton loader's copies in flight sit in the pool beside the device plan while it loads:
     the rung's part is the rung less them (deepseek-moe-16b-chat on the M4 Pro, 2026-10-28: an expert cache sized to the
-    whole rung put the plan's host side 102 MB over the pool). Read outside a solve, the copies are refused by name."""
+    whole rung put the plan's host side 102 MB over the pool). Read outside a solve, the copies are refused by name.
+    The Triton Prism's rule: a Triton load is never planned by the PyTorch Prism (the branch door)."""
     import pytest
+    from neurobrix.triton.prism.solver import PrismSolver
     from tests.unit.prism._pinned_machine import APPLE_M4_PRO
     _vendor_growth(monkeypatch, 500)
     no_door(monkeypatch)

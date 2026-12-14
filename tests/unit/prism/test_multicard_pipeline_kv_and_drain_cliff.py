@@ -63,7 +63,8 @@ def test_per_card_kv_accounting_and_drain_cliff_respect_heavier_card(branch):
     solver._serve_requested = False
     solver._serve_cold_fallback = False
     solver._input_config = None
-    solver._load_copies_mb = 0.0
+    if branch == "triton":
+        solver._load_copies_mb = 0.0     # the Triton loader's copies in flight: the Triton Prism's alone
 
     mem_cfg = {
         "deferred_drain_cliff_bytes": 2000 * MB,

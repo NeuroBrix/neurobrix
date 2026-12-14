@@ -36,9 +36,9 @@ DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "ho
                                   "conv3d_workspace_measured", "private_reserve_measured", "sequence_graph_driver_measured",
                                   "sequence_graph_driver_fit", "compiled_memory_here"},
             # the compiled loader stages a card's reads through blocks of PyTorch's caching host allocator, priced at
-            # their power-of-two class; the Triton loader holds none. A Triton load is priced by the Triton twin's own
-            # rule (`triton_load_transient_bytes`, its direct reader's ring), not by the copies this one prices
-            "host_footprint.py": {"pinned_class", "triton_load_copies_bytes"},
+            # their power-of-two class; the Triton loader holds none. A Triton load is priced by the Triton twin alone
+            # (`triton_load_transient_bytes`, its direct reader's ring): this one prices the compiled engine only
+            "host_footprint.py": {"pinned_class"},
             # the compiled engine's streaming window: its pieces after the one computing load ahead on torch's transfer
             # stream, so its partition prices the window and records it on the plan; the Triton strategy loads one
             # piece at a time and its solver records its cut itself

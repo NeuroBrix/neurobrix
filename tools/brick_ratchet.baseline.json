@@ -479,8 +479,8 @@
     4
    ],
    "src/neurobrix/pytorch/prism/host_footprint.py::host_footprint": [
-    96,
-    3
+    86,
+    2
    ],
    "src/neurobrix/pytorch/prism/layer_partition.py::LayerPartitioner._chunk_regions": [
     68,
@@ -559,7 +559,7 @@
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._solve_at_rung": [
-    568,
+    566,
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._spatial_component_tiling": [
@@ -1091,7 +1091,7 @@
    "src/neurobrix/core/runtime/graph_executor.py": 1954,
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2440,
    "src/neurobrix/pytorch/prism/autodetect.py": 1765,
-   "src/neurobrix/pytorch/prism/solver.py": 5893,
+   "src/neurobrix/pytorch/prism/solver.py": 5873,
    "src/neurobrix/triton/prism/autodetect.py": 1810,
    "src/neurobrix/triton/prism/solver.py": 6064,
    "src/neurobrix/triton/sequence.py": 2294
