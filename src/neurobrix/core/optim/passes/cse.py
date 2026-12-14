@@ -11,7 +11,7 @@ skipping the duplicate ops and aliasing their output slots.
 WHY THIS IS WORTH LANDING NOW. It was deferred for a measured reason:
 the per-op dispatch tax dominated, so deleting an op removed a
 computation already drowned in its own launch toll. Frozen-plan replay
-plus per-bucket CUDA-graph capture crushed that floor, so a removed op
+plus per-bucket stream capture crushed that floor, so a removed op
 is now removed WORK *and* one fewer node in the captured graph - the
 two levers multiply instead of masking each other.
 

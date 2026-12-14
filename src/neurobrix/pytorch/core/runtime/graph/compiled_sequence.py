@@ -12,7 +12,7 @@ Performance gains vs legacy:
 - CompiledSequence: Pre-compiled closures, zero isinstance() in hot loop
 
 Based on:
-- CUDA Graphs (capture/replay pattern)
+- Device stream capture and replay (SequenceGraph pattern)
 - JAX JIT (graph capture + compilation)
 - TorchDynamo (graph mode)
 """
@@ -248,7 +248,7 @@ class TensorArena:
     This allows efficient clear_intermediates() by only clearing tail slots.
     The slot list (`memory`) and the layout (`num_weights`, `num_inputs`) are read
     directly by the hot path (`decode_steps.join_list`, the run loop, the decode
-    command graph): one list index per read, no method call.
+    sequence graph): one list index per read, no method call.
     """
     __slots__ = ('memory', 'num_weights', 'num_inputs')
 
@@ -392,8 +392,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         '_generic_dispatch',  # every op's compile-time (args, kwargs) resolvers, built at the first run (`dispatch`)
         '_dispatch_seen',     # bindings of the shape symbols run once, kept to tell a repeated one (`dispatch`)
         '_dispatch_plans',    # {binding: resolvers with its symbols as constants} of the repeated bindings
-        '_command_graph',     # the DecodeCommandGraph of the decode steps (command_graph.py), built at the first
-                              # decode step (`_decode_command_graph`)
+        '_sequence_graph',     # the DecodeSequenceGraph of the decode steps (sequence_graph.py), built at the first
+                              # decode step (`_decode_sequence_graph`)
         '_weights_placed',    # the weights dict, its keys and value ids, and the slots the last bind placed:
                               # an unchanged rebind is skipped
     )
@@ -522,7 +522,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         self._sdpa_kv_layout: Dict[str, tuple] = {}
         self._invariant = None          # set at compile (_plan_invariant_state)
         self._inv_skip = None
-        self._init_decode_steps()       # the dispatch per step shape, the decode command graph (decode_steps.py)
+        self._init_decode_steps()       # the dispatch per step shape, the decode sequence graph (decode_steps.py)
 
         # Weight tensor IDs that need pre-transposition (set by _eliminate_weight_transpose_ops)
         self._pretranspose_weights: set = set()
@@ -572,8 +572,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         and patches func references for matching op_types.
         """
         self._op_interceptors.update(interceptors)
-        if self._command_graph is not None:
-            self._command_graph.interceptors_changed()
+        if self._sequence_graph is not None:
+            self._sequence_graph.interceptors_changed()
         if not self._ops:
             return
         patched = 0
@@ -603,8 +603,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         Same pattern as update_op_interceptors but matches by op_uid.
         """
         self._op_uid_interceptors.update(interceptors)
-        if self._command_graph is not None:
-            self._command_graph.interceptors_changed()
+        if self._sequence_graph is not None:
+            self._sequence_graph.interceptors_changed()
         if not self._ops:
             return
         for op in self._ops:
@@ -3267,8 +3267,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                 multi-device-classified because weights on CPU differ
                 from the CUDA executor device).
             decode_step: the run is one decode step of an autoregressive
-                flow: its device command graph replays it where it can
-                (command_graph.DecodeCommandGraph), the eager loop runs it
+                flow: its device sequence graph replays it where it can
+                (sequence_graph.DecodeSequenceGraph), the eager loop runs it
                 otherwise.
         """
         arena = self._arena
@@ -3298,7 +3298,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                 inv = None
             skip = self._inv_skip if inv is not None and inv.begin(arena) else None
             try:
-                if not (decode_step and self._decode_command_graph().step(arena, pre_op_callback, census, inv)):
+                if not (decode_step and self._decode_sequence_graph().step(arena, pre_op_callback, census, inv)):
                     self._run_inner(arena, debug, pre_op_callback, census, skip)
             except BaseException:
                 if inv is not None:
@@ -3475,7 +3475,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
 
     @staticmethod
     def per_op_diagnostic() -> str:
-        """The per-op diagnostic switch on for this run, or '' (a replayed command graph runs no op one at a time)."""
+        """The per-op diagnostic switch on for this run, or '' (a replayed sequence graph runs no op one at a time)."""
         for name, on in (("NBX_NAN_GUARD", _NAN_GUARD), ("NBX_TRACE_NAN", _TRACE_NAN),
                          ("NBX_TRACE_ZEROS", _TRACE_ZEROS)):
             if on:
@@ -3565,8 +3565,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         """Inner loop extracted for inference_mode wrapping. ``census`` is the
         precision-calibration observer (core/dtype/calibration.RangeCensus)
         while a calibration runs, None otherwise. ``start``: the first op this
-        call runs (a decode step's command graph hands the rest of a step back
-        to this loop, `command_graph.DecodeCommandGraph`)."""
+        call runs (a decode step's sequence graph hands the rest of a step back
+        to this loop, `sequence_graph.DecodeSequenceGraph`)."""
         trace_nan = _TRACE_NAN
         # Diagnostic switches read ONCE per run, not once per op: two
         # os.environ lookups per op were 7,800 reads on a warm whisper
@@ -4209,8 +4209,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             self._arena.clear_all() if weights else (self._arena.clear_intermediates(), self._arena.clear_inputs())
         if weights:
             self._weights_placed = None         # it holds what the last bind placed
-            if self._command_graph is not None:
-                self._command_graph.release()   # its graphs read the weights where they were
+            if self._sequence_graph is not None:
+                self._sequence_graph.release()   # its graphs read the weights where they were
 
     @property
     def arena(self) -> TensorArena:

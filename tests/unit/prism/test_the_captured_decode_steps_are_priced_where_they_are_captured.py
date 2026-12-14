@@ -1,20 +1,20 @@
 """The PyTorch Prism prices the device memory the compiled engine's captured decode step holds
-(`ComponentMemory.command_graph_bytes`, pytorch/prism/command_graph_reserve.py), beside the decoder's weights, and only
+(`ComponentMemory.sequence_graph_bytes`, pytorch/prism/sequence_graph_reserve.py), beside the decoder's weights, and only
 where a decode step is captured.
 
-Why: the compiled engine replays the stateful decoder's decode step as command graphs
-(pytorch/core/runtime/graph/command_graph.py). A V100-SXM2-16GB measured, graphs on against off (128 tokens,
+Why: the compiled engine replays the stateful decoder's decode step as sequence graphs
+(pytorch/core/runtime/graph/sequence_graph.py). A V100-SXM2-16GB measured, graphs on against off (128 tokens,
 temperature 0, batch 1, one step key captured): torch's reserved peak +204 MiB for TinyLlama-1.1B and +44 MiB for
 granite-3.1-1b-a400m, the device's used memory +326 and +166 - the 122 MiB beyond torch's pool identical for both, the
 driver's.
 
 What the price is: torch's caching allocator (pytorch/prism/caching_pool_replay.py) replayed on the captured step's
 allocations at one decode token, once for the graphs' private pool and once for the warm-up stream's blocks
-(`command_graph_reserve.step_events`), plus the driver's graph memory where the device measured it: its base and its
-cost per captured node times the step's captured ops (`memory.compiled_command_graph_driver_mb`,
-`memory.compiled_command_graph_driver_kb_per_node`, `hardware_facts.command_graph_driver_measured`), said unpriced
+(`sequence_graph_reserve.step_events`), plus the driver's graph memory where the device measured it: its base and its
+cost per captured node times the step's captured ops (`memory.compiled_sequence_graph_driver_mb`,
+`memory.compiled_sequence_graph_driver_kb_per_node`, `hardware_facts.sequence_graph_driver_measured`), said unpriced
 where either is not measured. Where it counts: in `total_bytes`, in the whole-component figure (`_whole_component_mb`) and in the lifecycle rung's
-resident sum, on a device the engine's own gate captures on (`command_graph_refusal`).
+resident sum, on a device the engine's own gate captures on (`sequence_graph_refusal`).
 
 What this file does if the code is wrong:
 1. `total_bytes` leaves the reserve out, or a saved plan drops it or its sentence - red;
@@ -39,8 +39,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from neurobrix.pytorch.core.runtime.graph import command_graph as cg
-from neurobrix.pytorch.prism import command_graph_reserve as cgr
+from neurobrix.pytorch.core.runtime.graph import sequence_graph as cg
+from neurobrix.pytorch.prism import sequence_graph_reserve as cgr
 from neurobrix.pytorch.prism.caching_pool_replay import CachingPool, expandable_segments, reserved_bytes
 from neurobrix.pytorch.prism.profiler import ActivationProfiler, InputConfig
 from neurobrix.pytorch.prism.runtime_widths import ExecutedWidths
@@ -64,15 +64,15 @@ def _switch_unset(monkeypatch):
 
 def test_the_reserve_is_in_total_bytes_and_a_saved_plan_keeps_it_and_its_sentence(tmp_path):
     m = ComponentMemory("model", weight_bytes=2000 * _MB, activation_bytes=80 * _MB, overhead_bytes=0,
-                        command_graph_bytes=204 * _MB, command_graph_note="captured decode step: ...")
+                        sequence_graph_bytes=204 * _MB, sequence_graph_note="captured decode step: ...")
     assert m.total_bytes == (2000 + 80 + 204) * _MB
     plan = ExecutionPlan(components={}, target_dtype="float16", total_memory_mb=m.total_mb, strategy="single_gpu",
                          component_memory={"model": m})
     path = tmp_path / "plan.json"
     plan.save(path)
     back = ExecutionPlan.load(path).component_memory["model"]
-    assert back.command_graph_bytes == 204 * _MB and back.total_bytes == m.total_bytes
-    assert back.command_graph_note == "captured decode step: ..."
+    assert back.sequence_graph_bytes == 204 * _MB and back.total_bytes == m.total_bytes
+    assert back.sequence_graph_note == "captured decode step: ..."
 
 
 # --- 2. the two rungs read it where the step is captured ---
@@ -87,13 +87,13 @@ def _solver(mode="compiled"):
 
 
 _DECODER = ComponentMemory("model", weight_bytes=2000 * _MB, activation_bytes=80 * _MB, overhead_bytes=0,
-                           command_graph_bytes=330 * _MB)
+                           sequence_graph_bytes=330 * _MB)
 
 
 @pytest.mark.parametrize("device, mode, switch, held", [
     ("cuda:0", "compiled", None, 330.0),
     ("cpu", "compiled", None, 0.0),             # a decoder placed on the host is never captured
-    ("mps:0", "compiled", None, 0.0),           # torch exposes no command-graph backend for Apple silicon
+    ("mps:0", "compiled", None, 0.0),           # torch exposes no sequence-graph backend for Apple silicon
     ("cuda:0", "sequential", None, 0.0),        # the op-by-op engine runs no compiled sequence
     ("cuda:0", "compiled", "1", 0.0),           # the diagnostic switch keeps every step eager
 ])
@@ -126,7 +126,7 @@ def test_the_single_card_rung_holds_every_resident_reserve_with_the_weights(monk
     MB fit a 16 000 MB card; with the decoder's 2 000 MB captured step they need 17 500 and the rung declines, in serve
     and run alike. Where no step is captured, the same placement is kept."""
     dec = ComponentMemory("model", weight_bytes=4000 * _MB, activation_bytes=1500 * _MB, overhead_bytes=0,
-                          command_graph_bytes=2000 * _MB)
+                          sequence_graph_bytes=2000 * _MB)
     sib = ComponentMemory("vision", weight_bytes=10000 * _MB, activation_bytes=1000 * _MB, overhead_bytes=0)
     comps = [("vision", sib), ("model", dec)]
     def card():
@@ -538,7 +538,7 @@ def test_a_view_whose_arguments_do_not_settle_its_layout_is_refused_after_a_stri
 
 def test_each_segment_copies_what_it_reads_from_outside_the_captured_ops_and_keeps_it():
     """After the eager attention, segment 1 reads the attention's output and the graph's input again: each is copied
-    into a buffer of that segment (`DecodeCommandGraph._capture_segment`), none freed; y, segment 0's output, is the
+    into a buffer of that segment (`DecodeSequenceGraph._capture_segment`), none freed; y, segment 0's output, is the
     graph's own and is not copied."""
     graph = _step_graph(attention=True)
     graph["tensors"]["m"] = _t([1, F])
@@ -602,7 +602,7 @@ def test_an_unmeasured_driver_is_not_priced_and_the_plan_says_so(monkeypatch):
     assert (price.pool_bytes, price.warm_up_bytes, price.input_copy_bytes, price.driver_bytes) == (
         42 * _MB, 42 * _MB, 2 * _MB, None)
     assert price.total_bytes == 86 * _MB and price.unmeasured_on == ("nvidia/volta",)
-    assert ("memory.compiled_command_graph_driver_mb and memory.compiled_command_graph_driver_kb_per_node are "
+    assert ("memory.compiled_sequence_graph_driver_mb and memory.compiled_sequence_graph_driver_kb_per_node are "
             "unmeasured on nvidia/volta") in price.note
     assert ("pool 42 MiB, the warm-up stream's blocks 42 MiB and its segments' input copies 2 MiB (expandable "
             "segments)") in price.note
@@ -613,8 +613,8 @@ def test_a_profile_holding_the_base_alone_is_not_priced_and_says_the_key_it_lack
     first --compiled launch measures the probe again, `hardware_facts.measurements_owed`)."""
     price = _priced(monkeypatch, driver_mb=22)
     assert price.driver_bytes is None and price.total_bytes == 86 * _MB
-    assert "memory.compiled_command_graph_driver_kb_per_node is unmeasured on nvidia/volta" in price.note
-    assert "memory.compiled_command_graph_driver_mb " not in price.note
+    assert "memory.compiled_sequence_graph_driver_kb_per_node is unmeasured on nvidia/volta" in price.note
+    assert "memory.compiled_sequence_graph_driver_mb " not in price.note
 
 
 def test_a_measured_driver_is_its_base_and_its_cost_per_captured_node_beside_the_pools(monkeypatch):
@@ -685,17 +685,17 @@ def test_a_fit_holding_a_reserve_short_of_its_driver_share_is_stated_as_no_bound
     """The gates keep the reserve's fit (the share is measured at the first --compiled launch, before its plan); the
     plan carries the card models where it lacks the driver share and states every fit holding it is no bound there."""
     m = ComponentMemory("model", weight_bytes=2000 * _MB, activation_bytes=80 * _MB, overhead_bytes=0,
-                        command_graph_bytes=86 * _MB, command_graph_note="captured decode step: ...",
-                        command_graph_unmeasured_on=("nvidia/ampere",))
-    assert "driver's graph memory on nvidia/ampere, unmeasured there: no bound" in cgr.plan_fields(m)["command_graph_fit"]
+                        sequence_graph_bytes=86 * _MB, sequence_graph_note="captured decode step: ...",
+                        sequence_graph_unmeasured_on=("nvidia/ampere",))
+    assert "driver's graph memory on nvidia/ampere, unmeasured there: no bound" in cgr.plan_fields(m)["sequence_graph_fit"]
     plan = ExecutionPlan(components={}, target_dtype="float16", total_memory_mb=m.total_mb, strategy="single_gpu",
                          component_memory={"model": m})
     plan.save(tmp_path / "plan.json")
-    assert ExecutionPlan.load(tmp_path / "plan.json").component_memory["model"].command_graph_unmeasured_on == (
+    assert ExecutionPlan.load(tmp_path / "plan.json").component_memory["model"].sequence_graph_unmeasured_on == (
         "nvidia/ampere",)
     measured = ComponentMemory("model", weight_bytes=0, activation_bytes=0, overhead_bytes=0,
-                               command_graph_bytes=86 * _MB, command_graph_note="captured decode step: ...")
-    assert "command_graph_fit" not in cgr.plan_fields(measured)
+                               sequence_graph_bytes=86 * _MB, sequence_graph_note="captured decode step: ...")
+    assert "sequence_graph_fit" not in cgr.plan_fields(measured)
 
 
 def test_a_dimension_that_does_not_evaluate_at_the_request_is_refused_not_read_at_its_build_value():
@@ -738,7 +738,7 @@ def test_no_reserve_where_no_step_is_captured(monkeypatch, case):
 
 
 def test_the_gate_is_the_engines():
-    assert cg.command_graph_refusal("cuda") == "" and cg.command_graph_refusal("cpu") != ""
+    assert cg.sequence_graph_refusal("cuda") == "" and cg.sequence_graph_refusal("cpu") != ""
 
 
 # --- 6. on the installed decoders: the card's reserved rise ---
@@ -765,20 +765,20 @@ def test_compute_memory_prices_the_cards_reserved_rise_for_the_decoder_alone(mon
         return s._compute_memory(container, comps, request, "float16", profile=load_profile("v100-16g"))
 
     on = priced()
-    decoder = next(n for n, m in on.items() if m.command_graph_bytes)
-    assert all(m.command_graph_bytes == 0 for n, m in on.items() if n != decoder)
-    assert on[decoder].command_graph_bytes == reserved_mb * _MB
-    assert "are unmeasured on nvidia/volta" in on[decoder].command_graph_note
-    assert priced("sequential")[decoder].command_graph_bytes == 0
+    decoder = next(n for n, m in on.items() if m.sequence_graph_bytes)
+    assert all(m.sequence_graph_bytes == 0 for n, m in on.items() if n != decoder)
+    assert on[decoder].sequence_graph_bytes == reserved_mb * _MB
+    assert "are unmeasured on nvidia/volta" in on[decoder].sequence_graph_note
+    assert priced("sequential")[decoder].sequence_graph_bytes == 0
     monkeypatch.setenv(cg.DISABLE_SWITCH, "1")
     off = priced()
-    assert off[decoder].command_graph_bytes == 0
-    assert on[decoder].total_bytes - off[decoder].total_bytes == on[decoder].command_graph_bytes
+    assert off[decoder].sequence_graph_bytes == 0
+    assert on[decoder].total_bytes - off[decoder].total_bytes == on[decoder].sequence_graph_bytes
     from neurobrix.pytorch.prism import attention_scratch
     measured = attention_scratch.vendor_memory
     monkeypatch.setattr(attention_scratch, "vendor_memory", lambda device: {
         **measured(device), cgr.DRIVER_BASE_KEY: 22, cgr.DRIVER_NODE_KEY: 64})
     monkeypatch.delenv(cg.DISABLE_SWITCH)
     driven = priced()[decoder]
-    assert driven.command_graph_bytes == reserved_mb * _MB + 22 * _MB + nodes * 64 * _KB
-    assert f"(22 MiB + 64 KiB x {nodes} captured nodes), measured on nvidia/volta" in driven.command_graph_note
+    assert driven.sequence_graph_bytes == reserved_mb * _MB + 22 * _MB + nodes * 64 * _KB
+    assert f"(22 MiB + 64 KiB x {nodes} captured nodes), measured on nvidia/volta" in driven.sequence_graph_note
