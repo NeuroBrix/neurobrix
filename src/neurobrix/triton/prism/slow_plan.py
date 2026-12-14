@@ -67,6 +67,47 @@ def strategy_label(strategy: str) -> str:
     return key.replace("_", " ").capitalize()
 
 
+def _streamed_weights(plan: Any) -> Optional[str]:
+    """Where a layer-streaming plan's weights come from, read from the plan itself: a piece held loaded between runs
+    (`layer_stream_resident`) is on the accelerator, one held in host memory (`layer_stream_host_held`) comes from the
+    system RAM, any other from disk. None when the plan records no pieces (the strategy's fixed label stands)."""
+    pieces = getattr(plan, "layer_stream_plan", None) or {}
+    if not isinstance(pieces, dict) or not pieces:
+        return None
+    resident = getattr(plan, "layer_stream_resident", None) or {}
+    host_held = getattr(plan, "layer_stream_host_held", None) or {}
+    from_disk = from_host = False
+    for component, segments in pieces.items():
+        streamed = set(range(len(segments or ()))) - set(resident.get(component) or ())
+        on_host = set((host_held.get(component) or {}).get("pieces") or ())
+        from_disk = from_disk or bool(streamed - on_host)
+        from_host = from_host or bool(streamed & on_host)
+    if from_disk:
+        return "weights streamed from disk"
+    if from_host:
+        return "weights streamed from system RAM"
+    return "weights held on the accelerator"
+
+
+def _sliced_stretches(plan: Any) -> int:
+    """How many stretches of the plan run in slices of a token axis (`layer_stream_chunks`); 0 for any other plan."""
+    chunks = getattr(plan, "layer_stream_chunks", None) or {}
+    return sum(len(v or ()) for v in chunks.values()) if isinstance(chunks, dict) else 0
+
+
+def plan_strategy_label(plan: Any, strategy: str) -> str:
+    """The label of the strategy `plan` runs, as the plan places it: a layer-streaming plan says where its weights
+    come from and how many stretches run in slices of a token axis, read from the plan (never the fixed "weights
+    streamed from disk" of a plan that holds them, nor silence on the slices); any other strategy its fixed label."""
+    if strategy != "layer_streaming":
+        return strategy_label(strategy)
+    parts = [w for w in (_streamed_weights(plan),) if w]
+    sliced = _sliced_stretches(plan)
+    if sliced:
+        parts.append(f"{sliced} stretch{'es' if sliced != 1 else ''} in slices of a token axis")
+    return f"Layer streaming ({', '.join(parts)})" if parts else strategy_label(strategy)
+
+
 def format_duration(seconds: float) -> str:
     """Format a non-negative duration in seconds as a concise human-readable string."""
     total = max(0.0, float(seconds))
@@ -158,22 +199,25 @@ def assess_slow_plan(
     *,
     tokens: Optional[int] = None,
     steps: Optional[int] = None,
+    request_priced: bool = False,
 ) -> SlowPlanAssessment:
     """Assess whether `plan` requires explicit slow-plan consent and compute honest timing. The consent keys on the
-    strategy alone: a plan on the cards never asks, however long its estimate. The estimate is kept only with the
-    rate of the request's work count (`tokens`, `steps`): without one Prism's figure is not a request's cost, and a
-    null rate never reads as hours."""
+    strategy alone: a plan on the cards never asks, however long its estimate. The estimate is kept with the rate of
+    the request's work count (`tokens`, `steps`), or without a rate where the caller planned for this very request
+    (`request_priced`: a one-shot run, the plan command - an upscale has no tokens nor steps, and its plan's figure is
+    its cost); otherwise (a daemon's plan, priced at its session's reach) Prism's figure is not a request's cost, and
+    a null rate never reads as hours."""
     strat = str(getattr(plan, "strategy", "") or "")
     effective = strat if strat in SLOW_STRATEGIES else (_slow_component_strategy(plan) or strat)
     priced = _plan_estimated_seconds(plan)
     rate = estimate_rate_from_duration(priced, tokens=tokens, steps=steps)
-    estimate_s = priced if rate is not None else None
+    estimate_s = priced if (rate is not None or request_priced) else None
     display = format_estimate_display(estimate_s, rate)
     requires = (effective in OFFLOAD_STRATEGIES) or (effective in CPU_STRATEGIES and _has_accelerator(hw_profile))
     return SlowPlanAssessment(
         requires_slow_consent=bool(requires),
         strategy=effective,
-        strategy_label=strategy_label(effective),
+        strategy_label=plan_strategy_label(plan, effective),
         estimate_s=estimate_s,
         estimate_rate=rate,
         estimate_display=display,
@@ -186,9 +230,10 @@ def stamp_plan(
     *,
     tokens: Optional[int] = None,
     steps: Optional[int] = None,
+    request_priced: bool = False,
 ) -> SlowPlanAssessment:
-    """Assess `plan` and stamp slow-plan metadata fields onto it."""
-    assessment = assess_slow_plan(plan, hw_profile, tokens=tokens, steps=steps)
+    """Assess `plan` and stamp slow-plan metadata fields onto it (`request_priced`: `assess_slow_plan`)."""
+    assessment = assess_slow_plan(plan, hw_profile, tokens=tokens, steps=steps, request_priced=request_priced)
     plan.requires_slow_consent = assessment.requires_slow_consent
     plan.strategy_label = assessment.strategy_label
     plan.estimate_s = assessment.estimate_s

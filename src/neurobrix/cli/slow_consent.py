@@ -96,7 +96,8 @@ def gate_run_plan(
 ) -> Any:
     """Stamp slow-plan metadata onto `execution_plan` and enforce CLI consent."""
     stamp_plan = _branch_door.names("prism", "slow_plan", "stamp_plan")[0]
-    assessment = stamp_plan(execution_plan, hw_profile, tokens=tokens, steps=steps)
+    # a run's plan is solved for this very request: its figure is the request's cost, with or without a work count
+    assessment = stamp_plan(execution_plan, hw_profile, tokens=tokens, steps=steps, request_priced=True)
     enforce_cli_slow_consent(
         getattr(args, "model", None) or "model",
         assessment,
