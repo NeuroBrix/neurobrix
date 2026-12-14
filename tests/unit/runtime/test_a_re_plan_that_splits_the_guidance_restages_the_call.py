@@ -37,7 +37,7 @@ def _executor(split_after_replan: set):
             raise _OOM("out of memory")
         return f"{comp} {phase}"
 
-    def replan(comp, failure):
+    def replan(comp, failure, demand_mb=None):
         ex._replanned.add(comp)
         ex.plan = types.SimpleNamespace(cfg_split_components=frozenset(split_after_replan))
     ex._execute_component_call, ex._replan_after_oom = call, replan
