@@ -49,6 +49,8 @@ class PagedKVCache:
         self.host_spill = None
         self.spilled = 0
         self.holder = None      # the serving session whose positions the cache holds (core/state/kv_session), or None
+        # each sequence's page ids on each device, as last uploaded (`_device_pages`): {(sequence, device): (ids, tensor)}
+        self._pages_on_device: Dict[Tuple[int, torch.device], Tuple[tuple, torch.Tensor]] = {}
 
     # -- capacity --------------------------------------------------------------------------------------------------
     def _pages_for(self, positions: int) -> int:
@@ -80,6 +82,16 @@ class PagedKVCache:
             self.lens.clear()
             self.batch = batch
             self._paginate(batch)
+
+    def _device_pages(self, b: int, table, device) -> torch.Tensor:
+        """Sequence `b`'s page ids on `device`, uploaded again only when its page list changed: a decode step reads them
+        at every layer, and an upload per layer per token held the host until the device caught up."""
+        ids = tuple(table.pages)
+        held = self._pages_on_device.get((b, device))
+        if held is None or held[0] != ids:
+            held = (ids, torch.tensor(ids, device=device, dtype=torch.long))
+            self._pages_on_device[(b, device)] = held
+        return held[1]
 
     def _storage_dtype_and_dim(self, dim: int):
         if self.kv_quant == "none":
@@ -223,7 +235,7 @@ class PagedKVCache:
         ks, vs = [], []
         out_dtype = get_torch_dtype(self.config.dtype)
         for b, table in enumerate(self.tables):
-            pages = torch.tensor(table.pages, device=k.device, dtype=torch.long)
+            pages = self._device_pages(b, table, k.device)
             p_idx, s_idx = pages[positions // tpp], positions % tpp
             if self.kv_quant == "none":
                 kp[p_idx, :, s_idx] = k[b].transpose(0, 1).to(kp.dtype)
@@ -262,8 +274,8 @@ class PagedKVCache:
         n = self._pages_for(end)
         out_dtype = get_torch_dtype(self.config.dtype)
         ks, vs = [], []
-        for table in self.tables:
-            pages = torch.tensor(table.pages[:n], device=kp.device, dtype=torch.long)
+        for b, table in enumerate(self.tables):
+            pages = self._device_pages(b, table, kp.device)[:n]
             k_out, v_out = self._gather_dequant(layer_idx, pages, end, out_dtype)
             ks.append(k_out)
             vs.append(v_out)
@@ -303,8 +315,8 @@ class PagedKVCache:
         n = positions // tpp
         out_dtype = get_torch_dtype(self.config.dtype)
         ks, vs = [], []
-        for table in self.tables:
-            pages = torch.tensor(table.pages[:n], device=kp.device, dtype=torch.long)
+        for b, table in enumerate(self.tables):
+            pages = self._device_pages(b, table, kp.device)[:n]
             k_out, v_out = self._gather_dequant(layer_idx, pages, positions, out_dtype)
             ks.append(k_out)
             vs.append(v_out)
@@ -395,6 +407,7 @@ class PagedKVCache:
     def clear(self) -> None:
         for t in self.tables:
             t.free()
+        self._pages_on_device.clear()
         self.lens.clear()
         self._seq_len = 0
         self.spilled = 0

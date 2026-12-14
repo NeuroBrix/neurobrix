@@ -418,7 +418,11 @@ class GraphLMSession:
         else:
             run_inputs = {"input_ids": input_ids}
         self._add_visual_stubs(run_inputs)
-        self.executor.run(run_inputs)
+        self.executor.decode_step = True        # one token's step: the sequence may replay it as a command graph
+        try:
+            self.executor.run(run_inputs)
+        finally:
+            self.executor.decode_step = False
 
     def _run_unstateful_decode_step(self, input_ids: torch.Tensor, inputs_embeds: Optional[torch.Tensor], device) -> int:
         """Execute one O(n) fallback decode step over the accumulated context."""
@@ -913,12 +917,16 @@ class AutoregressiveHandler(FlowHandler):
 
     def decode_steps(self, session, strategy, generator, hidden: torch.Tensor, batch_size: int):
         """The token-by-token decode of a prefilled request, as a generator that yields after each token's step (the
-        step index) and ends when the generator is done (core/runtime/steps.drain runs it whole)."""
+        step index) and ends when the generator is done (core/runtime/steps.drain runs it whole). Where the request
+        allows it (decode_run_ahead), the step of the next token is queued before the token is read back, and the
+        step that ran past the last token is rewound."""
+        from neurobrix.pytorch.core.flow.decode_run_ahead import readback_for
         # ── DECODE LOOP ────────────────────────────────
         _debug_decode = os.environ.get("NBX_DEBUG_DECODE", "0") == "1"
+        _dump_path = os.environ.get("NBX_DUMP_LOGITS")
+        readback = None
         for step_idx in generator:
             logits = strategy.get_logits(hidden[:, -1:, :], step_idx)
-            _dump_path = os.environ.get("NBX_DUMP_LOGITS")
             if _dump_path and step_idx == 0:
                 import json as _json_dl
                 flat = logits.detach().float().reshape(-1).cpu().tolist()
@@ -937,7 +945,20 @@ class AutoregressiveHandler(FlowHandler):
                 log.debug(f"[NBX_DUMP_LOGITS] compiled dumped top10 to {_dump_path}")
             # `flow.first_token` is stamped inside the step, at the per-token
             # emit site every decoding flow shares (decode_progress.emit).
-            next_token, is_done = generator.step(logits, step_idx)
+            next_token = generator.sample(logits, step_idx)
+            if step_idx == 0:
+                readback = readback_for(session, batch_size, next_token, _debug_decode)
+            if readback is not None and step_idx + 1 < generator.max_tokens:
+                # run ahead: the token's readback is queued, then the next step, and only then is the token read
+                readback.start(next_token)
+                mark = session.kv_wrapper.cache.get_seq_len()
+                hidden = self._decode_next(session, strategy, next_token, step_idx, batch_size)
+                if generator.commit(next_token, step_idx, readback.token()):
+                    session.kv_wrapper.cache.truncate(mark)       # the step past the last token is dropped
+                    break
+                yield step_idx
+                continue
+            is_done = generator.commit(next_token, step_idx)
             if _debug_decode and step_idx < 15:
                 h_last = hidden[0, -1, :].float()
                 l_last = logits[0, -1, :].float() if logits.dim() == 3 else logits[0, :].float()
@@ -948,10 +969,15 @@ class AutoregressiveHandler(FlowHandler):
                           f"cache_seq={cache_info.get('seq_len', '?')} pos_off={cache_info.get('position_offset', '?')}")
             if is_done:
                 break
-            token_embed = strategy.embed_token(next_token, step_idx)
-            decode_ids, decode_embeds = strategy.prepare_decode_input(next_token, token_embed, batch_size)
-            hidden = session.decode_step(decode_ids, inputs_embeds=decode_embeds)
+            hidden = self._decode_next(session, strategy, next_token, step_idx, batch_size)
             yield step_idx
+
+    @staticmethod
+    def _decode_next(session, strategy, next_token: torch.Tensor, step_idx: int, batch_size: int) -> torch.Tensor:
+        """The decode step that feeds `next_token` back, its id never leaving the device."""
+        token_embed = strategy.embed_token(next_token, step_idx)
+        decode_ids, decode_embeds = strategy.prepare_decode_input(next_token, token_embed, batch_size)
+        return session.decode_step(decode_ids, inputs_embeds=decode_embeds)
 
     def _finalize_execute(self, gen_info: Dict, session, strategy, generator, input_ids: torch.Tensor,
                           prompt_ids: List[int], kv_session, start: int) -> Dict[str, Any]:
