@@ -9,7 +9,14 @@ Injections, each RED:
   * the en-gb voice read with the en-us lexicon                     -> test_the_text_is_read_with_the_lexicon_of_the_voice_s_language;
   * a voice of a language without a lexicon read with another one   -> test_a_voice_whose_language_has_no_lexicon_is_refused;
   * the index's default ignored                                     -> test_the_index_default_is_the_voice_when_none_is_asked;
-  * a malformed index accepted                                      -> test_a_malformed_index_is_refused_by_name.
+  * a malformed index accepted                                      -> test_a_malformed_index_is_refused_by_name;
+  * an empty voices folder listed as an empty list                  -> test_a_voices_folder_with_neither_an_...;
+  * a declared default the index lacks advertised                   -> test_a_declared_default_voice_the_index_does_...;
+  * a non-English voice read because it has a lexicon               -> test_a_voice_of_another_language_is_refused_...;
+  * an accented word split into fragments, or letters dropped       -> test_a_word_with_accented_letters_is_...;
+  * a lexicon or voices file outside the container (.., /, link)    -> test_an_index_naming_a_path_outside_the_...;
+  * a voice layout no loader binds read                             -> test_a_voice_in_a_layout_no_loader_binds_...;
+  * a voices file the container lacks listed                        -> test_an_index_naming_a_voices_file_the_...
 """
 from __future__ import annotations
 
@@ -261,3 +268,100 @@ def test_inspect_json_carries_the_voices(tmp_path, monkeypatch):
     monkeypatch.setattr(json_out, "emit", lambda kind, payload: emitted.update(payload))
     info._emit_inspect_json(_Container, tmp_path)
     assert emitted["voices"]["default"] == "bf_b" and len(emitted["voices"]["voices"]) == len(VOICES)
+
+
+def test_a_voices_folder_with_neither_an_index_nor_a_voice_file_lists_no_voices(tmp_path):
+    """An empty voices folder is a model that ships no voices: the listing is None and the route answers no_voices,
+    never an empty list; a folder of voice files still lists them."""
+    from neurobrix.serving.openai_api import errors, routes
+    (tmp_path / "modules" / "voices").mkdir(parents=True)
+    assert audio_utils.voice_listing(tmp_path, {}) is None
+    package = SimpleNamespace(cache_path=tmp_path, defaults={})
+    door = SimpleNamespace(daemon=SimpleNamespace(served_package=lambda: package, served_name=lambda: "voiced"))
+    with pytest.raises(errors.ApiError, match="voiced ships no voices"):
+        routes.audio_voices(door)
+    (tmp_path / "modules" / "voices" / "x_one.pt").write_bytes(b"")
+    assert audio_utils.voice_listing(tmp_path, {}) == {"default": None, "voices": [{"id": "x_one"}]}
+
+
+def test_a_declared_default_voice_the_index_does_not_list_is_refused_never_advertised(tmp_path):
+    _container(tmp_path)
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: runtime/defaults.json declares voice 'zz_gone' as the "
+                                           "default, and the voice index lists no such voice"):
+        audio_utils.voice_listing(tmp_path, {"voice": "zz_gone"})
+    assert audio_utils.voice_listing(tmp_path, {"voice": "bf_b"})["default"] == "bf_b"     # a listed one still wins
+
+
+def test_a_voice_of_another_language_is_refused_even_with_a_lexicon_while_the_front_end_reads_english(tmp_path):
+    """A lexicon alone does not make the English normaliser and spelling fallbacks read French; both English accents
+    are read as before."""
+    entries = [{"id": v, "key": v, "shape": [ROWS, 1, WIDTH], "dtype": "float32", "espeak": esp,
+                "lexicon": "modules/g2p/en_lexicon.txt.gz"} for v, esp in (("af_a", "en-us"), ("ff_c", "fr-fr"))]
+    entries.append({**entries[0], "id": "bf_b", "key": "bf_b", "espeak": "en-gb",
+                    "lexicon": "modules/g2p/en-gb_lexicon.txt.gz"})
+    _container(tmp_path, entries=entries)
+    g2p._RUNNER_CACHE.clear()
+    vocab = {ch: i + 1 for i, ch in enumerate(sorted(set("tomeɪɾoʊtəmɑːtəʊ")))}
+    with pytest.raises(RuntimeError, match="voice 'ff_c' speaks fr-fr, and this engine's text front end"):
+        g2p.phoneme_ids("tomato", str(tmp_path), vocab, "a", "ff_c")
+    assert g2p.phoneme_ids("tomato", str(tmp_path), vocab, "a", "af_a")[0] == "tomeɪɾoʊ"
+    assert g2p.phoneme_ids("tomato", str(tmp_path), vocab, "a", "bf_b")[0] == "təmɑːtəʊ"
+
+
+def test_a_word_with_accented_letters_is_looked_up_whole_never_in_fragments():
+    runner = g2p.G2P({"été": "ete", "fox": "fˈɑːks"})
+    assert runner.convert("été, fox.") == "ete, fˈɑːks."
+    with pytest.raises(ValueError, match=r"the word 'café' is not in the pronunciation lexicon .* cannot read its "
+                                         r"letters 'é'"):
+        runner.convert("café")
+    assert runner.convert("Don't fox-trot it's") == "dɑːnt fˈɑːkstɹɑːt ɪts"                   # English as before
+
+
+def _outside_by_link(root):
+    (root.parent / "elsewhere.txt.gz").write_bytes(b"")
+    (root / "modules" / "g2p" / "linked.txt.gz").symlink_to(root.parent / "elsewhere.txt.gz")
+    return {"lexicon": "modules/g2p/linked.txt.gz"}
+
+
+@pytest.mark.parametrize("named", [
+    {"lexicon": "../elsewhere.txt.gz"},
+    {"lexicon": "/etc/hosts"},
+    "link",
+    {"file": "../../../elsewhere.safetensors"},
+    {"file": "/etc/hosts"},
+])
+def test_an_index_naming_a_path_outside_the_container_is_refused(tmp_path, named):
+    root = tmp_path / "container"
+    _container(root)
+    if named == "link":
+        named = _outside_by_link(root)
+    data = json.loads((root / voice_index.INDEX_FILE).read_text())
+    if "file" in named:
+        data["file"] = named["file"]
+    else:
+        data["entries"][0]["lexicon"] = named["lexicon"]
+    (root / voice_index.INDEX_FILE).write_text(json.dumps(data))
+    with pytest.raises(RuntimeError, match="which resolves outside the container"):
+        voice_index.index_of(root)
+
+
+@pytest.mark.parametrize("shape", [[ROWS, 1, 1, WIDTH], [ROWS, 2, WIDTH // 2], []])
+def test_a_voice_in_a_layout_no_loader_binds_is_refused_before_its_bytes_are_read(tmp_path, shape):
+    entries = [{"id": "af_a", "key": "af_a", "shape": shape, "dtype": "float32", "espeak": "en-us", "lexicon": None}]
+    index = voice_index.index_of(_container(tmp_path, entries=entries))
+    read = []
+    with pytest.raises(RuntimeError, match=r"says voice 'af_a' is \[.*\], a layout no loader binds"):
+        index.stored("af_a", lambda path, keys: read.append(keys))
+    assert read == []
+
+
+def test_an_index_naming_a_voices_file_the_container_lacks_is_refused_before_any_listing(tmp_path):
+    from neurobrix.serving.openai_api import routes
+    _container(tmp_path, index_extra={"file": "absent.safetensors"})
+    package = SimpleNamespace(cache_path=tmp_path, defaults={})
+    door = SimpleNamespace(daemon=SimpleNamespace(served_package=lambda: package, served_name=lambda: "voiced"))
+    for listing in (lambda: voice_index.index_of(tmp_path), lambda: audio_utils.voice_listing(tmp_path, {}),
+                    lambda: routes.audio_voices(door)):
+        with pytest.raises(RuntimeError, match="names the voices file 'absent.safetensors', which the container does "
+                                               "not hold"):
+            listing()

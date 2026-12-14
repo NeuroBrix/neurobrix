@@ -163,15 +163,23 @@ def voice_listing(nbx_path, defaults) -> Optional[Dict[str, Any]]:
     """The voices a container offers, as a client is shown them (`neurobrix inspect --json`, `GET /v1/audio/voices`):
     `{"default": <voice or None>, "voices": [{"id", "language", "espeak", "gender"}, ...]}` - each read from its voice
     index (`core/module/audio/voice_index`), only the ids for the older one-file-per-voice layout; the default is the
-    container's `runtime/defaults.json` voice, else its index's. None for a container that ships no voices."""
+    container's `runtime/defaults.json` voice, else its index's. None for a container that ships no voices (no voices
+    folder, or one holding neither an index nor a voice file). A `runtime/defaults.json` voice the index does not list
+    is refused by name: it is never advertised, nor replaced by the index's default."""
     from neurobrix.core.module.audio.voice_index import index_of
     if not (Path(nbx_path) / "modules" / "voices").is_dir():
         return None
     kind, declared = declared_voice(defaults or {})
     index = index_of(nbx_path)
     if index is None:
-        return {"default": declared if kind == "name" else None,
-                "voices": [{"id": v} for v in shipped_voices(nbx_path)[1]]}
+        voices = shipped_voices(nbx_path)[1]
+        if not voices:
+            return None
+        return {"default": declared if kind == "name" else None, "voices": [{"id": v} for v in voices]}
+    if kind == "name" and declared not in index.entries:
+        raise RuntimeError(f"ZERO FALLBACK: runtime/defaults.json declares voice {declared!r} as the default, and the "
+                           f"voice index lists no such voice ({', '.join(index.names)}): the container is malformed "
+                           f"(rebuild it)")
     return {"default": declared if kind == "name" else index.default,
             "voices": [{"id": e.id, "language": e.language, "espeak": e.espeak, "gender": e.gender}
                        for e in (index.entries[n] for n in index.names)]}

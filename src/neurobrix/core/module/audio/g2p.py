@@ -82,11 +82,13 @@ _LTS_SINGLE = {
 
 # token split: a run of letters/apostrophes/hyphens is a "word"; everything else
 # (punctuation, whitespace) is captured so we can reproduce espeak's join. The
-# apostrophe set covers ASCII ' and the unicode right single quote U+2019.
+# apostrophe set covers ASCII ' and the unicode right single quote U+2019. A letter
+# is any Unicode letter (`[^\W\d_]`), so a word written with accents ("été") is one
+# word looked up whole, never split into fragments around its accented letters; on
+# ASCII text the split is the one the a-z classes gave.
 _APOS = "'’"
-_WORD_RE = re.compile(r"[a-z%s][a-z%s\-]*" % (_APOS, _APOS), re.IGNORECASE)
-_TOKEN_RE = re.compile(r"([a-z%s][a-z%s\-]*)|(\s+)|([^\sa-z%s])"
-                       % (_APOS, _APOS, _APOS), re.IGNORECASE)
+_LETTER = r"[^\W\d_]"
+_TOKEN_RE = re.compile(r"((?:%s|[%s])(?:%s|[%s\-])*)|(\s+)|(\S)" % (_LETTER, _APOS, _LETTER, _APOS))
 
 
 def _normalize_word(w: str) -> str:
@@ -216,6 +218,12 @@ class G2P:
         infl = self._inflect(key)
         if infl is not None:
             return infl
+        unread = sorted({ch for ch in key if ch not in _LTS_SINGLE and ch not in "'-"})
+        if unread:
+            raise ValueError(f"the word {word!r} is not in the pronunciation lexicon and the letter-to-sound rules "
+                             f"cannot read its letters {' '.join(repr(c) for c in unread)}: no sound is invented "
+                             f"for them (write the word with letters the rules read, or use a voice whose lexicon "
+                             f"holds it)")
         return self._lts(key)
 
     def convert(self, text: str) -> str:
@@ -355,6 +363,22 @@ def g2p_phonemes(prompt: str, nbx_path_str: str,
 
 _ESPEAK_LANG = {"a": "en-us", "b": "en-gb"}
 
+#: the espeak language families the text front end reads: `text_normalize` writes numbers, symbols and units out in
+#: English words, and the letter-to-sound and inflection fallbacks above follow English spelling. A lexicon of another
+#: language does not teach them that language, so a voice of one is refused until rules for it exist.
+_FRONT_END_LANGUAGES = ("en",)
+
+
+def refusal_for_front_end(voice: str, espeak: str) -> Optional[str]:
+    """The sentence to refuse with when the text front end cannot read the language `voice` speaks (its espeak code),
+    or None when it can (American and British English share the English normaliser and fallbacks)."""
+    if (espeak or "").split("-")[0].lower() in _FRONT_END_LANGUAGES:
+        return None
+    return (f"ZERO FALLBACK: voice '{voice}' speaks {espeak}, and this engine's text front end writes numbers and "
+            f"symbols out in English words and reads unknown words by English spelling rules: its lexicon alone would "
+            f"read {espeak} text with English rules (speech that says other words). Ask for an English voice; "
+            f"{espeak} needs language rules this version does not have.")
+
 
 def request_voice(resolved: Dict, defaults: Dict) -> Optional[str]:
     """The voice a request asks for, read in the order the voicepack loader reads it: the
@@ -389,6 +413,9 @@ def phoneme_ids(prompt: str, nbx_path_str: str, phoneme_vocab: Dict,
             raise RuntimeError(f"ZERO FALLBACK: this model ships {len(index.names)} voices and declares none as its "
                                f"default. Choose one with --speaker: {', '.join(index.names)}.")
         lexicon = index.lexicon_of(voice)
+        refusal = refusal_for_front_end(voice, index.entry(voice).espeak)
+        if refusal:
+            raise RuntimeError(refusal)
     else:
         refusal = refusal_for_language(voice, phoneme_lang)
         if refusal:

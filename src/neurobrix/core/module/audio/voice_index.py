@@ -29,6 +29,10 @@ INDEX_FILE = Path("modules") / "voices" / "index.json"
 
 _FORMAT, _MODULE = "nbx-module-tensors", "voices"
 _ENTRY_KEYS = ("id", "key", "shape", "dtype", "espeak", "lexicon")
+#: the voice layouts both branches' loaders bind (pytorch/core/audio_frontend._bind_styles,
+#: triton/audio_frontend._load_voicepack_np): one style row [W], one row per phoneme count [N, W], or one [1, W]
+#: row per phoneme count [N, 1, W]
+_RANKS = (1, 2, 3)
 
 
 @dataclass(frozen=True)
@@ -73,13 +77,16 @@ class VoiceIndex:
             raise RuntimeError(f"ZERO FALLBACK: voice '{voice}' speaks {e.language or e.espeak} ({e.espeak}) and this "
                                f"container holds no pronunciation lexicon for that language (its voice index names "
                                f"none). Ask for a voice whose language it holds one for.")
-        return self.root / e.lexicon
+        return _inside(self.root, e.lexicon, f"names the lexicon of voice {voice!r} as")
 
     def stored(self, voice: str, read) -> Tuple[memoryview, str, Tuple[int, ...]]:
         """`voice`'s stored bytes, dtype and shape, read by the branch's one-read safetensors reader `read(path, keys)`
         (the voice's own bytes only); a stored shape or dtype other than the entry's is refused by name (the index and
         the file disagree on which tensor is the voice, or on how its bytes read)."""
         e = self.entry(voice)
+        if len(e.shape) not in _RANKS or (len(e.shape) == 3 and e.shape[1] != 1):
+            raise _refuse(self.root / INDEX_FILE, f"says voice {voice!r} is {list(e.shape)}, a layout no loader binds "
+                                                  f"(a style row [W], [N, W] or [N, 1, W])")
         c = read(self.file, [e.key])[e.key]
         if tuple(c.shape) != e.shape or str(c.dtype) != e.dtype:
             raise _refuse(self.root / INDEX_FILE, f"says voice {voice!r} is {e.dtype} {list(e.shape)} and "
@@ -91,10 +98,20 @@ def _refuse(path: Path, what: str) -> RuntimeError:
     return RuntimeError(f"ZERO FALLBACK: the voice index {path} {what}: the container is malformed (rebuild it)")
 
 
+def _inside(root: Path, named: str, what: str) -> Path:
+    """`named` (a path the index declares, relative to the container), refused by name when it resolves outside the
+    container: an absolute path, a `..` or a symbolic link leading elsewhere is never read."""
+    path = root / named
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise _refuse(root / INDEX_FILE, f"{what} {named!r}, which resolves outside the container ({path.resolve()})")
+    return path
+
+
 def index_of(nbx_path) -> Optional[VoiceIndex]:
     """The voice index of the container at `nbx_path`, or None when it ships none (the one-file-per-voice layout). An
     index of another format or module, an entry missing a field, a voice listed twice, or a default that is not one of
-    its voices, is refused by name."""
+    its voices, a file or lexicon outside the container, or a voices file the container does not hold, is refused by
+    name."""
     root = Path(nbx_path)
     path = root / INDEX_FILE
     if not path.is_file():
@@ -119,4 +136,10 @@ def index_of(nbx_path) -> Optional[VoiceIndex]:
     default = data.get("default") or None
     if default is not None and default not in entries:
         raise _refuse(path, f"declares default {default!r}, which it does not list")
-    return VoiceIndex(root=root, file=path.parent / data["file"], default=default, entries=entries)
+    for e in entries.values():
+        if e.lexicon:
+            _inside(root, e.lexicon, f"names the lexicon of voice {e.id!r} as")
+    file = _inside(root, str(INDEX_FILE.parent / data["file"]), "names the voices file")
+    if not file.is_file():
+        raise _refuse(path, f"names the voices file {data['file']!r}, which the container does not hold ({file})")
+    return VoiceIndex(root=root, file=file, default=default, entries=entries)
