@@ -264,7 +264,10 @@ def decode_reserve(profiler, input_config, is_decode: bool, profile, mode: str, 
     where = max(prices, key=lambda w: prices[w].total_bytes)
     if len(prices) == 1:
         return prices[where]
-    each = ", ".join(f"{w} {p.total_bytes / _MIB:.0f} MiB" for w, p in prices.items())
+    # a card model whose driver share is unmeasured is named so: its price lacks that share, and the largest is then
+    # no bound over it
+    each = ", ".join(f"{w} {p.total_bytes / _MIB:.0f} MiB{' (driver unmeasured)' if p.driver_bytes is None else ''}"
+                     for w, p in prices.items())
     return replace(prices[where], note=f"{prices[where].note}; the largest of its card models' prices ({each})")
 
 

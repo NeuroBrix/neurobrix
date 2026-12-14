@@ -371,6 +371,23 @@ def test_the_step_is_priced_on_each_card_model_and_the_largest_price_kept(monkey
     assert "the largest of its card models' prices (nvidia/volta 108 MiB, nvidia/ampere 126 MiB)" in price.note
 
 
+def test_a_card_model_whose_driver_share_is_unmeasured_is_named_beside_the_largest_price(monkeypatch):
+    """The volta measured, the ampere not: the volta's price is the largest, and the note names the ampere's price as
+    lacking its driver share, so the largest is not read as a bound over it."""
+    from neurobrix.pytorch.prism import attention_scratch
+    driver = {"volta": {cgr.DRIVER_BASE_KEY: 22, cgr.DRIVER_NODE_KEY: 64}, "ampere": {}}
+    monkeypatch.setattr(attention_scratch, "vendor_memory", lambda d: {
+        "compiled_allocator_settings": "expandable_segments:True", **driver[d.architecture]})
+    cards = SimpleNamespace(devices=[
+        SimpleNamespace(get_device_string=lambda: "cuda:0", memory_mb=16384, brand="nvidia", architecture="volta"),
+        SimpleNamespace(get_device_string=lambda: "cuda:1", memory_mb=81920, brand="nvidia", architecture="ampere")])
+    graph = _step_graph()
+    price = cgr.decode_reserve(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), True, cards,
+                               "compiled", _widths(graph))
+    assert price.driver_bytes == 22 * _MB + 3 * 64 * _KB
+    assert "(nvidia/volta 108 MiB, nvidia/ampere 86 MiB (driver unmeasured))" in price.note, price.note
+
+
 def test_a_dimension_that_does_not_evaluate_at_the_request_is_refused_not_read_at_its_build_value():
     """x's batch is an expression of a symbol the request does not bind: the activation walk reads its build value
     (1), the captured step's allocations refuse it by name."""
