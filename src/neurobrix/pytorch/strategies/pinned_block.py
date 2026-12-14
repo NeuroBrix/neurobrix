@@ -37,28 +37,44 @@ class PinnedHostBlock:                  # owns the block; the weights are views 
             torch.cuda.cudart().cudaHostUnregister(self.block.data_ptr())
 
 
-def pin_in_one_block(weights: Dict[str, Any]) -> Optional[PinnedHostBlock]:
-    """Gather the unpinned CPU torch tensors of `weights` into one block, in place in the dict, and register it with
-    the CUDA runtime; None when none. The caller has asked `page_locks` first. A refused registration answers a block
-    that is not `pinned` (its `reason`): the weights are its views, pageable, the same bytes."""
+def in_one_block(weights: Dict[str, Any]) -> Optional[torch.Tensor]:
+    """Gather the unpinned CPU torch tensors of `weights` into one owned block, in place in the dict; the block, None when
+    none. A weight the container's loader handed is a view of its WHOLE shard, mapped private (copy-on-write): kept as
+    it is, the shard stays mapped for as long as the weight lives, and Windows charges such a mapping to the commit
+    limit whole. Gathered, each original goes with its assignment and the shard is unmapped when its read ends."""
     names = [n for n, t in weights.items() if isinstance(t, torch.Tensor) and t.device.type == "cpu" and not t.is_pinned()]
     if not names:
         return None
     sizes = {n: weights[n].numel() * weights[n].element_size() for n in names}
     total = sum(-(-s // _ALIGN) * _ALIGN for s in sizes.values())
-    # Registered once filled: registering pins every page at once - registered empty, it held the weights twice while
-    # loading (Qwen3-Coder-30B native: 118 GB anonymous at the first copy, 2026-11-06); filled, the host holds one copy.
     block, off = torch.empty(total, dtype=torch.uint8), 0
     for n, size in sizes.items():
         t = weights[n]
         view = block[off:off + size].view(t.dtype).view(t.shape) if size else torch.empty(t.shape, dtype=t.dtype)
         view.copy_(t)
         weights[n], off = view, off + -(-size // _ALIGN) * _ALIGN          # the original goes with this assignment
+    return block
+
+
+def register_block(block: torch.Tensor) -> PinnedHostBlock:
+    """Page-lock `block` in place (cudaHostRegister, exact size). The caller has asked `page_locks` first. A refused
+    registration answers a block that is not `pinned` (its `reason`): the weights are its views, pageable, the same
+    bytes."""
+    # Registered once filled: registering pins every page at once - registered empty, it held the weights twice while
+    # loading (Qwen3-Coder-30B native: 118 GB anonymous at the first copy, 2026-11-06); filled, the host holds one copy.
+    total = int(block.numel())
     rc = torch.cuda.cudart().cudaHostRegister(block.data_ptr(), total, 0)
     if int(getattr(rc, "value", rc)) != 0:
         return PinnedHostBlock(block, pinned=False, reason=f"cudaHostRegister of {total} host bytes refused ({rc}); "
                                                            f"the weights stay pageable")
     return PinnedHostBlock(block)
+
+
+def pin_in_one_block(weights: Dict[str, Any]) -> Optional[PinnedHostBlock]:
+    """Gather the unpinned CPU torch tensors of `weights` into one block (`in_one_block`) and register it with the CUDA
+    runtime (`register_block`); None when none. The caller has asked `page_locks` first."""
+    block = in_one_block(weights)
+    return None if block is None else register_block(block)
 
 
 def host_bytes(weights: Dict[str, Any]) -> int:
@@ -80,10 +96,14 @@ def upload_held(weights: Dict[str, Any], device: str, pinned: bool) -> Dict[str,
 def held_weights(piece, read, device: str) -> Dict[str, Any]:
     """A streamed piece Prism holds in host RAM (`piece`: `core/runtime/host_held.HeldPiece`) on `device`: at its first
     load `read()` lands it on the host - the disk path's own loader on "cpu", the same `held_dtype` conversion, the same
-    bytes - and it is page-locked in one block when the plan meant it so (`pin_in_one_block`; refused, it stays pageable:
-    `HostHeldPieces.page_lock`) - only on a device that has page-locking (`page_locks`; elsewhere no pin is handed and
-    the piece is pageable); every load uploads it from there (`upload_held`), the container untouched."""
+    bytes - gathered into one block of its own (`in_one_block`), pageable or page-locked: never views of the shards it
+    was read from, which would keep each whole shard mapped while the piece is held (a pageable piece past the
+    pinned-memory cap did). The block is page-locked when the plan meant it so (`register_block`; refused, it stays
+    pageable: `HostHeldPieces.page_lock`) - only on a device that has page-locking (`page_locks`; elsewhere no pin is
+    handed and the piece is pageable); every load uploads it from there (`upload_held`), the container untouched."""
     if piece.host is None:
         host = read()
-        piece.keep(host, host_bytes(host), pin_in_one_block if page_locks(device) else None)
+        block = in_one_block(host)
+        pin = (lambda _host: register_block(block)) if block is not None and page_locks(device) else None
+        piece.keep(host, host_bytes(host), pin)
     return upload_held(piece.host, device, piece.pinned)

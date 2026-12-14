@@ -3,9 +3,10 @@ dtypes the disk path delivers - both engines' real loaders on a synthetic contai
 
 PyTorch (`GraphExecutor._load_weights_native` -> `pinned_block.held_weights`): the first load lands the piece on the
 host through the disk path's own loader (`WeightLoader.load_component` on "cpu", its `held_dtype` conversion), the
-pinned share goes through `pin_in_one_block` (a stand-in here: no card to register with), each load uploads it
-(`upload_held`, counted). A registration the driver refuses keeps it pageable, same bytes, no error; a device without
-page-locking (a torch built without CUDA, whose `cuda.cudart()` raises) never asks for it.
+pinned share is gathered into one block and registered through `register_block` (a stand-in here: no card to
+register with), each load uploads it (`upload_held`, counted). A registration the driver refuses keeps it pageable,
+same bytes, no error; a device without page-locking (a torch built without CUDA, whose `cuda.cudart()` raises) never
+asks for it.
 
 Triton (`triton.weight_loader.held_component_weights`): the first load keeps each weight's bytes in the form its
 placement reads (the library's `held_form`), every later one places them (the library's `place_held`); the piece meant
@@ -111,12 +112,12 @@ def native(monkeypatch, tmp_path):
         led["uploads"].append(pinned)
         return {k: t.clone() for k, t in real_upload(weights, device, pinned).items()}
 
-    def pin(weights):                                          # the stand-in card's registration, as it answers
+    def register_block(block):                                 # the stand-in card's registration, as it answers
         led["pins"] += 1
         return SimpleNamespace(pinned=led["pinned"], reason="" if led["pinned"] else "cudaHostRegister refused (2)")
     monkeypatch.setattr(wl.WeightLoader, "load_component", load_component)
     monkeypatch.setattr(pb, "upload_held", upload_held)
-    monkeypatch.setattr(pb, "pin_in_one_block", pin)
+    monkeypatch.setattr(pb, "register_block", register_block)
     monkeypatch.setattr(pb, "page_locks", lambda device: True)  # the stand-in card has page-locking
 
     def load(host_held, compute=torch.float16):
