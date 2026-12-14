@@ -193,6 +193,12 @@ precision:
   stores_fp64:
     compiled: true
     triton: false
+  # The fused ops this branch runs through Inductor (torch.compile), each measured BIT-EQUAL to its eager chain
+  # and faster on this device (pytorch/kernels/ops/fusion_store_torch.py: inductor_fusions). Measured 2026-12-14 on
+  # the M4 Pro, torch 2.14, [4,1024,4096], fp16/bf16/fp32, the Windows VM running: swiglu 0.70 -> 0.44 ms (fp32
+  # 1.41 -> 0.88), geglu (erf) 0.69 -> 0.43 ms (fp32 1.41 -> 0.89), every output bit-equal. Left eager: geglu_tanh
+  # and residual_rms_norm (faster, NOT bit-equal), adaln_modulate (3.6x SLOWER compiled).
+  compiled_inductor_fusions: [swiglu, geglu]
 
 # Autotune correctness screen. The engine runs every candidate config once and
 # compares its result against a reference config's before timing any of them,
