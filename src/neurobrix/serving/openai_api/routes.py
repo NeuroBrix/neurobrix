@@ -941,6 +941,19 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
     return {"created": int(time.time()), "data": data}
 
 
+def audio_voices(door) -> Dict[str, Any]:
+    """`GET /v1/audio/voices`: the voices the served model speaks in and its default (`audio_utils.voice_listing`);
+    a model that ships no voices is refused by name."""
+    from neurobrix.core.flow.audio_utils import voice_listing
+    package = door.daemon.served_package()
+    listing = voice_listing(package.cache_path, package.defaults)
+    if listing is None:
+        raise errors.ApiError(404, f"{door.daemon.served_name()} ships no voices", "invalid_request_error", None,
+                              "no_voices")
+    return {"object": "list", "default": listing["default"],
+            "data": [{"object": "voice", **v} for v in listing["voices"]]}
+
+
 def audio_speech(door, handler, body) -> bytes:
     _check_keys(body, _SPEECH_KEYS, "/v1/audio/speech")
     model = _model(door, body)

@@ -200,6 +200,7 @@ def compile_execution_sequence(self) -> None:
         fp32_op_uids=self._dtype_engine.fp32_op_uids,
         narrow_op_uids=self._dtype_engine.narrow_op_uids,
         hardware=self._dtype_engine.hardware,
+        vendor_profile=self.vendor_profile,
         attention_budget=self._attention_scores_budget_bytes,
     )
     self._compiled_seq.op_resolver.use_quantized_weights = (getattr(self, "quantize_weights", "none") != "none")

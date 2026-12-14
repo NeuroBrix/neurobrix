@@ -40,6 +40,8 @@ from neurobrix.core.module.audio.mel_dsp import (  # noqa: F401
 )
 from neurobrix.triton.core.flow.audio_utils import get_component_input_shape, postprocess_text_output as postprocess_text_output_np
 from neurobrix.core.flow.audio_utils import requested_voice, shipped_voices
+from neurobrix.core.module.audio.voice_index import index_of
+from nbxtensor.io import read_stored_constants
 import logging
 from nbxtensor import device as _nbx_device
 _log = logging.getLogger(__name__)
@@ -102,6 +104,17 @@ def _load_pt_numpy(path: str) -> np.ndarray:
     return arr.reshape(shape if shape is not None else (arr.size,))
 
 
+def _numpy_dtype_of_voice(voice: str, dtype: str) -> np.dtype:
+    """The numpy dtype a stored voice reads as on this branch, refused by name for a dtype numpy has none of (bfloat16):
+    a voice file is stored in a numpy dtype (float32 in every container built so far)."""
+    try:
+        return np.dtype(dtype)
+    except TypeError:
+        raise RuntimeError(f"ZERO FALLBACK: voice {voice!r} is stored as {dtype}, which the Triton branch reads its "
+                           f"voices in only as a numpy dtype (float32, float16); rebuild the container's voices file "
+                           f"in one of those") from None
+
+
 def _set_device_for(ctx):
     _nbx_device.select(getattr(ctx, "primary_device", "cuda:0"))
 
@@ -110,14 +123,19 @@ def _load_voicepack_np(engine, phoneme_count: int) -> None:
     """Torch-free Kokoro voicepack load + split (decoder/predictor styles)."""
     vdir, available = shipped_voices(engine.ctx.nbx_path_str)
     vname = requested_voice(engine, available)
-    vp = vdir / f"{vname}.pt"
-    if not vp.exists():
-        raise RuntimeError(
-            f"ZERO FALLBACK: voice '{vname}' was requested but {vp.name} is "
-            f"not in {vdir}. Available ({len(available)}): "
-            f"{', '.join(available)}. Substituting another voice would answer "
-            f"a different question.")
-    voicepack = _load_pt_numpy(str(vp))
+    index = index_of(engine.ctx.nbx_path_str)
+    if index is not None:       # one file of every voice: this voice's bytes alone, in one read (the library's)
+        raw, dtype, shape = index.stored(vname, read_stored_constants)
+        voicepack = np.frombuffer(raw, dtype=_numpy_dtype_of_voice(vname, dtype)).reshape(shape).copy()
+    else:
+        vp = vdir / f"{vname}.pt"
+        if not vp.exists():
+            raise RuntimeError(
+                f"ZERO FALLBACK: voice '{vname}' was requested but {vp.name} is "
+                f"not in {vdir}. Available ({len(available)}): "
+                f"{', '.join(available)}. Substituting another voice would answer "
+                f"a different question.")
+        voicepack = _load_pt_numpy(str(vp))
     if voicepack.ndim == 1:
         ref_s = voicepack[None]
     elif voicepack.ndim == 2:

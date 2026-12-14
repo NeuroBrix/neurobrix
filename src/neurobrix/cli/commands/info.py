@@ -120,6 +120,7 @@ def cmd_info(args):
 
 def _emit_inspect_json(nbx_cls, nbx_path: Path) -> None:
     from neurobrix.cli.json_out import emit
+    from neurobrix.core.flow.audio_utils import voice_listing
     from neurobrix.core.state.quant_cache_layout import inspect_quant_disk_cache
     container = nbx_cls.load(str(nbx_path))
     manifest = container.get_manifest() or {}
@@ -137,7 +138,15 @@ def _emit_inspect_json(nbx_cls, nbx_path: Path) -> None:
         "path": str(nbx_path), "model": manifest.get("model_name"),
         "nbx_container_version": manifest.get("nbx_container_version"), "family": manifest.get("family"),
         "components": comps, "quant_disk_cache": inspect_quant_disk_cache(str(container.cache_path or nbx_path)),
+        "voices": voice_listing(container.cache_path or nbx_path, _runtime_defaults(container.cache_path or nbx_path)),
     })
+
+
+def _runtime_defaults(root) -> dict:
+    """The container's `runtime/defaults.json` (its declared voice among them), {} when it has none."""
+    import json
+    p = Path(root) / "runtime" / "defaults.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
 
 
 def cmd_inspect(args):

@@ -409,7 +409,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         activations_fp16_safe: bool = False,
         fp32_op_uids=None,
         narrow_op_uids=None,
-        hardware=None,
+        hardware=None, vendor_profile=None,     # the device: (vendor, architecture), and its chip's vendor profile
         attention_budget=None,
     ):
         """
@@ -427,6 +427,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             activations_fp16_safe: the component's precision contract
                 (DtypeEngine.activations_fp16_safe), resolved by the executor.
             fp32_op_uids: matmuls the vendor keeps in fp32 (DtypeEngine).
+            vendor_profile: the chip's vendor profile (`ComponentAllocation.vendor_profile`), whose listing of fused
+                ops the resolver compiles (`fusion_store_torch.inductor_fusions`).
         """
         self.dag = dag
         self._expert_store = None
@@ -444,8 +446,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         # 100% Autonomous op resolution - no sequential_dispatcher dependency
         self.op_resolver = CompiledOpResolver(
             device, dtype, graph_dtype=graph_dtype, amp_enabled=amp_enabled, use_triton=use_triton,
-            activations_fp16_safe=activations_fp16_safe, fp32_op_uids=fp32_op_uids,
-            narrow_op_uids=narrow_op_uids, hardware=hardware, attention_budget=attention_budget)
+            activations_fp16_safe=activations_fp16_safe, fp32_op_uids=fp32_op_uids, narrow_op_uids=narrow_op_uids,
+            hardware=hardware, attention_budget=attention_budget, vendor_profile=vendor_profile)
 
         # The device allocator's retention (`memory.compiled_allocator_retention` of its vendor file): a tensor of at
         # least this many bytes holds a heap of its own that the allocator keeps cached once freed and reuses only for
@@ -1007,11 +1009,9 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             "torch_dtype": self.dag.get("torch_dtype", ""),
         }
         seq = CompiledSequence(
-            sub_dag, self.device, self.dtype,
-            amp_enabled=self.op_resolver.dtype_engine.amp_enabled,
-            hardware=self.op_resolver.dtype_engine.hardware,
-            attention_budget=self.op_resolver.attention_budget,
-        )
+            sub_dag, self.device, self.dtype, amp_enabled=self.op_resolver.dtype_engine.amp_enabled,
+            hardware=self.op_resolver.dtype_engine.hardware, attention_budget=self.op_resolver.attention_budget,
+            vendor_profile=self.op_resolver.vendor_profile)
         seq.compile()
         seq.bind_weights(weights)
         seq.run()

@@ -26,10 +26,11 @@ from neurobrix.pytorch.core.dtype.runtime_quant import (
 )
 
 
-def test_validate_weight_quant_option_refuses_2bit_int4_and_unknown():
-    assert ALLOWED_WEIGHT_QUANT_MODES == ("none", "int8")
+def test_validate_weight_quant_option_refuses_2bit_and_unknown():
+    assert ALLOWED_WEIGHT_QUANT_MODES == ("none", "int8", "int4", "int4_hadamard")
     assert validate_weight_quant_option("INT8") == "int8"
-    for bad in ("2-bit", "2bit", "int2", "int4", "int4_hadamard", "fp4", "unknown"):
+    assert validate_weight_quant_option("int4_hadamard") == "int4_hadamard"
+    for bad in ("2-bit", "2bit", "int2", "fp4", "unknown"):
         with pytest.raises(ValueError, match="ZERO FALLBACK"):
             validate_weight_quant_option(bad)
 

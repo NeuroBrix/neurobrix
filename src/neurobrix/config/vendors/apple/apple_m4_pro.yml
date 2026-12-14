@@ -193,6 +193,13 @@ precision:
   stores_fp64:
     compiled: true
     triton: false
+  # The fused ops this branch runs through Inductor (torch.compile), each measured BIT-EQUAL to its eager chain
+  # and faster on a REAL MODEL on this device (pytorch/kernels/ops/fusion_store_torch.py: inductor_fusions). None yet:
+  # 2026-12-14, torch 2.14, swiglu and geglu (erf) are bit-equal and 1.6x faster as ops at [4,1024,4096], but on
+  # TinyLlama-1.1B-Chat (22 swiglu) compiled swiglu decoded 96 tokens about 4 % slower (3.09-3.21 s vs 3.00-3.05 s)
+  # and started 1.9 s later (the compile); geglu_tanh and residual_rms_norm are not bit-equal, adaln_modulate is
+  # 3.6x slower compiled. An op is listed once a model's A/B shows it faster.
+  compiled_inductor_fusions: []
 
 # Autotune correctness screen. The engine runs every candidate config once and
 # compares its result against a reference config's before timing any of them,

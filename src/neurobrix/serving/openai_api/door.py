@@ -367,6 +367,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send_json(200, {"status": "ok", "model": door.daemon.served_name()})
             if verb == "GET" and path == "/v1/models":
                 return self._send_json(200, routes.models(door))
+            if verb == "GET" and path == "/v1/audio/voices":
+                return self._send_json(200, routes.audio_voices(door))
             if verb == "GET" and path == "/v1/plan":
                 from urllib.parse import parse_qs, urlparse
                 qs = {k: v[-1] for k, v in parse_qs(urlparse(self.path).query).items() if v}

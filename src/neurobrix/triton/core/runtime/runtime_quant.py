@@ -515,7 +515,7 @@ def load_or_quantize_triton_linear_weights(
 ) -> Tuple[Dict[str, Any], int, float]:
     """Load cached NBXQ1 weights directly to GPU or quantize via CPU staging without keeping dense FP16 on GPU."""
     t0 = time.perf_counter()
-    norm_mode = validate_weight_quant_option(mode, execution_mode="triton")
+    norm_mode = validate_weight_quant_option(mode)
     if norm_mode == "none":
         return {}, 0, 0.0
     parse_weight_quant_mode(norm_mode)
@@ -615,7 +615,7 @@ def load_triton_weights_split(
     resolved_root_out: Optional[List[Path]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Load non-linear weights onto GPU and quantized linear weights via NBXQ1/CPU staging."""
-    qw_mode = validate_weight_quant_option(quantize_weights, execution_mode="triton")
+    qw_mode = validate_weight_quant_option(quantize_weights)
     dag_obj = _require_dag(dag, qw_mode)
     lin_ids = collect_linear_weight_ids(dag_obj)
     lin_bare = {lid for lid in lin_ids if not lid.startswith("param::")}

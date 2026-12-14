@@ -964,6 +964,16 @@ class ActivationProfiler:
         return int(tiled_conv2d_band_bytes(x_shape, w_shape, attrs["stride"], attrs["padding"], attrs["dilation"],
                                            int(factor), int(width), int(width)))
 
+    def tensor_shape(self, tid: str, symbol_map: Dict[str, int]) -> List[int]:
+        """`tid`'s shape bound by `symbol_map` (the walk's own resolution), for a reader that walks the graph its own
+        way (pytorch/prism/command_graph_reserve.py); a trusted dimension expression that does not evaluate at this
+        request is refused by name (`_resolve_shape(strict=True)`), never read at its build value."""
+        try:
+            return [int(d) for d in self._resolve_shape(self.tensors.get(tid, {}), symbol_map, strict=True)]
+        except ValueError as exc:
+            raise ValueError(f"ZERO FALLBACK: a dimension of {tid} is an expression that does not evaluate to a size at "
+                             f"this request ({exc}); its build value is not this request's") from exc
+
     @staticmethod
     def weight_transposes_free(mode: str, input_config, comp_name: str) -> bool:
         """True when the engine that will run `comp_name` reads a transposed weight in place, so its `aten::t` is no
@@ -1562,13 +1572,10 @@ class ActivationProfiler:
             live_before_op=live_before_op,
         )
 
-    def _resolve_shape(
-        self,
-        tensor_meta: Dict[str, Any],
-        symbol_map: Dict[str, int]
-    ) -> List[int]:
+    def _resolve_shape(self, tensor_meta: Dict[str, Any], symbol_map: Dict[str, int], strict: bool = False) -> List[int]:
         """
-        Resolve symbolic shape to concrete values.
+        Resolve symbolic shape to concrete values. `strict`: a trusted dimension expression that does not evaluate
+        at `symbol_map` raises instead of taking the build value.
 
         Handles:
         - Symbolic dims: 's0', 's1', 'batch_size', etc.
@@ -1597,9 +1604,7 @@ class ActivationProfiler:
             if isinstance(dims, list) and dims:
                 resolved = []
                 for i, d in enumerate(dims):
-                    cv = shape[i] if i < len(shape) else 1
-                    if not isinstance(cv, int):
-                        cv = 1
+                    cv = shape[i] if i < len(shape) and isinstance(shape[i], int) else 1
                     # TRUST GATE: an expression is only used if its own build
                     # annotation reproduces the concrete build dim. Some image
                     # graphs carry mis-associated product expressions (e.g. a
@@ -1625,12 +1630,15 @@ class ActivationProfiler:
                         # on every 16 GB card). The build value is the truth.
                         resolved.append(cv)
                         continue
-                    v = None
                     try:
-                        v = self._eval_dim_expr(d, symbol_map)
+                        v = self._eval_dim_expr(d, symbol_map, strict=strict)
                     except Exception:
+                        if strict:
+                            raise
                         v = None
                     if not isinstance(v, int) or v < 0:
+                        if strict:
+                            raise ValueError(f"{d!r} evaluates to {v!r}")
                         v = cv
                     resolved.append(v)
                 return resolved
@@ -1639,32 +1647,31 @@ class ActivationProfiler:
         for dim in shape:
             if isinstance(dim, int):
                 resolved.append(dim)
+            elif isinstance(dim, str) and (dim in symbol_map or dim.isdigit()):
+                resolved.append(symbol_map[dim] if dim in symbol_map else int(dim))
+            elif strict:
+                raise ValueError(f"the dimension {dim!r} is " + ("bound by no symbol of the request"
+                                                               if isinstance(dim, str) else "neither a size nor a symbol"))
             elif isinstance(dim, str):
-                # Try direct lookup
-                if dim in symbol_map:
-                    resolved.append(symbol_map[dim])
-                elif dim.isdigit():
-                    resolved.append(int(dim))
-                else:
-                    # Try to infer from pattern
-                    inferred = self._infer_symbol(dim, symbol_map)
-                    resolved.append(inferred)
+                resolved.append(self._infer_symbol(dim, symbol_map))          # inferred from its pattern
             else:
-                # Unknown type - assume 1
-                resolved.append(1)
+                resolved.append(1)                                            # an unknown type: 1
 
         return resolved
 
-    def _eval_dim_expr(self, node: Any, symbol_map: Dict[str, int]) -> int:
+    def _eval_dim_expr(self, node: Any, symbol_map: Dict[str, int], strict: bool = False) -> int:
         """Evaluate one `symbolic_shape.dims` expression node, through the ONE evaluator every
         runtime resolver uses (core/runtime/symexpr.py), in the shape slot (a real refuses).
 
         A symbol absent from `symbol_map` answers its recorded build value, and a node outside
-        the vocabulary its own build value - profiling estimation only, as before.
+        the vocabulary its own build value - profiling estimation only, as before; `strict`:
+        both raise instead (a reader that sizes this request's allocations, `tensor_shape`).
         """
         def symbol(sid, n):
             if sid in symbol_map:
                 return int(symbol_map[sid])
+            if strict:
+                raise ValueError(f"unbound symbol {sid}")
             if n is None:                       # a bare string leaf
                 return self._infer_symbol(sid, symbol_map)
             tv = n.get("trace", n.get("trace_value"))
@@ -1675,7 +1682,7 @@ class ActivationProfiler:
             return _symexpr.evaluate(node, symbol, _symexpr.SHAPE)
         except _symexpr.UnknownExpression:
             tv = node.get("trace", node.get("trace_value")) if isinstance(node, dict) else None
-            if isinstance(tv, int):
+            if isinstance(tv, int) and not strict:
                 return tv
             raise ValueError(f"unsupported dim expression node: {node!r}")
 

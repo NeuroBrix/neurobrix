@@ -214,16 +214,26 @@ def test_the_step_is_cut_around_its_intercepted_op_and_its_inputs_are_copied_int
     assert [w[0] for w in second.weights] == [slot["param::w2"]]
 
 
-def test_a_new_input_shape_is_a_new_key_warmed_up_then_captured_and_both_keys_replay(weights):
-    seq, r = _sequence(*weights, _RecordingBackend())
+def test_a_new_input_shape_is_a_new_key_that_releases_the_kept_one_before_its_capture(weights):
+    """One key is kept, the one Prism prices (`STEPS_KEPT`): batch 2's capture releases batch 1's step before its
+    pool is made, so batch 1 coming back is warmed up again."""
+    backend = _RecordingBackend()
+    kept_at_pool = []
+    seq, r = _sequence(*weights, backend)
+
+    def new_pool():
+        kept_at_pool.append(len(seq._command_graph._steps))
+        return object()
+    backend.new_pool = new_pool
     ref_seq, rr = _sequence(*weights)
     plan = [1, 1, 1, 2, 2, 2, 1, 2]
     for i, (b, x) in enumerate(zip(plan, [t for b in plan for t in _tokens(1, b, seed=10 + b)])):
         y = _step(seq, r, x, decode=True)
         assert torch.equal(y, _step(ref_seq, rr, x, decode=False)), i
     cgraph = seq._command_graph
-    assert cgraph.captures == 2 and len(cgraph._steps) == 2
-    assert cgraph.replays == 4               # steps 3, 6, 7, 8
+    assert cg.STEPS_KEPT == 1 and cgraph.captures == 2 and len(cgraph._steps) == 1
+    assert kept_at_pool == [0, 0]            # no step kept while the next key's pool is made
+    assert cgraph.replays == 3               # steps 3, 6, 8; step 7 warms batch 1 up again
 
 
 def test_a_moved_weight_drops_the_captured_step_names_it_and_keeps_the_eager_bytes(weights, caplog):
@@ -305,3 +315,31 @@ def test_an_in_place_write_into_memory_the_step_does_not_own_is_eager():
     assert cg.writes_in_place("aten::index_put_") and cg.writes_in_place("aten::__iand__")
     assert not cg.writes_in_place("aten::index_put") and not cg.writes_in_place("aten::__and__")
     assert not cg.writes_in_place("aten::_to_copy")
+
+
+def test_an_output_no_op_reads_is_released_before_the_next_op_of_a_capture_runs():
+    """Op 0's output is read by no op (its slot is dropped right after it): the price frees it before op 1 allocates
+    (pytorch/prism/command_graph_reserve.step_events), so the capture must hold it no longer either - op 1 finds it
+    gone. Held in the loop's own name until the next op returned, its block could not serve op 1's allocation."""
+    import gc
+    import weakref
+    from types import SimpleNamespace
+
+    seen = {}
+
+    def call_op(arena, op, args, kwargs):
+        if op == 0:
+            out = torch.ones(4)
+            seen["op0"] = weakref.ref(out)
+            return out
+        gc.collect()
+        seen["alive_at_op1"] = seen["op0"]() is not None
+        return torch.zeros(1)
+
+    seq = SimpleNamespace(ops=[0, 1], call_op=call_op, store_result=lambda arena, op, i, result, args: result)
+    graph = SimpleNamespace(_seq=seq, _capturing=-1)
+    seg = SimpleNamespace(start=0, end=2, kills=[[0], [1]])
+    arena = SimpleNamespace(memory={0: None, 1: None})
+    dispatch = [(lambda a: (), lambda a: {})] * 2
+    cg.DecodeCommandGraph._run_segment(graph, arena, seg, dispatch, None)
+    assert seen["alive_at_op1"] is False

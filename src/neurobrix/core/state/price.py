@@ -287,7 +287,7 @@ def require_ssd_stream_support(target, execution_mode: str, ssd_stream_budget_mb
 
 
 ALLOWED_SPECULATIVE_MODES = ("none", "ngram")
-ALLOWED_WEIGHT_QUANT_MODES = ("none", "int8")
+ALLOWED_WEIGHT_QUANT_MODES = ("none", "int8", "int4", "int4_hadamard")
 
 
 def validate_speculative_option(mode: Optional[str], *, execution_mode: Optional[str] = None) -> str:
@@ -307,27 +307,19 @@ def validate_speculative_option(mode: Optional[str], *, execution_mode: Optional
     return norm
 
 
-ALLOWED_TRITON_WEIGHT_QUANT_MODES = ("none", "int8", "int4", "int4_hadamard")
-
-
-def validate_weight_quant_option(mode: Optional[str], *, execution_mode: Optional[str] = None) -> str:
-    """Validate `--quantize-weights` option (`none`/`int8` on PyTorch; `none`/`int8`/`int4`/`int4_hadamard` on Triton)."""
+def validate_weight_quant_option(mode: Optional[str]) -> str:
+    """Validate `--quantize-weights` (`none`/`int8`/`int4`/`int4_hadamard`, both branches). Whether the device runs the mode
+    is decided where its weights load, from the device and the compute dtype: on the PyTorch branch an int4 mode runs only
+    through a fused native int4 GEMM and is refused by name where the device has none (`fused_gemm_for`)."""
     norm = str("none" if mode is None else mode).strip().lower()
-    is_triton = execution_mode in TRITON_EXECUTION_MODES
-    allowed = ALLOWED_TRITON_WEIGHT_QUANT_MODES if is_triton else ALLOWED_WEIGHT_QUANT_MODES
     if norm in ("2-bit", "2bit", "int2") or "2bit" in norm or "2-bit" in norm:
         raise ValueError(
             f"ZERO FALLBACK: 2-bit weight quantization ({mode!r}) is explicitly refused; "
-            f"expected one of {allowed}"
-        )
-    if norm in ("int4", "int4_hadamard") and not is_triton:
-        raise ValueError(
-            f"ZERO FALLBACK: --quantize-weights={mode!r} is excluded on PyTorch (0.60x vs baseline without fused int4 GEMM); "
             f"expected one of {ALLOWED_WEIGHT_QUANT_MODES}"
         )
-    if norm not in allowed:
+    if norm not in ALLOWED_WEIGHT_QUANT_MODES:
         raise ValueError(
             f"ZERO FALLBACK: unsupported --quantize-weights={mode!r}; "
-            f"expected one of {allowed}"
+            f"expected one of {ALLOWED_WEIGHT_QUANT_MODES}"
         )
     return norm
