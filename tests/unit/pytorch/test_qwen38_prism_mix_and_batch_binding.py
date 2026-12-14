@@ -84,7 +84,7 @@ def test_pytorch_layer_partitioner_default_wiring_guards_kv_and_recurrent():
     ax = lp_cached._axis("S", 1)
     assert ax.verdicts[1].kind == MIX
     assert ax.verdicts[1].reason == "stateful runtime interceptor"
-    regions, _ = lp_cached._chunk_regions(1024, 1 << 20)
+    regions, _ = lp_cached._chunk_regions(1024)
     for r in (regions or ()):
         assert not (r.first <= 1 <= r.last)
 

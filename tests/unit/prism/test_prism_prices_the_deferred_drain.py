@@ -32,6 +32,7 @@ import pytest
 
 from neurobrix.core.config.loader import get_vendor_config
 from neurobrix.pytorch.prism.solver import PrismSolver
+from neurobrix.triton.prism.solver import PrismSolver as TritonPrismSolver
 from tests.unit.prism._pinned_machine import V100_16GB, impose_rung, pin_dedicated_card, profile
 
 MB = 1024 * 1024
@@ -41,7 +42,8 @@ def _card(monkeypatch, mode):
     pin_dedicated_card(monkeypatch, 16151, 267, "the rack's card 0, 2026-09-29")
     impose_rung(monkeypatch, 16384)
     monkeypatch.delenv("NBX_DEFERRED_DRAIN_BYTES", raising=False)
-    s = PrismSolver()
+    # a --triton run is planned by the Triton branch's Prism (the branch door); the PyTorch one plans --compiled only
+    s = (TritonPrismSolver if mode == "triton" else PrismSolver)()
     s._mode = mode
     dev = s._prepare_devices(profile(V100_16GB))[0]
     return s, dev
@@ -57,13 +59,12 @@ def test_the_usable_part_of_a_card_is_net_of_the_drain_under_triton_only(monkeyp
     s_t, dev_t = _card(monkeypatch, "triton")
     cliff = _cliff_mb(dev_t)
     assert cliff > 0
-    assert s_c._deferred_drain_mb(dev_c) == 0.0, "the compiled engine has no deferred queue to price"
+    assert not hasattr(s_c, "_deferred_drain_mb"), "the compiled engine has no deferred queue to price"
     assert s_t._deferred_drain_mb(dev_t) == pytest.approx(cliff)
     # each engine's budget holds its own runtime's growth (`PrismSolver._runtime_growth`: the Triton one measured on
     # this device, the compiled one not): the drain is what the Triton part leaves out of ITS rung part
     assert s_t._usable_mb(dev_t) == pytest.approx(s_t._rung_part_mb(dev_t) - cliff), (
         "the Triton plan does not leave the drain cliff out of what one component may hold")
-    assert s_c._usable_mb(dev_c) == pytest.approx(s_c._rung_part_mb(dev_c))
 
 
 def test_the_door_that_pins_the_runs_cliff_pins_its_price(monkeypatch):
@@ -100,7 +101,7 @@ def _component_of_whole(s_t, dev_t, whole_target):
 
 def _plan_cliff(s, dev, mem, placed_on) -> int:
     """The cliff `_assign_drain_cliffs` sets on a one-component plan placed on `placed_on`."""
-    from neurobrix.pytorch.prism.solver import ComponentAllocation
+    from neurobrix.triton.prism.solver import ComponentAllocation
     alloc = ComponentAllocation(name="denoiser", devices=[placed_on.split("zero3:")[-1]],
                                 dtype="float16", memory_mb=mem.total_mb, architecture="volta",
                                 vendor="nvidia",
@@ -120,7 +121,7 @@ def test_a_component_whole_beside_a_smaller_queue_stays_whole_and_the_plan_drain
     s_t, dev_t = _card(monkeypatch, "triton")
     cliff, floor = _cliff_mb(dev_t), _floor_mb(dev_t)
     part = s_t._rung_part_mb(dev_t)                     # the Triton rung's part (its budget holds its runtime's growth)
-    assert s_c._usable_mb(dev_c) == pytest.approx(s_c._rung_part_mb(dev_c))   # no queue under compiled
+    assert not hasattr(s_c, "_assign_drain_cliffs")     # no queue under compiled: the PyTorch Prism assigns no cliff
     room = (cliff + floor) / 2                          # between the floor and the profile's cliff
     mem = _component_of_whole(s_t, dev_t, part - room)
     placed = _place(s_t, dev_t, mem)
@@ -130,16 +131,15 @@ def test_a_component_whole_beside_a_smaller_queue_stays_whole_and_the_plan_drain
     assert planned == pytest.approx(room * MB, abs=MB), (
         f"the plan drains at {planned / MB:,.0f} MB, not the {room:,.0f} MB the component leaves")
     assert planned < cliff * MB
-    # The compiled engine has no queue: the same component is whole, and no cliff is recorded.
+    # The compiled engine has no queue: the same component is whole.
     assert _place(s_c, dev_c, mem)[0] == dev_c.device_string
-    assert _plan_cliff(s_c, dev_c, mem, dev_c.device_string) is None
 
 
 def test_a_component_leaving_less_than_the_floor_is_not_held_whole_under_triton(monkeypatch):
     s_c, dev_c = _card(monkeypatch, "compiled")
     s_t, dev_t = _card(monkeypatch, "triton")
     floor = _floor_mb(dev_t)
-    # each engine's own rung part (`_rung_part_mb`: the whole rung under Triton, its fraction under compiled)
+    # each engine's own part (`_rung_part_mb` of the Triton Prism; `_usable_mb` under compiled, which has no queue)
     mem = _component_of_whole(s_t, dev_t, s_t._rung_part_mb(dev_t) - floor / 2)     # leaves half the floor
     placed = _place(s_t, dev_t, mem)
     assert placed is not None
@@ -149,7 +149,7 @@ def test_a_component_leaving_less_than_the_floor_is_not_held_whole_under_triton(
     # Its plan, held off the card, drains at the profile's cliff.
     assert _plan_cliff(s_t, dev_t, mem, placed[0]) == int(_cliff_mb(dev_t) * MB)
     # The control: the compiled engine has no queue, and holds whole the component leaving half the floor of ITS part.
-    mem_c = _component_of_whole(s_c, dev_c, s_c._rung_part_mb(dev_c) - floor / 2)
+    mem_c = _component_of_whole(s_c, dev_c, s_c._usable_mb(dev_c) - floor / 2)
     assert _place(s_c, dev_c, mem_c)[0] == dev_c.device_string
 
 

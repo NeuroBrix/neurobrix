@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from neurobrix.pytorch.prism.profiler import InputConfig
 from neurobrix.pytorch.prism.solver import PrismSolver
+from neurobrix.triton.prism import solver as TS     # a --triton run is planned by the Triton branch's Prism
 from neurobrix.nbx.container import NBXContainer
 from tests.unit.prism._pinned_machine import (V100_16GB, container_root, impose_rung,
                                               pin_dedicated_card, profile)
@@ -57,13 +58,15 @@ def test_the_compiled_host_rung_computes_on_the_host_untiled(monkeypatch):
 
 def _stub(mode="triton"):
     from types import SimpleNamespace
-    s = PrismSolver.__new__(PrismSolver)      # never solved: the sizing must not need solve's state
+    cls = TS.PrismSolver if mode == "triton" else PrismSolver
+    s = cls.__new__(cls)                      # never solved: the sizing must not need solve's state
     s._mode = mode
     card = SimpleNamespace(device_string="cuda:0", capacity_mb=16384, tile_rung_mb=16384, free_mb=16000)
     s._usable_mb = lambda d: 14_000.0
-    # The whole figure (`_whole_usable_mb`, merge-queue-25 option B) is the same card here: these
-    # cells judge the host rung's sizing, not the drain the plan leaves beside a whole component.
-    s._whole_usable_mb = lambda d: 14_000.0
+    if mode == "triton":
+        # The whole figure (`_whole_usable_mb`, merge-queue-25 option B) is the same card here: these
+        # cells judge the host rung's sizing, not the drain the plan leaves beside a whole component.
+        s._whole_usable_mb = lambda d: 14_000.0
     s._live_activation_mb = lambda m, dev=None: m.activation_mb
     s._whole_component_mb = lambda c, n, m, d: m.weight_mb + m.activation_mb
     s._spatial_component_tiling = lambda c, n, m, r, dev=None: (
@@ -98,14 +101,17 @@ def test_a_component_no_tiling_fits_declines_the_rung_and_the_refusal_names_it()
 
 def test_the_compiled_engine_is_not_sized_on_the_card():
     s, card = _stub("compiled")
-    assert s._size_host_placement_on_device("cpu_streaming", [("vae", _m(300, 60_000.0))], [card], None) is True
-    assert "cpu_streaming" not in s._host_device_tilings, "the compiled engine computes on the host"
+    assert not hasattr(s, "_size_host_placement_on_device"), "the compiled engine computes on the host"
+    s._host_ram_ledger = lambda *a, **k: __import__("types").SimpleNamespace(fits=True)
+    s._fresh_devices = lambda devs: list(devs)
+    allocations, _ = s._try_cpu_streaming([("vae", _m(300, 60_000.0))], {}, [card], {}, None, None)
+    assert allocations == {"vae": ("cpu", {})}
 
 
 def test_a_unified_card_counts_the_weights_it_shares(monkeypatch):
     """On unified memory the host IS the card: a component's weights share the pool its activations
     use, so the whole figure is the component's (review 2026-09-29, R23)."""
-    from neurobrix.pytorch.prism import solver as S
+    S = TS
     s, card = _stub()
     monkeypatch.setattr(S, "_device_is_unified", lambda dev, profile: True)
     comps = [("text_encoder", _m(9_000, 6_000.0))]           # activations fit 14 000, weights + activations do not
@@ -122,21 +128,22 @@ def test_a_component_placement_never_puts_under_triton_on_the_host_what_the_card
     from types import SimpleNamespace
     from neurobrix.pytorch.prism import solver as S
     s, card = _stub()
+    compiled, _ = _stub("compiled")
     card.get_cost_multiplier = lambda dt: 1.0
     card.free_mb = 16000
-    s._get_component_dtype = lambda c, n: "float16"
-    s._whole_component_mb = lambda c, n, m, d: m.total_mb
-    s._place_component_fgp = lambda *a, **k: None
-    s._spatial_component_tiling = lambda *a, **k: None
+    for x in (s, compiled):
+        x._get_component_dtype = lambda c, n: "float16"
+        x._whole_component_mb = lambda c, n, m, d: m.total_mb
+        x._place_component_fgp = lambda *a, **k: None
+        x._spatial_component_tiling = lambda *a, **k: None
+        x._host_budget_mb = lambda p: 200_000
     prof = SimpleNamespace(cpu=SimpleNamespace(ram_mb=257_530), devices=[])
-    s._host_budget_mb = lambda p: 200_000
-    orig = S._device_is_unified
-    S._device_is_unified = lambda dev, profile: False
+    origs = S._device_is_unified, TS._device_is_unified
+    S._device_is_unified = TS._device_is_unified = lambda dev, profile: False
     try:
         mem = _m(3_000, 32_000.0)
         assert s._place_component(None, "transformer", mem, [card], {}, prof) is None
         assert s._host_device_overflow["a component's host placement"] == ("cuda:0", 14_000.0, {"transformer": 32_000.0})
-        s._mode = "compiled"
-        assert s._place_component(None, "transformer", mem, [card], {}, prof)[0] == "cpu"
+        assert compiled._place_component(None, "transformer", mem, [card], {}, prof)[0] == "cpu"
     finally:
-        S._device_is_unified = orig
+        S._device_is_unified, TS._device_is_unified = origs

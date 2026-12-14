@@ -12,7 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from neurobrix.pytorch.prism.cpu_config import CPUConfig, apply_thread_config
+import importlib
+
+from neurobrix.pytorch.prism.cpu_config import CPUConfig
 
 _VARS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "TRITON_CPU_MAX_THREADS")
 
@@ -28,7 +30,8 @@ def _cpu(cores, performance=None, efficiency=None):
 def test_a_four_core_profile_runs_four_threads_whatever_was_set_before(monkeypatch, mode):
     for v in _VARS:
         monkeypatch.setenv(v, "40")                 # what the import-time default left (a 40-core machine)
-    apply_thread_config(_cpu(4), involves_cpu=False, mode=mode)
+    side = "triton" if mode.startswith("triton") else "pytorch"      # each mode's own branch's Prism
+    importlib.import_module(f"neurobrix.{side}.prism.cpu_config").apply_thread_config(_cpu(4), involves_cpu=False, mode=mode)
     assert all(os.environ[v] == "4" for v in _VARS), {v: os.environ[v] for v in _VARS}
     if mode == "compiled":
         import torch
@@ -38,8 +41,17 @@ def test_a_four_core_profile_runs_four_threads_whatever_was_set_before(monkeypat
 def test_the_performance_cores_are_the_compute_threads_on_a_hybrid_cpu(monkeypatch):
     for v in _VARS:
         monkeypatch.delenv(v, raising=False)
-    apply_thread_config(_cpu(12, performance=8, efficiency=4), involves_cpu=True, mode="triton")
+    from neurobrix.pytorch.prism.cpu_config import apply_thread_config
+    apply_thread_config(_cpu(12, performance=8, efficiency=4), involves_cpu=True, mode="compiled")
     assert os.environ["OMP_NUM_THREADS"] == "8"
+
+
+@pytest.mark.parametrize("side,mode", [("pytorch", "triton"), ("pytorch", "triton_sequential"),
+                                       ("triton", "compiled"), ("triton", "sequential")])
+def test_each_prism_refuses_the_other_branch_s_mode_by_name(side, mode):
+    cc = importlib.import_module(f"neurobrix.{side}.prism.cpu_config")
+    with pytest.raises(ValueError, match=f"mode '{mode}' runs the"):
+        cc.apply_thread_config(_cpu(4), involves_cpu=False, mode=mode)
 
 
 def test_no_thread_count_is_read_from_the_machine():

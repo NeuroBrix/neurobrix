@@ -42,12 +42,10 @@ def resolve_lazy_phase_overflow(ops: Dict, container, allocations: Dict, mem_of:
     if costs is None:
         return True
     peak_mb = ops["phase_peak"](container, costs)
-    # the card's budget less the smallest drain the Triton hot loop keeps (`_deferred_drain_floor_mb`, 0 under
-    # compiled): both facts. Measured 2026-10-27 on an idle V100-16GB (budget 15 845, floor 256 -> 15 589):
-    # MiniCPM-o-4_5 decode phase 15 477 + 296 MB of tower outputs carried = 15 773 (the run needed ~15 859:
-    # OOM) declines; Janus-Pro-7B's 15 034 (the run held 14 717) stays lazy. The single-component part
-    # (`_usable_mb`, 12 670) declined Janus too and made it 3.7x slower under zero3.
-    room = float(dev.budget_mb) - ops["drain_floor"](dev)
+    # the card's budget, not the single-component part (`_usable_mb`): measured 2026-10-27 on an idle V100-16GB, the
+    # single-component part (12 670) declined Janus-Pro-7B, whose phase the run held in 14 717, and made it 3.7x slower
+    # under zero3.
+    room = float(dev.budget_mb)
     tiling_map, stream_map = ops["tiling"] or {}, ops["stream"] or {}
     attempted = set()
     while peak_mb > room:
@@ -75,7 +73,7 @@ def resolve_lazy_phase_overflow(ops: Dict, container, allocations: Dict, mem_of:
     if peak_mb > room:
         logging.getLogger(__name__).debug(
             "Prism: lazy_sequential declined on %s - the flow's dearest phase holds %.0f MB (its components "
-            "as placed, the outputs carried into it) over the card's %.0f MB less the drain floor",
+            "as placed, the outputs carried into it) over the card's %.0f MB",
             dev.device_string, peak_mb, room)
         return False
     return True

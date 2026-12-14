@@ -129,8 +129,8 @@ def apply_thread_config(cpu: CPUConfig, involves_cpu: bool, mode: str = "compile
     for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "TRITON_CPU_MAX_THREADS"):
         os.environ[var] = str(intra_threads)
     if mode in ("triton", "triton_sequential"):
-        logger.debug(f"[CPU] Threads: {intra_threads} from the profile for the Triton CPU backend - {cpu.model}")
-        return
+        raise ValueError(f"apply_thread_config: mode {mode!r} runs the Triton branch, whose thread variables are set by "
+                         f"its own Prism (neurobrix.triton.prism.cpu_config); the PyTorch Prism sets the PyTorch modes'")
     import torch  # the ATen branch's thread pool
     torch.set_num_threads(intra_threads)
     try:

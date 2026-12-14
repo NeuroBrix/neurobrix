@@ -520,7 +520,7 @@ class ActivationProfile:
     #: its segments keep pinned; None when no pool was given (the compiled engine)
     held_peak_bytes: Optional[int] = None
     #: the same walk with every dead tensor freed at once: what the pool alone holds over the live set (the deferred
-    #: queue priced apart, `PrismSolver._deferred_drain_mb`); None with no pool given
+    #: queue priced apart by the Triton Prism, `triton/prism/solver`); None with no pool given
     held_live_bytes: Optional[int] = None
 
     @property
@@ -975,14 +975,13 @@ class ActivationProfiler:
                              f"this request ({exc}); its build value is not this request's") from exc
 
     @staticmethod
-    def weight_transposes_free(mode: str, input_config, comp_name: str) -> bool:
-        """True when the engine that will run `comp_name` reads a transposed weight in place, so its `aten::t` is no
-        buffer (`weight_transposes_read_in_place`): every component on the Triton engines; on the compiled engine the
-        one its flow runs with AMP off - the text generation head (`FlowBindings.head_runs_without_amp`; measured on
-        a V100, 2026-11-10: torch.mm(x, W.t()) holds 8.4 MB above a 594 MB weight)."""
-        from neurobrix.pytorch.prism.host_footprint import engine_of
+    def weight_transposes_free(input_config, comp_name: str) -> bool:
+        """True when the compiled engine reads `comp_name`'s transposed weights in place, so its `aten::t` is no buffer
+        (`weight_transposes_read_in_place`): the component its flow runs with AMP off - the text generation head
+        (`FlowBindings.head_runs_without_amp`; measured on a V100, 2026-11-10: torch.mm(x, W.t()) holds 8.4 MB above a
+        594 MB weight)."""
         flow = getattr(input_config, "flow", None)
-        return engine_of(mode) == "triton" or (flow is not None and flow.head_runs_without_amp(comp_name))
+        return flow is not None and flow.head_runs_without_amp(comp_name)
 
     def estimate_peak_memory(
         self,
@@ -1525,7 +1524,7 @@ class ActivationProfiler:
                     if not is_view:
                         out_bytes_total += self._compute_size(sh, meta)
                 ws_bytes = estimate_op_workspace_bytes(
-                    mode, op_type, in_shapes, out_shapes, dtype_bytes,
+                    op_type, in_shapes, out_shapes, dtype_bytes,
                     vram_per_gpu_bytes=vram_per_gpu_bytes,
                 )
                 # Largest single input tensor (live at op start)
