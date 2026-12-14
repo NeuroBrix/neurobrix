@@ -54,7 +54,7 @@ def _run(plans, fails, armed=True, error=None, kv=(), loaded=(), persistent=None
                                              _weights_loaded=c in loaded, _persistent=ex._persistent_mode)
                     for c in ("text_encoder", "transformer", "vae")}
     ex._stream_runtime = {"vae": "pieces borrowing exec-vae-0"}
-    ex._completed, ex._replanned, ex._oom_strategies = set(), set(), set()
+    ex._completed, ex._replanned, ex._oom_strategies, ex._oom_observed = set(), set(), set(), {}
     ex._flow_ctx = types.SimpleNamespace(plan=ex.plan, strategy=ex.strategy, persistent_mode=ex._persistent_mode)
     ex._input_synthesizer = types.SimpleNamespace(plan=ex.plan)
     log, outputs, calls, refs = [], {}, {}, []
