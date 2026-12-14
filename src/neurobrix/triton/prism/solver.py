@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency_plan
 from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
-from neurobrix.triton.prism.observed_demand import arena_activation_mb, declared_activation, priced_at_observed, tiled_peak_at_observed
+from neurobrix.core.memory.observed_demand import arena_activation_mb, declared_activation, priced_at_observed, tiled_peak_at_observed
 from neurobrix.triton.prism.host_footprint import engine_of, streamed_loads
 from nbxtensor.io import can_drop_pages
 from neurobrix.triton.prism.zero3_window import held_blocks, zero3_admission_mb, zero3_window_mb

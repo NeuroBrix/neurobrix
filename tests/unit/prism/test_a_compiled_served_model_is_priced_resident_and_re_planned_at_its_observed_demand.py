@@ -1,0 +1,190 @@
+"""A model served on the compiled engine is priced as the daemon holds it (every component resident), and its re-plan
+after a device out-of-memory is solved served, at the demand torch's allocator showed at the failure (PyTorch Prism,
+the twin of the Triton fix in test_a_served_component_whose_tiled_activations_overflow_is_never_planned_whole_at_load_or_at_replan.py).
+
+Why: a warm daemon releases no component between a request's stages, on either engine. The compiled Prism's lifecycle
+rung priced the encoder and decoder of a served image model as transient, released one at a time, and the out-of-memory
+re-plan was solved as a one-shot run without the failure's figures: it could derive the very plan that had failed.
+
+No card, no container: the solver's rungs over a decoder-shaped component, the executor's re-plan over fake executors
+and a torch out-of-memory message, `arm_replan`'s solve. Red without the fix: the served lifecycle rung accepts the
+plan, the observation never reaches the price or the solve, the floor outlives its solve, the compiled re-plan is
+solved cold."""
+from __future__ import annotations
+
+import ast
+import inspect
+import json
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+from neurobrix.core.memory.observed_demand import priced_at_observed
+from neurobrix.pytorch.prism.solver import ComponentMemory, DeviceState, PrismSolver
+
+pytestmark = [pytest.mark.usefixtures("branch_side"), pytest.mark.branch_side("pytorch")]   # tests/conftest.py
+
+_MB = 1024 * 1024
+_GIB = 1024 * _MB
+_FLOW = {"flow": {"type": "iterative_process", "pre_loop": ["encoder"], "loop": {"components": ["denoiser"]},
+                  "post_loop": ["decoder"]}}
+# weights and activations (MB) at the request: the decoder's 20 480 MB are its conv/upsample chain at 4096x4096
+_FIGURES = {"encoder": (4986, 56), "denoiser": (6121, 3565), "decoder": (1191, 20480)}
+_CARD = DeviceState("cuda:0", capacity_mb=32105.0, budget_mb=32105.0)
+_TOPOLOGY = []          # the container's folder, its topology.json the flow above (`_classify_lifecycle` reads it)
+
+
+@pytest.fixture(autouse=True)
+def _container_folder(tmp_path):
+    (tmp_path / "topology.json").write_text(json.dumps(_FLOW))
+    _TOPOLOGY[:] = [tmp_path]
+
+
+def _solver(serve: bool, observed=None, cold_fallback: bool = False):
+    s = PrismSolver()
+    s.oom_reserve_mb = 3072
+    s._serve_mode, s._serve_cold_fallback = serve, cold_fallback
+    s._model_category, s._needs_kv_cache = "diffusion", False
+    s._flow_topology = lambda _c: _FLOW
+    s._arena_over_allocation = lambda *_a, **_k: None
+    s._live_floor = {}
+    s._neural_components = [SimpleNamespace(name=n) for n in _FIGURES]
+    s._input_config, s._target_dtype_str = SimpleNamespace(height=4096, width=4096), "bfloat16"
+    tiled = SimpleNamespace(fusion_pairs=[1, 2, 3], tiled_ops=[1] * 23, residual_chains=[1] * 9)
+    s._detect_op_level_tiling_pairs = lambda *_a: {"decoder": tiled}
+    s._tiled_peak_bytes = lambda _c, _n, _p, _pr, _ic: (20480 * _MB, "aten.pixel_shuffle::4")
+    s._oom_observed = dict(observed or {})
+    mem = {n: ComponentMemory(n, weight_bytes=w * _MB, activation_bytes=a * _MB, overhead_bytes=0)
+           for n, (w, a) in _FIGURES.items()}
+    container = MagicMock()
+    container.cache_path = _TOPOLOGY[0]
+    container.get_manifest.return_value = {"components": {n: {} for n in _FIGURES}}
+    return s, priced_at_observed(s._oom_observed, mem), container
+
+
+def _verdicts(serve: bool, observed=None):
+    s, mem, container = _solver(serve, observed)
+    comps = sorted(mem.items(), key=lambda x: -x[1].total_bytes)
+    profile = SimpleNamespace(devices=[SimpleNamespace(index=0)])
+    tiling = s._try_op_level_tiling(comps, mem, [_CARD], {}, profile, container)
+    lifecycle = s._try_single_gpu_lifecycle(comps, mem, [_CARD], {}, profile, container)
+    return tiling, lifecycle, getattr(s, "_op_tiling_declined", None)
+
+
+# --- 1. served pricing: no component is transient under a warm daemon ---
+
+def test_served_every_component_is_persistent_and_a_cold_fallback_or_a_run_keeps_its_lifecycle_classes():
+    for serve, cold, transient in ((True, False, set()), (True, True, {"encoder", "decoder"}),
+                                   (False, False, {"encoder", "decoder"})):
+        s, _, container = _solver(serve, cold_fallback=cold)
+        persistent, swapped = s._classify_lifecycle(container)
+        assert swapped == transient and persistent | swapped == set(_FIGURES)
+
+
+def test_served_the_lifecycle_rung_reads_the_room_the_tiling_rung_reads_and_a_run_s_cold_flow_fits():
+    tiling, lifecycle, why = _verdicts(serve=True)
+    assert tiling is None and "20480 MB at aten.pixel_shuffle::4 over the 16735 MB room" in why
+    assert lifecycle is None          # every weight held warm beside the decoder: 12 298 + 20 480 MB over 32 105 MB
+    _, lifecycle, _ = _verdicts(serve=False)
+    assert lifecycle is not None      # a run releases its stages: the decoder alone beside its own weights
+
+
+# --- 2. the observation reaches the re-plan ---
+
+def test_the_observed_demand_raises_the_price_whole_and_tiled():
+    _, mem, _ = _solver(serve=True, observed={"decoder": 22639.0})
+    assert mem["decoder"].activation_mb == pytest.approx(22639 - 1191)
+    assert mem["denoiser"].activation_mb == 3565            # a component that never ran out keeps its estimate
+    _, _, why = _verdicts(serve=True, observed={"decoder": 22639.0})
+    assert "21448 MB at its observed out-of-memory over the 16735 MB room" in why
+
+
+def test_the_solve_floors_its_own_request_at_both_sites_and_the_splits_never():
+    import neurobrix.pytorch.prism.solver as S
+    tree = ast.parse(inspect.getsource(S))
+    funcs = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+
+    def calls(fn):
+        parents = {c: p for p in ast.walk(funcs[fn]) for c in ast.iter_child_nodes(p)}
+        return [isinstance(parents.get(n), ast.Call) and getattr(parents[n].func, "id", "") == "priced_at_observed"
+                for n in ast.walk(funcs[fn])
+                if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "_compute_memory"]
+    assert calls("_solve_at_rung") == [True, True]
+    assert calls("_split_guidance_batch") == [False] and calls("_split_token_axis") == [False]
+
+
+def test_solve_smart_prices_its_solve_at_the_observation_and_the_floor_ends_with_it(monkeypatch):
+    """`solve_smart(observed=)` holds the observation for its own solve; a later solve of the same solver (a served
+    prefill raise reuses one) reads nothing observed, so the floor never outlives the re-plan that measured it."""
+    seen = []
+    plan = SimpleNamespace(execution_door=None)
+    monkeypatch.setattr(PrismSolver, "solve", lambda self, *a, **k: seen.append(dict(self._oom_observed)) or plan)
+    s = PrismSolver()
+    assert s.solve_smart("container", "profile", observed={"decoder": 22639.0}) is plan
+    assert s._oom_observed == {}                              # nothing left for a direct `solve` of the same solver
+    s.solve_smart("container", "profile")
+    assert seen == [{"decoder": 22639.0}, {}]
+
+
+def test_the_floored_record_is_a_new_record_and_the_estimate_is_kept():
+    held = {"decoder": ComponentMemory("decoder", weight_bytes=1191 * _MB, activation_bytes=20480 * _MB,
+                                       overhead_bytes=0)}
+    floored = priced_at_observed({"decoder": 1191.0 + 22000.0}, held)
+    assert floored["decoder"].activation_mb == 22000 and floored["decoder"].activation_estimate_bytes == 20480 * _MB
+    assert held["decoder"].activation_mb == 20480 and held["decoder"].activation_estimate_bytes is None
+
+
+def test_a_torch_oom_s_figures_reach_prism_less_the_weights_loaded_beside(monkeypatch):
+    """The executor reads the failure from torch's message and allocator (`device_utils.oom_figures`): the live bytes
+    and the failed ask, less the weights the other loaded components hold on that device, kept per component and passed
+    to every re-plan (`solve(observed=)`)."""
+    import torch
+
+    import neurobrix.pytorch.core.device_utils as D
+    from tests.unit.runtime.test_a_run_re_plans_once_after_a_device_oom_at_a_component import _OOM, _plan, _run
+
+    class _TorchOOM(_OOM):
+        def __init__(self, _message):
+            super().__init__("CUDA out of memory. Tried to allocate 4.00 GiB. GPU 0 has a total capacity of 31.74 GiB")
+
+    monkeypatch.setattr(D, "allocator_figures", lambda device, kind: {"allocated_mb": 26 * 1024.0}
+                        if (device, kind) == ("cuda:0", "cuda") else {})
+    asked = []
+    ex, _, outputs, _ = _run([_plan("single_gpu_lifecycle"), _plan("lazy_sequential")], {"vae": 1}, asked=asked,
+                             error=_TorchOOM)
+    assert asked == [{"observed": {"vae": 30 * 1024.0}}]         # 26 GiB live + the 4 GiB ask
+    assert ex.plan.strategy == "lazy_sequential" and outputs["vae.output_0"] == "vae under lazy_sequential"
+
+    shared = torch.zeros(256 * 1024, dtype=torch.float32)          # 1 MB, viewed twice by the encoder
+    ex.executors["text_encoder"] = SimpleNamespace(_weights_loaded=True, _weights={"a": shared, "b": shared[:10]})
+    ex.executors["transformer"] = SimpleNamespace(_weights_loaded=False, _weights={"c": torch.zeros(1 << 20)})
+    ex.executors["vae"] = SimpleNamespace(device="cpu", _weights_loaded=True, _weights={"d": torch.zeros(1 << 20)})
+    monkeypatch.setattr(D, "allocator_figures", lambda device, kind: {"allocated_mb": 100.0})
+    said = _OOM("DefaultCPUAllocator: Tried to allocate 3.00 MiB")
+    assert ex._observed_demand_mb("vae", RuntimeError("Failed at op aten.conv::1")) is None
+    wrapped = RuntimeError("Failed at op aten.conv::1")
+    wrapped.__cause__ = said
+    assert ex._observed_demand_mb("vae", wrapped) == pytest.approx(100 + 3 - 1)    # the encoder's storage once
+
+
+# --- 3. a compiled daemon's re-plan is solved served ---
+
+@pytest.mark.parametrize("mode", ["compiled", "sequential"])
+def test_a_compiled_daemon_s_re_plan_is_solved_served_as_its_load_was_and_a_run_s_as_a_run(monkeypatch, mode):
+    from neurobrix.cli.commands import run as R
+    seen = []
+
+    class _Solver:
+        def solve_smart(self, *a, **kw):
+            seen.append(kw)
+            return SimpleNamespace()
+
+    monkeypatch.setattr(R._branch_door, "names", lambda *a, **k: [_Solver])
+    monkeypatch.setattr(R._branch_door, "module", lambda *a, **k: SimpleNamespace(device_oom_test=lambda *_a: None))
+    for persistent in (lambda plan: True, None):
+        ex = SimpleNamespace()
+        R.arm_replan(ex, mode, "container", "profile", "input", "cache", None, None, persistent=persistent)
+        ex.replan.solve(declined=("single_gpu_lifecycle",), observed={"vae": 30720.0})
+    assert [kw["serve_mode"] for kw in seen] == [True, False]          # a daemon's priced warm, a run's cold
+    assert all(kw["observed"] == {"vae": 30720.0} for kw in seen)

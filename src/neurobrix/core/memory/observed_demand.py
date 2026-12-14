@@ -1,8 +1,9 @@
 """A component's price never below what the card was seen to need where it ran out of device memory in this run.
 
 `PrismSolver.solve_smart(observed=)` carries {component: MB}, the demand the executor recorded at an out-of-memory
-(`RuntimeExecutor._observed_demand_mb`). A re-plan priced from the estimate alone derives again the plan the card
-refuted; priced here, the estimate is the floor and the observation wins where it is higher.
+(`RuntimeExecutor._observed_demand_mb`, each engine's from its own allocator). A re-plan priced from the estimate alone
+derives again the plan the card refuted; priced here, the estimate is the floor and the observation wins where it is
+higher. Plain arithmetic over the solver's records: both branches' Prism price with it.
 """
 from __future__ import annotations
 
