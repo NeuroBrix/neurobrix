@@ -100,7 +100,7 @@ def test_the_observed_demand_raises_the_price_whole_and_tiled():
     assert "21448 MB at its observed out-of-memory over the 16735 MB room" in why
 
 
-def test_the_solve_floors_its_own_request_at_both_sites_and_the_splits_never():
+def test_the_solve_floors_its_own_request_at_both_sites_a_guidance_split_too_and_a_token_split_never():
     import neurobrix.pytorch.prism.solver as S
     tree = ast.parse(inspect.getsource(S))
     funcs = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
@@ -111,7 +111,86 @@ def test_the_solve_floors_its_own_request_at_both_sites_and_the_splits_never():
                 for n in ast.walk(funcs[fn])
                 if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "_compute_memory"]
     assert calls("_solve_at_rung") == [True, True]
-    assert calls("_split_guidance_batch") == [False] and calls("_split_token_axis") == [False]
+    assert calls("_split_guidance_batch") == [True] and calls("_split_token_axis") == [False]
+    # both vendor cut pricers floor the price they return at the demand observed under the cut
+    for fn in ("_vendor_tiling", "_temporal_stream"):
+        assert any(isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "_observed_cut_bytes"
+                   for n in ast.walk(funcs[fn])), fn
+
+
+def test_a_guidance_split_keeps_the_observation_of_a_component_outside_its_loop():
+    """The split runs the loop's denoiser one branch per pass: its request changes, the decoder's does not. The
+    decoder's 22 000 MB observed demand stays its floor; the denoiser's observation, made at the guidance batch, is
+    not its split price."""
+    from dataclasses import dataclass
+
+    @dataclass
+    class _Request:
+        guidance_passes: int
+        flow: object
+
+    s = PrismSolver()
+    s._oom_observed = {"decoder": 1191.0 + 22000.0, "denoiser": 6121.0 + 9000.0}
+    s._compute_memory = lambda *_a, **_k: {n: ComponentMemory(n, weight_bytes=w * _MB, activation_bytes=a * _MB,
+                                                              overhead_bytes=0) for n, (w, a) in _FIGURES.items()}
+    s._declared_streams = lambda *_a: None
+    s._prepare_devices = lambda _p: []
+    s._guidance_loop = lambda *_a: {"denoiser"}
+    s._plan_class = lambda candidates: 2 if candidates == "split" else 0
+    s._evaluate_all_strategies = lambda *_a: "split"
+    request = _Request(2, SimpleNamespace(split_guidance=lambda loop: ("one pass each", tuple(loop))))
+    _, memory, _, _ = s._split_guidance_batch("batch", None, [], request, "bfloat16", None, None, [], [], {})
+    assert memory["decoder"].activation_mb == 22000
+    assert memory["denoiser"].activation_mb == 3565 and memory["encoder"].activation_mb == 56
+
+
+def test_a_vendor_cut_is_floored_at_the_demand_observed_under_it():
+    """A vendor's chunks run at every request: a decoder observed at 600 MB of activations under them is never priced
+    at the 400 MB its chunk estimate says, though 600 MB is under its 1000 MB whole-clip estimate."""
+    s = PrismSolver()
+    s._oom_observed = {"decoder": 1191.0 + 600.0}
+    assert s._observed_cut_bytes("decoder") == 0                       # before `_declared_streams` read its weights
+    s._cut_basis = {"decoder": ComponentMemory("decoder", weight_bytes=1191 * _MB, activation_bytes=1000 * _MB,
+                                               overhead_bytes=0)}
+    assert s._observed_cut_bytes("decoder") == 600 * _MB
+    assert s._observed_cut_bytes("encoder") == 0
+    s._oom_observed = {}
+    assert s._observed_cut_bytes("decoder") == 0                       # the floor ends with its solve
+
+
+def test_neither_another_component_s_kv_cache_nor_a_graph_pool_is_the_failing_component_s_demand(monkeypatch):
+    """GPU 0 holds 1000 MB live at a 100 MB ask: 200 MB of it in a captured graph's private pool (priced apart, as the
+    decoder's reserve), 300 MB the language model's KV cache as the plan prices it. The decoder needed 600 MB. A
+    pool and a KV cache on GPU 1 are not on the card that ran out."""
+    import torch
+
+    import neurobrix.pytorch.core.device_utils as D
+    from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
+    monkeypatch.setattr(D, "allocator_figures", lambda device, kind: {"allocated_mb": 1000.0})
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "memory_snapshot", lambda: [
+        {"device": 0, "segment_pool_id": (0, 0), "allocated_size": 500 * _MB},
+        {"device": 0, "segment_pool_id": (1, 2), "allocated_size": 200 * _MB},
+        {"device": 1, "segment_pool_id": (1, 3), "allocated_size": 50 * _MB}])
+    loaded = {"_weights_loaded": True, "_weights": {}}
+    ex = SimpleNamespace(
+        executors={"decoder": SimpleNamespace(device="cuda:0", **loaded), "lm": SimpleNamespace(device="cuda:0", **loaded),
+                   "encoder": SimpleNamespace(device="cuda:1", **loaded)},
+        plan=SimpleNamespace(component_memory={"lm": SimpleNamespace(kv_bytes=300 * _MB),
+                                               "encoder": SimpleNamespace(kv_bytes=999 * _MB)}))
+    oom = RuntimeError("CUDA out of memory. Tried to allocate 100.00 MiB. GPU 0 has a total capacity of 31.74 GiB")
+    assert RuntimeExecutor._observed_demand_mb(ex, "decoder", oom) == pytest.approx(1000 - 200 + 100 - 300)
+
+
+def test_a_quantized_weight_loaded_beside_is_subtracted_as_its_payload():
+    """`--quantize-weights` holds a weight as its int8 data and fp32 scales: both are on the device beside the
+    component that ran out, never its demand."""
+    import torch
+
+    from neurobrix.pytorch.core.device_utils import tensor_bytes_on
+    from neurobrix.pytorch.core.dtype.runtime_quant import quantize_tensor
+    qw = quantize_tensor(torch.ones(256, 1024), "int8")              # 256 KiB of int8, 256 fp32 scales
+    assert tensor_bytes_on([qw, torch.zeros(1024)], "cpu") == 256 * 1024 + 256 * 4 + 4096
 
 
 def test_solve_smart_prices_its_solve_at_the_observation_and_the_floor_ends_with_it(monkeypatch):

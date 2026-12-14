@@ -338,7 +338,7 @@ def device_memory_budget_bytes(index: int = 0) -> int:
 # ---------------------------------------------------------------------------------------------------------------------
 #: the small fixed graphs: one fp32 activation for the op workspace (N, C, H, W), two conv3d inputs (N, C, T, H, W),
 #: small then larger, with a 3x3x3 kernel of C to C channels; MPS's private reserve is read over the same ops; the
-#: command graphs' driver memory over a [1, width] x [width, width] contraction
+#: command graphs' driver memory over two chains of `graph_nodes` elementwise additions of a `graph_numel` vector
 COMPILED_MEMORY_PROBE = {"activation": (2, 32, 128, 128), "groups": 8, "conv3d_inputs": ((1, 16, 4, 32, 32),
                                                                                          (1, 16, 8, 64, 64)),
                          "graph_numel": 1024, "graph_nodes": (64, 2048)}

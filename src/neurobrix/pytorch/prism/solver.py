@@ -5578,8 +5578,7 @@ class PrismSolver:
         if category in ("llm", "image_vq"):
             # Autoregressive: generation loop components are persistent
             gen_config = flow_config.get("generation", {})
-            persistent.update(c for c in (gen_config.get(k) for k in ("lm_component", "head_component",
-                                                                      "embed_component", "aligner_component")) if c)
+            persistent.update(c for c in (gen_config.get(k) for k in ("lm_component", "head_component", "embed_component", "aligner_component")) if c)
             # Fallback by name convention
             if not persistent:
                 for name in all_comps:
@@ -6403,14 +6402,13 @@ class PrismSolver:
                                    f"{cost(least, parked) / 2**20:,.0f} MB, states parked on the host)" if least else
                                    f"no exact schedule of its {frames} frames")
             return None
-        bad = _ts.broken(decl, sched)
-        if bad:
+        if bad := _ts.broken(decl, sched):
             declined[comp_name] = f"its vendor's chunks {sched} are not exact for its derived graphs: {bad}"
             return None
         vc = decl.get("vendor_chunks")
         spec = {"schedule": list(sched), "frames": frames, "reference": "vendor" if vc else "clip",
                 "source": (vc or {}).get("source") or "derived from the clip graph by the container builder",
-                "activation_bytes": cost(sched, parked), "states": len(decl["states"]), "park_states": parked}
+                "activation_bytes": max(cost(sched, parked), self._observed_cut_bytes(comp_name) if vc else 0), "states": len(decl["states"]), "park_states": parked}
         if room_bytes is not None and not fits_cost(spec["activation_bytes"]):
             declined[comp_name] = (f"its vendor's chunks {sched} need {spec['activation_bytes'] / 2**20:,.0f} MB, "
                                    f"over what the rung leaves it")
@@ -6495,7 +6493,7 @@ class PrismSolver:
                     op_workspace=self._op_workspace(getattr(self, "_profile", None))).peak_bytes)
         finally:
             self._input_config = saved_ic
-        cost = tile_cost + out_bytes + in_bytes + kept
+        cost = max(tile_cost + out_bytes + in_bytes + kept, self._observed_cut_bytes(comp_name))
         if room_bytes is not None and cost > room_bytes:
             return self._tiling_decline(comp_name, f"its vendor's tiles ({decl['method']}) need {cost / 2**20:,.0f} "
                                                    f"MB of the {room_bytes / 2**20:,.0f} MB the rung leaves")
@@ -6532,6 +6530,7 @@ class PrismSolver:
         price_chunk_mask(component_memory, self._kv_declared(container), getattr(self, "_input_config", None),
                          self._mode, self._overhead_bytes)
         for name, mem in component_memory.items():
+            self.__dict__.setdefault("_cut_basis", {})[name] = mem
             vt = self._vendor_tiling_declaration(name)
             if vt is not None:          # a declaration IS the vendor's reference cut (none says "memory")
                 spec = self._vendor_tiling(container, name, None)
@@ -6554,6 +6553,13 @@ class PrismSolver:
             self._component_stream[name] = spec
             declared_activation(mem, int(spec["activation_bytes"]))
             mem.overhead_bytes = self._overhead_bytes(mem.weight_bytes, mem.activation_bytes, mem.activation_profiled)
+
+    def _observed_cut_bytes(self, comp_name: str) -> int:
+        """The activation bytes `comp_name` was seen to need at a device out-of-memory of this solve's run
+        (`observed_demand`), the floor of its vendor's cut wherever a rung prices it: a vendor's tiles or chunks run at
+        every request, so the demand was observed under them. 0 where nothing was observed, or before
+        `_declared_streams` read the component's weights and overhead."""
+        return tiled_peak_at_observed(getattr(self, "_oom_observed", None), comp_name, mem, 0, "")[0] if (mem := self.__dict__.get("_cut_basis", {}).get(comp_name)) else 0
 
     def _tile_only_if_exact(self, comp_name: str, graph: Dict[str, Any], profile_j: Dict[str, Any],
                             full_act: int, rung_mb: int):
@@ -7623,9 +7629,9 @@ class PrismSolver:
         absent = [k for k in self._RUNG_STATE if k not in self.__dict__]
         split_ic = dataclasses.replace(input_config, flow=flow.split_guidance(loop))
         self._input_config = split_ic
-        memory = self._compute_memory(
-            container, neural_components, split_ic, target_dtype_str,
-            profile=profile, component_dtypes=component_dtypes)
+        # the split changes the request of its loop's components alone: the others keep the demand observed for them
+        memory = priced_at_observed({n: mb for n, mb in (getattr(self, "_oom_observed", None) or {}).items() if n not in loop}, self._compute_memory(
+            container, neural_components, split_ic, target_dtype_str, profile=profile, component_dtypes=component_dtypes))
         # the vendor's declared cuts hold at every request, the split pass's included (`_solve_at_rung` applies them
         # to its own memory): without them CogVideoX-5b-I2V's VAE was priced whole, 69 705 MB, the moment a busy
         # Mac took this path, and the plan's door refused 86 230 MB (Apple silicon, 2026-10-26 23:27)

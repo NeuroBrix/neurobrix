@@ -58,6 +58,11 @@ def _base_mode(mode: str) -> str:
     return "int4" if mode in ("int4", "int4_hadamard") else mode
 
 
+def _has_kernel(op: str, dispatch_key: str) -> bool:
+    """Whether this torch build registers a `dispatch_key` kernel for `aten::<op>`."""
+    return getattr(torch.ops.aten, op).default.has_kernel_for_dispatch_key(dispatch_key)
+
+
 def fused_gemm_for(device_type: str, capability: Optional[Tuple[int, int]], dtype: torch.dtype,
                    mode: str) -> Tuple[Optional[FusedGemm], str]:
     """The native weight-only GEMM a `mode` weight runs through on a device of `device_type` (compute `capability`, None off
@@ -66,7 +71,7 @@ def fused_gemm_for(device_type: str, capability: Optional[Tuple[int, int]], dtyp
     if spec is None:
         return None, f"no fused {mode} GEMM is admitted on {device_type}"
     for op in (spec.kernel, spec.packer):
-        if op is not None and not getattr(torch.ops.aten, op).default.has_kernel_for_dispatch_key(spec.dispatch_key):
+        if op is not None and not _has_kernel(op, spec.dispatch_key):
             return None, f"this torch build registers no {spec.dispatch_key} kernel for aten::{op}"
     if spec.min_capability is not None and (capability is None or tuple(capability) < spec.min_capability):
         need = ".".join(map(str, spec.min_capability))
@@ -206,6 +211,18 @@ def dequantize_tensor(qw: QuantizedWeight, *, out_dtype: Optional[torch.dtype] =
     return w.t() if qw.pretransposed and w.ndim == 2 else w
 
 
+def _scales_in(qw: QuantizedWeight, dtype: torch.dtype, kernel: str) -> torch.Tensor:
+    """`qw`'s scales in `dtype`, the dtype `kernel` reads them in; refused by name where one does not survive the cast (a
+    non-zero scale rounded to zero, or one out of the dtype's range): its row or group would compute from a wrong weight."""
+    cast = qw.scale.to(dtype)
+    lost = int(((cast == 0) & (qw.scale != 0)).sum()) + int((~torch.isfinite(cast)).sum())
+    if lost:
+        raise RuntimeError(f"ZERO FALLBACK: {lost} of the {qw.scale.numel()} scales of an {qw.mode} weight "
+                           f"{tuple(qw.orig_shape)} round to zero or overflow in {str(dtype).split('.')[-1]}, the dtype "
+                           f"aten::{kernel} reads them in")
+    return cast
+
+
 def bind_fused_gemm(qw: QuantizedWeight, spec: Optional[FusedGemm],
                     dtype: torch.dtype) -> Union[QuantizedWeight, torch.Tensor]:
     """Bind a weight already on its device to `spec`'s kernel computing in `dtype` (`fused_gemm_for`'s answer for that device).
@@ -220,11 +237,12 @@ def bind_fused_gemm(qw: QuantizedWeight, spec: Optional[FusedGemm],
     if n % spec.n_multiple:
         return dequantize_tensor(qw, out_dtype=dtype)
     if spec.packer is None:
-        return replace(qw, scale=qw.scale.reshape(n).to(dtype), kernel=spec.kernel)
+        return replace(qw, scale=_scales_in(qw, dtype, spec.kernel).reshape(n), kernel=spec.kernel)
     g = qw.group_size
     if qw.mode == "int4_hadamard":
         _hadamard_matrix(g, str(qw.device))       # built now, on its device, so no capture or decode step creates it
-    scales_and_zeros = torch.stack([qw.scale.t(), torch.zeros_like(qw.scale.t())], dim=-1).to(dtype).contiguous()
+    scale = _scales_in(qw, dtype, spec.kernel).t()
+    scales_and_zeros = torch.stack([scale, torch.zeros_like(scale)], dim=-1).contiguous()
     pack = getattr(torch.ops.aten, spec.packer)
     if spec.dispatch_key == "CPU":
         packed = pack(_int4_codes(qw).contiguous(), 2)
@@ -241,13 +259,23 @@ def _fused_kernel_call(qw: QuantizedWeight) -> Callable[[torch.Tensor, torch.Ten
     return lambda x2, scales: op(x2, qw.data, qw.group_size, scales)
 
 
-def _fused_linear(x: torch.Tensor, qw: QuantizedWeight, bias: Optional[torch.Tensor] = None) -> torch.Tensor:
-    """`x @ W.T (+ bias)` through the weight's bound kernel. Activations in a dtype the kernel reads keep it (its scales are
-    cast to them); any other dtype is computed in the dtype the weight was bound for, and the result returns to `x.dtype`."""
+def _fused_linear(x: torch.Tensor, qw: QuantizedWeight, bias: Optional[torch.Tensor] = None,
+                  alpha: float = 1) -> torch.Tensor:
+    """`alpha * (x @ W.T) (+ bias)` through the weight's bound kernel, computed in the dtype that holds both the activations
+    and the bound scales unrounded (`torch.promote_types`); the result returns to `x.dtype`. `alpha` scales the kernel's
+    scales (and zero points), so the product is scaled before the kernel stores it. A kernel that reads no such dtype (an
+    fp32 activation at the CUDA int4 kernel, which reads bf16 alone) is refused by name: rounding the activation would
+    compute the op below the precision its graph or a precision pin asks."""
     x2 = x.reshape(-1, x.shape[-1])
-    if x2.dtype not in _KERNEL_DTYPES[(qw.kernel, x.device.type)]:
-        x2 = x2.to(qw.scale.dtype)
-    scales = qw.scale if qw.scale.dtype == x2.dtype else qw.scale.to(x2.dtype)
+    compute = torch.promote_types(x2.dtype, qw.scale.dtype)
+    reads = _KERNEL_DTYPES[(qw.kernel, x.device.type)]
+    if compute not in reads:
+        raise RuntimeError(f"ZERO FALLBACK: aten::{qw.kernel} on {x.device.type} reads "
+                           f"{'/'.join(str(d).split('.')[-1] for d in reads)} activations; a "
+                           f"{str(x2.dtype).split('.')[-1]} activation reached a weight bound for "
+                           f"{str(qw.scale.dtype).split('.')[-1]}, and that kernel would round it")
+    x2 = x2.to(compute)
+    scales = qw.scale.to(compute) if alpha == 1 else qw.scale.to(compute) * alpha
     if qw.mode == "int4_hadamard":
         x2 = hadamard_rotate(x2, qw.group_size)
     y = _fused_kernel_call(qw)(x2.contiguous(), scales).to(x.dtype)
@@ -302,8 +330,8 @@ def quantized_addmm(
     if not isinstance(b, QuantizedWeight) and not isinstance(a, QuantizedWeight):
         return torch.ops.aten.addmm(bias, a, b, beta=beta, alpha=alpha)
     if _fused_as_transposed(b) and not isinstance(a, QuantizedWeight):
-        y = _fused_linear(a, b)
-        return (y if alpha == 1 else y * alpha) + (bias if beta == 1 else bias * beta)
+        y = _fused_linear(a, b, alpha=alpha)
+        return y if beta == 0 else y + (bias if beta == 1 else bias * beta)       # beta 0: the bias is not read
     dtype = a.dtype if isinstance(a, torch.Tensor) else b.dtype
     return torch.ops.aten.addmm(bias, _materialize_weight(a, dtype), _materialize_weight(b, dtype), beta=beta, alpha=alpha)
 

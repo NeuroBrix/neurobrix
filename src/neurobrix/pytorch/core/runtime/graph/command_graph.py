@@ -15,7 +15,8 @@ step's kernels once and replays them for every token after:
   the arena after each replay.
 * The step key is the binding of the shape symbols and the shapes of the sequence's inputs. The first step of a key
   runs eagerly (the warm-up); the second is captured - each segment runs once more on a side stream, checked op by op,
-  then is recorded and replayed; every later step of the key replays.
+  then is recorded and replayed; every later step of the key replays. One key is kept (`STEPS_KEPT`, the one Prism
+  prices): a step of another key releases it before its own capture.
 * A step's outputs that live in graph memory are cloned before they leave the sequence: the next replay never
   overwrites what a caller holds.
 
@@ -43,8 +44,9 @@ _log = logging.getLogger(__name__)
 
 #: the diagnostic switch that keeps every decode step on the eager path
 DISABLE_SWITCH = "NBX_DISABLE_COMMAND_GRAPH"
-#: captured step keys kept per sequence (a serving batch size is one key; the oldest is released past this)
-STEPS_KEPT = 4
+#: captured step keys kept per sequence: the one Prism prices (pytorch/prism/command_graph_reserve.py, the planned
+#: request's key); a step of another key (another batch size) releases it before its own pool is made
+STEPS_KEPT = 1
 #: distinct step keys seen once before the graph decides the steps never repeat
 KEYS_SEEN_MAX = 32
 #: capture attempts per sequence before it stays eager
@@ -393,6 +395,8 @@ class DecodeCommandGraph:
     def _capture(self, arena, key: tuple, part: _Partition) -> None:
         seq = self._seq
         dispatch = seq.dispatch()
+        while len(self._steps) >= STEPS_KEPT:           # never more kept at once than the plan priced
+            self._steps.pop(next(iter(self._steps)))
         step = _Step(self._backend.new_pool())
         owned: Dict[int, torch.Tensor] = {}
         replayed = 0
@@ -418,8 +422,6 @@ class DecodeCommandGraph:
                 return
             step.items.append(rec)
             replayed += item.end - item.start
-        if len(self._steps) >= STEPS_KEPT:
-            self._steps.pop(next(iter(self._steps)))
         self._steps[key] = step
         self._seen.pop(key, None)
         self.captures += 1

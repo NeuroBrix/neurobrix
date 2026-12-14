@@ -214,16 +214,26 @@ def test_the_step_is_cut_around_its_intercepted_op_and_its_inputs_are_copied_int
     assert [w[0] for w in second.weights] == [slot["param::w2"]]
 
 
-def test_a_new_input_shape_is_a_new_key_warmed_up_then_captured_and_both_keys_replay(weights):
-    seq, r = _sequence(*weights, _RecordingBackend())
+def test_a_new_input_shape_is_a_new_key_that_releases_the_kept_one_before_its_capture(weights):
+    """One key is kept, the one Prism prices (`STEPS_KEPT`): batch 2's capture releases batch 1's step before its
+    pool is made, so batch 1 coming back is warmed up again."""
+    backend = _RecordingBackend()
+    kept_at_pool = []
+    seq, r = _sequence(*weights, backend)
+
+    def new_pool():
+        kept_at_pool.append(len(seq._command_graph._steps))
+        return object()
+    backend.new_pool = new_pool
     ref_seq, rr = _sequence(*weights)
     plan = [1, 1, 1, 2, 2, 2, 1, 2]
     for i, (b, x) in enumerate(zip(plan, [t for b in plan for t in _tokens(1, b, seed=10 + b)])):
         y = _step(seq, r, x, decode=True)
         assert torch.equal(y, _step(ref_seq, rr, x, decode=False)), i
     cgraph = seq._command_graph
-    assert cgraph.captures == 2 and len(cgraph._steps) == 2
-    assert cgraph.replays == 4               # steps 3, 6, 7, 8
+    assert cg.STEPS_KEPT == 1 and cgraph.captures == 2 and len(cgraph._steps) == 1
+    assert kept_at_pool == [0, 0]            # no step kept while the next key's pool is made
+    assert cgraph.replays == 3               # steps 3, 6, 8; step 7 warms batch 1 up again
 
 
 def test_a_moved_weight_drops_the_captured_step_names_it_and_keeps_the_eager_bytes(weights, caplog):

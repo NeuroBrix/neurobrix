@@ -169,9 +169,20 @@ def test_a_freed_block_merges_with_its_free_neighbours():
 
 
 @pytest.mark.parametrize("settings, expected", [("expandable_segments:True", True), ("expandable_segments:False", False),
-                                                (None, False), ("max_split_size_mb:128,expandable_segments:true", True)])
+                                                (None, False), ("pinned_use_cuda_host_register:True,expandable_segments:true", True),
+                                                ("backend:native,per_process_memory_fraction:0.9", False)])
 def test_the_allocator_settings_say_whether_segments_expand(settings, expected):
     assert expandable_segments(settings) is expected
+
+
+@pytest.mark.parametrize("settings, refused", [("max_split_size_mb:128,expandable_segments:true", "max_split_size_mb:128"),
+                                               ("roundup_power2_divisions:1", "roundup_power2_divisions:1"),
+                                               ("garbage_collection_threshold:0.6", "garbage_collection_threshold:0.6"),
+                                               ("backend:cudaMallocAsync", "backend:cudaMallocAsync")])
+def test_an_allocator_setting_the_replay_does_not_model_is_refused_by_name(settings, refused):
+    with pytest.raises(ValueError, match=f"ZERO FALLBACK: the caching allocator setting {refused} changes the blocks a "
+                                         f"pool reserves"):
+        expandable_segments(settings)
 
 
 # --- 4. the captured step's sequence, from the graph ---
@@ -214,7 +225,7 @@ def _events(graph, executed_ops=None):
 
 
 def test_the_step_sequence_is_its_ops_allocations_a_strided_copy_twice_and_no_view():
-    pool, side, nodes = _events(_step_graph())
+    pool, side, copies, nodes = _events(_step_graph())
     assert nodes == 3                                                  # t, mm, silu: one node each
     weight = F * H * 4
     assert pool == side == [
@@ -230,10 +241,25 @@ def test_the_step_sequence_is_its_ops_allocations_a_strided_copy_twice_and_no_vi
     # expandable: the two 11 MiB copies map two 20 MiB pages, the small tensors one 2 MiB page; fixed: two 12 MiB
     # segments and a 2 MiB one
     assert reserved_bytes(pool, True) == 42 * _MB and reserved_bytes(pool, False) == 26 * _MB
+    assert copies == [("alloc", ("input", 0, "input::x"), H * 2)]        # the graph input, the weight never
+
+
+def test_each_segment_copies_what_it_reads_from_outside_the_captured_ops_and_keeps_it():
+    """After the eager attention, segment 1 reads the attention's output and the graph's input again: each is copied
+    into a buffer of that segment (`DecodeCommandGraph._capture_segment`), none freed; y, segment 0's output, is the
+    graph's own and is not copied."""
+    graph = _step_graph(attention=True)
+    graph["tensors"]["m"] = _t([1, F])
+    graph["ops"]["aten.mul::0"] = _op("aten::mul", ["a", "input::x"], ["m"])
+    graph["execution_order"].append("aten.mul::0")
+    _, _, copies, nodes = _events(graph)
+    assert nodes == 4
+    assert copies == [("alloc", ("input", 0, "input::x"), H * 2), ("alloc", ("input", 1, "a"), F * 2),
+                      ("alloc", ("input", 1, "input::x"), H * 2)]
 
 
 def test_a_tensor_an_eager_op_reads_is_held_by_the_pool_and_dropped_by_the_warm_up_at_its_segment_end():
-    pool, side, nodes = _events(_step_graph(attention=True))
+    pool, side, _, nodes = _events(_step_graph(attention=True))
     assert nodes == 3, "the eager attention is no node of a graph"
     assert not any(e[1] == "a" for e in pool + side), "the eager attention's output is no graph tensor"
     assert ("free", "y") not in pool, "read past its segment: the graph holds it"
@@ -246,7 +272,7 @@ def test_a_tensor_an_eager_op_reads_is_held_by_the_pool_and_dropped_by_the_warm_
 
 def test_an_op_the_executed_graph_folds_runs_eagerly_and_allocates_nothing_in_the_pool():
     graph = _step_graph()
-    pool, _, nodes = _events(graph, executed_ops={"aten.t::0", "aten.silu::0"})   # the mm folded into a fused eager op
+    pool, _, _, nodes = _events(graph, executed_ops={"aten.t::0", "aten.silu::0"})   # the mm folded into a fused eager op
     assert pool == [("alloc", "o", F * 2)] and nodes == 2
 
 
@@ -281,18 +307,20 @@ def _priced(monkeypatch, driver_mb=None, node_kb=None, settings=None, prof=None,
 
 def test_an_unmeasured_driver_is_not_priced_and_the_plan_says_so(monkeypatch):
     price = _priced(monkeypatch)
-    assert (price.pool_bytes, price.warm_up_bytes, price.driver_bytes) == (42 * _MB, 42 * _MB, None)
-    assert price.total_bytes == 84 * _MB
+    assert (price.pool_bytes, price.warm_up_bytes, price.input_copy_bytes, price.driver_bytes) == (
+        42 * _MB, 42 * _MB, 2 * _MB, None)
+    assert price.total_bytes == 86 * _MB
     assert ("memory.compiled_command_graph_driver_mb and memory.compiled_command_graph_driver_kb_per_node are "
             "unmeasured on nvidia/volta") in price.note
-    assert "pool 42 MiB and the warm-up stream's blocks 42 MiB (expandable segments)" in price.note
+    assert ("pool 42 MiB, the warm-up stream's blocks 42 MiB and its segments' input copies 2 MiB (expandable "
+            "segments)") in price.note
 
 
 def test_a_profile_holding_the_base_alone_is_not_priced_and_says_the_key_it_lacks(monkeypatch):
     """A profile measured before the driver's memory had a cost per node: its base alone prices nothing (the
     first --compiled launch measures the probe again, `hardware_facts.measurements_owed`)."""
     price = _priced(monkeypatch, driver_mb=22)
-    assert price.driver_bytes is None and price.total_bytes == 84 * _MB
+    assert price.driver_bytes is None and price.total_bytes == 86 * _MB
     assert "memory.compiled_command_graph_driver_kb_per_node is unmeasured on nvidia/volta" in price.note
     assert "memory.compiled_command_graph_driver_mb " not in price.note
 
@@ -302,7 +330,7 @@ def test_a_measured_driver_is_its_base_and_its_cost_per_captured_node_beside_the
     nodes left out of the note, a view not counted (2 nodes: 22.125 MiB)."""
     price = _priced(monkeypatch, driver_mb=22, node_kb=64)
     assert price.driver_bytes == 22 * _MB + 3 * 64 * _KB
-    assert price.total_bytes == (42 + 42 + 22) * _MB + 3 * 64 * _KB
+    assert price.total_bytes == (42 + 42 + 2 + 22) * _MB + 3 * 64 * _KB
     assert "the driver's graph memory 22 MiB (22 MiB + 64 KiB x 3 captured nodes), measured on nvidia/volta" in price.note
 
 
@@ -320,7 +348,40 @@ def test_the_driver_rule_is_base_plus_cost_per_node_times_nodes(base_mb, node_kb
 
 def test_the_operators_allocator_settings_win_over_the_vendor_files(monkeypatch):
     price = _priced(monkeypatch, settings="expandable_segments:False")
-    assert price.total_bytes == 2 * 26 * _MB and "(fixed segments)" in price.note
+    assert price.total_bytes == (2 * 26 + 2) * _MB and "(fixed segments)" in price.note
+
+
+def test_the_step_is_priced_on_each_card_model_and_the_largest_price_kept(monkeypatch):
+    """A profile of a 16 GB volta and an 80 GB ampere: the decoder is placed after it is priced, on either. The
+    ampere's driver costs more per node; reading the smaller card's vendor file alone priced the volta's 108 MiB."""
+    from neurobrix.pytorch.prism import attention_scratch
+    driver = {"volta": (22, 64), "ampere": (40, 128)}
+    monkeypatch.setattr(attention_scratch, "vendor_memory", lambda d: {
+        "compiled_allocator_settings": "expandable_segments:True", cgr.DRIVER_BASE_KEY: driver[d.architecture][0],
+        cgr.DRIVER_NODE_KEY: driver[d.architecture][1]})
+    cards = SimpleNamespace(devices=[
+        SimpleNamespace(get_device_string=lambda: "cuda:0", memory_mb=16384, brand="nvidia", architecture="volta"),
+        SimpleNamespace(get_device_string=lambda: "cuda:1", memory_mb=81920, brand="nvidia", architecture="ampere")])
+    graph = _step_graph()
+    price = cgr.decode_reserve(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), True, cards,
+                               "compiled", _widths(graph))
+    assert price.driver_bytes == 40 * _MB + 3 * 128 * _KB
+    assert price.total_bytes == (42 + 42 + 2 + 40) * _MB + 3 * 128 * _KB
+    assert "measured on nvidia/ampere" in price.note
+    assert "the largest of its card models' prices (nvidia/volta 108 MiB, nvidia/ampere 126 MiB)" in price.note
+
+
+def test_a_dimension_that_does_not_evaluate_at_the_request_is_refused_not_read_at_its_build_value():
+    """x's batch is an expression of a symbol the request does not bind: the activation walk reads its build value
+    (1), the captured step's allocations refuse it by name."""
+    graph = _step_graph()
+    graph["tensors"]["input::x"]["symbolic_shape"] = {"dims": [{"type": "symbol", "id": "s_unbound", "trace": 1}, H]}
+    prof = ActivationProfiler(graph)
+    symbols = prof.build_symbol_map(InputConfig(batch_size=1, seq_len=1))
+    assert prof._resolve_shape(graph["tensors"]["input::x"], symbols) == [1, H]
+    with pytest.raises(ValueError, match=r"ZERO FALLBACK: a dimension of input::x is an expression that does not "
+                                         r"evaluate to a size at this request \(unbound symbol s_unbound\)"):
+        prof.tensor_shape("input::x", symbols)
 
 
 @pytest.mark.parametrize("case", ["not the decoder", "host only", "apple silicon", "sequential", "switch"])
@@ -340,13 +401,14 @@ def test_the_gate_is_the_engines():
 
 # --- 6. on the installed decoders: the card's reserved rise ---
 
-@pytest.mark.parametrize("model, reserved_mb, nodes", [("TinyLlama-1.1B-Chat-v1.0", 204, 1939),
-                                                       ("granite-3.1-1b-a400m-instruct", 44, 2091)])
+@pytest.mark.parametrize("model, reserved_mb, nodes", [("TinyLlama-1.1B-Chat-v1.0", 206, 1939),
+                                                       ("granite-3.1-1b-a400m-instruct", 46, 2091)])
 def test_compute_memory_prices_the_cards_reserved_rise_for_the_decoder_alone(monkeypatch, model, reserved_mb, nodes):
     """V100-SXM2-16GB, --compiled, 128 tokens, batch 1: torch's reserved peak rose by 204 MiB (TinyLlama) and 44 MiB
     (granite, its experts in the fused eager op) with the graphs on; the committed v100-16g profile measured no driver
-    memory, so the price is the two pools. With the driver measured at 22 MiB and 64 KiB a node, the step's captured
-    ops (1939 and 2091) add 143 and 153 MiB, over the 122 MiB the card held beyond torch's pool for each."""
+    memory, so the price is the two pools and the segments' input copies (one 2 MiB page each: 206 and 46 MiB).
+    With the driver measured at 22 MiB and 64 KiB a node, the step's captured ops (1939 and 2091) add 143 and 153
+    MiB, over the 122 MiB the card held beyond torch's pool for each."""
     from tests.conftest import installed_container
     cache = installed_container(model)
     from neurobrix.nbx import NBXContainer

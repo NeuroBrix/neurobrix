@@ -14,6 +14,7 @@ import torch
 import torch.nn.functional as F
 
 import neurobrix.pytorch.core.dtype.quant_cache as qc
+import neurobrix.pytorch.core.dtype.runtime_quant as rq
 from neurobrix.pytorch.core.dtype.quant_cache import (
     eligible_linear_weight_ids,
     load_native_or_quantized,
@@ -37,6 +38,13 @@ from neurobrix.pytorch.core.dtype.runtime_quant import (
 F32, F16, BF16 = torch.float32, torch.float16, torch.bfloat16
 
 
+@pytest.fixture
+def every_kernel_registered(monkeypatch):
+    """A synthetic device's case decides on its capability and dtype alone, on any torch build (a CPU-only or macOS
+    build registers no CUDA kernel): the registration query answers yes."""
+    monkeypatch.setattr(rq, "_has_kernel", lambda _op, _key: True)
+
+
 @pytest.mark.parametrize("device_type, capability, dtype, mode, kernel", [
     ("cpu", None, F32, "int8", "_weight_int8pack_mm"),
     ("cpu", None, F16, "int8", "_weight_int8pack_mm"),
@@ -47,7 +55,8 @@ F32, F16, BF16 = torch.float32, torch.float16, torch.bfloat16
     ("cuda", (8, 0), BF16, "int4", "_weight_int4pack_mm"),
     ("cuda", (9, 0), BF16, "int4_hadamard", "_weight_int4pack_mm"),
 ])
-def test_the_rule_names_the_native_kernel_where_the_device_has_one(device_type, capability, dtype, mode, kernel):
+def test_the_rule_names_the_native_kernel_where_the_device_has_one(device_type, capability, dtype, mode, kernel,
+                                                                   every_kernel_registered):
     spec, reason = fused_gemm_for(device_type, capability, dtype, mode)
     assert spec is not None and spec.kernel == kernel and reason == ""
 
@@ -62,7 +71,8 @@ def test_the_rule_names_the_native_kernel_where_the_device_has_one(device_type, 
     ("mps", None, F16, "int8", "no fused int8 GEMM is admitted on mps"),
     ("mps", None, F16, "int4", "no fused int4 GEMM is admitted on mps"),
 ])
-def test_the_rule_names_why_a_device_has_no_fused_gemm(device_type, capability, dtype, mode, reason):
+def test_the_rule_names_why_a_device_has_no_fused_gemm(device_type, capability, dtype, mode, reason,
+                                                       every_kernel_registered):
     assert fused_gemm_for(device_type, capability, dtype, mode) == (None, reason)
 
 
@@ -114,6 +124,9 @@ def test_hadamard_rotation_is_its_own_inverse_and_int4_hadamard_dequantizes_to_t
     x = torch.randn(4, 128)
     assert torch.allclose(hadamard_rotate(hadamard_rotate(x, 64), 64), x, atol=1e-5)
     assert torch.allclose(hadamard_rotate(x, 64).norm(dim=-1), x.norm(dim=-1), atol=1e-4)
+    unit = torch.zeros(1, 64)
+    unit[0, 0] = 1.0
+    assert torch.equal(hadamard_rotate(unit, 64), torch.full((1, 64), 0.125))       # the first column of H / 8
     w = torch.randn(16, 128)
     err = (dequantize_tensor(quantize_tensor(w, "int4_hadamard"), out_dtype=F32) - w).abs().max().item()
     assert err < 0.5 * w.abs().max().item() / 7.0 * 4      # int4 step (absmax / 7) per group, rotated back
@@ -176,7 +189,8 @@ def _v100_executor(mode):
 
 
 @pytest.mark.parametrize("mode", ["int4", "int4_hadamard"])
-def test_an_int4_mode_on_a_card_with_no_int4_kernel_is_refused_by_name_before_a_weight_is_read(mode, monkeypatch, tmp_path):
+def test_an_int4_mode_on_a_card_with_no_int4_kernel_is_refused_by_name_before_a_weight_is_read(mode, monkeypatch, tmp_path,
+                                                                                               every_kernel_registered):
     monkeypatch.setattr(qc, "device_gemm_facts", lambda _d: ("cuda", (7, 0)))
 
     def _never_read(*_a, **_k):
@@ -190,7 +204,8 @@ def test_an_int4_mode_on_a_card_with_no_int4_kernel_is_refused_by_name_before_a_
         "has none: aten::_weight_int4pack_mm is built for compute capability 8.0 and above; the device has 7.0")
 
 
-def test_int8_on_a_card_with_no_fp16_kernel_keeps_the_dequantize_path_and_says_why(monkeypatch, caplog):
+def test_int8_on_a_card_with_no_fp16_kernel_keeps_the_dequantize_path_and_says_why(monkeypatch, caplog,
+                                                                                    every_kernel_registered):
     monkeypatch.setattr(qc, "device_gemm_facts", lambda _d: ("cuda", (7, 0)))
     qw = quantize_tensor(torch.randn(16, 64), "int8")
     weights = {"w": qw, "norm": torch.ones(16)}
@@ -235,3 +250,112 @@ def test_a_cpu_load_binds_every_quantized_weight_to_the_cpu_kernel(tmp_path, mon
     assert torch.equal(out["w_odd"], raw["w_odd"])                     # 96 input columns: no 64-wide group, kept dense
     assert ("[RuntimeQuant] gemm: mode=int4_hadamard device=cpu dtype=float32 kernel=aten::_weight_int4pack_mm_for_cpu "
             "weights=1 dense_untileable=0") in caplog.text
+
+
+def test_a_scale_the_kernel_dtype_rounds_to_zero_is_refused_at_binding():
+    """1e-6 weights give int8 scales near 7.9e-9, below fp16's smallest subnormal: bound in fp16 every row would
+    compute from a zero weight. Bound in fp32 they survive."""
+    qw = quantize_tensor(torch.full((16, 64), 1e-6), "int8")
+    with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: 16 of the 16 scales of an int8 weight \(16, 64\) round to "
+                                           r"zero or overflow in float16, the dtype aten::_weight_int8pack_mm reads"):
+        bind_fused_gemm(qw, fused_gemm_for("cpu", None, F16, "int8")[0], F16)
+    bound = bind_fused_gemm(qw, fused_gemm_for("cpu", None, F32, "int8")[0], F32)
+    assert bool((bound.scale > 0).all())
+
+
+def test_an_activation_narrower_than_the_bound_scales_computes_at_the_scales_width():
+    """A weight bound in fp32 meets an fp16 activation: the GEMM runs in fp32 (the scales are never rounded to the
+    activation's dtype) and returns fp16. Rounded to fp16, these 7.9e-9 scales would make the product zero."""
+    qw = quantize_tensor(torch.full((16, 64), 1e-6), "int8")
+    bound = bind_fused_gemm(qw, fused_gemm_for("cpu", None, F32, "int8")[0], F32)
+    y = quantized_linear(torch.full((2, 64), 1000.0, dtype=F16), bound)
+    assert y.dtype == F16 and torch.allclose(y.float(), torch.full((2, 16), 0.064), rtol=1e-2)
+
+
+def test_an_activation_the_kernel_would_round_is_refused_by_name(monkeypatch):
+    """The CUDA int4 kernel reads bf16 alone: an fp32 activation (an op a precision pin or the graph keeps in fp32)
+    would be rounded to bf16 and computed there. Shown on the CPU kernel, made to read bf16 alone."""
+    qw = quantize_tensor(torch.randn(16, 64), "int4")
+    bound = bind_fused_gemm(qw, fused_gemm_for("cpu", None, BF16, "int4")[0], BF16)
+    monkeypatch.setitem(rq._KERNEL_DTYPES, ("_weight_int4pack_mm_for_cpu", "cpu"), (BF16,))
+    assert quantized_linear(torch.randn(2, 64, dtype=BF16), bound).dtype == BF16
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: aten::_weight_int4pack_mm_for_cpu on cpu reads bfloat16 "
+                                           "activations; a float32 activation reached a weight bound for bfloat16"):
+        quantized_linear(torch.randn(2, 64), bound)
+
+
+def test_addmm_scales_the_product_by_alpha_before_it_is_stored():
+    """512 x 256 ones is 131072, past fp16's 65504: an fp16 kernel storing the product before alpha 0.25 gives inf,
+    aten.addmm gives 32768."""
+    qw = quantize_tensor(torch.ones(16, 256, dtype=F16), "int8")
+    bound = bind_fused_gemm(qw, fused_gemm_for("cpu", None, F16, "int8")[0], F16).with_pretransposed(True)
+    y = quantized_addmm(torch.zeros(16, dtype=F16), torch.full((1, 256), 512.0, dtype=F16), bound, alpha=0.25)
+    assert torch.equal(y, torch.full((1, 16), 32768.0, dtype=F16))
+
+
+def test_addmm_with_beta_zero_does_not_read_the_bias():
+    qw = quantize_tensor(torch.ones(16, 64), "int8")
+    bound = bind_fused_gemm(qw, fused_gemm_for("cpu", None, F32, "int8")[0], F32).with_pretransposed(True)
+    bias = torch.full((16,), float("nan"))
+    y = quantized_addmm(bias, torch.ones(1, 64), bound, beta=0)
+    assert torch.equal(y, torch.full((1, 16), 64.0))
+
+
+def test_int4_codes_and_scales_are_the_triton_format():
+    """Group 64, scale amax / 7, code q + 8, the even column in the low nibble. Group 0 (amax 7, scale 1): -7, 7, 5, 6
+    are codes 1, 15, 13, 14; group 1 (amax 3.5, scale 0.5): 3.5, -3.5, 1, 0 are codes 15, 1, 10, 8."""
+    w = torch.tensor([[-7.0, 7.0, 5.0, 6.0] * 16 + [3.5, -3.5, 1.0, 0.0] * 16])
+    qw = quantize_tensor(w, "int4")
+    assert qw.scale.tolist() == [[1.0, 0.5]] and qw.group_size == 64
+    assert qw.data[0, :2].tolist() == [1 | (15 << 4), 13 | (14 << 4)]
+    assert qw.data[0, 32:34].tolist() == [15 | (1 << 4), 10 | (8 << 4)]
+
+
+def test_a_complete_nbxq1_cache_hit_is_bound_to_the_fused_kernel_too(tmp_path, monkeypatch):
+    """The second load reads the component from its complete NBXQ1 cache (no weight file read): its weights are bound
+    to the CPU int4 kernel as the first load's were."""
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    torch.manual_seed(7)
+    dag = {"ops": {"t0": {"op_type": "aten.t", "input_tensor_ids": ["param::w_lin"], "output_tensor_ids": ["t0_out"]},
+                   "mm0": {"op_type": "aten.mm", "input_tensor_ids": ["x", "t0_out"]}}}
+    raw = {"w_lin": torch.randn(32, 128), "norm.weight": torch.ones(32)}
+    reads = []
+
+    class _Loader:
+        def __init__(self, _p):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            pass
+
+        def load_component(self, _c, _dev, _dt, only=None):
+            reads.append(1)
+            return dict(raw)
+
+    (tmp_path / "m").mkdir()
+    (tmp_path / "m" / "manifest.json").write_text("{\"v\": 1}")
+    ex = SimpleNamespace(quantize_weights="int4", host_held=None, _dag=dag, device="cpu")
+
+    def load():
+        return load_native_or_quantized(ex, None, None, str(tmp_path / "m"), "model", None, None,
+                                        weight_loader_cls=_Loader, torch_dtype=F32, only_keys=None)
+    assert load()["w_lin"].kernel == "_weight_int4pack_mm_for_cpu"
+    cdir = qc.quant_cache_dir(qc.container_quant_fingerprint(str(tmp_path / "m"), "model", F32))
+    torch.save({"norm.weight": raw["norm.weight"]}, cdir / "nonquant.pt")
+    (cdir / "component_index.json").write_text(
+        "{\"mode\": \"int4\", \"quantized_keys\": [\"w_lin\"], \"native_keys\": [\"norm.weight\"]}")
+    again = load()
+    assert reads == [1], "the second load is the complete cache's"
+    assert isinstance(again["w_lin"], QuantizedWeight) and again["w_lin"].kernel == "_weight_int4pack_mm_for_cpu"
+
+
+def test_a_bound_weight_never_moves_to_another_device_type():
+    qw = quantize_tensor(torch.randn(16, 64), "int4")
+    bound = bind_fused_gemm(qw, fused_gemm_for("cpu", None, F32, "int4")[0], F32)
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: a weight bound to aten::_weight_int4pack_mm_for_cpu on cpu "
+                                           "cannot move to meta"):
+        bound.to("meta")
+    assert qw.to("meta").device.type == "meta"                       # unbound, its cache layout moves anywhere

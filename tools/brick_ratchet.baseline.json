@@ -503,7 +503,7 @@
     5
    ],
    "src/neurobrix/pytorch/prism/profiler.py::ActivationProfiler._resolve_shape": [
-    47,
+    44,
     5
    ],
    "src/neurobrix/pytorch/prism/profiler.py::ActivationProfiler.build_symbol_map": [
@@ -567,7 +567,7 @@
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._temporal_stream": [
-    116,
+    115,
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._try_block_scatter": [

@@ -35,14 +35,31 @@ def _up(n: int, unit: int) -> int:
     return -(-int(n) // unit) * unit
 
 
+#: the allocator settings that change no byte a device pool reserves (c10/core/AllocatorConfig.h and
+#: c10/cuda/CUDAAllocatorConfig.h of torch 2.14): the pinned host cache's, the allocator's lock, and the cap on the
+#: device's memory (an allocation past it fails, its size unchanged); `backend` only as torch's own caching allocator
+NEUTRAL_SETTINGS = frozenset({
+    "pinned_use_cuda_host_register", "pinned_use_hip_host_register", "pinned_num_register_threads",
+    "pinned_use_background_threads", "pinned_max_cached_size_mb", "pinned_max_round_threshold_mb",
+    "pinned_reserve_segment_size_mb", "pinned_free_catch_all", "release_lock_on_cudamalloc", "release_lock_on_hipmalloc",
+    "per_process_memory_fraction"})
+
+
 def expandable_segments(settings: Optional[str]) -> bool:
     """Whether the allocator settings string `settings` ("key:value,key:value", torch's form) turns expandable
-    segments on."""
+    segments on. A setting that changes how the allocator sizes, splits, rounds or frees its blocks and that this
+    replay does not model (`max_split_size_mb`, `roundup_power2_divisions`, `garbage_collection_threshold`, ...) is
+    refused by name: the replay would price another allocator than the one the run sets."""
+    expandable = False
     for item in str(settings or "").split(","):
-        key, _, value = item.partition(":")
-        if key.strip() == "expandable_segments":
-            return value.strip().lower() == "true"
-    return False
+        key, _, value = (part.strip() for part in item.partition(":"))
+        if not key or key in NEUTRAL_SETTINGS or (key == "backend" and value == "native"):
+            continue
+        if key != "expandable_segments":
+            raise ValueError(f"ZERO FALLBACK: the caching allocator setting {key}:{value} changes the blocks a pool "
+                             f"reserves and the captured decode step's price does not model it (settings {settings!r})")
+        expandable = value.lower() == "true"
+    return expandable
 
 
 class _Block:
