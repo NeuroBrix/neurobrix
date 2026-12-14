@@ -11,6 +11,10 @@ architecture: x86_64
 device_prefix: "cpu"
 
 memory:
+  # How many streamed pieces of a layer-streamed component hold their weights on this device at once: the piece
+  # computing and the ones loading ahead of it on a transfer stream (`pytorch/prism/layer_partition.prefetch_depth`).
+  # 1: one piece at a time, each loaded when its turn comes. A deeper window is written here once measured on the device.
+  layer_stream_prefetch_depth: 1
   # The allocation granule a state page row is placed at: torch's CPU allocator alignment. MEASURED 2026-11-01 on the
   # rack (Intel Xeon Gold 6230, x86_64, torch 2.14.0+cu126): 64 = the largest power of two dividing every data pointer
   # of 4 000 CPU tensors of odd sizes over eight dtypes (float32/16, bfloat16, int64/32/8, uint8, bool; c10's CPU

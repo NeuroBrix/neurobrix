@@ -26,6 +26,10 @@
 device_prefix: "cuda"
 
 memory:
+  # How many streamed pieces of a layer-streamed component hold their weights on this device at once: the piece
+  # computing and the ones loading ahead of it on a transfer stream (`pytorch/prism/layer_partition.prefetch_depth`).
+  # 1: one piece at a time, each loaded when its turn comes. A deeper window is written here once measured on the device.
+  layer_stream_prefetch_depth: 1
   # A released page returns to the pool at once: kernels on one stream run in issue order.
   # SOURCE: https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/asynchronous-execution.html, read 2026-11-17: "The order of execution of operations in a stream is sequential and the
   # operations are executed in the order they are enqueued into the stream."

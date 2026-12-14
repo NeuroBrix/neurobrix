@@ -50,6 +50,9 @@ _DEAD_KEYS = ("sdpa_smem_safety", "gpu_family", "memory.compiled_conv3d_workspac
               # the compiled runtime base keyed to library 0.1.11 (volta, apple_m4_pro): a compiled figure is read under
               # its torch release only, so no reader matched it
               "measured.runtime_base_mb.compiled")
+#: - a key added to every class with the value that keeps what each one did: the streamed pieces a device holds at once
+#:   (`memory.layer_stream_prefetch_depth`, 1 everywhere: one piece at a time, as every streamed run loaded before).
+_ADDED_KEYS = ("memory.layer_stream_prefetch_depth",)
 #: - the keys a class now resolves from a policy (config/vendors/policies.yml) or no longer states, by class: the
 #:   Volta queue figures copied into every AMD and Intel file are deleted (the policy holds them, as a fraction of the
 #:   device's memory), the release rule comes from the policy there; cuDNN's conv3d workspace (none) is the CUDA policy
@@ -131,7 +134,7 @@ def _vendor_fingerprint(vendor, arch):
     cfg, by_capability, arena = _vendor_resolution_on("triton", vendor, arch)
     if (vendor, arch) in _ADDED_AUTOTUNE_BUCKETS_VENDORS and isinstance(cfg.get("autotune"), dict):
         cfg["autotune"].pop("buckets", None)
-    for key in _DEAD_KEYS + (() if (vendor, arch) in _UNCHANGED else _RESOLVED_ANEW.get(vendor, ())):
+    for key in _DEAD_KEYS + _ADDED_KEYS + (() if (vendor, arch) in _UNCHANGED else _RESOLVED_ANEW.get(vendor, ())):
         _drop(cfg, key)
     for key in _VOLTA_COPIES_DELETED.get((vendor, arch), ()):
         _drop(cfg, key)
@@ -150,7 +153,7 @@ def _active_fingerprint(arch):
     import neurobrix.core.config.loader  # noqa: F401 - the application's vendor directory, given to the library
     from nbxtensor import device as _nbx_device
     cfg = copy.deepcopy(_nbx_device.device_files().for_arch(arch))
-    for key in _DEAD_KEYS + ("memory.state_page_granule_bytes",) + _VOLTA_COPIES_DELETED_ARCH.get(arch, ()):
+    for key in _DEAD_KEYS + _ADDED_KEYS + ("memory.state_page_granule_bytes",) + _VOLTA_COPIES_DELETED_ARCH.get(arch, ()):
         _drop(cfg, key)
     _one_figure_per_engine(cfg)
     return _sha(cfg)

@@ -37,7 +37,11 @@ DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "ho
                                   "sequence_graph_driver_fit", "compiled_memory_here"},
             # the compiled loader stages a card's reads through blocks of PyTorch's caching host allocator, priced at
             # their power-of-two class; the Triton loader holds none
-            "host_footprint.py": {"pinned_class"}}
+            "host_footprint.py": {"pinned_class"},
+            # the compiled engine's streaming window: its pieces after the one computing load ahead on torch's transfer
+            # stream, so its partition prices the window and records it on the plan; the Triton strategy loads one
+            # piece at a time and its solver records its cut itself
+            "layer_partition.py": {"prefetch_depth", "record_partitions", "window_peak"}}
 #: what the PyTorch twin drops: Triton-only helpers that the PyTorch Prism never runs (R34 PR1)
 TRITON_ONLY = {
     "arena_probe.py": {

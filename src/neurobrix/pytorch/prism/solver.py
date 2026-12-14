@@ -522,6 +522,9 @@ class ExecutionPlan:
     # component -> the indices of its pieces held loaded between the component's runs (`Partition.resident`,
     # `LayerPartitioner.hybrid`): a re-entered component streams only the pieces the rung cannot hold beside the window.
     layer_stream_resident: Dict[str, List[int]] = field(default_factory=dict)
+    # component -> how many of its streamed pieces hold their weights at once, the piece computing and the ones loading
+    # ahead of it (`Partition.prefetch_depth`), for a component that holds more than one; absent: one at a time.
+    layer_stream_prefetch: Dict[str, int] = field(default_factory=dict)
     # component -> the streamed pieces held in HOST memory between the component's runs (`layer_partition.hold_on_host`,
     # Prism's host tier: the disk serves only what the host RAM cannot hold): {"pieces": [indices], "bytes": their
     # weight bytes, "pinned": the indices meant page-locked within the pinned-memory cap, "pinned_bytes"}; the rest of a
@@ -3126,15 +3129,10 @@ class PrismSolver:
             # rejected attempt's boundaries into another strategy's plan would
             # hand the executor segments nothing agreed to.
             _parts = getattr(self, "_layer_stream_partitions", None) or {}
-            plan.layer_stream_plan = {
-                name: [[seg.first_op, seg.last_op] for seg in part.segments]
-                for name, part in _parts.items()}
+            from neurobrix.pytorch.prism.layer_partition import record_partitions
+            record_partitions(plan, _parts)
             plan.layer_stream_graph = dict(getattr(self, "_layer_stream_graphs", None) or {})
             plan.layer_stream_moe = dict(getattr(self, "_layer_stream_moe", None) or {})
-            plan.layer_stream_chunks = {name: [dict(c) for c in part.chunks]
-                                        for name, part in _parts.items() if part.chunks}
-            plan.layer_stream_swapped = sorted(name for name, part in _parts.items() if part.swapped)
-            plan.layer_stream_resident = {name: list(part.resident) for name, part in _parts.items() if part.resident}
             for _rn, _held in plan.layer_stream_resident.items():
                 _p, _kept = _parts[_rn], sum(_parts[_rn].segments[i].weight_bytes for i in _held)
                 plan.selection_reason = (f"{plan.selection_reason} - {_rn}: {len(_held)} of {len(_p.segments)} pieces "
@@ -8619,7 +8617,7 @@ class PrismSolver:
         refusal stands, with the partitioner's own arithmetic available to say
         why.
         """
-        from neurobrix.pytorch.prism.layer_partition import LayerPartitioner
+        from neurobrix.pytorch.prism.layer_partition import LayerPartitioner, prefetch_depth
 
         # WHY this rung declined, in numbers, for the refusal to print. It returned None at eight
         # places and said nothing: 62 of Apple silicon's 242 refusals (4a3658d7) listed every strategy
@@ -8986,7 +8984,8 @@ class PrismSolver:
                                                               else 1.0),
                                            token_split=bool(getattr(self, "_token_split", False)),
                                            swap_values=bool(getattr(self, "_swap_values", False)),
-                                           beyond_walls=bool(getattr(self, "_regions_beyond_walls", False)))
+                                           # and how many pieces the card holds at once, its vendor file's fact
+                                           beyond_walls=bool(getattr(self, "_regions_beyond_walls", False)), prefetch_depth=prefetch_depth(getattr(target, "spec", None), getattr(self, "_mode", "compiled")))
                 # One piece's weights are one arena: bounded by the device's largest allocation, in
                 # the partitioner's stored bytes (the arena holds them at the device's cost multiplier).
                 _mult = target.get_cost_multiplier(self._get_component_dtype(container, comp_name))
@@ -10023,7 +10022,7 @@ def plan_record(plan: "ExecutionPlan") -> dict:
         rec["cfg_split_components"] = list(plan.cfg_split_components)
     if getattr(plan, "batch_split_components", None):
         rec["batch_split_components"] = {k: dict(v) for k, v in plan.batch_split_components.items()}
-    for _key in ("layer_stream_chunks", "layer_stream_swapped", "layer_stream_resident", "layer_stream_host_held"):
+    for _key in ("layer_stream_chunks", "layer_stream_swapped", "layer_stream_resident", "layer_stream_host_held", "layer_stream_prefetch"):
         if getattr(plan, _key, None):
             rec[_key] = copy.deepcopy(getattr(plan, _key))
     if plan.host_footprint:
