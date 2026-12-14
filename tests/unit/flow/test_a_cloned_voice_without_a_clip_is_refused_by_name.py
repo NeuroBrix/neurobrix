@@ -39,7 +39,8 @@ def test_the_clip_declaration_is_never_a_voice_name(tmp_path):
     assert AU.voices_to_choose(tmp_path, CLIP) == ["a"]                  # no default: the request must choose
     assert g2p.request_voice({}, CLIP) is None
     engine = types.SimpleNamespace(ctx=types.SimpleNamespace(
-        variable_resolver=types.SimpleNamespace(resolved={}), pkg=types.SimpleNamespace(defaults=CLIP)))
+        variable_resolver=types.SimpleNamespace(resolved={}), pkg=types.SimpleNamespace(defaults=CLIP),
+        nbx_path_str=str(tmp_path)))                                      # a container with no voice index
     with pytest.raises(RuntimeError, match="declares none as its default"):
         AU.requested_voice(engine, ["a"])
 
