@@ -110,9 +110,15 @@ def _plan(monkeypatch, mode, asked=120):
     from neurobrix.cli import create_parser
     from neurobrix.cli.commands.run import request_input_config
     from neurobrix.nbx import NBXContainer
+    from neurobrix.pytorch.core.runtime.graph.command_graph import DISABLE_SWITCH
     no_door(monkeypatch)
     pin_no_calibration(monkeypatch)
     pin_dedicated_card(monkeypatch, 16151, 306, "the rack's V100-16GB, nothing else on it")
+    # the cells pin the cache's growth reserve on a plan that holds the 7B decoder whole: with its captured decode
+    # step priced (command_graph_reserve.py: its pool and its warm-up stream's blocks, 522 MiB each, the fp32 copies of
+    # its feed-forward weights) the decoder no longer fits the 16 GB card whole, lazy_sequential streams it and no such
+    # plan is formed, so the steps run eagerly here, as the diagnostic switch keeps them
+    monkeypatch.setenv(DISABLE_SWITCH, "1")
     c = NBXContainer.load(str(container_root(MODEL)))
     man = c.get_manifest() or {}
     argv = ["run", "--model", MODEL, "--prompt", "Write a Python function that returns the n-th Fibonacci number.",

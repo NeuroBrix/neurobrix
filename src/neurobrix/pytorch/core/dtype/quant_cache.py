@@ -1,4 +1,4 @@
-"""Persistent NBXQ1 binary disk cache for runtime quantized `int8` weights.
+"""Persistent NBXQ1 binary disk cache for runtime quantized `int8` / `int4` / `int4_hadamard` weights.
 
 Stores `.nbxq1` files persistently under `engine_home() / "cache" / "quant" / <fingerprint>`
 keyed by container manifest/weights_index hash + compute dtype, and refuses shape/dtype mismatches.
@@ -27,14 +27,18 @@ from neurobrix.core.state.quant_cache_layout import (
     shared_component_lock,
 )
 from neurobrix.pytorch.core.dtype.runtime_quant import (
+    INT4_GROUP_SIZE,
     QUANT_CACHE_MAGIC,
     QuantizedWeight,
     VALID_RUNTIME_QUANT_MODES,
+    bind_fused_gemm,
+    device_gemm_facts,
+    fused_gemm_for,
     quantize_tensor,
 )
 
 _log = logging.getLogger(__name__)
-_CODE_TO_MODE = {1: "int8"}
+_CODE_TO_MODE = {1: "int8", 2: "int4", 3: "int4_hadamard"}
 _DTYPE_CODES = {
     torch.float16: 0,
     torch.bfloat16: 1,
@@ -138,7 +142,7 @@ def load_quantized_tensor(path: Union[str, os.PathLike]) -> QuantizedWeight:
     if len(blob) < 11 or blob[:5] != QUANT_CACHE_MAGIC:
         raise ValueError(f"ZERO FALLBACK: invalid NBXQ1 header in {path}")
 
-    _, version, mode_id, _, _, ndim = struct.unpack_from("<5sBBHBB", blob, 0)
+    _, version, mode_id, group_size, _, ndim = struct.unpack_from("<5sBBHBB", blob, 0)
     if version != 1 or mode_id not in _CODE_TO_MODE:
         raise ValueError(f"ZERO FALLBACK: unsupported NBXQ1 version={version} mode_id={mode_id}")
 
@@ -159,14 +163,16 @@ def load_quantized_tensor(path: Union[str, os.PathLike]) -> QuantizedWeight:
     data_flat = torch.frombuffer(bytearray(data_raw), dtype=torch.uint8).view(data_dtype).clone()
     scale_flat = torch.frombuffer(bytearray(scale_raw), dtype=torch.uint8).view(torch.float32).clone()
 
-    last_dim = orig_shape[-1] if orig_shape else 1
-    rows = data_flat.numel() // last_dim
+    rows = 1
+    for d in orig_shape[:-1]:
+        rows *= int(d)
     return QuantizedWeight(
         mode=_CODE_TO_MODE[mode_id],
-        data=data_flat.reshape(rows, last_dim),
-        scale=scale_flat.reshape(rows, 1),
+        data=data_flat.reshape(rows, -1),
+        scale=scale_flat.reshape(rows, -1),
         orig_shape=orig_shape,
         orig_dtype=orig_dtype,
+        group_size=int(group_size),
     )
 
 
@@ -372,11 +378,12 @@ def quantize_loaded_linear_weights(
     component: Optional[str] = None,
     torch_dtype_label: Optional[str] = None,
 ) -> Dict[str, Union[torch.Tensor, QuantizedWeight]]:
-    """Quantize eligible 2D linear weights on CPU with persistent NBXQ1 caching, then move to `device`."""
+    """Quantize eligible 2D linear weights on CPU with persistent NBXQ1 caching, then move to `device`. An int4 mode keeps a
+    weight whose input columns do not divide by its group dense, as the Triton branch does."""
     t0 = time.perf_counter()
     norm_mode = validate_weight_quant_option(mode)
-    if norm_mode != "int8":
-        raise ValueError(f"ZERO FALLBACK: quantize_loaded_linear_weights expects int8, got {mode!r}")
+    if norm_mode == "none":
+        raise ValueError(f"ZERO FALLBACK: quantize_loaded_linear_weights expects a quantized mode, got {mode!r}")
 
     cdir = quant_cache_dir(fingerprint)
     cdir.mkdir(parents=True, exist_ok=True)
@@ -389,7 +396,8 @@ def quantize_loaded_linear_weights(
         target_dev = shard_map.get(k, device) if shard_map else device
         if isinstance(target_dev, str) and not (target_dev == "cpu" or target_dev.startswith(("cuda", "mps"))):
             raise RuntimeError(f"ZERO FALLBACK: --quantize-weights does not support shard target {target_dev!r} for {k!r}")
-        if not (k in eligible_tids and isinstance(t, torch.Tensor) and t.ndim == 2 and t.is_floating_point()):
+        if not (k in eligible_tids and isinstance(t, torch.Tensor) and t.ndim == 2 and t.is_floating_point()
+                and (norm_mode == "int8" or t.shape[1] % INT4_GROUP_SIZE == 0)):
             if drop_original_weights and isinstance(t, torch.Tensor):
                 native_cpu[k] = t.detach().cpu()
             out[k] = t.to(target_dev) if isinstance(t, torch.Tensor) else t
@@ -423,8 +431,9 @@ def quantize_loaded_linear_weights(
     return out
 
 
-def eligible_linear_weight_ids(dag) -> set:
-    """Return linear-eligible weight IDs in both DAG (`param::...`) and loader key spaces."""
+def eligible_linear_weight_ids(dag, mode: str = "int8") -> set:
+    """Return linear-eligible weight IDs in both DAG (`param::...`) and loader key spaces. An int4 mode takes only the
+    weights every GEMM reads as `W[N, K]` (through `aten::t` or `aten::linear`): its groups and rotation run along `K`."""
     if not isinstance(dag, dict):
         return set()
     ops_raw = dag.get("ops_metadata") or dag.get("ops") or {}
@@ -444,15 +453,46 @@ def eligible_linear_weight_ids(dag) -> set:
                 t_map[out_tid] = in_tids[0]
         for tid in in_tids:
             consumers.setdefault(tid, set()).add(op_type)
+    as_k_by_n = {tid for tid, ops in consumers.items() if ops & {"aten::mm", "aten::addmm", "aten::matmul"}}
     for out_tid, src_tid in t_map.items():
         consumers.setdefault(src_tid, set()).update(consumers.get(out_tid, ()))
     allowed = {"aten::t", "aten::mm", "aten::addmm", "aten::matmul", "aten::linear"}
     eligible = set()
     for tid, ops in consumers.items():
+        if mode != "int8" and tid in as_k_by_n:
+            continue
         if tid.startswith("param::") and ops and ops.issubset(allowed):
             eligible.add(tid)
             eligible.add(tid[len("param::"):])
     return eligible
+
+
+def _gemm_choice(device: str, dtype: torch.dtype, mode: str):
+    """`fused_gemm_for` on one device. An int4 mode the device cannot run is refused by name: the PyTorch branch has no int4
+    GEMM of its own."""
+    spec, reason = fused_gemm_for(*device_gemm_facts(device), dtype, mode)
+    if spec is None and mode != "int8":
+        raise RuntimeError(f"ZERO FALLBACK: --quantize-weights={mode} runs on the PyTorch branch only through a fused "
+                           f"int4 GEMM, and {device} has none: {reason}")
+    return spec, reason
+
+
+def _bind_fused_gemms(weights: Dict[str, Union[torch.Tensor, QuantizedWeight]], mode: str, dtype: torch.dtype) -> None:
+    """Bind every quantized weight to the fused GEMM its device runs it with, in place, and say per device which one."""
+    choices: Dict[str, tuple] = {}
+    tally: Dict[str, List[int]] = {}
+    for k, w in weights.items():
+        if not isinstance(w, QuantizedWeight):
+            continue
+        dev = str(w.device)
+        if dev not in choices:
+            choices[dev], tally[dev] = _gemm_choice(dev, dtype, mode), [0, 0]
+        weights[k] = bind_fused_gemm(w, choices[dev][0], dtype)
+        tally[dev][0 if isinstance(weights[k], QuantizedWeight) else 1] += 1
+    for dev, (spec, reason) in choices.items():
+        kernel = f"aten::{spec.kernel}" if spec is not None else f"dequantize+aten::mm ({reason})"
+        _log.info(f"[RuntimeQuant] gemm: mode={mode} device={dev} dtype={str(dtype).split('.')[-1]} kernel={kernel} "
+                  f"weights={tally[dev][0]} dense_untileable={tally[dev][1]}")
 
 
 def load_native_or_quantized(executor, read_fn, held_weights_fn, nbx_path: str, component: str,
@@ -468,6 +508,7 @@ def load_native_or_quantized(executor, read_fn, held_weights_fn, nbx_path: str, 
             return held_weights_fn(executor.host_held, lambda: read_fn("cpu"), executor.device) if (executor.host_held is not None and only is None) else read_fn(executor.device)
     if executor.host_held is not None:
         raise RuntimeError("ZERO FALLBACK: --quantize-weights is not supported with host_held pieces")
+    _gemm_choice(str(executor.device), torch_dtype, qmode)     # an int4 mode the device cannot run refuses before any read
     fp = container_quant_fingerprint(nbx_path, component, torch_dtype)
     cdir = quant_cache_dir(fp)
     cached_full = _try_load_complete_quant_cache(
@@ -478,14 +519,15 @@ def load_native_or_quantized(executor, read_fn, held_weights_fn, nbx_path: str, 
             idx_path = cdir / "component_index.json"
             idx_payload = json.loads(idx_path.read_text(encoding="utf-8"))
             _unlink_shards_under_lock(idx_path, idx_payload, fp, qmode, nbx_path, component, str(torch_dtype))
+        _bind_fused_gemms(cached_full, qmode, torch_dtype)
         return cached_full
 
     refuse_if_shards_dropped(nbx_path, component, requested_mode=qmode, requested_dtype=str(torch_dtype))
-    eligible = eligible_linear_weight_ids(getattr(executor, "_dag", None))
+    eligible = eligible_linear_weight_ids(getattr(executor, "_dag", None), qmode)
     with shared_component_lock(nbx_path, component):
         with weight_loader_cls(nbx_path) as loader:
             raw_cpu = loader.load_component(component, "cpu", torch_dtype, only=only_keys)
-    return quantize_loaded_linear_weights(
+    out = quantize_loaded_linear_weights(
         raw_cpu,
         eligible,
         qmode,
@@ -497,3 +539,5 @@ def load_native_or_quantized(executor, read_fn, held_weights_fn, nbx_path: str, 
         component=component,
         torch_dtype_label=str(torch_dtype),
     )
+    _bind_fused_gemms(out, qmode, torch_dtype)
+    return out

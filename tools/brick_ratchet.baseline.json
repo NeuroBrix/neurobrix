@@ -375,7 +375,7 @@
     3
    ],
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._execute_const_fold": [
-    65,
+    63,
     3
    ],
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._maybe_dump_tid_native": [
@@ -503,7 +503,7 @@
     5
    ],
    "src/neurobrix/pytorch/prism/profiler.py::ActivationProfiler._resolve_shape": [
-    47,
+    43,
     5
    ],
    "src/neurobrix/pytorch/prism/profiler.py::ActivationProfiler.build_symbol_map": [
@@ -519,11 +519,11 @@
     3
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._build_plan": [
-    80,
+    77,
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._compute_memory": [
-    230,
+    228,
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._detect_op_level_tiling_pairs": [
@@ -567,7 +567,7 @@
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._temporal_stream": [
-    116,
+    115,
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._try_block_scatter": [
@@ -595,7 +595,7 @@
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._vendor_tiling": [
-    67,
+    66,
     3
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver.solve": [
@@ -1089,9 +1089,9 @@
   },
   "modules": {
    "src/neurobrix/core/runtime/graph_executor.py": 1954,
-   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2442,
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2440,
    "src/neurobrix/pytorch/prism/autodetect.py": 1765,
-   "src/neurobrix/pytorch/prism/solver.py": 5899,
+   "src/neurobrix/pytorch/prism/solver.py": 5897,
    "src/neurobrix/triton/prism/autodetect.py": 1810,
    "src/neurobrix/triton/prism/solver.py": 6064,
    "src/neurobrix/triton/sequence.py": 2294

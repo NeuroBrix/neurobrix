@@ -300,7 +300,7 @@ def accel_runtime_kwargs_from(obj) -> dict:
     from neurobrix.core.state.price import validate_speculative_option, validate_weight_quant_option
     exec_mode = _requested_exec_mode(obj)
     spec = validate_speculative_option(getattr(obj, "speculative", "none"), execution_mode=exec_mode)
-    qw = validate_weight_quant_option(getattr(obj, "quantize_weights", "none"), execution_mode=exec_mode)
+    qw = validate_weight_quant_option(getattr(obj, "quantize_weights", "none"))
     drop = bool(getattr(obj, "drop_original_weights", False))
     if drop and qw == "none":
         raise ValueError("ZERO FALLBACK: --drop-original-weights requires --quantize-weights (e.g. int8)")
