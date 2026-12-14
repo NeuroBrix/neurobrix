@@ -45,7 +45,8 @@ from neurobrix.pytorch import torch_dtypes
 
 __all__ = ["Entry", "ShardLayout", "Run", "coalesce", "read_safetensors"]
 
-#: two requested tensors this close in the file are read in one call; the bytes between them are read and dropped
+#: two requested tensors this close in the file are read in one call; the bytes between them are read too, and on a
+#: host target a kept tensor's view holds its whole run, those bytes included
 _MERGE_GAP = 1 << 16
 
 
@@ -196,7 +197,7 @@ def _load_host(ld: _Load, direct: List[str], converts: List[str]) -> Dict[str, t
                 t = _typed(buf[e.begin - run.begin:e.end - run.begin], e.dtype).reshape(e.shape)
                 t = t if ld.held(k) == e.dtype else ld.convert(t, ld.held(k))
                 out[k] = t if on_host else t.to(ld.device)
-            del buf, t                    # the next run's read never overlaps this one's (a kept view keeps its own)
+            del buf, t                    # the next run's read never overlaps this one's (a kept view keeps its run)
     return out
 
 
