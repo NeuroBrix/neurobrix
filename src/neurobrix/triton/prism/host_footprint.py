@@ -45,10 +45,12 @@ where the rule lives, so a change there is a change to price here:
         native priced 50 170 MB of host, 32 740 MB of it the CUDA rule's whole component read + pinned;
         Sana native rows priced ~12 GB measured 2.6-2.8 GB of host peak;
     triton: one shard at a time by nbxtensor's direct reader (triton/weight_loader.py, `load_into_arenas`), no file
-        mapped: a run of at most the load's bound (`core.workspace.direct_read_bound`) or a lone larger tensor, and
-        the tensor converted from it where it is placed whole; onto a card with memory of its own a ring of
-        `io.pinned_uploads_in_flight` page-locked slots of the bound; priced as the largest tensor as read and as
-        converted;
+        mapped, at the load's bound (`core.workspace.direct_read_bound`: `io.direct_read_chunk_bytes`, never above the
+        largest tensor read). Onto a card with memory of its own (nbxtensor io/direct.py `_staged`) a ring of
+        `io.pinned_uploads_in_flight` page-locked slots of the bound, and beside them the read buffer of a key
+        converted on the host, at most the bound: priced (`io.pinned_uploads_in_flight` + 1) x the bound. Onto a card
+        that draws on the host's memory (`_into_host_memory`) no ring: the read buffer alone, priced as the bound
+        (`triton_load_transient_bytes`);
   resident - what the planning process already holds when Prism prices: the interpreter, the CLI and
     the parsed container (NBXContainer.load keeps every component's graph and profile, 1.5-4.8x their
     JSON bytes, measured 2026-09-27 - not a constant, so it is read, not priced), passed in measured;
@@ -81,9 +83,8 @@ from __future__ import annotations
 from typing import Collection, Dict, Mapping, Optional, Sequence
 
 from neurobrix.branch_door import engine_of as engine_of
+from neurobrix.core.workspace import direct_read_bound, pinned_uploads_in_flight
 
-#: Copies of one tensor the triton loader holds: as read and as converted (triton/weight_loader.py).
-TRITON_COPIES_PER_TENSOR = 2
 #: Bytes per element the compiled host path computes in.
 HOST_COMPUTE_BYTES = 4
 
@@ -94,10 +95,18 @@ def _on_host(device) -> bool:
     return str(device).startswith("cpu")
 
 
-def triton_load_copies_bytes(key_sizes: Mapping[str, Mapping[str, int]]) -> int:
-    """What the Triton loader holds in host memory for the tensor it loads at one moment: the largest tensor, as read
-    and as converted (`TRITON_COPIES_PER_TENSOR`), from {component: {weight: stored bytes}}."""
-    return TRITON_COPIES_PER_TENSOR * max((n for ks in key_sizes.values() for n in ks.values()), default=0)
+def triton_load_transient_bytes(key_sizes: Mapping[str, Mapping[str, int]], unified: bool) -> int:
+    """What the Triton loader holds in host memory while it loads (the module's `triton` transient rule), from
+    {component: {weight: stored bytes}}: the bound of a load is `core.workspace.direct_read_bound` of the largest
+    tensor, the one the loader reads at. Onto a card with memory of its own (`unified` False) the staging ring of
+    `core.workspace.pinned_uploads_in_flight()` slots of the bound and one read buffer of the bound beside it:
+    (slots + 1) x bound. Onto a card that draws on the host's memory (`unified` True) the read buffer alone: the
+    bound. Nothing to read holds nothing."""
+    largest = max((n for ks in key_sizes.values() for n in ks.values()), default=0)
+    if largest < 1:
+        return 0
+    bound = direct_read_bound(largest)
+    return bound if unified else (pinned_uploads_in_flight() + 1) * bound
 
 
 def _steady(plan, key_sizes, shard_sizes, engine: str, dtype_bytes, is_block_key) -> Dict[str, int]:
@@ -137,7 +146,7 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
                    streamed_loads: Optional[Mapping[str, Sequence[Collection[str]]]] = None,
                    load_workers: int = 0, pinned_in_flight: int = 0,
                    file_backed: Optional[Mapping[str, Collection[str]]] = None,
-                   device_weight_bytes: Optional[int] = None) -> Dict:
+                   device_weight_bytes: Optional[int] = None, unified: bool = False) -> Dict:
     """The host bytes `plan` holds on `engine`: {total, resident, base, steady (+ per component), transient}.
 
     key_sizes    {component: {weight key: stored bytes}}  (the weights index)
@@ -159,6 +168,8 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
                  weights already landed, never beside the activations of the compute that follows the load, so the
                  load and the peak are priced as the larger of the two - Janus-Pro-7B triton on the idle Mac held
                  14 151 MB of device at its peak where the sum priced 1 600 MB of copies beside it (2026-10-28)
+    unified      whether the cards the plan loads onto draw on the host's memory: a Triton load then holds its read
+                 buffer alone, never a staging ring (`triton_load_transient_bytes`)
     """
     if engine not in ENGINES:
         raise ValueError(f"ZERO FALLBACK: no host rules for engine {engine!r} (known: {ENGINES})")
@@ -260,7 +271,7 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
         else:
             transient = max(held + kept, default=0)
     else:
-        transient = triton_load_copies_bytes(key_sizes)
+        transient = triton_load_transient_bytes(key_sizes, unified)
     base = int(base_mb) << 20 if base_mb is not None else 0
     if engine == "triton" and device_weight_bytes is not None:
         loaded_or_peak = max(int(device_bytes), int(device_weight_bytes) + transient)
@@ -375,7 +386,6 @@ def streamed_loads(plan, partitions, components) -> Dict:
     loaded with the graph by every executor, never from a shard: a segment reading only that is no load (the footprint
     refused it as reading "another key space", 2026-10-22). The partition keeps pricing it as it did: its cuts do not
     move."""
-    from neurobrix.core.workspace import pinned_uploads_in_flight
     parts = partitions or {}
     graphs = {getattr(c, "name", None): getattr(c, "graph", None) or {} for c in (components or [])}
 

@@ -36,8 +36,9 @@ DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "ho
                                   "conv3d_workspace_measured", "private_reserve_measured", "command_graph_driver_measured",
                                   "command_graph_driver_fit", "compiled_memory_here"},
             # the compiled loader stages a card's reads through blocks of PyTorch's caching host allocator, priced at
-            # their power-of-two class; the Triton loader holds none
-            "host_footprint.py": {"pinned_class"}}
+            # their power-of-two class; the Triton loader holds none. A Triton load is priced by the Triton twin's own
+            # rule (`triton_load_transient_bytes`, its direct reader's ring), not by the copies this one prices
+            "host_footprint.py": {"pinned_class", "triton_load_copies_bytes"}}
 #: what the PyTorch twin drops: Triton-only helpers that the PyTorch Prism never runs (R34 PR1)
 TRITON_ONLY = {
     "arena_probe.py": {
@@ -45,6 +46,8 @@ TRITON_ONLY = {
         "serves_nothing_certified", "smallest_container",
     },
     "attention_scratch.py": {"triton_scratch"},
+    # the Triton loader's host bytes in flight: its direct reader's staging ring and read buffer (nbxtensor io.direct)
+    "host_footprint.py": {"triton_load_transient_bytes"},
     "autodetect.py": {"_measure_arena_factor"},
     # the expandable pool's chunk is the Triton engine's fact: a compiled launch reads none (R34 PR7)
     "facts_probe.py": {"_triton_loader", "best_of_unconcluded", "ruled_chunk", "sweep_chunk", "vmm_first_replay"},

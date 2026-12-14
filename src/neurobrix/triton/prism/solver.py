@@ -950,8 +950,8 @@ class PrismSolver:
         self.oom_reserve_mb = get_prism_defaults()["oom_reserve_mb"]
         #: Strategies whose host side overshot the free memory at the current rung (reset per solve).
         self._host_declined: set = set()
-        #: MB the Triton loader's copies in flight hold of a unified pool, read from the container a solve plans
-        #: (`_solve_at_rung`); None outside a solve - `_rung_part_mb` refuses to read it then.
+        #: MB the Triton loader holds in flight of a unified pool (its read buffer), read from the container a solve
+        #: plans (`_solve_at_rung`); None outside a solve - `_rung_part_mb` refuses to read it then.
         self._load_copies_mb: Optional[float] = None
         #: Per-component runtime dtype map populated by `_resolve_component_dtypes` during `solve()`.
         self._component_dtypes: Dict[str, str] = {}
@@ -1812,19 +1812,20 @@ class PrismSolver:
     def _part_of_rung_mb(self, rung_mb: float, spec) -> float:
         """The part of a rung of `rung_mb` one component may hold on the device `spec` describes (`_rung_part_mb`, and a
         temporal stream's tile rung). Under the Triton engines where the runtime's growth during a run is a measured fact
-        (`_runtime_growth_fact`: the budget holds it): the whole rung, less - on a UNIFIED device - the loader's copies in
-        flight, held in the same pool as the device plan while it loads (`host_footprint.triton_load_copies_bytes`).
+        (`_runtime_growth_fact`: the budget holds it): the whole rung, less - on a UNIFIED device - what the loader
+        holds in flight, in the same pool as the device plan while it loads
+        (`host_footprint.triton_load_transient_bytes`).
         Elsewhere - the compiled engine, a device whose growth is not measured - the whole-component fraction (0.92,
         its provenance never recorded) stands, said in the budget's note: it is what holds those terms there."""
         if spec is None or self._runtime_growth_fact(spec) is None:
             return float(rung_mb) * self.whole_component_fraction
         if not spec.has_unified_memory or engine_of(getattr(self, "_mode", "compiled")) != "triton":
             # the compiled engine whose growth is a fact on this device: the budget holds it (`_runtime_growth`), and
-            # its loader's copies are not the Triton loader's (`triton_load_copies_bytes`): the whole rung
+            # its loader's holdings are not the Triton loader's (`triton_load_transient_bytes`): the whole rung
             return float(rung_mb)
         if self._load_copies_mb is None:
-            raise RuntimeError("ZERO FALLBACK: the part of a unified rung is read outside a solve: the loader's copies "
-                               "in flight are the container's (`_solve_at_rung` reads them)")
+            raise RuntimeError("ZERO FALLBACK: the part of a unified rung is read outside a solve: what the loader "
+                               "holds in flight is the container's (`_solve_at_rung` reads it)")
         return float(rung_mb) - self._load_copies_mb
 
     def _whole_usable_mb(self, dev: "DeviceState") -> float:
@@ -2494,9 +2495,9 @@ class PrismSolver:
         from neurobrix.core.runtime.precision_contract import registry_model_name as _rmn
         _cp = getattr(container, "cache_path", None)
         self._growth_model = _rmn(_cp) if _cp else None
-        # what the Triton loader's copies in flight hold of a UNIFIED pool beside the device plan (`_rung_part_mb`)
-        from neurobrix.triton.prism.host_footprint import triton_load_copies_bytes
-        self._load_copies_mb = triton_load_copies_bytes(self._weight_sizes_by_component(container)) / (1024 * 1024)
+        # what the Triton loader holds in flight of a UNIFIED pool beside the device plan (`_rung_part_mb`)
+        from neurobrix.triton.prism.host_footprint import triton_load_transient_bytes
+        self._load_copies_mb = triton_load_transient_bytes(self._weight_sizes_by_component(container), unified=True) / 2**20
         # THE PROFILE THE PLAN IS FOR - what every hardware-dependent price reads (the tile
         # lattice), never the planning process's active profile (stage B P3).
         self._planned_profile = profile
@@ -3504,7 +3505,7 @@ class PrismSolver:
                    device_bytes=unified_device_bytes(plan, profile, self._peak_loaded_bytes(container, plan, devices)),
                    file_backed=self._file_backed_experts(plan, profile, container),
                    device_weight_bytes=self._peak_loaded_weight_bytes(container, plan, profile),
-                   **self._streamed_loads(plan))
+                   unified=any(d.has_unified_memory for d in profile.devices), **self._streamed_loads(plan))
         # the weight reader's ceiling (its parallel reads grow by their own measure up to it, core.workspace): the most
         # reads in flight whose host bytes this plan can hold, priced here as the loader would hold them
         _price = lambda k: host_footprint(*_args, **_kw, load_workers=k)
