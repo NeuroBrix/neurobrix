@@ -31,21 +31,20 @@ def safe_dtype_convert(
         tensor: Source tensor
         target_dtype: Target dtype (decided by Prism)
         out: where the result is written, a tensor of `target_dtype` and `tensor`'s element count, with no
-            temporary of the tensor's size: `tensor` is then the caller's scratch, clamped IN PLACE where the
-            conversion clamps, and `out` may be its very bytes when both dtypes have one width (each element read
-            before it is written: the compiled loader converts a card's weight where it landed,
-            core/io/direct_safetensors.py)
+            temporary of the tensor's size: `out` may be `tensor`'s very bytes when both dtypes have one width (each
+            element read before it is written: the compiled loader converts a card's weight where it landed,
+            core/io/direct_safetensors.py), clamped there once converted
 
     Returns:
         Converted tensor (`out` when given)
     """
     import torch
-    # bf16→fp16: clamp to fp16 range to prevent overflow → inf → NaN
+    # bf16→fp16: a value past the fp16 range is held at ±65504, never an infinity. Clamped once converted, in fp16,
+    # where 65504 is exact: in bf16 the bound itself rounds to 65536, which converts to an infinity. A NaN stays one.
     clamps = tensor.dtype == torch.bfloat16 and target_dtype == torch.float16
     if out is not None:
-        if clamps:
-            tensor.clamp_(-65504.0, 65504.0)
-        return out.copy_(tensor.reshape(out.shape))
+        out.copy_(tensor.reshape(out.shape))
+        return out.clamp_(-65504.0, 65504.0) if clamps else out
 
     if tensor.dtype == target_dtype:
         return tensor
@@ -54,6 +53,6 @@ def safe_dtype_convert(
         return tensor.to(target_dtype)
 
     if clamps:
-        return tensor.clamp(-65504.0, 65504.0).to(torch.float16)
+        return tensor.to(torch.float16).clamp_(-65504.0, 65504.0)
 
     return tensor.to(target_dtype)

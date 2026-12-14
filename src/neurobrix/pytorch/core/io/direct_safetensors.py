@@ -91,12 +91,14 @@ class ShardLayout:
         self.entries: Dict[str, Entry] = {k: _entry(path, k, v, data_start, size)
                                           for k, v in header.items() if k != "__metadata__"}
         # overlapping tensors refused once over the whole file: a load reads its tensors in groups (held as stored,
-        # converted), and a check inside one group never sees a tensor of another
+        # converted), and a check inside one group never sees a tensor of another. In offset order the first overlap
+        # raises, so every tensor passed ends past the one before it: the last one passed holds the furthest end
+        # (a tensor nested in a larger one is refused against it).
         last = None
         for k in sorted((k for k, e in self.entries.items() if e.nbytes), key=lambda k: self.entries[k].begin):
             if last is not None and self.entries[k].begin < self.entries[last].end:
                 raise ValueError(f"ZERO FALLBACK: {path}: {k!r} overlaps {last!r}")
-            last = k if last is None or self.entries[k].end > self.entries[last].end else last
+            last = k
 
 
 @dataclass

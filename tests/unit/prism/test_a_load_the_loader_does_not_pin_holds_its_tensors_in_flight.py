@@ -93,6 +93,16 @@ def test_the_configured_read_size_sets_the_bound():
     assert f["transient_bytes"] == (16 + 2 * 16) * MB
 
 
+def test_a_run_never_passes_its_shard_where_the_rounded_bound_would():
+    # tr: one shard of 3000 bytes, tensors of 2000 and 1000: the bound rounds up to 4096 (DIRECT_READ_ALIGN), past the
+    # shard; the run read is the shard's 3000 bytes, never the bound's 4096 (no conversion: stored as held).
+    keys = {"tr": {"block.0.w": 2000, "block.1.w": 1000}}
+    plan = _plan("eager", tr=("mps:0", "bfloat16"))
+    f = H.host_footprint(plan, keys, {"tr": {"s0": 3000}}, "compiled", None, DT, _block, {"tr": {"bfloat16"}},
+                         load_workers=2, pinned_in_flight=4)
+    assert f["transient_bytes"] == 3000, f["transient_bytes"]
+
+
 def test_an_mps_load_without_its_workers_is_refused_by_name():
     with pytest.raises(ValueError, match="te.*loader workers"):
         _price("mps:0", workers=0)

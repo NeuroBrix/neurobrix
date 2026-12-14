@@ -18,14 +18,16 @@ apart than the gap read apart; every read goes through the process's weight read
 `WeightLoader` (whole file, selected keys, a file-path shard_map over several shards, a key shard_map) with
 `mmap.mmap`, `load_file`, `safe_open` and `UntypedStorage.from_file` all made to raise; an absent weight still refused
 by name; a dtype code torch lacks, a truncated file, a range that is not its shape's size and an overlap refused by
-name; a tensor at an offset its width does not divide read bit-exact. On a card (skipped without one):
+name, a tensor nested in a larger one refused against it; a bf16 value past the fp16 range held as fp16 at +-65504 on
+the staged path (in place) and the host path, a NaN kept; a tensor at an offset its width does not divide read
+bit-exact. On a card (skipped without one):
 the device conversion is bit-identical to the host's on every bf16 and fp8 pattern but a NaN (a NaN either
 way) and on the fp32 edges. Injection:
 route `_load_with_pinned_dma` back to `safe_open` -> the no-mapping tests go red; convert on the host before the
 upload -> the device-conversion test goes red; convert into a temporary -> the own-bytes test goes red; drop the size
 check, the overlap check, the clone of a misaligned slice, the cap at the largest tensor, the rounding to
-`DIRECT_READ_ALIGN`, the gap test, the reading of `io.direct_read_chunk_bytes` or the apart reading of converted
-tensors -> the test named for it goes red.
+`DIRECT_READ_ALIGN`, the gap test, the reading of `io.direct_read_chunk_bytes`, the apart reading of converted
+tensors, or the fp16 clamp of a bf16 conversion (or clamp it in bf16) -> the test named for it goes red.
 """
 from __future__ import annotations
 
@@ -193,6 +195,26 @@ def test_every_read_goes_through_the_process_weight_reader(shard, monkeypatch):
         assert sum(reads) >= sum(e.nbytes for e in layout.entries.values()) and reads
 
 
+def test_a_bf16_weight_past_the_fp16_range_held_as_fp16_is_clamped_where_it_landed(tmp_path):
+    """The staged path's in-place conversion (the CPU stands for the card; every chunk converted into the tensor's own
+    bytes) and the host's hold a bf16 value past the fp16 range at ±65504, never an infinity (in bf16 the bound 65504
+    itself rounds to 65536); a NaN stays a NaN, a value inside the range is converted as is."""
+    values = [65280.0, 65536.0, 1e5, -1e5, 3e38, -3e38, float("inf"), float("-inf"), float("nan"), 1.0, -0.5, 0.0]
+    want = torch.tensor([65280.0, 65504.0, 65504.0, -65504.0, 65504.0, -65504.0, 65504.0, -65504.0, float("nan"),
+                         1.0, -0.5, 0.0] * 1024, dtype=torch.float16)
+    big = torch.tensor(values * 1024, dtype=torch.bfloat16)
+    p = tmp_path / "past_fp16.safetensors"
+    save_file({"w": big}, str(p))
+    seen = []
+    got = read_safetensors(p, staged=True, chunk_bytes=4096, hold_as=_to_half, convert=_recording(seen))
+    assert seen and all(s[4] for s in seen), seen                                      # every chunk in place
+    for held in (got["w"], safe_dtype_convert(big, torch.float16), read_safetensors(p, hold_as=_to_half,
+                                                                                    convert=safe_dtype_convert)["w"]):
+        assert held.dtype == torch.float16 and torch.equal(held.isnan(), want.isnan())
+        assert torch.equal(held[~want.isnan()], want[~want.isnan()])
+    assert torch.equal(_bytes(big), _bytes(torch.tensor(values * 1024, dtype=torch.bfloat16))), "the source is left as read"
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="the device conversion is proved on a card")
 def test_the_device_conversion_is_bit_identical_to_the_host_one(tmp_path):
     bits16 = torch.arange(-2**15, 2**15, dtype=torch.int32).to(torch.int16)
@@ -296,6 +318,19 @@ def test_two_overlapping_tensors_are_refused_by_name(tmp_path):
     for staged in (False, True):
         with pytest.raises(ValueError, match="'b' overlaps 'a'"):
             read_safetensors(p, staged=staged)
+
+
+def test_a_tensor_nested_in_a_larger_one_is_refused_by_name_before_one_past_it(tmp_path):
+    """`b` lies inside `a`, `c` overlaps `a` alone: the scan refuses `b` against `a`, the first overlap in offset order."""
+    p = tmp_path / "nested.safetensors"
+    _raw(p, {"a": {"dtype": "F32", "shape": [8], "data_offsets": [0, 32]},
+             "b": {"dtype": "F32", "shape": [2], "data_offsets": [8, 16]},
+             "c": {"dtype": "F32", "shape": [4], "data_offsets": [24, 40]}}, bytes(40))
+    for staged in (False, True):
+        with pytest.raises(ValueError, match="'b' overlaps 'a'"):
+            read_safetensors(p, staged=staged)
+    with pytest.raises(ValueError, match="'b' overlaps 'a'"):
+        read_safetensors(p, keys=["c"])
 
 
 @pytest.mark.parametrize("offsets", [[-4, 0], [8, 4]])
