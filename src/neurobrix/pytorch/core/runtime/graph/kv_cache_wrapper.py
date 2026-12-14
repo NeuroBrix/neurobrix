@@ -26,7 +26,7 @@ from neurobrix.pytorch.core.runtime.graph.attention_mask import require_causal_f
 
 #: the op types the wrapper runs itself, each by its method (`KVCacheAttentionWrapper.get_interceptors`): the attention
 #: that reads and grows the cache, and the positions. The planner reads the same table for the ops a captured decode
-#: step runs eagerly (pytorch/prism/command_graph_reserve.py).
+#: step runs eagerly (pytorch/prism/sequence_graph_reserve.py).
 INTERCEPTED_OPS = {
     "aten::scaled_dot_product_attention": "intercept_attention",
     "aten::_scaled_dot_product_efficient_attention": "intercept_efficient_attention",

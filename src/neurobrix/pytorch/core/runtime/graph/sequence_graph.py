@@ -1,8 +1,8 @@
-"""A decode step as a device command graph (`DecodeCommandGraph`).
+"""A decode step as a device sequence graph (`DecodeSequenceGraph`).
 
 An autoregressive decode step runs the same ops on the same shapes token after token (the batch, one new token, the
 shape symbols bound alike); only values move - the token, its position, the cache the attention reads. Dispatched one
-Python call at a time, a small model's step costs far more on a card than its kernels. The command graph records the
+Python call at a time, a small model's step costs far more on a card than its kernels. The sequence graph records the
 step's kernels once and replays them for every token after:
 
 * The step is cut into SEGMENTS of capturable ops between EAGER ops: an intercepted op (the KV cache's attention and
@@ -22,12 +22,12 @@ step's kernels once and replays them for every token after:
 
 The replay launches the kernels the eager path launched, on the same shapes and in the same order, so its outputs are
 the eager path's bytes. Every refusal is said once, by name, and the step keeps the eager path: a device whose torch
-exposes no command-graph backend (the host, Apple silicon), the diagnostic switch NBX_DISABLE_COMMAND_GRAPH=1, a
+exposes no sequence-graph backend (the host, Apple silicon), the diagnostic switch NBX_DISABLE_SEQUENCE_GRAPH=1, a
 sequence across cards, a per-op callback, an invariant partition, deferred inputs, a calibration, a per-op diagnostic
 switch, step shapes that never repeat.
 
 The backend calls (`DeviceGraphBackend`) are torch's: `CUDAGraph`, `graph_pool_handle` and streams of the device's own
-torch module, present where torch drives the device with command graphs (its CUDA and ROCm builds). Tests hand the
+torch module, present where torch drives the device with sequence graphs (its CUDA and ROCm builds). Tests hand the
 graph a backend of their own.
 """
 from __future__ import annotations
@@ -43,8 +43,8 @@ from neurobrix.pytorch.core.runtime.graph.attention_mask import hold_fixed_conte
 _log = logging.getLogger(__name__)
 
 #: the diagnostic switch that keeps every decode step on the eager path
-DISABLE_SWITCH = "NBX_DISABLE_COMMAND_GRAPH"
-#: captured step keys kept per sequence: the one Prism prices (pytorch/prism/command_graph_reserve.py, the planned
+DISABLE_SWITCH = "NBX_DISABLE_SEQUENCE_GRAPH"
+#: captured step keys kept per sequence: the one Prism prices (pytorch/prism/sequence_graph_reserve.py, the planned
 #: request's key); a step of another key (another batch size) releases it before its own pool is made
 STEPS_KEPT = 1
 #: distinct step keys seen once before the graph decides the steps never repeat
@@ -108,7 +108,7 @@ def _slots_of(spec, out: List[int]) -> None:
 
 
 class DeviceGraphBackend:
-    """The command-graph calls of a torch device module that exposes them: a graph per segment, one memory pool per
+    """The sequence-graph calls of a torch device module that exposes them: a graph per segment, one memory pool per
     captured step, one side stream for the warm-up and the capture, the replay on the current stream."""
 
     def __init__(self, module, device: torch.device):
@@ -156,7 +156,7 @@ class DeviceGraphBackend:
 
 
 def _graph_module(device_type: str):
-    """torch's module for `device_type` when it exposes the command-graph calls, else None - read from what torch
+    """torch's module for `device_type` when it exposes the sequence-graph calls, else None - read from what torch
     exposes for the type, never from a device or vendor name."""
     module = getattr(torch, device_type, None)
     if module is None or not all(hasattr(module, n) for n in ("CUDAGraph", "graph_pool_handle", "Stream")):
@@ -169,25 +169,25 @@ def _switched_off() -> str:
     return f"{DISABLE_SWITCH}=1" if os.environ.get(DISABLE_SWITCH) == "1" else ""
 
 
-def command_graph_refusal(device_type: str) -> str:
+def sequence_graph_refusal(device_type: str) -> str:
     """Why no decode step on a device of `device_type` is ever captured ('' when one may be): the diagnostic switch,
-    or a torch with no command-graph backend for the type. The engine's gate (`DecodeCommandGraph`) and the planner's
-    price of the captured steps (pytorch/prism/command_graph_reserve.py) read this one answer; whether a device of the
+    or a torch with no sequence-graph backend for the type. The engine's gate (`DecodeSequenceGraph`) and the planner's
+    price of the captured steps (pytorch/prism/sequence_graph_reserve.py) read this one answer; whether a device of the
     type is present is the engine's question alone (`device_graph_backend`)."""
     off = _switched_off()
     if off:
         return off
     if _graph_module(device_type) is None:
-        return f"this torch has no command-graph backend for {device_type} devices"
+        return f"this torch has no sequence-graph backend for {device_type} devices"
     return ""
 
 
 def device_graph_backend(device) -> Tuple[Optional[DeviceGraphBackend], str]:
-    """The command-graph backend of `device`, or None and why not (`_graph_module`)."""
+    """The sequence-graph backend of `device`, or None and why not (`_graph_module`)."""
     device = torch.device(device)
     module = _graph_module(device.type)
     if module is None:
-        return None, f"this torch has no command-graph backend for {device.type} devices"
+        return None, f"this torch has no sequence-graph backend for {device.type} devices"
     if not module.is_available():
         return None, f"no {device.type} device is available"
     if device.index is None:
@@ -247,8 +247,8 @@ class _Partition:
         self.key, self.items, self.outputs, self.n_eager = key, items, outputs, n_eager
 
 
-class DecodeCommandGraph:
-    """The command graph of one compiled sequence's decode steps (module docstring). `step` runs a decode step and
+class DecodeSequenceGraph:
+    """The sequence graph of one compiled sequence's decode steps (module docstring). `step` runs a decode step and
     returns True, or returns False when the step must take the eager path (the refusal said once)."""
 
     def __init__(self, seq, backend_of: Callable = device_graph_backend):
@@ -305,7 +305,7 @@ class DecodeCommandGraph:
     def _say(self, msg: str) -> None:
         if msg not in self._said:
             self._said.add(msg)
-            _log.info(f"[DecodeCommandGraph] {msg}")
+            _log.info(f"[DecodeSequenceGraph] {msg}")
 
     def _name(self) -> str:
         return str(self._seq.dag.get("component_name") or "sequence")
@@ -427,7 +427,7 @@ class DecodeCommandGraph:
         self.captures += 1
         self._finish(arena, step, part)
         segments = sum(1 for it in step.items if type(it) is not int)
-        self._say(f"{self._name()}: decode step captured as a command graph - {segments} segments replay "
+        self._say(f"{self._name()}: decode step captured as a sequence graph - {segments} segments replay "
                   f"{replayed} of {len(seq.ops)} ops, {part.n_eager} run eagerly between them")
 
     def _capture_segment(self, arena, seg: _Segment, step: _Step, dispatch, owned):
@@ -502,7 +502,7 @@ class DecodeCommandGraph:
             for s in seg.kills[n]:
                 mem[s] = None
             # the op's result is dropped with its slots: an output no op reads is freed here, before the next op
-            # allocates, as the price replays it (pytorch/prism/command_graph_reserve.step_events)
+            # allocates, as the price replays it (pytorch/prism/sequence_graph_reserve.step_events)
             result = args = kwargs = None
         self._capturing = -1
 

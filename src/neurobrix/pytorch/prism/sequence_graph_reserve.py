@@ -1,7 +1,7 @@
 """What the captured decode step of a component holds on its device, priced beside its weights (PyTorch Prism only).
 
-The compiled engine replays the decode step of the stateful text decoder as device command graphs
-(pytorch/core/runtime/graph/command_graph.py, `DecodeCommandGraph`): the step is cut into segments of capturable ops
+The compiled engine replays the decode step of the stateful text decoder as device sequence graphs
+(pytorch/core/runtime/graph/sequence_graph.py, `DecodeSequenceGraph`): the step is cut into segments of capturable ops
 between the ops it runs eagerly; the second step of a step key warms each segment up on a side stream, then records it
 into a memory pool of its own (`DeviceGraphBackend.new_pool`, one per captured key, its segments sharing it), and every
 later step of the key replays it.
@@ -22,7 +22,7 @@ What the graphs hold, read from the engine and priced from the graph:
   until the capture replaces them. The same allocations, with each segment's held tensors freed at its end.
 * THE INPUT COPIES. Each segment copies what it reads from outside the step's captured ops (a graph input, an eager
   op's output; never a weight or another segment's output) into a buffer of its own, made on the run's stream before
-  its warm-up and kept with the captured step (`DecodeCommandGraph._capture_segment`): one allocation per segment and
+  its warm-up and kept with the captured step (`DecodeSequenceGraph._capture_segment`): one allocation per segment and
   input, none freed while the step lives.
 * NOT IN ANY OF THEM: the weights, the KV cache and what the eager ops make (the attention and positions
   the cache's wrapper runs, `INTERCEPTED_OPS`; a fused MoE, whose expert ops the executed graph folds; random and
@@ -30,8 +30,8 @@ What the graphs hold, read from the engine and priced from the graph:
   known here: it is priced as captured.
 * THE DRIVER. What the device's driver holds for instantiated graphs and the capture stream, outside torch's
   allocator: a base and a cost per captured node, facts of the device measured once per card model at the first
-  --compiled launch (`hardware_facts.command_graph_driver_measured`, kept as `memory.compiled_command_graph_driver_mb`
-  and `memory.compiled_command_graph_driver_kb_per_node`), priced as base + cost x the step's captured nodes. A V100
+  --compiled launch (`hardware_facts.sequence_graph_driver_measured`, kept as `memory.compiled_sequence_graph_driver_mb`
+  and `memory.compiled_sequence_graph_driver_kb_per_node`), priced as base + cost x the step's captured nodes. A V100
   measured it linear in the nodes a step's graphs hold and blind to the graphs they are cut into. The nodes counted
   are the step's captured ops, one each (`step_events`): a view launches no kernel, but an op the precision wrapper
   runs launches its operand copies and its store, a composite op (`custom::rms_norm`) several kernels, and the graph
@@ -40,14 +40,14 @@ What the graphs hold, read from the engine and priced from the graph:
   MiB). Unmeasured, it is not priced and the plan says so (`CapturedStepPrice.note`).
 
 One step key is priced: the planned request's (its batch and its one decode token), the one key the engine keeps
-(`command_graph.STEPS_KEPT`): a step of another shape, in a run or a serving daemon, releases the kept one before its
+(`sequence_graph.STEPS_KEPT`): a step of another shape, in a run or a serving daemon, releases the kept one before its
 own capture. The allocator's mode is the one the run sets: the operator's own settings
 (`torch_allocator.OPERATOR_ENV`), else the vendor file's `memory.compiled_allocator_settings`. The step is priced on
 each card model that captures it, from that model's vendor file, and the largest price is kept: the decoder is placed
 after it is priced, on any of them.
 
 Only where a decode step is captured: the stateful decode component under the compiled engine, on a device type the
-engine's own gate admits (`command_graph_refusal`: its diagnostic switch unset, torch exposing a command-graph backend
+engine's own gate admits (`sequence_graph_refusal`: its diagnostic switch unset, torch exposing a sequence-graph backend
 for the type); zero elsewhere. The engine's modules are imported where a decode component is priced, never at the
 planner's import: they import torch.
 """
@@ -72,8 +72,8 @@ DROP_VIEWS = frozenset({"aten::select", "aten::unbind"})
 BROADCAST_VIEWS = frozenset({"aten::expand", "aten::expand_as", "aten::broadcast_to"})
 #: the vendor-file keys of the driver's graph memory, its base and its cost per captured node, measured once per card
 #: model (`hardware_facts.MEASURED_ONCE`)
-DRIVER_BASE_KEY = "compiled_command_graph_driver_mb"
-DRIVER_NODE_KEY = "compiled_command_graph_driver_kb_per_node"
+DRIVER_BASE_KEY = "compiled_sequence_graph_driver_mb"
+DRIVER_NODE_KEY = "compiled_sequence_graph_driver_kb_per_node"
 
 
 @dataclass(frozen=True)
@@ -98,15 +98,15 @@ def captured_on(device_string: str, mode: str) -> bool:
     the compiled engine (the one that runs the compiled sequence) and the engine's gate for the device's type."""
     if mode != "compiled":
         return False
-    from neurobrix.pytorch.core.runtime.graph.command_graph import command_graph_refusal
-    return not command_graph_refusal(str(device_string).split(":")[0])
+    from neurobrix.pytorch.core.runtime.graph.sequence_graph import sequence_graph_refusal
+    return not sequence_graph_refusal(str(device_string).split(":")[0])
 
 
 def eager_rule(executed_ops=None) -> Callable[[str, Dict[str, Any], set], bool]:
     """(op uid, op, the tensors its segment made so far) -> whether the captured step runs the op eagerly, by the
-    engine's own tables (`command_graph`, `kv_cache_wrapper.INTERCEPTED_OPS`); `executed_ops`: the uids of the graph as
+    engine's own tables (`sequence_graph`, `kv_cache_wrapper.INTERCEPTED_OPS`); `executed_ops`: the uids of the graph as
     executed (a fused MoE folds its expert ops into one eager op), None or empty when it is the container's graph."""
-    from neurobrix.pytorch.core.runtime.graph.command_graph import HOST_READ_OPS, RANDOM_OPS, writes_in_place
+    from neurobrix.pytorch.core.runtime.graph.sequence_graph import HOST_READ_OPS, RANDOM_OPS, writes_in_place
     from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import INTERCEPTED_OPS
 
     def eager(uid: str, op: Dict[str, Any], made: set) -> bool:
@@ -401,12 +401,12 @@ def _priced_on(memory: Dict[str, Any], events, where: str) -> CapturedStepPrice:
 def plan_fields(mem) -> Dict[str, Any]:
     """What `neurobrix plan --json` states of `mem`'s captured decode step (`plan_record`): its bytes and its sentence,
     nothing where no step is captured."""
-    note = getattr(mem, "command_graph_note", "")
+    note = getattr(mem, "sequence_graph_note", "")
     if not note:
         return {}
     fit = unbounded_fit(mem)
-    return {"command_graph_bytes": int(mem.command_graph_bytes), "command_graph": note,
-            **({"command_graph_fit": fit} if fit else {})}
+    return {"sequence_graph_bytes": int(mem.sequence_graph_bytes), "sequence_graph": note,
+            **({"sequence_graph_fit": fit} if fit else {})}
 
 
 def unbounded_fit(mem) -> str:
@@ -414,13 +414,13 @@ def unbounded_fit(mem) -> str:
     peak) are no bound: the card models whose driver share is unmeasured, so the reserve they add lacks it. Empty
     where every share is measured. The fit is kept, never refused: the share is measured at the first --compiled
     launch, before the plan that launch solves, and a run that outgrows the card is re-planned at its observed demand."""
-    where = tuple(getattr(mem, "command_graph_unmeasured_on", ()) or ())
+    where = tuple(getattr(mem, "sequence_graph_unmeasured_on", ()) or ())
     return (f"every fit holding its captured decode step is short of the driver's graph memory on "
             f"{', '.join(where)}, unmeasured there: no bound") if where else ""
 
 
 def held_mb(mem, device_string: str, mode: str) -> float:
-    """`mem`'s captured-step reserve (`ComponentMemory.command_graph_bytes`) in MB where it is placed on
+    """`mem`'s captured-step reserve (`ComponentMemory.sequence_graph_bytes`) in MB where it is placed on
     `device_string`, 0 where no decode step is captured there."""
-    held = int(getattr(mem, "command_graph_bytes", 0) or 0)
+    held = int(getattr(mem, "sequence_graph_bytes", 0) or 0)
     return held / (1024 * 1024) if held and captured_on(device_string, mode) else 0.0

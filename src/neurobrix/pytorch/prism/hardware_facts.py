@@ -107,11 +107,11 @@ MEASURED_ONCE = {
                          "platforms": frozenset({"cuda", "rocm", "xpu"})},
     "private_reserve": {"keys": ("memory.compiled_private_reserve_mb",), "platforms": frozenset({"mps"})},
     # what the driver holds for the compiled engine's captured decode step outside torch's allocator (instantiated
-    # graphs, the capture stream): a base and a cost per captured node, on the platforms whose torch drives command
-    # graphs (`command_graph._graph_module`)
-    "command_graph_driver": {"keys": ("memory.compiled_command_graph_driver_mb",
-                                      "memory.compiled_command_graph_driver_kb_per_node"),
-                             "platforms": frozenset({"cuda", "rocm"})},
+    # graphs, the capture stream): a base and a cost per captured node, on the platforms whose torch drives sequence
+    # graphs (`sequence_graph._graph_module`)
+    "sequence_graph_driver": {"keys": ("memory.compiled_sequence_graph_driver_mb",
+                                       "memory.compiled_sequence_graph_driver_kb_per_node"),
+                              "platforms": frozenset({"cuda", "rocm"})},
 }
 MEASURED_KEYS = frozenset(k for probe in MEASURED_ONCE.values() for k in probe["keys"])
 
@@ -338,7 +338,7 @@ def device_memory_budget_bytes(index: int = 0) -> int:
 # ---------------------------------------------------------------------------------------------------------------------
 #: the small fixed graphs: one fp32 activation for the op workspace (N, C, H, W), two conv3d inputs (N, C, T, H, W),
 #: small then larger, with a 3x3x3 kernel of C to C channels; MPS's private reserve is read over the same ops; the
-#: command graphs' driver memory over two chains of `graph_nodes` elementwise additions of a `graph_numel` vector
+#: sequence graphs' driver memory over two chains of `graph_nodes` elementwise additions of a `graph_numel` vector
 COMPILED_MEMORY_PROBE = {"activation": (2, 32, 128, 128), "groups": 8, "conv3d_inputs": ((1, 16, 4, 32, 32),
                                                                                          (1, 16, 8, 64, 64)),
                          "graph_numel": 1024, "graph_nodes": (64, 2048)}
@@ -426,7 +426,7 @@ def private_reserve_measured(api, device) -> int:
     return int(math.ceil(peak / (1 << 20)))
 
 
-def command_graph_driver_fit(nodes: Sequence[int], rises: Sequence[int]) -> Dict[str, int]:
+def sequence_graph_driver_fit(nodes: Sequence[int], rises: Sequence[int]) -> Dict[str, int]:
     """{base MiB, KiB per node} of the driver's graph memory from two captures kept together: `nodes` (the small
     chain's nodes, the large one's) and `rises` (the driver's bytes once the small chain is captured, once both are).
     The large chain's own rise over its nodes is the cost of a node; the small chain's rise less its nodes' cost, the
@@ -436,14 +436,14 @@ def command_graph_driver_fit(nodes: Sequence[int], rises: Sequence[int]) -> Dict
     (small, large), (first, both) = nodes, rises
     per_node = max(0, int(both) - int(first)) / int(large)
     base = max(0.0, int(first) - int(small) * per_node)
-    return {"compiled_command_graph_driver_mb": int(math.ceil(base / (1 << 20))),
-            "compiled_command_graph_driver_kb_per_node": int(math.ceil(per_node / 1024))}
+    return {"compiled_sequence_graph_driver_mb": int(math.ceil(base / (1 << 20))),
+            "compiled_sequence_graph_driver_kb_per_node": int(math.ceil(per_node / 1024))}
 
 
-def command_graph_driver_measured(api, device) -> Dict[str, int]:
+def sequence_graph_driver_measured(api, device) -> Dict[str, int]:
     """What the device's driver holds beyond torch's pool for a captured decode step, as a base and a cost per captured
-    node (`command_graph_driver_fit`): two chains of elementwise ops (one kernel each) of `graph_nodes` nodes, each
-    captured and replayed as the compiled engine captures a segment (pytorch/core/runtime/graph/command_graph.py
+    node (`sequence_graph_driver_fit`): two chains of elementwise ops (one kernel each) of `graph_nodes` nodes, each
+    captured and replayed as the compiled engine captures a segment (pytorch/core/runtime/graph/sequence_graph.py
     `DeviceGraphBackend`: warmed up on a side stream, then recorded into one private pool and replayed), both kept;
     after each, the rise of the device's used memory (`mem_get_info`) less the rise of torch's reserved bytes, the
     eager path's state taken first. The driver's graph memory grows with the nodes a capture holds, not with the
@@ -479,14 +479,14 @@ def command_graph_driver_measured(api, device) -> Dict[str, int]:
         graphs[-1][0].replay()
         api.synchronize(device)
         rises.append(max(0, driver() - start))
-    return command_graph_driver_fit(COMPILED_MEMORY_PROBE["graph_nodes"], rises)
+    return sequence_graph_driver_fit(COMPILED_MEMORY_PROBE["graph_nodes"], rises)
 
 
 #: probe name (`MEASURED_ONCE`) -> {measured key leaf: value} of this device
 _MEASURES = {"op_workspace": lambda api, dev: {"compiled_op_workspace": op_workspace_measured(api, dev)},
              "conv3d_workspace": conv3d_workspace_measured,
              "private_reserve": lambda api, dev: {"compiled_private_reserve_mb": private_reserve_measured(api, dev)},
-             "command_graph_driver": command_graph_driver_measured}
+             "sequence_graph_driver": sequence_graph_driver_measured}
 
 
 def compiled_memory_here(kind: str, index: int, probes: Sequence[str]) -> Dict[str, dict]:

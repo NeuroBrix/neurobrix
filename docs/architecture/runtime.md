@@ -59,7 +59,7 @@ The Triton mode runs a model with no PyTorch in the process.
 - **KV cache**: preallocated buffers, grouped-query attention supported
 - **Weight loading**: safetensors read by nbxtensor straight into NBXTensor buffers, with no PyTorch
 - **Mixed precision**: TritonDtypeEngine applies the same op classes as the compiled branch
-- **Decode replay**: on one card, decode steps are replayed from a recorded launch plan (CUDA graphs on NVIDIA)
+- **Decode replay**: on one card, decode steps are replayed from a recorded launch plan (a SequenceGraph: the device's stream capture, on NVIDIA)
 - **Devices**: nbxtensor drives NVIDIA (CUDA), Apple Silicon (Metal) and CPU (triton-cpu) through its own
   backends. AMD and Intel GPUs run through the same Triton kernels.
 

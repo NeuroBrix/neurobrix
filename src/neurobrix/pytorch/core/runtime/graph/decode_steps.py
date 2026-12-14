@@ -1,12 +1,12 @@
-"""The steps a compiled sequence runs one op at a time, and what its decode command graph reads of it (`DecodeSteps`,
+"""The steps a compiled sequence runs one op at a time, and what its decode sequence graph reads of it (`DecodeSteps`,
 a base of `compiled_sequence.CompiledSequence`).
 
 * The dispatch per step shape: every op's (args, kwargs) resolvers for this run. A binding of the shape symbols seen
   again gets resolvers built once for it, its symbols and expressions as constants (`DecodeSteps.dispatch`); the
   closures read the arena's slots straight from its list (`join_list`).
 * One op called, its result stored, its dead slots freed (`step_op`, `call_op`, `store_result`): the run loop's own
-  steps, which a decode step's command graph (command_graph.DecodeCommandGraph) also runs for its eager ops.
-* What the command graph asks of the sequence: its ops, the reason a decode step stays eager, the step's key, the
+  steps, which a decode step's sequence graph (sequence_graph.DecodeSequenceGraph) also runs for its eager ops.
+* What the sequence graph asks of the sequence: its ops, the reason a decode step stays eager, the step's key, the
   slots a caller is handed, whether an op is intercepted, the rest of a step run from an op on.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ from typing import Any, Callable, List, Tuple
 
 import torch
 
-from neurobrix.pytorch.core.runtime.graph.command_graph import DecodeCommandGraph
+from neurobrix.pytorch.core.runtime.graph.sequence_graph import DecodeSequenceGraph
 
 # the run loop's own logger: the NaN guard's lines are read where the run loop says them
 _log = logging.getLogger("neurobrix.pytorch.core.runtime.graph.compiled_sequence")
@@ -109,8 +109,8 @@ def _nan_guarded(item, args, op, op_idx: int, i: int, n_ops: int, verbose: bool,
 
 
 class DecodeSteps:
-    """The op steps and the decode command graph's view of a compiled sequence (module docstring). Its state lives in
-    the sequence's own slots (`_generic_dispatch`, `_dispatch_seen`, `_dispatch_plans`, `_command_graph`,
+    """The op steps and the decode sequence graph's view of a compiled sequence (module docstring). Its state lives in
+    the sequence's own slots (`_generic_dispatch`, `_dispatch_seen`, `_dispatch_plans`, `_sequence_graph`,
     `_weights_placed`), set by `_init_decode_steps`."""
 
     def _init_decode_steps(self) -> None:
@@ -119,8 +119,8 @@ class DecodeSteps:
         self._generic_dispatch = None
         self._dispatch_seen = {}
         self._dispatch_plans = {}
-        # The decode step's device command graph (command_graph.DecodeCommandGraph), made at the first decode step
-        self._command_graph = None
+        # The decode step's device sequence graph (sequence_graph.DecodeSequenceGraph), made at the first decode step
+        self._sequence_graph = None
         # The last weight map bound and the (slot, tensor) it placed (`bind_weights`)
         self._weights_placed = None
 
@@ -157,7 +157,7 @@ class DecodeSteps:
     # -- one op ------------------------------------------------------------------------------------------------------
     def step_op(self, arena, op_idx: int, dispatch) -> None:
         """One op as the run loop runs it outside its per-op diagnostics: resolved by `dispatch`, called, stored, its
-        dead slots freed (a decode step's command graph runs its eager ops through this)."""
+        dead slots freed (a decode step's sequence graph runs its eager ops through this)."""
         op = self._ops[op_idx]
         args_of, kwargs_of = dispatch[op_idx]
         args = args_of(arena)
@@ -210,24 +210,24 @@ class DecodeSteps:
                 arena[s] = item
         return result
 
-    # -- what the decode command graph reads -------------------------------------------------------------------------
+    # -- what the decode sequence graph reads -------------------------------------------------------------------------
     @property
     def ops(self):
         """The compiled ops, in run order."""
         return self._ops
 
     def run_from(self, arena, start: int) -> None:
-        """The run loop from op `start` on (a decode step's command graph hands the rest of a step back to it)."""
+        """The run loop from op `start` on (a decode step's sequence graph hands the rest of a step back to it)."""
         self._run_inner(arena, start=start)
 
-    def _decode_command_graph(self) -> DecodeCommandGraph:
-        """The command graph of this sequence's decode steps (command_graph.DecodeCommandGraph), made once."""
-        if self._command_graph is None:
-            self._command_graph = DecodeCommandGraph(self)
-        return self._command_graph
+    def _decode_sequence_graph(self) -> DecodeSequenceGraph:
+        """The sequence graph of this sequence's decode steps (sequence_graph.DecodeSequenceGraph), made once."""
+        if self._sequence_graph is None:
+            self._sequence_graph = DecodeSequenceGraph(self)
+        return self._sequence_graph
 
     def decode_eager_reason(self, pre_op_callback, census, inv) -> str:
-        """Why this run's decode step must take the eager path, or '' when its command graph may replay it."""
+        """Why this run's decode step must take the eager path, or '' when its sequence graph may replay it."""
         if self._is_multi_device:
             return "the sequence runs across devices"
         if pre_op_callback is not None:

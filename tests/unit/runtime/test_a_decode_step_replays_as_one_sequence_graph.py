@@ -1,5 +1,5 @@
-"""A decode step is captured once as a device command graph and replayed for every token after, with the eager path's
-bytes (pytorch/core/runtime/graph/command_graph.DecodeCommandGraph).
+"""A decode step is captured once as a device sequence graph and replayed for every token after, with the eager path's
+bytes (pytorch/core/runtime/graph/sequence_graph.DecodeSequenceGraph).
 
 No card is needed: the backend handed to the graph here records every aten call of a capture under a dispatch mode
 and replays it by recomputing each call on the very tensors it recorded and writing the result into the tensors the
@@ -31,7 +31,7 @@ from torch.utils._python_dispatch import TorchDispatchMode  # noqa: E402
 from torch.utils._pytree import tree_flatten  # noqa: E402
 
 from neurobrix.core.runtime.shape_resolver import SymbolicShapeResolver  # noqa: E402
-from neurobrix.pytorch.core.runtime.graph import command_graph as cg  # noqa: E402
+from neurobrix.pytorch.core.runtime.graph import sequence_graph as cg  # noqa: E402
 from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence  # noqa: E402
 
 
@@ -155,7 +155,7 @@ def _sequence(w1, w2, backend=None):
     seq.bind_weights({"param::w1": w1, "param::w2": w2})
     resolver = SymbolicShapeResolver(dag["symbolic_context"])
     if backend is not None:
-        seq._command_graph = cg.DecodeCommandGraph(seq, backend_of=lambda _d: (backend, ""))
+        seq._sequence_graph = cg.DecodeSequenceGraph(seq, backend_of=lambda _d: (backend, ""))
     return seq, resolver
 
 
@@ -192,7 +192,7 @@ def test_the_first_step_warms_up_the_second_captures_and_every_later_one_replays
         ref = _step(eager_seq, er, x, decode=False)
         assert torch.equal(y, ref), i
         held.append((y, ref.clone()))
-        cgraph = graph_seq._command_graph
+        cgraph = graph_seq._sequence_graph
         assert (cgraph.captures, cgraph.replays) == ((0, 0), (1, 0), (1, 1), (1, 2), (1, 3), (1, 4))[i], i
     assert backend.captured == 2            # two segments, around the eager multiply
     # a token's output is the caller's own: the replays after it never overwrote it
@@ -203,7 +203,7 @@ def test_the_step_is_cut_around_its_intercepted_op_and_its_inputs_are_copied_int
     seq, r = _sequence(*weights, _RecordingBackend())
     for x in _tokens(3):
         _step(seq, r, x, decode=True)
-    (step,) = seq._command_graph._steps.values()
+    (step,) = seq._sequence_graph._steps.values()
     kinds = ["eager" if type(it) is int else "segment" for it in step.items]
     assert kinds == ["segment", "eager", "segment"]
     assert seq._ops[step.items[1]].op_uid == "aten::mul::1"
@@ -222,7 +222,7 @@ def test_a_new_input_shape_is_a_new_key_that_releases_the_kept_one_before_its_ca
     seq, r = _sequence(*weights, backend)
 
     def new_pool():
-        kept_at_pool.append(len(seq._command_graph._steps))
+        kept_at_pool.append(len(seq._sequence_graph._steps))
         return object()
     backend.new_pool = new_pool
     ref_seq, rr = _sequence(*weights)
@@ -230,7 +230,7 @@ def test_a_new_input_shape_is_a_new_key_that_releases_the_kept_one_before_its_ca
     for i, (b, x) in enumerate(zip(plan, [t for b in plan for t in _tokens(1, b, seed=10 + b)])):
         y = _step(seq, r, x, decode=True)
         assert torch.equal(y, _step(ref_seq, rr, x, decode=False)), i
-    cgraph = seq._command_graph
+    cgraph = seq._sequence_graph
     assert cg.STEPS_KEPT == 1 and cgraph.captures == 2 and len(cgraph._steps) == 1
     assert kept_at_pool == [0, 0]            # no step kept while the next key's pool is made
     assert cgraph.replays == 3               # steps 3, 6, 8; step 7 warms batch 1 up again
@@ -251,7 +251,7 @@ def test_a_moved_weight_drops_the_captured_step_names_it_and_keeps_the_eager_byt
         for i, x in enumerate(xs[3:]):
             assert torch.equal(_step(seq, r, x, decode=True), _step(ref_seq, rr, x, decode=False)), i
     assert any("was dropped" in m and "weight slot" in m for m in caplog.messages)
-    assert seq._command_graph.captures == 2  # captured again over the new weight
+    assert seq._sequence_graph.captures == 2  # captured again over the new weight
 
 
 def test_a_refused_capture_is_named_once_its_op_runs_eagerly_and_the_next_step_captures_without_it(weights, caplog):
@@ -265,22 +265,22 @@ def test_a_refused_capture_is_named_once_its_op_runs_eagerly_and_the_next_step_c
                 backend.refuse.clear()
     named = [m for m in caplog.messages if "aten::add::3 (aten::add) runs eagerly - its capture failed" in m]
     assert len(named) == 1
-    (step,) = seq._command_graph._steps.values()
+    (step,) = seq._sequence_graph._steps.values()
     eager = [seq._ops[it].op_uid for it in step.items if type(it) is int]
     assert eager == ["aten::mul::1", "aten::add::3"]
 
 
-def test_a_device_without_a_command_graph_backend_is_named_once_and_runs_eagerly(weights, caplog):
+def test_a_device_without_a_sequence_graph_backend_is_named_once_and_runs_eagerly(weights, caplog):
     backend, why = cg.device_graph_backend(torch.device("cpu"))
-    assert backend is None and why == "this torch has no command-graph backend for cpu devices"
+    assert backend is None and why == "this torch has no sequence-graph backend for cpu devices"
     seq, r = _sequence(*weights)
     ref_seq, rr = _sequence(*weights)
     with caplog.at_level(logging.INFO, logger=cg.__name__):
         for x in _tokens(3):
             assert torch.equal(_step(seq, r, x, decode=True), _step(ref_seq, rr, x, decode=False))
     said = [m for m in caplog.messages if "decode steps run eagerly" in m]
-    assert said == ["[DecodeCommandGraph] toy: decode steps run eagerly - "
-                    "this torch has no command-graph backend for cpu devices"]
+    assert said == ["[DecodeSequenceGraph] toy: decode steps run eagerly - "
+                    "this torch has no sequence-graph backend for cpu devices"]
 
 
 def test_the_diagnostic_switch_keeps_every_step_eager(weights, monkeypatch, caplog):
@@ -290,7 +290,7 @@ def test_the_diagnostic_switch_keeps_every_step_eager(weights, monkeypatch, capl
     with caplog.at_level(logging.INFO, logger=cg.__name__):
         for x in _tokens(4):
             _step(seq, r, x, decode=True)
-    assert backend.captured == 0 and seq._command_graph.captures == 0
+    assert backend.captured == 0 and seq._sequence_graph.captures == 0
     assert any(f"{cg.DISABLE_SWITCH}=1" in m for m in caplog.messages)
 
 
@@ -299,16 +299,16 @@ def test_a_run_that_is_not_a_decode_step_never_reaches_the_graph(weights):
     seq, r = _sequence(*weights, backend)
     for x in _tokens(4):
         _step(seq, r, x, decode=False)
-    assert backend.warmups == 0 and seq._command_graph.captures == 0
+    assert backend.warmups == 0 and seq._sequence_graph.captures == 0
 
 
 def test_releasing_the_weights_releases_the_captured_steps(weights):
     seq, r = _sequence(*weights, _RecordingBackend())
     for x in _tokens(3):
         _step(seq, r, x, decode=True)
-    assert seq._command_graph._steps
+    assert seq._sequence_graph._steps
     seq.drop_slots(weights=True)
-    assert not seq._command_graph._steps
+    assert not seq._sequence_graph._steps
 
 
 def test_an_in_place_write_into_memory_the_step_does_not_own_is_eager():
@@ -319,7 +319,7 @@ def test_an_in_place_write_into_memory_the_step_does_not_own_is_eager():
 
 def test_an_output_no_op_reads_is_released_before_the_next_op_of_a_capture_runs():
     """Op 0's output is read by no op (its slot is dropped right after it): the price frees it before op 1 allocates
-    (pytorch/prism/command_graph_reserve.step_events), so the capture must hold it no longer either - op 1 finds it
+    (pytorch/prism/sequence_graph_reserve.step_events), so the capture must hold it no longer either - op 1 finds it
     gone. Held in the loop's own name until the next op returned, its block could not serve op 1's allocation."""
     import gc
     import weakref
@@ -341,5 +341,5 @@ def test_an_output_no_op_reads_is_released_before_the_next_op_of_a_capture_runs(
     seg = SimpleNamespace(start=0, end=2, kills=[[0], [1]])
     arena = SimpleNamespace(memory={0: None, 1: None})
     dispatch = [(lambda a: (), lambda a: {})] * 2
-    cg.DecodeCommandGraph._run_segment(graph, arena, seg, dispatch, None)
+    cg.DecodeSequenceGraph._run_segment(graph, arena, seg, dispatch, None)
     assert seen["alive_at_op1"] is False

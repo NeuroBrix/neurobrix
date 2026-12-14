@@ -12,8 +12,8 @@ _FIXED: dict = {}
 
 
 def hold_fixed_content(mask) -> None:
-    """`mask` is a tensor a decode step's command graph recomputes at every replay from its step key alone (no input
-    reaches it, `command_graph.DecodeCommandGraph`): its content is the same at every replay, so its causal proof is
+    """`mask` is a tensor a decode step's sequence graph recomputes at every replay from its step key alone (no input
+    reaches it, `sequence_graph.DecodeSequenceGraph`): its content is the same at every replay, so its causal proof is
     read once and stands for every later step. Forgotten when the tensor dies."""
     key = id(mask)
     if key not in _FIXED:

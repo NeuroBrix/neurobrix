@@ -142,7 +142,7 @@ def test_an_fp32_operand_the_fp32_wrapper_makes_contiguous_is_priced_only_when_s
                                                                                        strided):
     """`_make_fp32_wrapper` casts no fp32 operand, and still `.contiguous()`s one that reaches it strided (a transposed
     fp32 weight): Prism names it beside the casts (`ExecutedWidths.layout`), and the captured step's reserve copies it
-    where it is strided (`command_graph_reserve._op_events`)."""
+    where it is strided (`sequence_graph_reserve._op_events`)."""
     from neurobrix.pytorch.core.dtype.engine import DtypeEngine
     pin = frozenset({"op::0"}) if pinned else frozenset()
     eng = DtypeEngine(torch.float16, graph_dtype=torch.float16, fp32_op_uids=pin)
