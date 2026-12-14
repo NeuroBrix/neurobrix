@@ -820,7 +820,7 @@ def _graph_constant_bytes(graph: Optional[Dict], stores_fp64: bool) -> int:
     """Resident bytes of the constants baked into `graph`, as the EXECUTOR holds them.
 
     `GraphExecutor._load_constants_from_graph` loads every tensor carrying
-    `constant: True` and a `constant_data` payload, each in the dtype its branch
+    `constant: True` and its bytes (`constant_key`, `constant_inline` or `constant_data`), each in the dtype its branch
     STORES it in: a store without fp64 (`stores_fp64` False - the Triton engine,
     `triton.dtype.stores_fp64`; a device whose profile declares no fp64 under the
     DtypeEngine) holds a float64 as float32 and a complex128 as complex64. The
@@ -838,13 +838,12 @@ def _graph_constant_bytes(graph: Optional[Dict], stores_fp64: bool) -> int:
     """
     if not isinstance(graph, dict):
         return 0
+    from neurobrix.core.runtime.stored_constants import carries_constant
     total = 0
     for tdata in (graph.get("tensors") or {}).values():
         if not isinstance(tdata, dict):
             continue
-        if tdata.get("is_computable") or not tdata.get("constant"):
-            continue
-        if not tdata.get("constant_data"):
+        if tdata.get("is_computable") or not tdata.get("constant") or not carries_constant(tdata):
             continue
         shape = tdata.get("shape") or []
         if not shape or not all(isinstance(d, int) and d > 0 for d in shape):
@@ -9510,7 +9509,7 @@ class PrismSolver:
         the device's vendor profile through its OWN branch's reader: the Triton engine
         `triton_stores_fp64` (`precision.stores_fp64.triton`, what `triton.dtype.storage_dtype`
         narrows by in `_load_constant_triton`); the DtypeEngine `device_supports_fp64` (what
-        `DtypeEngine.storage_dtype` narrows by in `_load_constant_native`)."""
+        `DtypeEngine.storage_dtype` narrows by in `graph_executor_torch.load_constant`)."""
         spec = dev.spec
         if engine_of(getattr(self, "_mode", "compiled")) == "triton":
             from neurobrix.triton.dtype import triton_stores_fp64

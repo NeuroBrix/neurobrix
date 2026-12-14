@@ -6,7 +6,7 @@ same width; and nbx_tensor's backend capability is the profile's, declared by th
 
 Before (merge-queue-22, 4dd80924): the DtypeEngine read the device's fp64 from the profile
 (6fb2d574) while the Triton branch narrowed float64 -> float32 and complex128 -> complex64 by a
-literal, in five places - the constant loader (`GraphExecutor._load_constant_triton`),
+literal, in five places - the constant loader (`graph_executor_triton._load_constant_triton`),
 `constant_load_dtype`, `TritonSequence._parse_dtype` and the sequential dispatcher's two dtype
 attributes - and Prism's width pass copied the literal (`_triton_remap`). Beside them nbx_tensor
 kept its own table (`_BACKEND_HAS_FP64 = {cuda: True, hip: True, metal: False}`, `.get(..., True)`)

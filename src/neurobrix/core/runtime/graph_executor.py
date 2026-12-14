@@ -34,6 +34,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from neurobrix.core.runtime.host_held import decoded_constants_of
+from neurobrix.core.runtime.stored_constants import carries_constant, place_constants
 from neurobrix.core.module.temporal_stream_runner import ParkedTensor
 import json
 import time
@@ -933,6 +934,7 @@ class GraphExecutor:
         """
         with open(graph_path, encoding="utf-8") as f:
             self._dag = json.load(f)
+        self._graph_dir = str(Path(graph_path).parent)     # where its constants file lives (`stored_constants`)
 
         # Architectural integer constants of this component (profile.json
         # `config`: num_attention_heads, attention_head_dim, patch_size, …).
@@ -2214,10 +2216,8 @@ class GraphExecutor:
 
     def _load_constants_from_graph(self) -> None:
         """
-        Load constant tensors embedded in graph.json.
-
-        Constants are identified by: constant=True, constant_data=<base64>
-        These are non-trainable tensors (buffers) like positional embeddings.
+        Load the graph's constant tensors (buffers like positional embeddings): constant=True, their
+        bytes keyed into the component's constants file, inline, or embedded (`stored_constants`).
 
         COMPUTABLE BUFFERS:
         If a tensor has is_computable=True, it needs runtime computation instead
@@ -2244,29 +2244,20 @@ class GraphExecutor:
                     self._computable_specs[weight_name] = computation_spec
                 continue  # Skip loading constant_data for computable buffers
 
-            if tdata.get("constant") and not tdata.get("constant_data"):
+            if tdata.get("constant") and not carries_constant(tdata):
                 raise RuntimeError(
-                    f"ZERO FALLBACK: Constant tensor '{tid}' has no constant_data.\n"
+                    f"ZERO FALLBACK: Constant tensor '{tid}' has no constant_key, constant_inline or constant_data.\n"
                     f"weight_name: {tdata.get('weight_name')}\n"
                     f"Graph may be corrupted or was built with an old format."
                 )
 
-        # The constants a load decodes (`host_held.decoded_constants_of`, the set Prism prices for a piece)
-        for weight_name, tdata in decoded_constants_of(self._dag).items():
-            if self.mode in ("triton", "triton_sequential"):
-                self._load_constant_triton(tdata["constant_data"], weight_name, tdata)
-            else:
-                self._load_constant_native(tdata["constant_data"], weight_name)
-
-    def _load_constant_native(self, b64_data: str, weight_name: str):
-        """Load a base64 constant on the PyTorch branch (its `load_constant`)."""
-        self._torch_side().load_constant(self, b64_data, weight_name)
+        # The constants a load decodes (`host_held.decoded_constants_of`, the set Prism prices for a piece), each in
+        # its stored form through the branch's own reader and loaders (`stored_constants.place_constants`)
+        place_constants(self, self._weights, decoded_constants_of(self._dag),
+                        self._triton_side() if self.mode in ("triton", "triton_sequential") else self._torch_side())
 
     def _triton_stores_fp64(self) -> bool:
         return self._triton_side().triton_stores_fp64(self)
-
-    def _load_constant_triton(self, b64_data: str, weight_name: str, tdata: dict) -> None:
-        return self._triton_side().load_constant_triton(self, b64_data, weight_name, tdata)
 
     def _decode_constant_triton(self, b64_data: str, weight_name: str, tdata: dict):
         return self._triton_side().decode_constant_triton(self, b64_data, weight_name, tdata)

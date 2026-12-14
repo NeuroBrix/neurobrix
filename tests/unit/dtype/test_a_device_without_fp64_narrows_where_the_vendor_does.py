@@ -2,7 +2,7 @@
 DtypeEngine, read from the vendor profile; a device with fp64 keeps them, byte for byte.
 
 Measured 2026-10-08 on the M4 Pro (native, apple-on-mq20 75837c5c):
-  Wan2.1-T2V-1.3B-Diffusers  `_load_constant_native` -> `tensor.to("mps")` of a float64 constant:
+  Wan2.1-T2V-1.3B-Diffusers  `graph_executor_torch.load_constant` -> `tensor.to("mps")` of a float64 constant:
                              "Cannot convert a MPS Tensor to float64 dtype as the MPS framework
                              doesn't support float64" (`measure/Wan2.1-T2V-1.3B-Diffusers.native.log`)
   Flex.1-alpha               op `aten.arange::2`, built `dtype=torch.float64`: the same refusal
@@ -104,6 +104,6 @@ def test_a_float64_constant_loads_onto_mps():
     ex._placement_torch_dtype = lambda: torch.float32
     buf = io.BytesIO()
     torch.save(torch.linspace(0, 1, 5, dtype=torch.float64), buf)
-    ex._load_constant_native(base64.b64encode(buf.getvalue()).decode(), "rope.freqs")
+    ex._torch_side().load_constant(ex, base64.b64encode(buf.getvalue()).decode(), "rope.freqs")
     t = ex._weights["rope.freqs"]
     assert t.device.type == "mps" and t.dtype == torch.float32, (t.device, t.dtype)
