@@ -50,3 +50,25 @@ def test_the_record_carries_the_busy_replan():
         prec={"planned_memory_mb": 1.0, "strategy": "layer_streaming"}, assessment=assessment,
         gpu_info=([], None, None))
     assert rec["busy_replan"] == said and rec["strategy"] == "layer_streaming"
+
+
+@pytest.mark.parametrize("twin", ["pytorch", "triton"])
+def test_the_plan_record_keeps_the_estimate_of_a_request_with_no_work_count(monkeypatch, twin):
+    """An upscale (no tokens, no steps) planned by `neurobrix plan`: the record says the estimate its plan priced for
+    this very request, through the twin's own `stamp_plan` (`request_priced`), never "no estimate"."""
+    import importlib
+    slow = importlib.import_module(f"neurobrix.{twin}.prism.slow_plan")
+    doors = {("prism", "solver", "plan_record"): lambda plan: {"planned_memory_mb": 6109.0, "strategy": plan.strategy},
+             ("prism", "slow_plan", "stamp_plan"): slow.stamp_plan}
+    monkeypatch.setattr(plan_cmd._branch_door, "names", lambda *key: [doors[key]])
+    monkeypatch.setattr(plan_cmd, "_gpu_records", lambda prof: ([], None, None))     # no card is read here
+    plan = SimpleNamespace(strategy="layer_streaming", estimated_s=3.18, total_memory_mb=6109.0, components={},
+                           component_memory={}, busy_replan=None,
+                           layer_stream_plan={"model": [["a"], ["b"]]}, layer_stream_chunks={"model": [{}]})
+    planned = {"execution_plan": plan, "hw_profile": SimpleNamespace(id="p", devices=[SimpleNamespace()]),
+               "manifest": {"model_name": "m"}, "family": "upscaler", "container": None}
+    rec = plan_cmd._finalize_plan_record(planned, SimpleNamespace(max_tokens=None, steps=None), source="local",
+                                         dl_size=None, execution_mode="compiled", total_weights_hint=1)
+    assert rec["needs_consent"] is True
+    assert rec["estimate_s"] == pytest.approx(3.18) and rec["estimate_display"] == "~3s"
+    assert rec["strategy_label"] == "Layer streaming (weights streamed from disk, 1 stretch in slices of a token axis)"
