@@ -34,9 +34,8 @@ No card. Run: python -m pytest tests/unit/prism/test_the_captured_decode_steps_a
 """
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import re
+from types import SimpleNamespace
 
 import pytest
 

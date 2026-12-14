@@ -46,13 +46,13 @@ _PER_REQUEST = ("variable_resolver", "_input_resolver", "_input_synthesizer", "_
                 "_loop_id")
 
 
-
 def _kv_tensors(executor) -> list:
     """The tensors of the KV cache `executor` opened (`core/flow/decoder_cache.open_decoder_cache`: its pages' pools,
     with their scales and zero points where the cache is quantized); none where it opened no cache."""
     cache = getattr(getattr(executor, "_decoder_kv_wrapper", None), "cache", None)
     return [t for name in ("k_pools", "v_pools", "k_scales", "v_scales", "k_zps", "v_zps")
             for t in (getattr(cache, name, None) or {}).values()]
+
 
 class RuntimeExecutor:
     """

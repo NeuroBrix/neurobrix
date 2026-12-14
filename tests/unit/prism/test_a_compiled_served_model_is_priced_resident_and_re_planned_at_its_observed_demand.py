@@ -188,15 +188,16 @@ def test_a_vendor_tile_run_in_chunks_is_floored_once_over_its_whole_cost(tmp_pat
 
 
 def test_neither_another_component_s_kv_cache_nor_a_graph_pool_is_the_failing_component_s_demand(monkeypatch):
-    """GPU 0 holds 1000 MB live at a 100 MB ask: 200 MB of it in a captured graph's private pool (priced apart, as the
-    decoder's reserve), 300 MB the language model's KV pages as allocated. The decoder needed 600 MB. A pool and a KV
-    cache on GPU 1 are not on the card that ran out; a component that opened no cache (NBX_KV_RECOMPUTE, a refused
-    cache) holds no KV, whatever its plan priced for one: nothing is subtracted for it."""
+    """GPU 0 holds 1030 MB live at a 100 MB ask: 200 MB of it in a captured graph's private pool (priced apart, as the
+    decoder's reserve), 300 MB the language model's int8 KV pages as allocated and 30 MB their scales and zero points.
+    The decoder needed 600 MB. A pool and a KV cache on GPU 1 are not on the card that ran out; a component that
+    opened no cache (NBX_KV_RECOMPUTE, a refused cache) holds no KV, whatever its plan priced for one: nothing is
+    subtracted for it."""
     import torch
 
     import neurobrix.pytorch.core.device_utils as D
     from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
-    monkeypatch.setattr(D, "allocator_figures", lambda device, kind: {"allocated_mb": 1000.0})
+    monkeypatch.setattr(D, "allocator_figures", lambda device, kind: {"allocated_mb": 1030.0})
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "memory_snapshot", lambda: [
         {"device": 0, "segment_pool_id": (0, 0), "allocated_size": 500 * _MB},
@@ -205,17 +206,19 @@ def test_neither_another_component_s_kv_cache_nor_a_graph_pool_is_the_failing_co
     # a page pool stands in by (device, MB): the selection of what is subtracted is what is shown
     monkeypatch.setattr(D, "tensor_bytes_on", lambda ts, dev: sum(mb for d, mb in ts if d == dev) * _MB)
 
-    def cache(device, k_mb, v_mb):
-        return SimpleNamespace(cache=SimpleNamespace(k_pools={0: (device, k_mb)}, v_pools={0: (device, v_mb)}))
+    def cache(device, k_mb, v_mb, **quantized):
+        return SimpleNamespace(cache=SimpleNamespace(k_pools={0: (device, k_mb)}, v_pools={0: (device, v_mb)},
+                                                     **{k: {0: (device, mb)} for k, mb in quantized.items()}))
     loaded = {"_weights_loaded": True, "_weights": {}}
     ex = SimpleNamespace(
         executors={"decoder": SimpleNamespace(device="cuda:0", **loaded),
-                   "lm": SimpleNamespace(device="cuda:0", _decoder_kv_wrapper=cache("cuda:0", 150, 150), **loaded),
+                   "lm": SimpleNamespace(device="cuda:0", **loaded, _decoder_kv_wrapper=cache(          # an int8 cache
+                       "cuda:0", 150, 150, k_scales=10, v_scales=10, k_zps=5, v_zps=5)),
                    "tts": SimpleNamespace(device="cuda:0", **loaded),                       # no cache opened
                    "encoder": SimpleNamespace(device="cuda:1", _decoder_kv_wrapper=cache("cuda:1", 500, 499), **loaded)},
         plan=SimpleNamespace(component_memory={"tts": SimpleNamespace(kv_bytes=400 * _MB)}))
     oom = RuntimeError("CUDA out of memory. Tried to allocate 100.00 MiB. GPU 0 has a total capacity of 31.74 GiB")
-    assert RuntimeExecutor._observed_demand_mb(ex, "decoder", oom) == pytest.approx(1000 - 200 + 100 - 300)
+    assert RuntimeExecutor._observed_demand_mb(ex, "decoder", oom) == pytest.approx(1030 - 200 + 100 - 300 - 30)
 
 
 def test_a_quantized_weight_loaded_beside_is_subtracted_as_its_payload():
