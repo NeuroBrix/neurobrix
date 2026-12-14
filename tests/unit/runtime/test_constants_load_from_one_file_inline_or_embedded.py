@@ -22,7 +22,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-torch = pytest.importorskip("torch")
+import torch
 
 from neurobrix.core.runtime import stored_constants as sc
 from neurobrix.core.runtime.graph_executor import GraphExecutor
@@ -239,14 +239,23 @@ def test_the_constants_file_is_the_component_s_beside_its_graph_or_in_its_contai
 def test_prism_prices_a_keyed_or_inline_constant_as_the_embedded_one(branch):
     import importlib
     solver = importlib.import_module(f"neurobrix.{branch}.prism.solver")
-    assert solver._graph_constant_bytes(_dag(), True) == solver._graph_constant_bytes(_dag(embedded=True), True) > 0
+    # the same bytes, less the twin that shares `rope.cos`'s key and form (one tensor placed for both)
+    twin = CONSTS["rope.cos_twin"][0]
+    embedded = solver._graph_constant_bytes(_dag(embedded=True), True)
+    assert solver._graph_constant_bytes(_dag(), True) == embedded - twin.numel() * twin.element_size() > 0
 
 
-def test_the_plan_extract_keeps_the_key_and_the_inline_bytes():
+def test_the_plan_extract_keeps_the_key_and_no_inline_byte():
+    """The published planning payload carries no constant value: an inline constant leaves as the digest of its bytes
+    (presence and equality kept, the value not). Injection: the inline bytes published as they are -> RED."""
+    import base64 as b64
     from neurobrix.nbx.plan_inputs_extract import _planned_tensor
     keyed, inline = _dag()["tensors"]["const::rope.cos"], _dag()["tensors"]["const::rope.scale"]
     assert _planned_tensor(keyed)["constant_key"] == "c_rope_cos"
-    assert _planned_tensor(inline)["constant_inline"] == inline["constant_inline"]
+    published = _planned_tensor(inline)["constant_inline"]
+    assert published.startswith("sha256:") and inline["constant_inline"] not in published
+    assert b64.b64decode(inline["constant_inline"]).hex() not in published
+    assert _planned_tensor(dict(inline))["constant_inline"] == published       # equal bytes, equal mark
 
 
 def test_two_tensors_of_one_key_are_one_constant_to_the_common_subexpression_pass():
@@ -341,20 +350,90 @@ def test_one_key_under_two_declared_forms_is_placed_twice(mode, cache, placed):
         assert ex._weights["rope.freqs_cis"].dtype == torch.complex64
 
 
-def test_the_pytorch_reader_reads_past_its_per_call_cap_in_several_reads(cache, monkeypatch):
-    """Each positioned read stays under the per-call cap (macOS refuses a count above INT_MAX); a range above it is
-    read in several, every byte in place. The cap lowered to 16 bytes here. Injection: one uncapped read -> RED."""
+@pytest.mark.parametrize("without", [(), ("preadv",), ("preadv", "pread")])
+def test_the_pytorch_reader_reads_past_its_per_call_cap_in_several_reads(cache, monkeypatch, without):
+    """Each read stays under the per-call cap (macOS refuses a count above INT_MAX); a range above it is read in
+    several, every byte in place, through whichever read the platform has (`preadv`, `pread`, else a seek of the
+    reader's own descriptor: Windows has neither). The cap lowered to 16 bytes here. Injection: one uncapped read, or
+    a platform without `pread` falling on it -> RED."""
     import os
     import neurobrix.pytorch.core.io.constants_file as reader
+    for name in without:
+        monkeypatch.delattr(os, name, raising=False)
     path = cache / "components" / COMP / sc.CONSTANTS_FILE
     sizes = []
-    real = os.preadv
+    real = reader._read_at
 
-    def counted(fd, bufs, offset):
-        sizes.append(sum(len(b) for b in bufs))
-        return real(fd, bufs, offset)
+    def counted(fd, view, offset):
+        got = real(fd, view, offset)
+        sizes.append(got)
+        return got
     monkeypatch.setattr(reader, "_MAX_PREAD_BYTES", 16)
-    monkeypatch.setattr(os, "preadv", counted)
+    monkeypatch.setattr(reader, "_read_at", counted)
     got = reader.read_stored_constants(path, ["c_inv_freq"])
     assert bytes(got["c_inv_freq"].raw) == _raw(CONSTS["rope.inv_freq"][0])
     assert len(sizes) > 1 and max(sizes) <= 16
+
+
+@pytest.mark.parametrize("span", [(-4, 0), (8, 4), (0, 0), (0, 8)])
+def test_the_pytorch_reader_refuses_a_span_that_is_not_the_key_s_own_bytes(tmp_path, span):
+    """A header entry whose span starts before the data, runs backwards, or is not its dtype and shape's size (F32 [1]
+    = 4 bytes; an empty span included) is refused by name before any read: never header bytes, a neighbour, or an
+    uninitialised element placed as a constant. The library's reader refuses the same."""
+    import neurobrix.pytorch.core.io.constants_file as reader
+    from nbxtensor.io import read_stored_constants as library_reader
+    head = json.dumps({"c": {"dtype": "F32", "shape": [1], "data_offsets": list(span)}}).encode()
+    path = tmp_path / sc.CONSTANTS_FILE
+    path.write_bytes(struct.pack("<Q", len(head)) + head + bytes(16))
+    for read in (reader.read_stored_constants, library_reader):
+        with pytest.raises(ValueError, match="places 'c' at bytes"):
+            read(path)
+
+
+@pytest.mark.parametrize("mode", ["triton", "compiled"])
+def test_a_zero_element_constant_is_placed_from_its_empty_span_or_payload(mode, tmp_path, placed):
+    """A constant of no element: an empty span in the file, an empty inline payload (`""`, present, not absent), both
+    placed at their declared empty shape. Injection: the inline payload tested by truth -> RED (refused as carrying no
+    bytes)."""
+    head = json.dumps({"c_empty": {"dtype": "F32", "shape": [0, 4], "data_offsets": [0, 0]}}).encode()
+    path = tmp_path / "components" / COMP / sc.CONSTANTS_FILE
+    path.parent.mkdir(parents=True)
+    path.write_bytes(struct.pack("<Q", len(head)) + head)
+    dag = {"component_name": COMP, "tensors": {
+        "const::k": {"constant": True, "weight_name": "k", "shape": [0, 4], "dtype": "torch.float32",
+                     "constant_key": "c_empty"},
+        "const::i": {"constant": True, "weight_name": "i", "shape": [0], "dtype": "torch.float32",
+                     "constant_inline": ""}}}
+    assert sc.carries_constant(dag["tensors"]["const::i"])
+    ex = _executor(mode, tmp_path, dag=dag)
+    ex._load_constants_from_graph()
+    assert set(ex._weights) == {"k", "i"}
+    if mode == "compiled":
+        assert tuple(ex._weights["k"].shape) == (0, 4) and tuple(ex._weights["i"].shape) == (0,)
+
+
+@pytest.mark.parametrize("form", [{"constant_key": "c_inv_freq"}, {"constant_inline": "AAAAAA=="}])
+def test_a_stored_constant_with_no_name_to_be_placed_under_is_refused(cache, form):
+    """A keyed or inline constant without `weight_name` is refused at the graph's load, by name: never left out of
+    the placement for a resolver to allocate uninitialised. Injection: the check removed -> RED."""
+    dag = {"component_name": COMP, "tensors": {"const::nameless": {"constant": True, "shape": [1],
+                                                                   "dtype": "torch.float32", **form}}}
+    ex = _executor("compiled", cache, dag=dag)
+    with pytest.raises(RuntimeError, match="has no weight_name"):
+        ex._load_constants_from_graph()
+
+
+@pytest.mark.parametrize("branch", ["triton", "pytorch"])
+def test_names_sharing_one_placed_constant_are_priced_once(branch):
+    """Names sharing one key and declared form hold ONE tensor (`place_constants`), so Prism prices it once; the same
+    bytes under another declared form are a second tensor and priced apart. Injection: every keyed record priced ->
+    RED."""
+    import importlib
+    solver = importlib.import_module(f"neurobrix.{branch}.prism.solver")
+    rec = {"constant": True, "shape": [1024], "dtype": "torch.float32", "constant_key": "c_shared"}
+    one = {"tensors": {"const::a": {**rec, "weight_name": "a"}}}
+    two = {"tensors": {"const::a": {**rec, "weight_name": "a"}, "const::b": {**rec, "weight_name": "b"}}}
+    apart = {"tensors": {"const::a": {**rec, "weight_name": "a"},
+                         "const::b": {**rec, "weight_name": "b", "shape": [512, 2]}}}
+    assert solver._graph_constant_bytes(two, True) == solver._graph_constant_bytes(one, True) == 4096
+    assert solver._graph_constant_bytes(apart, True) == 8192

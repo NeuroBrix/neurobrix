@@ -34,7 +34,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from neurobrix.core.runtime.host_held import decoded_constants_of
-from neurobrix.core.runtime.stored_constants import carries_constant, place_constants
+from neurobrix.core.runtime.stored_constants import place_constants, refuse_unplaceable
 from neurobrix.core.module.temporal_stream_runner import ParkedTensor
 import json
 import time
@@ -2244,12 +2244,8 @@ class GraphExecutor:
                     self._computable_specs[weight_name] = computation_spec
                 continue  # Skip loading constant_data for computable buffers
 
-            if tdata.get("constant") and not carries_constant(tdata):
-                raise RuntimeError(
-                    f"ZERO FALLBACK: Constant tensor '{tid}' has no constant_key, constant_inline or constant_data.\n"
-                    f"weight_name: {tdata.get('weight_name')}\n"
-                    f"Graph may be corrupted or was built with an old format."
-                )
+            if tdata.get("constant"):
+                refuse_unplaceable(tid, tdata)
 
         # The constants a load decodes (`host_held.decoded_constants_of`, the set Prism prices for a piece), each in
         # its stored form through the branch's own reader and loaders (`stored_constants.place_constants`)

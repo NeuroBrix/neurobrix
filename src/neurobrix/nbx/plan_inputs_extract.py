@@ -44,8 +44,8 @@ PLANNED_GRAPH_KEYS = frozenset({
 })
 #: a tensor record: shapes, dtypes, its role (input, parameter, constant, computable) and its links
 #: (`prism/runtime_widths.py`, `prism/layer_partition.py`, `prism/solver._graph_constant_bytes`); `constant_data`
-#: leaves as a presence mark only, `constant_key` (a name into the constants file) and `constant_inline` (64 bytes
-#: or less) as they are
+#: leaves as a presence mark only, `constant_inline` (64 bytes or less) as the digest of its bytes, `constant_key` (a name
+#: into the constants file) as it is
 PLANNED_TENSOR_KEYS = frozenset({
     "tensor_id", "shape", "dtype", "device", "symbolic_shape", "is_input", "is_parameter", "constant",
     "constant_data", "constant_key", "constant_inline", "is_computable", "weight_name", "input_name", "output_name", "output_index",
@@ -184,6 +184,10 @@ def _planned_tensor(meta: Any) -> Any:
     kept = _allowed(meta, PLANNED_TENSOR_KEYS)
     if isinstance(kept, dict) and kept.get("constant_data"):
         kept["constant_data"] = "1"
+    if isinstance(kept, dict) and kept.get("constant_inline") is not None:
+        # no constant value leaves: the bytes become their digest, which keeps the presence and the equality of two
+        # inline constants (the plan-time CSE) and nothing of the value
+        kept["constant_inline"] = "sha256:" + hashlib.sha256(str(kept["constant_inline"]).encode()).hexdigest()
     return kept
 
 
