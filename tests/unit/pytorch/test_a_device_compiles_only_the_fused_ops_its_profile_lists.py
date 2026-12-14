@@ -181,7 +181,7 @@ def test_a_compiled_op_is_one_dynamic_graph_and_keeps_its_attributes(monkeypatch
     assert not torch.equal(f(x, res, w)[0], fs.fused_residual_rms_norm(x, res, w)[0])     # 0.5 is not the default
 
 
-# The hops between the executor and every resolver it builds (QA #3195 r3, B1): each drives the real code path and goes
+# The hops between the executor and every resolver it builds: each drives the real code path and goes
 # RED when its hop drops the chip's vendor profile (an accelerator's compiled fused op would then be refused by name).
 _TINY_DAG = {"ops": {}, "execution_order": [], "tensors": {}, "output_tensor_ids": [], "input_tensor_ids": []}
 _M4 = ("apple", "apple_silicon")

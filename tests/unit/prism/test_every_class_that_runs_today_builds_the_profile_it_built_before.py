@@ -12,7 +12,7 @@ no engine file ("No hardware profile"). Its detected device is fingerprinted wit
 (`AMPERE_86`): on main that is the name substituted, here the detector's own output, so the name is the only change.
 The figures below are the SHA-256 of each one's canonical JSON, computed on main by `fingerprints()` itself. What it
 catches: any edit that moves a value an existing class reads - red. No card.
-2026-12-14 14:41 CET (#3195): the key `precision.compiled_inductor_fusions` (the fused ops a device runs compiled, owed
+2026-12-14: the key `precision.compiled_inductor_fusions` (the fused ops a device runs compiled, owed
 by every accelerator file: core/config/profile_contract.py) was added to every vendor file; the 19 entries of the
 classes that passed on main (af19a05a1) are re-derived here, each recomputed with that key dropped and found equal to
 main's stored figure: no other profile value moved. The entries red on main before are left as main has them."""
