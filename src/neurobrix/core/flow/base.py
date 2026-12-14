@@ -12,7 +12,7 @@ This module provides:
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple, TYPE_CHECKING
 from neurobrix import branch_door
 
 if TYPE_CHECKING:
@@ -328,6 +328,23 @@ SPEECH_MODE = "audio"
 def requests_speech(mode: Optional[str]) -> bool:
     """True when a request of output `mode` runs a declared generative-speech leg."""
     return str(mode or "") == SPEECH_MODE
+
+
+def tts_template(speech: Dict[str, Any], mode: Optional[str], span_kind: Optional[str]) -> Tuple[List[int], Set[int]]:
+    """The tts template of a `hidden_text_merge` speech contract (`flow.speech`), for both engines' VLM handlers:
+    (ids appended to the assistant prefix, ids that end a text answer). The vendor's chat ends the assistant prefix
+    with the tts-bos marker when it asks for speech AND whenever the request carries audio: a text answer to an
+    audio input is generated inside the speakable span and closes it with the tts-eos marker, where the vendor cuts
+    it. Without the marker the model answers an audio input from outside that span (a transcription request came back
+    as the single word "I"). A request for speech keeps its span to the end: its leg reads the span the answer
+    holds. Any other contract, or a request with neither, gets nothing."""
+    if str((speech or {}).get("condition_type") or "") != "hidden_text_merge":
+        return [], set()
+    if requests_speech(mode):
+        return [int(speech["tts_bos_token_id"])], set()
+    if span_kind == "audio":
+        return [int(speech["tts_bos_token_id"])], {int(speech["tts_eos_token_id"])}
+    return [], set()
 
 
 #: The request input each modality tower of a VLM flow reads (the `flow.vlm` keys `resident_together` names): a

@@ -1,46 +1,49 @@
-"""NeuroBrix-internal g2p (grapheme → IPA) for Kokoro - stdlib only, no vendor.
+"""NeuroBrix-internal g2p (grapheme -> phonemes) of a phonemizer model - stdlib only, no vendor.
 
-ZO-3 "Zero Outsider": the Kokoro phoneme front-end no longer imports
-``phonemizer`` / ``espeakng_loader`` / ``kokoro`` / ``misaki`` at inference.
-Instead it loads an espeak-distilled pronunciation lexicon embedded in the .nbx
-(``modules/g2p/en_lexicon.txt.gz``) and runs a tiny deterministic runner here.
+ZO-3 "Zero Outsider": the phoneme front-end imports no vendor g2p at inference. It reads the pronunciation lexicon
+embedded in the .nbx (`modules/g2p/<lang>_lexicon.txt.gz`, `word<TAB>phonemes`) and runs a small deterministic reader
+here, exactly as the tokenizer doctrine has it: vendor data captured at build time, a self-contained reader at run time.
+The embedded data keeps the license of the vendor tool that wrote it (the .nbx is a transport container, no
+relicensing), exactly like the embedded tokenizer vocabulary.
 
-This mirrors the tokenizer doctrine: vendor data is captured at build time and
-embedded in the container; the runtime is a self-contained reader. The embedded
-IPA is produced by espeak-ng (GPL-3.0) and retains that license - the .nbx is a
-transport container (no relicensing), exactly like the embedded tokenizer vocab.
+The context data a container ships next to a lexicon
+----------------------------------------------------
+`modules/g2p/index.json` ({"format": "nbx-g2p-lexicons", "version": "1", "lexicons", "contexts", "alphabets"}, each
+keyed by language) names, for a lexicon, its context file (`nbx-g2p-context`) and the phoneme alphabet both are
+written in. The reader applies the context data around the lexicon value, the text read from the right:
 
-Imports: json, gzip, re, unicodedata, pathlib - all stdlib. NO torch, NO numpy,
-NO vendor g2p. R33-safe (importable from the triton path) and used by the
-compiled path too (single source of truth, both modes).
+  1. the word's value: the lexicon (whole word, then its hyphen parts glued), then a regular inflection of a known
+     stem (`stems`: how the stem is found from the written word, a rule's optional `last` naming the sounds the
+     stem's value must end in; `suffixes`: the ordered rules writing -s, -ed, -ing after the stem's last sounds);
+  2. `next_sound`: the form a word takes by the first sound of the NEXT word (`sound_classes`: vowel, consonant, or
+     boundary = boundary punctuation or the end of the text); a form it does not list is the value of step 1;
+  3. `case_stress`: a word written Capitalized or in ALL CAPS whose value holds no stress mark gets the declared mark
+     before its first vowel; in ALL CAPS a lone secondary mark becomes the primary one; `except` words keep their form;
+  4. `from_fallback_alphabet`: a word no step above reads goes to the letter-to-sound fallback below, whose output is
+     converted into the lexicon's alphabet by this ordered table.
+  `tagged` (forms a vendor picks with a part-of-speech tagger) is informative: with no tagger the lexicon value holds.
 
-Fidelity vs the live espeak path
---------------------------------
-* Dictionary words are byte-identical to espeak's per-word output (the lexicon
-  is distilled from espeak in isolation, so lookup == espeak-in-isolation).
-* The runner joins per-word IPA with single spaces and glues trailing/leading
-  punctuation to the adjacent word with no space, reproducing espeak's word
-  separation. This matches espeak's SENTENCE output for ordinary text.
-* Sentence-level context features that espeak applies (number expansion,
-  abbreviation expansion like "Mr." -> "mister", a/the vowel-reduction by
-  following context, hyphen word-fusion) are NOT reproduced - those need the
-  espeak text normalizer. They are a measured, bounded divergence (see the ZO-3
-  parity report); Kokoro remains intelligible because the per-word phonemes are
-  correct. OOV words use a deterministic letter-to-sound fallback whose output
-  is filtered to the Kokoro phoneme vocab.
+A lexicon the index gives no context file is read with `_WITHOUT_CONTEXT`: no next-sound form, no case stress, no
+conversion, and the inflection rules this reader has always applied, written in the context file's own shape and read
+by the same code. A context file in an alphabet other than the one the index declares for its lexicon (or in none) is
+refused by name: a rule table written for another alphabet would rewrite the phonemes into symbols the model never saw.
+
+Imports: json, gzip, re, unicodedata, pathlib - all stdlib. NO torch, NO numpy, NO vendor g2p. R33-safe (importable
+from the triton path) and used by the compiled path too (single source of truth, both modes).
 """
 import gzip
+import json
 import re
 import unicodedata
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 # ---------------------------------------------------------------------------
 # Deterministic letter-to-sound fallback for OOV words (English).
-# Intentionally small: the task does not require correct OOV phonemes, only a
-# deterministic, phoneme_vocab-mappable IPA. Digraphs are matched before single
-# letters. Every emitted symbol is in the Kokoro 'a' phoneme vocab; anything the
-# runtime can't map is dropped by the caller's char->id loop anyway.
+# Intentionally small: a deterministic, espeak-style IPA guess. Digraphs are
+# matched before single letters. A container's `from_fallback_alphabet` converts
+# the guess into its lexicon's alphabet; a symbol the model's vocabulary lacks is
+# dropped by the caller's char->id loop.
 # ---------------------------------------------------------------------------
 _LTS_DIGRAPHS = [
     ("sch", "sk"),
@@ -99,11 +102,185 @@ def _normalize_word(w: str) -> str:
     return w.lower()
 
 
+# ---------------------------------------------------------------------------
+# The context data a lexicon is read with (module docstring).
+# ---------------------------------------------------------------------------
+_INDEX = Path("modules") / "g2p" / "index.json"
+_INDEX_FORMAT, _CONTEXT_FORMAT, _VERSION = "nbx-g2p-lexicons", "nbx-g2p-context", "1"
+#: what a context file must hold; `case_stress`, `from_fallback_alphabet` and `tagged` are optional
+_CONTEXT_KEYS = ("alphabet", "sound_classes", "next_sound", "stems", "suffixes")
+#: the inflections a context file may rule, in the order a word is tried against them
+_KINDS = ("s", "ed", "ing")
+#: a sound's class, checked in this order (a symbol listed as a boundary and a vowel is a boundary)
+_CLASSES = (("boundary", "boundary"), ("vowels", "vowel"), ("consonants", "consonant"))
+
+#: the context data of a lexicon its container ships none for: no next-sound form, no case stress, no conversion of
+#: the fallback, and the inflections this reader has always written after a stem's last sound (-s / -es / 's, -ed,
+#: -ing), in the context file's own shape and order: a possessive is read as the plural of its word, and a stem left by
+#: dropping -es is taken only when it ends in a hissing sound (else the word is tried as stem + s)
+_SIBILANTS = "szʃʒʧʤ"
+_WITHOUT_CONTEXT: Dict[str, Any] = {
+    "alphabet": None,
+    "sound_classes": {"vowels": "", "consonants": "", "boundary": ""},
+    "next_sound": {},
+    "stems": {"s": [{"min_len": 5, "ends": "e's", "strip": 3, "last": _SIBILANTS},
+                    {"min_len": 4, "ends": "'s", "strip": 2},
+                    {"min_len": 4, "ends": "es", "strip": 2, "last": _SIBILANTS},
+                    {"min_len": 3, "ends": "s", "strip": 1}],
+              "ed": [{"min_len": 4, "ends": "ed", "strip": 2}, {"min_len": 4, "ends": "ed", "strip": 1}],
+              "ing": [{"min_len": 5, "ends": "ing", "strip": 3},
+                      {"min_len": 5, "ends": "ing", "strip": 3, "add": "e"}]},
+    "suffixes": {"s": [{"last": _SIBILANTS, "append": "ᵻz"}, {"last": "ptkfθ", "append": "s"}, {"append": "z"}],
+                 "ed": [{"last": "td", "append": "ᵻd"}, {"last": "pkfθsʃʧ", "append": "t"}, {"append": "d"}],
+                 "ing": [{"append": "ɪŋ"}]},
+}
+
+
+class Context:
+    """The context data one lexicon is read with, as its file (or `_WITHOUT_CONTEXT`) states it."""
+
+    def __init__(self, data: Mapping[str, Any]):
+        self._data = data
+
+    def following(self, phonemes: str, current: str) -> str:
+        """The context `phonemes` give the word before them: the class of their first classified sound, else
+        `current` (a token with no classified sound passes the context of the text after it through)."""
+        classes = self._data["sound_classes"]
+        for c in phonemes:
+            for key, name in _CLASSES:
+                if c in classes[key]:
+                    return name
+        return current
+
+    def form(self, key: str, following: str, phonemes: str) -> str:
+        """The next-sound form of the word `key` before a `following` sound, or `phonemes` where it lists none."""
+        forms = self._data["next_sound"].get(key)
+        return forms[following] if forms and following in forms else phonemes
+
+    def stressed(self, word: str, key: str, phonemes: str) -> str:
+        """`phonemes` with the case stress the written `word` takes (module docstring, step 3)."""
+        cs = self._data.get("case_stress")
+        if not cs or word == word.lower() or key in cs["except"]:
+            return phonemes
+        caps = word == word.upper()
+        if caps and cs["primary"] not in phonemes and cs["secondary"] in phonemes:
+            return phonemes.replace(cs["secondary"], cs["primary"])
+        if cs["primary"] in phonemes or cs["secondary"] in phonemes:
+            return phonemes
+        vowels = self._data["sound_classes"]["vowels"]
+        i = next((j for j, c in enumerate(phonemes) if c in vowels), None)
+        return phonemes if i is None else phonemes[:i] + cs["all_caps" if caps else "capitalized"] + phonemes[i:]
+
+    def inflected(self, key: str, lexicon: Mapping[str, str]) -> Optional[str]:
+        """The phonemes of `key` read as a regular inflection of a stem the lexicon holds: the first stem rule (in
+        the order -s, -ed, -ing) that finds a known stem decides, its suffix rules write the ending. None when no
+        stem rule finds one, or the suffix rules refuse that stem."""
+        for kind in _KINDS:
+            stem = self._stem(key, kind, lexicon)
+            if stem is not None:
+                return _suffixed(lexicon[stem], self._data["suffixes"][kind])
+        return None
+
+    def _stem(self, key: str, kind: str, lexicon: Mapping[str, str]) -> Optional[str]:
+        for rule in self._data["stems"].get(kind, ()):
+            if len(key) < rule["min_len"]:
+                continue
+            if "regex" in rule:
+                if not re.search(rule["regex"], key):
+                    continue
+            elif not key.endswith(rule["ends"]) or ("not_ends" in rule and key.endswith(rule["not_ends"])):
+                continue
+            stem = key[:len(key) - rule["strip"]] + rule.get("add", "")
+            if stem in lexicon and ("last" not in rule or lexicon[stem][-1:] in rule["last"]):
+                return stem
+        return None
+
+    def from_fallback(self, phonemes: str) -> str:
+        """The letter-to-sound output `phonemes` in the lexicon's alphabet: the ordered `replace` pairs, the
+        `syllabic` substitution, then the ordered `then` pairs. The table is written for a transcription that ties
+        the symbols of one sound with `tie`; the fallback writes no tie, so each source is matched without it."""
+        table = self._data.get("from_fallback_alphabet")
+        if not table:
+            return phonemes
+        tie = table.get("tie") or ""
+        for source, target in table.get("replace") or ():
+            phonemes = _replaced(phonemes, source, target, tie)
+        syllabic = table.get("syllabic")
+        if syllabic:
+            phonemes = re.sub(syllabic["regex"], syllabic["replace"], phonemes)
+        for source, target in table.get("then") or ():
+            phonemes = _replaced(phonemes, source, target, tie)
+        return phonemes
+
+
+def _replaced(phonemes: str, source: str, target: str, tie: str) -> str:
+    source = source.replace(tie, "") if tie else source
+    return phonemes.replace(source, target) if source else phonemes
+
+
+def _suffixed(stem: str, rules: List[Mapping[str, Any]]) -> Optional[str]:
+    """`stem` with the first suffix rule its last sounds match (`last`, `before_last`); a matching `refuse` rule, or
+    no matching rule, reads nothing."""
+    for rule in rules:
+        if "last" in rule and stem[-1:] not in rule["last"]:
+            continue
+        if "before_last" in rule and (len(stem) < 2 or stem[-2] not in rule["before_last"]):
+            continue
+        if rule.get("refuse"):
+            return None
+        return stem[:len(stem) - rule.get("drop_last", 0)] + rule["append"]
+    return None
+
+
+def _refused(path: Path, what: str) -> RuntimeError:
+    return RuntimeError(f"ZERO FALLBACK: the g2p data {path} {what}: the container is malformed (rebuild it)")
+
+
+def _json_at(path: Path, fmt: str) -> Dict[str, Any]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if data.get("format") != fmt or data.get("version") != _VERSION:
+        raise _refused(path, f"is {data.get('format')!r} version {data.get('version')!r}; this engine reads "
+                             f"{fmt!r} version {_VERSION!r}")
+    return data
+
+
+def context_of(nbx_path, lexicon: Path) -> Context:
+    """The context `lexicon` is read with: the context file the container's g2p index names for it, checked to be
+    written in the alphabet the index declares for that lexicon, else `_WITHOUT_CONTEXT` (no index, or none named)."""
+    root = Path(nbx_path)
+    if not (root / _INDEX).is_file():
+        return Context(_WITHOUT_CONTEXT)
+    index = _json_at(root / _INDEX, _INDEX_FORMAT)
+    language = next((lang for lang, named in (index.get("lexicons") or {}).items()
+                     if (root / named).resolve() == Path(lexicon).resolve()), None)
+    named = (index.get("contexts") or {}).get(language) if language else None
+    if not named:
+        return Context(_WITHOUT_CONTEXT)
+    path = root / named
+    if not path.resolve().is_relative_to(root.resolve()) or not path.is_file():
+        raise _refused(root / _INDEX, f"names the context file of {language!r} as {named!r}, which the container "
+                                      f"does not hold")
+    data = _json_at(path, _CONTEXT_FORMAT)
+    missing = [k for k in _CONTEXT_KEYS if k not in data]
+    if missing:
+        raise _refused(path, f"holds no {missing}")
+    declared = (index.get("alphabets") or {}).get(language)
+    if not declared or data["alphabet"] != declared:
+        raise _refused(path, f"is written in the alphabet {data['alphabet']!r} and the index declares "
+                             f"{declared!r} for the {language!r} lexicon: rules of another alphabet would write "
+                             f"symbols the model never saw")
+    unruled = [k for k in data["stems"] if k not in _KINDS or k not in data["suffixes"]]
+    if unruled:
+        raise _refused(path, f"finds stems for {unruled}, which it gives no suffix rules (it rules {list(_KINDS)})")
+    return Context(data)
+
+
 class G2P:
     """Embedded-lexicon g2p runner. Stdlib only."""
 
-    def __init__(self, lexicon: Dict[str, str]):
+    def __init__(self, lexicon: Dict[str, str], context: Optional[Context] = None):
         self._lex = lexicon
+        self._ctx = context if context is not None else Context(_WITHOUT_CONTEXT)
 
     # -- loading ------------------------------------------------------------
     @property
@@ -112,8 +289,8 @@ class G2P:
         return self._lex
 
     @classmethod
-    def from_path(cls, path) -> "G2P":
-        """Load the embedded lexicon from a .txt or .txt.gz path (word\\tipa)."""
+    def from_path(cls, path, context: Optional[Context] = None) -> "G2P":
+        """Load the embedded lexicon from a .txt or .txt.gz path (word\\tipa), read with `context`."""
         p = Path(path)
         lex: Dict[str, str] = {}
         opener = gzip.open if p.suffix == ".gz" else open
@@ -131,22 +308,11 @@ class G2P:
                                      f"rebuild it)")
                 if w:
                     lex[w] = ipa
-        return cls(lex)
-
-    @classmethod
-    def from_nbx(cls, nbx_path_str: str) -> Optional["G2P"]:
-        """Load from a Kokoro .nbx: modules/g2p/en_lexicon.txt(.gz). Returns None
-        if no g2p module is embedded (lets the caller raise an actionable error)."""
-        base = Path(nbx_path_str) / "modules" / "g2p"
-        for name in ("en_lexicon.txt.gz", "en_lexicon.txt"):
-            cand = base / name
-            if cand.exists():
-                return cls.from_path(cand)
-        return None
+        return cls(lex, context)
 
     # -- conversion ---------------------------------------------------------
     def _lts(self, word: str) -> str:
-        """Deterministic OOV fallback. Output only Kokoro-vocab IPA symbols."""
+        """Deterministic OOV letter-to-sound guess, in the fallback's own alphabet."""
         s = word.replace("'", "").replace("-", "")
         out = []
         i = 0
@@ -165,80 +331,60 @@ class G2P:
             i += 1
         return "".join(out)
 
-    def _inflect(self, key: str) -> Optional[str]:
-        """Regular-inflection fallback: the misaki word inventory is missing many
-        inflected forms (e.g. 'makes' OOV though 'make' is present - ~58% of
-        stems lack their '+s' form). When a word is a regular inflection of a
-        stem that IS in the lexicon, append the inflection phone with English
-        voicing assimilation. Deterministic, intra-word morphology (NOT
-        sentence prosody). Returns None if no rule applies."""
-        # -s / -es plural / 3sg: voicing from the stem's final phone.
-        if key.endswith("es") and len(key) > 3:
-            stem = self._lex.get(key[:-2])
-            if stem is not None:
-                # sibilant-final stem -> 'ɪz', else handled by the -s branch.
-                if stem.rstrip("ˈˌ")[-1:] in ("s", "z", "ʃ", "ʒ", "ʧ", "ʤ"):
-                    return stem + "ᵻz"
-        if key.endswith("s") and len(key) > 2:
-            stem = self._lex.get(key[:-1])
-            if stem is not None:
-                last = stem.rstrip("ˈˌ")[-1:]
-                if last in ("s", "z", "ʃ", "ʒ", "ʧ", "ʤ"):
-                    return stem + "ᵻz"
-                # voiceless obstruents -> 's', everything voiced -> 'z'.
-                return stem + ("s" if last in ("p", "t", "k", "f", "θ") else "z")
-        # -ed past: 'ɪd' after t/d, 't' after voiceless, 'd' otherwise.
-        if key.endswith("ed") and len(key) > 3:
-            stem = self._lex.get(key[:-2]) or self._lex.get(key[:-1])
-            if stem is not None:
-                last = stem.rstrip("ˈˌ")[-1:]
-                if last in ("t", "d"):
-                    return stem + "ᵻd"
-                return stem + ("t" if last in ("p", "k", "f", "θ", "s",
-                                               "ʃ", "ʧ") else "d")
-        # -ing: append 'ɪŋ' to the stem (drop a trailing 'e' if needed).
-        if key.endswith("ing") and len(key) > 4:
-            stem = (self._lex.get(key[:-3]) or self._lex.get(key[:-3] + "e"))
-            if stem is not None:
-                return stem + "ɪŋ"
-        return None
-
-    def _word_ipa(self, word: str) -> str:
-        key = _normalize_word(word)
+    def _known(self, key: str) -> Optional[str]:
+        """The value of `key` the data reads: the lexicon, the hyphen parts glued (mirrors espeak fusing
+        "well-known" into one token), or a regular inflection of a known stem. None = the fallback's word."""
         ipa = self._lex.get(key)
         if ipa is not None:
             return ipa
-        # hyphenated compound not in the lexicon: phonemize each part, glue with
-        # no space (mirrors espeak fusing "well-known" -> one token).
-        if "-" in key:
-            parts = [p for p in key.split("-") if p]
-            if parts:
-                return "".join(self._word_ipa(p) for p in parts)
-        # possessive 'X's -> stem IPA + plural-style 's'/'z'/'ɪz'.
-        if key.endswith("'s") and len(key) > 2:
-            infl = self._inflect(key[:-2] + "s")
-            if infl is not None:
-                return infl
-        infl = self._inflect(key)
-        if infl is not None:
-            return infl
+        parts = [p for p in key.split("-") if p] if "-" in key else []
+        if parts:
+            return "".join(self._known(p) or self._fallback(p, p) for p in parts)
+        return self._ctx.inflected(key, self._lex)
+
+    def _fallback(self, word: str, key: str) -> str:
+        """The letter-to-sound guess of `key`, converted into the lexicon's alphabet."""
         unread = sorted({ch for ch in key if ch not in _LTS_SINGLE and ch not in "'-"})
         if unread:
             raise ValueError(f"ZERO FALLBACK: the word {word!r} is not in the pronunciation lexicon and the "
                              f"letter-to-sound rules cannot read its letters {' '.join(repr(c) for c in unread)}: "
                              f"no sound is invented for them (write the word with letters the rules read, or use a "
                              f"voice whose lexicon holds it)")
-        return self._lts(key)
+        return self._ctx.from_fallback(self._lts(key))
+
+    def _word_ipa(self, word: str, following: str) -> str:
+        """The phonemes of `word` before a `following` sound: its value, its next-sound form, its case stress
+        (module docstring); a word the data does not read is the fallback's."""
+        key = _normalize_word(word)
+        ipa = self._known(key)
+        if ipa is None:
+            return self._fallback(word, key)
+        return self._ctx.stressed(word, key, self._ctx.form(key, following, ipa))
+
+    def _read(self, pieces: List[Tuple[str, str]]) -> List[Tuple[str, str]]:
+        """[(kind, phonemes)] of the (kind, text) pieces, read from the right: each word is read knowing the first
+        sound of the token after it (the end of the text is a boundary)."""
+        out: List[Tuple[str, str]] = []
+        following = "boundary"
+        for kind, text in reversed(pieces):
+            if kind == "space":
+                out.append((kind, " "))
+                continue
+            val = self._word_ipa(text, following) if kind == "word" else text
+            following = self._ctx.following(val, following)
+            out.append((kind, val))
+        out.reverse()
+        return out
 
     def convert(self, text: str) -> str:
         """text -> IPA string, reproducing espeak's word separation:
         words joined with single spaces, punctuation glued to the adjacent word
         with no surrounding space (e.g. 'fox.' -> 'fˈɑːks.')."""
-        pieces = []  # list of (kind, ipa) where kind in {"word","punct","space"}
+        pieces = []  # list of (kind, text) where kind in {"word","punct","space"}
         for m in _TOKEN_RE.finditer(text):
             word, ws, punct = m.group(1), m.group(2), m.group(3)
             if word is not None:
-                pieces.append(("word", self._word_ipa(word)))
+                pieces.append(("word", word))
             elif ws is not None:
                 pieces.append(("space", " "))
             else:
@@ -249,7 +395,7 @@ class G2P:
         # follows a word with no whitespace is glued (no space).
         out = []
         prev_kind = None
-        for kind, val in pieces:
+        for kind, val in self._read(pieces):
             if kind == "space":
                 prev_kind = "space"
                 continue
@@ -268,32 +414,36 @@ class G2P:
 
 
 # ---------------------------------------------------------------------------
-# drop-in replacement for the old _g2p_phonemes(prompt, lang, kokoro_lang).
 # A module-level cache keyed by lexicon path keeps repeated calls cheap.
 # ---------------------------------------------------------------------------
 _RUNNER_CACHE: Dict[str, G2P] = {}
 
 
-def load_runner(nbx_path_str: str, lexicon: Optional[Path] = None) -> G2P:
-    """Load (and cache) the G2P runner for a given .nbx path: the lexicon at `lexicon` (the one the voice index names
-    for the voice's language), else the container's one embedded lexicon. Raises a clean, actionable error if the
-    lexicon module is missing from the container."""
-    key = str(lexicon) if lexicon is not None else str(nbx_path_str)
-    runner = _RUNNER_CACHE.get(key)
-    if runner is None and lexicon is not None:
+def _lexicon_path(root: Path, lexicon: Optional[Path]) -> Path:
+    """The lexicon a runner reads: `lexicon` (the one the voice index names for the voice's language), else the
+    container's one embedded lexicon; refused by name when the container does not hold it."""
+    if lexicon is not None:
         if not Path(lexicon).is_file():
             raise RuntimeError(f"ZERO FALLBACK: the voice index names the lexicon {lexicon}, which the container "
                                f"does not hold: the container is malformed (rebuild it)")
-        runner = _RUNNER_CACHE[key] = G2P.from_path(lexicon)
+        return Path(lexicon)
+    for name in ("en_lexicon.txt.gz", "en_lexicon.txt"):
+        cand = root / "modules" / "g2p" / name
+        if cand.exists():
+            return cand
+    raise RuntimeError("ZERO-OUTSIDER g2p: no embedded lexicon found at "
+                       f"{root / 'modules/g2p/en_lexicon.txt(.gz)'}. Rebuild the container with its g2p module "
+                       "embedded (the build toolchain re-runs the ZO-3 embed step).")
+
+
+def load_runner(nbx_path_str: str, lexicon: Optional[Path] = None) -> G2P:
+    """Load (and cache) the G2P runner for a given .nbx path: its lexicon (`_lexicon_path`) read with the context
+    data the container ships for it (`context_of`)."""
+    key = str(lexicon) if lexicon is not None else str(nbx_path_str)
+    runner = _RUNNER_CACHE.get(key)
     if runner is None:
-        runner = G2P.from_nbx(nbx_path_str)
-        if runner is None:
-            raise RuntimeError(
-                "ZERO-OUTSIDER g2p: no embedded lexicon found at "
-                f"{Path(nbx_path_str) / 'modules/g2p/en_lexicon.txt(.gz)'}. "
-                "Rebuild the Kokoro .nbx with the g2p module embedded "
-                "(the build toolchain re-runs the ZO-3 embed step).")
-        _RUNNER_CACHE[key] = runner
+        path = _lexicon_path(Path(nbx_path_str), lexicon)
+        runner = _RUNNER_CACHE[key] = G2P.from_path(path, context_of(nbx_path_str, path))
     return runner
 
 
@@ -368,7 +518,7 @@ def g2p_phonemes(prompt: str, nbx_path_str: str,
 _ESPEAK_LANG = {"a": "en-us", "b": "en-gb"}
 
 #: the espeak language families the text front end reads: `text_normalize` writes numbers, symbols and units out in
-#: English words, and the letter-to-sound and inflection fallbacks above follow English spelling. A lexicon of another
+#: English words, and the letter-to-sound fallback above follows English spelling. A lexicon of another
 #: language does not teach them that language, so a voice of one is refused until rules for it exist.
 _FRONT_END_LANGUAGES = ("en",)
 

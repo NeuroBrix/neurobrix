@@ -41,7 +41,7 @@ import torch
 from typing import Any, Dict, List, Optional, Tuple
 
 from .prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
-from neurobrix.core.flow.base import register_flow, requests_speech
+from neurobrix.core.flow.base import register_flow, requests_speech, tts_template
 from neurobrix.pytorch.core.flow.base import TorchComponentFlowHandler   # its components' outputs read as torch tensors
 from neurobrix.pytorch.core.flow.table_gather import gather_rows
 from neurobrix import decode_progress, decode_stop
@@ -955,16 +955,12 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 return gather_rows(
                     embed_weight, [token_ids], device=device, dtype=dtype)
 
-        # --mode audio on a hidden_text_merge speech contract: the vendor
-        # tts template ends the assistant prefix with the tts-bos marker
-        # (use_tts_template) so generation ENTERS the speakable span.
-        # Contract-driven append - inert for every other request.
-        if requests_speech(resolved.get("global.mode")):
-            _sp_pre = self.ctx.pkg.topology.get("flow", {}).get("speech") \
-                or {}
-            if str(_sp_pre.get("condition_type") or "") \
-                    == "hidden_text_merge":
-                ids = list(ids) + [int(_sp_pre["tts_bos_token_id"])]
+        # The speech contract's tts template (`core.flow.base.tts_template`): the tts-bos marker ends the assistant
+        # prefix on a request for speech or carrying audio, and a text answer to audio ends at the tts-eos marker.
+        _tts_tail, _tts_stops = tts_template(self.ctx.pkg.topology.get("flow", {}).get("speech") or {},
+                                             resolved.get("global.mode"), span_kind)
+        ids = list(ids) + _tts_tail
+        eos_ids |= _tts_stops
 
         # The placeholder rows of the context embedding are overwritten
         # IN-GRAPH by masked_scatter - the vendor embeds the full ids

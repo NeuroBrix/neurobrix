@@ -315,7 +315,7 @@
     3
    ],
    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine._execute_staged_splice": [
-    303,
+    301,
     3
    ],
    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine.execute": [
@@ -787,7 +787,7 @@
     3
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine._execute_staged_splice": [
-    295,
+    293,
     3
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine.execute": [
