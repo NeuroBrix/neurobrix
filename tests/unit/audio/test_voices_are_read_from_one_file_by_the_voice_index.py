@@ -178,10 +178,13 @@ def test_an_index_that_is_not_a_readable_file_is_refused_never_read_as_the_older
         voice_index.index_of(tmp_path)
 
 
-def test_a_voice_whose_named_lexicon_is_missing_is_neither_listed_nor_spoken(tmp_path):
+@pytest.mark.parametrize("kind", ["missing", "a directory"])
+def test_a_voice_whose_named_lexicon_is_not_a_file_is_neither_listed_nor_spoken(tmp_path, kind):
     entries = [{"id": "af_a", "key": "af_a", "shape": [ROWS, 1, WIDTH], "dtype": "float32", "espeak": "en-us",
                 "lexicon": "modules/g2p/missing_lexicon.txt.gz"}]
     _container(tmp_path, entries=entries)
+    if kind == "a directory":
+        (tmp_path / "modules" / "g2p" / "missing_lexicon.txt.gz").mkdir()
     with pytest.raises(RuntimeError, match="names the lexicon of voice 'af_a' as .*missing_lexicon.txt.gz, which"):
         audio_utils.voice_listing(tmp_path, {})
 
