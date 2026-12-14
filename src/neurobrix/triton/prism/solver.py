@@ -2644,10 +2644,11 @@ class PrismSolver:
         self._input_config = input_config
 
         # Step 2: Compute memory requirements (tiling-aware via profile)
-        component_memory = self._compute_memory(
+        # floored at what a component was seen to need under THIS request (`observed_demand`); a split's request is not
+        component_memory = priced_at_observed(getattr(self, "_oom_observed", None), self._compute_memory(
             container, neural_components, input_config, target_dtype_str,
             profile=profile, component_dtypes=None if _settled else component_dtypes,
-        )
+        ))
         # A component whose vendor's own reference runs in temporal chunks runs so at every request: its
         # activations are one chunk's (`_declared_streams`).
         self._declared_streams(container, component_memory, profile)
@@ -2847,10 +2848,10 @@ class PrismSolver:
                 # streaming's KV reserve) read `self._target_dtype_str`, which stayed at the
                 # dtype that had just failed - the cache reserved at half its fp32 bytes.
                 self._target_dtype_str = target_dtype_str
-                component_memory = self._compute_memory(
+                component_memory = priced_at_observed(getattr(self, "_oom_observed", None), self._compute_memory(
                     container, neural_components, input_config, target_dtype_str,
                     profile=profile,
-                )
+                ))
                 sorted_components = sorted(component_memory.items(), key=lambda x: -x[1].total_bytes)
                 devices = self._prepare_devices(profile)
                 candidates = self._evaluate_all_strategies(
@@ -4259,7 +4260,7 @@ class PrismSolver:
         """
         cached, _mem_key = lookup_memory_cache(self, container, target_dtype_str, input_config, profile, component_dtypes)
         if cached is not None:
-            return priced_at_observed(getattr(self, "_oom_observed", None), cached)
+            return cached
 
         result = {}
         shard_sizes = container.get_shard_sizes()
@@ -4645,7 +4646,7 @@ class PrismSolver:
 
         store_memory_cache(self, _mem_key, result)
 
-        return priced_at_observed(getattr(self, "_oom_observed", None), result)
+        return result
 
     def _overhead_bytes(self, weight_bytes: int, activation_bytes: int, profiled: bool) -> int:
         """The buffer added beside a component's weights and activations: none where the activation figure is the

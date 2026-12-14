@@ -113,3 +113,42 @@ def test_a_compiled_daemon_s_re_plan_keeps_its_own_lifecycle_pricing(monkeypatch
         R.arm_replan(ex, mode, "container", "profile", "input", "cache", None, None, persistent=persistent)
         ex.replan.solve(declined=("single_gpu_lifecycle",))
     assert [kw["serve_mode"] for kw in seen] == [False, False]
+
+
+def test_only_the_solve_s_own_request_is_floored_and_the_memory_cache_keeps_the_estimate(monkeypatch):
+    """The demand observed under the solve's request floors that request only: `_compute_memory` at another request (a
+    guidance branch, a token-axis slice) prices from its estimate, and flooring never rewrites the cached record."""
+    import neurobrix.triton.prism.solver as S
+    cached = {"denoiser": ComponentMemory("denoiser", weight_bytes=6121 * _MB, activation_bytes=9000 * _MB,
+                                          overhead_bytes=0)}
+    monkeypatch.setattr(S, "lookup_memory_cache", lambda *_a, **_k: (dict(cached), None))
+    s = PrismSolver()
+    s._oom_observed = {"denoiser": 6121.0 + 18000.0}
+    split = s._compute_memory("container", [], "input at one guidance branch", "bfloat16")
+    assert split["denoiser"].activation_mb == 9000                        # the split's request: its own estimate
+    solved = priced_at_observed(s._oom_observed, s._compute_memory("container", [], "input", "bfloat16"))
+    assert solved["denoiser"].activation_mb == 18000                      # the observed request: floored
+    assert cached["denoiser"].activation_mb == 9000                       # the cached record is never rewritten
+    assert s._compute_memory("container", [], "input", "bfloat16")["denoiser"].activation_mb == 9000
+
+
+def test_the_solve_floors_its_own_request_at_both_sites_and_the_splits_never():
+    """Where the floor is wired (solver.py): both `_compute_memory` calls of `_solve_at_rung` (its request and its fp32
+    fallback) are the argument of `priced_at_observed`; the splits' calls are not."""
+    import ast
+    import inspect
+
+    import neurobrix.triton.prism.solver as S
+    tree = ast.parse(inspect.getsource(S))
+    funcs = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+
+    def calls(fn):
+        parents = {c: p for p in ast.walk(funcs[fn]) for c in ast.iter_child_nodes(p)}
+        out = []
+        for node in ast.walk(funcs[fn]):
+            if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "_compute_memory":
+                up = parents.get(node)
+                out.append(isinstance(up, ast.Call) and getattr(up.func, "id", "") == "priced_at_observed")
+        return out
+    assert calls("_solve_at_rung") == [True, True]
+    assert calls("_split_guidance_batch") == [False] and calls("_split_token_axis") == [False]

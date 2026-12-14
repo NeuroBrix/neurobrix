@@ -22,7 +22,9 @@ def observed_activation_bytes(observed: Optional[Mapping[str, float]], name: str
 
 def priced_at_observed(observed: Optional[Mapping[str, float]], component_memory: Dict[str, Any]) -> Dict[str, Any]:
     """`component_memory` with every observed component raised to its observed activation bytes. Raised entries are
-    new records: the memory cache keeps the estimate, so a later solve with nothing observed prices from it again."""
+    new records: the memory cache keeps the estimate, so a later solve with nothing observed prices from it again.
+    Applied to the solve's own request only (`PrismSolver._solve_at_rung`): a guidance branch or a token-axis slice
+    (`_split_guidance_batch`, `_split_token_axis`) is another request, priced from its estimate."""
     if not observed:
         return component_memory
     priced = dict(component_memory)
