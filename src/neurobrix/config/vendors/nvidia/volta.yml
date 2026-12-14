@@ -159,6 +159,9 @@ precision:
   stores_fp64:
     compiled: true
     triton: false
+  # The fused ops this branch runs through Inductor (torch.compile), each measured BIT-EQUAL to its eager chain
+  # and faster on this device (pytorch/kernels/ops/fusion_store_torch.py: inductor_fusions). None measured here.
+  compiled_inductor_fusions: []
 
 # The measured facts of a V100-SXM2 card, for a hardware profile that carries none (an auto-generated one-card profile
 # `default-<tag>`): the time estimate's roofline (pytorch/prism/time_estimate.py) reads them through the loader's vendor

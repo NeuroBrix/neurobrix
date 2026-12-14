@@ -256,6 +256,7 @@ class GraphExecutor:
         device: str,
         dtype: str = "float32",
         mode: str = "compiled",
+        vendor_profile: Optional[str] = None,
     ):
         """
         Initialize GraphExecutor.
@@ -264,6 +265,8 @@ class GraphExecutor:
             family: Model family (image, llm, audio, video)
             vendor: Hardware vendor (nvidia, amd, intel)
             arch: Architecture (volta, ampere, hopper)
+            vendor_profile: the chip's vendor profile Prism resolved (`ComponentAllocation.vendor_profile`: an
+                  Apple M4 Pro's apple_m4_pro, where `arch` is the family apple_silicon); None where none is planned
             device: Device string (cuda:0, cuda:1, etc.)
             dtype: Execution dtype
             mode: Execution engine mode:
@@ -277,8 +280,7 @@ class GraphExecutor:
         from neurobrix.core.runtime.engines import require_engine
         require_engine(mode)
         self.family = family
-        self.vendor = vendor
-        self.arch = arch
+        self.vendor, self.arch, self.vendor_profile = vendor, arch, vendor_profile
         self.device = device
         self.dtype = dtype
         self.mode = mode

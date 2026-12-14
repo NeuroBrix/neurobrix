@@ -21,7 +21,7 @@ import torch
 import torch.nn.functional as F
 
 from neurobrix.pytorch.core.runtime.graph.device_attention import scaled_dot_product_attention as _device_sdpa
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Tuple
 from neurobrix.pytorch.rng_pin import pinned_seed, pinned_normal, pinned_uniform
 
 
@@ -198,8 +198,12 @@ class CompiledOpResolver:
     def __init__(self, device: torch.device, dtype: torch.dtype, graph_dtype: Optional[torch.dtype] = None,
                  amp_enabled: bool = True, use_triton: bool = False,
                  activations_fp16_safe: bool = False, fp32_op_uids=None,
-                 narrow_op_uids=None, hardware=None, attention_budget=None, use_quantized_weights: bool = False):
+                 narrow_op_uids=None, hardware=None, attention_budget=None, use_quantized_weights: bool = False,
+                 vendor_profile: Optional[str] = None):
         self.device = device
+        # The chip's vendor profile (`ComponentAllocation.vendor_profile`): the file listing the fused ops this device
+        # runs compiled (`inductor_fusions`), never `hardware`'s architecture (an M4 Pro's names the family).
+        self.vendor_profile = vendor_profile
         # Prism's attention scores budget (pytorch/prism/attention_scratch.py): the figure a device writing full scores
         # cuts its attention at; None where the plan states none.
         self.attention_budget = attention_budget
@@ -215,6 +219,12 @@ class CompiledOpResolver:
                                         fp32_op_uids=fp32_op_uids,
                                         narrow_op_uids=narrow_op_uids,
                                         hardware=hardware, device=device)
+
+    def _fusion_chip(self) -> Optional[Tuple[str, str]]:
+        """(vendor, the chip's vendor profile) whose listing of fused ops this device compiles (`inductor_fusions`);
+        None on no hardware profile."""
+        hardware = self.dtype_engine.hardware
+        return None if hardware is None else (hardware[0], self.vendor_profile)
 
     # ========================================================================
     # PUBLIC API
@@ -303,9 +313,9 @@ class CompiledOpResolver:
             return self._make_scatter_ops(op_name)
         if op_name == "custom::rms_norm" or op_name == "rms_norm":
             return self._make_rms_norm(attrs)
-        from neurobrix.pytorch.kernels.ops.fusion_store_torch import FUSED_OP_NAMES, resolve_fused_op
+        from neurobrix.pytorch.kernels.ops.fusion_store_torch import FUSED_OP_NAMES, inductor_fusions, resolve_fused_op
         if op_name in FUSED_OP_NAMES:
-            return resolve_fused_op(op_name, attrs)
+            return resolve_fused_op(op_name, attrs, inductor_fusions(self._fusion_chip()))
         if op_name == "custom::gated_delta_rule" or op_name == "gated_delta_rule":
             return self._make_gated_delta_rule(attrs)
         if "scaled_dot_product" in op_name and "attention" in op_name:

@@ -44,7 +44,7 @@ from neurobrix.triton.prism.per_card_kv import (
 )
 from neurobrix.triton.prism import owed_facts as OF
 from neurobrix.triton.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
-from neurobrix.triton.prism import load_ceiling, slow_plan as SP
+from neurobrix.triton.prism import load_ceiling, prefill_chunk as PC, slow_plan as SP
 from neurobrix.triton.disk_stream_specs import attach_disk_stream_to_plan
 from neurobrix.triton.prism.disk_stream_plan import resolve_flow_read_budget, validate_ssd_stream_budget_mb
 from neurobrix.triton.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
@@ -266,6 +266,10 @@ class ComponentAllocation:
     sharded: bool = False
     shard_map: Dict[str, str] = field(default_factory=dict)
     strategy: str = "single_gpu"
+    # The chip's VENDOR PROFILE (`prefill_chunk.vendor_profile_of`), read by the compiled engine alone (the fused
+    # ops its chip lists, `fusion_store_torch.inductor_fusions`): set where this Prism builds a compiled executor
+    # itself, the compiled reload probe (`arena_probe.reloads`). Empty: a Triton plan, which reads none.
+    vendor_profile: str = ""
     # zero3 only: the MB of this component's weights its card keeps resident across passes, the room
     # the plan leaves beside everything it holds with the component (`_zero3_resident_budgets`). The
     # ratchet streams only the blocks beyond it. 0 streams every block on every pass.
@@ -5198,7 +5202,6 @@ class PrismSolver:
         """A serving session's prefill chunk C and its reason (triton/prism/prefill_chunk.py): the candidates
         (`price.prefill_chunk_candidates`, whole pages of the session cache up to the prefill rows the plan prices a
         session at), each priced from the certified times of its derived census keys on the decoder's card class."""
-        from neurobrix.triton.prism import prefill_chunk as PC
         from neurobrix.triton.prism.runtime_widths import TRITON_ENGINES
         from neurobrix.core.state import price as P
         from neurobrix.core.config.loader import get_vendor_config

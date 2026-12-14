@@ -534,6 +534,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
             device=getattr(base, "device", None),
             dtype=getattr(base, "dtype", None),
             mode=getattr(base, "mode", "compiled"),
+            vendor_profile=getattr(base, "vendor_profile", None),
         )
         cache_path = getattr(base, "_cache_path", None)
         if cache_path is not None:

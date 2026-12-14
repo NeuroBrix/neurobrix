@@ -71,6 +71,9 @@ REQUIRED: Tuple[ProfileRead, ...] = (
                 absent="refused", **_PYTORCH_ACCEL),
     ProfileRead("precision.stores_fp64.compiled", reader="neurobrix/core/dtype/config.py:device_supports_fp64",
                 absent="refused", **_PYTORCH_ACCEL),
+    ProfileRead("precision.compiled_inductor_fusions",
+                reader="neurobrix/pytorch/kernels/ops/fusion_store_torch.py:inductor_fusions", absent="refused",
+                **_PYTORCH_ACCEL),
     # the Triton branch on an accelerator: the engine's readers
     ProfileRead("memory.deferred_drain_cliff_bytes", reader="neurobrix/triton/prism/memory_budget.py:deferred_drain_policy_of",
                 absent="uncertified", **_TRITON_ACCEL),
