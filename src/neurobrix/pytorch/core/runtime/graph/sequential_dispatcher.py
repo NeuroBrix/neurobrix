@@ -1,4 +1,5 @@
 import torch
+from neurobrix.pytorch.core.runtime.graph.attribute_bound_ops import bound_op
 
 
 def placement_device(value) -> "torch.device":
@@ -449,7 +450,7 @@ class NativeATenDispatcher:
 
         try:
             # 2. Find the operator
-            op_fn = self._resolve_op(base_name)
+            op_fn = bound_op(base_name, attributes) or self._resolve_op(base_name)
             
             # 3. Execute
             # Execute via PyTorch Natif

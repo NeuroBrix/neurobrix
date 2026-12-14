@@ -79,8 +79,8 @@ _TRITON_OPS = {
     # Pixel shuffle (2)
     "pixel_shuffle", "pixel_unshuffle",
 
-    # Indexing (6)
-    "index_select", "gather", "scatter", "scatter_add", "scatter_reduce", "index_add",
+    # Indexing (7)
+    "index_select", "gather", "scatter", "scatter_add", "scatter_reduce", "index_add", "bucketize",
 
     # Dropout (2)
     "dropout", "native_dropout",
