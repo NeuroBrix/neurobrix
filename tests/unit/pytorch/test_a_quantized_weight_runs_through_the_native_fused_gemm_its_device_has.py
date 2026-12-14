@@ -1,0 +1,237 @@
+"""A `--quantize-weights` weight runs through torch's native weight-only GEMM where its device has one for the compute dtype.
+
+The rule (`fused_gemm_for`) reads the device type, its compute capability and the compute dtype, never a model or a card name:
+CPU runs `_weight_int8pack_mm` and `_weight_int4pack_mm_for_cpu` in f32/f16/bf16; CUDA runs `_weight_int8pack_mm` in fp32 alone
+and the int4 tinygemm `_weight_int4pack_mm` in bf16 from compute capability 8.0. Elsewhere an int8 weight keeps the dequantize
+then matmul path, logged with the reason, and an int4 mode is refused by name before any weight is read.
+"""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+import torch
+import torch.nn.functional as F
+
+import neurobrix.pytorch.core.dtype.quant_cache as qc
+from neurobrix.pytorch.core.dtype.quant_cache import (
+    eligible_linear_weight_ids,
+    load_native_or_quantized,
+    load_quantized_tensor,
+    save_quantized_tensor,
+)
+from neurobrix.pytorch.core.dtype.runtime_quant import (
+    QuantizedWeight,
+    bind_fused_gemm,
+    dequantize_tensor,
+    fused_gemm_for,
+    hadamard_rotate,
+    quantize_tensor,
+    quantized_addmm,
+    quantized_linear,
+    quantized_matmul,
+    quantized_mm,
+    tinygemm_bytes,
+)
+
+F32, F16, BF16 = torch.float32, torch.float16, torch.bfloat16
+
+
+@pytest.mark.parametrize("device_type, capability, dtype, mode, kernel", [
+    ("cpu", None, F32, "int8", "_weight_int8pack_mm"),
+    ("cpu", None, F16, "int8", "_weight_int8pack_mm"),
+    ("cpu", None, BF16, "int8", "_weight_int8pack_mm"),
+    ("cpu", None, F16, "int4", "_weight_int4pack_mm_for_cpu"),
+    ("cpu", None, BF16, "int4_hadamard", "_weight_int4pack_mm_for_cpu"),
+    ("cuda", (7, 0), F32, "int8", "_weight_int8pack_mm"),
+    ("cuda", (8, 0), BF16, "int4", "_weight_int4pack_mm"),
+    ("cuda", (9, 0), BF16, "int4_hadamard", "_weight_int4pack_mm"),
+])
+def test_the_rule_names_the_native_kernel_where_the_device_has_one(device_type, capability, dtype, mode, kernel):
+    spec, reason = fused_gemm_for(device_type, capability, dtype, mode)
+    assert spec is not None and spec.kernel == kernel and reason == ""
+
+
+@pytest.mark.parametrize("device_type, capability, dtype, mode, reason", [
+    ("cuda", (7, 0), F16, "int8", "aten::_weight_int8pack_mm on cuda reads float32 activations; the compute dtype is float16"),
+    ("cuda", (7, 0), F16, "int4",
+     "aten::_weight_int4pack_mm is built for compute capability 8.0 and above; the device has 7.0"),
+    ("cuda", (7, 5), BF16, "int4_hadamard",
+     "aten::_weight_int4pack_mm is built for compute capability 8.0 and above; the device has 7.5"),
+    ("cuda", (8, 6), F16, "int4", "aten::_weight_int4pack_mm on cuda reads bfloat16 activations; the compute dtype is float16"),
+    ("mps", None, F16, "int8", "no fused int8 GEMM is admitted on mps"),
+    ("mps", None, F16, "int4", "no fused int4 GEMM is admitted on mps"),
+])
+def test_the_rule_names_why_a_device_has_no_fused_gemm(device_type, capability, dtype, mode, reason):
+    assert fused_gemm_for(device_type, capability, dtype, mode) == (None, reason)
+
+
+def test_the_rule_reads_the_kernel_registration_of_the_torch_build(monkeypatch):
+    monkeypatch.setattr(torch._C, "_dispatch_has_kernel_for_dispatch_key", lambda _op, _key: False)
+    assert fused_gemm_for("cpu", None, F32, "int8") == (
+        None, "this torch build registers no CPU kernel for aten::_weight_int8pack_mm")
+
+
+# One output rounding of a |y| <= 64 result: fp32 exact to 1e-4, fp16 ulp 2^-5, bf16 ulp 2^-2 (two ulps allowed).
+TOL = {F32: 1e-4, F16: 2 ** -4, BF16: 2 ** -1}
+
+
+@pytest.mark.parametrize("mode", ["int8", "int4", "int4_hadamard"])
+@pytest.mark.parametrize("dtype", [F32, F16, BF16])
+def test_the_fused_gemm_gives_the_dequantize_then_matmul_result_on_cpu(mode, dtype):
+    torch.manual_seed(0)
+    w = torch.randn(96, 256).to(dtype)
+    x = torch.randn(2, 5, 256).to(dtype)
+    bias = torch.randn(96).to(dtype)
+    qw = quantize_tensor(w, mode)
+    reference = F.linear(x, dequantize_tensor(qw, out_dtype=dtype), bias)
+    assert reference.float().abs().max().item() <= 64.0
+    bound = bind_fused_gemm(qw, fused_gemm_for("cpu", None, dtype, mode)[0], dtype)
+    assert bound.kernel == ("_weight_int8pack_mm" if mode == "int8" else "_weight_int4pack_mm_for_cpu")
+    as_wt = bound.with_pretransposed(True)
+    for y in (quantized_linear(x, bound, bias),
+              quantized_addmm(bias, x.reshape(10, 256), as_wt).reshape(2, 5, 96),
+              quantized_matmul(x, as_wt) + bias,
+              quantized_mm(x.reshape(10, 256), as_wt).reshape(2, 5, 96) + bias):
+        assert y.dtype == dtype and y.shape == (2, 5, 96)
+        assert (y.float() - reference.float()).abs().max().item() <= TOL[dtype]
+
+
+def test_activations_in_another_dtype_keep_their_dtype_through_the_fused_gemm():
+    torch.manual_seed(1)
+    qw = quantize_tensor(torch.randn(32, 128, dtype=F16), "int8")
+    bound = bind_fused_gemm(qw, fused_gemm_for("cpu", None, F16, "int8")[0], F16)
+    x = torch.randn(3, 128, dtype=F32)                     # an op the precision contract keeps in fp32
+    y = quantized_linear(x, bound)
+    assert y.dtype == F32
+    # the scales were bound in the fp16 the weight computes in: the fp32 GEMM reads them rounded to fp16
+    w_fp16_scales = qw.data.float() * qw.scale.to(F16).float()
+    assert (y - F.linear(x, w_fp16_scales)).abs().max().item() <= 1e-4
+
+
+def test_hadamard_rotation_is_its_own_inverse_and_int4_hadamard_dequantizes_to_the_original_basis():
+    torch.manual_seed(2)
+    x = torch.randn(4, 128)
+    assert torch.allclose(hadamard_rotate(hadamard_rotate(x, 64), 64), x, atol=1e-5)
+    assert torch.allclose(hadamard_rotate(x, 64).norm(dim=-1), x.norm(dim=-1), atol=1e-4)
+    w = torch.randn(16, 128)
+    err = (dequantize_tensor(quantize_tensor(w, "int4_hadamard"), out_dtype=F32) - w).abs().max().item()
+    assert err < 0.5 * w.abs().max().item() / 7.0 * 4      # int4 step (absmax / 7) per group, rotated back
+
+
+def test_an_int8_weight_with_no_fused_gemm_is_left_for_dequantize_and_an_untileable_int4_one_is_restored_dense():
+    torch.manual_seed(3)
+    qw8 = quantize_tensor(torch.randn(24, 64), "int8")
+    assert bind_fused_gemm(qw8, None, F16) is qw8
+    qw4 = quantize_tensor(torch.randn(40, 64), "int4_hadamard")      # 40 output rows: the CPU kernel packs 16
+    dense = bind_fused_gemm(qw4, fused_gemm_for("cpu", None, F32, "int4_hadamard")[0], F32)
+    assert isinstance(dense, torch.Tensor) and torch.equal(dense, dequantize_tensor(qw4, out_dtype=F32))
+    with pytest.raises(RuntimeError, match="no fused int4 GEMM"):
+        bind_fused_gemm(qw4, None, F16)
+
+
+def test_a_bound_weight_in_the_k_by_n_orientation_dequantizes_int8_and_refuses_int4():
+    torch.manual_seed(4)
+    a = torch.randn(3, 24)
+    qw8 = quantize_tensor(torch.randn(24, 64), "int8")                # read by mm as [K=24, N=64]
+    bound8 = bind_fused_gemm(qw8, fused_gemm_for("cpu", None, F32, "int8")[0], F32)
+    assert torch.allclose(quantized_mm(a, bound8), a @ dequantize_tensor(qw8, out_dtype=F32), atol=1e-5)
+    qw4 = quantize_tensor(torch.randn(32, 64), "int4")
+    bound4 = bind_fused_gemm(qw4, fused_gemm_for("cpu", None, F32, "int4")[0], F32)
+    with pytest.raises(RuntimeError, match="runs only through that kernel"):
+        quantized_mm(torch.randn(3, 32), bound4)
+
+
+def test_int4_takes_only_weights_read_as_n_by_k():
+    dag = {"ops": {
+        "t0": {"op_type": "aten.t", "input_tensor_ids": ["param::w_t"], "output_tensor_ids": ["t0_out"]},
+        "mm0": {"op_type": "aten.mm", "input_tensor_ids": ["x", "t0_out"]},
+        "mm1": {"op_type": "aten.mm", "input_tensor_ids": ["x", "param::w_kn"]},
+        "ln": {"op_type": "aten.linear", "input_tensor_ids": ["x", "param::w_lin"]},
+    }}
+    assert {"w_t", "w_kn", "w_lin"} <= eligible_linear_weight_ids(dag, "int8")
+    int4 = eligible_linear_weight_ids(dag, "int4_hadamard")
+    assert {"w_t", "w_lin"} <= int4 and "w_kn" not in int4
+
+
+def test_the_cuda_int4_packer_reads_the_even_column_in_the_high_nibble():
+    w = torch.tensor([[-7.0, 7.0, 0.0, 1.0] * 16])                    # one group of 64, absmax 7: codes q + 8
+    qw = quantize_tensor(w, "int4")
+    assert qw.data[0, :2].tolist() == [1 | (15 << 4), 8 | (9 << 4)]   # cache: even column low
+    assert tinygemm_bytes(qw)[0, :2].tolist() == [(1 << 4) | 15, (8 << 4) | 9]  # tinygemm: even column high
+
+
+def test_the_nbxq1_cache_keeps_an_int4_hadamard_weight_whole(tmp_path):
+    torch.manual_seed(5)
+    qw = quantize_tensor(torch.randn(32, 128, dtype=F16), "int4_hadamard")
+    assert qw.data.shape == (32, 64) and qw.scale.shape == (32, 2) and qw.group_size == 64
+    save_quantized_tensor(tmp_path / "w.nbxq1", qw)
+    back = load_quantized_tensor(tmp_path / "w.nbxq1")
+    assert (back.mode, back.group_size, back.orig_shape, back.orig_dtype) == ("int4_hadamard", 64, (32, 128), F16)
+    assert torch.equal(back.data, qw.data) and torch.equal(back.scale, qw.scale)
+
+
+def _v100_executor(mode):
+    return SimpleNamespace(quantize_weights=mode, drop_original_weights=False, host_held=None, _dag={}, device="cuda:0")
+
+
+@pytest.mark.parametrize("mode", ["int4", "int4_hadamard"])
+def test_an_int4_mode_on_a_card_with_no_int4_kernel_is_refused_by_name_before_a_weight_is_read(mode, monkeypatch, tmp_path):
+    monkeypatch.setattr(qc, "device_gemm_facts", lambda _d: ("cuda", (7, 0)))
+
+    def _never_read(*_a, **_k):
+        raise AssertionError("no weight may be read before the refusal")
+
+    with pytest.raises(RuntimeError) as err:
+        load_native_or_quantized(_v100_executor(mode), _never_read, _never_read, str(tmp_path), "model", None, None,
+                                 weight_loader_cls=_never_read, torch_dtype=F16, only_keys=None)
+    assert str(err.value) == (
+        f"ZERO FALLBACK: --quantize-weights={mode} runs on the PyTorch branch only through a fused int4 GEMM, and cuda:0 "
+        "has none: aten::_weight_int4pack_mm is built for compute capability 8.0 and above; the device has 7.0")
+
+
+def test_int8_on_a_card_with_no_fp16_kernel_keeps_the_dequantize_path_and_says_why(monkeypatch, caplog):
+    monkeypatch.setattr(qc, "device_gemm_facts", lambda _d: ("cuda", (7, 0)))
+    qw = quantize_tensor(torch.randn(16, 64), "int8")
+    weights = {"w": qw, "norm": torch.ones(16)}
+    with caplog.at_level("INFO"):
+        qc._bind_fused_gemms(weights, "int8", F16)
+    assert weights["w"] is qw
+    assert ("[RuntimeQuant] gemm: mode=int8 device=cpu dtype=float16 kernel=dequantize+aten::mm (aten::_weight_int8pack_mm "
+            "on cuda reads float32 activations; the compute dtype is float16) weights=1 dense_untileable=0") in caplog.text
+
+
+def test_a_cpu_load_binds_every_quantized_weight_to_the_cpu_kernel(tmp_path, monkeypatch, caplog):
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    torch.manual_seed(6)
+    dag = {"ops": {
+        "t0": {"op_type": "aten.t", "input_tensor_ids": ["param::w_lin"], "output_tensor_ids": ["t0_out"]},
+        "mm0": {"op_type": "aten.mm", "input_tensor_ids": ["x", "t0_out"]},
+        "t1": {"op_type": "aten.t", "input_tensor_ids": ["param::w_odd"], "output_tensor_ids": ["t1_out"]},
+        "mm1": {"op_type": "aten.mm", "input_tensor_ids": ["x", "t1_out"]},
+    }}
+    raw = {"w_lin": torch.randn(32, 128), "w_odd": torch.randn(32, 96), "norm.weight": torch.ones(32)}
+
+    class _Loader:
+        def __init__(self, _p):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            pass
+
+        def load_component(self, _c, _dev, _dt, only=None):
+            return dict(raw)
+
+    (tmp_path / "m").mkdir()
+    (tmp_path / "m" / "manifest.json").write_text("{\"v\": 1}")
+    ex = SimpleNamespace(quantize_weights="int4_hadamard", host_held=None, _dag=dag, device="cpu")
+    with caplog.at_level("INFO"):
+        out = load_native_or_quantized(ex, None, None, str(tmp_path / "m"), "model", None, None,
+                                       weight_loader_cls=_Loader, torch_dtype=F32, only_keys=None)
+    assert isinstance(out["w_lin"], QuantizedWeight) and out["w_lin"].kernel == "_weight_int4pack_mm_for_cpu"
+    assert torch.equal(out["w_odd"], raw["w_odd"])                     # 96 input columns: no 64-wide group, kept dense
+    assert ("[RuntimeQuant] gemm: mode=int4_hadamard device=cpu dtype=float32 kernel=aten::_weight_int4pack_mm_for_cpu "
+            "weights=1 dense_untileable=0") in caplog.text
