@@ -18,6 +18,7 @@ import base64
 import io
 import json
 import logging
+import math
 import os
 from typing import Any, Dict, Optional
 
@@ -153,7 +154,7 @@ def load_stored_constant(self, fetch, weight_name: str):
     def _decode():
         c = fetch(_constants_file.read_stored_constants, _constants_file.constant_itemsize)
         dtype = getattr(torch, c.dtype)
-        if not len(c.raw):
+        if math.prod(c.shape) == 0:     # a zero-element constant (the reader refuses an empty span of any other)
             return torch.empty(c.shape, dtype=dtype)
         return torch.frombuffer(c.raw, dtype=dtype).reshape(c.shape).clone()
     _place_constant(self, weight_name, _decode)
