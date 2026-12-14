@@ -100,6 +100,8 @@ def test_an_index_without_a_default_asks_the_request_to_choose(tmp_path):
 
 @pytest.mark.parametrize("change,match", [
     ({"index_extra": {"format": "something-else"}}, "not 'nbx-module-tensors'"),
+    ({"index_extra": {"module": "lexicons"}}, "/ 'lexicons', not"),
+    ({"index_extra": {"file": ""}}, "names no file"),
     ({"default": "zz_none"}, "declares default 'zz_none'"),
     ({"entries": []}, "lists no voice"),
     ({"entries": [{"id": "af_a", "key": "af_a"}]}, "lists an entry without"),
@@ -134,6 +136,38 @@ def test_a_voice_whose_language_has_no_lexicon_is_refused(tmp_path):
         g2p.phoneme_ids("tomato", str(tmp_path), {"t": 1}, "a", "ff_c")
 
 
+def test_an_index_that_names_no_default_refuses_a_request_naming_no_voice(tmp_path):
+    """The text path (the census's too, before any voice is resolved) refuses rather than picking a voice."""
+    _container(tmp_path, default=None)
+    with pytest.raises(RuntimeError, match="ships 3 voices and declares none as its default"):
+        g2p.phoneme_ids("tomato", str(tmp_path), {"t": 1}, "a", None)
+
+
+def test_a_lexicon_the_index_names_but_the_container_lacks_is_refused_by_name(tmp_path):
+    entries = [{"id": "af_a", "key": "af_a", "shape": [ROWS, 1, WIDTH], "dtype": "float32", "espeak": "en-us",
+                "lexicon": "modules/g2p/missing_lexicon.txt.gz"}]
+    _container(tmp_path, entries=entries)
+    g2p._RUNNER_CACHE.clear()
+    with pytest.raises(RuntimeError, match="names the lexicon .*missing_lexicon.txt.gz, which the container does not hold"):
+        g2p.phoneme_ids("tomato", str(tmp_path), {"t": 1}, "a", "af_a")
+
+
+def test_an_index_and_a_file_that_disagree_on_a_voice_s_dtype_are_refused(tmp_path):
+    from neurobrix.pytorch.core.io import constants_file
+    entries = [{"id": "af_a", "key": "af_a", "shape": [ROWS, 1, WIDTH], "dtype": "float16", "espeak": "en-us",
+                "lexicon": None}]
+    index = voice_index.index_of(_container(tmp_path, entries=entries))
+    with pytest.raises(RuntimeError, match=r"says voice 'af_a' is float16 .* stores 'af_a' as float32"):
+        index.stored("af_a", constants_file.read_stored_constants)
+
+
+def test_the_triton_branch_refuses_a_voice_stored_in_a_dtype_numpy_lacks():
+    from neurobrix.triton import audio_frontend
+    assert audio_frontend._numpy_dtype_of_voice("af_a", "float32") == np.float32
+    with pytest.raises(RuntimeError, match="voice 'af_a' is stored as bfloat16"):
+        audio_frontend._numpy_dtype_of_voice("af_a", "bfloat16")
+
+
 def test_one_voice_reads_its_own_bytes_alone(tmp_path):
     from neurobrix.pytorch.core.io import constants_file
     index = voice_index.index_of(_container(tmp_path))
@@ -151,7 +185,8 @@ def test_an_index_and_a_file_that_disagree_on_a_voice_s_shape_are_refused(tmp_pa
     entries = [{"id": "af_a", "key": "af_a", "shape": [ROWS, WIDTH], "dtype": "float32", "espeak": "en-us",
                 "lexicon": None}]
     index = voice_index.index_of(_container(tmp_path, entries=entries))
-    with pytest.raises(RuntimeError, match=r"says voice 'af_a' is \[5, 8\]"):
+    with pytest.raises(RuntimeError, match=r"says voice 'af_a' is float32 \[5, 8\] and voices.safetensors stores "
+                                           r"'af_a' as float32 \[5, 1, 8\]"):
         index.stored("af_a", constants_file.read_stored_constants)
 
 

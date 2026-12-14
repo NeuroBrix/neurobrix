@@ -104,6 +104,17 @@ def _load_pt_numpy(path: str) -> np.ndarray:
     return arr.reshape(shape if shape is not None else (arr.size,))
 
 
+def _numpy_dtype_of_voice(voice: str, dtype: str) -> np.dtype:
+    """The numpy dtype a stored voice reads as on this branch, refused by name for a dtype numpy has none of (bfloat16):
+    a voice file is stored in a numpy dtype (float32 in every container built so far)."""
+    try:
+        return np.dtype(dtype)
+    except TypeError:
+        raise RuntimeError(f"ZERO FALLBACK: voice {voice!r} is stored as {dtype}, which the Triton branch reads its "
+                           f"voices in only as a numpy dtype (float32, float16); rebuild the container's voices file "
+                           f"in one of those") from None
+
+
 def _set_device_for(ctx):
     _nbx_device.select(getattr(ctx, "primary_device", "cuda:0"))
 
@@ -115,7 +126,7 @@ def _load_voicepack_np(engine, phoneme_count: int) -> None:
     index = index_of(engine.ctx.nbx_path_str)
     if index is not None:       # one file of every voice: this voice's bytes alone, in one read (the library's)
         raw, dtype, shape = index.stored(vname, read_stored_constants)
-        voicepack = np.frombuffer(raw, dtype=np.dtype(dtype)).reshape(shape).copy()
+        voicepack = np.frombuffer(raw, dtype=_numpy_dtype_of_voice(vname, dtype)).reshape(shape).copy()
     else:
         vp = vdir / f"{vname}.pt"
         if not vp.exists():

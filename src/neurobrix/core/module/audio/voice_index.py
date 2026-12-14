@@ -77,13 +77,13 @@ class VoiceIndex:
 
     def stored(self, voice: str, read) -> Tuple[memoryview, str, Tuple[int, ...]]:
         """`voice`'s stored bytes, dtype and shape, read by the branch's one-read safetensors reader `read(path, keys)`
-        (the voice's own bytes only); a stored shape other than the entry's is refused by name (the index and the file
-        disagree on which tensor is the voice). The dtype is the file's own: its header says how the bytes read."""
+        (the voice's own bytes only); a stored shape or dtype other than the entry's is refused by name (the index and
+        the file disagree on which tensor is the voice, or on how its bytes read)."""
         e = self.entry(voice)
         c = read(self.file, [e.key])[e.key]
-        if tuple(c.shape) != e.shape:
-            raise _refuse(self.root / INDEX_FILE, f"says voice {voice!r} is {list(e.shape)} and {self.file.name} "
-                                                  f"stores {e.key!r} as {list(c.shape)}")
+        if tuple(c.shape) != e.shape or str(c.dtype) != e.dtype:
+            raise _refuse(self.root / INDEX_FILE, f"says voice {voice!r} is {e.dtype} {list(e.shape)} and "
+                                                  f"{self.file.name} stores {e.key!r} as {c.dtype} {list(c.shape)}")
         return c.raw, c.dtype, tuple(c.shape)
 
 
