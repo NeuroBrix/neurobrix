@@ -146,7 +146,7 @@ def test_a_re_plan_gives_the_host_tier_back_before_prism_reads_the_free_ram(side
             raise RuntimeError("CUDA out of memory")
         return "out"
     ex._execute_component_call = call
-    ex._replan_after_oom = lambda comp, failure: log.append(("re-plan", comp))
+    ex._replan_after_oom = lambda comp, failure, *_demand: log.append(("re-plan", comp))
     assert ex._execute_component("lm", "forward", None) == "out"
     assert log == [("release_host_tier", "lm"), ("re-plan", "lm")], log
 

@@ -708,12 +708,19 @@ def arm_replan(executor, execution_mode, container, hw_profile, input_config, ca
     if execution_mode in ("compiled", "sequential"):
         is_oom = _branch_door.module("cli", "commands.run", mode=execution_mode).device_oom_test(hw_profile)
         record = lambda: _record_compiled_growth(sampler, cache_path, hw_profile, stop=False)
+        served = False      # the compiled Prism re-plans a daemon's component by its own lifecycle classes, as a run
     else:
         is_oom = _branch_door.module("cli", "commands.run", mode=execution_mode).device_oom_test()
         record = lambda: _record_triton_growth(growth, cache_path, hw_profile)
+        # a Triton daemon's plan is priced as it was at its load (`solve_served`: every component it serves warm held
+        # at once), so its re-plan reads the room the load read
+        served = persistent is not None
 
-    def solve(declined=()):
-        plan = PrismSolver().solve_smart(container, hw_profile, input_config, mode=execution_mode, declined=declined)
+    def solve(declined=(), **facts):
+        # `facts`: what the engine's re-plan measured (the Triton one's `observed`, a component's demand where it ran
+        # out of device memory)
+        plan = PrismSolver().solve_smart(container, hw_profile, input_config, mode=execution_mode, declined=declined,
+                                         serve_mode=served, **facts)
         if getattr(plan, "execution_door", None):
             raise RuntimeError(plan.execution_door)
         return plan
