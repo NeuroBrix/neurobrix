@@ -16,14 +16,10 @@ from neurobrix.triton.core.runtime.runtime_quant import (
 
 def test_triton_allows_int8_int4_int4_hadamard_and_refuses_2bit():
     for mode in ("none", "int8", "int4", "int4_hadamard"):
-        assert validate_weight_quant_option(mode, execution_mode="triton") == mode
-        assert validate_weight_quant_option(mode, execution_mode="triton-sequential") == mode
+        assert validate_weight_quant_option(mode) == mode
     for bad in ("2-bit", "int2", "fp4"):
         with pytest.raises(ValueError, match="ZERO FALLBACK"):
-            validate_weight_quant_option(bad, execution_mode="triton")
-    # PyTorch continues to refuse int4/int4_hadamard
-    with pytest.raises(ValueError, match="ZERO FALLBACK"):
-        validate_weight_quant_option("int4", execution_mode="compiled")
+            validate_weight_quant_option(bad)
 
 
 def test_triton_executor_accepts_speculative_and_quantize_weights():

@@ -75,7 +75,7 @@ neurobrix run [options]
 | `--hicache-l3-dir` `HICACHE_L3_DIR` | - | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
-| `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8 (PyTorch/Triton), int4, int4_hadamard (Triton) (default: none) |
+| `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8, int4, int4_hadamard (default: none) |
 | `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |
 | `--height` `HEIGHT` | - | Output height in pixels |
 | `--width` `WIDTH` | - | Output width in pixels |
@@ -368,7 +368,7 @@ neurobrix serve [options]
 | `--hicache-l3-dir` `HICACHE_L3_DIR` | - | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
-| `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8 (PyTorch/Triton), int4, int4_hadamard (Triton) (default: none) |
+| `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8, int4, int4_hadamard (default: none) |
 | `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |
 | `--foreground` | off | Run in foreground (block terminal, for debugging) |
 | `--ready-fd` `READY_FD` | - | POSIX: an inherited pipe fd; the ready record (one JSON line) is written there once the daemon accepts, then the fd is closed |
@@ -416,7 +416,7 @@ neurobrix chat [options]
 | `--hicache-l3-dir` `HICACHE_L3_DIR` | - | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
-| `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8 (PyTorch/Triton), int4, int4_hadamard (Triton) (default: none) |
+| `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8, int4, int4_hadamard (default: none) |
 | `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |
 | `--temperature` `TEMPERATURE` | - | Sampling temperature |
 | `--repetition-penalty` `REPETITION_PENALTY` | - | Repetition penalty (1.0 = none) |
@@ -601,7 +601,7 @@ neurobrix calibrate [options]
 | `--hicache-l3-dir` `HICACHE_L3_DIR` | - | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
-| `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8 (PyTorch/Triton), int4, int4_hadamard (Triton) (default: none) |
+| `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8, int4, int4_hadamard (default: none) |
 | `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |
 | `--height` `HEIGHT` | - | Output height in pixels |
 | `--width` `WIDTH` | - | Output width in pixels |
@@ -744,7 +744,7 @@ neurobrix drift [options]
 | `--hicache-l3-dir` `HICACHE_L3_DIR` | - | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
-| `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8 (PyTorch/Triton), int4, int4_hadamard (Triton) (default: none) |
+| `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8, int4, int4_hadamard (default: none) |
 | `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |
 | `--height` `HEIGHT` | - | Output height in pixels |
 | `--width` `WIDTH` | - | Output width in pixels |

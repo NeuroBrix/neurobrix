@@ -24,6 +24,18 @@ import torch.nn.functional as F
 from neurobrix.pytorch.core.dtype.config import get_torch_dtype
 from neurobrix.pytorch.core.runtime.graph.attention_mask import require_causal_frozen_mask
 
+#: the op types the wrapper runs itself, each by its method (`KVCacheAttentionWrapper.get_interceptors`): the attention
+#: that reads and grows the cache, and the positions. The planner reads the same table for the ops a captured decode
+#: step runs eagerly (pytorch/prism/command_graph_reserve.py).
+INTERCEPTED_OPS = {
+    "aten::scaled_dot_product_attention": "intercept_attention",
+    "aten::_scaled_dot_product_efficient_attention": "intercept_efficient_attention",
+    "aten::_scaled_dot_product_flash_attention": "intercept_attention",
+    "aten::_scaled_dot_product_flash_attention_for_cpu": "intercept_flash_attention_for_cpu",
+    "aten::_scaled_dot_product_cudnn_attention": "intercept_attention",
+    "aten::arange": "intercept_arange",
+}
+
 
 @dataclass
 class KVCacheConfig:
@@ -748,14 +760,7 @@ class KVCacheAttentionWrapper:
         Get dictionary mapping op_type to appropriate interceptor method.
 
         Returns:
-            Dict mapping op_types to appropriate interceptor methods
+            Dict mapping op_types to appropriate interceptor methods (`INTERCEPTED_OPS`)
         """
-        return {
-            "aten::scaled_dot_product_attention": self.intercept_attention,
-            "aten::_scaled_dot_product_efficient_attention": self.intercept_efficient_attention,
-            "aten::_scaled_dot_product_flash_attention": self.intercept_attention,
-            "aten::_scaled_dot_product_flash_attention_for_cpu": self.intercept_flash_attention_for_cpu,
-            "aten::_scaled_dot_product_cudnn_attention": self.intercept_attention,
-            "aten::arange": self.intercept_arange,
-        }
+        return {op_type: getattr(self, method) for op_type, method in INTERCEPTED_OPS.items()}
 

@@ -22,7 +22,9 @@ from dataclasses import dataclass, field
 from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency_plan
 from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
+from neurobrix.core.memory.observed_demand import arena_activation_mb, declared_activation, priced_at_observed, tiled_peak_at_observed
 from neurobrix.pytorch.prism.host_footprint import engine_of, streamed_loads
+from neurobrix.pytorch.prism.command_graph_reserve import CapturedStepPrice, decode_reserve, held_mb, plan_fields
 from neurobrix.pytorch.mapped_pages import can_drop_pages
 from neurobrix.pytorch.prism.zero3_window import held_blocks, zero3_admission_mb, zero3_window_mb
 from neurobrix.pytorch.prism.expert_topology import (
@@ -42,7 +44,7 @@ from neurobrix.pytorch.prism.per_card_kv import (
 )
 from neurobrix.pytorch.prism import owed_facts as OF
 from neurobrix.pytorch.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
-from neurobrix.pytorch.prism import disk_stream_plan as _dsp, load_ceiling, slow_plan as SP
+from neurobrix.pytorch.prism import disk_stream_plan as _dsp, load_ceiling, prefill_chunk as PC, slow_plan as SP
 from neurobrix.pytorch.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
 from neurobrix.core.host_memory import MemoryState, memory_state
 from neurobrix.pytorch.prism.memory_budget import (DeviceReading, budget_mb as _budget_mb, tile_rung_mb as _tile_rung_mb,
@@ -227,6 +229,10 @@ class ComponentAllocation:
     sharded: bool = False
     shard_map: Dict[str, str] = field(default_factory=dict)
     strategy: str = "single_gpu"
+    # The chip's VENDOR PROFILE (`prefill_chunk.vendor_profile_of`): the vendor file holding the device's measured
+    # facts (an Apple M4 Pro's `apple_m4_pro`, where `architecture` names the family `apple_silicon`; a V100's
+    # `volta`). Empty: the host, or a plan saved before the field (an accelerator refuses it where it reads one).
+    vendor_profile: str = ""
     # zero3 only: the MB of this component's weights its card keeps resident across passes, the room
     # the plan leaves beside everything it holds with the component (`_zero3_resident_budgets`). The
     # ratchet streams only the blocks beyond it. 0 streams every block on every pass.
@@ -297,10 +303,21 @@ class ComponentMemory:
     # The KV cache inside `activation_bytes` (the language model's): one allocation the state engine makes once,
     # never the arena's per-op activations - `_live_activation_mb` keeps it out of the arena factor.
     kv_bytes: int = 0
+    # Set where `activation_bytes` was raised to a demand observed at a device out-of-memory (`observed_demand`): the
+    # estimate it replaced. The observed figure is already in the allocator's units; the arena factor applies to this.
+    activation_estimate_bytes: Optional[int] = None
+    # What the captured decode step's command graphs hold where the component is the stateful decoder and its device
+    # captures them (`command_graph_reserve.py`): resident as long as the component is loaded, beside its weights; 0
+    # elsewhere. `command_graph_note`: what the figure holds and what it leaves unpriced, as the plan states it;
+    # `command_graph_unmeasured_on`: the card models whose driver share it lacks, where no fit holding it is a bound
+    # (`command_graph_reserve.unbounded_fit`).
+    command_graph_bytes: int = 0
+    command_graph_note: str = ""
+    command_graph_unmeasured_on: Tuple[str, ...] = ()
 
     @property
     def total_bytes(self) -> int:
-        return self.weight_bytes + self.activation_bytes + self.overhead_bytes
+        return self.weight_bytes + self.activation_bytes + self.overhead_bytes + self.command_graph_bytes
 
     @property
     def total_mb(self) -> float:
@@ -628,6 +645,7 @@ class ExecutionPlan:
                     "memory_mb": alloc.memory_mb,
                     "architecture": alloc.architecture,
                     "vendor": alloc.vendor,
+                    "vendor_profile": alloc.vendor_profile,
                     "sharded": alloc.sharded,
                     "shard_map": alloc.shard_map,
                     "resident_weight_mb": alloc.resident_weight_mb,
@@ -649,7 +667,8 @@ class ExecutionPlan:
                     "arena_bytes": mem.arena_bytes,
                     "dense_arena_bytes": mem.dense_arena_bytes,
                     "held_peak_bytes": mem.held_peak_bytes,
-                    "pool_ratio": mem.pool_ratio,
+                    "pool_ratio": mem.pool_ratio, "command_graph_unmeasured_on": list(mem.command_graph_unmeasured_on),
+                    "command_graph_bytes": mem.command_graph_bytes, "command_graph_note": mem.command_graph_note,
                 }
                 for name, mem in self.component_memory.items()
             },
@@ -678,6 +697,8 @@ class ExecutionPlan:
                 memory_mb=comp["memory_mb"],
                 architecture=comp.get("architecture", ""),
                 vendor=comp.get("vendor", ""),
+                # a plan saved before the field resolved no chip profile: empty, refused where an accelerator reads it
+                vendor_profile=comp.get("vendor_profile", ""),
                 sharded=comp["sharded"],
                 shard_map=comp.get("shard_map", {}),
                 # a plan saved before the field streamed every zero3 block: 0 is that plan's meaning
@@ -705,7 +726,8 @@ class ExecutionPlan:
                 arena_bytes=mem.get("arena_bytes"),
                 dense_arena_bytes=mem.get("dense_arena_bytes"),
                 held_peak_bytes=mem.get("held_peak_bytes"),
-                pool_ratio=mem.get("pool_ratio"),
+                pool_ratio=mem.get("pool_ratio"), command_graph_unmeasured_on=tuple(mem.get("command_graph_unmeasured_on") or ()),
+                command_graph_bytes=int(mem.get("command_graph_bytes") or 0), command_graph_note=mem.get("command_graph_note") or "",
             )
             for name, mem in data.get("memory_breakdown", {}).items()
         }
@@ -1953,7 +1975,7 @@ class PrismSolver:
         if str(getattr(self, "_mode", "compiled")).startswith("triton"):
             # the KV cache inside the figure is one allocation made once, not the arena's activations
             kv_mb = int(getattr(mem, "kv_bytes", 0) or 0) / (1024 * 1024)
-            return (float(mem.activation_mb) - kv_mb) * self._triton_arena_factor(dev) + kv_mb
+            return arena_activation_mb(mem, self._triton_arena_factor(dev), kv_mb)
         return float(mem.activation_mb)
 
     def _pool_rules(self, profile) -> Optional[Dict[str, Any]]:
@@ -2072,9 +2094,10 @@ class PrismSolver:
                             dev: "DeviceState") -> float:
         """What `comp_name` costs held whole on `dev`: its weights at the device's cost for the
         component's dtype, plus its activations as the arena holds them (`_live_activation_mb`).
-        The figure `_usable_mb` is compared to."""
+        The figure `_usable_mb` is compared to. With them, what its captured decode steps hold there (`held_mb`): no bound
+        where a card model's driver share is unmeasured, as the plan states (`command_graph_reserve.unbounded_fit`)."""
         return (mem.weight_mb * dev.get_cost_multiplier(self._get_component_dtype(container, comp_name))
-                + self._live_activation_mb(mem, dev))
+                + self._live_activation_mb(mem, dev) + held_mb(mem, dev.device_string, getattr(self, "_mode", "compiled")))
 
     def _effective_capacity_mb(self, dev: "DeviceState") -> float:
         """What a whole plan may be budgeted against on `dev`: `dev.budget_mb`, the memory law's
@@ -2487,10 +2510,11 @@ class PrismSolver:
         self._input_config = input_config
 
         # Step 2: Compute memory requirements (tiling-aware via profile)
-        component_memory = self._compute_memory(
+        # floored at what a component was seen to need under THIS request (`observed_demand`); a split's request is not
+        component_memory = priced_at_observed(getattr(self, "_oom_observed", None), self._compute_memory(
             container, neural_components, input_config, target_dtype_str,
             profile=profile, component_dtypes=None if _settled else component_dtypes,
-        )
+        ))
         # A component whose vendor's own reference runs in temporal chunks runs so at every request: its
         # activations are one chunk's (`_declared_streams`).
         self._declared_streams(container, component_memory, profile)
@@ -2690,10 +2714,10 @@ class PrismSolver:
                 # streaming's KV reserve) read `self._target_dtype_str`, which stayed at the
                 # dtype that had just failed - the cache reserved at half its fp32 bytes.
                 self._target_dtype_str = target_dtype_str
-                component_memory = self._compute_memory(
+                component_memory = priced_at_observed(getattr(self, "_oom_observed", None), self._compute_memory(
                     container, neural_components, input_config, target_dtype_str,
                     profile=profile,
-                )
+                ))
                 sorted_components = sorted(component_memory.items(), key=lambda x: -x[1].total_bytes)
                 devices = self._prepare_devices(profile)
                 candidates = self._evaluate_all_strategies(
@@ -2899,9 +2923,9 @@ class PrismSolver:
                     # the decoder's KV estimate comes out of ITS figures before any MAX (`_kv_stripped`)
                     _mem = self._kv_stripped(component_memory, kv_already_counted)   # a local copy: the loop's figures stay whole
                     persistent, transient = self._classify_lifecycle(container)
-                    # Persistent: all weights resident + peak activation
+                    # Persistent: all weights resident, each with its captured decode steps, + peak activation
                     persistent_weights = sum(
-                        m.weight_bytes for name, m in _mem.items()
+                        m.weight_bytes + m.command_graph_bytes for name, m in _mem.items()
                         if name in persistent
                     )
                     persistent_max_act = max(
@@ -2920,8 +2944,8 @@ class PrismSolver:
                     _mem = self._kv_stripped(component_memory, kv_already_counted)   # a local copy: the loop's figures stay whole
                     serve_mode = getattr(self, '_serve_mode', False)
                     if serve_mode:
-                        # Hot: all weights resident + peak activations
-                        total_weights = sum(m.weight_bytes for m in _mem.values())
+                        # Hot: all weights resident, each with its captured decode steps, + peak activations
+                        total_weights = sum(m.weight_bytes + m.command_graph_bytes for m in _mem.values())
                         max_act = max((m.activation_bytes for m in _mem.values()), default=0)
                         total_allocated = total_weights + max_act
                     else:
@@ -3710,7 +3734,7 @@ class PrismSolver:
         return shape_of
 
     def solve_smart(self, container, profile, input_config=None, serve_mode: bool = False,
-                    mode: str = "compiled", replan: bool = True, declined=()):
+                    mode: str = "compiled", replan: bool = True, declined=(), observed=None):
         """The plan sized by the pool's facts; and when the machine is busy NOW (the execution door: what is free is
         below what that plan places), the plan RE-SOLVED on what is really free - the owner, 2026-10-26 19:21: a user
         who opened a browser gets a slower plan that runs, said in clear ("machine busy: X MB taken by other
@@ -3720,8 +3744,10 @@ class PrismSolver:
 
         `declined`: the strategies that ran out of device memory in this run, never given again - a run that consented
         to a slow plan descends the ladder one rung each time a plan fails it (`RuntimeExecutor._replanned_plan`), down
-        to CPU offload, then the CPU (the owner's rule 11: with the user's consent a run is never refused)."""
-        self._oom_declined = frozenset(declined or ())
+        to CPU offload, then the CPU (the owner's rule 11: with the user's consent a run is never refused).
+        `observed`: {component: MB} what a component was seen to need where it ran out of device memory in this run -
+        its price is never below it (`observed_demand`)."""
+        self._oom_declined, self._oom_observed = frozenset(declined or ()), dict(observed or {})
         try:
             plan = self.solve(container, profile, input_config, serve_mode=serve_mode, mode=mode)
             door = getattr(plan, "execution_door", None)
@@ -3777,7 +3803,7 @@ class PrismSolver:
             return busy
         finally:
             self.__dict__.pop("_declared_fusions", None)      # the fused graphs end with the planning (one graph each)
-            self._oom_declined = frozenset()
+            self._oom_declined, self._oom_observed = frozenset(), {}
 
     def _busy_readings(self, profile):
         """({device: MB free now}, the host's MB free now for a unified pool or None, MB held by others) - the
@@ -4196,14 +4222,9 @@ class PrismSolver:
                                    for s in shard_sizes.get(comp.name, {}).values())
             arena_bytes = dense_arena_bytes = None
 
-            # Activation memory
-            activation_bytes = 0
-            peak_op_uid = ""
-            peak_step = 0
-            activation_profiled = False
-            _kept = None                      # the ActivationProfile the activation figure is kept from
-            attn_per_block = 0
-            attn_dominates = False
+            # Activation memory; `_kept`: the ActivationProfile the activation figure is kept from
+            activation_bytes, peak_op_uid, peak_step, activation_profiled, _kept = 0, "", 0, False, None
+            attn_per_block, attn_dominates, graph_price = 0, False, CapturedStepPrice()
 
             if comp.graph is not None and comp.name not in unloaded:
                 try:
@@ -4258,6 +4279,9 @@ class PrismSolver:
                         attention_scratch=self._attention_scratch(profile, comp_dtype_str), conv3d_workspace=self._conv3d_workspace(profile, comp_dtype_str), op_workspace=self._op_workspace(profile), pool=_pool_rules, cached_keys=self._cached_keys(container, comp.name, input_config),
                     )
                     self.__dict__.setdefault("_output_elements", {})[comp.name] = int(ap.output_elements)
+                    # what the captured decode step holds (command_graph_reserve.py): its pools replayed at one token
+                    graph_price = decode_reserve(profiler, input_config, needs_kv_cache and comp.name == lm_component_name, profile,
+                                                 getattr(self, "_mode", "compiled"), widths, _executed is not comp and set(_executed.graph["ops"]))
                     # The request's symbols, compute width AND each activation's runtime width, for
                     # every other place that sizes this component's activations (the layer
                     # partitioner): one resolver, one request, one width rule.
@@ -4473,7 +4497,8 @@ class PrismSolver:
                 dense_arena_bytes=dense_arena_bytes,
                 held_peak_bytes=held_peak_bytes,
                 pool_ratio=pool_ratio,
-                kv_bytes=int(kv_estimate),
+                kv_bytes=int(kv_estimate), command_graph_unmeasured_on=graph_price.unmeasured_on,
+                command_graph_bytes=graph_price.total_bytes, command_graph_note=graph_price.note,
             )
 
         return result
@@ -5025,7 +5050,6 @@ class PrismSolver:
         """A serving session's prefill chunk C and its reason (pytorch/prism/prefill_chunk.py): the candidates
         (`price.prefill_chunk_candidates`, whole pages of the session cache up to the prefill rows the plan prices a
         session at), each priced from the certified times of its derived census keys on the decoder's card class."""
-        from neurobrix.pytorch.prism import prefill_chunk as PC
         from neurobrix.pytorch.prism.runtime_widths import TRITON_ENGINES
         from neurobrix.core.state import price as P
         from neurobrix.core.config.loader import get_vendor_config
@@ -5470,10 +5494,11 @@ class PrismSolver:
 
         largest = devices[0]
         serve_mode = getattr(self, '_serve_mode', False)
+        mode = getattr(self, "_mode", "compiled")      # a component's captured decode steps: held with its weights
 
         if serve_mode:
             # Hot mode: all weights resident + peak activation of any single component
-            total_weights_mb = sum(m.weight_mb for _, m in sorted_comps)
+            total_weights_mb = sum(m.weight_mb + held_mb(m, largest.device_string, mode) for _, m in sorted_comps)
             max_activation_mb = max((m.activation_mb for _, m in sorted_comps), default=0)
             total_required = total_weights_mb + max_activation_mb
         else:
@@ -5493,7 +5518,7 @@ class PrismSolver:
             # Where the sum fits, nothing changes; where it does not,
             # single_gpu now declines and the cascade falls through to
             # lazy_sequential, which budgets a peak AND executes lazily.
-            total_weights_mb = sum(m.weight_mb for _, m in sorted_comps)
+            total_weights_mb = sum(m.weight_mb + held_mb(m, largest.device_string, mode) for _, m in sorted_comps)
             max_activation_mb = max((m.activation_mb for _, m in sorted_comps), default=0)
             total_required = total_weights_mb + max_activation_mb
 
@@ -5552,16 +5577,19 @@ class PrismSolver:
 
         manifest = container.get_manifest() or {}
         all_comps = set(manifest.get("components", {}).keys())
+        # A warm daemon releases nothing between a flow's stages (the flow's `_unload_component` under
+        # `persistent_mode`): no component is transient there, every weight is resident beside the component that runs
+        # - the room `_try_op_level_tiling` reads (`resident_beside`). Priced transient, a served component's stage was
+        # budgeted released while the daemon still held it (the Triton twin's served Sana 4K VAE, V100-32GB, 2026-12-14).
+        if getattr(self, "_serve_mode", False) and not getattr(self, "_serve_cold_fallback", False):
+            return all_comps, set()
         category = getattr(self, '_model_category', 'diffusion')
         persistent = set()
 
         if category in ("llm", "image_vq"):
             # Autoregressive: generation loop components are persistent
             gen_config = flow_config.get("generation", {})
-            for key in ("lm_component", "head_component", "embed_component", "aligner_component"):
-                comp = gen_config.get(key)
-                if comp:
-                    persistent.add(comp)
+            persistent.update(c for c in (gen_config.get(k) for k in ("lm_component", "head_component", "embed_component", "aligner_component")) if c)
             # Fallback by name convention
             if not persistent:
                 for name in all_comps:
@@ -5575,9 +5603,7 @@ class PrismSolver:
             persistent.update(loop_comps)
             # Fallback by name convention
             if not persistent:
-                for name in all_comps:
-                    if any(k in name.lower() for k in ("transformer", "dit", "unet", "diffusion")):
-                        persistent.add(name)
+                persistent.update(n for n in all_comps if any(k in n.lower() for k in ("transformer", "dit", "unet", "diffusion")))
 
         else:
             # Audio: decoder/predictor/joiner are persistent (autoregressive output)
@@ -5597,28 +5623,26 @@ class PrismSolver:
         """Lifecycle-aware single GPU: persistent components loaded together, transient on-demand.
 
         Peak = sum(all persistent weights + max persistent activation) + max(one transient at a time).
-        Works for ALL families - _classify_lifecycle handles per-family classification.
+        Works for ALL families - _classify_lifecycle handles per-family classification. A component's captured decode
+        steps (`held_mb`) are held with its weights: their pools live as long as its executor (no bound where a card
+        model's driver share is unmeasured, as the plan states: `command_graph_reserve.unbounded_fit`).
         """
         if not devices:
             return None
 
-        largest = devices[0]
+        largest, mode = devices[0], getattr(self, "_mode", "compiled")
         persistent, transient = self._classify_lifecycle(container)
         # Kept for the plan: the budget below is only honest if the executor
         # is told which components it may release.
         self._lifecycle_transient = sorted(transient)
 
         persistent_mb = (
-            sum(comp_mem[n].weight_mb for n in persistent if n in comp_mem)
+            sum(comp_mem[n].weight_mb + held_mb(comp_mem[n], largest.device_string, mode) for n in persistent if n in comp_mem)
             + max((comp_mem[n].activation_mb for n in persistent if n in comp_mem), default=0.0)
         )
-        transient_peaks = [
-            comp_mem[n].weight_mb + comp_mem[n].activation_mb
-            for n in transient if n in comp_mem
-        ]
-        max_transient = max(transient_peaks) if transient_peaks else 0
-
-        peak = persistent_mb + max_transient
+        transient_peaks = [comp_mem[n].weight_mb + held_mb(comp_mem[n], largest.device_string, mode) + comp_mem[n].activation_mb
+                           for n in transient if n in comp_mem]
+        peak = persistent_mb + max(transient_peaks, default=0.0)
 
         # HISTORY - the reserve this records is no longer applied here: since the 2026-09-21
         # memory law this gate holds the peak against the rung (`_effective_capacity_mb`), with no
@@ -6251,10 +6275,12 @@ class PrismSolver:
             memo[key] = _ts.load(cache_path, comp_name)
         return memo[key]
 
-    def _temporal_stream(self, container, comp_name: str, room_bytes: Optional[int]):
+    def _temporal_stream(self, container, comp_name: str, room_bytes: Optional[int], floored: bool = True):
         """The temporal stream `comp_name` runs this request in, or None (the reason recorded in
         `_stream_declined`): its vendor's chunks when its declaration carries them, else the exact schedule of the
         longest chunk whose activations fit `room_bytes` (None: no fit asked - the vendor's chunks are its function).
+        A vendor's chunks are priced never below the demand observed under them (`_observed_cut_bytes`) unless
+        `floored` is False: a vendor tile run in chunks (`_vendor_tiling`) floors its whole tile once, buffers included.
 
         Priced as a whole component is: the activation profiler on each chunk graph, its time symbol bound to the
         chunk (`InputConfig.chunk_frames`), at the widths the engine executes; plus the clip's input and output the
@@ -6390,14 +6416,13 @@ class PrismSolver:
                                    f"{cost(least, parked) / 2**20:,.0f} MB, states parked on the host)" if least else
                                    f"no exact schedule of its {frames} frames")
             return None
-        bad = _ts.broken(decl, sched)
-        if bad:
+        if bad := _ts.broken(decl, sched):
             declined[comp_name] = f"its vendor's chunks {sched} are not exact for its derived graphs: {bad}"
             return None
         vc = decl.get("vendor_chunks")
         spec = {"schedule": list(sched), "frames": frames, "reference": "vendor" if vc else "clip",
                 "source": (vc or {}).get("source") or "derived from the clip graph by the container builder",
-                "activation_bytes": cost(sched, parked), "states": len(decl["states"]), "park_states": parked}
+                "activation_bytes": max(cost(sched, parked), self._observed_cut_bytes(comp_name) if vc and floored else 0), "states": len(decl["states"]), "park_states": parked}
         if room_bytes is not None and not fits_cost(spec["activation_bytes"]):
             declined[comp_name] = (f"its vendor's chunks {sched} need {spec['activation_bytes'] / 2**20:,.0f} MB, "
                                    f"over what the rung leaves it")
@@ -6466,7 +6491,7 @@ class PrismSolver:
         try:
             self._input_config = tic
             if self._stream_declaration(container, comp_name) is not None:
-                stream_spec = self._temporal_stream(container, comp_name, None)
+                stream_spec = self._temporal_stream(container, comp_name, None, floored=False)
                 if stream_spec is None:
                     return self._tiling_decline(comp_name, f"its vendor tile cannot run its temporal stream: "
                                                            f"{self._stream_declined.get(comp_name)}")
@@ -6482,15 +6507,15 @@ class PrismSolver:
                     op_workspace=self._op_workspace(getattr(self, "_profile", None))).peak_bytes)
         finally:
             self._input_config = saved_ic
-        cost = tile_cost + out_bytes + in_bytes + kept
+        # the demand observed under these tiles floors the whole tile, its clip input, output and kept tiles included
+        cost = max(tile_cost + out_bytes + in_bytes + kept, self._observed_cut_bytes(comp_name))
         if room_bytes is not None and cost > room_bytes:
             return self._tiling_decline(comp_name, f"its vendor's tiles ({decl['method']}) need {cost / 2**20:,.0f} "
                                                    f"MB of the {room_bytes / 2**20:,.0f} MB the rung leaves")
         spec = {"vendor": decl["method"], "source": decl["source"],
                 "tiled_activation_bytes": cost, "tile_extent": tile}
         if stream_spec is not None:
-            spec["tile_stream"] = stream_spec["schedule"]
-            spec["tile_stream_park"] = bool(stream_spec.get("park_states"))
+            spec.update(tile_stream=stream_spec["schedule"], tile_stream_park=bool(stream_spec.get("park_states")))
         return spec
 
     def _run_dtype(self, comp_name: str) -> str:
@@ -6519,6 +6544,7 @@ class PrismSolver:
         price_chunk_mask(component_memory, self._kv_declared(container), getattr(self, "_input_config", None),
                          self._mode, self._overhead_bytes)
         for name, mem in component_memory.items():
+            self.__dict__.setdefault("_cut_basis", {})[name] = mem
             vt = self._vendor_tiling_declaration(name)
             if vt is not None:          # a declaration IS the vendor's reference cut (none says "memory")
                 spec = self._vendor_tiling(container, name, None)
@@ -6527,9 +6553,8 @@ class PrismSolver:
                         f"ZERO FALLBACK: {name}'s vendor reference is tiled and its tiles are not read for this "
                         f"request: {self._tiling_declined.get(name)}")
                 self._component_tiling[name] = spec
-                mem.activation_bytes = int(spec["tiled_activation_bytes"])
-                mem.overhead_bytes = self._overhead_bytes(mem.weight_bytes, mem.activation_bytes,
-                                                          mem.activation_profiled)
+                declared_activation(mem, int(spec["tiled_activation_bytes"]))
+                mem.overhead_bytes = self._overhead_bytes(mem.weight_bytes, mem.activation_bytes, mem.activation_profiled)
                 continue
             decl = self._stream_declaration(container, name)
             if decl is None or not decl.get("vendor_chunks"):
@@ -6540,8 +6565,15 @@ class PrismSolver:
                     f"ZERO FALLBACK: {name}'s vendor runs it in temporal chunks (its declared reference), and no "
                     f"schedule of them is read for this request: {self._stream_declined.get(name)}")
             self._component_stream[name] = spec
-            mem.activation_bytes = int(spec["activation_bytes"])
+            declared_activation(mem, int(spec["activation_bytes"]))
             mem.overhead_bytes = self._overhead_bytes(mem.weight_bytes, mem.activation_bytes, mem.activation_profiled)
+
+    def _observed_cut_bytes(self, comp_name: str) -> int:
+        """The activation bytes `comp_name` was seen to need at a device out-of-memory of this solve's run
+        (`observed_demand`), the floor of its vendor's cut wherever a rung prices it: a vendor's tiles or chunks run at
+        every request, so the demand was observed under them. 0 where nothing was observed, or before
+        `_declared_streams` read the component's weights and overhead."""
+        return tiled_peak_at_observed(getattr(self, "_oom_observed", None), comp_name, mem, 0, "")[0] if (mem := self.__dict__.get("_cut_basis", {}).get(comp_name)) else 0
 
     def _tile_only_if_exact(self, comp_name: str, graph: Dict[str, Any], profile_j: Dict[str, Any],
                             full_act: int, rung_mb: int):
@@ -7611,9 +7643,9 @@ class PrismSolver:
         absent = [k for k in self._RUNG_STATE if k not in self.__dict__]
         split_ic = dataclasses.replace(input_config, flow=flow.split_guidance(loop))
         self._input_config = split_ic
-        memory = self._compute_memory(
-            container, neural_components, split_ic, target_dtype_str,
-            profile=profile, component_dtypes=component_dtypes)
+        # the split changes the request of its loop's components alone: the others keep the demand observed for them
+        memory = priced_at_observed({n: mb for n, mb in (getattr(self, "_oom_observed", None) or {}).items() if n not in loop}, self._compute_memory(
+            container, neural_components, split_ic, target_dtype_str, profile=profile, component_dtypes=component_dtypes))
         # the vendor's declared cuts hold at every request, the split pass's included (`_solve_at_rung` applies them
         # to its own memory): without them CogVideoX-5b-I2V's VAE was priced whole, 69 705 MB, the moment a busy
         # Mac took this path, and the plan's door refused 86 230 MB (Apple silicon, 2026-10-26 23:27)
@@ -7664,26 +7696,28 @@ class PrismSolver:
         import dataclasses
         saved = {k: copy.deepcopy(self.__dict__[k]) for k in self._RUNG_STATE if k in self.__dict__}
         absent = [k for k in self._RUNG_STATE if k not in self.__dict__]
-        saved_split = list(self._cfg_split)
-        saved_reason = self._cfg_split_reason
+        saved_split, saved_reason = list(self._cfg_split), self._cfg_split_reason
         request = input_config
         loop = self._guidance_loop(input_config, container, neural_components)
         if loop and not self._cfg_split:
             request = dataclasses.replace(input_config, flow=input_config.flow.split_guidance(loop))
-        self._input_config = request
-        self._token_split = True
-        memory = self._compute_memory(
-            container, neural_components, request, target_dtype_str,
-            profile=profile, component_dtypes=component_dtypes)
+        self._input_config, self._token_split = request, True
+        # the slices cut a streamed component's ops (`layer_partition`), not a request: every component keeps the demand
+        # observed for it, but a loop component whose request a guidance split changed (here, or before this rung:
+        # `_cfg_split`) and, once placed, a sliced one
+        split = set(loop) if request is not input_config else set(self._cfg_split)
+        memory = priced_at_observed({n: mb for n, mb in (getattr(self, "_oom_observed", None) or {}).items()
+                                     if n not in split}, raw := self._compute_memory(
+            container, neural_components, request, target_dtype_str, profile, component_dtypes))
         ranked = sorted(memory.items(), key=lambda x: -x[1].total_bytes)
         sliced_devices = self._prepare_devices(profile)
         sliced = self._evaluate_all_strategies(
             strategies, ranked, memory, sliced_devices, shard_sizes, profile, container)
         # kept only where a stretch IS sliced: a placement the slices did not make is the cascade's
         # without them, and the rungs after this one (the host's, the fp32 pass) are its to try
-        sliced_any = any(getattr(p, "chunks", None)
-                         for p in (self.__dict__.get("_layer_stream_partitions") or {}).values())
-        if sliced_any and any(self._holds_on_accelerator(c) for c in sliced):
+        if (cut := {n for n, p in (self.__dict__.get("_layer_stream_partitions") or {}).items()
+                    if getattr(p, "chunks", None)}) and any(self._holds_on_accelerator(c) for c in sliced):
+            memory.update({n: raw[n] for n in cut if n in raw})    # observed whole, priced in its slices
             if request is not input_config:
                 self._cfg_split = sorted(loop)
                 self._cfg_split_reason = ("no plan held the guidance batch on the accelerator, and "
@@ -8473,7 +8507,8 @@ class PrismSolver:
         # (Sana 4K on Apple silicon, 2026-10-25 18:5x: accepted here, declined by its host side two rungs later).
         priced = {}
         for n, _m in blocking:
-            peak_b, at = self._tiled_peak_bytes(container, n, plans[n], profile, input_config)
+            # never below a demand observed under the same tiling (`observed_demand.tiled_peak_at_observed`)
+            peak_b, at = tiled_peak_at_observed(getattr(self, "_oom_observed", None), n, _m, *self._tiled_peak_bytes(container, n, plans[n], profile, input_config))
             room = room_of(n)
             if peak_b / (1024 * 1024) > room:
                 pl = plans[n]
@@ -9616,15 +9651,12 @@ class PrismSolver:
         # are used downstream for vendor-specific kernel selection
         # (which is a no-op on the CPU path that uses PyTorch ATen
         # native via MKL/oneDNN). R34 generic - no model-specific.
+        # The device's chip profile is resolved here, once (`prefill_chunk.vendor_profile_of`); the host reads none.
         if profile.devices:
-            arch = profile.devices[0].architecture
-            vendor = profile.devices[0].brand.value
-        elif profile.cpu:
-            arch = profile.cpu.architecture or "x86_64"
-            vendor = "cpu"
+            spec = profile.devices[0]
+            arch, vendor, vendor_profile = spec.architecture, spec.brand.value, PC.vendor_profile_of(spec)
         else:
-            arch = "x86_64"
-            vendor = "cpu"
+            arch, vendor, vendor_profile = (profile.cpu and profile.cpu.architecture) or "x86_64", "cpu", ""
 
         components = {}
         total_mb = 0.0
@@ -9663,6 +9695,7 @@ class PrismSolver:
                 memory_mb=memory_mb,
                 architecture=arch,
                 vendor=vendor,
+                vendor_profile=vendor_profile,
                 sharded=len(device_list) > 1,
                 shard_map=shard_map,
                 strategy=comp_strategy,
@@ -9944,7 +9977,7 @@ def plan_record(plan: "ExecutionPlan") -> dict:
         if mem is not None:
             entry.update({"weight_bytes": int(mem.weight_bytes), "activation_bytes": int(mem.activation_bytes),
                           "overhead_bytes": int(mem.overhead_bytes), "peak_op_uid": mem.peak_op_uid or None,
-                          "activation_profiled": bool(mem.activation_profiled)})
+                          "activation_profiled": bool(mem.activation_profiled), **plan_fields(mem)})
         comps.append(entry)
     rec = {"strategy": plan.strategy, "loading_mode": plan.loading_mode, "dtype": plan.target_dtype,
            "why": plan.selection_reason or None,

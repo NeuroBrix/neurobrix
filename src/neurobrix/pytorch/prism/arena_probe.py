@@ -39,6 +39,7 @@ def reloads(container_dir: str, component: str, hardware_id: str, engine: str, n
     from neurobrix.pytorch.prism import autodetect as AD
     from neurobrix.pytorch.prism.loader import load_profile
     from neurobrix.pytorch.prism.solver import PrismSolver, ComponentAllocation
+    from neurobrix.pytorch.prism.prefill_chunk import vendor_profile_of
     from neurobrix.core.runtime.factory import ExecutorFactory
     from neurobrix.pytorch.strategies import layer_streaming as LS
     container, profile, AD.ACTIVE_HARDWARE_ID = NBXContainer.load(container_dir), load_profile(hardware_id), hardware_id
@@ -47,7 +48,7 @@ def reloads(container_dir: str, component: str, hardware_id: str, engine: str, n
     dtype = solver._resolve_component_dtypes(container.get_neural_components(), profile, container)[component]
     alloc = ComponentAllocation(name=component, devices=[dev.get_device_string()],
                                 dtype=dtype, memory_mb=0.0, architecture=dev.architecture,
-                                vendor=getattr(dev.brand, "value", dev.brand))
+                                vendor=getattr(dev.brand, "value", dev.brand), vendor_profile=vendor_profile_of(dev))
     dag = json.loads((Path(container_dir) / "components" / component / "graph.json").read_text(encoding="utf-8"))
     executor = ExecutorFactory.create(component, alloc, str(container_dir), dag, mode=engine)
     executor.load_weights(container_dir, component)
