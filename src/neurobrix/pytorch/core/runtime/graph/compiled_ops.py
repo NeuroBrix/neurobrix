@@ -23,6 +23,7 @@ import torch.nn.functional as F
 from neurobrix.pytorch.core.runtime.graph.device_attention import scaled_dot_product_attention as _device_sdpa
 from typing import Any, Callable, Dict, Optional, Tuple
 from neurobrix.pytorch.rng_pin import pinned_seed, pinned_normal, pinned_uniform
+from neurobrix.pytorch.core.runtime.graph.attribute_bound_ops import bound_op
 
 
 # Row-stride alignment the memory-efficient attention kernel wants on its bias
@@ -332,7 +333,7 @@ class CompiledOpResolver:
             return self._make_unfold_backward()
         if op_name == "native_group_norm":
             return self._make_native_group_norm()
-        return self._get_standard_op(op_name)
+        return bound_op(op_name, attrs) or self._get_standard_op(op_name)
 
     # ========================================================================
     # SPECIAL OP FACTORIES

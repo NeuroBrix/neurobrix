@@ -1,0 +1,34 @@
+"""The compiled and sequential engines' ops whose flags are bound from the graph op, not passed at the call.
+
+`bound_op(name, attrs)` answers the callable for an op listed here, its flags read once from the op's graph attributes
+(`neurobrix.core.runtime.op_arguments`), or None for any other op (the caller resolves it by name). The callable takes
+the op's tensors as the graph passes them and ignores the flags the call also carries: they were read already, in
+whichever form the graph recorded them.
+
+Compiled branch only (torch). The Triton branch has its own table over the tensor library
+(`neurobrix.triton.kernels.attribute_bound_ops`).
+"""
+from __future__ import annotations
+
+from typing import Any, Callable, Dict, Optional
+
+import torch
+
+from neurobrix.core.runtime.op_arguments import bucketize_flags
+
+
+def _bucketize(attrs: Dict[str, Any]) -> Callable:
+    out_int32, right = bucketize_flags(attrs)
+
+    def bucketize(x, boundaries, *_flags, **_named):
+        return torch.bucketize(x, boundaries, out_int32=out_int32, right=right)
+    return bucketize
+
+
+_BOUND = {"bucketize": _bucketize}
+
+
+def bound_op(name: str, attrs: Dict[str, Any]) -> Optional[Callable]:
+    """The callable of the op `name` (bare ATen name) with its flags bound from `attrs`, or None if it has none here."""
+    make = _BOUND.get(name)
+    return make(attrs) if make is not None else None
