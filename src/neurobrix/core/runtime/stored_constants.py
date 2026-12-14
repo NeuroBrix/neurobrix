@@ -47,7 +47,45 @@ class StoredConstant(NamedTuple):
 def carries_constant(record: Optional[Dict[str, Any]]) -> bool:
     """Whether a tensor record carries its constant's bytes: a key into the component's constants file, its raw
     bytes inline, or an embedded archive (an older container's)."""
-    return bool(record and (record.get("constant_key") or record.get("constant_inline") or record.get("constant_data")))
+    return bool(record and (record.get("constant_key") or record.get("constant_inline") is not None
+                            or record.get("constant_data")))
+
+
+def shared_placement(record: Dict[str, Any]) -> Optional[Tuple[str, Any, Any, str]]:
+    """What one placed tensor serves: a keyed constant's key and declared form (encoding, dtype, shape), every name of
+    the same form sharing one tensor (`place_constants`, and the pricing that counts it once); None for an inline or
+    embedded constant, placed per name."""
+    key = record.get("constant_key")
+    return None if key is None else (key, record.get("constant_encoding"), record.get("dtype"),
+                                     json.dumps(record.get("shape")))
+
+
+def refuse_unplaceable(tid: str, record: Dict[str, Any]) -> None:
+    """A constant record the load cannot place, refused by name: one carrying none of its bytes' three forms, or a
+    keyed or inline one with no `weight_name` to be placed under (left out of the placement, a resolver would
+    allocate it uninitialised)."""
+    if not carries_constant(record):
+        raise RuntimeError(f"ZERO FALLBACK: Constant tensor '{tid}' has no constant_key, constant_inline or "
+                           f"constant_data.\nweight_name: {record.get('weight_name')}\nGraph may be corrupted or was "
+                           f"built with an old format.")
+    if not record.get("weight_name") and not record.get("constant_data"):
+        raise RuntimeError(f"ZERO FALLBACK: stored constant '{tid}' has no weight_name, the name it is placed under: "
+                           f"the container is malformed (rebuild it)")
+
+
+def held_constants(tensors: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
+    """The records of the constants a load HOLDS, each once: a record carrying its bytes (`carries_constant`), not a
+    computable buffer (recomputed at resolution), and of the names sharing one placed tensor (`shared_placement`) the
+    first only - what Prism prices (`prism/solver._graph_constant_bytes`, both branches)."""
+    seen = set()
+    for record in tensors.values():
+        if not isinstance(record, dict) or record.get("is_computable") or not record.get("constant") \
+                or not carries_constant(record):
+            continue
+        same = shared_placement(record)
+        if same is None or same not in seen:
+            seen.add(same)
+            yield record
 
 
 def inline_constant(record: Dict[str, Any], itemsize: Callable[[str], int]) -> StoredConstant:
@@ -137,11 +175,11 @@ def place_constants(executor: Any, weights: Dict[str, Any], records: Dict[str, D
     real view and a real `[..., 2]` one of the same bytes share a key but not a tensor; a constant is never written);
     an inline one from its record; an embedded one as before."""
     stored = StoredConstants(executor, records.values())
-    placed: Dict[Tuple[str, Any, Any, Any], str] = {}
+    placed: Dict[Tuple[str, Any, Any, str], str] = {}
     for name, record in records.items():
         key = record.get("constant_key")
-        same = (key, record.get("constant_encoding"), record.get("dtype"), json.dumps(record.get("shape")))
-        if key is None and record.get("constant_inline"):
+        same = shared_placement(record)
+        if key is None and record.get("constant_inline") is not None:
             side.load_stored_constant(executor, lambda read, width, r=record: inline_constant(r, width), name)
         elif key is None:
             side.load_embedded_constant(executor, record["constant_data"], name, record)
