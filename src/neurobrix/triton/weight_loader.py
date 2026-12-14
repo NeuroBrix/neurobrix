@@ -1,7 +1,10 @@
-"""Triton Weight Loader - safetensors → Tensor via arena + cudaMemcpy.
+"""Triton Weight Loader - safetensors → Tensor via arena, read by nbxtensor's direct reader.
 
 Zero torch dependency. Uses ComponentArena for one-shot GPU allocation
-per device (zero fragmentation). Loads weights via raw byte parsing.
+per device (zero fragmentation). Each shard is read by positioned reads in
+coalesced runs, never through a mapping of the file, and lands through a
+page-locked staging ring with non-blocking uploads (nbxtensor.io.safetensors
+`load_into_arenas`, nbxtensor.io.direct).
 
 Zero3 CPU offload support: when shard_map maps a weight key to "cpu"
 (Prism zero3 strategy), the weight is loaded as a CPU-backed Tensor
@@ -23,7 +26,8 @@ from nbxtensor.dtype import dtype_size
 from nbxtensor.shape import numel
 from nbxtensor.io import SF_DTYPE_INFO as _SF_DTYPE_INFO, safetensors as _sf
 # The loader's worker count - one figure for every loader and for Prism's host estimate (torch-free).
-from neurobrix.core.workspace import weight_reader, apply_host_mmap_threshold, apply_host_huge_pages
+from neurobrix.core.workspace import (weight_reader, apply_host_mmap_threshold, apply_host_huge_pages,
+                                      direct_read_chunk_bytes, pinned_uploads_in_flight)
 # The absent-weight rule lives beside the container format it guards (torch-free), one rule for
 # both engines' loaders and binds and for the validator.
 from neurobrix.nbx.weight_presence import (   # noqa: F401 - re-exported for this engine's callers
@@ -35,13 +39,14 @@ from nbxtensor import device as _nbx_device, memory as _nbx_memory
 _log = logging.getLogger(__name__)
 
 
-# One tensor at a time, read and cast across the process's weight reader (`core.workspace.weight_reader`, nbxtensor's
-# `io.reader`): a shard read by one `f.read` and cast by one numpy loop ran at 0.40 GB/s (cold) / 0.52 GB/s (warm) on
-# Wan2.2-I2V-A14B's fp32 shards over the RDMA cache; split across 8 workers, 1.4-1.7 / 2.7 GB/s, the same bytes (V100
-# rack, 2026-10-21). The split's width now starts at one and grows by the reads' own measure on this load, up to the
-# ceiling the plan priced. Both `os.preadv` and numpy's casting loop release the GIL. The tensor in flight is still ONE,
-# as Prism's triton host estimate prices it (`host_footprint`: TRITON_COPIES_PER_TENSOR x the largest tensor) - the
-# work on it is what is shared.
+# One shard at a time, read by nbxtensor's direct reader (`io.safetensors.load_into_arenas`): its tensors grouped into
+# runs of adjacent byte ranges, each run read by positioned reads across the process's weight reader
+# (`core.workspace.weight_reader`, nbxtensor's `io.reader`, whose width grows by the reads' own measure on this load, up
+# to the ceiling the plan priced), never through a mapping of the file. Onto a card with memory of its own a run is read
+# into a ring of page-locked slots and uploaded non-blocking, a slot reused once the event after its copies completed;
+# a card that draws on host memory is read straight into its bytes; a host-held weight lands in its slice of the one
+# page-locked block. The read size and the ring's depth are the system file's (`io.direct_read_chunk_bytes`,
+# `io.pinned_uploads_in_flight`), the ones the compiled loader reads at.
 
 
 def _resolve_shard_device(shard_path: str, weight_device: Dict[str, int]):
@@ -249,15 +254,10 @@ def load_component_weights(
     # Phase 2: Create one arena per device
     memory.allocate()
 
-    # Phase 3: Load tensors into arenas (GPU) or the one pinned host block.
+    # Phase 3: every shard read into the arenas (GPU) or the one pinned host block by the library's direct reader.
     weights: Dict[str, Tensor] = {}
-
-    for shard_path, header, data_offset in shard_headers:
-        _load_shard_into_arenas(
-            shard_path, header, data_offset,
-            weights, device_idx, compute_dtype,
-            weight_device, memory, cpu_weights,
-            only=only, krsc=krsc, keep=keep)
+    for shard in shard_headers:
+        _read_shard(shard, weights, memory, compute_dtype, weight_device, device_idx, cpu_weights, only, krsc, keep)
     memory.pin_host()        # every host weight written: page-locked in one call, before any transfer reads one
 
     # Store arenas on the dict so they stay alive (prevent GC of GPU memory)
@@ -301,72 +301,23 @@ def _stored_bytes(info: dict, compute_dtype: DType) -> int:
     return n * dtype_size(target)
 
 
-def _load_shard_into_arenas(
-    path: str,
-    header: dict,
-    data_offset: int,
-    weights: Dict[str, Tensor],
-    device_idx: int,
-    compute_dtype: DType,
-    weight_device: Dict[str, int],
-    memory,
-    cpu_weights: set,
-    only: Optional[Set[str]] = None,
-    krsc: Optional[Set[str]] = None,
-    keep: Optional[Dict[str, tuple]] = None,
-) -> None:
-    """Load tensors from one shard, sub-allocating from arenas (`keep`: `load_component_weights`).
-
-    Weights listed in cpu_weights skip the GPU arena and land on pinned
-    host memory as CPU-backed Tensors (zero3 offload), stored in their
-    native dtype (post-remap) to save host RAM. The runtime slow path
-    handles CPU→GPU transfer per op.
-    """
-    # Device for every weight in THIS shard file (weight_sharding); FGP
-    # weight-name keys still override per weight in _weight_target_dev.
+def _read_shard(shard: tuple, weights: Dict[str, Tensor], memory, compute_dtype: DType, weight_device: Dict[str, int],
+                device_idx: int, cpu_weights: set, only: Optional[Set[str]], krsc: Optional[Set[str]],
+                keep: Optional[Dict[str, tuple]]) -> None:
+    """One shard (path, header, data offset) read into `memory` by nbxtensor's direct reader (`load_into_arenas`, the
+    module's text), its weights added to `weights`. The placement is this loader's, passed as data: each weight's
+    device (a weight-name key of the plan's map, else its shard file's device, else `device_idx`), the host-held ones
+    (`cpu_weights`), each weight's dtype (`stored_dtype_in_compute`); the read size and the ring's depth are the system
+    file's (`io.direct_read_chunk_bytes`, `io.pinned_uploads_in_flight`)."""
+    path, header, data_offset = shard
     shard_dev = _resolve_shard_device(path, weight_device)
-    reader = weight_reader(path)    # the process's: its width grows by this load's own reads
-    with open(path, 'rb') as f:
-        for key, info in header.items():
-            if key == '__metadata__':
-                continue
-            if only is not None and key not in only:
-                continue        # sized out above; skip the read too
+    devices = {key: _weight_target_dev(key, shard_dev, weight_device, device_idx) for key in header}
+    _sf.load_into_arenas(
+        path, header, data_offset, reader=weight_reader(path), arenas=memory,
+        held_dtype=lambda stored: stored_dtype_in_compute(stored, compute_dtype), devices=devices,
+        default_device=device_idx, chunk_bytes=direct_read_chunk_bytes(), slots=pinned_uploads_in_flight(),
+        host_keys=cpu_weights, only=only, krsc=krsc, keep=keep, weights=weights)
 
-            sf_dtype = info["dtype"]
-            shape = tuple(info["shape"])
-            start, end = info["data_offsets"]
-
-            dtype_info = _SF_DTYPE_INFO.get(sf_dtype)
-            if dtype_info is None:
-                raise RuntimeError(f"Unknown safetensors dtype: {sf_dtype}")
-
-            np_dtype, nbx_dtype, elem_size = dtype_info
-
-            # Read raw bytes from file
-            raw = reader.read_bytes(f.fileno(), data_offset + start, end - start)
-
-            # Determine target dtype after remap - the one rule, `stored_dtype_in_compute`
-            target_dtype = stored_dtype_in_compute(nbx_dtype, compute_dtype)
-
-            # Zero3 CPU offload - skip the GPU arena entirely and
-            # allocate pinned host memory for this weight. The numpy
-            # decode step still applies (bf16→fp16 via uint16 remap,
-            # etc.) but the final Tensor is CPU-backed.
-            if key in cpu_weights:
-                weights[key] = _sf.load_to_pinned_host(
-                    raw, shape, nbx_dtype, target_dtype, reader.io, memory.host)
-                continue
-
-            if keep is not None:        # a piece held in host RAM: its bytes kept in the form its placement reads
-                raw, nbx_dtype, np_dtype = _sf.held_form(raw, shape, nbx_dtype, np_dtype, target_dtype, reader.io)
-                keep[key] = (raw, shape, nbx_dtype)
-            target_dev = _weight_target_dev(key, shard_dev, weight_device, device_idx)
-            arena = memory.devices[target_dev]
-            _nbx_device.select(target_dev)
-
-            weights[key] = _sf.place_in_arena(raw, shape, nbx_dtype, np_dtype, target_dtype,
-                                              bool(krsc) and key in krsc, arena, target_dev, reader.io)
 
 def held_component_weights(piece, cache_path: str, component: str, device_idx: int, compute_dtype: DType,
                            only: Optional[Set[str]], krsc: Optional[Set[str]]) -> Dict[str, Tensor]:
