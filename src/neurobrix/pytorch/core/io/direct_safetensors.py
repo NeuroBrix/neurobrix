@@ -39,7 +39,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 import torch
 
-from neurobrix.core.workspace import direct_read_bound, weight_reader
+from neurobrix.core.workspace import direct_read_bound, pinned_uploads_in_flight, weight_reader
 from neurobrix.nbx.weight_presence import read_safetensors_header
 from neurobrix.pytorch import torch_dtypes
 
@@ -64,7 +64,7 @@ class Entry:
 
 def _entry(path: str, key: str, meta: dict, data_start: int, size: int) -> Entry:
     """The `Entry` of header record `meta`; an unknown dtype code, a range that is not its shape's size, or a range
-    past the file's end, refused by name."""
+    outside the file's payload (before its first byte, reversed, or past the file's end), refused by name."""
     try:
         dtype = getattr(torch, torch_dtypes.from_safetensors(meta.get("dtype")))
     except ValueError as e:
@@ -72,9 +72,10 @@ def _entry(path: str, key: str, meta: dict, data_start: int, size: int) -> Entry
                          f"hold as a torch dtype ({e})") from e
     shape = tuple(int(d) for d in meta["shape"])
     begin, end = (data_start + int(o) for o in meta["data_offsets"])
-    if end - begin != math.prod(shape) * dtype.itemsize or end > size:
+    if not data_start <= begin <= end <= size or end - begin != math.prod(shape) * dtype.itemsize:
         raise ValueError(f"ZERO FALLBACK: {path} places {key!r} ({meta.get('dtype')} {list(shape)}) at bytes "
-                         f"[{begin}, {end}) of a {size}-byte file: not its size, or past the end (file truncated?)")
+                         f"[{begin}, {end}) of a {size}-byte file whose payload starts at {data_start}: not its size, "
+                         f"outside the payload, or past the end (file truncated?)")
     return Entry(dtype, shape, begin, end)
 
 
@@ -87,6 +88,13 @@ class ShardLayout:
         self.path = path
         self.entries: Dict[str, Entry] = {k: _entry(path, k, v, data_start, size)
                                           for k, v in header.items() if k != "__metadata__"}
+        # overlapping tensors refused once over the whole file: a load reads its tensors in groups (held as stored,
+        # converted), and a check inside one group never sees a tensor of another
+        last = None
+        for k in sorted((k for k, e in self.entries.items() if e.nbytes), key=lambda k: self.entries[k].begin):
+            if last is not None and self.entries[k].begin < self.entries[last].end:
+                raise ValueError(f"ZERO FALLBACK: {path}: {k!r} overlaps {last!r}")
+            last = k if last is None or self.entries[k].end > self.entries[last].end else last
 
 
 @dataclass
@@ -100,14 +108,12 @@ class Run:
 def coalesce(layout: ShardLayout, keys: Iterable[str], max_run: int, gap: int = _MERGE_GAP) -> List[Run]:
     """The runs that read the non-empty tensors `keys` of `layout`: in file order, a tensor joins the run before it
     when it starts at most `gap` bytes after that run's end and the run stays within `max_run` bytes (a tensor larger
-    than `max_run` is a run of its own). Each run starts at its first tensor. Overlapping tensors are refused."""
+    than `max_run` is a run of its own). Each run starts at its first tensor (`ShardLayout` refused overlaps)."""
     runs: List[Run] = []
     for k in sorted(keys, key=lambda k: layout.entries[k].begin):
         e = layout.entries[k]
         if e.nbytes == 0:
             continue
-        if runs and e.begin < runs[-1].end:
-            raise ValueError(f"ZERO FALLBACK: {layout.path}: {k!r} overlaps {runs[-1].keys[-1]!r}")
         if runs and e.begin - runs[-1].end <= gap and e.end - runs[-1].begin <= max_run:
             runs[-1].end = e.end
             runs[-1].keys.append(k)
@@ -138,8 +144,10 @@ class _Ring:
     out again only once the event recorded after its last copies has completed."""
 
     def __init__(self, slots: int, size: int, cuda: bool):
+        if isinstance(slots, bool) or not isinstance(slots, int) or slots < 1:
+            raise ValueError(f"ZERO FALLBACK: a pinned staging ring of {slots!r} slots (an integer >= 1)")
         self.size, self.cuda = size, cuda
-        self.slots = [torch.empty(size, dtype=torch.uint8, pin_memory=cuda) for _ in range(max(1, slots))]
+        self.slots = [torch.empty(size, dtype=torch.uint8, pin_memory=cuda) for _ in range(slots)]
         self.done: List[Optional[object]] = [None] * len(self.slots)
         self._next = 0
 
@@ -188,6 +196,7 @@ def _load_host(ld: _Load, direct: List[str], converts: List[str]) -> Dict[str, t
                 t = _typed(buf[e.begin - run.begin:e.end - run.begin], e.dtype).reshape(e.shape)
                 t = t if ld.held(k) == e.dtype else ld.convert(t, ld.held(k))
                 out[k] = t if on_host else t.to(ld.device)
+            del buf, t                    # the next run's read never overlaps this one's (a kept view keeps its own)
     return out
 
 
@@ -239,12 +248,12 @@ def _load_staged(ld: _Load, keys: List[str], slots: int, cuda: bool) -> Dict[str
     """CUDA / HIP target: every run through the pinned ring into device bytes each tensor owns: a tensor of the stored
     width uploaded as stored and converted where it landed, a tensor of another width converted on the host into
     the slot and uploaded as held."""
-    st = _Staged(ld, slots, cuda)
     same = [k for k in keys if ld.held(k).itemsize == ld.layout.entries[k].dtype.itemsize]
     other = [k for k in keys if ld.held(k).itemsize != ld.layout.entries[k].dtype.itemsize]
     # a chunk of the other width's tensors is cut so its held bytes fit one slot
     widen = max((max(1, ld.held(k).itemsize // ld.layout.entries[k].dtype.itemsize) for k in other), default=1)
     with (torch.cuda.device(ld.device) if cuda else contextlib.nullcontext()):   # the slots, copies, events: its card
+        st = _Staged(ld, slots, cuda)
         for group, step, stage in ((same, ld.bound, st.same_width), (other, ld.bound // widen, st.other_width)):
             for run in coalesce(ld.layout, group, step):
                 for lo in range(run.begin, run.end, step):          # one chunk, or a lone tensor cut at the step
@@ -258,13 +267,13 @@ def read_safetensors(path, keys: Optional[Iterable[str]] = None, device: str = "
                      hold_as: Optional[Callable[[torch.dtype], torch.dtype]] = None,
                      convert: Optional[Callable[..., torch.Tensor]] = None,
                      staged: Optional[bool] = None, chunk_bytes: Optional[int] = None,
-                     slots: int = 2) -> Dict[str, torch.Tensor]:
+                     slots: Optional[int] = None) -> Dict[str, torch.Tensor]:
     """{key: tensor on `device`} for the tensors of the safetensors file `path` named in `keys` (every tensor when
     None; a key the file lacks is not returned), in sorted key order, read without mapping the file.
 
     `hold_as(stored dtype)` names the dtype a tensor is held in and `convert(tensor, dtype, out=None)` makes it (into
     `out` when given, `tensor` then being the loader's own buffer: `safe_dtype_convert`); `staged` (default: a CUDA /
-    HIP `device`) streams through a ring of `slots` pinned buffers; `chunk_bytes` (default
+    HIP `device`) streams through a ring of `slots` pinned buffers (default `io.pinned_uploads_in_flight`); `chunk_bytes` (default
     `io.direct_read_chunk_bytes`) caps a run and a ring slot, never above the largest tensor read
     (`core.workspace.direct_read_bound`)."""
     path = os.fspath(path)
@@ -279,7 +288,7 @@ def read_safetensors(path, keys: Optional[Iterable[str]] = None, device: str = "
     try:
         ld = _Load(fd, layout, str(device), hold_as, convert, bound, weight_reader(path))
         if cuda if staged is None else staged:
-            out = _load_staged(ld, wanted, slots, cuda)
+            out = _load_staged(ld, wanted, pinned_uploads_in_flight() if slots is None else slots, cuda)
         else:
             converts = [k for k in wanted if ld.held(k) != layout.entries[k].dtype]
             out = _load_host(ld, sorted(set(wanted) - set(converts)), converts)

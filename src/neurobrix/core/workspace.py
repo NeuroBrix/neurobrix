@@ -144,8 +144,11 @@ DIRECT_READ_ALIGN = 4096
 def direct_read_bound(largest: int, chunk: Optional[int] = None) -> int:
     """The bound of one direct load (pytorch/core/io/direct_safetensors.py), ONE rule for the loader that reads at it
     and Prism's host estimate that prices it: `chunk` (default `io.direct_read_chunk_bytes`), never above `largest`
-    (the largest tensor the load reads), rounded up to a multiple of `DIRECT_READ_ALIGN`."""
-    n = max(1, min(chunk or direct_read_chunk_bytes(), largest))
+    (the largest tensor the load reads), rounded up to a multiple of `DIRECT_READ_ALIGN`; a `chunk` given that is not
+    an integer >= 1 is refused, as the configured one is."""
+    if chunk is not None and (isinstance(chunk, bool) or not isinstance(chunk, int) or chunk < 1):
+        raise ValueError(f"ZERO FALLBACK: a direct read size of {chunk!r} bytes (an integer >= 1)")
+    n = max(1, min(direct_read_chunk_bytes() if chunk is None else chunk, largest))
     return -(-n // DIRECT_READ_ALIGN) * DIRECT_READ_ALIGN
 
 

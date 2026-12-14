@@ -298,6 +298,103 @@ def test_two_overlapping_tensors_are_refused_by_name(tmp_path):
             read_safetensors(p, staged=staged)
 
 
+@pytest.mark.parametrize("offsets", [[-4, 0], [8, 4]])
+def test_a_range_before_the_payload_or_reversed_is_refused_by_name(tmp_path, offsets):
+    p = tmp_path / "outside.safetensors"
+    _raw(p, {"a": {"dtype": "F32", "shape": [1], "data_offsets": offsets}}, bytes(16))
+    with pytest.raises(ValueError, match="'a'.*outside the payload"):
+        read_safetensors(p)
+
+
+def test_an_overlap_between_a_kept_and_a_converted_tensor_is_refused(tmp_path):
+    # held as float32, `a` is read as stored and `b` converted: two groups, each alone in its own; the file refuses it
+    p = tmp_path / "overlap_groups.safetensors"
+    _raw(p, {"a": {"dtype": "F32", "shape": [4], "data_offsets": [0, 16]},
+             "b": {"dtype": "BF16", "shape": [8], "data_offsets": [0, 16]}}, bytes(16))
+    for staged in (False, True):
+        with pytest.raises(ValueError, match="overlaps"):
+            read_safetensors(p, staged=staged, hold_as=lambda d: torch.float32, convert=safe_dtype_convert)
+
+
+@pytest.mark.parametrize("chunk", [0, -4096, True, 4096.0])
+def test_a_read_size_given_that_is_not_a_positive_integer_is_refused(chunk):
+    from neurobrix.core.workspace import direct_read_bound
+    with pytest.raises(ValueError, match="direct read size"):
+        direct_read_bound(1 << 20, chunk)
+
+
+@pytest.mark.parametrize("slots", [0, -1, True])
+def test_a_pinned_ring_of_no_slot_is_refused(slots):
+    with pytest.raises(ValueError, match="pinned staging ring"):
+        ds._Ring(slots, 4096, False)
+
+
+def test_the_ring_depth_defaults_to_the_configured_one(tmp_path, monkeypatch):
+    p = tmp_path / "w.safetensors"
+    save_file({"a": torch.arange(8, dtype=torch.float32)}, str(p))
+    depths = []
+    real = ds._Ring
+
+    def ring(slots, size, cuda):
+        depths.append(slots)
+        return real(slots, size, cuda)
+    monkeypatch.setattr(ds, "_Ring", ring)
+    monkeypatch.setattr(ds, "pinned_uploads_in_flight", lambda: 3)
+    read_safetensors(p, staged=True)
+    read_safetensors(p, staged=True, slots=1)
+    assert depths == [3, 1]
+
+
+def test_a_card_load_makes_its_pinned_slots_under_the_card_it_loads_onto(monkeypatch):
+    from types import SimpleNamespace
+    inside, seen = [], []
+
+    class _Card:
+        def __init__(self, device):
+            self.device = device
+
+        def __enter__(self):
+            inside.append(self.device)
+
+        def __exit__(self, *a):
+            inside.pop()
+
+    class _Stop(Exception):
+        pass
+
+    def staged(ld, slots, cuda):
+        seen.append(list(inside))
+        raise _Stop
+    monkeypatch.setattr(torch.cuda, "device", _Card)
+    monkeypatch.setattr(ds, "_Staged", staged)
+    ld = SimpleNamespace(device="cuda:1", bound=4096, layout=SimpleNamespace(entries={}), held=lambda k: None)
+    with pytest.raises(_Stop):
+        ds._load_staged(ld, [], 2, True)
+    assert seen == [["cuda:1"]]
+
+
+def test_a_host_load_holds_one_run_s_read_at_a_time(tmp_path, monkeypatch):
+    import gc
+    import weakref
+    p = tmp_path / "runs.safetensors"
+    t = {"a": torch.arange(2048, dtype=torch.float32), "b": torch.arange(2048, dtype=torch.float32) + 1}
+    _hand_written(p, ["a", "b"], t)
+    live, real = [], ds._Load.read
+
+    def read(self, lo, hi):
+        gc.collect()
+        live.append(sum(r() is not None for r in reads))
+        buf = real(self, lo, hi)
+        reads.append(weakref.ref(buf))
+        return buf
+    reads = []
+    monkeypatch.setattr(ds._Load, "read", read)
+    # both converted (no view keeps a read), read as two runs of one tensor each
+    out = read_safetensors(p, chunk_bytes=8192, hold_as=lambda d: torch.float16, convert=safe_dtype_convert)
+    assert len(live) == 2 and live == [0, 0]
+    assert torch.equal(out["b"], t["b"].half())
+
+
 @pytest.mark.parametrize("staged", [False, True])
 def test_a_tensor_at_an_offset_its_width_does_not_divide_reads_bit_exact(tmp_path, staged):
     """`b` starts 3 bytes into the data (not a multiple of 4): a view of the read refuses it, so it is copied first."""
@@ -341,7 +438,7 @@ def test_the_bound_never_passes_the_largest_tensor_read(shard, monkeypatch):
             return self.inner.read_bytes(fd, offset, nbytes)
     monkeypatch.setattr(ds, "weight_reader", lambda source=None: Recording(real(source)))
     _same(read_safetensors(shard, staged=True, chunk_bytes=1 << 28), load_file(str(shard)))
-    assert sizes == [-(-largest // 4096) * 4096] and largest < 4096 < (1 << 28)
+    assert sizes == [-(-largest // 4096) * 4096] and largest < 4096
     for staged in (False, True):
         reads.clear()
         read_safetensors(shard, staged=staged, chunk_bytes=1 << 28)
@@ -353,7 +450,7 @@ def test_the_configured_read_size_is_the_bound(tmp_path, monkeypatch):
     bounded by it: a 64 KiB tensor read through slots of the configured 8 KiB."""
     from neurobrix.core import workspace
     y = tmp_path / "system.yml"
-    y.write_text("io:\n  direct_read_chunk_bytes: 8192\n")
+    y.write_text("io:\n  direct_read_chunk_bytes: 8192\n  pinned_uploads_in_flight: 2\n")
     monkeypatch.setattr(workspace, "SYSTEM_YML", y)
     assert workspace.direct_read_chunk_bytes() == 8192
     sizes = _rings(monkeypatch)
