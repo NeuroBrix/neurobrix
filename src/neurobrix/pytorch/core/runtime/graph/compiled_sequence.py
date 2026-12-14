@@ -393,7 +393,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         '_dispatch_seen',     # bindings of the shape symbols run once, kept to tell a repeated one (`dispatch`)
         '_dispatch_plans',    # {binding: resolvers with its symbols as constants} of the repeated bindings
         '_command_graph',     # the DecodeCommandGraph of the decode steps (command_graph.py), built at the first
-        '_weights_placed',    # the weights dict and slots the last bind placed, to skip an unchanged rebind
+        '_weights_placed',    # the weights dict, its keys and value ids, and the slots the last bind placed, to skip an unchanged rebind
     )
 
     def __init__(
@@ -2656,10 +2656,10 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         assert self._arena is not None, "compile() must be called before bind_weights()"
         # The same map bound again over slots that still hold what its last bind placed (a decode step binds the same
         # map every token): nothing to place. A slot any other writer changed binds the whole map again.
-        placed = self._weights_placed
-        if placed is not None and placed[0] is weights:
+        placed, held = self._weights_placed, (tuple(weights), tuple(map(id, weights.values())))
+        if placed is not None and placed[0] is weights and placed[1] == held:
             mem = self._arena.memory
-            if all(mem[s] is t for s, t in placed[1]):
+            if all(mem[s] is t for s, t in placed[2]):
                 return
         # A fresh weight bind invalidates every cached seq-dependent-constant
         # original: they are references into the PREVIOUS bind's tensors.
@@ -2730,7 +2730,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         self._execute_const_fold(weights)
         # what this bind placed, the seq-dependent constants aside (each run narrows them from their originals)
         narrowed = {c[0] for c in self._seq_dependent_constants}
-        self._weights_placed = (weights, tuple(
+        self._weights_placed = (weights, held, tuple(
             (slot, self._arena[slot]) for slot in (self._tensor_id_to_slot.get(tid) for tid in weights)
             if slot is not None and slot not in narrowed))
 

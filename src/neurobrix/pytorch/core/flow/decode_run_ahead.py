@@ -31,8 +31,9 @@ class TokenReadback:
     @classmethod
     def on(cls, device: torch.device) -> Tuple[Optional["TokenReadback"], str]:
         """The readback for `device`, or None and why it cannot read a token without holding the host."""
-        if device.type == "cpu":
-            return None, "the cpu device finishes each step before the host goes on: there is nothing to overlap"
+        if device.type != "cuda":           # torch's cuda device type: its streams and events (CUDA and ROCm builds)
+            return None, (f"the run-ahead queues on the cuda stream and event model, which {device.type} devices are "
+                          f"not driven by: each token is read before the next step")
         try:
             host = torch.empty((1,), dtype=torch.long, pin_memory=True)
             event = torch.Event(device=device)
