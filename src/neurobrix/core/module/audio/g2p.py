@@ -82,11 +82,13 @@ _LTS_SINGLE = {
 
 # token split: a run of letters/apostrophes/hyphens is a "word"; everything else
 # (punctuation, whitespace) is captured so we can reproduce espeak's join. The
-# apostrophe set covers ASCII ' and the unicode right single quote U+2019.
+# apostrophe set covers ASCII ' and the unicode right single quote U+2019. A letter
+# is any Unicode letter (`[^\W\d_]`), so a word written with accents ("été") is one
+# word looked up whole, never split into fragments around its accented letters; on
+# ASCII text the split is the one the a-z classes gave.
 _APOS = "'’"
-_WORD_RE = re.compile(r"[a-z%s][a-z%s\-]*" % (_APOS, _APOS), re.IGNORECASE)
-_TOKEN_RE = re.compile(r"([a-z%s][a-z%s\-]*)|(\s+)|([^\sa-z%s])"
-                       % (_APOS, _APOS, _APOS), re.IGNORECASE)
+_LETTER = r"[^\W\d_]"
+_TOKEN_RE = re.compile(r"((?:%s|[%s])(?:%s|[%s\-])*)|(\s+)|(\S)" % (_LETTER, _APOS, _LETTER, _APOS))
 
 
 def _normalize_word(w: str) -> str:
@@ -123,6 +125,10 @@ class G2P:
                 if "\t" not in line:
                     continue
                 w, ipa = line.split("\t", 1)
+                if w and not ipa.strip():
+                    raise ValueError(f"ZERO FALLBACK: the pronunciation lexicon {p} gives the word {w!r} no "
+                                     f"pronunciation: it would be read as silence (the container is malformed, "
+                                     f"rebuild it)")
                 if w:
                     lex[w] = ipa
         return cls(lex)
@@ -216,6 +222,12 @@ class G2P:
         infl = self._inflect(key)
         if infl is not None:
             return infl
+        unread = sorted({ch for ch in key if ch not in _LTS_SINGLE and ch not in "'-"})
+        if unread:
+            raise ValueError(f"ZERO FALLBACK: the word {word!r} is not in the pronunciation lexicon and the "
+                             f"letter-to-sound rules cannot read its letters {' '.join(repr(c) for c in unread)}: "
+                             f"no sound is invented for them (write the word with letters the rules read, or use a "
+                             f"voice whose lexicon holds it)")
         return self._lts(key)
 
     def convert(self, text: str) -> str:
@@ -262,11 +274,17 @@ class G2P:
 _RUNNER_CACHE: Dict[str, G2P] = {}
 
 
-def load_runner(nbx_path_str: str) -> G2P:
-    """Load (and cache) the G2P runner for a given .nbx path. Raises a clean,
-    actionable error if the lexicon module is missing from the container."""
-    key = str(nbx_path_str)
+def load_runner(nbx_path_str: str, lexicon: Optional[Path] = None) -> G2P:
+    """Load (and cache) the G2P runner for a given .nbx path: the lexicon at `lexicon` (the one the voice index names
+    for the voice's language), else the container's one embedded lexicon. Raises a clean, actionable error if the
+    lexicon module is missing from the container."""
+    key = str(lexicon) if lexicon is not None else str(nbx_path_str)
     runner = _RUNNER_CACHE.get(key)
+    if runner is None and lexicon is not None:
+        if not Path(lexicon).is_file():
+            raise RuntimeError(f"ZERO FALLBACK: the voice index names the lexicon {lexicon}, which the container "
+                               f"does not hold: the container is malformed (rebuild it)")
+        runner = _RUNNER_CACHE[key] = G2P.from_path(lexicon)
     if runner is None:
         runner = G2P.from_nbx(nbx_path_str)
         if runner is None:
@@ -333,12 +351,12 @@ def refusal_for_language(voice: Optional[str], phoneme_lang: str) -> Optional[st
 
 
 def g2p_phonemes(prompt: str, nbx_path_str: str,
-                 lang: str = "en-us", kokoro_lang: str = "a") -> str:
-    """Embedded-lexicon mirror of the old _g2p_phonemes(): text -> IPA string.
-    `lang`/`kokoro_lang` are accepted for signature compatibility; the embedded
-    lexicon is American-English (Kokoro phoneme_lang 'a')."""
+                 lang: str = "en-us", kokoro_lang: str = "a", lexicon: Optional[Path] = None) -> str:
+    """Embedded-lexicon mirror of the old _g2p_phonemes(): text -> IPA string, read by the lexicon at `lexicon`
+    (the voice index's, for the voice's language), else the container's one embedded lexicon.
+    `lang`/`kokoro_lang` are accepted for signature compatibility."""
     from neurobrix.core.module.audio.text_normalize import unspeakable, verbalize
-    runner = load_runner(nbx_path_str)
+    runner = load_runner(nbx_path_str, lexicon)
     said = verbalize(prompt, runner.lexicon)
     left = unspeakable(said)
     if left:
@@ -348,6 +366,22 @@ def g2p_phonemes(prompt: str, nbx_path_str: str,
 
 
 _ESPEAK_LANG = {"a": "en-us", "b": "en-gb"}
+
+#: the espeak language families the text front end reads: `text_normalize` writes numbers, symbols and units out in
+#: English words, and the letter-to-sound and inflection fallbacks above follow English spelling. A lexicon of another
+#: language does not teach them that language, so a voice of one is refused until rules for it exist.
+_FRONT_END_LANGUAGES = ("en",)
+
+
+def refusal_for_front_end(voice: str, espeak: str) -> Optional[str]:
+    """The sentence to refuse with when the text front end cannot read the language `voice` speaks (its espeak code),
+    or None when it can (American and British English share the English normaliser and fallbacks)."""
+    if (espeak or "").split("-")[0].lower() in _FRONT_END_LANGUAGES:
+        return None
+    return (f"ZERO FALLBACK: voice '{voice}' speaks {espeak}, and this engine's text front end writes numbers and "
+            f"symbols out in English words and reads unknown words by English spelling rules: its lexicon alone would "
+            f"read {espeak} text with English rules (speech that says other words). Ask for an English voice; "
+            f"{espeak} needs language rules this version does not have.")
 
 
 def request_voice(resolved: Dict, defaults: Dict) -> Optional[str]:
@@ -369,12 +403,27 @@ def phoneme_ids(prompt: str, nbx_path_str: str, phoneme_vocab: Dict,
     it, and so does the derived census (tools/derived_census.py), which binds the text
     components' sequence symbol from `len(ids)` without running anything: one function, so
     the census's length is the run's length. Refuses a voice whose language the embedded
-    lexicon does not speak (`refusal_for_language`). Ids are framed by the pad id 0 on each
+    lexicon does not speak (`refusal_for_language`). A container with a voice index reads the text
+    with the lexicon the index names for the voice's language, the index's default voice when the
+    request names none (`voice_index.VoiceIndex.lexicon_of`, which refuses a language it holds no
+    lexicon for). Ids are framed by the pad id 0 on each
     side; a character outside the vocabulary is not a phoneme the model knows and is dropped,
     as the vendor's own mapping does."""
-    refusal = refusal_for_language(voice, phoneme_lang)
-    if refusal:
-        raise RuntimeError(refusal)
+    from neurobrix.core.module.audio.voice_index import index_of
+    index, lexicon = index_of(nbx_path_str), None
+    if index is not None:
+        voice = voice or index.default
+        if voice is None:
+            raise RuntimeError(f"ZERO FALLBACK: this model ships {len(index.names)} voices and declares none as its "
+                               f"default. Choose one with --speaker: {', '.join(index.names)}.")
+        lexicon = index.lexicon_of(voice)
+        refusal = refusal_for_front_end(voice, index.entry(voice).espeak)
+        if refusal:
+            raise RuntimeError(refusal)
+    else:
+        refusal = refusal_for_language(voice, phoneme_lang)
+        if refusal:
+            raise RuntimeError(refusal)
     phonemes = g2p_phonemes(prompt, nbx_path_str,
-                            _ESPEAK_LANG.get(phoneme_lang, "en-us"), phoneme_lang)
+                            _ESPEAK_LANG.get(phoneme_lang, "en-us"), phoneme_lang, lexicon)
     return phonemes, [0] + [phoneme_vocab[ch] for ch in phonemes if ch in phoneme_vocab] + [0]

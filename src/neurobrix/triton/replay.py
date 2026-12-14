@@ -297,7 +297,7 @@ def retire_sequence_plans(seq) -> int:
 # binder straight to the driver (R33, third peel 2026-09-05). A step recorded through
 # that seam alone holds the copies and NO kernel; the frozen plan then computes
 # nothing and the verify gate rejects it - which is exactly what it did, costing the
-# decode its CUDA-graph path without ever being wrong (measured 2026-09-08 on
+# decode its stream-capture replay path without ever being wrong (measured 2026-09-08 on
 # TinyLlama at a locked clock: 71.9 ms/token against 7.1 under Triton's launcher).
 #
 # So the launch is recorded in exactly the shape `_KERNEL` already carries, behind a

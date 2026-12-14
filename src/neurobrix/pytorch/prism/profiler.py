@@ -966,7 +966,7 @@ class ActivationProfiler:
 
     def tensor_shape(self, tid: str, symbol_map: Dict[str, int]) -> List[int]:
         """`tid`'s shape bound by `symbol_map` (the walk's own resolution), for a reader that walks the graph its own
-        way (pytorch/prism/command_graph_reserve.py); a trusted dimension expression that does not evaluate at this
+        way (pytorch/prism/sequence_graph_reserve.py); a trusted dimension expression that does not evaluate at this
         request is refused by name (`_resolve_shape(strict=True)`), never read at its build value."""
         try:
             return [int(d) for d in self._resolve_shape(self.tensors.get(tid, {}), symbol_map, strict=True)]

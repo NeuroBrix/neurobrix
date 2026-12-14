@@ -24,7 +24,7 @@ from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
 from neurobrix.core.memory.observed_demand import arena_activation_mb, declared_activation, priced_at_observed, tiled_peak_at_observed
 from neurobrix.pytorch.prism.host_footprint import engine_of, streamed_loads
-from neurobrix.pytorch.prism.command_graph_reserve import CapturedStepPrice, decode_reserve, held_mb, plan_fields
+from neurobrix.pytorch.prism.sequence_graph_reserve import CapturedStepPrice, decode_reserve, held_mb, plan_fields
 from neurobrix.pytorch.mapped_pages import can_drop_pages
 from neurobrix.pytorch.prism.zero3_window import held_blocks, zero3_admission_mb, zero3_window_mb
 from neurobrix.pytorch.prism.expert_topology import (
@@ -306,18 +306,18 @@ class ComponentMemory:
     # Set where `activation_bytes` was raised to a demand observed at a device out-of-memory (`observed_demand`): the
     # estimate it replaced. The observed figure is already in the allocator's units; the arena factor applies to this.
     activation_estimate_bytes: Optional[int] = None
-    # What the captured decode step's command graphs hold where the component is the stateful decoder and its device
-    # captures them (`command_graph_reserve.py`): resident as long as the component is loaded, beside its weights; 0
-    # elsewhere. `command_graph_note`: what the figure holds and what it leaves unpriced, as the plan states it;
-    # `command_graph_unmeasured_on`: the card models whose driver share it lacks, where no fit holding it is a bound
-    # (`command_graph_reserve.unbounded_fit`).
-    command_graph_bytes: int = 0
-    command_graph_note: str = ""
-    command_graph_unmeasured_on: Tuple[str, ...] = ()
+    # What the captured decode step's sequence graphs hold where the component is the stateful decoder and its device
+    # captures them (`sequence_graph_reserve.py`): resident as long as the component is loaded, beside its weights; 0
+    # elsewhere. `sequence_graph_note`: what the figure holds and what it leaves unpriced, as the plan states it;
+    # `sequence_graph_unmeasured_on`: the card models whose driver share it lacks, where no fit holding it is a bound
+    # (`sequence_graph_reserve.unbounded_fit`).
+    sequence_graph_bytes: int = 0
+    sequence_graph_note: str = ""
+    sequence_graph_unmeasured_on: Tuple[str, ...] = ()
 
     @property
     def total_bytes(self) -> int:
-        return self.weight_bytes + self.activation_bytes + self.overhead_bytes + self.command_graph_bytes
+        return self.weight_bytes + self.activation_bytes + self.overhead_bytes + self.sequence_graph_bytes
 
     @property
     def total_mb(self) -> float:
@@ -670,8 +670,8 @@ class ExecutionPlan:
                     "arena_bytes": mem.arena_bytes,
                     "dense_arena_bytes": mem.dense_arena_bytes,
                     "held_peak_bytes": mem.held_peak_bytes,
-                    "pool_ratio": mem.pool_ratio, "command_graph_unmeasured_on": list(mem.command_graph_unmeasured_on),
-                    "command_graph_bytes": mem.command_graph_bytes, "command_graph_note": mem.command_graph_note,
+                    "pool_ratio": mem.pool_ratio, "sequence_graph_unmeasured_on": list(mem.sequence_graph_unmeasured_on),
+                    "sequence_graph_bytes": mem.sequence_graph_bytes, "sequence_graph_note": mem.sequence_graph_note,
                 }
                 for name, mem in self.component_memory.items()
             },
@@ -729,8 +729,8 @@ class ExecutionPlan:
                 arena_bytes=mem.get("arena_bytes"),
                 dense_arena_bytes=mem.get("dense_arena_bytes"),
                 held_peak_bytes=mem.get("held_peak_bytes"),
-                pool_ratio=mem.get("pool_ratio"), command_graph_unmeasured_on=tuple(mem.get("command_graph_unmeasured_on") or ()),
-                command_graph_bytes=int(mem.get("command_graph_bytes") or 0), command_graph_note=mem.get("command_graph_note") or "",
+                pool_ratio=mem.get("pool_ratio"), sequence_graph_unmeasured_on=tuple(mem.get("sequence_graph_unmeasured_on") or ()),
+                sequence_graph_bytes=int(mem.get("sequence_graph_bytes") or 0), sequence_graph_note=mem.get("sequence_graph_note") or "",
             )
             for name, mem in data.get("memory_breakdown", {}).items()
         }
@@ -2098,7 +2098,7 @@ class PrismSolver:
         """What `comp_name` costs held whole on `dev`: its weights at the device's cost for the
         component's dtype, plus its activations as the arena holds them (`_live_activation_mb`).
         The figure `_usable_mb` is compared to. With them, what its captured decode steps hold there (`held_mb`): no bound
-        where a card model's driver share is unmeasured, as the plan states (`command_graph_reserve.unbounded_fit`)."""
+        where a card model's driver share is unmeasured, as the plan states (`sequence_graph_reserve.unbounded_fit`)."""
         return (mem.weight_mb * dev.get_cost_multiplier(self._get_component_dtype(container, comp_name))
                 + self._live_activation_mb(mem, dev) + held_mb(mem, dev.device_string, getattr(self, "_mode", "compiled")))
 
@@ -2928,7 +2928,7 @@ class PrismSolver:
                     persistent, transient = self._classify_lifecycle(container)
                     # Persistent: all weights resident, each with its captured decode steps, + peak activation
                     persistent_weights = sum(
-                        m.weight_bytes + m.command_graph_bytes for name, m in _mem.items()
+                        m.weight_bytes + m.sequence_graph_bytes for name, m in _mem.items()
                         if name in persistent
                     )
                     persistent_max_act = max(
@@ -2948,7 +2948,7 @@ class PrismSolver:
                     serve_mode = getattr(self, '_serve_mode', False)
                     if serve_mode:
                         # Hot: all weights resident, each with its captured decode steps, + peak activations
-                        total_weights = sum(m.weight_bytes + m.command_graph_bytes for m in _mem.values())
+                        total_weights = sum(m.weight_bytes + m.sequence_graph_bytes for m in _mem.values())
                         max_act = max((m.activation_bytes for m in _mem.values()), default=0)
                         total_allocated = total_weights + max_act
                     else:
@@ -4277,7 +4277,7 @@ class PrismSolver:
                         attention_scratch=self._attention_scratch(profile, comp_dtype_str), conv3d_workspace=self._conv3d_workspace(profile, comp_dtype_str), op_workspace=self._op_workspace(profile), pool=_pool_rules, cached_keys=self._cached_keys(container, comp.name, input_config),
                     )
                     self.__dict__.setdefault("_output_elements", {})[comp.name] = int(ap.output_elements)
-                    # what the captured decode step holds (command_graph_reserve.py): its pools replayed at one token
+                    # what the captured decode step holds (sequence_graph_reserve.py): its pools replayed at one token
                     graph_price = decode_reserve(profiler, input_config, needs_kv_cache and comp.name == lm_component_name, profile,
                                                  getattr(self, "_mode", "compiled"), widths, _executed is not comp and set(_executed.graph["ops"]))
                     # The request's symbols, compute width AND each activation's runtime width, for
@@ -4495,8 +4495,8 @@ class PrismSolver:
                 dense_arena_bytes=dense_arena_bytes,
                 held_peak_bytes=held_peak_bytes,
                 pool_ratio=pool_ratio,
-                kv_bytes=int(kv_estimate), command_graph_unmeasured_on=graph_price.unmeasured_on,
-                command_graph_bytes=graph_price.total_bytes, command_graph_note=graph_price.note,
+                kv_bytes=int(kv_estimate), sequence_graph_unmeasured_on=graph_price.unmeasured_on,
+                sequence_graph_bytes=graph_price.total_bytes, sequence_graph_note=graph_price.note,
             )
 
         return result
@@ -5623,7 +5623,7 @@ class PrismSolver:
         Peak = sum(all persistent weights + max persistent activation) + max(one transient at a time).
         Works for ALL families - _classify_lifecycle handles per-family classification. A component's captured decode
         steps (`held_mb`) are held with its weights: their pools live as long as its executor (no bound where a card
-        model's driver share is unmeasured, as the plan states: `command_graph_reserve.unbounded_fit`).
+        model's driver share is unmeasured, as the plan states: `sequence_graph_reserve.unbounded_fit`).
         """
         if not devices:
             return None

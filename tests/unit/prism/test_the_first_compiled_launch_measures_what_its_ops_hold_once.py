@@ -1,6 +1,6 @@
 """What the compiled engine's ops hold beyond the tensors a plan prices, MEASURED ONCE at the first --compiled launch on
 a device whose vendor file does not state it (design 1815 §5, RL15: once, announced, kept): the op workspace and the
-conv3d workspace on CUDA, ROCm and XPU, the command graphs' driver memory on CUDA and ROCm, the MPS private reserve on
+conv3d workspace on CUDA, ROCm and XPU, the sequence graphs' driver memory on CUDA and ROCm, the MPS private reserve on
 Apple (`pytorch/prism/facts_probe.
 measure_compiled_memory`, its keys and platforms in `pytorch/prism/hardware_facts.MEASURED_ONCE`).
 
@@ -40,10 +40,10 @@ ANSWERS = {"op_workspace": {"values": {"compiled_op_workspace": {"aten::linalg_v
            "conv3d_workspace": {"values": {"compiled_conv3d_workspace_input_fraction": 0.25,
                                            "compiled_conv3d_workspace_floor_bytes": 1048576}},
            "private_reserve": {"values": {"compiled_private_reserve_mb": 301}},
-           "command_graph_driver": {"values": {"compiled_command_graph_driver_mb": 22,
-                                               "compiled_command_graph_driver_kb_per_node": 64}}}
+           "sequence_graph_driver": {"values": {"compiled_sequence_graph_driver_mb": 22,
+                                               "compiled_sequence_graph_driver_kb_per_node": 64}}}
 #: the probes a CUDA or ROCm card whose vendor file states none of them owes
-CUDA_PROBES = ("op_workspace", "conv3d_workspace", "command_graph_driver")
+CUDA_PROBES = ("op_workspace", "conv3d_workspace", "sequence_graph_driver")
 CHILD = []
 
 
@@ -98,7 +98,7 @@ def test_an_amd_card_without_the_keys_measures_them_at_its_first_compiled_launch
     assert memory == {"compiled_op_workspace": {"aten::linalg_vector_norm": 0.5},
                       "compiled_conv3d_workspace_input_fraction": 0.25,
                       "compiled_conv3d_workspace_floor_bytes": 1048576,
-                      "compiled_command_graph_driver_mb": 22, "compiled_command_graph_driver_kb_per_node": 64}
+                      "compiled_sequence_graph_driver_mb": 22, "compiled_sequence_graph_driver_kb_per_node": 64}
     assert set(profile["devices"][0]["measured"]["memory_source"]) == set(memory)
     assert sorted(added["compiled_memory"]) == sorted(f"memory.{k}" for k in memory)
     said = caplog.text
@@ -109,8 +109,8 @@ def test_an_amd_card_without_the_keys_measures_them_at_its_first_compiled_launch
     resolved = get_vendor_config("amd", "cdna3")["memory"]
     assert op_workspace_fractions(resolved) == {"aten::linalg_vector_norm": 0.5}
     assert resolved["compiled_conv3d_workspace_floor_bytes"] == 1048576
-    assert resolved["compiled_command_graph_driver_mb"] == 22
-    assert resolved["compiled_command_graph_driver_kb_per_node"] == 64
+    assert resolved["compiled_sequence_graph_driver_mb"] == 22
+    assert resolved["compiled_sequence_graph_driver_kb_per_node"] == 64
 
 
 def test_a_second_launch_does_not_measure_again(hw, monkeypatch):
@@ -142,8 +142,8 @@ def test_a_triton_launch_and_a_stated_family_measure_nothing(hw, monkeypatch):
     _launch(hw, "default-mi300x", MI300X, engine="triton")                  # the Triton branch has no torch
     assert CHILD == []
     _, profile = _launch(hw, "default-v100", V100)     # Volta states the workspaces (and the policy), not the driver's
-    assert CHILD == [("cuda", 0, ("command_graph_driver",))]
-    assert profile["devices"][0]["measured"]["memory"] == ANSWERS["command_graph_driver"]["values"]
+    assert CHILD == [("cuda", 0, ("sequence_graph_driver",))]
+    assert profile["devices"][0]["measured"]["memory"] == ANSWERS["sequence_graph_driver"]["values"]
 
 
 def test_an_apple_chip_without_its_private_reserve_measures_it_on_mps(hw, monkeypatch, caplog):
@@ -175,12 +175,12 @@ def test_a_measured_value_resolves_after_the_stated_and_before_the_policy():
 
 def test_the_keys_owed_follow_the_file_and_what_is_kept():
     assert P._owed(MI300X, {}) == list(CUDA_PROBES)
-    assert P._owed(MI300X, {"memory": ANSWERS["op_workspace"]["values"]}) == ["conv3d_workspace", "command_graph_driver"]
-    assert P._owed(V100, {}) == ["command_graph_driver"]
-    assert P._owed(V100, {"memory": ANSWERS["command_graph_driver"]["values"]}) == []
+    assert P._owed(MI300X, {"memory": ANSWERS["op_workspace"]["values"]}) == ["conv3d_workspace", "sequence_graph_driver"]
+    assert P._owed(V100, {}) == ["sequence_graph_driver"]
+    assert P._owed(V100, {"memory": ANSWERS["sequence_graph_driver"]["values"]}) == []
     # a profile measured before the driver's memory was a base and a cost per node holds the base alone: it owes the
     # probe again, which measures both
-    assert P._owed(V100, {"memory": {"compiled_command_graph_driver_mb": 22}}) == ["command_graph_driver"]
+    assert P._owed(V100, {"memory": {"compiled_sequence_graph_driver_mb": 22}}) == ["sequence_graph_driver"]
     assert P._owed(M1, {}) == ["private_reserve"]
     assert P._owed(dict(M1, model="Apple M4 Pro", architecture="apple_m4_pro"), {}) == []   # stated
 
@@ -317,7 +317,7 @@ def test_the_mps_private_reserve_is_the_drivers_bytes_beyond_torchs_at_the_peak(
 
 
 class _Graphs:
-    """A stand-in for `torch.cuda`'s command-graph calls over host tensors: the device's used memory and torch's
+    """A stand-in for `torch.cuda`'s sequence-graph calls over host tensors: the device's used memory and torch's
     reserved bytes, each (used, reserved), read before the captures and after each of them (`readings`); the stand-in
     records the captures and replays it is asked for."""
 
@@ -370,15 +370,15 @@ def test_the_driver_fit_is_a_base_and_a_cost_per_node_from_two_captures():
     is 26 MiB less 64 nodes' 4 MiB = 22 MiB. Rounded up: 1 MiB more on the large chain is 64.5 KiB a node, kept as 65,
     and the base 21.98 MiB is 22. Red: the cost read from the total rise (77), the base left with the small chain's
     nodes (26), a rounding down (64 KiB on 1 MiB more)."""
-    assert hf.command_graph_driver_fit((64, 2048), (26 << 20, 154 << 20)) == {
-        "compiled_command_graph_driver_mb": 22, "compiled_command_graph_driver_kb_per_node": 64}
-    assert hf.command_graph_driver_fit((64, 2048), (26 << 20, 155 << 20)) == {
-        "compiled_command_graph_driver_mb": 22, "compiled_command_graph_driver_kb_per_node": 65}
-    assert hf.command_graph_driver_fit((64, 2048), (30 << 20, 30 << 20)) == {          # the driver held no more
-        "compiled_command_graph_driver_mb": 30, "compiled_command_graph_driver_kb_per_node": 0}
+    assert hf.sequence_graph_driver_fit((64, 2048), (26 << 20, 154 << 20)) == {
+        "compiled_sequence_graph_driver_mb": 22, "compiled_sequence_graph_driver_kb_per_node": 64}
+    assert hf.sequence_graph_driver_fit((64, 2048), (26 << 20, 155 << 20)) == {
+        "compiled_sequence_graph_driver_mb": 22, "compiled_sequence_graph_driver_kb_per_node": 65}
+    assert hf.sequence_graph_driver_fit((64, 2048), (30 << 20, 30 << 20)) == {          # the driver held no more
+        "compiled_sequence_graph_driver_mb": 30, "compiled_sequence_graph_driver_kb_per_node": 0}
 
 
-def test_the_command_graph_driver_memory_is_the_device_rise_less_torchs_reserved_rise(monkeypatch):
+def test_the_sequence_graph_driver_memory_is_the_device_rise_less_torchs_reserved_rise(monkeypatch):
     """Before: 1000 MiB used, 200 reserved. After the 64-node chain: used +28 MiB, reserved +2: the driver rose 26 MiB.
     After the 2048-node chain kept beside it: used +160, reserved +6: the driver rose 154 MiB. Fitted: 22 MiB and
     64 KiB a node. Each chain warmed up, then recorded into ONE pool and replayed (`DeviceGraphBackend`), its nodes
@@ -394,8 +394,8 @@ def test_the_command_graph_driver_memory_is_the_device_rise_less_torchs_reserved
         return real_add(self, other)
     monkeypatch.setattr(torch.Tensor, "__add__", counted)
     api = _Graphs((1000 << 20, 200 << 20), (1028 << 20, 202 << 20), (1160 << 20, 206 << 20))
-    assert hf.command_graph_driver_measured(api, torch.device("cpu")) == {
-        "compiled_command_graph_driver_mb": 22, "compiled_command_graph_driver_kb_per_node": 64}
+    assert hf.sequence_graph_driver_measured(api, torch.device("cpu")) == {
+        "compiled_sequence_graph_driver_mb": 22, "compiled_sequence_graph_driver_kb_per_node": 64}
     assert api.calls == [("capture", "pool"), ("replay",), ("capture", "pool"), ("replay",)]
     assert len(adds) == 1 + 2 * 64 + 2 * 2048          # the eager step, then each chain warmed up and captured
 
