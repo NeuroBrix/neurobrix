@@ -40,7 +40,8 @@ ANSWERS = {"op_workspace": {"values": {"compiled_op_workspace": {"aten::linalg_v
            "conv3d_workspace": {"values": {"compiled_conv3d_workspace_input_fraction": 0.25,
                                            "compiled_conv3d_workspace_floor_bytes": 1048576}},
            "private_reserve": {"values": {"compiled_private_reserve_mb": 301}},
-           "command_graph_driver": {"values": {"compiled_command_graph_driver_mb": 122}}}
+           "command_graph_driver": {"values": {"compiled_command_graph_driver_mb": 22,
+                                               "compiled_command_graph_driver_kb_per_node": 64}}}
 #: the probes a CUDA or ROCm card whose vendor file states none of them owes
 CUDA_PROBES = ("op_workspace", "conv3d_workspace", "command_graph_driver")
 CHILD = []
@@ -97,7 +98,7 @@ def test_an_amd_card_without_the_keys_measures_them_at_its_first_compiled_launch
     assert memory == {"compiled_op_workspace": {"aten::linalg_vector_norm": 0.5},
                       "compiled_conv3d_workspace_input_fraction": 0.25,
                       "compiled_conv3d_workspace_floor_bytes": 1048576,
-                      "compiled_command_graph_driver_mb": 122}
+                      "compiled_command_graph_driver_mb": 22, "compiled_command_graph_driver_kb_per_node": 64}
     assert set(profile["devices"][0]["measured"]["memory_source"]) == set(memory)
     assert sorted(added["compiled_memory"]) == sorted(f"memory.{k}" for k in memory)
     said = caplog.text
@@ -108,7 +109,8 @@ def test_an_amd_card_without_the_keys_measures_them_at_its_first_compiled_launch
     resolved = get_vendor_config("amd", "cdna3")["memory"]
     assert op_workspace_fractions(resolved) == {"aten::linalg_vector_norm": 0.5}
     assert resolved["compiled_conv3d_workspace_floor_bytes"] == 1048576
-    assert resolved["compiled_command_graph_driver_mb"] == 122
+    assert resolved["compiled_command_graph_driver_mb"] == 22
+    assert resolved["compiled_command_graph_driver_kb_per_node"] == 64
 
 
 def test_a_second_launch_does_not_measure_again(hw, monkeypatch):
@@ -141,7 +143,7 @@ def test_a_triton_launch_and_a_stated_family_measure_nothing(hw, monkeypatch):
     assert CHILD == []
     _, profile = _launch(hw, "default-v100", V100)     # Volta states the workspaces (and the policy), not the driver's
     assert CHILD == [("cuda", 0, ("command_graph_driver",))]
-    assert profile["devices"][0]["measured"]["memory"] == {"compiled_command_graph_driver_mb": 122}
+    assert profile["devices"][0]["measured"]["memory"] == ANSWERS["command_graph_driver"]["values"]
 
 
 def test_an_apple_chip_without_its_private_reserve_measures_it_on_mps(hw, monkeypatch, caplog):
@@ -176,6 +178,9 @@ def test_the_keys_owed_follow_the_file_and_what_is_kept():
     assert P._owed(MI300X, {"memory": ANSWERS["op_workspace"]["values"]}) == ["conv3d_workspace", "command_graph_driver"]
     assert P._owed(V100, {}) == ["command_graph_driver"]
     assert P._owed(V100, {"memory": ANSWERS["command_graph_driver"]["values"]}) == []
+    # a profile measured before the driver's memory was a base and a cost per node holds the base alone: it owes the
+    # probe again, which measures both
+    assert P._owed(V100, {"memory": {"compiled_command_graph_driver_mb": 22}}) == ["command_graph_driver"]
     assert P._owed(M1, {}) == ["private_reserve"]
     assert P._owed(dict(M1, model="Apple M4 Pro", architecture="apple_m4_pro"), {}) == []   # stated
 
@@ -313,11 +318,11 @@ def test_the_mps_private_reserve_is_the_drivers_bytes_beyond_torchs_at_the_peak(
 
 class _Graphs:
     """A stand-in for `torch.cuda`'s command-graph calls over host tensors: the device's used memory and torch's
-    reserved bytes read before the captures (`before`) and after them (`after`), each (used, reserved); the stand-in
-    records the warm-ups and captures it is asked for."""
+    reserved bytes, each (used, reserved), read before the captures and after each of them (`readings`); the stand-in
+    records the captures and replays it is asked for."""
 
-    def __init__(self, before, after):
-        self.readings, self.calls = iter([before, after]), []
+    def __init__(self, *readings):
+        self.readings, self.calls = iter(readings), []
         self.reserved = None
         outer = self
 
@@ -360,16 +365,39 @@ class _Graphs:
         return self.reserved
 
 
-def test_the_command_graph_driver_memory_is_the_device_rise_less_torchs_reserved_rise():
-    """The device's used memory rose by 130 MiB + 1 byte over the captures, torch's reserved bytes by 8 MiB: the driver
-    holds the rest, 122 MiB and a byte, rounded up. Two segments, each warmed up then recorded into ONE pool and
-    replayed (`DeviceGraphBackend`). Red: the reserved rise not taken off (131), a pool per capture, no replay."""
+def test_the_driver_fit_is_a_base_and_a_cost_per_node_from_two_captures():
+    """64 nodes raised the driver by 26 MiB, 64 + 2048 nodes by 154 MiB: a node costs 128 MiB / 2048 = 64 KiB, the base
+    is 26 MiB less 64 nodes' 4 MiB = 22 MiB. Rounded up: 1 MiB more on the large chain is 64.5 KiB a node, kept as 65,
+    and the base 21.98 MiB is 22. Red: the cost read from the total rise (77), the base left with the small chain's
+    nodes (26), a rounding down (64 KiB on 1 MiB more)."""
+    assert hf.command_graph_driver_fit((64, 2048), (26 << 20, 154 << 20)) == {
+        "compiled_command_graph_driver_mb": 22, "compiled_command_graph_driver_kb_per_node": 64}
+    assert hf.command_graph_driver_fit((64, 2048), (26 << 20, 155 << 20)) == {
+        "compiled_command_graph_driver_mb": 22, "compiled_command_graph_driver_kb_per_node": 65}
+    assert hf.command_graph_driver_fit((64, 2048), (30 << 20, 30 << 20)) == {          # the driver held no more
+        "compiled_command_graph_driver_mb": 30, "compiled_command_graph_driver_kb_per_node": 0}
+
+
+def test_the_command_graph_driver_memory_is_the_device_rise_less_torchs_reserved_rise(monkeypatch):
+    """Before: 1000 MiB used, 200 reserved. After the 64-node chain: used +28 MiB, reserved +2: the driver rose 26 MiB.
+    After the 2048-node chain kept beside it: used +160, reserved +6: the driver rose 154 MiB. Fitted: 22 MiB and
+    64 KiB a node. Each chain warmed up, then recorded into ONE pool and replayed (`DeviceGraphBackend`), its nodes
+    one elementwise op each. Red: the reserved rise not taken off (a 23 MiB base and 65 KiB), a pool per capture, no
+    replay, a chain of other lengths."""
     import torch
-    api = _Graphs(before=(1000 << 20, 200 << 20), after=((1130 << 20) + 1, 208 << 20))
-    assert hf.command_graph_driver_measured(api, torch.device("cpu")) == 123
+    monkeypatch.setitem(hf.COMPILED_MEMORY_PROBE, "graph_numel", 8)
+    adds = []
+    real_add = torch.Tensor.__add__
+
+    def counted(self, other):
+        adds.append(1)
+        return real_add(self, other)
+    monkeypatch.setattr(torch.Tensor, "__add__", counted)
+    api = _Graphs((1000 << 20, 200 << 20), (1028 << 20, 202 << 20), (1160 << 20, 206 << 20))
+    assert hf.command_graph_driver_measured(api, torch.device("cpu")) == {
+        "compiled_command_graph_driver_mb": 22, "compiled_command_graph_driver_kb_per_node": 64}
     assert api.calls == [("capture", "pool"), ("replay",), ("capture", "pool"), ("replay",)]
-    api = _Graphs(before=(1000 << 20, 200 << 20), after=(1000 << 20, 240 << 20))     # torch's own bytes only
-    assert hf.command_graph_driver_measured(api, torch.device("cpu")) == 0
+    assert len(adds) == 1 + 2 * 64 + 2 * 2048          # the eager step, then each chain warmed up and captured
 
 
 def test_the_probing_child_loads_neither_the_engine_nor_the_library(monkeypatch):

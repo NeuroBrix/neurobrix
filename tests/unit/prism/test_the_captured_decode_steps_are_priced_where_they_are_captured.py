@@ -10,9 +10,10 @@ driver's.
 
 What the price is: torch's caching allocator (pytorch/prism/caching_pool_replay.py) replayed on the captured step's
 allocations at one decode token, once for the graphs' private pool and once for the warm-up stream's blocks
-(`command_graph_reserve.step_events`), plus the driver's graph memory where the device measured it
-(`memory.compiled_command_graph_driver_mb`, `hardware_facts.command_graph_driver_measured`), said unpriced where it did
-not. Where it counts: in `total_bytes`, in the whole-component figure (`_whole_component_mb`) and in the lifecycle rung's
+(`command_graph_reserve.step_events`), plus the driver's graph memory where the device measured it: its base and its
+cost per captured node times the step's captured ops (`memory.compiled_command_graph_driver_mb`,
+`memory.compiled_command_graph_driver_kb_per_node`, `hardware_facts.command_graph_driver_measured`), said unpriced
+where either is not measured. Where it counts: in `total_bytes`, in the whole-component figure (`_whole_component_mb`) and in the lifecycle rung's
 resident sum, on a device the engine's own gate captures on (`command_graph_refusal`).
 
 What this file does if the code is wrong:
@@ -22,7 +23,8 @@ What this file does if the code is wrong:
    or returns bytes to the device - red, on hand-made sequences with their literal bytes;
 4. the step's sequence counts a view, misses the strided operand's second copy, frees a tensor read past its segment
    in the pool or keeps it past its segment on the warm-up stream, or prices an eager op's tensors - red;
-5. the driver's measured memory is not added, or an unmeasured one is invented or left unsaid - red;
+5. the driver's measured memory is not added, not base + cost x the captured ops, counts an eager op, or an unmeasured
+   one (either key) is invented or left unsaid - red;
 6. a CPU or Apple silicon placement, the sequential engine, the diagnostic switch or a component that is not the
    stateful decoder is charged a reserve - red;
 7. on the installed TinyLlama-1.1B and granite-3.1-1b-a400m, the v100-16g price is not the card's reserved rise
@@ -212,7 +214,8 @@ def _events(graph, executed_ops=None):
 
 
 def test_the_step_sequence_is_its_ops_allocations_a_strided_copy_twice_and_no_view():
-    pool, side = _events(_step_graph())
+    pool, side, nodes = _events(_step_graph())
+    assert nodes == 3                                                  # t, mm, silu: one node each
     weight = F * H * 4
     assert pool == side == [
         ("alloc", ("copy", "aten.mm::0", 0), H * 4),                  # x to fp32
@@ -230,7 +233,8 @@ def test_the_step_sequence_is_its_ops_allocations_a_strided_copy_twice_and_no_vi
 
 
 def test_a_tensor_an_eager_op_reads_is_held_by_the_pool_and_dropped_by_the_warm_up_at_its_segment_end():
-    pool, side = _events(_step_graph(attention=True))
+    pool, side, nodes = _events(_step_graph(attention=True))
+    assert nodes == 3, "the eager attention is no node of a graph"
     assert not any(e[1] == "a" for e in pool + side), "the eager attention's output is no graph tensor"
     assert ("free", "y") not in pool, "read past its segment: the graph holds it"
     # the warm-up's y is replaced by the capture's before the next segment warms up
@@ -242,8 +246,8 @@ def test_a_tensor_an_eager_op_reads_is_held_by_the_pool_and_dropped_by_the_warm_
 
 def test_an_op_the_executed_graph_folds_runs_eagerly_and_allocates_nothing_in_the_pool():
     graph = _step_graph()
-    pool, _ = _events(graph, executed_ops={"aten.t::0", "aten.silu::0"})      # the mm folded into a fused eager op
-    assert pool == [("alloc", "o", F * 2)]
+    pool, _, nodes = _events(graph, executed_ops={"aten.t::0", "aten.silu::0"})   # the mm folded into a fused eager op
+    assert pool == [("alloc", "o", F * 2)] and nodes == 2
 
 
 def test_the_eager_rule_reads_the_engines_tables():
@@ -260,11 +264,13 @@ def test_the_eager_rule_reads_the_engines_tables():
 
 # --- 5. the price: the two pools and the driver's measured memory ---
 
-def _priced(monkeypatch, driver_mb=None, settings=None, prof=None, mode="compiled", is_decode=True):
+def _priced(monkeypatch, driver_mb=None, node_kb=None, settings=None, prof=None, mode="compiled", is_decode=True):
     from neurobrix.pytorch.prism import attention_scratch
     memory = {"compiled_allocator_settings": "expandable_segments:True"}
     if driver_mb is not None:
-        memory[cgr.DRIVER_KEY] = driver_mb
+        memory[cgr.DRIVER_BASE_KEY] = driver_mb
+    if node_kb is not None:
+        memory[cgr.DRIVER_NODE_KEY] = node_kb
     monkeypatch.setattr(attention_scratch, "vendor_memory", lambda device: dict(memory))
     if settings is not None:
         monkeypatch.setenv("PYTORCH_ALLOC_CONF", settings)
@@ -277,14 +283,39 @@ def test_an_unmeasured_driver_is_not_priced_and_the_plan_says_so(monkeypatch):
     price = _priced(monkeypatch)
     assert (price.pool_bytes, price.warm_up_bytes, price.driver_bytes) == (42 * _MB, 42 * _MB, None)
     assert price.total_bytes == 84 * _MB
-    assert "memory.compiled_command_graph_driver_mb is unmeasured on nvidia/volta" in price.note
+    assert ("memory.compiled_command_graph_driver_mb and memory.compiled_command_graph_driver_kb_per_node are "
+            "unmeasured on nvidia/volta") in price.note
     assert "pool 42 MiB and the warm-up stream's blocks 42 MiB (expandable segments)" in price.note
 
 
-def test_a_measured_driver_is_priced_beside_the_pools(monkeypatch):
-    price = _priced(monkeypatch, driver_mb=122)
-    assert price.driver_bytes == 122 * _MB and price.total_bytes == (42 + 42 + 122) * _MB
-    assert "the driver's graph memory 122 MiB, measured on nvidia/volta" in price.note
+def test_a_profile_holding_the_base_alone_is_not_priced_and_says_the_key_it_lacks(monkeypatch):
+    """A profile measured before the driver's memory had a cost per node: its base alone prices nothing (the
+    first --compiled launch measures the probe again, `hardware_facts.measurements_owed`)."""
+    price = _priced(monkeypatch, driver_mb=22)
+    assert price.driver_bytes is None and price.total_bytes == 84 * _MB
+    assert "memory.compiled_command_graph_driver_kb_per_node is unmeasured on nvidia/volta" in price.note
+    assert "memory.compiled_command_graph_driver_mb " not in price.note
+
+
+def test_a_measured_driver_is_its_base_and_its_cost_per_captured_node_beside_the_pools(monkeypatch):
+    """The step captures 3 ops (t, mm, silu): 22 MiB + 3 x 64 KiB = 22.1875 MiB. Red: the base alone (22 MiB), the
+    nodes left out of the note, a view not counted (2 nodes: 22.125 MiB)."""
+    price = _priced(monkeypatch, driver_mb=22, node_kb=64)
+    assert price.driver_bytes == 22 * _MB + 3 * 64 * _KB
+    assert price.total_bytes == (42 + 42 + 22) * _MB + 3 * 64 * _KB
+    assert "the driver's graph memory 22 MiB (22 MiB + 64 KiB x 3 captured nodes), measured on nvidia/volta" in price.note
+
+
+@pytest.mark.parametrize("base_mb, node_kb, nodes, priced", [
+    (22, 64, 1939, 22 * _MB + 1939 * 64 * _KB),      # TinyLlama-1.1B's decode step on a V100: 143.2 MiB
+    (22, 64, 2091, 22 * _MB + 2091 * 64 * _KB),      # granite-3.1-1b-a400m's: 152.7 MiB
+    (22, 0, 5000, 22 * _MB),                          # a driver whose graphs cost nothing per node
+    (0, 0.5, 3, 1536),                               # a fraction of a KiB a node, rounded up to the byte
+    (22, None, 10, None), (None, 64, 10, None),       # either key unmeasured: not priced
+])
+def test_the_driver_rule_is_base_plus_cost_per_node_times_nodes(base_mb, node_kb, nodes, priced):
+    memory = {k: v for k, v in ((cgr.DRIVER_BASE_KEY, base_mb), (cgr.DRIVER_NODE_KEY, node_kb)) if v is not None}
+    assert cgr.driver_bytes(memory, nodes) == priced
 
 
 def test_the_operators_allocator_settings_win_over_the_vendor_files(monkeypatch):
@@ -299,7 +330,7 @@ def test_no_reserve_where_no_step_is_captured(monkeypatch, case):
           "apple silicon": {"prof": profile(APPLE_M4_PRO)}, "sequential": {"mode": "sequential"}, "switch": {}}[case]
     if case == "switch":
         monkeypatch.setenv(cg.DISABLE_SWITCH, "1")
-    price = _priced(monkeypatch, driver_mb=122, **kw)
+    price = _priced(monkeypatch, driver_mb=22, node_kb=64, **kw)
     assert price.total_bytes == 0 and price.note == ""
 
 
@@ -309,11 +340,13 @@ def test_the_gate_is_the_engines():
 
 # --- 6. on the installed decoders: the card's reserved rise ---
 
-@pytest.mark.parametrize("model, reserved_mb", [("TinyLlama-1.1B-Chat-v1.0", 204), ("granite-3.1-1b-a400m-instruct", 44)])
-def test_compute_memory_prices_the_cards_reserved_rise_for_the_decoder_alone(monkeypatch, model, reserved_mb):
+@pytest.mark.parametrize("model, reserved_mb, nodes", [("TinyLlama-1.1B-Chat-v1.0", 204, 1939),
+                                                       ("granite-3.1-1b-a400m-instruct", 44, 2091)])
+def test_compute_memory_prices_the_cards_reserved_rise_for_the_decoder_alone(monkeypatch, model, reserved_mb, nodes):
     """V100-SXM2-16GB, --compiled, 128 tokens, batch 1: torch's reserved peak rose by 204 MiB (TinyLlama) and 44 MiB
     (granite, its experts in the fused eager op) with the graphs on; the committed v100-16g profile measured no driver
-    memory, so the price is the two pools."""
+    memory, so the price is the two pools. With the driver measured at 22 MiB and 64 KiB a node, the step's captured
+    ops (1939 and 2091) add 143 and 153 MiB, over the 122 MiB the card held beyond torch's pool for each."""
     from tests.conftest import installed_container
     cache = installed_container(model)
     from neurobrix.nbx import NBXContainer
@@ -331,9 +364,17 @@ def test_compute_memory_prices_the_cards_reserved_rise_for_the_decoder_alone(mon
     decoder = next(n for n, m in on.items() if m.command_graph_bytes)
     assert all(m.command_graph_bytes == 0 for n, m in on.items() if n != decoder)
     assert on[decoder].command_graph_bytes == reserved_mb * _MB
-    assert "is unmeasured on nvidia/volta" in on[decoder].command_graph_note
+    assert "are unmeasured on nvidia/volta" in on[decoder].command_graph_note
     assert priced("sequential")[decoder].command_graph_bytes == 0
     monkeypatch.setenv(cg.DISABLE_SWITCH, "1")
     off = priced()
     assert off[decoder].command_graph_bytes == 0
     assert on[decoder].total_bytes - off[decoder].total_bytes == on[decoder].command_graph_bytes
+    from neurobrix.pytorch.prism import attention_scratch
+    measured = attention_scratch.vendor_memory
+    monkeypatch.setattr(attention_scratch, "vendor_memory", lambda device: {
+        **measured(device), cgr.DRIVER_BASE_KEY: 22, cgr.DRIVER_NODE_KEY: 64})
+    monkeypatch.delenv(cg.DISABLE_SWITCH)
+    driven = priced()[decoder]
+    assert driven.command_graph_bytes == reserved_mb * _MB + 22 * _MB + nodes * 64 * _KB
+    assert f"(22 MiB + 64 KiB x {nodes} captured nodes), measured on nvidia/volta" in driven.command_graph_note

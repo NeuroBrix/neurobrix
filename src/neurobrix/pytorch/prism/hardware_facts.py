@@ -107,8 +107,11 @@ MEASURED_ONCE = {
                          "platforms": frozenset({"cuda", "rocm", "xpu"})},
     "private_reserve": {"keys": ("memory.compiled_private_reserve_mb",), "platforms": frozenset({"mps"})},
     # what the driver holds for the compiled engine's captured decode step outside torch's allocator (instantiated
-    # graphs, the capture stream): the platforms whose torch drives command graphs (`command_graph._graph_module`)
-    "command_graph_driver": {"keys": ("memory.compiled_command_graph_driver_mb",), "platforms": frozenset({"cuda", "rocm"})},
+    # graphs, the capture stream): a base and a cost per captured node, on the platforms whose torch drives command
+    # graphs (`command_graph._graph_module`)
+    "command_graph_driver": {"keys": ("memory.compiled_command_graph_driver_mb",
+                                      "memory.compiled_command_graph_driver_kb_per_node"),
+                             "platforms": frozenset({"cuda", "rocm"})},
 }
 MEASURED_KEYS = frozenset(k for probe in MEASURED_ONCE.values() for k in probe["keys"])
 
@@ -338,7 +341,7 @@ def device_memory_budget_bytes(index: int = 0) -> int:
 #: command graphs' driver memory over a [1, width] x [width, width] contraction
 COMPILED_MEMORY_PROBE = {"activation": (2, 32, 128, 128), "groups": 8, "conv3d_inputs": ((1, 16, 4, 32, 32),
                                                                                          (1, 16, 8, 64, 64)),
-                         "graph_width": 1024}
+                         "graph_numel": 1024, "graph_nodes": (64, 2048)}
 #: an op whose bytes beyond its tensors stay under this share of its input holds no workspace (allocator rounding)
 WORKSPACE_NOISE = 0.005
 #: what the probing child prints before its answer
@@ -423,49 +426,67 @@ def private_reserve_measured(api, device) -> int:
     return int(math.ceil(peak / (1 << 20)))
 
 
-def command_graph_driver_measured(api, device) -> int:
-    """MB the device's driver holds beyond torch's pool once a decode step's command graphs are captured and replayed
-    as the compiled engine captures them (pytorch/core/runtime/graph/command_graph.py `DeviceGraphBackend`: each
-    segment warmed up on a side stream, then recorded into one private pool and replayed): the rise of the device's
-    used memory (`mem_get_info`) less the rise of torch's reserved bytes, over two segments of a contraction and an
-    elementwise op, the eager path's library state taken first. Rounded up; 0 when the driver holds nothing more."""
+def command_graph_driver_fit(nodes: Sequence[int], rises: Sequence[int]) -> Dict[str, int]:
+    """{base MiB, KiB per node} of the driver's graph memory from two captures kept together: `nodes` (the small
+    chain's nodes, the large one's) and `rises` (the driver's bytes once the small chain is captured, once both are).
+    The large chain's own rise over its nodes is the cost of a node; the small chain's rise less its nodes' cost, the
+    base. Each rounded up (the device maps its memory in 2 MiB pages: the large chain's thousands of nodes keep a page
+    under 1 KiB a node)."""
     import math
+    (small, large), (first, both) = nodes, rises
+    per_node = max(0, int(both) - int(first)) / int(large)
+    base = max(0.0, int(first) - int(small) * per_node)
+    return {"compiled_command_graph_driver_mb": int(math.ceil(base / (1 << 20))),
+            "compiled_command_graph_driver_kb_per_node": int(math.ceil(per_node / 1024))}
+
+
+def command_graph_driver_measured(api, device) -> Dict[str, int]:
+    """What the device's driver holds beyond torch's pool for a captured decode step, as a base and a cost per captured
+    node (`command_graph_driver_fit`): two chains of elementwise ops (one kernel each) of `graph_nodes` nodes, each
+    captured and replayed as the compiled engine captures a segment (pytorch/core/runtime/graph/command_graph.py
+    `DeviceGraphBackend`: warmed up on a side stream, then recorded into one private pool and replayed), both kept;
+    after each, the rise of the device's used memory (`mem_get_info`) less the rise of torch's reserved bytes, the
+    eager path's state taken first. The driver's graph memory grows with the nodes a capture holds, not with the
+    graphs they are cut into."""
     import torch
-    x = torch.randn(1, COMPILED_MEMORY_PROBE["graph_width"], device=device)
-    w = torch.randn(COMPILED_MEMORY_PROBE["graph_width"], COMPILED_MEMORY_PROBE["graph_width"], device=device)
-    step = lambda: torch.relu(x @ w.t())                                         # noqa: E731
-    step()
+    x = torch.ones(COMPILED_MEMORY_PROBE["graph_numel"], device=device)
+
+    def chain(n: int):
+        y = x
+        for _ in range(n):
+            y = y + 1
+        return y
+    chain(1)
     api.synchronize(device)
 
-    def held():
+    def driver() -> int:
         free, total = api.mem_get_info(device)
-        return int(total) - int(free), int(api.memory_reserved(device))
-    used0, reserved0 = held()
+        return int(total) - int(free) - int(api.memory_reserved(device))
+    start, rises = driver(), []
     side, pool, graphs = api.Stream(device=device), api.graph_pool_handle(), []
-    for _ in range(2):
+    for n in COMPILED_MEMORY_PROBE["graph_nodes"]:
         for record in (False, True):
             side.wait_stream(api.current_stream(device))
             with api.stream(side):
                 graph = api.CUDAGraph() if record else None
                 if graph is not None:
                     graph.capture_begin(pool=pool)
-                out = step()
+                out = chain(n)
                 if graph is not None:
                     graph.capture_end()
                     graphs.append((graph, out))
             api.current_stream(device).wait_stream(side)
         graphs[-1][0].replay()
-    api.synchronize(device)
-    used1, reserved1 = held()
-    return int(math.ceil(max(0, (used1 - used0) - (reserved1 - reserved0)) / (1 << 20)))
+        api.synchronize(device)
+        rises.append(max(0, driver() - start))
+    return command_graph_driver_fit(COMPILED_MEMORY_PROBE["graph_nodes"], rises)
 
 
 #: probe name (`MEASURED_ONCE`) -> {measured key leaf: value} of this device
 _MEASURES = {"op_workspace": lambda api, dev: {"compiled_op_workspace": op_workspace_measured(api, dev)},
              "conv3d_workspace": conv3d_workspace_measured,
              "private_reserve": lambda api, dev: {"compiled_private_reserve_mb": private_reserve_measured(api, dev)},
-             "command_graph_driver": lambda api, dev: {
-                 "compiled_command_graph_driver_mb": command_graph_driver_measured(api, dev)}}
+             "command_graph_driver": command_graph_driver_measured}
 
 
 def compiled_memory_here(kind: str, index: int, probes: Sequence[str]) -> Dict[str, dict]:

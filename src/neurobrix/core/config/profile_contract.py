@@ -107,6 +107,8 @@ READ_WITH_A_DEFAULT: Tuple[Tuple[str, str, str], ...] = (
     ("memory.compiled_private_reserve_mb", "neurobrix/pytorch/prism/solver.py:_prepare_devices", "0"),
     ("memory.compiled_command_graph_driver_mb", "neurobrix/pytorch/prism/command_graph_reserve.py",
      "unpriced, said by the plan: measured once per card model at the first --compiled launch"),
+    ("memory.compiled_command_graph_driver_kb_per_node", "neurobrix/pytorch/prism/command_graph_reserve.py",
+     "unpriced, said by the plan: measured once per card model at the first --compiled launch"),
     ("memory.compiled_stream_driver_over_price", "neurobrix/pytorch/prism/solver.py:_stream_driver_limit",
      "a stream chunk priced at its tensors"),
     ("tiling.extent_lattice", "neurobrix/pytorch/prism/structure.py:tile_extent_lattice", "0: the extent as computed"),

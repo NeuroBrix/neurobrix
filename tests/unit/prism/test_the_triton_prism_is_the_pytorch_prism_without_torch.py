@@ -34,7 +34,7 @@ DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "ho
                                  "merged", "_policy_value", "_set", "_value",
                                  "_probe_ops", "_beyond", "_ceil2", "op_workspace_measured",
                                  "conv3d_workspace_measured", "private_reserve_measured", "command_graph_driver_measured",
-                                 "compiled_memory_here"}}
+                                 "command_graph_driver_fit", "compiled_memory_here"}}
 #: what the PyTorch twin drops: Triton-only helpers that the PyTorch Prism never runs (R34 PR1)
 TRITON_ONLY = {
     "arena_probe.py": {

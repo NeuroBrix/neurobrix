@@ -24,9 +24,15 @@ What the graphs hold, read from the engine and priced from the graph:
   host-read ops; an in-place write into memory the segment did not make). An op a capture refuses at run time is not
   known here: it is priced as captured.
 * THE DRIVER. What the device's driver holds for instantiated graphs and the capture stream, outside torch's
-  allocator: a fact of the device, measured once per card model at the first --compiled launch
-  (`hardware_facts.command_graph_driver_measured`, kept as `memory.compiled_command_graph_driver_mb`). Unmeasured, it
-  is not priced and the plan says so (`CapturedStepPrice.note`).
+  allocator: a base and a cost per captured node, facts of the device measured once per card model at the first
+  --compiled launch (`hardware_facts.command_graph_driver_measured`, kept as `memory.compiled_command_graph_driver_mb`
+  and `memory.compiled_command_graph_driver_kb_per_node`), priced as base + cost x the step's captured nodes. A V100
+  measured it linear in the nodes a step's graphs hold and blind to the graphs they are cut into. The nodes counted
+  are the step's captured ops, one each (`step_events`): a view launches no kernel, but an op the precision wrapper
+  runs launches its operand copies and its store, a composite op (`custom::rms_norm`) several kernels, and the graph
+  does not state how many; one node per captured op over-prices a step of views (two 1B decoders: 143 and 153 MiB
+  priced, 122 measured), where counting its ops that are no view and its operand copies under-prices it (105 and 104
+  MiB). Unmeasured, it is not priced and the plan says so (`CapturedStepPrice.note`).
 
 One step key is priced: the planned request's (its batch and its one decode token). A key's graphs are kept until
 `STEPS_KEPT` other keys were captured after it, so a daemon serving requests of other shapes keeps their pools beside
@@ -56,8 +62,10 @@ VIEWS = VIEW_OP_TYPES | frozenset(ZERO_ALLOC_OP_TYPES) | frozenset({
     "aten::expand_as"})
 #: the views whose output is strided where its input was dense: a copy of one is made strided, then contiguous
 STRIDING_VIEWS = frozenset({"aten::t", "aten::transpose", "aten::permute"})
-#: the vendor-file key of the driver's graph memory, measured once per card model (`hardware_facts.MEASURED_ONCE`)
-DRIVER_KEY = "compiled_command_graph_driver_mb"
+#: the vendor-file keys of the driver's graph memory, its base and its cost per captured node, measured once per card
+#: model (`hardware_facts.MEASURED_ONCE`)
+DRIVER_BASE_KEY = "compiled_command_graph_driver_mb"
+DRIVER_NODE_KEY = "compiled_command_graph_driver_kb_per_node"
 
 
 @dataclass(frozen=True)
@@ -163,10 +171,10 @@ def _op_events(uid, op, casts, strided, numel, widths, root) -> List[tuple]:
     return events + [("free", c) for c in copies]
 
 
-def step_events(profiler, input_config, widths, eager=None) -> Tuple[List[tuple], List[tuple]]:
-    """(the private pool's allocation sequence, the warm-up stream's) of the decode step at one token (module
-    docstring), each ("alloc", key, bytes) or ("free", key). `eager`: the rule classing the ops (`eager_rule`; None:
-    the container graph's)."""
+def step_events(profiler, input_config, widths, eager=None) -> Tuple[List[tuple], List[tuple], int]:
+    """(the private pool's allocation sequence, the warm-up stream's, the step's captured nodes) of the decode step at
+    one token (module docstring), each event ("alloc", key, bytes) or ("free", key), the nodes its captured ops, one
+    each. `eager`: the rule classing the ops (`eager_rule`; None: the container graph's)."""
     symbol_map = profiler.build_symbol_map(replace(input_config, seq_len=1))
     seg_of, root, strided = _segments(profiler, eager or eager_rule(), symbol_map)
     last, held = _lives(profiler, seg_of, root)
@@ -191,7 +199,7 @@ def step_events(profiler, input_config, widths, eager=None) -> Tuple[List[tuple]
         seg_held += [t for t in op.get("output_tensor_ids") or [] if root.get(t) == t and t in held]
         pool += step
         side += step
-    return pool, side
+    return pool, side, sum(seg is not None for seg in seg_of.values())
 
 
 def allocator_settings(memory: Dict[str, Any]) -> Optional[str]:
@@ -202,11 +210,23 @@ def allocator_settings(memory: Dict[str, Any]) -> Optional[str]:
     return operator if operator is not None else memory.get(PROFILE_KEY)
 
 
-def _note(pool: int, side: int, expandable: bool, driver_mb, where: str) -> str:
+def driver_bytes(memory: Dict[str, Any], nodes: int) -> Optional[int]:
+    """The driver's graph memory of a step of `nodes` captured nodes: base + cost per node x nodes, from the vendor
+    file's measured keys (`memory`: its memory section); None where either is unmeasured."""
+    base_mb, node_kb = memory.get(DRIVER_BASE_KEY), memory.get(DRIVER_NODE_KEY)
+    if base_mb is None or node_kb is None:
+        return None
+    return int(math.ceil(float(base_mb) * _MIB + float(node_kb) * 1024 * int(nodes)))
+
+
+def _note(pool: int, side: int, expandable: bool, memory: Dict[str, Any], nodes: int, driver, where: str) -> str:
     segments = "expandable" if expandable else "fixed"
-    driver = (f"the driver's graph memory {driver_mb} MiB, measured on {where}" if driver_mb is not None else
-              f"the driver's graph memory is not priced: memory.{DRIVER_KEY} is unmeasured on {where} (measured once "
-              f"per card model at the first --compiled launch on a generated profile)")
+    absent = [f"memory.{k}" for k in (DRIVER_BASE_KEY, DRIVER_NODE_KEY) if memory.get(k) is None]
+    driver = (f"the driver's graph memory {driver / _MIB:.0f} MiB ({memory[DRIVER_BASE_KEY]} MiB + "
+              f"{memory[DRIVER_NODE_KEY]} KiB x {nodes} captured nodes), measured on {where}" if driver is not None
+              else f"the driver's graph memory is not priced: {' and '.join(absent)} {'is' if len(absent) == 1 else 'are'} "
+                   f"unmeasured on {where} (measured once per card model at the first --compiled launch on a generated "
+                   f"profile)")
     return (f"captured decode step: its graphs' pool {pool / _MIB:.0f} MiB and the warm-up stream's blocks "
             f"{side / _MIB:.0f} MiB ({segments} segments); {driver}")
 
@@ -224,12 +244,11 @@ def decode_reserve(profiler, input_config, is_decode: bool, profile, mode: str, 
     device = min(devices, key=lambda d: d.memory_mb)
     memory = vendor_memory(device)
     expandable = expandable_segments(allocator_settings(memory))
-    pool_events, side_events = step_events(profiler, input_config, widths, eager_rule(executed_ops))
+    pool_events, side_events, nodes = step_events(profiler, input_config, widths, eager_rule(executed_ops))
     pool, side = reserved_bytes(pool_events, expandable), reserved_bytes(side_events, expandable)
-    driver_mb = memory.get(DRIVER_KEY)
+    driver = driver_bytes(memory, nodes)
     where = f"{getattr(getattr(device, 'brand', None), 'value', getattr(device, 'brand', '?'))}/{device.architecture}"
-    return CapturedStepPrice(pool, side, None if driver_mb is None else int(math.ceil(float(driver_mb))) * _MIB,
-                             _note(pool, side, expandable, driver_mb, where))
+    return CapturedStepPrice(pool, side, driver, _note(pool, side, expandable, memory, nodes, driver, where))
 
 
 def plan_fields(mem) -> Dict[str, Any]:
