@@ -12,7 +12,6 @@ word or an acronym falls to the letter-to-sound guess, or an unspeakable charact
 Run: python -m pytest tests/unit/audio/test_the_voice_says_every_number_and_name_it_is_given.py
 """
 import gzip
-from pathlib import Path
 
 import pytest
 
@@ -79,7 +78,7 @@ def test_every_word_written_out_is_read_by_the_lexicon():
     for text, _ in CASES:
         for word in verbalize(text, lex).replace(".", " ").replace(",", " ").split():
             key = word.lower()
-            assert key in lex or g._inflect(key) is not None, \
+            assert g._known(key) is not None, \
                 f"{word!r} (from {text!r}) is not read by the lexicon: the letter-to-sound guess"
 
 
