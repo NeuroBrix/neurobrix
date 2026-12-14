@@ -51,7 +51,7 @@ from neurobrix.triton.samplers import CombinedSampler, sample_next_id
 from neurobrix.core.module.sampling_contract import sampler_config
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
 from neurobrix.core.module.sampling_contract import enforce_sampling_support, SAMPLER_IMPLEMENTS
-from neurobrix.core.flow.base import requests_speech
+from neurobrix.core.flow.base import requests_speech, tts_template
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
@@ -1021,17 +1021,12 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 f"ZERO FALLBACK: vlm stage '{lm_name}' requires embed "
                 "weight.")
 
-        # --mode audio on a hidden_text_merge speech contract: the vendor
-        # tts template ends the assistant prefix with the tts-bos marker
-        # (use_tts_template) so generation ENTERS the speakable span.
-        # Contract-driven append - inert for every other request. R30
-        # mirror of pytorch/core/flow/vlm.py.
-        if requests_speech(resolved.get("global.mode")):
-            _sp_pre = self.ctx.pkg.topology.get("flow", {}).get("speech") \
-                or {}
-            if str(_sp_pre.get("condition_type") or "") \
-                    == "hidden_text_merge":
-                ids = list(ids) + [int(_sp_pre["tts_bos_token_id"])]
+        # The speech contract's tts template (`core.flow.base.tts_template`): the tts-bos marker ends the assistant
+        # prefix on a request for speech or carrying audio, and a text answer to audio ends at the tts-eos marker.
+        _tts_tail, _tts_stops = tts_template(self.ctx.pkg.topology.get("flow", {}).get("speech") or {},
+                                             resolved.get("global.mode"), span_kind)
+        ids = list(ids) + _tts_tail
+        eos_ids |= _tts_stops
 
         # Placeholder rows are overwritten IN-GRAPH by masked_scatter -
         # the context embeds the full ids, unk placeholders included.
