@@ -125,8 +125,9 @@ def pinned_uploads_in_flight() -> int:
 
 
 def direct_read_chunk_bytes() -> int:
-    """The most bytes the compiled loader reads in one positioned read, the size of one slot of its pinned staging
-    ring (`io.direct_read_chunk_bytes` in config/system.yml)."""
+    """The most bytes the compiled loader asks the weight reader for at once: a run of adjacent tensors, one slot of
+    its pinned staging ring, the device buffer of a converted tensor's stored bytes (`io.direct_read_chunk_bytes` in
+    config/system.yml)."""
     cfg = yaml.safe_load(SYSTEM_YML.read_text(encoding="utf-8")) or {}
     n = (cfg.get("io") or {}).get("direct_read_chunk_bytes")
     if not isinstance(n, int) or isinstance(n, bool) or n < 1:

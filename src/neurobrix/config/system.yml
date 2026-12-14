@@ -78,10 +78,12 @@ io:
   # with the previous copy; Prism prices the pinned bytes as workers x this x the largest tensor.
   pinned_uploads_in_flight: 2
 
-  # The most bytes the compiled loader reads in one positioned read (core/io/direct_safetensors.py): the
-  # size of one slot of its pinned staging ring, and of a run of adjacent tensors read together. Never above
-  # the largest tensor a shard's load reads, so the pinned bytes stay within Prism's price above.
-  # PROVENANCE: chosen (2026-12-14), not measured; the V100 cold-load A/B is the measure that moves it.
+  # The most bytes the compiled loader asks the weight reader for at once (core/io/direct_safetensors.py;
+  # the reader splits each read across its width): a run of adjacent tensors read together, one slot of the
+  # pinned staging ring, and the device buffer a converted tensor's stored bytes land in. Never above the
+  # largest tensor a shard's load reads, so the pinned bytes stay within Prism's price above.
+  # PROVENANCE: chosen (2026-12-14); TinyLlama's 2.2 GB evicted from the page cache over the RDMA cache, CPU
+  # only: 64, 128 and 256 MiB read and staged in 1.01-1.06 s at width 16 (2026-12-14), so the smallest stays.
   direct_read_chunk_bytes: 67108864
 
 # The serving daemon's dispatcher (serving/server.py, serving/operations.py; Studio requests 3-4).

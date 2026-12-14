@@ -1,16 +1,23 @@
-"""The compiled loader reads safetensors weights with positioned reads, never a mapping of the file.
+"""The compiled loader reads safetensors weights through the process's weight reader, never a mapping of the file.
 
 `safetensors.torch.load_file` and `safe_open` map the shard: its pages fault in one by one, and on Windows a
 copy-on-write mapping is charged to the commit limit whole. The PyTorch branch's loader now reads through
 `core/io/direct_safetensors.read_safetensors`: each shard's header once, the requested tensors in runs of adjacent byte
-ranges, each run in one vectored read on the host or streamed through a pinned ring to a card.
+ranges, each run in one read of the weight reader (`core.workspace.weight_reader`, its reads split across its width)
+on the host, or streamed through a pinned ring to a card, where a tensor held in another dtype is uploaded as stored
+and converted on the device.
 
 Held here, on the CPU: the bytes are those `load_file` gives (every dtype of the branch's table, a scalar, an empty
 tensor, a shard whose tensors are not stored in key order, selected keys, runs split at every chunk size), through the
-host path and the staged path; a load through `WeightLoader` (whole file, selected keys, a file-path shard_map over
-several shards, a key shard_map) with `mmap.mmap`, `load_file`, `safe_open` and `UntypedStorage.from_file` all made to
-raise; an absent weight still refused by name; a dtype code torch lacks, a truncated file and an overlap refused by
-name. Injection: route `_load_with_pinned_dma` back to `safe_open` -> the no-mapping tests go red.
+host path and the staged path; a held dtype converted bit-exact on both, a tensor larger than the bound converted
+chunk by chunk; on the staged path every conversion takes stored bytes ON the target device, never more than the
+bound at once (the device stood in by `meta`); every read goes through the process's weight reader; a load through
+`WeightLoader` (whole file, selected keys, a file-path shard_map over several shards, a key shard_map) with
+`mmap.mmap`, `load_file`, `safe_open` and `UntypedStorage.from_file` all made to raise; an absent weight still refused
+by name; a dtype code torch lacks, a truncated file and an overlap refused by name. On a card (skipped without one):
+the device conversion is bit-identical to the host's, every bf16 and fp8 pattern and the fp32 edges. Injection:
+route `_load_with_pinned_dma` back to `safe_open` -> the no-mapping tests go red; convert on the host before the
+upload -> the device-conversion test goes red.
 """
 from __future__ import annotations
 
@@ -37,7 +44,8 @@ def _bytes(t: torch.Tensor) -> torch.Tensor:
 
 
 def _same(got: dict, ref: dict) -> None:
-    assert list(got) == sorted(ref)
+    """The same tensors, bit for bit (a loader's dict is in the order its parallel reads end: not compared)."""
+    assert sorted(got) == sorted(ref)
     for k, r in ref.items():
         assert got[k].dtype == r.dtype and got[k].shape == r.shape, k
         assert torch.equal(_bytes(got[k]), _bytes(r)), k
@@ -66,7 +74,9 @@ def shard(tmp_path) -> Path:
 @pytest.mark.parametrize("staged", [False, True])
 @pytest.mark.parametrize("chunk", [None, 1, 4096, 1 << 20])
 def test_every_dtype_reads_bit_exact(shard, staged, chunk):
-    _same(read_safetensors(shard, staged=staged, chunk_bytes=chunk), load_file(str(shard)))
+    got = read_safetensors(shard, staged=staged, chunk_bytes=chunk)
+    _same(got, load_file(str(shard)))
+    assert list(got) == sorted(got)                         # the reader's own order: sorted keys
 
 
 @pytest.mark.parametrize("staged", [False, True])
@@ -77,13 +87,99 @@ def test_selected_keys_are_read_and_an_unknown_one_is_not_returned(shard, staged
 
 
 @pytest.mark.parametrize("staged", [False, True])
-def test_a_held_dtype_is_converted_on_the_host_as_before(shard, staged):
+def test_a_held_dtype_converts_bit_exact_on_either_path(shard, staged):
     ref = load_file(str(shard))
 
     def hold(d):
         return torch.float16 if d.is_floating_point and d.itemsize > 1 else d
     got = read_safetensors(shard, staged=staged, chunk_bytes=4096, hold_as=hold, convert=safe_dtype_convert)
     _same(got, {k: (safe_dtype_convert(v, hold(v.dtype)) if hold(v.dtype) != v.dtype else v) for k, v in ref.items()})
+
+
+def _floats() -> dict:
+    """Floating tensors larger than a 4096-byte bound, odd element counts, values past the fp16 range."""
+    g = torch.Generator().manual_seed(1)
+    f = torch.randn(3001, generator=g) * 3e4
+    return {"bf16": f.to(torch.bfloat16), "f32": f, "f16": (f / 4).to(torch.float16), "f64": f.double()[:1999],
+            "f8_e4m3": (f / 1e5).to(torch.float8_e4m3fn), "f8_e5m2": (f / 1e3).to(torch.float8_e5m2),
+            "i32": torch.arange(-2500, 2501, dtype=torch.int32)}
+
+
+def _to_half(d: torch.dtype) -> torch.dtype:
+    return torch.float16 if d.is_floating_point else d
+
+
+@pytest.mark.parametrize("staged", [False, True])
+def test_a_tensor_larger_than_the_bound_converts_chunk_by_chunk_bit_exact(tmp_path, staged):
+    ref = _floats()
+    p = tmp_path / "big.safetensors"
+    save_file(ref, str(p))
+    got = read_safetensors(p, staged=staged, chunk_bytes=4096, hold_as=_to_half, convert=safe_dtype_convert)
+    _same(got, {k: safe_dtype_convert(v, _to_half(v.dtype)) for k, v in ref.items()})
+
+
+def test_a_card_load_converts_on_the_device_from_the_stored_bytes(tmp_path):
+    """The staged path uploads a converted tensor's stored bytes and converts them where they landed (`meta` stands
+    for the card): never a host tensor converted, never more than the bound's bytes at once."""
+    ref = _floats()
+    p = tmp_path / "big.safetensors"
+    save_file(ref, str(p))
+    seen = []
+
+    def convert(t, d):
+        seen.append((t.device.type, t.dtype, t.numel() * t.element_size()))
+        return torch.empty(t.shape, dtype=d, device=t.device)
+    got = read_safetensors(p, device="meta", staged=True, chunk_bytes=4096, hold_as=_to_half, convert=convert)
+    assert seen and all(dev == "meta" and n <= 4096 for dev, _, n in seen), seen
+    assert {d for _, d, _ in seen} == {v.dtype for k, v in ref.items() if _to_half(v.dtype) != v.dtype}
+    assert all(got[k].device.type == "meta" and got[k].dtype == _to_half(v.dtype) and got[k].shape == v.shape
+               for k, v in ref.items())
+
+
+def test_every_read_goes_through_the_process_weight_reader(shard, monkeypatch):
+    from neurobrix.core import workspace
+    reads = []
+    real = workspace.weight_reader
+
+    class Recording:
+        def __init__(self, inner):
+            self.inner = inner
+
+        def read_bytes(self, fd, offset, nbytes):
+            reads.append(nbytes)
+            return self.inner.read_bytes(fd, offset, nbytes)
+    monkeypatch.setattr(ds, "weight_reader", lambda source=None: Recording(real(source)))
+    for staged in (False, True):
+        reads.clear()
+        _same(read_safetensors(shard, staged=staged), load_file(str(shard)))
+        layout = ds.ShardLayout(str(shard))
+        assert sum(reads) >= sum(e.nbytes for e in layout.entries.values()) and reads
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="the device conversion is proved on a card")
+def test_the_device_conversion_is_bit_identical_to_the_host_one(tmp_path):
+    bits16 = torch.arange(-2**15, 2**15, dtype=torch.int32).to(torch.int16)
+    bits8 = torch.arange(-128, 128, dtype=torch.int16).to(torch.int8)
+    g = torch.Generator().manual_seed(2)
+    edges = torch.tensor([0.0, -0.0, 65504.0, -65504.0, 65519.0, 65520.0, 1e5, -1e5, 6.1e-5, 5.96e-8, 2.9e-8, 1e-10,
+                          float("inf"), float("-inf"), float("nan")])
+    f32 = torch.cat([edges, torch.randn(1 << 20, generator=g) * 1e3, torch.randn(1 << 16, generator=g) * 1e-6])
+    cases = {"bf16": bits16.view(torch.bfloat16), "f32": f32, "f8_e4m3": bits8.view(torch.float8_e4m3fn),
+             "f8_e5m2": bits8.view(torch.float8_e5m2), "f16": bits16.view(torch.float16)}
+    for want in (torch.float16, torch.float32, torch.bfloat16):
+        for name, t in cases.items():
+            if t.dtype == want:
+                continue
+            host = safe_dtype_convert(t, want)
+            card = safe_dtype_convert(t.cuda(), want).cpu()
+            assert torch.equal(_bytes(card), _bytes(host)), (name, want)
+    p = tmp_path / "big.safetensors"
+    save_file(_floats(), str(p))
+    host = read_safetensors(p, hold_as=_to_half, convert=safe_dtype_convert)
+    for chunk in (4096, None):
+        card = read_safetensors(p, device="cuda:0", chunk_bytes=chunk, hold_as=_to_half, convert=safe_dtype_convert)
+        torch.cuda.synchronize()
+        _same({k: v.cpu() for k, v in card.items()}, host)
 
 
 def _hand_written(path: Path, order: list, tensors: dict, dtype_code=None) -> None:
@@ -133,7 +229,8 @@ def test_runs_join_adjacent_tensors_within_the_bound(shard):
     layout = ds.ShardLayout(str(shard))
     keys = [k for k, e in layout.entries.items() if e.nbytes]
     runs = ds.coalesce(layout, keys, max_run=1 << 20)
-    assert len(runs) == 1 and sorted(runs[0].keys) == sorted(keys) and runs[0].begin % 4096 == 0
+    first = min(layout.entries[k].begin for k in keys)
+    assert len(runs) == 1 and sorted(runs[0].keys) == sorted(keys) and runs[0].begin == first   # at its first tensor
     single = ds.coalesce(layout, keys, max_run=1)
     assert [r.keys for r in single] == [[k] for k in sorted(keys, key=lambda k: layout.entries[k].begin)]
 

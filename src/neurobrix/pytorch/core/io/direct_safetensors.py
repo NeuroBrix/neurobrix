@@ -1,28 +1,34 @@
-"""The PyTorch branch's direct reader of safetensors weight files: the tensors a load asks for, read with positioned
-reads of the file (`os.preadv`, `os.pread`, or a seek-and-read loop where the OS has neither), never a mapping of it.
+"""The PyTorch branch's direct reader of safetensors weight files: the tensors a load asks for, read by the process's
+weight reader (`core.workspace.weight_reader`: positioned reads split across its width, which grows by the load's own
+measure), never a mapping of the file.
 
 A mapped shard faults its pages in one by one, and on Windows a copy-on-write mapping is charged to the commit limit
 whole for as long as a view of it lives. Here each shard's header is parsed once (the container layer's
 `read_safetensors_header`); the requested tensors are sorted by their offset in the file and grouped into RUNS of
-adjacent byte ranges (`coalesce`), each run starting on a page boundary of the file and never larger than the bound of
-the load (the configured read size `io.direct_read_chunk_bytes`, and never more than the largest tensor read). Then:
+adjacent byte ranges (`coalesce`), each run starting at its first tensor and never larger than the bound of the load
+(the configured read size `io.direct_read_chunk_bytes`, and never more than the largest tensor read), unless one
+tensor alone is larger. Then:
 
-* a CPU target (or MPS, XPU: read on the host, then moved) reads each run in ONE vectored call straight into the
-  tensors' own buffers, the bytes between two tensors into a scratch buffer: no staging, no copy;
-* a CUDA / HIP target streams each run through a ring of pinned staging slots (`_Ring`, `io.pinned_uploads_in_flight`
-  slots of the bound's size): a chunk is read into a slot and copied to the device tensors it covers with
-  `non_blocking=True`, and the slot is reused only once the event recorded after its copies has completed, so the read
-  of chunk k+1 overlaps the upload of chunk k. The device tensors own their bytes; nothing points into the ring.
+* a CPU target (or MPS, XPU: read on the host, then moved) reads each run in ONE read of the weight reader; a tensor
+  held in its stored dtype is a view of that read's buffer (the runs of such tensors hold nothing else but the gaps
+  between them), a tensor held in another dtype (`hold_as`) is converted on the host (`convert`) into a tensor of its
+  own, the raw read dropped;
+* a CUDA / HIP target streams each run, one bound-sized chunk at a time, through a ring of pinned staging slots
+  (`_Ring`, `io.pinned_uploads_in_flight` slots of the bound's size) with `non_blocking=True` copies, and a slot is
+  reused only once the event recorded after its copies has completed, so the read of chunk k+1 overlaps the upload of
+  chunk k. A tensor held in its stored dtype is uploaded into bytes of its own; a tensor held in another dtype is
+  uploaded AS STORED into one reused device buffer of the bound's size and converted ON THE DEVICE by the same
+  `convert` (a cast rounds the same on the host and on the device): no host conversion pass, and the device holds the
+  converted tensor plus one chunk of raw bytes at a time. A tensor larger than the bound is cut at multiples of the
+  bound from its own start, so every chunk holds whole elements. Nothing points into the ring.
 
-A tensor the load holds in another dtype (`hold_as`) is read the same way on the host, converted there (`convert`),
-and uploaded through the same ring. Every dtype code of the PyTorch branch's table (`torch_dtypes.from_safetensors`)
-is read with its torch dtype; any other code, a byte range that does not match its shape, or a file shorter than its
-header says, is refused by name. GPUDirect Storage / `fastsafetensors` are not used: the reader needs neither.
+Every dtype code of the PyTorch branch's table (`torch_dtypes.from_safetensors`) is read with its torch dtype; any
+other code, a byte range that does not match its shape, or a file shorter than its header says, is refused by name.
+GPUDirect Storage / `fastsafetensors` are not used: the reader needs neither.
 """
 from __future__ import annotations
 
 import contextlib
-import io
 import math
 import os
 from dataclasses import dataclass, field
@@ -30,29 +36,17 @@ from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 import torch
 
-from neurobrix.core.workspace import direct_read_chunk_bytes
+from neurobrix.core.workspace import direct_read_chunk_bytes, weight_reader
 from neurobrix.nbx.weight_presence import read_safetensors_header
 from neurobrix.pytorch import torch_dtypes
 
 __all__ = ["Entry", "ShardLayout", "Run", "coalesce", "read_safetensors"]
 
-#: macOS/BSD pread(2) and preadv(2) refuse a count above INT_MAX; Linux caps it silently. Each call stays below.
-_MAX_PREAD_BYTES = 0x7FFF0000
-#: a run's first read starts on this boundary of the file (the page size of every OS the engine runs on divides it)
+#: the bound of a load is a multiple of this (the page size of every OS the engine runs on divides it), so a chunk cut
+#: at a multiple of the bound from a tensor's start holds whole elements of every dtype
 _ALIGN = 4096
 #: two requested tensors this close in the file are read in one call; the bytes between them are read and dropped
 _MERGE_GAP = 1 << 16
-
-
-def _iov_max() -> int:
-    """The most buffers one `preadv` call takes (IOV_MAX), 1 where the OS does not say."""
-    try:
-        return max(1, int(os.sysconf("SC_IOV_MAX")))
-    except (AttributeError, ValueError, OSError):
-        return 1
-
-
-_IOV_MAX = _iov_max()
 
 
 @dataclass(frozen=True)
@@ -106,7 +100,7 @@ class Run:
 def coalesce(layout: ShardLayout, keys: Iterable[str], max_run: int, gap: int = _MERGE_GAP) -> List[Run]:
     """The runs that read the non-empty tensors `keys` of `layout`: in file order, a tensor joins the run before it
     when it starts at most `gap` bytes after that run's end and the run stays within `max_run` bytes (a tensor larger
-    than `max_run` is a run of its own). Each run starts on an `_ALIGN` boundary. Overlapping tensors are refused."""
+    than `max_run` is a run of its own). Each run starts at its first tensor. Overlapping tensors are refused."""
     runs: List[Run] = []
     for k in sorted(keys, key=lambda k: layout.entries[k].begin):
         e = layout.entries[k]
@@ -118,48 +112,8 @@ def coalesce(layout: ShardLayout, keys: Iterable[str], max_run: int, gap: int = 
             runs[-1].end = e.end
             runs[-1].keys.append(k)
         else:
-            runs.append(Run(e.begin - e.begin % _ALIGN, e.end, [k]))
+            runs.append(Run(e.begin, e.end, [k]))
     return runs
-
-
-def _read_at(fd: int, batch: List[memoryview], offset: int) -> int:
-    """One positioned read into `batch` at `offset`: the bytes read (vectored where the OS has `preadv`, the first
-    buffer only otherwise)."""
-    if hasattr(os, "preadv"):
-        return os.preadv(fd, batch, offset)
-    if hasattr(os, "pread"):
-        data = os.pread(fd, len(batch[0]), offset)
-        batch[0][:len(data)] = data
-        return len(data)
-    os.lseek(fd, offset, os.SEEK_SET)                      # Windows: no positioned read in `os`
-    return io.FileIO(fd, closefd=False).readinto(batch[0]) or 0
-
-
-def _read_exact(fd: int, views: List[memoryview], offset: int, path: str) -> None:
-    """Fill `views`, in order, with the file's bytes from `offset` on; a file that ends first is refused by name."""
-    views = [v for v in views if len(v)]
-    i = 0
-    while i < len(views):
-        batch, total = [], 0
-        for v in views[i:i + _IOV_MAX]:
-            batch.append(v[:_MAX_PREAD_BYTES - total])
-            total += len(batch[-1])
-            if total >= _MAX_PREAD_BYTES:
-                break
-        got = _read_at(fd, batch, offset)
-        if got <= 0:
-            raise RuntimeError(f"ZERO FALLBACK: {path} ended at byte {offset}, before the bytes its header "
-                               f"places there (file truncated?)")
-        offset += got
-        while got and i < len(views):
-            n = min(got, len(views[i]))
-            views[i], got = views[i][n:], got - n
-            i += 0 if len(views[i]) else 1
-
-
-def _writable(flat: torch.Tensor) -> memoryview:
-    """The bytes of the CPU uint8 tensor `flat` (pageable or pinned) as a writable buffer, shared with it."""
-    return memoryview(flat.numpy())
 
 
 def _typed(flat: torch.Tensor, e: Entry) -> torch.Tensor:
@@ -168,29 +122,6 @@ def _typed(flat: torch.Tensor, e: Entry) -> torch.Tensor:
     if flat.storage_offset() % e.dtype.itemsize:
         flat = flat.clone()
     return flat.view(e.dtype).reshape(e.shape)
-
-
-def _read_run_host(fd: int, layout: ShardLayout, run: Run) -> Dict[str, torch.Tensor]:
-    """The tensors of `run`, each in a host buffer of its own, filled by one vectored read of the run."""
-    flats = {k: torch.empty(layout.entries[k].nbytes, dtype=torch.uint8) for k in run.keys}
-    scratch = memoryview(bytearray(_MERGE_GAP + _ALIGN))
-    views, pos = [], run.begin
-    for k in run.keys:
-        e = layout.entries[k]
-        if e.begin > pos:
-            views.append(scratch[:e.begin - pos])
-        views.append(_writable(flats[k]))
-        pos = e.end
-    _read_exact(fd, views, run.begin, layout.path)
-    return {k: _typed(flats[k], layout.entries[k]) for k in run.keys}
-
-
-def _read_run_scratch(fd: int, layout: ShardLayout, run: Run, scratch: torch.Tensor) -> Dict[str, torch.Tensor]:
-    """The tensors of `run` as views of the reused host buffer `scratch`, filled by one read of the run: valid until
-    the next run is read into it, so only for tensors converted (into tensors of their own) before then."""
-    _read_exact(fd, [_writable(scratch)[:run.end - run.begin]], run.begin, layout.path)
-    return {k: _typed(scratch[layout.entries[k].begin - run.begin:layout.entries[k].end - run.begin],
-                      layout.entries[k]) for k in run.keys}
 
 
 def _record(cuda: bool):
@@ -209,7 +140,6 @@ class _Ring:
     def __init__(self, slots: int, size: int, cuda: bool):
         self.size, self.cuda = size, cuda
         self.slots = [torch.empty(size, dtype=torch.uint8, pin_memory=cuda) for _ in range(max(1, slots))]
-        self.views = [_writable(s) for s in self.slots]
         self.done: List[Optional[object]] = [None] * len(self.slots)
         self._next = 0
 
@@ -224,87 +154,90 @@ class _Ring:
         self.done[i] = _record(self.cuda)
 
 
-def _stage_run(fd: int, layout: ShardLayout, run: Run, dst: Dict[str, torch.Tensor], ring: _Ring) -> None:
-    """Stream `run` through `ring` into the device byte tensors `dst`, one slot-sized chunk at a time."""
-    first = 0
-    for lo in range(run.begin, run.end, ring.size):
-        hi = min(lo + ring.size, run.end)
-        i = ring.take()
-        _read_exact(fd, [ring.views[i][:hi - lo]], lo, layout.path)
-        for k in run.keys[first:]:
-            e = layout.entries[k]
-            if e.begin >= hi:
-                break
-            a, b = max(e.begin, lo), min(e.end, hi)
-            if a < b:
-                dst[k][a - e.begin:b - e.begin].copy_(ring.slots[i][a - lo:b - lo], non_blocking=True)
-            first += 1 if e.end <= hi else 0
-        ring.release(i)
-
-
-def _stage_host(src: torch.Tensor, dst: torch.Tensor, ring: _Ring) -> None:
-    """Upload the host bytes `src` (a uint8 tensor) to the device bytes `dst` through `ring`."""
-    for lo in range(0, src.numel(), ring.size):
-        hi = min(lo + ring.size, src.numel())
-        i = ring.take()
-        ring.slots[i][:hi - lo].copy_(src[lo:hi])
-        dst[lo:hi].copy_(ring.slots[i][:hi - lo], non_blocking=True)
-        ring.release(i)
-
-
 @dataclass
 class _Load:
-    """One file's load: its open descriptor and layout, the target, the dtype rule and the read bound."""
+    """One file's load: its open descriptor and layout, the target, the dtype rule, the read bound and the process's
+    weight reader."""
     fd: int
     layout: ShardLayout
     device: str
     hold_as: Optional[Callable[[torch.dtype], torch.dtype]]
     convert: Optional[Callable[[torch.Tensor, torch.dtype], torch.Tensor]]
     bound: int
-
-    @property
-    def on_host(self) -> bool:
-        return torch.device(self.device).type == "cpu"
+    reader: object
 
     def held(self, k: str) -> torch.dtype:
         stored = self.layout.entries[k].dtype
         return stored if self.hold_as is None else self.hold_as(stored)
 
-    def converted(self, keys: List[str]):
-        """(key, host tensor in its held dtype) for `keys`, read run by run into ONE reused host buffer (the read bound,
-        or the largest of them when larger), each converted into a tensor of its own (another dtype: never a view of the buffer)."""
-        span = max([self.bound] + [self.layout.entries[k].nbytes for k in keys])
-        scratch = torch.empty(span + _ALIGN, dtype=torch.uint8) if keys else None     # + a run's aligned head
-        for run in coalesce(self.layout, keys, span):
-            for k, t in _read_run_scratch(self.fd, self.layout, run, scratch).items():
-                yield k, self.convert(t, self.held(k))
+    def read(self, begin: int, end: int) -> torch.Tensor:
+        """The file's bytes [begin, end) in a host buffer of their own, read across the weight reader's width."""
+        return torch.from_numpy(self.reader.read_bytes(self.fd, begin, end - begin))
 
 
 def _load_host(ld: _Load, direct: List[str], converts: List[str]) -> Dict[str, torch.Tensor]:
-    """CPU target: read in place; another host-read target (MPS, XPU): each run moved as it is read."""
+    """CPU target: tensors held as stored are views of their run's read, the others converted on the host; another
+    host-read target (MPS, XPU): each tensor moved as it is made."""
+    on_host = torch.device(ld.device).type == "cpu"
     out: Dict[str, torch.Tensor] = {}
-    for run in coalesce(ld.layout, direct, ld.bound):
-        out.update({k: t if ld.on_host else t.to(ld.device)
-                    for k, t in _read_run_host(ld.fd, ld.layout, run).items()})
-    for k, t in ld.converted(converts):
-        out[k] = t if ld.on_host else t.to(ld.device)
+    for keys in (direct, converts):           # apart: a converted tensor's raw bytes are never kept by a view
+        for run in coalesce(ld.layout, keys, ld.bound):
+            buf = ld.read(run.begin, run.end)
+            for k in run.keys:
+                e = ld.layout.entries[k]
+                t = _typed(buf[e.begin - run.begin:e.end - run.begin], e)
+                t = t if ld.held(k) == e.dtype else ld.convert(t, ld.held(k))
+                out[k] = t if on_host else t.to(ld.device)
     return out
 
 
-def _load_staged(ld: _Load, direct: List[str], converts: List[str], slots: int, cuda: bool) -> Dict[str, torch.Tensor]:
-    """CUDA / HIP target: every run through the pinned ring into device tensors that own their bytes."""
-    out: Dict[str, torch.Tensor] = {}
+def _upload(ld: _Load, k: str, piece: torch.Tensor, at: int, out: Dict[str, torch.Tensor],
+            raw: Optional[torch.Tensor]) -> None:
+    """Upload `piece` (pinned bytes of tensor `k`, from its byte `at`) into `out[k]`: as stored into the tensor's own
+    device bytes, or, for a tensor held in another dtype, into the device buffer `raw` and converted there."""
+    e, held = ld.layout.entries[k], ld.held(k)
+    n = piece.numel()
+    if held == e.dtype:
+        if k not in out:
+            out[k] = torch.empty(e.nbytes, dtype=torch.uint8, device=ld.device)
+        out[k][at:at + n].copy_(piece, non_blocking=True)
+        return
+    raw[:n].copy_(piece, non_blocking=True)
+    made = ld.convert(raw[:n].view(e.dtype), held)
+    if n == e.nbytes:
+        out[k] = made.reshape(e.shape)
+        return
+    if k not in out:
+        out[k] = torch.empty(e.shape, dtype=held, device=ld.device)
+    w = e.dtype.itemsize
+    out[k].view(-1)[at // w:(at + n) // w].copy_(made)
+
+
+def _load_staged(ld: _Load, keys: List[str], slots: int, cuda: bool) -> Dict[str, torch.Tensor]:
+    """CUDA / HIP target: every run through the pinned ring into device tensors that own their bytes; a tensor held in
+    another dtype uploaded as stored into one reused device buffer of the bound's size and converted there."""
     ring = _Ring(slots, ld.bound, cuda)
+    out: Dict[str, torch.Tensor] = {}
     with (torch.cuda.device(ld.device) if cuda else contextlib.nullcontext()):   # the slots, copies, events: its card
-        for run in coalesce(ld.layout, direct, ld.bound):
-            dst = {k: torch.empty(ld.layout.entries[k].nbytes, dtype=torch.uint8, device=ld.device) for k in run.keys}
-            _stage_run(ld.fd, ld.layout, run, dst, ring)
-            out.update({k: _typed(dst[k], ld.layout.entries[k]) for k in run.keys})
-        for k, t in ld.converted(converts):
-            flat = t.contiguous().reshape(-1).view(torch.uint8)
-            dst = torch.empty(flat.numel(), dtype=torch.uint8, device=ld.device)
-            _stage_host(flat, dst, ring)
-            out[k] = dst.view(t.dtype).reshape(t.shape)
+        converts = any(ld.held(k) != ld.layout.entries[k].dtype for k in keys)
+        raw = torch.empty(ld.bound, dtype=torch.uint8, device=ld.device) if converts else None
+        for run in coalesce(ld.layout, keys, ld.bound):
+            for lo in range(run.begin, run.end, ld.bound):       # one chunk, or a lone tensor cut at the bound
+                hi = min(lo + ld.bound, run.end)
+                host = ld.read(lo, hi)
+                i = ring.take()
+                slot = ring.slots[i][:hi - lo]
+                slot.copy_(host)
+                for k in run.keys:
+                    e = ld.layout.entries[k]
+                    a, b = max(e.begin, lo), min(e.end, hi)
+                    if a < b:
+                        _upload(ld, k, slot[a - lo:b - lo], a - e.begin, out, raw)
+                ring.release(i)
+    for k in keys:
+        e = ld.layout.entries[k]
+        if k in out and ld.held(k) == e.dtype:
+            out[k] = _typed(out[k], e)
     return out
 
 
@@ -316,9 +249,10 @@ def read_safetensors(path, keys: Optional[Iterable[str]] = None, device: str = "
     """{key: tensor on `device`} for the tensors of the safetensors file `path` named in `keys` (every tensor when
     None; a key the file lacks is not returned), in sorted key order, read without mapping the file.
 
-    `hold_as(stored dtype)` names the dtype a tensor is held in and `convert(tensor, dtype)` makes it (on the host);
-    `staged` (default: a CUDA / HIP `device`) streams through a ring of `slots` pinned buffers; `chunk_bytes` (default
-    `io.direct_read_chunk_bytes`) caps one read, a ring slot and a run, never above the largest tensor read."""
+    `hold_as(stored dtype)` names the dtype a tensor is held in and `convert(tensor, dtype)` makes it (on the host, or
+    on the device of a staged load); `staged` (default: a CUDA / HIP `device`) streams through a ring of `slots` pinned
+    buffers; `chunk_bytes` (default `io.direct_read_chunk_bytes`) caps a run, a ring slot and the device buffer of the
+    stored bytes, never above the largest tensor read."""
     path = os.fspath(path)
     layout = ShardLayout(path)
     want = set(layout.entries) if keys is None else set(keys)
@@ -330,11 +264,12 @@ def read_safetensors(path, keys: Optional[Iterable[str]] = None, device: str = "
     bound = -(-max(1, min(chunk_bytes or direct_read_chunk_bytes(), largest)) // _ALIGN) * _ALIGN
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     try:
-        ld = _Load(fd, layout, str(device), hold_as, convert, bound)
-        converts = [k for k in wanted if ld.held(k) != layout.entries[k].dtype]
-        direct = sorted(set(wanted) - set(converts))
-        out = (_load_staged(ld, direct, converts, slots, cuda) if (cuda if staged is None else staged)
-               else _load_host(ld, direct, converts))
+        ld = _Load(fd, layout, str(device), hold_as, convert, bound, weight_reader(path))
+        if cuda if staged is None else staged:
+            out = _load_staged(ld, wanted, slots, cuda)
+        else:
+            converts = [k for k in wanted if ld.held(k) != layout.entries[k].dtype]
+            out = _load_host(ld, sorted(set(wanted) - set(converts)), converts)
     finally:
         os.close(fd)
     for k in wanted:                                       # an empty tensor has no bytes to read
