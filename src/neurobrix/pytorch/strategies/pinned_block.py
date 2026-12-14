@@ -39,9 +39,9 @@ class PinnedHostBlock:                  # owns the block; the weights are views 
 
 def in_one_block(weights: Dict[str, Any]) -> Optional[torch.Tensor]:
     """Gather the unpinned CPU torch tensors of `weights` into one owned block, in place in the dict; the block, None when
-    none. A weight the container's loader handed is a view of its WHOLE shard, mapped private (copy-on-write): kept as
-    it is, the shard stays mapped for as long as the weight lives, and Windows charges such a mapping to the commit
-    limit whole. Gathered, each original goes with its assignment and the shard is unmapped when its read ends."""
+    none. The block is what one registration page-locks (`register_block`), and it never shares storage with what the
+    loader handed: a view kept of a mapped shard would keep the whole shard mapped for as long as the weight lives,
+    which Windows charges to the commit limit whole. Gathered, each original goes with its assignment."""
     names = [n for n, t in weights.items() if isinstance(t, torch.Tensor) and t.device.type == "cpu" and not t.is_pinned()]
     if not names:
         return None

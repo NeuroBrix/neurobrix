@@ -496,9 +496,9 @@ class TTSLLMEngine(ComponentFlowHandler):
         """
         if hasattr(self, "_default_conditioning_cache"):
             return self._default_conditioning_cache
-        from safetensors.torch import load_file
+        from neurobrix.pytorch.core.io.direct_safetensors import read_safetensors
         path = Path(self.ctx.pkg.cache_path) / "runtime" / "default_conditioning.safetensors"
-        conds = load_file(str(path)) if path.exists() else None
+        conds = read_safetensors(path) if path.exists() else None
         self._default_conditioning_cache = conds
         return conds
 
