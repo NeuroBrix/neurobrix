@@ -220,10 +220,10 @@ class G2P:
             return infl
         unread = sorted({ch for ch in key if ch not in _LTS_SINGLE and ch not in "'-"})
         if unread:
-            raise ValueError(f"the word {word!r} is not in the pronunciation lexicon and the letter-to-sound rules "
-                             f"cannot read its letters {' '.join(repr(c) for c in unread)}: no sound is invented "
-                             f"for them (write the word with letters the rules read, or use a voice whose lexicon "
-                             f"holds it)")
+            raise ValueError(f"ZERO FALLBACK: the word {word!r} is not in the pronunciation lexicon and the "
+                             f"letter-to-sound rules cannot read its letters {' '.join(repr(c) for c in unread)}: "
+                             f"no sound is invented for them (write the word with letters the rules read, or use a "
+                             f"voice whose lexicon holds it)")
         return self._lts(key)
 
     def convert(self, text: str) -> str:
