@@ -1647,19 +1647,15 @@ class ActivationProfiler:
         for dim in shape:
             if isinstance(dim, int):
                 resolved.append(dim)
+            elif isinstance(dim, str) and (dim in symbol_map or dim.isdigit()):
+                resolved.append(symbol_map[dim] if dim in symbol_map else int(dim))
+            elif strict:
+                raise ValueError(f"the dimension {dim!r} is " + ("bound by no symbol of the request"
+                                                               if isinstance(dim, str) else "neither a size nor a symbol"))
             elif isinstance(dim, str):
-                # Try direct lookup
-                if dim in symbol_map:
-                    resolved.append(symbol_map[dim])
-                elif dim.isdigit():
-                    resolved.append(int(dim))
-                else:
-                    # Try to infer from pattern
-                    inferred = self._infer_symbol(dim, symbol_map)
-                    resolved.append(inferred)
+                resolved.append(self._infer_symbol(dim, symbol_map))          # inferred from its pattern
             else:
-                # Unknown type - assume 1
-                resolved.append(1)
+                resolved.append(1)                                            # an unknown type: 1
 
         return resolved
 

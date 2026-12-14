@@ -158,10 +158,40 @@ def test_a_vendor_cut_is_floored_at_the_demand_observed_under_it():
     assert s._observed_cut_bytes("decoder") == 0                       # the floor ends with its solve
 
 
+def test_a_vendor_tile_run_in_chunks_is_floored_once_over_its_whole_cost(tmp_path, monkeypatch):
+    """A decoder tiled by its vendor runs each tile in its vendor's chunks. The demand observed under that run (700 MB)
+    already holds the clip input and output the tile reads and fills: the tile is priced at the larger of the chunk
+    price plus those buffers (400 + 100 + 100 MB) and the observation, never the observation plus the buffers."""
+    from neurobrix.pytorch.prism.profiler import ActivationProfiler
+    comp = tmp_path / "components" / "decoder"
+    comp.mkdir(parents=True)
+    tensor = {"symbolic_shape": {"dims": [50, 1024, 1024]}}          # 100 MB at fp16
+    comp.joinpath("graph.json").write_text(json.dumps(
+        {"tensors": {"x": tensor, "y": tensor}, "input_tensor_ids": ["x"], "output_tensor_ids": ["y"]}))
+    monkeypatch.setattr(ActivationProfiler, "build_symbol_map", lambda self, ic, *a, **k: {})
+    s = PrismSolver()
+    s._input_config = SimpleNamespace()
+    monkeypatch.setattr("dataclasses.replace", lambda ic, **kw: ic)
+    s._vendor_tiling_declaration = lambda _n: {"method": "mask_sum", "tile_in": [4, 32, 32], "source": "vendor"}
+    s._stream_declaration = lambda _c, _n: {"vendor_chunks": {"source": "vendor"}}
+    s._run_dtype = lambda _n: "float16"
+    asked = []
+    s._temporal_stream = lambda _c, _n, _r, floored=True: asked.append(floored) or {
+        "activation_bytes": (max(400, 700) if floored else 400) * _MB, "schedule": [1, 2], "park_states": False}
+    s._oom_observed = {"decoder": 1191.0 + 700.0}
+    s._cut_basis = {"decoder": ComponentMemory("decoder", weight_bytes=1191 * _MB, activation_bytes=1000 * _MB,
+                                               overhead_bytes=0)}
+    spec = s._vendor_tiling(SimpleNamespace(_cache_path=tmp_path), "decoder", None)
+    assert asked == [False] and spec["tiled_activation_bytes"] == 700 * _MB
+    s._oom_observed = {"decoder": 1191.0 + 300.0}                     # observed below the tile: the tile's price stands
+    assert s._vendor_tiling(SimpleNamespace(_cache_path=tmp_path), "decoder", None)["tiled_activation_bytes"] == 600 * _MB
+
+
 def test_neither_another_component_s_kv_cache_nor_a_graph_pool_is_the_failing_component_s_demand(monkeypatch):
     """GPU 0 holds 1000 MB live at a 100 MB ask: 200 MB of it in a captured graph's private pool (priced apart, as the
-    decoder's reserve), 300 MB the language model's KV cache as the plan prices it. The decoder needed 600 MB. A
-    pool and a KV cache on GPU 1 are not on the card that ran out."""
+    decoder's reserve), 300 MB the language model's KV pages as allocated. The decoder needed 600 MB. A pool and a KV
+    cache on GPU 1 are not on the card that ran out; a component that opened no cache (NBX_KV_RECOMPUTE, a refused
+    cache) holds no KV, whatever its plan priced for one: nothing is subtracted for it."""
     import torch
 
     import neurobrix.pytorch.core.device_utils as D
@@ -172,12 +202,18 @@ def test_neither_another_component_s_kv_cache_nor_a_graph_pool_is_the_failing_co
         {"device": 0, "segment_pool_id": (0, 0), "allocated_size": 500 * _MB},
         {"device": 0, "segment_pool_id": (1, 2), "allocated_size": 200 * _MB},
         {"device": 1, "segment_pool_id": (1, 3), "allocated_size": 50 * _MB}])
+    # a page pool stands in by (device, MB): the selection of what is subtracted is what is shown
+    monkeypatch.setattr(D, "tensor_bytes_on", lambda ts, dev: sum(mb for d, mb in ts if d == dev) * _MB)
+
+    def cache(device, k_mb, v_mb):
+        return SimpleNamespace(cache=SimpleNamespace(k_pools={0: (device, k_mb)}, v_pools={0: (device, v_mb)}))
     loaded = {"_weights_loaded": True, "_weights": {}}
     ex = SimpleNamespace(
-        executors={"decoder": SimpleNamespace(device="cuda:0", **loaded), "lm": SimpleNamespace(device="cuda:0", **loaded),
-                   "encoder": SimpleNamespace(device="cuda:1", **loaded)},
-        plan=SimpleNamespace(component_memory={"lm": SimpleNamespace(kv_bytes=300 * _MB),
-                                               "encoder": SimpleNamespace(kv_bytes=999 * _MB)}))
+        executors={"decoder": SimpleNamespace(device="cuda:0", **loaded),
+                   "lm": SimpleNamespace(device="cuda:0", _decoder_kv_wrapper=cache("cuda:0", 150, 150), **loaded),
+                   "tts": SimpleNamespace(device="cuda:0", **loaded),                       # no cache opened
+                   "encoder": SimpleNamespace(device="cuda:1", _decoder_kv_wrapper=cache("cuda:1", 500, 499), **loaded)},
+        plan=SimpleNamespace(component_memory={"tts": SimpleNamespace(kv_bytes=400 * _MB)}))
     oom = RuntimeError("CUDA out of memory. Tried to allocate 100.00 MiB. GPU 0 has a total capacity of 31.74 GiB")
     assert RuntimeExecutor._observed_demand_mb(ex, "decoder", oom) == pytest.approx(1000 - 200 + 100 - 300)
 

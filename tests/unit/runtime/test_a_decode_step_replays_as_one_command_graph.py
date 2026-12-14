@@ -315,3 +315,31 @@ def test_an_in_place_write_into_memory_the_step_does_not_own_is_eager():
     assert cg.writes_in_place("aten::index_put_") and cg.writes_in_place("aten::__iand__")
     assert not cg.writes_in_place("aten::index_put") and not cg.writes_in_place("aten::__and__")
     assert not cg.writes_in_place("aten::_to_copy")
+
+
+def test_an_output_no_op_reads_is_released_before_the_next_op_of_a_capture_runs():
+    """Op 0's output is read by no op (its slot is dropped right after it): the price frees it before op 1 allocates
+    (pytorch/prism/command_graph_reserve.step_events), so the capture must hold it no longer either - op 1 finds it
+    gone. Held in the loop's own name until the next op returned, its block could not serve op 1's allocation."""
+    import gc
+    import weakref
+    from types import SimpleNamespace
+
+    seen = {}
+
+    def call_op(arena, op, args, kwargs):
+        if op == 0:
+            out = torch.ones(4)
+            seen["op0"] = weakref.ref(out)
+            return out
+        gc.collect()
+        seen["alive_at_op1"] = seen["op0"]() is not None
+        return torch.zeros(1)
+
+    seq = SimpleNamespace(ops=[0, 1], call_op=call_op, store_result=lambda arena, op, i, result, args: result)
+    graph = SimpleNamespace(_seq=seq, _capturing=-1)
+    seg = SimpleNamespace(start=0, end=2, kills=[[0], [1]])
+    arena = SimpleNamespace(memory={0: None, 1: None})
+    dispatch = [(lambda a: (), lambda a: {})] * 2
+    cg.DecodeCommandGraph._run_segment(graph, arena, seg, dispatch, None)
+    assert seen["alive_at_op1"] is False

@@ -313,6 +313,7 @@ class ExecutedWidths(dict):
     copies an op's precision wrapper makes of its operands (`_Rules.operand_casts`), each of that tensor's numel at
     that width, alive while the op runs and freed when it returns. The profiler adds them to the op's in-op figure."""
     casts: Dict[str, List[Tuple[str, int]]]
+    layout: Dict[str, List[str]]    # {op uid: its fp32 operands made contiguous when strided} (`_Rules.wrapper_copies`)
     dtypes: Dict[str, str]          # the same tensors' dtype names (`runtime_dtypes`)
 
 
@@ -325,13 +326,15 @@ def runtime_widths(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
     """{tensor_id: bytes per element at runtime} for every tensor of `dag` - see
     `runtime_dtypes` - with the operand casts each op makes while it runs (`ExecutedWidths.casts`)."""
     casts: Dict[str, List[Tuple[str, str]]] = {}
+    layout: Dict[str, List[str]] = {}
     names = runtime_dtypes(
         dag, compute_dtype, engine, has_native_bf16=has_native_bf16,
         attention_operands=attention_operands, contract=contract,
-        stores_fp64=stores_fp64, tiling=tiling, shape_of=shape_of, casts=casts, seams=seams)
+        stores_fp64=stores_fp64, tiling=tiling, shape_of=shape_of, casts=casts, layout=layout, seams=seams)
     w = ExecutedWidths((tid, _dtypes().itemsize(n)) for tid, n in names.items())
     w.dtypes = names
     w.casts = {uid: [(t, _dtypes().itemsize(d)) for t, d in cs] for uid, cs in casts.items()}
+    w.layout = layout
     return w
 
 
@@ -340,14 +343,15 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
                    stores_fp64: bool,
                    tiling: Optional[TilingView] = None,
                    shape_of: Optional[Callable[[str], List[int]]] = None,
-                   casts: Optional[Dict[str, List[Tuple[str, str]]]] = None,
+                   casts: Optional[Dict[str, List[Tuple[str, str]]]] = None, layout: Optional[Dict[str, List[str]]] = None,
                    seams: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
     """{tensor_id: dtype name at runtime}. `casts`, when given, is filled with each op's operand casts
-    ({uid: [(tensor id, dtype name)]}, `_Rules.operand_casts`). `seams`: {seam input tid: the dtype its producer
-    runs at}, from the caller that priced the producing graph - a seam enters in that dtype; absent, its built
-    one. `shape_of(tid)` answers a tensor's shape at the
-    request (the matmul store rule reads M); absent, the built shape answers. `stores_fp64`:
-    whether the engine priced holds float64 / complex128 on the profile, read by its OWN branch
+    ({uid: [(tensor id, dtype name)]}, `_Rules.operand_casts`) and `layout` with the fp32 operands each op's wrapper
+    makes contiguous when strided ({uid: [tensor id]}, `_Rules.wrapper_copies`). `seams`: {seam input tid: the dtype
+    its producer runs at}, from the caller that priced the producing graph - a seam enters in that dtype; absent,
+    its built one. `shape_of(tid)` answers a tensor's shape at the request (the matmul store rule reads M); absent,
+    the built shape answers. `stores_fp64`: whether the engine priced holds float64 / complex128 on the profile,
+    read by its OWN branch
     (`triton.dtype.triton_stores_fp64` for the Triton engines, `core.dtype.config.
     device_supports_fp64` for ATen). Where it is False the compiled branch holds no float64 /
     complex128 tensor at all - it narrows every op built wide (`DtypeEngine._make_fp64_ceiling`),
@@ -409,9 +413,8 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
             raise ValueError(f"runtime_widths: execution_order names {uid!r}, absent from ops")
         outs = op.get("output_tensor_ids") or []
         ins = [t for t in (op.get("input_tensor_ids") or [])]
-        for t in ins:
-            if t not in out:
-                raise ValueError(f"runtime_widths: op {uid} reads {t!r} before any op produced it")
+        if (t := next((t for t in ins if t not in out), None)) is not None:
+            raise ValueError(f"runtime_widths: op {uid} reads {t!r} before any op produced it")
         result = None
         for tid in outs:
             name = built_dtype(tid)
@@ -425,9 +428,10 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
                 result = rule.op_dtype(uid, op, ins, out)
             out[tid] = result
         if casts is not None:
-            made = rule.operand_casts(uid, op, ins, out)
-            if made:
-                casts[uid] = made
+            made, kept = rule.wrapper_copies(uid, op, ins, out)
+            casts.update({uid: made} if made else {})
+            if kept and layout is not None:
+                layout[uid] = kept
     if engine in ATEN_ENGINES and not stores_fp64:
         out = {tid: rule.storage_dtype_name(name) for tid, name in out.items()}
     return out
@@ -485,6 +489,11 @@ class _Rules:
         """The copies the engine makes of this op's operands while it runs: [(tensor id, dtype)], each a buffer of
         that tensor's numel at that dtype. Each engine answers with its own rules."""
         raise NotImplementedError
+
+    def wrapper_copies(self, uid, op, ins, w) -> Tuple[List[Tuple[str, str]], List[str]]:
+        """(`operand_casts`, the operands this op's wrapper makes contiguous at their own width when they reach it
+        strided)."""
+        return self.operand_casts(uid, op, ins, w), []
 
     def _copies(self, fl, target) -> List[Tuple[str, str]]:
         return [(t, target) for t, d in fl if d != target]
@@ -607,50 +616,62 @@ class _AtenRules(_Rules):
         return compiled_weight_dtype(built, self.c)
 
     def operand_casts(self, uid, op, ins, w) -> List[Tuple[str, str]]:
-        """`DtypeEngine.compile_op`'s wrapper for this op, in its order, and the operand copies it makes: an fp32
-        wrapper `.float()`s every half operand, the lower-precision one `.to(C)`s every operand not at C, the
-        promote one widens every narrower operand, the fp16 squaring guard upcasts both of `x * x`; the
+        """The operand copies this op's dtype wrapper makes (`wrapper_copies`)."""
+        return self.wrapper_copies(uid, op, ins, w)[0]
+
+    def wrapper_copies(self, uid, op, ins, w) -> Tuple[List[Tuple[str, str]], List[str]]:
+        """`DtypeEngine.compile_op`'s wrapper for this op, in its order: (the operand copies it makes, the fp32
+        operands its fp32 wrapper `_make_fp32_wrapper` makes contiguous: copied at their own width while the op runs
+        when they reach it strided, untouched when contiguous). An fp32 wrapper `.float()`s every half operand, the
+        lower-precision one `.to(C)`s every operand not at C, the promote one widens every narrower operand, the fp16
+        squaring guard upcasts both of `x * x`; the
         `custom::rms_norm` kernel (`rms_norm_fp32`) holds x in fp32, its normed fp32 and that at the weight's
         dtype while it writes its output. Measured: mochi's VAE chunk, an fp32 conv input cast to fp16 (1.4 GB)
         and an fp16 matmul operand upcast (1.2 GB, the op its run died at) - unpriced, 2026-10-17."""
-        c = self.c
-        name = op.get("op_type", "").split("::")[-1].split(".")[0]
-        fl = [(t, d) for t, d, zero in self.floats(ins, w) if not zero]
-        if not fl or not self.contract.amp or name in _CASTS or name in ATEN_AMP_CREATION_FILL_OPS:
-            return []
+        kept: List[str] = []
 
-        def to(target):
-            return [(t, target) for t, d in fl if d != target]
-        if uid in self.contract.fp32_op_uids:                               # :851-854
-            return to("float32")
-        if name == "rms_norm":
-            x, d = fl[0]
-            weight = fl[1][1] if len(fl) > 1 else d
-            held = ([(x, "float32")] if d != "float32" else []) + [(x, "float32")]
-            return held + ([(x, weight)] if weight != "float32" else [])
-        if not self.half:                                                   # :870-871
+        def casts() -> List[Tuple[str, str]]:
+            c = self.c
+            name = op.get("op_type", "").split("::")[-1].split(".")[0]
+            fl = [(t, d) for t, d, zero in self.floats(ins, w) if not zero]
+            if not fl or not self.contract.amp or name in _CASTS or name in ATEN_AMP_CREATION_FILL_OPS:
+                return []
+
+            def to(target):
+                if target == "float32":                    # `_make_fp32_wrapper`: `.contiguous()` on every operand
+                    kept[:] = [t for t, d in fl if d == "float32"]
+                return [(t, target) for t, d in fl if d != target]
+            if uid in self.contract.fp32_op_uids:                               # :851-854
+                return to("float32")
+            if name == "rms_norm":
+                x, d = fl[0]
+                weight = fl[1][1] if len(fl) > 1 else d
+                held = ([(x, "float32")] if d != "float32" else []) + [(x, "float32")]
+                return held + ([(x, weight)] if weight != "float32" else [])
+            if not self.half:                                                   # :870-871
+                return []
+            if name in _CONV and self.fused_input(uid) is not None:
+                return []                       # the fused kernel reads its operands as they are
+            contract = self.contract.safe and c == "float16"
+            if name in ATEN_AMP_FP32_OPS:
+                return to(c) if (contract and name in ATEN_FP32_OPS_HALF_IO) else to("float32")
+            if name in ATEN_AMP_FP16_OPS:
+                if is_built_fp32_island(op, self.graph_dtype):                 # compile_op's rule: `_make_fp32_wrapper`
+                    return to("float32")
+                if c == "float16" and name in ATEN_FP16_NEED_FP32:
+                    if contract and (name in ATEN_FP16_GEMM_OPS or uid in self.contract.narrow_op_uids):
+                        return to(c)
+                    return to("float32")
+                return to(c)
+            if name in ATEN_AMP_PROMOTE_OPS:
+                widest = self.widest([(t, d, False) for t, d in fl])
+                return to(widest) if widest is not None and _dtypes().itemsize(widest) > 2 else []
+            if name == "mul" and c == "float16":
+                a = op.get("input_tensor_ids") or [None, None]
+                if len(a) >= 2 and a[0] == a[1] and fl[0][1] == "float16":
+                    return [(a[0], "float32"), (a[0], "float32")]
             return []
-        if name in _CONV and self.fused_input(uid) is not None:
-            return []                       # the fused kernel reads its operands as they are
-        contract = self.contract.safe and c == "float16"
-        if name in ATEN_AMP_FP32_OPS:
-            return to(c) if (contract and name in ATEN_FP32_OPS_HALF_IO) else to("float32")
-        if name in ATEN_AMP_FP16_OPS:
-            if is_built_fp32_island(op, self.graph_dtype):                 # compile_op's rule: `_make_fp32_wrapper`
-                return to("float32")
-            if c == "float16" and name in ATEN_FP16_NEED_FP32:
-                if contract and (name in ATEN_FP16_GEMM_OPS or uid in self.contract.narrow_op_uids):
-                    return to(c)
-                return to("float32")
-            return to(c)
-        if name in ATEN_AMP_PROMOTE_OPS:
-            widest = self.widest([(t, d, False) for t, d in fl])
-            return to(widest) if widest is not None and _dtypes().itemsize(widest) > 2 else []
-        if name == "mul" and c == "float16":
-            a = op.get("input_tensor_ids") or [None, None]
-            if len(a) >= 2 and a[0] == a[1] and fl[0][1] == "float16":
-                return [(a[0], "float32"), (a[0], "float32")]
-        return []
+        return casts(), kept
 
     def op_dtype(self, uid, op, ins, w) -> str:
         c = self.c

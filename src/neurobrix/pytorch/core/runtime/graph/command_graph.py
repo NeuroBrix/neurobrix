@@ -501,6 +501,9 @@ class DecodeCommandGraph:
                 self._check_after(i, result, seg, n)
             for s in seg.kills[n]:
                 mem[s] = None
+            # the op's result is dropped with its slots: an output no op reads is freed here, before the next op
+            # allocates, as the price replays it (pytorch/prism/command_graph_reserve.step_events)
+            result = args = kwargs = None
         self._capturing = -1
 
     def _check_before(self, i, op, seg, n, args, mem, outside) -> None:

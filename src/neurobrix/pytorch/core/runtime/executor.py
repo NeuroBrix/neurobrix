@@ -46,6 +46,14 @@ _PER_REQUEST = ("variable_resolver", "_input_resolver", "_input_synthesizer", "_
                 "_loop_id")
 
 
+
+def _kv_tensors(executor) -> list:
+    """The tensors of the KV cache `executor` opened (`core/flow/decoder_cache.open_decoder_cache`: its pages' pools,
+    with their scales and zero points where the cache is quantized); none where it opened no cache."""
+    cache = getattr(getattr(executor, "_decoder_kv_wrapper", None), "cache", None)
+    return [t for name in ("k_pools", "v_pools", "k_scales", "v_scales", "k_zps", "v_zps")
+            for t in (getattr(cache, name, None) or {}).values()]
+
 class RuntimeExecutor:
     """
     NeuroBrix Runtime Executor - Coordinator Only
@@ -1065,9 +1073,9 @@ class RuntimeExecutor:
         that failed (torch's out-of-memory message and allocator, `device_utils.oom_figures`), less the weights the
         other components loaded on that device hold now. Read at the failure, never from a baseline taken at the
         component's load: a warm daemon reuses an early-loaded component after later ones loaded beside it, and their
-        weights are not its demand; nor is the KV cache the plan prices for another loaded component on that device
-        (`ComponentMemory.kv_bytes`), nor any captured graph's pool (`oom_figures`). What another component handed it
-        is its input, part of its demand. None where the error states no figures."""
+        weights are not its demand; nor is the KV cache another loaded component holds on that device (its pages'
+        tensors as allocated, none where it opened no cache), nor any captured graph's pool (`oom_figures`). What
+        another component handed it is its input, part of its demand. None where the error states no figures."""
         from neurobrix.pytorch.core.device_utils import oom_figures, tensor_bytes_on
         figures = oom_figures(exc, getattr(self.executors.get(comp_name), "device", None))
         if figures is None:
@@ -1075,10 +1083,8 @@ class RuntimeExecutor:
         device, live, requested = figures
         others = [c for c, e in self.executors.items() if c != comp_name and getattr(e, "_weights_loaded", False)]
         beside = [t for c in others for t in (getattr(self.executors[c], "_weights", None) or {}).values()]
-        priced = getattr(self.plan, "component_memory", None) or {}
-        kv = sum(int(getattr(priced.get(c), "kv_bytes", 0) or 0) for c in others
-                 if str(getattr(self.executors[c], "device", "")) == device)
-        return max(0, live + requested - tensor_bytes_on(beside, device) - kv) / (1024 * 1024)
+        beside += [t for c in others for t in _kv_tensors(self.executors[c])]
+        return max(0, live + requested - tensor_bytes_on(beside, device)) / (1024 * 1024)
 
     def hold_components(self, persistent: bool) -> None:
         """Warm (True) or cold serving: whether every component executor keeps its weights between requests

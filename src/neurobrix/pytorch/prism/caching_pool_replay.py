@@ -7,8 +7,9 @@ compiled engine runs):
 * a request is rounded up to `MIN_BLOCK` (512 B); one of at most `SMALL_SIZE` (1 MiB) is a small block, a larger one a
   large block, and each class keeps blocks of its own;
 * a request takes the smallest free block of its class that holds it (the lowest address among equal sizes), split
-  from `MIN_BLOCK` of rest on (torch keeps a fixed segment's large rest of `SMALL_SIZE` or less inside the block: no
-  large request fits it, so the bytes reserved are the same); a freed block merges with its free neighbours;
+  as torch's `shouldSplit` splits it: a small block or any block of an expandable segment from `MIN_BLOCK` of rest on,
+  a fixed segment's large block only where its rest exceeds `SMALL_SIZE` (a smaller rest stays inside the block, held
+  with it and freed with it); a freed block merges with its free neighbours;
 * when no free block holds it, the pool takes more from the device. Under fixed segments (torch's default), a new
   segment: `SMALL_BUFFER` (2 MiB) for a small block, `LARGE_BUFFER` (20 MiB) for a large one under `MIN_LARGE_ALLOC`
   (10 MiB), the request rounded up to `ROUND_LARGE` (2 MiB) above. Under expandable segments (`expandable_segments:True`)
@@ -85,7 +86,7 @@ class CachingPool:
         small = size <= SMALL_SIZE
         block = self._best_fit(small, size) or self._grow(small, size)
         rest = block.size - size
-        if rest >= MIN_BLOCK:
+        if rest > SMALL_SIZE if not (small or self.expandable) else rest >= MIN_BLOCK:
             seg = block.segment
             seg.insert(seg.index(block) + 1, _Block(seg, block.start + size, rest))
             block.size = size

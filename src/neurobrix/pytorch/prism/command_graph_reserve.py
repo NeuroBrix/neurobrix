@@ -77,12 +77,14 @@ DRIVER_NODE_KEY = "compiled_command_graph_driver_kb_per_node"
 @dataclass(frozen=True)
 class CapturedStepPrice:
     """What a captured decode step holds: its pool, its warm-up stream's blocks, its segments' input copies, the
-    driver's graph memory (None: unmeasured, not priced), and the sentence the plan states."""
+    driver's graph memory (None: unmeasured, not priced), the sentence the plan states, and the card models whose
+    driver share is unmeasured: there the price, and every fit that holds it, is no bound (`unbounded_fit`)."""
     pool_bytes: int = 0
     warm_up_bytes: int = 0
     driver_bytes: Optional[int] = None
     note: str = ""
     input_copy_bytes: int = 0
+    unmeasured_on: Tuple[str, ...] = ()
 
     @property
     def total_bytes(self) -> int:
@@ -161,10 +163,15 @@ def _lives(profiler, seg_of, root) -> Tuple[Dict[str, int], set]:
 
 
 def _op_events(uid, op, casts, strided, numel, widths, root) -> List[tuple]:
-    """One captured op's allocations: its operand copies (a strided one made strided, then contiguous), its outputs
-    that are buffers of their own, then the copies freed as it returns."""
+    """One captured op's allocations: its operand copies (a strided one made strided, then contiguous), the contiguous
+    copy of each strided operand its fp32 wrapper keeps at its width (`ExecutedWidths.layout`; a contiguous one is
+    read as it is), its outputs that are buffers of their own, then the copies freed as it returns."""
     events: List[tuple] = []
     copies = []
+    for t in (getattr(widths, "layout", None) or {}).get(uid, ()):
+        if t in strided:
+            events.append(("alloc", ("layout", uid, t), numel(t) * int(widths[t])))
+            copies.append(("layout", uid, t))
     for k, (t, width) in enumerate(casts.get(uid, ())):
         events.append(("alloc", ("copy", uid, k), numel(t) * int(width)))
         if t in strided:
@@ -262,13 +269,15 @@ def decode_reserve(profiler, input_config, is_decode: bool, profile, mode: str, 
         models.setdefault(f"{getattr(getattr(d, 'brand', None), 'value', getattr(d, 'brand', '?'))}/{d.architecture}", d)
     prices = {where: _priced_on(vendor_memory(d), events, where) for where, d in models.items()}
     where = max(prices, key=lambda w: prices[w].total_bytes)
+    unmeasured = tuple(w for w, p in prices.items() if p.driver_bytes is None)
     if len(prices) == 1:
-        return prices[where]
+        return replace(prices[where], unmeasured_on=unmeasured)
     # a card model whose driver share is unmeasured is named so: its price lacks that share, and the largest is then
     # no bound over it
     each = ", ".join(f"{w} {p.total_bytes / _MIB:.0f} MiB{' (driver unmeasured)' if p.driver_bytes is None else ''}"
                      for w, p in prices.items())
-    return replace(prices[where], note=f"{prices[where].note}; the largest of its card models' prices ({each})")
+    return replace(prices[where], note=f"{prices[where].note}; the largest of its card models' prices ({each})",
+                   unmeasured_on=unmeasured)
 
 
 def _priced_on(memory: Dict[str, Any], events, where: str) -> CapturedStepPrice:
@@ -287,7 +296,21 @@ def plan_fields(mem) -> Dict[str, Any]:
     """What `neurobrix plan --json` states of `mem`'s captured decode step (`plan_record`): its bytes and its sentence,
     nothing where no step is captured."""
     note = getattr(mem, "command_graph_note", "")
-    return {"command_graph_bytes": int(mem.command_graph_bytes), "command_graph": note} if note else {}
+    if not note:
+        return {}
+    fit = unbounded_fit(mem)
+    return {"command_graph_bytes": int(mem.command_graph_bytes), "command_graph": note,
+            **({"command_graph_fit": fit} if fit else {})}
+
+
+def unbounded_fit(mem) -> str:
+    """Why the fits that hold `mem`'s captured-step reserve (`held_mb`: the whole-component figure, the lifecycle
+    peak) are no bound: the card models whose driver share is unmeasured, so the reserve they add lacks it. Empty
+    where every share is measured. The fit is kept, never refused: the share is measured at the first --compiled
+    launch, before the plan that launch solves, and a run that outgrows the card is re-planned at its observed demand."""
+    where = tuple(getattr(mem, "command_graph_unmeasured_on", ()) or ())
+    return (f"every fit holding its captured decode step is short of the driver's graph memory on "
+            f"{', '.join(where)}, unmeasured there: no bound") if where else ""
 
 
 def held_mb(mem, device_string: str, mode: str) -> float:

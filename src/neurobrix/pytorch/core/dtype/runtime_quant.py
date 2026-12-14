@@ -149,7 +149,18 @@ def hadamard_rotate(x: torch.Tensor, group_size: int) -> torch.Tensor:
     """Rotate every `group_size` block of `x`'s last dimension by the orthonormal Hadamard matrix (its own inverse), in fp32."""
     h = _hadamard_matrix(int(group_size), str(x.device))
     shape = x.shape
-    return (x.float().reshape(*shape[:-1], shape[-1] // group_size, group_size) @ h).reshape(shape).to(x.dtype)
+    rotated = (x.float().reshape(*shape[:-1], shape[-1] // group_size, group_size) @ h).reshape(shape)
+    out = rotated.to(x.dtype)
+    if _narrow(x.dtype) and bool((~torch.isfinite(out) & torch.isfinite(rotated)).any()):
+        raise RuntimeError(f"ZERO FALLBACK: a {str(x.dtype).split('.')[-1]} activation rotated by the Hadamard matrix "
+                           f"(group {group_size}) leaves the dtype's range ({rotated.abs().max().item():.6g}), where the "
+                           f"unrotated one fits it")
+    return out
+
+
+def _narrow(dtype: torch.dtype) -> bool:
+    """`dtype` holds a smaller range than bf16 (fp16, fp8): a sum or a rotation of in-range values can leave it."""
+    return dtype.is_floating_point and torch.finfo(dtype).max < torch.finfo(torch.bfloat16).max
 
 
 def quantize_tensor(tensor: torch.Tensor, mode: str = "int8") -> QuantizedWeight:
@@ -214,13 +225,18 @@ def dequantize_tensor(qw: QuantizedWeight, *, out_dtype: Optional[torch.dtype] =
 def _scales_in(qw: QuantizedWeight, dtype: torch.dtype, kernel: str) -> torch.Tensor:
     """`qw`'s scales in `dtype`, the dtype `kernel` reads them in; refused by name where one does not survive the cast (a
     non-zero scale rounded to zero, or one out of the dtype's range): its row or group would compute from a wrong weight."""
-    cast = qw.scale.to(dtype)
-    lost = int(((cast == 0) & (qw.scale != 0)).sum()) + int((~torch.isfinite(cast)).sum())
+    return _scales_kept(qw, qw.scale, qw.scale.to(dtype), f"in {str(dtype).split('.')[-1]}, the dtype aten::{kernel} "
+                        f"reads them in")
+
+
+def _scales_kept(qw: QuantizedWeight, before: torch.Tensor, after: torch.Tensor, where: str) -> torch.Tensor:
+    """`after`, refused by name where a scale of `before` did not survive into it (a non-zero one rounded to zero, or
+    one out of range): its row or group would compute from a wrong weight."""
+    lost = int(((after == 0) & (before != 0)).sum()) + int((~torch.isfinite(after)).sum())
     if lost:
-        raise RuntimeError(f"ZERO FALLBACK: {lost} of the {qw.scale.numel()} scales of an {qw.mode} weight "
-                           f"{tuple(qw.orig_shape)} round to zero or overflow in {str(dtype).split('.')[-1]}, the dtype "
-                           f"aten::{kernel} reads them in")
-    return cast
+        raise RuntimeError(f"ZERO FALLBACK: {lost} of the {before.numel()} scales of an {qw.mode} weight "
+                           f"{tuple(qw.orig_shape)} round to zero or overflow {where}")
+    return after
 
 
 def bind_fused_gemm(qw: QuantizedWeight, spec: Optional[FusedGemm],
@@ -275,12 +291,20 @@ def _fused_linear(x: torch.Tensor, qw: QuantizedWeight, bias: Optional[torch.Ten
                            f"{str(x2.dtype).split('.')[-1]} activation reached a weight bound for "
                            f"{str(qw.scale.dtype).split('.')[-1]}, and that kernel would round it")
     x2 = x2.to(compute)
-    scales = qw.scale.to(compute) if alpha == 1 else qw.scale.to(compute) * alpha
+    scales = qw.scale.to(compute)
+    if alpha != 1:
+        scales = _scales_kept(qw, scales, scales * alpha, f"scaled by alpha {alpha!r}")
     if qw.mode == "int4_hadamard":
         x2 = hadamard_rotate(x2, qw.group_size)
-    y = _fused_kernel_call(qw)(x2.contiguous(), scales).to(x.dtype)
+    y = _fused_kernel_call(qw)(x2.contiguous(), scales)
     if bias is not None:
+        # the kernel stores its product in `compute`: a product past a narrow dtype's range is an infinity no bias
+        # brings back, where a bias added before the narrowing (aten::addmm) can
+        if _narrow(y.dtype) and bool((~torch.isfinite(y)).any()) and bool(torch.isfinite(x2).all()):
+            raise RuntimeError(f"ZERO FALLBACK: aten::{qw.kernel} stored a {str(y.dtype).split('.')[-1]} product past "
+                               f"the dtype's range before its bias was added")
         y = y + bias
+    y = y.to(x.dtype)
     return y.reshape(*x.shape[:-1], y.shape[-1])
 
 
@@ -330,8 +354,8 @@ def quantized_addmm(
     if not isinstance(b, QuantizedWeight) and not isinstance(a, QuantizedWeight):
         return torch.ops.aten.addmm(bias, a, b, beta=beta, alpha=alpha)
     if _fused_as_transposed(b) and not isinstance(a, QuantizedWeight):
-        y = _fused_linear(a, b, alpha=alpha)
-        return y if beta == 0 else y + (bias if beta == 1 else bias * beta)       # beta 0: the bias is not read
+        # beta 0: the bias is not read; otherwise it is added in the kernel's dtype, before the narrowing
+        return _fused_linear(a, b, None if beta == 0 else (bias if beta == 1 else bias * beta), alpha=alpha)
     dtype = a.dtype if isinstance(a, torch.Tensor) else b.dtype
     return torch.ops.aten.addmm(bias, _materialize_weight(a, dtype), _materialize_weight(b, dtype), beta=beta, alpha=alpha)
 

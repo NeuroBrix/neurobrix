@@ -284,6 +284,25 @@ def test_an_activation_the_kernel_would_round_is_refused_by_name(monkeypatch):
         quantized_linear(torch.randn(2, 64), bound)
 
 
+@pytest.mark.parametrize("mode", ["int4", "int4_hadamard"])
+def test_a_sliced_activation_at_a_bf16_only_int4_kernel_runs_in_bf16_and_a_pinned_fp32_slice_is_refused(mode,
+                                                                                                     monkeypatch):
+    """A sliced stretch hands the bound weight a view of its activation (rows of a wider tensor, not contiguous). The
+    CUDA int4 kernel reads bf16 alone, stood in by the CPU kernel made to read bf16 alone: a bf16 slice gives the whole
+    op's rows, and the fp32 slice a precision pin hands it (`chunked_piece` pins a contraction narrower than its
+    accumulator) is refused by name, never rounded to bf16 slice by slice."""
+    qw = quantize_tensor(torch.randn(16, 128), mode)
+    bound = bind_fused_gemm(qw, fused_gemm_for("cpu", None, BF16, mode)[0], BF16)
+    monkeypatch.setitem(rq._KERNEL_DTYPES, ("_weight_int4pack_mm_for_cpu", "cpu"), (BF16,))
+    whole = torch.randn(6, 2, 128, dtype=BF16)
+    part = whole[:, 1]                                                   # a strided view, as a slice is
+    assert not part.is_contiguous()
+    assert torch.equal(quantized_linear(part, bound), quantized_linear(whole, bound)[:, 1])
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: aten::_weight_int4pack_mm_for_cpu on cpu reads bfloat16 "
+                                           "activations; a float32 activation reached a weight bound for bfloat16"):
+        quantized_linear(whole.float()[:, 1], bound)
+
+
 def test_addmm_scales_the_product_by_alpha_before_it_is_stored():
     """512 x 256 ones is 131072, past fp16's 65504: an fp16 kernel storing the product before alpha 0.25 gives inf,
     aten.addmm gives 32768."""
@@ -299,6 +318,50 @@ def test_addmm_with_beta_zero_does_not_read_the_bias():
     bias = torch.full((16,), float("nan"))
     y = quantized_addmm(bias, torch.ones(1, 64), bound, beta=0)
     assert torch.equal(y, torch.full((1, 16), 64.0))
+
+
+def test_an_alpha_that_rounds_the_scales_to_zero_is_refused_by_name():
+    """fp16 int8 scales of 1/127 times alpha 1e-6 fall below fp16's smallest subnormal: the kernel would return 0 where
+    aten.addmm gives about 0.064. alpha 0.5 keeps them."""
+    qw = quantize_tensor(torch.ones(16, 64, dtype=F16), "int8")
+    bound = bind_fused_gemm(qw, fused_gemm_for("cpu", None, F16, "int8")[0], F16).with_pretransposed(True)
+    x = torch.full((1, 64), 1000.0, dtype=F16)
+    with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: 16 of the 16 scales of an int8 weight \(16, 64\) round to "
+                                           r"zero or overflow scaled by alpha 1e-06"):
+        quantized_addmm(torch.zeros(16, dtype=F16), x, bound, alpha=1e-6)
+    assert torch.equal(quantized_addmm(torch.zeros(16, dtype=F16), x, bound, alpha=0.5),
+                       torch.full((1, 16), 32000.0, dtype=F16))
+
+
+def test_an_fp16_activation_the_hadamard_rotation_takes_past_fp16_is_refused_by_name():
+    """A group of 64 values of 10000 rotates to a first lane of 80000, past fp16's 65504; 1000 rotates to 8000."""
+    with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: a float16 activation rotated by the Hadamard matrix "
+                                           r"\(group 64\) leaves the dtype's range \(80000\)"):
+        hadamard_rotate(torch.full((1, 64), 10000.0, dtype=F16), 64)
+    rotated = hadamard_rotate(torch.full((1, 64), 1000.0, dtype=F16), 64)
+    assert rotated[0, 0].item() == 8000.0 and torch.equal(rotated[0, 1:], torch.zeros(63, dtype=F16))
+    assert hadamard_rotate(torch.full((1, 64), 10000.0, dtype=BF16), 64)[0, 0].item() == 79872.0      # bf16 holds it
+
+
+def test_a_product_past_fp16_is_refused_where_its_bias_would_have_brought_it_back():
+    """128 unit int8 weights and fp16 activations of 512: the product 65536 is past fp16's 65504. A bias of -32768
+    added first gives 32768 (aten.addmm); the fp16 kernel stores inf before it: refused by name. Without the overflow,
+    the bias is added in the kernel's dtype."""
+    qw = quantize_tensor(torch.ones(16, 128, dtype=F16), "int8")
+    plain = bind_fused_gemm(qw, fused_gemm_for("cpu", None, F16, "int8")[0], F16)
+    bound = plain.with_pretransposed(True)
+    bias = torch.full((16,), -32768.0, dtype=F16)
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: aten::_weight_int8pack_mm stored a float16 product past the "
+                                           "dtype's range before its bias was added"):
+        quantized_addmm(bias, torch.full((1, 128), 512.0, dtype=F16), bound)
+    with pytest.raises(RuntimeError, match="before its bias was added"):
+        quantized_linear(torch.full((1, 128), 512.0, dtype=F16), plain, bias)
+    y = quantized_addmm(bias, torch.full((1, 128), 256.0, dtype=F16), bound)
+    assert torch.equal(y, torch.zeros(1, 16, dtype=F16))
+    # bound in fp32, the fp16 activation computes in fp32: 65536 holds there, the bias is added before the narrowing
+    wide = bind_fused_gemm(qw, fused_gemm_for("cpu", None, F32, "int8")[0], F32).with_pretransposed(True)
+    y = quantized_addmm(bias, torch.full((1, 128), 512.0, dtype=F16), wide)
+    assert torch.equal(y, torch.full((1, 16), 32768.0, dtype=F16))
 
 
 def test_int4_codes_and_scales_are_the_triton_format():

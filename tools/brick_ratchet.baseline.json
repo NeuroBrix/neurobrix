@@ -503,7 +503,7 @@
     5
    ],
    "src/neurobrix/pytorch/prism/profiler.py::ActivationProfiler._resolve_shape": [
-    44,
+    43,
     5
    ],
    "src/neurobrix/pytorch/prism/profiler.py::ActivationProfiler.build_symbol_map": [
@@ -595,7 +595,7 @@
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._vendor_tiling": [
-    67,
+    66,
     3
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver.solve": [

@@ -36,6 +36,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import re
+
 import pytest
 
 from neurobrix.pytorch.core.runtime.graph import command_graph as cg
@@ -144,6 +146,17 @@ def test_fixed_segments_round_by_their_class():
     assert _pool(False, ("alloc", "a", 19 * _MB + 512 * _KB), ("alloc", "b", 2 * _MB)) == 40 * _MB
 
 
+def test_a_fixed_large_block_keeps_a_rest_of_1_mib_or_less_and_frees_it_with_itself():
+    """torch's shouldSplit: a fixed segment's large block is split only where its rest exceeds 1 MiB. d (3.5 MiB) takes
+    b's freed 4 MiB block whole; c's freed 12 MiB then merges with nothing, and e (12.25 MiB) needs a 14 MiB segment."""
+    seq = [("alloc", "a", 4 * _MB), ("alloc", "b", 4 * _MB), ("alloc", "c", 12 * _MB), ("free", "b"),
+           ("alloc", "d", 3 * _MB + 512 * _KB), ("free", "c"), ("alloc", "e", 12 * _MB + 256 * _KB)]
+    assert _pool(False, *seq) == (20 + 14) * _MB
+    # a rest past 1 MiB is split off and serves the next request in the same segment
+    assert _pool(False, ("alloc", "a", 4 * _MB), ("alloc", "b", 2 * _MB), ("free", "a"), ("alloc", "c", 2 * _MB),
+                 ("alloc", "d", 2 * _MB)) == 20 * _MB
+
+
 def test_expandable_segments_map_pages_and_grow_their_free_tail():
     assert _pool(True, ("alloc", "a", 600)) == 2 * _MB
     assert _pool(True, ("alloc", "a", 4 * _MB), ("alloc", "b", 17 * _MB)) == 40 * _MB    # b past a's page
@@ -244,6 +257,26 @@ def test_the_step_sequence_is_its_ops_allocations_a_strided_copy_twice_and_no_vi
     assert copies == [("alloc", ("input", 0, "input::x"), H * 2)]        # the graph input, the weight never
 
 
+def test_a_strided_fp32_operand_the_fp32_wrapper_keeps_at_its_width_is_copied_contiguous_while_the_op_runs():
+    """An fp32 weight: the fp32 wrapper casts only x, and still makes W^T contiguous (`ExecutedWidths.layout`). The
+    copy is allocated with the op and freed as it returns; x, contiguous, is read as it is."""
+    graph = _step_graph()
+    graph["tensors"]["param::w"]["dtype"] = graph["tensors"]["wt"]["dtype"] = "float32"
+    w = _widths(graph)
+    w.casts = {"aten.mm::0": [("input::x", 4)]}
+    w.layout = {"aten.mm::0": ["wt", "input::x"]}
+    pool, side, _, _ = cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), w,
+                                       cgr.eager_rule(None))
+    assert pool == side == [
+        ("alloc", ("layout", "aten.mm::0", "wt"), F * H * 4),          # W^T made contiguous, at fp32
+        ("alloc", ("copy", "aten.mm::0", 0), H * 4),                  # x to fp32
+        ("alloc", "y", F * 4),
+        ("free", ("layout", "aten.mm::0", "wt")), ("free", ("copy", "aten.mm::0", 0)),
+        ("alloc", "o", F * 2),
+        ("free", "y"),
+    ]
+
+
 def test_each_segment_copies_what_it_reads_from_outside_the_captured_ops_and_keeps_it():
     """After the eager attention, segment 1 reads the attention's output and the graph's input again: each is copied
     into a buffer of that segment (`DecodeCommandGraph._capture_segment`), none freed; y, segment 0's output, is the
@@ -309,7 +342,7 @@ def test_an_unmeasured_driver_is_not_priced_and_the_plan_says_so(monkeypatch):
     price = _priced(monkeypatch)
     assert (price.pool_bytes, price.warm_up_bytes, price.input_copy_bytes, price.driver_bytes) == (
         42 * _MB, 42 * _MB, 2 * _MB, None)
-    assert price.total_bytes == 86 * _MB
+    assert price.total_bytes == 86 * _MB and price.unmeasured_on == ("nvidia/volta",)
     assert ("memory.compiled_command_graph_driver_mb and memory.compiled_command_graph_driver_kb_per_node are "
             "unmeasured on nvidia/volta") in price.note
     assert ("pool 42 MiB, the warm-up stream's blocks 42 MiB and its segments' input copies 2 MiB (expandable "
@@ -386,6 +419,24 @@ def test_a_card_model_whose_driver_share_is_unmeasured_is_named_beside_the_large
                                "compiled", _widths(graph))
     assert price.driver_bytes == 22 * _MB + 3 * 64 * _KB
     assert "(nvidia/volta 108 MiB, nvidia/ampere 86 MiB (driver unmeasured))" in price.note, price.note
+    assert price.unmeasured_on == ("nvidia/ampere",)
+
+
+def test_a_fit_holding_a_reserve_short_of_its_driver_share_is_stated_as_no_bound_in_the_plan(tmp_path):
+    """The gates keep the reserve's fit (the share is measured at the first --compiled launch, before its plan); the
+    plan carries the card models where it lacks the driver share and states every fit holding it is no bound there."""
+    m = ComponentMemory("model", weight_bytes=2000 * _MB, activation_bytes=80 * _MB, overhead_bytes=0,
+                        command_graph_bytes=86 * _MB, command_graph_note="captured decode step: ...",
+                        command_graph_unmeasured_on=("nvidia/ampere",))
+    assert "driver's graph memory on nvidia/ampere, unmeasured there: no bound" in cgr.plan_fields(m)["command_graph_fit"]
+    plan = ExecutionPlan(components={}, target_dtype="float16", total_memory_mb=m.total_mb, strategy="single_gpu",
+                         component_memory={"model": m})
+    plan.save(tmp_path / "plan.json")
+    assert ExecutionPlan.load(tmp_path / "plan.json").component_memory["model"].command_graph_unmeasured_on == (
+        "nvidia/ampere",)
+    measured = ComponentMemory("model", weight_bytes=0, activation_bytes=0, overhead_bytes=0,
+                               command_graph_bytes=86 * _MB, command_graph_note="captured decode step: ...")
+    assert "command_graph_fit" not in cgr.plan_fields(measured)
 
 
 def test_a_dimension_that_does_not_evaluate_at_the_request_is_refused_not_read_at_its_build_value():
@@ -398,6 +449,21 @@ def test_a_dimension_that_does_not_evaluate_at_the_request_is_refused_not_read_a
     assert prof._resolve_shape(graph["tensors"]["input::x"], symbols) == [1, H]
     with pytest.raises(ValueError, match=r"ZERO FALLBACK: a dimension of input::x is an expression that does not "
                                          r"evaluate to a size at this request \(unbound symbol s_unbound\)"):
+        prof.tensor_shape("input::x", symbols)
+
+
+@pytest.mark.parametrize("dim, said", [("hidden_dim", "'hidden_dim' is bound by no symbol of the request"),
+                                        (2.5, "2.5 is neither a size nor a symbol")])
+def test_a_legacy_dimension_no_symbol_binds_is_refused_not_read_as_1(dim, said):
+    """A shape without symbolic dims, its dimension a name the request does not bind (or neither an int nor a name):
+    the activation walk reads 1 for it, the captured step's allocations refuse it by name."""
+    graph = _step_graph()
+    graph["tensors"]["input::x"].pop("symbolic_shape", None)
+    graph["tensors"]["input::x"]["shape"] = [dim, H]
+    prof = ActivationProfiler(graph)
+    symbols = prof.build_symbol_map(InputConfig(batch_size=1, seq_len=1))
+    assert prof._resolve_shape(graph["tensors"]["input::x"], symbols) == [1, H]
+    with pytest.raises(ValueError, match=f"ZERO FALLBACK: a dimension of input::x .*{re.escape(said)}"):
         prof.tensor_shape("input::x", symbols)
 
 
