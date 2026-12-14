@@ -220,19 +220,10 @@ class G2P:
             return infl
         unread = sorted({ch for ch in key if ch not in _LTS_SINGLE and ch not in "'-"})
         if unread:
-            # A reading rule, not a fallback: an accented spelling the lexicon lacks is looked up as the lexicon
-            # spells it, its accents stripped (Unicode NFD minus combining marks: cafe with an acute -> cafe). The
-            # lexicon still decides the sound; when it holds neither spelling the word is refused below.
-            bare = "".join(ch for ch in unicodedata.normalize("NFD", key) if not unicodedata.combining(ch))
-            if bare != key:
-                ipa = self._lex.get(bare) or self._inflect(bare)
-                if ipa is not None:
-                    return ipa
             raise ValueError(f"ZERO FALLBACK: the word {word!r} is not in the pronunciation lexicon and the "
                              f"letter-to-sound rules cannot read its letters {' '.join(repr(c) for c in unread)}: "
-                             f"no sound is invented for them (the lexicon holds neither this spelling nor "
-                             f"{bare!r}; write the word with letters the rules read, or use a voice whose lexicon "
-                             f"holds it)")
+                             f"no sound is invented for them (write the word with letters the rules read, or use a "
+                             f"voice whose lexicon holds it)")
         return self._lts(key)
 
     def convert(self, text: str) -> str:
