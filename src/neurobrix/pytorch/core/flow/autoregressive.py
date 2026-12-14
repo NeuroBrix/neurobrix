@@ -918,8 +918,8 @@ class AutoregressiveHandler(FlowHandler):
     def decode_steps(self, session, strategy, generator, hidden: torch.Tensor, batch_size: int):
         """The token-by-token decode of a prefilled request, as a generator that yields after each token's step (the
         step index) and ends when the generator is done (core/runtime/steps.drain runs it whole). Where the request
-        allows it (decode_run_ahead), the step of the next token is queued before the token is read back, and the
-        step that ran past the last token is rewound."""
+        allows it (decode_run_ahead), from the second token on the step of the next token is queued before the token is
+        read back, and the step that ran past the last token is rewound."""
         from neurobrix.pytorch.core.flow.decode_run_ahead import readback_for
         # ── DECODE LOOP ────────────────────────────────
         _debug_decode = os.environ.get("NBX_DEBUG_DECODE", "0") == "1"
@@ -946,8 +946,6 @@ class AutoregressiveHandler(FlowHandler):
             # `flow.first_token` is stamped inside the step, at the per-token
             # emit site every decoding flow shares (decode_progress.emit).
             next_token = generator.sample(logits, step_idx)
-            if step_idx == 0:
-                readback = readback_for(session, batch_size, next_token, _debug_decode)
             if readback is not None and step_idx + 1 < generator.max_tokens:
                 # run ahead: the token's readback is queued, then the next step, and only then is the token read
                 readback.start(next_token)
@@ -969,6 +967,10 @@ class AutoregressiveHandler(FlowHandler):
                           f"cache_seq={cache_info.get('seq_len', '?')} pos_off={cache_info.get('position_offset', '?')}")
             if is_done:
                 break
+            if step_idx == 0:
+                # the first token is read before the first decode step (where its step is compiled and captured) is
+                # queued, so the run-ahead starts at the second token and adds nothing to the time to the first
+                readback = readback_for(session, batch_size, next_token, _debug_decode)
             hidden = self._decode_next(session, strategy, next_token, step_idx, batch_size)
             yield step_idx
 
