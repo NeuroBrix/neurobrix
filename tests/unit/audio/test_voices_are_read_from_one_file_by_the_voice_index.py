@@ -309,11 +309,16 @@ def test_a_voice_of_another_language_is_refused_even_with_a_lexicon_while_the_fr
 
 
 def test_a_word_with_accented_letters_is_looked_up_whole_never_in_fragments():
-    runner = g2p.G2P({"été": "ete", "fox": "fˈɑːks"})
+    runner = g2p.G2P({"été": "ete", "fox": "fˈɑːks", "cafe": "kæfˈeɪ", "naive": "naɪˈiːv", "resume": "ɹˈɛzəmeɪ"})
     assert runner.convert("été, fox.") == "ete, fˈɑːks."
-    with pytest.raises(ValueError, match=r"ZERO FALLBACK: the word 'café' is not in the pronunciation "
-                                         r"lexicon .* cannot read its letters 'é'"):
-        runner.convert("café")
+    # The shipped English lexicons spell these without accents: the accented word reads as the lexicon spells it.
+    assert runner.convert("café naïve résumé") == runner.convert("cafe naive resume") == "kæfˈeɪ naɪˈiːv ɹˈɛzəmeɪ"
+    assert runner.convert("cafés") == runner.convert("cafes")                     # an inflection of the bare spelling
+    with pytest.raises(ValueError, match=r"ZERO FALLBACK: the word 'zoë' is not in the pronunciation "
+                                         r"lexicon .* cannot read its letters 'ë'.*neither this spelling nor 'zoe'"):
+        runner.convert("zoë")                                                          # neither spelling: refused
+    with pytest.raises(ValueError, match=r"cannot read its letters 'ø'"):
+        runner.convert("smørrebrød")                                    # a letter NFD does not strip: refused
     assert runner.convert("Don't fox-trot it's") == "dɑːnt fˈɑːkstɹɑːt ɪts"                   # English as before
 
 
