@@ -4,6 +4,21 @@ length, never a guess."""
 from __future__ import annotations
 
 import itertools
+import weakref
+
+#: masks whose content is a function of the step's shapes alone (`hold_fixed_content`) -> [their reference, the verdict
+#: of their causal proof or None until it is read]
+_FIXED: dict = {}
+
+
+def hold_fixed_content(mask) -> None:
+    """`mask` is a tensor a decode step's command graph recomputes at every replay from its step key alone (no input
+    reaches it, `command_graph.DecodeCommandGraph`): its content is the same at every replay, so its causal proof is
+    read once and stands for every later step. Forgotten when the tensor dies."""
+    key = id(mask)
+    if key not in _FIXED:
+        _FIXED[key] = [weakref.ref(mask), None]
+        weakref.finalize(mask, _FIXED.pop, key, None)
 
 
 def require_causal_frozen_mask(mask, seq_q: int, seq_k: int, op_name: str,
@@ -50,10 +65,16 @@ def _is_causal_content(mask) -> bool:
     served 32 768-row chunk of Qwen3-30B-A3B-Thinking on a V100-32GB, every request out of memory (2026-11-13 00:35);
     read on the host instead, it cost a copy and a CPU pass at EVERY layer (a view per layer: Qwen3-Coder-30B-A3B
     served --compiled 1.5-2.3x slower, 2026-11-13 04:16)."""
+    held = _FIXED.get(id(mask))
+    if held is not None and held[0]() is mask and held[1] is not None:
+        return held[1]          # a fixed-content mask (`hold_fixed_content`): its proof was read at an earlier step
     band = max(1, int(mask.shape[-2]) * mask.element_size() // _PROOF_BYTES_PER_ELEMENT)
     lead = [range(n) if mask.stride(i) else range(1) for i, n in enumerate(mask.shape[:-2])]
-    return all(_slice_is_causal(mask[idx], r0, band)
-               for idx in itertools.product(*lead) for r0 in range(0, int(mask.shape[-2]), band))
+    verdict = all(_slice_is_causal(mask[idx], r0, band)
+                  for idx in itertools.product(*lead) for r0 in range(0, int(mask.shape[-2]), band))
+    if held is not None and held[0]() is mask:
+        held[1] = verdict
+    return verdict
 
 
 def _slice_is_causal(m, r0: int, band: int) -> bool:

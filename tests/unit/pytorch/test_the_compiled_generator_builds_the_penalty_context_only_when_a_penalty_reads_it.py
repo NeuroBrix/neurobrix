@@ -1,5 +1,6 @@
-"""The compiled generator's step: the repetition penalty's context is built only when a penalty reads it, as the distinct
-ids of prompt and generated tokens, and the logits the penalty gives are the full sequence's, bit for bit."""
+"""The compiled generator's step: the repetition penalty's context is built only when a penalty reads it, as the prompt's
+distinct ids followed by the sampled tokens in one buffer on the device, and the logits the penalty gives are the full
+sequence's, bit for bit."""
 import pytest
 
 torch = pytest.importorskip("torch")
@@ -31,10 +32,19 @@ def test_no_penalty_builds_no_context():
     assert g.seen == [None] * 4 and g._seen is None
 
 
-def test_a_penalty_reads_the_distinct_ids_of_prompt_and_generated_tokens():
+def test_a_penalty_reads_the_ids_of_prompt_and_generated_tokens():
     g = _gen(1.3)
     _steps(g, 4)
-    assert [sorted(x) for x in g.seen] == [[5, 6], [5, 6, 7], [5, 6, 7], [5, 6, 7]]
+    assert g.seen == [[5, 6], [5, 6, 7], [5, 6, 7, 5], [5, 6, 7, 5, 7]]
+
+
+def test_the_penalty_context_is_uploaded_once_and_grows_on_the_device():
+    g = _gen(1.3)
+    ptrs = []
+    sampler = g._sampler
+    g._sampler = lambda logits, input_ids=None: (ptrs.append(input_ids.data_ptr()), sampler(logits, input_ids))[1]
+    _steps(g, 4)
+    assert len(set(ptrs)) == 1 and g._seen.size(1) == 2 + _CFG["max_tokens"]
 
 
 def test_the_distinct_ids_give_the_logits_of_the_full_sequence_bit_for_bit():
@@ -58,4 +68,4 @@ def test_a_new_prompt_or_a_reset_forgets_what_was_seen():
     g.reset()
     g.seen.clear()
     _steps(g, 1)
-    assert [sorted(x) for x in g.seen] == [[1, 2]]
+    assert g.seen == [[1, 2]]

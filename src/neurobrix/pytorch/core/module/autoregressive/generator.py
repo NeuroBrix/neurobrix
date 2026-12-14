@@ -137,8 +137,8 @@ class AutoregressiveGenerator:
         # Without prompt context, repetition penalty only sees generated tokens,
         # causing degraded output quality with sampling (temp > 0).
         self._prompt_ids: List[int] = []
-        self._seen: Optional[set] = None            # distinct ids the repetition penalty has seen (`_penalty_context`)
-        self._seen_generated = 0
+        self._seen: Optional[torch.Tensor] = None   # the ids the repetition penalty reads, on the device (`_penalty_context`)
+        self._seen_len = 0
 
         # Initialize state
         self._state = GenerationState()
@@ -176,20 +176,29 @@ class AutoregressiveGenerator:
         self._prompt_ids = prompt_ids
         self._seen = None
 
-    def _penalty_context(self) -> Optional[List[int]]:
-        """The token ids the repetition penalty reads this step: None when there is no penalty (nothing is built or
-        uploaded), else the DISTINCT ids of the prompt and of what was generated, kept as a set that grows by one id a
-        step instead of the whole sequence being rebuilt. The penalty acts once per distinct id, so this is the same
-        logits as reading the full sequence, bit for bit."""
+    def _penalty_context(self, device) -> Optional[torch.Tensor]:
+        """The token ids the repetition penalty reads this step, `[1, n]` on `device`: None when there is no penalty
+        (nothing is built or uploaded), else the prompt's distinct ids, uploaded once a request, followed by every
+        sampled token, written into the same buffer on the device (`_remember`) - never read back nor uploaded a
+        token at a time. The penalty acts once per distinct id, so a repeated id gives the logits of the full
+        sequence, bit for bit."""
         if self.repetition_penalty == 1.0:
             return None
         if self._seen is None:
-            self._seen = set(self._prompt_ids)
-            self._seen_generated = 0
-        generated = self._state.generated_tokens
-        self._seen.update(generated[self._seen_generated:])
-        self._seen_generated = len(generated)
-        return sorted(self._seen) or None
+            prompt = sorted(set(self._prompt_ids))
+            self._seen = torch.empty((1, len(prompt) + max(int(self.max_tokens), 1)), dtype=torch.long, device=device)
+            self._seen[0, :len(prompt)] = torch.tensor(prompt, dtype=torch.long)
+            self._seen_len = len(prompt)
+        return self._seen[:, :self._seen_len] if self._seen_len else None
+
+    def _remember(self, next_token: torch.Tensor) -> None:
+        """The sampled token joins the penalty's ids, device to device (`_penalty_context`)."""
+        if self._seen is None:
+            return
+        if self._seen_len == self._seen.size(1):
+            self._seen = torch.cat([self._seen, torch.empty_like(self._seen)], dim=1)
+        self._seen[:, self._seen_len:self._seen_len + 1].copy_(next_token.reshape(-1)[:1].view(1, 1))
+        self._seen_len += 1
 
     def reset(self) -> None:
         """Reset generator state for new generation."""
@@ -216,7 +225,7 @@ class AutoregressiveGenerator:
         step_idx: int
     ) -> Tuple[torch.Tensor, bool]:
         """
-        Sample next token from logits.
+        Sample next token from logits and take it (`sample`, then `commit`).
 
         Args:
             logits: Token logits from gen_head [batch, vocab_size]
@@ -224,9 +233,14 @@ class AutoregressiveGenerator:
 
         Returns:
             (next_token, is_done): Token ID tensor and completion flag
-
-        The sampler handles temperature, top-k, top-p filtering.
         """
+        next_token = self.sample(logits, step_idx)
+        return next_token, self.commit(next_token, step_idx)
+
+    def sample(self, logits: torch.Tensor, step_idx: int) -> torch.Tensor:
+        """The next token, sampled on the logits' device and left there: nothing is read back to the host (the
+        sampler handles temperature, top-k, top-p and the repetition penalty), so a flow may queue the next step
+        before it reads the token (`commit`)."""
         # Validate logits shape
         if logits.dim() == 3:
             # [batch, seq, vocab] -> take last position
@@ -237,11 +251,9 @@ class AutoregressiveGenerator:
                 f"got {list(logits.shape)}"
             )
 
-        # Build full token context for repetition penalty (prompt + generated).
-        # HuggingFace penalizes tokens from the ENTIRE sequence, not just generated.
-        # Only when a penalty reads it, and then as the distinct ids (`_penalty_context`).
-        distinct = self._penalty_context()
-        context_ids = torch.tensor([distinct], device=logits.device) if distinct else None
+        # The token context of the repetition penalty (prompt + generated): HuggingFace penalizes tokens from the
+        # ENTIRE sequence, not just generated. Only when a penalty reads it, kept on the device (`_penalty_context`).
+        context_ids = self._penalty_context(logits.device)
 
         # NBX_DECODE_TOPK=<jsonl>: per-step top-4 raw logits + top-2 margin
         # (src/neurobrix/project guidelines §8) - the measuring tool for a greedy
@@ -267,9 +279,14 @@ class AutoregressiveGenerator:
             allowed = allowed_tokens(step_mask(self.constraint, logits.shape[-1]), logits.shape[-1])
             logits = logits.masked_fill(~torch.from_numpy(allowed).to(logits.device), float("-inf"))
         next_token = self._sampler(logits, input_ids=context_ids)
+        self._remember(next_token)
+        return next_token
 
-        # Track generated token
-        token_id = int(next_token.squeeze().item())
+    def commit(self, next_token: torch.Tensor, step_idx: int, token_id: Optional[int] = None) -> bool:
+        """Take the sampled token: read it (`token_id` when the flow already read it back), advance the constraint,
+        record it and say whether generation is done (EOS, the length bound or a requested stop)."""
+        if token_id is None:
+            token_id = int(next_token.squeeze().item())
         if self.constraint is not None:
             self.constraint.advance(token_id)
         self._state.generated_tokens.append(token_id)
@@ -304,7 +321,7 @@ class AutoregressiveGenerator:
         decode_progress.emit(step_idx, len(self._state.generated_tokens),
                              token_id, self._state.is_done)
 
-        return next_token, self._state.is_done
+        return self._state.is_done
 
     def get_generated_tokens(self) -> torch.Tensor:
         """
