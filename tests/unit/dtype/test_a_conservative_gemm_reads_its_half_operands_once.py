@@ -19,15 +19,18 @@ aten = torch.ops.aten
 
 
 class _Calls(TorchDispatchMode):
-    """Every ATen overload the wrapped call dispatches, in order (device queries are not calls)."""
+    """Every ATen overload the wrapped call dispatches, in order, and its keyword arguments (device
+    queries are not calls)."""
 
     def __init__(self):
         super().__init__()
         self.ops = []
+        self.kwargs = []
 
     def __torch_dispatch__(self, func, types, args=(), kwargs=None):
         if func.namespace == "aten":
             self.ops.append(func)
+            self.kwargs.append(dict(kwargs or {}))
         return func(*args, **(kwargs or {}))
 
 
@@ -35,13 +38,19 @@ def _engine(contract: bool = False) -> DtypeEngine:
     return DtypeEngine(torch.float16, graph_dtype=torch.float16, activations_fp16_safe=contract)
 
 
-def _run(op: str, func, make_args, contract: bool = False, **kwargs):
-    """(result, recorded ATen calls) of the compiled `op` on fake CUDA tensors."""
+def _record(op: str, func, make_args, contract: bool = False, **kwargs):
+    """(result, the `_Calls` record) of the compiled `op` on fake CUDA tensors."""
     fn = _engine(contract).compile_op(f"aten::{op}", func, {})
     with FakeTensorMode():
         args = make_args()
         with _Calls() as calls:
             out = fn(*args, **kwargs)
+    return out, calls
+
+
+def _run(op: str, func, make_args, contract: bool = False, **kwargs):
+    """(result, recorded ATen calls) of the compiled `op` on fake CUDA tensors."""
+    out, calls = _record(op, func, make_args, contract, **kwargs)
     return out, calls.ops
 
 
@@ -62,10 +71,11 @@ def test_an_fp16_mm_calls_its_out_dtype_overload_and_copies_no_operand():
 
 def test_an_fp16_addmm_keeps_its_scalars_and_takes_an_fp16_or_fp32_bias():
     for bias_dtype in (torch.float16, torch.float32):
-        out, ops = _run("addmm", aten.addmm,
-                        lambda: (torch.empty(128, dtype=bias_dtype, device="cuda"), _x(), _w_t()),
-                        beta=0.5, alpha=2.0)
-        assert ops == [aten.addmm.dtype], bias_dtype
+        out, calls = _record("addmm", aten.addmm,
+                             lambda: (torch.empty(128, dtype=bias_dtype, device="cuda"), _x(), _w_t()),
+                             beta=0.5, alpha=2.0)
+        assert calls.ops == [aten.addmm.dtype], bias_dtype
+        assert calls.kwargs == [{"beta": 0.5, "alpha": 2.0}], bias_dtype
         assert out.dtype == torch.float32
 
 
