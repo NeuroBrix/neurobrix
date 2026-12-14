@@ -14,8 +14,9 @@ What the graphs hold, read from the engine and priced from the graph:
   bytes are torch's allocator replayed (pytorch/prism/caching_pool_replay.py) on the step's allocations at one decode
   token, in execution order (`step_events`): each captured op's outputs at the widths of the request figure
   (`runtime_widths`), a view allocating nothing, and the operand copies its precision wrapper makes while it runs
-  (`ExecutedWidths.casts`): the copy of a strided operand (a transposed weight) is made strided then copied contiguous
-  (`DtypeEngine._make_fp32_wrapper`: `a.float().contiguous()`), the two held together for a moment.
+  (`ExecutedWidths.casts`): the copy of a permuted operand (a transposed weight) is made in its layout then copied
+  contiguous (`DtypeEngine._make_fp32_wrapper`: `a.float().contiguous()`), the two held together for a moment; one
+  whose dimensions keep their row-major order (a stepped slice) is compacted by the cast itself. A view's layout follows its chain of views.
 * THE WARM-UP STREAM. Each segment first runs on the side stream outside the capture: its blocks come from the
   stream's own cache, which the default stream never takes back; the warm-up's tensors read past the segment live
   until the capture replaces them. The same allocations, with each segment's held tensors freed at its end.
@@ -159,14 +160,23 @@ def _dense(shape) -> List[int]:
     return strides
 
 
-def _view_strided(uid: str, op: Dict[str, Any], src, out) -> bool:
-    """Whether the view `op` gives a strided `out` (its shape at the request) of a dense `src`: the view's strides,
-    from `src`'s dense ones and the op's own arguments, read as torch's `is_contiguous` reads them (a dimension of 1
-    never breaks it). A view whose arguments do not settle its layout is refused by name (`_view_args`)."""
+def _view_strides(uid: str, op: Dict[str, Any], src, src_strides: Optional[List[int]], out) -> Optional[List[int]]:
+    """The strides of the view `op`'s output `out` (its shape at the request), from its input's (`src`, `src_strides`)
+    and the op's own arguments (`_view_args`, which refuses a view whose arguments do not settle its layout); None where
+    they cannot be followed: a reshape of a strided input, or an input whose strides are not known."""
     kind = op.get("op_type")
-    if math.prod(out) <= 1 or not (kind in VIEW_ARGS or kind in BROADCAST_VIEWS or kind == "aten::t"):
-        return False                    # view, alias, squeeze, unsqueeze, detach: the input's layout
-    a, strides = _view_args(uid, kind, op.get("attributes") or {}), _dense(src)
+    a = _view_args(uid, kind, op.get("attributes") or {})      # refused by name whatever the input's layout
+    if src_strides is None:
+        return None
+    if not (kind in VIEW_ARGS or kind in BROADCAST_VIEWS or kind == "aten::t"):
+        if _layout_kind(src, src_strides) is None:
+            return _dense(out)          # view, reshape, alias, squeeze, unsqueeze, detach of a dense input: dense
+        kept = [st for n, st in zip(src, src_strides) if n != 1]
+        if [n for n in out if n != 1] != [n for n in src if n != 1]:
+            return None                 # a strided input regrouped: its strides are not followed
+        it = iter(kept)                 # squeeze, unsqueeze, alias: the dimensions above 1 keep their strides
+        return [next(it) if n != 1 else 0 for n in out]
+    strides = list(src_strides)
     if kind == "aten::t":
         strides = strides[::-1]
     elif kind == "aten::transpose":
@@ -178,25 +188,44 @@ def _view_strided(uid: str, op: Dict[str, Any], src, out) -> bool:
         strides = [0 if k >= len(src) or (src[-1 - k] == 1 and o > 1) else strides[-1 - k]
                    for k, o in enumerate(reversed(out))][::-1]
     elif kind == "aten::as_strided":
-        strides = a["stride"]
+        strides = list(a["stride"])
     elif kind in DROP_VIEWS:
         del strides[a["dim"] % len(src)]
     else:                               # a part of one dimension, every `step` element of it for a slice
         strides[a["dim"] % len(src)] *= a.get("step", 1)
+    return strides
+
+
+def _layout_kind(shape, strides: Optional[List[int]]) -> Optional[str]:
+    """None where (`shape`, `strides`) is contiguous as torch's `is_contiguous` reads it (a dimension of 1 never breaks
+    it). Otherwise what a cast of it gives (`.float()`, torch's `preserve_format`: a dense tensor whose dimensions keep
+    the input's stride order): "compacted" where that order is row-major already (a stepped slice, a part of a row, an
+    expand: the cast's copy is contiguous), "permuted" where it is not (a transpose: the cast keeps it, the fp32 wrapper
+    then copies it contiguous). Strides not known (None) read "permuted", the larger price."""
+    if strides is None:
+        return "permuted"
+    if math.prod(shape) <= 1:
+        return None
     expect = 1
-    for n, st in zip(reversed(out), reversed(strides)):
+    for n, st in zip(reversed(shape), reversed(strides)):
         if n != 1 and st != expect:
-            return True
+            break
         expect *= n
-    return False
+    else:
+        return None
+    order = [st for n, st in zip(shape, strides) if n != 1 and st != 0]
+    return "compacted" if all(a >= b for a, b in zip(order, order[1:])) else "permuted"
 
 
-def _segments(profiler, eager, symbol_map) -> Tuple[Dict[str, Optional[int]], Dict[str, Optional[str]], set]:
-    """({op uid: its segment, None for an eager op}, {tensor: the step's buffer it lives in, None for none}, the strided
-    tensors): a view lives in its input's buffer, a captured op's other outputs in their own."""
+def _segments(profiler, eager, symbol_map) -> Tuple[Dict[str, Optional[int]], Dict[str, Optional[str]], Dict[str, str]]:
+    """({op uid: its segment, None for an eager op}, {tensor: the step's buffer it lives in, None for none}, {a view
+    that is not contiguous: its layout, `_layout_kind`}): a view lives in its input's buffer, a captured op's other
+    outputs in their own and dense. A view's strides follow its chain of views (`_view_strides`): a later view that
+    gives a dense layout back is read dense."""
     seg_of: Dict[str, Optional[int]] = {}
     root: Dict[str, Optional[str]] = {}
-    strided: set = set()
+    strides: Dict[str, Optional[List[int]]] = {}
+    layout: Dict[str, str] = {}
     seg, made = 0, set()
     for uid in profiler.execution_order:
         op = profiler.ops.get(uid, {})
@@ -205,15 +234,17 @@ def _segments(profiler, eager, symbol_map) -> Tuple[Dict[str, Optional[int]], Di
             continue
         seg_of[uid] = seg
         ins, outs = op.get("input_tensor_ids") or [], op.get("output_tensor_ids") or []
-        kind = op.get("op_type")
-        view = bool(ins) and kind in VIEWS
+        view = bool(ins) and op.get("op_type") in VIEWS
         for t in outs:
             root[t] = root.get(ins[0]) if view else t
-            if view and (ins[0] in strided or _view_strided(uid, op, profiler.tensor_shape(ins[0], symbol_map),
-                                                            profiler.tensor_shape(t, symbol_map))):
-                strided.add(t)
+            if view:
+                src = profiler.tensor_shape(ins[0], symbol_map)
+                out = profiler.tensor_shape(t, symbol_map)
+                strides[t] = _view_strides(uid, op, src, strides.get(ins[0], _dense(src)), out)
+                if kind := _layout_kind(out, strides[t]):
+                    layout[t] = kind
         made.update(outs)
-    return seg_of, root, strided
+    return seg_of, root, layout
 
 
 def _lives(profiler, seg_of, root) -> Tuple[Dict[str, int], set]:
@@ -237,9 +268,10 @@ def _lives(profiler, seg_of, root) -> Tuple[Dict[str, int], set]:
 
 
 def _op_events(uid, op, casts, strided, numel, widths, root) -> List[tuple]:
-    """One captured op's allocations: its operand copies (a strided one made strided, then contiguous), the contiguous
-    copy of each strided operand its fp32 wrapper keeps at its width (`ExecutedWidths.layout`; a contiguous one is
-    read as it is), its outputs that are buffers of their own, then the copies freed as it returns."""
+    """One captured op's allocations: its operand copies (a permuted one made in its layout, then contiguous; another
+    strided one compacted by its cast, `_layout_kind`), the contiguous copy of each strided operand its fp32 wrapper keeps at
+    its width (`ExecutedWidths.layout`; a contiguous one is read as it is), its outputs that are buffers of their own,
+    then the copies freed as it returns. `strided`: {a tensor that is not contiguous: its layout}."""
     events: List[tuple] = []
     copies = []
     for t in (getattr(widths, "layout", None) or {}).get(uid, ()):
@@ -248,7 +280,7 @@ def _op_events(uid, op, casts, strided, numel, widths, root) -> List[tuple]:
             copies.append(("layout", uid, t))
     for k, (t, width) in enumerate(casts.get(uid, ())):
         events.append(("alloc", ("copy", uid, k), numel(t) * int(width)))
-        if t in strided:
+        if strided.get(t) == "permuted":
             events += [("alloc", ("dense", uid, k), numel(t) * int(width)), ("free", ("copy", uid, k))]
             copies.append(("dense", uid, k))
         else:

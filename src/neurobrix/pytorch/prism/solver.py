@@ -5488,10 +5488,11 @@ class PrismSolver:
 
         largest = devices[0]
         serve_mode = getattr(self, '_serve_mode', False)
+        mode = getattr(self, "_mode", "compiled")      # a component's captured decode steps: held with its weights
 
         if serve_mode:
             # Hot mode: all weights resident + peak activation of any single component
-            total_weights_mb = sum(m.weight_mb for _, m in sorted_comps)
+            total_weights_mb = sum(m.weight_mb + held_mb(m, largest.device_string, mode) for _, m in sorted_comps)
             max_activation_mb = max((m.activation_mb for _, m in sorted_comps), default=0)
             total_required = total_weights_mb + max_activation_mb
         else:
@@ -5511,7 +5512,7 @@ class PrismSolver:
             # Where the sum fits, nothing changes; where it does not,
             # single_gpu now declines and the cascade falls through to
             # lazy_sequential, which budgets a peak AND executes lazily.
-            total_weights_mb = sum(m.weight_mb for _, m in sorted_comps)
+            total_weights_mb = sum(m.weight_mb + held_mb(m, largest.device_string, mode) for _, m in sorted_comps)
             max_activation_mb = max((m.activation_mb for _, m in sorted_comps), default=0)
             total_required = total_weights_mb + max_activation_mb
 
@@ -7689,18 +7690,18 @@ class PrismSolver:
         import dataclasses
         saved = {k: copy.deepcopy(self.__dict__[k]) for k in self._RUNG_STATE if k in self.__dict__}
         absent = [k for k in self._RUNG_STATE if k not in self.__dict__]
-        saved_split = list(self._cfg_split)
-        saved_reason = self._cfg_split_reason
+        saved_split, saved_reason = list(self._cfg_split), self._cfg_split_reason
         request = input_config
         loop = self._guidance_loop(input_config, container, neural_components)
         if loop and not self._cfg_split:
             request = dataclasses.replace(input_config, flow=input_config.flow.split_guidance(loop))
-        self._input_config = request
-        self._token_split = True
+        self._input_config, self._token_split = request, True
         # the slices cut a streamed component's ops (`layer_partition`), not a request: every component keeps the demand
-        # observed for it, but a loop component whose request the guidance split changed and, once placed, a sliced one
+        # observed for it, but a loop component whose request a guidance split changed (here, or before this rung:
+        # `_cfg_split`) and, once placed, a sliced one
+        split = set(loop) if request is not input_config else set(self._cfg_split)
         memory = priced_at_observed({n: mb for n, mb in (getattr(self, "_oom_observed", None) or {}).items()
-                                     if request is input_config or n not in loop}, raw := self._compute_memory(
+                                     if n not in split}, raw := self._compute_memory(
             container, neural_components, request, target_dtype_str, profile, component_dtypes))
         ranked = sorted(memory.items(), key=lambda x: -x[1].total_bytes)
         sliced_devices = self._prepare_devices(profile)

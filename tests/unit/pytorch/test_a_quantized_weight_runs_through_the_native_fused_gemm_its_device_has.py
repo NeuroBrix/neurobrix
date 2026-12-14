@@ -387,11 +387,16 @@ def test_a_bias_scaled_past_fp16_is_added_before_the_narrowing():
     assert torch.equal(y, torch.full((1, 16), 47232.0, dtype=F16))
 
 
-def test_alpha_zero_gives_the_scaled_bias_and_no_underflow_refusal():
-    qw = quantize_tensor(torch.ones(16, 64, dtype=F16), "int8")
-    bound = bind_fused_gemm(qw, fused_gemm_for("cpu", None, F16, "int8")[0], F16).with_pretransposed(True)
-    y = quantized_addmm(torch.full((16,), 3.0, dtype=F16), torch.full((1, 64), 7.0, dtype=F16), bound, alpha=0, beta=2)
-    assert torch.equal(y, torch.full((1, 16), 6.0, dtype=F16))
+@pytest.mark.parametrize("dtype", [F16, torch.float32])
+@pytest.mark.parametrize("value", [7.0, float("nan")])
+def test_alpha_zero_gives_the_scaled_bias_and_no_underflow_refusal(dtype, value):
+    """alpha 0 is the zero product, the activation unread: a NaN row gives its scaled bias as aten::addmm does, at an
+    fp16 and an fp32 binding alike."""
+    qw = quantize_tensor(torch.ones(16, 64, dtype=dtype), "int8")
+    bound = bind_fused_gemm(qw, fused_gemm_for("cpu", None, dtype, "int8")[0], dtype).with_pretransposed(True)
+    y = quantized_addmm(torch.full((16,), 3.0, dtype=dtype), torch.full((1, 64), value, dtype=dtype), bound, alpha=0,
+                        beta=2)
+    assert torch.equal(y, torch.full((1, 16), 6.0, dtype=dtype))
 
 
 def test_int4_codes_and_scales_are_the_triton_format():

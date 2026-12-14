@@ -147,11 +147,12 @@ def test_a_guidance_split_keeps_the_observation_of_a_component_outside_its_loop(
     assert memory["denoiser"].activation_mb == 3565 and memory["encoder"].activation_mb == 56
 
 
-@pytest.mark.parametrize("guidance", [False, True])
+@pytest.mark.parametrize("guidance", ["none", "here", "earlier"])
 def test_the_token_slices_keep_the_observation_of_every_component_they_do_not_cut(guidance):
     """The token-axis slices cut a streamed component's ops, not a request: the decoder's 22 000 MB observed demand
-    stays its floor when the denoiser is sliced; the denoiser, observed whole, is priced in its slices. Where the
-    guidance split also runs the encoder one branch per pass, its request changed and its observation is not its
+    stays its floor when the denoiser is sliced; the denoiser, observed whole, is priced in its slices. Where a
+    guidance split runs the encoder one branch per pass, here or adopted before this rung (the request it is given is
+    then the split one, its flow naming no loop), the encoder's request changed and its observation is not its
     price."""
     from dataclasses import dataclass
 
@@ -166,14 +167,14 @@ def test_the_token_slices_keep_the_observation_of_every_component_they_do_not_cu
                                                               overhead_bytes=0) for n, (w, a) in _FIGURES.items()}
     s._prepare_devices = lambda _p: []
     s._holds_on_accelerator = lambda c: c == "sliced"
-    s._guidance_loop = lambda *_a: {"encoder"} if guidance else set()
-    s._cfg_split, s._cfg_split_reason = [], None
+    s._guidance_loop = lambda *_a: {"encoder"} if guidance == "here" else set()
+    s._cfg_split, s._cfg_split_reason = (["encoder"] if guidance == "earlier" else []), None
     s._layer_stream_partitions = {"denoiser": SimpleNamespace(chunks=[{"slice": 2}])}
     s._evaluate_all_strategies = lambda *_a: ["sliced"]
     request = _Request(2, SimpleNamespace(split_guidance=lambda loop: ("one pass each", tuple(loop))))
     _, memory, _, _ = s._split_token_axis(["whole"], None, [], request, "bfloat16", None, None, [], [], {})
     assert memory["decoder"].activation_mb == 22000 and memory["denoiser"].activation_mb == 3565
-    assert memory["encoder"].activation_mb == (56 if guidance else 500)
+    assert memory["encoder"].activation_mb == (500 if guidance == "none" else 56)
 
 
 def test_a_vendor_cut_is_floored_at_the_demand_observed_under_it():
@@ -222,7 +223,8 @@ def test_a_vendor_tile_run_in_chunks_is_floored_once_over_its_whole_cost(tmp_pat
 def test_neither_another_component_s_kv_cache_nor_a_graph_pool_is_the_failing_component_s_demand(monkeypatch):
     """GPU 0 holds 1110 MB live at a 100 MB ask: 200 MB of it in a captured graph's private pool (priced apart, as the
     decoder's reserve), 300 MB the language model's int8 KV pages as allocated and 30 MB their scales and zero points,
-    80 MB the pages a served autoregressive session keeps open (`_kv_served_wrapper`).
+    80 MB the pages a served autoregressive session keeps open (`_kv_served_wrapper`). The language model's weights are
+    unloaded (a cold served request): its cache stays on the card and is subtracted, its weights are not.
     The decoder needed 600 MB. A pool and a KV cache on GPU 1 are not on the card that ran out; a component that
     opened no cache (NBX_KV_RECOMPUTE, a refused cache) holds no KV, whatever its plan priced for one: nothing is
     subtracted for it."""
@@ -245,7 +247,8 @@ def test_neither_another_component_s_kv_cache_nor_a_graph_pool_is_the_failing_co
     loaded = {"_weights_loaded": True, "_weights": {}}
     ex = SimpleNamespace(
         executors={"decoder": SimpleNamespace(device="cuda:0", **loaded),
-                   "lm": SimpleNamespace(device="cuda:0", **loaded, _decoder_kv_wrapper=cache(          # an int8 cache
+                   "lm": SimpleNamespace(device="cuda:0", _weights_loaded=False, _weights={"w": ("cuda:0", 999)},
+                                         _decoder_kv_wrapper=cache(                                  # an int8 cache
                        "cuda:0", 150, 150, k_scales=10, v_scales=10, k_zps=5, v_zps=5)),
                    "tts": SimpleNamespace(device="cuda:0", **loaded),                       # no cache opened
                    "talker": SimpleNamespace(device="cuda:0", _kv_served_wrapper=cache("cuda:0", 40, 40), **loaded),

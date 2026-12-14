@@ -293,9 +293,10 @@ def _fused_linear(x: torch.Tensor, qw: QuantizedWeight, bias: Optional[torch.Ten
                            f"{str(qw.scale.dtype).split('.')[-1]}, and that kernel would round it")
     x2 = x2.to(compute)
     scales = qw.scale.to(compute)
-    if alpha != 1:      # alpha 0 asks the zero product: its zero scales are no underflow
-        scales = (scales * alpha if alpha == 0
-                  else _scales_kept(qw, scales, scales * alpha, f"scaled by alpha {alpha!r}"))
+    if alpha == 0:      # the zero product, the activation unread (aten::addmm's alpha 0: a non-finite row gives its bias)
+        x2, scales = torch.zeros_like(x2), torch.zeros_like(scales)
+    elif alpha != 1:
+        scales = _scales_kept(qw, scales, scales * alpha, f"scaled by alpha {alpha!r}")
     if qw.mode == "int4_hadamard":
         x2 = hadamard_rotate(x2, qw.group_size)
     y = _fused_kernel_call(qw)(x2.contiguous(), scales)

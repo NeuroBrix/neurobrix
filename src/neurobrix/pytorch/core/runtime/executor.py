@@ -1076,17 +1076,19 @@ class RuntimeExecutor:
         that failed (torch's out-of-memory message and allocator, `device_utils.oom_figures`), less the weights the
         other components loaded on that device hold now. Read at the failure, never from a baseline taken at the
         component's load: a warm daemon reuses an early-loaded component after later ones loaded beside it, and their
-        weights are not its demand; nor is the KV cache another loaded component holds on that device (its pages'
-        tensors as allocated, none where it opened no cache), nor any captured graph's pool (`oom_figures`). What
+        weights are not its demand; nor is the KV cache another component holds on that device, its weights loaded or
+        not (its pages' tensors as allocated, none where it opened no cache), nor any captured graph's pool
+        (`oom_figures`). What
         another component handed it is its input, part of its demand. None where the error states no figures."""
         from neurobrix.pytorch.core.device_utils import oom_figures, tensor_bytes_on
         figures = oom_figures(exc, getattr(self.executors.get(comp_name), "device", None))
         if figures is None:
             return None
         device, live, requested = figures
-        others = [c for c, e in self.executors.items() if c != comp_name and getattr(e, "_weights_loaded", False)]
-        beside = [t for c in others for t in (getattr(self.executors[c], "_weights", None) or {}).values()]
-        beside += [t for c in others for t in _kv_tensors(self.executors[c])]
+        others = [e for c, e in self.executors.items() if c != comp_name]
+        beside = [t for e in others if getattr(e, "_weights_loaded", False)
+                  for t in (getattr(e, "_weights", None) or {}).values()]
+        beside += [t for e in others for t in _kv_tensors(e)]     # a cache outlives its weights' unload
         return max(0, live + requested - tensor_bytes_on(beside, device)) / (1024 * 1024)
 
     def hold_components(self, persistent: bool) -> None:

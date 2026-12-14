@@ -120,6 +120,25 @@ def test_the_lifecycle_rung_holds_the_reserve_with_the_weights(monkeypatch, pers
     assert s._try_single_gpu_lifecycle(comps, {"model": _DECODER}, card(), {}, None, None) is not None
 
 
+@pytest.mark.parametrize("serve", [True, False])
+def test_the_single_card_rung_holds_every_resident_reserve_with_the_weights(monkeypatch, serve):
+    """The decoder's 4 000 MB of weights and 1 500 MB of activation with a resident sibling's 10 000 MB and 1 000 MB: 15 500
+    MB fit a 16 000 MB card; with the decoder's 2 000 MB captured step they need 17 500 and the rung declines, in serve
+    and run alike. Where no step is captured, the same placement is kept."""
+    dec = ComponentMemory("model", weight_bytes=4000 * _MB, activation_bytes=1500 * _MB, overhead_bytes=0,
+                          command_graph_bytes=2000 * _MB)
+    sib = ComponentMemory("vision", weight_bytes=10000 * _MB, activation_bytes=1000 * _MB, overhead_bytes=0)
+    comps = [("vision", sib), ("model", dec)]
+    def card():
+        return [DeviceState("cuda:0", capacity_mb=16000.0, budget_mb=16000.0)]
+    s = _solver()
+    s._serve_mode, s._needs_kv_cache = serve, True
+    s._effective_capacity_mb = lambda dev: dev.capacity_mb
+    assert s._try_single_gpu(comps, dict(comps), card(), {}, None, None) is None
+    monkeypatch.setenv(cg.DISABLE_SWITCH, "1")
+    assert s._try_single_gpu(comps, dict(comps), card(), {}, None, None) is not None
+
+
 # --- 3. torch's caching allocator, replayed: hand-made sequences, literal bytes ---
 
 def _pool(expandable, *events):
@@ -315,26 +334,73 @@ def _call(*args, **named):
 ])
 def test_a_view_is_strided_as_torch_reads_its_layout(kind, attrs, src, out, strided, real):
     """The reserve copies an fp32 operand the fp32 wrapper makes contiguous only where it reaches the op strided: each
-    view's layout is the one torch gives (checked against a real tensor here), its arguments read where the graph
-    writes the call (`args`, then the named attributes)."""
+    view's strides are the ones torch gives (checked against a real tensor here), its arguments read where the graph
+    writes the call (`args`, then the named attributes); its layout kind is the one torch's cast reads (a permuted
+    layout kept by `.float()`, a row-major one compacted)."""
     import torch
-    assert cgr._view_strided("u", {"op_type": kind, "attributes": attrs}, src, out) is strided
-    view = real(torch.zeros(src))
-    assert list(view.shape) == out and view.is_contiguous() is not strided
+    strides = cgr._view_strides("u", {"op_type": kind, "attributes": attrs}, src, cgr._dense(src), out)
+    layout = cgr._layout_kind(out, strides)
+    view = real(torch.zeros(src, dtype=torch.float16))       # half: its `.float()` is a real cast
+    assert list(view.shape) == out and view.is_contiguous() is not strided and (layout is not None) is strided
+    assert [st for n, st in zip(out, strides) if n != 1] == [st for n, st in zip(out, view.stride()) if n != 1]
+    if strided:
+        assert view.float().is_contiguous() is (layout == "compacted")
+
+
+def _chain(src, views):
+    """Each view of the chain applied to the strides of the last (`_view_strides`): (its shape, its strides)."""
+    shape, strides = list(src), cgr._dense(src)
+    for kind, attrs, out in views:
+        strides = cgr._view_strides("u", {"op_type": kind, "attributes": attrs}, shape, strides, out)
+        shape = list(out)
+    return shape, strides
+
+
+@pytest.mark.parametrize("src, views, real, layout", [
+    ([2, 8], [("aten::transpose", _call(0, 1), [8, 2]), ("aten::transpose", _call(0, 1), [2, 8])],
+     lambda x: x.transpose(0, 1).transpose(0, 1), None),                      # transposed back: dense again
+    ([2, 8], [("aten::t", {"args": []}, [8, 2]), ("aten::t", {"args": []}, [2, 8])], lambda x: x.t().t(), None),
+    ([2, 4, 8], [("aten::permute", _call([2, 0, 1]), [8, 2, 4]), ("aten::permute", _call([1, 2, 0]), [2, 4, 8])],
+     lambda x: x.permute(2, 0, 1).permute(1, 2, 0), None),
+    ([2, 8], [("aten::slice", _call(1, 0, 8, 2), [2, 4]), ("aten::transpose", _call(0, 1), [4, 2])],
+     lambda x: x[:, ::2].transpose(0, 1), "permuted"),                       # its cast keeps the column order
+    ([2, 8], [("aten::transpose", _call(0, 1), [8, 2]), ("aten::slice", _call(0, 0, 4), [4, 2])],
+     lambda x: x.transpose(0, 1)[:4], "permuted"),                             # leading rows of W^T: no gap
+    ([2, 8], [("aten::transpose", _call(0, 1), [8, 2]), ("aten::unsqueeze", _call(0), [1, 8, 2])],
+     lambda x: x.transpose(0, 1).unsqueeze(0), "permuted"),
+    ([2, 8], [("aten::slice", _call(1, 0, 4), [2, 4]), ("aten::select", _call(0, 1), [4])], lambda x: x[:, :4].select(0, 1),
+     None),                                                                     # one row of a part: dense again
+    ([2, 8], [("aten::expand", {}, [3, 2, 8]), ("aten::select", _call(0, 0), [2, 8])],
+     lambda x: x.expand(3, 2, 8).select(0, 0), None),
+    ([2, 8], [("aten::transpose", _call(0, 1), [8, 2]), ("aten::view", {}, [16])], None, "permuted"),   # not followed
+])
+def test_a_chain_of_views_is_read_at_the_strides_its_last_view_gives(src, views, real, layout):
+    """A view's layout is its chain's: a later view that gives a dense layout back is read dense (no copy priced), a
+    stepped slice transposed is still copied twice, its cast keeping the transposed order. A strided input regrouped by a reshape is not followed: it reads
+    "permuted", the larger price (torch refuses that view, a reshape copies)."""
+    import torch
+    shape, strides = _chain(src, views)
+    assert cgr._layout_kind(shape, strides) == layout
+    if real is not None:
+        v = real(torch.zeros(src, dtype=torch.float16))
+        assert list(v.shape) == shape and v.is_contiguous() is (layout is None)
+        assert [st for n, st in zip(shape, strides) if n != 1] == [st for n, st in zip(shape, v.stride()) if n != 1]
+        if layout:
+            assert v.float().is_contiguous() is (layout == "compacted")
 
 
 def test_a_view_whose_layout_its_attributes_do_not_settle_is_refused_by_name():
     with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: the captured step's view u \(aten::slice\) has the step "
                                            r"\{'type': 'symbol'"):
-        cgr._view_strided("u", {"op_type": "aten::slice", "attributes": {"dim": 0, "step": {"type": "symbol"}}},
-                          [8, 4], [4, 4])
+        cgr._view_strides("u", {"op_type": "aten::slice", "attributes": {"dim": 0, "step": {"type": "symbol"}}},
+                          [8, 4], [4, 1], [4, 4])
     with pytest.raises(RuntimeError, match=r"\(aten::slice\) has the step \{'type': 'symbol', 'id': 's0'"):
-        cgr._view_strided("u", {"op_type": "aten::slice", "attributes": _call(0, 0, 4, {"type": "symbol", "id": "s0"})},
-                          [8, 4], [4, 4])
+        cgr._view_strides("u", {"op_type": "aten::slice", "attributes": _call(0, 0, 4, {"type": "symbol", "id": "s0"})},
+                          [8, 4], [4, 1], [4, 4])
     with pytest.raises(RuntimeError, match=r"\(aten::as_strided\) has the stride None, not a number"):
-        cgr._view_strided("u", {"op_type": "aten::as_strided", "attributes": {}}, [16], [4, 4])
+        cgr._view_strides("u", {"op_type": "aten::as_strided", "attributes": {}}, [16], [1], [4, 4])
     with pytest.raises(RuntimeError, match=r"\(aten::transpose\) has the dim0 None, not a number"):
-        cgr._view_strided("u", {"op_type": "aten::transpose", "attributes": {"args": []}}, [2, 8], [8, 2])
+        cgr._view_strides("u", {"op_type": "aten::transpose", "attributes": {"args": []}}, [2, 8], [8, 1], [8, 2])
 
 
 @pytest.mark.parametrize("kind, attrs, wide, copied", [
@@ -359,6 +425,77 @@ def test_an_fp32_operand_a_view_makes_strided_is_copied_contiguous_and_a_dense_o
                                     cgr.eager_rule(None))
     layout = [e for e in pool if e[0] == "alloc" and e[1][0] == "layout"]
     assert layout == ([("alloc", ("layout", "aten.mm::0", "wv"), H * F * 4)] if copied else [])
+
+
+@pytest.mark.parametrize("views, priced", [
+    ([("aten::slice", _call(1, 0, 2 * F, 2), [H, F])], ["copy"]),                       # compacted by its cast
+    ([("aten::transpose", _call(0, 1), [H, F])], ["copy", "dense"]),                    # the cast keeps W^T's order
+    ([("aten::transpose", _call(0, 1), [2 * F, H]), ("aten::transpose", _call(0, 1), [H, 2 * F]),
+      ("aten::slice", _call(1, 0, 2 * F, 2), [H, F])], ["copy"]),                        # transposed back, then stepped
+])
+def test_a_half_operand_is_copied_once_where_its_cast_compacts_it_and_twice_where_it_keeps_a_permuted_order(
+        views, priced):
+    """x [1, H] @ W' [H, F], W' a view chain of an fp16 weight cast to fp32 by the wrapper (`a.float().contiguous()`):
+    the cast of a row-major strided W' is contiguous, one allocation; a transposed one keeps its order and is copied
+    again. The chain is read whole: a transpose undone is no transpose."""
+    src = [H, 2 * F] if views[0][0] == "aten::slice" else ([F, H] if len(views) == 1 else [H, 2 * F])
+    t = {"input::x": _t([1, H], is_input=True), "param::w": _t(src, is_parameter=True), "y": _t([1, F], "float32"),
+         "o": _t([1, F])}
+    ops, prev = {}, "param::w"
+    for i, (kind, attrs, out) in enumerate(views):
+        tid = f"v{i}"
+        t[tid] = _t(out)
+        ops[f"aten.view::{i}"] = {**_op(kind, [prev], [tid]), "attributes": attrs}
+        prev = tid
+    ops["aten.mm::0"] = _op("aten::mm", ["input::x", prev], ["y"])
+    ops["aten.silu::0"] = _op("aten::silu", ["y"], ["o"])
+    graph = {"tensors": t, "ops": ops, "execution_order": list(ops), "input_tensor_ids": ["input::x"],
+             "output_tensor_ids": ["o"]}
+    w = ExecutedWidths({tid: (4 if meta["dtype"] == "float32" else 2) for tid, meta in t.items()})
+    w.casts = {"aten.mm::0": [("input::x", 4), (prev, 4)]}
+    pool, _, _, _ = cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), w,
+                                    cgr.eager_rule(None))
+    assert [e[1][0] for e in pool if e[0] == "alloc" and isinstance(e[1], tuple) and e[1][2] == 1] == priced
+
+
+def _fp32_view_chain_step(views, src):
+    """x [1, H] @ V, V the last view of a chain on an fp32 weight `src`, the fp32 wrapper's layout list naming it: the
+    step's allocations."""
+    t = {"input::x": _t([1, H], is_input=True), "param::w": _t(src, "float32", is_parameter=True),
+         "y": _t([1, F], "float32"), "o": _t([1, F])}
+    ops, prev = {}, "param::w"
+    for i, (kind, attrs, out) in enumerate(views):
+        t[f"v{i}"] = _t(out, "float32")
+        ops[f"aten.view::{i}"] = {**_op(kind, [prev], [f"v{i}"]), "attributes": attrs}
+        prev = f"v{i}"
+    ops["aten.mm::0"] = _op("aten::mm", ["input::x", prev], ["y"])
+    ops["aten.silu::0"] = _op("aten::silu", ["y"], ["o"])
+    graph = {"tensors": t, "ops": ops, "execution_order": list(ops), "input_tensor_ids": ["input::x"],
+             "output_tensor_ids": ["o"]}
+    w = ExecutedWidths({tid: (4 if meta["dtype"] == "float32" else 2) for tid, meta in t.items()})
+    w.casts, w.layout = {"aten.mm::0": [("input::x", 4)]}, {"aten.mm::0": [prev, "input::x"]}
+    pool, _, _, _ = cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), w,
+                                    cgr.eager_rule(None))
+    return [e for e in pool if e[0] == "alloc" and isinstance(e[1], tuple) and e[1][0] == "layout"]
+
+
+def test_a_transpose_undone_by_a_second_one_is_read_contiguous_and_copied_nowhere():
+    """`W.t().t()` of a contiguous fp32 weight is W: the wrapper reads it as it is, no layout copy priced; one `t()` is
+    copied contiguous."""
+    t = ("aten::t", {"args": []})
+    assert _fp32_view_chain_step([(*t, [F, H]), (*t, [H, F])], [H, F]) == []
+    assert _fp32_view_chain_step([(*t, [H, F])], [F, H]) == [("alloc", ("layout", "aten.mm::0", "v0"), H * F * 4)]
+
+
+def test_a_view_whose_arguments_do_not_settle_its_layout_is_refused_after_a_strided_view_too():
+    """A stepped slice whose step is a symbol, read after a transpose and after a regrouping view whose strides are
+    not followed: refused by name in both, never priced from the strided input's flag alone."""
+    step = _call(1, 0, 2 * F, {"type": "symbol", "id": "s9"})
+    for views, src in ([("aten::t", {"args": []}, [H, 2 * F]), ("aten::slice", step, [H, F])], [2 * F, H]), \
+                      ([("aten::t", {"args": []}, [H, 2 * F]), ("aten::view", {}, [2 * H, F]),
+                        ("aten::slice", step, [2 * H, F // 2])], [2 * F, H]):
+        with pytest.raises(RuntimeError, match=r"view aten.view::\d \(aten::slice\) has the step \{'type': 'symbol'"):
+            _fp32_view_chain_step(views, src)
 
 
 def test_each_segment_copies_what_it_reads_from_outside_the_captured_ops_and_keeps_it():
