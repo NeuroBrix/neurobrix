@@ -27,7 +27,7 @@ __all__ = ["INDEX_FILE", "VoiceEntry", "VoiceIndex", "index_of"]
 #: where a container keeps its voice index, relative to the container root
 INDEX_FILE = Path("modules") / "voices" / "index.json"
 
-_FORMAT, _MODULE = "nbx-module-tensors", "voices"
+_FORMAT, _MODULE, _VERSION = "nbx-module-tensors", "voices", "1"
 _ENTRY_KEYS = ("id", "key", "shape", "dtype", "espeak", "lexicon")
 #: the voice layouts both branches' loaders bind (pytorch/core/audio_frontend._bind_styles,
 #: triton/audio_frontend._load_voicepack_np): one style row [W], one row per phoneme count [N, W], or one [1, W]
@@ -109,16 +109,20 @@ def _inside(root: Path, named: str, what: str) -> Path:
 
 def index_of(nbx_path) -> Optional[VoiceIndex]:
     """The voice index of the container at `nbx_path`, or None when it ships none (the one-file-per-voice layout). An
-    index of another format or module, an entry missing a field, a voice listed twice, or a default that is not one of
-    its voices, a file or lexicon outside the container, or a voices file the container does not hold, is refused by
-    name."""
+    index that is not a readable file, of another format, module or version, an entry missing a field or with a
+    dimension that is not an integer, a voice listed twice, a default that is not one of its voices, a file or lexicon
+    outside the container, or a voices file or lexicon the container does not hold, is refused by name."""
     root = Path(nbx_path)
     path = root / INDEX_FILE
-    if not path.is_file():
+    if not path.exists() and not path.is_symlink():
         return None
+    if not path.is_file():
+        raise _refuse(path, "is not a file (a directory or a link to nothing): it cannot be read")
     data = json.loads(path.read_text(encoding="utf-8"))
     if data.get("format") != _FORMAT or data.get("module") != _MODULE:
         raise _refuse(path, f"is {data.get('format')!r} / {data.get('module')!r}, not {_FORMAT!r} / {_MODULE!r}")
+    if data.get("version") != _VERSION:
+        raise _refuse(path, f"is version {data.get('version')!r}; this engine reads version {_VERSION!r}")
     if not data.get("file"):
         raise _refuse(path, "names no file")
     entries: Dict[str, VoiceEntry] = {}
@@ -128,7 +132,9 @@ def index_of(nbx_path) -> Optional[VoiceIndex]:
             raise _refuse(path, f"lists an entry without {missing} ({raw.get('id')!r})")
         if raw["id"] in entries:
             raise _refuse(path, f"lists voice {raw['id']!r} twice")
-        entries[raw["id"]] = VoiceEntry(id=raw["id"], key=raw["key"], shape=tuple(int(d) for d in raw["shape"]),
+        if not all(type(d) is int for d in raw["shape"]):
+            raise _refuse(path, f"says voice {raw['id']!r} is {raw['shape']!r}: every dimension must be an integer")
+        entries[raw["id"]] = VoiceEntry(id=raw["id"], key=raw["key"], shape=tuple(raw["shape"]),
                                         dtype=raw["dtype"], espeak=raw["espeak"], lexicon=raw["lexicon"] or None,
                                         language=raw.get("language"), gender=raw.get("gender"))
     if not entries:
@@ -137,8 +143,9 @@ def index_of(nbx_path) -> Optional[VoiceIndex]:
     if default is not None and default not in entries:
         raise _refuse(path, f"declares default {default!r}, which it does not list")
     for e in entries.values():
-        if e.lexicon:
-            _inside(root, e.lexicon, f"names the lexicon of voice {e.id!r} as")
+        if e.lexicon and not _inside(root, e.lexicon, f"names the lexicon of voice {e.id!r} as").is_file():
+            raise _refuse(path, f"names the lexicon of voice {e.id!r} as {e.lexicon}, which the container does "
+                                f"not hold")
     file = _inside(root, str(INDEX_FILE.parent / data["file"]), "names the voices file")
     if not file.is_file():
         raise _refuse(path, f"names the voices file {data['file']!r}, which the container does not hold ({file})")

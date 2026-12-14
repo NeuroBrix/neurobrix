@@ -125,6 +125,10 @@ class G2P:
                 if "\t" not in line:
                     continue
                 w, ipa = line.split("\t", 1)
+                if w and not ipa.strip():
+                    raise ValueError(f"ZERO FALLBACK: the pronunciation lexicon {p} gives the word {w!r} no "
+                                     f"pronunciation: it would be read as silence (the container is malformed, "
+                                     f"rebuild it)")
                 if w:
                     lex[w] = ipa
         return cls(lex)

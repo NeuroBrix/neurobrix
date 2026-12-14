@@ -114,6 +114,12 @@ def test_an_index_without_a_default_asks_the_request_to_choose(tmp_path):
     ({"entries": [{"id": "af_a", "key": "af_a"}]}, "lists an entry without"),
     ({"entries": [{"id": "af_a", "key": "af_a", "shape": [1], "dtype": "float32", "espeak": "en-us", "lexicon": None}] * 2},
      "lists voice 'af_a' twice"),
+    ({"index_extra": {"version": None}}, "is version None; this engine reads version '1'"),
+    ({"index_extra": {"version": "2"}}, "is version '2'; this engine reads version '1'"),
+    ({"entries": [{"id": "af_a", "key": "af_a", "shape": [ROWS, 1.5, WIDTH], "dtype": "float32", "espeak": "en-us",
+                   "lexicon": None}]}, "every dimension must be an integer"),
+    ({"entries": [{"id": "af_a", "key": "af_a", "shape": [ROWS, True, WIDTH], "dtype": "float32", "espeak": "en-us",
+                   "lexicon": None}]}, "every dimension must be an integer"),
 ])
 def test_a_malformed_index_is_refused_by_name(tmp_path, change, match):
     _container(tmp_path, **change)
@@ -157,6 +163,37 @@ def test_a_lexicon_the_index_names_but_the_container_lacks_is_refused_by_name(tm
     g2p._RUNNER_CACHE.clear()
     with pytest.raises(RuntimeError, match="names the lexicon .*missing_lexicon.txt.gz, which the container does not hold"):
         g2p.phoneme_ids("tomato", str(tmp_path), {"t": 1}, "a", "af_a")
+
+
+@pytest.mark.parametrize("kind", ["directory", "link to nothing"])
+def test_an_index_that_is_not_a_readable_file_is_refused_never_read_as_the_older_layout(tmp_path, kind):
+    _container(tmp_path)
+    index = tmp_path / voice_index.INDEX_FILE
+    index.unlink()
+    if kind == "directory":
+        index.mkdir()
+    else:
+        index.symlink_to(tmp_path / "nowhere.json")
+    with pytest.raises(RuntimeError, match="is not a file .*: it cannot be read"):
+        voice_index.index_of(tmp_path)
+
+
+def test_a_voice_whose_named_lexicon_is_missing_is_neither_listed_nor_spoken(tmp_path):
+    entries = [{"id": "af_a", "key": "af_a", "shape": [ROWS, 1, WIDTH], "dtype": "float32", "espeak": "en-us",
+                "lexicon": "modules/g2p/missing_lexicon.txt.gz"}]
+    _container(tmp_path, entries=entries)
+    with pytest.raises(RuntimeError, match="names the lexicon of voice 'af_a' as .*missing_lexicon.txt.gz, which"):
+        audio_utils.voice_listing(tmp_path, {})
+
+
+def test_a_lexicon_word_with_no_pronunciation_is_refused_and_never_cached(tmp_path):
+    lex = tmp_path / "en_lexicon.txt"
+    lex.write_text("tomato\ttəmeɪtoʊ\nsilent\t \n", encoding="utf-8")
+    g2p._RUNNER_CACHE.clear()
+    for _ in range(2):
+        with pytest.raises(ValueError, match="gives the word 'silent' no pronunciation"):
+            g2p.load_runner(str(tmp_path), lex)
+    assert str(lex) not in g2p._RUNNER_CACHE
 
 
 def test_an_index_and_a_file_that_disagree_on_a_voice_s_dtype_are_refused(tmp_path):
