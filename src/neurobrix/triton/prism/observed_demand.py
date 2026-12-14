@@ -31,8 +31,27 @@ def priced_at_observed(observed: Optional[Mapping[str, float]], component_memory
     for name, m in component_memory.items():
         seen = observed_activation_bytes(observed, name, m.weight_bytes, m.overhead_bytes)
         if seen > m.activation_bytes:
-            priced[name] = replace(m, activation_bytes=seen)
+            priced[name] = replace(m, activation_bytes=seen, activation_estimate_bytes=m.activation_bytes)
     return priced
+
+
+def arena_activation_mb(memory: Any, factor: float, kv_mb: float) -> float:
+    """A component's activation as the Triton arena holds it while it runs whole (`PrismSolver._live_activation_mb`):
+    the estimate scaled by the device's arena factor, the KV cache apart; never below a demand observed at a device
+    out-of-memory, which the allocator already counted in its own units and is not scaled again."""
+    estimate = getattr(memory, "activation_estimate_bytes", None)
+    est_mb = memory.activation_mb if estimate is None else estimate / MB
+    live = (est_mb - kv_mb) * factor + kv_mb
+    return live if estimate is None else max(live, memory.activation_mb)
+
+
+def declared_activation(memory: Any, declared_bytes: int) -> None:
+    """A vendor's declared tiles or chunks (`PrismSolver._declared_streams`) replace the component's estimate; a demand
+    observed at a device out-of-memory, made under that same declared run, still floors it."""
+    if getattr(memory, "activation_estimate_bytes", None) is None or declared_bytes >= memory.activation_bytes:
+        memory.activation_bytes, memory.activation_estimate_bytes = int(declared_bytes), None
+    else:
+        memory.activation_estimate_bytes = int(declared_bytes)
 
 
 def tiled_peak_at_observed(observed: Optional[Mapping[str, float]], name: str, memory: Any,

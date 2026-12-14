@@ -152,3 +152,35 @@ def test_the_solve_floors_its_own_request_at_both_sites_and_the_splits_never():
         return out
     assert calls("_solve_at_rung") == [True, True]
     assert calls("_split_guidance_batch") == [False] and calls("_split_token_axis") == [False]
+
+
+def _floored(est_mb, seen_mb, weight_mb=1000):
+    mem = {"vae": ComponentMemory("vae", weight_bytes=weight_mb * _MB, activation_bytes=est_mb * _MB, overhead_bytes=0)}
+    return priced_at_observed({"vae": float(weight_mb + seen_mb)} if seen_mb else {}, mem)["vae"]
+
+
+@pytest.mark.parametrize("est_mb, seen_mb, arena_mb", [(9000, 18000, 18000.0),      # observed: never scaled again
+                                                        (16000, 18000, 16000 * 1.35),  # the scaled estimate is higher
+                                                        (9000, 0, 9000 * 1.35)])      # nothing observed: as before
+def test_the_arena_factor_scales_the_estimate_and_never_the_observed_demand(est_mb, seen_mb, arena_mb):
+    s = PrismSolver()
+    s._mode, s._triton_arena_factor = "triton", lambda _dev: 1.35
+    assert s._live_activation_mb(_floored(est_mb, seen_mb)) == pytest.approx(arena_mb)
+
+
+def test_a_vendor_declared_tiling_replaces_the_estimate_and_never_the_observed_floor(monkeypatch):
+    import neurobrix.triton.prism.served_prefill as SP
+    monkeypatch.setattr(SP, "price_chunk_mask", lambda *_a, **_k: None)
+    s = PrismSolver()
+    s._mode, s._component_tiling, s._input_config = "triton", {}, None
+    s._kv_declared = lambda _c: None
+    s._vendor_tiling_declaration = lambda _n: {"declared": True}
+    s._vendor_tiling = lambda _c, _n, _r: {"tiled_activation_bytes": 5000 * _MB}
+    s._overhead_bytes = lambda *_a: 0
+    mem = {"vae": _floored(9000, 18000), "other": _floored(9000, 0)}
+    s._declared_streams("container", mem, None)
+    assert mem["vae"].activation_mb == 18000 and mem["vae"].activation_estimate_bytes == 5000 * _MB
+    assert mem["other"].activation_mb == 5000 and mem["other"].activation_estimate_bytes is None
+    late = _floored(9000, 4000)                                                    # observed below the declared tiles
+    s._declared_streams("container", {"vae": late}, None)
+    assert late.activation_mb == 5000 and late.activation_estimate_bytes is None

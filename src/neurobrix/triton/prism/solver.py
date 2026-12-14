@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency_plan
 from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
-from neurobrix.triton.prism.observed_demand import priced_at_observed, tiled_peak_at_observed
+from neurobrix.triton.prism.observed_demand import arena_activation_mb, declared_activation, priced_at_observed, tiled_peak_at_observed
 from neurobrix.triton.prism.host_footprint import engine_of, streamed_loads
 from nbxtensor.io import can_drop_pages
 from neurobrix.triton.prism.zero3_window import held_blocks, zero3_admission_mb, zero3_window_mb
@@ -336,6 +336,9 @@ class ComponentMemory:
     # The KV cache inside `activation_bytes` (the language model's): one allocation the state engine makes once,
     # never the arena's per-op activations - `_live_activation_mb` keeps it out of the arena factor.
     kv_bytes: int = 0
+    # Set where `activation_bytes` was raised to a demand observed at a device out-of-memory (`observed_demand`): the
+    # estimate it replaced. The observed figure is already in the allocator's units; the arena factor applies to this.
+    activation_estimate_bytes: Optional[int] = None
 
     @property
     def total_bytes(self) -> int:
@@ -2086,7 +2089,7 @@ class PrismSolver:
         if str(getattr(self, "_mode", "compiled")).startswith("triton"):
             # the KV cache inside the figure is one allocation made once, not the arena's activations
             kv_mb = int(getattr(mem, "kv_bytes", 0) or 0) / (1024 * 1024)
-            return (float(mem.activation_mb) - kv_mb) * self._triton_arena_factor(dev) + kv_mb
+            return arena_activation_mb(mem, self._triton_arena_factor(dev), kv_mb)
         return float(mem.activation_mb)
 
     def _pool_rules(self, profile) -> Optional[Dict[str, Any]]:
@@ -6726,9 +6729,8 @@ class PrismSolver:
                         f"ZERO FALLBACK: {name}'s vendor reference is tiled and its tiles are not read for this "
                         f"request: {self._tiling_declined.get(name)}")
                 self._component_tiling[name] = spec
-                mem.activation_bytes = int(spec["tiled_activation_bytes"])
-                mem.overhead_bytes = self._overhead_bytes(mem.weight_bytes, mem.activation_bytes,
-                                                          mem.activation_profiled)
+                declared_activation(mem, int(spec["tiled_activation_bytes"]))
+                mem.overhead_bytes = self._overhead_bytes(mem.weight_bytes, mem.activation_bytes, mem.activation_profiled)
                 continue
             decl = self._stream_declaration(container, name)
             if decl is None or not decl.get("vendor_chunks"):
@@ -6739,7 +6741,7 @@ class PrismSolver:
                     f"ZERO FALLBACK: {name}'s vendor runs it in temporal chunks (its declared reference), and no "
                     f"schedule of them is read for this request: {self._stream_declined.get(name)}")
             self._component_stream[name] = spec
-            mem.activation_bytes = int(spec["activation_bytes"])
+            declared_activation(mem, int(spec["activation_bytes"]))
             mem.overhead_bytes = self._overhead_bytes(mem.weight_bytes, mem.activation_bytes, mem.activation_profiled)
 
     def _tile_only_if_exact(self, comp_name: str, graph: Dict[str, Any], profile_j: Dict[str, Any],

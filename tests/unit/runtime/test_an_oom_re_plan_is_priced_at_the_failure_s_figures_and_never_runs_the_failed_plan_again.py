@@ -51,16 +51,26 @@ def test_consented_each_further_out_of_memory_is_asked_below_every_strategy_that
     assert outputs["vae.output_0"] == "vae under zero3"
 
 
-def test_the_demand_recorded_is_live_plus_the_ask_less_what_the_process_held_before_the_component_loaded(monkeypatch):
-    """A component loaded in a window opened with 6 GiB already held: its observed demand is 26 + 4 - 6 GiB."""
+def test_the_demand_recorded_is_live_plus_the_ask_less_the_weights_loaded_beside_it_on_its_card(monkeypatch):
+    """A warm daemon: the encoder failed on card 0 while the transformer (6 GiB) is loaded beside it on card 0 and the
+    decoder (5 GiB) on card 1. Its demand is 26 + 4 - 6 GiB, whatever the encoder's load window saw: the weights loaded
+    after it on its card are not its demand, those on another card were never in its live figure."""
     from types import SimpleNamespace
 
     from nbxtensor import memory as nbx_memory
     from neurobrix.triton.core.runtime.executor import RuntimeExecutor
 
-    monkeypatch.setattr(nbx_memory, "window_start", lambda token: 6 * _GIB if token == 7 else None)
+    class _OnCard0(_OOMWithFigures):
+        device_idx = 0
+
+    monkeypatch.setattr(nbx_memory, "weight_bytes", lambda *tables: sum(sum(t.values()) for t in tables))
+    monkeypatch.setattr(nbx_memory, "window_start", lambda token: 0)     # the encoder's load window: nothing before it
     ex = object.__new__(RuntimeExecutor)
-    ex.executors = {"vae": SimpleNamespace(_held_window=(0, 7)), "transformer": SimpleNamespace(_held_window=None)}
-    assert ex._observed_demand_mb("vae", _OOMWithFigures("out of memory")) == 24 * 1024.0
-    assert ex._observed_demand_mb("transformer", _OOMWithFigures("out of memory")) == 30 * 1024.0
-    assert ex._observed_demand_mb("vae", _OOM("no figures")) is None
+    ex.executors = {
+        "encoder": SimpleNamespace(_held_window=(0, 1), _weights_loaded=True, _weights={"e": 1 * _GIB}),
+        "transformer": SimpleNamespace(_held_window=(0, 2), _weights_loaded=True, _weights={"t": 6 * _GIB}),
+        "decoder": SimpleNamespace(_held_window=(1, 3), _weights_loaded=True, _weights={"d": 5 * _GIB}),
+        "vocoder": SimpleNamespace(_held_window=None, _weights_loaded=False, _weights={}),
+    }
+    assert ex._observed_demand_mb("encoder", _OnCard0("out of memory")) == 24 * 1024.0
+    assert ex._observed_demand_mb("encoder", _OOM("no figures")) is None

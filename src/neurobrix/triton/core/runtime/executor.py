@@ -1089,19 +1089,21 @@ class RuntimeExecutor:
 
     def _observed_demand_mb(self, comp_name: str, exc: BaseException) -> Optional[float]:
         """What `comp_name` was seen to need where it ran out of device memory: the bytes live on the card and the ask
-        that failed (the allocator's out-of-memory facts), less what the process held from the driver before the
-        component loaded (its load window, the release line's "held before"). None where the error states no figures."""
+        that failed (the allocator's out-of-memory facts), less the weights the other components loaded on that card
+        hold now. Read at the failure, never from a baseline taken at the component's load: a warm daemon reuses an
+        early-loaded component after later ones loaded beside it, and their weights are not its demand. None where the
+        error states no figures."""
         from neurobrix.core.runtime.replan import first_in_chain
         oom = first_in_chain(exc, lambda e: getattr(e, "live", None) is not None
                              and getattr(e, "requested", None) is not None)
         if oom is None:
             return None
-        window = getattr(self.executors.get(comp_name), "_held_window", None)
-        before = 0
-        if window is not None:
-            from nbxtensor import memory as nbx_memory
-            before = nbx_memory.window_start(window[1]) or 0
-        return max(0, int(oom.live) + int(oom.requested) - int(before)) / (1024 * 1024)
+        from nbxtensor import memory as nbx_memory
+        card = getattr(oom, "device_idx", None)
+        beside = [getattr(e, "_weights", None) or {} for c, e in self.executors.items()
+                  if c != comp_name and getattr(e, "_weights_loaded", False)
+                  and (card is None or (getattr(e, "_held_window", None) or (None,))[0] == card)]
+        return max(0, int(oom.live) + int(oom.requested) - int(nbx_memory.weight_bytes(*beside))) / (1024 * 1024)
 
     def hold_components(self, persistent: bool) -> None:
         """Warm (True) or cold serving: whether every component executor keeps its weights between requests
