@@ -108,3 +108,9 @@ def test_on_a_card_the_compiled_sequence_equals_the_reference_index(form, out_in
     assert y.nbx_dtype == (DType.int32 if out_int32 else DType.int64)
     ref = np.searchsorted(BOUNDARIES, X, side="right" if right else "left")
     np.testing.assert_array_equal(y.numpy(), ref)
+
+
+def test_bucketize_is_classified_as_a_triton_op():
+    """The classification table names bucketize, so a graph carrying it is routed to its kernel, not refused as unknown."""
+    from neurobrix.kernels.classification import OpExecution, get_execution_type
+    assert get_execution_type("aten::bucketize") is OpExecution.TRITON
