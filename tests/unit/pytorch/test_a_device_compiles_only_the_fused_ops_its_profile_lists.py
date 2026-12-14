@@ -179,3 +179,118 @@ def test_a_compiled_op_is_one_dynamic_graph_and_keeps_its_attributes(monkeypatch
     want = fs.fused_residual_rms_norm(x, res, w, eps=0.5)
     assert all(torch.equal(a, b) for a, b in zip(f(x, res, w), want))
     assert not torch.equal(f(x, res, w)[0], fs.fused_residual_rms_norm(x, res, w)[0])     # 0.5 is not the default
+
+
+# The hops between the executor and every resolver it builds (QA #3195 r3, B1): each drives the real code path and goes
+# RED when its hop drops the chip's vendor profile (an accelerator's compiled fused op would then be refused by name).
+_TINY_DAG = {"ops": {}, "execution_order": [], "tensors": {}, "output_tensor_ids": [], "input_tensor_ids": []}
+_M4 = ("apple", "apple_silicon")
+
+
+def _hands_swiglu_compiled(resolver) -> bool:
+    """Whether `resolver` hands `custom::swiglu` the compiled callable (the M4 Pro's stand-in listing names it)."""
+    got = resolver._resolve_op_func("custom::swiglu", {})
+    return got is fs._COMPILED.get("swiglu") and got is not fs.fused_swiglu
+
+
+def test_the_executor_hands_its_compiled_sequence_its_chip_profile(m4_pro_lists_swiglu):
+    """The executor's compiled sequence (`graph_executor_torch.compile_execution_sequence`) builds its resolver with
+    the executor's chip profile, so a fused op the chip lists runs compiled. Injection: the sequence built without
+    `vendor_profile=self.vendor_profile` -> RED (the resolver then refuses the M4 Pro by name)."""
+    from types import SimpleNamespace
+    from neurobrix import branch_door
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    branch_door.choose("compiled")
+    ex = GraphExecutor(family="llm", vendor=_M4[0], arch=_M4[1], device="cpu", dtype="float16", mode="compiled",
+                       vendor_profile="apple_m4_pro")
+    ex._dag = dict(_TINY_DAG)
+    ex._config_constants = {0}
+    ex._dtype_engine = SimpleNamespace(amp_enabled=False, activations_fp16_safe=False, fp32_op_uids=None,
+                                       narrow_op_uids=None, hardware=_M4, compute_dtype=torch.float16)
+    ex._compile_execution_sequence()
+    assert ex._compiled_seq.op_resolver.vendor_profile == "apple_m4_pro"
+    assert _hands_swiglu_compiled(ex._compiled_seq.op_resolver)
+
+
+def test_the_const_fold_sub_sequence_keeps_its_parent_s_chip_profile(m4_pro_lists_swiglu, monkeypatch):
+    """The const-fold partition runs through a nested compiled sequence (`CompiledSequence._execute_const_fold`) whose
+    resolver must read the parent's chip profile: a fused op in the folded partition is resolved there. Injection: the
+    nested sequence built without `vendor_profile=self.op_resolver.vendor_profile` -> RED."""
+    from neurobrix.pytorch.core.runtime.graph import compiled_sequence as CS
+    parent = CS.CompiledSequence(dict(_TINY_DAG), torch.device("cpu"), torch.float32, hardware=_M4,
+                                 vendor_profile="apple_m4_pro")
+    parent._const_fold_plan = {"op_uids": [], "frontier_tids": []}
+    nested = []
+
+    class _Nested(CS.CompiledSequence):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            nested.append(self)
+            raise _Built
+    monkeypatch.setattr(CS, "CompiledSequence", _Nested)
+    with pytest.raises(_Built):
+        parent._execute_const_fold({})
+    assert nested[0].op_resolver.vendor_profile == "apple_m4_pro"
+    assert _hands_swiglu_compiled(nested[0].op_resolver)
+
+
+def test_a_streamed_piece_inherits_its_base_s_chip_profile():
+    """A layer-streamed piece (`LayerStreamingStrategy._piece_executor`) is an executor of the base's own type built
+    with the base's device facts, the chip profile among them. Injection: the piece built without
+    `vendor_profile=getattr(base, "vendor_profile", None)` -> RED."""
+    from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
+    got = []
+
+    class _Base:
+        def __init__(self, **kw):
+            got.append(kw)
+            raise _Built
+    base = object.__new__(_Base)
+    base.__dict__.update(family="llm", vendor=_M4[0], arch=_M4[1], device="mps:0", dtype="float16",
+                         mode="compiled", vendor_profile="apple_m4_pro")
+    with pytest.raises(_Built):
+        LayerStreamingStrategy._piece_executor(base, dict(_TINY_DAG), "m", None)
+    assert got[0]["vendor_profile"] == "apple_m4_pro" and (got[0]["vendor"], got[0]["arch"]) == _M4
+
+
+def _stub_m4_pro():
+    """An M4 Pro device as both branches' profile loaders give it: the family architecture, the chip's model name."""
+    from types import SimpleNamespace
+    spec = SimpleNamespace(brand=SimpleNamespace(value="apple"), architecture="apple_silicon",
+                           compute_capability="0.0", name="Apple M4 Pro", get_device_string=lambda: "mps:0")
+    return SimpleNamespace(devices=[spec])
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_the_compiled_reload_probe_plans_its_chip_profile(monkeypatch, tmp_path, branch):
+    """The compiled reload probe of the first launch (`<branch>/prism/arena_probe.reloads`, reached from
+    `owed_facts` with engine `compiled` on BOTH branches' Prism) builds its allocation by hand; the factory then hands
+    the executor that allocation's chip profile. An allocation without one is refused at the first fused op.
+    Injections: either probe building its ComponentAllocation without `vendor_profile=vendor_profile_of(dev)` -> RED."""
+    import importlib
+    import json
+    from neurobrix import branch_door
+    from neurobrix.core.runtime.factory import ExecutorFactory
+    from neurobrix.nbx.container import NBXContainer
+    branch_door.choose("compiled")
+    probe = importlib.import_module(f"neurobrix.{branch}.prism.arena_probe")
+    loader_mod = importlib.import_module(f"neurobrix.{branch}.prism.loader")
+    solver_mod = importlib.import_module(f"neurobrix.{branch}.prism.solver")
+    autodetect = importlib.import_module(f"neurobrix.{branch}.prism.autodetect")
+    (tmp_path / "components" / "m").mkdir(parents=True)
+    (tmp_path / "components" / "m" / "graph.json").write_text(json.dumps(_TINY_DAG), encoding="utf-8")
+    got = []
+
+    def create(cls, component, alloc, *a, **k):
+        got.append((alloc, k.get("mode")))
+        raise _Built
+    monkeypatch.setattr(ExecutorFactory, "create", classmethod(create))
+    monkeypatch.setattr(NBXContainer, "load", staticmethod(lambda d: type("C", (), {
+        "get_neural_components": lambda self: []})()))
+    monkeypatch.setattr(loader_mod, "load_profile", lambda hid: _stub_m4_pro())
+    monkeypatch.setattr(solver_mod.PrismSolver, "_resolve_component_dtypes", lambda self, *a: {"m": "float16"})
+    monkeypatch.setattr(autodetect, "ACTIVE_HARDWARE_ID", getattr(autodetect, "ACTIVE_HARDWARE_ID", None))
+    with pytest.raises(_Built):
+        probe.reloads(str(tmp_path), "m", "scenario-apple-m4-pro-18g", "compiled")
+    alloc, mode = got[0]
+    assert mode == "compiled" and (alloc.vendor, alloc.architecture, alloc.vendor_profile) == (*_M4, "apple_m4_pro")
