@@ -36,7 +36,8 @@ where the rule lives, so a change there is a change to price here:
         (16 GB card) and 14.7 GB of ~16.4 GB (32 GB card); the whole-component rule priced 61 670 MB;
     compiled, onto a device the loader does not pin for (anything but cuda/hip: mps, xpu, cpu - the
         loader's own `is_cuda` test): no pinned copy and nothing outlives the load. Per tensor, per
-        worker: read through `safe_open`, converted, `.to(device)`, dropped. A load holds one tensor in
+        worker: read by positioned reads (pytorch/core/io/direct_safetensors.py), converted, `.to(device)`, dropped.
+        A load holds one tensor in
         flight per worker, the largest that many, as read and as converted; the device copy is the device
         plan's. Its file pages are clean and reclaimable, counted as available by the host reader this
         price is set against (nbxtensor/backend/host_memory.py), so not priced: the M4 read PixArt-XL-2's T5 (17.7 GB
@@ -212,7 +213,8 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
                 return n + at_plan + (at_plan if converts else 0)
             in_flight = sorted(keys.values(), reverse=True)[:load_workers * (1 + pinned_in_flight if pins else 1)]
             # The file pages a load maps: its stored bytes, and never more than the shards its workers hold
-            # open at once (one each, `safe_open` per shard) - deepseek-moe on the 32 GB card: a 27.5 GB segment
+            # open at once (one each per shard, measured when the loader mapped them) - deepseek-moe on the 32 GB
+            # card: a 27.5 GB segment
             # read through 2 GB shards by 8 workers held 14.7 GB of RssFile.
             shards = sorted((shard_sizes.get(name) or {}).values(), reverse=True)
             mapped = min(max(sizes), sum(shards[:load_workers])) if shards else max(sizes)

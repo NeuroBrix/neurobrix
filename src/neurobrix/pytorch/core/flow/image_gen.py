@@ -44,7 +44,7 @@ class ImageGenLeg(FlowLeg):
         (runtime/image_gen_constants.safetensors - the conds.pt loading
         precedent). Keys: <prefix>.{s}x{s}."""
         from pathlib import Path
-        from safetensors import safe_open
+        from neurobrix.pytorch.core.io.direct_safetensors import read_safetensors
         base = Path(self.ctx.pkg.cache_path
                     if hasattr(self.ctx.pkg, "cache_path")
                     else self.ctx.pkg.path)
@@ -54,11 +54,7 @@ class ImageGenLeg(FlowLeg):
                 "ZERO FALLBACK: runtime/image_gen_constants.safetensors "
                 "absent from the container - rebuild with the image_gen "
                 "contract (query-token constants).")
-        out: Dict[str, torch.Tensor] = {}
-        with safe_open(str(asset), framework="pt", device="cpu") as f:
-            for k in f.keys():
-                out[k] = f.get_tensor(k)
-        return out
+        return read_safetensors(asset)
 
     # ── the leg ──
 

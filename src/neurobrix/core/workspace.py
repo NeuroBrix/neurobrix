@@ -124,6 +124,18 @@ def pinned_uploads_in_flight() -> int:
     return n
 
 
+def direct_read_chunk_bytes() -> int:
+    """The most bytes the compiled loader reads in one positioned read, the size of one slot of its pinned staging
+    ring (`io.direct_read_chunk_bytes` in config/system.yml)."""
+    cfg = yaml.safe_load(SYSTEM_YML.read_text(encoding="utf-8")) or {}
+    n = (cfg.get("io") or {}).get("direct_read_chunk_bytes")
+    if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+        raise RuntimeError(
+            f"ZERO FALLBACK: no direct read size is configured: looked at {SYSTEM_YML} under "
+            f"`io.direct_read_chunk_bytes` (got {n!r}; an integer >= 1).")
+    return n
+
+
 def expert_host_compute_max_tokens() -> int:
     """The most tokens an expert store's call may carry for a routed expert that is not on the card to be computed on
     the host instead of uploaded (`experts.host_compute_max_tokens` in config/system.yml; 0 = never)."""

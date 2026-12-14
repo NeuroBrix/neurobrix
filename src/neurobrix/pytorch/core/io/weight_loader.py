@@ -10,7 +10,8 @@ ZERO CPU BOTTLENECK: Uses cache + direct GPU loading.
 
 PERFORMANCE OPTIMIZATION:
   OLD: ZIP → temp file → CPU RAM → GPU = slow, ~0.33 GB/s
-  NEW: Cache → CPU mmap → pinned DMA (non-blocking) → batch sync = fast
+  NEW: Cache → positioned reads, no mapping (`direct_safetensors`) → pinned staging ring → DMA (non-blocking)
+       → batch sync = fast
 
 NBX Support:
 - Uses weights_index.json as SOURCE OF TRUTH for tensor names
@@ -21,17 +22,12 @@ NBX Support:
 import os
 import json
 import zipfile
-from typing import Dict, List, Optional, Any, Tuple
+from typing import Dict, List, Optional, Any
 from pathlib import Path
 from typing import Set
 import torch
 
-try:
-    from safetensors.torch import load_file as safetensors_load_file
-    HAS_SAFETENSORS = True
-except ImportError:
-    HAS_SAFETENSORS = False
-    safetensors_load_file = None  # type: ignore
+from neurobrix.pytorch.core.io.direct_safetensors import read_safetensors
 
 # Import cache system
 try:
@@ -55,8 +51,8 @@ WEIGHTS_INDEX_PATTERNS = [
 from neurobrix.core.workspace import (
     weight_reader as _weight_reader, apply_host_mmap_threshold, apply_host_huge_pages,
     pinned_uploads_in_flight as _pinned_in_flight)
-#: Non-blocking uploads one loader worker keeps outstanding (`_load_with_pinned_dma`, system.yml
-#: io.pinned_uploads_in_flight): the pinned host bytes of a load are bounded by workers x this.
+#: Non-blocking uploads one loader worker keeps outstanding, the slots of its pinned staging ring (`_load_with_pinned_dma`,
+#: system.yml io.pinned_uploads_in_flight): the pinned host bytes of a load are bounded by workers x this.
 PINNED_IN_FLIGHT = _pinned_in_flight()
 
 # Centralized dtype conversion - single source of truth
@@ -530,7 +526,7 @@ class WeightLoader:
         Load weights using FGP (Fine-Grained Pipeline) mode with DIRECT GPU loading.
 
         ZERO CPU INTERMEDIATE: For each weight file, determine which device its
-        contents belong to, and load directly to that GPU using safetensors mmap.
+        contents belong to, and load directly to that GPU with the direct reader (no mapping).
         This avoids 64GB CPU memory peak on MoE models.
 
         Strategy for mixed-device files:
@@ -581,16 +577,8 @@ class WeightLoader:
         # Build {file → {key → device}} map and classify as direct/mixed/unknown
         file_meta = {}  # weight_file → ("direct", target_device) | ("mixed", {key: device}) | ("unknown",)
         for weight_file in sorted(weight_files):
-            file_keys = None
-            if self.use_cache and self._cache_path:
-                cache_file = self._cache_path / weight_file
-                if cache_file.exists() and str(cache_file).endswith('.safetensors'):
-                    try:
-                        from safetensors import safe_open
-                        with safe_open(str(cache_file), framework="pt") as f:
-                            file_keys = list(f.keys())
-                    except Exception:
-                        pass
+            header = self._shard_header(weight_file) if self.use_cache and self._cache_path else None
+            file_keys = [k for k in header if k != "__metadata__"] if isinstance(header, dict) else None
 
             if file_keys:
                 key_devices = {}
@@ -610,7 +598,6 @@ class WeightLoader:
 
         def _load_one_fgp_file(weight_file):
             """Load a single FGP file (runs in thread). Returns list of (key, tensor) pairs."""
-            shard_name = weight_file.split("/")[-1]
             meta = file_meta[weight_file]
             results = []
 
@@ -881,20 +868,14 @@ class WeightLoader:
         - Prism determines target dtype from hardware profile (supports_dtypes)
         - Convert dtype on CPU (fast) then DMA transfer to GPU (16GB/s)
 
-        OPTIMIZATION (CPU Conversion + Pinned Memory DMA):
-        - Load to CPU first (mmap, fast)
+        OPTIMIZATION (direct reads + CPU Conversion + Pinned Memory DMA, `_load_with_pinned_dma`):
+        - Positioned reads of the file, adjacent tensors in one call, never a mapping
         - Convert dtype on CPU (uses AVX/SSE, much faster than GPU for bf16->fp32)
-        - Pin memory for PCIe DMA transfer (16GB/s vs 8GB/s regular copy)
-        - Non-blocking transfer to GPU
+        - Pinned staging ring for PCIe DMA transfer (16GB/s vs 8GB/s regular copy)
+        - Non-blocking transfer to GPU, the next read overlapping the previous copy
 
         This approach is 4-5x faster for bf16 models on V100 (no native bf16).
         """
-        if not HAS_SAFETENSORS:
-            raise ImportError(
-                "safetensors library required for weight loading.\n"
-                "Install with: pip install safetensors"
-            )
-
         # Determine if we're loading to GPU
         is_cuda = device.startswith("cuda") or device.startswith("hip")
         if is_cuda:
@@ -929,49 +910,19 @@ class WeightLoader:
         is_cuda: bool,
     ) -> Dict[str, torch.Tensor]:
         """
-        Load a shard's weights by streaming each tensor from the file to the device.
+        Load a shard's weights (`self._only`, else every tensor) onto `device` by the direct reader
+        (`core/io/direct_safetensors.read_safetensors`): positioned reads, adjacent tensors in one call, no mapping.
 
-        Per tensor: read on the host, converted to the plan's dtype on the CPU
-        (faster than a V100's bf16->fp16), pinned, and sent by non-blocking DMA.
-        The caller synchronises once, after every shard.
+        Each tensor is held in the dtype `held_dtype` names, converted on the CPU (faster than a V100's
+        bf16->fp16), the raw bytes of a run of them dropped as each converts. A card's tensors stream through a ring of
+        PINNED_IN_FLIGHT pinned slots by non-blocking DMA, the next read overlapping the previous copy: a pinned
+        block returns to PyTorch's host cache only once its copy is done, so unbounded non-blocking uploads let the
+        cache grow with the disk-vs-PCIe race (deepseek-moe layer_streaming: RssShmem 1.0 -> 3.7 GB over one run,
+        2026-10-10). The caller synchronises once, after every shard.
         """
-        if not HAS_SAFETENSORS or safetensors_load_file is None:
-            raise ImportError("safetensors library is required")
-
-        # One tensor at a time: read, converted, pinned, uploaded, dropped - the host holds the tensors in
-        # flight, not the shard. Reading the whole shard, then converting it into a second dict, then
-        # pinning it into a third held three copies of every shard the workers had open: deepseek-moe
-        # layer_streaming peaked at 75-87 GB of RSS against 62 GB priced (2026-10-10). Each tensor is held
-        # in the dtype `held_dtype` names - the one `_convert_weights_dtype` applies.
-        from safetensors import safe_open
-        only = getattr(self, "_only", None)
-        weights: Dict[str, torch.Tensor] = {}
-        # At most PINNED_IN_FLIGHT uploads outstanding per worker: a pinned block returns to PyTorch's host
-        # cache only once its copy is done, so unbounded non-blocking uploads let the cache grow with the
-        # disk-vs-PCIe race (deepseek-moe layer_streaming: RssShmem 1.0 -> 3.7 GB over one run, 2026-10-10).
-        in_flight: List[torch.cuda.Event] = []
-        with safe_open(file_path, framework="pt", device="cpu") as f:
-            for k in f.keys():
-                if only is not None and k not in only:
-                    continue
-                t = f.get_tensor(k)
-                if dtype is not None:
-                    want = self.held_dtype(t.dtype, dtype)
-                    if want != t.dtype:
-                        t = safe_dtype_convert(t, want)
-                if is_cuda:
-                    # Pinned for the non-blocking DMA; the caller syncs once after every shard.
-                    if len(in_flight) >= PINNED_IN_FLIGHT:
-                        in_flight.pop(0).synchronize()
-                    with torch.cuda.device(device):     # the pinned block and the copy's event on the card written:
-                        t = t.pin_memory().to(device, non_blocking=True)    # on the current device (card 0 in a
-                        ev = torch.cuda.Event()                             # fresh process) they made a context
-                        ev.record()                                         # there and the event ordered nothing
-                    in_flight.append(ev)
-                elif device != "cpu":
-                    # MPS/XPU: direct .to() transfer (no pinned DMA - unified memory)
-                    t = t.to(device)
-                weights[k] = t
+        hold = None if dtype is None else (lambda stored: self.held_dtype(stored, dtype))
+        weights = read_safetensors(file_path, getattr(self, "_only", None), device, hold_as=hold,
+                                   convert=safe_dtype_convert, staged=is_cuda, slots=PINNED_IN_FLIGHT)
 
         if getattr(self, "evict_streamed_pages", False):
             from neurobrix.pytorch.mapped_pages import evict_path_pages
