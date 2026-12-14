@@ -25,7 +25,7 @@ from neurobrix.core.module.audio import g2p as G
 ALPHABET = "test-alphabet-1"
 
 LEXICON = {"the": "ðə", "apple": "ˈæpəl", "dog": "dˈɔɡ", "be": "bi", "it": "ɪt", "well": "wˈɛl", "cat": "kˈæt",
-           "walk": "wˈɔk", "wait": "wˈAt", "box": "bˈɑks", "to": "tə", "ok": "ˌokA", "read": "ɹˈid"}
+           "walk": "wˈɔk", "wait": "wˈAt", "wet": "wˈɛt", "box": "bˈɑks", "to": "tə", "ok": "ˌokA", "read": "ɹˈid"}
 
 CONTEXT = {
     "format": "nbx-g2p-context", "version": "1", "alphabet": ALPHABET,
@@ -51,8 +51,9 @@ CONTEXT = {
 }
 
 
-def _container(root, context=CONTEXT, alphabets=None, contexts=True):
-    """A container holding the lexicon, its g2p index and (when `contexts`) the context file the index names."""
+def _container(root, context=CONTEXT, alphabets=None, contexts=True, index_fields=None):
+    """A container holding the lexicon, its g2p index (`index_fields` over its own) and (when `contexts`) the context
+    file the index names."""
     g2p = root / "modules" / "g2p"
     g2p.mkdir(parents=True)
     (g2p / "en_lexicon.txt").write_text("# a test lexicon\n" + "".join(f"{w}\t{p}\n" for w, p in LEXICON.items()),
@@ -62,6 +63,7 @@ def _container(root, context=CONTEXT, alphabets=None, contexts=True):
         index["contexts"] = {"en-us": "modules/g2p/en-us_context.json"}
         index["alphabets"] = {"en-us": ALPHABET} if alphabets is None else alphabets
         (g2p / "en-us_context.json").write_text(json.dumps(context, ensure_ascii=False), encoding="utf-8")
+    index.update(index_fields or {})
     (g2p / "index.json").write_text(json.dumps(index), encoding="utf-8")
     return G.load_runner(str(root))
 
@@ -140,3 +142,52 @@ def test_a_context_file_in_another_alphabet_is_refused_by_name(tmp_path):
 def test_a_context_file_whose_lexicon_alphabet_is_undeclared_is_refused_by_name(tmp_path):
     with pytest.raises(RuntimeError, match="ZERO FALLBACK.*'test-alphabet-1'.*None"):
         _container(tmp_path, alphabets={})
+
+
+def test_the_syllabic_substitution_converts_the_guess_between_its_replace_and_then_pairs(tmp_path):
+    table = {"replace": [["ɛl", "l̩"]], "syllabic": {"regex": "(\\S)̩", "replace": "ᵊ\\1"}, "then": [["ɹ", "r"]]}
+    g = _container(tmp_path, context=dict(CONTEXT, from_fallback_alphabet=table))
+    assert g.convert("frel") == "frᵊl"         # the guess "fɹɛl": replace writes "l̩", syllabic "ᵊl", then "r"
+
+
+def test_a_context_file_missing_a_required_key_is_refused_by_name(tmp_path):
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK.*holds no \\['sound_classes'\\]"):
+        _container(tmp_path, context={k: v for k, v in CONTEXT.items() if k != "sound_classes"})
+
+
+def test_a_refusing_suffix_rule_sends_the_inflected_word_to_the_guess(tmp_path):
+    suffixes = dict(CONTEXT["suffixes"], s=[{"last": "ɡ", "refuse": True}, {"append": "z"}])
+    g = _container(tmp_path, context=dict(CONTEXT, suffixes=suffixes))
+    assert g.convert("dogs cats") == "dɑɡs kˈætz"   # "dogs" is the guess "dɑːɡs" converted, not "dˈɔɡz"
+
+
+def test_a_before_last_rule_chooses_the_ending_by_the_stem_s_before_last_sound(tmp_path):
+    g = _container(tmp_path)
+    # wˈAt and wˈɛt differ only before their last sound: the before_last rule takes the first, not the second
+    assert g.convert("waited weted") == "wˈATᵻd wˈɛtᵻd"
+    assert g.convert("waiting weting") == "wˈATɪŋ wˈɛtɪŋ"
+
+
+def test_a_context_file_named_outside_the_container_is_refused_unread(tmp_path, monkeypatch):
+    (tmp_path / "outside.json").write_text(json.dumps(CONTEXT, ensure_ascii=False), encoding="utf-8")
+    read = []
+    read_text = G.Path.read_text
+    monkeypatch.setattr(G.Path, "read_text", lambda self, *a, **k: read.append(self.name) or read_text(self, *a, **k))
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK.*'../outside.json'.*does not hold"):
+        _container(tmp_path / "box", index_fields={"contexts": {"en-us": "../outside.json"}})
+    assert read == ["index.json"]
+
+
+@pytest.mark.parametrize("build, named", [
+    (dict(context=dict(CONTEXT, version="2")), "'nbx-g2p-context' version '2'"),
+    (dict(index_fields={"version": "2"}), "'nbx-g2p-lexicons' version '2'"),
+], ids=["context", "index"])
+def test_a_g2p_file_of_another_version_is_refused_by_name(tmp_path, build, named):
+    with pytest.raises(RuntimeError, match=f"ZERO FALLBACK.*{named}"):
+        _container(tmp_path, **build)
+
+
+def test_stems_for_an_inflection_without_suffix_rules_are_refused_by_name(tmp_path):
+    suffixes = {k: v for k, v in CONTEXT["suffixes"].items() if k != "ed"}
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK.*finds stems for \\['ed'\\]"):
+        _container(tmp_path, context=dict(CONTEXT, suffixes=suffixes))
