@@ -816,4 +816,3 @@ def value_fingerprint(t: Any) -> Optional[str]:
     except Exception as _e:
         return f"ERR_torch:{_e}"
     return None
-

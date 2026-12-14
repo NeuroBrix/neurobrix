@@ -23,6 +23,7 @@ shape (`StoredConstant`) each branch decodes. No library of either branch is imp
 from __future__ import annotations
 
 import base64
+import json
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, NamedTuple, Optional, Tuple
 
@@ -131,20 +132,22 @@ def place_constants(executor: Any, weights: Dict[str, Any], records: Dict[str, D
     """Place every constant of `records` ({weight name: tensor record}, `host_held.decoded_constants_of`) into
     `executor`'s `weights` through its branch module `side` (its loaders `load_stored_constant`, handed a fetch it
     calls with its own reader and dtype table, and `load_embedded_constant`): a keyed constant from the component's
-    constants file, read once for every key of the load and placed once per key, its tensor shared by every name
-    carrying the key (the container gives identical bytes one key; a constant is never written); an inline one from
-    its record; an embedded one as before."""
+    constants file, read once for every key of the load and placed once per key and declared form, its tensor shared
+    by every name carrying both (the container gives identical STORED bytes one key, so a complex constant kept as its
+    real view and a real `[..., 2]` one of the same bytes share a key but not a tensor; a constant is never written);
+    an inline one from its record; an embedded one as before."""
     stored = StoredConstants(executor, records.values())
-    placed_by_key: Dict[str, str] = {}
+    placed: Dict[Tuple[str, Any, Any, Any], str] = {}
     for name, record in records.items():
         key = record.get("constant_key")
+        same = (key, record.get("constant_encoding"), record.get("dtype"), json.dumps(record.get("shape")))
         if key is None and record.get("constant_inline"):
             side.load_stored_constant(executor, lambda read, width, r=record: inline_constant(r, width), name)
         elif key is None:
             side.load_embedded_constant(executor, record["constant_data"], name, record)
-        elif key in placed_by_key:
-            weights[name] = weights[placed_by_key[key]]
+        elif same in placed:
+            weights[name] = weights[placed[same]]
         else:   # read only if decoded
             side.load_stored_constant(executor, lambda read, width, k=key, r=record: as_recorded(stored.get(k, read), r),
                                       name)
-            placed_by_key[key] = name
+            placed[same] = name

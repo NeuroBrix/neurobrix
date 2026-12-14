@@ -299,3 +299,62 @@ def test_a_real_view_that_is_not_the_record_s_or_an_unknown_encoding_is_refused_
         sc.as_recorded(wrong, rec)
     with pytest.raises(ValueError, match="constant_encoding 'zigzag'"):
         sc.as_recorded(wrong, dict(rec, constant_encoding="zigzag"))
+
+
+def test_a_kept_host_form_is_its_own_memory_never_a_view_of_the_file_s_read(cache, monkeypatch, placed):
+    """A streamed piece keeps each decoded constant (`host_held.decoded_constant`); on the PyTorch branch the kept
+    tensor owns its bytes: it never points into the one buffer the constants file was read into (which would keep the
+    whole read alive). Injection: the copy out of the read dropped -> RED."""
+    import ctypes
+    import neurobrix.pytorch.core.io.constants_file as reader
+    buffers = []
+
+    def recorded(path, keys=None, real=reader.read_stored_constants):
+        got = real(path, keys)
+        buf = next(iter(got.values())).raw.obj
+        buffers.append((ctypes.addressof((ctypes.c_char * len(buf)).from_buffer(buf)), len(buf)))
+        return got
+    monkeypatch.setattr(reader, "read_stored_constants", recorded)
+    ex = _executor("compiled", cache, piece=True)
+    ex._load_constants_from_graph()
+    (lo, n), = buffers
+    kept = [t for t in ex.decoded_constants.values() if isinstance(t, torch.Tensor)]
+    assert kept and not [t for t in kept if lo <= t.data_ptr() < lo + n]
+
+
+@pytest.mark.parametrize("mode", ["triton", "compiled"])
+def test_one_key_under_two_declared_forms_is_placed_twice(mode, cache, placed):
+    """A key names STORED bytes: a complex constant kept as its real view and a real `[..., 2]` constant of the same
+    bytes share it. Each is placed as its own record declares it, never handed the other's tensor. Injection: shared
+    placement by key alone -> RED."""
+    t = CONSTS["rope.freqs_cis"][0]
+    real = torch.view_as_real(t)
+    dag = _dag()
+    dag["tensors"]["const::rope.freqs_real"] = {"constant": True, "weight_name": "rope.freqs_real",
+                                                "shape": list(real.shape), "dtype": str(real.dtype),
+                                                "constant_key": "c_freqs_cis"}
+    ex = _executor(mode, cache, dag=dag)
+    ex._load_constants_from_graph()
+    assert ex._weights["rope.freqs_real"] is not ex._weights["rope.freqs_cis"]
+    if mode == "compiled":
+        assert ex._weights["rope.freqs_real"].dtype == torch.float32
+        assert ex._weights["rope.freqs_cis"].dtype == torch.complex64
+
+
+def test_the_pytorch_reader_reads_past_its_per_call_cap_in_several_reads(cache, monkeypatch):
+    """Each positioned read stays under the per-call cap (macOS refuses a count above INT_MAX); a range above it is
+    read in several, every byte in place. The cap lowered to 16 bytes here. Injection: one uncapped read -> RED."""
+    import os
+    import neurobrix.pytorch.core.io.constants_file as reader
+    path = cache / "components" / COMP / sc.CONSTANTS_FILE
+    sizes = []
+    real = os.preadv
+
+    def counted(fd, bufs, offset):
+        sizes.append(sum(len(b) for b in bufs))
+        return real(fd, bufs, offset)
+    monkeypatch.setattr(reader, "_MAX_PREAD_BYTES", 16)
+    monkeypatch.setattr(os, "preadv", counted)
+    got = reader.read_stored_constants(path, ["c_inv_freq"])
+    assert bytes(got["c_inv_freq"].raw) == _raw(CONSTS["rope.inv_freq"][0])
+    assert len(sizes) > 1 and max(sizes) <= 16
