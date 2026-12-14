@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Dict, List, Any, Optional, Union, Tuple
+from typing import Dict, Any, Optional
 
 import os as _os_shape
 
@@ -396,6 +396,14 @@ class SymbolicShapeResolver:
     def get_bound_symbols(self) -> Dict[str, int]:
         """Get all bound symbol values."""
         return dict(self._runtime_values)
+
+    def bound(self, symbol_id: str) -> Optional[int]:
+        """The value bound to `symbol_id`, None when it is not bound - read in place, no copy of the bound set."""
+        return self._runtime_values.get(symbol_id)
+
+    def binding_key(self) -> tuple:
+        """The bound values as one hashable key: two runs with the same key resolve every symbol alike."""
+        return tuple(sorted(self._runtime_values.items()))
 
     def __repr__(self) -> str:
         return (
