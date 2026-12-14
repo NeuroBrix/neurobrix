@@ -37,6 +37,7 @@ reported with its arithmetic rather than approximated.
 from __future__ import annotations
 
 import math
+import os
 
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
@@ -93,6 +94,10 @@ class Partition:
     #: The pieces held loaded BETWEEN the component's runs (`LayerPartitioner.hybrid`), by index: loaded at its first
     #: run, released with the component. Every other piece streams through the window. Empty: every piece streams.
     resident: List[int] = field(default_factory=list)
+    #: How many streamed pieces hold their weights on the device at once: the piece computing and the ones loading
+    #: ahead of it (`prefetch_depth`, `LayerStreamingStrategy._piece_window`). Each piece's weights are priced at its
+    #: share of what the activations leave, so any `prefetch_depth` consecutive pieces fit together. 1: one at a time.
+    prefetch_depth: int = 1
 
     @property
     def fits(self) -> bool:
@@ -182,6 +187,58 @@ def hold_on_host(plan, partitions: Optional[Dict[str, Partition]], reentered: Ca
     return bool(held)
 
 
+def prefetch_depth(device, mode: str) -> int:
+    """How many streamed pieces a layer-streamed component holds on `device` (a `DeviceSpec`) at once under the engine
+    of `mode`: the piece computing and the ones loading ahead of it on a transfer stream
+    (`LayerStreamingStrategy._piece_window`). The device's vendor file states it, `memory.layer_stream_prefetch_depth`,
+    refused by name when absent; `NBX_PRISM_PREFETCH_DEPTH` sets it for this process. One piece at a time wherever a load
+    has nothing to overlap with: a device whose memory is the host's, a device torch gives no second stream (anything but
+    CUDA and HIP), and the Triton engine, whose streamed pieces are its own branch's."""
+    from neurobrix.core.config.loader import vendor_config_for_device
+    from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
+    from neurobrix.branch_door import engine_of
+    if device is None:
+        raise RuntimeError("ZERO FALLBACK: a streamed piece's window is read from the vendor file of the device it "
+                           "runs on, and this plan names no device for it")
+    brand = str(getattr(device.brand, "value", device.brand))
+    cfg = vendor_config_for_device(brand, device.architecture, device.compute_capability, model=device.name)
+    stated = (cfg.get("memory") or {}).get("layer_stream_prefetch_depth")
+    if stated is None:
+        raise RuntimeError(f"ZERO FALLBACK: {brand}/{device.architecture}: no memory.layer_stream_prefetch_depth (how "
+                           f"many streamed pieces the device holds at once), so no streamed piece is priced on it")
+    depth = int(os.environ.get("NBX_PRISM_PREFETCH_DEPTH") or stated)
+    if depth < 1:
+        raise ValueError(f"a streamed window holds at least the piece computing, not {depth}")
+    if (engine_of(mode) == "triton" or device.has_unified_memory
+            or PLATFORM_OF_VENDOR.get(brand) not in ("cuda", "rocm")):
+        return 1
+    return depth
+
+
+def record_partitions(plan, partitions: Dict[str, Partition]) -> None:
+    """The cut of each streamed component written on `plan` as the strategy executes it: its segments
+    (`layer_stream_plan`), the stretches run in slices (`layer_stream_chunks`), whether its values between pieces wait
+    on the host (`layer_stream_swapped`), the pieces held between runs (`layer_stream_resident`) and how many pieces it
+    holds at once when more than one (`layer_stream_prefetch`), said in the plan's reason."""
+    plan.layer_stream_plan = {name: [[seg.first_op, seg.last_op] for seg in part.segments]
+                              for name, part in partitions.items()}
+    plan.layer_stream_chunks = {name: [dict(c) for c in part.chunks] for name, part in partitions.items() if part.chunks}
+    plan.layer_stream_swapped = sorted(name for name, part in partitions.items() if part.swapped)
+    plan.layer_stream_resident = {name: list(part.resident) for name, part in partitions.items() if part.resident}
+    depths = {name: int(getattr(part, "prefetch_depth", 1)) for name, part in partitions.items()}
+    plan.layer_stream_prefetch = {name: depth for name, depth in depths.items() if depth > 1}
+    for name, depth in sorted(plan.layer_stream_prefetch.items()):
+        plan.selection_reason = (f"{plan.selection_reason} - {name}: {depth - 1} piece(s) loading ahead of the one "
+                                 f"computing, {depth} pieces' weights held at once")
+
+
+def window_peak(segments: Sequence[Segment], depth: int) -> int:
+    """The most weight `depth` consecutive segments hold together: what the streaming window holds at its worst while
+    one piece computes and the next `depth - 1` load (`LayerStreamingStrategy._piece_window`)."""
+    sizes = [s.weight_bytes for s in segments]
+    return max((sum(sizes[i:i + depth]) for i in range(max(1, len(sizes) - depth + 1))), default=0)
+
+
 class LayerPartitioner:
     """Partition one component graph into budget-sized segments."""
 
@@ -194,8 +251,13 @@ class LayerPartitioner:
                  op_extra: Optional[Dict[str, int]] = None, activation_factor: float = 1.0,
                  intercepted_op_types: Optional[Iterable[str]] = None,
                  intercepted_op_uids: Optional[Iterable[str]] = None,
-                 cached_keys: bool = False):
+                 cached_keys: bool = False, prefetch_depth: int = 1):
         self._dag = graph
+        # How many pieces the device holds at once (`prefetch_depth`, the device's vendor file): a plain cut prices
+        # each piece at its share of what the activations leave; 1 prices one piece at a time.
+        if int(prefetch_depth) < 1:
+            raise ValueError(f"a streamed window holds at least the piece computing, not {prefetch_depth}")
+        self._depth = int(prefetch_depth)
         if intercepted_op_types is None:
             if cached_keys or flow_embeds_into(graph):
                 from neurobrix.pytorch.prism.chunked_region import SDPA_OP_TYPES
@@ -397,7 +459,8 @@ class LayerPartitioner:
         reloaded at every run. Of the cuts `partition` takes at the plain cut's budget and at each halving of its weight
         part down to the cut's floor, the one that reloads the fewest bytes per run (then the fewest pieces); the plain
         cut, every piece streamed, when none holds a piece. At the worst moment the device holds the held pieces, the
-        largest streamed piece and the activations' peak, all within `budget_bytes`. Janus-Pro-7B's language model on the busy Mac (16 732 MB free):
+        streamed pieces of its window (`Partition.prefetch_depth`, the largest ones) and the activations' peak, all within
+        `budget_bytes`. Janus-Pro-7B's language model on the busy Mac (16 732 MB free):
         two pieces both re-read per token, 716 reloads in 38 min, where 190 MB was missing (2026-10-27).
         A cut that runs stretches in slices or parks values on the host is kept as it is."""
         plain = self.partition(budget_bytes, max_arena_bytes)
@@ -414,6 +477,9 @@ class LayerPartitioner:
             part = self.partition(cut, max_arena_bytes)
             if not part.fits or part.chunks or part.swapped:
                 break
+            # the window holds the device's `prefetch_depth` streamed pieces whatever the cut they came from: priced
+            # against the whole budget beside the held ones (`_held_pieces`), not against the smaller cut
+            part.prefetch_depth = self._depth
             held, peak = self._held_pieces(part, budget_bytes)
             streamed = part.total_weight_bytes - sum(part.segments[i].weight_bytes for i in held)
             if held and (streamed < best_streamed
@@ -425,13 +491,14 @@ class LayerPartitioner:
 
     def _held_pieces(self, part: Partition, budget_bytes: int) -> Tuple[Set[int], int]:
         """The pieces of `part` held between runs - the largest first, each while the device still holds the held
-        ones, the streamed window and the activations within `budget_bytes` - and that peak."""
+        ones, the streamed window (its `prefetch_depth` largest streamed pieces) and the activations within
+        `budget_bytes` - and that peak."""
         segs = part.segments
         live = part.peak_live_bytes
 
         def peak(held: Set[int]) -> int:
-            streamed = [s for i, s in enumerate(segs) if i not in held]
-            window = (max(s.weight_bytes for s in streamed) + live) if streamed else live
+            streamed = sorted((s.weight_bytes for i, s in enumerate(segs) if i not in held), reverse=True)
+            window = sum(streamed[:part.prefetch_depth]) + live
             return sum(segs[i].weight_bytes for i in held) + window
 
         held: Set[int] = set()
@@ -459,10 +526,16 @@ class LayerPartitioner:
         solver allows it, the same cut over the curve that running some stretches in slices of a
         token axis leaves (`_chunk_regions`), each such stretch a piece of its own. A piece change
         parks no arena beside the next one: that pool is the Triton allocator's, priced by the
-        Triton twin (`triton/prism/layer_partition`); the PyTorch engine has none."""
+        Triton twin (`triton/prism/layer_partition`); the PyTorch engine has none.
+
+        A device that holds several pieces at once (`prefetch_depth`) is cut first for that window, each piece at its
+        share of the weights' room; when that cut refuses, one piece at a time, as every cut below is priced."""
         self._regions_used = None
         part = self._greedy_on(self.live_activation_curve(), budget_bytes, max_arena_bytes,
-                               peaks=self.op_peak_curve())
+                               peaks=self.op_peak_curve(), depth=self._depth)
+        if not part.fits and self._depth > 1:
+            part = self._greedy_on(self.live_activation_curve(), budget_bytes, max_arena_bytes,
+                                   peaks=self.op_peak_curve())
         if part.fits or not (self._token_split or self._swap):
             return part
         if not self._token_split or self._resolver is None:      # the slices need the request's resolver
@@ -637,7 +710,7 @@ class LayerPartitioner:
 
     def _greedy_on(self, curve: List[int], budget_bytes: int, max_arena_bytes: Optional[int] = None,
                    regions: Sequence["_Region"] = (), reserve: Optional[int] = None,
-                   peaks: Optional[List[int]] = None) -> Partition:
+                   peaks: Optional[List[int]] = None, depth: int = 1) -> Partition:
         """Greedy left-to-right: extend while the segment's weights fit.
 
         Greedy is right here because the order is fixed - the engine replays
@@ -657,6 +730,9 @@ class LayerPartitioner:
         `curve` is what each cut carries (`live_activation_curve`, a piece's `live_bytes_at_exit`);
         `peaks` what each op holds while it runs (`op_peak_curve`), the activations every piece
         reserves. None: `curve` stands for both (a caller with no op inside its ops' live sets).
+
+        `depth`: how many pieces the device holds at once (`prefetch_depth`): each piece's weights get `1 / depth` of
+        what the activations leave, so any `depth` consecutive pieces fit beside them (`window_peak`).
         """
         peaks = curve if peaks is None else peaks
         peak_live = max(peaks) if peaks else 0
@@ -671,7 +747,7 @@ class LayerPartitioner:
         # against 500, 9042.5 against 9000, measured on the first version of
         # this method. The number this returns is the number the strategy
         # promises, so it has to be the one that is actually held.
-        weight_budget = budget_bytes - peak_live
+        weight_budget = (budget_bytes - peak_live) // depth
         arena_bound = ""
         if max_arena_bytes is not None and max_arena_bytes < weight_budget:
             weight_budget = int(max_arena_bytes)
@@ -767,15 +843,14 @@ class LayerPartitioner:
         if cur_first is not None:
             close(len(self.order) - 1)
 
-        # What is resident at the worst moment: one segment's weights plus
-        # the activations alive while it runs. This is the number the
+        # What is resident at the worst moment: the window's segments' weights plus
+        # the activations alive while one runs. This is the number the
         # strategy ANNOUNCES, and it is the number it holds.
-        peak_resident = max(
-            (s.weight_bytes for s in segments), default=0) + peak_live
+        peak_resident = window_peak(segments, depth) + peak_live
 
         return Partition(segments=segments, total_weight_bytes=total,
                          peak_resident_bytes=peak_resident,
-                         peak_live_bytes=peak_live)
+                         peak_live_bytes=peak_live, prefetch_depth=depth)
 
     # -- stretches run in slices of a token axis --------------------------
 

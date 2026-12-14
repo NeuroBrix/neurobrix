@@ -62,11 +62,11 @@ MEASURED_ONCE = {
                          "platforms": frozenset({"cuda", "rocm", "xpu"})},
     "private_reserve": {"keys": ("memory.compiled_private_reserve_mb",), "platforms": frozenset({"mps"})},
     # what the driver holds for the compiled engine's captured decode step outside torch's allocator (instantiated
-    # graphs, the capture stream): a base and a cost per captured node, on the platforms whose torch drives command
-    # graphs (`command_graph._graph_module`)
-    "command_graph_driver": {"keys": ("memory.compiled_command_graph_driver_mb",
-                                      "memory.compiled_command_graph_driver_kb_per_node"),
-                             "platforms": frozenset({"cuda", "rocm"})},
+    # graphs, the capture stream): a base and a cost per captured node, on the platforms whose torch drives sequence
+    # graphs (`sequence_graph._graph_module`)
+    "sequence_graph_driver": {"keys": ("memory.compiled_sequence_graph_driver_mb",
+                                       "memory.compiled_sequence_graph_driver_kb_per_node"),
+                              "platforms": frozenset({"cuda", "rocm"})},
 }
 MEASURED_KEYS = frozenset(k for probe in MEASURED_ONCE.values() for k in probe["keys"])
 

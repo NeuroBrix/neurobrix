@@ -2,8 +2,8 @@
 
 The triton loader read each tensor with one `f.read` and cast it with one numpy loop: 0.40 GB/s on
 Wan2.2-I2V-A14B's fp32 shards over the RDMA cache, 4.7 min of a 2-step gate cell spent loading one
-expert (native: 68 s). `_read_bytes` splits the read into page-aligned spans and `_cast` the cast into
-element spans, across the weight reader's threads (`core.workspace.weight_reader`, whose width grows by its own
+expert (native: 68 s). `read_bytes` splits the read into page-aligned spans and the loader's `held_form` the cast
+(`convert_into`) into element spans, across the weight reader's threads (`core.workspace.weight_reader`, whose width grows by its own
 measure on the load: the cells below split at a fixed width of 8, the reader's own reads are checked too). What this holds: the bytes are exactly the ones a single
 read and a single `astype` give, at every split boundary (an empty tensor, under one page per worker,
 an odd tail); a short read is refused by name, never returned shorter; and the split really happens
@@ -19,6 +19,7 @@ import pytest
 
 from concurrent.futures import ThreadPoolExecutor
 
+from nbxtensor.dtype import DType
 from nbxtensor.io import safetensors as SF   # the primitives (M2); the split's width is the reader's
 
 _IO = (8, ThreadPoolExecutor(max_workers=8))  # these cells were written against 8 workers
@@ -49,17 +50,17 @@ def test_the_read_and_the_cast_are_the_single_pass_bytes(blob, n):
     finally:
         os.close(fd)
     assert r.tobytes() == a.tobytes()
-    c = SF.cast(np.frombuffer(r, np.float32), np.float16, W._io_pool())
-    assert c.flags.c_contiguous and c.tobytes() == a.astype(np.float16).tobytes()
+    held, dt, np_dt = SF.held_form(r, (n,), DType.float32, np.float32, DType.float16, W._io_pool())
+    assert dt == DType.float16 and np_dt is np.float16 and held.tobytes() == a.astype(np.float16).tobytes()
 
 
-def test_a_strided_or_widening_cast_keeps_shape_and_bytes():
+def test_a_widening_cast_and_a_stored_compute_dtype_keep_their_bytes():
     rng = np.random.default_rng(1)
-    t = rng.standard_normal((300, 513)).astype(np.float32)[:, ::2]
-    assert SF.cast(t, np.float16, W._io_pool()).tobytes() == t.astype(np.float16).tobytes()
     h = rng.standard_normal((37, 1001)).astype(np.float16)
-    out = SF.cast(h, np.float32, W._io_pool())
-    assert out.shape == h.shape and out.tobytes() == h.astype(np.float32).tobytes()
+    held, dt, _ = SF.held_form(h.tobytes(), h.shape, DType.float16, np.float16, DType.float32, W._io_pool())
+    assert dt == DType.float32 and held.tobytes() == h.astype(np.float32).tobytes()
+    same, dt, _ = SF.held_form(h.tobytes(), h.shape, DType.float16, np.float16, DType.float16, W._io_pool())
+    assert dt == DType.float16 and bytes(same) == h.tobytes()
 
 
 def test_a_short_read_is_refused_by_name(blob):

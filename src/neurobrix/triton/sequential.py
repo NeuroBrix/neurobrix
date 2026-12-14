@@ -14,6 +14,7 @@ import nbxtensor as nt
 from nbxtensor import DType
 from nbxtensor.dtype import parse_dtype, has_native_bf16 as _has_bf16
 from nbxtensor.tuning import resolve_op as kernel_dispatch
+from neurobrix.triton.kernels.attribute_bound_ops import bound_op
 from nbxtensor.nn import functional as _nbx_nn_functional
 
 from .symbols import SymbolResolver
@@ -248,7 +249,7 @@ class TritonSequentialDispatcher:
         from neurobrix.kernels.classification import canonical_aten
         from neurobrix.triton.kernels.classification import kernel_for
         base = canonical_aten(base)
-        func = kernel_dispatch(base)
+        func = bound_op(base, attributes) or kernel_dispatch(base)
         if func is None:
             func = kernel_for(base)
         if func is None:

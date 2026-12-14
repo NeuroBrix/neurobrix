@@ -1690,7 +1690,7 @@ class TritonSequence(SequenceSteps):
             from neurobrix.triton.recurrent_state import make_triton_gdr_op
             func = make_triton_gdr_op(len(output_tids) > 1)
         else:
-            func = _kernel_for(op_type)
+            func = _kernel_for(op_type, attrs)
             if func is None:
                 raise RuntimeError(f"[triton] Missing op: {op_type}")
             # Wrap with AMP dtype rules (alias-canonical - the AMP sets

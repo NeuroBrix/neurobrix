@@ -1,5 +1,5 @@
-"""A decode step reaches its command graph only through the flow, the graph refuses what a recorded graph cannot hold,
-and every memo the step keeps forgets what changed (pytorch/core/runtime/graph/command_graph.py, decode_steps.py,
+"""A decode step reaches its sequence graph only through the flow, the graph refuses what a recorded graph cannot hold,
+and every memo the step keeps forgets what changed (pytorch/core/runtime/graph/sequence_graph.py, decode_steps.py,
 compiled_sequence.bind_weights, core/runtime/graph_weight_map.py, paged_kv_cache._device_pages, samplers.py).
 
 What these tests would do if the code were wrong:
@@ -23,7 +23,7 @@ torch = pytest.importorskip("torch")
 from neurobrix.core.runtime.graph_weight_map import graph_weight_map  # noqa: E402
 from neurobrix.pytorch.core.flow.autoregressive import GraphLMSession  # noqa: E402
 from neurobrix.pytorch.core.module.autoregressive.samplers import _apply_repetition_penalty  # noqa: E402
-from neurobrix.pytorch.core.runtime.graph import command_graph as cg  # noqa: E402
+from neurobrix.pytorch.core.runtime.graph import sequence_graph as cg  # noqa: E402
 from neurobrix.pytorch.core.runtime.graph import paged_kv_cache as pkv  # noqa: E402
 from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence  # noqa: E402
 from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheConfig  # noqa: E402
@@ -67,7 +67,7 @@ def _op(op_type, reads, outputs, arg_specs=True):
 
 
 def _graph(ops=(), device=torch.device("cpu"), protected=frozenset()):
-    g = object.__new__(cg.DecodeCommandGraph)
+    g = object.__new__(cg.DecodeSequenceGraph)
     g._seq = SimpleNamespace(ops=list(ops), protected_slots=lambda: protected, intercepted=lambda op: False)
     g._backend = SimpleNamespace(device=device)
     g._learnt_eager, g._part, g._part_key, g._steps = set(), None, None, {}

@@ -418,7 +418,7 @@ class GraphLMSession:
         else:
             run_inputs = {"input_ids": input_ids}
         self._add_visual_stubs(run_inputs)
-        self.executor.decode_step = True        # one token's step: the sequence may replay it as a command graph
+        self.executor.decode_step = True        # one token's step: the sequence may replay it as a sequence graph
         try:
             self.executor.run(run_inputs)
         finally:

@@ -21,7 +21,7 @@ _ALLOCATION = ("devices", "dtype", "sharded", "shard_map", "strategy", "resident
                "expert_host_pinned_mb", "expert_host_homes", "expert_frequency")
 _PER_COMPONENT = ("component_tiling", "component_stream", "runtime_op_tiling", "batch_split_components",
                   "layer_stream_plan", "layer_stream_graph", "layer_stream_moe", "layer_stream_chunks",
-                  "layer_stream_resident", "layer_stream_host_held")
+                  "layer_stream_resident", "layer_stream_host_held", "layer_stream_prefetch")
 _MEMBERSHIP = ("transient_components", "layer_stream_swapped", "cfg_split_components")
 # where a flow attaches state to a component's executor between its calls (a KV cache, a decoder's interceptors)
 _HELD = ("_op_interceptors", "_op_uid_interceptors", "_pending_triton_interceptors")
