@@ -17,8 +17,23 @@ import neurobrix.core.config.loader as loader
 from neurobrix.pytorch.kernels.ops import fusion_store_torch as fs
 
 
-def test_the_m4_pro_lists_the_two_ops_measured_bit_equal_and_faster():
-    assert fs.inductor_fusions(("apple", "apple_m4_pro")) == {"swiglu", "geglu"}
+def test_the_m4_pro_lists_no_op_until_a_model_runs_faster_with_it():
+    """Bit-equal and faster as ops is not enough: compiled SwiGLU decoded TinyLlama 4 % slower on the M4 Pro."""
+    assert fs.inductor_fusions(("apple", "apple_m4_pro")) == frozenset()
+
+
+@pytest.fixture
+def m4_pro_lists_swiglu(monkeypatch):
+    """A stand-in listing on the M4 Pro's CHIP file alone (its family file `apple_silicon` keeps none): what the
+    wiring tests read is which file the resolver reads, not what the shipped file lists today."""
+    real = loader.get_vendor_config
+
+    def get(vendor, arch, *a, **k):
+        cfg = real(vendor, arch, *a, **k)
+        if (vendor, arch) == ("apple", "apple_m4_pro"):
+            cfg = {**cfg, "precision": {**cfg["precision"], "compiled_inductor_fusions": ["swiglu"]}}
+        return cfg
+    monkeypatch.setattr(loader, "get_vendor_config", get)
 
 
 @pytest.mark.parametrize("hardware", [None, ("cpu", "arm64"), ("nvidia", "volta")])
@@ -60,12 +75,107 @@ def test_geglu_s_two_approximations_are_listed_apart():
 
 @pytest.mark.skipif(not torch.backends.mps.is_available(), reason="the M4 Pro's listing is proved on its own device")
 @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])
-def test_the_ops_the_m4_pro_lists_are_bit_equal_compiled_on_mps(dtype):
-    """What the profile claims, re-proved: each listed op compiled gives its eager chain's bits, at three extents of
-    one dynamic graph."""
-    for name in sorted(fs.inductor_fusions(("apple", "apple_m4_pro"))):
+def test_swiglu_and_geglu_are_bit_equal_compiled_on_mps(dtype):
+    """The measurement a listing rests on, re-proved: each candidate op compiled gives its eager chain's bits, at three
+    extents of one dynamic graph."""
+    for name in ("geglu", "swiglu"):
         compiled = fs.resolve_fused_op(name, {}, frozenset({name}))
         for rows in (3, 64, 257):
             g = torch.randn(rows, 512, device="mps", dtype=dtype)
             u = torch.randn_like(g)
             assert torch.equal(compiled(g, u), fs.INDUCTOR_FUSABLE[name](g, u)), (name, dtype, rows)
+
+
+@pytest.mark.parametrize("hardware,profile,compiled", [(("apple", "apple_silicon"), "apple_m4_pro", True),
+                                                      (("nvidia", "volta"), "volta", False)])
+def test_the_compiled_op_resolver_hands_the_op_its_device_lists(m4_pro_lists_swiglu, hardware, profile, compiled):
+    """The one call site (`CompiledOpResolver`) reads its CHIP's listing, built as the runtime builds it: `hardware` the
+    (vendor, architecture) of Prism's allocation, `vendor_profile` the chip's profile. A fused op the profile lists
+    resolves to the compiled callable, one it does not to the eager chain. Injections: the resolver reading the
+    architecture's file (apple_silicon lists none), or passing no listing -> RED."""
+    from neurobrix import branch_door
+    from neurobrix.pytorch.core.runtime.graph.compiled_ops import CompiledOpResolver
+    branch_door.choose("compiled")          # a run chooses its branch first (the conftest unchooses it after)
+    r = CompiledOpResolver(torch.device("meta"), torch.float16, hardware=hardware, vendor_profile=profile)
+    got = r._resolve_op_func("custom::swiglu", {})
+    assert (got is fs._COMPILED.get("swiglu")) is compiled and (got is fs.fused_swiglu) is not compiled
+
+
+def test_an_accelerator_with_no_vendor_profile_is_refused_by_name():
+    """An accelerator whose plan resolved no chip profile (a plan saved before the field) is refused, never read as
+    "compiles nothing"; the host needs none. Injection: an empty profile read as no listing -> RED."""
+    with pytest.raises(RuntimeError, match="names no vendor profile"):
+        fs.inductor_fusions(("apple", ""))
+    assert fs.inductor_fusions(("cpu", "")) == frozenset()
+
+
+class _Built(Exception):
+    """Stops the factory once its executor is built: what the test reads is what the factory handed it."""
+
+
+@pytest.mark.parametrize("machine,device,arch,profile,compiled", [
+    ("APPLE_M4_PRO", "mps:0", "apple_silicon", "apple_m4_pro", True),
+    ("V100_16GB", "cuda:0", "volta", "volta", False)])
+def test_prism_s_plan_hands_the_resolver_its_chip_s_listing(m4_pro_lists_swiglu, monkeypatch, tmp_path, machine,
+                                                            device, arch, profile, compiled):
+    """END TO END, the wiring a served M4 Pro run proved broken (2026-12-14): Prism's plan names the device's
+    architecture `apple_silicon` (the family, whose file lists no fused op) and its CHIP's vendor profile
+    `apple_m4_pro`; the plan round-trips both through its file; the factory hands the profile to the executor; the
+    resolver built from the executor, as the compiled sequence builds it, hands `custom::swiglu` the compiled
+    callable. A V100's profile is its architecture, `volta`, which lists none: the eager chain. Injections: Prism not
+    resolving the profile, the plan file dropping it, the factory or the resolver not carrying it -> RED."""
+    from neurobrix import branch_door
+    from neurobrix.core.runtime import factory as F
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    from neurobrix.pytorch.core.runtime.graph.compiled_ops import CompiledOpResolver
+    from neurobrix.pytorch.prism.solver import ComponentMemory, DeviceState, ExecutionPlan, PrismSolver
+    from tests.unit.prism import _pinned_machine as PM
+    branch_door.choose("compiled")
+    prof = PM.profile(getattr(PM, machine))
+    spec = prof.devices[0]
+    dev = DeviceState(device_string=device, capacity_mb=float(spec.memory_mb), spec=spec,
+                      recommended_mb=float(spec.memory_mb))
+    plan = PrismSolver()._build_plan({"m": (device, {})}, {"m": ComponentMemory("m", 2**20, 2**20, 0)}, [dev],
+                                     {"m": "float16"}, prof, "single_gpu")
+    plan.save(tmp_path / "plan.json")
+    alloc = ExecutionPlan.load(tmp_path / "plan.json").components["m"]
+    assert (alloc.architecture, alloc.vendor_profile) == (arch, profile)
+
+    built = []
+
+    class _Recorder(GraphExecutor):
+        def __init__(self, **kw):
+            super().__init__(**kw)
+            built.append(self)
+            raise _Built
+    monkeypatch.setattr(F, "GraphExecutor", _Recorder)
+    monkeypatch.setattr(F.ExecutorFactory, "_extract_family", classmethod(lambda cls, nbx_path: "llm"))
+    with pytest.raises(_Built):
+        F.ExecutorFactory.create("m", alloc, str(tmp_path), {"format": "tensor_dag", "version": "0.1"},
+                                 mode="compiled")
+    ex = built[0]
+    assert (ex.vendor, ex.arch, ex.vendor_profile) == (alloc.vendor, arch, profile)
+    r = CompiledOpResolver(torch.device("meta"), torch.float16, hardware=(ex.vendor, ex.arch),
+                           vendor_profile=ex.vendor_profile)
+    got = r._resolve_op_func("custom::swiglu", {})
+    assert (got is fs._COMPILED.get("swiglu")) is compiled and (got is fs.fused_swiglu) is not compiled
+
+
+def test_a_compiled_op_is_one_dynamic_graph_and_keeps_its_attributes(monkeypatch):
+    """Each listed op is compiled once with dynamic shapes (one graph for every extent, never a recompile per
+    request) and whole (`fullgraph`); the compiled residual + RMSNorm keeps the epsilon its graph carries. Torch's
+    compiler stood in by a recorder, so this holds on any host. Injections: `dynamic=True` dropped, the compiled path
+    dropping `eps` -> RED."""
+    calls = []
+
+    def recorder(fn, **kw):
+        calls.append(kw)
+        return fn
+    monkeypatch.setattr(fs, "_COMPILED", {})
+    monkeypatch.setattr(torch, "compile", recorder)
+    f = fs.resolve_fused_op("custom::residual_rms_norm", {"epsilon": 0.5}, frozenset({"residual_rms_norm"}))
+    assert calls == [{"dynamic": True, "fullgraph": True}]
+    x, res, w = torch.randn(2, 8), torch.randn(2, 8), torch.randn(8)
+    want = fs.fused_residual_rms_norm(x, res, w, eps=0.5)
+    assert all(torch.equal(a, b) for a, b in zip(f(x, res, w), want))
+    assert not torch.equal(f(x, res, w)[0], fs.fused_residual_rms_norm(x, res, w)[0])     # 0.5 is not the default

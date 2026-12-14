@@ -69,25 +69,33 @@ INDUCTOR_FUSABLE: Dict[str, Callable[..., Any]] = {
 _COMPILED: Dict[str, Callable[..., Any]] = {}
 
 
-def inductor_fusions(hardware: Optional[Tuple[str, str]]) -> FrozenSet[str]:
-    """The fused ops this device runs through Inductor (`torch.compile`): the ones its vendor file names in
-    `precision.compiled_inductor_fusions`, each measured there BIT-EQUAL to its eager chain and faster (the PyTorch
-    branch is the referee the Triton kernels are held to, so a compiled op that rounds otherwise is never listed). An
-    engine placed on no hardware profile, or on the host, runs the eager chains; an accelerator profile without the key, or naming an op that is not
-    fusable, is refused by name."""
+def inductor_fusions(chip: Optional[Tuple[str, str]]) -> FrozenSet[str]:
+    """The fused ops this device runs through Inductor (`torch.compile`): the ones its CHIP's vendor profile names in
+    `precision.compiled_inductor_fusions`. `chip` is (vendor, vendor profile), the profile Prism resolved for the device
+    (`ComponentAllocation.vendor_profile`: an Apple M4 Pro reads apple_m4_pro, never its architecture field, the family
+    apple_silicon; a V100 reads volta). Each listed op is measured there BIT-EQUAL to its eager chain and faster (the
+    PyTorch branch is the referee the Triton kernels are held to, so a compiled op that rounds otherwise is never
+    listed). A listing holds for the torch its file names as measured (the engine's pinned torch, 2.14, carries
+    Inductor on every accelerator it lists). An engine placed on no hardware profile, or on the host, runs the eager
+    chains; an accelerator with no vendor profile, a profile without the key, or one naming an op that is not fusable,
+    is refused by name."""
     from neurobrix.core.config.profile_contract import ACCELERATORS, PLATFORM_OF_VENDOR
-    if hardware is None or PLATFORM_OF_VENDOR.get(hardware[0]) not in ACCELERATORS:
+    if chip is None or PLATFORM_OF_VENDOR.get(chip[0]) not in ACCELERATORS:
         return frozenset()
+    if not chip[1]:
+        raise RuntimeError(f"ZERO FALLBACK: the {chip[0]} device names no vendor profile (the chip's vendor file "
+                           f"Prism resolves into ComponentAllocation.vendor_profile), so its fused ops' listing "
+                           f"(precision.compiled_inductor_fusions) cannot be read; re-plan the run")
     from neurobrix.core.config.loader import get_vendor_config
-    precision = get_vendor_config(*hardware, side="pytorch").get("precision") or {}
+    precision = get_vendor_config(*chip, side="pytorch").get("precision") or {}
     if "compiled_inductor_fusions" not in precision:
-        raise RuntimeError(f"ZERO FALLBACK: the vendor file {hardware[0]}/{hardware[1]} declares no "
-                           f"precision.compiled_inductor_fusions (the fused ops measured bit-equal and faster compiled; "
-                           f"an empty list when none is)")
+        raise RuntimeError(f"ZERO FALLBACK: the vendor file {chip[0]}/{chip[1]} declares no "
+                           f"precision.compiled_inductor_fusions (the fused ops measured bit-equal and faster "
+                           f"compiled; an empty list when none is)")
     named = frozenset(precision["compiled_inductor_fusions"] or ())
     unknown = sorted(named - set(INDUCTOR_FUSABLE))
     if unknown:
-        raise RuntimeError(f"ZERO FALLBACK: {hardware[0]}/{hardware[1]} precision.compiled_inductor_fusions names "
+        raise RuntimeError(f"ZERO FALLBACK: {chip[0]}/{chip[1]} precision.compiled_inductor_fusions names "
                            f"{unknown}, not fused ops ({sorted(INDUCTOR_FUSABLE)})")
     return named
 

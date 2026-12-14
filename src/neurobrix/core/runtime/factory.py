@@ -407,6 +407,9 @@ class ExecutorFactory:
             family=family,
             vendor=vendor,
             arch=architecture,
+            # the chip's vendor profile Prism resolved (`ComponentAllocation.vendor_profile`), where its measured
+            # facts live; a Triton plan carries none and reads none
+            vendor_profile=getattr(allocation, "vendor_profile", None),
             device=device,
             dtype=dtype,
             mode=mode,

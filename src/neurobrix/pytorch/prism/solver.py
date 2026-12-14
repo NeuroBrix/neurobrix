@@ -42,7 +42,7 @@ from neurobrix.pytorch.prism.per_card_kv import (
 )
 from neurobrix.pytorch.prism import owed_facts as OF
 from neurobrix.pytorch.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
-from neurobrix.pytorch.prism import disk_stream_plan as _dsp, load_ceiling, slow_plan as SP
+from neurobrix.pytorch.prism import disk_stream_plan as _dsp, load_ceiling, prefill_chunk as PC, slow_plan as SP
 from neurobrix.pytorch.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
 from neurobrix.core.host_memory import MemoryState, memory_state
 from neurobrix.pytorch.prism.memory_budget import (DeviceReading, budget_mb as _budget_mb, tile_rung_mb as _tile_rung_mb,
@@ -227,6 +227,10 @@ class ComponentAllocation:
     sharded: bool = False
     shard_map: Dict[str, str] = field(default_factory=dict)
     strategy: str = "single_gpu"
+    # The chip's VENDOR PROFILE (`prefill_chunk.vendor_profile_of`): the vendor file holding the device's measured
+    # facts (an Apple M4 Pro's `apple_m4_pro`, where `architecture` names the family `apple_silicon`; a V100's
+    # `volta`). Empty: the host, or a plan saved before the field (an accelerator refuses it where it reads one).
+    vendor_profile: str = ""
     # zero3 only: the MB of this component's weights its card keeps resident across passes, the room
     # the plan leaves beside everything it holds with the component (`_zero3_resident_budgets`). The
     # ratchet streams only the blocks beyond it. 0 streams every block on every pass.
@@ -628,6 +632,7 @@ class ExecutionPlan:
                     "memory_mb": alloc.memory_mb,
                     "architecture": alloc.architecture,
                     "vendor": alloc.vendor,
+                    "vendor_profile": alloc.vendor_profile,
                     "sharded": alloc.sharded,
                     "shard_map": alloc.shard_map,
                     "resident_weight_mb": alloc.resident_weight_mb,
@@ -678,6 +683,8 @@ class ExecutionPlan:
                 memory_mb=comp["memory_mb"],
                 architecture=comp.get("architecture", ""),
                 vendor=comp.get("vendor", ""),
+                # a plan saved before the field resolved no chip profile: empty, refused where an accelerator reads it
+                vendor_profile=comp.get("vendor_profile", ""),
                 sharded=comp["sharded"],
                 shard_map=comp.get("shard_map", {}),
                 # a plan saved before the field streamed every zero3 block: 0 is that plan's meaning
@@ -5025,7 +5032,6 @@ class PrismSolver:
         """A serving session's prefill chunk C and its reason (pytorch/prism/prefill_chunk.py): the candidates
         (`price.prefill_chunk_candidates`, whole pages of the session cache up to the prefill rows the plan prices a
         session at), each priced from the certified times of its derived census keys on the decoder's card class."""
-        from neurobrix.pytorch.prism import prefill_chunk as PC
         from neurobrix.pytorch.prism.runtime_widths import TRITON_ENGINES
         from neurobrix.core.state import price as P
         from neurobrix.core.config.loader import get_vendor_config
@@ -9616,15 +9622,12 @@ class PrismSolver:
         # are used downstream for vendor-specific kernel selection
         # (which is a no-op on the CPU path that uses PyTorch ATen
         # native via MKL/oneDNN). R34 generic - no model-specific.
+        # The device's chip profile is resolved here, once (`prefill_chunk.vendor_profile_of`); the host reads none.
         if profile.devices:
-            arch = profile.devices[0].architecture
-            vendor = profile.devices[0].brand.value
-        elif profile.cpu:
-            arch = profile.cpu.architecture or "x86_64"
-            vendor = "cpu"
+            spec = profile.devices[0]
+            arch, vendor, vendor_profile = spec.architecture, spec.brand.value, PC.vendor_profile_of(spec)
         else:
-            arch = "x86_64"
-            vendor = "cpu"
+            arch, vendor, vendor_profile = (profile.cpu and profile.cpu.architecture) or "x86_64", "cpu", ""
 
         components = {}
         total_mb = 0.0
@@ -9663,6 +9666,7 @@ class PrismSolver:
                 memory_mb=memory_mb,
                 architecture=arch,
                 vendor=vendor,
+                vendor_profile=vendor_profile,
                 sharded=len(device_list) > 1,
                 shard_map=shard_map,
                 strategy=comp_strategy,
