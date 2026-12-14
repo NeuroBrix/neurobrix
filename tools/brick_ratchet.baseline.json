@@ -375,7 +375,7 @@
     3
    ],
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._execute_const_fold": [
-    65,
+    63,
     3
    ],
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._maybe_dump_tid_native": [
@@ -519,7 +519,7 @@
     3
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._build_plan": [
-    80,
+    77,
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._compute_memory": [
@@ -1089,9 +1089,9 @@
   },
   "modules": {
    "src/neurobrix/core/runtime/graph_executor.py": 1954,
-   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2442,
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2440,
    "src/neurobrix/pytorch/prism/autodetect.py": 1765,
-   "src/neurobrix/pytorch/prism/solver.py": 5899,
+   "src/neurobrix/pytorch/prism/solver.py": 5898,
    "src/neurobrix/triton/prism/autodetect.py": 1810,
    "src/neurobrix/triton/prism/solver.py": 6064,
    "src/neurobrix/triton/sequence.py": 2294

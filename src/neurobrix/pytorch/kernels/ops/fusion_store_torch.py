@@ -1,6 +1,7 @@
 """PyTorch Kernel Fusion Store : fused ops and DAG-level fusion pass for CompiledSequence."""
 from __future__ import annotations
 
+import functools
 import logging
 import os
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
@@ -58,18 +59,76 @@ FUSED_OP_NAMES = frozenset({"custom::swiglu", "swiglu", "custom::geglu", "geglu"
                             "residual_rms_norm", "custom::adaln_modulate", "adaln_modulate"})
 
 
-def resolve_fused_op(op_name: str, attrs: Dict[str, Any]) -> Callable[..., Any]:
-    """Return the callable implementing a fused custom op for ``CompiledOpResolver``."""
+#: the fused ops a vendor file may name in `precision.compiled_inductor_fusions`, each its eager function: the name says
+#: the arithmetic (GeGLU's two approximations round apart once compiled, so they are named apart)
+INDUCTOR_FUSABLE: Dict[str, Callable[..., Any]] = {
+    "swiglu": fused_swiglu, "geglu": functools.partial(fused_geglu, approximate="none"),
+    "geglu_tanh": functools.partial(fused_geglu, approximate="tanh"),
+    "residual_rms_norm": fused_residual_rms_norm, "adaln_modulate": fused_adaln_modulate}
+
+_COMPILED: Dict[str, Callable[..., Any]] = {}
+
+
+def inductor_fusions(chip: Optional[Tuple[str, str]]) -> FrozenSet[str]:
+    """The fused ops this device runs through Inductor (`torch.compile`): the ones its CHIP's vendor profile names in
+    `precision.compiled_inductor_fusions`. `chip` is (vendor, vendor profile), the profile Prism resolved for the device
+    (`ComponentAllocation.vendor_profile`: an Apple M4 Pro reads apple_m4_pro, never its architecture field, the family
+    apple_silicon; a V100 reads volta). Each listed op is measured there BIT-EQUAL to its eager chain and faster (the
+    PyTorch branch is the referee the Triton kernels are held to, so a compiled op that rounds otherwise is never
+    listed). A listing holds for the torch its file names as measured (the engine's pinned torch, 2.14, carries
+    Inductor on every accelerator it lists). An engine placed on no hardware profile, or on the host, runs the eager
+    chains; an accelerator with no vendor profile, a profile without the key, or one naming an op that is not fusable,
+    is refused by name."""
+    from neurobrix.core.config.profile_contract import ACCELERATORS, PLATFORM_OF_VENDOR
+    if chip is None or PLATFORM_OF_VENDOR.get(chip[0]) not in ACCELERATORS:
+        return frozenset()
+    if not chip[1]:
+        raise RuntimeError(f"ZERO FALLBACK: the {chip[0]} device names no vendor profile (the chip's vendor file "
+                           f"Prism resolves into ComponentAllocation.vendor_profile), so its fused ops' listing "
+                           f"(precision.compiled_inductor_fusions) cannot be read; re-plan the run")
+    from neurobrix.core.config.loader import get_vendor_config
+    precision = get_vendor_config(*chip, side="pytorch").get("precision") or {}
+    if "compiled_inductor_fusions" not in precision:
+        raise RuntimeError(f"ZERO FALLBACK: the vendor file {chip[0]}/{chip[1]} declares no "
+                           f"precision.compiled_inductor_fusions (the fused ops measured bit-equal and faster "
+                           f"compiled; an empty list when none is)")
+    named = frozenset(precision["compiled_inductor_fusions"] or ())
+    unknown = sorted(named - set(INDUCTOR_FUSABLE))
+    if unknown:
+        raise RuntimeError(f"ZERO FALLBACK: {chip[0]}/{chip[1]} precision.compiled_inductor_fusions names "
+                           f"{unknown}, not fused ops ({sorted(INDUCTOR_FUSABLE)})")
+    return named
+
+
+def _fused(name: str, compiled: FrozenSet[str]) -> Callable[..., Any]:
+    """The fused op `name`: compiled once per process (dynamic shapes, one graph for every extent) where the device
+    lists it, else the eager chain."""
+    if name not in compiled:
+        return INDUCTOR_FUSABLE[name]
+    if name not in _COMPILED:
+        _COMPILED[name] = torch.compile(INDUCTOR_FUSABLE[name], dynamic=True, fullgraph=True)
+    return _COMPILED[name]
+
+
+def resolve_fused_op(op_name: str, attrs: Dict[str, Any],
+                     compiled: FrozenSet[str] = frozenset()) -> Callable[..., Any]:
+    """Return the callable implementing a fused custom op for ``CompiledOpResolver``; `compiled` the fused ops this
+    device runs through Inductor (`inductor_fusions`)."""
     if op_name in ("custom::swiglu", "swiglu"):
-        return fused_swiglu
+        return _fused("swiglu", compiled)
     if op_name in ("custom::geglu", "geglu"):
         approx = attrs.get("approximate", "none")
-        return lambda gate, up, _a=approx: fused_geglu(gate, up, approximate=_a)
+        if approx not in ("none", "tanh"):
+            raise ValueError(f"Unsupported GeGLU approximation: {approx!r}")
+        return _fused("geglu" if approx == "none" else "geglu_tanh", compiled)
     if op_name in ("custom::adaln_modulate", "adaln_modulate"):
-        return fused_adaln_modulate
+        return _fused("adaln_modulate", compiled)
     if op_name in ("custom::residual_rms_norm", "residual_rms_norm"):
         eps = float(attrs.get("epsilon", attrs.get("kwargs", {}).get("epsilon", 1e-6)))
-        return lambda x, residual, weight, _e=eps: fused_residual_rms_norm(x, residual, weight, _e)
+        if "residual_rms_norm" not in compiled:
+            return lambda x, residual, weight, _e=eps: fused_residual_rms_norm(x, residual, weight, eps=_e)
+        f = _fused("residual_rms_norm", compiled)
+        return lambda x, residual, weight, _e=eps: f(x, residual, weight, eps=_e)
     raise ValueError(f"Unsupported fused op: {op_name}")
 
 
