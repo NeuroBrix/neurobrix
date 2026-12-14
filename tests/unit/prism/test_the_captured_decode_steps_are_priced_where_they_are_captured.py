@@ -347,6 +347,44 @@ def test_a_view_is_strided_as_torch_reads_its_layout(kind, attrs, src, out, stri
         assert view.float().is_contiguous() is (layout == "compacted")
 
 
+
+def _keyed(**named):
+    """A view's attributes as the graph writes a call whose arguments are passed by keyword: the input tensor alone in
+    `args`, every argument in `kwargs`."""
+    return {"args": [{"type": "tensor", "tensor_id": "in"}],
+            "kwargs": {k: {"type": "list" if isinstance(v, list) else "scalar", "value": v} for k, v in named.items()}}
+
+
+@pytest.mark.parametrize("kind, attrs, src, out, real", [
+    ("aten::slice", _keyed(dim=1, start=0, end=8, step=2), [2, 8], [2, 4], lambda x: x[:, 0:8:2]),
+    ("aten::transpose", _keyed(dim0=0, dim1=1), [2, 8], [8, 2], lambda x: x.transpose(0, 1)),
+    ("aten::permute", _keyed(dims=[1, 0]), [2, 8], [8, 2], lambda x: x.permute(1, 0)),
+    ("aten::select", _keyed(dim=1, index=0), [2, 8, 4], [2, 4], lambda x: x.select(1, 0)),
+])
+def test_a_view_whose_arguments_the_graph_records_by_keyword_is_read_at_them(kind, attrs, src, out, real):
+    """A recorded call may hold its view arguments in `kwargs` rather than in `args`: the strides are the ones torch
+    gives for those arguments, never the schema default's (a slice read at dim 0 and step 1 would be dense) and never
+    a refusal of a transpose whose dims sit in `kwargs`."""
+    import torch
+    strides = cgr._view_strides("u", {"op_type": kind, "attributes": attrs}, src, cgr._dense(src), out)
+    view = real(torch.zeros(src, dtype=torch.float16))
+    assert list(view.shape) == out and not view.is_contiguous() and cgr._layout_kind(out, strides) is not None
+    assert [st for n, st in zip(out, strides) if n != 1] == [st for n, st in zip(out, view.stride()) if n != 1]
+
+
+def test_a_split_reads_its_dim_at_its_own_slot_past_the_split_size():
+    """`aten::split(self, split_size, dim)`: the dim sits in the third slot. A split on dim 1 whose split size is a
+    symbol of the request is priced (its pieces keep the input's strides); one whose dim itself is a symbol is
+    refused by name, as its layout is not settled."""
+    import torch
+    size = {"type": "symbol", "id": "s3"}
+    strides = cgr._view_strides("u", {"op_type": "aten::split", "attributes": _call(size, 1)}, [4, 1024],
+                                cgr._dense([4, 1024]), [4, 512])
+    assert strides == list(torch.zeros(4, 1024).split(512, 1)[0].stride())
+    with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: the captured step's view u \(aten::split\) has the dim"):
+        cgr._view_strides("u", {"op_type": "aten::split", "attributes": _call(512, size)}, [4, 1024],
+                          cgr._dense([4, 1024]), [4, 512])
+
 def _chain(src, views):
     """Each view of the chain applied to the strides of the last (`_view_strides`): (its shape, its strides)."""
     shape, strides = list(src), cgr._dense(src)
