@@ -73,7 +73,9 @@ def _members(path: Path):
 # Under owner VISION §8, the Triton and PyTorch Prism branches need not have identical internal helper
 # modules: plan_cache.py holds Triton-only per-solve caches (sharing, memory, force-fp32, component works)
 # that PyTorch Prism does not carry.
-TRITON_ONLY_MODULES = {"plan_cache.py"}
+# observed_demand.py prices a re-plan at the demand the Triton executor recorded where it ran out of device memory
+# (`RuntimeExecutor._observed_demand_mb`); the compiled engine records none and re-plans as it loaded.
+TRITON_ONLY_MODULES = {"plan_cache.py", "observed_demand.py"}
 
 
 def test_every_module_has_its_twin_with_the_same_members():

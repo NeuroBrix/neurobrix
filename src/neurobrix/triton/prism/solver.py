@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency_plan
 from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
+from neurobrix.triton.prism.observed_demand import priced_at_observed, tiled_peak_at_observed
 from neurobrix.triton.prism.host_footprint import engine_of, streamed_loads
 from nbxtensor.io import can_drop_pages
 from neurobrix.triton.prism.zero3_window import held_blocks, zero3_admission_mb, zero3_window_mb
@@ -2647,7 +2648,6 @@ class PrismSolver:
             container, neural_components, input_config, target_dtype_str,
             profile=profile, component_dtypes=None if _settled else component_dtypes,
         )
-        self._priced_at_observed(component_memory)
         # A component whose vendor's own reference runs in temporal chunks runs so at every request: its
         # activations are one chunk's (`_declared_streams`).
         self._declared_streams(container, component_memory, profile)
@@ -2851,7 +2851,6 @@ class PrismSolver:
                     container, neural_components, input_config, target_dtype_str,
                     profile=profile,
                 )
-                self._priced_at_observed(component_memory)
                 sorted_components = sorted(component_memory.items(), key=lambda x: -x[1].total_bytes)
                 devices = self._prepare_devices(profile)
                 candidates = self._evaluate_all_strategies(
@@ -3876,9 +3875,8 @@ class PrismSolver:
         to a slow plan descends the ladder one rung each time a plan fails it (`RuntimeExecutor._replanned_plan`), down
         to CPU offload, then the CPU (the owner's rule 11: with the user's consent a run is never refused).
         `observed`: {component: MB} what a component was seen to need where it ran out of device memory in this run -
-        its price is never below it (`_priced_at_observed`)."""
-        self._oom_declined = frozenset(declined or ())
-        self._oom_observed = dict(observed or {})
+        its price is never below it (`observed_demand`)."""
+        self._oom_declined, self._oom_observed = frozenset(declined or ()), dict(observed or {})
         init_solve_caches(self)
         try:
             plan = self.solve(container, profile, input_config, serve_mode=serve_mode, mode=mode)
@@ -4261,7 +4259,7 @@ class PrismSolver:
         """
         cached, _mem_key = lookup_memory_cache(self, container, target_dtype_str, input_config, profile, component_dtypes)
         if cached is not None:
-            return cached
+            return priced_at_observed(getattr(self, "_oom_observed", None), cached)
 
         result = {}
         shard_sizes = container.get_shard_sizes()
@@ -4647,7 +4645,7 @@ class PrismSolver:
 
         store_memory_cache(self, _mem_key, result)
 
-        return result
+        return priced_at_observed(getattr(self, "_oom_observed", None), result)
 
     def _overhead_bytes(self, weight_bytes: int, activation_bytes: int, profiled: bool) -> int:
         """The buffer added beside a component's weights and activations: none where the activation figure is the
@@ -5756,10 +5754,8 @@ class PrismSolver:
         if category in ("llm", "image_vq"):
             # Autoregressive: generation loop components are persistent
             gen_config = flow_config.get("generation", {})
-            for key in ("lm_component", "head_component", "embed_component", "aligner_component"):
-                comp = gen_config.get(key)
-                if comp:
-                    persistent.add(comp)
+            persistent.update(c for c in (gen_config.get(k) for k in ("lm_component", "head_component",
+                                                                      "embed_component", "aligner_component")) if c)
             # Fallback by name convention
             if not persistent:
                 for name in all_comps:
@@ -5773,9 +5769,7 @@ class PrismSolver:
             persistent.update(loop_comps)
             # Fallback by name convention
             if not persistent:
-                for name in all_comps:
-                    if any(k in name.lower() for k in ("transformer", "dit", "unet", "diffusion")):
-                        persistent.add(name)
+                persistent.update(n for n in all_comps if any(k in n.lower() for k in ("transformer", "dit", "unet", "diffusion")))
 
         else:
             # Audio: decoder/predictor/joiner are persistent (autoregressive output)
@@ -7751,19 +7745,6 @@ class PrismSolver:
             return "its host side overshot the pool the profile declares (installed RAM less the engine's measured base), at this rung"
         return "it ran out of device memory in this run" if strategy in getattr(self, "_oom_declined", ()) else None
 
-    def _observed_activation_bytes(self, name: str, weight_bytes: int, overhead_bytes: int = 0) -> int:
-        """The activation bytes a component was seen to need where it ran out of device memory in this run (its observed
-        demand less its weights and overhead, `solve_smart(observed=)`); 0 where nothing was observed."""
-        mb = (getattr(self, "_oom_observed", None) or {}).get(name)
-        return max(0, int(mb * 1024 * 1024) - int(weight_bytes) - int(overhead_bytes)) if mb else 0
-
-    def _priced_at_observed(self, component_memory) -> None:
-        """Every component that ran out of device memory in this run priced at no less than it was seen to need there:
-        the re-plan never derives again the estimate the card refuted (`RuntimeExecutor._replanned_plan`)."""
-        for name, m in component_memory.items():
-            m.activation_bytes = max(m.activation_bytes,
-                                     self._observed_activation_bytes(name, m.weight_bytes, m.overhead_bytes))
-
     def _plan_class(self, candidates) -> int:
         """The residency class of the candidate the cascade would choose (the highest score among those it does not
         turn down, `_declined_why`), -1 when nothing places. A declined top candidate read here hid the guidance split
@@ -8699,11 +8680,8 @@ class PrismSolver:
         # (Sana 4K on Apple silicon, 2026-10-25 18:5x: accepted here, declined by its host side two rungs later).
         priced = {}
         for n, _m in blocking:
-            peak_b, at = self._tiled_peak_bytes(container, n, plans[n], profile, input_config)
-            # the tiling the runtime ran is the detector's: a demand observed under it holds whatever the tiled price
-            _seen = self._observed_activation_bytes(n, _m.weight_bytes, _m.overhead_bytes)
-            if _seen > peak_b:
-                peak_b, at = _seen, "its observed out-of-memory"
+            # never below a demand observed under the same tiling (`observed_demand.tiled_peak_at_observed`)
+            peak_b, at = tiled_peak_at_observed(getattr(self, "_oom_observed", None), n, _m, *self._tiled_peak_bytes(container, n, plans[n], profile, input_config))
             room = room_of(n)
             if peak_b / (1024 * 1024) > room:
                 pl = plans[n]

@@ -1131,11 +1131,11 @@ class RuntimeExecutor:
         from neurobrix.core.runtime.replan import signature
         self._oom_strategies.add(self.plan.strategy)
         left = [c for c in self.executors if c == comp_name or c not in self._completed]
-        observed = dict(self._oom_observed)
+        observed = {"observed": dict(self._oom_observed)} if self._oom_observed else {}
 
         def asked(**below):
             try:
-                plan = self.replan.solve(observed=observed, **below)
+                plan = self.replan.solve(**observed, **below)
             except RuntimeError as refusal:
                 where = (f"below {', '.join(sorted(self._oom_strategies))} (out of device memory in this run)"
                          if below else "with it")

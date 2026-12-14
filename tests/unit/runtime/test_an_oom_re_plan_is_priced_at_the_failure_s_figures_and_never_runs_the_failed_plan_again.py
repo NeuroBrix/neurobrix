@@ -49,3 +49,18 @@ def test_consented_each_further_out_of_memory_is_asked_below_every_strategy_that
     assert [kw.get("declined") for kw in asked] == [None, ("lazy_sequential", "single_gpu_lifecycle")]
     assert all(kw["observed"] == {"vae": 30 * 1024.0} for kw in asked)
     assert outputs["vae.output_0"] == "vae under zero3"
+
+
+def test_the_demand_recorded_is_live_plus_the_ask_less_what_the_process_held_before_the_component_loaded(monkeypatch):
+    """A component loaded in a window opened with 6 GiB already held: its observed demand is 26 + 4 - 6 GiB."""
+    from types import SimpleNamespace
+
+    from nbxtensor import memory as nbx_memory
+    from neurobrix.triton.core.runtime.executor import RuntimeExecutor
+
+    monkeypatch.setattr(nbx_memory, "window_start", lambda token: 6 * _GIB if token == 7 else None)
+    ex = object.__new__(RuntimeExecutor)
+    ex.executors = {"vae": SimpleNamespace(_held_window=(0, 7)), "transformer": SimpleNamespace(_held_window=None)}
+    assert ex._observed_demand_mb("vae", _OOMWithFigures("out of memory")) == 24 * 1024.0
+    assert ex._observed_demand_mb("transformer", _OOMWithFigures("out of memory")) == 30 * 1024.0
+    assert ex._observed_demand_mb("vae", _OOM("no figures")) is None

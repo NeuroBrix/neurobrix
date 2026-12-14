@@ -20,6 +20,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from neurobrix.triton.prism.solver import ComponentMemory, DeviceState, PrismSolver
+from neurobrix.triton.prism.observed_demand import priced_at_observed
 
 pytestmark = pytest.mark.usefixtures("branch_side")   # the Triton side (tests/conftest.py): `arm_replan` asks the door
 
@@ -48,7 +49,7 @@ def _solver(serve: bool, observed=None) -> tuple:
     s._oom_observed = dict(observed or {})
     mem = {n: ComponentMemory(n, weight_bytes=w * _MB, activation_bytes=a * _MB, overhead_bytes=0)
            for n, (w, a) in _FIGURES.items()}
-    s._priced_at_observed(mem)
+    mem = priced_at_observed(s._oom_observed, mem)
     container = MagicMock()
     container.get_manifest.return_value = {"components": {n: {} for n in _FIGURES}}
     return s, mem, container
@@ -92,3 +93,23 @@ def test_a_daemon_s_re_plan_is_solved_as_its_load_was_served_and_carries_the_obs
         ex.replan.solve(declined=("single_gpu_lifecycle",), observed={"decoder": 22639.0})
     assert [kw["serve_mode"] for kw in seen] == [True, False]          # a daemon's priced warm, a run's cold
     assert all(kw["observed"] == {"decoder": 22639.0} and kw["declined"] == ("single_gpu_lifecycle",) for kw in seen)
+
+
+@pytest.mark.parametrize("mode", ["compiled", "sequential"])
+def test_a_compiled_daemon_s_re_plan_keeps_its_own_lifecycle_pricing(monkeypatch, mode):
+    """The served pricing is the Triton re-plan's: the compiled one, daemon or run, is solved as a run is."""
+    from neurobrix.cli.commands import run as R
+    seen = []
+
+    class _Solver:
+        def solve_smart(self, *a, **kw):
+            seen.append(kw)
+            return SimpleNamespace()
+
+    monkeypatch.setattr(R._branch_door, "names", lambda *a, **k: [_Solver])
+    monkeypatch.setattr(R._branch_door, "module", lambda *a, **k: SimpleNamespace(device_oom_test=lambda *_a: None))
+    for persistent in (lambda plan: True, None):
+        ex = SimpleNamespace()
+        R.arm_replan(ex, mode, "container", "profile", "input", "cache", None, None, persistent=persistent)
+        ex.replan.solve(declined=("single_gpu_lifecycle",))
+    assert [kw["serve_mode"] for kw in seen] == [False, False]
