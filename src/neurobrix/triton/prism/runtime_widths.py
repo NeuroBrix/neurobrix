@@ -471,9 +471,9 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
         for t in ins:
             if t not in out:
                 raise ValueError(f"runtime_widths: op {uid} reads {t!r} before any op produced it")
-        result = None
         seen = {**out, **operand_reads[uid]} if operand_reads and uid in operand_reads else out
-        for tid in outs:
+        each = rule.fused_output_dtypes(uid, op, ins, seen)      # else the op's one rule, read at its first output
+        for i, tid in enumerate(outs):
             name = built_dtype(tid)
             if name not in _FLOAT and name not in _COMPLEX:
                 out[tid] = name
@@ -481,9 +481,9 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
             if name in _COMPLEX:
                 out[tid] = rule.complex_dtype(name)
                 continue
-            if result is None:
-                result = rule.op_dtype(uid, op, ins, seen)
-            out[tid] = result
+            if each is None:
+                each = [rule.op_dtype(uid, op, ins, seen)] * len(outs)
+            out[tid] = each[i]
         if casts is not None:
             made = rule.operand_casts(uid, op, ins, seen)
             if made:
@@ -599,6 +599,18 @@ class _Rules:
             if not z and all(int(e) != 0 for e in self.shape_of(t)):
                 return d
         return self.first_dimensioned(fl)
+
+    #: The fusion store's ops (`triton/fusion_store`) whose outputs each keep ONE operand's dtype, by operand index:
+    #: `nbxtensor.fused_residual_rms_norm` stores the norm at x's dtype (the store passes no out_dtype) and the sum
+    #: at the residual's; `fused_swiglu` / `fused_geglu` store at the gate's (`empty_like(gate)`).
+    _FUSED_OUTPUT_OPERANDS = {"residual_rms_norm_fused": (0, 1), "swiglu_fused": (0,), "geglu_fused": (0,)}
+
+    def fused_output_dtypes(self, uid, op, ins, w) -> Optional[List[str]]:
+        """Each output's dtype of a fused op whose outputs keep their operands' dtypes, else None."""
+        pick = self._FUSED_OUTPUT_OPERANDS.get(op.get("op_type", "").split("::")[-1])
+        if pick is None or (self.half and uid in self.contract.fp32_op_uids):
+            return None
+        return [w[ins[i]] for i in pick]
 
     def weight_dtype(self, tid: str, built: str) -> str:
         """A param/buffer/constant: the dtype the ENGINE'S OWN loader holds it in - each engine

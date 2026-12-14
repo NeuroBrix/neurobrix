@@ -114,14 +114,14 @@ def derive_component(model: str, comp: str, cdtype: str, mode: str, symbols: dic
     cone's ops at each extent `census.bisect_extent` asks for - never at the build's value
     alone, which is one draw of the values the run computes."""
     from neurobrix.kernels import census as _census
-    g = runtime_graph(model, comp)
+    g = sequence_graph(model, comp, cdtype, mode)
     args = (model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_bytes, sdpa_min_rows,
             sdpa_max_chunks, unhandled, tiling, tiled_tf, decode_kv, frozenset(pins))
     if decode_kv is not None and decode_kv.get("continued"):
         # a session chunk's attention over the cache: only the attention calls change with the cache's length (every
         # other op of the chunk is the prefill's at the chunk's rows, keyed by the prompt-length site)
         return _derive_at(*args, only=_sdpa_uids(g), out_dtypes=out_dtypes)
-    axes = value_axes(model, comp)
+    axes = value_axes(model, comp, cdtype, mode)
     if not axes:
         return _derive_at(*args, out_dtypes=out_dtypes)
     groups = []
@@ -387,7 +387,7 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
     from neurobrix.triton.prism import runtime_widths as RW
     from nbxtensor.ops import launch_keys as LK
     from nbxtensor import DType
-    g = runtime_graph(model, comp)
+    g = sequence_graph(model, comp, cdtype, mode)
     ops = g["ops"]
     carried = {}
     for ax in axes:
@@ -396,7 +396,7 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
                 carried.setdefault(tid, {})[d] = (ax.uid, fn)
     shape = _shape_fn(g, comp, symbols, carried, axis_values or {})
 
-    contract = _contract(model, comp, g, cdtype)
+    contract = _contract(model, comp, cdtype)
     engine = "triton" if mode == "triton" else "triton_sequential"
     try:
         # The census is bound to its target's profile (the active one): its alignment is that profile's.
@@ -548,17 +548,20 @@ def _cache_reads(ops: dict, decode_kv) -> dict:
     (triton/kv_cache.py `intercept`) hands each self-attention the cache's keys and values, in the cache's dtype -
     the width pass then aligns the attention's operands as the wrapper does (`launch_keys.sdpa_operand_dtypes`) and
     its output, and every op downstream, takes the dtype the run gives it (whisper-large's out-projection reads fp16 at
-    decode, fp32 at the prefill: the walk, 2026-10-22). A prefill, or no decode, reads what the graph wrote."""
-    if decode_kv is None or decode_kv.get("prefill") or "dtype" not in decode_kv:
+    decode, fp32 at the prefill: the walk, 2026-10-22). A prefill through the interceptor that names the cache's dtype
+    (`intercept`, `_is_prefill`: Q, K and V aligned to the cache's dtype before the attention) reads all three in it; a
+    session chunk over whole pages, a prefill naming no dtype, or no decode, reads what the graph wrote."""
+    if decode_kv is None or "dtype" not in decode_kv or decode_kv.get("continued"):
         return {}
     kvd = getattr(decode_kv["dtype"], "name", str(decode_kv["dtype"]).replace("torch.", ""))
+    first = 0 if decode_kv.get("prefill") else 1
     out = {}
     for uid, o in ops.items():
         if o.get("op_type") not in _SDPA_KINDS or ("uids" in decode_kv and uid not in decode_kv["uids"]):
             continue
         ins = o.get("input_tensor_ids") or []
         if len(ins) >= 3:
-            out[uid] = {ins[1]: kvd, ins[2]: kvd}
+            out[uid] = {t: kvd for t in ins[first:3]}
     return out
 
 
@@ -599,19 +602,22 @@ def _contraction(k_act: int, k_weight: int, ins, o, uid, unhandled) -> int:
 
 
 _RUNTIME_GRAPHS = {}
+_SEQUENCE_GRAPHS = {}
 _RAW_GRAPHS = {}
 _CONTRACTS = {}
 
 
-def _contract(model: str, comp: str, g: dict, cdtype: str):
+def _contract(model: str, comp: str, cdtype: str):
     """The component's plan-time precision contract, computed once per (model, component, compute
-    dtype): it reads the calibration record and the runtime graph, never the request's extents, and an
-    extent probe recomputed it over the whole graph each time (openaudio's LM, hundreds of probes per
-    extent). The widths that DO read the request (the matmul store rule's M) stay per probe."""
+    dtype): it reads the calibration record and the runtime graph (the graph the record is signed on, before the
+    sequence's rewrites: `sequence_graph`), never the request's extents, and an extent probe recomputed it over the
+    whole graph each time (openaudio's LM, hundreds of probes per extent). The widths that DO read the request (the
+    matmul store rule's M) stay per probe."""
     from neurobrix.triton.prism import runtime_widths as RW
     key = (model, comp, str(cdtype))
     if key not in _CONTRACTS:
-        _CONTRACTS[key] = RW.plan_time_contract(CACHE / model, component_file(comp)[0], g, cdtype)
+        _CONTRACTS[key] = RW.plan_time_contract(CACHE / model, component_file(comp)[0], runtime_graph(model, comp),
+                                                cdtype)
     return _CONTRACTS[key]
 
 
@@ -672,6 +678,38 @@ def runtime_graph(model: str, comp: str) -> dict:
                                     tokens=moe_tokens())
         _RUNTIME_GRAPHS[key] = g
     return _RUNTIME_GRAPHS[key]
+
+
+def sequence_graph(model: str, comp: str, cdtype: str, mode: str) -> dict:
+    """The component's graph as the mode's SEQUENCE launches it. `triton` compiles the runtime graph through its
+    graph-pure rewrites before any launch (`TritonSequence.compile`: the dead causal mask, the fusion store - swiglu,
+    adaLN, GeGLU, the norm-cast elision, residual + RMSNorm - and the RoPE fusion): applied here by the same functions
+    behind the same gates (`apply_triton_rewrites`), the fusions sparing the islands of the component's own precision
+    contract at `cdtype`, as the run's dtype engine hands them. No pass is gated on the hardware. `triton-sequential`
+    runs the runtime graph as loaded. A rewrite the run would make and this derivation does not reproduce refuses
+    the model by name: its keys would be another graph's."""
+    key = (model, comp, str(cdtype), mode)
+    if key not in _SEQUENCE_GRAPHS:
+        from neurobrix.core.fusion.registry import FUSION_REGISTRY
+        on = [p for p in ("fusion_horizontal", "fusion_vertical") if FUSION_REGISTRY.is_enabled(p)]
+        if on:
+            raise SystemExit(f"{model}/{comp}: the opt-in {', '.join(on)} pass is on in this environment - it "
+                             f"rewrites the kernels a run launches and the derivation does not reproduce it")
+        g = runtime_graph(model, comp)
+        if mode == "triton":
+            from neurobrix.triton.core.optim.passes.normalize import (apply_triton_rewrites,
+                                                                      skip_fusion_store_for_component)
+            from neurobrix.core.optim.passes.normalize import graph_copy
+            detached = sum(1 for o in g["ops"].values() if o.get("op_type") == "aten::detach")
+            if detached:
+                # `_eliminate_detach_ops` runs before the fusions at compile and binds to a built sequence
+                raise SystemExit(f"{model}/{comp}: {detached} aten::detach op(s) the sequence removes before its "
+                                 f"fusions - their matches are not reproduced here")
+            g = graph_copy(g)
+            apply_triton_rewrites(g, _contract(model, comp, cdtype).fp32_op_uids,
+                                  skip_fusion_store_for_component(component_file(comp)[0]), f"{model}/{comp}")
+        _SEQUENCE_GRAPHS[key] = g
+    return _SEQUENCE_GRAPHS[key]
 
 
 def declared_moe_lm(model: str):
@@ -1024,13 +1062,14 @@ def _carry_op(ax: ValueAxis, g: dict, uid: str):
             ax.carry[ot] = dims
 
 
-def value_axes(model: str, comp: str) -> list:
+def value_axes(model: str, comp: str, cdtype: str, mode: str) -> list:
     """The component's value-derived axes, grouped by shared cone ops (a group is classed jointly,
-    nested; groups apart are classed apart), each with its cone - binding-free, computed once."""
-    key = (model, comp)
+    nested; groups apart are classed apart), each with its cone - binding-free, computed once - on the graph the
+    mode's sequence launches (`sequence_graph`), whose op uids the derivation walks."""
+    key = (model, comp, str(cdtype), mode)
     if key in _VALUE_AXES:
         return _VALUE_AXES[key]
-    g = runtime_graph(model, comp)
+    g = sequence_graph(model, comp, cdtype, mode)
     T, ops = g["tensors"], g["ops"]
     fixed = _fixed_tensors(g)
     order = g["execution_order"]
@@ -1088,7 +1127,7 @@ def value_axes(model: str, comp: str) -> list:
 
 
 _VALUE_AXES = {}
-_INERT_AXES = {}         # {(model, comp): [the axes no autotuned kernel reads]} - listed, never classed
+_INERT_AXES = {}         # {(model, comp, cdtype, mode): [the axes no autotuned kernel reads]} - listed, never classed
 
 
 # The op kinds `_op_launches` keys - the one list: an op of any other kind launches no autotuned
@@ -1097,6 +1136,10 @@ _INERT_AXES = {}         # {(model, comp): [the axes no autotuned kernel reads]}
 _SDPA_KINDS = frozenset({"aten::scaled_dot_product_attention", "aten::_scaled_dot_product_attention",
                          "aten::_scaled_dot_product_efficient_attention", "aten::_scaled_dot_product_flash_attention",
                          "aten::_scaled_dot_product_flash_attention_for_cpu"})
+
+#: the fusion store's element-wise kernels (`triton/fusion_store.FUSION_KERNEL_STORE`): one launch each, its tile its
+#: element count's class (`nbxtensor.fused_swiglu` / `fused_geglu` / `fused_adaln_modulate` through `ew_meta`)
+_FUSED_ELEMENTWISE_KINDS = ("custom::swiglu_fused", "custom::geglu_fused", "custom::adaln_modulate_fused")
 
 _KEYED_KINDS = frozenset({
     "aten::native_layer_norm", "aten::layer_norm", "custom::rms_norm", "aten::rms_norm",
@@ -1108,7 +1151,8 @@ _KEYED_KINDS = frozenset({
     "aten::_scaled_dot_product_flash_attention_for_cpu",
     "aten::_softmax", "aten::softmax", "aten::_safe_softmax", "aten::_log_softmax", "aten::log_softmax",
     "aten::native_group_norm", "aten::group_norm", "aten::mean", "aten::sum", "aten::amax",
-    "aten::_weight_norm", "aten::norm", "custom::moe_fused"})
+    "aten::_weight_norm", "aten::norm", "custom::moe_fused"}) | frozenset(_FUSED_ELEMENTWISE_KINDS) | frozenset({
+    "custom::residual_rms_norm_fused"})
 
 
 def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_bf16,
@@ -1169,8 +1213,11 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
                 bias_dt = DType.float32
             elif decode_kv is not None and decode_kv.get("prefill"):
                 # A prefill through the KV interceptor (`intercept`, `_is_prefill`): the graph's
-                # mask is dropped for `is_causal` - the SDPA sees no mask at any length.
+                # mask is dropped for `is_causal` - the SDPA sees no mask at any length - and Q, K
+                # and V are aligned to the cache's dtype first.
                 mask_n = None
+                if "dtype" in decode_kv:
+                    qd = kd = vd = decode_kv["dtype"]
             elif decode_kv is not None:
                 # A decode step through the KV interceptor (triton/kv_cache.py `intercept`): K and V
                 # are the cache's - `len` positions, its KV heads (GQA un-expanded), its dtype; Q is
@@ -1340,6 +1387,15 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
             for rows in row_sets:
                 launches += LK.rms_norm_launches(int(rows), feat, w_t is not None, dt(ins[0]),
                                                  dt(w_t) if w_t else None, dt(ins[0]))
+        elif kind == "custom::residual_rms_norm_fused":
+            # (x, residual, weight) -> `nbxtensor.fused_residual_rms_norm` (the fusion store's resolver passes no
+            # out_dtype: the norm is stored at x's dtype, the sum at the residual's)
+            x_s = shape(ins[0])
+            w_t = ins[2] if len(ins) > 2 else None
+            launches = LK.residual_rms_norm_launches(int(_prod(x_s[:-1])), x_s[-1] if x_s else 1, w_t is not None,
+                                                     dt(ins[0]), dt(ins[1]), dt(w_t) if w_t else None, dt(ins[0]))
+        elif kind in _FUSED_ELEMENTWISE_KINDS:
+            launches = LK.elementwise_launches(int(_prod(shape(o["output_tensor_ids"][0]))))
         elif kind in ("aten::_softmax", "aten::softmax", "aten::_safe_softmax", "aten::_log_softmax", "aten::log_softmax"):
             # `_safe_softmax` runs the same wrapper (`kernels/dispatch.py`: "_safe_softmax": w.softmax): its key too -
             # left out, Ming-Lite's vision softmax missed in the certified-only W1+Apple gate (2026-10-22)
@@ -1727,7 +1783,8 @@ def run_at_inputs(model: str, comp: str, cdtype: str, mode: str, inputs: dict, h
     launches = derive_component(model, comp, cdtype, mode, syms, has_native_bf16, *sdpa, unhandled,
                                 tiling=tiling, tiled_tf=tiled_tf, decode_kv=decode_kv, out_dtypes=out_dtypes)
     outs = {}
-    for ax in [a for grp in value_axes(model, comp) for a in grp] + _INERT_AXES[(model, comp)]:
+    for ax in [a for grp in value_axes(model, comp, cdtype, mode) for a in grp] + \
+            _INERT_AXES[(model, comp, str(cdtype), mode)]:
         if ax.outputs and not ax.refused:
             # the next stage would be fed this output at the build's extent: a value-derived
             # extent crossing a stage boundary is not derived yet - named, never fed as built
@@ -1830,8 +1887,8 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
             # key class - the matmul M buckets of the prefill among them); the request derivation keeps the
             # gate prompt's own binding
             _feed = _lm_prompt_feed(model, lm)
-            def prefill(n, lm=lm, feed=_feed):
-                return [(lm, dict(feed(n), __kv_prefill__=True))]
+            def prefill(n, lm=lm, feed=_feed, kv=kv):
+                return [(lm, dict(feed(n), __kv_prefill__={"dtype": kv.get("dtype")}))]
             prefill.row_axis = True
             # a serving session's turns on this cache (`_session_chunks`): its chunks' graph is this site's at the
             # chunk's rows, their attention over the cache derived after it
@@ -1877,9 +1934,9 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         kvp = session_kv_params(SimpleNamespace(**plan["kv_cache"]),
                                 int(lmc.get("max_position_embeddings") or 0), decode_bound(mt))
 
-        def prefill(n, lm=lm, dim=dim):
+        def prefill(n, lm=lm, dim=dim, kvp=kvp):
             return [(lm, {"inputs_embeds": [1, n, dim], "position_ids": [1, n],
-                          "__kv_prefill__": True})]
+                          "__kv_prefill__": {"dtype": kvp["dtype"].name}})]
 
         def decode(n, lm=lm, kvp=kvp):
             return [(lm, {"__decode__": {"len": n, "dtype": kvp["dtype"].name,
@@ -2203,8 +2260,8 @@ def _decoder_sites(model, lm, plan, L0, mt, feed, batch=1):
         raise SystemExit(f"{model}: the plan carries no KV cache for {lm} - the flow refuses it "
                          f"(lm_facts.decoder_cache_from_plan); the census cannot key its decode")
     reach = _cache_reach(model, lm, plan, L0)
-    def prefill(n, lm=lm, feed=feed):
-        return [(lm, dict(feed(n), __kv_prefill__=True))]
+    def prefill(n, lm=lm, feed=feed, kv=kv):
+        return [(lm, dict(feed(n), __kv_prefill__={"dtype": kv.get("dtype")}))]
     prefill.row_axis = True        # n is a row count of the LM's GEMMs: the launcher's row breakpoints band it
     def decode(n, lm=lm, kv=kv, batch=batch):
         return [(lm, {"__decode__": {"len": n, "dtype": kv.get("dtype"), "batch": batch,
@@ -2454,8 +2511,10 @@ def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unh
                         continue
                     inputs = dict(feed(outs) if callable(feed) else feed)
                     kv = inputs.pop("__kv__", None)
-                    if inputs.pop("__kv_prefill__", False):
-                        kv = {"prefill": True}
+                    pre = inputs.pop("__kv_prefill__", None)
+                    if pre:
+                        # the session's prefill through the KV interceptor, the cache's dtype when the plan names it
+                        kv = {"prefill": True, **({"dtype": pre["dtype"]} if pre.get("dtype") else {})}
                     if kv is not None and "dtype" in kv:
                         from nbxtensor import DType
                         kv = dict(kv, dtype=DType[str(kv["dtype"]).replace("torch.", "")])
