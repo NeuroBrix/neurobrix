@@ -42,7 +42,7 @@ class _Events:
 def events(monkeypatch):
     e = _Events()
     monkeypatch.setattr(ds, "_record", e.record)
-    monkeypatch.setattr(ds, "direct_read_chunk_bytes", lambda: 4096)       # one slot = one page of the file
+    monkeypatch.setattr(ds, "direct_read_bound", lambda largest, chunk=None: 4096)     # one slot = one page
     return e
 
 

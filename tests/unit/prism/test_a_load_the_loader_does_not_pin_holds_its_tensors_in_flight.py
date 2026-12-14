@@ -1,5 +1,5 @@
-"""A compiled load onto a device the loader does not pin for holds its tensors in flight, not the
-component read and pinned.
+"""A compiled load onto a device the loader does not pin for holds the runs it reads, not the component read and
+pinned; onto a card, its read buffers and pinned rings.
 
 Measured 2026-10-12 on the M4 Pro (mq25 46b0a9b7, gate chain `results/apple_gate_mq25_rebuild8_2026_10_12/`):
 PixArt-XL-2-1024-MS rebuilt stores its text encoder in float32 (18 GB). The native plan (mps, bf16,
@@ -8,13 +8,14 @@ copy at the plan's width, summed under eager - the CUDA rule (the caching host a
 pinned block, pytorch#134332). The harness withheld the cell for hours; Sana-4K and Sana MultiLing
 were refused at 31/32 GiB while their earlier native rows measured 2.6-7.2 GB of host peak.
 
-The loader (core/io/weight_loader.py `_load_with_pinned_dma`) pins only when the device is cuda/hip;
-elsewhere it reads one tensor per worker through `safe_open`, converts it, `.to(device)` and drops it.
-What a load holds on the host is the tensors in flight: one per worker, the largest that many, as read
-and as converted. Its file pages are clean and counted as available by nbxtensor/backend/host_memory.py (the M4,
-PixArt-XL-2's T5 read so by 8 workers: peak RSS 15.6 GB, peak phys_footprint 0.59 GB), so not priced.
-Nothing outlives the load, so the passes do not add up under eager. The device copy is the device
-plan's (the unified `device` term).
+The loader (core/io/weight_loader.py `_load_with_pinned_dma`, core/io/direct_safetensors.py) reads one shard per
+worker (at most the workers, never more than the shards) by positioned reads, never a mapping, at most the load's
+bound at a time (`core.workspace.direct_read_bound`: `io.direct_read_chunk_bytes`, 64 MiB here, never above the largest
+tensor). Where it does not pin (anything but cuda/hip) a worker holds the run it reads - the bound, or a lone tensor
+larger - and the tensor converted from it, moved and dropped: nothing outlives the load, so the passes do not add up
+under eager. Onto a card a worker holds one read's buffer and a ring of `pinned_in_flight` pinned slots of the bound,
+each at its power-of-two class in PyTorch's caching host allocator, twice where a worker reads more than one shard (a
+ring of each smaller class may stay cached). The device copy is the device plan's (the unified `device` term).
 
 Run: PYTHONPATH=src python -m pytest tests/unit/prism/test_a_load_the_loader_does_not_pin_holds_its_tensors_in_flight.py
 """
@@ -52,11 +53,11 @@ def _price(device, loading="eager", workers=2):
                             load_workers=workers, pinned_in_flight=4)
 
 
-def test_an_mps_load_holds_its_tensors_in_flight_not_its_file_pages():
-    # te: 2 workers -> the 2 largest tensors, each as read and converted (fp32 -> bf16: 250 + 125,
-    #     200 + 100); tr: 180 + 120, no conversion. No shard is priced.
+def test_an_mps_load_holds_the_runs_it_reads_and_their_conversions():
+    # te: 2 workers (of 4 shards) -> the 2 largest tensors, each a lone run larger than the 64 MiB bound, as read and
+    #     converted (fp32 -> bf16: 250 + 125, 200 + 100); tr: one shard, one worker: 180, no conversion.
     te = (250 + 125) * MB + (200 + 100) * MB
-    tr = 180 * MB + 120 * MB
+    tr = 180 * MB
     f = _price("mps:0")
     assert f["transient_bytes"] == max(te, tr), (f["transient_bytes"] / MB, te / MB)
 
@@ -65,14 +66,31 @@ def test_nothing_outlives_an_mps_load_so_eager_takes_the_largest():
     assert _price("mps:0", "eager")["transient_bytes"] == _price("mps:0", "lazy")["transient_bytes"]
 
 
-def test_the_cuda_rule_is_per_tensor_with_its_uploads_in_flight():
-    # Since 2026-10-10 the CUDA load is per tensor too, at most workers x (1 + 4 uploads in flight) tensors, each as read,
-    # converted and pinned, beside the file pages of the shards its workers hold open (2026-11-06: no longer the
-    # component read and pinned whole). te: the 10 largest (250, 200, 100, 7 x 50 = 900 MB) x 2 (fp32 read, a bf16
-    # conversion and its pinned copy) + 2 shards of 400 MB open; tr: 180 + 120 as read and pinned + its 300 MB shard.
-    te = 2 * 900 * MB + 800 * MB
-    tr = 2 * 300 * MB + 300 * MB
+def test_the_cuda_rule_is_each_worker_s_read_and_pinned_ring():
+    # The bound: 64 MiB (`io.direct_read_chunk_bytes`, under every largest tensor), a pinned class of 64 MiB. te: 2
+    # workers of 4 shards, each a read of the bound + 4 slots, twice (a worker reads two shards); tr: one shard, one
+    # worker, 4 slots once. Under eager the two loads add up.
+    te = 2 * (64 + 4 * 2 * 64) * MB
+    tr = (64 + 4 * 64) * MB
     assert _price("cuda:0")["transient_bytes"] == te + tr
+
+
+def test_a_bound_under_the_read_size_is_priced_at_its_pinned_class():
+    # tr's largest tensor 3 MB: the bound 3 MB (a multiple of 4096 already), its pinned class 4 MiB.
+    keys = {"tr": {"block.0.w": 3 * MB, "block.1.w": 1 * MB}}
+    plan = _plan("eager", tr=("cuda:0", "bfloat16"))
+    f = H.host_footprint(plan, keys, {"tr": {"s0": 4 * MB}}, "compiled", None, DT, _block, {"tr": {"bfloat16"}},
+                         load_workers=8, pinned_in_flight=2)
+    assert f["transient_bytes"] == 3 * MB + 2 * 4 * MB
+    assert H.pinned_class(3 * MB) == 4 * MB and H.pinned_class(4 * MB) == 4 * MB and H.pinned_class(1) == 1
+
+
+def test_the_configured_read_size_sets_the_bound():
+    keys = {"tr": {"block.0.w": 100 * MB}}
+    plan = _plan("eager", tr=("cuda:0", "float16"))
+    f = H.host_footprint(plan, keys, {"tr": {"s0": 100 * MB}}, "compiled", None, DT, _block, {"tr": {"float16"}},
+                         load_workers=1, pinned_in_flight=2, read_chunk_bytes=16 * MB)
+    assert f["transient_bytes"] == (16 + 2 * 16) * MB
 
 
 def test_an_mps_load_without_its_workers_is_refused_by_name():

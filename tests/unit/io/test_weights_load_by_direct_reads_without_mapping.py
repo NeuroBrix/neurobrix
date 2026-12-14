@@ -10,15 +10,22 @@ and converted on the device.
 Held here, on the CPU: the bytes are those `load_file` gives (every dtype of the branch's table, a scalar, an empty
 tensor, a shard whose tensors are not stored in key order, selected keys, runs split at every chunk size), through the
 host path and the staged path; a held dtype converted bit-exact on both, a tensor larger than the bound converted
-chunk by chunk; on the staged path every conversion takes stored bytes ON the target device, never more than the
-bound at once (the device stood in by `meta`); every read goes through the process's weight reader; a load through
+chunk by chunk; on the staged path a conversion that keeps the width runs ON the target device in the tensor's own
+bytes (the device stood in by `meta`), one that changes it on the host into a ring slot of at most the bound, and the
+device holds the tensors alone; the bound is the configured read size, never above the largest tensor read, rounded
+up so every cut holds whole elements; a converted tensor's raw bytes kept by no view on the host path; tensors further
+apart than the gap read apart; every read goes through the process's weight reader; a load through
 `WeightLoader` (whole file, selected keys, a file-path shard_map over several shards, a key shard_map) with
 `mmap.mmap`, `load_file`, `safe_open` and `UntypedStorage.from_file` all made to raise; an absent weight still refused
-by name; a dtype code torch lacks, a truncated file and an overlap refused by name. On a card (skipped without one):
+by name; a dtype code torch lacks, a truncated file, a range that is not its shape's size and an overlap refused by
+name; a tensor at an offset its width does not divide read bit-exact. On a card (skipped without one):
 the device conversion is bit-identical to the host's on every bf16 and fp8 pattern but a NaN (a NaN either
 way) and on the fp32 edges. Injection:
 route `_load_with_pinned_dma` back to `safe_open` -> the no-mapping tests go red; convert on the host before the
-upload -> the device-conversion test goes red.
+upload -> the device-conversion test goes red; convert into a temporary -> the own-bytes test goes red; drop the size
+check, the overlap check, the clone of a misaligned slice, the cap at the largest tensor, the rounding to
+`DIRECT_READ_ALIGN`, the gap test, the reading of `io.direct_read_chunk_bytes` or the apart reading of converted
+tensors -> the test named for it goes red.
 """
 from __future__ import annotations
 
@@ -119,22 +126,51 @@ def test_a_tensor_larger_than_the_bound_converts_chunk_by_chunk_bit_exact(tmp_pa
     _same(got, {k: safe_dtype_convert(v, _to_half(v.dtype)) for k, v in ref.items()})
 
 
-def test_a_card_load_converts_on_the_device_from_the_stored_bytes(tmp_path):
-    """The staged path uploads a converted tensor's stored bytes and converts them where they landed (`meta` stands
-    for the card): never a host tensor converted, never more than the bound's bytes at once."""
+def _recording(seen: list):
+    """`safe_dtype_convert`, each call recorded: (tensor's device, out's device, out given, out's bytes, out's storage
+    is the tensor's)."""
+    def convert(t, d, out=None):
+        seen.append((t.device.type, None if out is None else out.device.type, out is not None,
+                     0 if out is None else out.numel() * out.element_size(),
+                     out is not None and out.device.type != "meta"
+                     and out.untyped_storage().data_ptr() == t.untyped_storage().data_ptr()))
+        return safe_dtype_convert(t, d, out=out)
+    return convert
+
+
+def test_a_card_load_converts_a_same_width_tensor_where_it_landed_and_another_width_on_the_host(tmp_path):
+    """The staged path (`meta` stands for the card): a tensor held in a dtype of its stored width (bf16 -> fp16) is
+    converted ON the device, into its own bytes; one of another width (fp32, fp64, fp8 -> fp16) is converted on the
+    host into a ring slot, never more than the bound's bytes; every conversion writes into `out` (no temporary)."""
     ref = _floats()
     p = tmp_path / "big.safetensors"
     save_file(ref, str(p))
     seen = []
-
-    def convert(t, d):
-        seen.append((t.device.type, t.dtype, t.numel() * t.element_size()))
-        return torch.empty(t.shape, dtype=d, device=t.device)
-    got = read_safetensors(p, device="meta", staged=True, chunk_bytes=4096, hold_as=_to_half, convert=convert)
-    assert seen and all(dev == "meta" and n <= 4096 for dev, _, n in seen), seen
-    assert {d for _, d, _ in seen} == {v.dtype for k, v in ref.items() if _to_half(v.dtype) != v.dtype}
+    got = read_safetensors(p, device="meta", staged=True, chunk_bytes=4096, hold_as=_to_half,
+                           convert=_recording(seen))
+    assert seen and all(given for _, _, given, _, _ in seen), seen
+    same = [s for s in seen if s[0] == "meta"]
+    other = [s for s in seen if s[0] == "cpu"]
+    assert same and all(o == "meta" for _, o, _, _, _ in same)
+    assert other and all(o == "cpu" and n <= 4096 for _, o, _, n, _ in other)
+    assert len(same) + len(other) == len(seen)
     assert all(got[k].device.type == "meta" and got[k].dtype == _to_half(v.dtype) and got[k].shape == v.shape
                for k, v in ref.items())
+
+
+def test_a_same_width_conversion_writes_the_tensor_s_own_bytes_and_nothing_else_is_held(tmp_path):
+    """On the staged path (the CPU stands for the card) a bf16 weight held as fp16 is converted in the very bytes it
+    was uploaded to, and every tensor's storage is its own bytes: the device holds the tensors and nothing else."""
+    ref = _floats()
+    p = tmp_path / "big.safetensors"
+    save_file(ref, str(p))
+    seen = []
+    got = read_safetensors(p, staged=True, chunk_bytes=4096, hold_as=_to_half, convert=_recording(seen))
+    _same(got, {k: safe_dtype_convert(v, _to_half(v.dtype)) for k, v in ref.items()})
+    in_place = [s for s in seen if s[4]]
+    assert in_place and len(in_place) == -(-ref["bf16"].numel() * 2 // 4096)        # every chunk of bf16, in place
+    for k, t in got.items():
+        assert t.untyped_storage().nbytes() == t.numel() * t.element_size(), k
 
 
 def test_every_read_goes_through_the_process_weight_reader(shard, monkeypatch):
@@ -237,6 +273,132 @@ def test_runs_join_adjacent_tensors_within_the_bound(shard):
     assert len(runs) == 1 and sorted(runs[0].keys) == sorted(keys) and runs[0].begin == first   # at its first tensor
     single = ds.coalesce(layout, keys, max_run=1)
     assert [r.keys for r in single] == [[k] for k in sorted(keys, key=lambda k: layout.entries[k].begin)]
+
+
+def _raw(path: Path, header: dict, data: bytes) -> None:
+    """A safetensors file of `header` (as given: no check) over `data`."""
+    raw = json.dumps(header).encode()
+    raw += b" " * (-len(raw) % 8)
+    path.write_bytes(struct.pack("<Q", len(raw)) + raw + data)
+
+
+def test_a_range_that_is_not_its_shape_s_size_is_refused_by_name(tmp_path):
+    p = tmp_path / "short.safetensors"
+    _raw(p, {"a": {"dtype": "F32", "shape": [4], "data_offsets": [0, 12]}}, bytes(16))
+    with pytest.raises(ValueError, match="'a'.*not its size"):
+        read_safetensors(p)
+
+
+def test_two_overlapping_tensors_are_refused_by_name(tmp_path):
+    p = tmp_path / "overlap.safetensors"
+    _raw(p, {"a": {"dtype": "F32", "shape": [4], "data_offsets": [0, 16]},
+             "b": {"dtype": "F32", "shape": [4], "data_offsets": [8, 24]}}, bytes(24))
+    for staged in (False, True):
+        with pytest.raises(ValueError, match="'b' overlaps 'a'"):
+            read_safetensors(p, staged=staged)
+
+
+@pytest.mark.parametrize("staged", [False, True])
+def test_a_tensor_at_an_offset_its_width_does_not_divide_reads_bit_exact(tmp_path, staged):
+    """`b` starts 3 bytes into the data (not a multiple of 4): a view of the read refuses it, so it is copied first."""
+    b = torch.arange(-3, 1997, dtype=torch.float32) * 0.5
+    p = tmp_path / "odd.safetensors"
+    data = bytes([7, 8, 9]) + _bytes(b).numpy().tobytes()
+    _raw(p, {"a": {"dtype": "U8", "shape": [3], "data_offsets": [0, 3]},
+             "b": {"dtype": "F32", "shape": [2000], "data_offsets": [3, 3 + 8000]}}, data)
+    want = {"a": torch.tensor([7, 8, 9], dtype=torch.uint8), "b": b}
+    _same(read_safetensors(p, staged=staged), want)
+    half = read_safetensors(p, staged=staged, hold_as=_to_half, convert=safe_dtype_convert)
+    _same(half, {"a": want["a"], "b": b.to(torch.float16)})
+
+
+def _rings(monkeypatch) -> list:
+    """The size of every staging ring the loader makes."""
+    sizes = []
+    real = ds._Ring
+
+    class Ring(real):
+        def __init__(self, slots, size, cuda):
+            sizes.append(size)
+            super().__init__(slots, size, cuda)
+    monkeypatch.setattr(ds, "_Ring", Ring)
+    return sizes
+
+
+def test_the_bound_never_passes_the_largest_tensor_read(shard, monkeypatch):
+    sizes = _rings(monkeypatch)
+    layout = ds.ShardLayout(str(shard))
+    largest = max(e.nbytes for e in layout.entries.values())
+    reads = []
+    real = ds.weight_reader
+
+    class Recording:
+        def __init__(self, inner):
+            self.inner = inner
+
+        def read_bytes(self, fd, offset, nbytes):
+            reads.append(nbytes)
+            return self.inner.read_bytes(fd, offset, nbytes)
+    monkeypatch.setattr(ds, "weight_reader", lambda source=None: Recording(real(source)))
+    _same(read_safetensors(shard, staged=True, chunk_bytes=1 << 28), load_file(str(shard)))
+    assert sizes == [-(-largest // 4096) * 4096] and largest < 4096 < (1 << 28)
+    for staged in (False, True):
+        reads.clear()
+        read_safetensors(shard, staged=staged, chunk_bytes=1 << 28)
+        assert reads and max(reads) <= 4096
+
+
+def test_the_configured_read_size_is_the_bound(tmp_path, monkeypatch):
+    """`io.direct_read_chunk_bytes` is read from the system configuration, and a load without `chunk_bytes` is
+    bounded by it: a 64 KiB tensor read through slots of the configured 8 KiB."""
+    from neurobrix.core import workspace
+    y = tmp_path / "system.yml"
+    y.write_text("io:\n  direct_read_chunk_bytes: 8192\n")
+    monkeypatch.setattr(workspace, "SYSTEM_YML", y)
+    assert workspace.direct_read_chunk_bytes() == 8192
+    sizes = _rings(monkeypatch)
+    p = tmp_path / "w.safetensors"
+    w = torch.arange(16384, dtype=torch.float32)
+    save_file({"w": w}, str(p))
+    _same(read_safetensors(p, staged=True), {"w": w})
+    assert sizes == [8192]
+
+
+@pytest.mark.parametrize("stored,held", [(torch.bfloat16, torch.float16), (torch.float16, torch.float32),
+                                         (torch.float32, torch.float16)])
+def test_a_bound_its_width_does_not_divide_still_cuts_whole_elements(tmp_path, stored, held):
+    """A read size of 4099 bytes is rounded up to a multiple of `DIRECT_READ_ALIGN`: every cut of a converted tensor
+    holds whole elements."""
+    t = (torch.arange(5001, dtype=torch.float32) * 0.37).to(stored)
+    p = tmp_path / "w.safetensors"
+    save_file({"w": t}, str(p))
+    got = read_safetensors(p, staged=True, chunk_bytes=4099, hold_as=lambda d: held, convert=safe_dtype_convert)
+    _same(got, {"w": safe_dtype_convert(t, held)})
+
+
+def test_a_converted_tensor_s_raw_bytes_are_never_kept_by_a_kept_tensor_s_view(tmp_path):
+    """On a host target the tensors held as stored are views of their run's read and the converted ones are read in
+    runs apart: a kept tensor's storage never holds a converted tensor's raw bytes (beyond a gap of `_MERGE_GAP`).
+    `d`, the largest, sets a bound that one run of `a`, `b` and `c` would fit in."""
+    t = {"a": torch.arange(1024, dtype=torch.float32), "b": torch.ones(ds._MERGE_GAP, dtype=torch.bfloat16),
+         "c": torch.arange(512, dtype=torch.float32), "d": torch.zeros(1 << 18)}
+    p = tmp_path / "mixed.safetensors"
+    _hand_written(p, ["a", "b", "c", "d"], t)
+    got = read_safetensors(p, hold_as=lambda d: torch.float32, convert=safe_dtype_convert, chunk_bytes=1 << 22)
+    _same(got, {**t, "b": t["b"].float()})
+    for k in ("a", "c"):
+        assert got[k].untyped_storage().nbytes() == t[k].numel() * 4, k
+
+
+def test_tensors_further_apart_than_the_gap_are_read_apart(tmp_path):
+    t = {"a": torch.ones(16), "b": torch.zeros(ds._MERGE_GAP // 4 + 1), "c": torch.ones(16)}
+    p = tmp_path / "gap.safetensors"
+    _hand_written(p, ["a", "b", "c"], t)
+    layout = ds.ShardLayout(str(p))
+    assert [r.keys for r in ds.coalesce(layout, ["a", "c"], max_run=1 << 20)] == [["a"], ["c"]]
+    near = tmp_path / "near.safetensors"
+    _hand_written(near, ["a", "b", "c"], {**t, "b": torch.zeros(8)})
+    assert [r.keys for r in ds.coalesce(ds.ShardLayout(str(near)), ["a", "c"], max_run=1 << 20)] == [["a", "c"]]
 
 
 # ---- through the loader, with every mapping made to raise ----

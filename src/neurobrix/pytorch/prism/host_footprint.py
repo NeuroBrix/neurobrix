@@ -21,30 +21,31 @@ where the rule lives, so a change there is a change to price here:
         them from the container's files and copies a missed expert into a cache slot on the device
         (`file_backed`: their keys). Their file pages are the page cache's, reclaimable, and the slots
         are the device plan's (the `device` term);
-    compiled, every load - whole or streamed: one tensor at a time per worker (core/io/weight_loader.py
-        `_load_with_pinned_dma`), the pinned host cache emptied when the component's load ends (`load_component`,
-        `load_component_with_shard_map`); a component HELD on the host (shards on "cpu": zero3, an expert store) is
-        loaded to the host unpinned and then copied, one weight at a time, into ONE block registered once filled
-        (pytorch/strategies/pinned_block.py) - its weights once, its steady term; Qwen3-Coder-30B native, 2026-11-06:
-        anonymous peak 62.5 GB for 57.6 GB held, where the whole-component rule priced 115 GB of loading;
-    compiled, a component the plan STREAMS (layer_streaming): the loader reads one tensor at a time per
-        worker and keeps at most `io.pinned_uploads_in_flight` uploads outstanding, then empties the
-        pinned host cache after each load (core/io/weight_loader.py `_load_with_pinned_dma`). What a
-        load holds is its file pages - at most the stored bytes of the largest single load, a segment
-        or the non-block rest, and at most the shards its workers hold open at once - plus the tensors in flight: at most workers x (1 + uploads in flight)
-        of them, the largest that many, as read, as converted and pinned. deepseek-moe-16b-chat on V100 (2026-10-10): RssFile 9.4 GB of an ~11 GB segment
-        (16 GB card) and 14.7 GB of ~16.4 GB (32 GB card); the whole-component rule priced 61 670 MB;
-    compiled, onto a device the loader does not pin for (anything but cuda/hip: mps, xpu, cpu - the
-        loader's own `is_cuda` test): no pinned copy and nothing outlives the load. Per tensor, per
-        worker: read by positioned reads (core/io/direct_safetensors.py), converted, `.to(device)`, dropped. A load
-        holds one tensor in
-        flight per worker, the largest that many, as read and as converted; the device copy is the device
-        plan's. Its file pages are clean and reclaimable, counted as available by the host reader this
-        price is set against (core/host_memory.py), so not priced: the M4 read PixArt-XL-2's T5 (17.7 GB
-        fp32) per tensor with 8 workers at a peak RSS of 15.6 GB and a peak phys_footprint of 0.59 GB.
-        The passes do not add up under eager. Apple silicon, 2026-10-12: PixArt-XL-2 (T5 stored fp32, 18 GB)
-        native priced 50 170 MB of host, 32 740 MB of it the CUDA rule's whole component read + pinned;
-        Sana native rows priced ~12 GB measured 2.6-2.8 GB of host peak;
+    compiled, every load - whole or streamed (core/io/weight_loader.py `_load_with_pinned_dma`, core/io/
+        direct_safetensors.py): one shard per loader worker (the weight reader's `map`: at most `load_workers` at
+        once, never more than the component's shards), read by positioned reads into buffers of the load's own -
+        never a mapping, so no file page is held - at most the load's bound at a time (`core.workspace.
+        direct_read_bound`: `io.direct_read_chunk_bytes`, never above the largest tensor read). Onto a card (the
+        loader's `is_cuda` test) a worker holds one read's buffer and its ring of `io.pinned_uploads_in_flight` pinned
+        slots of the bound, each a block of PyTorch's caching host allocator, which rounds a block up to a power of
+        two (ATen CachingHostAllocator.h) and reuses it only for its own class: a worker that reads more than one
+        shard may leave a ring of each smaller class in that cache until the load ends, and the classes halve, so at
+        most the largest once more. A conversion that keeps the width runs on the card, one that changes it on the
+        host from the read's buffer straight into the slot: no other host copy. The pinned host cache is emptied when
+        the component's load ends (`load_component`, `load_component_with_shard_map`); a component HELD on the host
+        (shards on "cpu": zero3, an expert store) is loaded to the host unpinned and then copied, one weight at a
+        time, into ONE block registered once filled (pytorch/strategies/pinned_block.py) - its weights once, its
+        steady term; Qwen3-Coder-30B native, 2026-11-06: anonymous peak 62.5 GB for 57.6 GB held, where the
+        whole-component rule priced 115 GB of loading. V100, 2026-12-14, a cold run with the pages evicted: the
+        mapped reader this replaced peaked at 3030 MB of host (TinyLlama-1.1B) and 3148 MB (granite-3.1-1b-a400m),
+        this one at 1286 MB and 1497 MB, priced on the v100-32g profile at 1744 MB and 1999 MB (loading 384 and
+        576 MB: two 64 MiB slots and a read per worker, the two components' loads added under eager);
+    compiled, a component the plan STREAMS (layer_streaming): each segment, and the keys no segment names, is one
+        load as above, the largest priced;
+    compiled, onto a device the loader does not pin for (anything but cuda/hip: mps, xpu, cpu - the loader's own
+        `is_cuda` test): a worker holds the run it reads (the bound, or a lone tensor larger: the largest that many
+        tensors, one per worker) and, where the load converts, the converted tensor beside it, moved to the device
+        and dropped; the device copy is the device plan's;
     triton: one tensor at a time, as read and as converted (triton/weight_loader.py);
   resident - what the planning process already holds when Prism prices: the interpreter, the CLI and
     the parsed container (NBXContainer.load keeps every component's graph and profile, 1.5-4.8x their
@@ -78,6 +79,7 @@ from __future__ import annotations
 from typing import Collection, Dict, Mapping, Optional, Sequence
 
 from neurobrix.branch_door import engine_of as engine_of
+from neurobrix.core.workspace import direct_read_bound
 from neurobrix.pytorch.prism.disk_stream_plan import effective_key_sizes
 
 #: Copies of one tensor the triton loader holds: as read and as converted (triton/weight_loader.py).
@@ -86,6 +88,12 @@ TRITON_COPIES_PER_TENSOR = 2
 HOST_COMPUTE_BYTES = 4
 
 ENGINES = ("compiled", "triton")
+
+
+def pinned_class(nbytes: int) -> int:
+    """The bytes PyTorch's caching host allocator holds for a pinned block of `nbytes`: rounded up to a power of two
+    (ATen/core/CachingHostAllocator.h, `roundSize`), the class it reuses the block for."""
+    return 1 << max(0, int(nbytes) - 1).bit_length()
 
 
 def _on_host(device) -> bool:
@@ -133,7 +141,7 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
                    is_block_key, stored_dtypes: Optional[Mapping[str, set]] = None,
                    resident_bytes: int = 0, output_bytes: int = 0, device_bytes: int = 0,
                    streamed_loads: Optional[Mapping[str, Sequence[Collection[str]]]] = None,
-                   load_workers: int = 0, pinned_in_flight: int = 0,
+                   load_workers: int = 0, pinned_in_flight: int = 0, read_chunk_bytes: Optional[int] = None,
                    file_backed: Optional[Mapping[str, Collection[str]]] = None,
                    device_weight_bytes: Optional[int] = None) -> Dict:
     """The host bytes `plan` holds on `engine`: {total, resident, base, steady (+ per component), transient}.
@@ -150,6 +158,8 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
                  keys no segment names load together as one more load (the compiled engine's rule)
     load_workers, pinned_in_flight  the loader's workers and its uploads outstanding per worker
                  (core.workspace), required when a component is streamed on the compiled engine
+    read_chunk_bytes the loader's read size (`io.direct_read_chunk_bytes`, its own source when None): the bound of a
+                 load, with its largest tensor (`core.workspace.direct_read_bound`)
     file_backed  {component: weight keys} its loads never read: an expert store's routed experts, mapped
                  from the container's files on a unified device; every one must be sized by the index
     device_weight_bytes  on a unified device under a plan that loads on demand: the weights its dearest phase holds
@@ -164,13 +174,14 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
     steady_bytes = (max(steady.values(), default=0) if plan.loading_mode == "lazy"
                     else sum(steady.values()))
     if engine == "compiled":
-        def _passes_through(name, stored_bytes):
+        def _at_plan(name, stored_bytes):
+            # a tensor of `stored_bytes` converted to the plan's dtype (from its narrowest stored dtype: the widest
+            # conversion)
             alloc = plan.components.get(name)
             widths = [dtype_bytes[d] for d in ((stored_dtypes or {}).get(name) or ()) if d in dtype_bytes]
-            pinned = stored_bytes
             if alloc is not None and widths and str(alloc.dtype) in dtype_bytes:
-                pinned = stored_bytes * dtype_bytes[str(alloc.dtype)] // min(widths)
-            return stored_bytes + pinned
+                return stored_bytes * dtype_bytes[str(alloc.dtype)] // min(widths)
+            return stored_bytes
         def _pins(name):
             # The loader's own test (core/io/weight_loader.py `_load_weight_file`: `is_cuda`).
             if any(map(_on_host, (plan.components[name].shard_map or {}).values())):
@@ -187,45 +198,32 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
             if load_workers < 1 or (pins and pinned_in_flight < 1):
                 raise ValueError(f"ZERO FALLBACK: {name} is loaded per tensor and no loader workers / uploads in "
                                  f"flight were given ({load_workers}, {pinned_in_flight})")
-            named = set()
-            sizes = []
             for load in loads:
                 # A name the index does not size is a constant the graph holds (a rotary inv_freq), never read
                 # from a shard; a segment that names weights yet sizes NONE reads another key space.
-                read = [k for k in load if k in keys]
-                if load and not read:
+                if load and not any(k in keys for k in load):
                     raise ValueError(f"ZERO FALLBACK: {name}: a segment's weights are all absent from the "
                                      f"weights index (another key space?): {sorted(load)[:3]}")
-                named.update(read)
-                sizes.append(sum(keys[k] for k in read))
-            sizes.append(sum(n for k, n in keys.items() if k not in named))
-            # In flight across the workers: each holds the tensor it reads (as read, as converted) and, where the
-            # loader pins, at most `pinned_in_flight` uploads, so at most workers x (1 + in flight) distinct
-            # tensors - the largest that many, each as read, converted and pinned (a bound: one tensor is never
-            # all three at once). Where it does not pin, one tensor per worker, as read and as converted.
+            # One shard per worker (the module's rule): a worker's read buffer and, where the loader pins, its ring
+            # of `pinned_in_flight` slots of the bound, each at its pinned class (a second ring of the smaller
+            # classes where a worker reads more than one shard); where it does not pin, the run it reads - the bound
+            # or a lone tensor larger, never more than a shard - and the tensor converted from it.
+            shards = shard_sizes.get(name) or {}
+            workers = min(load_workers, len(shards)) if shards else load_workers
+            bound = direct_read_bound(max(keys.values()), read_chunk_bytes)
+            if pins:
+                classes = 2 if len(shards) > workers else 1
+                return workers * (bound + pinned_in_flight * classes * pinned_class(bound))
             alloc = plan.components.get(name)
             stored = set((stored_dtypes or {}).get(name) or ())
             converts = alloc is not None and bool(stored) and stored != {str(alloc.dtype)}
+            shard = max(shards.values()) if shards else None
 
-            def _cost(n):
-                at_plan = _passes_through(name, n) - n
-                if not pins:
-                    return n + (at_plan if converts else 0)
-                return n + at_plan + (at_plan if converts else 0)
-            in_flight = sorted(keys.values(), reverse=True)[:load_workers * (1 + pinned_in_flight if pins else 1)]
-            # The file pages a load maps: its stored bytes, and never more than the shards its workers hold
-            # open at once (one each per shard, measured when the loader mapped them) - deepseek-moe on the 32 GB
-            # card: a 27.5 GB segment
-            # read through 2 GB shards by 8 workers held 14.7 GB of RssFile.
-            shards = sorted((shard_sizes.get(name) or {}).values(), reverse=True)
-            mapped = min(max(sizes), sum(shards[:load_workers])) if shards else max(sizes)
-            if not pins:
-                # Clean file pages the host reclaims at will, and counts as AVAILABLE (core/host_memory.py:
-                # "File-backed pages" on macOS) - the figure this price is set against; pricing them counts
-                # them twice. The M4, 2026-10-12, PixArt-XL-2's T5 (17.7 GB fp32, 10 shards) read per tensor
-                # by 8 workers: peak RSS 15.6 GB, peak phys_footprint 0.59 GB.
-                mapped = 0
-            return mapped + sum(_cost(n) for n in in_flight)
+            def _run(n):
+                run = max(bound, n)
+                return run if shard is None else min(run, max(shard, n))
+            return sum(_run(n) + (_at_plan(name, n) if converts else 0)
+                       for n in sorted(keys.values(), reverse=True)[:workers])
         def _loaded(name, stored_bytes):
             skipped = set((file_backed or {}).get(name) or ())
             if not skipped:
@@ -253,7 +251,7 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
                 (kept if name in plan.components and _pins(name) else held).append(
                     _streams_through(name, [read], among=read))
         # What a pinning load leaves in the caching host allocator adds up under eager, beneath any later
-        # load; a per-tensor load gives everything back when it ends.
+        # load; a host-read load gives everything back when it ends.
         if plan.loading_mode == "eager":
             transient = sum(kept) + max(held, default=0)
         else:

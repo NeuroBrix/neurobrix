@@ -11,7 +11,7 @@ ZERO CPU BOTTLENECK: Uses cache + direct GPU loading.
 PERFORMANCE OPTIMIZATION:
   OLD: ZIP → temp file → CPU RAM → GPU = slow, ~0.33 GB/s
   NEW: Cache → the process's weight reader, no mapping (`direct_safetensors`) → pinned staging ring → DMA
-       (non-blocking), a held dtype converted on the device → batch sync = fast
+       (non-blocking), a held dtype of the stored width converted on the device → batch sync = fast
 
 NBX Support:
 - Uses weights_index.json as SOURCE OF TRUTH for tensor names
@@ -871,7 +871,8 @@ class WeightLoader:
         - Reads of the process's weight reader (split across its width), adjacent tensors in one read, never a mapping
         - Pinned staging ring for PCIe DMA transfer (16GB/s vs 8GB/s regular copy)
         - Non-blocking transfer to GPU, the next read overlapping the previous copy
-        - A held dtype converted on the GPU from the stored bytes (no host conversion pass)
+        - A held dtype of the stored width converted on the GPU in the tensor's own bytes (no host conversion pass),
+          one of another width converted on the host into the pinned slot
         """
         # Determine if we're loading to GPU
         is_cuda = device.startswith("cuda") or device.startswith("hip")
@@ -911,9 +912,10 @@ class WeightLoader:
         (`core/io/direct_safetensors.read_safetensors`): reads of the process's weight reader, adjacent tensors in one
         read, no mapping.
 
-        Each tensor is held in the dtype `held_dtype` names, made by `safe_dtype_convert`: on a card from its stored
-        bytes uploaded to the card (no host conversion pass), elsewhere on the host, the raw bytes of a run dropped as
-        each converts. A card's tensors stream through a ring of
+        Each tensor is held in the dtype `held_dtype` names, made by `safe_dtype_convert`: on a card, a dtype of the
+        stored width in the tensor's own device bytes its stored bytes were uploaded to (no host conversion pass, no
+        device temporary), a dtype of another width on the host into the pinned slot it is uploaded from; elsewhere
+        on the host, the raw bytes of a run dropped as each converts. A card's tensors stream through a ring of
         PINNED_IN_FLIGHT pinned slots by non-blocking DMA, the next read overlapping the previous copy: a pinned
         block returns to PyTorch's host cache only once its copy is done, so unbounded non-blocking uploads let the
         cache grow with the disk-vs-PCIe race (deepseek-moe layer_streaming: RssShmem 1.0 -> 3.7 GB over one run,

@@ -479,7 +479,7 @@
     4
    ],
    "src/neurobrix/pytorch/prism/host_footprint.py::host_footprint": [
-    102,
+    96,
     3
    ],
    "src/neurobrix/pytorch/prism/layer_partition.py::LayerPartitioner._chunk_regions": [
