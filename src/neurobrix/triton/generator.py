@@ -105,15 +105,13 @@ class TritonGenerator:
             yield step_idx
 
     def step(self, logits: Tensor, step_idx: int) -> Tuple[Tensor, bool]:
-        """Sample next token from logits.
+        """Sample the next token from the logits and take it (`sample`, then `commit`): (next_token_tensor, is_done)."""
+        next_token = self.sample(logits, step_idx)
+        return next_token, self.commit(next_token, step_idx)
 
-        Args:
-            logits: Token logits [batch, vocab] or [batch, seq, vocab] as NBXTensor.
-            step_idx: Current step index.
-
-        Returns:
-            (next_token_tensor, is_done)
-        """
+    def sample(self, logits: Tensor, step_idx: int) -> Tensor:
+        """The next token, sampled on the logits' device and left there: nothing is read back to the host, so a flow
+        may queue the next step before it reads the token (`commit`). `logits`: [batch, vocab] or [batch, seq, vocab]."""
         if logits.ndim == 3:
             # [batch, seq, vocab] → [batch, vocab] - take last position
             logits = logits.select(1, logits.shape[1] - 1)
@@ -156,10 +154,13 @@ class TritonGenerator:
             logits = logits.contiguous()
             words = step_mask(self.constraint, int(logits.shape[-1]))
             apply_token_bitmask(logits, np.broadcast_to(words, (int(logits.shape[0]), words.shape[-1])))
-        next_token = self._sampler(logits, input_ids=context_ids)
+        return self._sampler(logits, input_ids=context_ids)
 
-        # Read token ID to CPU (single int)
-        token_id = int(next_token.item())
+    def commit(self, next_token: Tensor, step_idx: int, token_id: Optional[int] = None) -> bool:
+        """Take the sampled token: read it (`token_id` when the flow already read it back), advance the constraint,
+        record it and say whether generation is done (EOS, the length bound or a requested stop)."""
+        if token_id is None:
+            token_id = int(next_token.item())
         if self.constraint is not None:
             self.constraint.advance(token_id)
         self._state.generated_tokens.append(token_id)
@@ -192,7 +193,7 @@ class TritonGenerator:
         decode_progress.emit(step_idx, len(self._state.generated_tokens),
                              token_id, self._state.is_done)
 
-        return next_token, self._state.is_done
+        return self._state.is_done
 
     def get_generated_tokens(self) -> List[int]:
         """Return generated token IDs as Python list."""

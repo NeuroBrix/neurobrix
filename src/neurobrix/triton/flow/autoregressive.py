@@ -36,6 +36,7 @@ import logging
 from neurobrix.triton.flow import ngram_speculative as _ngram   # `--speculative ngram`: the verify loop
 from nbxtensor import device as _nbx_device, memory as _nbx_memory
 from neurobrix.triton import census as _triton_census   # the shadow's pace and extent walk (the Triton branch's census)
+from neurobrix.triton.core.flow import decode_run_ahead as _run_ahead   # the decode's step queued before its token's read
 _log = logging.getLogger(__name__)
 
 
@@ -204,6 +205,23 @@ def _dump_first_logits(logits, path: str) -> None:
 def _first_logits_sink(path):
     """The callback that writes the first logits to `path` (`NBX_DUMP_LOGITS`), or None when no dump is asked."""
     return (lambda logits: _dump_first_logits(logits, path)) if path else None
+
+
+def _census_pace(session, generator) -> None:
+    """A census shadow walks the decode by bucket classes of the cache length, not by tokens (triton/census.py::pace,
+    0 on a live run): the positions up to the current bucket's top would produce this step's keys, so the cache's
+    counters move past them at once and the sampled token stands for them."""
+    _kvw = getattr(session, "kv_wrapper", None)
+    if _kvw is None:
+        return
+    _skip = _triton_census.pace(int(_kvw.get_cache_len()) + 1)
+    _gen_n = len(getattr(getattr(generator, "_state", None), "generated_tokens", None) or [])
+    _skip = min(_skip, max(0, int(getattr(generator, "max_tokens", _gen_n + _skip)) - _gen_n))
+    if _skip:
+        _kvw.skip_positions(_skip)
+        _gen = getattr(getattr(generator, "_state", None), "generated_tokens", None)
+        if _gen:
+            _gen.extend([_gen[-1]] * _skip)
 
 
 def _start_speculation(ctx, session, strategy, generator, prompt_ids, hidden, batch_size, dump_path):
@@ -379,47 +397,55 @@ class TritonAutoregressiveHandler:
 
     def _decode_steps(self, session, strategy, generator, hidden, batch_size: int, prompt_ids):
         """The token-by-token decode of a prefilled request, as a generator that yields after each token's step (the
-        step index) and ends when the generator is done (core/runtime/steps.drain runs it whole)."""
+        step index) and ends when the generator is done (core/runtime/steps.drain runs it whole). Where the request
+        allows it (decode_run_ahead), the step of the next token is queued before the token is read back, and the
+        step that ran past the last token is rewound."""
         _dump_path = os.environ.get("NBX_DUMP_LOGITS")
         speculation = _start_speculation(self.ctx, session, strategy, generator, prompt_ids, hidden, batch_size, _dump_path)
         if speculation is not None:
             yield from speculation       # `--speculative ngram`: the verify loop is the decode, a yield per iteration
             return
+        _debug_decode = os.environ.get("NBX_DEBUG_DECODE") == "1"
+        readback = None
         for step_idx in generator:
             logits = strategy.get_logits(hidden, step_idx)
             if _dump_path and step_idx == 0:
                 _dump_first_logits(logits, _dump_path)
-            # `flow.first_token` is stamped inside the step, at the per-token
+            # `flow.first_token` is stamped inside the commit, at the per-token
             # emit site every decoding flow shares (decode_progress.emit).
-            next_token, is_done = generator.step(logits, step_idx)
-            # A census shadow walks the decode by bucket classes of the cache length, not by
-            # tokens (triton/census.py::pace, 0 on a live run): the positions up to the
-            # current bucket's top would produce this step's keys, so the cache's counters
-            # move past them at once and the sampled token stands for them.
-            _kvw = getattr(session, "kv_wrapper", None)
-            if _kvw is not None and not is_done:
-                _skip = _triton_census.pace(int(_kvw.get_cache_len()) + 1)
-                _gen_n = len(getattr(getattr(generator, "_state", None), "generated_tokens", None) or [])
-                _skip = min(_skip, max(0, int(getattr(generator, "max_tokens", _gen_n + _skip)) - _gen_n))
-                if _skip:
-                    _kvw.skip_positions(_skip)
-                    _gen = getattr(getattr(generator, "_state", None), "generated_tokens", None)
-                    if _gen:
-                        _gen.extend([_gen[-1]] * _skip)
+            next_token = generator.sample(logits, step_idx)
+            if step_idx == 0:
+                readback = _run_ahead.readback_for(session, batch_size, next_token, _debug_decode)
+            if readback is not None and step_idx + 1 < generator.max_tokens:
+                # run ahead: the token's readback is queued, then the next step, and only then is the token read
+                readback.start(next_token)
+                mark = session.kv_wrapper.get_cache_len()
+                hidden = self._decode_next(session, strategy, next_token, step_idx, batch_size)
+                if generator.commit(next_token, step_idx, readback.token()):
+                    session.kv_wrapper.cache.truncate(mark)       # the step past the last token is dropped
+                    break
+                yield step_idx
+                continue
+            is_done = generator.commit(next_token, step_idx)
+            if not is_done:
+                _census_pace(session, generator)
 
             # Per-step token diagnostic (mirrors the compiled flow's NBX_DEBUG_DECODE)
             # for triton-seq-vs-sequential decode parity: the first id, read through the library.
-            if os.environ.get("NBX_DEBUG_DECODE") == "1" and step_idx < 15:
+            if _debug_decode and step_idx < 15:
                 _log.debug(f"  [DBG-TRITON] step={step_idx} token={int(next_token.numpy().reshape(-1)[0])}")
 
             if is_done:
                 break
-
-            token_embed = strategy.embed_token(next_token, step_idx)
-            decode_ids, decode_embeds = strategy.prepare_decode_input(
-                next_token, token_embed, batch_size)
-            hidden = session.decode_step(decode_ids, inputs_embeds=decode_embeds)
+            hidden = self._decode_next(session, strategy, next_token, step_idx, batch_size)
             yield step_idx
+
+    @staticmethod
+    def _decode_next(session, strategy, next_token: Tensor, step_idx: int, batch_size: int) -> Tensor:
+        """The decode step that feeds `next_token` back, its id never leaving the device."""
+        token_embed = strategy.embed_token(next_token, step_idx)
+        decode_ids, decode_embeds = strategy.prepare_decode_input(next_token, token_embed, batch_size)
+        return session.decode_step(decode_ids, inputs_embeds=decode_embeds)
 
     def _resolved_with_the_prefilled_ids(self, input_ids: Tensor) -> Dict[str, Any]:
         """The flow's outputs (`resolve_all`), the contract's `global.input_ids` / `global.attention_mask` stated first as
