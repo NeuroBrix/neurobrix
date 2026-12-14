@@ -45,12 +45,20 @@ where the rule lives, so a change there is a change to price here:
         native priced 50 170 MB of host, 32 740 MB of it the CUDA rule's whole component read + pinned;
         Sana native rows priced ~12 GB measured 2.6-2.8 GB of host peak;
     triton: one shard at a time by nbxtensor's direct reader (triton/weight_loader.py, `load_into_arenas`), no file
-        mapped, at the load's bound (`core.workspace.direct_read_bound`: `io.direct_read_chunk_bytes`, never above the
-        largest tensor read). Onto a card with memory of its own (nbxtensor io/direct.py `_staged`) a ring of
-        `io.pinned_uploads_in_flight` page-locked slots of the bound, and beside them the read buffer of a key
-        converted on the host, at most the bound: priced (`io.pinned_uploads_in_flight` + 1) x the bound. Onto a card
-        that draws on the host's memory (`_into_host_memory`) no ring: the read buffer alone, priced as the bound
-        (`triton_load_transient_bytes`);
+        mapped, at the load's bound B (`core.workspace.direct_read_bound`: `io.direct_read_chunk_bytes`, never above
+        the largest tensor read). A chunk converted on the host holds a workspace beside its source and output: X per
+        stored byte, itemsize(float32) / itemsize(stored) for a pair with bfloat16 on one side (the library widens
+        through float32), once more for a narrowing to bfloat16 (its stepped rounding), 0 for numpy's cast. Onto a
+        card with memory of its own (nbxtensor io/direct.py `_staged`; bf16 held as fp16 converted on the card) a
+        ring of `io.pinned_uploads_in_flight` page-locked slots of B, the read buffer of B beside them and the
+        workspace: (`io.pinned_uploads_in_flight` + 1 + X) x B. Onto a card that draws on the host's memory
+        (`_into_host_memory`, every pair converted on the host) no ring: (1 + X) x B. A key the loader places WHOLE
+        (`_place_whole`: every key of a streamed piece Prism holds on the host, read with `keep`, and every
+        convolution weight read channels-innermost, `krsc`) is read in a run of at most B, or alone when larger, and
+        its held form or channels-innermost copy is made beside that run: for W the largest such key of a component
+        and w its widest held / stored ratio, max(B, W) + w x W, and max(B, W) + (w + max(w, X)) x W when the
+        component converts a pair on the host (2 x W above the bound for a key held as stored). The load is priced
+        at the largest of these (`triton_load_transient_bytes`);
   resident - what the planning process already holds when Prism prices: the interpreter, the CLI and
     the parsed container (NBXContainer.load keeps every component's graph and profile, 1.5-4.8x their
     JSON bytes, measured 2026-09-27 - not a constant, so it is read, not priced), passed in measured;
@@ -82,6 +90,8 @@ from __future__ import annotations
 
 from typing import Collection, Dict, Mapping, Optional, Sequence
 
+import nbxtensor.dtype.itemsize as _itemsize
+
 from neurobrix.branch_door import engine_of as engine_of
 from neurobrix.core.workspace import direct_read_bound, pinned_uploads_in_flight
 
@@ -95,18 +105,160 @@ def _on_host(device) -> bool:
     return str(device).startswith("cpu")
 
 
-def triton_load_transient_bytes(key_sizes: Mapping[str, Mapping[str, int]], unified: bool) -> int:
+#: the (stored, held) pair the library converts on a card with memory of its own and in a key placed whole, never on
+#: the host (nbxtensor io/direct.py `_staged`, io/safetensors.py `place_in_arena`: bf16 uploaded as stored and narrowed
+#: in its own bytes); a card that draws on the host's memory converts it on the host (`_into_host_memory`)
+_CONVERTED_ON_CARD = frozenset({("bfloat16", "float16")})
+
+
+def triton_conversions(stored_dtypes: Mapping[str, Collection[str]],
+                       compute_dtypes: Mapping[str, str]) -> Dict[str, set]:
+    """{component: {(stored, held)}}: each stored floating dtype of a component (the weights index) with the dtype the
+    Triton loader holds it at under the component's compute dtype (`weight_loader.stored_dtype_in_compute`, the
+    loader's own rule)."""
+    from nbxtensor.dtype import parse_dtype
+    from neurobrix.triton.weight_loader import stored_dtype_in_compute
+    out: Dict[str, set] = {}
+    for name, compute in compute_dtypes.items():
+        for stored in (stored_dtypes or {}).get(name) or ():
+            held = stored_dtype_in_compute(parse_dtype(stored), parse_dtype(str(compute)))
+            out.setdefault(name, set()).add((stored, held.name))
+    return out
+
+
+def _on_host_conversion(pair, unified: bool) -> bool:
+    return pair[0] != pair[1] and (unified or pair not in _CONVERTED_ON_CARD)
+
+
+def _workspace(pair) -> float:
+    """Host bytes per stored byte a conversion of `pair` holds beside its source and its output (nbxtensor
+    io/safetensors.py `_converter`): with bfloat16 on one side the elements pass through float32 (itemsize(float32) /
+    itemsize(stored); `bf16_bits_to_f16`, `bf16_bits_to_f32`, the widening before `f32_to_bf16_bits`), and a narrowing
+    to bfloat16 rounds in steps whose temporaries are priced as the chunk once more; numpy's cast between the others
+    writes into its output: none."""
+    stored, held = pair
+    if "bfloat16" not in pair:
+        return 0.0
+    return _itemsize.itemsize("float32") / _itemsize.itemsize(stored) + (1.0 if held == "bfloat16" else 0.0)
+
+
+def triton_load_transient_bytes(key_sizes: Mapping[str, Mapping[str, int]], unified: bool,
+                                whole: Optional[Mapping[str, Collection[str]]] = None,
+                                conversions: Optional[Mapping[str, Collection[tuple]]] = None) -> int:
     """What the Triton loader holds in host memory while it loads (the module's `triton` transient rule), from
-    {component: {weight: stored bytes}}: the bound of a load is `core.workspace.direct_read_bound` of the largest
-    tensor, the one the loader reads at. Onto a card with memory of its own (`unified` False) the staging ring of
-    `core.workspace.pinned_uploads_in_flight()` slots of the bound and one read buffer of the bound beside it:
-    (slots + 1) x bound. Onto a card that draws on the host's memory (`unified` True) the read buffer alone: the
-    bound. Nothing to read holds nothing."""
+    {component: {weight: stored bytes}}. The bound B of a load is `core.workspace.direct_read_bound` of the largest
+    tensor, the one the loader reads at; `conversions` {component: {(stored, held)}} (`triton_conversions`) the dtype
+    pairs it converts; X the most workspace per stored byte of a pair converted on the host (`_workspace`).
+      ring: onto a card with memory of its own (`unified` False) the staging ring of
+        `core.workspace.pinned_uploads_in_flight()` slots of B, one read buffer of B beside it and the workspace of a
+        chunk converted on the host: (slots + 1 + X) x B. Onto a card that draws on the host's memory (`unified` True)
+        the read buffer and its workspace: (1 + X) x B.
+      whole: a key the loader places whole (`whole`: {component: keys}, `triton_whole_placed_keys`; nbxtensor
+        io/safetensors.py `_place_whole`) is read in a run of at most B, or alone when larger, and its held form or
+        channels-innermost copy is made beside the run: for W the largest such key of a component, w its widest
+        held / stored itemsize ratio and X its workspace, max(B, W) + w x W, and max(B, W) + (w + max(w, X)) x W
+        when the component converts a pair on the host (2 x W above the bound for a key held as stored).
+    The price is the largest of the ring and each component's whole. Nothing to read holds nothing."""
     largest = max((n for ks in key_sizes.values() for n in ks.values()), default=0)
     if largest < 1:
         return 0
     bound = direct_read_bound(largest)
-    return bound if unified else (pinned_uploads_in_flight() + 1) * bound
+    pairs = {c: set(ps) for c, ps in (conversions or {}).items()}
+    x_ring = max((_workspace(p) for ps in pairs.values() for p in ps if _on_host_conversion(p, unified)), default=0.0)
+    price = int(((1 if unified else pinned_uploads_in_flight() + 1) + x_ring) * bound)
+    for name, keys in (whole or {}).items():
+        placed = max((n for k, n in (key_sizes.get(name) or {}).items() if k in keys), default=0)
+        if not placed:
+            continue
+        ps = pairs.get(name) or set()
+        widen = max((_itemsize.itemsize(h) / _itemsize.itemsize(s) for s, h in ps), default=1.0)
+        converted = [p for p in ps if _on_host_conversion(p, False)]
+        beside = widen + max([widen] + [_workspace(p) for p in converted]) if converted else widen
+        price = max(price, max(bound, placed) + int(beside * placed))
+    return price
+
+
+def unified_load(components, devices, compute_dtypes: Mapping[str, str], key_sizes: Mapping[str, Mapping[str, int]],
+                 stored_dtypes: Mapping[str, Collection[str]]):
+    """(the keys the Triton loader reads channels-innermost on `devices`, `krsc_weight_keys`; the MB it holds in flight
+    of a unified pool beside the device plan, `triton_load_transient_bytes` with those keys placed whole and the pairs
+    `compute_dtypes` converts): what a solve reads once its components' dtypes are resolved. No streamed piece is held
+    on a unified device (`layer_partition.hold_on_host`)."""
+    krsc = krsc_weight_keys(components, devices)
+    held = triton_load_transient_bytes(key_sizes, unified=True, whole=krsc,
+                                       conversions=triton_conversions(stored_dtypes, compute_dtypes))
+    return krsc, held / 2**20
+
+
+def triton_loads_unified(plan, devices) -> bool:
+    """Whether every card the plan places a component or a shard on (`plan.components`: each one's device and shard
+    map, the host left out) draws on the host's memory (`devices`: the solver's device states,
+    `spec.has_unified_memory`): a Triton load then holds its read buffer, never a staging ring. One card of memory of its own among them, or none
+    named, and the load is priced staged."""
+    targets = set()
+    for alloc in plan.components.values():
+        targets.update(str(d) for d in [alloc.device, *(getattr(alloc, "shard_map", None) or {}).values()]
+                       if d and not _on_host(d))
+    cards = [d for d in devices or () if d.device_string in targets]
+    return bool(cards) and all(getattr(getattr(d, "spec", None), "has_unified_memory", False) for d in cards)
+
+
+def _triton_transient(plan, key_sizes, stored_dtypes, streamed_loads, krsc_keys, unified: bool) -> int:
+    """The plan's Triton load (`triton_load_transient_bytes`): the keys it places whole and the pairs its components'
+    dtypes convert."""
+    computes = {name: str(alloc.dtype) for name, alloc in plan.components.items() if getattr(alloc, "dtype", None)}
+    return triton_load_transient_bytes(key_sizes, unified, triton_whole_placed_keys(plan, streamed_loads, krsc_keys),
+                                       triton_conversions(stored_dtypes or {}, computes))
+
+
+def triton_whole_placed_keys(plan, streamed_loads: Optional[Mapping[str, Sequence[Collection[str]]]],
+                             krsc_keys: Optional[Mapping[str, Collection[str]]]) -> Dict[str, set]:
+    """{component: the weight keys the Triton loader places whole}: every key of a streamed piece Prism holds in host
+    memory (`plan.layer_stream_host_held[c]["pieces"]`, indices of the component's segments in `streamed_loads`; its
+    load passes `keep`, triton/weight_loader.py `held_component_weights`), and every key read channels-innermost
+    (`krsc_keys`, `krsc_weight_keys`)."""
+    out: Dict[str, set] = {c: set(ks) for c, ks in (krsc_keys or {}).items() if ks}
+    for name, entry in (getattr(plan, "layer_stream_host_held", None) or {}).items():
+        segments = (streamed_loads or {}).get(name) or ()
+        for i in (entry or {}).get("pieces") or ():
+            out.setdefault(name, set()).update(segments[i])
+    return out
+
+
+def krsc_weight_keys(components, devices) -> Dict[str, set]:
+    """{component: the weight keys the Triton loader reads channels-innermost on `devices`}: the library's rule over
+    each component's graph (`launch_keys.krsc_conv_weights`, the one the executor hands the loader,
+    graph_executor_triton `_krsc_loader_keys`), at the layout the planned devices' vendor files state
+    (`conv.weight_layout`, what `launch_keys.conv_weight_layout` reads of the profile in force; KRSC when any device
+    states it), each graph weight named by its loader key (`weight_name`). A device no vendor file describes runs
+    no kernel of the library: its weights stay in the container's order, as with no profile in force."""
+    from nbxtensor import tuning as _tuning
+    from neurobrix.core.config.loader import UnsupportedArchitectureError, vendor_config_for_device
+    _lk = _tuning.launch_keys()
+    layouts = set()
+    for d in devices or ():
+        brand = getattr(getattr(d, "brand", None), "value", getattr(d, "brand", None))
+        try:
+            cfg = vendor_config_for_device(str(brand), getattr(d, "architecture", None),
+                                           getattr(d, "compute_capability", None), model=getattr(d, "name", None))
+        except UnsupportedArchitectureError:
+            continue
+        layout = (cfg.get("conv") or {}).get("weight_layout")
+        if layout not in _lk.CONV_WEIGHT_LAYOUTS:
+            raise ValueError(f"ZERO FALLBACK: the vendor file of {getattr(d, 'name', d)!r} states "
+                             f"conv.weight_layout={layout!r}; every profile states one of {_lk.CONV_WEIGHT_LAYOUTS}")
+        layouts.add(layout)
+    if "KRSC" not in layouts:
+        return {}
+    out: Dict[str, set] = {}
+    for c in components or ():
+        graph = getattr(c, "graph", None) or {}
+        tensors = graph.get("tensors") or {}
+        names = {(tensors.get(t) or {}).get("weight_name") or t.split("::", 1)[1]
+                 for t in _lk.krsc_conv_weights(graph, "KRSC")}
+        if names:
+            out[c.name] = names
+    return out
 
 
 def _steady(plan, key_sizes, shard_sizes, engine: str, dtype_bytes, is_block_key) -> Dict[str, int]:
@@ -144,9 +296,9 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
                    is_block_key, stored_dtypes: Optional[Mapping[str, set]] = None,
                    resident_bytes: int = 0, output_bytes: int = 0, device_bytes: int = 0,
                    streamed_loads: Optional[Mapping[str, Sequence[Collection[str]]]] = None,
-                   load_workers: int = 0, pinned_in_flight: int = 0,
-                   file_backed: Optional[Mapping[str, Collection[str]]] = None,
-                   device_weight_bytes: Optional[int] = None, unified: bool = False) -> Dict:
+                   load_workers: int = 0, pinned_in_flight: int = 0, file_backed: Optional[Mapping[str, Collection[str]]] = None,
+                   device_weight_bytes: Optional[int] = None, unified: bool = False,
+                   krsc_keys: Optional[Mapping[str, Collection[str]]] = None) -> Dict:
     """The host bytes `plan` holds on `engine`: {total, resident, base, steady (+ per component), transient}.
 
     key_sizes    {component: {weight key: stored bytes}}  (the weights index)
@@ -170,6 +322,9 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
                  14 151 MB of device at its peak where the sum priced 1 600 MB of copies beside it (2026-10-28)
     unified      whether the cards the plan loads onto draw on the host's memory: a Triton load then holds its read
                  buffer alone, never a staging ring (`triton_load_transient_bytes`)
+    krsc_keys    {component: weight keys} the Triton loader reads channels-innermost (`krsc_weight_keys`): with the
+                 keys of the streamed pieces the plan holds on the host, the keys it places whole, priced at their
+                 own rule (`triton_whole_placed_keys`, `triton_load_transient_bytes`)
     """
     if engine not in ENGINES:
         raise ValueError(f"ZERO FALLBACK: no host rules for engine {engine!r} (known: {ENGINES})")
@@ -271,7 +426,7 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
         else:
             transient = max(held + kept, default=0)
     else:
-        transient = triton_load_transient_bytes(key_sizes, unified)
+        transient = _triton_transient(plan, key_sizes, stored_dtypes, streamed_loads, krsc_keys, unified)
     base = int(base_mb) << 20 if base_mb is not None else 0
     if engine == "triton" and device_weight_bytes is not None:
         loaded_or_peak = max(int(device_bytes), int(device_weight_bytes) + transient)

@@ -23,7 +23,7 @@ from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency
 from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
 from neurobrix.core.memory.observed_demand import arena_activation_mb, declared_activation, priced_at_observed, tiled_peak_at_observed
-from neurobrix.triton.prism.host_footprint import engine_of, streamed_loads
+from neurobrix.triton.prism.host_footprint import engine_of, streamed_loads, triton_loads_unified, unified_load
 from nbxtensor.io import can_drop_pages
 from neurobrix.triton.prism.zero3_window import held_blocks, zero3_admission_mb, zero3_window_mb
 from neurobrix.triton.prism.expert_topology import (
@@ -952,7 +952,9 @@ class PrismSolver:
         self._host_declined: set = set()
         #: MB the Triton loader holds in flight of a unified pool (its read buffer), read from the container a solve
         #: plans (`_solve_at_rung`); None outside a solve - `_rung_part_mb` refuses to read it then.
-        self._load_copies_mb: Optional[float] = None
+        #: and {component: weight keys} it reads channels-innermost on the planned devices, placed whole
+        #: (`host_footprint.unified_load`); none outside a solve
+        self._load_copies_mb, self._krsc_keys = None, {}
         #: Per-component runtime dtype map populated by `_resolve_component_dtypes` during `solve()`.
         self._component_dtypes: Dict[str, str] = {}
         #: THE SPREAD OF THE DEVICE READING, measured, at a FIXED point in a
@@ -2495,9 +2497,6 @@ class PrismSolver:
         from neurobrix.core.runtime.precision_contract import registry_model_name as _rmn
         _cp = getattr(container, "cache_path", None)
         self._growth_model = _rmn(_cp) if _cp else None
-        # what the Triton loader holds in flight of a UNIFIED pool beside the device plan (`_rung_part_mb`)
-        from neurobrix.triton.prism.host_footprint import triton_load_transient_bytes
-        self._load_copies_mb = triton_load_transient_bytes(self._weight_sizes_by_component(container), unified=True) / 2**20
         # THE PROFILE THE PLAN IS FOR - what every hardware-dependent price reads (the tile
         # lattice), never the planning process's active profile (stage B P3).
         self._planned_profile = profile
@@ -2620,6 +2619,10 @@ class PrismSolver:
         component_dtypes = self._resolve_component_dtypes(
             neural_components, profile, container)
         self._component_dtypes = component_dtypes
+        # what the Triton loader holds in flight of a UNIFIED pool beside the device plan (`_rung_part_mb`), and the
+        # keys it reads channels-innermost on the planned devices, placed whole (`host_footprint.unified_load`)
+        self._krsc_keys, self._load_copies_mb = unified_load(neural_components, profile.devices, component_dtypes,
+            self._weight_sizes_by_component(container), self._stored_dtypes_by_component(container))
 
         # Component-level spatial tiling accumulator. Populated by
         # _place_component when a spatial-overflow component is kept on GPU
@@ -3505,7 +3508,7 @@ class PrismSolver:
                    device_bytes=unified_device_bytes(plan, profile, self._peak_loaded_bytes(container, plan, devices)),
                    file_backed=self._file_backed_experts(plan, profile, container),
                    device_weight_bytes=self._peak_loaded_weight_bytes(container, plan, profile),
-                   unified=any(d.has_unified_memory for d in profile.devices), **self._streamed_loads(plan))
+                   unified=triton_loads_unified(plan, devices), krsc_keys=self._krsc_keys, **self._streamed_loads(plan))
         # the weight reader's ceiling (its parallel reads grow by their own measure up to it, core.workspace): the most
         # reads in flight whose host bytes this plan can hold, priced here as the loader would hold them
         _price = lambda k: host_footprint(*_args, **_kw, load_workers=k)

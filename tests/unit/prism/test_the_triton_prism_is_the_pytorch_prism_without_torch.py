@@ -50,8 +50,11 @@ TRITON_ONLY = {
         "serves_nothing_certified", "smallest_container",
     },
     "attention_scratch.py": {"triton_scratch"},
-    # the Triton loader's host bytes in flight: its direct reader's staging ring and read buffer (nbxtensor io.direct)
-    "host_footprint.py": {"triton_load_transient_bytes"},
+    # the Triton loader's host bytes in flight: its direct reader's staging ring and read buffer (nbxtensor io.direct),
+    # the conversions it makes on the host and the keys it places whole (a held piece's, a channels-innermost one's)
+    "host_footprint.py": {"triton_load_transient_bytes", "triton_conversions",
+                          "_on_host_conversion", "_workspace", "unified_load", "triton_loads_unified",
+                          "_triton_transient", "triton_whole_placed_keys", "krsc_weight_keys"},
     "autodetect.py": {"_measure_arena_factor"},
     # the expandable pool's chunk is the Triton engine's fact: a compiled launch reads none (R34 PR7)
     "facts_probe.py": {"_triton_loader", "best_of_unconcluded", "ruled_chunk", "sweep_chunk", "vmm_first_replay"},
