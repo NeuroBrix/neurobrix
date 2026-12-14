@@ -59,10 +59,11 @@ def test_triton_pins_only_block_weights_and_loads_a_tensor_at_a_time():
     assert f["transient_bytes"] == H.TRITON_COPIES_PER_TENSOR * 80 * MB
 
 
-def test_a_compiled_whole_load_is_priced_per_tensor_and_a_host_held_component_unpinned():
-    # Every compiled load reads one tensor at a time per worker, at most `pinned_in_flight` uploads outstanding, and
-    # empties the pinned host cache when the component ends (core/io/weight_loader.py); a component HELD on the host
-    # loads there unpinned and is copied, one weight at a time, into one block registered once filled
+def test_a_compiled_whole_load_is_priced_per_read_and_a_host_held_component_unpinned():
+    # Every compiled load reads one shard per worker by positioned reads of at most the load's bound (the read size,
+    # never above the largest tensor), through a ring of `pinned_in_flight` pinned slots onto a card, and empties the
+    # pinned host cache when the component ends (core/io/weight_loader.py, core/io/direct_safetensors.py); a component
+    # HELD on the host loads there unpinned and is copied, one weight at a time, into one block registered once filled
     # (pytorch/strategies/pinned_block.py). What this does if the price were wrong: the whole component read and pinned
     # (2 x its bytes: Qwen3-Coder-30B priced 115 GB of loading for 57.6 GB of weights, measured 62.5 GB peak) - red.
     keys = {"lm": {f"w{i}": (i + 1) * MB for i in range(20)}}
@@ -71,15 +72,14 @@ def test_a_compiled_whole_load_is_priced_per_tensor_and_a_host_held_component_un
     on_card = _plan(lm=("cuda:0", "float16", {}, 0, 0, 0))
     f = H.host_footprint(on_card, keys, shards, "compiled", None, DT, _block, {"lm": {"float16"}},
                          load_workers=2, pinned_in_flight=1)
-    # 2 workers x (1 + 1 upload) = 4 tensors in flight (20, 19, 18, 17 MB), each as read and as pinned, beside the
-    # file pages of the 2 shards the workers hold open
-    assert f["transient_bytes"] == 2 * 21 * MB + 2 * (20 + 19 + 18 + 17) * MB < 2 * lm
+    # the bound: the largest tensor, 20 MB (under the 64 MiB read size), pinned at its class, 32 MiB; 2 workers, each a
+    # read of the bound and 1 slot, twice (10 shards for 2 workers: a ring of a smaller class may stay cached)
+    assert f["transient_bytes"] == 2 * (20 + 1 * 2 * 32) * MB < 2 * lm
     held = _plan(lm=("cuda:0", "float16", {f"s{i}": "cpu" for i in range(10)}, lm, 0, 0))
     g = H.host_footprint(held, keys, shards, "compiled", None, DT, _block, {"lm": {"float16"}},
                          load_workers=2, pinned_in_flight=1)
-    # unpinned per tensor: one tensor per worker, as read (no conversion: stored at the plan's width); file pages
-    # are reclaimable and not priced where the loader does not pin (the streamed rule's)
-    assert g["transient_bytes"] == (20 + 19) * MB and g["steady"]["lm"] == lm
+    # unpinned: one run per worker, at most the bound (no conversion: stored at the plan's width)
+    assert g["transient_bytes"] == 2 * 20 * MB and g["steady"]["lm"] == lm
 
 
 def test_the_base_is_the_profiles_measurement_or_is_said_to_be_missing():

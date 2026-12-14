@@ -33,7 +33,10 @@ DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "ho
            "hardware_facts.py": {"_platform", "_props_facts", "_torch_facts", "_torch_version", "measurements_owed",
                                  "merged", "_policy_value", "_set", "_value",
                                  "_probe_ops", "_beyond", "_ceil2", "op_workspace_measured",
-                                 "conv3d_workspace_measured", "private_reserve_measured", "compiled_memory_here"}}
+                                 "conv3d_workspace_measured", "private_reserve_measured", "compiled_memory_here"},
+           # the compiled loader stages a card's reads through blocks of PyTorch's caching host allocator, priced at
+           # their power-of-two class; the Triton loader holds none
+           "host_footprint.py": {"pinned_class"}}
 #: what the PyTorch twin drops: Triton-only helpers that the PyTorch Prism never runs (R34 PR1)
 TRITON_ONLY = {
     "arena_probe.py": {

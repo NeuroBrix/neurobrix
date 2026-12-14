@@ -236,8 +236,8 @@ def test_the_topology_names_the_expert_weights_a_store_reads_from_its_files():
 
 
 def test_the_compiled_load_of_a_unified_store_passes_only_its_dense_part_through_the_host():
-    """host_footprint.py: the compiled load onto mps passes a component through the host per tensor (one
-    tensor per worker). A unified expert store's routed experts are mapped from
+    """host_footprint.py: the compiled load onto mps passes a component through the host one run per worker (one
+    shard each). A unified expert store's routed experts are mapped from
     the container's files, never loaded - Qwen3-30B-A3B on the M4 priced 115 288 MB of loading for a
     15 073 MB plan. Was priced read + pinned, whole (400 / 200 MB) until 2026-10-12: the CUDA rule."""
     from neurobrix.pytorch.prism.host_footprint import host_footprint
@@ -245,10 +245,11 @@ def test_the_compiled_load_of_a_unified_store_passes_only_its_dense_part_through
     plan = SimpleNamespace(components={"model": alloc}, component_memory={"model": _model_mem()},
                            loading_mode="lazy")
     keys = {"model": {"dense.w": 100 * MB, "e0": 50 * MB, "e1": 50 * MB}}
-    args = (plan, keys, {"model": {"s0": 200 * MB}}, "compiled", None, {"bfloat16": 2},
+    args = (plan, keys, {"model": {"s0": 100 * MB, "s1": 50 * MB, "s2": 50 * MB}}, "compiled", None, {"bfloat16": 2},
             lambda k: False, {"model": {"bfloat16"}})
     one = {"load_workers": 3, "pinned_in_flight": 4}
-    assert host_footprint(*args, **one)["transient_bytes"] == 200 * MB              # every weight in flight
+    # 3 workers, a shard each: the 100 MB tensor, and a run of at most the 64 MiB bound for each 50 MB expert
+    assert host_footprint(*args, **one)["transient_bytes"] == (100 + 64 + 64) * MB
     assert host_footprint(*args, **one, file_backed={"model": {"e0", "e1"}})["transient_bytes"] == 100 * MB
     with pytest.raises(ValueError, match="absent from the weights index"):
         host_footprint(*args, **one, file_backed={"model": {"e0", "e9"}})
