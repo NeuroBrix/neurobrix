@@ -153,12 +153,38 @@ class DeviceGraphBackend:
         graph.replay()
 
 
-def device_graph_backend(device) -> Tuple[Optional[DeviceGraphBackend], str]:
-    """The command-graph backend of `device`, or None and why not - read from what torch exposes for the device's type,
-    never from a device or vendor name."""
-    device = torch.device(device)
-    module = getattr(torch, device.type, None)
+def _graph_module(device_type: str):
+    """torch's module for `device_type` when it exposes the command-graph calls, else None - read from what torch
+    exposes for the type, never from a device or vendor name."""
+    module = getattr(torch, device_type, None)
     if module is None or not all(hasattr(module, n) for n in ("CUDAGraph", "graph_pool_handle", "Stream")):
+        return None
+    return module
+
+
+def _switched_off() -> str:
+    """The diagnostic switch's refusal when it is on, else ''."""
+    return f"{DISABLE_SWITCH}=1" if os.environ.get(DISABLE_SWITCH) == "1" else ""
+
+
+def command_graph_refusal(device_type: str) -> str:
+    """Why no decode step on a device of `device_type` is ever captured ('' when one may be): the diagnostic switch,
+    or a torch with no command-graph backend for the type. The engine's gate (`DecodeCommandGraph`) and the planner's
+    price of the captured steps (pytorch/prism/command_graph_reserve.py) read this one answer; whether a device of the
+    type is present is the engine's question alone (`device_graph_backend`)."""
+    off = _switched_off()
+    if off:
+        return off
+    if _graph_module(device_type) is None:
+        return f"this torch has no command-graph backend for {device_type} devices"
+    return ""
+
+
+def device_graph_backend(device) -> Tuple[Optional[DeviceGraphBackend], str]:
+    """The command-graph backend of `device`, or None and why not (`_graph_module`)."""
+    device = torch.device(device)
+    module = _graph_module(device.type)
+    if module is None:
         return None, f"this torch has no command-graph backend for {device.type} devices"
     if not module.is_available():
         return None, f"no {device.type} device is available"
@@ -225,9 +251,8 @@ class DecodeCommandGraph:
 
     def __init__(self, seq, backend_of: Callable = device_graph_backend):
         self._seq = seq
-        if os.environ.get(DISABLE_SWITCH) == "1":
-            self._backend, self._off = None, f"{DISABLE_SWITCH}=1"
-        else:
+        self._backend, self._off = None, _switched_off()
+        if not self._off:
             self._backend, self._off = backend_of(seq.device)
         self._said: set = set()
         self._learnt_eager: set = set()      # op indices a capture refused

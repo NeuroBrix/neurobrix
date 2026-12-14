@@ -24,6 +24,7 @@ from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
 from neurobrix.core.memory.observed_demand import arena_activation_mb, declared_activation, priced_at_observed, tiled_peak_at_observed
 from neurobrix.pytorch.prism.host_footprint import engine_of, streamed_loads
+from neurobrix.pytorch.prism.command_graph_reserve import decode_reserve_bytes, held_mb
 from neurobrix.pytorch.mapped_pages import can_drop_pages
 from neurobrix.pytorch.prism.zero3_window import held_blocks, zero3_admission_mb, zero3_window_mb
 from neurobrix.pytorch.prism.expert_topology import (
@@ -301,10 +302,13 @@ class ComponentMemory:
     # Set where `activation_bytes` was raised to a demand observed at a device out-of-memory (`observed_demand`): the
     # estimate it replaced. The observed figure is already in the allocator's units; the arena factor applies to this.
     activation_estimate_bytes: Optional[int] = None
+    # What the captured decode steps' command graphs hold where the component is the stateful decoder and its device
+    # captures them (`command_graph_reserve.py`): resident as long as the component is loaded, beside its weights; 0 elsewhere.
+    command_graph_bytes: int = 0
 
     @property
     def total_bytes(self) -> int:
-        return self.weight_bytes + self.activation_bytes + self.overhead_bytes
+        return self.weight_bytes + self.activation_bytes + self.overhead_bytes + self.command_graph_bytes
 
     @property
     def total_mb(self) -> float:
@@ -654,6 +658,7 @@ class ExecutionPlan:
                     "dense_arena_bytes": mem.dense_arena_bytes,
                     "held_peak_bytes": mem.held_peak_bytes,
                     "pool_ratio": mem.pool_ratio,
+                    "command_graph_bytes": mem.command_graph_bytes,
                 }
                 for name, mem in self.component_memory.items()
             },
@@ -710,6 +715,7 @@ class ExecutionPlan:
                 dense_arena_bytes=mem.get("dense_arena_bytes"),
                 held_peak_bytes=mem.get("held_peak_bytes"),
                 pool_ratio=mem.get("pool_ratio"),
+                command_graph_bytes=int(mem.get("command_graph_bytes") or 0),
             )
             for name, mem in data.get("memory_breakdown", {}).items()
         }
@@ -2076,9 +2082,9 @@ class PrismSolver:
                             dev: "DeviceState") -> float:
         """What `comp_name` costs held whole on `dev`: its weights at the device's cost for the
         component's dtype, plus its activations as the arena holds them (`_live_activation_mb`).
-        The figure `_usable_mb` is compared to."""
+        The figure `_usable_mb` is compared to. With them, what its captured decode steps hold there (`held_mb`)."""
         return (mem.weight_mb * dev.get_cost_multiplier(self._get_component_dtype(container, comp_name))
-                + self._live_activation_mb(mem, dev))
+                + self._live_activation_mb(mem, dev) + held_mb(mem, dev.device_string, getattr(self, "_mode", "compiled")))
 
     def _effective_capacity_mb(self, dev: "DeviceState") -> float:
         """What a whole plan may be budgeted against on `dev`: `dev.budget_mb`, the memory law's
@@ -2904,9 +2910,9 @@ class PrismSolver:
                     # the decoder's KV estimate comes out of ITS figures before any MAX (`_kv_stripped`)
                     _mem = self._kv_stripped(component_memory, kv_already_counted)   # a local copy: the loop's figures stay whole
                     persistent, transient = self._classify_lifecycle(container)
-                    # Persistent: all weights resident + peak activation
+                    # Persistent: all weights resident, each with its captured decode steps, + peak activation
                     persistent_weights = sum(
-                        m.weight_bytes for name, m in _mem.items()
+                        m.weight_bytes + m.command_graph_bytes for name, m in _mem.items()
                         if name in persistent
                     )
                     persistent_max_act = max(
@@ -2925,8 +2931,8 @@ class PrismSolver:
                     _mem = self._kv_stripped(component_memory, kv_already_counted)   # a local copy: the loop's figures stay whole
                     serve_mode = getattr(self, '_serve_mode', False)
                     if serve_mode:
-                        # Hot: all weights resident + peak activations
-                        total_weights = sum(m.weight_bytes for m in _mem.values())
+                        # Hot: all weights resident, each with its captured decode steps, + peak activations
+                        total_weights = sum(m.weight_bytes + m.command_graph_bytes for m in _mem.values())
                         max_act = max((m.activation_bytes for m in _mem.values()), default=0)
                         total_allocated = total_weights + max_act
                     else:
@@ -4203,14 +4209,9 @@ class PrismSolver:
                                    for s in shard_sizes.get(comp.name, {}).values())
             arena_bytes = dense_arena_bytes = None
 
-            # Activation memory
-            activation_bytes = 0
-            peak_op_uid = ""
-            peak_step = 0
-            activation_profiled = False
-            _kept = None                      # the ActivationProfile the activation figure is kept from
-            attn_per_block = 0
-            attn_dominates = False
+            # Activation memory; `_kept`: the ActivationProfile the activation figure is kept from
+            activation_bytes, peak_op_uid, peak_step, activation_profiled, _kept = 0, "", 0, False, None
+            attn_per_block, attn_dominates, graph_bytes = 0, False, 0
 
             if comp.graph is not None and comp.name not in unloaded:
                 try:
@@ -4265,6 +4266,10 @@ class PrismSolver:
                         attention_scratch=self._attention_scratch(profile, comp_dtype_str), conv3d_workspace=self._conv3d_workspace(profile, comp_dtype_str), op_workspace=self._op_workspace(profile), pool=_pool_rules, cached_keys=self._cached_keys(container, comp.name, input_config),
                     )
                     self.__dict__.setdefault("_output_elements", {})[comp.name] = int(ap.output_elements)
+                    # what the captured decode steps hold (command_graph_reserve.py): the walk at one decode token
+                    graph_bytes = decode_reserve_bytes(
+                        profiler, input_config, needs_kv_cache and comp.name == lm_component_name, profile,
+                        getattr(self, "_mode", "compiled"), dtype_bytes=dtype_bytes, widths=widths, in_place_weight_reads=_in_place)
                     # The request's symbols, compute width AND each activation's runtime width, for
                     # every other place that sizes this component's activations (the layer
                     # partitioner): one resolver, one request, one width rule.
@@ -4481,6 +4486,7 @@ class PrismSolver:
                 held_peak_bytes=held_peak_bytes,
                 pool_ratio=pool_ratio,
                 kv_bytes=int(kv_estimate),
+                command_graph_bytes=int(graph_bytes),
             )
 
         return result
@@ -5606,28 +5612,25 @@ class PrismSolver:
         """Lifecycle-aware single GPU: persistent components loaded together, transient on-demand.
 
         Peak = sum(all persistent weights + max persistent activation) + max(one transient at a time).
-        Works for ALL families - _classify_lifecycle handles per-family classification.
+        Works for ALL families - _classify_lifecycle handles per-family classification. A component's captured decode
+        steps (`held_mb`) are held with its weights: their pools live as long as its executor.
         """
         if not devices:
             return None
 
-        largest = devices[0]
+        largest, mode = devices[0], getattr(self, "_mode", "compiled")
         persistent, transient = self._classify_lifecycle(container)
         # Kept for the plan: the budget below is only honest if the executor
         # is told which components it may release.
         self._lifecycle_transient = sorted(transient)
 
         persistent_mb = (
-            sum(comp_mem[n].weight_mb for n in persistent if n in comp_mem)
+            sum(comp_mem[n].weight_mb + held_mb(comp_mem[n], largest.device_string, mode) for n in persistent if n in comp_mem)
             + max((comp_mem[n].activation_mb for n in persistent if n in comp_mem), default=0.0)
         )
-        transient_peaks = [
-            comp_mem[n].weight_mb + comp_mem[n].activation_mb
-            for n in transient if n in comp_mem
-        ]
-        max_transient = max(transient_peaks) if transient_peaks else 0
-
-        peak = persistent_mb + max_transient
+        transient_peaks = [comp_mem[n].weight_mb + held_mb(comp_mem[n], largest.device_string, mode) + comp_mem[n].activation_mb
+                           for n in transient if n in comp_mem]
+        peak = persistent_mb + max(transient_peaks, default=0.0)
 
         # HISTORY - the reserve this records is no longer applied here: since the 2026-09-21
         # memory law this gate holds the peak against the rung (`_effective_capacity_mb`), with no
