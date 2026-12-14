@@ -549,7 +549,8 @@ class _Rules:
         """A constant embedded in graph.json (`GraphExecutor._load_constants_from_graph`), bound by
         the engine's constant rule rather than its weight loader; a computable one is computed."""
         meta = self.tensors.get(tid) or {}
-        return bool(meta.get("constant") and meta.get("constant_data") and not meta.get("is_computable"))
+        from neurobrix.core.runtime.stored_constants import carries_constant
+        return bool(meta.get("constant") and carries_constant(meta) and not meta.get("is_computable"))
 
     def fused_input(self, uid: str) -> Optional[str]:
         """The upsample of a fused conv: the plan's pair when a plan is known, else the

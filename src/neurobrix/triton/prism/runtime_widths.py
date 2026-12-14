@@ -609,7 +609,8 @@ class _Rules:
         """A constant embedded in graph.json (`GraphExecutor._load_constants_from_graph`), bound by
         the engine's constant rule rather than its weight loader; a computable one is computed."""
         meta = self.tensors.get(tid) or {}
-        return bool(meta.get("constant") and meta.get("constant_data") and not meta.get("is_computable"))
+        from neurobrix.core.runtime.stored_constants import carries_constant
+        return bool(meta.get("constant") and carries_constant(meta) and not meta.get("is_computable"))
 
     def mm_store(self, a: str, b: str, m: Optional[int], force: bool = False) -> str:
         """The Triton mm/addmm store dtype - `mm` operand alignment (wrappers.py:2178-2224)
@@ -690,7 +691,7 @@ class _TritonRules(_Rules):
             return "float32"
         if self.embedded_constant(tid):
             # An embedded constant is bound by the loader's own rule (`constant_load_dtype`,
-            # GraphExecutor._load_constant_triton): its built dtype, a bf16 one decoded to the
+            # graph_executor_triton._load_constant_triton): its built dtype, a bf16 one decoded to the
             # half compute dtype - swin2SR's fp32 coordinates table stayed fp32, canary's bf16
             # positional table became fp16 (the census walk).
             from nbxtensor.dtype import constant_load_dtype

@@ -1,0 +1,153 @@
+"""Where a component's graph constants are stored, and the one read of them.
+
+A graph constant (a rotary table, a window, a frequency grid) reaches the loader in one of three forms:
+
+- `constant_key` (a constant over 64 bytes): an entry of ONE safetensors file beside the graph,
+  `components/<component>/constants.safetensors`; identical constants share one key (the container writes each content
+  once). The keys a load needs are read in ONE positioned read (`StoredConstants`), made only when a constant is
+  actually decoded: a streamed piece decodes at its first load and places from its kept host form after
+  (`host_held.decoded_constant`), reading nothing again. The read is the branch's own, handed in by its loader: the
+  library's `nbxtensor.io.read_stored_constants` on the Triton branch, `pytorch/core/io/constants_file` on the PyTorch
+  one.
+  A complex constant (safetensors has no complex dtype) is stored as its real view, float32/float64 `[..., 2]`,
+  its record marked `constant_encoding: "view_as_real"` and keeping its complex dtype and shape: those bytes ARE the
+  complex tensor's (real and imaginary parts interleaved), so it is read back at the record's dtype and shape
+  (`as_recorded`, what `view_as_complex` gives), no copy.
+- `constant_inline` (64 bytes or less): its raw little-endian bytes, base64, in the graph record itself, read at the
+  record's dtype and shape (`inline_constant`): no file opened, nothing unpickled.
+- `constant_data` (a container written before both): the base64 archive `torch.save` writes, decoded as before.
+
+Every consumer asks one predicate (`carries_constant`); the keyed and the inline forms give the same bytes, dtype and
+shape (`StoredConstant`) each branch decodes. No library of either branch is imported here (the separation rule).
+"""
+from __future__ import annotations
+
+import base64
+import json
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterable, NamedTuple, Optional, Tuple
+
+CONSTANTS_FILE = "constants.safetensors"
+
+__all__ = ["CONSTANTS_FILE", "StoredConstant", "StoredConstants", "as_recorded", "carries_constant", "constants_file",
+           "inline_constant", "place_constants"]
+
+#: the real dtype a complex constant's real view is stored in (`constant_encoding: "view_as_real"`)
+_REAL_VIEW = {"complex64": "float32", "complex128": "float64"}
+
+
+class StoredConstant(NamedTuple):
+    """One constant's stored form: its `raw` bytes (row-major, little-endian), the `dtype` they are (`float32`,
+    `bfloat16`, ...) and its `shape`."""
+    raw: memoryview
+    dtype: str
+    shape: Tuple[int, ...]
+
+
+def carries_constant(record: Optional[Dict[str, Any]]) -> bool:
+    """Whether a tensor record carries its constant's bytes: a key into the component's constants file, its raw
+    bytes inline, or an embedded archive (an older container's)."""
+    return bool(record and (record.get("constant_key") or record.get("constant_inline") or record.get("constant_data")))
+
+
+def inline_constant(record: Dict[str, Any], itemsize: Callable[[str], int]) -> StoredConstant:
+    """A `constant_inline` record's bytes (base64 of the raw little-endian elements) at its own dtype and shape, the
+    width of an element given by the branch's dtype table (`itemsize`); a byte count that is not the shape's, or a
+    shape that is not concrete, is refused by name."""
+    dtype = str(record.get("dtype", "")).replace("torch.", "")
+    shape = tuple(record.get("shape") or ())
+    if not all(isinstance(d, int) and d >= 0 for d in shape):
+        raise ValueError(f"ZERO FALLBACK: inline constant {record.get('weight_name')!r} has no concrete shape {shape}")
+    raw = base64.b64decode(record["constant_inline"])
+    n = 1
+    for d in shape:
+        n *= d
+    if len(raw) != n * itemsize(dtype):
+        raise ValueError(f"ZERO FALLBACK: inline constant {record.get('weight_name')!r} holds {len(raw)} bytes, its "
+                         f"{dtype} shape {shape} takes {n * itemsize(dtype)}")
+    return StoredConstant(memoryview(bytearray(raw)), dtype, shape)
+
+
+def as_recorded(stored: StoredConstant, record: Dict[str, Any]) -> StoredConstant:
+    """A keyed constant as its record declares it: unchanged with no `constant_encoding`; with `view_as_real`, the
+    stored real view (`float32`/`float64`, the record's shape plus a trailing 2) read as the record's complex dtype and
+    shape, the same bytes. Any other encoding, or a stored dtype or shape that is not the record's real view, is
+    refused by name."""
+    encoding = record.get("constant_encoding")
+    if encoding is None:
+        return stored
+    dtype = str(record.get("dtype", "")).replace("torch.", "")
+    shape = tuple(record.get("shape") or ())
+    if encoding != "view_as_real":
+        raise ValueError(f"ZERO FALLBACK: constant {record.get('weight_name')!r} has constant_encoding {encoding!r}; "
+                         f"the engine reads 'view_as_real'")
+    if _REAL_VIEW.get(dtype) != stored.dtype or tuple(stored.shape) != shape + (2,):
+        raise ValueError(f"ZERO FALLBACK: constant {record.get('weight_name')!r} is declared {dtype} {list(shape)} "
+                         f"view_as_real but stored {stored.dtype} {list(stored.shape)} (its real view is "
+                         f"{_REAL_VIEW.get(dtype)} {list(shape) + [2]})")
+    return StoredConstant(stored.raw, dtype, shape)
+
+
+def constants_file(executor: Any) -> Path:
+    """The constants file of `executor`'s component: under its extracted container (`_cache_path`, as the factory and
+    the streaming strategies set it before the graph loads), else beside the graph file it was loaded from."""
+    component = getattr(executor, "_component_name", None)
+    cache_path = getattr(executor, "_cache_path", None)
+    if cache_path and component and component != "unknown":
+        return Path(cache_path) / "components" / component / CONSTANTS_FILE
+    graph_dir = getattr(executor, "_graph_dir", None)
+    if graph_dir:
+        return Path(graph_dir) / CONSTANTS_FILE
+    raise RuntimeError(f"ZERO FALLBACK: graph of component {component!r} names constants by constant_key, but the "
+                       f"executor knows neither its container (_cache_path) nor its graph's folder")
+
+
+class StoredConstants:
+    """The keyed constants one load decodes: `get(key, read)` reads every key of `records` in one positioned read of
+    the branch's reader (`read(path, keys)`) the first time any is asked, and answers from that read after. A missing
+    file is refused by name with the remedy (the container re-imported); a key the file lacks, by the reader."""
+
+    def __init__(self, executor: Any, records: Iterable[Dict[str, Any]]):
+        self._executor = executor
+        self._keys = sorted({r["constant_key"] for r in records if r.get("constant_key")})
+        self._read: Optional[Dict[str, Any]] = None
+
+    def __bool__(self) -> bool:
+        return bool(self._keys)
+
+    def get(self, key: str, reader: Callable[[Path, Iterable[str]], Dict[str, Any]]):
+        read = self._read
+        if read is None:
+            path = constants_file(self._executor)
+            if not path.is_file():
+                raise FileNotFoundError(
+                    f"ZERO FALLBACK: the graph of component {getattr(self._executor, '_component_name', None)!r} names "
+                    f"{len(self._keys)} constant(s) by constant_key, but {path} is absent. Re-import the container: "
+                    f"neurobrix remove <model> && neurobrix import <org>/<model>")
+            read = self._read = reader(path, self._keys)
+        return read[key]
+
+
+def place_constants(executor: Any, weights: Dict[str, Any], records: Dict[str, Dict[str, Any]], side: Any) -> None:
+    """Place every constant of `records` ({weight name: tensor record}, `host_held.decoded_constants_of`) into
+    `executor`'s `weights` through its branch module `side` (its loaders `load_stored_constant`, handed a fetch it
+    calls with its own reader and dtype table, and `load_embedded_constant`): a keyed constant from the component's
+    constants file, read once for every key of the load and placed once per key and declared form, its tensor shared
+    by every name carrying both (the container gives identical STORED bytes one key, so a complex constant kept as its
+    real view and a real `[..., 2]` one of the same bytes share a key but not a tensor; a constant is never written);
+    an inline one from its record; an embedded one as before."""
+    stored = StoredConstants(executor, records.values())
+    placed: Dict[Tuple[str, Any, Any, Any], str] = {}
+    for name, record in records.items():
+        key = record.get("constant_key")
+        same = (key, record.get("constant_encoding"), record.get("dtype"), json.dumps(record.get("shape")))
+        if key is None and record.get("constant_inline"):
+            side.load_stored_constant(executor, lambda read, width, r=record: inline_constant(r, width), name)
+        elif key is None:
+            side.load_embedded_constant(executor, record["constant_data"], name, record)
+        elif same in placed:
+            weights[name] = weights[placed[same]]
+        else:   # read only if decoded
+            side.load_stored_constant(executor, lambda read, width, k=key, r=record: as_recorded(stored.get(k, read), r),
+                                      name)
+            placed[same] = name

@@ -151,7 +151,7 @@ def test_the_torch_fused_upsample_conv_equals_upsample_then_conv(sh, kh):
 
 
 def test_an_embedded_constant_is_bound_by_the_loaders_rule():
-    """`constant_load_dtype` is the Triton loader's rule (GraphExecutor._load_constant_triton) and
+    """`constant_load_dtype` is the Triton loader's rule (graph_executor_triton._load_constant_triton) and
     the width pass's: a bf16 constant decodes to the half compute dtype (canary's positional table,
     fp16 in the walk), an fp32 one stays fp32 (swin2SR's coordinates table). Injection: every
     constant cast to the compute dtype -> the fp32 case, RED."""

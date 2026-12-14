@@ -14,7 +14,7 @@ import numpy as np
 
 from nbxtensor import DType, Tensor, device as _nbx_device, inspection, memory as _nbx_memory, zeros
 from nbxtensor.dtype import bf16_bits_to_f32, has_native_bf16, itemsize as _dtype_itemsize_mod, parse_dtype
-from nbxtensor.io import archived_storage, constant_array
+from nbxtensor.io import archived_storage, constant_array, read_stored_constants
 from nbxtensor.memory import StackedSlabPromotion, join_weights, needs_move, parse_device_idx, transfer_tensor
 from nbxtensor.nn import functional as _nbx_F
 from nbxtensor.quant import STORAGE_LEAVES, assemble_quantized
@@ -358,8 +358,26 @@ def _load_constant_triton(self, b64_data: str, weight_name: str,
                            tdata: dict):
     """Load a base64 constant (the archive `torch.save` writes) through the library's torch-free reader: decoded on
     the host (`host_held.decoded_constant`), placed here."""
-    decoded = decoded_constant(self, weight_name, lambda: self._decode_constant_triton(b64_data, weight_name, tdata))
-    if decoded is not None:     # (array, the dtype its bits are)
+    _place_constant_triton(
+        self, weight_name, decoded_constant(self, weight_name,
+                                            lambda: self._decode_constant_triton(b64_data, weight_name, tdata)))
+
+
+def _load_stored_constant_triton(self, fetch, weight_name: str) -> None:
+    """Load a constant stored keyed or inline (`core.runtime.stored_constants`): `fetch(read, itemsize)` gives its
+    stored bytes, dtype and shape through the library's reader (the constants file's one positioned read) and dtype
+    table, decoded on the host only when not already kept (`host_held.decoded_constant`), placed as an embedded one
+    is. The stored shape is the tensor's own: no reconciliation with the declared one."""
+    def _decode():
+        c = fetch(read_stored_constants, _dtype_itemsize_mod.itemsize)
+        return constant_array(c.raw, c.dtype, c.shape, parse_dtype(self.dtype).name, self._triton_stores_fp64())
+    _place_constant_triton(self, weight_name, decoded_constant(self, weight_name, _decode))
+
+
+def _place_constant_triton(self, weight_name: str, decoded) -> None:
+    """Place a decoded constant `(array, the dtype its bits are)` on the executor's device in the dtype the Triton
+    dtype engine binds a constant in; None (an archive with no storage) places nothing."""
+    if decoded is not None:
         from neurobrix.triton.dtype import TritonDtypeEngine
         tensor = Tensor.from_numpy(decoded[0], dtype=decoded[1],
                                    device=parse_device_idx(self.device))
@@ -1426,7 +1444,8 @@ krsc_loader_keys = _krsc_loader_keys
 load_weights_triton = _load_weights_triton
 bind_fp32_constants = _bind_fp32_constants
 triton_stores_fp64 = _triton_stores_fp64
-load_constant_triton = _load_constant_triton
+load_stored_constant = _load_stored_constant_triton
+load_embedded_constant = _load_constant_triton
 decode_constant_triton = _decode_constant_triton
 run_triton = _run_triton
 run_triton_compiled = _run_triton_compiled

@@ -214,8 +214,14 @@ def _identical_constants(tensors: dict) -> dict:
     first, same = {}, {}
     for tid in sorted(tensors):
         t = tensors[tid] or {}
-        if t.get("constant") and isinstance(t.get("constant_data"), str) and t["constant_data"]:
-            same[tid] = first.setdefault((t.get("dtype"), json.dumps(t.get("shape")), t["constant_data"]), tid)
+        if not t.get("constant"):
+            continue
+        if isinstance(t.get("constant_key"), str) and t["constant_key"]:     # one key = one content (the container dedups)
+            same[tid] = first.setdefault((t.get("dtype"), json.dumps(t.get("shape")), "key", t["constant_key"]), tid)
+        elif isinstance(t.get("constant_inline"), str) and t["constant_inline"]:
+            same[tid] = first.setdefault((t.get("dtype"), json.dumps(t.get("shape")), "inline", t["constant_inline"]), tid)
+        elif isinstance(t.get("constant_data"), str) and t["constant_data"]:
+            same[tid] = first.setdefault((t.get("dtype"), json.dumps(t.get("shape")), "data", t["constant_data"]), tid)
     return {tid: twin for tid, twin in same.items() if tid != twin}
 
 

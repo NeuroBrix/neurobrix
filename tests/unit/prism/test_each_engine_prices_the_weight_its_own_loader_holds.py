@@ -133,3 +133,15 @@ def test_the_floating_predicate_is_torch_s():
     dts = {d for d in vars(torch).values() if isinstance(d, torch.dtype)}
     assert dts
     assert [d for d in dts if is_floating_name(_name(d)) != d.is_floating_point] == []
+
+
+@pytest.mark.parametrize("engine", ["compiled", "triton"])
+@pytest.mark.parametrize("form", [{"constant_data": "eA=="}, {"constant_key": "c_w"},
+                                  {"constant_inline": base64.b64encode(bytes(128)).decode()}])
+def test_a_keyed_or_inline_constant_is_priced_by_the_constant_rule_as_an_embedded_one(engine, form):
+    """A constant in any stored form (`core/runtime/stored_constants`) is bound by its engine's CONSTANT rule, never
+    its weight rule: an fp32 constant under an fp16 compute stays fp32 where the same tensor as a weight narrows.
+    Injection: `embedded_constant` reading `constant_data` alone -> the keyed and inline cases, RED."""
+    as_weight = _widths(_dag("float32", graph="float16"), engine, "float16")["param::w"]
+    as_constant = _widths(_dag("float32", graph="float16", constant=True, **form), engine, "float16")["param::w"]
+    assert as_constant == "float32" != as_weight
