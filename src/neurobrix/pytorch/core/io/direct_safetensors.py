@@ -45,8 +45,9 @@ from neurobrix.pytorch import torch_dtypes
 
 __all__ = ["Entry", "ShardLayout", "Run", "coalesce", "read_safetensors"]
 
-#: two requested tensors this close in the file are read in one call; the bytes between them are read too, and on a
-#: host target a kept tensor's view holds its whole run, those bytes included
+#: two tensors of one read group this close in the file are read in one call; the bytes between them (unrequested
+#: tensors, or tensors of the other group: kept as stored vs converted) are read too, and on a host target a kept
+#: tensor's view holds its whole run, those bytes included
 _MERGE_GAP = 1 << 16
 
 
