@@ -127,6 +127,9 @@ def test_a_lexicon_shipped_without_context_rules_reads_as_before(tmp_path, layou
     assert g.convert("cats dogs boxes dog's") == "kˈæts dˈɔɡz bˈɑksᵻz dˈɔɡz"
     assert g.convert("walked waited walking") == "wˈɔkt wˈAtᵻd wˈɔkɪŋ"
     assert g.convert("high shop") == "haɪ ʃɑːp"
+    # -es is dropped only before a hissing sound, else the word is stem + s (here unknown: the guess), and a
+    # possessive is read as its word's plural
+    assert g.convert("doges boxe's") == "dɑːɡɛs bˈɑksᵻz"
 
 
 def test_a_context_file_in_another_alphabet_is_refused_by_name(tmp_path):

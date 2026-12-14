@@ -13,8 +13,8 @@ keyed by language) names, for a lexicon, its context file (`nbx-g2p-context`) an
 written in. The reader applies the context data around the lexicon value, the text read from the right:
 
   1. the word's value: the lexicon (whole word, then its hyphen parts glued), then a regular inflection of a known
-     stem (`stems`: how the stem is found from the written word; `suffixes`: the ordered rules writing -s, -ed, -ing
-     after the stem's last sounds);
+     stem (`stems`: how the stem is found from the written word, a rule's optional `last` naming the sounds the
+     stem's value must end in; `suffixes`: the ordered rules writing -s, -ed, -ing after the stem's last sounds);
   2. `next_sound`: the form a word takes by the first sound of the NEXT word (`sound_classes`: vowel, consonant, or
      boundary = boundary punctuation or the end of the text); a form it does not list is the value of step 1;
   3. `case_stress`: a word written Capitalized or in ALL CAPS whose value holds no stress mark gets the declared mark
@@ -116,17 +116,21 @@ _CLASSES = (("boundary", "boundary"), ("vowels", "vowel"), ("consonants", "conso
 
 #: the context data of a lexicon its container ships none for: no next-sound form, no case stress, no conversion of
 #: the fallback, and the inflections this reader has always written after a stem's last sound (-s / -es / 's, -ed,
-#: -ing), in the context file's own shape
+#: -ing), in the context file's own shape and order: a possessive is read as the plural of its word, and a stem left by
+#: dropping -es is taken only when it ends in a hissing sound (else the word is tried as stem + s)
+_SIBILANTS = "szʃʒʧʤ"
 _WITHOUT_CONTEXT: Dict[str, Any] = {
     "alphabet": None,
     "sound_classes": {"vowels": "", "consonants": "", "boundary": ""},
     "next_sound": {},
-    "stems": {"s": [{"min_len": 3, "ends": "s", "strip": 1}, {"min_len": 4, "ends": "es", "strip": 2},
-                    {"min_len": 4, "ends": "'s", "strip": 2}],
+    "stems": {"s": [{"min_len": 5, "ends": "e's", "strip": 3, "last": _SIBILANTS},
+                    {"min_len": 4, "ends": "'s", "strip": 2},
+                    {"min_len": 4, "ends": "es", "strip": 2, "last": _SIBILANTS},
+                    {"min_len": 3, "ends": "s", "strip": 1}],
               "ed": [{"min_len": 4, "ends": "ed", "strip": 2}, {"min_len": 4, "ends": "ed", "strip": 1}],
               "ing": [{"min_len": 5, "ends": "ing", "strip": 3},
                       {"min_len": 5, "ends": "ing", "strip": 3, "add": "e"}]},
-    "suffixes": {"s": [{"last": "szʃʒʧʤ", "append": "ᵻz"}, {"last": "ptkfθ", "append": "s"}, {"append": "z"}],
+    "suffixes": {"s": [{"last": _SIBILANTS, "append": "ᵻz"}, {"last": "ptkfθ", "append": "s"}, {"append": "z"}],
                  "ed": [{"last": "td", "append": "ᵻd"}, {"last": "pkfθsʃʧ", "append": "t"}, {"append": "d"}],
                  "ing": [{"append": "ɪŋ"}]},
 }
@@ -187,7 +191,7 @@ class Context:
             elif not key.endswith(rule["ends"]) or ("not_ends" in rule and key.endswith(rule["not_ends"])):
                 continue
             stem = key[:len(key) - rule["strip"]] + rule.get("add", "")
-            if stem in lexicon:
+            if stem in lexicon and ("last" not in rule or lexicon[stem][-1:] in rule["last"]):
                 return stem
         return None
 
