@@ -241,11 +241,16 @@ def configure_torch_allocator(plan: Any) -> Optional[str]:
 
 def bound_to_imposed_rung(plan: Any, declared: Optional[float] = None) -> Optional[float]:
     """Under a rung imposed on the plan (`NBX_PRISM_BUDGET_MB`: the census, the rung proofs), bound each accelerator's
-    torch pool as a card of that size bounds it: the rung less what the runtime holds outside torch's pool (its
-    context), as a fraction of the device (`set_per_process_memory_fraction`), the declared fraction kept when tighter.
-    torch then gives its cached blocks back on a refusal and retries, as it does on such a card; unbounded, it kept
-    them on the larger card beneath and the run's peak said more than the rung it was planned for (mochi-1-preview
-    native at the 8 GB rung on a 32 GB card: 8 708 MB reserved, 2026-10-28). Returns the fraction set, or None."""
+    torch pool at the rung itself, as a fraction of the device (`set_per_process_memory_fraction`), the declared
+    fraction kept when tighter. The rung IS the budget the plan was sized against (`prism.memory_budget.budget_mb`
+    returns the door as it stands, the runtime's context already outside it, as on a dedicated card whose budget is its
+    capacity less that context), and the Triton branch's allocator is limited at the same figure
+    (`triton.prism.memory_budget.apply_imposed_rung`). torch then gives its cached blocks back on a refusal and retries,
+    as it does on such a card; unbounded, it kept them on the larger card beneath and the run's peak said more than the
+    rung it was planned for (mochi-1-preview native at the 8 GB rung on a 32 GB card: 8 708 MB reserved, 2026-10-28).
+    Bounded at the rung less the context, the pool was one context smaller than the plan: TinyLlama streamed at the
+    2 048 MB rung on a V100-16GB held 8 of its 11 pieces between tokens in a 1 814 MB window, and the pool, 1 739 MB,
+    refused the ninth piece's load. Returns the fraction set, or None."""
     door = os.environ.get("NBX_PRISM_BUDGET_MB")
     if not door:
         return None
@@ -257,14 +262,13 @@ def bound_to_imposed_rung(plan: Any, declared: Optional[float] = None) -> Option
         d = torch.device(dev)
         backend = getattr(torch, d.type, None)
         if backend is not None and hasattr(backend, "mem_get_info"):
-            free_b, total_b = backend.mem_get_info(d)
-            context = max(0, int(total_b) - int(free_b) - int(backend.memory_reserved(d)))
+            total_b = int(backend.mem_get_info(d)[1])
         elif backend is not None and hasattr(backend, "recommended_max_memory"):
-            total_b, context = int(backend.recommended_max_memory()), 0
+            total_b = int(backend.recommended_max_memory())
         else:
             raise RuntimeError(f"ZERO FALLBACK: an imposed rung bounds torch's pool on {dev} and torch.{d.type} "
                                f"reports no memory to bound it against")
-        fraction = max(0.0, ((int(door) << 20) - context) / float(total_b))
+        fraction = (int(door) << 20) / float(total_b)
         if declared is not None:
             fraction = min(fraction, float(declared))
         fn = getattr(backend, "set_per_process_memory_fraction", None)
@@ -276,6 +280,6 @@ def bound_to_imposed_rung(plan: Any, declared: Optional[float] = None) -> Option
             fn(fraction, device=d)
         else:
             fn(fraction)
-        _log.debug(f"   [Allocator] compiled engine: torch pool bounded at the imposed rung on {dev}: {door} MB less the "
-                   f"runtime's {context >> 20} MB context ({fraction:.4f} of the device)")
+        _log.debug(f"   [Allocator] compiled engine: torch pool bounded at the imposed rung on {dev}: {door} MB, the "
+                   f"budget the plan was sized against ({fraction:.4f} of the device)")
     return fraction
