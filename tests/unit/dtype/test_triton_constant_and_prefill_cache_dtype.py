@@ -58,12 +58,12 @@ def test_load_constant_triton_uses_compiled_constant_dtype(monkeypatch):
 
     # graph torch_dtype=float32, compute=float16 -> float32 constant converts to float16
     ex._dag = {"torch_dtype": "float32"}
-    ex._load_constant_triton("dummy", "c0", {})
+    ex._triton_side().load_embedded_constant(ex, "dummy", "c0", {})
     assert ex._weights["c0"].nbx_dtype == DType.float16
 
     # graph torch_dtype=float16, compute=float16 -> float32 constant preserved
     ex._dag = {"torch_dtype": "float16"}
-    ex._load_constant_triton("dummy", "c1", {})
+    ex._triton_side().load_embedded_constant(ex, "dummy", "c1", {})
     assert ex._weights["c1"].nbx_dtype == DType.float32
 
 

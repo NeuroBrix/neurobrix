@@ -1088,12 +1088,12 @@
    ]
   },
   "modules": {
-   "src/neurobrix/core/runtime/graph_executor.py": 1965,
+   "src/neurobrix/core/runtime/graph_executor.py": 1960,
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2479,
    "src/neurobrix/pytorch/prism/autodetect.py": 1765,
-   "src/neurobrix/pytorch/prism/solver.py": 5904,
+   "src/neurobrix/pytorch/prism/solver.py": 5903,
    "src/neurobrix/triton/prism/autodetect.py": 1810,
-   "src/neurobrix/triton/prism/solver.py": 6069,
+   "src/neurobrix/triton/prism/solver.py": 6068,
    "src/neurobrix/triton/sequence.py": 2294
   },
   "mute": [

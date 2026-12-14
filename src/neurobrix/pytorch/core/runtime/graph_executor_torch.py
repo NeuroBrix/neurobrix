@@ -29,6 +29,7 @@ from neurobrix.core import device_utils as _device_utils
 from neurobrix.core.runtime.host_held import decoded_constant
 from neurobrix.core.runtime.op_execution import OpExecution
 from neurobrix.pytorch.core.dtype import config as _dtype_config, engine as _dtype_engine
+from neurobrix.pytorch.core.io import constants_file as _constants_file
 from neurobrix.pytorch.core.runtime import card_handoff as _card_handoff
 from neurobrix.pytorch.core.runtime.graph.tensor_resolver import TensorResolver
 
@@ -135,11 +136,38 @@ def interpolate_pos_embed(self, built_embed, built_grid: tuple, runtime_grid: tu
 def load_constant(self, b64_data: str, weight_name: str):
     """Load a base64 constant via torch: decoded on the host (`host_held.decoded_constant`), placed."""
     def _decode():
-        host = torch.load(io.BytesIO(base64.b64decode(b64_data)), map_location='cpu', weights_only=True)
+        return torch.load(io.BytesIO(base64.b64decode(b64_data)), map_location='cpu', weights_only=True)
+    _place_constant(self, weight_name, _decode)
+
+
+def load_embedded_constant(self, b64_data: str, weight_name: str, tdata: dict):
+    """An embedded (`constant_data`) constant, the record unused on this branch (`load_constant`)."""
+    load_constant(self, b64_data, weight_name)
+
+
+def load_stored_constant(self, fetch, weight_name: str):
+    """Load a constant stored keyed or inline (`core.runtime.stored_constants`): `fetch(read, itemsize)` gives its
+    stored bytes, dtype and shape through this branch's reader (`pytorch/core/io/constants_file`, the constants file's
+    one positioned read) and dtype table, made a host tensor of its own (never a view of the file's buffer) at the
+    stored shape, then placed as an embedded one is."""
+    def _decode():
+        c = fetch(_constants_file.read_stored_constants, _constants_file.constant_itemsize)
+        dtype = getattr(torch, c.dtype)
+        if not len(c.raw):
+            return torch.empty(c.shape, dtype=dtype)
+        return torch.frombuffer(c.raw, dtype=dtype).reshape(c.shape).clone()
+    _place_constant(self, weight_name, _decode)
+
+
+def _place_constant(self, weight_name: str, decode) -> None:
+    """Place the host tensor `decode()` gives (decoded once and kept on a streamed piece, `host_held.decoded_constant`)
+    on the executor's device, in the dtype the DtypeEngine binds a constant in."""
+    def _host():
+        host = decode()
         # narrowed on the host first: a device without fp64 refuses the float64 tensor itself
         return host.to(self._dtype_engine.storage_dtype(host.dtype))
     # a copy even on a host placement: the kept host form is never the weight itself
-    tensor = decoded_constant(self, weight_name, _decode).to(self.device, copy=True)
+    tensor = decoded_constant(self, weight_name, _host).to(self.device, copy=True)
     if tensor.is_floating_point() and tensor.dtype != self._placement_torch_dtype():
         tensor = self._dtype_engine.convert_constant(tensor)
     self._weights[weight_name] = tensor

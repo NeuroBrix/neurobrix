@@ -106,7 +106,7 @@ def piece_constant_bytes(graph: Dict[str, Any], part: Partition, price: Callable
     its ops read, as inputs or from their attributes only). A stretch run in slices keeps one copy, its holder's, which
     holds every pass's (`host_held._keeper`). Priced from the graph's constant table by `price` (the solver's
     `_graph_constant_bytes` at the branch's store): the stored dtype narrowed as the store narrows it, the host form
-    `GraphExecutor._load_constant_native` keeps."""
+    `graph_executor_torch.load_constant` keeps."""
     from neurobrix.core.runtime.host_held import decoded_constants_of
     order_index = {u: i for i, u in enumerate(graph.get("execution_order") or [])}
     return sum(price({"tensors": decoded_constants_of(build_segment_graph(graph, seg, order_index))})

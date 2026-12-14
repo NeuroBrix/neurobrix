@@ -44,10 +44,11 @@ PLANNED_GRAPH_KEYS = frozenset({
 })
 #: a tensor record: shapes, dtypes, its role (input, parameter, constant, computable) and its links
 #: (`prism/runtime_widths.py`, `prism/layer_partition.py`, `prism/solver._graph_constant_bytes`); `constant_data`
-#: leaves as a presence mark only
+#: leaves as a presence mark only, `constant_key` (a name into the constants file) and `constant_inline` (64 bytes
+#: or less) as they are
 PLANNED_TENSOR_KEYS = frozenset({
     "tensor_id", "shape", "dtype", "device", "symbolic_shape", "is_input", "is_parameter", "constant",
-    "constant_data", "is_computable", "weight_name", "input_name", "output_name", "output_index",
+    "constant_data", "constant_key", "constant_inline", "is_computable", "weight_name", "input_name", "output_name", "output_index",
     "producer_op_uid", "consumer_op_uids", "seam_alias_of",
 })
 #: an op record, priced by the profiler and rewritten by the plan-time passes (`prism/profiler.py`,

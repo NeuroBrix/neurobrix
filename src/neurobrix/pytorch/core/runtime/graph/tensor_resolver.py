@@ -168,7 +168,11 @@ class TensorResolver:
             self._ctx.tensor_store[tensor_id] = const_tensor
             return const_tensor
 
-        # 6. Critical Failure: Not found
+        # 6. Critical Failure: Not found. A constant kept in the constants file (`constant_key`) is placed by the
+        # executor's load under its weight_name (`_load_constants_from_graph`); one that reaches here has none.
+        if tensor_data.get("constant") and tensor_data.get("constant_key"):
+            raise RuntimeError(f"ZERO FALLBACK: constant {tensor_id!r} names constant_key "
+                               f"{tensor_data['constant_key']!r} but carries no weight_name to be placed under")
         raise RuntimeError(f"ZERO FALLBACK: Tensor '{tensor_id}' could not be resolved.")
 
     def resolve_normalized(self, tensor_id: str) -> Any:
