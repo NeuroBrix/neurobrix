@@ -276,52 +276,89 @@ def test_a_strided_fp32_operand_the_fp32_wrapper_keeps_at_its_width_is_copied_co
     ]
 
 
-@pytest.mark.parametrize("kind, attrs, src, out, strided", [
-    ("aten::slice", {"dim": 1, "step": 2}, [2, 8], [2, 4], True),       # every other element of each row
-    ("aten::slice", {"dim": 0, "step": 2}, [8, 4], [4, 4], True),
-    ("aten::slice", {"dim": 0}, [8, 4], [4, 4], False),                 # leading rows: one block
-    ("aten::slice", {"dim": 1}, [2, 8], [2, 4], True),                  # a part of each row
-    ("aten::slice", {"dim": 1}, [1, 8], [1, 4], False),                 # one row: dense
-    ("aten::slice", {"dim": -1}, [2, 8], [2, 8], False),                # the whole dimension
-    ("aten::narrow", {"dim": 1}, [2, 8], [2, 3], True),
-    ("aten::split", {"dim": -1}, [4, 1024], [4, 512], True),
-    ("aten::chunk", {"dim": 0}, [4, 1024], [2, 1024], False),
-    ("aten::select", {"dim": 1}, [2, 8, 4], [2, 4], True),
-    ("aten::select", {"dim": 0}, [2, 8, 4], [8, 4], False),
-    ("aten::unbind", {"dim": 0}, [3, 4], [4], False),
-    ("aten::expand", {}, [1, 4], [3, 4], True),                         # stride 0 along the widened dimension
-    ("aten::expand", {}, [3, 4], [3, 4], False),
-    ("aten::broadcast_to", {}, [4], [2, 4], True),
-    ("aten::as_strided", {"stride": [4, 1]}, [16], [4, 4], False),
-    ("aten::as_strided", {"stride": [1, 4]}, [16], [4, 4], True),
-    ("aten::transpose", {}, [1, 8], [8, 1], False),
-    ("aten::view", {}, [2, 8], [16], False),
+def _call(*args, **named):
+    """A view's attributes as the graph writes its call: the input tensor, then its arguments as scalars or lists (a
+    dict, a symbol, as it is)."""
+    def wrap(v):
+        return v if isinstance(v, dict) else {"type": "list" if isinstance(v, list) else "scalar", "value": v}
+    return {"args": [{"type": "tensor", "tensor_id": "in"}, *map(wrap, args)], "kwargs": {}, **named}
+
+
+@pytest.mark.parametrize("kind, attrs, src, out, strided, real", [
+    ("aten::slice", _call(1, 0, 8, 2, dim=1, start=0, end=8), [2, 8], [2, 4], True, lambda x: x[:, 0:8:2]),
+    ("aten::slice", {"dim": 0, "step": 2}, [8, 4], [4, 4], True, lambda x: x[0:8:2]),
+    ("aten::slice", _call(0, 0, 4), [8, 4], [4, 4], False, lambda x: x[:4]),      # leading rows: one block
+    ("aten::slice", {"dim": 1}, [2, 8], [2, 4], True, lambda x: x[:, :4]),          # a part of each row
+    ("aten::slice", {"dim": 1}, [1, 8], [1, 4], False, lambda x: x[:, :4]),         # one row: dense
+    ("aten::slice", {"dim": -1}, [2, 8], [2, 8], False, lambda x: x[..., :8]),      # the whole dimension
+    ("aten::narrow", _call(1, 0, 3), [2, 8], [2, 3], True, lambda x: x.narrow(1, 0, 3)),
+    ("aten::split", _call(512, -1), [4, 1024], [4, 512], True, lambda x: x.split(512, -1)[0]),
+    ("aten::chunk", {"dim": 0}, [4, 1024], [2, 1024], False, lambda x: x.chunk(2, 0)[0]),
+    ("aten::select", {"dim": 1}, [2, 8, 4], [2, 4], True, lambda x: x.select(1, 0)),
+    ("aten::select", _call(0, 0), [2, 8, 4], [8, 4], False, lambda x: x.select(0, 0)),
+    ("aten::unbind", {}, [3, 4], [4], False, lambda x: x.unbind(0)[0]),
+    ("aten::expand", {}, [1, 4], [3, 4], True, lambda x: x.expand(3, 4)),         # stride 0 along the widened dim
+    ("aten::expand", {}, [3, 4], [3, 4], False, lambda x: x.expand(3, 4)),
+    ("aten::broadcast_to", {}, [4], [2, 4], True, lambda x: x.broadcast_to(2, 4)),
+    ("aten::as_strided", {"stride": [4, 1]}, [16], [4, 4], False, lambda x: x.as_strided([4, 4], [4, 1])),
+    ("aten::as_strided", _call([4, 4], [1, 4]), [16], [4, 4], True, lambda x: x.as_strided([4, 4], [1, 4])),
+    ("aten::transpose", _call(0, 0), [2, 8], [2, 8], False, lambda x: x.transpose(0, 0)),     # swaps nothing
+    ("aten::transpose", _call(1, 2, dim0=1, dim1=2), [1, 23, 32, 64], [1, 32, 23, 64], True,
+     lambda x: x.transpose(1, 2)),
+    ("aten::transpose", _call(1, 2), [2, 1, 1, 4], [2, 1, 1, 4], False, lambda x: x.transpose(1, 2)),  # two 1s
+    ("aten::transpose", {"dim0": 0, "dim1": 1}, [1, 8], [8, 1], False, lambda x: x.transpose(0, 1)),
+    ("aten::permute", _call([0, 2, 1]), [2, 1, 4], [2, 4, 1], False, lambda x: x.permute(0, 2, 1)),
+    ("aten::permute", _call([0, 2, 1]), [2, 3, 4], [2, 4, 3], True, lambda x: x.permute(0, 2, 1)),
+    ("aten::t", {"args": []}, [2, 8], [8, 2], True, lambda x: x.t()),
+    ("aten::t", {"args": []}, [1, 8], [8, 1], False, lambda x: x.t()),
+    ("aten::view", {}, [2, 8], [16], False, lambda x: x.view(16)),
 ])
-def test_a_view_is_strided_as_torch_reads_its_layout(kind, attrs, src, out, strided):
+def test_a_view_is_strided_as_torch_reads_its_layout(kind, attrs, src, out, strided, real):
     """The reserve copies an fp32 operand the fp32 wrapper makes contiguous only where it reaches the op strided: each
-    view's layout is the one torch gives (checked against a real tensor here)."""
+    view's layout is the one torch gives (checked against a real tensor here), its arguments read where the graph
+    writes the call (`args`, then the named attributes)."""
     import torch
     assert cgr._view_strided("u", {"op_type": kind, "attributes": attrs}, src, out) is strided
-    x = torch.zeros(src)
-    real = {"aten::slice": lambda: x.narrow(attrs["dim"], 0, out[attrs["dim"]] * attrs.get("step", 1))[
-                (slice(None),) * (attrs["dim"] % len(src)) + (slice(None, None, attrs.get("step", 1)),)],
-            "aten::narrow": lambda: x.narrow(attrs["dim"], 0, out[attrs["dim"]]),
-            "aten::split": lambda: x.split(out[attrs["dim"]], attrs["dim"])[0],
-            "aten::chunk": lambda: x.chunk(src[0] // out[0], attrs["dim"])[0],
-            "aten::select": lambda: x.select(attrs["dim"], 0), "aten::unbind": lambda: x.unbind(attrs["dim"])[0],
-            "aten::expand": lambda: x.expand(out), "aten::broadcast_to": lambda: x.broadcast_to(out),
-            "aten::as_strided": lambda: x.as_strided(out, attrs["stride"]),
-            "aten::transpose": lambda: x.transpose(0, 1),
-            "aten::view": lambda: x.view(out)}[kind]()
-    assert list(real.shape) == out and real.is_contiguous() is not strided
+    view = real(torch.zeros(src))
+    assert list(view.shape) == out and view.is_contiguous() is not strided
 
 
 def test_a_view_whose_layout_its_attributes_do_not_settle_is_refused_by_name():
-    with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: the captured step's view u \(aten::slice\) steps by"):
+    with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: the captured step's view u \(aten::slice\) has the step "
+                                           r"\{'type': 'symbol'"):
         cgr._view_strided("u", {"op_type": "aten::slice", "attributes": {"dim": 0, "step": {"type": "symbol"}}},
                           [8, 4], [4, 4])
-    with pytest.raises(RuntimeError, match=r"\(aten::as_strided\) has the strides None, not numbers"):
+    with pytest.raises(RuntimeError, match=r"\(aten::slice\) has the step \{'type': 'symbol', 'id': 's0'"):
+        cgr._view_strided("u", {"op_type": "aten::slice", "attributes": _call(0, 0, 4, {"type": "symbol", "id": "s0"})},
+                          [8, 4], [4, 4])
+    with pytest.raises(RuntimeError, match=r"\(aten::as_strided\) has the stride None, not a number"):
         cgr._view_strided("u", {"op_type": "aten::as_strided", "attributes": {}}, [16], [4, 4])
+    with pytest.raises(RuntimeError, match=r"\(aten::transpose\) has the dim0 None, not a number"):
+        cgr._view_strided("u", {"op_type": "aten::transpose", "attributes": {"args": []}}, [2, 8], [8, 2])
+
+
+@pytest.mark.parametrize("kind, attrs, wide, copied", [
+    ("aten::slice", _call(1, 0, 2 * F, 2, dim=1, start=0, end=2 * F), [H, 2 * F], True),    # the step in `args` alone
+    ("aten::slice", _call(0, 0, H, dim=0, start=0, end=H), [2 * H, F], False),
+    ("aten::transpose", _call(0, 0), [H, F], False),
+])
+def test_an_fp32_operand_a_view_makes_strided_is_copied_contiguous_and_a_dense_one_is_read_as_it_is(
+        kind, attrs, wide, copied):
+    """x [1, H] @ W' [H, F], W' a view of an fp32 weight under the fp32 wrapper: the step prices the contiguous copy
+    `ExecutedWidths.layout` makes of W' where the view, read from the graph's call, leaves it strided, and none where
+    it is dense."""
+    t = {"input::x": _t([1, H], is_input=True), "param::w": _t(wide, "float32", is_parameter=True),
+         "wv": _t([H, F], "float32"), "y": _t([1, F], "float32"), "o": _t([1, F])}
+    ops = {"aten.view::0": {**_op(kind, ["param::w"], ["wv"]), "attributes": attrs},
+           "aten.mm::0": _op("aten::mm", ["input::x", "wv"], ["y"]), "aten.silu::0": _op("aten::silu", ["y"], ["o"])}
+    graph = {"tensors": t, "ops": ops, "execution_order": list(ops), "input_tensor_ids": ["input::x"],
+             "output_tensor_ids": ["o"]}
+    w = ExecutedWidths({tid: (4 if meta["dtype"] == "float32" else 2) for tid, meta in t.items()})
+    w.casts, w.layout = {"aten.mm::0": [("input::x", 4)]}, {"aten.mm::0": ["wv", "input::x"]}
+    pool, _, _, _ = cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), w,
+                                    cgr.eager_rule(None))
+    layout = [e for e in pool if e[0] == "alloc" and e[1][0] == "layout"]
+    assert layout == ([("alloc", ("layout", "aten.mm::0", "wv"), H * F * 4)] if copied else [])
 
 
 def test_each_segment_copies_what_it_reads_from_outside_the_captured_ops_and_keeps_it():

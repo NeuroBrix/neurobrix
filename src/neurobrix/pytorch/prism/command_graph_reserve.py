@@ -66,10 +66,7 @@ _MIB = 1024 * 1024
 VIEWS = VIEW_OP_TYPES | frozenset(ZERO_ALLOC_OP_TYPES) | frozenset({
     "aten::split", "aten::split_with_sizes", "aten::chunk", "aten::unbind", "aten::detach", "aten::view_as",
     "aten::expand_as"})
-#: the views that reorder their input's dimensions: strided where more than one of them is not 1
-STRIDING_VIEWS = frozenset({"aten::t", "aten::transpose", "aten::permute"})
-#: the views that keep a part of one dimension, and those that drop one: dense only where every dimension before it is 1
-PART_VIEWS = frozenset({"aten::slice", "aten::narrow", "aten::split", "aten::split_with_sizes", "aten::chunk"})
+#: the views that drop the dimension they index, and those that give a dimension they add or widen stride 0
 DROP_VIEWS = frozenset({"aten::select", "aten::unbind"})
 BROADCAST_VIEWS = frozenset({"aten::expand", "aten::expand_as", "aten::broadcast_to"})
 #: the vendor-file keys of the driver's graph memory, its base and its cost per captured node, measured once per card
@@ -121,43 +118,77 @@ def eager_rule(executed_ops=None) -> Callable[[str, Dict[str, Any], set], bool]:
     return eager
 
 
-def _view_strided(uid: str, op: Dict[str, Any], src, out) -> bool:
-    """Whether the view `op` gives a strided `out` (its shape at the request) of a dense `src`, as torch's
-    `is_contiguous` reads it (a dimension of 1 never breaks it); a view whose layout its attributes do not settle (a
-    step or a stride that is not a number) is refused by name."""
-    kind, attrs = op.get("op_type"), op.get("attributes") or {}
-    if math.prod(out) <= 1:
-        return False
-    if kind in STRIDING_VIEWS:
-        return sum(d > 1 for d in src) > 1
-    if kind in BROADCAST_VIEWS:         # a dimension the view widens has stride 0
-        return any(o > 1 and (k >= len(src) or src[-1 - k] == 1) for k, o in enumerate(reversed(out)))
-    dim = attrs.get("dim", 0)
-    if kind in PART_VIEWS | DROP_VIEWS and isinstance(dim, int):
-        d = dim % len(src)
-        step = attrs.get("step", 1) if kind == "aten::slice" else 1
-        if not isinstance(step, int):
-            raise RuntimeError(f"ZERO FALLBACK: the captured step's view {uid} ({kind}) steps by {step!r}, not a "
+#: where each view's layout arguments sit: (name, position in the op's schema, default; None where the schema has none)
+VIEW_ARGS = {"aten::slice": (("dim", 1, 0), ("step", 4, 1)), "aten::narrow": (("dim", 1, None),),
+             "aten::split": (("dim", 2, 0),), "aten::split_with_sizes": (("dim", 2, 0),), "aten::chunk": (("dim", 2, 0),),
+             "aten::select": (("dim", 1, None),), "aten::unbind": (("dim", 1, 0),),
+             "aten::transpose": (("dim0", 1, None), ("dim1", 2, None)), "aten::permute": (("dims", 1, None),),
+             "aten::as_strided": (("stride", 2, None),)}
+
+
+def _number(v):
+    """An argument as the graph writes it (a bare value, `{"type": "scalar", "value": ...}`, `{"type": "list", ...}`)
+    as an int or a list of ints; None where it is not one (a symbol, a tensor)."""
+    if isinstance(v, dict):
+        v = v.get("value") if v.get("type") in ("scalar", "list") else None
+    if isinstance(v, list):
+        items = [_number(x) for x in v]
+        return items if all(isinstance(x, int) for x in items) else None
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def _view_args(uid: str, kind: str, attrs: Dict[str, Any]) -> Dict[str, Any]:
+    """The layout arguments of the view `kind`, read where the graph keeps the op's call: its positional `args`, then
+    its `kwargs`, then the named attribute; an argument absent everywhere takes its schema default. One that is absent
+    with no default, or is not a number, is refused by name: the view's layout is not settled by its attributes."""
+    args, kwargs, said = attrs.get("args") or [], attrs.get("kwargs") or {}, {}
+    for name, pos, default in VIEW_ARGS.get(kind, ()):
+        raw = args[pos] if pos < len(args) else kwargs.get(name, attrs.get(name, default))
+        said[name] = _number(raw)
+        if said[name] is None:
+            raise RuntimeError(f"ZERO FALLBACK: the captured step's view {uid} ({kind}) has the {name} {raw!r}, not a "
                                f"number: its layout, and the copy an fp32 operand of it gets, is not priced")
-        outer = math.prod(src[:d])
-        if kind in DROP_VIEWS:
-            return outer > 1
-        return (outer > 1 and list(out) != list(src)) or (step > 1 and out[d] > 1)
-    if kind == "aten::as_strided":
-        stride = attrs.get("stride")
-        if not (isinstance(stride, list) and all(isinstance(v, int) for v in stride)):
-            raise RuntimeError(f"ZERO FALLBACK: the captured step's view {uid} (aten::as_strided) has the strides "
-                               f"{stride!r}, not numbers: its layout, and the copy an fp32 operand of it gets, is "
-                               f"not priced")
-        dense, acc = [], 1
-        for n in reversed(out):
-            dense.insert(0, acc)
-            acc *= n
-        return any(n > 1 and s != c for n, s, c in zip(out, stride, dense))
-    if kind in PART_VIEWS | DROP_VIEWS:
-        raise RuntimeError(f"ZERO FALLBACK: the captured step's view {uid} ({kind}) names its dimension as {dim!r}, "
-                           f"not a number: its layout, and the copy an fp32 operand of it gets, is not priced")
-    return False                        # view, alias, squeeze, unsqueeze, detach: the input's layout
+    return said
+
+
+def _dense(shape) -> List[int]:
+    strides, acc = [], 1
+    for n in reversed(shape):
+        strides.insert(0, acc)
+        acc *= n
+    return strides
+
+
+def _view_strided(uid: str, op: Dict[str, Any], src, out) -> bool:
+    """Whether the view `op` gives a strided `out` (its shape at the request) of a dense `src`: the view's strides,
+    from `src`'s dense ones and the op's own arguments, read as torch's `is_contiguous` reads them (a dimension of 1
+    never breaks it). A view whose arguments do not settle its layout is refused by name (`_view_args`)."""
+    kind = op.get("op_type")
+    if math.prod(out) <= 1 or not (kind in VIEW_ARGS or kind in BROADCAST_VIEWS or kind == "aten::t"):
+        return False                    # view, alias, squeeze, unsqueeze, detach: the input's layout
+    a, strides = _view_args(uid, kind, op.get("attributes") or {}), _dense(src)
+    if kind == "aten::t":
+        strides = strides[::-1]
+    elif kind == "aten::transpose":
+        i, j = a["dim0"] % len(src), a["dim1"] % len(src)
+        strides[i], strides[j] = strides[j], strides[i]
+    elif kind == "aten::permute":
+        strides = [strides[d % len(src)] for d in a["dims"]]
+    elif kind in BROADCAST_VIEWS:       # a dimension the view adds or widens has stride 0
+        strides = [0 if k >= len(src) or (src[-1 - k] == 1 and o > 1) else strides[-1 - k]
+                   for k, o in enumerate(reversed(out))][::-1]
+    elif kind == "aten::as_strided":
+        strides = a["stride"]
+    elif kind in DROP_VIEWS:
+        del strides[a["dim"] % len(src)]
+    else:                               # a part of one dimension, every `step` element of it for a slice
+        strides[a["dim"] % len(src)] *= a.get("step", 1)
+    expect = 1
+    for n, st in zip(reversed(out), reversed(strides)):
+        if n != 1 and st != expect:
+            return True
+        expect *= n
+    return False
 
 
 def _segments(profiler, eager, symbol_map) -> Tuple[Dict[str, Optional[int]], Dict[str, Optional[str]], set]:
