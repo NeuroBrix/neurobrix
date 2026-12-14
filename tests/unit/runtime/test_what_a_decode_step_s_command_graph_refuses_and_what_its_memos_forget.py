@@ -8,8 +8,8 @@ What these tests would do if the code were wrong:
     the warm-up check;
   * a tensor on another device read, or a slot the graph produced swapped, not noticed: red at the check and the feed;
   * the repetition penalty's sign rule flipped: red against the literal logits;
-  * a page list kept across `clear`, a weight map keyed blind to its tensors, a bind that skips a changed weight dict:
-    red at the stale upload, the stale map, the stale slot.
+  * a page list kept across `clear`, a weight map keyed blind to its tensors, a bind or a reconcile that skips a
+    changed weight dict: red at the stale upload, the stale map, the stale slot, the unbound key.
 No card is needed.
 """
 from __future__ import annotations
@@ -204,6 +204,25 @@ def test_a_settled_bind_rebinds_a_weight_dict_whose_tensors_changed_in_place_or_
     assert seq._arena[slot] is w2
     seq.bind_weights({"param::w": w3})                   # another dict
     assert seq._arena[slot] is w3
+
+
+@pytest.mark.parametrize("change", ["add", "rename"])
+def test_a_settled_reconcile_binds_a_key_added_or_renamed_in_the_same_weight_dict(change):
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    w, v = torch.zeros(2), torch.ones(2)
+    ex = object.__new__(GraphExecutor)
+    ex._dag = {"tensors": {"param::w": {}, "param::v": {}}}
+    ex._weights = {"w": w}
+    ex._reconcile_weight_keys()                          # every key a graph name: settled, the dict kept
+    weights = ex._weights
+    if change == "add":
+        weights["model.v"] = v                           # the same dict, a loader key to bind
+    else:
+        weights["model.w"] = weights.pop("w")            # the same dict, a key renamed
+        weights["model.v"] = v
+    ex._reconcile_weight_keys()
+    assert ex._weights["v"] is v and "model.v" not in ex._weights
+    assert ex._weights["w"] is w
 
 
 # ---------------------------------------------------------------------------

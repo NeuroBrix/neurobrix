@@ -393,7 +393,9 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         '_dispatch_seen',     # bindings of the shape symbols run once, kept to tell a repeated one (`dispatch`)
         '_dispatch_plans',    # {binding: resolvers with its symbols as constants} of the repeated bindings
         '_command_graph',     # the DecodeCommandGraph of the decode steps (command_graph.py), built at the first
-        '_weights_placed',    # the weights dict, its keys and value ids, and the slots the last bind placed, to skip an unchanged rebind
+                              # decode step (`_decode_command_graph`)
+        '_weights_placed',    # the weights dict, its keys and value ids, and the slots the last bind placed:
+                              # an unchanged rebind is skipped
     )
 
     def __init__(
