@@ -346,7 +346,7 @@ def test_an_fp16_activation_the_hadamard_rotation_takes_past_fp16_is_refused_by_
 def test_a_product_past_fp16_is_refused_where_its_bias_would_have_brought_it_back():
     """128 unit int8 weights and fp16 activations of 512: the product 65536 is past fp16's 65504. A bias of -32768
     added first gives 32768 (aten.addmm); the fp16 kernel stores inf before it: refused by name. Without the overflow,
-    the bias is added in the kernel's dtype."""
+    the bias is added before the narrowing."""
     qw = quantize_tensor(torch.ones(16, 128, dtype=F16), "int8")
     plain = bind_fused_gemm(qw, fused_gemm_for("cpu", None, F16, "int8")[0], F16)
     bound = plain.with_pretransposed(True)
@@ -362,6 +362,36 @@ def test_a_product_past_fp16_is_refused_where_its_bias_would_have_brought_it_bac
     wide = bind_fused_gemm(qw, fused_gemm_for("cpu", None, F32, "int8")[0], F32).with_pretransposed(True)
     y = quantized_addmm(bias, torch.full((1, 128), 512.0, dtype=F16), wide)
     assert torch.equal(y, torch.full((1, 16), 32768.0, dtype=F16))
+
+
+def test_a_finite_row_past_fp16_is_refused_beside_a_nan_row():
+    """One NaN row no longer hides the overflow of another: row 0's product 65536 is past fp16 and is refused by name;
+    a batch whose only non-finite products come from its NaN row keeps them (aten.addmm gives NaN there too)."""
+    qw = quantize_tensor(torch.ones(16, 128, dtype=F16), "int8")
+    bound = bind_fused_gemm(qw, fused_gemm_for("cpu", None, F16, "int8")[0], F16).with_pretransposed(True)
+    bias = torch.full((16,), -32768.0, dtype=F16)
+    x = torch.stack([torch.full((128,), 512.0), torch.full((128,), float("nan"))]).to(F16)
+    with pytest.raises(RuntimeError, match="before its bias was added"):
+        quantized_addmm(bias, x, bound)
+    x[0] = 256.0
+    y = quantized_addmm(bias, x, bound)
+    assert torch.equal(y[0], torch.zeros(16, dtype=F16)) and bool(y[1].isnan().all())
+
+
+def test_a_bias_scaled_past_fp16_is_added_before_the_narrowing():
+    """beta 2 takes a bias of 40000 to 80000, past fp16; the product of -256 x 128 is -32768. aten.addmm adds them
+    before it narrows: 47232. Scaled in fp16 first, the bias was inf."""
+    qw = quantize_tensor(torch.ones(16, 128, dtype=F16), "int8")
+    bound = bind_fused_gemm(qw, fused_gemm_for("cpu", None, F16, "int8")[0], F16).with_pretransposed(True)
+    y = quantized_addmm(torch.full((16,), 40000.0, dtype=F16), torch.full((1, 128), -256.0, dtype=F16), bound, beta=2)
+    assert torch.equal(y, torch.full((1, 16), 47232.0, dtype=F16))
+
+
+def test_alpha_zero_gives_the_scaled_bias_and_no_underflow_refusal():
+    qw = quantize_tensor(torch.ones(16, 64, dtype=F16), "int8")
+    bound = bind_fused_gemm(qw, fused_gemm_for("cpu", None, F16, "int8")[0], F16).with_pretransposed(True)
+    y = quantized_addmm(torch.full((16,), 3.0, dtype=F16), torch.full((1, 64), 7.0, dtype=F16), bound, alpha=0, beta=2)
+    assert torch.equal(y, torch.full((1, 16), 6.0, dtype=F16))
 
 
 def test_int4_codes_and_scales_are_the_triton_format():

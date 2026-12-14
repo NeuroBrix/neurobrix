@@ -276,12 +276,13 @@ def _fused_kernel_call(qw: QuantizedWeight) -> Callable[[torch.Tensor, torch.Ten
 
 
 def _fused_linear(x: torch.Tensor, qw: QuantizedWeight, bias: Optional[torch.Tensor] = None,
-                  alpha: float = 1) -> torch.Tensor:
-    """`alpha * (x @ W.T) (+ bias)` through the weight's bound kernel, computed in the dtype that holds both the activations
-    and the bound scales unrounded (`torch.promote_types`); the result returns to `x.dtype`. `alpha` scales the kernel's
-    scales (and zero points), so the product is scaled before the kernel stores it. A kernel that reads no such dtype (an
-    fp32 activation at the CUDA int4 kernel, which reads bf16 alone) is refused by name: rounding the activation would
-    compute the op below the precision its graph or a precision pin asks."""
+                  alpha: float = 1, beta: float = 1) -> torch.Tensor:
+    """`alpha * (x @ W.T) (+ beta * bias)` through the weight's bound kernel, computed in the dtype that holds both the
+    activations and the bound scales unrounded (`torch.promote_types`); the result returns to `x.dtype`. `alpha` scales
+    the kernel's scales (and zero points), so the product is scaled before the kernel stores it; the bias is scaled and
+    added in float32 at least, before the narrowing, as aten::addmm's epilogue does. A kernel that reads no such dtype
+    (an fp32 activation at the CUDA int4 kernel, which reads bf16 alone) is refused by name: rounding the activation
+    would compute the op below the precision its graph or a precision pin asks."""
     x2 = x.reshape(-1, x.shape[-1])
     compute = torch.promote_types(x2.dtype, qw.scale.dtype)
     reads = _KERNEL_DTYPES[(qw.kernel, x.device.type)]
@@ -292,18 +293,21 @@ def _fused_linear(x: torch.Tensor, qw: QuantizedWeight, bias: Optional[torch.Ten
                            f"{str(qw.scale.dtype).split('.')[-1]}, and that kernel would round it")
     x2 = x2.to(compute)
     scales = qw.scale.to(compute)
-    if alpha != 1:
-        scales = _scales_kept(qw, scales, scales * alpha, f"scaled by alpha {alpha!r}")
+    if alpha != 1:      # alpha 0 asks the zero product: its zero scales are no underflow
+        scales = (scales * alpha if alpha == 0
+                  else _scales_kept(qw, scales, scales * alpha, f"scaled by alpha {alpha!r}"))
     if qw.mode == "int4_hadamard":
         x2 = hadamard_rotate(x2, qw.group_size)
     y = _fused_kernel_call(qw)(x2.contiguous(), scales)
     if bias is not None:
-        # the kernel stores its product in `compute`: a product past a narrow dtype's range is an infinity no bias
-        # brings back, where a bias added before the narrowing (aten::addmm) can
-        if _narrow(y.dtype) and bool((~torch.isfinite(y)).any()) and bool(torch.isfinite(x2).all()):
+        # the kernel stores its product in `compute`: a finite row's product past a narrow dtype's range is an infinity
+        # no bias brings back, where a bias added before the narrowing (aten::addmm) can; a row read from a non-finite
+        # activation keeps its non-finite product
+        if _narrow(y.dtype) and bool((torch.isfinite(x2).all(-1) & ~torch.isfinite(y).all(-1)).any()):
             raise RuntimeError(f"ZERO FALLBACK: aten::{qw.kernel} stored a {str(y.dtype).split('.')[-1]} product past "
                                f"the dtype's range before its bias was added")
-        y = y + bias
+        wide = torch.promote_types(y.dtype, torch.float32)
+        y = y.to(wide) + bias.to(wide) * beta
     y = y.to(x.dtype)
     return y.reshape(*x.shape[:-1], y.shape[-1])
 
@@ -354,8 +358,8 @@ def quantized_addmm(
     if not isinstance(b, QuantizedWeight) and not isinstance(a, QuantizedWeight):
         return torch.ops.aten.addmm(bias, a, b, beta=beta, alpha=alpha)
     if _fused_as_transposed(b) and not isinstance(a, QuantizedWeight):
-        # beta 0: the bias is not read; otherwise it is added in the kernel's dtype, before the narrowing
-        return _fused_linear(a, b, None if beta == 0 else (bias if beta == 1 else bias * beta), alpha=alpha)
+        # beta 0: the bias is not read; otherwise it is scaled and added in float32 at least, before the narrowing
+        return _fused_linear(a, b, None if beta == 0 else bias, alpha=alpha, beta=beta)
     dtype = a.dtype if isinstance(a, torch.Tensor) else b.dtype
     return torch.ops.aten.addmm(bias, _materialize_weight(a, dtype), _materialize_weight(b, dtype), beta=beta, alpha=alpha)
 

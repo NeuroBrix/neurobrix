@@ -638,11 +638,13 @@ class _AtenRules(_Rules):
                 return []
 
             def to(target):
-                if target == "float32":                    # `_make_fp32_wrapper`: `.contiguous()` on every operand
-                    kept[:] = [t for t, d in fl if d == "float32"]
                 return [(t, target) for t, d in fl if d != target]
-            if uid in self.contract.fp32_op_uids:                               # :851-854
+
+            def fp32():         # `_make_fp32_wrapper`: every operand to fp32, and `.contiguous()` on each
+                kept[:] = [t for t, d in fl if d == "float32"]
                 return to("float32")
+            if uid in self.contract.fp32_op_uids:                               # :851-854
+                return fp32()
             if name == "rms_norm":
                 x, d = fl[0]
                 weight = fl[1][1] if len(fl) > 1 else d
@@ -654,14 +656,14 @@ class _AtenRules(_Rules):
                 return []                       # the fused kernel reads its operands as they are
             contract = self.contract.safe and c == "float16"
             if name in ATEN_AMP_FP32_OPS:
-                return to(c) if (contract and name in ATEN_FP32_OPS_HALF_IO) else to("float32")
+                return to(c) if (contract and name in ATEN_FP32_OPS_HALF_IO) else fp32()
             if name in ATEN_AMP_FP16_OPS:
                 if is_built_fp32_island(op, self.graph_dtype):                 # compile_op's rule: `_make_fp32_wrapper`
-                    return to("float32")
+                    return fp32()
                 if c == "float16" and name in ATEN_FP16_NEED_FP32:
                     if contract and (name in ATEN_FP16_GEMM_OPS or uid in self.contract.narrow_op_uids):
                         return to(c)
-                    return to("float32")
+                    return fp32()
                 return to(c)
             if name in ATEN_AMP_PROMOTE_OPS:
                 widest = self.widest([(t, d, False) for t, d in fl])

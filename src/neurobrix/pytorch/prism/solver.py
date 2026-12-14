@@ -7697,18 +7697,20 @@ class PrismSolver:
             request = dataclasses.replace(input_config, flow=input_config.flow.split_guidance(loop))
         self._input_config = request
         self._token_split = True
-        memory = self._compute_memory(
-            container, neural_components, request, target_dtype_str,
-            profile=profile, component_dtypes=component_dtypes)
+        # the slices cut a streamed component's ops (`layer_partition`), not a request: every component keeps the demand
+        # observed for it, but a loop component whose request the guidance split changed and, once placed, a sliced one
+        memory = priced_at_observed({n: mb for n, mb in (getattr(self, "_oom_observed", None) or {}).items()
+                                     if request is input_config or n not in loop}, raw := self._compute_memory(
+            container, neural_components, request, target_dtype_str, profile, component_dtypes))
         ranked = sorted(memory.items(), key=lambda x: -x[1].total_bytes)
         sliced_devices = self._prepare_devices(profile)
         sliced = self._evaluate_all_strategies(
             strategies, ranked, memory, sliced_devices, shard_sizes, profile, container)
         # kept only where a stretch IS sliced: a placement the slices did not make is the cascade's
         # without them, and the rungs after this one (the host's, the fp32 pass) are its to try
-        sliced_any = any(getattr(p, "chunks", None)
-                         for p in (self.__dict__.get("_layer_stream_partitions") or {}).values())
-        if sliced_any and any(self._holds_on_accelerator(c) for c in sliced):
+        if (cut := {n for n, p in (self.__dict__.get("_layer_stream_partitions") or {}).items()
+                    if getattr(p, "chunks", None)}) and any(self._holds_on_accelerator(c) for c in sliced):
+            memory.update({n: raw[n] for n in cut if n in raw})    # observed whole, priced in its slices
             if request is not input_config:
                 self._cfg_split = sorted(loop)
                 self._cfg_split_reason = ("no plan held the guidance batch on the accelerator, and "

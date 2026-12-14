@@ -47,10 +47,13 @@ _PER_REQUEST = ("variable_resolver", "_input_resolver", "_input_synthesizer", "_
 
 
 def _kv_tensors(executor) -> list:
-    """The tensors of the KV cache `executor` opened (`core/flow/decoder_cache.open_decoder_cache`: its pages' pools,
-    with their scales and zero points where the cache is quantized); none where it opened no cache."""
-    cache = getattr(getattr(executor, "_decoder_kv_wrapper", None), "cache", None)
-    return [t for name in ("k_pools", "v_pools", "k_scales", "v_scales", "k_zps", "v_zps")
+    """The tensors of the KV caches `executor` holds open (`core/flow/decoder_cache.open_decoder_cache`: its pages'
+    pools, with their scales and zero points where the cache is quantized): its decoder's and a served autoregressive
+    session's (`_kv_served_wrapper`, held past the run that opened it); none where it opened no cache. A storage both
+    hold is counted once by the reader (`device_utils.tensor_bytes_on`)."""
+    caches = [getattr(getattr(executor, owner, None), "cache", None)
+              for owner in ("_decoder_kv_wrapper", "_kv_served_wrapper")]
+    return [t for cache in caches for name in ("k_pools", "v_pools", "k_scales", "v_scales", "k_zps", "v_zps")
             for t in (getattr(cache, name, None) or {}).values()]
 
 

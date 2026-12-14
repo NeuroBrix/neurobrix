@@ -66,8 +66,12 @@ _MIB = 1024 * 1024
 VIEWS = VIEW_OP_TYPES | frozenset(ZERO_ALLOC_OP_TYPES) | frozenset({
     "aten::split", "aten::split_with_sizes", "aten::chunk", "aten::unbind", "aten::detach", "aten::view_as",
     "aten::expand_as"})
-#: the views whose output is strided where its input was dense: a copy of one is made strided, then contiguous
+#: the views that reorder their input's dimensions: strided where more than one of them is not 1
 STRIDING_VIEWS = frozenset({"aten::t", "aten::transpose", "aten::permute"})
+#: the views that keep a part of one dimension, and those that drop one: dense only where every dimension before it is 1
+PART_VIEWS = frozenset({"aten::slice", "aten::narrow", "aten::split", "aten::split_with_sizes", "aten::chunk"})
+DROP_VIEWS = frozenset({"aten::select", "aten::unbind"})
+BROADCAST_VIEWS = frozenset({"aten::expand", "aten::expand_as", "aten::broadcast_to"})
 #: the vendor-file keys of the driver's graph memory, its base and its cost per captured node, measured once per card
 #: model (`hardware_facts.MEASURED_ONCE`)
 DRIVER_BASE_KEY = "compiled_command_graph_driver_mb"
@@ -117,6 +121,45 @@ def eager_rule(executed_ops=None) -> Callable[[str, Dict[str, Any], set], bool]:
     return eager
 
 
+def _view_strided(uid: str, op: Dict[str, Any], src, out) -> bool:
+    """Whether the view `op` gives a strided `out` (its shape at the request) of a dense `src`, as torch's
+    `is_contiguous` reads it (a dimension of 1 never breaks it); a view whose layout its attributes do not settle (a
+    step or a stride that is not a number) is refused by name."""
+    kind, attrs = op.get("op_type"), op.get("attributes") or {}
+    if math.prod(out) <= 1:
+        return False
+    if kind in STRIDING_VIEWS:
+        return sum(d > 1 for d in src) > 1
+    if kind in BROADCAST_VIEWS:         # a dimension the view widens has stride 0
+        return any(o > 1 and (k >= len(src) or src[-1 - k] == 1) for k, o in enumerate(reversed(out)))
+    dim = attrs.get("dim", 0)
+    if kind in PART_VIEWS | DROP_VIEWS and isinstance(dim, int):
+        d = dim % len(src)
+        step = attrs.get("step", 1) if kind == "aten::slice" else 1
+        if not isinstance(step, int):
+            raise RuntimeError(f"ZERO FALLBACK: the captured step's view {uid} ({kind}) steps by {step!r}, not a "
+                               f"number: its layout, and the copy an fp32 operand of it gets, is not priced")
+        outer = math.prod(src[:d])
+        if kind in DROP_VIEWS:
+            return outer > 1
+        return (outer > 1 and list(out) != list(src)) or (step > 1 and out[d] > 1)
+    if kind == "aten::as_strided":
+        stride = attrs.get("stride")
+        if not (isinstance(stride, list) and all(isinstance(v, int) for v in stride)):
+            raise RuntimeError(f"ZERO FALLBACK: the captured step's view {uid} (aten::as_strided) has the strides "
+                               f"{stride!r}, not numbers: its layout, and the copy an fp32 operand of it gets, is "
+                               f"not priced")
+        dense, acc = [], 1
+        for n in reversed(out):
+            dense.insert(0, acc)
+            acc *= n
+        return any(n > 1 and s != c for n, s, c in zip(out, stride, dense))
+    if kind in PART_VIEWS | DROP_VIEWS:
+        raise RuntimeError(f"ZERO FALLBACK: the captured step's view {uid} ({kind}) names its dimension as {dim!r}, "
+                           f"not a number: its layout, and the copy an fp32 operand of it gets, is not priced")
+    return False                        # view, alias, squeeze, unsqueeze, detach: the input's layout
+
+
 def _segments(profiler, eager, symbol_map) -> Tuple[Dict[str, Optional[int]], Dict[str, Optional[str]], set]:
     """({op uid: its segment, None for an eager op}, {tensor: the step's buffer it lives in, None for none}, the strided
     tensors): a view lives in its input's buffer, a captured op's other outputs in their own."""
@@ -135,8 +178,8 @@ def _segments(profiler, eager, symbol_map) -> Tuple[Dict[str, Optional[int]], Di
         view = bool(ins) and kind in VIEWS
         for t in outs:
             root[t] = root.get(ins[0]) if view else t
-            if view and (ins[0] in strided or (kind in STRIDING_VIEWS and
-                                               sum(d > 1 for d in profiler.tensor_shape(ins[0], symbol_map)) > 1)):
+            if view and (ins[0] in strided or _view_strided(uid, op, profiler.tensor_shape(ins[0], symbol_map),
+                                                            profiler.tensor_shape(t, symbol_map))):
                 strided.add(t)
         made.update(outs)
     return seg_of, root, strided

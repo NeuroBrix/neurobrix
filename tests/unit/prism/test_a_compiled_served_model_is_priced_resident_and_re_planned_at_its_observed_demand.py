@@ -100,7 +100,7 @@ def test_the_observed_demand_raises_the_price_whole_and_tiled():
     assert "21448 MB at its observed out-of-memory over the 16735 MB room" in why
 
 
-def test_the_solve_floors_its_own_request_at_both_sites_a_guidance_split_too_and_a_token_split_never():
+def test_the_solve_floors_its_own_request_at_both_sites_and_at_the_guidance_and_token_splits():
     import neurobrix.pytorch.prism.solver as S
     tree = ast.parse(inspect.getsource(S))
     funcs = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
@@ -112,6 +112,9 @@ def test_the_solve_floors_its_own_request_at_both_sites_a_guidance_split_too_and
                 if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "_compute_memory"]
     assert calls("_solve_at_rung") == [True, True]
     assert calls("_split_guidance_batch") == [True] and calls("_split_token_axis") == [False]
+    # the token split prices its request apart (`raw`) and floors it, but a component it cuts, after placement
+    assert any(isinstance(n, ast.Call) and getattr(n.func, "id", "") == "priced_at_observed"
+               for n in ast.walk(funcs["_split_token_axis"]))
     # both vendor cut pricers floor the price they return at the demand observed under the cut
     for fn in ("_vendor_tiling", "_temporal_stream"):
         assert any(isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "_observed_cut_bytes"
@@ -142,6 +145,35 @@ def test_a_guidance_split_keeps_the_observation_of_a_component_outside_its_loop(
     _, memory, _, _ = s._split_guidance_batch("batch", None, [], request, "bfloat16", None, None, [], [], {})
     assert memory["decoder"].activation_mb == 22000
     assert memory["denoiser"].activation_mb == 3565 and memory["encoder"].activation_mb == 56
+
+
+@pytest.mark.parametrize("guidance", [False, True])
+def test_the_token_slices_keep_the_observation_of_every_component_they_do_not_cut(guidance):
+    """The token-axis slices cut a streamed component's ops, not a request: the decoder's 22 000 MB observed demand
+    stays its floor when the denoiser is sliced; the denoiser, observed whole, is priced in its slices. Where the
+    guidance split also runs the encoder one branch per pass, its request changed and its observation is not its
+    price."""
+    from dataclasses import dataclass
+
+    @dataclass
+    class _Request:
+        guidance_passes: int
+        flow: object
+
+    s = PrismSolver()
+    s._oom_observed = {"decoder": 1191.0 + 22000.0, "denoiser": 6121.0 + 9000.0, "encoder": 4986.0 + 500.0}
+    s._compute_memory = lambda *_a, **_k: {n: ComponentMemory(n, weight_bytes=w * _MB, activation_bytes=a * _MB,
+                                                              overhead_bytes=0) for n, (w, a) in _FIGURES.items()}
+    s._prepare_devices = lambda _p: []
+    s._holds_on_accelerator = lambda c: c == "sliced"
+    s._guidance_loop = lambda *_a: {"encoder"} if guidance else set()
+    s._cfg_split, s._cfg_split_reason = [], None
+    s._layer_stream_partitions = {"denoiser": SimpleNamespace(chunks=[{"slice": 2}])}
+    s._evaluate_all_strategies = lambda *_a: ["sliced"]
+    request = _Request(2, SimpleNamespace(split_guidance=lambda loop: ("one pass each", tuple(loop))))
+    _, memory, _, _ = s._split_token_axis(["whole"], None, [], request, "bfloat16", None, None, [], [], {})
+    assert memory["decoder"].activation_mb == 22000 and memory["denoiser"].activation_mb == 3565
+    assert memory["encoder"].activation_mb == (56 if guidance else 500)
 
 
 def test_a_vendor_cut_is_floored_at_the_demand_observed_under_it():
@@ -188,8 +220,9 @@ def test_a_vendor_tile_run_in_chunks_is_floored_once_over_its_whole_cost(tmp_pat
 
 
 def test_neither_another_component_s_kv_cache_nor_a_graph_pool_is_the_failing_component_s_demand(monkeypatch):
-    """GPU 0 holds 1030 MB live at a 100 MB ask: 200 MB of it in a captured graph's private pool (priced apart, as the
-    decoder's reserve), 300 MB the language model's int8 KV pages as allocated and 30 MB their scales and zero points.
+    """GPU 0 holds 1110 MB live at a 100 MB ask: 200 MB of it in a captured graph's private pool (priced apart, as the
+    decoder's reserve), 300 MB the language model's int8 KV pages as allocated and 30 MB their scales and zero points,
+    80 MB the pages a served autoregressive session keeps open (`_kv_served_wrapper`).
     The decoder needed 600 MB. A pool and a KV cache on GPU 1 are not on the card that ran out; a component that
     opened no cache (NBX_KV_RECOMPUTE, a refused cache) holds no KV, whatever its plan priced for one: nothing is
     subtracted for it."""
@@ -197,7 +230,7 @@ def test_neither_another_component_s_kv_cache_nor_a_graph_pool_is_the_failing_co
 
     import neurobrix.pytorch.core.device_utils as D
     from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
-    monkeypatch.setattr(D, "allocator_figures", lambda device, kind: {"allocated_mb": 1030.0})
+    monkeypatch.setattr(D, "allocator_figures", lambda device, kind: {"allocated_mb": 1110.0})
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "memory_snapshot", lambda: [
         {"device": 0, "segment_pool_id": (0, 0), "allocated_size": 500 * _MB},
@@ -215,10 +248,11 @@ def test_neither_another_component_s_kv_cache_nor_a_graph_pool_is_the_failing_co
                    "lm": SimpleNamespace(device="cuda:0", **loaded, _decoder_kv_wrapper=cache(          # an int8 cache
                        "cuda:0", 150, 150, k_scales=10, v_scales=10, k_zps=5, v_zps=5)),
                    "tts": SimpleNamespace(device="cuda:0", **loaded),                       # no cache opened
+                   "talker": SimpleNamespace(device="cuda:0", _kv_served_wrapper=cache("cuda:0", 40, 40), **loaded),
                    "encoder": SimpleNamespace(device="cuda:1", _decoder_kv_wrapper=cache("cuda:1", 500, 499), **loaded)},
         plan=SimpleNamespace(component_memory={"tts": SimpleNamespace(kv_bytes=400 * _MB)}))
     oom = RuntimeError("CUDA out of memory. Tried to allocate 100.00 MiB. GPU 0 has a total capacity of 31.74 GiB")
-    assert RuntimeExecutor._observed_demand_mb(ex, "decoder", oom) == pytest.approx(1030 - 200 + 100 - 300 - 30)
+    assert RuntimeExecutor._observed_demand_mb(ex, "decoder", oom) == pytest.approx(1110 - 200 + 100 - 300 - 30 - 80)
 
 
 def test_a_quantized_weight_loaded_beside_is_subtracted_as_its_payload():

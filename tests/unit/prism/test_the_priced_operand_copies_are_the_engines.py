@@ -132,6 +132,7 @@ LAYOUT_CASES = [
     ("aten::mm", ["float32", "float16"], False),                   # fp16 needing fp32: the fp32 wrapper
     ("aten::layer_norm", ["float32", "float16"], False),           # AMP_FP32
     ("aten::add", ["float32", "float32"], True),                   # a vendor's fp32 pin, every operand at fp32
+    ("aten::atan2", ["float32", "float16"], False),                # promote: the fp16 one widened, the fp32 one kept
 ]
 
 
@@ -163,5 +164,7 @@ def test_an_fp32_operand_the_fp32_wrapper_makes_contiguous_is_priced_only_when_s
     priced = [(ins.index(t), d) for t, d in casts.get("op::0", [])]
     priced += [(ins.index(t), "float32") for t in layout.get("op::0", []) if strided and t == ins[0]]
     assert sorted(priced) == got, f"{op_type} {dtypes}: Prism {sorted(priced)} vs the engine's {got}"
-    # every fp32 operand and no other: a half operand is already copied by its cast, never priced twice
-    assert layout.get("op::0", []) == [t for t, d in zip(ins, dtypes) if d == "float32"]
+    # under the fp32 wrapper every fp32 operand and no other (a half one is copied by its cast, never priced twice);
+    # the promote wrapper makes no layout copy
+    wrapped = op_type != "aten::atan2"
+    assert layout.get("op::0", []) == [t for t, d in zip(ins, dtypes) if d == "float32" and wrapped]
