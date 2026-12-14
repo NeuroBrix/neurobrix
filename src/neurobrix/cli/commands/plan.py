@@ -198,6 +198,9 @@ def _format_plan_record(
         "needs_consent": bool(assessment.requires_slow_consent),
         "estimate_s": assessment.estimate_s,
         "estimate_display": assessment.estimate_display,
+        # the re-plan on the memory free now (`PrismSolver.solve_smart`): {"from", "free_now_mb", "held_by_others_mb",
+        # "said"} where the machine was busy and the plan run takes is not the plan of the pool's facts; None otherwise
+        "busy_replan": getattr(plan, "busy_replan", None),
         "why": prec.get("why"),
         "dtype": prec.get("dtype"),
         "components": prec.get("components") or [],
@@ -221,7 +224,8 @@ def _finalize_plan_record(
     if not model_name:
         raise ValueError("Container manifest declares no 'model_name'.")
     prec = plan_record(plan)
-    assessment = stamp_plan(plan, prof, tokens=getattr(req_args, "max_tokens", None), steps=getattr(req_args, "steps", None))
+    assessment = stamp_plan(plan, prof, tokens=getattr(req_args, "max_tokens", None), steps=getattr(req_args, "steps", None),
+                            request_priced=True)       # planned for this very request: its figure is its cost
     total_weights = (
         int(total_weights_hint)
         if total_weights_hint is not None
@@ -245,8 +249,12 @@ def _run_shared_plan(
     hw_profile: Any = None,
     open_processors: bool = True,
     total_weights_hint: Optional[int] = None,
+    live: bool = False,
 ) -> Dict[str, Any]:
-    """Run the shared `plan_container` brick within the caller's `component_flags` scope."""
+    """Run the shared `plan_container` brick within the caller's `component_flags` scope. `live`: the plan is for this
+    machine as it is now (the CLI's `neurobrix plan` without `--hardware`), re-planned on the memory free now as
+    `neurobrix run` re-plans (`replan`), so both answer the same strategy on a busy machine; a plan for another
+    profile (`--hardware`) or the daemon's read-only door stays the plan of the pool's facts."""
     from neurobrix.cli.commands.run import plan_container
 
     req_args = _build_plan_args(overrides, hardware=hardware)
@@ -254,7 +262,7 @@ def _run_shared_plan(
         planned = plan_container(
             container_or_path, req_args, execution_mode,
             hw_profile=hw_profile,
-            validate_inputs=False, replan=False, open_processors=open_processors,
+            validate_inputs=False, replan=live, open_processors=open_processors,
             check_execution_door=False,
         )
     except FileNotFoundError as exc:
@@ -277,8 +285,10 @@ def _plan_materialized_in_scope(
     hardware: Optional[str] = None,
     hw_profile: Any = None,
     open_processors: bool = True,
+    live: bool = False,
 ) -> Dict[str, Any]:
-    """Open ONE `component_flags.isolated_scope()` around plan-inputs materialization AND planning."""
+    """Open ONE `component_flags.isolated_scope()` around plan-inputs materialization AND planning (`live`:
+    `_run_shared_plan`)."""
     with component_flags.isolated_scope():
         with tempfile.TemporaryDirectory() as td:
             container, _ = materialize_plan_inputs(plan_inputs, Path(td))
@@ -292,6 +302,7 @@ def _plan_materialized_in_scope(
                 hw_profile=hw_profile,
                 open_processors=open_processors,
                 total_weights_hint=plan_inputs.get("total_weight_bytes"),
+                live=live,
             )
 
 
@@ -328,10 +339,12 @@ def plan_model(
     force_hub: bool = False,
     overrides: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """CLI entry point: compute a `neurobrix.plan/1` record using the shared `plan_container` brick."""
+    """CLI entry point: compute a `neurobrix.plan/1` record using the shared `plan_container` brick. Without
+    `hardware` the plan is this machine's as it is now (`live`): the strategy `neurobrix run` takes."""
     source, payload, dl_size = _resolve_plan_source(
         target, plan_inputs_ref=plan_inputs_ref, registry=registry, force_hub=force_hub,
     )
+    live = hardware is None
     if isinstance(payload, Path):
         with component_flags.isolated_scope():
             return _run_shared_plan(
@@ -341,6 +354,7 @@ def plan_model(
                 execution_mode=execution_mode,
                 overrides=overrides or {},
                 hardware=hardware,
+                live=live,
             )
     return _plan_materialized_in_scope(
         payload,
@@ -349,6 +363,7 @@ def plan_model(
         execution_mode=execution_mode,
         overrides=overrides or {},
         hardware=hardware,
+        live=live,
     )
 
 
