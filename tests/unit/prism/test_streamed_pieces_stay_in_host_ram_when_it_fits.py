@@ -123,7 +123,7 @@ def test_the_held_pieces_are_steady_host_bytes(branch, engine):
     plan = NS(components={"model": NS(device="cuda:0", dtype="float16", shard_map={})},
               component_memory={"model": NS(weight_bytes=40 * MB, activation_bytes=0, overhead_bytes=0)},
               loading_mode="lazy", layer_stream_host_held={})
-    kw = dict(streamed_loads={"model": [set(keys)]}, load_workers=1, pinned_in_flight=1)
+    kw = dict(streamed_loads={"model": [{k} for k in keys]}, load_workers=1, pinned_in_flight=1)   # a piece a layer
     args = (plan, {"model": keys}, {"model": {"s0": 40 * MB}}, engine, None, {"float16": 2}, lambda k: True,
             {"model": {"float16"}})
     before = hf.host_footprint(*args, **kw)

@@ -71,17 +71,19 @@ io:
   # 15 s opted out), https://github.com/golang/go/issues/61718.
   host_huge_pages: false
 
-  # Non-blocking uploads one compiled-loader worker keeps outstanding before it waits for the oldest: the
-  # slots of its pinned staging ring (core/io/direct_safetensors.py). A pinned block goes back to PyTorch's
-  # host cache only once its copy is done, and that cache never gives memory back: unbounded, deepseek-moe
+  # Non-blocking uploads one loader worker keeps outstanding before it waits for the oldest: the slots of
+  # its pinned staging ring (the compiled loader's core/io/direct_safetensors.py; the Triton loader's
+  # triton/weight_loader.py, through nbxtensor.io.safetensors.load_into_arenas). A pinned block goes back
+  # to PyTorch's host cache only once its copy is done, and that cache never gives memory back: unbounded, deepseek-moe
   # layer_streaming grew RssShmem 1.0 -> 3.7 GB over one run (2026-10-10). Two overlap the next read
   # with the previous copy; Prism prices the pinned bytes as workers x this x one slot (pytorch/prism/
-  # host_footprint.py).
+  # host_footprint.py), and a Triton load as this ring and one read buffer beside it, (this + 1) x one slot
+  # (triton/prism/host_footprint.py).
   pinned_uploads_in_flight: 2
 
-  # The most bytes the compiled loader asks the weight reader for at once (core/io/direct_safetensors.py;
-  # the reader splits each read across its width): a run of adjacent tensors read together, one slot of the
-  # pinned staging ring. Never above the largest tensor a shard's load reads, rounded up to a multiple of
+  # The most bytes a loader asks the weight reader for at once (the compiled loader's core/io/
+  # direct_safetensors.py, the Triton loader's triton/weight_loader.py; the reader splits each read across
+  # its width): a run of adjacent tensors read together, one slot of the pinned staging ring. Never above the largest tensor a shard's load reads, rounded up to a multiple of
   # 4096 bytes so every cut holds whole elements (core.workspace.direct_read_bound, the rule Prism's host
   # estimate prices with).
   # PROVENANCE: chosen (2026-12-14); TinyLlama's 2.2 GB evicted from the page cache over the RDMA cache, CPU

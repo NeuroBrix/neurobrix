@@ -36,8 +36,9 @@ DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "ho
                                   "conv3d_workspace_measured", "private_reserve_measured", "sequence_graph_driver_measured",
                                   "sequence_graph_driver_fit", "compiled_memory_here"},
             # the compiled loader stages a card's reads through blocks of PyTorch's caching host allocator, priced at
-            # their power-of-two class; the Triton loader holds none
-            "host_footprint.py": {"pinned_class"},
+            # their power-of-two class; the Triton loader holds none. A Triton load is priced by the Triton twin's own
+            # rule (`triton_load_transient_bytes`, its direct reader's ring), not by the copies this one prices
+            "host_footprint.py": {"pinned_class", "triton_load_copies_bytes"},
             # the compiled engine's streaming window: its pieces after the one computing load ahead on torch's transfer
             # stream, so its partition prices the window and records it on the plan; the Triton strategy loads one
             # piece at a time and its solver records its cut itself
@@ -49,6 +50,11 @@ TRITON_ONLY = {
         "serves_nothing_certified", "smallest_container",
     },
     "attention_scratch.py": {"triton_scratch"},
+    # the Triton loader's host bytes in flight: its direct reader's staging ring and read buffer (nbxtensor io.direct),
+    # the conversions it makes on the host and the keys it places whole (a held piece's, a channels-innermost one's)
+    "host_footprint.py": {"triton_load_transient_bytes", "triton_conversions",
+                          "_on_host_conversion", "_workspace", "unified_load", "triton_loads_unified",
+                          "_triton_transient", "triton_whole_placed_keys", "krsc_weight_keys"},
     "autodetect.py": {"_measure_arena_factor"},
     # the expandable pool's chunk is the Triton engine's fact: a compiled launch reads none (R34 PR7)
     "facts_probe.py": {"_triton_loader", "best_of_unconcluded", "ruled_chunk", "sweep_chunk", "vmm_first_replay"},

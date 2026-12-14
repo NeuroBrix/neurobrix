@@ -113,7 +113,8 @@ def weight_reader_said() -> Optional[str]:
 
 def pinned_uploads_in_flight() -> int:
     """How many non-blocking uploads one loader worker keeps outstanding (`io.pinned_uploads_in_flight`
-    in config/system.yml), the slots of its pinned staging ring - read by the compiled loader AND by Prism's host
+    in config/system.yml), the slots of its pinned staging ring - read by both loaders (the compiled one, the Triton one
+    through nbxtensor's `load_into_arenas`) AND by Prism's host
     estimate, which prices the pinned bytes of a load as workers x this x one slot (`direct_read_bound`)."""
     cfg = yaml.safe_load(SYSTEM_YML.read_text(encoding="utf-8")) or {}
     n = (cfg.get("io") or {}).get("pinned_uploads_in_flight")
@@ -125,8 +126,9 @@ def pinned_uploads_in_flight() -> int:
 
 
 def direct_read_chunk_bytes() -> int:
-    """The most bytes the compiled loader asks the weight reader for at once: a run of adjacent tensors, one slot of
-    its pinned staging ring (`io.direct_read_chunk_bytes` in config/system.yml)."""
+    """The most bytes a loader asks the weight reader for at once: a run of adjacent tensors, one slot of its pinned
+    staging ring (`io.direct_read_chunk_bytes` in config/system.yml), read by the compiled loader and by the Triton
+    loader (nbxtensor's `load_into_arenas`)."""
     cfg = yaml.safe_load(SYSTEM_YML.read_text(encoding="utf-8")) or {}
     n = (cfg.get("io") or {}).get("direct_read_chunk_bytes")
     if not isinstance(n, int) or isinstance(n, bool) or n < 1:
