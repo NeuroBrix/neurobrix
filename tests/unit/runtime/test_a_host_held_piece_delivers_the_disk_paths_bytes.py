@@ -9,9 +9,10 @@ same bytes, no error; a device without page-locking (a torch built without CUDA,
 asks for it.
 
 Triton (`triton.weight_loader.held_component_weights`): the first load keeps each weight's bytes in the form its
-placement reads (the library's `held_form`), every later one places them (the library's `place_held`); the piece meant
-page-locked is page-locked through the library's `pin_host_buffer`, in one buffer gathered without a second copy of
-the piece, and any answer but `pinned` (refused, unsupported, unified memory, no backend) holds it pageable, said
+placement reads (the library's `held_form`), every later one places them (the library's `place_held`); the disk path
+reads each shard by the library's direct reader (`load_into_arenas`: runs, a staging ring on a stand-in card); the piece
+meant page-locked is page-locked through the library's `pin_host_buffer`, in one buffer gathered without a second copy
+of the piece, and any answer but `pinned` (refused, unsupported, unified memory, no backend) holds it pageable, said
 once. The device is a stand-in: the library's `place_in_arena` runs for real, its
 host-to-device copy and its on-device bfloat16 widening captured; the pin is a stand-in answering a `HostPin`.
 
@@ -272,6 +273,8 @@ def triton(monkeypatch, tmp_path):
     monkeypatch.setattr(SF, "WeightArenas", _Arenas)          # the library's `place_held` sizes its own arenas
     monkeypatch.setattr(W._nbx_device, "select", lambda *a: None)
     monkeypatch.setattr(W._nbx_device, "select_for_launch", lambda *a: None)
+    from tests.unit.triton._direct_card_stand_in import stand_in_cards
+    stand_in_cards(monkeypatch)                      # the direct reader's staging ring, its uploads the memcpy above
     real_reader = W.weight_reader
 
     class _Counting:
@@ -279,9 +282,9 @@ def triton(monkeypatch, tmp_path):
             self.inner = real_reader(path)
             self.io = self.inner.io
 
-        def read_bytes(self, fd, offset, n):
+        def read_bytes(self, fd, offset, n, out=None):
             reads.append(n)
-            return self.inner.read_bytes(fd, offset, n)
+            return self.inner.read_bytes(fd, offset, n, out)
     monkeypatch.setattr(W, "weight_reader", _Counting)
 
     def landed(weights):
@@ -304,11 +307,12 @@ def triton(monkeypatch, tmp_path):
 def test_triton_a_held_piece_is_read_once_page_locked_in_one_buffer_and_lands_the_disk_path_s_bytes(triton, compute):
     t = triton
     disk = t.landed(t.W.load_component_weights(t.root, COMP, 0, compute))
-    assert len(t.reads) == len(STORED)
+    once = len(t.reads)                              # the container's reads of one load (its runs)
+    assert 1 <= once <= len(STORED)
     piece = _piece()
     del t.sources[:]
     runs = [t.landed(t.W.held_component_weights(piece, t.root, COMP, 0, compute, None, None)) for _ in range(3)]
-    assert len(t.reads) == 2 * len(STORED)          # the held piece's one read
+    assert len(t.reads) == 2 * once                 # the held piece's one read
     for got in runs:
         assert got == disk                           # every weight: its dtype, its bytes
     # held in the form its placement reads: the compute dtype's bytes, bfloat16 under float16 as stored
@@ -329,11 +333,12 @@ def test_triton_a_refused_pin_holds_pageable_same_bytes_said_once(triton, answer
     t = triton
     t.answer[0] = answer
     disk = t.landed(t.W.load_component_weights(t.root, COMP, 0, DType.float16))
+    once = len(t.reads)
     tier = HostHeldPieces(COMP, {"pieces": [0, 1], "pinned": [0, 1]})
     with caplog.at_level(logging.INFO, logger="neurobrix.core.runtime.host_held"):
         got = [t.landed(t.W.held_component_weights(tier.pieces.get(i), t.root, COMP, 0, DType.float16, None, None))
                for i in (0, 1, 0, 1)]
-    assert got == [disk] * 4 and len(t.reads) == 3 * len(STORED)
+    assert got == [disk] * 4 and len(t.reads) == 3 * once
     assert len(t.pins) == 2 and not any(p.pinned for p in tier.pieces.values()) and tier.pinned_bytes() == 0
     said = [r.getMessage() for r in caplog.records if "page-locking a held piece was refused" in r.getMessage()]
     assert len(said) == 1 and f"stand-in: {answer}" in said[0], said

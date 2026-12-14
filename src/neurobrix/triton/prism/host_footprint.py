@@ -44,7 +44,11 @@ where the rule lives, so a change there is a change to price here:
         The passes do not add up under eager. Apple silicon, 2026-10-12: PixArt-XL-2 (T5 stored fp32, 18 GB)
         native priced 50 170 MB of host, 32 740 MB of it the CUDA rule's whole component read + pinned;
         Sana native rows priced ~12 GB measured 2.6-2.8 GB of host peak;
-    triton: one tensor at a time, as read and as converted (triton/weight_loader.py);
+    triton: one shard at a time by nbxtensor's direct reader (triton/weight_loader.py, `load_into_arenas`), no file
+        mapped: a run of at most the load's bound (`core.workspace.direct_read_bound`) or a lone larger tensor, and
+        the tensor converted from it where it is placed whole; onto a card with memory of its own a ring of
+        `io.pinned_uploads_in_flight` page-locked slots of the bound; priced as the largest tensor as read and as
+        converted;
   resident - what the planning process already holds when Prism prices: the interpreter, the CLI and
     the parsed container (NBXContainer.load keeps every component's graph and profile, 1.5-4.8x their
     JSON bytes, measured 2026-09-27 - not a constant, so it is read, not priced), passed in measured;
