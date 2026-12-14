@@ -30,10 +30,16 @@ class Calls:
     def __iter__(self):
         return iter(range(self.steps))
 
-    # the token generator
+    # the token generator: one step (the Triton flow), or its sample then commit (the PyTorch flow)
     def step(self, logits, step_idx):
+        return self.sample(logits, step_idx), self.commit(None, step_idx)
+
+    def sample(self, logits, step_idx):
+        return f"tok{step_idx}"
+
+    def commit(self, token, step_idx, token_id=None):
         self.log.append(("step", step_idx))
-        return f"tok{step_idx}", step_idx == self.steps - 1
+        return step_idx == self.steps - 1
 
     # the strategy
     def get_logits(self, hidden, step_idx):

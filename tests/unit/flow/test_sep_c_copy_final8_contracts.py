@@ -144,7 +144,8 @@ def test_autoregressive_prefill_hidden_is_collected_before_decode_loop_ends(monk
         def set_prompt_ids(self, _ids): pass
         def get_generated_tokens(self): return [1, 2]
         def __iter__(self): return iter([0, 1])
-        def step(self, _logits, s): return torch.tensor([s + 1]), s == 1
+        def sample(self, _logits, s): return torch.tensor([s + 1])
+        def commit(self, _tok, s, token_id=None): return s == 1
 
     fake_gen = _FakeGen()
 

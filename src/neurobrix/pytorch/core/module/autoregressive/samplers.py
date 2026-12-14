@@ -230,18 +230,19 @@ def _apply_repetition_penalty(
     input_ids: Optional[torch.Tensor],
     penalty: float,
 ) -> None:
-    """Apply repetition penalty in place to logits for previously generated tokens."""
+    """Apply repetition penalty in place to logits for previously generated tokens: once per distinct id of a row
+    (an id outside the vocabulary is skipped), a positive logit divided by the penalty and any other multiplied by it.
+    Computed on the device as one masked select, so it never reads the ids or the logits back to the host."""
     if input_ids is None or penalty == 1.0:
         return
     vocab_size = logits.size(-1)
-    for batch_idx in range(logits.size(0)):
-        for token_id in set(input_ids[batch_idx].tolist()):
-            if token_id >= vocab_size:
-                continue
-            if logits[batch_idx, token_id] > 0:
-                logits[batch_idx, token_id] /= penalty
-            else:
-                logits[batch_idx, token_id] *= penalty
+    ids = input_ids.to(device=logits.device, dtype=torch.long)
+    ids = torch.where((ids < 0) | (ids >= vocab_size), vocab_size, ids)     # the sink column drops it
+    seen = torch.zeros(ids.size(0), vocab_size + 1, dtype=torch.bool, device=logits.device)
+    seen.scatter_(1, ids, True)
+    seen = seen[: logits.size(0), :vocab_size]
+    rows = logits[: seen.size(0)]
+    rows.copy_(torch.where(seen, torch.where(rows > 0, rows / penalty, rows * penalty), rows))
 
 
 class RepetitionPenaltySampler(SamplerBase):
