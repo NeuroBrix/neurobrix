@@ -27,9 +27,9 @@ from nbxtensor import DType
 
 
 def _stage(raw, shape, source, target, host_arena=None):
-    """A host-held weight staged as the engine's loader stages it: nbxtensor's primitive, the loader's I/O pool - the
-    process's weight reader's (`weight_reader().io`, as `_load_shard_into_arenas` hands it since 8cd19dc1e replaced the
-    loader's own `_io_pool`)."""
+    """A host-held weight converted as the engine's loader converts it: nbxtensor's one host conversion (`convert_into`,
+    which `load_to_pinned_host` and the direct reader of `load_into_arenas` both write through), split across the
+    process's weight reader's pool (`weight_reader().io`)."""
     from neurobrix.triton import weight_loader as W
     from nbxtensor.io import safetensors as SF
     return SF.load_to_pinned_host(raw, shape, source, target, W.weight_reader().io, host_arena)

@@ -82,9 +82,6 @@ NOT_SEMANTIC = {
         "section 2",
     ("pytorch/prism/solver.py", "_arena_mb_of"): "reads the arena bytes the library laid out (ComponentMemory.arena_bytes) "
         "and refuses where none was",
-    ("triton/weight_loader.py", "_load_shard_into_arenas"): "the engine's loading policy over one shard (which weight on "
-        "which device or the host, at which dtype, widened or not; DESIGN.md section 3: the engine keeps its loading "
-        "policy); every read, conversion and placement is nbxtensor.io.safetensors",
     ("pytorch/strategies/zero3.py", "_install_block_on_arena"): "the zero3 ratchet handing a block's device copy to "
         "the sequence (`seq.rebind_partial`, `recompute_op_devices_for_slots`): a call of the sequence's binding API, "
         "no arena layout, size or copy computed; its Triton twin calls the TritonSequence's",
