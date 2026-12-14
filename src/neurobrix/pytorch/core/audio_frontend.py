@@ -11,6 +11,8 @@ here.
 import torch
 from typing import Dict
 from neurobrix.core.flow.audio_utils import requested_voice, shipped_voices   # both frontends read the voice alike
+from neurobrix.core.module.audio.voice_index import index_of
+from neurobrix.pytorch.core.io import constants_file as _constants_file
 from neurobrix.core.audio_frontend import log  # this file's pure names: one object, shared state
 
 
@@ -84,8 +86,18 @@ def _load_voicepack(engine, phoneme_count: int, device) -> None:
     """
     voices_dir, available = shipped_voices(engine.ctx.nbx_path_str)
     voice_name = requested_voice(engine, available)
-    voice_path = voices_dir / f"{voice_name}.pt"
+    index = index_of(engine.ctx.nbx_path_str)
+    if index is not None:       # one file of every voice: this voice's bytes alone, in one read
+        raw, dtype, shape = index.stored(voice_name, _constants_file.read_stored_constants)
+        voicepack = torch.frombuffer(raw, dtype=getattr(torch, dtype)).reshape(shape).clone().to(device)
+    else:
+        voicepack = _legacy_voicepack(voices_dir, voice_name, available, device)
+    _bind_styles(engine, voicepack, phoneme_count, voice_name)
 
+
+def _legacy_voicepack(voices_dir, voice_name: str, available, device):
+    """A voice of the older layout, one `<voice>.pt` each (containers built before the voice index)."""
+    voice_path = voices_dir / f"{voice_name}.pt"
     if not voice_path.exists():
         raise RuntimeError(
             f"ZERO FALLBACK: voice '{voice_name}' was requested but "
@@ -93,8 +105,11 @@ def _load_voicepack(engine, phoneme_count: int, device) -> None:
             f"({len(available)}): {', '.join(available)}. Substituting "
             f"another voice would answer a different question.")
 
-    voicepack = torch.load(voice_path, map_location=device, weights_only=True)
+    return torch.load(voice_path, map_location=device, weights_only=True)
 
+
+def _bind_styles(engine, voicepack, phoneme_count: int, voice_name: str) -> None:
+    """The voice's row for this phoneme count, split into the decoder and predictor styles the graphs read."""
     if voicepack.dim() == 1:
         ref_s = voicepack.unsqueeze(0)
     elif voicepack.dim() == 2:

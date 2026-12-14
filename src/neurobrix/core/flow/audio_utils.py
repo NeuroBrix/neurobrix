@@ -8,7 +8,7 @@ ZERO SEMANTIC: No model knowledge. All config from topology/defaults.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import logging
 log = logging.getLogger(__name__)
@@ -99,12 +99,15 @@ def crop_waveform_to_content_ratio(waveform, ratio):
 
 
 def shipped_voices(nbx_path) -> Tuple[Path, List[str]]:
-    """The container's voicepacks folder and its voices, sorted; refused by name when the folder is absent (returning
-    used to let the decoder and predictor run with no style bound at all)."""
+    """The container's voices folder and its voices, sorted: the ones its voice index lists
+    (`core/module/audio/voice_index`), else one per `<voice>.pt` file (the older layout); refused by name when the
+    folder is absent (returning used to let the decoder and predictor run with no style bound at all)."""
+    from neurobrix.core.module.audio.voice_index import index_of
     vdir = Path(nbx_path) / "modules" / "voices"
     if not vdir.exists():
         raise RuntimeError(f"ZERO FALLBACK: this model's flow binds a voice style, but '{vdir}' does not exist.")
-    return vdir, sorted(p.stem for p in vdir.glob("*.pt"))
+    index = index_of(nbx_path)
+    return vdir, index.names if index is not None else sorted(p.stem for p in vdir.glob("*.pt"))
 
 
 def declared_voice(defaults):
@@ -148,8 +151,30 @@ def refuse_without_reference_clip(defaults) -> None:
 def voices_to_choose(cache_path, defaults) -> List[str]:
     """The voices a request must choose from - the container ships them and declares no default - else []: what
     `requested_voice` would refuse inside the run, known before it (a served request missing `voice` is a 400)."""
+    from neurobrix.core.module.audio.voice_index import index_of
     vdir = Path(cache_path) / "modules" / "voices"
-    return [] if declared_voice(defaults)[0] == "name" or not vdir.is_dir() else shipped_voices(cache_path)[1]
+    if declared_voice(defaults)[0] == "name" or not vdir.is_dir():
+        return []
+    index = index_of(cache_path)
+    return [] if index is not None and index.default else shipped_voices(cache_path)[1]
+
+
+def voice_listing(nbx_path, defaults) -> Optional[Dict[str, Any]]:
+    """The voices a container offers, as a client is shown them (`neurobrix inspect --json`, `GET /v1/audio/voices`):
+    `{"default": <voice or None>, "voices": [{"id", "language", "espeak", "gender"}, ...]}` - each read from its voice
+    index (`core/module/audio/voice_index`), only the ids for the older one-file-per-voice layout; the default is the
+    container's `runtime/defaults.json` voice, else its index's. None for a container that ships no voices."""
+    from neurobrix.core.module.audio.voice_index import index_of
+    if not (Path(nbx_path) / "modules" / "voices").is_dir():
+        return None
+    kind, declared = declared_voice(defaults or {})
+    index = index_of(nbx_path)
+    if index is None:
+        return {"default": declared if kind == "name" else None,
+                "voices": [{"id": v} for v in shipped_voices(nbx_path)[1]]}
+    return {"default": declared if kind == "name" else index.default,
+            "voices": [{"id": e.id, "language": e.language, "espeak": e.espeak, "gender": e.gender}
+                       for e in (index.entries[n] for n in index.names)]}
 
 
 def requested_voice(engine, available) -> str:
@@ -172,6 +197,10 @@ def requested_voice(engine, available) -> str:
     kind, declared = declared_voice(engine.ctx.pkg.defaults)
     if kind == "name":
         return declared
+    from neurobrix.core.module.audio.voice_index import index_of
+    index = index_of(engine.ctx.nbx_path_str)
+    if index is not None and index.default:
+        return index.default
 
     raise RuntimeError(
         f"ZERO FALLBACK: this artefact ships {len(available)} voices and "

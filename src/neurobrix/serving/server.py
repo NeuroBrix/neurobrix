@@ -484,6 +484,10 @@ class ServingDaemon:
     def slow_plan_label(self) -> Optional[str]:
         return self._engine.slow_plan_label()
 
+    def served_package(self):
+        """The loaded container the daemon serves (its cache path and runtime defaults), for a route that reads it."""
+        return self._engine.package
+
     def served_name(self) -> str:
         """The one name of the model this daemon serves (the API's model id): the hub name `import` recorded
         beside its cache entry, else (an entry installed before 0.6.3) the entry's name (neurobrix/nbx/names.py)."""
