@@ -244,8 +244,8 @@ class GraphExecutor:
     #: that is not a piece. Given back with the plan's host tier (`host_held.drop_decoded_constants`).
     decoded_constants: Optional[Dict[str, Any]] = None
     #: The run in flight is one decode step of an autoregressive flow (set by the flow around its decode run): the
-    #: compiled sequence replays it as its device command graph where it can (the PyTorch branch's
-    #: `command_graph.DecodeCommandGraph`). False: any other run.
+    #: compiled sequence replays it as its device sequence graph where it can (the PyTorch branch's
+    #: `sequence_graph.DecodeSequenceGraph`). False: any other run.
     decode_step = False
 
     def __init__(

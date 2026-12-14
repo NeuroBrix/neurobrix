@@ -169,7 +169,7 @@ PASS_REGISTRY: dict[str, PassPolicy] = {
             default_on=False,  # lands with its measured benchmark delta
             summary=(
                 "Frozen execution plan per shape bucket - kills the "
-                "per-op launch tax; CUDA-Graph capture evaluated on the "
+                "per-op launch tax; SequenceGraph capture evaluated on the "
                 "compiled branch."
             ),
         ),

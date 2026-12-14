@@ -1,4 +1,5 @@
-"""Execute one component a segment at a time, holding one segment's weights.
+"""Execute one component a segment at a time, holding the weights of the segments the plan's window holds: the one
+computing and, where the plan holds more than one (`layer_stream_prefetch`), the ones loading ahead of it.
 
 The rung below every rung that keeps a component whole. `lazy_sequential`
 reduces the requirement from sum(components) to max(component);
@@ -13,8 +14,9 @@ carried in the plan rather than recomputed here, because the executor's graph
 may have been transformed since Prism read it and a boundary recomputed on a
 different graph is not the boundary the budget was accepted under.
 
-ZERO SEMANTIC, and no vendor: it names no device, no backend and no brand. It
-runs wherever the allocation points.
+ZERO SEMANTIC, and no vendor: it names no backend and no brand. It runs
+wherever the allocation points; the one device fact it asks is whether torch
+gives the device a second stream to load on (`_TransferStream.on`).
 
 The PyTorch branch's (RED_LINES.md lines 16-22): the Triton engine's is its twin's
 (`neurobrix.triton.strategies.layer_streaming`); a Triton segment executor reaching
@@ -139,10 +141,119 @@ def _note_reload(executor, nbx_path, component: str, reloaded_bytes: int, second
         return
     _ad.note_reload_rate(_ad.ACTIVE_HARDWARE_ID, engine, stored, b, b / med, f"{where}, median of 3 steady runs")
 
-class LayerStreamingStrategy(ExecutionStrategy):
-    """One segment resident at a time, inside a single component."""
 
-    #: One segment's weights resident at a time, loaded and released around
+class _TransferStream:
+    """torch's second stream on one device, the one a streamed piece's weights load on while the device computes the
+    piece before it, and the events that order the two streams. Made only where torch gives the device a stream of its
+    own (`on`): its "cuda" device type, CUDA and HIP."""
+
+    def __init__(self, device):
+        import torch
+        self._torch, self._device = torch, device
+        self._stream = torch.cuda.Stream(device=device)
+
+    @classmethod
+    def on(cls, device) -> Optional["_TransferStream"]:
+        """The transfer stream of `device`, or None where its loads have no second stream to run on."""
+        import torch
+        dev = torch.device(device) if device is not None else None
+        return cls(dev) if dev is not None and dev.type == "cuda" else None
+
+    def load(self, fn: Callable[[], None], after: Any) -> Any:
+        """`fn` (a piece's load) issued on the transfer stream once the compute work `after` marks has finished (the
+        piece whose place it takes, None for the first ones), and the event its copies complete at."""
+        torch = self._torch
+        with torch.cuda.device(self._device), torch.cuda.stream(self._stream):
+            if after is not None:
+                self._stream.wait_event(after)
+            fn()
+            ready = torch.cuda.Event()
+            ready.record(self._stream)
+        return ready
+
+    def compute_waits(self, ready: Any) -> None:
+        """The compute stream waits for `ready` (a piece's copies) before the work queued next: the host does not."""
+        self._torch.cuda.current_stream(self._device).wait_event(ready)
+
+    def computed(self) -> Any:
+        """The compute stream's work so far, finished: the host waits, so the memory of a piece about to be released
+        is never handed to the next load while a kernel still reads it. Returns the event the next load waits on."""
+        done = self._torch.cuda.Event()
+        done.record(self._torch.cuda.current_stream(self._device))
+        done.synchronize()
+        return done
+
+
+class _PieceWindow:
+    """The streamed pieces of one run whose weights the device holds at once: the piece computing and up to
+    `depth - 1` pieces loading ahead of it, in piece order, on a transfer stream (`_TransferStream`) by one loader
+    thread. A piece's copies gate only its own compute (`acquire`: the compute stream waits on its event); the piece
+    that takes a released piece's place loads after that piece's compute has finished (`release`). Prism priced the
+    window (`Partition.prefetch_depth`: any `depth` consecutive pieces fit beside the activations).
+
+    Without a transfer stream, or at depth 1, each piece loads when its turn comes and nothing runs beside it.
+
+    `load(i)` loads piece i, `free(i)` releases it after its run, `needs(i)` says whether piece i must load (a held
+    piece already loaded does not). A context manager: leaving it waits for the loader and releases every piece it
+    loaded that never ran (a run that raised), so no weights outlive the run the plan priced."""
+
+    def __init__(self, load: Callable[[int], None], free: Callable[[int], None], needs: Callable[[int], bool],
+                 count: int, depth: int, transfer: Optional[_TransferStream]):
+        self._load, self._free, self._needs = load, free, needs
+        self._transfer = transfer if depth > 1 else None
+        self._depth = depth if self._transfer is not None else 1
+        self._order: List[int] = [i for i in range(count) if needs(i)] if self._transfer is not None else []
+        self._next = 0                       # the position in `_order` of the next piece to load
+        self._loading: Dict[int, Any] = {}   # piece -> the future of its load
+        self._pool: Any = None
+
+    def __enter__(self) -> "_PieceWindow":
+        if self._transfer is not None:
+            from concurrent.futures import ThreadPoolExecutor
+            self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="nbx-piece-load")
+            for _ in range(self._depth):
+                self._submit(None)
+        return self
+
+    def _submit(self, after: Any) -> None:
+        if self._next < len(self._order):
+            i = self._order[self._next]
+            self._next += 1
+            self._loading[i] = self._pool.submit(self._transfer.load, lambda: self._load(i), after)
+
+    def acquire(self, i: int) -> None:
+        """Piece i's weights on the device before its first op: loaded now (no window), or its load awaited and the
+        compute stream ordered after its copies."""
+        if self._transfer is None:
+            if self._needs(i):
+                self._load(i)
+            return
+        future = self._loading.pop(i, None)
+        if future is not None:
+            self._transfer.compute_waits(future.result())
+
+    def release(self, i: int) -> None:
+        """Piece i has run: released (`free`), and the next piece of the window starts loading in its place."""
+        if self._transfer is None or i not in self._order:
+            self._free(i)
+            return
+        done = self._transfer.computed()
+        self._free(i)
+        self._submit(done)
+
+    def __exit__(self, *exc: Any) -> None:
+        if self._pool is None:
+            return
+        self._pool.shutdown(wait=True)
+        for i in sorted(self._loading):
+            self._free(i)
+        self._loading.clear()
+
+
+class LayerStreamingStrategy(ExecutionStrategy):
+    """The segments of the plan's window resident at a time, inside a single component."""
+
+    #: The window's segments' weights resident at a time, loaded and released around
     #: each segment. That is managing its own residency, and it is why this
     #: strategy needs the same runtime hook zero3 uses.
     manages_weight_residency = True
@@ -566,83 +677,76 @@ class LayerStreamingStrategy(ExecutionStrategy):
         # The pieces Prism holds between the component's runs (`layer_stream_resident`): loaded at the first run, kept
         # loaded until the component is released (`uninstall_for_executor`); the others load and unload around each run.
         held = (getattr(self.context, "layer_resident", None) or {}).get(component_name) or frozenset()
-        for i, (seg_exec, produced) in enumerate(zip(pieces, produced_by)):
-            sub = seg_exec._dag
-            needed = sub.get("segment_input_names") or []
-            if swapped:
-                from neurobrix.pytorch.strategies.value_parking import to_device, to_host
-                dev = getattr(seg_exec, "device", None)
-                # a sliced stretch reads some of its inputs only in slices: those stay on the host, each pass
-                # uploading its slice (`ChunkedPiece.sliced_input_names`, the rule Prism prices)
-                by_slice = set(seg_exec.sliced_input_names()) if hasattr(seg_exec, "sliced_input_names") else set()
-                reads = set(needed) - by_slice
-                for n in list(values):
-                    values[n] = to_device(values[n], dev) if n in reads else (
-                        values[n] if n in final else to_host(values[n]))
-            feed = {n: _piece_input(values, n) for n in needed}
-            missing = [n for n, v in feed.items() if v is _ABSENT]
-            if missing:
-                raise RuntimeError(
-                    f"layer_streaming: segment {sub.get('segment_index')} "
-                    f"of '{component_name}' needs {missing[:3]} and "
-                    f"nothing before it produced them")
-            # what this piece takes over leaves `values` now: the piece holds the only reference and frees it at its
-            # last use (`_build_segment_executors`)
-            # - only where it IS the last reader of the pieces as they run: a stretch run in slices replaces its segment
-            # after the hand-over was decided on the segments (`_slice_stretches`), and may read a value a segment before it
-            # was handed (MiniCPM-o-4_5 triton on the M4 Pro: segment 3 of llm.model found aten.mul::16 popped, 2026-11-06)
-            for tid in getattr(seg_exec, "_consumed_input_tids", None) or ():
-                if last_read.get(tid[len("input::"):]) == i:
-                    values.pop(tid[len("input::"):], None)
-            for tid in protected & produced:
-                seg_exec.protect_tensor_id(tid)
-            # This piece's weights, and only this piece's: the executor asks its own dag
-            # what it consumes.
-            if i not in held or not getattr(seg_exec, "_weights_loaded", False):
+        with self._piece_window(component_name, pieces, held, nbx_path) as window:
+            for i, (seg_exec, produced) in enumerate(zip(pieces, produced_by)):
+                sub = seg_exec._dag
+                needed = sub.get("segment_input_names") or []
+                if swapped:
+                    from neurobrix.pytorch.strategies.value_parking import to_device, to_host
+                    dev = getattr(seg_exec, "device", None)
+                    # a sliced stretch reads some of its inputs only in slices: those stay on the host, each pass
+                    # uploading its slice (`ChunkedPiece.sliced_input_names`, the rule Prism prices)
+                    by_slice = set(seg_exec.sliced_input_names()) if hasattr(seg_exec, "sliced_input_names") else set()
+                    reads = set(needed) - by_slice
+                    for n in list(values):
+                        values[n] = to_device(values[n], dev) if n in reads else (
+                            values[n] if n in final else to_host(values[n]))
+                feed = {n: _piece_input(values, n) for n in needed}
+                missing = [n for n, v in feed.items() if v is _ABSENT]
+                if missing:
+                    raise RuntimeError(
+                        f"layer_streaming: segment {sub.get('segment_index')} "
+                        f"of '{component_name}' needs {missing[:3]} and "
+                        f"nothing before it produced them")
+                # what this piece takes over leaves `values` now: the piece holds the only reference and frees it at its
+                # last use (`_build_segment_executors`)
+                # - only where it IS the last reader of the pieces as they run: a stretch run in slices replaces its segment
+                # after the hand-over was decided on the segments (`_slice_stretches`), and may read a value a segment before it
+                # was handed (MiniCPM-o-4_5 triton on the M4 Pro: segment 3 of llm.model found aten.mul::16 popped, 2026-11-06)
+                for tid in getattr(seg_exec, "_consumed_input_tids", None) or ():
+                    if last_read.get(tid[len("input::"):]) == i:
+                        values.pop(tid[len("input::"):], None)
+                for tid in protected & produced:
+                    seg_exec.protect_tensor_id(tid)
+                # This piece's weights, and only this piece's: the executor asks its own dag
+                # what it consumes.
                 # (the reload a token pays is measured once, at the machine's first launch: arena_probe.reloads)
-                self._load_piece(component_name, i, seg_exec, nbx_path)
-            _reset_segment_peak(seg_exec)
-            try:
-                out = seg_exec.run(feed, *args, **kwargs) or {}
-                capture.update(seg_exec.tensors_of_last_run(kept & produced))
-                _log.debug(f"   [{component_name}] segment {sub.get('segment_index')} computed: "
-                           f"{_segment_memory_line(seg_exec)}")
-            finally:
-                # Released before the next piece loads - a held piece excepted. This is the residency the plan
-                # was budgeted against.
-                if i not in held:
-                    seg_exec.unload_weights()
-                else:
-                    # A held piece keeps its weights and nothing of its run: its arena keeps its slots - inputs,
-                    # intermediates, outputs - to the next run, and 33 held pieces of mochi-1-preview's transformer held
-                    # 4.5 GB of them beside 10.8 GB of weights, MPS out of memory at the 27th (Apple silicon, 2026-10-27 23:26).
-                    # Its outputs are `out` (taken into `values` below), so the arena's references go now.
-                    seg_exec.release_run_tensors()
-            lost = sorted(t for t in protected & produced if t not in capture)
-            if lost:
-                raise RuntimeError(
-                    f"layer_streaming: segment {sub.get('segment_index')} of "
-                    f"'{component_name}' produced {lost[:3]}, protected on its base, and did "
-                    f"not keep it: the base's readers would find nothing")
-            if os.environ.get("NBX_LAYER_DIAG") == "1":
-                _log.debug(f"   [LAYERDIAG] seg{sub.get('segment_index')} "
-                           f"type={type(out).__name__} repr={repr(out)[:160]}")
-                _log.debug(f"   [LAYERDIAG] seg{sub.get('segment_index')} "
-                           f"declares {len(sub.get('output_tensor_ids') or [])} outputs, "
-                           f"returns {len(out)} keys; "
-                           f"returned={sorted(out)[:4]}; "
-                           f"kept={sorted(kept & produced)[:4]}")
-            values.update(out)
-            # `values` is now the only holder of what this piece made: kept bound to the end of the next piece's run,
-            # this piece's own result dict held every output on the device beside it, the ones parked on the host
-            # included (HAT-S at 2048 px on 16 GB: piece 1 held piece 0's 4 096 MB attention mask and two 2 304 MB maps
-            # the plan had parked, 2026-10-22).
-            del out, feed
-            # A value no later piece reads is released after its last reader, as the whole run frees a
-            # tensor after its last use: held to the end, every seam the component crossed stayed beside
-            # the pieces Prism priced without it (its live curve frees it).
-            for n in [n for n, j in last_read.items() if j == i and n in values and n not in final]:
-                del values[n]
+                window.acquire(i)
+                _reset_segment_peak(seg_exec)
+                try:
+                    out = seg_exec.run(feed, *args, **kwargs) or {}
+                    capture.update(seg_exec.tensors_of_last_run(kept & produced))
+                    _log.debug(f"   [{component_name}] segment {sub.get('segment_index')} computed: "
+                               f"{_segment_memory_line(seg_exec)}")
+                finally:
+                    # Released before the piece that takes its place in the window loads - a held piece keeps its
+                    # weights (`_piece_window`). This is the residency the plan was budgeted against.
+                    window.release(i)
+                lost = sorted(t for t in protected & produced if t not in capture)
+                if lost:
+                    raise RuntimeError(
+                        f"layer_streaming: segment {sub.get('segment_index')} of "
+                        f"'{component_name}' produced {lost[:3]}, protected on its base, and did "
+                        f"not keep it: the base's readers would find nothing")
+                if os.environ.get("NBX_LAYER_DIAG") == "1":
+                    _log.debug(f"   [LAYERDIAG] seg{sub.get('segment_index')} "
+                               f"type={type(out).__name__} repr={repr(out)[:160]}")
+                    _log.debug(f"   [LAYERDIAG] seg{sub.get('segment_index')} "
+                               f"declares {len(sub.get('output_tensor_ids') or [])} outputs, "
+                               f"returns {len(out)} keys; "
+                               f"returned={sorted(out)[:4]}; "
+                               f"kept={sorted(kept & produced)[:4]}")
+                values.update(out)
+                # `values` is now the only holder of what this piece made: kept bound to the end of the next piece's run,
+                # this piece's own result dict held every output on the device beside it, the ones parked on the host
+                # included (HAT-S at 2048 px on 16 GB: piece 1 held piece 0's 4 096 MB attention mask and two 2 304 MB maps
+                # the plan had parked, 2026-10-22).
+                del out, feed
+                # A value no later piece reads is released after its last reader, as the whole run frees a
+                # tensor after its last use: held to the end, every seam the component crossed stayed beside
+                # the pieces Prism priced without it (its live curve frees it).
+                for n in [n for n, j in last_read.items() if j == i and n in values and n not in final]:
+                    del values[n]
 
         # The component's declared outputs, keyed as a whole run keys them (`output_name`,
         # else the tid) - not the last piece's dict, which holds only what the last piece
@@ -844,6 +948,29 @@ class LayerStreamingStrategy(ExecutionStrategy):
         container."""
         held = self._host_tier(component_name).pieces.get(index)
         seg_exec.load_weights(nbx_path, component_name, **({"host_held": held} if held is not None else {}))
+
+    def _piece_window(self, component_name: str, pieces: List[Any], held, nbx_path: str) -> _PieceWindow:
+        """The window one run of the component's pieces loads through (`_PieceWindow`): as deep as the plan priced it
+        (`layer_stream_prefetch`, one piece when absent), on the pieces' device's transfer stream where it has one.
+        A piece loads unless it is held between runs and already loaded; after its run a streamed piece unloads and a
+        held one keeps its weights and nothing of its run: its arena keeps its slots - inputs, intermediates,
+        outputs - to the next run, and 33 held pieces of mochi-1-preview's transformer held 4.5 GB of them beside
+        10.8 GB of weights, MPS out of memory at the 27th (Apple silicon, 2026-10-27 23:26). Its outputs are taken into
+        the run's values, so the arena's references go then."""
+        depth = int((getattr(self.context, "layer_prefetch", None) or {}).get(component_name) or 1)
+
+        def needs(i: int) -> bool:
+            return i not in held or not getattr(pieces[i], "_weights_loaded", False)
+
+        def free(i: int) -> None:
+            if i in held:
+                pieces[i].release_run_tensors()
+            else:
+                pieces[i].unload_weights()
+
+        transfer = _TransferStream.on(getattr(pieces[0], "device", None)) if depth > 1 and pieces else None
+        return _PieceWindow(lambda i: self._load_piece(component_name, i, pieces[i], nbx_path), free, needs,
+                            len(pieces), depth, transfer)
 
     def install_for_executor(self, component_name: str, executor) -> bool:
         """Make this component's own executor run segment by segment.

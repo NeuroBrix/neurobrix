@@ -130,7 +130,7 @@ def oom_figures(exc: BaseException, device=None) -> Optional[Tuple[str, int, int
     """(device, bytes live on it, bytes the failed allocation asked) at a device out-of-memory: the ask and the CUDA card
     read from torch's message in `exc`'s chain (`device` where the message names no card), the live bytes from the
     device's allocator now (`allocator_figures`), the failed call's tensors still held by its frames, less the captured
-    command graphs' private pools (`graph_pool_bytes`). None where no
+    sequence graphs' private pools (`graph_pool_bytes`). None where no
     message of the chain states its ask, or no device is known."""
     from neurobrix.core.runtime.replan import first_in_chain
     said = first_in_chain(exc, lambda e: _ASK.search(str(e)) is not None)
@@ -145,9 +145,9 @@ def oom_figures(exc: BaseException, device=None) -> Optional[Tuple[str, int, int
 
 
 def graph_pool_bytes(device: str) -> int:
-    """The bytes allocated on a CUDA `device` in the private pools of captured command graphs (torch's memory snapshot:
+    """The bytes allocated on a CUDA `device` in the private pools of captured sequence graphs (torch's memory snapshot:
     a segment of a pool other than the default one, (0, 0)): Prism prices them apart, as the captured decode step's
-    reserve (`ComponentMemory.command_graph_bytes`), never as a component's demand. 0 elsewhere."""
+    reserve (`ComponentMemory.sequence_graph_bytes`), never as a component's demand. 0 elsewhere."""
     import torch
     if not device.startswith("cuda") or not torch.cuda.is_available():
         return 0
