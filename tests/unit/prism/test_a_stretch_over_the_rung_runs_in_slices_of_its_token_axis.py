@@ -449,3 +449,52 @@ def test_a_pinned_op_computes_and_keeps_fp32_from_the_next_run(mode, monkeypatch
     to64 = (lambda t: t.numpy().astype("float64")) if mode.startswith("triton") else (lambda t: t.double().numpy())
     import numpy as np
     np.testing.assert_allclose(to64(after), to64(before), rtol=2e-2, atol=2e-2)
+
+
+def _linear_graph(name, make):
+    """The block (`make`) with q a linear of h by a [D, D] weight (`param::wl`), every tensor at `name`."""
+    g = _half_graph_of(make, name)
+    g["ops"][FIRST] = dict(g["ops"][FIRST], op_type="aten::linear",
+                           input_tensor_ids=["aten.mul::0::out_0", "param::wl"],
+                           attributes={"args": [_ref("aten.mul::0::out_0"), _ref("param::wl")], "kwargs": {}})
+    g["tensors"]["param::wl"] = dict(_t("param::wl", [D, D], [D, D], is_parameter=True, weight_name="wl"), dtype=name)
+    return g
+
+
+@pytest.mark.parametrize("mode", ["sequential", "compiled"])
+def test_the_precision_pin_of_a_sliced_stretch_never_reaches_an_op_that_reads_a_weight(mode, monkeypatch):
+    """The pin a sliced stretch sets on its rerun (`ChunkedPiece._pins_of`) names the producers of the contractions
+    it sums over the token slices. A contraction over the axis reads two operands that carry it
+    (`chunked_region._rule_matmul`); a weight never does, so a linear over a weight is sliced, never summed, and
+    never pinned. A bound weight (`--quantize-weights`) therefore never receives the fp32 activation of that pin;
+    the fp32 activation a vendor pin hands one is refused by name (`_fused_linear`)."""
+    from neurobrix.pytorch.core.dtype import engine as DE
+    monkeypatch.setattr(DE, "compute_dtype_for_placement", lambda device, dtype: dtype)
+    half = "bfloat16"
+    weights = {w: v.to(torch.bfloat16) for w, v in WEIGHTS.items()}
+    weights["wl"] = torch.randn(D, D).to(torch.bfloat16)
+    monkeypatch.setitem(globals(), "WEIGHTS", weights)
+    monkeypatch.setattr(sys.modules[__name__], "_graph", lambda _g=_graph: _linear_graph(half, _g))
+    ax = TokenAxis(_graph(), "s1")
+    plan, why = plan_region(ax, ax.index[FIRST], ax.index[LAST])
+    assert plan is not None, why
+    assert plan.contractions == ["aten.bmm::0::out_0"] and FIRST in plan.passes[0].ops
+
+    def ex(m):
+        e = _CpuExecutor(family="image", vendor="nvidia", arch="volta", device="cpu", dtype=half, mode=m)
+        e.load_graph_from_dict(_graph())
+        return e
+    monkeypatch.setattr(sys.modules[__name__], "_executor", ex)
+    pinned = []
+    real_pin = GraphExecutor.pin_fp32_ops
+    monkeypatch.setattr(GraphExecutor, "pin_fp32_ops",
+                        lambda self, uids: pinned.append(set(uids)) or real_pin(self, uids))
+    whole = ex(mode)
+    whole.load_weights(None, COMPONENT)
+    x = torch.randn(B, 4 * T_BUILD + 1, D).to(torch.bfloat16)
+    want = whole.run({"hidden_states": x})
+    got = _streamed(mode, _chunk(2)).execute_component(COMPONENT, "loop", {"hidden_states": x})
+    assert pinned == [{"aten.bmm::0"}], pinned                      # the rerun ran, and pinned the contraction alone
+    reads = set(_graph()["ops"]["aten.bmm::0"]["input_tensor_ids"])
+    assert not any(_graph()["tensors"][t].get("is_parameter") for t in reads)
+    torch.testing.assert_close(got["sample"].float(), want["sample"].float(), rtol=5e-2, atol=5e-2)

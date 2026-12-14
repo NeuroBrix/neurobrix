@@ -19,7 +19,7 @@ except ImportError:
 
 _log = logging.getLogger(__name__)
 
-VALID_RUNTIME_QUANT_MODES = ("int8",)
+VALID_RUNTIME_QUANT_MODES = ("int8", "int4", "int4_hadamard")
 DEFAULT_QUANT_CACHE_MAX_ENTRIES = 16
 DEFAULT_QUANT_CACHE_MAX_BYTES = 32 * 1024 * 1024 * 1024  # 32 GiB
 

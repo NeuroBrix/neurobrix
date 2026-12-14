@@ -33,10 +33,11 @@ DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "ho
            "hardware_facts.py": {"_platform", "_props_facts", "_torch_facts", "_torch_version", "measurements_owed",
                                  "merged", "_policy_value", "_set", "_value",
                                  "_probe_ops", "_beyond", "_ceil2", "op_workspace_measured",
-                                 "conv3d_workspace_measured", "private_reserve_measured", "compiled_memory_here"},
-           # the compiled loader stages a card's reads through blocks of PyTorch's caching host allocator, priced at
-           # their power-of-two class; the Triton loader holds none
-           "host_footprint.py": {"pinned_class"}}
+                                  "conv3d_workspace_measured", "private_reserve_measured", "command_graph_driver_measured",
+                                  "command_graph_driver_fit", "compiled_memory_here"},
+            # the compiled loader stages a card's reads through blocks of PyTorch's caching host allocator, priced at
+            # their power-of-two class; the Triton loader holds none
+            "host_footprint.py": {"pinned_class"}}
 #: what the PyTorch twin drops: Triton-only helpers that the PyTorch Prism never runs (R34 PR1)
 TRITON_ONLY = {
     "arena_probe.py": {
@@ -76,14 +77,16 @@ def _members(path: Path):
 # Under owner VISION §8, the Triton and PyTorch Prism branches need not have identical internal helper
 # modules: plan_cache.py holds Triton-only per-solve caches (sharing, memory, force-fp32, component works)
 # that PyTorch Prism does not carry.
-# observed_demand.py prices a re-plan at the demand the Triton executor recorded where it ran out of device memory
-# (`RuntimeExecutor._observed_demand_mb`); the compiled engine records none and re-plans as it loaded.
-TRITON_ONLY_MODULES = {"plan_cache.py", "observed_demand.py"}
+TRITON_ONLY_MODULES = {"plan_cache.py"}
+# ... and the PyTorch Prism prices what only the compiled engine holds: the captured decode steps' command graphs
+# (command_graph_reserve.py; the Triton engine captures none), through torch's caching allocator replayed
+# (caching_pool_replay.py; the Triton engine allocates through the library, whose pool its Prism replays).
+PYTORCH_ONLY_MODULES = {"command_graph_reserve.py", "caching_pool_replay.py"}
 
 
 def test_every_module_has_its_twin_with_the_same_members():
-    assert _modules(TORCH_PRISM) == sorted(set(_modules(TRITON_PRISM)) - TRITON_ONLY_MODULES)
-    for rel in _modules(TORCH_PRISM):
+    assert sorted(set(_modules(TORCH_PRISM)) - PYTORCH_ONLY_MODULES) == sorted(set(_modules(TRITON_PRISM)) - TRITON_ONLY_MODULES)
+    for rel in sorted(set(_modules(TORCH_PRISM)) - PYTORCH_ONLY_MODULES):
         torch_side, triton_side = _members(TORCH_PRISM / rel), _members(TRITON_PRISM / rel)
         assert torch_side - triton_side == DROPPED.get(rel, set()), rel
         assert triton_side - torch_side == TRITON_ONLY.get(rel, set()), rel

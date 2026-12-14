@@ -503,7 +503,7 @@
     5
    ],
    "src/neurobrix/pytorch/prism/profiler.py::ActivationProfiler._resolve_shape": [
-    47,
+    43,
     5
    ],
    "src/neurobrix/pytorch/prism/profiler.py::ActivationProfiler.build_symbol_map": [
@@ -523,7 +523,7 @@
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._compute_memory": [
-    230,
+    228,
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._detect_op_level_tiling_pairs": [
@@ -567,7 +567,7 @@
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._temporal_stream": [
-    116,
+    115,
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._try_block_scatter": [
@@ -595,7 +595,7 @@
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._vendor_tiling": [
-    67,
+    66,
     3
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver.solve": [
