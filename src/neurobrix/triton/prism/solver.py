@@ -2647,6 +2647,7 @@ class PrismSolver:
             container, neural_components, input_config, target_dtype_str,
             profile=profile, component_dtypes=None if _settled else component_dtypes,
         )
+        self._priced_at_observed(component_memory)
         # A component whose vendor's own reference runs in temporal chunks runs so at every request: its
         # activations are one chunk's (`_declared_streams`).
         self._declared_streams(container, component_memory, profile)
@@ -2850,6 +2851,7 @@ class PrismSolver:
                     container, neural_components, input_config, target_dtype_str,
                     profile=profile,
                 )
+                self._priced_at_observed(component_memory)
                 sorted_components = sorted(component_memory.items(), key=lambda x: -x[1].total_bytes)
                 devices = self._prepare_devices(profile)
                 candidates = self._evaluate_all_strategies(
@@ -3862,7 +3864,7 @@ class PrismSolver:
         return shape_of
 
     def solve_smart(self, container, profile, input_config=None, serve_mode: bool = False,
-                    mode: str = "compiled", replan: bool = True, declined=()):
+                    mode: str = "compiled", replan: bool = True, declined=(), observed=None):
         """The plan sized by the pool's facts; and when the machine is busy NOW (the execution door: what is free is
         below what that plan places), the plan RE-SOLVED on what is really free - the owner, 2026-10-26 19:21: a user
         who opened a browser gets a slower plan that runs, said in clear ("machine busy: X MB taken by other
@@ -3872,8 +3874,11 @@ class PrismSolver:
 
         `declined`: the strategies that ran out of device memory in this run, never given again - a run that consented
         to a slow plan descends the ladder one rung each time a plan fails it (`RuntimeExecutor._replanned_plan`), down
-        to CPU offload, then the CPU (the owner's rule 11: with the user's consent a run is never refused)."""
+        to CPU offload, then the CPU (the owner's rule 11: with the user's consent a run is never refused).
+        `observed`: {component: MB} what a component was seen to need where it ran out of device memory in this run -
+        its price is never below it (`_priced_at_observed`)."""
         self._oom_declined = frozenset(declined or ())
+        self._oom_observed = dict(observed or {})
         init_solve_caches(self)
         try:
             plan = self.solve(container, profile, input_config, serve_mode=serve_mode, mode=mode)
@@ -3931,7 +3936,7 @@ class PrismSolver:
         finally:
             self.__dict__.pop("_declared_fusions", None)      # the fused graphs end with the planning (one graph each)
             clear_solve_caches(self)
-            self._oom_declined = frozenset()
+            self._oom_declined, self._oom_observed = frozenset(), {}
 
     def _busy_readings(self, profile):
         """({device: MB free now}, the host's MB free now for a unified pool or None, MB held by others) - the
@@ -5738,6 +5743,13 @@ class PrismSolver:
 
         manifest = container.get_manifest() or {}
         all_comps = set(manifest.get("components", {}).keys())
+        # A warm daemon releases nothing between a flow's stages (the flow's `_unload_component` under
+        # `persistent_mode`): no component is transient there, every weight is resident beside the component that runs
+        # - the room `_try_op_level_tiling` reads (`resident_beside`). Classified transient, a served Sana 4K's text
+        # encoder was priced released before its VAE ran, and the VAE met the 13 517 MB the daemon still held (V100-32GB,
+        # triton, 2026-12-14).
+        if getattr(self, "_serve_mode", False) and not getattr(self, "_serve_cold_fallback", False):
+            return all_comps, set()
         category = getattr(self, '_model_category', 'diffusion')
         persistent = set()
 
@@ -7739,6 +7751,19 @@ class PrismSolver:
             return "its host side overshot the pool the profile declares (installed RAM less the engine's measured base), at this rung"
         return "it ran out of device memory in this run" if strategy in getattr(self, "_oom_declined", ()) else None
 
+    def _observed_activation_bytes(self, name: str, weight_bytes: int, overhead_bytes: int = 0) -> int:
+        """The activation bytes a component was seen to need where it ran out of device memory in this run (its observed
+        demand less its weights and overhead, `solve_smart(observed=)`); 0 where nothing was observed."""
+        mb = (getattr(self, "_oom_observed", None) or {}).get(name)
+        return max(0, int(mb * 1024 * 1024) - int(weight_bytes) - int(overhead_bytes)) if mb else 0
+
+    def _priced_at_observed(self, component_memory) -> None:
+        """Every component that ran out of device memory in this run priced at no less than it was seen to need there:
+        the re-plan never derives again the estimate the card refuted (`RuntimeExecutor._replanned_plan`)."""
+        for name, m in component_memory.items():
+            m.activation_bytes = max(m.activation_bytes,
+                                     self._observed_activation_bytes(name, m.weight_bytes, m.overhead_bytes))
+
     def _plan_class(self, candidates) -> int:
         """The residency class of the candidate the cascade would choose (the highest score among those it does not
         turn down, `_declined_why`), -1 when nothing places. A declined top candidate read here hid the guidance split
@@ -8675,6 +8700,10 @@ class PrismSolver:
         priced = {}
         for n, _m in blocking:
             peak_b, at = self._tiled_peak_bytes(container, n, plans[n], profile, input_config)
+            # the tiling the runtime ran is the detector's: a demand observed under it holds whatever the tiled price
+            _seen = self._observed_activation_bytes(n, _m.weight_bytes, _m.overhead_bytes)
+            if _seen > peak_b:
+                peak_b, at = _seen, "its observed out-of-memory"
             room = room_of(n)
             if peak_b / (1024 * 1024) > room:
                 pl = plans[n]

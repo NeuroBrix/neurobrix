@@ -1,0 +1,94 @@
+"""A served component whose activations overflow the room it runs in, even tiled, is never planned whole by a resident
+rung - at the daemon's load nor at its re-plan after a device out-of-memory (Triton Prism).
+
+Why: a served image model at 4096x4096 on one V100-32GB (triton, 2026-12-14). At load the op-level tiling rung read its
+decoder's tiled activations over the room the daemon leaves (every component's weights held warm), yet
+single_gpu_lifecycle accepted the plan, priced as if the text encoder were released before the decoder ran - a warm
+daemon releases nothing. The decoder met the 13.5 GB the daemon still held and ran out of device memory; the re-plan was
+then priced cold (no component held beside the decoder), read "no component's activation overflows the room it runs
+in", gave the same plan and refused. The same figures must give the same verdict at load and at the re-plan, and the
+out-of-memory's own figure must raise the estimate it refuted.
+
+No card, no container: the solver's rungs over a decoder-shaped component (a conv/upsample chain whose tiled peak the
+stubbed profiler prices at a 4096x4096 request), an iterative flow's topology, and `arm_replan`'s solve. Red without the
+fix: the lifecycle rung accepts the served plan, the re-plan is solved cold, the observed demand never reaches the price."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+from neurobrix.triton.prism.solver import ComponentMemory, DeviceState, PrismSolver
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # the Triton side (tests/conftest.py): `arm_replan` asks the door
+
+_MB = 1024 * 1024
+_FLOW = {"flow": {"type": "iterative_process", "pre_loop": ["encoder"], "loop": {"components": ["denoiser"]},
+                  "post_loop": ["decoder"]}}
+# weights and activations (MB) at the request: the decoder's 20 480 MB are its conv/upsample chain at 4096x4096
+_FIGURES = {"encoder": (4986, 56), "denoiser": (6121, 3565), "decoder": (1191, 20480)}
+_CARD = DeviceState("cuda:0", capacity_mb=32105.0, budget_mb=32105.0)
+
+
+def _solver(serve: bool, observed=None) -> tuple:
+    s = PrismSolver()
+    s.oom_reserve_mb = 3072
+    s._serve_mode, s._serve_cold_fallback = serve, False
+    s._model_category, s._needs_kv_cache = "diffusion", False
+    s._flow_topology = lambda _c: _FLOW
+    s._arena_over_allocation = lambda *_a, **_k: None
+    s._live_floor = {}
+    s._neural_components = [SimpleNamespace(name=n) for n in _FIGURES]
+    s._input_config, s._target_dtype_str = SimpleNamespace(height=4096, width=4096), "bfloat16"
+    tiled = SimpleNamespace(fusion_pairs=[1, 2, 3], tiled_ops=[1] * 23, residual_chains=[1] * 9)
+    s._detect_op_level_tiling_pairs = lambda *_a: {"decoder": tiled}
+    # the chain's peak under the detector's tiling: its pixel shuffle's output stays whole whatever the bands
+    s._tiled_peak_bytes = lambda _c, _n, _p, _pr, _ic: (20480 * _MB, "aten.pixel_shuffle::4")
+    s._oom_observed = dict(observed or {})
+    mem = {n: ComponentMemory(n, weight_bytes=w * _MB, activation_bytes=a * _MB, overhead_bytes=0)
+           for n, (w, a) in _FIGURES.items()}
+    s._priced_at_observed(mem)
+    container = MagicMock()
+    container.get_manifest.return_value = {"components": {n: {} for n in _FIGURES}}
+    return s, mem, container
+
+
+def _verdicts(serve: bool, observed=None):
+    s, mem, container = _solver(serve, observed)
+    comps = sorted(mem.items(), key=lambda x: -x[1].total_bytes)
+    profile = SimpleNamespace(devices=[SimpleNamespace(index=0)])
+    tiling = s._try_op_level_tiling(comps, mem, [_CARD], {}, profile, container)
+    lifecycle = s._try_single_gpu_lifecycle(comps, mem, [_CARD], {}, profile, container)
+    return tiling, lifecycle, getattr(s, "_op_tiling_declined", None)
+
+
+def test_served_the_overflow_the_tiling_rung_reads_is_one_no_whole_component_rung_accepts():
+    tiling, lifecycle, why = _verdicts(serve=True)
+    assert tiling is None and "20480 MB at aten.pixel_shuffle::4 over the 16735 MB room" in why
+    assert lifecycle is None          # every weight held warm beside the decoder: 12 298 + 20 480 MB over 32 105 MB
+
+
+def test_a_run_s_cold_flow_releases_its_stages_and_both_rungs_agree_the_decoder_fits():
+    tiling, lifecycle, _ = _verdicts(serve=False)
+    assert tiling is None and lifecycle is not None    # the decoder alone beside its own weights: 21 671 MB
+
+
+def test_the_observed_demand_raises_the_price_the_card_refuted_whole_and_tiled():
+    _, mem, _ = _solver(serve=True, observed={"decoder": 22639.0})
+    assert mem["decoder"].activation_mb == pytest.approx(22639 - 1191)
+    assert mem["denoiser"].activation_mb == 3565            # a component that never ran out keeps its estimate
+    _, _, why = _verdicts(serve=True, observed={"decoder": 22639.0})
+    assert "21448 MB at its observed out-of-memory over the 16735 MB room" in why
+
+
+def test_a_daemon_s_re_plan_is_solved_as_its_load_was_served_and_carries_the_observed_demand(monkeypatch):
+    from neurobrix.cli.commands import run as R
+    seen = []
+    monkeypatch.setattr(PrismSolver, "solve_smart", lambda self, *a, **kw: seen.append(kw) or SimpleNamespace())
+    for persistent in (lambda plan: True, None):
+        ex = SimpleNamespace()
+        R.arm_replan(ex, "triton", "container", "profile", "input", "cache", None, None, persistent=persistent)
+        ex.replan.solve(declined=("single_gpu_lifecycle",), observed={"decoder": 22639.0})
+    assert [kw["serve_mode"] for kw in seen] == [True, False]          # a daemon's priced warm, a run's cold
+    assert all(kw["observed"] == {"decoder": 22639.0} and kw["declined"] == ("single_gpu_lifecycle",) for kw in seen)

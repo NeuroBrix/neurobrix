@@ -712,8 +712,12 @@ def arm_replan(executor, execution_mode, container, hw_profile, input_config, ca
         is_oom = _branch_door.module("cli", "commands.run", mode=execution_mode).device_oom_test()
         record = lambda: _record_triton_growth(growth, cache_path, hw_profile)
 
-    def solve(declined=()):
-        plan = PrismSolver().solve_smart(container, hw_profile, input_config, mode=execution_mode, declined=declined)
+    def solve(declined=(), **facts):
+        # a daemon's plan is priced as it was at its load (`solve_served`: every component it serves warm held at once),
+        # so the re-plan reads the room the load read; `facts`: what the engine's re-plan measured (the Triton one's
+        # `observed`, a component's demand where it ran out of device memory)
+        plan = PrismSolver().solve_smart(container, hw_profile, input_config, mode=execution_mode, declined=declined,
+                                         serve_mode=persistent is not None, **facts)
         if getattr(plan, "execution_door", None):
             raise RuntimeError(plan.execution_door)
         return plan
