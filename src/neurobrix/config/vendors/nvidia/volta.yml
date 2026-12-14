@@ -55,6 +55,10 @@ tiling:
   extent_lattice: 16
 
 memory:
+  # How many streamed pieces of a layer-streamed component hold their weights on this device at once: the piece
+  # computing and the ones loading ahead of it on a transfer stream (`pytorch/prism/layer_partition.prefetch_depth`).
+  # 1: one piece at a time, each loaded when its turn comes. A deeper window is written here once measured on the device.
+  layer_stream_prefetch_depth: 1
   compiled_stream_driver_over_price: null   # not measured on this device (C1, 2026-10-27): a stream chunk is priced at its tensors
   # What the Triton runtime holds on the card OUTSIDE every allocator beyond the context read when a plan starts, grown
   # during a run (kernel modules and the local memory the driver reserves as they load): Prism's budget holds it

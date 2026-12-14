@@ -30,6 +30,10 @@ block_sizes:
 
 # Memory constraints - H100 SXM5/PCIe.
 memory:
+  # How many streamed pieces of a layer-streamed component hold their weights on this device at once: the piece
+  # computing and the ones loading ahead of it on a transfer stream (`pytorch/prism/layer_partition.prefetch_depth`).
+  # 1: one piece at a time, each loaded when its turn comes. A deeper window is written here once measured on the device.
+  layer_stream_prefetch_depth: 1
   # the Triton arena's hold over the walked activations, while a component runs whole: not measured on this device -
   # a Triton plan here is refused by name (`PrismSolver._live_activation_mb`)
   triton_arena_activation_factor: null
