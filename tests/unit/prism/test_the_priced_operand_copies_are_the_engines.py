@@ -125,3 +125,46 @@ def test_the_triton_engine_s_copies_are_priced(op_type, dtypes, same, engine):
     name = op_type.split("::")[-1]
     got = _spied(lambda f: eng.wrap_op(name, f, "op::0", {}), args)
     assert _prism(op_type, dtypes, same, engine) == got, f"{op_type} {dtypes}: Prism vs the engine's {got}"
+
+
+# (op_type, operand dtypes, pinned in fp32_op_uids): the operand at index 0 is an fp32 transpose
+LAYOUT_CASES = [
+    ("aten::mm", ["float32", "float16"], False),                   # fp16 needing fp32: the fp32 wrapper
+    ("aten::layer_norm", ["float32", "float16"], False),           # AMP_FP32
+    ("aten::add", ["float32", "float32"], True),                   # a vendor's fp32 pin, every operand at fp32
+    ("aten::atan2", ["float32", "float16"], False),                # promote: the fp16 one widened, the fp32 one kept
+]
+
+
+@pytest.mark.parametrize("op_type,dtypes,pinned", LAYOUT_CASES, ids=[c[0] for c in LAYOUT_CASES])
+@pytest.mark.parametrize("strided", [True, False], ids=["strided", "contiguous"])
+def test_an_fp32_operand_the_fp32_wrapper_makes_contiguous_is_priced_only_when_strided(op_type, dtypes, pinned,
+                                                                                       strided):
+    """`_make_fp32_wrapper` casts no fp32 operand, and still `.contiguous()`s one that reaches it strided (a transposed
+    fp32 weight): Prism names it beside the casts (`ExecutedWidths.layout`), and the captured step's reserve copies it
+    where it is strided (`command_graph_reserve._op_events`)."""
+    from neurobrix.pytorch.core.dtype.engine import DtypeEngine
+    pin = frozenset({"op::0"}) if pinned else frozenset()
+    eng = DtypeEngine(torch.float16, graph_dtype=torch.float16, fp32_op_uids=pin)
+    first = torch.zeros(4, 4, dtype=torch.float32)
+    args = (first.t() if strided else first, torch.zeros(4, 4, dtype=getattr(torch, dtypes[1])))
+    got = _spied(lambda f: eng.compile_op(op_type, f, {}, "op::0"), args)
+
+    ins = [f"input::x{i}" for i in range(len(dtypes))]
+    T = {t: {"shape": [4, 4], "dtype": d, "is_input": True, "seam_alias_of": "test"} for t, d in zip(ins, dtypes)}
+    T["out"] = {"shape": [4, 4], "dtype": "float16"}
+    op = {"op_uid": "op::0", "op_type": op_type, "input_tensor_ids": ins, "output_tensor_ids": ["out"],
+          "attributes": {"args": [{"type": "tensor", "tensor_id": t} for t in ins]}}
+    dag = {"tensors": T, "ops": {"op::0": op}, "execution_order": ["op::0"], "input_tensor_ids": ins,
+           "output_tensor_ids": ["out"], "torch_dtype": "float16"}
+    casts, layout = {}, {}
+    pytorch_widths.runtime_dtypes(dag, "float16", "compiled", has_native_bf16=False, attention_operands="narrowest",
+                                  contract=pytorch_widths.PrecisionContract(False, pin, frozenset(), "test"),
+                                  stores_fp64=False, casts=casts, layout=layout)
+    priced = [(ins.index(t), d) for t, d in casts.get("op::0", [])]
+    priced += [(ins.index(t), "float32") for t in layout.get("op::0", []) if strided and t == ins[0]]
+    assert sorted(priced) == got, f"{op_type} {dtypes}: Prism {sorted(priced)} vs the engine's {got}"
+    # under the fp32 wrapper every fp32 operand and no other (a half one is copied by its cast, never priced twice);
+    # the promote wrapper makes no layout copy
+    wrapped = op_type != "aten::atan2"
+    assert layout.get("op::0", []) == [t for t, d in zip(ins, dtypes) if d == "float32" and wrapped]

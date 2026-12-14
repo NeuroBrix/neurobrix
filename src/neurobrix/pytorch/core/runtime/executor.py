@@ -42,7 +42,19 @@ def _release_device_memory(device) -> None:
 #: what one request sets up on the executor and its units read back: held per request while requests interleave
 #: (core/serving/request_scope.py); the graph executors' interceptors and the branch's run streams ride with them
 _PER_REQUEST = ("variable_resolver", "_input_resolver", "_input_synthesizer", "_output_extractor", "_flow_ctx",
-                "_completed", "_replanned", "_oom_strategies", "_binned_request", "_family_layer", "_loop_id")
+                "_completed", "_replanned", "_oom_strategies", "_oom_observed", "_binned_request", "_family_layer",
+                "_loop_id")
+
+
+def _kv_tensors(executor) -> list:
+    """The tensors of the KV caches `executor` holds open (`core/flow/decoder_cache.open_decoder_cache`: its pages'
+    pools, with their scales and zero points where the cache is quantized): its decoder's and a served autoregressive
+    session's (`_kv_served_wrapper`, held past the run that opened it); none where it opened no cache. A storage both
+    hold is counted once by the reader (`device_utils.tensor_bytes_on`)."""
+    caches = [getattr(getattr(executor, owner, None), "cache", None)
+              for owner in ("_decoder_kv_wrapper", "_kv_served_wrapper")]
+    return [t for cache in caches for name in ("k_pools", "v_pools", "k_scales", "v_scales", "k_zps", "v_zps")
+            for t in (getattr(cache, name, None) or {}).values()]
 
 
 class RuntimeExecutor:
@@ -132,6 +144,7 @@ class RuntimeExecutor:
         # the recovery from a device out-of-memory at a component (core/runtime/replan.py), armed by the entry point
         self.replan, self._completed, self._replanned, self._flow_ctx = None, set(), set(), None
         self._oom_strategies = set()       # the plans' strategies that ran out of device memory in this run
+        self._oom_observed = {}            # {component: MB it was seen to need where it ran out of device memory}
 
     def _get_loop_id(self) -> str:
         """Get loop_id from variables.json contract. ZERO HARDCODE."""
@@ -451,7 +464,7 @@ class RuntimeExecutor:
 
         self._arm_random_streams(inputs, merged_defaults)
         self._flow_ctx = ctx
-        self._completed, self._replanned, self._oom_strategies = set(), set(), set()
+        self._completed, self._replanned, self._oom_strategies, self._oom_observed = set(), set(), set(), {}
         # Get and execute flow handler
         handler = self._create_flow_handler(flow_type, ctx)
         try:
@@ -1042,6 +1055,7 @@ class RuntimeExecutor:
                 if self.replan is None or not self.replan.is_device_oom(exc):
                     raise
                 failure = (str(exc).splitlines() or [type(exc).__name__])[0]
+                demand_mb = self._observed_demand_mb(comp_name, exc)
                 # with the user's consent to a slow plan the run descends again, below every plan that failed it: the
                 # ladder is finite (each re-plan declines one more strategy), its end the CPU
                 if comp_name in self._replanned and not self._slow_consented():
@@ -1051,12 +1065,32 @@ class RuntimeExecutor:
                         f"re-planned once, never in a loop{DESCENT_NEEDS_CONSENT}") from exc
             # out of the except block: the failed call's frames and their tensors are gone before anything is released
             self.release_host_tiers()      # the plan's host-held pieces: the re-plan reads the RAM free without them
-            self._replan_after_oom(comp_name, failure)
+            self._replan_after_oom(comp_name, failure, demand_mb)
             if still is not None and not still():
                 from neurobrix.core.runtime.replan import Restaged
                 raise Restaged(f"{comp_name}: the adopted plan runs this call as its caller stages it again")
         self._completed.add(comp_name)
         return output
+
+    def _observed_demand_mb(self, comp_name: str, exc: BaseException) -> Optional[float]:
+        """What `comp_name` was seen to need where it ran out of device memory: the bytes live on the device and the ask
+        that failed (torch's out-of-memory message and allocator, `device_utils.oom_figures`), less the weights the
+        other components loaded on that device hold now. Read at the failure, never from a baseline taken at the
+        component's load: a warm daemon reuses an early-loaded component after later ones loaded beside it, and their
+        weights are not its demand; nor is the KV cache another component holds on that device, its weights loaded or
+        not (its pages' tensors as allocated, none where it opened no cache), nor any captured graph's pool
+        (`oom_figures`). What
+        another component handed it is its input, part of its demand. None where the error states no figures."""
+        from neurobrix.pytorch.core.device_utils import oom_figures, tensor_bytes_on
+        figures = oom_figures(exc, getattr(self.executors.get(comp_name), "device", None))
+        if figures is None:
+            return None
+        device, live, requested = figures
+        others = [e for c, e in self.executors.items() if c != comp_name]
+        beside = [t for e in others if getattr(e, "_weights_loaded", False)
+                  for t in (getattr(e, "_weights", None) or {}).values()]
+        beside += [t for e in others for t in _kv_tensors(e)]     # a cache outlives its weights' unload
+        return max(0, live + requested - tensor_bytes_on(beside, device)) / (1024 * 1024)
 
     def hold_components(self, persistent: bool) -> None:
         """Warm (True) or cold serving: whether every component executor keeps its weights between requests
@@ -1075,7 +1109,10 @@ class RuntimeExecutor:
 
     def _replanned_plan(self, comp_name: str, said: str, held: dict, again: bool = False):
         """Prism's plan for the run after `comp_name`'s device out-of-memory, or the run's named refusal: Prism refuses,
-        gives the same plan for the components left, or moves a component that holds state between its calls. With the
+        gives the same plan for the components left, or moves a component that holds state between its calls. Prism is
+        asked with what each component that ran out of device memory in this run was seen to need there
+        (`solve(observed=)`): the estimate the card refuted is never derived again, so the plan given is priced at least
+        at the failure's own figures. With the
         user's consent to a slow plan the same plan is not the end, nor is a component's out-of-memory `again` after its
         re-plan: Prism is asked below every strategy that failed in this run (`solve(declined=...)`) - one more each
         time, so the descent is finite - down to CPU offload, then the CPU. The plan given passes the slow-plan consent
@@ -1083,10 +1120,11 @@ class RuntimeExecutor:
         from neurobrix.core.runtime.replan import signature
         self._oom_strategies.add(self.plan.strategy)
         left = [c for c in self.executors if c == comp_name or c not in self._completed]
+        observed = {"observed": dict(self._oom_observed)} if self._oom_observed else {}
 
         def asked(**below):
             try:
-                plan = self.replan.solve(**below)
+                plan = self.replan.solve(**observed, **below)
             except RuntimeError as refusal:
                 where = (f"below {', '.join(sorted(self._oom_strategies))} (out of device memory in this run)"
                          if below else "with it")
@@ -1110,15 +1148,19 @@ class RuntimeExecutor:
             self.replan.consent(new_plan)       # a slower plan runs only with the user's consent, as a planned one does
         return new_plan, changed
 
-    def _replan_after_oom(self, comp_name: str, failure: str) -> None:
-        """Growth recorded, every component unloaded and the cache released, Prism asked again; its plan applied where it
-        changes a component left, else (or on Prism's refusal) the run's named refusal."""
+    def _replan_after_oom(self, comp_name: str, failure: str, demand_mb: Optional[float] = None) -> None:
+        """Growth and the component's observed demand (`demand_mb`) recorded, every component unloaded and the cache
+        released, Prism asked again; its plan applied where it changes a component left, else (or on Prism's refusal)
+        the run's named refusal."""
         from neurobrix.core.runtime.replan import held_state
+        if demand_mb is not None:
+            self._oom_observed[comp_name] = max(demand_mb, self._oom_observed.get(comp_name, 0.0))
         again = comp_name in self._replanned           # reached only with the user's consent (`_execute_component`)
         self._replanned.add(comp_name)
         grown = self.replan.record_growth()
         said = (f"{comp_name} ran out of device memory ({failure}); the growth this run measured "
-                + (f"({grown:.0f} MB) is recorded" if grown is not None else "is not measured on this engine and device"))
+                + (f"({grown:.0f} MB) is recorded" if grown is not None else "is not measured on this engine and device")
+                + (f", the component seen to need {demand_mb:.0f} MB there" if demand_mb is not None else ""))
         held = {c: held_state(e, self.plan, c) for c, e in self.executors.items() if held_state(e, self.plan, c)}
         if comp_name in held:
             raise RuntimeError(f"{said}; {comp_name} holds state between its calls ({', '.join(held[comp_name])}), so "

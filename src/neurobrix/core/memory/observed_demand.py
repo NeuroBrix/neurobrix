@@ -1,8 +1,9 @@
 """A component's price never below what the card was seen to need where it ran out of device memory in this run.
 
 `PrismSolver.solve_smart(observed=)` carries {component: MB}, the demand the executor recorded at an out-of-memory
-(`RuntimeExecutor._observed_demand_mb`). A re-plan priced from the estimate alone derives again the plan the card
-refuted; priced here, the estimate is the floor and the observation wins where it is higher.
+(`RuntimeExecutor._observed_demand_mb`, each engine's from its own allocator). A re-plan priced from the estimate alone
+derives again the plan the card refuted; priced here, the estimate is the floor and the observation wins where it is
+higher. Plain arithmetic over the solver's records: both branches' Prism price with it.
 """
 from __future__ import annotations
 
@@ -23,8 +24,9 @@ def observed_activation_bytes(observed: Optional[Mapping[str, float]], name: str
 def priced_at_observed(observed: Optional[Mapping[str, float]], component_memory: Dict[str, Any]) -> Dict[str, Any]:
     """`component_memory` with every observed component raised to its observed activation bytes. Raised entries are
     new records: the memory cache keeps the estimate, so a later solve with nothing observed prices from it again.
-    Applied to the solve's own request only (`PrismSolver._solve_at_rung`): a guidance branch or a token-axis slice
-    (`_split_guidance_batch`, `_split_token_axis`) is another request, priced from its estimate."""
+    Applied to the solve's own request (`PrismSolver._solve_at_rung`); a token-axis slice (`_split_token_axis`) is
+    another request, priced from its estimate, and a guidance split (`_split_guidance_batch`) another request for its
+    loop's components alone (the PyTorch Prism keeps the others' observations there)."""
     if not observed:
         return component_memory
     priced = dict(component_memory)

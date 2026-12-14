@@ -1,6 +1,7 @@
 """The PyTorch branch's device helpers: what torch's runtime answers about a device - wait for its queue, give its
-cached memory back, seed its generator, read its allocator's figures, restart its peak counter - and the two
-helpers only the PyTorch branch uses (`device_multinomial`, `sampled_device_peak`).
+cached memory back, seed its generator, read its allocator's figures, restart its peak counter - and the helpers only
+the PyTorch branch uses (`device_multinomial`, `sampled_device_peak`, and a device out-of-memory's figures:
+`oom_figures`, `graph_pool_bytes`, `tensor_bytes_on`).
 
 Contract. The engine-neutral entries of `core/device_utils.py` keep the parsing of a device and the Triton branch's
 path; when the ATen branch owns the device they hand it here with the device's kind already parsed ("cuda", "mps",
@@ -13,7 +14,8 @@ torch is imported inside each function: the module is importable where the Trito
 """
 from __future__ import annotations
 
-from typing import Dict, Optional, Tuple
+import re
+from typing import Dict, Iterable, Optional, Tuple
 
 from neurobrix.core.device_utils import SampledDevicePeak
 
@@ -116,3 +118,53 @@ def sampled_device_peak() -> Optional[SampledDevicePeak]:
         return None
     return SampledDevicePeak(torch.mps.driver_allocated_memory, cache_read=lambda: (
         torch.mps.driver_allocated_memory() - torch.mps.current_allocated_memory())).start()
+
+
+#: torch's out-of-memory message: the failed ask ("Tried to allocate 4.00 GiB", MPS "... 1.00 GB on private pool") and,
+#: on CUDA, the card it failed on ("GPU 0 has a total capacity ..."); the sizes are binary multiples whatever the label
+_ASK = re.compile(r"Tried to allocate ([0-9.]+) ?([KMGT]?)i?B")
+_CARD = re.compile(r"\bGPU (\d+)\b")
+
+
+def oom_figures(exc: BaseException, device=None) -> Optional[Tuple[str, int, int]]:
+    """(device, bytes live on it, bytes the failed allocation asked) at a device out-of-memory: the ask and the CUDA card
+    read from torch's message in `exc`'s chain (`device` where the message names no card), the live bytes from the
+    device's allocator now (`allocator_figures`), the failed call's tensors still held by its frames, less the captured
+    command graphs' private pools (`graph_pool_bytes`). None where no
+    message of the chain states its ask, or no device is known."""
+    from neurobrix.core.runtime.replan import first_in_chain
+    said = first_in_chain(exc, lambda e: _ASK.search(str(e)) is not None)
+    if said is None:
+        return None
+    ask, card = _ASK.search(str(said)), _CARD.search(str(said))
+    device = f"cuda:{card.group(1)}" if card else (None if device is None else str(device))
+    if device is None:
+        return None
+    live = allocator_figures(device, device.split(":")[0]).get("allocated_mb", 0.0) * 1024 * 1024
+    return device, int(live) - graph_pool_bytes(device), int(float(ask.group(1)) * 1024 ** " KMGT".index(ask.group(2) or " "))
+
+
+def graph_pool_bytes(device: str) -> int:
+    """The bytes allocated on a CUDA `device` in the private pools of captured command graphs (torch's memory snapshot:
+    a segment of a pool other than the default one, (0, 0)): Prism prices them apart, as the captured decode step's
+    reserve (`ComponentMemory.command_graph_bytes`), never as a component's demand. 0 elsewhere."""
+    import torch
+    if not device.startswith("cuda") or not torch.cuda.is_available():
+        return 0
+    idx = torch.device(device).index
+    idx = torch.cuda.current_device() if idx is None else idx
+    return sum(int(s.get("allocated_size", 0)) for s in torch.cuda.memory_snapshot()
+               if s.get("device") == idx and tuple(s.get("segment_pool_id") or (0, 0)) != (0, 0))
+
+
+def tensor_bytes_on(tensors: Iterable, device) -> int:
+    """The bytes the storages of `tensors` hold on `device` (a device without an index: any of its kind); a storage
+    several tensors view is counted once, a `--quantize-weights` weight as its payload tensors, anything else not at all."""
+    import torch
+    from neurobrix.pytorch.core.dtype.runtime_quant import QuantizedWeight
+    dev, held = torch.device(device), {}
+    for t in (p for w in tensors for p in ((w.data, w.scale) if isinstance(w, QuantizedWeight) else (w,))):
+        if isinstance(t, torch.Tensor) and t.device.type == dev.type and dev.index in (None, t.device.index):
+            storage = t.untyped_storage()
+            held[storage.data_ptr()] = storage.nbytes()
+    return sum(held.values())
