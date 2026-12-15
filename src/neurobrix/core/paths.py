@@ -300,6 +300,19 @@ def _dist_info_dirs(module_name: str, search_root: Optional[Path]):
             continue
 
 
+def direct_url(package: str) -> Optional[dict]:
+    """What pip recorded of where the installed distribution `package` came from (`direct_url.json`, PEP 610): its
+    `url` and `vcs_info` (a git install and its commit), `dir_info` (a local tree, `editable` or not) or `archive_info`
+    (a wheel or sdist file). {} for an install from an index (pip records nothing), None when `package` is not
+    installed."""
+    from importlib.metadata import PackageNotFoundError, distribution
+    try:
+        raw = distribution(package).read_text("direct_url.json")
+    except PackageNotFoundError:
+        return None
+    return json.loads(raw) if raw else {}
+
+
 def installation_refusals(module_name: str, search_root=None) -> list:
     """Every ephemeral leg `module_name`'s installation stands on.
 
