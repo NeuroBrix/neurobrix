@@ -211,6 +211,12 @@ def _try_warm_path(args) -> bool:
         kwargs["mode"] = mode
     if getattr(args, 'speaker', None) is not None:
         kwargs["speaker"] = args.speaker
+    if getattr(args, 'negative_prompt', None) is not None:
+        kwargs["negative_prompt"] = args.negative_prompt
+    if getattr(args, 'strength', None) is not None:
+        kwargs["strength"] = args.strength
+    if getattr(args, 'thinking', None) is not None:
+        kwargs["enable_thinking"] = args.thinking
     if args.seed is not None:
         kwargs["seed"] = args.seed
     # the request's consent to a slow plan reaches the daemon (its re-plan after a device out-of-memory descends with it)
@@ -918,7 +924,28 @@ def plan_container(
         if validate_inputs:
             validate_required_inputs(family, args, waived=("--prompt",) if context else ())
         mode = resolve_mode(family, args)
-    except RuntimeError as e:
+        from neurobrix.core.flow.latent_conditioning import (
+            validate_diffusion_conditioning_gates,
+            validate_negative_prompt,
+        )
+        _topo_obj = None
+        _topo_f = cache_path / "topology.json"
+        if _topo_f.is_file():
+            import json as _jt
+            _topo_obj = _jt.loads(_topo_f.read_text(encoding="utf-8"))
+        _eff_cfg = getattr(args, "cfg", None)
+        if _eff_cfg is None:
+            _def_f = cache_path / "runtime" / "defaults.json"
+            if _def_f.is_file():
+                import json as _jd
+                _d = _jd.loads(_def_f.read_text(encoding="utf-8"))
+                _eff_cfg = _d.get("guidance_scale", _d.get("cfg_scale"))
+        validate_negative_prompt(
+            getattr(args, "negative_prompt", None),
+            family=family, mode=mode, topology=_topo_obj, guidance_scale=_eff_cfg,
+        )
+        validate_diffusion_conditioning_gates(family, mode, args, topology=_topo_obj)
+    except (RuntimeError, ValueError) as e:
         raise _PlanGateRefusal(str(e)) from e
 
     _check_build_mode_gates(cache_path, str(label), family, mode)
@@ -1153,6 +1180,12 @@ def cmd_run(args):
     upscale_orig_hw = None
     if args.prompt:
         inputs["global.prompt"] = args.prompt
+    if getattr(args, "negative_prompt", None) is not None:
+        inputs["global.negative_prompt"] = args.negative_prompt
+    if getattr(args, "strength", None) is not None:
+        inputs["global.strength"] = float(args.strength)
+    if getattr(args, "thinking", None) is not None:
+        inputs["global.enable_thinking"] = bool(args.thinking)
     if getattr(args, 'audio', None):
         inputs["global.audio_path"] = args.audio
 

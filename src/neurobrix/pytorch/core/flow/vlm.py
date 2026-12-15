@@ -1149,9 +1149,10 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                                      skip_special_tokens=False)
             content = s_start + s_unk * n_modal + s_end + "\n" + prompt
         messages = [{"role": "user", "content": content}]
+        _tk = self._thinking_template_kwargs(tokenizer)
         try:
             ids = tokenizer.apply_chat_template(
-                messages, tokenize=True, add_generation_prompt=True)
+                messages, tokenize=True, add_generation_prompt=True, **_tk)
         except Exception as e:
             raise RuntimeError(
                 "ZERO FALLBACK: the embedded tokenizer could not apply its "
@@ -1830,9 +1831,10 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 {"type": "text", "text": prompt},
             ],
         }]
+        _tk = self._thinking_template_kwargs(tokenizer)
         try:
             ids = tokenizer.apply_chat_template(
-                messages, tokenize=True, add_generation_prompt=True)
+                messages, tokenize=True, add_generation_prompt=True, **_tk)
         except Exception as e:
             # Templates that only accept string content: placing the
             # modality token literally via its special-token string is
@@ -1857,6 +1859,15 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 "contiguous - concat-merge equivalence does not hold.")
         return ids[:first], ids[last + 1:]
 
+    def _thinking_template_kwargs(self, tokenizer) -> Dict[str, Any]:
+        enable_thinking = self.ctx.variable_resolver.get("global.enable_thinking", default=None)
+        if enable_thinking is None:
+            return {}
+        from neurobrix.core.module.tokenizer.chat_template import validate_thinking_toggle
+        tpl = getattr(tokenizer, "chat_template", None)
+        defaults = getattr(self.ctx.pkg, "defaults", None)
+        return validate_thinking_toggle(enable_thinking, tpl, defaults=defaults)
+
     def _tokenize_text_only(self, prompt: str) -> List[int]:
         """Chat-template a PLAIN-TEXT prompt (no modality span) - the
         text-only→speech form of the deepstack class. Same template
@@ -1866,16 +1877,17 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             "role": "user",
             "content": [{"type": "text", "text": prompt}],
         }]
+        _tk = self._thinking_template_kwargs(tokenizer)
         try:
             ids = tokenizer.apply_chat_template(
-                messages, tokenize=True, add_generation_prompt=True)
+                messages, tokenize=True, add_generation_prompt=True, **_tk)
         except Exception:
             # Templates that only accept string content take the plain
             # form - same fallback shape as the AR flow's chat path.
             try:
                 ids = tokenizer.apply_chat_template(
                     [{"role": "user", "content": prompt}],
-                    tokenize=True, add_generation_prompt=True)
+                    tokenize=True, add_generation_prompt=True, **_tk)
             except Exception as e:
                 raise RuntimeError(
                     "ZERO FALLBACK: the embedded tokenizer could not "

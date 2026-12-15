@@ -102,3 +102,28 @@ def declared_kwargs(template_text: str | None, *, strict: bool = False) -> list[
         if strict:
             raise TemplateNotAnalysable(f"{type(exc).__name__}: {exc}") from exc
         return []
+
+
+def validate_thinking_toggle(
+    thinking: bool | None,
+    template_text: str | None,
+    defaults: dict | None = None,
+) -> dict[str, bool]:
+    """Validate an explicit `--thinking` / `--no-thinking` toggle against the container's chat template.
+
+    Returns `{}` when `thinking is None`, `{"enable_thinking": bool(thinking)}` when the container's chat_template
+    (or `defaults.chat_template_options`) declares `enable_thinking`, and raises `RuntimeError` (ZERO FALLBACK)
+    otherwise so the flag is never silently ignored.
+    """
+    if thinking is None:
+        return {}
+    opts = (defaults or {}).get("chat_template_options") if isinstance(defaults, dict) else None
+    declared = set(declared_kwargs(template_text, strict=False))
+    if isinstance(opts, dict):
+        declared.update(str(k) for k in opts)
+    if "enable_thinking" not in declared:
+        raise RuntimeError(
+            "ZERO FALLBACK: --thinking / --no-thinking is not supported by this container "
+            "(its chat_template does not declare 'enable_thinking'). Remove the flag."
+        )
+    return {"enable_thinking": bool(thinking)}

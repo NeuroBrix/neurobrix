@@ -208,6 +208,16 @@ class TritonIterativeProcessHandler(IterativeSteps):
         # CFG settings from engine (already resolved in from_topology)
         do_cfg = self._cfg_engine.is_enabled if self._cfg_engine else False
         guidance_scale = self._cfg_engine.guidance_scale if self._cfg_engine else 1.0
+        _neg_prompt = self.ctx.variable_resolver.get("global.negative_prompt")
+        if _neg_prompt:
+            from neurobrix.core.flow.latent_conditioning import validate_negative_prompt
+            validate_negative_prompt(
+                _neg_prompt,
+                family=getattr(self.ctx.pkg, "family", None) or "image",
+                mode=self.ctx.variable_resolver.get("global.mode"),
+                topology=self.ctx.pkg.topology,
+                guidance_scale=(guidance_scale if do_cfg else 1.0),
+            )
 
         # 1. Pre-loop execution
         pre_loop = flow.get("pre_loop", [])
@@ -540,8 +550,52 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 kwargs["frames"] = self.ctx.variable_resolver.resolve_pointer(_frames_ptr)
             driver.set_timesteps(num_steps, **kwargs)
 
-        # Scale initial noise
-        if hasattr(driver, "init_noise_sigma"):
+        # img2img / v2v latent conditioning from vae_encoder (universal brick, --strength)
+        _conditioned_from_vae = False
+        _req_mode = self.ctx.variable_resolver.get("global.mode")
+        if _req_mode in ("img2img", "v2v"):
+            from neurobrix.core.flow.latent_conditioning import (
+                has_vae_encoder,
+                vae_latent_scale_shift,
+                validate_strength,
+            )
+            from neurobrix.triton.flow.latent_conditioning import condition_latents_from_vae_encoder
+            _vae_enc = has_vae_encoder(self.ctx.pkg.topology)
+            _vae_latent = None
+            if _vae_enc:
+                _resolved = self.ctx.variable_resolver.resolved
+                for _cand in (f"{_vae_enc}.latents", f"{_vae_enc}.latent_dist", f"{_vae_enc}.output"):
+                    if _cand in _resolved and _resolved[_cand] is not None:
+                        _vae_latent = _resolved[_cand]
+                        break
+                if _vae_latent is None:
+                    _prefix = f"{_vae_enc}."
+                    for _k, _v in _resolved.items():
+                        if _k.startswith(_prefix) and _v is not None:
+                            _vae_latent = _v
+                            break
+            if _vae_latent is not None:
+                if current_state.dim() == 3 and _vae_latent.dim() == 4:
+                    _vae_latent = self._pack_latents(_vae_latent)
+                elif current_state.dim() == 3 and _vae_latent.dim() == 5:
+                    _vae_latent = self._pack_latents_5d(_vae_latent)
+                _strength = validate_strength(
+                    self.ctx.variable_resolver.get("global.strength"),
+                    defaults=getattr(self.ctx.pkg, "defaults", None),
+                )
+                _scale, _shift = vae_latent_scale_shift(
+                    self.ctx.pkg.topology,
+                    getattr(self.ctx.pkg, "defaults", None),
+                )
+                current_state, _ = condition_latents_from_vae_encoder(
+                    _vae_latent, current_state, driver, _strength,
+                    scaling_factor=_scale, shift_factor=_shift,
+                )
+                self.ctx.variable_resolver.set(state_key, current_state)
+                _conditioned_from_vae = True
+
+        # Scale initial noise (skipped when img2img/v2v already mixed noise at the starting timestep)
+        if not _conditioned_from_vae and hasattr(driver, "init_noise_sigma"):
             noise_scale = driver.init_noise_sigma
             if DEBUG:
                 _log.debug(f"[Executor] current_state std before scaling: (triton mode, skipped)")

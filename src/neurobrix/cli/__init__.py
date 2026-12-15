@@ -138,9 +138,13 @@ def _add_run_arguments(p):
                    help='Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything')
     p.add_argument('--json', action='store_true', help='with --explain-plan: the plan as one JSON record on stdout')
     p.add_argument('--prompt', default=None, help='Text prompt for generation')
+    p.add_argument('--negative-prompt', default=None, dest='negative_prompt',
+                   help='Negative prompt for CFG diffusion generation (image/video/multimodal)')
     p.add_argument('--audio', default=None, help='Input audio file path (for speech-to-text models)')
     p.add_argument('--steps', type=int, default=None, help='Number of inference steps')
     p.add_argument('--cfg', type=float, default=None, help='Guidance scale')
+    p.add_argument('--strength', type=float, default=None, dest='strength',
+                   help='Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: container or 0.75)')
     _add_size_arguments(p)
     p.add_argument('--output', help='Output file path (default: output.png)')
     p.add_argument('--seed', type=int, help='Random seed for reproducibility')
@@ -206,6 +210,11 @@ def _add_run_arguments(p):
                             help='Force chat template formatting')
     chat_group.add_argument('--no-chat', action='store_false', dest='chat_mode',
                             help='Force raw text completion')
+    think_group = p.add_mutually_exclusive_group()
+    think_group.add_argument('--thinking', action='store_true', default=None, dest='thinking',
+                             help='Enable reasoning/thinking mode when the container chat template declares enable_thinking')
+    think_group.add_argument('--no-thinking', action='store_false', dest='thinking',
+                             help='Disable reasoning/thinking mode when the container chat template declares enable_thinking')
 
 
 #: Developer commands: listed by `neurobrix --help -v`, hidden from the user's `--help` (they still run).
