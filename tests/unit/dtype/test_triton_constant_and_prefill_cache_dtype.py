@@ -68,12 +68,15 @@ def test_load_constant_triton_uses_compiled_constant_dtype(monkeypatch):
 
 
 def test_triton_prefill_sdpa_aligns_qkv_to_cache_dtype(monkeypatch):
+    """The interceptor compares a tensor's dtype through the library's public `nbx_dtype` (25d5ae1d9), so the
+    fake tensor carries it, as the library's tensor does."""
     pytest.importorskip("nbxtensor")
     from neurobrix.triton.kv_cache import TritonAttentionInterceptor
 
     class _FakeTensor:
         def __init__(self, dt, shape=(1, 4, 8, 64)):
             self._dtype = dt
+            self.nbx_dtype = dt
             self.dtype = dt
             self.shape = shape
 
