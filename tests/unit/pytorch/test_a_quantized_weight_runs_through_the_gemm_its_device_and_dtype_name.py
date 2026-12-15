@@ -3,7 +3,8 @@
 
 int8 (`int8_gemm_route`): torch's `_weight_int8pack_mm` where the build registers it for the device and its kernel reads
 the activation dtype (CPU and MPS fp32/fp16/bf16), else a gpt-fast weight-only GEMM ("cast" fp32, "cast_fp32_out" a half
-dtype where `aten::mm.dtype` is registered, "dequantize" a half dtype elsewhere), else refused by name. int4: torch's int4
+GEMV of at most `int8_gemv_rows()` rows where `aten::mm.dtype` is registered, "dequantize" any other half GEMM), else
+refused by name. int4: torch's int4
 pack and GEMM for the device type, packed when the weight moves there, refused by name elsewhere. Registrations are
 mocked (`weight_quant._registered`): no cell probes a device; the CUDA and MPS packer cells run
 only where that device is.
@@ -14,7 +15,9 @@ What these cells would do if the code were wrong:
   * the gpt-fast scales dropped, moved onto the weight, or the weight cast to another dtype than the activation's:
     red at the reference and at the recorded aten calls;
   * a half product formed unscaled in the half dtype, or a scale rounded to it: red at the overflow and underflow
-    cases;
+    cases, on both half routes;
+  * the GEMV cut moved by one row, or the half routes swapped: red at the cells on both sides of the cut, which bound
+    the fp32 output at the cut and find none past it;
   * an addmm with alpha or beta other than 1, or another op, run instead of refused: red at the names;
   * an int4 nibble order other than the packers': red at the pack round trips.
 """
@@ -132,25 +135,25 @@ def _close(y, ref, dtype):
 ])
 def test_the_int8_route_is_named_per_device_type_and_activation_dtype(device_type, dtype, keys, route, registered):
     registered(keys)
-    assert int8_gemm_route(device_type, dtype) == route
+    assert int8_gemm_route(device_type, dtype, 1) == route
 
 
 def test_the_mps_route_is_read_from_the_registration_not_from_a_device(registered):
     registered({"MPS"})
-    assert int8_gemm_route("mps", F16) == "int8pack"
+    assert int8_gemm_route("mps", F16, 1) == "int8pack"
     registered(set())
-    assert int8_gemm_route("mps", F16) == "dequantize"
-    assert int8_gemm_route("mps", F32) == "cast"
+    assert int8_gemm_route("mps", F16, 1) == "dequantize"
+    assert int8_gemm_route("mps", F32, 1) == "cast"
 
 
 def test_the_cuda_int8pack_kernel_is_never_taken_even_where_torch_registers_it(registered):
     registered({"CUDA", "mm.dtype@CUDA"})
-    assert [int8_gemm_route("cuda", d) for d in (F32, F16, BF16)] == ["cast", "cast_fp32_out", "cast_fp32_out"]
+    assert [int8_gemm_route("cuda", d, 1) for d in (F32, F16, BF16)] == ["cast", "cast_fp32_out", "cast_fp32_out"]
 
 
 def test_an_activation_no_int8_gemm_reads_is_refused_by_name_never_cast(registered):
     registered(set())
-    assert int8_gemm_route("cpu", torch.float64) is None
+    assert int8_gemm_route("cpu", torch.float64, 1) is None
     qw, x = quantize_tensor(_weight(), "int8"), _x(dtype=torch.float64)
     with _Calls() as seen, pytest.raises(RuntimeError) as err:
         quantized_linear(x, qw)
@@ -238,6 +241,61 @@ def test_the_fp32_out_route_stores_the_half_product_in_fp32_and_scales_it_there(
     assert y.dtype == dtype and y.shape == (3, 32) and _close(y, _reference(x, qw, bias), dtype)
 
 
+class _Outputs(TorchDispatchMode):
+    """The shape and dtype of every tensor an aten call returns under it."""
+    def __init__(self):
+        super().__init__()
+        self.outs = []
+
+    def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+        out = func(*args, **(kwargs or {}))
+        if isinstance(out, torch.Tensor):
+            self.outs.append((func.overloadpacket.__name__, tuple(out.shape), out.dtype))
+        return out
+
+
+def test_the_gemv_cut_is_the_triton_twin_s_word_rule():
+    """M * 8 <= 32: four rows of an int8 GEMM are a matrix-vector product (the Triton twin's library cut)."""
+    assert wq.int8_gemv_rows() == 4 == 32 // wq.INT8_BITS
+
+
+@pytest.mark.parametrize("dtype", [F16, BF16])
+@pytest.mark.parametrize("past", [0, 1])
+def test_a_half_gemm_takes_fp32_out_at_the_cut_and_dequantize_one_row_past_it(dtype, past, registered,
+                                                                             mm_dtype_on_cpu):
+    """At the cut the GEMM stores its product in fp32, an output of at most cut x N x 4 bytes; one row past it the
+    weight is scaled in fp32 before the product and no fp32 output is ever held. Both within the reference."""
+    registered({"mm.dtype@CPU"})
+    cut, n = wq.int8_gemv_rows(), 32
+    rows = cut + past
+    route = "dequantize" if past else "cast_fp32_out"
+    assert int8_gemm_route("cpu", dtype, rows) == route
+    qw = quantize_tensor(_weight(n=n), "int8").to("cpu")
+    x = _x(m=rows, dtype=dtype)
+    with _Outputs() as seen:
+        y = quantized_linear(x, qw)
+    widened = [shape for _, shape, dt in seen.outs if dt == F32 and shape[-1:] == (n,) and len(shape) == 2
+               and shape[0] == rows]
+    if past:
+        assert mm_dtype_on_cpu == [] and widened == [], (mm_dtype_on_cpu, widened)
+    else:
+        assert mm_dtype_on_cpu == [(dtype, dtype, F32)] and widened
+        assert max(r * c * 4 for r, c in widened) <= cut * n * 4
+    assert y.dtype == dtype and y.shape == (rows, n) and _close(y, _reference(x, qw), dtype)
+
+
+@pytest.mark.parametrize("keys, dtype, transients", [
+    ({"mm.dtype@CUDA"}, F16, ((1, 2, 16), (3, 6, 0))), ({"mm.dtype@CUDA"}, BF16, ((1, 2, 16), (3, 6, 0))),
+    ({"mm.dtype@CUDA"}, F32, ((2, 4, 0),)), (set(), F16, ((3, 6, 0),)), ({"CPU"}, F16, ()),
+])
+def test_the_route_transients_prism_prices_are_read_from_the_route_and_its_cut(keys, dtype, transients, registered):
+    """Prism prices every route a device takes (`int8_gemm_transients`): the GEMV's fp32 output is at most cut rows of
+    4 bytes a column, the larger GEMM's none."""
+    registered(keys)
+    device = "cpu" if "CPU" in keys else "cuda"
+    assert wq.int8_gemm_transients(device, dtype) == transients
+
+
 def _within(y, ref, tol):
     """`y` within `tol` of the fp32 reference, relative to its largest magnitude (`tol` an fp16 tolerance or a
     fraction)."""
@@ -266,13 +324,17 @@ def _underflowing_case():
 
 
 @pytest.mark.parametrize("case", [_overflowing_case, _underflowing_case])
-@pytest.mark.parametrize("route_keys", [set(), {"mm.dtype@CPU"}])
-def test_a_half_product_never_rounds_unscaled_and_a_scale_never_rounds(case, route_keys, registered, mm_dtype_on_cpu):
-    """Both half routes on the overflow and the underflow (CodeRabbit) cases: finite, non-zero, and the fp32 reference
-    within fp16 tolerance. The old order (an fp16 product, then the scales cast to fp16) is shown wrong on each."""
+@pytest.mark.parametrize("route_keys, rows, route", [
+    (set(), 2, "dequantize"), ({"mm.dtype@CPU"}, 2, "cast_fp32_out"), ({"mm.dtype@CPU"}, 5, "dequantize")])
+def test_a_half_product_never_rounds_unscaled_and_a_scale_never_rounds(case, route_keys, rows, route, registered,
+                                                                      mm_dtype_on_cpu):
+    """Both half routes on the overflow and the underflow (CodeRabbit) cases, "dequantize" also past the GEMV cut of
+    a device that registers `aten::mm.dtype`: finite, non-zero, and the fp32 reference within fp16 tolerance. The old
+    order (an fp16 product, then the scales cast to fp16) is shown wrong on each."""
     registered(route_keys)
     x, qw, tol = case()
-    x = x.to(F16)
+    x = x[:1].expand(rows, -1).to(F16)
+    assert int8_gemm_route("cpu", F16, rows) == route
     ref = _reference(x, qw)
     old = F.linear(x, qw.data.to(F16)) * qw.scale.to(F16)
     assert not (torch.isfinite(old).all() and _within(old, ref, tol)), "the case must break the old order"
@@ -282,12 +344,14 @@ def test_a_half_product_never_rounds_unscaled_and_a_scale_never_rounds(case, rou
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="aten::mm.dtype runs on a CUDA card")
 @pytest.mark.parametrize("case", [_overflowing_case, _underflowing_case])
-def test_the_cuda_fp32_out_route_holds_both_cases_on_the_card(case):
+@pytest.mark.parametrize("rows, route", [(4, "cast_fp32_out"), (5, "dequantize")])
+def test_the_cuda_half_routes_hold_both_cases_on_the_card(case, rows, route):
     int8_gemm_route.cache_clear()
     x, qw, tol = case()
+    x = x[:1].expand(rows, -1)
     ref = _reference(x.to(F16), qw)
     x, qw = x.to("cuda", F16), qw.to("cuda")
-    assert int8_gemm_route("cuda", F16) == "cast_fp32_out"
+    assert int8_gemm_route("cuda", F16, rows) == route
     y = quantized_linear(x, qw)
     assert torch.isfinite(y).all() and _within(y.cpu(), ref, tol)
 

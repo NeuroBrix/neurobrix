@@ -9,8 +9,8 @@ group (`runtime_quant.default_group_size`) and the output rows torch's int4 pack
 INT4_ROW_MULTIPLE`: any other int4 weight stays dense). Where an int8 GEMM takes the gpt-fast route
 (`weight_quant.int8_gemm_route`: a CUDA device, or one whose torch registers no int8 kernel reading the activation),
 the GEMM holds its weight cast in `weight_quant.cast_slices` row slices while it runs, and on the "cast_fp32_out"
-route its [M, N] product in fp32 (`weight_quant.route_transient`): the largest such GEMM is priced beside the held
-ones (`gemm_transient_bytes`). The Triton twin reads the Triton loader.
+route (a GEMV, at most `weight_quant.int8_gemv_rows()` rows) its [M, N] product in fp32: every route the device takes
+(`weight_quant.int8_gemm_transients`) is priced, the largest GEMM beside the held ones (`gemm_transient_bytes`). The Triton twin reads the Triton loader.
 """
 
 from typing import Dict, List, NamedTuple, Optional
@@ -21,10 +21,10 @@ class WeightQuant(NamedTuple):
     compute dtype the loader holds them in before it casts, the bytes an int4 group keeps beside its codes, and the
     output rows an int4 weight must divide by to be quantized. `held` and `loaded` are what `priced_weight_bytes`
     priced, kept for the reads that place the component's weights by block (`blocks_at_held_width`, `held_apart_bytes`).
-    `transient_itemsize`: the bytes an element of a cast weight's slice holds while its GEMM runs (the int8 gpt-fast
-    routes), 0 where no GEMM casts its weight; `transient_slices`: the row slices that GEMM casts the weight in
-    (`weight_quant.cast_slices`), one held at a time; `transient_out_bytes`: the bytes an output column of that GEMM
-    holds in fp32 before it is rounded (the request's tokens times 4 on "cast_fp32_out", else 0)."""
+    `transients`: what an int8 GEMM over a cast weight holds while it runs, one entry a route the planned device takes
+    (`weight_quant.int8_gemm_transients`): (the row slices it casts the weight in, one held at a time; the bytes an
+    element of a slice holds; the bytes an output column holds in fp32 before it is rounded), empty where no GEMM
+    casts its weight."""
     mode: str
     group_size: int
     names: frozenset
@@ -33,9 +33,7 @@ class WeightQuant(NamedTuple):
     row_multiple: int
     held: dict
     loaded: dict
-    transient_itemsize: int = 0
-    transient_slices: int = 1
-    transient_out_bytes: int = 0
+    transients: tuple = ()
 
 
 def weight_quant(comp, input_config, compute_dtype: str, device_type: Optional[str] = None) -> Optional[WeightQuant]:
@@ -50,17 +48,15 @@ def weight_quant(comp, input_config, compute_dtype: str, device_type: Optional[s
         return None
     from neurobrix.core.state.price import QUANT_SCALE_BYTES
     from neurobrix.pytorch.core.dtype.config import parse_dtype
-    from neurobrix.pytorch.core.dtype.weight_quant import INT4_ROW_MULTIPLE, int8_gemm_route, route_transient
+    from neurobrix.pytorch.core.dtype.weight_quant import INT4_ROW_MULTIPLE, int8_gemm_transients
     from neurobrix.pytorch.core.runtime.runtime_quant import collect_linear_weight_ids, default_group_size
     names = frozenset(collect_linear_weight_ids(getattr(comp, "graph", None)))
-    dtype = parse_dtype(compute_dtype)
-    # the int8 route on the planned device (none named: no route to price) and what its GEMM holds while it runs
-    route = int8_gemm_route(device_type, dtype) if norm == "int8" and device_type is not None else None
-    slices, slice_itemsize, out_itemsize = route_transient(route, dtype)
-    tokens = int(getattr(input_config, "batch_size", 1) or 1) * int(getattr(input_config, "seq_len", 0) or 0)
+    # what the int8 GEMM holds while it runs, a route the planned device takes (none named: no route to price)
+    transients = (int8_gemm_transients(device_type, parse_dtype(compute_dtype))
+                  if norm == "int8" and device_type is not None else ())
     # an int4 group keeps a float32 scale and a float32 zero beside its codes (`weight_quant.QuantizedWeight.to`)
     return WeightQuant(norm, int(default_group_size()), names, compute_dtype, 2 * QUANT_SCALE_BYTES,
-                       INT4_ROW_MULTIPLE, {}, {}, slice_itemsize, slices, tokens * out_itemsize)
+                       INT4_ROW_MULTIPLE, {}, {}, transients)
 
 
 def planned_device_type(profile) -> Optional[str]:
@@ -121,15 +117,14 @@ def priced_weight_bytes(entries, dtype_mult: float, quant: Optional[WeightQuant]
 
 def gemm_transient_bytes(entries, quant: Optional[WeightQuant], held: Dict[str, int]) -> int:
     """The bytes the largest GEMM over a cast weight of `entries` holds while it runs (one GEMM, one slice at a time):
-    its largest row slice (`quant.transient_slices` slices at `quant.transient_itemsize` bytes an element) and its
-    widened [M, N] output (`quant.transient_out_bytes` an output column). Qwen2.5-7B's lm_head 152064 x 3584 under
-    fp16 (one slice) holds about 1 040 MiB of slice. 0 where no GEMM casts its weight or nothing is cast."""
-    if quant is None or not quant.transient_itemsize:
+    under the route that holds most (`quant.transients`): its largest row slice and its widened [M, N] output.
+    Qwen2.5-7B's lm_head 152064 x 3584 under fp16 holds about 1 040 MiB of slice and, as a GEMV of 4 rows, 2.3 MiB
+    of fp32 output. 0 where no GEMM casts its weight or nothing is cast."""
+    if quant is None or not quant.transients:
         return 0
-    slices = int(quant.transient_slices)
-    return max((-(-int(shape[0]) // slices) * int(shape[1]) * int(quant.transient_itemsize)
-                + int(shape[0]) * int(quant.transient_out_bytes)
-                for name, _stored, shape, _dtype in entries if name in held), default=0)
+    return max((-(-int(shape[0]) // int(slices)) * int(shape[1]) * int(item) + int(shape[0]) * int(out_col)
+                for name, _stored, shape, _dtype in entries if name in held
+                for slices, item, out_col in quant.transients), default=0)
 
 
 def unquantized(entries, quant: Optional[WeightQuant]) -> List[tuple]:

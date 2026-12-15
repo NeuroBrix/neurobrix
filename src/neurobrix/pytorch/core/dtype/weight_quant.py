@@ -13,8 +13,11 @@ The GEMM is torch's own, chosen by a named rule on the device type and the activ
     weight cast to the activation dtype, its product never rounded unscaled to a half dtype and its row scales never
     rounded at all: "cast" (fp32: the product in fp32, the fp32 scales on the output), "cast_fp32_out" (a half dtype
     where the device registers `aten::mm.dtype`: the product stored in fp32, scaled in fp32, then rounded), and
-    "dequantize" (a half dtype elsewhere: the weight scaled in fp32, then rounded, before the product). Each casts in
-    row slices no wider in bytes than the whole weight at a half dtype (`cast_slices`), the transient Prism prices.
+    "dequantize" (a half dtype elsewhere: the weight scaled in fp32, then rounded, before the product). A half GEMM
+    takes "cast_fp32_out" only as a matrix-vector product (`int8_gemv_rows`, the Triton twin's cut): a larger one
+    (a prefill) takes "dequantize", which widens no output. Each casts in row slices no wider in bytes than the whole
+    weight at a half dtype (`cast_slices`); Prism prices what every route the device takes holds
+    (`int8_gemm_transients`).
   * int4 (`int4_kernel_for`): torch's int4 pack and GEMM for the device type (CPU: `_weight_int4pack_mm_for_cpu`; CUDA
     from compute capability 8.0 and MPS: `_weight_int4pack_mm`), packed once when the weight moves to its device
     (`QuantizedWeight.to`); refused by name where the device has none.
@@ -63,6 +66,10 @@ _SLICE_BYTES = {"cast": lambda dt: dt.itemsize, "cast_fp32_out": lambda dt: dt.i
 #: the bytes an element of the transient weight may take, a slice's cast at most the whole weight at this width: the
 #: widest half dtype's
 _TRANSIENT_ITEMSIZE = max(d.itemsize for d in (_F16, _BF16))
+#: the bits of an int8 code, and the word one FMA lane reads: an int8 GEMM over M rows with M * 8 <= 32 is a
+#: matrix-vector product, the cut the Triton twin's library dispatches its split-K GEMV at (M * quant_bits <= 32)
+INT8_BITS = 8
+_GEMV_WORD_BITS = 32
 
 
 def dtype_name(dtype: torch.dtype) -> str:
@@ -81,22 +88,43 @@ def _registered(op: str, device_type: str, overload: str = "default") -> bool:
     return key is not None and getattr(getattr(torch.ops.aten, op), overload).has_kernel_for_dispatch_key(key)
 
 
+def int8_gemv_rows() -> int:
+    """The most activation rows an int8 GEMM runs as a matrix-vector product: M * INT8_BITS <= 32, 4 rows, the Triton
+    twin's GEMV cut. The one bound of the half routes: at most these rows a half GEMM takes "cast_fp32_out" (its fp32
+    [M, N] output at most 4 x N x 4 bytes), past them "dequantize" (no widened output, so a prefill chunk is never
+    priced an fp32 [tokens, N] output). A decode step of more rows (a speculative or n-gram verify of 4 drafts or more,
+    a batched serve of more than 4 live requests) takes "dequantize" too: correct, at about 3x a one-row GEMV on a V100
+    (N 18944, K 3584: 1.88 against 0.66 ms at M 1)."""
+    return _GEMV_WORD_BITS // INT8_BITS
+
+
+def int8_gemm_route(device_type: str, dtype: torch.dtype, rows: int) -> Optional[str]:
+    """The int8 GEMM an activation of `dtype` and `rows` rows on a device of `device_type` runs through: "int8pack"
+    (torch's `_weight_int8pack_mm`, registered for the device and named for that dtype), else a gpt-fast route (module
+    docstring): "cast" (fp32), "cast_fp32_out" (a half dtype over at most `int8_gemv_rows()` rows where
+    `aten::mm.dtype` is registered for the device), "dequantize" (any other half GEMM); None for any other dtype:
+    refused by name at the GEMM."""
+    return _int8_gemm_route(device_type, dtype, rows <= int8_gemv_rows())
+
+
 @lru_cache(maxsize=None)
-def int8_gemm_route(device_type: str, dtype: torch.dtype) -> Optional[str]:
-    """The int8 GEMM an activation of `dtype` on a device of `device_type` runs through: "int8pack" (torch's
-    `_weight_int8pack_mm`, registered for the device and named for that dtype), else a gpt-fast route (module
-    docstring): "cast" (fp32), "cast_fp32_out" (a half dtype, `aten::mm.dtype` registered for the device),
-    "dequantize" (a half dtype elsewhere); None for any other dtype: refused by name at the GEMM."""
+def _int8_gemm_route(device_type: str, dtype: torch.dtype, gemv: bool) -> Optional[str]:
     route = None
     if dtype in INT8PACK_DTYPES.get(device_type, ()) and _registered("_weight_int8pack_mm", device_type):
         route = "int8pack"
     elif dtype in _HALF_DTYPES:
-        route = "cast_fp32_out" if _registered("mm", device_type, "dtype") else "dequantize"
+        route = "cast_fp32_out" if gemv and _registered("mm", device_type, "dtype") else "dequantize"
     elif dtype in GPT_FAST_DTYPES:
         route = "cast"
-    logger.info("[RuntimeQuant] int8 gemm: device=%s activation=%s route=%s%s", device_type, dtype_name(dtype), route,
+    logger.info("[RuntimeQuant] int8 gemm: device=%s activation=%s rows%s%d route=%s%s", device_type,
+                dtype_name(dtype), "<=" if gemv else ">", int8_gemv_rows(), route,
                 f" cast_slices={cast_slices(route, dtype)}" if route in _SLICE_BYTES else "")
     return route
+
+
+#: the routes are read once a device type, dtype and side of the GEMV cut: a test that changes the registration
+#: clears them
+int8_gemm_route.cache_clear = _int8_gemm_route.cache_clear
 
 
 class Int4Kernel(NamedTuple):
@@ -317,8 +345,30 @@ def route_transient(route: Optional[str], dtype: torch.dtype) -> Tuple[int, int,
     return cast_slices(route, dtype), _SLICE_BYTES[route](dtype), _F32.itemsize if route == "cast_fp32_out" else 0
 
 
+def int8_gemm_transients(device_type: str, dtype: torch.dtype) -> Tuple[Tuple[int, int, int], ...]:
+    """What an int8 GEMM holds beside its operands on a device of `device_type` for an activation of `dtype`, one
+    entry a route it takes there (a GEMV of at most `int8_gemv_rows()` rows, and a larger GEMM): (the row slices it
+    casts the weight in, the bytes an element of a slice holds, the bytes an output column holds widened: at most
+    `int8_gemv_rows()` rows times 4 on "cast_fp32_out", 0 elsewhere). Empty where no route casts its weight. Prism
+    prices the largest (`prism/quant_price.gemm_transient_bytes`)."""
+    gemv = int8_gemv_rows()
+    out = []
+    for rows in (gemv, gemv + 1):
+        route = int8_gemm_route(device_type, dtype, rows)
+        if route not in _SLICE_BYTES:
+            continue
+        slices, item, out_item = route_transient(route, dtype)
+        if out_item and rows > gemv:
+            raise RuntimeError(f"ZERO FALLBACK: the int8 route {route!r} widens an output of {rows} rows past the GEMV "
+                               f"cut ({gemv}): its fp32 output would be priced at no bound")
+        entry = (slices, item, out_item * rows)
+        if entry not in out:
+            out.append(entry)
+    return tuple(out)
+
+
 def _int8_gemm(x2: torch.Tensor, qw: QuantizedWeight) -> torch.Tensor:
-    route = int8_gemm_route(x2.device.type, x2.dtype)
+    route = int8_gemm_route(x2.device.type, x2.dtype, int(x2.shape[0]))
     if route == "int8pack":
         return getattr(torch.ops.aten, "_weight_int8pack_mm")(x2.contiguous(), qw.data, qw.scale.to(x2.dtype))
     if route in _GPT_FAST_GEMMS:

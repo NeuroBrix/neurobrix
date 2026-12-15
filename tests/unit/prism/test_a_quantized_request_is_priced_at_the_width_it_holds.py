@@ -340,10 +340,11 @@ def test_the_planner_prices_an_int8_request_at_the_held_width(branch, solver_mod
     dense = _priced(branch, None, solver_mode)
     int8 = _priced(branch, "int8", solver_mode)
     held = N * K + N * QUANT_SCALE_BYTES + N * 100 + N * QUANT_SCALE_BYTES
-    # on a CUDA card at fp16 the PyTorch int8 GEMM casts one whole weight to fp16 while it runs and stores its product
-    # in fp32 (the "cast_fp32_out" route, this torch registering aten::mm.dtype for CUDA): the largest one (`proj`
-    # [N, K]) and its [2 tokens, N] fp32 output are priced once beside the held ones
-    transient = N * max(K, 100) * 2 + N * 2 * 4 if branch == "pytorch" else 0
+    # on a CUDA card at fp16 (this torch registering aten::mm.dtype for CUDA) the PyTorch int8 GEMM casts one whole
+    # weight to fp16 and, as a GEMV of at most 4 rows, stores its product in fp32 ("cast_fp32_out"); a larger GEMM
+    # scales the weight in fp32 in three slices ("dequantize"): the route of the largest one (`proj` [N, K]) that
+    # holds most is priced once beside the held ones, whatever the request's tokens
+    transient = max(N * K * 2 + N * 4 * 4, -(-N // 3) * K * 6) if branch == "pytorch" else 0
     assert dense.weight_bytes == sum(STORED.values())
     assert int8.weight_bytes == STORED["embed.weight"] + held + transient, \
         f"[{branch}] the plan priced {int8.weight_bytes} B"
@@ -355,22 +356,24 @@ def test_the_planner_prices_an_int8_request_at_the_held_width(branch, solver_mod
 
 @pytest.mark.usefixtures("branch_side")
 @pytest.mark.branch_side("pytorch")
-@pytest.mark.parametrize("compute, slices", [("float16", 1), ("bfloat16", 1), ("float32", 2)])
+@pytest.mark.parametrize("compute, transients", [
+    ("float16", ((1, 2, 16), (3, 6, 0))), ("bfloat16", ((1, 2, 16), (3, 6, 0))), ("float32", ((2, 4, 0),))])
 @pytest.mark.parametrize("rows", [N, N + 1])
-def test_the_pytorch_gpt_fast_transient_is_priced_at_its_largest_row_slice(compute, slices, rows):
-    """On a CUDA card the int8 GEMM casts its weight in `cast_slices` row slices, one held at a time: the plan prices
-    the largest slice of the largest cast weight in the activation dtype, the last partial slice rounded up."""
+def test_the_pytorch_gpt_fast_transient_is_priced_at_its_largest_row_slice(compute, transients, rows):
+    """On a CUDA card the int8 GEMM casts its weight in `cast_slices` row slices, one held at a time, and a half GEMV
+    stores its at most 4 rows in fp32: the plan prices the route of the largest cast weight that holds most, its
+    largest slice (the last partial slice rounded up) and its widened output."""
     from neurobrix.pytorch.core.dtype.weight_quant import int8_gemm_route
     from neurobrix.pytorch.prism import quant_price as QP
     int8_gemm_route.cache_clear()
     comp = _component()
     comp.graph["tensors"]["param::proj.weight"]["shape"] = [rows, K]
     quant = QP.weight_quant(comp, _asks("int8"), compute, device_type="cuda")
-    assert quant.transient_slices == slices
+    assert quant.transients == transients
     entries = [("proj.weight", rows * K * 2, (rows, K), "float16"), ("odd.weight", N * 100 * 2, (N, 100), "float16")]
     held = {"proj.weight": rows * K, "odd.weight": N * 100}
-    itemsize = {"float16": 2, "bfloat16": 2, "float32": 4}[compute]
-    assert QP.gemm_transient_bytes(entries, quant, held) == -(-rows // slices) * K * itemsize
+    assert QP.gemm_transient_bytes(entries, quant, held) == max(-(-rows // s) * K * b + rows * o
+                                                               for s, b, o in transients)
 
 
 @pytest.mark.usefixtures("branch_side")
@@ -515,17 +518,22 @@ def test_the_rack_s_7b_int8_is_planned_whole_on_a_16_gb_card(monkeypatch, mode):
     assert plan.strategy in {"single_gpu", "single_gpu_lifecycle"}, f"[{mode}] planned {plan.strategy!r}"
 
 
-@pytest.mark.parametrize("device_type, compute, keys, slices, slice_bytes, out_bytes", [
-    ("cuda", "float16", {"CUDA", "mm.dtype@CUDA"}, 1, 2, 4), ("cuda", "bfloat16", {"CUDA", "mm.dtype@CUDA"}, 1, 2, 4),
-    ("cuda", "float32", {"CUDA", "mm.dtype@CUDA"}, 2, 4, 0), ("cuda", "float16", {"CUDA"}, 3, 6, 0),
-    ("cpu", "float16", {"CPU"}, 0, 0, 0), ("mps", "float16", {"MPS"}, 0, 0, 0), ("mps", "float16", set(), 3, 6, 0),
-    (None, "float16", {"CUDA"}, 0, 0, 0),
+HALF_ROUTES = ((1, 2, 16), (3, 6, 0))     # the GEMV's one fp16 slice and 4 fp32 rows a column; "dequantize"'s three
+
+
+@pytest.mark.parametrize("device_type, compute, keys, transients", [
+    ("cuda", "float16", {"CUDA", "mm.dtype@CUDA"}, HALF_ROUTES), ("cuda", "bfloat16", {"CUDA", "mm.dtype@CUDA"}, HALF_ROUTES),
+    ("cuda", "float32", {"CUDA", "mm.dtype@CUDA"}, ((2, 4, 0),)), ("cuda", "float16", {"CUDA"}, ((3, 6, 0),)),
+    ("cpu", "float16", {"CPU"}, ()), ("mps", "float16", {"MPS"}, ()), ("mps", "float16", set(), ((3, 6, 0),)),
+    (None, "float16", {"CUDA"}, ()),
 ])
+@pytest.mark.parametrize("tokens", [2, 1024])
 def test_a_pytorch_int8_gemm_that_casts_its_weight_prices_the_largest_cast_weight_beside_the_held_ones(
-        device_type, compute, keys, slices, slice_bytes, out_bytes, monkeypatch):
+        device_type, compute, keys, transients, tokens, monkeypatch):
     """A gpt-fast route (`weight_quant.int8_gemm_route`) holds its weight cast in row slices while it runs, and on
-    "cast_fp32_out" its [M, N] product in fp32: the largest such GEMM (here `odd` [N, 100] and `proj` [N, K]: proj) is
-    priced once beside the held int8 weights, where the planned device takes that route, and nowhere else."""
+    "cast_fp32_out" (a GEMV, at most 4 rows) its product in fp32: the route of the largest GEMM (here `odd` [N, 100]
+    and `proj` [N, K]: proj) that holds most is priced once beside the held int8 weights, where the planned device
+    takes it, and nowhere else. The request's tokens never widen it: a 1024-token prefill takes "dequantize"."""
     from neurobrix.pytorch.core.dtype import weight_quant as wq
     from neurobrix.pytorch.core.dtype.weight_quant import int8_gemm_route
 
@@ -537,11 +545,11 @@ def test_a_pytorch_int8_gemm_that_casts_its_weight_prices_the_largest_cast_weigh
     try:
         S, QP = _twin("pytorch")
         comp = _component()
-        tokens = 2
         q = QP.weight_quant(comp, SimpleNamespace(quantize_weights="int8", batch_size=1, seq_len=tokens), compute,
                             device_type)
+        assert q.transients == transients
         held = N * K + N * QUANT_SCALE_BYTES + N * 100 + N * QUANT_SCALE_BYTES
-        transient = (-(-N // slices) * K * slice_bytes + N * tokens * out_bytes) if slices else 0
+        transient = max((-(-N // s) * K * b + N * o for s, b, o in transients), default=0)
         assert S._consumed_weight_bytes(comp, 1.0, q) == STORED["embed.weight"] + held + transient
     finally:
         int8_gemm_route.cache_clear()
