@@ -350,6 +350,28 @@ def test_a_quantized_gemm_reads_the_activation_the_dtype_engine_casts_for_its_op
     assert wrap_compiled_op(_Upcasting(), False, "linear", torch.ops.aten.linear, "u2", {})(x, _weight().to(F16)).dtype == F32
 
 
+@pytest.mark.parametrize("op_name", ["linear", "mm", "addmm", "matmul"])
+def test_the_resolver_hands_a_quantized_weight_to_its_gemm_through_the_dtype_engine(op_name, registered, monkeypatch):
+    """Wired as the executor compiles an op (`CompiledOpResolver.get_op_func`, `use_quantized_weights`): a
+    `QuantizedWeight` reaches the quantized dispatch; a resolver without the flag never does."""
+    from neurobrix.pytorch.core.runtime.graph.compiled_ops import CompiledOpResolver
+    registered({"CPU"})
+    seen = []
+    real = wq._int8_gemm
+    monkeypatch.setattr(wq, "_int8_gemm", lambda x2, w: (seen.append(op_name), real(x2, w))[1])
+    qw = quantize_tensor(_weight(), "int8").to("cpu").with_pretransposed(op_name != "linear")
+    x = _x()
+
+    def call(resolver):
+        op = resolver.get_op_func(op_name, {}, op_uid="u")
+        return op(torch.zeros(32), x, qw) if op_name == "addmm" else op(x, qw)
+    y = call(CompiledOpResolver(torch.device("cpu"), torch.float32, use_quantized_weights=True))
+    assert seen == [op_name] and _close(y, _reference(x, qw.with_pretransposed(False)), F32)
+    with pytest.raises(Exception):
+        call(CompiledOpResolver(torch.device("cpu"), torch.float32))
+    assert seen == [op_name]
+
+
 def test_an_unsupported_op_is_refused_by_name():
     with pytest.raises(ValueError) as err:
         resolve_quantized_linear_op("bmm", torch.ops.aten.bmm)

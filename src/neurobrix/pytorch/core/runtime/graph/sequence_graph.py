@@ -79,8 +79,10 @@ def kept_step_rows(speculative: Optional[str]) -> Tuple[int, ...]:
     """The row counts of the step keys a sequence keeps, one captured step each, for a request of the speculative mode
     `speculative` (`--speculative`): one token's step alone, or with a verify step of every row count the n-gram flow
     may bring (its token and 1 .. MAX_STEP_ROWS - 1 drafted). The engine keeps this set (`DecodeSequenceGraph`) and
-    Prism prices it (pytorch/prism/sequence_graph_reserve.decode_reserve); a mode with no set is refused by name."""
-    mode = str(speculative or "none")
+    Prism prices it (pytorch/prism/sequence_graph_reserve.decode_reserve); the mode is read as the option's validator
+    reads it (`core.state.price.validate_speculative_option`), a mode with no set refused by name."""
+    from neurobrix.core.state.price import validate_speculative_option
+    mode = validate_speculative_option(speculative)
     if mode == "none":
         return (1,)
     if mode == "ngram":

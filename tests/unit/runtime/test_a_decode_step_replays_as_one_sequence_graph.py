@@ -428,12 +428,17 @@ def test_releasing_the_kept_steps_releases_their_pool(weights):
     assert len(made) == 2 and cgraph._pool is made[1]          # a capture after the release makes a pool again
 
 
-@pytest.mark.parametrize("speculative, rows", [(None, (1,)), ("none", (1,)), ("ngram", (1, 2, 3, 4, 5))])
+@pytest.mark.parametrize("speculative, rows", [(None, (1,)), ("none", (1,)), ("ngram", (1, 2, 3, 4, 5)),
+                                               (" NGRAM ", (1, 2, 3, 4, 5))])     # read as the option's validator
 def test_the_kept_rows_are_the_one_token_step_alone_or_with_every_verify_row_count(speculative, rows):
     assert cg.kept_step_rows(speculative) == rows
     assert max(cg.kept_step_rows("ngram")) == cg.MAX_STEP_ROWS
 
 
-def test_a_speculative_mode_with_no_kept_set_is_refused_by_name():
+def test_a_speculative_mode_with_no_kept_set_is_refused_by_name(monkeypatch):
+    with pytest.raises(ValueError, match="ZERO FALLBACK: unsupported --speculative='medusa'"):
+        cg.kept_step_rows("medusa")
+    import neurobrix.core.state.price as price      # a mode the validator would admit, with no kept set here
+    monkeypatch.setattr(price, "validate_speculative_option", lambda mode: "medusa")
     with pytest.raises(RuntimeError, match="ZERO FALLBACK: no captured decode step set for --speculative 'medusa'"):
         cg.kept_step_rows("medusa")

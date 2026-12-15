@@ -832,6 +832,8 @@ def test_a_request_that_does_not_speculate_prices_its_one_token_key_alone(monkey
 def test_a_speculative_mode_with_no_kept_set_is_refused_by_name_where_the_step_is_priced(monkeypatch):
     from neurobrix.pytorch.prism import attention_scratch
     monkeypatch.setattr(attention_scratch, "vendor_memory", lambda device: {})
+    import neurobrix.core.state.price as price      # a mode the validator would admit, with no kept set here
+    monkeypatch.setattr(price, "validate_speculative_option", lambda mode: "medusa")
     graph = _step_graph()
     with pytest.raises(RuntimeError, match="ZERO FALLBACK: no captured decode step set for --speculative 'medusa'"):
         cgr.decode_reserve(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23, speculative="medusa"),
