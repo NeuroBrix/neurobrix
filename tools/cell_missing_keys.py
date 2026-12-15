@@ -35,8 +35,12 @@ from atelier import writable  # noqa: E402
 def _pythonpath(tree: Path) -> str:
     """The tree's own src first, then this process's PYTHONPATH: the library where this process found it.
     A child told only the tree's src imported whatever library release the environment had installed."""
-    return os.pathsep.join([str(tree / "src")] + [os.path.abspath(p) for p in (os.environ.get("PYTHONPATH") or "").split(os.pathsep)
-                                                  if p])        # resolved here: the child runs in the tree
+    entries = [str(tree / "src")]
+    for p in (os.environ.get("PYTHONPATH") or "").split(os.pathsep):
+        p = os.path.abspath(p) if p else p      # resolved here: the child runs in the tree
+        if p and p not in entries:              # each entry once, the tree's own src first (child_env.pythonpath)
+            entries.append(p)
+    return os.pathsep.join(entries)
 
 
 def the_row(rows: Path, model: str, mode: str) -> dict:

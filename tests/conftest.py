@@ -34,10 +34,10 @@ import pytest
 # that needs the real home asks for it by name: the `real_home` fixture. `installed_container` reads the real cache
 # (a model installed on this machine) and writes nothing.
 # ---------------------------------------------------------------------------------------------------------------------
-import contextlib as _contextlib  # noqa: E402
-import os as _os  # noqa: E402
-import shutil as _shutil  # noqa: E402
-import tempfile as _tempfile  # noqa: E402
+import contextlib as _contextlib
+import os as _os
+import shutil as _shutil
+import tempfile as _tempfile
 
 #: the variables that place the engine's per-user state, as the caller set them (None: unset)
 HOME_VARIABLES = ("NEUROBRIX_HOME", "NEUROBRIX_CACHE", "NEUROBRIX_STORE", "NEUROBRIX_REPLAY_CACHE")
@@ -256,11 +256,11 @@ def installed_container(name: str) -> Path:
 # that imports nbxtensor alone runs under the engine all the same, whatever test ran before it.
 import neurobrix  # noqa: E402,F401
 try:
-    import nbxtensor as _nbxtensor  # noqa: E402,F401
+    import nbxtensor as _nbxtensor  # noqa: F401
 except ImportError:
     pass
 else:
-    import neurobrix.triton._nbxtensor_host as _nbxtensor_host  # noqa: E402
+    import neurobrix.triton._nbxtensor_host as _nbxtensor_host
     _nbxtensor_host.install()
 
 # No test asks the real package index: every `neurobrix` the suite starts (in process or as a child) runs with the

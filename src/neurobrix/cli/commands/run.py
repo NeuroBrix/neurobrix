@@ -47,11 +47,10 @@ log = logging.getLogger(__name__)      # INFO: the engine and the time; DEBUG: t
 
 def explicit_engine_mode(args):
     """Return the engine mode explicitly requested via CLI flag, or None when no flag was passed."""
-    from neurobrix.cli.engine_choice import ENGINE_MODE_FLAGS
+    from neurobrix.cli.engine_choice import ENGINE_MODE_FLAGS, ONE_MODE_ONLY
     asked = [mode for dest, mode in ENGINE_MODE_FLAGS if getattr(args, dest, False)]
     if len(asked) > 1:
-        log.error("Error: only one execution mode flag can be passed at a time: one of --compiled, --sequential, "
-                  "--triton, --triton-sequential")
+        log.error(ONE_MODE_ONLY)
         sys.exit(1)
     return asked[0] if asked else None
 

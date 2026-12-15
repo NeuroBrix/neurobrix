@@ -27,8 +27,8 @@ def _selected_serve_mode(args) -> tuple[str, str | None]:
         getattr(args, 'triton_sequential', False),
     ]
     if sum(bool(f) for f in flags) > 1:
-        log.error("Error: only one execution mode flag can be passed at a time: one of --compiled, --sequential, "
-                  "--triton, --triton-sequential")
+        from neurobrix.cli.engine_choice import ONE_MODE_ONLY
+        log.error(ONE_MODE_ONLY)
         sys.exit(1)
     if getattr(args, 'sequential', False):
         return "sequential", None

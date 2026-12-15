@@ -20,6 +20,9 @@ from neurobrix import branch_door as _branch_door
 ENGINE_MODE_FLAGS = (("compiled", "compiled"), ("sequential", "sequential"), ("triton", "triton"),
                      ("triton_sequential", "triton_sequential"))
 _FLAGS = ENGINE_MODE_FLAGS
+#: the one refusal of two mode flags at once, said alike by run, serve and the engine choice
+ONE_MODE_ONLY = ("Error: only one execution mode flag can be passed at a time: one of --compiled, --sequential, "
+                 "--triton, --triton-sequential")
 
 
 def add_engine_flags(p) -> None:
@@ -59,8 +62,7 @@ def choose_engine(args, log) -> Optional[str]:
     """The execution mode `args` asks for, its backend checked; None after the refusal is logged (the caller exits 1)."""
     asked = [mode for dest, mode in _FLAGS if getattr(args, dest, False)]
     if len(asked) > 1:
-        log.error("Error: only one execution mode flag can be passed at a time: one of --compiled, --sequential, "
-                  "--triton, --triton-sequential")
+        log.error(ONE_MODE_ONLY)
         return None
     if asked:
         mode = asked[0]
