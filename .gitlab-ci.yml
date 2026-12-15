@@ -74,13 +74,17 @@ publish-pypi:
 pages:
   stage: pages
   image: python:3.12-slim
+  # The site is rebuilt on main when its own inputs change, by hand ("web") and by a pipeline schedule. An engine change
+  # alone does not rebuild it: the API reference pages generated from src/ follow at the next scheduled or manual build,
+  # so each merge no longer spends the group's shared CI minutes on a docs build.
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
       changes:
         - docs/**/*
         - mkdocs.yml
-        - src/neurobrix/**/*
+        - scripts/gen_ref_pages.py
     - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
   script:
     - pip install mkdocs mkdocs-material "mkdocstrings[python]"
         mkdocs-gen-files mkdocs-literate-nav mkdocs-section-index
