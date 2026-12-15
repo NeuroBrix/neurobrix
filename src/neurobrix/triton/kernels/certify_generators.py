@@ -1,0 +1,125 @@
+"""Every key a certification files is proven under each triton the engine pins, not only under the one running.
+
+The engine pins one triton per Python line (pyproject.toml: `triton~=3.8.0` below Python 3.15, `triton==3.9.0` from
+3.15) and serves a certified setting only to the generator that proved it (`entry_for_generator`). A pass that files a
+key under one of them leaves it unserved under the other, which then sweeps it at its first launch: 264 Volta keys were
+filed that way, the census cell `test_every_entry_on_disk_is_served_under_each_pinned_generator` red with them.
+
+So a certification pass names, at entry, an interpreter for every OTHER pinned generator (`--generator-python`, the
+interpreter of a virtual environment that holds it; each is asked which generator it runs, nothing is assumed from
+its path) or says deliberately that it proves one generator (`--one-generator`), and is refused otherwise before any
+key is measured. Every key it files that is still not served under one of those generators is noted
+(`GeneratorCover.note`); after the pass, the same command re-proves exactly those keys under each such interpreter
+(`--keys`, `--only-missing --reprove-generator`: the stored configuration proven again by the oracle and one timing),
+on the same card and into the same directory, its proof added beside the first one.
+
+A generator the engine does not pin (a Metal build, whose proof label names its backend; a development triton) owes
+nothing here: the pins are the Linux wheels' triton lines.
+"""
+from __future__ import annotations
+
+import subprocess
+import time
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Sequence
+
+#: The generators the engine pins, as a proof names them (`proof_backend`): one per `triton` requirement of
+#: pyproject.toml, recorded here verbatim (the engine reads no pyproject at run time; a test reads both).
+PINNED_GENERATORS = ("triton 3.8.0", "triton 3.9.0")
+
+#: What an interpreter is asked: the proof label of the generator it runs, through the library's one door.
+_ASK = ("from nbxtensor.ops import autotune_certified as C; "
+        "print(C.proof_backend({'backend': dict(C.generator_identity())}))")
+
+
+def other_generators(running: Optional[str]) -> List[str]:
+    """The pinned generators a pass under `running` leaves owed: every other pinned one, or none when `running` is
+    not pinned itself."""
+    if running not in PINNED_GENERATORS:
+        return []
+    return [g for g in PINNED_GENERATORS if g != running]
+
+
+def interpreter_generator(python: str, run: Callable = subprocess.run) -> str:
+    """The proof label of the generator `python` runs, read from it (never from its path); refused by name when the
+    interpreter cannot say."""
+    if not Path(python).exists():
+        raise RuntimeError(f"--generator-python {python}: no such interpreter")
+    got = run([python, "-c", _ASK], capture_output=True, text=True)
+    label = (got.stdout or "").strip().splitlines()[-1:] if got.returncode == 0 else []
+    if not label or label[0] in ("", "None"):
+        raise RuntimeError(f"--generator-python {python}: it cannot name the generator it runs "
+                           f"(rc {got.returncode}: {(got.stderr or '').strip()[-300:]})")
+    return label[0]
+
+
+class GeneratorCover:
+    """The pinned generators one certification pass owes, the interpreter of each, and the keys each is owed."""
+
+    def __init__(self, pythons: Sequence[str] = (), one_generator: bool = False, run: Callable = subprocess.run):
+        self.pythons, self.one_generator, self.run = list(pythons or ()), bool(one_generator), run
+        self.interpreters: Dict[str, str] = {}
+        self.owed: Dict[str, List[str]] = {}
+
+    def bind(self, running: Optional[str]) -> None:
+        """At entry, before any key is measured: an interpreter for each pinned generator other than `running`, or the
+        deliberate `--one-generator`; refused by name otherwise."""
+        named = {interpreter_generator(p, self.run): p for p in self.pythons}
+        if self.one_generator:
+            return
+        owed = other_generators(running)
+        missing = [g for g in owed if g not in named]
+        if missing:
+            raise RuntimeError(
+                f"this pass runs {running}, and the engine also pins {', '.join(missing)}: a key filed under one "
+                f"generator only is not served under the other. Name an interpreter that runs "
+                f"{' and '.join(missing)} with --generator-python (given: "
+                + (", ".join(f"{p} runs {g}" for g, p in named.items()) or "none")
+                + "), or say --one-generator deliberately")
+        self.interpreters = {g: named[g] for g in owed}
+        self.owed = {g: [] for g in owed}
+
+    def note(self, entry_for_generator: Callable, qual: str, ktext: str, entry: Optional[dict]) -> None:
+        """A key just filed: owed to every bound generator its entry is still not served under."""
+        for gen, keys in self.owed.items():
+            if entry_for_generator(entry, gen) is None:
+                line = f"{qual}::{ktext}"
+                if line not in keys:
+                    keys.append(line)
+
+    def reprove_owed(self, argv: Sequence[str], keys_dir: Path, say=print) -> Dict[str, int]:
+        """After the pass: the owed keys re-proven under each generator's interpreter, by the same command with
+        `argv` (its profile, vendor, directory and doors) plus the key list. {generator: return code}."""
+        rcs: Dict[str, int] = {}
+        for gen, keys in self.owed.items():
+            if not keys:
+                continue
+            keys_dir.mkdir(parents=True, exist_ok=True)
+            f = keys_dir / f"owed_{gen.replace(' ', '_')}_{time.strftime('%Y%m%dT%H%M%S')}.txt"
+            f.write_text("".join(k + "\n" for k in keys), encoding="utf-8")
+            cmd = [self.interpreters[gen], "-m", "neurobrix", "autotune", "certify", *argv, "--keys", str(f),
+                   "--only-missing", "--reprove-generator", "--one-generator"]
+            say(f"[certify] {len(keys)} key(s) filed are not served under {gen}: re-proven there ({f})")
+            rcs[gen] = self.run(cmd).returncode
+            say(f"[certify] the re-proof under {gen} ended rc {rcs[gen]}")
+        return rcs
+
+
+def child_argv(args) -> List[str]:
+    """The arguments of a certify command a re-proof under another generator repeats: where it writes and the doors
+    the first pass was let through, never the key source (the owed keys replace it)."""
+    out = ["--profile", args.profile]
+    if getattr(args, "vendor", None):
+        out += ["--vendor", args.vendor]
+    if getattr(args, "out", None):
+        out += ["--out", args.out]
+    if getattr(args, "working_set_mb", None):
+        out += ["--working-set-mb", str(args.working_set_mb)]
+    if getattr(args, "allow_uncheckpointed", False):
+        out.append("--allow-uncheckpointed")
+    if getattr(args, "allow_off_protocol_clock", False):
+        out.append("--allow-off-protocol-clock")
+    return out
+
+
+__all__ = ["PINNED_GENERATORS", "GeneratorCover", "child_argv", "interpreter_generator", "other_generators"]

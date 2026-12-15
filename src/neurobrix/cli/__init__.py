@@ -501,6 +501,14 @@ def create_parser(show_dev: bool = False):
                                 'does not say its clock is re-proven at the protocol clock')
     certify_p.add_argument('--reprove-generator', action='store_true', help=_REPROVE_GENERATOR_HELP)
     certify_p.add_argument('--reprove-epoch-from', default=None, metavar='CERTIFIED_TREE', help=_REPROVE_EPOCH_HELP)
+    certify_p.add_argument('--generator-python', action='append', default=None, metavar='PYTHON',
+                           help='the interpreter of an environment that runs another triton the engine pins (one per '
+                                'pinned generator other than the running one; each is asked which it runs): every key '
+                                'this pass files is re-proven under it after the pass, on the same card, into the same '
+                                'directory. Without one per pinned generator the pass is refused before any key is measured')
+    certify_p.add_argument('--one-generator', action='store_true',
+                           help='prove under the running generator only, deliberately: the keys filed are not served under '
+                                'the other triton the engine pins until a pass under it re-proves them')
     certify_p.add_argument('--allow-off-protocol-clock', action='store_true',
                            help='certify even though a card is off this machine\'s protocol clock (the run says so, '
                                 'and its timings are not comparable with on-protocol ones)')

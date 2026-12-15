@@ -1609,8 +1609,12 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
             reprove_generator: bool = False, working_set_mb: Optional[int] = None,
             models: Optional[List[str]] = None, skip_proven_since: Optional[str] = None,
             skip_keys: Optional[str] = None, keys_path: Optional[str] = None,
-            reprove_epoch_from: Optional[str] = None) -> Dict[str, Any]:
+            reprove_epoch_from: Optional[str] = None, generators=None) -> Dict[str, Any]:
     """Certify every census shape for `profile` on this machine; write the files.
+
+    `generators` (a `certify_generators.GeneratorCover`, the CLI's): bound at entry to the generator this pass runs -
+    refused there, before any key is measured, when another pinned generator has no interpreter - and told of every
+    key filed, so the keys still unserved under another pinned generator are re-proven under it after the pass.
 
     `working_set_mb`: the budget this run may hold - every key is priced by its phases before any
     draw and refused by name over it (`price_key`, `_refuse_unpriced`). It is the figure the run's
@@ -1669,6 +1673,8 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
         raise RuntimeError(f"--census {census_path}: REFUSED - the certifier certifies the committed census table of "
                            f"the profile and the card's memory class, and nothing else (the owner's method, 2026-09-28)")
     _refuse_unknown_models(vendor, profile, certifying_class, models)
+    if generators is not None:
+        generators.bind(C.proof_backend({"backend": _backend()}))
     shapes, reprove_from, ledger, key_source = _key_source(vendor, profile, certifying_class, models, keys_path,
                                                            reprove_epoch_from, out, log)
     tuners = census_tuners(shapes)
@@ -1686,7 +1692,8 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
         return _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, reprove_unclocked,
                              reprove_generator, certifying_device, certifying_class, budget_bytes,
                              floor_bytes, rng, summary, log, writer, bench, skip_proven_since,
-                             _read_skip_keys(skip_keys), reprove_from=reprove_from, ledger=ledger)
+                             _read_skip_keys(skip_keys), reprove_from=reprove_from, ledger=ledger,
+                             generators=generators)
     finally:
         writer.flush_all()
 
@@ -1910,7 +1917,7 @@ def _read_skip_keys(path: Optional[str]):
 def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, reprove_unclocked,
                   reprove_generator, certifying_device, certifying_class, budget_bytes, floor_bytes,
                   rng, summary, log, writer, bench, skip_proven_since=None, skip_keys=None,
-                  reprove_from=None, ledger=None):
+                  reprove_from=None, ledger=None, generators=None):
     # `reprove_from`, {(qual, key text): the stored class head} (`stored_epoch_keys`): the epoch re-prove - each
     # stored configuration proven again alone, into the draft tree `root`; every key tried is noted in `ledger`
     note = functools.partial(_ledger_note, ledger, root, certifying_class)
@@ -2020,6 +2027,8 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                 note(path, ktext, "failed", t0, f"refused at filing: {exc}")
                 continue
             writer.add(path, qual, dtype, entries, ktext, entry)
+            if generators is not None:        # still unserved under another pinned generator: re-proven there after the pass
+                generators.note(C.entry_for_generator, qual, ktext, entries.get(ktext))
             note(path, ktext, "reproven", t0)
             _count_certified(summary, qual, entry, tuner, key, dtype, tol, t0, log)
     summary["seconds"] = round(time.time() - summary["started"], 1)
