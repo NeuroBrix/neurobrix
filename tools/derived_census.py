@@ -2542,6 +2542,8 @@ def _chunk_at(model, mode, lm, cdtype, feed, n, has_native_bf16, sdpa, unhandled
     (`kv_cache._prefill_over_pages`): its Q, K and V are not aligned to the cache's dtype as a one-pass prefill's are,
     and the attention answers in Q's dtype, so the ops downstream read what the graph wrote - derived with no cache
     dtype named (`_cache_reads`), never the one-pass prefill's keys at the same rows."""
+    # no op-level tiling and no flow launches, as the one-pass site passes them: a session's language model has no
+    # tiled op (convolutions) and no launch of its flow after it (an encoder-decoder's tied logits)
     launches, _ = run_at_inputs(model, lm, cdtype, mode, dict(feed(n)), has_native_bf16, sdpa, unhandled,
                                 decode_kv={"prefill": True})
     return frozenset(launches)
