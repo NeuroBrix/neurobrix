@@ -22,7 +22,6 @@ from neurobrix.pytorch.strategies.disk_tensor_stream import (  # noqa: E402
 )
 
 
-
 def _payload_offsets(path) -> dict:
     """`{key: absolute byte offset of its data}` read from a safetensors file's header."""
     from neurobrix.nbx.weight_presence import read_safetensors_header
@@ -371,8 +370,10 @@ def test_layer_streaming_excludes_disk_streamed_keys_and_executes_chunks(tmp_pat
 
     class _FakeBase:
         _dag = None
+
         def non_block_keys(self, _path, _comp):
             return ["embed_tokens.weight", "norm.weight"]
+
         def load_flow_read_weights(self, _path, _comp, keys=None):
             loaded_calls.append(list(keys or []))
             return len(keys or [])
@@ -421,7 +422,6 @@ def test_pytorch_solver_and_mapped_pages_import_without_fcntl():
     )
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
-
 
 
 def test_layer_streaming_wires_real_disk_sources_and_runs_autoregressive_flow(tmp_path, monkeypatch):
@@ -561,7 +561,6 @@ def test_cli_ssd_stream_parsers_and_solve_unsupported_mode_guard(monkeypatch):
         run_cmd._solve(None, None, SimpleNamespace(), "triton", False, None, ssd_stream_budget_mb=64)
     with pytest.raises(ValueError, match="--ssd-stream-budget-mb is not supported"):
         run_cmd._solve(None, None, SimpleNamespace(), "triton", False, 2048, ssd_stream_budget_mb=64)
-
 
 
 def test_is_fully_disk_streamed_and_vlm_flow_disk_streaming(tmp_path):

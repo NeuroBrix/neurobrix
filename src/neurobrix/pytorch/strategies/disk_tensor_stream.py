@@ -150,6 +150,7 @@ def execute_disk_stream_tensors(
             raise ValueError(f"Unsupported disk_stream_tensors kind: {kind!r}")
     return out
 
+
 class DiskStreamEmbedRef:
     """Handle returned by `_get_embed_weight` when `token_embed` is streamed from SSD."""
 

@@ -28,10 +28,15 @@ TORCH_SIDE, TRITON_SIDE = SRC / "pytorch" / "strategies", SRC / "triton" / "stra
 NO_TWIN = {"pinned_block.py", "utils/__init__.py", "utils/axis_slices.py", "utils/block_detector.py"}
 #: Triton-only strategy helper modules with no PyTorch counterpart
 TRITON_ONLY_MODULES = {"async_prefetch.py"}
+#: what only a PyTorch module holds, and why
+PYTORCH_ONLY = {
+    "layer_streaming.py": {"_PieceWindow", "_TransferStream"},  # torch second stream and piece-prefetch window; Triton's lives in TRITON_ONLY_MODULES async_prefetch.py
+}
 #: what only a Triton module holds, and why
 TRITON_ONLY = {
     "base.py": {"TritonStrategy"},                 # the base of every Triton strategy (the former triton/strategies/base.py)
     "block_scatter.py": {"_nbx_device_str"},       # a Tensor's device read from `_device_idx`
+    "layer_streaming.py": {"_resolve_layer_fp32_op_uids"},      # Triton DTypeEngine per-op fp32 promotion ids loaded from the calibration cache
     "lazy_sequential.py": {"_names_accelerator"},  # a device name read by nbxtensor's accelerator prefixes
     "value_parking.py": {"_refuse_foreign"},       # a tensor that is no Tensor is refused by name
 }
@@ -50,7 +55,7 @@ def test_every_module_has_its_twin_with_the_same_members():
     assert sorted(set(_modules(TORCH_SIDE)) - NO_TWIN) == sorted(set(_modules(TRITON_SIDE)) - TRITON_ONLY_MODULES)
     for rel in sorted(set(_modules(TRITON_SIDE)) - TRITON_ONLY_MODULES):
         torch_side, triton_side = _members(TORCH_SIDE / rel), _members(TRITON_SIDE / rel)
-        assert torch_side - triton_side == set(), rel
+        assert torch_side - triton_side == PYTORCH_ONLY.get(rel, set()), rel
         assert triton_side - torch_side == TRITON_ONLY.get(rel, set()), rel
 
 
