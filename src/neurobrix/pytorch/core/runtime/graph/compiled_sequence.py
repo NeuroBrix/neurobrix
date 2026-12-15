@@ -22,6 +22,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from neurobrix.core.module.temporal_stream_runner import STATE_OUT_PREFIX
 from neurobrix.core.runtime.sequence_steps import SequenceSteps   # the steps both sequences share
+from neurobrix.core.optim.passes.dead_causal_mask import eliminate_dead_causal_mask_ops
 import os
 import torch
 
@@ -648,6 +649,13 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         self._eliminate_weight_transpose_ops(tensors, ops_metadata, execution_order,
             returned=set(self.dag.get("output_tensor_ids") or []))
 
+        # Phase -0.45: Eliminate dead causal-mask chains (ones->tril->logical_not
+        # ->where->SDPA.attn_mask): each such attention takes is_causal=True and
+        # the chain leaves the sequence, so a prefill neither builds the [N, N]
+        # mask nor hands attention an explicit one (core/optim/passes/
+        # dead_causal_mask.py, the pass TritonSequence applies at the same phase).
+        eliminate_dead_causal_mask_ops(ops_metadata, execution_order)
+
         # Phase -0.4: const_fold partition (optim Phase 2). The shared
         # planner annotated dag["_optim_const_fold"] at the load hook;
         # here the partition leaves the hot sequence, and bind_weights()
@@ -702,11 +710,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             if op_data is None:
                 raise RuntimeError(f"Op '{op_uid}' not found in ops metadata")
 
-            # Get kill_slots for this op (slots to free AFTER this op executes)
-            kill_slots = tuple(dead_at_op.get(op_idx, []))
-
-            compiled_op = self._compile_op(op_uid, op_data, tensors, kill_slots)
-            self._ops.append(compiled_op)
+            # kill_slots: the slots to free AFTER this op executes
+            self._ops.append(self._compile_op(op_uid, op_data, tensors, tuple(dead_at_op.get(op_idx, []))))
 
         # Phase 4: Allocate arena with proper layout
         total_slots = self._num_weights + self._num_inputs + self._num_intermediates

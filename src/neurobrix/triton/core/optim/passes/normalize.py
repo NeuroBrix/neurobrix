@@ -22,8 +22,9 @@ same ops.
 WHAT IS AND IS NOT APPLIED HERE
 -------------------------------
 Only the rewrites that are **pure over the graph** - they take `(tensors, ops, order)` and
-touch nothing else. Verified by reading them: `_eliminate_dead_causal_mask_ops`,
-`_fuse_swiglu_ops` and `_fuse_rope_ops` carry no `self.*` reference at all.
+touch nothing else. Verified by reading them: `_fuse_swiglu_ops` and `_fuse_rope_ops` carry no
+`self.*` reference at all, and `eliminate_dead_causal_mask_ops` (core/optim/passes/dead_causal_mask.py)
+is a module function both branches' sequences call.
 
 The others are deliberately NOT applied, and the reason is not tidiness:
 
@@ -63,6 +64,7 @@ from __future__ import annotations
 import os
 from typing import Any, Dict, Optional, Set
 from neurobrix.core.optim.passes.normalize import sequence_rewrites_graph, graph_copy  # this file's pure names: one object, shared state
+from neurobrix.core.optim.passes.dead_causal_mask import eliminate_dead_causal_mask_ops
 
 
 def skip_fusion_store_for_component(component_name: Optional[str]) -> bool:
@@ -82,8 +84,8 @@ def _triton_pure_passes(fp32_op_uids: Optional[Set[str]] = None, skip_fusion_sto
         elide_norm_casts, fuse_adaln_modulate_ops, fuse_geglu_ops, fuse_residual_rms_norm_ops)
     from neurobrix.triton.sequence import TritonSequence as _TS
     passes = [
-        # Phase -0.4: the flash kernel handles causality itself, so the mask chain is dead.
-        ("dead_causal_mask", _TS._eliminate_dead_causal_mask_ops, None),
+        # Phase -0.4: the causal-mask chain becomes the attention's causal flag.
+        ("dead_causal_mask", lambda _s, t, o, e: eliminate_dead_causal_mask_ops(o, e), None),
     ]
     if not skip_fusion_store:
         passes.extend([

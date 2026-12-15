@@ -51,6 +51,20 @@ def require_causal_frozen_mask(mask, seq_q: int, seq_k: int, op_name: str,
             f"container - and {why}. Refusing to extend it: re-propagate the mask symbolically in the container builder.")
 
 
+def causal_at_end(seq_q: int, seq_k: int, device):
+    """(attn_mask, is_causal) for torch's attention under a causal flag whose queries are the LAST `seq_q` of `seq_k`
+    keys (bottom-right: query i reads key j when j <= i + seq_k - seq_q, the Triton kernels' causal bias): the flag
+    itself when the lengths agree, else that boolean mask, since torch's `is_causal` aligns them top-left. More
+    queries than keys leave rows with no key to read and are refused by name."""
+    if seq_q == seq_k:
+        return None, True
+    if seq_q > seq_k:
+        raise RuntimeError(f"ZERO FALLBACK: a causal attention of {seq_q} queries over {seq_k} keys - the queries "
+                           f"must be the last of the keys")
+    import torch as _t
+    return _t.ones(seq_q, seq_k, dtype=_t.bool, device=device).tril(seq_k - seq_q), False
+
+
 #: the proof's own boolean temporaries alive at once per element of a band (its triangle, a comparison, its negation, the
 #: combined test): the bands are sized so they never hold more than the mask they read
 _PROOF_BYTES_PER_ELEMENT = 4

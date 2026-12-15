@@ -8,10 +8,13 @@ about the same ops; the strategy cuts `normalize_for_branch(base graph)` and eac
 
 On the PyTorch branch (compiled, sequential) the executor runs the loaded graph with the two fusions every mode
 applies at load (`GraphExecutor`): the MoE fusion and the Gated Delta Rule fusion. Both are pure over the graph
-and are applied here. The compiled engine's own transforms (weight pre-transposition, constant folding, CSE,
-vertical fusion) need weights or a built sequence, so none is applied: at plan time there are no weights, and
-running one would plan against a graph the executor cannot reproduce. A Triton mode is refused by name: its
-plan is normalized by the Triton branch's own normalizer.
+and are applied here. Mode `compiled` then applies the one pure rewrite `CompiledSequence.compile` performs, the
+dead causal-mask pass (core/optim/passes/dead_causal_mask.py, the Triton branch's too); `sequential` runs the
+loaded graph op by op, the oracle, and gets none. The compiled engine's other transforms (weight
+pre-transposition, constant folding, CSE, the fusion store, vertical fusion) need weights, planner annotations or
+a built sequence, so none is applied: at plan time there are no weights, and running one would plan against a
+graph the executor cannot reproduce. A Triton mode is refused by name: its plan is normalized by the Triton
+branch's own normalizer.
 
 Two OPT-IN load-time passes rewrite the execution order and are NOT mirrored here:
 `NBX_OPTIM_DEAD_CODE` and `NBX_OPTIM_FUSION_HORIZONTAL` (`GraphExecutor`). With either on, the
@@ -26,6 +29,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 from neurobrix import branch_door as _branch_door
 from neurobrix.core.optim.passes.normalize import graph_copy  # this file's pure names: one object, shared state
+from neurobrix.core.optim.passes.dead_causal_mask import eliminate_dead_causal_mask_ops
 
 
 def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
@@ -43,9 +47,9 @@ def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
     such an LM, so a plan for it must cut the fused graph too - and the pieces must be cut from
     it, whatever order the flow declares in (the vlm flows declare AFTER the pieces exist).
 
-    The PyTorch modes (compiled, sequential) get a copy with the MoE and Gated Delta Rule fusions applied and nothing
-    else: the compiled engine's two transforms both need weights or a built sequence, so there is nothing pure to apply.
-    A Triton mode is refused by name: its plan is normalized by the Triton branch's own normalizer.
+    The PyTorch modes (compiled, sequential) get a copy with the MoE and Gated Delta Rule fusions applied; `compiled`
+    also gets the dead causal-mask pass its sequence applies, `sequential` nothing more. A Triton mode is refused by
+    name: its plan is normalized by the Triton branch's own normalizer.
     """
     if _branch_door.side_of(mode) != "pytorch":
         raise RuntimeError(f"ZERO FALLBACK: the PyTorch branch normalizes a graph for --compiled and --sequential; mode "
@@ -79,4 +83,6 @@ def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
     # and runtime execution see the exact same fused graph.
     from neurobrix.core.runtime.graph.gated_delta_rule_fusion import detect_and_fuse_gated_delta_rule
     detect_and_fuse_gated_delta_rule(out)
+    if mode == "compiled" and isinstance(out.get("ops"), dict) and isinstance(out.get("execution_order"), list):
+        eliminate_dead_causal_mask_ops(out["ops"], out["execution_order"])
     return out

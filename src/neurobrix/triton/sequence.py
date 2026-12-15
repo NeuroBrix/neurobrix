@@ -17,6 +17,7 @@ from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
 from neurobrix.core.runtime.fingerprint import hashed_span
 from neurobrix.core.runtime.sequence_steps import SequenceSteps, needs_pretranspose   # the steps both sequences share
+from neurobrix.core.optim.passes.dead_causal_mask import eliminate_dead_causal_mask_ops
 from neurobrix.triton.kernels.classification import kernel_for as _kernel_for
 from neurobrix.triton.range_census import observe as _observe_census
 # When the cause is the allocator refusing, say what would have made it fit.
@@ -508,10 +509,10 @@ class TritonSequence(SequenceSteps):
             returned=set(self.dag.get("output_tensor_ids") or []))
 
         # Phase -0.4: Eliminate dead causal-mask chains (ones→tril→logical_not
-        # →where→SDPA.attn_mask). The triton flash kernel handles causality
-        # internally via IS_CAUSAL=True, so the whole chain is dead code.
-        # Removes ~132 ops/step for TinyLlama (6 ops × 22 layers).
-        self._eliminate_dead_causal_mask_ops(tensors, ops_by_uid, exec_order)
+        # →where→SDPA.attn_mask): each such attention takes is_causal=True and
+        # the chain leaves the sequence (core/optim/passes/dead_causal_mask.py,
+        # the pass CompiledSequence applies at the same phase). 6 ops per layer.
+        eliminate_dead_causal_mask_ops(ops_by_uid, exec_order)
 
         # Phase -0.35: const_fold partition (optim Phase 2) - R30 mirror
         # of CompiledSequence Phase -0.4: the planner-annotated partition
@@ -1014,178 +1015,6 @@ class TritonSequence(SequenceSteps):
 
         self._apply_rewire_to_remaining_ops(
             rewire, transpose_uids, ops_metadata, execution_order)
-
-    def _eliminate_dead_causal_mask_ops(
-        self,
-        tensors: Dict[str, Any],
-        ops_metadata: Dict[str, Any],
-        execution_order: List[str],
-    ) -> None:
-        """Eliminate dead causal-mask chains feeding SDPA attn_mask.
-
-        Pattern (per attention layer):
-            ones([N,N], bool) -> tril -> logical_not
-                -> where(cond, scalar_tensor(-inf), scalar_tensor(0.0))
-                -> SDPA as attn_mask
-
-        The triton flash_attention kernel handles causal masking internally
-        via IS_CAUSAL=True, so the entire chain is dead code. We detect
-        matching chains, rewrite each SDPA to set is_causal=True and drop
-        the mask argument, then remove the chain ops from execution_order.
-
-        Safety:
-        - Only fires when where->SDPA is the ONLY consumer of the where
-          output, AND the where's fill values are exactly -inf (True branch)
-          and 0.0 (False branch).
-        - scalar_tensor / ones / tril / logical_not ops are dropped only if
-          ALL their consumers are in the to-be-eliminated set. Shared
-          non-dead consumers keep the op alive.
-        - Universal: works for any LLM/audio/image model with this causal
-          bias pattern. Non-causal masks (diffusion cross-attn, arbitrary
-          where ops) never match because of the -inf/0.0 fill check and the
-          tril->logical_not->where topology requirement.
-        """
-        # Step 1: build producer + consumers index.
-        producer: Dict[str, str] = {}
-        consumers: Dict[str, List[str]] = {}
-        for op_uid in execution_order:
-            od = ops_metadata.get(op_uid)
-            if od is None:
-                continue
-            for t in od.get("output_tensor_ids", []):
-                producer[t] = op_uid
-            for t in od.get("input_tensor_ids", []):
-                consumers.setdefault(t, []).append(op_uid)
-
-        def _scalar_tensor_value(op_uid: str):
-            od = ops_metadata.get(op_uid) or {}
-            if od.get("op_type") != "aten::scalar_tensor":
-                return None
-            args = od.get("attributes", {}).get("args", [])
-            for a in args:
-                if isinstance(a, dict) and a.get("type") == "scalar":
-                    return a.get("value")
-            return None
-
-        # Step 2: for each SDPA, test mask chain and collect eliminable ops.
-        sdpa_rewrites: List[str] = []
-        mask_chain_candidates: set = set()
-
-        for op_uid in execution_order:
-            od = ops_metadata.get(op_uid)
-            if od is None:
-                continue
-            if od.get("op_type") != "aten::scaled_dot_product_attention":
-                continue
-            inputs = od.get("input_tensor_ids", [])
-            if len(inputs) < 4:
-                continue
-            mask_tid = inputs[3]
-            where_uid = producer.get(mask_tid)
-            if where_uid is None:
-                continue
-            where_op = ops_metadata.get(where_uid) or {}
-            if where_op.get("op_type") != "aten::where":
-                continue
-            # Where must not be consumed by anything else.
-            if consumers.get(mask_tid, []) != [op_uid]:
-                continue
-            w_inputs = where_op.get("input_tensor_ids", [])
-            if len(w_inputs) < 3:
-                continue
-            cond_tid, true_tid, false_tid = w_inputs[0], w_inputs[1], w_inputs[2]
-            true_v = _scalar_tensor_value(producer.get(true_tid, ""))
-            false_v = _scalar_tensor_value(producer.get(false_tid, ""))
-            # Classic causal bias: True → -inf, False → 0.0.
-            if not (true_v is not None and float(true_v) == float("-inf")):
-                continue
-            if not (false_v is not None and float(false_v) == 0.0):
-                continue
-            # Condition chain: where.cond <- logical_not <- tril <- ones(bool).
-            lnot_uid = producer.get(cond_tid)
-            lnot_op = ops_metadata.get(lnot_uid) if lnot_uid else None
-            if lnot_op is None or lnot_op.get("op_type") != "aten::logical_not":
-                continue
-            lnot_in = (lnot_op.get("input_tensor_ids") or [None])[0]
-            tril_uid = producer.get(lnot_in) if lnot_in else None
-            tril_op = ops_metadata.get(tril_uid) if tril_uid else None
-            if tril_op is None or tril_op.get("op_type") != "aten::tril":
-                continue
-            tril_in = (tril_op.get("input_tensor_ids") or [None])[0]
-            ones_uid = producer.get(tril_in) if tril_in else None
-            ones_op = ops_metadata.get(ones_uid) if ones_uid else None
-            if ones_op is None or ones_op.get("op_type") != "aten::ones":
-                continue
-
-            # This SDPA qualifies.
-            sdpa_rewrites.append(op_uid)
-            mask_chain_candidates.update([
-                where_uid, lnot_uid, tril_uid, ones_uid,
-                producer[true_tid], producer[false_tid],
-            ])
-
-        if not sdpa_rewrites:
-            return
-
-        # Step 3: rewrite SDPA ops first (drops mask from their inputs).
-        for op_uid in sdpa_rewrites:
-            od = ops_metadata[op_uid]
-            inputs = od.get("input_tensor_ids", [])
-            od["input_tensor_ids"] = list(inputs[:3])
-            attrs = od.setdefault("attributes", {})
-            args = attrs.get("args", [])
-            if args:
-                attrs["args"] = [a for a in args if not (
-                    isinstance(a, dict) and a.get("type") == "tensor"
-                    and a.get("tensor_id") == inputs[3])]
-            kwargs = attrs.setdefault("kwargs", {})
-            kwargs["is_causal"] = True
-
-        # Step 4: drop chain ops only if ALL their consumers are eliminated
-        # (or were the SDPA's dropped mask position, now removed).
-        # Recompute consumers after SDPA rewrite.
-        consumers2: Dict[str, List[str]] = {}
-        for op_uid in execution_order:
-            if op_uid in sdpa_rewrites:
-                od = ops_metadata[op_uid]
-            else:
-                od = ops_metadata.get(op_uid)
-                if od is None:
-                    continue
-            for t in od.get("input_tensor_ids", []):
-                consumers2.setdefault(t, []).append(op_uid)
-
-        to_drop: set = set()
-        # Iterate to a fixed point - dropping one op may free its inputs.
-        changed = True
-        while changed:
-            changed = False
-            for cand in list(mask_chain_candidates):
-                if cand in to_drop:
-                    continue
-                od = ops_metadata.get(cand)
-                if od is None:
-                    continue
-                out_tids = od.get("output_tensor_ids", [])
-                all_dead = True
-                for t in out_tids:
-                    for c in consumers2.get(t, []):
-                        if c not in to_drop:
-                            all_dead = False
-                            break
-                    if not all_dead:
-                        break
-                if all_dead:
-                    to_drop.add(cand)
-                    changed = True
-
-        if not to_drop:
-            return
-
-        # Remove dropped ops from execution_order.
-        new_order = [u for u in execution_order if u not in to_drop]
-        execution_order.clear()
-        execution_order.extend(new_order)
 
     def _fuse_swiglu_ops(
         self,
