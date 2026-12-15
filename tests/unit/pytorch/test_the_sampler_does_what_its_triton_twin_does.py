@@ -77,3 +77,23 @@ def test_a_flow_step_penalizes_each_distinct_id_once_as_the_whole_list_did(tempe
     b = int(_sampler(temperature=temperature, repetition_penalty=1.3)(
         row[:, -1, :].clone(), input_ids=torch.tensor([ids])).reshape(-1)[0])
     assert a == b
+
+
+@pytest.mark.parametrize("context", [[7, 7, 3, 9, 3], [9, 3, 3, 7, 9, 7], [3, 9, 7]])
+def test_a_flow_step_penalizes_every_distinct_context_id(context, monkeypatch) -> None:
+    """Every distinct context id is penalised, not one of them: the three top logits are context ids, so the token is
+    the best id outside the context only when all three are scaled down; the penalised row equals the whole list's."""
+    row = torch.zeros(1, 1, 16)
+    row[0, 0, 7], row[0, 0, 3], row[0, 0, 9], row[0, 0, 1] = 5.0, 4.9, 4.8, 4.0
+    seen = []
+    real = s_mod._apply_repetition_penalty
+
+    def _keep(logits, input_ids, penalty):
+        real(logits, input_ids, penalty)
+        seen.append(logits.clone())
+
+    monkeypatch.setattr(s_mod, "_apply_repetition_penalty", _keep)
+    assert s_mod.sample_next_id(_sampler(repetition_penalty=2.0), row, context) == 1
+    want = row[:, -1, :].clone()
+    real(want, torch.tensor([context]), 2.0)
+    assert torch.equal(seen[-1], want)
