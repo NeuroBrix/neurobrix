@@ -130,7 +130,10 @@ def exercise(h):
     profile = {"devices": [{"brand": "nvidia", "architecture": "volta", "compute_capability": "7.0"}] * 2}
     profile["devices"] = [dict(d) for d in profile["devices"]]
     h.read_here(2)
-    h.stamp(profile)                                   # the real reading child (it sees the host's own torch)
+    try:
+        h.stamp(profile)                               # the real reading child (it sees the host's own torch)
+    except h.AcceleratorUnseen:
+        pass                                           # a host without a card: the refusal's path is guarded too
     h._read_in_child = h.read_here                     # and in this process, on the stand-in
     h.complete({"devices": [dict(d) for d in profile["devices"]]})
     h.declare([dict(d, torch_facts=h.read_here(1)[0]["facts"]) for d in profile["devices"][:1]], stub_file_of)
@@ -280,21 +283,73 @@ def test_rocm_xpu_and_mps_are_read_with_their_own_torch_calls(monkeypatch):
                                                          "source": "os.sysconf.SC_PAGE_SIZE"}}
 
 
-def test_a_torch_that_sees_no_accelerator_is_marked_once_per_engine_and_torch(monkeypatch):
+def _torch_sees_nothing(monkeypatch, cuda="13.0"):
+    """torch as a CUDA `cuda` build on a host whose driver it cannot use: no accelerator in its sight."""
     import torch
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
     if hasattr(torch, "xpu"):
         monkeypatch.setattr(torch.xpu, "is_available", lambda: False)
-    calls = []
-    monkeypatch.setattr(hf, "_read_in_child", lambda n: calls.append(n) or hf.read_here(n))
-    profile = {"devices": [{"model": "x"}]}
-    assert hf.complete(profile) is True
-    assert profile["torch_facts_read"]["read"] is False and profile["torch_facts_read"]["torch"] == hf._torch_version()
-    assert "sees no accelerator" in profile["torch_facts_read"]["reason"]
-    assert hf.complete(profile) is False and calls == [1]          # the same engine and torch: no child again
-    monkeypatch.setattr(hf, "_torch_version", lambda: "another")
-    assert hf.complete(profile) is True and calls == [1, 1]        # another torch: read again
+    monkeypatch.setattr(torch.version, "cuda", cuda)
+
+
+def _machine_with_driver_535(monkeypatch):
+    """The machine the refusal was met on: a V100 under the NVIDIA driver 535.309.01, Linux, CPython 3.11; returns
+    the setup plan of its PyTorch branch."""
+    from neurobrix.core.runtime import setup_resolver as sr
+    probe = sr.HardwareProbe(os_name="linux", machine="x86_64", python_version="3.11", python_release="3.11.18",
+                             devices=(sr.DetectedDevice(vendor="nvidia", name="Tesla V100-SXM2-32GB", arch="sm_70",
+                                                        driver_version="535.309.01"),))
+    monkeypatch.setattr(sr, "detect_hardware_fast", lambda force=False: probe)
+    return sr.resolve_runtime_plan(probe, requested_branch="pytorch")
+
+
+def test_a_torch_that_sees_no_accelerator_refuses_the_profile_by_name_and_writes_nothing(monkeypatch):
+    """A cu130 torch on a driver-535 host sees no card: the profile was written without its facts and the planner
+    refused it later for a fact the read never gave (runtime_context_mb). The read now refuses there, by name: the
+    torch build's CUDA, the driver, its floor (runtime matrix), and the torch build and wheel index setup installs."""
+    _torch_sees_nothing(monkeypatch, cuda="13.0")
+    plan = _machine_with_driver_535(monkeypatch)
+    monkeypatch.setattr(hf, "_read_in_child", hf.read_here)
+    profile = {"devices": [{"model": "Tesla V100-SXM2-32GB"}]}
+    with pytest.raises(hf.AcceleratorUnseen) as refused:
+        hf.stamp(profile)
+    said = str(refused.value)
+    assert "sees no accelerator" in said and "Tesla V100-SXM2-32GB" in said
+    assert "NVIDIA driver 535.309.01 is too old for this torch build: CUDA 13.0 needs a driver >= 580.65.06" in said
+    assert plan.action == "install_pytorch" and f"{plan.pip_spec} from {plan.index_url}" in said
+    assert "neurobrix setup --branch pytorch" in said
+    assert profile == {"devices": [{"model": "Tesla V100-SXM2-32GB"}]}          # nothing written
+
+
+def test_a_driver_new_enough_is_not_called_too_old(monkeypatch):
+    _torch_sees_nothing(monkeypatch, cuda="12.6")
+    _machine_with_driver_535(monkeypatch)
+    monkeypatch.setattr(hf, "_read_in_child", hf.read_here)
+    with pytest.raises(hf.AcceleratorUnseen) as refused:
+        hf.stamp({"devices": [{"model": "Tesla V100-SXM2-32GB"}]})
+    assert "too old" not in str(refused.value)
+
+
+def test_a_profile_an_earlier_engine_marked_unread_is_read_again_and_refused(monkeypatch):
+    _torch_sees_nothing(monkeypatch)
+    _machine_with_driver_535(monkeypatch)
+    monkeypatch.setattr(hf, "_read_in_child", hf.read_here)
+    mark = {"engine": hf._engine_version(), "torch": "2.14.0", "read": False,
+            "reason": "facts not read: torch 2.14.0+cu130 sees no accelerator"}
+    profile = {"torch_facts_read": mark, "devices": [{"model": "Tesla V100-SXM2-32GB"}]}
+    with pytest.raises(hf.AcceleratorUnseen):
+        hf.complete(profile)
+    assert profile["torch_facts_read"] == mark
+
+
+def test_the_reading_child_says_the_cuda_its_torch_was_built_for(monkeypatch):
+    answer = '{"not_read": "facts not read: torch 2.14.0+cu130 sees no accelerator", "lasting": true, "cuda": "13.0"}'
+    monkeypatch.setattr(hf.subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0, answer, ""))
+    with pytest.raises(hf.FactsNotRead) as not_read:
+        hf._read_in_child(1)
+    assert not_read.value.lasting is True and not_read.value.cuda == "13.0"
+    assert "'cuda': getattr(exc, 'cuda', None)" in hf._CHILD
 
 
 def test_a_profile_the_triton_branch_read_is_read_again_with_torch_and_its_facts_are_not_taken(monkeypatch):

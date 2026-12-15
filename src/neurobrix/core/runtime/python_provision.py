@@ -10,8 +10,10 @@ The steps, each a standard tool, each refused by name when it fails:
      environment already there whose Python is the target, a released build, is reused (setup run again: after a step that failed, after an engine update);
      any other directory there is recreated, said explicitly (UV_VENV_CLEAR=1: current uv refuses an existing
      directory without it);
-  4. that environment's pip installs this engine's own version (`neurobrix==<version>`): the standard pip settings of
-     the machine (PIP_INDEX_URL, PIP_FIND_LINKS, PIP_PRE, ...) apply as in a terminal;
+  4. that environment's pip installs the engine this process runs from (`engine_requirement`): its source tree when
+     it runs from one, the commit of a git install, the file of a local wheel, else its release
+     (`neurobrix==<version>`), never the index's release of the same number in place of a commit; the standard pip
+     settings of the machine (PIP_INDEX_URL, PIP_FIND_LINKS, PIP_PRE, ...) apply as in a terminal;
   5. that environment's `neurobrix setup -y --branch <branch>`: the GPU component for the covered Python, for the
      branch the provisioning setup was resolving (an explicit `--branch pytorch` stays pytorch). It runs with PROVISIONED_ENV
      set to the target, so that setup never provisions again (a plan still refused on Python there stops by name).
@@ -26,6 +28,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence
+from urllib.parse import unquote, urlparse
 
 from neurobrix.core.runtime.command_line import printable
 
@@ -101,6 +104,37 @@ def _engine_version() -> str:
     return importlib.metadata.version("neurobrix")
 
 
+def _source_tree() -> Optional[Path]:
+    """The source tree this process's engine runs from (`<tree>/src/neurobrix`, the tree's pyproject naming the
+    neurobrix project: an editable install, or the source on the path), None for an installed package."""
+    import re
+    import neurobrix
+    tree = Path(neurobrix.__file__).resolve().parents[2]
+    pyproject = tree / "pyproject.toml"
+    if pyproject.is_file() and re.search(r'(?m)^name\s*=\s*"neurobrix"\s*$', pyproject.read_text(encoding="utf-8")):
+        return tree
+    return None
+
+
+def engine_requirement() -> List[str]:
+    """The pip arguments that install, in another environment, the engine this process runs from: its source tree
+    (editable when pip recorded it so), else what pip recorded of the installed engine (`direct_url.json`): the commit
+    of a git install, the file of a local wheel or tree; else its release from the index."""
+    from neurobrix.core.paths import direct_url
+    record = direct_url("neurobrix") or {}
+    url = str(record.get("url") or "")
+    tree = _source_tree()
+    if tree is not None:
+        editable = (record.get("dir_info") or {}).get("editable") and Path(unquote(urlparse(url).path)) == tree
+        return ["-e", str(tree)] if editable else [str(tree)]
+    vcs = record.get("vcs_info") or {}
+    if url and vcs.get("vcs") and vcs.get("commit_id"):
+        return [f"neurobrix @ {vcs['vcs']}+{url}@{vcs['commit_id']}"]
+    if url.startswith("file://"):
+        return [f"neurobrix @ {url}"]
+    return [f"neurobrix=={_engine_version()}"]
+
+
 def provision(target: str, *, branch: str = "auto") -> Provisioned:
     """Steps 1-5 above for CPython `target`, in the engine environment `env_dir_for(target)`; returns where the engine
     now lives, or raises ProvisionFailed. `branch` is the engine branch the setup that provisions was resolving: the
@@ -131,7 +165,7 @@ def provision(target: str, *, branch: str = "auto") -> Provisioned:
     else:
         step("create the engine environment", uv + ["venv", "--seed", *MANAGED, "--python", target, str(env_dir)])
     step(f"install neurobrix {engine_version}", [str(python), "-m", "pip", "install", "--disable-pip-version-check",
-                                                 f"neurobrix=={engine_version}"])
+                                                 *engine_requirement()])
     engine = _in_env(env_dir, "neurobrix")
     release = _release_of(python, run)
     step("set up the engine on it", [str(engine), "setup", "-y", "--branch", branch], **{PROVISIONED_ENV: target})
