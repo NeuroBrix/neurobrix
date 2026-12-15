@@ -13,12 +13,18 @@ from typing import Dict, List, NamedTuple, Optional
 
 
 class WeightQuant(NamedTuple):
-    """A request's weight cast: its mode, the input columns one int4 scale covers, the weights it may take, and
-    the compute dtype the loader holds them in before it casts."""
+    """A request's weight cast: its mode, the input columns one int4 scale covers, the weights it may take, the
+    compute dtype the loader holds them in before it casts, the bytes an int4 group keeps beside its codes, and the
+    output rows an int4 weight must divide by to stay packed. `held` and `shrink` are what `priced_weight_bytes`
+    priced, kept for the reads that place the component's weights by block (`blocks_at_held_width`, `held_apart_bytes`)."""
     mode: str
     group_size: int
     names: frozenset
     compute_dtype: str
+    group_bytes: int
+    row_multiple: int
+    held: dict
+    shrink: dict
 
 
 def weight_quant(comp, input_config, compute_dtype: str) -> Optional[WeightQuant]:
@@ -30,8 +36,10 @@ def weight_quant(comp, input_config, compute_dtype: str) -> Optional[WeightQuant
     if norm is None:
         return None
     from neurobrix.triton.core.runtime.runtime_quant import collect_linear_weight_ids, default_group_size
+    from neurobrix.core.state.price import QUANT_SCALE_BYTES
     names = frozenset(collect_linear_weight_ids(getattr(comp, "graph", None)))
-    return WeightQuant(norm, int(default_group_size()), names, compute_dtype)
+    # the library keeps one float32 scale a group and packs every row count
+    return WeightQuant(norm, int(default_group_size()), names, compute_dtype, QUANT_SCALE_BYTES, 1, {}, {})
 
 
 def casts_dtype(stored, compute_dtype) -> bool:
@@ -57,7 +65,9 @@ def quantized_held_bytes(entries, quant: Optional[WeightQuant]) -> Dict[str, int
     for name, _stored, shape, dtype in entries:
         if name not in quant.names or not casts_dtype(dtype, quant.compute_dtype):
             continue
-        nbytes = quantized_weight_bytes(shape, quant.mode, quant.group_size)
+        if quant.mode != "int8" and shape and isinstance(shape[0], int) and shape[0] % quant.row_multiple:
+            continue
+        nbytes = quantized_weight_bytes(shape, quant.mode, quant.group_size, quant.group_bytes)
         if nbytes is not None:
             held[name] = nbytes
     return held
@@ -67,6 +77,9 @@ def priced_weight_bytes(entries, dtype_mult: float, quant: Optional[WeightQuant]
     """The bytes `entries` are held in: each at `dtype_mult` of its stored bytes, but a weight `quant` casts at its
     quantized width."""
     held = quantized_held_bytes(entries, quant)
+    if quant is not None:
+        quant.held.update(held)
+        quant.shrink.update({e[0]: e[1] - held[e[0]] / dtype_mult for e in entries if e[0] in held and dtype_mult})
     return int(sum(e[1] for e in entries if e[0] not in held) * dtype_mult) + sum(held.values())
 
 
@@ -75,3 +88,25 @@ def unquantized(entries, quant: Optional[WeightQuant]) -> List[tuple]:
     own NBXQ1 buffers), so the arena lays out the rest."""
     held = quantized_held_bytes(entries, quant)
     return [e for e in entries if e[0] not in held]
+
+
+def blocks_at_held_width(blocks: dict, quant: Optional[WeightQuant]) -> dict:
+    """`blocks` (`block_parser.parse_blocks`: on-disk MB a block and its non-block weights) with each weight `quant`
+    cast counted at the stored bytes its held width stands for, so the one ratio a block placement scales them by
+    (the component's priced bytes over these) prices every block at what it holds: a quantized block at its cast
+    width and a dense weight (an embedding table) at its own, never one average over both. `blocks` itself is never
+    changed; unchanged where the request casts nothing."""
+    if quant is None or not quant.shrink:
+        return blocks
+    mib = 1024 * 1024
+    out = dict(blocks)
+    out["block_sizes"] = {b: mb - sum(quant.shrink.get(k, 0.0) for k in blocks["blocks"].get(b, ())) / mib
+                          for b, mb in (blocks.get("block_sizes") or {}).items()}
+    out["non_block_mb"] = (blocks.get("non_block_mb") or 0.0) - sum(
+        quant.shrink.get(k, 0.0) for k in blocks.get("non_block_keys") or ()) / mib
+    return out
+
+
+def held_apart_bytes(quant: Optional[WeightQuant]) -> int:
+    """The bytes the cast weights are held in, apart from the component's dense weights (0 where nothing is cast)."""
+    return int(sum(quant.held.values())) if quant is not None else 0

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from functools import lru_cache
+import math
 import struct
 from typing import Callable, Optional, Tuple, Union
 
@@ -81,6 +82,12 @@ def fused_gemm_for(device_type: str, capability: Optional[Tuple[int, int]], dtyp
         return None, (f"aten::{spec.kernel} on {device_type} reads {'/'.join(str(d).split('.')[-1] for d in spec.dtypes)} "
                       f"activations; the compute dtype is {str(dtype).split('.')[-1]}")
     return spec, ""
+
+
+def int4_row_multiple() -> int:
+    """The output rows an int4 weight must divide by for every admitted fused int4 GEMM to take it packed
+    (`bind_fused_gemm` restores a weight whose rows its kernel cannot tile to a dense weight in the compute dtype)."""
+    return math.lcm(*(s.n_multiple for (_, mode), s in _FUSED_GEMMS.items() if mode == "int4"))
 
 
 def device_gemm_facts(device: Union[str, torch.device]) -> Tuple[str, Optional[Tuple[int, int]]]:

@@ -306,6 +306,9 @@ class ComponentMemory:
     # Set where `activation_bytes` was raised to a demand observed at a device out-of-memory (`observed_demand`): the
     # estimate it replaced. The observed figure is the allocator's own and is priced as it stands.
     activation_estimate_bytes: Optional[int] = None
+    # The request's weight cast (`quant_price.weight_quant`) and what it priced: a block placement reads each cast
+    # weight at its held width through it (`quant_price.blocks_at_held_width`). None where the request casts nothing.
+    weight_quant: Optional[Any] = None
     # What the captured decode step's sequence graphs hold where the component is the stateful decoder and its device
     # captures them (`sequence_graph_reserve.py`): resident as long as the component is loaded, beside its weights; 0
     # elsewhere. `sequence_graph_note`: what the figure holds and what it leaves unpriced, as the plan states it;
@@ -1197,7 +1200,7 @@ class PrismSolver:
 
     def _fgp_per_card_weights_bytes(self, container, comp_name: str, mem, shard_map: Dict[str, str]) -> Tuple[Dict[str, int], Dict[str, int]]:
         """Per-card compute-dtype weight bytes and block counts for a block-sharded (`fgp:`) component."""
-        return fgp_per_card_weights_bytes(self._parse_blocks, container, comp_name, mem, shard_map)
+        return fgp_per_card_weights_bytes(lambda c, n: QP.blocks_at_held_width(self._parse_blocks(c, n), getattr(mem, "weight_quant", None)), container, comp_name, mem, shard_map)
 
     def _per_card_kv_accounting(self, strat_name: str, strat_allocs: Dict, component_memory: Dict, cards, profile, kv_already_counted: int = 0, container=None) -> Optional[Tuple[Dict[str, int], Dict[str, float]]]:
         """Per-card (held_bytes, kv_layer_share) when a decoder's blocks are spread over several cards (`fgp:`)."""
@@ -3801,7 +3804,7 @@ class PrismSolver:
             # direction, and it is the previous behaviour exactly.
             _executed = self._graph_as_executed(comp, container)
             # a request that quantizes its weights: those the cast takes priced at the width the run holds them in
-            weight_bytes = _consumed_weight_bytes(_executed, dtype_mult, QP.weight_quant(_executed, input_config, comp_dtype_str))
+            weight_bytes = _consumed_weight_bytes(_executed, dtype_mult, _quant := QP.weight_quant(_executed, input_config, comp_dtype_str))
             # The routed experts inside those bytes (expert_topology.py): read from the same graph as
             # executed, in the same units, stated by the plan - never read to place.
             if isinstance(getattr(_executed, "graph", None), dict):
@@ -4094,7 +4097,7 @@ class PrismSolver:
                 dense_arena_bytes=dense_arena_bytes,
                 held_peak_bytes=held_peak_bytes,
                 pool_ratio=pool_ratio,
-                kv_bytes=int(kv_estimate), sequence_graph_unmeasured_on=graph_price.unmeasured_on,
+                kv_bytes=int(kv_estimate), sequence_graph_unmeasured_on=graph_price.unmeasured_on, weight_quant=_quant,
                 sequence_graph_bytes=graph_price.total_bytes, sequence_graph_note=graph_price.note,
             )
 
@@ -4339,8 +4342,6 @@ class PrismSolver:
         return activation_bytes` stood here, which would have turned any bug in
         this method back into the build-sized estimate that caused the problem.
         """
-        from neurobrix.core.runtime_values import MissingRuntimeValue
-
         graph = getattr(comp, "graph", None) or {}
         syms = ((graph.get("symbolic_context") or {}).get("symbols") or {})
         if not isinstance(syms, dict) or not syms:
@@ -5495,7 +5496,7 @@ class PrismSolver:
         current_dev_idx = 0
 
         for comp_name, mem in needs_split:
-            blocks = self._parse_blocks(container, comp_name)
+            blocks = QP.blocks_at_held_width(self._parse_blocks(container, comp_name), getattr(mem, "weight_quant", None))
             if not blocks['blocks']:
                 return self._decline("pipeline_parallel", f"{comp_name}: no repeating block structure found in its weights (nothing to scatter block by block)")
 
@@ -5504,6 +5505,8 @@ class PrismSolver:
             n_blocks = len(blocks['blocks'])
             act_per_block = mem.activation_mb / n_blocks
 
+            # A request that casts its weights: each cast weight counts at its held width (`quant_price.blocks_at_held_width`),
+            # so the one scale below prices a dense weight at its own width and a cast one at its cast width.
             # _parse_blocks reports ON-DISK sizes (safetensors header dtype, e.g.
             # F32 for Wan = 65.6GB), but the runtime loads each weight at the
             # COMPUTE dtype (fp16 on V100 = 32.8GB). Scale the block/non-block

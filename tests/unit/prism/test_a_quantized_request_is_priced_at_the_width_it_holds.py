@@ -168,13 +168,13 @@ def test_each_twin_casts_the_stored_dtypes_its_loader_casts(branch, stored, take
     assert QP.casts_dtype(stored, "float16") is taken
 
 
-def _component_of(dtype, itemsize):
-    """One GEMM weight [N, K] stored in `dtype`."""
-    tensors = {"param::w": {"is_parameter": True, "weight_name": "w", "shape": [N, K], "dtype": dtype}}
+def _component_of(dtype, itemsize, n=N):
+    """One GEMM weight [n, K] stored in `dtype`."""
+    tensors = {"param::w": {"is_parameter": True, "weight_name": "w", "shape": [n, K], "dtype": dtype}}
     ops = {"t": {"op_type": "aten::t", "input_tensor_ids": ["param::w"], "output_tensor_ids": ["wt"]},
            "m": {"op_type": "aten::mm", "input_tensor_ids": ["h", "wt"], "output_tensor_ids": ["y"]}}
     graph = {"tensors": tensors, "ops": ops, "execution_order": ["t", "m"]}
-    index = {"tensors": {"w": {"size_bytes": N * K * itemsize, "shape": [N, K], "dtype": dtype}}}
+    index = {"tensors": {"w": {"size_bytes": n * K * itemsize, "shape": [n, K], "dtype": dtype}}}
     return SimpleNamespace(graph=graph, weights_index=index)
 
 
@@ -190,6 +190,85 @@ def test_a_pytorch_fp8_weight_is_priced_at_the_width_its_cast_holds():
     comp = _component_of("float8_e4m3fn", 1)
     assert S._consumed_weight_bytes(comp, 2.0, QP.weight_quant(comp, _asks("int8"), "float16")) == \
         N * K + N * QUANT_SCALE_BYTES
+
+
+def test_the_pytorch_int4_rows_divide_by_every_admitted_kernel_s_tile():
+    from neurobrix.pytorch.core.dtype.runtime_quant import _FUSED_GEMMS, int4_row_multiple
+    tiles = {s.n_multiple for (_, mode), s in _FUSED_GEMMS.items() if mode == "int4"}
+    assert tiles and all(int4_row_multiple() % t == 0 for t in tiles)
+    assert int4_row_multiple() == 16, "the CPU kernel tiles 16 rows, the CUDA kernel 8"
+
+
+@pytest.mark.parametrize("mode", ["int4", "int4_hadamard"])
+def test_a_pytorch_int4_weight_whose_rows_the_kernel_cannot_tile_is_priced_dense(mode):
+    """`bind_fused_gemm` restores it to a dense compute-dtype weight (CodeRabbit's [4097, 512] case)."""
+    S, QP = _twin("pytorch")
+    comp = _component_of("float16", 2, n=4097)
+    assert S._consumed_weight_bytes(comp, 1.0, QP.weight_quant(comp, _asks(mode), "float16")) == 4097 * K * 2
+    comp = _component_of("float16", 2, n=4096)
+    assert S._consumed_weight_bytes(comp, 1.0, QP.weight_quant(comp, _asks(mode), "float16")) < 4096 * K * 2
+
+
+@pytest.mark.parametrize("branch,compute,group_bytes", [("pytorch", "float32", 8), ("pytorch", "float16", 4),
+                                                         ("pytorch", "bfloat16", 4), ("triton", "float32", 4),
+                                                         ("triton", "float16", 4)])
+def test_an_int4_group_is_priced_at_the_metadata_its_loader_keeps(branch, compute, group_bytes):
+    """PyTorch binds a scale and a zero a group in the compute dtype; the library keeps one float32 scale."""
+    S, QP = _twin(branch)
+    comp = _component_of("float32", 4)
+    q = QP.weight_quant(comp, _asks("int4"), compute)
+    priced = S._consumed_weight_bytes(comp, 1.0, q)
+    assert priced == N * K // 2 + N * (K // q.group_size) * group_bytes
+
+
+def _blocks():
+    """`parse_blocks`' answer for `_component`: proj is block 0, the embedding and odd are non-block (MB on disk)."""
+    return {"blocks": {0: ["proj.weight"]}, "block_sizes": {0: STORED["proj.weight"] / MB},
+            "non_block_keys": ["embed.weight", "odd.weight"],
+            "non_block_mb": (STORED["embed.weight"] + STORED["odd.weight"]) / MB}
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_each_card_of_a_block_scatter_holds_its_own_weights_at_their_held_width(branch, monkeypatch):
+    """One ratio over a component that mixes cast and dense weights priced the dense embedding below its width."""
+    S, QP = _twin(branch)
+    comp = _component()
+    q = QP.weight_quant(comp, _asks("int8"), "float16")
+    mem = S.ComponentMemory(component_name="lm", weight_bytes=S._consumed_weight_bytes(comp, 1.0, q),
+                            activation_bytes=0, overhead_bytes=0, weight_quant=q)
+    solver = S.PrismSolver()
+    monkeypatch.setattr(solver, "_parse_blocks", lambda container, name: _blocks())
+    shard_map = {"proj.weight": "cuda:1", "embed.weight": "cuda:0", "odd.weight": "cuda:0"}
+    by_card, _ = solver._fgp_per_card_weights_bytes(object(), "lm", mem, shard_map)
+    assert abs(by_card["cuda:1"] - (N * K + N * QUANT_SCALE_BYTES)) <= 1, "the cast block at int8"
+    assert abs(by_card["cuda:0"] - (STORED["embed.weight"] + N * 100 + N * QUANT_SCALE_BYTES)) <= 1, \
+        "the embedding at its own width beside the cast odd weight"
+    assert QP.blocks_at_held_width(_blocks(), None) == _blocks()
+
+
+class _Placed(Exception):
+    pass
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_the_pipeline_fill_reads_the_component_s_blocks_at_their_held_width(branch, monkeypatch):
+    """The pipeline fill scales the blocks it places by one ratio: it must read them through `blocks_at_held_width`
+    with the component's cast (seam: the first read raises, carrying what it was handed)."""
+    S, QP = _twin(branch)
+    q = QP.weight_quant(_component(), _asks("int8"), "float16")
+    mem = S.ComponentMemory(component_name="lm", weight_bytes=64 * 1024 * MB, activation_bytes=0, overhead_bytes=0,
+                            weight_quant=q)
+    solver = S.PrismSolver()
+    monkeypatch.setattr(solver, "_parse_blocks", lambda container, name: _blocks())
+
+    def seen(blocks, quant):
+        raise _Placed(blocks, quant)
+    monkeypatch.setattr(QP, "blocks_at_held_width", seen)
+    cards = [SimpleNamespace(device_string=f"cuda:{i}", capacity_mb=16000.0, external_used_mb=0.0, spec=None)
+             for i in range(2)]
+    with pytest.raises(_Placed) as hit:
+        solver._try_pipeline_parallel([("lm", mem)], {"lm": mem}, cards, {}, None, object())
+    assert hit.value.args == (_blocks(), q)
 
 
 def test_the_triton_arena_lays_out_only_the_weights_the_cast_leaves_dense():
@@ -248,6 +327,10 @@ def test_the_planner_prices_an_int8_request_at_the_held_width(branch, solver_mod
     held = N * K + N * QUANT_SCALE_BYTES + N * 100 + N * QUANT_SCALE_BYTES
     assert dense.weight_bytes == sum(STORED.values())
     assert int8.weight_bytes == STORED["embed.weight"] + held, f"[{branch}] the plan priced {int8.weight_bytes} B"
+    # the planner's memory carries the cast it priced, so a block placement reads each cast weight at its held width
+    _, QP = _twin(branch)
+    assert dense.weight_quant is None and int8.weight_quant.mode == "int8"
+    assert QP.blocks_at_held_width(_blocks(), int8.weight_quant)["block_sizes"][0] * MB == pytest.approx(N * K + N * 4)
 
 
 @pytest.mark.usefixtures("branch_side")
@@ -258,6 +341,10 @@ def test_the_triton_planner_s_arena_leaves_out_the_cast_weights():
     int8 = _priced("triton", "int8", "triton")
     assert dense.arena_bytes == arena_layout(list(STORED.values())).total_bytes
     assert int8.arena_bytes == arena_layout([STORED["embed.weight"]]).total_bytes
+    if dense.held_peak_bytes is not None:
+        cast = N * K + N * QUANT_SCALE_BYTES + N * 100 + N * QUANT_SCALE_BYTES
+        assert int8.held_peak_bytes - int8.arena_bytes - cast == dense.held_peak_bytes - dense.arena_bytes, \
+            "the allocator's peak keeps the cast weights held apart from the arena"
 
 
 @pytest.mark.usefixtures("branch_side")
