@@ -340,9 +340,10 @@ def test_the_planner_prices_an_int8_request_at_the_held_width(branch, solver_mod
     dense = _priced(branch, None, solver_mode)
     int8 = _priced(branch, "int8", solver_mode)
     held = N * K + N * QUANT_SCALE_BYTES + N * 100 + N * QUANT_SCALE_BYTES
-    # on a CUDA card at fp16 the PyTorch int8 GEMM casts one whole weight to fp16 while it runs (the gpt-fast route):
-    # the largest one (`proj` [N, K]) is priced once beside the held ones
-    transient = N * max(K, 100) * 2 if branch == "pytorch" else 0
+    # on a CUDA card at fp16 the PyTorch int8 GEMM casts one whole weight to fp16 while it runs and stores its product
+    # in fp32 (the "cast_fp32_out" route, this torch registering aten::mm.dtype for CUDA): the largest one (`proj`
+    # [N, K]) and its [2 tokens, N] fp32 output are priced once beside the held ones
+    transient = N * max(K, 100) * 2 + N * 2 * 4 if branch == "pytorch" else 0
     assert dense.weight_bytes == sum(STORED.values())
     assert int8.weight_bytes == STORED["embed.weight"] + held + transient, \
         f"[{branch}] the plan priced {int8.weight_bytes} B"
@@ -514,29 +515,34 @@ def test_the_rack_s_7b_int8_is_planned_whole_on_a_16_gb_card(monkeypatch, mode):
     assert plan.strategy in {"single_gpu", "single_gpu_lifecycle"}, f"[{mode}] planned {plan.strategy!r}"
 
 
-@pytest.mark.parametrize("device_type, compute, keys, transient", [
-    ("cuda", "float16", {"CUDA"}, True), ("cuda", "bfloat16", {"CUDA"}, True), ("cuda", "float32", {"CUDA"}, True),
-    ("cpu", "float16", {"CPU"}, False), ("mps", "float16", {"MPS"}, False), ("mps", "float16", set(), True),
-    (None, "float16", {"CUDA"}, False),
+@pytest.mark.parametrize("device_type, compute, keys, slices, slice_bytes, out_bytes", [
+    ("cuda", "float16", {"CUDA", "mm.dtype@CUDA"}, 1, 2, 4), ("cuda", "bfloat16", {"CUDA", "mm.dtype@CUDA"}, 1, 2, 4),
+    ("cuda", "float32", {"CUDA", "mm.dtype@CUDA"}, 2, 4, 0), ("cuda", "float16", {"CUDA"}, 3, 6, 0),
+    ("cpu", "float16", {"CPU"}, 0, 0, 0), ("mps", "float16", {"MPS"}, 0, 0, 0), ("mps", "float16", set(), 3, 6, 0),
+    (None, "float16", {"CUDA"}, 0, 0, 0),
 ])
 def test_a_pytorch_int8_gemm_that_casts_its_weight_prices_the_largest_cast_weight_beside_the_held_ones(
-        device_type, compute, keys, transient, monkeypatch):
-    """The gpt-fast route (`weight_quant.int8_gemm_route`) holds its weight in the activation dtype while it runs, in
-    `cast_slices` row slices (two for fp32): the largest slice of the largest cast weight (here `odd` [N, 100] and
-    `proj` [N, K]: proj) is priced once beside the held int8 weights, where the planned device takes that route, and
-    nowhere else."""
-    import torch
+        device_type, compute, keys, slices, slice_bytes, out_bytes, monkeypatch):
+    """A gpt-fast route (`weight_quant.int8_gemm_route`) holds its weight cast in row slices while it runs, and on
+    "cast_fp32_out" its [M, N] product in fp32: the largest such GEMM (here `odd` [N, 100] and `proj` [N, K]: proj) is
+    priced once beside the held int8 weights, where the planned device takes that route, and nowhere else."""
+    from neurobrix.pytorch.core.dtype import weight_quant as wq
     from neurobrix.pytorch.core.dtype.weight_quant import int8_gemm_route
-    monkeypatch.setattr(torch._C, "_dispatch_has_kernel_for_dispatch_key", lambda _op, key: key in keys)
+
+    def _answer(op, device, overload="default"):
+        key = wq._DISPATCH_KEYS.get(device)
+        return (key in keys) if overload == "default" else (f"{op}.{overload}@{key}" in keys)
+    monkeypatch.setattr(wq, "_registered", _answer)
     int8_gemm_route.cache_clear()
     try:
         S, QP = _twin("pytorch")
         comp = _component()
-        q = QP.weight_quant(comp, _asks("int8"), compute, device_type)
+        tokens = 2
+        q = QP.weight_quant(comp, SimpleNamespace(quantize_weights="int8", batch_size=1, seq_len=tokens), compute,
+                            device_type)
         held = N * K + N * QUANT_SCALE_BYTES + N * 100 + N * QUANT_SCALE_BYTES
-        itemsize, slices = {"float16": (2, 1), "bfloat16": (2, 1), "float32": (4, 2)}[compute]
-        assert S._consumed_weight_bytes(comp, 1.0, q) == \
-            STORED["embed.weight"] + held + (-(-N // slices) * K * itemsize if transient else 0)
+        transient = (-(-N // slices) * K * slice_bytes + N * tokens * out_bytes) if slices else 0
+        assert S._consumed_weight_bytes(comp, 1.0, q) == STORED["embed.weight"] + held + transient
     finally:
         int8_gemm_route.cache_clear()
 

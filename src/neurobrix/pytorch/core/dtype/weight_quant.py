@@ -9,10 +9,12 @@ weight's input columns by the orthonormal Hadamard matrix, and the activation is
 
 The GEMM is torch's own, chosen by a named rule on the device type and the activation dtype, never by trying a kernel:
   * int8 (`int8_gemm_route`): `aten::_weight_int8pack_mm` where the torch build registers it for the device and its
-    kernel reads the activation dtype (CPU and MPS: fp32/fp16/bf16); else the weight-only GEMM of gpt-fast (the int8
-    weight cast to the activation dtype, the product, the row scales applied to the output), the cast taken in row
-    slices each no wider in bytes than the whole weight at a half dtype (`cast_slices`: one for fp16/bf16, two for
-    fp32), so no GEMM holds more than the one transient weight Prism prices.
+    kernel reads the activation dtype (CPU and MPS: fp32/fp16/bf16); else the weight-only GEMM of gpt-fast, the int8
+    weight cast to the activation dtype, its product never rounded unscaled to a half dtype and its row scales never
+    rounded at all: "cast" (fp32: the product in fp32, the fp32 scales on the output), "cast_fp32_out" (a half dtype
+    where the device registers `aten::mm.dtype`: the product stored in fp32, scaled in fp32, then rounded), and
+    "dequantize" (a half dtype elsewhere: the weight scaled in fp32, then rounded, before the product). Each casts in
+    row slices no wider in bytes than the whole weight at a half dtype (`cast_slices`), the transient Prism prices.
   * int4 (`int4_kernel_for`): torch's int4 pack and GEMM for the device type (CPU: `_weight_int4pack_mm_for_cpu`; CUDA
     from compute capability 8.0 and MPS: `_weight_int4pack_mm`), packed once when the weight moves to its device
     (`QuantizedWeight.to`); refused by name where the device has none.
@@ -49,9 +51,15 @@ _DISPATCH_KEYS = {"cpu": "CPU", "cuda": "CUDA", "mps": "MPS"}
 #: fp32 alone) is one GEMV a row of the activation, slower than the gpt-fast cast at every M measured on a V100
 #: (N 18944, K 3584: 1.32 against 0.83 ms at M 1, 382 against 11.6 ms at M 1024)
 INT8PACK_DTYPES = {"cpu": (_F32, _F16, _BF16), "mps": (_F32, _F16, _BF16)}
-#: the activation dtypes the gpt-fast weight-only GEMM takes; its cast of the int8 weight is taken in `cast_slices`
-#: row slices, so the transient stays one weight at a half dtype
+#: the activation dtypes the gpt-fast weight-only GEMM takes: fp32 holds its unscaled product; a half dtype does not
+#: (an int8 code is up to 127 times the row scale), so a half activation's product is stored in fp32 or its weight
+#: scaled before the product
 GPT_FAST_DTYPES = (_F16, _BF16, _F32)
+_HALF_DTYPES = (_F16, _BF16)
+#: the bytes an element of a weight slice holds while each gpt-fast route runs: its cast in the activation dtype, and
+#: for "dequantize" the fp32 scaled copy it rounds from
+_SLICE_BYTES = {"cast": lambda dt: dt.itemsize, "cast_fp32_out": lambda dt: dt.itemsize,
+                "dequantize": lambda dt: _F32.itemsize + dt.itemsize}
 #: the bytes an element of the transient weight may take, a slice's cast at most the whole weight at this width: the
 #: widest half dtype's
 _TRANSIENT_ITEMSIZE = max(d.itemsize for d in (_F16, _BF16))
@@ -66,24 +74,28 @@ def _base_mode(mode: str) -> str:
     return "int4" if mode in ("int4", "int4_hadamard") else mode
 
 
-def _registered(op: str, device_type: str) -> bool:
-    """Whether this torch build registers a kernel for `aten::<op>` under the dispatch key of `device_type`."""
+def _registered(op: str, device_type: str, overload: str = "default") -> bool:
+    """Whether this torch build registers a kernel for `aten::<op>.<overload>` under the dispatch key of
+    `device_type`."""
     key = _DISPATCH_KEYS.get(device_type)
-    return key is not None and getattr(torch.ops.aten, op).default.has_kernel_for_dispatch_key(key)
+    return key is not None and getattr(getattr(torch.ops.aten, op), overload).has_kernel_for_dispatch_key(key)
 
 
 @lru_cache(maxsize=None)
 def int8_gemm_route(device_type: str, dtype: torch.dtype) -> Optional[str]:
     """The int8 GEMM an activation of `dtype` on a device of `device_type` runs through: "int8pack" (torch's
-    `_weight_int8pack_mm`, registered for the device and named for that dtype), "gpt_fast" (a float activation
-    elsewhere), or None: refused by name at the GEMM (`quantized_linear`)."""
+    `_weight_int8pack_mm`, registered for the device and named for that dtype), else a gpt-fast route (module
+    docstring): "cast" (fp32), "cast_fp32_out" (a half dtype, `aten::mm.dtype` registered for the device),
+    "dequantize" (a half dtype elsewhere); None for any other dtype: refused by name at the GEMM."""
     route = None
     if dtype in INT8PACK_DTYPES.get(device_type, ()) and _registered("_weight_int8pack_mm", device_type):
         route = "int8pack"
+    elif dtype in _HALF_DTYPES:
+        route = "cast_fp32_out" if _registered("mm", device_type, "dtype") else "dequantize"
     elif dtype in GPT_FAST_DTYPES:
-        route = "gpt_fast"
+        route = "cast"
     logger.info("[RuntimeQuant] int8 gemm: device=%s activation=%s route=%s%s", device_type, dtype_name(dtype), route,
-                f" cast_slices={cast_slices(dtype)}" if route == "gpt_fast" else "")
+                f" cast_slices={cast_slices(route, dtype)}" if route in _SLICE_BYTES else "")
     return route
 
 
@@ -263,20 +275,54 @@ def _pack_int4(qw: QuantizedWeight) -> QuantizedWeight:
     return replace(qw, data=packed, scale=scales_and_zeros, kernel=spec.kernel)
 
 
-def cast_slices(dtype: torch.dtype) -> int:
-    """The row slices the gpt-fast GEMM casts an int8 weight in for an activation of `dtype`: as many as keep each
-    slice's cast no wider in bytes than the whole weight at a half dtype, within one row where the rows do not divide
-    (one for fp16/bf16, two for fp32). Prism prices the largest slice (`prism/quant_price.gemm_transient_bytes`)."""
-    return max(1, math.ceil(dtype.itemsize / _TRANSIENT_ITEMSIZE))
+def cast_slices(route: str, dtype: torch.dtype) -> int:
+    """The row slices a gpt-fast `route` casts an int8 weight in for an activation of `dtype`: as many as keep the
+    bytes each slice holds (`_SLICE_BYTES`) no wider than the whole weight at a half dtype, within one row where the
+    rows do not divide: "cast" fp32 2, "cast_fp32_out" 1, "dequantize" 3. Prism prices the largest slice
+    (`prism/quant_price.gemm_transient_bytes`)."""
+    return math.ceil(_SLICE_BYTES[route](dtype) / _TRANSIENT_ITEMSIZE)
+
+
+def _per_slice(x2: torch.Tensor, qw: QuantizedWeight, slices: int, gemm) -> torch.Tensor:
+    if slices == 1:
+        return gemm(x2, qw.data, qw.scale)
+    rows = math.ceil(qw.data.shape[0] / slices)
+    return torch.cat([gemm(x2, w, s) for w, s in zip(qw.data.split(rows), qw.scale.split(rows))], dim=-1)
+
+
+def _cast(x2, w, s):
+    """fp32: the product of the cast codes, then the fp32 row scales on the output."""
+    return F.linear(x2, w.to(x2.dtype)).mul_(s)
+
+
+def _cast_fp32_out(x2, w, s):
+    """A half dtype: the product of the cast codes stored in fp32 (`aten::mm.dtype`), scaled in fp32, then rounded."""
+    return torch.mm(x2, w.to(x2.dtype).t(), out_dtype=_F32).mul_(s).to(x2.dtype)
+
+
+def _dequantize(x2, w, s):
+    """A half dtype without `aten::mm.dtype`: the codes scaled in fp32, rounded to the activation dtype, the product."""
+    return F.linear(x2, w.to(_F32).mul_(s.unsqueeze(1)).to(x2.dtype))
+
+
+_GPT_FAST_GEMMS = {"cast": _cast, "cast_fp32_out": _cast_fp32_out, "dequantize": _dequantize}
+
+
+def route_transient(route: Optional[str], dtype: torch.dtype) -> Tuple[int, int, int]:
+    """What a GEMM of `route` holds beside its operands while it runs, for an activation of `dtype`: (the row slices
+    it casts the weight in, the bytes an element of a slice holds, the bytes an element of its [M, N] output holds
+    before it is rounded to `dtype`, 0 where it is not widened). (1, 0, 0) for a route that casts nothing."""
+    if route not in _SLICE_BYTES:
+        return 1, 0, 0
+    return cast_slices(route, dtype), _SLICE_BYTES[route](dtype), _F32.itemsize if route == "cast_fp32_out" else 0
 
 
 def _int8_gemm(x2: torch.Tensor, qw: QuantizedWeight) -> torch.Tensor:
     route = int8_gemm_route(x2.device.type, x2.dtype)
     if route == "int8pack":
         return getattr(torch.ops.aten, "_weight_int8pack_mm")(x2.contiguous(), qw.data, qw.scale.to(x2.dtype))
-    if route == "gpt_fast":
-        rows = math.ceil(qw.data.shape[0] / cast_slices(x2.dtype))
-        return torch.cat([F.linear(x2, w.to(x2.dtype)) for w in qw.data.split(rows)], dim=-1) * qw.scale.to(x2.dtype)
+    if route in _GPT_FAST_GEMMS:
+        return _per_slice(x2, qw, cast_slices(route, x2.dtype), _GPT_FAST_GEMMS[route])
     raise RuntimeError(f"ZERO FALLBACK: an int8 weight has no GEMM for a {dtype_name(x2.dtype)} activation on "
                        f"{x2.device.type}: this torch build registers no aten::_weight_int8pack_mm reading it there")
 
