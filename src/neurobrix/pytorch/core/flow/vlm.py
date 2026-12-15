@@ -646,7 +646,6 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
         elapsed = (time.perf_counter() - start) * 1000
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in {elapsed:.0f}ms")
-        context_embeds = _ctx_buf.view()
         resolved["global.generated_token_ids"] = generated_ids
 
         # ── Generative-speech leg (P-OMNI-GEN §1) ──
@@ -667,7 +666,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                                  if n_modal else [])
                               + list(suffix_ids)),
                 "generated_ids": generated_ids,
-                "context_embeds": context_embeds,
+                "context_embeds": _ctx_buf.view(),
                 "hidden_tap": _tap,
                 "lm_name": lm_name,
             })
