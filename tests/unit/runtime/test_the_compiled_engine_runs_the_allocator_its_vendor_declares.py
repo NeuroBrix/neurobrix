@@ -181,6 +181,7 @@ def _loader(monkeypatch, tmp_path, loaded, ext):
     """A loader whose container is a cache holding one weight file: the real per-file path, the transfer stubbed."""
     ld = WeightLoader.__new__(WeightLoader)
     ld._zip, ld.use_cache, ld._cache_path, ld.file = object(), True, tmp_path, f"components/c/weights/a{ext}"
+    ld.nbx_path = tmp_path / "model.nbx"      # the shared component lock and the dropped-shard refusal key on it
     (tmp_path / ld.file).parent.mkdir(parents=True)
     (tmp_path / ld.file).write_bytes(b"")
     monkeypatch.setattr(ld, "_verify_weights_present", lambda *a: None)
