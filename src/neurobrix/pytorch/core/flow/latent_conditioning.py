@@ -28,8 +28,23 @@ def condition_latents_from_vae_encoder(
     if timesteps is None or len(timesteps) == 0:
         raise RuntimeError("ZERO FALLBACK: scheduler has no timesteps set before latent conditioning")
     start_idx, _ = strength_start_step(len(timesteps), strength)
+    if clean_latents.dim() == noise.dim() and clean_latents.dim() >= 1 and clean_latents.shape[0] > noise.shape[0]:
+        clean_latents = clean_latents[:noise.shape[0]]
+    if (
+        clean_latents.dim() == 5
+        and noise.dim() == 5
+        and clean_latents.shape[2] == noise.shape[1]
+        and clean_latents.shape[1] in (noise.shape[2], 2 * noise.shape[2])
+        and clean_latents.shape[1] != noise.shape[1]
+    ):
+        clean_latents = clean_latents.permute(0, 2, 1, 3, 4).contiguous()
     if clean_latents.dim() == noise.dim() and clean_latents.dim() >= 2 and clean_latents.shape[1] == 2 * noise.shape[1]:
         clean_latents = clean_latents[:, :noise.shape[1]]
+    if tuple(clean_latents.shape) != tuple(noise.shape):
+        raise RuntimeError(
+            f"ZERO FALLBACK: vae_encoder latent shape {tuple(clean_latents.shape)} does not match "
+            f"denoiser noise shape {tuple(noise.shape)}"
+        )
     latents = (clean_latents.to(device=noise.device, dtype=noise.dtype) - float(shift_factor)) * float(scaling_factor)
 
     is_flow = bool(getattr(driver, "is_flow_matching", False)) or "flow" in type(driver).__name__.lower()

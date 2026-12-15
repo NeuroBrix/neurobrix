@@ -32,6 +32,12 @@ class _CpuArrayTensor:
             return _CpuArrayTensor(self._arr.copy(), device=target)
         return _CpuArrayTensor(self._arr.astype(target), device=self.device)
 
+    def permute(self, *axes):
+        return _CpuArrayTensor(np.transpose(self._arr, axes), device=self.device)
+
+    def contiguous(self):
+        return _CpuArrayTensor(np.ascontiguousarray(self._arr), device=self.device)
+
     def numpy(self):
         return self._arr
 
@@ -99,3 +105,21 @@ def test_triton_latent_conditioning_zero_torch_and_math():
         timesteps = []
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         condition_latents_from_vae_encoder(clean, noise, _EmptyDriver(), 0.5)
+
+
+def test_triton_latent_conditioning_5d_axis_swap_and_batch_slice():
+    class _FlowDriver:
+        is_flow_matching = True
+
+        def __init__(self):
+            self.timesteps = [1000.0, 500.0]
+            self.sigmas = [1.0, 0.5, 0.0]
+
+    # VACE-style [2, T=5, C=16, H=4, W=4] vs denoiser [1, C=16, T=5, H=4, W=4]
+    clean = _CpuArrayTensor(np.ones((2, 5, 16, 4, 4), dtype=np.float32) * 2.0)
+    noise = _CpuArrayTensor(np.zeros((1, 16, 5, 4, 4), dtype=np.float32))
+    drv = _FlowDriver()
+    out, start_idx = condition_latents_from_vae_encoder(clean, noise, drv, 0.5)
+    assert start_idx == 1
+    assert out.shape == (1, 16, 5, 4, 4)
+    np.testing.assert_allclose(out.numpy(), np.ones((1, 16, 5, 4, 4), dtype=np.float32), atol=1e-6)

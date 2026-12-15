@@ -355,3 +355,20 @@ def test_prompt_token_ids_enforces_thinking_toggle_for_triton_ar_and_wrappers():
     # Also refused when chat_mode=False
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         prompt_token_ids(tok_yes, "hi", {}, False, False, enable_thinking=True)
+
+
+def test_pytorch_latent_conditioning_5d_axis_swap_and_batch_slice():
+    class _FlowDriver:
+        is_flow_matching = True
+
+        def __init__(self):
+            self.timesteps = torch.tensor([1000.0, 500.0])
+            self.sigmas = torch.tensor([1.0, 0.5, 0.0])
+
+    clean = torch.ones((2, 5, 16, 4, 4), dtype=torch.float32) * 2.0
+    noise = torch.zeros((1, 16, 5, 4, 4), dtype=torch.float32)
+    drv = _FlowDriver()
+    out, start_idx = pt_condition_latents(clean, noise, drv, 0.5)
+    assert start_idx == 1
+    assert tuple(out.shape) == (1, 16, 5, 4, 4)
+    assert torch.allclose(out, torch.ones_like(out), atol=1e-6)
