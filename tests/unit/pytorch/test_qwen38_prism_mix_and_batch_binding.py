@@ -26,6 +26,36 @@ def _make_sdpa_graph(sym: str = "S"):
     }
 
 
+_CHAIN_BUDGET = 2_000_000
+
+
+def _make_batch_chain_graph(n: int = 7, attention_at: int = 2, wide: int = 4096, narrow: int = 64):
+    """A chain of `n` ops, an attention among them, whose symbol `S` binds from dimension 0 of the graph's input:
+    tensors 1..3 are wide, so the stretch around them is over `_CHAIN_BUDGET` whole and fits in slices of one."""
+    ids = [f"t{i}" for i in range(n + 1)]
+
+    def tensor(width):
+        return {"shape": [16, 64, width], "dtype": "float16",
+                "symbolic_shape": {"dims": [{"type": "symbol", "id": "S", "trace": 16}, 64, width],
+                                   "concrete": [16, 64, width]}}
+
+    tensors = {t: tensor(wide if 1 <= i <= 3 else narrow) for i, t in enumerate(ids)}
+    ops = {}
+    order = []
+    for i in range(n):
+        uid = f"op{i}"
+        order.append(uid)
+        kind = "aten::scaled_dot_product_attention" if i == attention_at else "aten::silu"
+        ins = [ids[i]] * 3 if i == attention_at else [ids[i]]
+        ops[uid] = {"op_type": kind, "input_tensor_ids": ins, "output_tensor_ids": [ids[i + 1]],
+                    "attributes": {"args": [{"type": "tensor", "tensor_id": t} for t in ins], "kwargs": {}}}
+        tensors[ids[i + 1]]["producer_op_uid"] = uid
+    return {"input_tensor_ids": [ids[0]], "output_tensor_ids": [ids[-1]], "execution_order": order,
+            "tensors": tensors, "ops": ops,
+            "symbolic_context": {"symbols": {"S": {"name": "batch", "trace_value": 16,
+                                                   "source": f"{ids[0]}::dim_0"}}}}
+
+
 def _make_explicit_left_pad_recurrent_graph(include_gdr: bool = True):
     order = ["op_pad", "op_conv", "op_gdr", "op_post"] if include_gdr else ["op_pad", "op_conv", "op_post"]
     ops = {
@@ -84,9 +114,18 @@ def test_pytorch_layer_partitioner_default_wiring_guards_kv_and_recurrent():
     ax = lp_cached._axis("S", 1)
     assert ax.verdicts[1].kind == MIX
     assert ax.verdicts[1].reason == "stateful runtime interceptor"
-    regions, _ = lp_cached._chunk_regions(1024)
-    for r in (regions or ()):
-        assert not (r.first <= 1 <= r.last)
+
+    # The region search reaches the same guard: on a graph whose batch axis is bound from an input dimension, the
+    # stretch around a self-attention is planned when the keys are not cached, and refused when they are.
+    free = lp_mod.LayerPartitioner(_make_batch_chain_graph(), symbol_map={"S": 16}, compute_dtype_bytes=2,
+                                   token_split=True, beyond_walls=True, cached_keys=False)
+    regions, why = free._chunk_regions(_CHAIN_BUDGET)
+    assert regions is not None, why
+    assert [(r.first, r.last) for r in regions] == [(0, 3)], "the stretch encloses the attention"
+    held = lp_mod.LayerPartitioner(_make_batch_chain_graph(), symbol_map={"S": 16}, compute_dtype_bytes=2,
+                                   token_split=True, beyond_walls=True, cached_keys=True)
+    regions, why = held._chunk_regions(_CHAIN_BUDGET)
+    assert regions is None and "no seam around" in why, (regions, why)
 
     # Non-KV-cached DiT/VAE batch slicing (s0=2): SDPA slices cleanly along batch axis
     g_dit = _make_sdpa_graph("s0")

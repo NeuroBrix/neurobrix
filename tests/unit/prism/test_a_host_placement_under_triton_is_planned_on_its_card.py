@@ -103,7 +103,7 @@ def test_the_compiled_engine_is_not_sized_on_the_card():
     s, card = _stub("compiled")
     assert not hasattr(s, "_size_host_placement_on_device"), "the compiled engine computes on the host"
     s._host_ram_ledger = lambda *a, **k: __import__("types").SimpleNamespace(fits=True)
-    s._fresh_devices = lambda devs: list(devs)
+    s._fresh_devices = list
     allocations, _ = s._try_cpu_streaming([("vae", _m(300, 60_000.0))], {}, [card], {}, None, None)
     assert allocations == {"vae": ("cpu", {})}
 

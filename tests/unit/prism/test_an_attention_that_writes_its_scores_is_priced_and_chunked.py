@@ -165,8 +165,11 @@ def test_the_plan_states_the_budget_its_attention_was_priced_at():
             assert s._attention_scratch(prof, "float16")(2, 24, 79200, 79200) <= want
     from neurobrix.triton.prism import PrismSolver as TritonPrismSolver     # a --triton run's Prism
     t = TritonPrismSolver()
+    apple = profile(APPLE_M4_PRO)
+    t._mode = "compiled"
+    assert t._attention_budget(apple) is not None, "the same helper prices the compiled engine's scores on this device"
     t._mode = "triton"
-    assert t._attention_budget(profile(APPLE_M4_PRO)) is None, "the Triton engine runs its own attention kernels"
+    assert t._attention_budget(apple) is None, "the Triton engine runs its own attention kernels"
 
 
 def test_the_compiled_resolvers_attention_op_reaches_the_cut(monkeypatch):

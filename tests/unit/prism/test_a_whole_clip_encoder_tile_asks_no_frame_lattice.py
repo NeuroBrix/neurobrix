@@ -28,6 +28,7 @@ import pytest
 from neurobrix.pytorch.prism import InputConfig, PrismSolver
 from neurobrix.pytorch.prism.profiler import temporal_causal_downscale_ratio, temporal_downscale_ratio
 from neurobrix.pytorch.prism.solver import ComponentMemory
+from neurobrix.triton.prism import solver as triton_solver     # the host rungs sized on the card are the Triton Prism's
 
 MB = 1024 ** 2
 ACTIVATION = 319_500 * MB          # the planner's figure for Allegro-TI2V's encoder at 88x720x1280
@@ -112,9 +113,8 @@ def test_a_frozen_batch_time_map_is_declined_by_name(tmp_path):
 
 
 def test_the_refusal_says_why_the_encoder_got_no_tile(tmp_path):
-    import neurobrix.triton.prism.solver as TS     # the host rungs sized on the card are the Triton Prism's
     container, _ = _encoder(tmp_path, "folded")
-    s, _ = _decide(container, 88, 32768, TS)
+    s, _ = _decide(container, 88, 32768, triton_solver)
     s._strategies_tried, s._layer_streaming_declined = ["cpu_streaming"], None
     s._host_device_overflow = {"cpu_streaming": ("cuda:0", 28_639.0, {"enc": 415_350.0})}
     s._snapshot_tiling_declines("cpu_streaming", {"enc": 415_350.0})     # as the rung records it
@@ -133,8 +133,7 @@ def test_a_refusal_prints_each_rungs_own_tiling_reason():
     """The doctrine review of 2ba2c40e: the per-component reason is overwritten by the next rung's
     attempt, so a refusal printed one rung's overflow beside another rung's reason. Each overflowing
     rung keeps the reasons standing when it recorded."""
-    from neurobrix.triton.prism.solver import PrismSolver     # the rungs that snapshot are the Triton host rungs
-    s = PrismSolver()
+    s = triton_solver.PrismSolver()     # the rungs that snapshot are the Triton host rungs
     s._tiling_decline("vae", "rung A's reason")
     s._snapshot_tiling_declines("rung A", {"vae": 100.0})
     s._tiling_decline("vae", "rung B's reason")

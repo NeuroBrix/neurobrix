@@ -29,9 +29,9 @@ TWINS = [pytest.param(pt_solver, pt_topo, "compiled", id="pytorch"),
 
 
 def _engine(topo_mod, engine):
-    """The engine argument the Triton twin's expert-file rules take; the PyTorch Prism plans the compiled engine only,
+    """The engine keyword the Triton twin's expert-file rules take; the PyTorch Prism plans the compiled engine only,
     so its rules take none."""
-    return () if topo_mod is pt_topo else (engine,)
+    return {} if topo_mod is pt_topo else {"engine": engine}
 
 
 def _topology(topo_mod):
@@ -505,10 +505,10 @@ def test_can_read_discrete_expert_files_returns_false_when_cache_absent(
 ):
     monkeypatch.setattr(topo_mod, "can_drop_pages", lambda: True)
     topo = _topology(topo_mod)
-    assert topo_mod.can_read_discrete_expert_files(topo, None, "float16", *_engine(topo_mod, mode)) is False
-    assert topo_mod.can_read_discrete_expert_files(topo, SimpleNamespace(cache_path=None), "float16", *_engine(topo_mod, mode)) is False
+    assert topo_mod.can_read_discrete_expert_files(topo, None, "float16", **_engine(topo_mod, mode)) is False
+    assert topo_mod.can_read_discrete_expert_files(topo, SimpleNamespace(cache_path=None), "float16", **_engine(topo_mod, mode)) is False
     assert topo_mod.can_read_discrete_expert_files(topo, SimpleNamespace(cache_path=tmp_path / "missing"), "float16",
-                                             *_engine(topo_mod, mode)) is False
+                                             **_engine(topo_mod, mode)) is False
 
 
 def test_compiled_file_backed_plan_rejected_when_page_release_unsupported(monkeypatch, tmp_path):
@@ -677,7 +677,7 @@ def test_page_release_unsupported_uses_distinct_typed_exception(solver_mod, topo
 
     with pytest.raises(hrl.HostPageReleaseUnsupportedError):
         topo_mod.refuse_unheld_expert_files(s._expert_topology["lm"], container, "lm", plan.components["lm"],
-                                            *_engine(topo_mod, "compiled"))
+                                            **_engine(topo_mod, "compiled"))
 
     # settle_candidate_host_budget explicitly declines HostPageReleaseUnsupportedError so Prism steps down
     p, _cm, why = hrl.settle_candidate_host_budget(
