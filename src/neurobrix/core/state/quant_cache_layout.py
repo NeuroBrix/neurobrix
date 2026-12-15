@@ -7,7 +7,7 @@ import logging
 import os
 import shutil
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
 from neurobrix.core.paths import engine_home
 
@@ -23,17 +23,12 @@ DEFAULT_QUANT_CACHE_MAX_ENTRIES = 16
 DEFAULT_QUANT_CACHE_MAX_BYTES = 32 * 1024 * 1024 * 1024  # 32 GiB
 
 
-def triton_quant_cache_limits(
-    max_entries: Optional[int] = None,
-    max_bytes: Optional[int] = None,
-) -> tuple[int, int]:
+def triton_quant_cache_limits() -> tuple[int, int]:
     """Return `(max_entries, max_bytes)` for Triton NBXQ1 cache eviction, honoring declared env overrides."""
-    if max_entries is None:
-        raw_entries = os.environ.get("NBX_QUANT_CACHE_MAX_ENTRIES")
-        max_entries = int(raw_entries) if raw_entries is not None else DEFAULT_QUANT_CACHE_MAX_ENTRIES
-    if max_bytes is None:
-        raw_bytes = os.environ.get("NBX_QUANT_CACHE_MAX_BYTES")
-        max_bytes = int(raw_bytes) if raw_bytes is not None else DEFAULT_QUANT_CACHE_MAX_BYTES
+    raw_entries = os.environ.get("NBX_QUANT_CACHE_MAX_ENTRIES")
+    max_entries = int(raw_entries) if raw_entries is not None else DEFAULT_QUANT_CACHE_MAX_ENTRIES
+    raw_bytes = os.environ.get("NBX_QUANT_CACHE_MAX_BYTES")
+    max_bytes = int(raw_bytes) if raw_bytes is not None else DEFAULT_QUANT_CACHE_MAX_BYTES
     return max(1, int(max_entries)), max(1, int(max_bytes))
 
 
@@ -203,7 +198,6 @@ def unlink_extracted_shards_under_lock(
     fingerprint: str,
     mode: str,
     dtype_label: Optional[str],
-    on_locked_write: Optional[Callable[[], None]] = None,
 ) -> int:
     """Acquire exclusive component lock, write `.shards_dropped.json`, and unlink extracted shards."""
     shards = extracted_shard_files(nbx_path, component)
@@ -222,8 +216,6 @@ def unlink_extracted_shards_under_lock(
                 dropped_marker_path(nbx_path, component),
                 json.dumps(marker, indent=2).encode("utf-8"),
             )
-            if on_locked_write is not None:
-                on_locked_write()
             for shard in shards:
                 shard.unlink()
             _log.info(f"[RuntimeQuant] dropped {len(shards)} extracted shard(s) for component={component!r}")
@@ -361,7 +353,7 @@ def _refuse_purge_if_dropped(extracted_root: Path) -> None:
 
 
 def _purge_under_component_locks(
-    extracted_root: Path, dirs: List[Path], dry_run: bool,
+    extracted_root: Path, dirs: List[Path],
 ) -> Tuple[int, List[Dict[str, Any]]]:
     from contextlib import ExitStack
 
@@ -377,12 +369,11 @@ def _purge_under_component_locks(
             sz = _dir_size_bytes(cdir)
             bytes_freed += sz
             entries.append({"path": str(cdir), "bytes": sz})
-            if not dry_run:
-                shutil.rmtree(cdir)
+            shutil.rmtree(cdir)
     return bytes_freed, entries
 
 
-def purge_quant_caches(nbx_path: str, *, dry_run: bool = False) -> Dict[str, Any]:
+def purge_quant_caches(nbx_path: str) -> Dict[str, Any]:
     """Purge NBXQ1 quant caches scoped to `nbx_path` under component locks."""
     raw_path = Path(nbx_path)
     extracted_root = _resolve_extracted_root(nbx_path)
@@ -397,7 +388,7 @@ def purge_quant_caches(nbx_path: str, *, dry_run: bool = False) -> Dict[str, Any
     matched.extend(_iter_matching_cache_dirs(quant_cache_root("pytorch").parent, "component_index.json", targets,
                                              model_prefix))
     dirs = [d for d, _ in matched]
-    bytes_freed, entries = _purge_under_component_locks(extracted_root, dirs, dry_run) if dirs else (0, [])
+    bytes_freed, entries = _purge_under_component_locks(extracted_root, dirs) if dirs else (0, [])
     return {
         "removed_dirs": [str(d) for d in dirs],
         "removed_entries": entries,

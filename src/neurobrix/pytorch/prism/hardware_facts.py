@@ -15,8 +15,8 @@ is stamped `torch_facts_read: <engine version>`, and each fact is logged once (`
 generated profile of the machine: these are the PyTorch branch's own block and marker (`FACTS_BLOCK`, `MARK`), never the
 Triton twin's `facts:` and `facts_read`, so neither branch takes the other's read for its own. The torch read runs in a child process
 that loads this file alone (no engine, no library: `_CHILD`), so the CUDA context it opens stays out of the process that
-plans. A torch that sees no accelerator while the profile lists devices writes nothing: the profile is refused by
-name (`AcceleratorUnseen`: the torch build's CUDA, the machine's driver, the torch build and wheel index the setup plan
+plans. A torch that sees no accelerator while the profile lists devices writes nothing: the profile is refused,
+its RuntimeError naming the torch build's CUDA, the machine's driver, the torch build and wheel index the setup plan
 names for this machine), never written without its devices' facts. An older profile is completed once through
 autodetect's `_complete_measured_fields` (`complete`).
 
@@ -130,11 +130,6 @@ class FactsNotRead(RuntimeError):
     """Torch answered no facts (no accelerator in its sight, or an answer outside the contract): nothing is read,
     nothing is guessed. `lasting` is True when the same torch would answer the same (no accelerator); `cuda` is then
     the CUDA version that torch was built for (None for a build without CUDA)."""
-
-
-class AcceleratorUnseen(RuntimeError):
-    """The machine lists devices its torch does not see (ZERO FALLBACK): no hardware profile is written without their
-    facts, and the refusal names why and the torch build that sees them (`_unseen_refusal`)."""
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -280,7 +275,7 @@ def _driver_facts(driver: str, cuda: Optional[str], matrix: Dict[str, Any], os_n
     return told + (": the driver is too old." if parse_ver(driver) < parse_ver(floor) else ".")
 
 
-def _unseen_refusal(exc: FactsNotRead, devices: List[Dict[str, Any]]) -> AcceleratorUnseen:
+def _unseen_refusal(exc: FactsNotRead, devices: List[Dict[str, Any]]) -> RuntimeError:
     """The refusal of a profile whose devices torch does not see: torch's words, the devices, and from the setup plan
     of this machine (`core/runtime/setup_resolver`, the runtime matrix's data): the NVIDIA driver, whether it is older
     than the floor of the CUDA this torch was built for, and the torch build and wheel index that run here."""
@@ -292,7 +287,7 @@ def _unseen_refusal(exc: FactsNotRead, devices: List[Dict[str, Any]]) -> Acceler
         probe, matrix = sr.detect_hardware_fast(), sr.load_runtime_matrix()
         plan = sr.resolve_runtime_plan(probe, matrix=matrix, requested_branch="pytorch")
     except Exception as probe_exc:  # noqa: BLE001 - the refusal stands; what the machine's probe said is added
-        return AcceleratorUnseen(" ".join(said + [f"The machine's driver could not be read ({probe_exc})."]))
+        return RuntimeError(" ".join(said + [f"The machine's driver could not be read ({probe_exc})."]))
     driver = next((d.driver_version for d in sr.accelerators(probe) if d.vendor == "nvidia" and d.driver_version), None)
     if driver:
         said.append(_driver_facts(driver, exc.cuda and str(exc.cuda), matrix, probe.os_name))
@@ -301,13 +296,14 @@ def _unseen_refusal(exc: FactsNotRead, devices: List[Dict[str, Any]]) -> Acceler
                     f"`neurobrix setup --branch pytorch` installs it.")
     elif plan.refusal_reason:
         said.append(f"{plan.refusal_reason} {plan.remedy or ''}".strip())
-    return AcceleratorUnseen(" ".join(said))
+    return RuntimeError(" ".join(said))
 
 
 def stamp(profile: Dict[str, Any]) -> Dict[str, Any]:
     """Read the facts of every device of a generated `profile` with torch and write them in: a `torch_facts:` block per
     device and the profile's `torch_facts_read: <engine version>`; each fact logged once, each fact torch did not answer
-    said. When torch sees no accelerator, raises AcceleratorUnseen and writes nothing. Returns `profile`."""
+    said. When torch sees no accelerator, raises `_unseen_refusal`'s RuntimeError and writes nothing. Returns
+    `profile`."""
     devices = [d for d in (profile.get("devices") or []) if isinstance(d, dict)]
     if not devices:
         return profile                      # a host with no device: nothing to read

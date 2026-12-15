@@ -31,7 +31,8 @@ from nbxtensor.random import draw_from_masked_logits
 # The rule and its history live in core.runtime_values.
 from neurobrix.core.runtime_values import max_tokens_of
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
-from neurobrix.core.flow.shared_steps import _is_tensor, float32_host   # dual_ar and tts_llm, the same
+from neurobrix.core.flow.shared_steps import _is_tensor   # dual_ar and tts_llm, the same
+from neurobrix.triton.core.flow.shared_steps import float32_host   # this branch's host read of a tensor
 from neurobrix.core.flow.speech_cfm import graph_input_names, speech_codes, speech_contract
 import logging
 from nbxtensor import device as _nbx_device

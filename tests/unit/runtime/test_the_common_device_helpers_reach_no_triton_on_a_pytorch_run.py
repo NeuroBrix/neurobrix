@@ -103,11 +103,13 @@ def test_the_triton_branch_reads_its_card_through_the_library(monkeypatch):
     """With no torch in the process, the common helpers take the Triton branch's readings (`triton/device_ops.py`)."""
     from nbxtensor import device as nd, memory as nm
     from neurobrix.core import device_utils as du
+    from neurobrix.triton import device_ops
+    assert (device_ops.drain, device_ops.release_cached) == (nd.drain, nm.release_cached)    # the library's own
     seen = []
     from neurobrix import branch_door
     monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])
-    monkeypatch.setattr(nd, "drain", lambda i: seen.append(("drain", i)))
-    monkeypatch.setattr(nm, "release_cached", lambda: seen.append(("pool",)))
+    monkeypatch.setattr(device_ops, "drain", lambda i: seen.append(("drain", i)))
+    monkeypatch.setattr(device_ops, "release_cached", lambda: seen.append(("pool",)))
     monkeypatch.setattr(nd, "mem_info", lambda i: (6 * 2**20, 16 * 2**20))
     monkeypatch.setattr(nm, "bytes_in_use", lambda i: 2 * 2**20)
     du.device_sync("cuda:2")

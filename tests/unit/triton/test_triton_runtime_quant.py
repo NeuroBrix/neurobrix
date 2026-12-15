@@ -92,8 +92,10 @@ def test_load_or_quantize_triton_linear_weights_cpu_staged_and_warm_skip(tmp_pat
         return out
 
     import nbxtensor.device as dev_mod
+    import neurobrix.triton.core.runtime.runtime_quant as rq_mod
     monkeypatch.setattr(dev_mod, "gpu_backend", lambda: "cpu")
     qcache = tmp_path / "qcache"
+    monkeypatch.setattr(rq_mod, "_quant_cache_root", lambda: qcache)       # the cache this test reads and writes
     res1, n1, _ = load_or_quantize_triton_linear_weights(
         str(comp_dir),
         "model",
@@ -102,7 +104,6 @@ def test_load_or_quantize_triton_linear_weights_cpu_staged_and_warm_skip(tmp_pat
         {"layers.0.q.weight", "layers.0.bias"},
         "int8",
         model_name="tiny",
-        cache_dir=qcache,
         load_fn=_fake_load,
     )
     assert n1 == 1
@@ -111,7 +112,6 @@ def test_load_or_quantize_triton_linear_weights_cpu_staged_and_warm_skip(tmp_pat
 
     # Warm hit: must NOT reload dense FP16 linear weight!
     calls.clear()
-    import neurobrix.triton.core.runtime.runtime_quant as rq_mod
     orig_load_qw = rq_mod.load_quantized_weight
     monkeypatch.setattr(rq_mod, "load_quantized_weight", lambda p, device="cpu": orig_load_qw(p, device="cpu"))
     res2, n2, qt2 = load_or_quantize_triton_linear_weights(
@@ -122,7 +122,6 @@ def test_load_or_quantize_triton_linear_weights_cpu_staged_and_warm_skip(tmp_pat
         {"layers.0.q.weight", "layers.0.bias"},
         "int8",
         model_name="tiny",
-        cache_dir=qcache,
         load_fn=_fake_load,
     )
     assert n2 == 1 and qt2 == 0.0
@@ -217,9 +216,9 @@ def test_load_or_quantize_keeps_arenas_alive_until_quantized(tmp_path, monkeypat
             "lm_head.weight": Tensor.from_numpy(np.ones((16, 64), dtype=np.float16), device="cpu"),
         }
 
+    monkeypatch.setattr(rq_mod, "_quant_cache_root", lambda: tmp_path / "qc")
     rq_mod.load_or_quantize_triton_linear_weights(
-        str(comp_dir), "model", 0, DType.float16, {"lm_head.weight"}, "int8",
-        cache_dir=tmp_path / "qc", load_fn=_fake_load,
+        str(comp_dir), "model", 0, DType.float16, {"lm_head.weight"}, "int8", load_fn=_fake_load,
     )
     assert events == ["quantize", "arena_freed"]
 
@@ -276,7 +275,7 @@ def test_runtime_quant_refuses_cpu_offload_partial_host_held_and_missing_dag():
         )
 
 
-def test_evict_quant_cache_bounds_entries(tmp_path):
+def test_evict_quant_cache_bounds_entries(tmp_path, monkeypatch):
     import os
     from neurobrix.triton.core.runtime.runtime_quant import _evict_quant_cache
 
@@ -287,7 +286,10 @@ def test_evict_quant_cache_bounds_entries(tmp_path):
         os.utime(d, (mtime, mtime))
 
     # keep_dir is the OLDEST dir (entry_0) so a mutant dropping keep_dir will evict it
-    _evict_quant_cache(tmp_path, keep_dir=tmp_path / "entry_0", max_entries=2, max_bytes=1024)
+    # The bounds as the operator declares them (the reader `triton_quant_cache_limits` takes them from here).
+    monkeypatch.setenv("NBX_QUANT_CACHE_MAX_ENTRIES", "2")
+    monkeypatch.setenv("NBX_QUANT_CACHE_MAX_BYTES", "1024")
+    _evict_quant_cache(tmp_path, keep_dir=tmp_path / "entry_0")
     remaining = sorted(p.name for p in tmp_path.iterdir() if p.is_dir())
     assert remaining == ["entry_0", "entry_2"]
 

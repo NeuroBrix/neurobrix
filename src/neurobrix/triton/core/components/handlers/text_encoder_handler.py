@@ -1,10 +1,7 @@
-"""The Triton branch's part of the text encoder handler (`core/components/handlers/text_encoder_handler.py`)."""
+"""The Triton branch's part of the text encoder handler (`core/components/handlers/text_encoder_handler.py`): the
+library's own `cat` is the name the common handler reads through the branch door."""
 from __future__ import annotations
 
-from typing import Sequence
+from nbxtensor import cat
 
-
-def cat(tensors: Sequence, dim: int):
-    """Concatenate `tensors` along `dim` using `nbxtensor.cat`."""
-    import nbxtensor as nt
-    return nt.cat(tensors, dim=dim)
+__all__ = ["cat"]

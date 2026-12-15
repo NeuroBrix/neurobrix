@@ -24,9 +24,17 @@ class _Exec:
         return {"out": inputs}
 
 
-def test_without_the_flag_the_request_runs_as_before(monkeypatch):
+def _library_session(monkeypatch, stand_in):
+    """The Triton branch's run door names the library's own session (`nbxtensor.profile.ranked_call`): `stand_in`
+    takes its place there."""
     import nbxtensor.profile as P
-    monkeypatch.setattr(P, "ranked_call", lambda *a, **k: pytest.fail("a session opened without the flag"))
+    from neurobrix.triton.cli.commands import run as T
+    assert T.profiled_call is P.ranked_call
+    monkeypatch.setattr(T, "profiled_call", stand_in)
+
+
+def test_without_the_flag_the_request_runs_as_before(monkeypatch):
+    _library_session(monkeypatch, lambda *a, **k: pytest.fail("a session opened without the flag"))
     ex = _Exec()
     assert R._execute(ex, 1, SimpleNamespace(profile_kernels=None)) == {"out": 1} and ex.calls == 1
     assert R._execute(ex, 2, SimpleNamespace()) == {"out": 2} and ex.calls == 2
@@ -34,9 +42,8 @@ def test_without_the_flag_the_request_runs_as_before(monkeypatch):
 
 @pytest.mark.parametrize("given, path", [("", None), ("t.json", "t.json")])
 def test_with_the_flag_the_library_times_the_request(monkeypatch, given, path):
-    import nbxtensor.profile as P
     seen = {}
-    monkeypatch.setattr(P, "ranked_call", lambda fn, p=None: (seen.__setitem__("path", p), fn())[1])
+    _library_session(monkeypatch, lambda fn, p=None: (seen.__setitem__("path", p), fn())[1])
     ex = _Exec()
     assert R._execute(ex, 3, SimpleNamespace(profile_kernels=given)) == {"out": 3}
     assert ex.calls == 1 and seen["path"] == path

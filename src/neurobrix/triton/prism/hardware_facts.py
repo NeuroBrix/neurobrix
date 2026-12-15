@@ -15,9 +15,9 @@ WRITTEN ONCE. At first launch every device of the generated hardware profile gai
 `facts_documented:` and `facts_refused:` (each refused fact with its reason), the profile is stamped
 `facts_read: <engine version>`, and each fact is logged once (`stamp`). When the library sees no GPU backend at all
 (every device refused whole with backend `none`) while the profile lists devices, nothing is written: the profile is
-refused by name (`AcceleratorUnseen`), never written without its devices' facts. An older profile, or one stamped by
-another engine version, is completed once through autodetect's `_complete_measured_fields` (`complete`). The read runs
-in a child process: whatever context the driver creates to answer stays out of the process that plans.
+refused by name (the library's `NoGpuRuntime`), never written without its devices' facts. An older profile, or one
+stamped by another engine version, is completed once through autodetect's `_complete_measured_fields` (`complete`).
+The read runs in a child process: whatever context the driver creates to answer stays out of the process that plans.
 
 RESOLVED ONCE, BY THE LIBRARY. A vendor-file key (`config/vendors/<vendor>/<name>.yml` merged with the library's half)
 resolves through `device_files.merged`:
@@ -81,11 +81,6 @@ POLICIES = Path(__file__).resolve().parents[2] / "config" / "vendors" / "policie
 
 class FactsNotRead(RuntimeError):
     """The library offers no facts reader (or answered outside the contract): nothing is read, nothing is guessed."""
-
-
-class AcceleratorUnseen(RuntimeError):
-    """The machine lists devices the library sees no GPU backend for (ZERO FALLBACK): no hardware profile is written
-    without their facts, and the refusal names the library's own words."""
 
 
 #: the backend the library names in its whole refusal of a device when no GPU backend is in force
@@ -204,8 +199,8 @@ def stamp(profile: Dict[str, Any]) -> Dict[str, Any]:
     `facts_documented:` and `facts_refused:` (each refused fact with its reason), and the profile's
     `facts_read: <engine version>`; each fact logged once. When the library has no reader, the profile is marked
     `facts_read: {engine, library, read: false, reason}` (said by name; no child is started again by this engine and
-    library version). When the library sees no GPU backend for any device, raises AcceleratorUnseen and writes
-    nothing. Returns `profile`."""
+    library version). When the library sees no GPU backend for any device, raises the library's NoGpuRuntime (the
+    library's own words in it) and writes nothing. Returns `profile`."""
     devices = [d for d in (profile.get("devices") or []) if isinstance(d, dict)]
     if not devices:
         return profile                      # a host with no device: nothing to read
@@ -221,7 +216,8 @@ def stamp(profile: Dict[str, Any]) -> Dict[str, Any]:
         return profile
     if all(answer.get("backend") == NO_BACKEND for answer in answers):
         models = ", ".join(sorted({str(d.get("model") or d.get("brand") or "a device") for d in devices}))
-        raise AcceleratorUnseen(f"ZERO FALLBACK: the library sees no GPU backend on this machine's {models} "
+        from nbxtensor.errors import NoGpuRuntime
+        raise NoGpuRuntime(f"ZERO FALLBACK: the library sees no GPU backend on this machine's {models} "
                                 f"({answers[0]['unread']}): no hardware profile is written without its devices' facts. "
                                 f"`neurobrix doctor` reports the GPU driver this machine runs.")
     for index, (device, answer) in enumerate(zip(devices, answers)):

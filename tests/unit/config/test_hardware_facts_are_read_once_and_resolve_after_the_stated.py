@@ -13,6 +13,7 @@ import copy
 import logging
 
 import pytest
+from nbxtensor.errors import NoGpuRuntime
 
 from neurobrix.core.config.loader import get_vendor_config, vendor_profile_for_device
 from neurobrix.triton.prism import hardware_facts as hf
@@ -126,7 +127,7 @@ def test_a_library_that_sees_no_gpu_backend_refuses_the_profile_by_name_and_writ
     none = DeviceFactUnreadable("*", "none", "no GPU backend in force (RuntimeError: CUDA driver too old)")
     _library_answers(monkeypatch, [none, none])
     profile = {"devices": [{"model": "Tesla V100-SXM2-32GB"}, {"model": "Tesla V100-SXM2-32GB"}]}
-    with pytest.raises(hf.AcceleratorUnseen) as refused:
+    with pytest.raises(NoGpuRuntime) as refused:
         hf.stamp(profile)
     said = str(refused.value)
     assert "sees no GPU backend" in said and "Tesla V100-SXM2-32GB" in said and "CUDA driver too old" in said

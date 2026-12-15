@@ -19,7 +19,8 @@ from nbxtensor.random import draw_from_probabilities as _sample_token_np   # a c
 from neurobrix.core.runtime_values import max_tokens_of
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
-from neurobrix.core.flow.shared_steps import _is_tensor, float32_host   # dual_ar and tts_llm, the same
+from neurobrix.core.flow.shared_steps import _is_tensor   # dual_ar and tts_llm, the same
+from neurobrix.triton.core.flow.shared_steps import float32_host   # this branch's host read of a tensor
 import logging
 from neurobrix.core.flow.audio_utils import refuses_a_cloned_voice_without_its_clip
 from nbxtensor import device as _nbx_device

@@ -9,22 +9,18 @@ from typing import Any
 
 from nbxtensor import device as _nbx_device
 from nbxtensor import memory as _nbx_memory
+from nbxtensor.device import drain                  # wait for device `idx`'s work (core/device_utils.device_sync)
+from nbxtensor.memory import release_cached         # the pool's parked blocks back to the driver (device_empty_cache)
+
+#: what the common device helpers read through the branch door (`branch_door.module("device_ops", mode="triton")`)
+__all__ = ["drain", "drain_current", "memory_stats", "release_cached", "release_weights",
+           "selected_metal_backend_module"]
 
 
 def drain_current() -> None:
     """Wait for the work queued on the runtime's current card, when the process sees any (the commands' timed runs)."""
     if _nbx_device.count() > 0:
         _nbx_device.drain()
-
-
-def drain(idx: int) -> None:
-    """Synchronize device `idx` via the NBX device runtime."""
-    _nbx_device.drain(idx)
-
-
-def release_cached() -> None:
-    """Release cached device memory back to the NBX allocator."""
-    _nbx_memory.release_cached()
 
 
 def release_weights(weights_dict: dict[str, Any]) -> bool:

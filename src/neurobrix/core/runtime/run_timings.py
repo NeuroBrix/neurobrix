@@ -72,7 +72,7 @@ def reset() -> None:
     """A fresh ledger and tally: a long-lived process (the daemon) opens one per request,
     so neither grows across requests nor carries a previous request's first token."""
     phase_trace.reset_ledger()
-    decode_progress.reset_tally()
+    decode_progress.instants.clear()
 
 
 def open_container() -> None:
@@ -85,7 +85,7 @@ def begin_request() -> None:
     """Stamp the request's start, the engine's device already drained. A later request of the same process (a turn of
     `run --turns`) opens its own ledger, its load time the loads inside it: the ledger keeps each mark's FIRST instant,
     so every turn read turn 1's start and first token (the reference GPU host's D10, 2026-11-12)."""
-    (open_container if phase_trace.first(BEGIN) is not None else decode_progress.reset_tally)()
+    (open_container if phase_trace.first(BEGIN) is not None else decode_progress.instants.clear)()
     phase_trace.mark(BEGIN)
 
 

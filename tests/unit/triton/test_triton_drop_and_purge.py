@@ -216,7 +216,13 @@ def test_purge_per_dir_bytes_and_remove_all_reports_skipped(tmp_path, monkeypatc
     (d2 / "manifest.json").write_text(json.dumps({"nbx_path": str(model_dir.resolve()), "mode": "int8"}), encoding="utf-8")
     (d2 / "b.bin").write_bytes(b"2" * 250)
 
-    res = purge_quant_caches(str(model_dir), dry_run=True)
+    # Measured without removing anything (the purge's own removal stood down for this call only), so the
+    # real purge below finds the same directories.
+    from neurobrix.core.state import quant_cache_layout as qcl
+    with monkeypatch.context() as m:
+        m.setattr(qcl, "shutil", SimpleNamespace(rmtree=lambda path: None))
+        res = purge_quant_caches(str(model_dir))
+    assert d1.is_dir() and d2.is_dir()
     sizes = {e["path"]: e["bytes"] for e in res["removed_entries"]}
     assert sizes[str(d1)] != sizes[str(d2)]
     assert sum(sizes.values()) == res["bytes_freed"]
