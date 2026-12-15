@@ -33,6 +33,7 @@ from pathlib import Path
 import pytest
 
 from tests.unit.separation import sepc_copy_marks
+from tests.unit.child_env import child_env
 
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 KERNELS = SRC / "kernels"          # the dispatch layer: dispatch, wrappers, adapter, classification, ops/
@@ -162,7 +163,7 @@ def test_the_runtime_probe_is_seen_failing_on_an_injected_import():
     import sys
     out = subprocess.run(
         [sys.executable, "-c", "import sys, torch; print('torch' in sys.modules)"],
-        capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, timeout=120)
+        capture_output=True, text=True, env=child_env({"PATH": "/usr/bin:/bin"}), timeout=120)
     assert out.returncode == 0 and out.stdout.strip() == "True", out.stderr[-300:]
 
 
@@ -231,7 +232,7 @@ def test_the_kernels_package_does_not_pull_torch():
     )
     out = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True,
-        env={"PYTHONPATH": os.environ.get("PYTHONPATH", str(src)), "PATH": "/usr/bin:/bin"}, timeout=120,
+        env=child_env({"PYTHONPATH": os.environ.get("PYTHONPATH", str(src)), "PATH": "/usr/bin:/bin"}), timeout=120,
     )
     # A harness that cannot import the package proves nothing: the 2026-09-05
     # addendum found this gate dying on ModuleNotFoundError at every land
@@ -265,7 +266,7 @@ def test_pure_kernel_modules_stay_torch_free():
                 f"print('torch' in sys.modules)")
         out = subprocess.run(
             [sys.executable, "-c", code], capture_output=True, text=True,
-            env={"PYTHONPATH": os.environ.get("PYTHONPATH", str(src)), "PATH": "/usr/bin:/bin"}, timeout=120,
+            env=child_env({"PYTHONPATH": os.environ.get("PYTHONPATH", str(src)), "PATH": "/usr/bin:/bin"}), timeout=120,
         )
         assert out.returncode == 0, f"the probe process failed for {module}:\n{out.stderr[-600:]}"
         assert out.stdout.strip() == "False", (

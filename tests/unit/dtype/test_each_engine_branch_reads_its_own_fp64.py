@@ -290,14 +290,15 @@ def test_the_solver_prices_a_cpu_only_profile_in_every_mode(mode):
 def test_a_compiled_serve_does_not_read_the_triton_surface():
     """`serving/engine.py` declares the Triton wrappers' profile (and with it the Triton branch's
     fp64 key, which refuses a device-less or mixed profile) only off the compiled mode, as
-    `cli/commands/run.py` does - by the solver's own set of Triton engines, so the gates cannot drift."""
+    `cli/commands/run.py` does - by the solver's own set of Triton engines, so the gates cannot drift. The common
+    serving code reaches the Triton branch's dtype module through the branch door (7ec752ed3:
+    `_branch_door.module("dtype", mode="triton").declare_hardware_profile(hw_profile)`), never by an import."""
     import inspect
     from neurobrix.serving import engine
     src = inspect.getsource(engine)
     site = src.index("declare_hardware_profile(hw_profile)")
-    assert re.search(r'if self\.mode in TRITON_ENGINES:\s*\n\s*(?:from neurobrix\.triton\.dtype import '
-                     r'declare_hardware_profile|declare_hardware_profile = \w+\.library\("neurobrix\.triton\.dtype", '
-                     r'"declare_hardware_profile"\))\s*\n\s*declare_hardware_profile\(hw_profile\)', src), \
+    assert re.search(r'if self\.mode in TRITON_ENGINES:\s*\n\s*\w+\.module\("dtype", mode="triton"\)'
+                     r'\.declare_hardware_profile\(hw_profile\)', src), \
         "the serving engine declares the Triton surface in every mode"
     assert src.count("declare_hardware_profile(") == 1 and "set_hardware_profile(" not in src and site
 

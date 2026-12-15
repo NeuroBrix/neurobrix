@@ -78,17 +78,24 @@ class FakeCache:
 
 
 class Session:
+    """The session as `KVTier.prepare` reads it: the ids the cache holds, and `match`, the positions of a request the
+    cache already holds (the prefix reuse is counted inside `prepare` since 9b692f725), as `kv_session.KVSession.match`
+    gives them: the longest common prefix, never the request's last position."""
+
     def __init__(self):
         self.token_ids = []
+
+    def match(self, ids):
+        held, n = self.token_ids, 0
+        while n < min(len(held), len(ids) - 1) and held[n] == int(ids[n]):
+            n += 1
+        return n
 
 
 def _turn(tier, session, cache, ids):
     """One request as the flows play it: the tier first, then the match, the prefill of the rest, the record."""
     restored = tier.prepare(session, cache, ids) if tier else 0
-    held = session.token_ids
-    start = 0
-    while start < min(len(held), len(ids) - 1) and held[start] == ids[start]:
-        start += 1
+    start = session.match(ids)
     cache.truncate(min(start, cache.length))
     cache.fill(ids)
     session.token_ids = list(ids)

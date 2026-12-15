@@ -17,6 +17,8 @@ import sys
 import textwrap
 from pathlib import Path
 
+from tests.unit.child_env import child_env
+
 SRC = Path(__file__).resolve().parents[3] / "src"
 
 _CHILD = textwrap.dedent("""
@@ -74,7 +76,7 @@ _CHILD = textwrap.dedent("""
 
 def test_a_pytorch_run_reads_its_device_and_growth_with_no_triton_import(tmp_path):
     out = subprocess.run([sys.executable, "-c", _CHILD, str(tmp_path)], capture_output=True, text=True,
-                         env={"PYTHONPATH": str(SRC), "CUDA_VISIBLE_DEVICES": "", "PATH": "/usr/bin:/bin"},
+                         env=child_env({"PYTHONPATH": str(SRC), "CUDA_VISIBLE_DEVICES": "", "PATH": "/usr/bin:/bin"}),
                          cwd=str(tmp_path), timeout=300)
     assert out.returncode == 0 and "R34-OK" in out.stdout, out.stdout[-2000:] + out.stderr[-4000:]
 

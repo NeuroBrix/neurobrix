@@ -18,6 +18,7 @@ import textwrap
 from pathlib import Path
 
 from tests.conftest import installed_container
+from tests.unit.child_env import pythonpath
 
 REPO = Path(__file__).resolve().parents[3]
 MODEL = "orpheus-3b-0.1-ft"
@@ -40,10 +41,10 @@ DRIVER = textwrap.dedent("""
 """)
 
 
-def test_a_model_whose_components_fit_alone_but_not_together_is_streamed(tmp_path):
+def test_a_model_whose_components_fit_alone_but_not_together_is_streamed(tmp_path, real_home):    # an installed model
     installed_container(MODEL)
     env = {**os.environ, "CUDA_VISIBLE_DEVICES": "", "NBX_CENSUS": "1", "NBX_CENSUS_DEVICES": "1", "NBX_PRISM_BUDGET_MB": "8192",
-           "PYTHONPATH": f"{REPO / 'src'}:{REPO}", "PYTHONNOUSERSITE": "1"}
+           "PYTHONPATH": pythonpath(REPO / "src", REPO), "PYTHONNOUSERSITE": "1"}
     import yaml
     from tests.unit.prism._pinned_machine import APPLE_M4_PRO
     (tmp_path / f"{APPLE_M4_PRO['id']}.yml").write_text(yaml.safe_dump(APPLE_M4_PRO))

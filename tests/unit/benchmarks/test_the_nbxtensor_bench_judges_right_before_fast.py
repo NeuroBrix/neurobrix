@@ -172,7 +172,7 @@ class _NoDevice:
         pass
 
 
-def test_an_instance_computes_at_the_plan_s_dtype_never_the_stored_one(monkeypatch):
+def test_an_instance_computes_at_the_plan_s_dtype_never_the_stored_one(monkeypatch, real_home):   # the installed model
     """Each component's instances are taken at the compute dtype the engine's plan gives it on the profile
     (`instances.plan_dtypes`, `derived_census.plan_record`: the census's own source), never the container's stored
     dtype: TinyLlama stores bfloat16, a V100 plan computes it in float16 (no bf16 there). What this test would do if
@@ -291,7 +291,7 @@ def test_an_input_the_graph_forms_as_a_view_reaches_the_op_as_that_view():
     assert np.allclose(got, want)
 
 
-def test_an_op_the_plan_cuts_at_op_level_is_named_never_instanced_whole(monkeypatch):
+def test_an_op_the_plan_cuts_at_op_level_is_named_never_instanced_whole(monkeypatch, real_home):   # the installed model
     # the Dell's V100 run, 2026-11-03 01:23: whole-clip video VAE keys refused KeyNotCertified - the plan runs those
     # components in temporal chunks and their ops in tiles. The instances follow the plan's cuts
     # (`derived_census.cut_bindings`) and an op the plan tiles is skipped by name. RED on 5e1301ad (every op of the

@@ -39,7 +39,7 @@ sys.path.insert(0, str(REPO / "tools"))
 from neurobrix.core.paths import cache_dir as _cache_dir  # noqa: E402
 from one_name import cli_name  # noqa: E402  (the one name a command line passes; tools/one_name.py)
 
-CACHE = _cache_dir()
+CACHE = _cache_dir(create=False)   # read, never created: a reader of the catalogue makes no directory
 MODE_FLAGS = {"triton": "--triton", "triton-sequential": "--triton-sequential"}
 
 
