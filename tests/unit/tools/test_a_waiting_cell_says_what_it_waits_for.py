@@ -43,6 +43,7 @@ def _host_below_the_plan(monkeypatch, sleep):
 
 def test_a_cell_says_at_once_it_runs_at_the_plan_without_admission(tmp_path, monkeypatch, capsys):
     needs_dev_extra("psutil")
+
     def sleep(s):
         raise AssertionError("the cell slept with no PAUSE: it waited for host memory")
     ran = _host_below_the_plan(monkeypatch, sleep)
