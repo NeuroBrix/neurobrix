@@ -19,7 +19,9 @@ What these tests would do if the code were wrong:
   * the flow not marking its prefill run, or leaving the mark on: red at the wiring;
   * the kept prefill key left out of the reserve Prism prices beside the decode step's: red;
   * a one-shot run's prefill captured, or priced (its reserve not the decode step's alone): red; a served request's
-    prefill never captured or never priced: red.
+    prefill never captured or never priced: red;
+  * the end of a served request releasing the captured keys, or a replay over a weight that moved: red at the ladder
+    across requests.
 """
 from __future__ import annotations
 
@@ -392,6 +394,68 @@ def test_the_executor_hands_the_sequence_its_served_flag_with_the_prefill_mark()
     from neurobrix.core.runtime.graph_executor import GraphExecutor
     source = inspect.getsource(GraphExecutor._execute_compiled_graph)
     assert "prefill_step=self.prefill_step, served=self._persistent)" in source
+
+
+def _served_executor(weights):
+    """The toy's compiled graph executor as a serving daemon holds it (`_persistent`: its executor held warm between
+    requests), its multiply intercepted by uid as the KV cache's attention is."""
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    dag = _dag()
+    dag.update(format="tensor_dag", version="0.1")
+    dag["tensors"]["input::x"].update(is_input=True, input_name="x")
+    ex = GraphExecutor(family="llm", vendor="nvidia", arch="volta", device="cpu", dtype="float32", mode="compiled")
+    ex.load_graph_from_dict(dag)
+    ex._weights = {"w1": weights[0], "w2": weights[1]}
+    ex._persistent = True
+    ex.register_op_uid_interceptors({"aten::mul::1": _Growing()})
+    return ex
+
+
+def _served_request(ex, x, measure=False):
+    """One served request on `ex` through the session's own steps: its prefill run marked by the session
+    (`GraphLMSession._run_prefill_chunk`), then the session's end (`GraphLMSession.cleanup`, keeping the cache a
+    serving session holds). `measure`: a range census observes the component, as on a daemon's first request."""
+    outs = []
+    run = ex.run
+    ex.run = lambda inputs: outs.append(run(inputs)) or outs[-1]
+    session = object.__new__(GraphLMSession)
+    session.executor, session.recurrent_state = ex, None
+    session.kv_wrapper = SimpleNamespace(begin_chunk=lambda start, real, whole_pages: None, end_request=lambda: None)
+    if measure:
+        assert calibration.enroll(None, "toy", ex._dag)
+    try:
+        session._run_prefill_chunk({"x": x}, 0, x.shape[0])
+    finally:
+        if measure:
+            calibration.take_enrolled(None)
+        del ex.run
+    session.cleanup(keep_cache=True)
+    return outs[0]["t::y"]
+
+
+@pytest.mark.parametrize("first_measures", [False, True], ids=["plain", "first_request_calibrates"])
+def test_a_served_prefill_key_is_captured_and_replayed_across_requests(weights, first_measures, monkeypatch):
+    """Three served requests of one prompt length: warm-up on the first, capture on the second, replay on the third,
+    each with the bytes of the same executor's unmarked run. A daemon whose first request runs under a precision
+    calibration declines that request only. A weight that moves between requests drops the captured run."""
+    backend = _RecordingBackend()
+    monkeypatch.setattr(decode_steps, "SequenceGraph",
+                        lambda seq, phase: cg.SequenceGraph(seq, phase, backend_of=lambda _d: (backend, "")))
+    ex, ref = _served_executor(weights), _served_executor(weights)
+    prompts = _prompts([3] * (5 if first_measures else 4))
+    ladder = []
+    for i, x in enumerate(prompts):
+        measure = first_measures and i == 0
+        expected_bytes = ref.run({"x": x})["t::y"]          # an unmarked run: the normal path
+        ref.cleanup()
+        assert torch.equal(_served_request(ex, x, measure), expected_bytes), i
+        graph = ex._compiled_seq._prefill_sequence_graph
+        ladder.append((graph.captures, graph.replays))
+        if len(ladder) == len(prompts) - 1:              # the weights move before the last request
+            ex._weights = {"w1": weights[0].clone(), "w2": weights[1]}
+    expected = [(0, 0), (1, 0), (1, 1), (1, 1)]
+    assert ladder == ([(0, 0)] + expected if first_measures else expected)
+    assert ref._compiled_seq.sequence_graphs() == ()
 
 
 @pytest.mark.usefixtures("branch_side")

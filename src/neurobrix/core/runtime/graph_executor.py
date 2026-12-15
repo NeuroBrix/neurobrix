@@ -3762,13 +3762,17 @@ class GraphExecutor:
         requests can rebind fresh weights into the same compiled slot
         mapping without recompiling the op graph.
         """
-        # Both modes: the per-request state goes (the arena slots, the triton_sequential capture refs - the
-        # unload_weights Step 1c retention hazard - and the execution context). The sequences themselves stay:
-        # R2 rebinds fresh weights into the same slots (`_persistent_tensor_ids` remain valid).
+        # Both modes: the per-request state goes (the arena's request slots, the triton_sequential capture refs - the
+        # unload_weights Step 1c retention hazard - and the execution context). The sequences themselves stay. A
+        # persistent executor keeps its weights, so its arena keeps them bound and the compiled sequence keeps the
+        # sequence graphs captured over them: a served prefill or decode key seen in one request is captured and
+        # replayed in the next (a weight that moved since drops its captured run at the replay's own check). Any
+        # other executor drops every slot: R2 rebinds fresh weights into the same slots.
         if self._compiled_seq is not None:
             assert hasattr(self._compiled_seq, '_arena')
-            self._compiled_seq.drop_slots(weights=True)
-        self._weight_map_held = None        # the weights the arena held (`graph_weight_map`) go with it
+            self._compiled_seq.drop_slots(weights=not self._persistent)
+        if not self._persistent:
+            self._weight_map_held = None    # the weights the arena held (`graph_weight_map`) go with it
         if getattr(self, "_triton_seq", None) is not None:
             self._triton_side().release_triton_store(self)
         if hasattr(self, '_tritonseq_captured'):
