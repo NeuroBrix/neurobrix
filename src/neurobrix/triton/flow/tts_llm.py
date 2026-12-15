@@ -131,14 +131,26 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         if ve_stage is not None:
             comp_name = ve_stage["component"]
             if comp_name in self.ctx.executors:
+                from neurobrix.core.flow.audio_utils import reference_audio_path
+                from neurobrix.core.flow.speech_cfm import extract_graph_audio_input
                 ref_audio = self.ctx.variable_resolver.resolved.get("global.ref_audio")
-                if ref_audio is not None and _is_tensor(ref_audio):
+                ref_path = reference_audio_path(self.ctx.variable_resolver.resolved)
+                if (ref_audio is not None and _is_tensor(ref_audio)) or ref_path is not None:
                     _log.debug(f"   [{comp_name}] Running voice encoder...")
                     start = time.perf_counter()
                     self._ensure_weights_loaded(comp_name)
-                    self.ctx.variable_resolver.resolved["mels"] = ref_audio
-                    self._execute_component(comp_name, "forward", None)
-                    speaker_emb = _get_component_output(self.ctx, comp_name)
+                    ve_exec = self.ctx.executors[comp_name]
+                    if ref_audio is not None and _is_tensor(ref_audio):
+                        in_names = graph_input_names(ve_exec)
+                        in_key = in_names[0] if in_names else "mels"
+                        ve_in = ref_audio
+                    else:
+                        in_key, arr_np, dtype_str = extract_graph_audio_input(ref_path, ve_exec)
+                        dt = DType[dtype_str] if dtype_str in DType.__members__ else DType.float32
+                        ve_in = Tensor.from_numpy(arr_np, device=device_idx).to(dt)
+                        self.ctx.variable_resolver.resolved["_reference_audio_consumed_by_ve"] = True
+                    out = ve_exec.run({in_key: ve_in})
+                    speaker_emb = next(iter(out.values())) if isinstance(out, dict) else out
                     elapsed = (time.perf_counter() - start) * 1000
                     _log.debug(f"   [{comp_name}] Done in {elapsed:.0f}ms")
                     if not self.ctx.persistent_mode:

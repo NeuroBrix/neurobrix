@@ -302,20 +302,20 @@ class SpeechCFMLeg(FlowLeg):
                    f"{list(mel.shape)}")
         return mel
 
-
     def _encode_reference_audio(self, comps, voc, ref_path: str, dtype):
         """Run the container's declared speaker_encoder (and optional speech_tokenizer) on `--reference-audio`."""
         from neurobrix.core.flow.speech_cfm import extract_reference_mel_np, reference_audio_encoder_slots
         ref_slots = reference_audio_encoder_slots(comps, self.ctx.executors)
         pcm_np, pmel_np = extract_reference_mel_np(ref_path, voc)
         sp_enc = ref_slots["speaker_encoder"]
+        from neurobrix.core.flow.speech_cfm import extract_graph_audio_input
         self.engine._ensure_weights_loaded(sp_enc)
-        in_names = graph_input_names(self.ctx.executors.get(sp_enc))
-        in_key = in_names[0] if in_names else "input"
-        use_pcm = any(k in in_key.lower() for k in ("wav", "audio", "pcm"))
-        sp_arr = np.ascontiguousarray(pcm_np[None] if use_pcm else pmel_np[None])
-        sp_in = Tensor.from_numpy(sp_arr, device=self._dev).to(dtype)
-        xv = self._run(sp_enc, **{in_key: sp_in})
+        sp_exec = self.ctx.executors[sp_enc]
+        in_key, sp_arr, dt_str = extract_graph_audio_input(ref_path, sp_exec, voc)
+        dt = DType[dt_str] if dt_str in DType.__members__ else dtype
+        sp_in = Tensor.from_numpy(sp_arr, device=self._dev).to(dt)
+        xv = sp_exec.run({in_key: sp_in})
+        xv = next(iter(xv.values())) if isinstance(xv, dict) else xv
         xvec = (xv[0] if isinstance(xv, (tuple, list)) else xv).to(dtype)
         if "speech_tokenizer" in ref_slots:
             st_comp = ref_slots["speech_tokenizer"]
@@ -344,7 +344,11 @@ class SpeechCFMLeg(FlowLeg):
         slots = {k: _require(comps, k, "speech components") for k in ("flow_encoder", "flow_decoder", "vocoder")}
         from neurobrix.core.flow.audio_utils import reference_audio_path
         ref_path = reference_audio_path(self.resolved)
-        if ref_path is not None:
+        has_speech_sp_enc = any(
+            comps.get(k) and comps.get(k) in self.ctx.executors
+            for k in ("speaker_encoder", "voice_encoder", "ve")
+        )
+        if ref_path is not None and (has_speech_sp_enc or not self.resolved.get("_reference_audio_consumed_by_ve")):
             xvec, ptoks_np, pmel_np, req_spk = self._encode_reference_audio(comps, voc, ref_path, dtype)
         else:
             consts = self._load_speaker_constants_np()

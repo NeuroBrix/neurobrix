@@ -268,3 +268,51 @@ def test_pytekken_encode_initializes_cache_and_linalg_norm_alias():
     ids = tok.encode("hi")
     assert ids == [2 + ord("h"), 2 + ord("i")]
     assert canonical_aten("linalg_norm") == "linalg_vector_norm"
+
+
+def test_apply_tts_template_refuses_explicit_voice_without_container_declaration():
+    from neurobrix.core.flow.audio_utils import apply_tts_template
+    # Container with no {voice} slot and no voices list (e.g. legacy Orpheus build)
+    assert apply_tts_template("Hello", "<|audio|>{text}<|eot_id|>", voice=None, defaults={}) == "<|audio|>Hello<|eot_id|>"
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        apply_tts_template("Hello", "<|audio|>{text}<|eot_id|>", voice="nosuchvoice", defaults={})
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        apply_tts_template("Hello", "<|audio|>{text}<|eot_id|>", voice="tara", defaults={})
+
+
+def test_extract_graph_audio_input_matches_ve_declared_shape_and_ref_slots_strict(tmp_path):
+    import wave
+    import numpy as np
+    from neurobrix.core.flow.speech_cfm import extract_graph_audio_input, reference_audio_encoder_slots
+
+    # reference_audio_encoder_slots must NOT silently guess undeclared "ve" from executors
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        reference_audio_encoder_slots(
+            {"flow_encoder": "s3gen_flow_encoder", "flow_decoder": "s3gen_flow_decoder", "vocoder": "s3gen_vocoder"},
+            {"ve", "s3gen_flow_encoder", "s3gen_flow_decoder", "s3gen_vocoder"},
+        )
+
+    wav_path = tmp_path / "ref.wav"
+    samples = (np.sin(np.linspace(0, 200 * np.pi, 16000)) * 12000).astype(np.int16)
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(16000)
+        wf.writeframes(samples.tobytes())
+
+    class _FakeVE:
+        _dag = {
+            "tensors": {
+                "input::mels": {
+                    "input_name": "mels",
+                    "shape": [1, 200, 40],
+                    "dtype": "float32",
+                    "symbolic_shape": {"dims": [{"type": "symbol", "id": "s0"}, 200, 40]},
+                }
+            }
+        }
+
+    in_name, arr, dt = extract_graph_audio_input(str(wav_path), _FakeVE())
+    assert in_name == "mels"
+    assert arr.shape == (1, 200, 40)
+    assert dt == "float32"

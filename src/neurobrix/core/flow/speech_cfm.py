@@ -43,7 +43,7 @@ FALLBACK on missing contract keys; no model names anywhere.
 import functools
 import math
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -161,11 +161,7 @@ def reference_audio_encoder_slots(comps: Dict[str, Any], available_components) -
         if cand and cand in avail:
             sp_enc = str(cand)
             break
-    if sp_enc is None:
-        for cand in ("ve", "speaker_encoder", "voice_encoder"):
-            if cand in avail:
-                sp_enc = cand
-                break
+
     if sp_enc is None:
         raise RuntimeError(
             "ZERO FALLBACK: --reference-audio on speech_cfm requires a declared speaker_encoder / ve "
@@ -195,3 +191,67 @@ def extract_reference_mel_np(wav_path: str, voc: Dict[str, Any]) -> Tuple[np.nda
     mel_spec = np.maximum(fb @ power, 1e-10)
     log_mel = np.log(mel_spec).T.astype(np.float32)  # [T_mel, mel_bins]
     return pcm, np.ascontiguousarray(log_mel)
+
+
+def extract_graph_audio_input(
+    wav_path: str,
+    executor,
+    voc: Optional[Dict[str, Any]] = None,
+    default_sr: int = 16000,
+) -> Tuple[str, np.ndarray, str]:
+    """Prepare the exact audio/mel input declared by a speaker/voice encoder component graph.
+
+    Reads the first input tensor spec from `executor._dag` (`input_name`, `shape`,
+    `symbolic_shape`, `dtype`) with zero model hardcoding:
+    - PCM inputs (`wav`/`audio`/`pcm` in name): resampled `[1, N]` float32 waveform.
+    - Mel inputs (3-D `[B, T, n_mels]` or `[B, n_mels, T]`): computes log-mel via
+      `core.module.audio.mel_dsp` matching the graph's declared `n_mels`, layout,
+      and fixed frame length (if the time axis is not symbolic).
+    """
+    from neurobrix.core.module.audio import mel_dsp
+    dag = getattr(executor, "_dag", None) or {}
+    in_spec = next((t for t in dag.get("tensors", {}).values() if t.get("input_name")), None)
+    in_name = str(in_spec["input_name"]) if in_spec else "mels"
+    shape = list(in_spec.get("shape") or []) if in_spec else []
+    sym_dims = ((in_spec.get("symbolic_shape") or {}).get("dims") or []) if in_spec else []
+    dtype_str = str(in_spec.get("dtype") or "float32") if in_spec else "float32"
+
+    v = voc or {}
+    sr = int(v.get("ref_sample_rate") or default_sr)
+    pcm = mel_dsp._load_audio(wav_path, sr).astype(np.float32)
+    if any(k in in_name.lower() for k in ("wav", "audio", "pcm")):
+        return in_name, np.ascontiguousarray(pcm[None]), dtype_str
+
+    channels_last = True
+    n_mels = int(v.get("mel_bins") or 80)
+    fixed_frames: Optional[int] = None
+    if len(shape) == 3:
+        d1, d2 = shape[1], shape[2]
+        s1_fixed = len(sym_dims) == 3 and isinstance(sym_dims[1], int)
+        s2_fixed = len(sym_dims) == 3 and isinstance(sym_dims[2], int)
+        if isinstance(d2, int) and d2 in (40, 64, 80, 128) and not (isinstance(d1, int) and d1 in (40, 64, 80, 128)):
+            channels_last = True
+            n_mels = int(d2)
+            if isinstance(d1, int) and (s1_fixed or not sym_dims):
+                fixed_frames = int(d1)
+        elif isinstance(d1, int) and d1 in (40, 64, 80, 128):
+            channels_last = False
+            n_mels = int(d1)
+            if isinstance(d2, int) and (s2_fixed or not sym_dims):
+                fixed_frames = int(d2)
+
+    n_fft = int(v.get("ref_n_fft") or (400 if sr <= 16000 else 1024))
+    hop = int(v.get("ref_hop_length") or (160 if sr <= 16000 else 256))
+    win = int(v.get("ref_win_length") or n_fft)
+    power = mel_dsp._stft_power(pcm, n_fft, win, hop)
+    fb = mel_dsp._mel_filters(sr, n_fft, n_mels, htk=False, norm="slaney")
+    mel_spec = np.maximum(fb @ power, 1e-10)
+    log_mel = np.log(mel_spec).T.astype(np.float32)  # [T, n_mels]
+    if fixed_frames is not None and fixed_frames > 0:
+        if log_mel.shape[0] >= fixed_frames:
+            log_mel = log_mel[:fixed_frames]
+        else:
+            pad = np.zeros((fixed_frames - log_mel.shape[0], n_mels), dtype=np.float32)
+            log_mel = np.concatenate([log_mel, pad], axis=0)
+    arr = log_mel[None, :, :] if channels_last else log_mel.T[None, :, :]
+    return in_name, np.ascontiguousarray(arr), dtype_str

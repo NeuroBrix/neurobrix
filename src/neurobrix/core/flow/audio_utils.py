@@ -94,8 +94,16 @@ def apply_tts_template(prompt: str, tts_template: Optional[str], *,
                        voice: Optional[str] = None,
                        defaults: Optional[Dict[str, Any]] = None) -> str:
     """Format the container's `tts_prompt_template` with `{text}` and optional `{voice}`,
-    validating `voice` against `defaults.voices` when declared."""
+    validating `voice` against `defaults.voices` when declared and refusing an explicit
+    `--voice`/`--speaker` when the container declares neither `voices` nor `{voice}`."""
     needs_voice = bool(tts_template and "{voice}" in tts_template)
+    d = defaults or {}
+    if voice is not None and str(voice).strip() and not needs_voice and not d.get("voices"):
+        raise RuntimeError(
+            f"ZERO FALLBACK: --voice/--speaker {str(voice).strip()!r} was requested, but this container "
+            "declares no 'voices' list in runtime/defaults.json and no '{voice}' slot in tts_prompt_template. "
+            "Omit --voice or rebuild the container with voice declarations."
+        )
     resolved_voice = validate_declared_voice(voice, defaults, required=needs_voice)
     if not tts_template:
         return prompt
