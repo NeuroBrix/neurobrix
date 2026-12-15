@@ -21,6 +21,7 @@ import types
 import pytest
 
 from neurobrix.cli.commands import doctor
+from neurobrix.triton import cli_support
 
 
 class _FakeCuda:
@@ -158,7 +159,7 @@ def _mac(monkeypatch, mps_available=True):
         __version__="2.15.0", version=types.SimpleNamespace(cuda=None, hip=None),
         cuda=_FakeCuda(False), backends=types.SimpleNamespace(mps=types.SimpleNamespace(is_available=lambda: mps_available)))
     monkeypatch.setitem(__import__("sys").modules, "torch", fake)
-    monkeypatch.setattr(doctor, "_apple_silicon", lambda: True)
+    monkeypatch.setattr(cli_support, "is_apple_silicon", lambda: True)
     monkeypatch.setattr(doctor, "_nvidia_smi_gpus", lambda: [])
     monkeypatch.setattr(doctor, "_driver_version", lambda: None)
     monkeypatch.setitem(__import__("sys").modules, "triton", None)
@@ -188,7 +189,7 @@ def test_on_a_mac_without_torch_the_pytorch_engine_is_added_with_pytorchs_own_wh
     # the Mac's new-user run (2026-11-07): doctor sent a Mac to "pick the CUDA build your driver supports"
     monkeypatch.setitem(__import__("sys").modules, "torch", None)
     monkeypatch.setattr(doctor, "_torch_present", lambda: False)
-    monkeypatch.setattr(doctor, "_apple_silicon", lambda: True)
+    monkeypatch.setattr(cli_support, "is_apple_silicon", lambda: True)
     monkeypatch.setattr(doctor, "_triton_engine", lambda: (True, "ready on metal"))
     monkeypatch.setattr(doctor, "_nvidia_smi_gpus", lambda: [])
     doctor.check_compute_environment()
@@ -243,7 +244,7 @@ def test_neurobrix_doctor_names_macos_14_s_uncontrolled_accelerate(monkeypatch, 
     that kind, or printed on an Accelerate whose threads are controlled."""
     from nbxtensor.backend.cpu import blas
     _fake_torch(monkeypatch, available=False, cuda=None)
-    monkeypatch.setattr(doctor, "_apple_silicon", lambda: True)
+    monkeypatch.setattr(cli_support, "is_apple_silicon", lambda: True)
     monkeypatch.setattr(doctor, "_triton_engine", lambda: (True, "ready (Metal)"))
     for kind, said in ((blas.ACCELERATE_UNCONTROLLED, True), ("accelerate", False)):
         monkeypatch.setattr(blas, "blas", lambda kind=kind: (kind, None))

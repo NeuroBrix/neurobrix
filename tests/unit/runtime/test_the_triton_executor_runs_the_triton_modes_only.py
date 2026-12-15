@@ -22,6 +22,7 @@ from types import SimpleNamespace
 import pytest
 
 from neurobrix import branch_door
+from tests.unit.child_env import child_env
 
 SRC = Path(__file__).resolve().parents[3] / "src"
 
@@ -64,8 +65,8 @@ print(json.dumps({"scheduler": type(ex.modules["scheduler"]).__module__,
 
 def test_the_triton_executor_builds_its_scheduler_with_no_torch():
     out = subprocess.run([sys.executable, "-c", PROBE], capture_output=True, text=True, timeout=300,
-                         env={"PYTHONPATH": os.pathsep.join(filter(None, [str(SRC), os.environ.get("PYTHONPATH")])),
-                              "PATH": "/usr/bin:/bin", "CUDA_VISIBLE_DEVICES": ""})
+                         env=child_env({"PYTHONPATH": os.pathsep.join(filter(None, [str(SRC), os.environ.get("PYTHONPATH")])),
+                              "PATH": "/usr/bin:/bin", "CUDA_VISIBLE_DEVICES": ""}))
     assert out.returncode == 0, f"the probe process failed:\n{out.stderr[-1500:]}"
     seen = json.loads(out.stdout.strip().splitlines()[-1])
     assert seen["scheduler"].startswith("neurobrix.triton."), seen

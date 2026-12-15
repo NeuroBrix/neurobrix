@@ -46,6 +46,15 @@ def _index(answers, calls):
     return fetch
 
 
+def _library_version():
+    """The version of the nbxtensor this process imports, None when it has none."""
+    try:
+        import nbxtensor
+    except ImportError:
+        return None
+    return getattr(nbxtensor, "__version__", None)
+
+
 def _have(monkeypatch, nbxtensor_installed=None):
     """The installed nbxtensor and this neurobrix's pin, read from the environment the test runs in."""
     import re
@@ -53,7 +62,10 @@ def _have(monkeypatch, nbxtensor_installed=None):
     from packaging.requirements import Requirement
     pyproject = (Path(__file__).resolve().parents[3] / "pyproject.toml").read_text()
     pin = Requirement(re.search(r'"(nbxtensor[^"]*)"', pyproject).group(1))     # the engine's pin, as it ships
-    installed = nbxtensor_installed or uc.installed_version("nbxtensor") or str(pin.specifier).lstrip("=")
+    # a library reached through the path (a .pth, PYTHONPATH) has no installed distribution to read: its own
+    # version stands for it; a commit pin has no specifier to fall back on, and "" made every notice impossible
+    installed = (nbxtensor_installed or uc.installed_version("nbxtensor") or _library_version()
+                 or str(pin.specifier).lstrip("="))
     monkeypatch.setattr(uc, "nbxtensor_requirement", lambda: pin)
     monkeypatch.setattr(uc, "installed_version", lambda name: installed if name == "nbxtensor" else __version__)
     return pin, installed

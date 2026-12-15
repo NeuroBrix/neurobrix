@@ -84,30 +84,6 @@ def _advise_path_nocache(path: str) -> None:
         os.close(fd)
 
 
-def choose_chunk_bytes(free_bytes: int, row_bytes: int, budget_fraction: float = 0.25) -> int:
-    """Choose a row-aligned chunk byte budget from `free_bytes` and `row_bytes`."""
-    if free_bytes <= 0:
-        raise ValueError(f"ZERO FALLBACK: free_bytes must be > 0, got {free_bytes}")
-    if row_bytes <= 0:
-        raise ValueError(f"ZERO FALLBACK: row_bytes must be > 0, got {row_bytes}")
-    if not (0.0 < budget_fraction <= 1.0):
-        raise ValueError(f"ZERO FALLBACK: budget_fraction must be in (0, 1], got {budget_fraction}")
-    budget = int(free_bytes * budget_fraction)
-    rows = max(1, budget // int(row_bytes))
-    return rows * int(row_bytes)
-
-
-def needs_disk_tensor_stream(tensor_bytes: int, free_bytes: int, safety_fraction: float = 0.5) -> bool:
-    """Return True when `tensor_bytes` exceeds `free_bytes * safety_fraction`."""
-    if tensor_bytes < 0:
-        raise ValueError(f"ZERO FALLBACK: tensor_bytes must be >= 0, got {tensor_bytes}")
-    if free_bytes < 0:
-        raise ValueError(f"ZERO FALLBACK: free_bytes must be >= 0, got {free_bytes}")
-    if not (0.0 < safety_fraction <= 1.0):
-        raise ValueError(f"ZERO FALLBACK: safety_fraction must be in (0, 1], got {safety_fraction}")
-    return float(tensor_bytes) > float(free_bytes) * float(safety_fraction)
-
-
 def stream_embedding(
     indices: torch.Tensor,
     source: DiskTensorSource,

@@ -471,9 +471,9 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
         for t in ins:
             if t not in out:
                 raise ValueError(f"runtime_widths: op {uid} reads {t!r} before any op produced it")
-        result = None
         seen = {**out, **operand_reads[uid]} if operand_reads and uid in operand_reads else out
-        for tid in outs:
+        each = rule.fused_output_dtypes(uid, op, ins, seen)      # else the op's one rule, read at its first output
+        for i, tid in enumerate(outs):
             name = built_dtype(tid)
             if name not in _FLOAT and name not in _COMPLEX:
                 out[tid] = name
@@ -481,9 +481,9 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
             if name in _COMPLEX:
                 out[tid] = rule.complex_dtype(name)
                 continue
-            if result is None:
-                result = rule.op_dtype(uid, op, ins, seen)
-            out[tid] = result
+            if each is None:
+                each = [rule.op_dtype(uid, op, ins, seen)] * len(outs)
+            out[tid] = each[i]
         if casts is not None:
             made = rule.operand_casts(uid, op, ins, seen)
             if made:
@@ -559,6 +559,34 @@ class _Rules:
                 r.append((t, d, len(self.built_shape(t)) == 0))
         return r
 
+    def experts_dtype(self, op, w) -> Optional[str]:
+        """A fused MoE op's output dtype, its experts' (its first gate weight's runtime dtype); None for any other op.
+        Every executor casts the hidden states to the experts' dtype and writes the output at it (the compiled closure
+        and the sequential `_moe_fused` read `w_dtype` off that weight; the library's `fused_moe` casts in
+        `_shape_and_route`), whatever the routing scores' width."""
+        from neurobrix.core.runtime.expert_residency import FUSED_OP
+        if op.get("op_type") != FUSED_OP:
+            return None
+        tid = ((op.get("attributes") or {}).get("expert_gate_weight_ids") or [None])[0]
+        if tid not in w:
+            raise ValueError(f"runtime_widths: the fused MoE op's first gate weight {tid!r} is not in the graph's "
+                             f"tensor table; its output's dtype is that weight's")
+        return w[tid]
+
+    def experts_cast(self, op, w) -> Optional[List[Tuple[str, str]]]:
+        """A fused MoE op's operand copy: its hidden state cast to the experts' dtype when it reaches the op at another
+        dtype, held while the op runs (the library's `_shape_and_route` keeps it as the call's hidden; the compiled
+        closure and the sequential `_moe_fused` cast it with `.to(w_dtype)` before the expert loop); [] when it is at
+        the experts' dtype; None for any other op."""
+        experts = self.experts_dtype(op, w)
+        if experts is None:
+            return None
+        tid = (op.get("attributes") or {}).get("hidden_states_tid")
+        if tid not in w:
+            raise ValueError(f"runtime_widths: the fused MoE op's hidden state {tid!r} is not in the graph's tensor "
+                             f"table; the copy its executor casts it to is not priced without it")
+        return [] if w[tid] == experts else [(tid, experts)]
+
     def widest(self, fl) -> Optional[str]:
         """The widest float operand, 0-dim operands excluded while a dimensioned one exists
         (wrappers.py:524-530 `_is_scalar`: a 0-d tensor is the scalar of a binary op and the
@@ -599,6 +627,18 @@ class _Rules:
             if not z and all(int(e) != 0 for e in self.shape_of(t)):
                 return d
         return self.first_dimensioned(fl)
+
+    #: The fusion store's ops (`triton/fusion_store`) whose outputs each keep ONE operand's dtype, by operand index:
+    #: `nbxtensor.fused_residual_rms_norm` stores the norm at x's dtype (the store passes no out_dtype) and the sum
+    #: at the residual's; `fused_swiglu` / `fused_geglu` store at the gate's (`empty_like(gate)`).
+    _FUSED_OUTPUT_OPERANDS = {"residual_rms_norm_fused": (0, 1), "swiglu_fused": (0,), "geglu_fused": (0,)}
+
+    def fused_output_dtypes(self, uid, op, ins, w) -> Optional[List[str]]:
+        """Each output's dtype of a fused op whose outputs keep their operands' dtypes, else None."""
+        pick = self._FUSED_OUTPUT_OPERANDS.get(op.get("op_type", "").split("::")[-1])
+        if pick is None or (self.half and uid in self.contract.fp32_op_uids):
+            return None
+        return [w[ins[i]] for i in pick]
 
     def weight_dtype(self, tid: str, built: str) -> str:
         """A param/buffer/constant: the dtype the ENGINE'S OWN loader holds it in - each engine
@@ -720,6 +760,9 @@ class _TritonRules(_Rules):
         return _tdt.amp_fp32_output_dtype(self.c, self.graph_dtype, self.contract.safe, narrowed, built)
 
     def op_dtype(self, uid, op, ins, w) -> str:
+        moe = self.experts_dtype(op, w)
+        if moe is not None:
+            return moe
         c = self.c
         op_type = op.get("op_type", "")
         name = canonical_aten(op_type.split("::")[-1].split(".")[0])
@@ -771,6 +814,9 @@ class _TritonRules(_Rules):
         functions it calls (`launch_keys.conv_dtypes`, `mm_dtypes`, `addmm_dtypes`, `bmm_dtypes`). Measured: mochi's
         VAE chunk on the Triton engine, its fp32 conv input cast to fp16 by the lower-precision wrap, 1.2 GB over its
         price (2026-10-17). A non-contiguous operand's `.contiguous()` copy is not priced: the graph holds no strides."""
+        moe = self.experts_cast(op, w)
+        if moe is not None:
+            return moe
         c = self.c
         name = op.get("op_type", "").split("::")[-1].split(".")[0]
         fl = [(t, d) for t, d, zero in self.floats(ins, w) if not zero]
@@ -987,6 +1033,9 @@ class _AtenRules(_Rules):
         `custom::rms_norm` kernel (`rms_norm_fp32`) holds x in fp32, its normed fp32 and that at the weight's
         dtype while it writes its output. Measured: mochi's VAE chunk, an fp32 conv input cast to fp16 (1.4 GB)
         and an fp16 matmul operand upcast (1.2 GB, the op its run died at) - unpriced, 2026-10-17."""
+        moe = self.experts_cast(op, w)
+        if moe is not None:
+            return moe
         c = self.c
         name = op.get("op_type", "").split("::")[-1].split(".")[0]
         fl = [(t, d) for t, d, zero in self.floats(ins, w) if not zero]
@@ -1027,6 +1076,9 @@ class _AtenRules(_Rules):
         return []
 
     def op_dtype(self, uid, op, ins, w) -> str:
+        moe = self.experts_dtype(op, w)
+        if moe is not None:
+            return moe
         c = self.c
         op_type = op.get("op_type", "")
         name = op_type.split("::")[-1].split(".")[0]      # config.strip_aten_prefix (:136-150)

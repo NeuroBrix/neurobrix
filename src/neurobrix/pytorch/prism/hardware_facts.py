@@ -15,8 +15,10 @@ is stamped `torch_facts_read: <engine version>`, and each fact is logged once (`
 generated profile of the machine: these are the PyTorch branch's own block and marker (`FACTS_BLOCK`, `MARK`), never the
 Triton twin's `facts:` and `facts_read`, so neither branch takes the other's read for its own. The torch read runs in a child process
 that loads this file alone (no engine, no library: `_CHILD`), so the CUDA context it opens stays out of the process that
-plans. A torch that sees no accelerator stamps `torch_facts_read: {engine, torch, read: false, reason}` once per
-engine and torch version. An older profile is completed once through autodetect's `_complete_measured_fields` (`complete`).
+plans. A torch that sees no accelerator while the profile lists devices writes nothing: the profile is refused,
+its RuntimeError naming the torch build's CUDA, the machine's driver, the torch build and wheel index the setup plan
+names for this machine), never written without its devices' facts. An older profile is completed once through
+autodetect's `_complete_measured_fields` (`complete`).
 
 RESOLVED ONCE. A vendor-file key resolves as
   stated in the device's file  >  read with torch (this block)  >  measured once  >  how torch launches  >  policy
@@ -126,7 +128,8 @@ BACKEND_OF_PLATFORM = {"cuda": "cuda", "rocm": "hip", "xpu": "xpu", "mps": "meta
 
 class FactsNotRead(RuntimeError):
     """Torch answered no facts (no accelerator in its sight, or an answer outside the contract): nothing is read,
-    nothing is guessed. `lasting` is True when the same torch would answer the same (no accelerator)."""
+    nothing is guessed. `lasting` is True when the same torch would answer the same (no accelerator); `cuda` is then
+    the CUDA version that torch was built for (None for a build without CUDA)."""
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -211,7 +214,7 @@ def read_here(count: int) -> List[Dict[str, Any]]:
     platform = _platform(torch)
     if platform is None:
         exc = FactsNotRead(f"facts not read: torch {torch.__version__} sees no accelerator")
-        exc.lasting = True
+        exc.lasting, exc.cuda = True, getattr(torch.version, "cuda", None)
         raise exc
     return [_read_one(torch, platform, index) for index in range(int(count))]
 
@@ -224,7 +227,8 @@ _CHILD = ("import importlib.util, json, sys\n"
           "try:\n"
           "    print(json.dumps({'devices': h.read_here(int(sys.argv[2]))}))\n"
           "except h.FactsNotRead as exc:\n"
-          "    print(json.dumps({'not_read': str(exc), 'lasting': bool(getattr(exc, 'lasting', False))}))\n")
+          "    print(json.dumps({'not_read': str(exc), 'lasting': bool(getattr(exc, 'lasting', False)),\n"
+          "                      'cuda': getattr(exc, 'cuda', None)}))\n")
 
 
 def _read_in_child(count: int) -> List[Dict[str, Any]]:
@@ -242,7 +246,7 @@ def _read_in_child(count: int) -> List[Dict[str, Any]]:
     answer = json.loads(lines[-1])
     if "not_read" in answer:
         exc = FactsNotRead(answer["not_read"])
-        exc.lasting = bool(answer.get("lasting"))
+        exc.lasting, exc.cuda = bool(answer.get("lasting")), answer.get("cuda")
         raise exc
     return answer["devices"]
 
@@ -252,36 +256,63 @@ def _engine_version() -> str:
     return str(__version__)
 
 
-def _torch_version() -> str:
-    """The installed torch's version, from its metadata (torch is not imported): a marker stamped under one torch is
-    read again under another."""
-    try:
-        from importlib.metadata import version
-        return version("torch")
-    except Exception:  # noqa: BLE001 - not installed / no metadata: that is the value the marker records
-        return "none"
-
-
 def _log_facts(index: int, facts: Dict[str, Dict[str, Any]]) -> None:
     for key, entry in facts.items():
         _log.info(f"[hardware facts] device {index}: {key} = {entry['value']}  <- {entry['source']}")
 
 
+def _driver_facts(driver: str, cuda: Optional[str], matrix: Dict[str, Any], os_name: str) -> str:
+    """The NVIDIA driver, the CUDA this torch was built for and that CUDA's driver floor in the runtime matrix, said
+    whatever the comparison; "too old" added when the driver is under a floor the matrix lists."""
+    from neurobrix.pytorch.core.runtime.setup_resolver import cuda_driver_floor_text
+    from neurobrix.core.runtime.setup_resolver import parse_ver
+    if not cuda:
+        return f"The NVIDIA driver is {driver}; this torch build names no CUDA."
+    floor = cuda_driver_floor_text(matrix, cuda, os_name)
+    if parse_ver(floor) >= parse_ver("999.0"):
+        return f"The NVIDIA driver is {driver}; this torch build is for CUDA {cuda}, which the runtime matrix does not list."
+    told = f"The NVIDIA driver is {driver}; this torch build is for CUDA {cuda}, which needs a driver >= {floor}"
+    return told + (": the driver is too old." if parse_ver(driver) < parse_ver(floor) else ".")
+
+
+def _unseen_refusal(exc: FactsNotRead, devices: List[Dict[str, Any]]) -> RuntimeError:
+    """The refusal of a profile whose devices torch does not see: torch's words, the devices, and from the setup plan
+    of this machine (`core/runtime/setup_resolver`, the runtime matrix's data): the NVIDIA driver, whether it is older
+    than the floor of the CUDA this torch was built for, and the torch build and wheel index that run here."""
+    from neurobrix.core.runtime import setup_resolver as sr
+    models = ", ".join(sorted({str(d.get("model") or d.get("brand") or "a device") for d in devices}))
+    said = [f"ZERO FALLBACK: {exc} on this machine's {models}: no hardware profile is written without its devices' "
+            f"facts."]
+    try:
+        probe, matrix = sr.detect_hardware_fast(), sr.load_runtime_matrix()
+        plan = sr.resolve_runtime_plan(probe, matrix=matrix, requested_branch="pytorch")
+    except Exception as probe_exc:  # noqa: BLE001 - the refusal stands; what the machine's probe said is added
+        return RuntimeError(" ".join(said + [f"The machine's driver could not be read ({probe_exc})."]))
+    driver = next((d.driver_version for d in sr.accelerators(probe) if d.vendor == "nvidia" and d.driver_version), None)
+    if driver:
+        said.append(_driver_facts(driver, exc.cuda and str(exc.cuda), matrix, probe.os_name))
+    if plan.action == "install_pytorch":
+        said.append(f"The torch build for this machine is {plan.pip_spec} from {plan.index_url}: "
+                    f"`neurobrix setup --branch pytorch` installs it.")
+    elif plan.refusal_reason:
+        said.append(f"{plan.refusal_reason} {plan.remedy or ''}".strip())
+    return RuntimeError(" ".join(said))
+
+
 def stamp(profile: Dict[str, Any]) -> Dict[str, Any]:
     """Read the facts of every device of a generated `profile` with torch and write them in: a `torch_facts:` block per
     device and the profile's `torch_facts_read: <engine version>`; each fact logged once, each fact torch did not answer
-    said. When torch sees no accelerator, the profile is marked `torch_facts_read: {engine, torch, read: false, reason}`
-    (said by name; no child is started again by this engine and torch version). Returns `profile`."""
+    said. When torch sees no accelerator, raises `_unseen_refusal`'s RuntimeError and writes nothing. Returns
+    `profile`."""
     devices = [d for d in (profile.get("devices") or []) if isinstance(d, dict)]
     if not devices:
         return profile                      # a host with no device: nothing to read
     try:
         answers = _read_in_child(len(devices))
     except FactsNotRead as exc:
-        _log.warning(f"[hardware facts] {exc}")
         if getattr(exc, "lasting", False):
-            profile[MARK] = {"engine": _engine_version(), "torch": _torch_version(), "read": False,
-                             "reason": str(exc)}
+            raise _unseen_refusal(exc, devices) from exc
+        _log.warning(f"[hardware facts] {exc}")
         return profile
     for index, (device, answer) in enumerate(zip(devices, answers)):
         if "refused" in answer:
@@ -297,12 +328,9 @@ def stamp(profile: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _stamped(profile: Dict[str, Any]) -> bool:
-    """The profile needs no read: stamped by this engine version, or marked `read: false` by it under this torch."""
-    mark = profile.get(MARK)
-    if isinstance(mark, dict):
-        return (mark.get("engine") == _engine_version() and mark.get("torch") == _torch_version()
-                and mark.get("read") is False)
-    return mark == _engine_version()
+    """The profile needs no read: stamped by this engine version (a `read: false` mark an earlier engine wrote is read
+    again, and refused by name while torch still sees no accelerator)."""
+    return profile.get(MARK) == _engine_version()
 
 
 def complete(profile: Dict[str, Any]) -> bool:

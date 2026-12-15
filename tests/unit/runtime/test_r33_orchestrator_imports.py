@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from tests.unit.separation import sepc_copy_marks
+from tests.unit.child_env import child_env, pythonpath
 
 REPO = Path(__file__).resolve().parents[3]
 SRC = REPO / "src"
@@ -86,8 +87,8 @@ ORCHESTRATOR_MODULES = [
 
 
 def _run(names, extra_path=None):
-    env = {"PYTHONPATH": str(SRC) + (f":{extra_path}" if extra_path else ""), "PATH": "/usr/bin:/bin",
-           "HOME": str(Path.home())}
+    env = child_env({"PYTHONPATH": pythonpath(SRC, extra_path), "PATH": "/usr/bin:/bin",
+                     "HOME": str(Path.home())})
     return subprocess.run([sys.executable, str(TOOL), *names], capture_output=True, text=True, env=env)
 
 

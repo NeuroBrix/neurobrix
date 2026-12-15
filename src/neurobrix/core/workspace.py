@@ -245,19 +245,3 @@ def snapshots_root() -> Path:
         _root = Path(declared).expanduser()      # `~/...`: the shipped value names no machine's home
     return _root
 
-
-def snapshot_path(*names: str) -> Path:
-    """The first of `names` present under the root, or a refusal naming them all.
-
-    Several names because a directory on disk is not always spelled like the hub
-    id it came from.
-    """
-    root = snapshots_root()
-    for n in names:
-        candidate = root / n
-        if candidate.is_dir():
-            return candidate
-    raise SnapshotNotPresent(
-        f"none of {list(names)} is in {root}. Download it THERE once; this "
-        f"engine reads snapshots in place and does not fetch a second copy "
-        f"into the Hugging Face hub cache, which must stay empty.")

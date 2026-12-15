@@ -35,6 +35,14 @@ def missing() -> str:
             f"tools/atelier.py) there, or name one with {atelier.CONFIG_ENV}")
 
 
+def needs_dev_extra(package: str) -> None:
+    """Skip, naming it, when `package` (a [dev] extra of pyproject.toml) is not installed. An installed package
+    whose import breaks is not absent: the test imports it as before and fails with that error."""
+    import importlib.util
+    if importlib.util.find_spec(package) is None:
+        pytest.skip(f"needs {package}, a [dev] extra")
+
+
 @contextlib.contextmanager
 def the_workshop_configuration():
     """Run the block (a tool's import, a call into a tool); when it stops because this machine has no workshop

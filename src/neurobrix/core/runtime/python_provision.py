@@ -10,8 +10,10 @@ The steps, each a standard tool, each refused by name when it fails:
      environment already there whose Python is the target, a released build, is reused (setup run again: after a step that failed, after an engine update);
      any other directory there is recreated, said explicitly (UV_VENV_CLEAR=1: current uv refuses an existing
      directory without it);
-  4. that environment's pip installs this engine's own version (`neurobrix==<version>`): the standard pip settings of
-     the machine (PIP_INDEX_URL, PIP_FIND_LINKS, PIP_PRE, ...) apply as in a terminal;
+  4. that environment's pip installs the engine this process runs from (`engine_requirement`): its source tree when
+     it runs from one, the commit of a git install, the file of a local wheel, else its release
+     (`neurobrix==<version>`), never the index's release of the same number in place of a commit; the standard pip
+     settings of the machine (PIP_INDEX_URL, PIP_FIND_LINKS, PIP_PRE, ...) apply as in a terminal;
   5. that environment's `neurobrix setup -y --branch <branch>`: the GPU component for the covered Python, for the
      branch the provisioning setup was resolving (an explicit `--branch pytorch` stays pytorch). It runs with PROVISIONED_ENV
      set to the target, so that setup never provisions again (a plan still refused on Python there stops by name).
@@ -26,6 +28,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 from neurobrix.core.runtime.command_line import printable
 
@@ -45,6 +49,18 @@ class ProvisionFailed(RuntimeError):
         tail = "\n".join(output.strip().splitlines()[-12:])
         super().__init__(f"{step} failed (exit code {code}): {printable(cmd)}" + (f"\n{tail}" if tail else ""))
         self.step, self.cmd, self.code = step, list(cmd), code
+
+
+class EngineSourceRefused(ProvisionFailed):
+    """What pip recorded of the installed engine (`direct_url.json`) names no source this setup installs again byte for
+    byte: a remote archive without its hash, a record that is neither a commit, a hashed archive nor a local path.
+    Said before any step runs."""
+
+    def __init__(self, record: dict):
+        RuntimeError.__init__(self, f"install neurobrix refused: pip recorded this engine as {record!r}, a source setup "
+                                    f"cannot install again as the same engine. Install the engine from its source tree, a "
+                                    f"git commit or a wheel file, then run setup again.")
+        self.step, self.cmd, self.code = "install neurobrix", [], 1
 
 
 @dataclass(frozen=True)
@@ -101,6 +117,56 @@ def _engine_version() -> str:
     return importlib.metadata.version("neurobrix")
 
 
+def _source_tree() -> Optional[Path]:
+    """The source tree this process's engine runs from (`<tree>/src/neurobrix`, the tree's pyproject naming the
+    neurobrix project: an editable install, or the source on the path), None for an installed package."""
+    import re
+    import neurobrix
+    tree = Path(neurobrix.__file__).resolve().parents[2]
+    pyproject = tree / "pyproject.toml"
+    if pyproject.is_file() and re.search(r'(?m)^name\s*=\s*"neurobrix"\s*$', pyproject.read_text(encoding="utf-8")):
+        return tree
+    return None
+
+
+def _archive_hash(archive: dict) -> Optional[str]:
+    """The hash pip recorded of an installed archive, as a URL fragment pip checks the file against ("sha256=<hex>"):
+    `archive_info.hashes` (sha256 first), else the legacy `archive_info.hash`; None when pip recorded none."""
+    hashes = archive.get("hashes") or {}
+    if hashes:
+        name = "sha256" if "sha256" in hashes else sorted(hashes)[0]
+        return f"{name}={hashes[name]}"
+    legacy = archive.get("hash")
+    return str(legacy) if legacy and "=" in str(legacy) else None
+
+
+def engine_requirement() -> List[str]:
+    """The pip arguments that install, in another environment, the engine this process runs from: its source tree
+    (editable when pip recorded it so), else what pip recorded of the installed engine (`direct_url.json`): the commit
+    of a git install, the archive with the hash pip recorded of it (changed bytes are refused by pip), the local file
+    or tree; the release from the index only when pip recorded no source. Raises EngineSourceRefused for any other
+    record."""
+    from neurobrix.core.paths import direct_url
+    record = direct_url("neurobrix") or {}
+    url = str(record.get("url") or "")
+    tree = _source_tree()
+    if tree is not None:
+        editable = ((record.get("dir_info") or {}).get("editable")
+                    and Path(url2pathname(urlparse(url).path)).resolve() == tree)
+        return ["-e", str(tree)] if editable else [str(tree)]
+    if not record:
+        return [f"neurobrix=={_engine_version()}"]
+    vcs = record.get("vcs_info") or {}
+    if url and vcs.get("vcs") and vcs.get("commit_id"):
+        return [f"neurobrix @ {vcs['vcs']}+{url}@{vcs['commit_id']}"]
+    digest = _archive_hash(record.get("archive_info") or {})
+    if url and digest:
+        return [f"neurobrix @ {url}#{digest}"]
+    if url.startswith("file://"):               # a local tree, or a wheel an older pip recorded without its hash
+        return [f"neurobrix @ {url}"]
+    raise EngineSourceRefused(record)
+
+
 def provision(target: str, *, branch: str = "auto") -> Provisioned:
     """Steps 1-5 above for CPython `target`, in the engine environment `env_dir_for(target)`; returns where the engine
     now lives, or raises ProvisionFailed. `branch` is the engine branch the setup that provisions was resolving: the
@@ -108,6 +174,7 @@ def provision(target: str, *, branch: str = "auto") -> Provisioned:
     run = subprocess.run
     env_dir = env_dir_for(target)
     engine_version = _engine_version()
+    requirement = engine_requirement()          # refused here, before any step, when no exact source is recorded
 
     def step(name: str, cmd: List[str], **env: str) -> None:
         print(f"[setup] {name}: {printable(cmd)}")
@@ -125,13 +192,17 @@ def provision(target: str, *, branch: str = "auto") -> Provisioned:
     python = _in_env(env_dir, "python")
     if _python_of(python, run) == target:
         print(f"[setup] reuse the engine environment on CPython {target}: {env_dir}")
+        # an engine already there of the same version number is replaced, not kept: pip keeps an installed
+        # distribution of the requested version whatever source is named
+        step("remove the engine it holds", [str(python), "-m", "pip", "uninstall", "--disable-pip-version-check", "-y",
+                                            "neurobrix"])
     elif env_dir.exists():
         step("recreate the engine environment", uv + ["venv", "--seed", *MANAGED, "--python", target, str(env_dir)],
              UV_VENV_CLEAR="1")
     else:
         step("create the engine environment", uv + ["venv", "--seed", *MANAGED, "--python", target, str(env_dir)])
     step(f"install neurobrix {engine_version}", [str(python), "-m", "pip", "install", "--disable-pip-version-check",
-                                                 f"neurobrix=={engine_version}"])
+                                                 *requirement])
     engine = _in_env(env_dir, "neurobrix")
     release = _release_of(python, run)
     step("set up the engine on it", [str(engine), "setup", "-y", "--branch", branch], **{PROVISIONED_ENV: target})

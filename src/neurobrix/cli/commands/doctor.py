@@ -68,19 +68,11 @@ _PYTORCH_SETUP_HINT = (
 _MAC_TRITON = "Triton for Metal not installed - run: python -m nbxtensor install-metal"
 
 
-def _apple_silicon() -> bool:
-    return _branch_door.module("cli_support", mode="triton").is_apple_silicon()
-
-
 def _triton_engine() -> tuple[bool, str]:
     """(ready, what to say) for the Triton engine (`--triton`): nbxtensor and Triton import, and nbxtensor finds a GPU
     runtime. Torch-free: PyTorch is not this engine's dependency, and its absence is not this engine's fault."""
-    return _branch_door.module("cli_support", mode="triton").triton_engine_status(_MAC_TRITON, _hidden_said, _apple_silicon)
-
-
-def _hidden_said() -> str:
-    """`: GPUs hidden by <variable>='<value>' (the driver sees N)` when the environment hides the devices, else ''."""
-    return _branch_door.module("cli_support", mode="triton").hidden_gpus_note()
+    cli_support = _branch_door.module("cli_support", mode="triton")
+    return cli_support.triton_engine_status(_MAC_TRITON, cli_support.hidden_gpus_note, cli_support.is_apple_silicon)
 
 
 def _torch_present() -> bool:
@@ -136,7 +128,8 @@ def _handle_torch_load_error(exc: OSError | ImportError, triton_ready: bool, tri
 
 
 def _report_gpu_drivers() -> None:
-    _branch_door.module("cli_support", mode="triton").gpu_drivers_report(_apple_silicon(), log.debug)
+    cli_support = _branch_door.module("cli_support", mode="triton")
+    cli_support.gpu_drivers_report(cli_support.is_apple_silicon(), log.debug)
 
 
 def check_compute_environment() -> list[str]:
@@ -199,8 +192,10 @@ def check_compute_environment() -> list[str]:
         return problems
 
     # No CUDA: no GPU, GPUs the environment hides, or GPUs this torch build cannot use - three different answers
-    print(f"  PyTorch engine: {torch.__version__} ({built}), no GPU visible{_hidden_said()}: it runs on the CPU")
-    if not gpus or _hidden_said():
+    # `: GPUs hidden by <variable>='<value>' (the driver sees N)` when the environment hides the devices, else ''
+    hidden_said = _branch_door.module("cli_support", mode="triton").hidden_gpus_note()
+    print(f"  PyTorch engine: {torch.__version__} ({built}), no GPU visible{hidden_said}: it runs on the CPU")
+    if not gpus or hidden_said:
         if cuda_build and not gpus:
             # several GB of CUDA wheels nothing uses
             print(f"    Note: PyTorch is installed with CUDA {cuda_build} on a machine with no NVIDIA GPU - several GB of "

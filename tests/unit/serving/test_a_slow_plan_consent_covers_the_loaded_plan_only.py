@@ -46,6 +46,7 @@ def _engine(monkeypatch, *, accept_slow=False, assessment=SLOW):
     e._accept_slow, e._slow_consent_granted = accept_slow, False
     e._defer_slow_consent, e._prewarm_deferred, e._slow_plan_assessment, e._is_loaded = True, False, None, True
     e._prewarm = lambda: None
+    e.ssd_stream_budget_mb = 0    # the daemon's disk-stream budget (7a12b7869), read by `_plan_and_gate_slow`: none asked
     stamps = {"plan": assessment}
 
     def names(brick, sub, *members):

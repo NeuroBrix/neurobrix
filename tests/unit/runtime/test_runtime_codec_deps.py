@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from neurobrix.core.components import runtime_deps
+from tests.unit.child_env import child_env
 from neurobrix.core.module.vision import image_dsp
 from neurobrix.core.runtime import output_dispatch
 
@@ -315,6 +316,6 @@ def test_runtime_deps_imports_without_torch():
         [sys.executable, str(tool), "neurobrix.core.components.runtime_deps"],
         capture_output=True,
         text=True,
-        env={"PYTHONPATH": str(repo / "src"), "PATH": "/usr/bin:/bin"},
+        env=child_env({"PYTHONPATH": str(repo / "src"), "PATH": "/usr/bin:/bin"}),
     )
     assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"

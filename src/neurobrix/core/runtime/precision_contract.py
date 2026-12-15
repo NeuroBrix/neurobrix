@@ -16,7 +16,9 @@ decide, for the compute dtype at hand. Sources, in precedence order:
      DETTE D-PRECISION-CONTRACT-DEPLOYMENT-SPLIT) - read only when its
      graph signature matches the loaded graph;
   3. no record → the conservative default every uncalibrated component
-     has always had (fp32 matmul store on fp16 hardware).
+     has always had (fp32 matmul store on fp16 hardware); on the PyTorch
+     branch that run measures the record (``measure``) and the next run
+     reads it.
 
 No model name, no module name and no hand-written list take part: the
 2026-09-04 backbone contract file and the per-model registry flags were
@@ -186,7 +188,7 @@ def load_calibration(cache_path: Optional[str], component_name: str,
         record = _cal.load_record(model_name, component_name)         # the engine store
     if record is None or dag is None:
         return record
-    if record.passes < 1 or not record.max_abs:
+    if record.observed_nothing():
         # A record that observed nothing (the component ran on a path the
         # census does not see) carries no information: the contract would
         # switch on blind. Refused loudly; the component stays conservative.
@@ -211,22 +213,27 @@ def load_calibration(cache_path: Optional[str], component_name: str,
 
 def resolve(cache_path: Optional[str], component_name: str,
             dag: Optional[Dict[str, Any]], *, compute_dtype,
-            supports_op_pins: bool = True) -> Tuple[bool, FrozenSet[str], FrozenSet[str]]:
+            supports_op_pins: bool = True, measure: bool = False) -> Tuple[bool, FrozenSet[str], FrozenSet[str]]:
     """(activations_fp16_safe, fp32_op_uids, narrow_op_uids) for one component.
 
     Only meaningful when the component computes in fp16: on bf16 or fp32
     compute no engine upcasts matmuls, so nothing is read and the default
     is returned. ``supports_op_pins=False`` (an engine without per-op
-    islands) takes the contract only when the record needs none."""
+    islands) takes the contract only when the record needs none.
+
+    ``measure`` (the PyTorch branch's resolve site): a component left on the
+    conservative path for want of a usable record - none in the store, or a
+    stored one refused as stale or empty - is measured by this very run
+    (`_measure_on_this_run`); the record decides the next run."""
     # A dtype name or a torch dtype; compared by name so the Triton branch
     # resolves the same contract without torch (R33).
     # While a calibration runs, the component's census binds to this graph
     # HERE - the one resolve site every engine goes through (compiled,
     # sequential, triton, triton_sequential) - so the record can be written
     # at the end whatever the engine and whatever the compute dtype.
-    census = _cal.active_census(component_name)
+    census = _cal.active_census(component_name, cache_path)
     if census is not None and dag is not None:
-        census.bind(dag, cache_path)
+        census.bind(dag)
     compute_dtype = str(compute_dtype).replace("torch.", "")
     if compute_dtype != "float16":
         return False, frozenset(), frozenset()
@@ -239,9 +246,12 @@ def resolve(cache_path: Optional[str], component_name: str,
             _log.debug(f"[DtypeEngine] {component_name}: {FLAG_ENV}=1 - contract forced "
                        f"with no island (no calibration record)")
             return True, frozenset(), narrowable_op_uids(dag)
-        _log.debug(f"[DtypeEngine] {component_name}: no calibration record - conservative "
-                   f"path (fp32 matmul store); `neurobrix calibrate --model "
-                   f"{Path(cache_path).name if cache_path else '<model>'}` measures one")
+        if measure and dag is not None:
+            _measure_on_this_run(cache_path, component_name, dag)
+        else:
+            _log.debug(f"[DtypeEngine] {component_name}: no calibration record - conservative "
+                       f"path (fp32 matmul store); `neurobrix calibrate --model "
+                       f"{Path(cache_path).name if cache_path else '<model>'}` measures one")
         return False, frozenset(), frozenset()
     # A measured preference: the calibrate command timed both arms on this
     # hardware profile and found the calibrated arm byte-identical and
@@ -285,6 +295,30 @@ def resolve(cache_path: Optional[str], component_name: str,
                f"without an observation (pinned conservative fp32)")
     _dump_islands(component_name, dag or {}, record, pinned)
     return True, pinned_set, narrow
+
+
+def _measure_on_this_run(cache_path: Optional[str], component_name: str, dag: Dict[str, Any]) -> None:
+    """The component runs the conservative path for want of a usable record: the census
+    `neurobrix calibrate` installs observes this run (keyed by this container and component) and
+    its record is written to the engine store when its census settles (a pass that adds no op)
+    (`calibration.settle`), else at the end of the request (the PyTorch executor's
+    `_end_of_request`); the next load reads it. A record the
+    container carries is never measured over, even when refused: it keeps precedence. A
+    stored record refused here (stale or empty) is measured again and overwritten."""
+    if _cal.load_embedded_record(cache_path, component_name) is not None:
+        return
+    model_name = registry_model_name(cache_path)
+    if not model_name:
+        return
+    if not _cal.enroll(cache_path, component_name, dag):
+        return
+    path = _cal.store_path(model_name, component_name)
+    if path.exists():
+        _log.info(f"[DtypeEngine] {component_name}: the stored precision record was refused - this run "
+                  f"measures it again on the conservative path -> {path}")
+    else:
+        _log.info(f"[DtypeEngine] {component_name}: no precision record - this run measures one on the "
+                  f"conservative path -> {path}")
 
 
 ISLANDS_ENV = "NBX_PRECISION_ISLANDS"

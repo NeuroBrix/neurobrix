@@ -30,6 +30,7 @@ stdlib only (and the scheduler, itself stdlib only): it carries jobs, never comp
 from __future__ import annotations
 
 from collections import deque
+import functools
 import logging
 import threading
 from contextlib import AbstractContextManager
@@ -92,16 +93,15 @@ class SteppedWork:
         self.begin, self.steps, self.around, self.end = begin, steps, around, end
 
 
-class Work:
-    """A request's work: callable (the engine call, run to its end) and, for a request that may run beside others, its
-    `steps` (a zero-argument factory of the same request's units, returning what the call returns). A door that does not
-    know about interleaving keeps calling it."""
+class Work(functools.partial):
+    """A request's work: the engine call itself (a `functools.partial` of `call`: calling the work IS the call, run to
+    its end) and, for a request that may run beside others, its `steps` (a zero-argument factory of the same request's
+    units, returning what the call returns). A door that does not know about interleaving keeps calling it."""
 
-    def __init__(self, call: Callable[[], Any], steps: Optional[Callable[[], Any]] = None) -> None:
-        self.call, self.steps = call, steps
-
-    def __call__(self) -> Any:
-        return self.call()
+    def __new__(cls, call: Callable[[], Any], steps: Optional[Callable[[], Any]] = None) -> "Work":
+        work = super().__new__(cls, call)
+        work.steps = steps
+        return work
 
 
 class Job:
@@ -259,7 +259,9 @@ class InferenceWorker:
             if job is _STOP:
                 return
             if job.stepped is not None:
-                self._run_stepped(job)
+                # `job`, and the stepped jobs that follow it in the queue, run as one batch to its end
+                # (serving/batch.py); with `max_concurrent` 1 the batch is the one job, its units one after the other
+                Batch(self._max_concurrent, self._token_budget or 1, self._take_stepped, self._ended).run(job)
                 continue
             try:
                 job.result = job.fn()
@@ -281,8 +283,3 @@ class InferenceWorker:
             if self._jobs and self._jobs[0] is not _STOP and self._jobs[0].stepped is not None:
                 return self._jobs.popleft()
         return None
-
-    def _run_stepped(self, first: Job) -> None:
-        """`first`, and the stepped jobs that follow it in the queue, run as one batch to its end (serving/batch.py).
-        With `max_concurrent` 1 the batch is the one job (its units one after the other, as a plain call)."""
-        Batch(self._max_concurrent, self._token_budget or 1, self._take_stepped, self._ended).run(first)

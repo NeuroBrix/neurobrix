@@ -4,7 +4,6 @@ NeuroBrix Runtime System.
 Unified execution layer for neural network inference.
 
 Architecture:
-- RuntimeExecutor: High-level coordination from execution.json
 - GraphExecutor: Low-level graph execution
 - ExecutorFactory: Creates appropriate executor based on Prism allocation
 - WeightLoader: Loads weights from NBX container
@@ -25,7 +24,6 @@ Features:
 _LAZY = {
     "NBXRuntimeLoader": ".loader",
     "RuntimePackage": ".loader",
-    "RuntimeExecutor": ".executor",
     "VariableResolver": ".resolution.variable_resolver",
     "ExecutorFactory": ".factory",
     "GraphExecutor": ".graph_executor",
@@ -55,7 +53,6 @@ __all__ = [
     "NBXRuntimeLoader",
     "RuntimePackage",
     # Coordination
-    "RuntimeExecutor",
     "VariableResolver",
     # Execution
     "ExecutorFactory",

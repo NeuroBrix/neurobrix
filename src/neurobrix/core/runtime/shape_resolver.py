@@ -367,8 +367,10 @@ class SymbolicShapeResolver:
         # Unknown type - return as-is
         return value
 
-    def _symbol_value(self, symbol_id: str, node: Any) -> int:
-        """The bound value of a symbol, or a refusal naming it (the shared evaluator's callback)."""
+    def symbol_value(self, symbol_id: str, node: Any) -> int:
+        """The bound value of a symbol, or a refusal naming it: the shared evaluator's callback, and the read of one
+        symbol in place (no copy of the bound set). `node` carries the build value the refusal names, None for
+        the container's own."""
         if symbol_id in self._runtime_values:
             return self._runtime_values[symbol_id]
         info = self._symbols.get(symbol_id) or {}
@@ -382,7 +384,7 @@ class SymbolicShapeResolver:
         """Evaluate a serialized expression - the ONE vocabulary of `core/runtime/symexpr.py`,
         shared with the Triton resolver. A SHAPE slot (the default: extents, size lists) refuses
         a real by name; a SCALAR slot (an op's scalar argument) takes the int or float."""
-        return _symexpr.evaluate(data, self._symbol_value, slot)
+        return _symexpr.evaluate(data, self.symbol_value, slot)
 
     def resolve_scalar(self, value: Any) -> Any:
         """Resolve an op's SCALAR argument: a symbol or an expression evaluates in the scalar
@@ -396,10 +398,6 @@ class SymbolicShapeResolver:
     def get_bound_symbols(self) -> Dict[str, int]:
         """Get all bound symbol values."""
         return dict(self._runtime_values)
-
-    def bound(self, symbol_id: str) -> Optional[int]:
-        """The value bound to `symbol_id`, None when it is not bound - read in place, no copy of the bound set."""
-        return self._runtime_values.get(symbol_id)
 
     def binding_key(self) -> tuple:
         """The bound values as one hashable key: two runs with the same key resolve every symbol alike."""

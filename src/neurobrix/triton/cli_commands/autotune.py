@@ -7,6 +7,8 @@ import functools
 import json
 from pathlib import Path
 
+from neurobrix.triton.kernels import certify_generators as G
+
 print = functools.partial(print, flush=True)   # a run of hours is read while it runs
 
 
@@ -29,8 +31,7 @@ def cmd_autotune(args, *, emit, refuse_without_a_checkpointer) -> int:
             print(f"ERROR: {exc}")
             return 3
         from neurobrix.triton.kernels.autotune_certify import certify
-        print("=" * 70 + f"\nNeuroBrix autotune certify - profile {args.vendor + '/' if args.vendor else ''}{args.profile}")
-        print("=" * 70)
+        print("=" * 70 + f"\nNeuroBrix autotune certify - profile {args.vendor + '/' if args.vendor else ''}{args.profile}\n" + "=" * 70)
         try:
             summary = certify(args.profile, vendor=args.vendor, census_path=args.census, out=args.out, limit=args.limit,
                               kernels=[k for k in (args.kernels or "").split(",") if k] or None,
@@ -42,11 +43,12 @@ def cmd_autotune(args, *, emit, refuse_without_a_checkpointer) -> int:
                               models=[m for m in (getattr(args, "models", None) or "").split(",") if m] or None,
                               skip_proven_since=getattr(args, "skip_proven_since", None),
                               skip_keys=getattr(args, "skip_keys", None), keys_path=getattr(args, "keys", None),
-                              reprove_epoch_from=getattr(args, "reprove_epoch_from", None))
+                              reprove_epoch_from=getattr(args, "reprove_epoch_from", None), generators=(cover := G.cover_for(args)))
         except RuntimeError as exc:
             print(f"ERROR: {exc}")
             return 1
         print(json.dumps({k: v for k, v in summary.items() if k != "started"}, indent=1))
+        owed_ok = G.reprove_after(cover, args, summary, say=print)   # the keys filed, under each other pinned generator
         if summary.get("aborted"):
             print(f"ABORTED: the CUDA context died at {summary['aborted']['key']} - {summary['aborted']['reason'][:160]}; "
                   f"{summary['certified']} shape(s) certified before it stand, nothing after it was measured.")
@@ -74,7 +76,7 @@ def cmd_autotune(args, *, emit, refuse_without_a_checkpointer) -> int:
             print(f"[certify] {unreachable} census key(s) are unreachable to this engine - the debt "
                   f"D-CENSUS-HOLDS-KEYS-THE-ENGINE-CANNOT-PRODUCE, not a failure. Each is named above "
                   f"with both keys, and nothing was certified for it.")
-        return 0 if not bad and not summary["failed"] else 1
+        return 0 if not bad and not summary["failed"] and owed_ok else 1
     if action == "check":
         root = Path(args.dir) if getattr(args, "dir", None) else C.directory()
         n = bad = 0

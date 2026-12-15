@@ -32,23 +32,21 @@ TokenListener = Callable[[int, int, int, bool], None]
 
 _local = threading.local()
 
-# The run's token tally - always on, process-wide: how many tokens the run
-# emitted and the monotonic instant of its last one. The FIRST token is not
-# kept here: it is the `flow.first_token` phase mark, stamped from this emit
-# site for every flow that decodes (core/runtime/phase_trace.py), so the
-# phase trace and the run's timings read the same instant.
-_tally = {"n": 0, "last": None}
-
-
-def reset_tally() -> None:
-    """Open a fresh token tally (one request)."""
-    _tally["n"] = 0
-    _tally["last"] = None
+# The run's token tally - always on, process-wide: the monotonic instant of
+# every token the run emitted, in order (their count is the run's tokens, the
+# last one its last token, two neighbours a decode step). The FIRST token's
+# instant the run's timings read is the `flow.first_token` phase mark, stamped
+# from this emit site for every flow that decodes (core/runtime/phase_trace.py),
+# so the phase trace and the run's timings read the same instant. A request
+# opens a fresh tally by clearing it (`instants.clear()`, core/runtime/run_timings.py);
+# `emit` alone appends to it, `tally()` reads it.
+instants: list = []
 
 
 def tally() -> dict:
-    """{"n": tokens emitted since the reset, "last": monotonic instant of the last one}."""
-    return dict(_tally)
+    """{"n": tokens emitted since the reset, "last": monotonic instant of the last one, "at": every token's instant,
+    in emit order}."""
+    return {"n": len(instants), "last": instants[-1] if instants else None, "at": tuple(instants)}
 
 
 def set_listener(fn: TokenListener) -> None:
@@ -68,13 +66,13 @@ class withheld:
 
     def __enter__(self):
         self._listener = getattr(_local, "listener", None)
-        self._tally = dict(_tally)
+        self._instants = list(instants)
         _local.listener = None
         return self
 
     def __exit__(self, *exc):
         _local.listener = self._listener
-        _tally.update(self._tally)
+        instants[:] = self._instants
         return False
 
 
@@ -82,11 +80,10 @@ def emit(step_idx: int, n_generated: int, token_id: int, is_done: bool) -> None:
     """Emit one per-token event to the current thread's listener, if any, and
     count it in the run's tally (the first one marks `flow.first_token`)."""
     now = time.monotonic()
-    if _tally["n"] == 0:
+    if not instants:
         from neurobrix.core.runtime.phase_trace import mark as _phase_mark
         _phase_mark("flow.first_token")
-    _tally["n"] += 1
-    _tally["last"] = now
+    instants.append(now)
     fn: Optional[TokenListener] = getattr(_local, "listener", None)
     if fn is not None:
         fn(step_idx, n_generated, token_id, is_done)

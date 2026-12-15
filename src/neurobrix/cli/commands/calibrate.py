@@ -22,12 +22,6 @@ import os
 from pathlib import Path
 from typing import Any, Dict
 
-# The request fields that describe the stimulus in the record.
-_STIMULUS_FIELDS = ("prompt", "audio", "input_image", "input_video", "reference_audio",
-                    "reference_image", "steps", "cfg", "height", "width", "seed",
-                    "max_tokens", "num_frames", "fps", "mode", "speaker", "temperature")
-_FILE_FIELDS = ("audio", "input_image", "input_video", "reference_audio", "reference_image")
-
 
 @contextlib.contextmanager
 def _arm(flag: str):
@@ -59,15 +53,9 @@ def _identity_of(model: str):
 
 
 def _stimulus_of(args) -> Dict[str, Any]:
-    """The request fields that describe the stimulus; file inputs by basename
-    only, so a record never carries a local path."""
-    out = {}
-    for k in _STIMULUS_FIELDS:
-        v = getattr(args, k, None)
-        if v is None:
-            continue
-        out[k] = os.path.basename(str(v)) if k in _FILE_FIELDS else v
-    return out
+    """The request fields that describe the stimulus (`calibration.stimulus_of`)."""
+    from neurobrix.core.dtype import calibration as cal
+    return cal.stimulus_of({k: getattr(args, k, None) for k in cal.STIMULUS_FIELDS})
 
 
 def _apply_family_stimulus(args, family: str) -> Dict[str, Any]:
@@ -148,15 +136,12 @@ def cmd_calibrate(args) -> int:
         return int(rc)
 
     written = []
-    for component, census in session.items():
-        if census.dag is None:
+    # The session holds a census per (container, component): the reference run's one container here.
+    for (_container, component), census in session.items():
+        record = cal.record_of(model_name, component, census, stimulus=stimulus, engine=engine)
+        if record is None:
             print(f"[calibrate] {component}: census never bound to a graph - skipped")
             continue
-        record = cal.CalibrationRecord.build(
-            model_name, component, census.dag, census.finalize(),
-            stimulus=stimulus, passes=census.passes,
-            reference=str(policy["reference"]) + ("" if engine == "compiled" else f":{engine}"),
-            non_finite=census.non_finite_ops(), graph_signature=census.signature)
         path = cal.store_path(model_name, component)
         record.save(path)
         top = max(record.max_abs.values()) if record.max_abs else 0.0

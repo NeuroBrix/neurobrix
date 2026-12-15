@@ -97,10 +97,12 @@ def test_two_turns_past_one_card_page_prefill_within_it_and_equal_the_oracle(chu
 
 
 def test_a_card_that_holds_the_prompt_keeps_the_plan_s_chunk():
-    """Nothing changes where the card holds the chunk: the plan's chunk of 128 on a card of four pages runs whole."""
+    """Nothing changes where the card holds the chunk: the plan's chunk of 128 on a card of four pages runs whole; the
+    tail chunk (2 rows) pads to one page of 64, not to the plan's chunk (238e80d66: the last prefill chunk pads to the
+    smallest page multiple that holds it)."""
     session, graph = _session(4, 3)
     session.prefill(torch.tensor([list(range(130))]), 1, start=0, chunk=128)
-    assert graph.rows_run == [128, 128] and session.padded_rows == 126
+    assert graph.rows_run == [128, 64] and session.padded_rows == 62
 
 
 def test_the_dell_s_reserve_cuts_a_spilled_chunk_to_one_key_a_block_within_it():

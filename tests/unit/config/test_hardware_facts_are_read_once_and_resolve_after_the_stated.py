@@ -13,6 +13,7 @@ import copy
 import logging
 
 import pytest
+from nbxtensor.errors import NoGpuRuntime
 
 from neurobrix.core.config.loader import get_vendor_config, vendor_profile_for_device
 from neurobrix.triton.prism import hardware_facts as hf
@@ -116,6 +117,21 @@ def test_a_device_the_library_refuses_gets_no_facts_and_the_refusal_is_said(monk
         hf.stamp(profile)
     assert not set(hf.ANSWER_BLOCKS.values()) & set(profile["devices"][0])
     assert "DeviceFactUnreadable" in caplog.text and "no HIP runtime loaded" in caplog.text
+
+
+def test_a_library_that_sees_no_gpu_backend_refuses_the_profile_by_name_and_writes_nothing(monkeypatch):
+    """The Triton twin of the PyTorch read's refusal: every device refused whole because no GPU backend is in force
+    (backend `none`) wrote a profile stamped as read and without a single fact, which a plan then refused for a fact
+    the read never gave. The read now refuses there, in the library's own words, and writes nothing."""
+    from nbxtensor.backend.device_facts import DeviceFactUnreadable
+    none = DeviceFactUnreadable("*", "none", "no GPU backend in force (RuntimeError: CUDA driver too old)")
+    _library_answers(monkeypatch, [none, none])
+    profile = {"devices": [{"model": "Tesla V100-SXM2-32GB"}, {"model": "Tesla V100-SXM2-32GB"}]}
+    with pytest.raises(NoGpuRuntime) as refused:
+        hf.stamp(profile)
+    said = str(refused.value)
+    assert "sees no GPU backend" in said and "Tesla V100-SXM2-32GB" in said and "CUDA driver too old" in said
+    assert profile == {"devices": [{"model": "Tesla V100-SXM2-32GB"}, {"model": "Tesla V100-SXM2-32GB"}]}
 
 
 def test_an_unexpected_library_error_in_the_read_propagates(monkeypatch):

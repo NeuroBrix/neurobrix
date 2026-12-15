@@ -369,12 +369,6 @@ def _is_tensor(val) -> bool:
     return hasattr(val, "shape") and hasattr(val, "dtype")
 
 
-# The Triton dual_ar and tts_llm handlers' host read: an NBXTensor is read as float32 through its `.to()` method.
-def float32_host(value):
-    """Routed to the active branch's `float32_host` (`pytorch.core.flow.shared_steps` or `triton.core.flow.shared_steps`)."""
-    return _branch_door.module("core", "flow.shared_steps").float32_host(value)
-
-
 def keep_hidden_tap(rows, resolved, lm_name, was_whole) -> None:
     """Keep this forward's hidden_tap rows for the speech leg, when the request asks for speech."""
     from neurobrix.core.flow.base import requests_speech

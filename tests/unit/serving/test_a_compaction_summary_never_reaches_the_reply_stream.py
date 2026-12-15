@@ -16,7 +16,7 @@ from neurobrix.serving.engine import InferenceEngine
 def test_a_withheld_decode_reaches_no_listener_and_both_are_back_after_it():
     seen = []
     decode_progress.set_listener(lambda *a: seen.append(a))
-    decode_progress.reset_tally()
+    decode_progress.instants.clear()
     try:
         decode_progress.emit(0, 1, 7, False)
         with decode_progress.withheld():
