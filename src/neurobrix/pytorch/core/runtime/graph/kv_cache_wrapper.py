@@ -363,7 +363,7 @@ class KVCacheAttentionWrapper(DecodeRows):
                 require_causal_frozen_mask(
                     attn_mask, q.shape[2], kv_seq,
                     f"KV interceptor (layer {layer_idx}, prefill)",
-                    align_lengths=self._is_prefill)
+                    align_lengths=True)
                 attn_mask = None
                 mask_dropped = True
 
@@ -371,7 +371,7 @@ class KVCacheAttentionWrapper(DecodeRows):
         # Prefill with a dropped mask: causal masking replaces it. Pattern-reassembled
         # SDPA may have is_causal=False (it expected an explicit mask), but with the
         # mask dropped causal masking is what prevents future-token leakage.
-        use_causal = self._is_prefill and (mask_dropped or is_causal)
+        use_causal = mask_dropped or is_causal
         # A causal prefill whose queries follow cached keys reads them bottom-right
         # (attention_mask.causal_at_end); torch's flag alone aligns top-left.
         if use_causal and attn_mask is None:

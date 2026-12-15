@@ -60,8 +60,9 @@ DISABLE_SWITCH = "NBX_DISABLE_SEQUENCE_GRAPH"
 MAX_STEP_ROWS = 5
 #: the phases a sequence graph serves (`SequenceGraph`): one token's decode step, a prefill run (one pass or a chunk)
 DECODE, PREFILL = "decode", "prefill"
-#: captured decode step keys kept per sequence: the one Prism prices (pytorch/prism/sequence_graph_reserve.py, the
-#: planned request's key); a step of another key (another batch size) releases it before its own pool is made
+#: decode-set multiplier Prism applies to `decode_reserve` (`pytorch/prism/sequence_graph_reserve.captured_reserve`):
+#: `_capture` keeps one decode step per row count (`kept_step_rows`) in the sequence's one shared decode `_pool`,
+#: releasing only the prior kept step of the same row count on re-capture
 STEPS_KEPT = 1
 #: captured prefill keys kept per sequence: the one Prism prices (`sequence_graph_reserve.prefill_reserve`, the planned
 #: request's prompt rows); a prefill of another key (another length) releases it before its own pool is made
@@ -95,7 +96,7 @@ HOST_READ_OPS = frozenset({
 def kept_step_rows(speculative: Optional[str]) -> Tuple[int, ...]:
     """The row counts of the step keys a sequence keeps, one captured step each, for a request of the speculative mode
     `speculative` (`--speculative`): one token's step alone, or with a verify step of every row count the n-gram flow
-    may bring (its token and 1 .. MAX_STEP_ROWS - 1 drafted). The engine keeps this set (`DecodeSequenceGraph`) and
+    may bring (its token and 1 .. MAX_STEP_ROWS - 1 drafted). The engine keeps this set (`SequenceGraph`, its decode phase) and
     Prism prices it (pytorch/prism/sequence_graph_reserve.decode_reserve); the mode is read as the option's validator
     reads it (`core.state.price.validate_speculative_option`), a mode with no set refused by name."""
     from neurobrix.core.state.price import validate_speculative_option

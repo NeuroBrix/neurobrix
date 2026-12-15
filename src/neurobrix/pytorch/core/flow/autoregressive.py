@@ -468,7 +468,7 @@ class GraphLMSession:
     def decode_multi_step(self, input_ids: torch.Tensor) -> torch.Tensor:
         """Evaluate `n` tokens in ONE forward pass at the cache's end (a speculative verify): a decode step of `n` rows
         (the paged cache's `decode_rows`), replayed under its own step key like a one-token step
-        (sequence_graph.DecodeSequenceGraph); a cache that cannot take it is refused by name (never a prefill chunk in
+        (sequence_graph.SequenceGraph, its decode phase); a cache that cannot take it is refused by name (never a prefill chunk in
         its place). Row i attends to the cache and rows 0..i. Returns the `[1, n, hidden]` states; the cache then holds
         `n` more positions - the caller truncates what it does not keep (`cache.truncate`)."""
         if self.kv_wrapper is None or self.recurrent_state is not None:
