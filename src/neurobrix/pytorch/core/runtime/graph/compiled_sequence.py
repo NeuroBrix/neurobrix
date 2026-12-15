@@ -3246,7 +3246,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         self,
         debug: bool = False,
         pre_op_callback: Optional[Callable[[int, "CompiledOp"], None]] = None,
-        decode_step: bool = False,
+        decode_step: Union[bool, int] = False,
     ) -> None:
         """
         Execute the compiled sequence.
@@ -3269,7 +3269,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             decode_step: the run is one decode step of an autoregressive
                 flow: its device sequence graph replays it where it can
                 (sequence_graph.DecodeSequenceGraph), the eager loop runs it
-                otherwise.
+                otherwise. True or 1: one token's step; n: a speculative
+                verify step of n rows, replayed under its own step key.
         """
         arena = self._arena
 
@@ -3298,7 +3299,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                 inv = None
             skip = self._inv_skip if inv is not None and inv.begin(arena) else None
             try:
-                if not (decode_step and self._decode_sequence_graph().step(arena, pre_op_callback, census, inv)):
+                if not (decode_step and self._decode_sequence_graph().step(arena, pre_op_callback, census, inv,
+                                                                             rows=int(decode_step))):
                     self._run_inner(arena, debug, pre_op_callback, census, skip)
             except BaseException:
                 if inv is not None:

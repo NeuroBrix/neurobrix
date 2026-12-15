@@ -245,7 +245,8 @@ class GraphExecutor:
     decoded_constants: Optional[Dict[str, Any]] = None
     #: The run in flight is one decode step of an autoregressive flow (set by the flow around its decode run): the
     #: compiled sequence replays it as its device sequence graph where it can (the PyTorch branch's
-    #: `sequence_graph.DecodeSequenceGraph`). False: any other run.
+    #: `sequence_graph.DecodeSequenceGraph`); True or 1 for one token's step, n for a speculative verify step of n
+    #: rows. False: any other run.
     decode_step = False
 
     def __init__(

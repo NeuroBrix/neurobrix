@@ -321,6 +321,8 @@ class InferenceEngine:
                   if _topo_path.exists() else None),
             # the weights `--quantize-weights` casts, priced at the width the served model holds them in
             max_context=self.max_context, quantize_weights=self._quantize_weights,
+            # the captured decode steps a speculating session keeps, priced beside its weights
+            speculative=self._speculative,
         )
 
         # the session's plan, its prefill chunk raised while the plan holds (pytorch/prism/served_prefill.py)

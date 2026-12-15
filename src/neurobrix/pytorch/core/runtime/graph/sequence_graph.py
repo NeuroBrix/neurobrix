@@ -13,11 +13,16 @@ step's kernels once and replays them for every token after:
   output); the weights it reads are checked where they are (storage and offset in it, shape, strides, dtype - a moved
   weight drops the captured step and the next one captures again); its outputs read past it are the graph's own tensors, published into
   the arena after each replay.
-* The step key is the binding of the shape symbols and the shapes of the sequence's inputs. The first step of a key
-  runs eagerly (the warm-up); the second is captured - each segment runs once more on a side stream, checked op by op,
-  then is recorded and replayed; every later step of the key replays. One key is kept (`STEPS_KEPT`, the one Prism
-  prices): a step of another key releases it before its own capture. The run's steady step median reads the steps
-  past this rule's warm-up and capture (core/runtime/run_timings.STEADY_FROM_STEP): a change here is a change there.
+* The step key is the rows the step brings (one token; a speculative verify step brings the token and its drafted
+  ones, `kept_step_rows`), the binding of the shape symbols and the shapes of the sequence's inputs. The first step of
+  a key runs eagerly (the warm-up); the second is captured - each segment runs once more on a side stream, checked op
+  by op, then is recorded and replayed; every later step of the key replays. One captured step is kept per row count,
+  the set Prism prices (`kept_step_rows`): a verify step of n rows replays its own key like a one-token step, beside
+  the one-token key, and a step of another key of the same rows (another batch size) releases the kept one before its
+  own capture. The kept steps record into ONE memory pool (`DecodeSequenceGraph._pool`): their steps run one at a time
+  on one stream, so a block one key's capture freed serves the next key's capture, and only what a step holds past
+  its segments is held once per key. The run's steady step median reads the steps past this rule's warm-up and
+  capture (core/runtime/run_timings.STEADY_FROM_STEP): a change here is a change there.
 * A step's outputs that live in graph memory are cloned before they leave the sequence: the next replay never
   overwrites what a caller holds.
 
@@ -25,7 +30,7 @@ The replay launches the kernels the eager path launched, on the same shapes and 
 the eager path's bytes. Every refusal is said once, by name, and the step keeps the eager path: a device whose torch
 exposes no sequence-graph backend (the host, Apple silicon), the diagnostic switch NBX_DISABLE_SEQUENCE_GRAPH=1, a
 sequence across cards, a per-op callback, an invariant partition, deferred inputs, a calibration, a per-op diagnostic
-switch, step shapes that never repeat.
+switch, step shapes that never repeat, a step of more rows than a verify step brings (`MAX_STEP_ROWS`).
 
 The backend calls (`DeviceGraphBackend`) are torch's: `CUDAGraph`, `graph_pool_handle` and streams of the device's own
 torch module, present where torch drives the device with sequence graphs (its CUDA and ROCm builds). Tests hand the
@@ -47,9 +52,9 @@ _log = logging.getLogger(__name__)
 
 #: the diagnostic switch that keeps every decode step on the eager path
 DISABLE_SWITCH = "NBX_DISABLE_SEQUENCE_GRAPH"
-#: captured step keys kept per sequence: the one Prism prices (pytorch/prism/sequence_graph_reserve.py, the planned
-#: request's key); a step of another key (another batch size) releases it before its own pool is made
-STEPS_KEPT = 1
+#: the rows a decode step brings at most: one token, or a speculative verify step of one token and the tokens drafted
+#: (the n-gram flow drafts up to MAX_STEP_ROWS - 1, pytorch/core/flow/autoregressive.MAX_DRAFT)
+MAX_STEP_ROWS = 5
 #: distinct step keys seen once before the graph decides the steps never repeat
 KEYS_SEEN_MAX = 32
 #: capture attempts per sequence before it stays eager
@@ -68,6 +73,19 @@ HOST_READ_OPS = frozenset({
     "aten::_unique", "aten::_unique2", "aten::unique_consecutive", "aten::unique_dim", "aten::equal",
     "aten::is_nonzero", "aten::allclose", "aten::tolist",
 })
+
+
+def kept_step_rows(speculative: Optional[str]) -> Tuple[int, ...]:
+    """The row counts of the step keys a sequence keeps, one captured step each, for a request of the speculative mode
+    `speculative` (`--speculative`): one token's step alone, or with a verify step of every row count the n-gram flow
+    may bring (its token and 1 .. MAX_STEP_ROWS - 1 drafted). The engine keeps this set (`DecodeSequenceGraph`) and
+    Prism prices it (pytorch/prism/sequence_graph_reserve.decode_reserve); a mode with no set is refused by name."""
+    mode = str(speculative or "none")
+    if mode == "none":
+        return (1,)
+    if mode == "ngram":
+        return tuple(range(1, MAX_STEP_ROWS + 1))
+    raise RuntimeError(f"ZERO FALLBACK: no captured decode step set for --speculative {mode!r} (none or ngram)")
 
 
 def writes_in_place(op_type: str) -> bool:
@@ -120,8 +138,9 @@ def _slots_of(spec, out: List[int]) -> None:
 
 
 class DeviceGraphBackend:
-    """The sequence-graph calls of a torch device module that exposes them: a graph per segment, one memory pool per
-    captured step, one side stream for the warm-up and the capture, the replay on the current stream."""
+    """The sequence-graph calls of a torch device module that exposes them: a graph per segment, one memory pool the
+    captured steps of a sequence share, one side stream for the warm-up and the capture, the replay on the current
+    stream."""
 
     def __init__(self, module, device: torch.device):
         self._m = module
@@ -242,11 +261,12 @@ class _Captured:
 
 
 class _Step:
-    """A captured step: eager op indices and captured segments in op order, the pool its graphs share, the storages a
-    caller must never be handed."""
-    __slots__ = ("items", "pool", "storages")
+    """A captured step: its rows, eager op indices and captured segments in op order, the pool its graphs record into
+    (the sequence's one pool), the storages a caller must never be handed."""
+    __slots__ = ("rows", "items", "pool", "storages")
 
-    def __init__(self, pool):
+    def __init__(self, rows, pool):
+        self.rows = rows
         self.items: List[Any] = []
         self.pool = pool
         self.storages: set = set()
@@ -274,22 +294,27 @@ class DecodeSequenceGraph:
         self._part_key = None                # the partition the captured steps were recorded under
         self._seen: Dict[tuple, None] = {}
         self._steps: Dict[tuple, _Step] = {}
+        self._pool = None                    # the one memory pool the kept steps record into (module docstring)
         self._attempts = 0
         self._capturing = -1
         self.captures = 0
         self.replays = 0
 
     # -- the run ---------------------------------------------------------------------------------------------------
-    def step(self, arena, pre_op_callback=None, census=None, inv=None) -> bool:
+    def step(self, arena, pre_op_callback=None, census=None, inv=None, rows: int = 1) -> bool:
+        """`rows`: the new positions the step brings (one token; a speculative verify step its token and its drafts)."""
         why = self._off or self._seq.decode_eager_reason(pre_op_callback, census, inv)
         if why:
             self._say(f"{self._name()}: decode steps run eagerly - {why}")
             return False
+        if not 1 <= rows <= MAX_STEP_ROWS:
+            self._say(f"{self._name()}: a decode step of {rows} rows runs eagerly - no step of more than "
+                      f"{MAX_STEP_ROWS} rows is kept or priced")
+            return False
         part = self._partition()
-        key = self._key(arena)
+        key = self._key(arena, rows)
         captured = self._steps.get(key)
         if captured is not None:
-            self._steps[key] = self._steps.pop(key)      # most recent last
             self._replay(arena, key, captured)
             return True
         if key not in self._seen:
@@ -301,13 +326,20 @@ class DecodeSequenceGraph:
                 self._seen.pop(next(iter(self._seen)))
             self._seen[key] = None
             return False                # the warm-up: this step runs eagerly
-        self._capture(arena, key, part)
+        self._capture(arena, key, rows, part)
         return True
 
     def release(self) -> None:
         """Drop every captured step (its graphs, pool and buffers); what was learnt about the ops stays."""
         self._steps.clear()
         self._seen.clear()
+        self._pool = None
+
+    def _drop(self, key: tuple) -> None:
+        """Drop the captured step of `key`; the pool goes with the last one."""
+        self._steps.pop(key, None)
+        if not self._steps:
+            self._pool = None
 
     def interceptors_changed(self) -> None:
         """The sequence's intercepted ops may have changed: the partition is read again at the next step."""
@@ -322,11 +354,11 @@ class DecodeSequenceGraph:
     def _name(self) -> str:
         return str(self._seq.dag.get("component_name") or "sequence")
 
-    def _key(self, arena) -> tuple:
+    def _key(self, arena, rows: int) -> tuple:
         lo = arena.num_weights
         inputs = tuple((t.shape, t.dtype, t.stride()) if isinstance(t, torch.Tensor) else None
                        for t in arena.memory[lo:lo + arena.num_inputs])
-        return (self._seq.binding_key(), inputs)
+        return (rows, self._seq.binding_key(), inputs)
 
     def _statically_eager(self, idx: int, op) -> bool:
         return (idx in self._learnt_eager or op.arg_specs is None or self._seq.intercepted(op)
@@ -404,12 +436,14 @@ class DecodeSequenceGraph:
                         tuple(tuple(reads[i]) for i in range(start, end)), frozenset(consts), first_reader)
 
     # -- capture ---------------------------------------------------------------------------------------------------
-    def _capture(self, arena, key: tuple, part: _Partition) -> None:
+    def _capture(self, arena, key: tuple, rows: int, part: _Partition) -> None:
         seq = self._seq
         dispatch = seq.dispatch()
-        while len(self._steps) >= STEPS_KEPT:           # never more kept at once than the plan priced
-            self._steps.pop(next(iter(self._steps)))
-        step = _Step(self._backend.new_pool())
+        for kept in [k for k, s in self._steps.items() if s.rows == rows]:
+            self._drop(kept)                            # one step per row count kept at once: the set the plan priced
+        if self._pool is None:
+            self._pool = self._backend.new_pool()
+        step = _Step(rows, self._pool)
         owned: Dict[int, torch.Tensor] = {}
         replayed = 0
         for item in part.items:
@@ -556,7 +590,7 @@ class DecodeSequenceGraph:
                 continue
             why = self._feed(mem, item)
             if why:
-                self._steps.pop(key, None)
+                self._drop(key)
                 self._say(f"{self._name()}: a captured decode step was dropped - {why}")
                 seq.run_from(arena, item.seg.start)
                 return
