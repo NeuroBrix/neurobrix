@@ -148,7 +148,7 @@ def test_load_component_or_quant_with_device_shard_map(tmp_path, monkeypatch):
 
     loaded = load_component_or_quant(
         "int8",
-        {"ops": {"aten.mm::0": {"op_type": "aten.mm", "input_tensor_ids": ["x", "param::layers.0.q.weight"]}}},
+        {"ops": {"aten.linear::0": {"op_type": "aten.linear", "input_tensor_ids": ["x", "param::layers.0.q.weight"]}}},
         "tiny",
         lambda lin_ids, _p, _c: {"layers.0.q.weight"},
         str(comp_dir),
@@ -377,3 +377,25 @@ def test_each_quantized_weight_lands_where_the_plan_names_it_cold_and_warm(tmp_p
         assert n == 3, _pass
         assert {k: out[k].data.device.type for k in keys} == {
             "layers.0.q.weight": "cpu", "layers.0.k.weight": "meta", "layers.0.v.weight": "meta"}, _pass
+
+
+@pytest.mark.parametrize("ops,tensors,eligible", [
+    ({"mm": {"op_type": "aten::mm", "input_tensor_ids": ["x", "param::W"], "output_tensor_ids": ["y"]}}, {}, False),
+    ({"mm": {"op_type": "aten::mm", "input_tensor_ids": ["param::W", "x"], "output_tensor_ids": ["y"]}}, {}, False),
+    ({"t": {"op_type": "aten::t", "input_tensor_ids": ["param::W"], "output_tensor_ids": ["wt"]},
+      "mm": {"op_type": "aten::mm", "input_tensor_ids": ["x", "wt"], "output_tensor_ids": ["y"]}}, {}, True),
+    ({"t": {"op_type": "aten::t", "input_tensor_ids": ["param::W"], "output_tensor_ids": ["wt"]},
+      "mm": {"op_type": "aten::mm", "input_tensor_ids": ["wt", "x"], "output_tensor_ids": ["y"]}}, {}, False),
+    ({"mm": {"op_type": "aten::mm", "input_tensor_ids": ["x", "param::W"], "output_tensor_ids": ["y"]}},
+     {"param::W": {"pretransposed": True}}, True),
+    ({"am": {"op_type": "aten::addmm", "input_tensor_ids": ["b", "x", "param::W"], "output_tensor_ids": ["y"]}},
+     {"param::W": {"pretransposed": True}}, True),
+    ({"lin": {"op_type": "aten::linear", "input_tensor_ids": ["x", "param::W"], "output_tensor_ids": ["y"]}}, {}, True),
+    ({"lin": {"op_type": "aten::linear", "input_tensor_ids": ["param::W", "x"], "output_tensor_ids": ["y"]}}, {}, False),
+])
+def test_a_weight_is_quantized_only_where_every_use_reads_it_as_a_linear_weight(ops, tensors, eligible):
+    """The quantized GEMM forms x @ W.T: a parameter read as a left operand, or as an untransposed right one (a square
+    weight runs silently transposed), is never quantized; through aten::t, or stamped pretransposed, it is."""
+    from neurobrix.pytorch.core.runtime.runtime_quant import collect_linear_weight_ids
+
+    assert ("param::W" in collect_linear_weight_ids({"ops": ops, "tensors": tensors})) is eligible

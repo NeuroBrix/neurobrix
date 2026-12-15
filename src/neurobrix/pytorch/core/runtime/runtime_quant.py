@@ -82,39 +82,60 @@ def _require_dag(dag: Optional[dict], norm_mode: str) -> dict:
     return dag
 
 
+#: the operand position a GEMM reads its weight at as `x @ W.T` once that weight is transposed (`aten::t`, or stamped
+#: `pretransposed` by the compile that removed the transpose); `aten::linear` reads it there untransposed
+_RIGHT_OPERAND = {"aten::mm": 1, "aten::matmul": 1, "aten::addmm": 2}
+
+
+def _operands(op_data: dict) -> List[Tuple[int, str]]:
+    """The op's tensor operands with their positions: the recorded args' (each arg one position), else the input ids';
+    an input id the args do not carry has no known position (-1)."""
+    args = (op_data.get("attributes") or {}).get("args") or []
+    out = [(i, a["tensor_id"]) for i, a in enumerate(args)
+           if isinstance(a, dict) and a.get("type") == "tensor" and a.get("tensor_id")]
+    in_tids = list(op_data.get("input_tensor_ids") or [])
+    if not out:
+        return list(enumerate(in_tids))
+    seen = {tid for _, tid in out}
+    return out + [(-1, tid) for tid in in_tids if tid not in seen]
+
+
 def collect_linear_weight_ids(dag: Optional[dict]) -> Set[str]:
-    """Return linear-eligible weight IDs in both DAG (`param::...`) and loader key spaces."""
+    """Return linear-eligible weight IDs in both DAG (`param::...`) and loader key spaces: a parameter every use of
+    which reads it as a linear's weight, the product the quantized GEMM forms (`x @ W.T`): `aten::linear` at position
+    1, an `aten::t` whose every output is a GEMM's right operand, or a GEMM's right operand directly when the tensor
+    record says `pretransposed`. A left operand, or an untransposed right one, would be run transposed: never quantized."""
     if not isinstance(dag, dict):
         return set()
     ops_raw = dag.get("ops") or {}
     ops_iter = ops_raw.values() if isinstance(ops_raw, dict) else ops_raw
-    consumers: Dict[str, Set[str]] = {}
-    t_map: Dict[str, str] = {}
+    tensors_meta = dag.get("tensors") or {}
+    tensors_meta = tensors_meta if isinstance(tensors_meta, dict) else {}
+    uses: Dict[str, List[Tuple[str, int, Tuple[str, ...]]]] = {}
     for op_data in ops_iter:
         if not isinstance(op_data, dict):
             continue
         op_type = str(op_data.get("op_type") or "").replace("aten.", "aten::")
-        in_tids = list(op_data.get("input_tensor_ids") or [])
-        for arg in ((op_data.get("attributes") or {}).get("args") or []):
-            if isinstance(arg, dict) and arg.get("type") == "tensor" and arg.get("tensor_id"):
-                tid = arg["tensor_id"]
-                if tid not in in_tids:
-                    in_tids.append(tid)
-        if op_type == "aten::t" and in_tids:
-            for out_tid in (op_data.get("output_tensor_ids") or []):
-                t_map[out_tid] = in_tids[0]
-        for tid in in_tids:
-            consumers.setdefault(tid, set()).add(op_type)
-    for out_tid, src_tid in t_map.items():
-        consumers.setdefault(src_tid, set()).update(consumers.get(out_tid, ()))
-    allowed = {"aten::t", "aten::mm", "aten::addmm", "aten::matmul", "aten::linear"}
-    tensors_meta = dag.get("tensors") or {}
+        outs = tuple(op_data.get("output_tensor_ids") or ())
+        for pos, tid in _operands(op_data):
+            uses.setdefault(tid, []).append((op_type, pos, outs))
+
+    def _right(op_type: str, pos: int) -> bool:
+        return _RIGHT_OPERAND.get(op_type) == pos
+
+    def _as_weight(tid: str, op_type: str, pos: int, outs: Tuple[str, ...]) -> bool:
+        if op_type == "aten::linear":
+            return pos == 1
+        if op_type == "aten::t":
+            return all(_right(o, p) for out in outs for o, p, _ in uses.get(out, ()))
+        return _right(op_type, pos) and bool((tensors_meta.get(tid) or {}).get("pretransposed"))
+
     eligible: Set[str] = set()
-    for tid, ops in consumers.items():
-        if tid.startswith("param::") and ops and ops.issubset(allowed):
+    for tid, tid_uses in uses.items():
+        if tid.startswith("param::") and all(_as_weight(tid, *u) for u in tid_uses):
             eligible.add(tid)
             eligible.add(tid[len("param::"):])
-            wname = (tensors_meta.get(tid) or {}).get("weight_name") if isinstance(tensors_meta, dict) else None
+            wname = (tensors_meta.get(tid) or {}).get("weight_name")
             if wname:
                 eligible.add(str(wname))
     return eligible

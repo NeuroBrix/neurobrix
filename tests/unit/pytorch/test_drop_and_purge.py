@@ -33,7 +33,7 @@ def test_pytorch_drop_original_weights_warm_load_and_refusals(tmp_path, monkeypa
     )
     dag = {
         "ops": {
-            "mm0": {"op_type": "aten::mm", "input_tensor_ids": ["x", "param::layers.0.q.weight"], "output_tensor_ids": ["y"]}
+            "mm0": {"op_type": "aten::linear", "input_tensor_ids": ["x", "param::layers.0.q.weight"], "output_tensor_ids": ["y"]}
         }
     }
 
