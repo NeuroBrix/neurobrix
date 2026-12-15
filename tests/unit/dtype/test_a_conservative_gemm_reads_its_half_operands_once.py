@@ -146,7 +146,9 @@ def test_host_half_operands_keep_the_upcast_path():
 
 
 def test_the_calibrated_path_is_untouched():
-    out, ops = _run("mm", aten.mm, lambda: (_x(), _w_t()), contract=True)
+    # two rows: one row on that path runs as its GEMV (test_a_one_row_half_gemm_runs_as_its_gemv.py)
+    out, ops = _run("mm", aten.mm, lambda: (torch.empty(2, 64, dtype=torch.float16, device="cuda"), _w_t()),
+                    contract=True)
     assert ops == [aten.mm.default] and out.dtype == torch.float16
 
 

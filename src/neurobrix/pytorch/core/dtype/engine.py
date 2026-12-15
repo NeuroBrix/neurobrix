@@ -437,6 +437,37 @@ def _fp32_out_overload(op_name: str, func: Callable):
     return packet.dtype
 
 
+def _one_row_gemv(func: Callable):
+    """The GEMV form of `func` for a half product of ONE activation row: `mm(a, b)` as `mv(b.t(), a[0])`, `addmm(bias,
+    a, b, beta=, alpha=)` as `addmv(bias, b.t(), a[0], beta=, alpha=)`, each output given back as its [1, N] row (a
+    decode projection reads each weight row once, no tensor-core tile padded from one row). The other branch routes
+    the same GEMMs to its GEMV kernel (`gemv_takes`); torch has a one-vector GEMV only, so one row is the limit here.
+    Taken only for operands on a CUDA device, all at one half dtype, without extra arguments; None where `func` is
+    not the plain ATen `mm` / `addmm` (a quantized or bound handler keeps its own call)."""
+    aten = torch.ops.aten
+
+    def one_half_row(a, b, *rest) -> bool:
+        return (a.dim() == 2 and a.shape[0] == 1 and b.dim() == 2 and a.dtype in _HALF_DTYPES
+                and all(t.dtype == a.dtype and t.is_cuda for t in (a, b, *rest)))
+
+    if func is aten.mm:
+        def mm_gemv(args: tuple, kwargs: dict):
+            if len(args) != 2 or kwargs or not one_half_row(*args):
+                return None
+            a, b = args
+            return aten.mv(b.t(), a[0]).unsqueeze(0)
+        return mm_gemv
+    if func is aten.addmm:
+        def addmm_gemv(args: tuple, kwargs: dict):
+            if (len(args) != 3 or not set(kwargs) <= {"beta", "alpha"} or not isinstance(args[0], torch.Tensor)
+                    or args[0].dim() > 2 or not one_half_row(args[1], args[2], args[0])):
+                return None
+            bias, a, b = args
+            return aten.addmv(bias[0] if bias.dim() == 2 else bias, b.t(), a[0], **kwargs).unsqueeze(0)
+        return addmm_gemv
+    return None
+
+
 def _reads_half_operands(args: tuple) -> bool:
     """True when the `.dtype` overload takes `args` (its positional tensor operands, out_dtype appended
     after them) as they are: all on a CUDA device (the overload's only kernel), the two multiplied ones
@@ -985,9 +1016,13 @@ class DtypeEngine:
         Matches PyTorch autocast behavior for ops in AT_FORALL_LOWER_PRECISION_FP.
         These are compute-heavy ops (matmul, conv) that benefit from half-precision.
         Pure input casting - no output clamping (standard PyTorch AMP).
+
+        A plain `mm` / `addmm` whose cast operands are one half activation row on a CUDA device runs as its GEMV
+        (`_one_row_gemv`): the same half product, each weight row read once; any other call runs `func` itself.
         """
         assert self.compute_dtype is not None  # Guaranteed by caller check
         compute: torch.dtype = self.compute_dtype
+        gemv = _one_row_gemv(func)
 
         def _cast(a):
             if isinstance(a, torch.Tensor):
@@ -1001,7 +1036,15 @@ class DtypeEngine:
 
         def lower_precision_func(*args, **kwargs):
             return func(*(_cast(a) for a in args), **kwargs)
-        return lower_precision_func
+
+        if gemv is None:
+            return lower_precision_func
+
+        def lower_precision_gemm(*args, **kwargs):
+            args = tuple(_cast(a) for a in args)
+            routed = gemv(args, kwargs)
+            return func(*args, **kwargs) if routed is None else routed
+        return lower_precision_gemm
 
     def _make_promote_wrapper(self, func: Callable) -> Callable:
         """
