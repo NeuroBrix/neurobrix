@@ -99,8 +99,9 @@ def kv_cache_size(entry: Mapping[str, Any], token_bytes: int, max_tokens: int, p
                   remaining_bytes: int, floor_max_tokens: Optional[int] = None,
                   growth_reserve_bytes: int = 0, max_context: Optional[int] = None) -> Dict[str, int]:
     """{max_cache_len, initial_cache_len, memory_bytes}: as many positions as the remaining bytes afford, bounded by the
-    request (run: max_tokens + margin) or the effective window (serve: min(declared window, --max-context)), never
-    beyond the window. Refused by name below the minimum."""
+    request (run: the larger of the package's max_tokens and the request's own `floor_max_tokens`, + margin) or the
+    effective window (serve: min(declared window, --max-context)), never beyond the window. Refused by name below the
+    minimum."""
     if int(growth_reserve_bytes) < 0:
         raise ValueError(f"kv_cache_size: growth_reserve_bytes {growth_reserve_bytes}")
     cap = validate_max_context(max_context)
@@ -109,6 +110,10 @@ def kv_cache_size(entry: Mapping[str, Any], token_bytes: int, max_tokens: int, p
         raise StateUndeclared("ZERO FALLBACK: serving plans the decoder's whole window, and its KV state declares none")
     window = effective_kv_window(raw_window, cap)
     upper = window if (serve or not max_tokens) else int(max_tokens) + int(prompt_margin)
+    if not serve and floor_max_tokens:
+        # a run's own request past the package's bound (a long prompt, an image's positions) is what it holds: the
+        # package's max_tokens + margin never cuts it (a VLM's 680 positions were cut to 640 and refused at token 217)
+        upper = max(upper, kv_min_tokens(floor_max_tokens, prompt_margin, False))
     upper = min(upper, window) if window else upper
     above = max(int(remaining_bytes) - int(growth_reserve_bytes), 0)
     grown = above // int(token_bytes) if token_bytes > 0 else 0
