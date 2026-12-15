@@ -199,3 +199,19 @@ def test_the_peak_line_round_trips_and_says_na():
     import pytest
     with pytest.raises(ValueError, match="no \\[Peak\\] line"):
         rt.parse_peak("[Timings] load_s=1.0")
+
+
+def test_a_second_request_does_not_count_the_first_ones_tokens():
+    """Two requests of one process (a daemon, `run --turns`): the second opens its own tally, so its token count and
+    first token are its own, never the first request's carried over."""
+    RT.reset()
+    RT.begin_request()
+    for step in range(3):
+        decode_progress.record(step, step + 1, 7, False)
+    RT.end_request()
+    assert decode_progress.tally()["n"] == 3
+    RT.begin_request()
+    assert decode_progress.tally()["n"] == 0
+    decode_progress.record(0, 1, 7, True)
+    assert decode_progress.tally()["n"] == 1
+    RT.reset()
