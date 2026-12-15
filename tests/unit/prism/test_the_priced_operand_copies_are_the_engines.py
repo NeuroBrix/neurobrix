@@ -140,8 +140,8 @@ LAYOUT_CASES = [
 @pytest.mark.parametrize("strided", [True, False], ids=["strided", "contiguous"])
 def test_an_fp32_operand_the_fp32_wrapper_makes_contiguous_is_priced_only_when_strided(op_type, dtypes, pinned,
                                                                                        strided):
-    """`_make_fp32_wrapper` casts no fp32 operand, and still `.contiguous()`s one that reaches it strided (a transposed
-    fp32 weight): Prism names it beside the casts (`ExecutedWidths.layout`), and the captured step's reserve copies it
+    """`_make_fp32_wrapper` casts no fp32 operand, and off its GEMM path still `.contiguous()`s one that reaches it
+    strided (a transposed fp32 weight): Prism names it beside the casts (`ExecutedWidths.layout`), and the captured step's reserve copies it
     where it is strided (`sequence_graph_reserve._op_events`)."""
     from neurobrix.pytorch.core.dtype.engine import DtypeEngine
     pin = frozenset({"op::0"}) if pinned else frozenset()
@@ -165,6 +165,7 @@ def test_an_fp32_operand_the_fp32_wrapper_makes_contiguous_is_priced_only_when_s
     priced += [(ins.index(t), "float32") for t in layout.get("op::0", []) if strided and t == ins[0]]
     assert sorted(priced) == got, f"{op_type} {dtypes}: Prism {sorted(priced)} vs the engine's {got}"
     # under the fp32 wrapper every fp32 operand and no other (a half one is copied by its cast, never priced twice);
-    # the promote wrapper makes no layout copy
-    wrapped = op_type != "aten::atan2"
+    # the promote wrapper and the fp32 wrapper's GEMM path (an unpinned mm: its operands keep their strides) make no
+    # layout copy
+    wrapped = op_type != "aten::atan2" and (op_type != "aten::mm" or pinned)
     assert layout.get("op::0", []) == [t for t, d in zip(ins, dtypes) if d == "float32" and wrapped]

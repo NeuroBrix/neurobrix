@@ -3,8 +3,9 @@
 `DtypeEngine._make_fp32_wrapper` given a GEMM keeps its precision class (exact fp16 products, fp32
 accumulate, fp32 output) without copying the weight: half operands go to the op's own `.dtype`
 overload with out_dtype fp32; an fp32 operand keeps the fp32 path, upcast without a contiguous
-copy. The card-less cells run on fake CUDA tensors (FakeTensorMode, no card touched) and record the
-ATen calls the wrapper makes; the CUDA cells skip without a card and compare against fp64.
+copy. The card-less cells run on fake CUDA tensors (FakeTensorMode, no card touched, no CUDA dispatch:
+they pass on a torch built without CUDA) or on host tensors, and record the ATen calls the wrapper
+makes; the CUDA cells skip without a card and compare against fp64.
 """
 from __future__ import annotations
 
@@ -150,14 +151,15 @@ def test_the_calibrated_path_is_untouched():
 
 
 def test_a_non_gemm_fp32_op_still_upcasts_and_makes_contiguous():
-    # `div` shares the conservative branch: its operands keep today's contiguous fp32 copies
+    # `div` shares the conservative branch: its operands keep today's contiguous fp32 copies (host
+    # tensors computed for real: the copy path is device-blind, and a torch built without CUDA runs it)
     fn = _engine().compile_op("aten::div", aten.div, {})
-    with FakeTensorMode():
-        a = torch.empty(8, 4, dtype=torch.float16, device="cuda").t()
-        b = torch.empty(4, 8, dtype=torch.float16, device="cuda")
-        with _Calls() as calls:
-            out = fn(a, b)
-    assert out.dtype == torch.float32
+    a = torch.randn(8, 4).half().t()
+    b = torch.randn(4, 8).half()
+    with _Calls() as calls:
+        out = fn(a, b)
+    assert out.dtype == torch.float32 and out.is_contiguous()
+    torch.testing.assert_close(out, a.float() / b.float())
     assert aten._to_copy.default in calls.ops and aten.clone.default in calls.ops
 
 
