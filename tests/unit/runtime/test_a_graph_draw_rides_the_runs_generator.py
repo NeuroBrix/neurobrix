@@ -128,6 +128,7 @@ def test_the_executor_arms_the_resolver_generator_for_the_request_and_disarms_af
     rt.executors, rt.modules = {}, {}
     rt.strategy = object()
     rt._connections_index, rt._loop_id, rt._nbx_path_str = {}, None, ""
+    rt._container_id = "/stand-in/container"   # the container identity a real load reads (`_container_identity`)
     rt._persistent_mode, rt._binned_request = False, None
     rt.setup = lambda: None
     rt._prepare_defaults = lambda inputs: {"seed": SEED}

@@ -69,6 +69,7 @@ def _setup(monkeypatch, mode, plan):
     executor = branch_door.module("core.runtime", "executor", mode=mode).RuntimeExecutor   # the mode's branch's own
     ex = executor.__new__(executor)
     ex.mode, ex.plan, ex._is_setup = mode, plan, False
+    ex._container_id = "/stand-in/container"   # the container identity a real load reads (`_container_identity`)
     for name in ("_setup_modules", "_setup_executors", "_init_strategy"):
         monkeypatch.setattr(ex, name, lambda: None)
     ex.setup()
@@ -78,6 +79,7 @@ def test_the_compiled_setup_applies_the_vendors_allocator_before_the_executors(m
     order = []
     ex = RuntimeExecutor.__new__(RuntimeExecutor)
     ex.mode, ex.plan, ex._is_setup = "compiled", _plan(V100), False
+    ex._container_id = "/stand-in/container"   # the container identity a real load reads (`_container_identity`)
     for name in ("_setup_modules", "_init_strategy"):
         monkeypatch.setattr(ex, name, lambda: None)
     monkeypatch.setattr(ex, "_setup_executors", lambda: order.append(list(setter)))

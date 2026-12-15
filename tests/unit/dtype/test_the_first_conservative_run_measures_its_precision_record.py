@@ -620,3 +620,27 @@ def test_the_executor_s_op_by_op_pass_ends_through_end_of_run_with_its_pass_coun
     src = inspect.getsource(GraphExecutor._execute_all_ops)
     assert src.count("_cal_seq.end_of_run(self._range_census,") == 2
     assert src.count("self.decode_step, pass_done=True)") == 1
+
+
+def test_two_writers_of_one_record_never_share_a_temporary_file(tmp_path, monkeypatch):
+    """`CalibrationRecord.save` writes through a temporary file of its own (two processes measuring the same model
+    write the same record path): each save asks for a fresh name beside the record, and a failed write leaves
+    neither a temporary file nor a torn record."""
+    import os as _os
+    rec = cal.CalibrationRecord.__new__(cal.CalibrationRecord)
+    monkeypatch.setattr(rec, "to_dict", lambda: {"k": 1}, raising=False)
+    path = tmp_path / "store" / "model.json"
+    names = []
+    real = _os.replace
+    monkeypatch.setattr(cal.os, "replace", lambda a, b: (names.append(str(a)), real(a, b)))
+    rec.save(path)
+    rec.save(path)
+    assert len(set(names)) == 2 and all(n != str(path) + ".tmp" for n in names), names
+    assert json.loads(path.read_text()) == {"k": 1}
+
+    def boom(a, b):
+        raise OSError("disk full")
+    monkeypatch.setattr(cal.os, "replace", boom)
+    with pytest.raises(OSError):
+        rec.save(path)
+    assert sorted(p.name for p in path.parent.iterdir()) == ["model.json"], "no temporary file left behind"
