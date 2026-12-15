@@ -232,3 +232,34 @@ def test_batched_restore_into_skips_copy_when_recurrent_state_cannot_rewind():
     assert t.restored_pages == before_restored
     assert cache2.tier_length() == 0
     assert t.prefix_status()["reused_positions"] == 0
+
+
+def test_fresh_pytorch_paged_kv_cache_restores_parked_prefix_before_first_prefill():
+    """Regression (t3337g02): a fresh PyTorch PagedKVCache (pool=None, k_pools={}) created for a concurrent batched
+    request must allocate its pool and per-layer pools inside tier_resume so restore_into copies the parked prefix
+    without KeyError/AttributeError."""
+    import torch
+    from neurobrix.pytorch import kv_host_tier as pt_backend
+    from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheConfig
+    from neurobrix.pytorch.core.runtime.graph.paged_kv_cache import PagedKVCache
+
+    cfg = KVCacheConfig(num_layers=2, num_kv_heads=2, k_head_dim=4, v_head_dim=4, max_cache_len=64, dtype="float32")
+    t = KVTier(4, False, "test", 64, backend=pt_backend)
+    c1 = PagedKVCache(cfg, page_tokens=4, async_release=False)
+    c1.default_device = torch.device("cpu")
+    k0 = torch.arange(1 * 2 * 8 * 4, dtype=torch.float32).reshape(1, 2, 8, 4)
+    v0 = k0 + 100.0
+    for layer in range(2):
+        c1.update(layer, k0 + layer, v0 + layer)
+    r1 = list(range(10, 19))
+    assert t.park(r1[:8], c1) == 2
+
+    # Fresh cache: pool is None, k_pools is empty
+    c2 = PagedKVCache(cfg, page_tokens=4, async_release=False)
+    c2.default_device = torch.device("cpu")
+    assert c2.pool is None and not c2.k_pools
+    assert t.restore_into(c2, r1) == 8
+    assert c2.tier_length() == 8
+    for layer in range(2):
+        k_got, v_got = c2.get_cache(layer)
+        assert torch.equal(k_got, k0 + layer) and torch.equal(v_got, v0 + layer)

@@ -919,6 +919,10 @@ class AutoregressiveHandler(FlowHandler):
         hidden = yield from session.prefill_steps(input_ids, batch_size, start=start, chunk=chunk)
         _phase_mark("flow.prefill.done", dev_sync, mem_note)
         _kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
+        if _kv_cache is not None and hasattr(_kv_cache, "get_layer_devices"):
+            _ld = _kv_cache.get_layer_devices()
+            if _ld:
+                session.executor.__dict__["_kv_layer_devices"] = _ld
         if getattr(self.ctx, "kv_session", None) is None and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
             self.ctx.kv_tier.park([int(t) for t in input_ids[0].tolist()], _kv_cache)
         if self._can_speculate_ngram(session, strategy, generator, batch_size):
@@ -1248,6 +1252,9 @@ class AutoregressiveHandler(FlowHandler):
         if kv_wrapper is None:
             kv_wrapper = StateCacheFactory.create(self.ctx, lm_config, device, dtype,
                                                   hardware=(getattr(executor, 'vendor', None), getattr(executor, 'arch', None)))
+            if hasattr(kv_wrapper.cache, "default_device"):
+                kv_wrapper.cache.default_device = torch.device(device)
+                kv_wrapper.cache._layer_devices = executor.__dict__.get("_kv_layer_devices")
             if kv_session is not None:            # a served session: past the plan's cache, the host spill (R30)
                 from neurobrix.core.state.kv_tier import attach_spill, session_chunk_reserve
                 log.info(attach_spill(kv_wrapper.cache, self.ctx.kv_tier,

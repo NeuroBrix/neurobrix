@@ -51,6 +51,8 @@ class PagedKVCache:
         self.holder = None      # the serving session whose positions the cache holds (core/state/kv_session), or None
         # each sequence's page ids on each device, as last uploaded (`_device_pages`): {(sequence, device): (ids, tensor)}
         self._pages_on_device: Dict[Tuple[int, torch.device], Tuple[tuple, torch.Tensor]] = {}
+        self.default_device: Optional[torch.device] = None
+        self._layer_devices: Optional[Dict[int, torch.device]] = None
 
     # -- capacity --------------------------------------------------------------------------------------------------
     def _pages_for(self, positions: int) -> int:
@@ -397,10 +399,18 @@ class PagedKVCache:
     @torch.inference_mode()
     def tier_resume(self, length: int) -> None:
         """The sequence holds `length` positions restored from the host: their pages granted (every layer's pool
-        extended to them), the lengths moved."""
+        extended to them), the lengths moved. Allocates the pool and per-layer pools on a fresh cache whose layers have
+        not prefilled yet (batched concurrent serving)."""
+        if self.pool is None:
+            self.batch = 1
+            self._paginate(1)
         self._reserve(int(length))
         for layer in range(self.config.num_layers):
-            self._layer_pools(layer, self.k_pools[layer].device)
+            dev = (self.k_pools[layer].device if layer in self.k_pools
+                   else (self._layer_devices.get(layer) if self._layer_devices else None) or self.default_device)
+            if dev is None:
+                raise RuntimeError(f"ZERO FALLBACK: PagedKVCache.tier_resume has no device for layer {layer}")
+            self._layer_pools(layer, dev)
             self.lens[layer] = int(length)
         self._seq_len = int(length)
 
