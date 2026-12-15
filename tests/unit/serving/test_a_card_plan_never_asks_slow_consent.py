@@ -35,6 +35,7 @@ def _engine(monkeypatch, twin, strategy):
     e._accept_slow, e._slow_consent_granted = False, False
     e._defer_slow_consent, e._prewarm_deferred, e._slow_plan_assessment, e._is_loaded = False, False, None, True
     e._prewarm = lambda: None
+    e.ssd_stream_budget_mb = 0    # the daemon's disk-stream budget (7a12b7869), read by `_plan_and_gate_slow`: none asked
     plan = types.SimpleNamespace(strategy=strategy, estimated_s=SESSION_ESTIMATE_S, components={},
                                  primary_device="cuda:0")
 
