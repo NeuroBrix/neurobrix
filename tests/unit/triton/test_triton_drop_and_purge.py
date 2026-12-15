@@ -9,7 +9,9 @@ import pytest
 from nbxtensor import DType, Tensor
 
 
-def test_triton_drop_original_weights_warm_load_and_refusals(tmp_path, monkeypatch):
+# `only` None (a direct call) and the executor's consumed set (what the entry hands on): the drop runs for both
+@pytest.mark.parametrize("consumed", [None, {"layers.0.q.weight", "embed_tokens.weight"}])
+def test_triton_drop_original_weights_warm_load_and_refusals(tmp_path, monkeypatch, consumed):
     import nbxtensor.device as dev_mod
     import neurobrix.triton.core.runtime.runtime_quant as rq
     from neurobrix.core.state.quant_cache_layout import inspect_quant_disk_cache, read_dropped_marker
@@ -57,7 +59,7 @@ def test_triton_drop_original_weights_warm_load_and_refusals(tmp_path, monkeypat
 
     loaded = rq.load_triton_component_or_quant(
         "int8", dag, "tiny", lambda ids, *_: {"layers.0.q.weight"}, str(nbx_dir), "model",
-        0, DType.float16, None, None, None, _fake_load, lambda _l, q: q,
+        0, DType.float16, None, consumed, None, _fake_load, lambda _l, q: q,
         drop_original_weights=True,
     )
     assert "embed_tokens.weight" in loaded and "layers.0.q.weight" in loaded

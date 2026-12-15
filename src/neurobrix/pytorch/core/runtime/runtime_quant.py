@@ -832,7 +832,9 @@ def load_component_or_quant(
             resolved_root_out=drop_roots,
         )
         loaded.update(join_fn(loaded, qw))
-    if drop_original_weights and nbx_path and component and only is None:
+    # `only` here is the executor's consumed set (the entry refuses a partial load under quantization), so it never
+    # stands for a partial request: testing it for None kept the drop from ever running through the executor
+    if drop_original_weights and nbx_path and component:
         _drop_shards_if_ready(
             nbx_path, component, qw_mode, compute_dtype, loaded,
             cache_dir=(drop_roots[-1] if drop_roots else None),

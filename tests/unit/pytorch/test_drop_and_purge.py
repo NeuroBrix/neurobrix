@@ -10,7 +10,9 @@ import pytest
 torch = pytest.importorskip("torch")
 
 
-def test_pytorch_drop_original_weights_warm_load_and_refusals(tmp_path, monkeypatch):
+# `only` None (a direct call) and the executor's consumed set (what the entry hands on): the drop runs for both
+@pytest.mark.parametrize("consumed", [None, {"layers.0.q.weight", "embed_tokens.weight"}])
+def test_pytorch_drop_original_weights_warm_load_and_refusals(tmp_path, monkeypatch, consumed):
     import neurobrix.pytorch.core.runtime.runtime_quant as rq
     from neurobrix.core.state.quant_cache_layout import inspect_quant_disk_cache, read_dropped_marker
 
@@ -53,7 +55,7 @@ def test_pytorch_drop_original_weights_warm_load_and_refusals(tmp_path, monkeypa
 
     loaded = rq.load_component_or_quant(
         "int8", dag, "tiny", lambda ids, *_: {"layers.0.q.weight"}, str(nbx_dir), "model",
-        "cpu", torch.float16, None, None, None, _fake_load, lambda _l, q: q,
+        "cpu", torch.float16, None, consumed, None, _fake_load, lambda _l, q: q,
         drop_original_weights=True,
     )
     assert "embed_tokens.weight" in loaded and "layers.0.q.weight" in loaded
