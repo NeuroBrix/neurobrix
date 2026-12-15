@@ -345,7 +345,9 @@ def test_quant_cache_lock_refuses_without_fcntl(tmp_path, monkeypatch):
     import neurobrix.triton.core.runtime.runtime_quant as rq
 
     monkeypatch.setattr(qcl, "_fcntl", None)
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK: --quantize-weights requires POSIX fcntl.flock"):
+    monkeypatch.setattr(qcl, "_msvcrt", None)
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: --quantize-weights requires an OS file lock \\(POSIX "
+                                           "fcntl.flock or Windows msvcrt.locking\\)"):
         with rq.quant_cache_lock(tmp_path / "cache", "triton", exclusive=True):
             pass
 
@@ -410,12 +412,15 @@ def test_each_quantized_weight_lands_where_the_plan_names_it_cold_and_warm(tmp_p
         return {k: Tensor.from_numpy(rng.normal(0.0, 0.2, (16, 64)).astype(np.float16), device="cpu")
                 for k in sorted(only or ())}
 
-    for _pass in ("cold", "warm"):
+    def _forbid_load(*_a, **_kw):
+        raise AssertionError("the warm pass read the original weights")
+
+    for _pass, load in (("cold", _fake_load), ("warm", _forbid_load)):
         asked.clear()
         roots = []
         _, n, _ = rq_mod.load_or_quantize_triton_linear_weights(
             str(tmp_path / "m"), "model", 0, DType.float16, set(keys), "int8", model_name="tiny",
-            load_fn=_fake_load, shard_map=shard_map, resolved_root_out=roots)
+            load_fn=load, shard_map=shard_map, resolved_root_out=roots)
         assert len(roots) == 1 and roots[0].parent == tmp_path / "qcache", _pass
         index_map = json.loads((roots[0] / "weights_index.json").read_text(encoding="utf-8"))
         assert n == 3, _pass
@@ -443,3 +448,16 @@ def test_a_weight_is_quantized_only_where_every_use_reads_it_as_a_linear_weight(
     from neurobrix.triton.core.runtime.runtime_quant import collect_linear_weight_ids
 
     assert ("param::W" in collect_linear_weight_ids({"ops": ops, "tensors": tensors})) is eligible
+
+
+@pytest.mark.parametrize("returned,eligible", [((), True), (("wt",), False), (("param::W",), False)])
+def test_a_weight_the_graph_returns_itself_or_through_its_transpose_stays_dense(returned, eligible):
+    """The compile keeps a transpose the graph returns (its output is a value the caller reads), and that transpose
+    cannot run on a quantized weight: a weight whose aten::t output, or which itself, is a graph output stays dense;
+    an internal transpose read only as a GEMM's right operand stays eligible."""
+    from neurobrix.triton.core.runtime.runtime_quant import collect_linear_weight_ids
+
+    ops = {"t": {"op_type": "aten::t", "input_tensor_ids": ["param::W"], "output_tensor_ids": ["wt"]},
+           "mm": {"op_type": "aten::mm", "input_tensor_ids": ["x", "wt"], "output_tensor_ids": ["y"]}}
+    dag = {"ops": ops, "tensors": {}, "output_tensor_ids": ["y", *returned]}
+    assert ("param::W" in collect_linear_weight_ids(dag)) is eligible

@@ -359,11 +359,12 @@ def test_a_drop_whose_cache_an_eviction_removed_first_refuses_and_keeps_the_shar
 
 
 def test_a_purge_that_runs_during_a_drop_never_loses_the_weights(tmp_path, monkeypatch):
-    """A purge started while a drop holds its branch's cache lock (here inside the drop's dense save) waits on that lock:
-    either the drop completes with its cache intact and the purge then refuses by name on the dropped marker, or the
-    purge ran first and the drop refuses by name keeping the original shards. The weights always keep one copy."""
+    """A purge started while a drop holds its branch's cache lock (here inside the drop's dense save) reaches that lock
+    and waits on it: it takes it only once the drop has released it, the drop completes with its cache intact, and the
+    purge then refuses by name on the dropped marker. The weights always keep one copy."""
     import threading
-    import time
+    from contextlib import contextmanager
+    import neurobrix.core.state.quant_cache_layout as layout
     import neurobrix.pytorch.core.runtime.runtime_quant as rq
     from neurobrix.core.state.quant_cache_layout import purge_quant_caches, quant_cache_root
 
@@ -382,6 +383,20 @@ def test_a_purge_that_runs_during_a_drop_never_loses_the_weights(tmp_path, monke
     (cache / "weights_index.json").write_text(json.dumps({"w": "w.nbxq1"}), encoding="utf-8")
     (cache / "w.nbxq1").write_bytes(b"q")
     purge = {}
+    reached, taken, drop_done = threading.Event(), threading.Event(), threading.Event()
+    real_branch_lock = layout.quant_cache_lock
+
+    @contextmanager
+    def _purge_branch_lock(root, branch, **kw):             # the purge's own lock calls (the drop's are rq's name)
+        if branch == "pytorch":
+            reached.set()
+        with real_branch_lock(root, branch, **kw):
+            if branch == "pytorch":
+                purge["taken_after_drop"] = drop_done.is_set()
+                taken.set()
+            yield
+
+    monkeypatch.setattr(layout, "quant_cache_lock", _purge_branch_lock)
 
     def _purge():
         try:
@@ -395,22 +410,187 @@ def test_a_purge_that_runs_during_a_drop_never_loses_the_weights(tmp_path, monke
     def _save_then_purge(cache_dir, loaded):
         real_save(cache_dir, loaded)
         thread.start()
-        time.sleep(0.5)                                      # the purge's moment, inside the drop's locked window
+        assert reached.wait(timeout=30), "the purge never reached the branch cache lock"
+        assert not taken.wait(timeout=0.5), "the purge took the branch cache lock the drop holds"
 
     monkeypatch.setattr(rq, "_save_nonquant_cache", _save_then_purge)
-    drop_error = None
-    try:
-        rq._drop_shards_if_ready(str(model_dir), "lm", "int8", torch.float16, {"norm.weight": torch.ones(4, dtype=torch.float16)}, cache_dir=cache)
-    except RuntimeError as exc:
-        drop_error = str(exc)
+    real_unlink = rq.unlink_extracted_shards_under_lock
+
+    def _unlink_then_mark(*a, **kw):
+        out = real_unlink(*a, **kw)
+        drop_done.set()
+        return out
+
+    monkeypatch.setattr(rq, "unlink_extracted_shards_under_lock", _unlink_then_mark)
+    rq._drop_shards_if_ready(str(model_dir), "lm", "int8", torch.float16,
+                             {"norm.weight": torch.ones(4, dtype=torch.float16)}, cache_dir=cache)
     thread.join(timeout=30)
-    assert not thread.is_alive()
-    if drop_error is None:
-        assert (cache / "weights_index.json").is_file() and (cache / "w.nbxq1").is_file()
-        assert (comp_dir / ".shards_dropped.json").is_file() and not shard.exists()
-        assert "result" not in purge
-        assert "ZERO FALLBACK: cannot --purge-quant-cache for 'ModelRace'" in purge["error"]
+    assert not thread.is_alive() and purge["taken_after_drop"] is True
+    assert (cache / "weights_index.json").is_file() and (cache / "w.nbxq1").is_file()
+    assert (comp_dir / ".shards_dropped.json").is_file() and not shard.exists()
+    assert "result" not in purge
+    assert "ZERO FALLBACK: cannot --purge-quant-cache for 'ModelRace'" in purge["error"]
+
+
+def _dropped_component_fixture(tmp_path, monkeypatch, name="ModelDrop"):
+    """A model component `lm` with one shard and its complete int8 cache under the PyTorch root."""
+    from neurobrix.core.state.quant_cache_layout import quant_cache_root
+
+    (tmp_path / "nbx_home").mkdir(exist_ok=True)
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    model_dir = tmp_path / "models" / name
+    comp_dir = model_dir / "components" / "lm"
+    comp_dir.mkdir(parents=True)
+    shard = comp_dir / "shard_0.safetensors"
+    shard.write_bytes(b"orig")
+    (comp_dir / "weights_index.json").write_text(json.dumps({"w": "shard_0.safetensors"}), encoding="utf-8")
+    cache = quant_cache_root("pytorch") / f"{name}_lm_fp"
+    cache.mkdir(parents=True)
+    (cache / "manifest.json").write_text(json.dumps({"nbx_path": str(model_dir.resolve()), "component": "lm",
+                                                     "mode": "int8"}), encoding="utf-8")
+    (cache / "weights_index.json").write_text(json.dumps({"w": "w.nbxq1"}), encoding="utf-8")
+    (cache / "w.nbxq1").write_bytes(b"q")
+    return model_dir, comp_dir, shard, cache
+
+
+def test_the_drop_makes_its_cache_pin_and_marker_durable_before_any_shard_is_unlinked(tmp_path, monkeypatch):
+    """A crash right after a shard's unlink must find its replacement on disk: every cache file, the cache directory and
+    its entry in the root, the pin and the dropped marker (each file and its directory) are synced before the first
+    original shard is unlinked."""
+    import os
+    from pathlib import Path
+    import neurobrix.pytorch.core.runtime.runtime_quant as rq
+
+    model_dir, comp_dir, shard, cache = _dropped_component_fixture(tmp_path, monkeypatch)
+    events = []
+    real_fsync, real_unlink = os.fsync, Path.unlink
+
+    def _fsync(fd):
+        events.append(("fsync", os.readlink(f"/proc/self/fd/{fd}")))
+        return real_fsync(fd)
+
+    def _unlink(self, *a, **kw):
+        events.append(("unlink", str(self)))
+        return real_unlink(self, *a, **kw)
+
+    monkeypatch.setattr(os, "fsync", _fsync)
+    monkeypatch.setattr(Path, "unlink", _unlink)
+    rq._drop_shards_if_ready(str(model_dir), "lm", "int8", torch.float16,
+                             {"norm.weight": torch.ones(4, dtype=torch.float16)}, cache_dir=cache)
+    assert not shard.exists()
+    first_unlink = events.index(("unlink", str(shard)))
+    synced = [path for kind, path in events[:first_unlink] if kind == "fsync"]
+    cache, comp_dir = cache.resolve(), comp_dir.resolve()            # /proc names the real path
+    for name in ("manifest.json", "weights_index.json", "w.nbxq1", "nonquant.npz", "nonquant_meta.json"):
+        assert str(cache / name) in synced, name
+    assert str(cache) in synced and str(cache.parent) in synced and str(comp_dir) in synced
+    assert any(Path(s).name.startswith(".drop_pin.json.") for s in synced)
+    assert any(Path(s).name.startswith("..shards_dropped.json.") for s in synced)
+    assert synced.index(str(comp_dir)) > max(i for i, s in enumerate(synced) if ".shards_dropped.json." in s)
+
+
+@pytest.mark.parametrize("installed_mode,installed_dtype,refused", [
+    ("int8", "float16", False), ("int4", "float16", True), ("int8", "bfloat16", True)])
+def test_a_drop_whose_shards_another_request_dropped_first_checks_the_installed_mode(
+        tmp_path, monkeypatch, installed_mode, installed_dtype, refused):
+    """Two requests loaded the component before either dropped: the second finds no shard under the component lock.
+    It is done only if the installed marker is its own mode and dtype; otherwise it refuses by name naming the installed
+    one (its replacement was never installed, and its next launch would refuse on that marker)."""
+    import neurobrix.pytorch.core.runtime.runtime_quant as rq
+    from neurobrix.core.state.quant_cache_layout import dropped_marker_path, read_dropped_marker
+
+    model_dir, comp_dir, shard, cache = _dropped_component_fixture(tmp_path, monkeypatch)
+    shard.unlink()
+    dropped_marker_path(str(model_dir), "lm").write_text(json.dumps(
+        {"mode": installed_mode, "torch_dtype": installed_dtype, "fingerprint": "other_fp"}), encoding="utf-8")
+    if refused:
+        with pytest.raises(RuntimeError, match=f"ZERO FALLBACK: original weight shards for component 'lm' were dropped "
+                                               f".*dropped for .*{installed_mode if installed_mode != 'int8' else installed_dtype}"):
+            rq._drop_shards_if_ready(str(model_dir), "lm", "int8", torch.float16, {}, cache_dir=cache)
     else:
-        assert "ZERO FALLBACK: cannot --drop-original-weights for 'lm'" in drop_error
-        assert shard.is_file() and not (comp_dir / ".shards_dropped.json").exists()
-        assert "result" in purge
+        rq._drop_shards_if_ready(str(model_dir), "lm", "int8", torch.float16, {}, cache_dir=cache)
+    assert read_dropped_marker(str(model_dir), "lm")["mode"] == installed_mode
+
+
+def test_without_fcntl_a_windows_lock_serves_quantized_loads_and_the_drop_refuses_by_name(tmp_path, monkeypatch):
+    """Where fcntl is missing and msvcrt is present (Windows), the branch cache lock is taken through msvcrt: an ordinary
+    quantized load runs cold, then warm from the cache without reading the originals. The drop, whose readers hold the
+    component lock shared only through flock, refuses by name and keeps the shards."""
+    import neurobrix.core.state.quant_cache_layout as qcl
+    import neurobrix.pytorch.core.runtime.runtime_quant as rq
+    from neurobrix.core.state.quant_cache_layout import read_dropped_marker
+
+    calls = []
+    fake_msvcrt = SimpleNamespace(LK_UNLCK=0, LK_LOCK=1, LK_NBLCK=2,
+                                  locking=lambda fd, mode, nbytes: calls.append((mode, nbytes)))
+    monkeypatch.setattr(qcl, "_fcntl", None)
+    monkeypatch.setattr(qcl, "_msvcrt", fake_msvcrt, raising=False)
+    (tmp_path / "nbx_home").mkdir()
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    nbx_dir = tmp_path / "models" / "win"
+    (nbx_dir / "components" / "model" / "weights").mkdir(parents=True)
+    shard = nbx_dir / "components" / "model" / "weights" / "s.safetensors"
+    shard.write_bytes(b"S" * 64)
+    (nbx_dir / "components" / "model" / "weights_index.json").write_text(json.dumps(
+        {"tensors": {"layers.0.q.weight": {"shard": "s.safetensors", "shape": [8, 64], "dtype": "float16"}}}),
+        encoding="utf-8")
+    monkeypatch.setattr(rq, "_quantize_entry_to_cache", lambda orig, nbxq_path, mode, gs, dev_str, pretranspose=False: (
+        (nbxq_path.write_bytes(b"NBXQ1"), SimpleNamespace(mode=mode))[1], 64, 0.001))
+    monkeypatch.setattr(rq, "load_quantized_tensor", lambda p, device="cpu": SimpleNamespace(loaded_from=str(p)))
+    dag = {"ops": {"lin": {"op_type": "aten::linear", "input_tensor_ids": ["x", "param::layers.0.q.weight"],
+                           "output_tensor_ids": ["y"]}}}
+    w = torch.zeros((8, 64), dtype=torch.float16)
+
+    def _cold(*_a, only=None, **_k):                        # the dense load (only None) holds nothing else here
+        return {} if only is None else {"layers.0.q.weight": w}
+
+    def _warm(*_a, only=None, **_k):
+        if only is not None:
+            raise AssertionError("the warm load read the original quantized weight")
+        return {}
+
+    for load, kind in ((_cold, "mode"), (_warm, "loaded_from")):                # quantized cold, read warm
+        out = rq.load_component_or_quant("int8", dag, "win", lambda *_: {"layers.0.q.weight"}, str(nbx_dir), "model",
+                                         "cpu", torch.float16, None, None, None, load, lambda _l, q: q)
+        assert list(vars(out["layers.0.q.weight"])) == [kind]
+    assert (fake_msvcrt.LK_LOCK, 1) in calls and (fake_msvcrt.LK_UNLCK, 1) in calls
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: --drop-original-weights for component 'model' requires "
+                                           "POSIX fcntl.flock"):
+        rq.load_component_or_quant("int8", dag, "win", lambda *_: {"layers.0.q.weight"}, str(nbx_dir), "model", "cpu",
+                                   torch.float16, None, None, None, _warm, lambda _l, q: q,
+                                   drop_original_weights=True)
+    assert shard.is_file() and read_dropped_marker(str(nbx_dir), "model") is None
+
+
+def test_a_cache_evicted_before_the_purge_takes_its_locks_is_neither_removed_nor_reported(tmp_path, monkeypatch):
+    """The purge selects the model's caches once it holds the cache locks: a directory a cold build's eviction removed
+    while the purge waited for the lock is not an error and not in the report, which counts only what was removed."""
+    from contextlib import contextmanager
+    import shutil
+    import neurobrix.core.state.quant_cache_layout as layout
+
+    (tmp_path / "nbx_home").mkdir()
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    m = tmp_path / "cache" / "m"
+    (m / "components" / "model" / "weights").mkdir(parents=True)
+    evicted = layout.quant_cache_root("pytorch") / "m_model_a"
+    kept = layout.quant_cache_root("triton") / "m_model_b"
+    for d, mode in ((evicted, "int4"), (kept, "int8")):
+        d.mkdir(parents=True)
+        (d / "manifest.json").write_text(json.dumps({"nbx_path": str(m.resolve()), "mode": mode}), encoding="utf-8")
+        (d / "w.nbxq1").write_bytes(b"Q" * 40)
+    real_lock = layout.quant_cache_lock
+
+    @contextmanager
+    def _evicted_while_waiting(root, branch, **kw):
+        if branch == "pytorch" and evicted.is_dir():
+            shutil.rmtree(evicted)                          # the eviction that held the lock first
+        with real_lock(root, branch, **kw):
+            yield
+
+    monkeypatch.setattr(layout, "quant_cache_lock", _evicted_while_waiting)
+    res = layout.purge_quant_caches(str(m))
+    assert res["removed_dirs"] == [str(kept)] and res["modes"] == ["int8"]
+    assert [e["path"] for e in res["removed_entries"]] == [str(kept)]
+    assert res["bytes_freed"] == res["removed_entries"][0]["bytes"] > 40
+    assert not kept.exists()

@@ -19,8 +19,10 @@ from neurobrix.core.state.price import validate_weight_quant_option
 from neurobrix.core.state.quant_cache_layout import (
     atomic_write_bytes,
     drop_pin_is_live,
+    fsync_cache_dir,
     quant_cache_lock,
     read_dropped_marker,
+    refuse_drop_without_posix_locks,
     refuse_if_shards_dropped,
     shared_component_lock,
     triton_quant_cache_limits,
@@ -104,13 +106,16 @@ def collect_linear_weight_ids(dag: Optional[dict]) -> Set[str]:
     """Return linear-eligible weight IDs in both DAG (`param::...`) and loader key spaces: a parameter every use of
     which reads it as a linear's weight, the product the quantized GEMM forms (`x @ W.T`): `aten::linear` at position
     1, an `aten::t` whose every output is a GEMM's right operand, or a GEMM's right operand directly when the tensor
-    record says `pretransposed`. A left operand, or an untransposed right one, would be run transposed: never quantized."""
+    record says `pretransposed`. A left operand, or an untransposed right one, would be run transposed: never quantized;
+    nor a weight the graph returns (`output_tensor_ids`), itself or through its transpose: the compile keeps a returned
+    transpose (`compiled_sequence._eliminate_weight_transpose_ops`), which cannot run on a quantized weight."""
     if not isinstance(dag, dict):
         return set()
     ops_raw = dag.get("ops") or {}
     ops_iter = ops_raw.values() if isinstance(ops_raw, dict) else ops_raw
     tensors_meta = dag.get("tensors") or {}
     tensors_meta = tensors_meta if isinstance(tensors_meta, dict) else {}
+    returned = set(dag.get("output_tensor_ids") or ())
     uses: Dict[str, List[Tuple[str, int, Tuple[str, ...]]]] = {}
     for op_data in ops_iter:
         if not isinstance(op_data, dict):
@@ -127,12 +132,12 @@ def collect_linear_weight_ids(dag: Optional[dict]) -> Set[str]:
         if op_type == "aten::linear":
             return pos == 1
         if op_type == "aten::t":
-            return all(_right(o, p) for out in outs for o, p, _ in uses.get(out, ()))
+            return returned.isdisjoint(outs) and all(_right(o, p) for out in outs for o, p, _ in uses.get(out, ()))
         return _right(op_type, pos) and bool((tensors_meta.get(tid) or {}).get("pretransposed"))
 
     eligible: Set[str] = set()
     for tid, tid_uses in uses.items():
-        if tid.startswith("param::") and all(_as_weight(tid, *u) for u in tid_uses):
+        if tid.startswith("param::") and tid not in returned and all(_as_weight(tid, *u) for u in tid_uses):
             eligible.add(tid)
             eligible.add(tid[len("param::"):])
             wname = (tensors_meta.get(tid) or {}).get("weight_name")
@@ -785,6 +790,7 @@ def _drop_shards_if_ready(
     loaded: Dict[str, Any],
     cache_dir: Optional[Path] = None,
 ) -> None:
+    refuse_drop_without_posix_locks(component)
     if cache_dir is None:
         raise RuntimeError(f"ZERO FALLBACK: cannot --drop-original-weights for {component!r}: no quant cache")
     # eviction's lock, held from the cache's check to the shards' unlink: an eviction that won the lock first left no
@@ -801,6 +807,7 @@ def _drop_shards_if_ready(
             )
         _save_nonquant_cache(cache_dir, loaded)
         _refuse_a_drop_that_loses_a_tensor(nbx_path, component, cache_dir, idx)
+        fsync_cache_dir(cache_dir)                      # durable before the shards it replaces go
         write_drop_pin(cache_dir, nbx_path, component)
         unlink_extracted_shards_under_lock(
             nbx_path, component,

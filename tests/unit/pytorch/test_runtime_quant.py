@@ -321,7 +321,9 @@ def test_quant_cache_lock_refuses_without_fcntl(tmp_path, monkeypatch):
     import neurobrix.pytorch.core.runtime.runtime_quant as rq
 
     monkeypatch.setattr(qcl, "_fcntl", None)
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK: --quantize-weights requires POSIX fcntl.flock"):
+    monkeypatch.setattr(qcl, "_msvcrt", None)
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: --quantize-weights requires an OS file lock \\(POSIX "
+                                           "fcntl.flock or Windows msvcrt.locking\\)"):
         with rq.quant_cache_lock(tmp_path / "cache", "pytorch", exclusive=True):
             pass
 
@@ -365,18 +367,22 @@ def test_each_quantized_weight_lands_where_the_plan_names_it_cold_and_warm(tmp_p
     (tmp_path / "m" / "components" / "model").mkdir(parents=True)
     monkeypatch.setattr(wp_mod, "read_weights_index", lambda _c, _d: index)
     monkeypatch.setattr(rq_mod, "_quant_cache_root", lambda: tmp_path / "qcache")
-    shard_map = {"layers.0.q.weight": "cpu", "components/model/weights/shard_1.safetensors": "meta"}
+    # the component on meta, its shard_1 (layers.0.k) on cpu by its path: only the shard-path entry moves it off meta
+    shard_map = {"layers.0.q.weight": "cpu", "components/model/weights/shard_1.safetensors": "cpu"}
 
     def _fake_load(_p, _c, _d, _dt, shard_map=None, only=None, **_kw):
         return {k: _normal((16, 64), 0.2, i) for i, k in enumerate(sorted(only or ()))}
 
-    for _pass in ("cold", "warm"):
+    def _forbid_load(*_a, **_kw):
+        raise AssertionError("the warm pass read the original weights")
+
+    for _pass, load in (("cold", _fake_load), ("warm", _forbid_load)):
         out, n, _ = rq_mod.load_or_quantize_linear_weights(
             str(tmp_path / "m"), "model", "meta", torch.float16, set(keys), "int8", model_name="tiny",
-            load_fn=_fake_load, shard_map=shard_map)
+            load_fn=load, shard_map=shard_map)
         assert n == 3, _pass
         assert {k: out[k].data.device.type for k in keys} == {
-            "layers.0.q.weight": "cpu", "layers.0.k.weight": "meta", "layers.0.v.weight": "meta"}, _pass
+            "layers.0.q.weight": "cpu", "layers.0.k.weight": "cpu", "layers.0.v.weight": "meta"}, _pass
 
 
 @pytest.mark.parametrize("ops,tensors,eligible", [
@@ -399,3 +405,44 @@ def test_a_weight_is_quantized_only_where_every_use_reads_it_as_a_linear_weight(
     from neurobrix.pytorch.core.runtime.runtime_quant import collect_linear_weight_ids
 
     assert ("param::W" in collect_linear_weight_ids({"ops": ops, "tensors": tensors})) is eligible
+
+
+@pytest.mark.parametrize("returned,eligible", [((), True), (("wt",), False), (("param::W",), False)])
+def test_a_weight_the_graph_returns_itself_or_through_its_transpose_stays_dense(returned, eligible):
+    """The compile keeps a transpose the graph returns (its output is a value the caller reads), and that transpose
+    cannot run on a quantized weight: a weight whose aten::t output, or which itself, is a graph output stays dense;
+    an internal transpose read only as a GEMM's right operand stays eligible."""
+    from neurobrix.pytorch.core.runtime.runtime_quant import collect_linear_weight_ids
+
+    ops = {"t": {"op_type": "aten::t", "input_tensor_ids": ["param::W"], "output_tensor_ids": ["wt"]},
+           "mm": {"op_type": "aten::mm", "input_tensor_ids": ["x", "wt"], "output_tensor_ids": ["y"]}}
+    dag = {"ops": ops, "tensors": {}, "output_tensor_ids": ["y", *returned]}
+    assert ("param::W" in collect_linear_weight_ids(dag)) is eligible
+
+
+def test_the_windows_lock_holds_the_first_byte_reports_busy_and_waits_out_its_retries(tmp_path, monkeypatch):
+    """Without fcntl the file lock goes through msvcrt.locking on byte 0 (a shared request held exclusive): a busy
+    non-blocking request raises BlockingIOError (the drop's busy path), a blocking one waits past LK_LOCK's own retries
+    (EDEADLOCK), and the release unlocks that byte."""
+    import errno
+    import neurobrix.core.state.quant_cache_layout as qcl
+
+    calls, busy = [], {"left": 2}
+
+    def _locking(fd, mode, nbytes):
+        calls.append((mode, nbytes))
+        if mode == 2:
+            raise OSError(errno.EACCES, "locked")
+        if mode == 1 and busy["left"]:
+            busy["left"] -= 1
+            raise OSError(errno.EDEADLOCK, "retries ran out")
+
+    monkeypatch.setattr(qcl, "_fcntl", None)
+    monkeypatch.setattr(qcl, "_msvcrt", SimpleNamespace(LK_UNLCK=0, LK_LOCK=1, LK_NBLCK=2, locking=_locking),
+                        raising=False)
+    with (tmp_path / "l").open("a+", encoding="utf-8") as fh:
+        with pytest.raises(BlockingIOError):
+            qcl.acquire_file_lock(fh, exclusive=True, nonblocking=True)
+        qcl.acquire_file_lock(fh, exclusive=False, nonblocking=False)
+        qcl.release_file_lock(fh)
+    assert calls == [(2, 1), (1, 1), (1, 1), (1, 1), (0, 1)]
