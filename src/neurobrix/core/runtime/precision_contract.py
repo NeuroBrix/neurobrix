@@ -303,7 +303,7 @@ def measured_by_this_run(cache_path: Optional[str], component_name: str, dag: Op
     enrolled measurement), or `resolve(measure=True)` will enroll one at its load (`_measure_on_this_run`): float16
     compute, the contract not forced either way, no record the artifact carries, and no usable stored record for
     this graph. Read without loading or logging, so a plan can ask it before any executor loads."""
-    if _cal.active_census(component_name, cache_path) is not None:
+    if _cal.census_exists(component_name, cache_path):
         return True
     if str(compute_dtype).replace("torch.", "") != "float16" or _env_force() is not None or dag is None:
         return False

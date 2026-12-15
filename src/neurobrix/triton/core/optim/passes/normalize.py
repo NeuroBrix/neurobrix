@@ -71,7 +71,7 @@ from neurobrix.core.optim.passes.rope_fusion import fuse_rope_ops
 def skip_fusion_store_for_component(component_name: Optional[str]) -> bool:
     """Return True when a calibration census is active for `component_name`."""
     from neurobrix.core.dtype import calibration as _cal
-    return _cal.active_census(component_name) is not None
+    return _cal.census_exists(component_name)
 
 
 def _triton_pure_passes(fp32_op_uids: Optional[Set[str]] = None, skip_fusion_store: bool = False):

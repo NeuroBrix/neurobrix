@@ -13,7 +13,9 @@ The graphs and tensors are invented (random q / k / cos / sin), never a vendor's
 What these tests do if the code is wrong: a sequence or a normalizer that keeps the chain is red on the structural
 cells; a pass that fuses a shared intermediate, another layout, an off-centre cut, another cat dim, a scaled add, a
 lone branch or a blocked op is red on the guard cells; a rotation with a flipped sign, swapped halves or another
-rounding is red on the numeric cells; a gate not honoured is red on the gate cells.
+rounding is red on the numeric cells; a gate not honoured is red on the gate cells; a plan of an unrecorded float16
+component (normalized from its container, or cut by layer streaming) that fuses a chain its measured run keeps is red
+on the unrecorded cells; a plan that installs a census while a calibration runs is red on the calibration cells.
 """
 from __future__ import annotations
 
@@ -417,3 +419,88 @@ def test_a_float16_component_with_no_record_is_measured_by_its_run(tmp_path, mon
     assert not measured_by_this_run(None, "toy", dag, "float16")              # no container: nothing to record
     monkeypatch.setenv(FLAG_ENV, "0")
     assert not measured_by_this_run(str(tmp_path), "toy", dag, "float16")     # the contract forced off
+
+
+# -- (6) a float16 component with no record: the plan asks its container and cuts the graph the measured run compiles --
+
+@pytest.fixture
+def unrecorded(tmp_path, monkeypatch):
+    """An extracted float16 container whose component 'toy' carries no precision record, with an empty engine store:
+    the run enrolls a census at its load (`measured_by_this_run`)."""
+    monkeypatch.delenv(FLAG_ENV, raising=False)
+    monkeypatch.setattr(_cal, "STORE_ROOT", tmp_path / "store")
+    cache = tmp_path / "container"
+    cache.mkdir()
+    (cache / "manifest.json").write_text('{"model_name": "toy-model"}', encoding="utf-8")
+    return str(cache)
+
+
+def _measured_sequence_order(cache_path):
+    """The op ids the compiled sequence runs once the run enrolled its census."""
+    assert _cal.enroll(cache_path, "toy", _dag(layers=2))
+    try:
+        with _cal.container_scope(cache_path):
+            return _sequence_order(_dag(layers=2))
+    finally:
+        _cal.take_enrolled(cache_path)
+
+
+def _streamed_cut(cache_path, planned_graph):
+    """`LayerStreamingStrategy._graph_prism_cut` over a weightless float16 base of 'toy' whose plan recorded the
+    fingerprint of `planned_graph`."""
+    from types import SimpleNamespace
+    from neurobrix.core.optim.passes.normalize import graph_fingerprint
+    from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
+    strategy = object.__new__(LayerStreamingStrategy)
+    strategy.context = SimpleNamespace(layer_moe={}, layer_graphs={"toy": graph_fingerprint(planned_graph)})
+    base = SimpleNamespace(_dag=_dag(layers=2), mode="compiled", family="", _dtype_engine=None,
+                           _cache_path=cache_path, dtype=torch.float16)
+    return strategy._graph_prism_cut("toy", base)
+
+
+def test_the_plan_of_an_unrecorded_float16_component_cuts_the_graph_its_measured_run_compiles(unrecorded):
+    from types import SimpleNamespace
+    from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_container
+    planned = normalize_for_container(_dag(layers=2), "compiled", "", SimpleNamespace(cache_path=unrecorded), "toy",
+                                      "float16")
+    ran = _measured_sequence_order(unrecorded)
+    assert planned["execution_order"] == ran == _dag(layers=2)["execution_order"]    # every RoPE chain kept
+
+
+def test_a_streamed_unrecorded_float16_component_is_cut_on_the_graph_its_measured_run_compiles(unrecorded):
+    seq_dag = _dag(layers=2)
+    ran = _measured_sequence_order(unrecorded)
+    seq_dag["execution_order"] = ran
+    cut = _streamed_cut(unrecorded, seq_dag)
+    assert cut["execution_order"] == ran == _dag(layers=2)["execution_order"]
+
+
+def test_a_plan_asked_during_a_calibration_installs_no_census(unrecorded):
+    """`neurobrix calibrate` reports every census its session holds; the plan only reads whether one measures."""
+    from types import SimpleNamespace
+    from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_container
+    container = SimpleNamespace(cache_path=unrecorded)
+    session = _cal.begin_calibration()
+    try:
+        assert measured_by_this_run(unrecorded, "toy", _dag(layers=2), "float16")
+        assert measured_by_this_run(unrecorded + "/", "toy", _dag(layers=2), "bfloat16")
+        planned = normalize_for_container(_dag(layers=2), "compiled", "", container, "toy", "float16")
+        assert planned["execution_order"] == _dag(layers=2)["execution_order"]
+        _streamed_cut(unrecorded, _dag(layers=2))
+        assert normalize_for_branch(_dag(layers=2), "compiled", component_name="other")["execution_order"] == \
+            _dag(layers=2)["execution_order"]
+        assert session == {}
+    finally:
+        assert _cal.end_calibration() is session
+
+
+def test_a_triton_plan_asked_during_a_calibration_installs_no_census(unrecorded):
+    pytest.importorskip("nbxtensor")
+    from types import SimpleNamespace
+    from neurobrix.triton.core.optim.passes.normalize import normalize_for_container as triton_normalize
+    session = _cal.begin_calibration()
+    try:
+        triton_normalize(_dag(layers=2), "triton", "", SimpleNamespace(cache_path=unrecorded), "toy", "float16")
+        assert session == {}
+    finally:
+        assert _cal.end_calibration() is session

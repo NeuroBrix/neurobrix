@@ -565,7 +565,7 @@ def apply_sequence_rope_fusion(
     from neurobrix.core.dtype import calibration as _cal
     from neurobrix.core.optim.passes.rope_fusion import fuse_rope_ops
     if (os.environ.get("NBX_DISABLE_ROPE_FUSION") == "1" or measured
-            or _cal.active_census(component_name) is not None):
+            or _cal.census_exists(component_name)):
         return 0
     typed = frozenset(op_interceptors)
     blocked = (frozenset(fp32_op_uids) | frozenset(op_uid_interceptors)
