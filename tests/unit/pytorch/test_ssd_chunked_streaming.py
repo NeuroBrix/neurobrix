@@ -109,7 +109,7 @@ def test_stream_embedding_and_linear_use_torch_ops_and_chunk_bytes(tmp_path, mon
     assert torch.equal(logits, hidden @ head.T)
     assert ops_called.count("matmul") == 3
     assert ops_called.count("transpose") == 3
-    assert "cat" in ops_called
+    assert "cat" not in ops_called
     assert read_shapes == [(2, 4), (2, 4), (2, 4)]
     assert len(give_back_calls) == 2 + 3
 
@@ -909,3 +909,28 @@ def test_wire_disk_stream_sources_refuses_unresolvable_key(tmp_path):
     ex = SimpleNamespace(_weights={}, weight_loader=None, _dag={"tensors": {}})
     with pytest.raises(RuntimeError, match="ZERO FALLBACK.*no resolvable"):
         strat._wire_disk_stream_sources("llm.model", ex)
+
+
+def test_coderabbit_non_integer_ids_rejected_and_linear_chunks_preallocates_output(tmp_path, monkeypatch):
+    import torch
+    from safetensors.torch import save_file
+    from neurobrix.pytorch.mapped_pages import ShardMaps
+    from neurobrix.pytorch.strategies.disk_tensor_stream import stream_embedding_rows, stream_linear_chunks
+
+    shard = tmp_path / "w.safetensors"
+    w = torch.arange(20, dtype=torch.float32).reshape(5, 4)
+    save_file({"w": w}, str(shard))
+    off = _payload_offsets(shard)["w"]
+    maps = ShardMaps(no_cache=True)
+    with pytest.raises(TypeError):
+        stream_embedding_rows(maps, str(shard), off, [1.5], 5, 4, "F32", device="cpu")
+    with pytest.raises(TypeError):
+        stream_embedding_rows(maps, str(shard), off, [True], 5, 4, "F32", device="cpu")
+
+    # Pre-allocated output buffer: zero torch.cat calls during multi-chunk projection
+    cat_calls = []
+    orig_cat = torch.cat
+    monkeypatch.setattr(torch, "cat", lambda *a, **k: (cat_calls.append(1), orig_cat(*a, **k))[1])
+    h = torch.ones((1, 2, 4), dtype=torch.float32)
+    out = stream_linear_chunks(maps, str(shard), off, h, 5, 4, "F32", chunk_bytes=32, compute_dtype="float32")
+    assert not cat_calls and torch.allclose(out, torch.matmul(h, w.T))

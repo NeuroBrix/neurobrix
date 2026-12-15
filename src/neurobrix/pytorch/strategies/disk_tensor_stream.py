@@ -51,7 +51,12 @@ def stream_embedding_rows(
     dev_str = str(device)
     rows = []
     for tid in token_ids:
-        idx = int(tid)
+        if isinstance(tid, bool):
+            raise TypeError(f"Token id must be an integer, not bool ({tid!r})")
+        try:
+            idx = tid.__index__() if hasattr(tid, "__index__") else (int(tid) if isinstance(tid, int) else (_ for _ in ()).throw(TypeError()))
+        except TypeError:
+            raise TypeError(f"Token id must be an integer, got {type(tid).__name__} ({tid!r})") from None
         if idx < 0 or idx >= vocab_size:
             raise IndexError(f"Token id {idx} out of range for vocab_size={vocab_size}")
         offset = int(base_offset) + idx * row_bytes
@@ -82,11 +87,12 @@ def stream_linear_chunks(
     stored = _require_sf_dtype(sf_dtype)
     target_dtype = _resolve_target_dtype(sf_dtype, compute_dtype)
     row_bytes = int(in_features) * stored.itemsize
+    eff_row_bytes = int(in_features) * (stored.itemsize + target_dtype.itemsize) if target_dtype != stored else row_bytes
     if row_bytes > 0 and int(chunk_bytes) < row_bytes:
         raise ValueError(f"ZERO FALLBACK: chunk_bytes ({chunk_bytes}) is smaller than one weight row ({row_bytes} bytes)")
-    chunk_rows = max(1, int(chunk_bytes) // max(1, row_bytes))
+    chunk_rows = max(1, int(chunk_bytes) // max(1, eff_row_bytes))
     dev = str(hidden.device)
-    dev_chunks = []
+    out = torch.empty((*hidden.shape[:-1], int(out_features)), dtype=target_dtype, device=dev)
     for start_row in range(0, out_features, chunk_rows):
         nrows = min(chunk_rows, out_features - start_row)
         offset = int(base_offset) + start_row * row_bytes
@@ -94,9 +100,9 @@ def stream_linear_chunks(
         if w_t.dtype != target_dtype:
             w_t = w_t.to(target_dtype)
         h_cast = hidden if hidden.dtype == w_t.dtype else hidden.to(w_t.dtype)
-        dev_chunks.append(torch.matmul(h_cast, torch.transpose(w_t, 0, 1)))
+        out[..., start_row:start_row + nrows] = torch.matmul(h_cast, torch.transpose(w_t, 0, 1))
         del w_t
-    return torch.cat(dev_chunks, dim=-1) if len(dev_chunks) > 1 else dev_chunks[0]
+    return out
 
 
 def disk_stream_supported() -> bool:

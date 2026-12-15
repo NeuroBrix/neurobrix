@@ -917,6 +917,12 @@ class LayerStreamingStrategy(ExecutionStrategy):
         specs = {k: v for k, v in located.items() if k != bias_key}
         if bias_key is not None:
             # the head's bias, added by `run_disk_stream_tensors` to the streamed projection
+            head_out = int(located[head_key]["shape"][0])
+            bias_shape = list(located[bias_key]["shape"])
+            if bias_shape != [head_out]:
+                raise ValueError(
+                    f"ZERO FALLBACK: streamed head bias '{bias_key}' shape {bias_shape} != [{head_out}]"
+                )
             specs[head_key]["bias"] = located[bias_key]
         self._wired_disk_specs[component_name] = specs
         executor.disk_stream_specs = specs

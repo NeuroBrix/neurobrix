@@ -58,7 +58,10 @@ def gather_rows(
     if hasattr(table, "stream_ids"):
         # a table streamed from disk (`pytorch/strategies/disk_tensor_stream.DiskStreamEmbedRef`): only the rows
         # asked are read, on the device the plan streams to
-        index = ids if isinstance(ids, torch.Tensor) else torch.tensor(ids, dtype=torch.long)
+        index = ids if isinstance(ids, torch.Tensor) else torch.tensor(ids)
+        if index.is_floating_point() or index.is_complex() or index.dtype == torch.bool:
+            raise TypeError(f"gather_rows requires integer ids, got {index.dtype}")
+        index = index.to(dtype=torch.long)
         flat = table.stream_ids(index.reshape(-1).tolist())
         rows = flat.reshape(*index.shape, int(flat.shape[-1]))
     else:
