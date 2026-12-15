@@ -3,8 +3,8 @@ compiled engine.
 
 Second speech-leg VARIANT, dispatched DATA-DRIVEN on the contract's
 condition_type (`hidden_text_merge`) - the tap+chatml class keeps
-core/flow/speech.py. Vendor chain (MiniCPM-o class,
-_generate_speech_non_streaming):
+core/flow/speech.py. Vendor chain (_generate_speech_non_streaming of the
+omni class):
 
   1. tts span over the FULL id sequence (prompt carries the tts-bos
      marker via the template; generation runs until the tts-eos or the
@@ -22,7 +22,7 @@ _generate_speech_non_streaming):
   4. token2wav: speaker constants (runtime/speech_constants.safetensors
      - BUILD-precomputed x-vector + prompt tokens + prompt mel; the
      runtime NEVER runs ONNX, R34) -> flow_encoder component on
-     cat(prompt, generated) tokens -> CFM Euler loop (cosine t_span,
+     cat(prompt, generated) tokens -> CFM Euler loop (t_scheduler grid,
      CFG (1+r)*cond - r*uncond, initial noise from the SHARED
      seeded_gaussian frontier) over the flow_decoder component ->
      mel slice -> vocoder component -> 24 kHz waveform in
@@ -31,14 +31,16 @@ _generate_speech_non_streaming):
 Every quantity from topology.flow.speech / pkg.defaults - ZERO
 FALLBACK on missing contract keys; no model names anywhere.
 """
-import math
 import time
 from typing import Any, Dict, List
 import numpy as np
 import torch
 from neurobrix.pytorch.seeded_draw import SeededDrawStream, seeded_gaussian
 from neurobrix.core.flow.base import FlowLeg
-from neurobrix.core.flow.speech_cfm import log, require  # this file's pure names: one object, shared state
+from neurobrix.core.flow.speech_cfm import (  # this file's pure names: one object, shared state
+    ENCODER_PROMPT_INPUT, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names, log, require,
+    speaker_key, speech_contract,
+)
 
 
 class SpeechCFMLeg(FlowLeg):
@@ -150,25 +152,44 @@ class SpeechCFMLeg(FlowLeg):
         log.debug(f"   [speech_cfm] {len(codes)} speech codes")
         return codes
 
-    def _solve_cfm_mel(self, c_fenc, c_fdec, all_tok, xvec, pmel, n_steps, cfg_rate, mel_bins, seed, device, dtype):
-        """Run flow_encoder and cosine-grid CFG CFM Euler integration to produce mel."""
-        fe_out = self._run(c_fenc, token=all_tok, embedding=xvec)
+    def _encode(self, c_fenc: str, all_tok, xvec, pmel, dtype):
+        """flow_encoder on the prompt + generated tokens: (h [1, Tm, mel] fp32, spks, conds [1, mel, Tm] or None).
+        An encoder that declares the reference-mel input is handed `pmel[None]` and returns the condition itself."""
+        inputs = {"token": all_tok, "embedding": xvec}
+        takes_prompt = ENCODER_PROMPT_INPUT in graph_input_names(self.ctx.executors.get(c_fenc))
+        if takes_prompt:
+            inputs[ENCODER_PROMPT_INPUT] = pmel.unsqueeze(0).to(dtype)
+        fe_out = self._run(c_fenc, **inputs)
         if not isinstance(fe_out, (tuple, list)):
             raise RuntimeError("ZERO FALLBACK: flow_encoder must return (h, spk) - rebuild the container's flow_encoder component.")
-        h, spk_p = fe_out[0].float(), fe_out[1]
+        if takes_prompt and len(fe_out) < 3:
+            raise RuntimeError(f"ZERO FALLBACK: flow_encoder takes '{ENCODER_PROMPT_INPUT}' but returns no conds (third output) - rebuild its component.")
+        return fe_out[0].float(), fe_out[1], (fe_out[2].float() if takes_prompt else None)
+
+    def _solve_cfm_mel(self, slots, voc, all_tok, xvec, pmel, seed, device, dtype):
+        """Run flow_encoder and the CFG CFM Euler integration on the t_scheduler grid to produce mel."""
+        n_steps, cfg_rate = cfm_steps(self.resolved, voc), float(require(voc, "inference_cfg_rate", "CFM"))
+        mel_bins = int(require(voc, "mel_bins", "vocoder geometry"))
+        h, spk_p, conds = self._encode(slots["flow_encoder"], all_tok, xvec, pmel, dtype)
+        trim = encoder_trim(voc)
+        if trim:
+            h = h[:, :int(h.shape[1]) - trim]
+            conds = conds[:, :, :int(h.shape[1])] if conds is not None else None
         mel_len1 = int(pmel.shape[0])
         if int(h.shape[1]) - mel_len1 <= 0:
             raise RuntimeError(f"ZERO FALLBACK: encoder mel extent {int(h.shape[1])} does not exceed the prompt mel {mel_len1}.")
-        conds = torch.zeros_like(h)
-        conds[:, :mel_len1] = pmel.to(conds)
+        if conds is None:
+            conds = torch.zeros_like(h)
+            conds[:, :mel_len1] = pmel.to(conds)
+            conds = conds.transpose(1, 2)
         # [1, Tmel, 512→80] flow_encoder h; [1, 80, Tm] mel target
-        conds, mu = conds.transpose(1, 2).contiguous(), h.transpose(1, 2).contiguous()
+        conds, mu = conds.contiguous(), h.transpose(1, 2).contiguous()
         mask = torch.ones(1, 1, int(h.shape[1]), device=device, dtype=torch.float32)
-        # CFM Euler on the cosine grid; initial noise from the SHARED
+        # CFM Euler on the t_scheduler grid; initial noise from the SHARED
         # frontier; CFG batch-2 with zeroed uncond mu/spks/cond
         # (vendor solve_euler verbatim, combine (1+r)*c − r*u).
         x = torch.from_numpy(seeded_gaussian(seed, (1, mel_bins, int(h.shape[1])))).to(device=device, dtype=torch.float32)  # [1, 80, Tm]
-        ts = [1.0 - math.cos(v * 0.5 * math.pi) for v in np.linspace(0.0, 1.0, n_steps + 1)]
+        ts = cfm_time_grid(voc, n_steps)
         mu_in = torch.cat([mu, torch.zeros_like(mu)], dim=0)
         spks_in = torch.cat([spk_p.float(), torch.zeros_like(spk_p.float())], dim=0)
         cond_in = torch.cat([conds, torch.zeros_like(conds)], dim=0)
@@ -176,7 +197,7 @@ class SpeechCFMLeg(FlowLeg):
         t_cur, dt = ts[0], ts[1] - ts[0]
         for stp in range(1, n_steps + 1):
             dphi = self._run(
-                c_fdec, x=torch.cat([x, x], dim=0).to(dtype), mask=mask_in.to(dtype),
+                slots["flow_decoder"], x=torch.cat([x, x], dim=0).to(dtype), mask=mask_in.to(dtype),
                 mu=mu_in.to(dtype), t=torch.full((2,), float(t_cur), device=device, dtype=torch.float32).to(dtype),
                 spks=spks_in.to(dtype), cond=cond_in.to(dtype),
             )
@@ -186,51 +207,32 @@ class SpeechCFMLeg(FlowLeg):
             t_cur += dt
             if stp < n_steps:
                 dt = ts[stp + 1] - t_cur
-        return x[:, :, mel_len1:]
+        mel = x[:, :, mel_len1:]
+        log.debug(f"   [speech_cfm] CFM {n_steps} steps -> mel {list(mel.shape)}")
+        return mel
 
-    def _run_cfm_vocoder(self, spk_prefix: str, req_spk: str, n_steps: int, cfg_rate: float, mel_bins: int, sample_rate: int,
-                         slots, span_ids: List[int], codes: List[int], seed: int, device, dtype):
-        """Load speaker constants, run CFM mel synthesis, and vocode to audio waveform."""
+    def token2wav(self, codes: List[int], seed: int, device, dtype, span_ids: List[int]) -> None:
+        """The token2wav section, on speech codes (this leg's codec AR, or a speech-token TTS flow's speech LM): the
+        speaker constants -> flow_encoder -> CFM -> vocoder; the waveform bound as `global.output_audio`, its rate
+        as `global.audio_sample_rate`. `span_ids` are the text ids the codes speak (the diagnostic dump's)."""
+        sp = speech_contract(self.ctx)
+        comps, voc = require(sp, "components", "functional component slots"), require(sp, "vocoder", "vocoder contract")
+        slots = {k: require(comps, k, "speech components") for k in ("flow_encoder", "flow_decoder", "vocoder")}
         consts = self._load_speaker_constants()
-        declared = sorted({k.split(".")[1] for k in consts if k.startswith(f"{spk_prefix}.")})
-        if req_spk not in declared:
-            raise RuntimeError(f"ZERO FALLBACK: unknown speaker '{req_spk}' - declared speakers: {declared}.")
-        kb = f"{spk_prefix}.{req_spk}"
+        kb, req_spk = speaker_key(sp, self.resolved, consts)
         xvec = consts[f"{kb}.xvector"].to(device=device, dtype=dtype)
         ptoks = consts[f"{kb}.prompt_tokens"].to(device=device, dtype=torch.long)
         pmel = consts[f"{kb}.prompt_mel"].to(device=device, dtype=torch.float32)
         all_tok = torch.cat([ptoks, torch.tensor([codes], dtype=torch.long, device=device)], dim=1)  # [1, Tp+Tg]
-        mel = self._solve_cfm_mel(
-            slots["flow_encoder"], slots["flow_decoder"],
-            all_tok, xvec, pmel, n_steps, cfg_rate, mel_bins, seed, device, dtype,
-        )  # [1, 80, Tg*up]
-        log.debug(f"   [speech_cfm] CFM {n_steps} steps -> mel {list(mel.shape)}")
+        mel = self._solve_cfm_mel(slots, voc, all_tok, xvec, pmel, seed, device, dtype)  # [1, 80, Tg*up]
         wav = self._run(slots["vocoder"], speech_feat=mel.to(dtype))
-        wav = wav[0] if isinstance(wav, (tuple, list)) else wav
-        import os as _os_sd
-        # §8 diagnostic (default-off): NBX_SPEECH_DUMP=<dir> saves the
-        # leg's bisection points (span ids, speech codes, mel, wav) for
-        # vendor-replay adjudication (codes → vendor token2wav decides
-        # whether a defect is upstream conditioning/AR or our token2wav).
-        dump_dir = _os_sd.environ.get("NBX_SPEECH_DUMP")
-        if dump_dir:
-            from pathlib import Path as _P_sd
-            _P_sd(dump_dir).mkdir(parents=True, exist_ok=True)
-            np.savez(
-                str(_P_sd(dump_dir) / "speech_leg_dump.npz"),
-                span_ids=np.asarray(span_ids, dtype=np.int64),
-                codes=np.asarray(codes, dtype=np.int64),
-                mel=mel.detach().float().cpu().numpy(),
-                wav=wav.detach().reshape(-1).float().cpu().numpy(),
-                speaker=np.asarray([req_spk]),
-            )
-            log.debug(f"   [speech_cfm] NBX_SPEECH_DUMP -> {dump_dir}/speech_leg_dump.npz")
-        return wav, sample_rate
+        waveform = (wav[0] if isinstance(wav, (tuple, list)) else wav).reshape(-1).float()
+        dump_leg(span_ids, codes, mel.detach().float().cpu().numpy(), waveform.detach().cpu().numpy(), req_spk)
+        self.resolved["global.output_audio"] = waveform
+        self.resolved["global.audio_sample_rate"] = int(require(voc, "sample_rate", "vocoder output"))
 
     def run(self, state: Dict[str, Any]) -> None:
-        sp = self.ctx.pkg.topology.get("flow", {}).get("speech")
-        if not sp:
-            raise RuntimeError("ZERO FALLBACK: CFM speech leg invoked without topology.flow.speech.")
+        sp = speech_contract(self.ctx)
         t0 = time.perf_counter()
         device, dtype = state["device"], state["dtype"]
         comps = require(sp, "components", "functional component slots")
@@ -239,26 +241,22 @@ class SpeechCFMLeg(FlowLeg):
         norm_proj = bool(require(sp, "normalize_projected_hidden", "condition"))
         codec_eos = int(require(sp, "codec_eos_token_id", "codec eos"))
         min_new, max_new = int(require(sp, "min_new_token", "AR bounds")), int(require(sp, "max_new_token", "AR bounds"))
-        samp, voc = require(sp, "talker_sampling", "sampling contract"), require(sp, "vocoder", "vocoder contract")
+        samp = require(sp, "talker_sampling", "sampling contract")
         samp_vals = (
             float(require(samp, "temperature", "sampling")), float(require(samp, "top_p", "sampling")),
             int(require(samp, "top_k", "sampling")), int(require(samp, "top_min_tokens_to_keep", "sampling")),
             float(require(samp, "repetition_penalty", "sampling")), int(require(samp, "repetition_window", "sampling")),
         )
-        spk_prefix = str(require(sp, "speaker_constants", "speaker constants"))
-        req_spk = str(self.resolved.get("global.speaker") or require(sp, "default_speaker", "speaker selection")).lower()
-        n_steps, cfg_rate = int(require(voc, "n_timesteps", "CFM")), float(require(voc, "inference_cfg_rate", "CFM"))
-        mel_bins, sample_rate = int(require(voc, "mel_bins", "vocoder geometry")), int(require(voc, "sample_rate", "vocoder output"))
         slots = {k: require(comps, k, "speech components") for k in (
-            "text_embedding", "hidden_projection", "backbone", "codec_head",
-            "codec_embedding", "flow_encoder", "flow_decoder", "vocoder",
+            "text_embedding", "hidden_projection", "backbone", "codec_head", "codec_embedding",
         )}
-        seed_v = self.resolved.get("global.seed")
-        if seed_v is None:
-            seed_v = self.ctx.pkg.defaults.get("seed")
-        if seed_v is None:
-            raise RuntimeError("ZERO FALLBACK: no RNG seed - the build must emit generation.seed into defaults.json.")
-        seed = int(seed_v)
+        # The request's seed (its --seed, else the container's): the codec draws and the solver noise.
+        from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
+        seed = RuntimeExecutor.run_seed(self.resolved, self.ctx.pkg.defaults)
+        if seed is None:
+            raise RuntimeError("ZERO FALLBACK: no RNG seed - the build must emit generation.seed into defaults.json; "
+                               "re-import a current build or pass --seed.")
+        seed = int(seed)
         # ── 1. tts span over the full sequence ──────────────────────
         span_ids, span_hidden, lo, hi = self._extract_tts_span(tts_bos, tts_eos, state["full_ids"], state["lm_hidden"], device)
         log.debug(f"   [speech_cfm] tts span [{lo}:{hi}) - {len(span_ids)} tokens, seed={seed}")
@@ -267,7 +265,6 @@ class SpeechCFMLeg(FlowLeg):
         # ── 3. codec AR loop (shared seeded frontier) ────────────────
         codes = self._generate_codec_codes(codec_eos, min_new, max_new, samp_vals, slots, prefix, seed, device, dtype)
         # ── 4. token2wav: constants → flow → CFM → vocoder ──────────
-        wav, sample_rate = self._run_cfm_vocoder(spk_prefix, req_spk, n_steps, cfg_rate, mel_bins, sample_rate, slots, span_ids, codes, seed, device, dtype)
-        self.resolved["global.output_audio"] = wav.reshape(-1).float()
-        self.resolved["global.audio_sample_rate"] = sample_rate
-        log.debug(f"   [speech_cfm] waveform {int(wav.numel())} samples @ {sample_rate} Hz in {time.perf_counter() - t0:.1f}s")
+        self.token2wav(codes, seed, device, dtype, span_ids)
+        log.debug(f"   [speech_cfm] waveform {int(self.resolved['global.output_audio'].numel())} samples @ "
+                  f"{self.resolved['global.audio_sample_rate']} Hz in {time.perf_counter() - t0:.1f}s")

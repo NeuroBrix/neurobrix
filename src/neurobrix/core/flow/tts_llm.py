@@ -22,11 +22,3 @@ ZERO HARDCODE: All parameters from NBX container.
 # The rule and its history live in core.runtime_values.
 import logging
 log = logging.getLogger(__name__)
-
-
-# Deterministic sampler seed - duplicated identically in triton/flow/tts_llm.py
-# (_TTS_LLM_SEED) so the two separate code paths draw the SAME speech tokens from
-# the SAME numpy RandomState + algorithm (the openaudio dual_ar discipline). A
-# stochastic TTS (chatterbox t3 temperature sampling) is otherwise non-
-# reproducible and the four modes can't be cross-validated.
-TTS_LLM_SEED = 1234
