@@ -210,6 +210,34 @@ def test_completeness_allows_dropped_shards_with_valid_nbxq1_cache(tmp_path, mon
         refuse_incomplete(container, manifest)
 
 
+def test_a_cache_record_of_another_shape_is_skipped_for_the_other_branch_cache(tmp_path, monkeypatch):
+    """A branch's cache whose manifest is not a JSON object is not that cache: the other branch's valid cache under the
+    marker's fingerprint still makes the dropped component complete (an AttributeError escaped before)."""
+    import json
+    import shutil
+    from neurobrix.core.state.quant_cache_layout import quant_cache_root, read_dropped_marker
+    from neurobrix.nbx.completeness import missing_files
+
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    container = tmp_path / "container"
+    _make_extracted_container(container)
+    comp_dir = container / "components" / "model"
+    (comp_dir / "graph.json").write_text("{}", encoding="utf-8")
+    (comp_dir / "weights_index.json").write_text(
+        json.dumps({"tensors": {k: {"shard": "shard_000.safetensors"} for k in ("w_lin", "norm.weight")}}),
+        encoding="utf-8")
+    _load(container, "int8", _loader({"w_lin": torch.randn(16, 32, dtype=torch.float16),
+                                      "norm.weight": torch.ones(32, dtype=torch.float16)}), drop=True)
+    fp = read_dropped_marker(str(container), "model")["fingerprint"]
+    quant_cache_root("triton").mkdir(parents=True)
+    shutil.move(str(quant_cache_root("pytorch") / fp), str(quant_cache_root("triton") / fp))
+    odd = quant_cache_root("pytorch") / fp
+    odd.mkdir()
+    (odd / "manifest.json").write_text("[]", encoding="utf-8")
+    (odd / "weights_index.json").write_text("{}", encoding="utf-8")
+    assert missing_files(container, {"components": {"model": {}}}) == []
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX fcntl.flock required")
 def test_readers_hold_shared_component_lock_blocking_drop(tmp_path, monkeypatch):
     """Active WeightLoader.load_component and Triton load_component_weights hold shared lock blocking drop."""

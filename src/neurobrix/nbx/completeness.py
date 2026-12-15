@@ -60,6 +60,8 @@ def _has_valid_dropped_quant_cache(cache_path: Path, component: str, index_path:
             widx = json.loads(index_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
+        if not all(isinstance(doc, dict) for doc in (manifest, index, dense, widx)):
+            continue                                    # a record of another shape is not this cache's
         if manifest.get("mode") != mode or not index or not all((cdir / f).is_file() for f in index.values()):
             continue
         if dense and not (cdir / "nonquant.npz").is_file():
