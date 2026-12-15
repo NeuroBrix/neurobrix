@@ -41,7 +41,7 @@ def test_a_verify_step_leaves_prefill_mode_and_keys_its_replay_by_its_rows(monke
 
 
 @pytest.mark.parametrize("cache,n", [({"kv_quant": "int8"}, 2), ({"spilled": 4}, 2), ({"batch": 2}, 2),
-                                    ({}, 6), ({}, 1)])
+                                    ({}, 6), ({}, 1), ({"host_spill": object()}, 2)])
 def test_a_step_the_cache_cannot_take_is_refused_by_name(cache, n):
     i = _icpt(**cache)
     assert i.rows_supported(n) is False

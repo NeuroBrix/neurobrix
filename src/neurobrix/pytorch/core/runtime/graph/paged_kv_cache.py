@@ -305,7 +305,7 @@ class PagedKVCache:
         """A multi-row decode step of one layer (a speculative verify pass): append its `n` new K / V `[B, H_kv, n, D]`
         at the layer's length and attend `q [B, H, n, D]` so that row i reads the keys `[0, len0 + i]` (causal inside
         the n rows, the whole cache before them). Returns `[B, H, n, D_v]`. One row is `decode`, unchanged. Refused by
-        name: one sequence only, no spilled cache, no quantized KV, `n` above `max_decode_rows`."""
+        name: one sequence only, no host spill, no quantized KV, `n` above `max_decode_rows`."""
         n = int(k.shape[2])
         if n == 1:
             return self.decode(layer_idx, q, k, v, scale, q_round=q_round)
@@ -317,8 +317,9 @@ class PagedKVCache:
                                f"one query row per new position")
         if int(k.shape[0]) != 1:
             raise RuntimeError(f"PagedKVCache.decode_rows: {n} rows over a batch of {int(k.shape[0])} - one sequence only")
-        if self.spilled:
-            raise RuntimeError("PagedKVCache.decode_rows: a spilled cache runs host code - one row at a time (`decode`)")
+        if self.spilled or self.host_spill is not None:   # the append below may spill: refused before it writes
+            raise RuntimeError(f"ZERO FALLBACK: PagedKVCache.decode_rows over a cache with a host spill ({self.spilled} "
+                               f"positions spilled) runs host code - one row at a time (`decode`)")
         if self.kv_quant != "none":
             raise RuntimeError(f"PagedKVCache.decode_rows: kv_quant {self.kv_quant!r} - several rows need the fp cache")
         end = self._append(layer_idx, k, v)

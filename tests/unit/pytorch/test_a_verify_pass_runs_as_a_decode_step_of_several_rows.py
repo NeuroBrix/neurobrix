@@ -47,7 +47,7 @@ def test_a_verify_step_leaves_prefill_mode_and_runs_its_rows():
 
 
 @pytest.mark.parametrize("facts,n", [({"kv_quant": "int8"}, 2), ({"spilled": 4}, 2), ({"batch": 2}, 2),
-                                     ({}, 6), ({}, 1)])
+                                     ({}, 6), ({}, 1), ({"host_spill": object()}, 2)])
 def test_a_step_the_cache_cannot_take_is_refused_by_name(facts, n):
     w = _wrapper(**facts)
     assert w.rows_supported(n) is False
@@ -166,3 +166,15 @@ def test_the_quantized_paged_read_dequantizes_what_the_gathered_one_did(kv_quant
     ks = c.k_scales[0][pages].permute(1, 0, 2).reshape(kp.shape[1], n * tpp)[:, :6]
     kz = c.k_zps[0][pages].permute(1, 0, 2).reshape(kp.shape[1], n * tpp)[:, :6] if kv_quant == "int4_asymmetric" else None
     assert torch.equal(k[0], dequantize_kv_slot(kq, ks, kz, kv_quant, torch.float32))
+
+
+def test_decode_rows_over_a_cache_with_a_host_spill_is_refused_before_it_writes():
+    """Nothing spilled yet, a host spill attached: the step's own reservation could spill past the check and the
+    attention would drop the host's positions, so the step is refused before its append (the lengths unchanged)."""
+    c = _cache()
+    c.update(0, torch.randn(1, 2, 4, 8), torch.randn(1, 2, 4, 8))
+    c.host_spill = object()
+    lens = dict(c.lens)
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: PagedKVCache.decode_rows over a cache with a host spill"):
+        c.decode_rows(0, torch.randn(1, 2, 3, 8), torch.randn(1, 2, 3, 8), torch.randn(1, 2, 3, 8), 0.5)
+    assert c.lens == lens and c.spilled == 0

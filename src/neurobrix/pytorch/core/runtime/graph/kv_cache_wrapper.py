@@ -160,9 +160,11 @@ class KVCacheAttentionWrapper:
 
     def rows_supported(self, n: int) -> bool:
         """Whether the cache takes a decode step of `n` new positions (`PagedKVCache.decode_rows`): one sequence, the
-        fp cache, nothing spilled, `n` within what it declares."""
+        fp cache, no host spill attached (a step's own reservation may spill past the check), `n` within what it
+        declares."""
         c = self.cache
-        return 1 < n <= c.max_decode_rows and c.batch == 1 and not c.spilled and c.kv_quant == "none"
+        return (1 < n <= c.max_decode_rows and c.batch == 1 and not c.spilled
+                and getattr(c, "host_spill", None) is None and c.kv_quant == "none")
 
     def begin_rows(self, n: int) -> None:
         """The next run is a decode step of `n` new positions (a speculative verify pass): it appends and attends at
