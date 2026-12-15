@@ -13,6 +13,7 @@ Formula: Required_VRAM = Weights + Peak_Activations + Overhead
 """
 
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Union
@@ -1003,14 +1004,11 @@ class ActivationProfiler:
         if x is None or not self._resolve_shape(self.tensors[x], symbol_map):
             return None
 
-        def numel(tid):
-            n = 1
-            for d in self._resolve_shape(self.tensors[tid], symbol_map):
-                n *= int(d)
-            return n
-        io = sum(numel(t) * widths[t] if widths is not None
+        def count(tid):
+            return math.prod(int(d) for d in self._resolve_shape(self.tensors[tid], symbol_map))
+        io = sum(count(t) * widths[t] if widths is not None
                  else self._compute_size(self._resolve_shape(self.tensors[t], symbol_map), self.tensors[t]) for t in acts)
-        casts = sum(numel(t) * w for t, w in (getattr(widths, "casts", None) or {}).get(op_uid, ()))
+        casts = sum(count(t) * w for t, w in (getattr(widths, "casts", None) or {}).get(op_uid, ()))
         return int(io + self.fused_moe_transient_bytes(op, symbol_map, widths) + casts)
 
     def _held_beside(self, op_uid: str, op: Dict[str, Any], symbol_map: Dict[str, int], widths, dtype_bytes: int,

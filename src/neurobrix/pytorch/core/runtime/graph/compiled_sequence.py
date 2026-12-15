@@ -162,8 +162,8 @@ def _refuse_unbound(symbol_id, trace_value) -> None:
     """ZERO FALLBACK for a symbol the ATen compiled path has no resolver to bind (a bound or unbound symbol of a
     resolver is the resolver's own answer, `SymbolicShapeResolver.symbol_value`)."""
     raise ShapeResolutionError(
-        f"ZERO FALLBACK: symbol '{symbol_id}' (None, binds from None) is not bound at runtime; its build-time value "
-        f"{trace_value} is a witnessed extent, not a value. Bound: no resolver.")
+        f"ZERO FALLBACK: symbol '{symbol_id}' is not bound at runtime: this sequence has no shape resolver; its "
+        f"build-time value {trace_value} is a witnessed extent, not a value.")
 
 
 @dataclass(frozen=True)
