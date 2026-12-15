@@ -18,6 +18,7 @@ def test_triton_drop_original_weights_warm_load_and_refusals(tmp_path, monkeypat
     import neurobrix.triton.core.runtime.runtime_quant as rq
     from neurobrix.core.state.quant_cache_layout import inspect_quant_disk_cache, read_dropped_marker
 
+    (tmp_path / "nbx_home").mkdir()
     monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
     monkeypatch.setattr(dev_mod, "gpu_backend", lambda: "cpu")
 
