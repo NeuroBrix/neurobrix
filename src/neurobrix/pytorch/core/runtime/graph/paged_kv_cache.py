@@ -348,14 +348,14 @@ class PagedKVCache:
         s = torch.matmul(qg, k_card[0].float().transpose(1, 2)) * scale    # [H_kv, groups, T_card]
         m = s.amax(dim=2)
         p = torch.exp(s - m[..., None])
-        acc, l = torch.matmul(p, v_card[0].float()), p.sum(dim=2)
+        acc, card_l = torch.matmul(p, v_card[0].float()), p.sum(dim=2)
         h_acc, h_m, h_l = (torch.from_numpy(x).to(q.device) for x in self.host_spill.partial(
             layer_idx, qr.reshape(heads, d).cpu().numpy(), groups, scale))
         h_acc, h_m, h_l = h_acc.reshape(kv_heads, groups, -1), h_m.reshape(kv_heads, groups), h_l.reshape(kv_heads, groups)
         mn = torch.maximum(m, h_m)
         c1 = torch.where(torch.isneginf(m), torch.zeros_like(m), torch.exp(m - mn))
         c2 = torch.where(torch.isneginf(h_m), torch.zeros_like(h_m), torch.exp(h_m - mn))
-        out = (acc * c1[..., None] + h_acc * c2[..., None]) / (l * c1 + h_l * c2)[..., None]
+        out = (acc * c1[..., None] + h_acc * c2[..., None]) / (card_l * c1 + h_l * c2)[..., None]
         return out.reshape(1, heads, 1, -1).to(cache_dtype)
 
     def get_seq_len(self) -> int:
