@@ -4543,7 +4543,7 @@ class PrismSolver:
           * the request's shapes, for the matmul store's M <= 4 rule: the profiler's own
             resolution under the placement-floored symbol map this estimate uses."""
         from neurobrix.pytorch.prism.runtime_widths import (
-            conservative_contract, plan_time_contract, runtime_widths)
+            conservative_contract, plan_time_contract, profile_runs_cuda, runtime_widths)
         cache_path = getattr(container, "cache_path", None)
         if cache_path:
             contract = plan_time_contract(cache_path, comp.name, comp.graph, compute_dtype, input_config.flow)
@@ -4561,7 +4561,7 @@ class PrismSolver:
         tensors = comp.graph.get("tensors", {})
         symbol_map = profiler.build_symbol_map(input_config, placement_floor=True)
         return runtime_widths(
-            comp.graph, compute_dtype, self._mode, has_native_bf16=native_bf16,
+            comp.graph, compute_dtype, self._mode, has_native_bf16=native_bf16, cuda_devices=profile_runs_cuda(profile),
             attention_operands=operands, contract=contract, stores_fp64=stores_fp64, tiling=tiling,
             shape_of=lambda tid: profiler._resolve_shape(tensors[tid], symbol_map), seams=seams)
 

@@ -587,11 +587,12 @@ def weight_transposes_read_in_place(dag: Dict[str, Any]) -> set:
     failure measured 2026-09-22.
 
     NOT applied to the compiled engine, by measurement owed and not by symmetry: there the view is
-    free too, but on fp16 hardware a contraction outside an fp16-safe contract runs under
-    `DtypeEngine._make_fp32_wrapper` (pytorch/core/dtype/engine.py), which copies EVERY float operand to
-    fp32 - the weight included, twice its fp16 bytes, per call. The transpose's bytes were the only
-    price near that copy, so the compiled estimate keeps them until the copy is measured and priced
-    as what it is.
+    free too, but its own bytes stay priced until the compiled engine's view is measured. On fp16
+    hardware a contraction outside an fp16-safe contract runs under `DtypeEngine._make_fp32_wrapper`
+    (pytorch/core/dtype/engine.py): on a CUDA device `mm`, `addmm` and `bmm` read their half operands
+    as they are (the `.dtype` overload, no copy); elsewhere the half operands are upcast to fp32 in
+    their own layout, the weight included, twice its fp16 bytes, per call - priced as the op's
+    operand casts (`runtime_widths`, `ExecutedWidths.casts`).
     """
     ops = dag.get("ops") or {}
     readers: Dict[str, List[str]] = {}
