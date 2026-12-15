@@ -43,10 +43,12 @@ def pythonpath(*first) -> str:
     host that reaches the pinned library through PYTHONPATH (not installed), the child imported
     whatever release the environment had installed instead (qa, 2026-12-15: 365 cells, "No module
     named nbxtensor.tuning" from a stale 0.1.17). The parent's entries follow the test's own, so
-    the tree under test still wins.
+    the tree under test still wins. A relative entry is resolved against this process's directory:
+    a child started elsewhere (a gate in a checkpointed repository) would read it from its own.
     """
     entries = [str(p) for p in first if p]
     for p in (os.environ.get("PYTHONPATH") or "").split(os.pathsep):
+        p = os.path.abspath(p) if p else p
         if p and p not in entries:
             entries.append(p)
     return os.pathsep.join(entries)
