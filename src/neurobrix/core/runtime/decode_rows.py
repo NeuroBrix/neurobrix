@@ -21,7 +21,7 @@ class DecodeRows:
         """The next run is a decode step of `n` new positions: it appends and attends at the cache's length like a
         one-token step, `n` rows at once - the same calls, the same captured step."""
         if not self.rows_supported(n):
-            raise RuntimeError(f"ZERO FALLBACK: a decode step of {n} rows needs the fp, unspilled, one-sequence paged cache")
+            raise RuntimeError(f"ZERO FALLBACK: a decode step of {n} rows needs the fp, one-sequence paged cache with no host spill attached")
         self.set_decode_mode()
         self._rows = int(n)
 

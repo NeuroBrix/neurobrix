@@ -297,6 +297,25 @@ def resolve(cache_path: Optional[str], component_name: str,
     return True, pinned_set, narrow
 
 
+def measured_by_this_run(cache_path: Optional[str], component_name: str, dag: Optional[Dict[str, Any]],
+                         compute_dtype) -> bool:
+    """Whether a PyTorch run of this component runs under a range census: one is active (a calibration, or an
+    enrolled measurement), or `resolve(measure=True)` will enroll one at its load (`_measure_on_this_run`): float16
+    compute, the contract not forced either way, no record the artifact carries, and no usable stored record for
+    this graph. Read without loading or logging, so a plan can ask it before any executor loads."""
+    if _cal.census_exists(component_name, cache_path):
+        return True
+    if str(compute_dtype).replace("torch.", "") != "float16" or _env_force() is not None or dag is None:
+        return False
+    if _cal.load_embedded_record(cache_path, component_name) is not None:
+        return False
+    model_name = registry_model_name(cache_path)
+    if not model_name:
+        return False
+    record = _cal.load_record(model_name, component_name)
+    return record is None or record.observed_nothing() or not record.matches(dag)
+
+
 def _measure_on_this_run(cache_path: Optional[str], component_name: str, dag: Dict[str, Any]) -> None:
     """The component runs the conservative path for want of a usable record: the census
     `neurobrix calibrate` installs observes this run (keyed by this container and component) and

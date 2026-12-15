@@ -1,10 +1,12 @@
-"""What the captured decode step of a component holds on its device, priced beside its weights (PyTorch Prism only).
+"""What the captured decode step and prefill run of a component hold on its device, priced beside its weights (PyTorch
+Prism only).
 
-The compiled engine replays the decode step of the stateful text decoder as device sequence graphs
-(pytorch/core/runtime/graph/sequence_graph.py, `DecodeSequenceGraph`): the step is cut into segments of capturable ops
-between the ops it runs eagerly; the second step of a step key warms each segment up on a side stream, then records it
-into the sequence's one memory pool (`DeviceGraphBackend.new_pool`, made at the first capture, every kept key's
-segments sharing it), and every later step of the key replays it.
+The compiled engine replays the decode steps and the prefill runs of the stateful text decoder as device sequence
+graphs (pytorch/core/runtime/graph/sequence_graph.py, `SequenceGraph`, one per phase): a run is cut into segments of
+capturable ops between the ops it runs eagerly; the second run of a key warms each segment up on a side stream, then
+records it into a memory pool (`DeviceGraphBackend.new_pool`: one shared pool across kept decode step keys, one per
+captured prefill key), and every later run of the key replays it. A captured prefill run holds what a captured decode
+step holds, at the prefill's rows instead of one token: each kept key is priced by the rules below at its own rows.
 
 What the graphs hold, read from the engine and priced from the graph:
 
@@ -25,7 +27,7 @@ What the graphs hold, read from the engine and priced from the graph:
   until the capture replaces them. The same allocations, with each segment's held tensors freed at its end.
 * THE INPUT COPIES. Each segment copies what it reads from outside the step's captured ops (a graph input, an eager
   op's output; never a weight or another segment's output) into a buffer of its own, made on the run's stream before
-  its warm-up and kept with the captured step (`DecodeSequenceGraph._capture_segment`): one allocation per segment and
+  its warm-up and kept with the captured step (`SequenceGraph._capture_segment`): one allocation per segment and
   input, none freed while the step lives.
 * NOT IN ANY OF THEM: the weights, the KV cache and what the eager ops make (the attention and positions
   the cache's wrapper runs, `INTERCEPTED_OPS`; a fused MoE, which routes on the host; random and
@@ -42,19 +44,17 @@ What the graphs hold, read from the engine and priced from the graph:
   priced, 122 measured), where counting its ops that are no view and its operand copies under-prices it (105 and 104
   MiB). Unmeasured, it is not priced and the plan says so (`CapturedStepPrice.note`).
 
-The step keys priced are the set the engine keeps (`sequence_graph.kept_step_rows`), at the planned request's batch:
-its one-token step, and for a request that verifies drafts (`InputConfig.speculative`, `--speculative ngram`) a verify
-step of each row count it may bring (its token and 1 .. MAX_STEP_ROWS - 1 drafted), one captured step each; a step of
-another shape, in a run or a serving daemon, releases the kept one of its row count before its own capture. The kept
-steps share ONE pool and one warm-up stream: the engine captures each key in the order its step arrives, and the
-pool reservation depends on that order (a block one key frees can serve the next), so every capture order is priced
-(`decode_reserve`) and the largest reservation is kept; the input copies and the driver's graph memory are each
-key's own, added. The allocator's mode is the one the run sets: the operator's own settings
+The keys the engine keeps are priced (`captured_reserve`): for decode (`sequence_graph.kept_step_rows`), at the
+planned request's batch, its one-token step and (for `InputConfig.speculative`, `--speculative ngram`) verify steps
+of each row count it may bring, sharing ONE pool and one warm-up stream with every capture order priced
+(`decode_reserve`) and the largest reservation kept; and for a served request alone (`sequence_graph.ONE_SHOT`,
+`sequence_graph.PREFILL_KEYS_KEPT`), prefill runs at the planned request's prompt rows (`prefill_reserve`). The
+allocator's mode is the one the run sets: the operator's own settings
 (`torch_allocator.OPERATOR_ENV`), else the vendor file's `memory.compiled_allocator_settings`. The step is priced on
 each card model that captures it, from that model's vendor file, and the largest price is kept: the decoder is placed
 after it is priced, on any of them.
 
-Only where a decode step is captured: the stateful decode component under the compiled engine, on a device type the
+Only where the decoder's runs are captured: the stateful decode component under the compiled engine, on a device type the
 engine's own gate admits (`sequence_graph_refusal`: its diagnostic switch unset, torch exposing a sequence-graph backend
 for the type); zero elsewhere. The engine's modules are imported where a decode component is priced, never at the
 planner's import: they import torch.
@@ -87,7 +87,7 @@ DRIVER_NODE_KEY = "compiled_sequence_graph_driver_kb_per_node"
 
 @dataclass(frozen=True)
 class CapturedStepPrice:
-    """What a captured decode step holds: its pool, its warm-up stream's blocks, its segments' input copies, the
+    """What a captured run (a decode step, a prefill run, or the kept ones together) holds: its pool, its warm-up stream's blocks, its segments' input copies, the
     driver's graph memory (None: unmeasured, not priced), the sentence the plan states, and the card models whose
     driver share is unmeasured: there the price, and every fit that holds it, is no bound (`unbounded_fit`)."""
     pool_bytes: int = 0
@@ -103,7 +103,7 @@ class CapturedStepPrice:
 
 
 def captured_on(device_string: str, mode: str) -> bool:
-    """Whether a decode step placed on `device_string` ("cuda:0", "cpu", ...) under the Prism mode `mode` is captured:
+    """Whether a decode step or prefill run placed on `device_string` ("cuda:0", "cpu", ...) under the Prism mode `mode` is captured:
     the compiled engine (the one that runs the compiled sequence) and the engine's gate for the device's type."""
     if mode != "compiled":
         return False
@@ -303,11 +303,13 @@ def _op_events(uid, op, casts, strided, numel, widths, root) -> List[tuple]:
     return events + [("free", c) for c in copies]
 
 
-def step_events(profiler, input_config, widths, rows: int = 1) -> Tuple[List[tuple], List[tuple], List[tuple], int]:
+def step_events(profiler, input_config, widths,
+                rows: Optional[int] = 1) -> Tuple[List[tuple], List[tuple], List[tuple], int]:
     """(the private pool's allocation sequence, the warm-up stream's, the segments' input copies, the step's captured
-    nodes) of the decode step of `rows` new positions (module docstring), each event ("alloc", key, bytes) or ("free",
-    key), the nodes its captured ops, one each. The ops are classed by `eager_rule`."""
-    symbol_map = profiler.build_symbol_map(replace(input_config, seq_len=int(rows)))
+    nodes) of a captured run at `rows` rows (module docstring: a decode step's one token by default; None: the
+    request's own rows as the activation walk binds them, a prefill run's), each event ("alloc", key, bytes) or
+    ("free", key), the nodes its captured ops, one each. The ops are classed by `eager_rule`."""
+    symbol_map = profiler.build_symbol_map(input_config if rows is None else replace(input_config, seq_len=int(rows)))
     seg_of, root, strided = _segments(profiler, eager_rule(), symbol_map)
     last, held = _lives(profiler, seg_of, root)
     frees_at: Dict[int, List[str]] = {}
@@ -380,7 +382,7 @@ def driver_bytes(memory: Dict[str, Any], nodes: int) -> Optional[int]:
 
 
 def _note(pool: int, side: int, copies: int, expandable: bool, memory: Dict[str, Any], nodes: int, driver,
-          where: str, rows: Tuple[int, ...] = (1,)) -> str:
+          where: str, what: str) -> str:
     segments = "expandable" if expandable else "fixed"
     absent = [f"memory.{k}" for k in (DRIVER_BASE_KEY, DRIVER_NODE_KEY) if memory.get(k) is None]
     driver = (f"the driver's graph memory {driver / _MIB:.0f} MiB ({memory[DRIVER_BASE_KEY]} MiB + "
@@ -388,33 +390,72 @@ def _note(pool: int, side: int, copies: int, expandable: bool, memory: Dict[str,
               else f"the driver's graph memory is not priced: {' and '.join(absent)} {'is' if len(absent) == 1 else 'are'} "
                    f"unmeasured on {where} (measured once per card model at the first --compiled launch on a generated "
                    f"profile)")
-    keys = ("captured decode step" if rows == (1,) else
-            f"{len(rows)} captured decode steps (one token and verify steps of {', '.join(str(r) for r in rows[1:])} "
-            f"rows, one pool shared)")
-    return (f"{keys}: its graphs' pool {pool / _MIB:.0f} MiB, the warm-up stream's blocks "
+    return (f"{what}: its graphs' pool {pool / _MIB:.0f} MiB, the warm-up stream's blocks "
             f"{side / _MIB:.0f} MiB and its segments' input copies {copies / _MIB:.0f} MiB ({segments} segments); "
             f"{driver}")
 
 
 def decode_reserve(profiler, input_config, is_decode: bool, profile, mode: str, widths) -> CapturedStepPrice:
-    """What the captured decode step of a component holds (module docstring), where the component is the stateful
-    decode component (`is_decode`) and a device of `profile` captures it (`captured_on`): priced from the vendor file
-    of each card model that does, the largest price kept; an empty price otherwise. `profiler`: over the graph as
-    executed (`Solver._graph_as_executed`); `widths`: the request figure's (`runtime_widths`)."""
+    """What the captured decode step of a component holds (module docstring), at one decode token: `_reserve`."""
+    return _reserve(profiler, input_config, is_decode, profile, mode, widths, 1, "captured decode step")
+
+
+def prefill_reserve(profiler, input_config, is_decode: bool, profile, mode: str, widths) -> CapturedStepPrice:
+    """What a captured prefill run of a component holds (module docstring), at the planned request's prompt rows as
+    the activation walk binds them (`ActivationProfiler.build_symbol_map`): `_reserve`."""
+    return _reserve(profiler, input_config, is_decode, profile, mode, widths, None, "captured prefill run")
+
+
+def captured_reserve(profiler, input_config, is_decode: bool, profile, mode: str, widths,
+                     served: bool = False) -> CapturedStepPrice:
+    """What the keys the engine keeps hold together (module docstring): `sequence_graph.STEPS_KEPT` decode steps and,
+    for a served request (`served`), `sequence_graph.PREFILL_KEYS_KEPT` prefill runs, each priced alone
+    (`decode_reserve`, `prefill_reserve`)."""
+    from neurobrix.pytorch.core.runtime.graph.sequence_graph import PREFILL_KEYS_KEPT, STEPS_KEPT
+    args = (profiler, input_config, is_decode, profile, mode, widths)
+    prefills = [prefill_reserve(*args)] * PREFILL_KEYS_KEPT if served else []
+    return kept_together([decode_reserve(*args)] * STEPS_KEPT + prefills)
+
+
+def kept_together(prices: List[CapturedStepPrice]) -> CapturedStepPrice:
+    """`prices` held at once: each figure summed (the driver's share None where one of them leaves it unmeasured), the
+    sentences joined, the card models any of them lacks a driver share on."""
+    priced = [p for p in prices if p.note]
+    if len(priced) <= 1:
+        return priced[0] if priced else CapturedStepPrice()
+    drivers = [p.driver_bytes for p in priced]
+    return CapturedStepPrice(sum(p.pool_bytes for p in priced), sum(p.warm_up_bytes for p in priced),
+                             None if None in drivers else sum(drivers), "; ".join(p.note for p in priced),
+                             sum(p.input_copy_bytes for p in priced),
+                             tuple(dict.fromkeys(w for p in priced for w in p.unmeasured_on)))
+
+
+def _reserve(profiler, input_config, is_decode: bool, profile, mode: str, widths, rows: Optional[int],
+             what: str) -> CapturedStepPrice:
+    """What a captured run of `rows` rows (`step_events`; `what`: how the plan names it) of a component holds, where the
+    component is the stateful decode component (`is_decode`) and a device of `profile` captures it (`captured_on`):
+    priced from the vendor file of each card model that does, the largest price kept; an empty price otherwise.
+    `profiler`: over the graph as executed (`Solver._graph_as_executed`); `widths`: the request figure's
+    (`runtime_widths`)."""
     from neurobrix.pytorch.prism.attention_scratch import vendor_memory
     devices = [d for d in getattr(profile, "devices", None) or () if captured_on(d.get_device_string(), mode)]
     if not is_decode or not devices:
         return CapturedStepPrice()
-    per_key = kept_steps_events(profiler, input_config, widths)
-    rows = tuple(per_key)
     models: Dict[str, Any] = {}
     for d in devices:
         models.setdefault(f"{getattr(getattr(d, 'brand', None), 'value', getattr(d, 'brand', '?'))}/{d.architecture}", d)
-    # the engine captures the keys in the order the steps arrive (`DecodeSequenceGraph.step`), and what the shared pool
-    # reserves depends on it: every order is priced and the largest kept
-    prices = {where: max((_priced_on(vendor_memory(d), captured_in_order(per_key, order), where, rows)
-                          for order in itertools.permutations(rows)), key=lambda p: p.total_bytes)
-              for where, d in models.items()}
+    if rows == 1:
+        per_key = kept_steps_events(profiler, input_config, widths)
+        kept = tuple(per_key)
+        label = (what if kept == (1,) else
+                 f"{len(kept)} captured decode steps (one token and verify steps of {', '.join(str(r) for r in kept[1:])} "
+                 f"rows, one pool shared)")
+        prices = {where: max((_priced_on(vendor_memory(d), captured_in_order(per_key, order), where, label)
+                              for order in itertools.permutations(kept)), key=lambda p: p.total_bytes)
+                  for where, d in models.items()}
+    else:
+        events = step_events(profiler, input_config, widths, rows)
+        prices = {where: _priced_on(vendor_memory(d), events, where, what) for where, d in models.items()}
     where = max(prices, key=lambda w: prices[w].total_bytes)
     unmeasured = tuple(w for w, p in prices.items() if p.driver_bytes is None)
     if len(prices) == 1:
@@ -427,21 +468,21 @@ def decode_reserve(profiler, input_config, is_decode: bool, profile, mode: str, 
                    unmeasured_on=unmeasured)
 
 
-def _priced_on(memory: Dict[str, Any], events, where: str, rows: Tuple[int, ...] = (1,)) -> CapturedStepPrice:
-    """The kept steps' `events` (`captured_in_order`, for one capture order of `rows`) priced from one card model's vendor
-    file (`memory`: its memory section), `where` its name."""
+def _priced_on(memory: Dict[str, Any], events, where: str, what: str) -> CapturedStepPrice:
+    """The captured run's `events` (`captured_in_order` or `step_events`) priced from one card model's vendor file
+    (`memory`: its memory section), `where` its name, `what` how the plan names the run."""
     pool_events, side_events, copy_events, nodes = events
     expandable = expandable_segments(allocator_settings(memory))
     pool, side = reserved_bytes(pool_events, expandable), reserved_bytes(side_events, expandable)
     copies = reserved_bytes(copy_events, expandable)
     driver = driver_bytes(memory, nodes)
-    return CapturedStepPrice(pool, side, driver,
-                             _note(pool, side, copies, expandable, memory, nodes, driver, where, rows), copies)
+    return CapturedStepPrice(pool, side, driver, _note(pool, side, copies, expandable, memory, nodes, driver, where, what),
+                             copies)
 
 
 def plan_fields(mem) -> Dict[str, Any]:
-    """What `neurobrix plan --json` states of `mem`'s captured decode step (`plan_record`): its bytes and its sentence,
-    nothing where no step is captured."""
+    """What `neurobrix plan --json` states of `mem`'s captured decode step and prefill run (`plan_record`): their bytes
+    and their sentences, nothing where no run is captured."""
     note = getattr(mem, "sequence_graph_note", "")
     if not note:
         return {}
@@ -456,12 +497,12 @@ def unbounded_fit(mem) -> str:
     where every share is measured. The fit is kept, never refused: the share is measured at the first --compiled
     launch, before the plan that launch solves, and a run that outgrows the card is re-planned at its observed demand."""
     where = tuple(getattr(mem, "sequence_graph_unmeasured_on", ()) or ())
-    return (f"every fit holding its captured decode step is short of the driver's graph memory on "
+    return (f"every fit holding its captured decode step and prefill run is short of the driver's graph memory on "
             f"{', '.join(where)}, unmeasured there: no bound") if where else ""
 
 
 def held_mb(mem, device_string: str, mode: str) -> float:
     """`mem`'s captured-step reserve (`ComponentMemory.sequence_graph_bytes`) in MB where it is placed on
-    `device_string`, 0 where no decode step is captured there."""
+    `device_string`, 0 where no run is captured there."""
     held = int(getattr(mem, "sequence_graph_bytes", 0) or 0)
     return held / (1024 * 1024) if held and captured_on(device_string, mode) else 0.0

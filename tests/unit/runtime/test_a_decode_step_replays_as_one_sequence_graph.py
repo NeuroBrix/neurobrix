@@ -1,5 +1,5 @@
 """A decode step is captured once as a device sequence graph and replayed for every token after, with the eager path's
-bytes (pytorch/core/runtime/graph/sequence_graph.DecodeSequenceGraph).
+bytes (pytorch/core/runtime/graph/sequence_graph.SequenceGraph).
 
 No card is needed: the backend handed to the graph here records every aten call of a capture under a dispatch mode
 and replays it by recomputing each call on the very tensors it recorded and writing the result into the tensors the
@@ -157,7 +157,7 @@ def _sequence(w1, w2, backend=None):
     seq.bind_weights({"param::w1": w1, "param::w2": w2})
     resolver = SymbolicShapeResolver(dag["symbolic_context"])
     if backend is not None:
-        seq._sequence_graph = cg.DecodeSequenceGraph(seq, backend_of=lambda _d: (backend, ""))
+        seq._sequence_graph = cg.SequenceGraph(seq, cg.DECODE, backend_of=lambda _d: (backend, ""))
     return seq, resolver
 
 
@@ -344,7 +344,7 @@ def test_an_output_no_op_reads_is_released_before_the_next_op_of_a_capture_runs(
     seg = SimpleNamespace(start=0, end=2, kills=[[0], [1]])
     arena = SimpleNamespace(memory={0: None, 1: None})
     dispatch = [(lambda a: (), lambda a: {})] * 2
-    cg.DecodeSequenceGraph._run_segment(graph, arena, seg, dispatch, None)
+    cg.SequenceGraph._run_segment(graph, arena, seg, dispatch, None)
     assert seen["alive_at_op1"] is False
 
 
@@ -391,7 +391,7 @@ def test_a_key_of_another_shape_releases_only_the_kept_step_of_its_rows(weights)
         (x,) = _tokens(1, batch, seed=40 + i)
         assert torch.equal(_step(seq, r, x, decode=rows), _step(ref_seq, rr, x, decode=False)), i
     cgraph = seq._sequence_graph
-    kept = sorted((s.rows, k[2][0][0][0]) for k, s in cgraph._steps.items())    # (rows, the input's first extent)
+    kept = sorted((s.rows, k[1][0][0][0]) for k, s in cgraph._steps.items())    # (rows, the input's first extent)
     assert kept == [(1, 2), (3, 3)] and cgraph.captures == 3 and cgraph.replays == 1
     assert len(made) == 1
 

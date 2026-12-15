@@ -1,22 +1,23 @@
-"""The steps a compiled sequence runs one op at a time, and what its decode sequence graph reads of it (`DecodeSteps`,
-a base of `compiled_sequence.CompiledSequence`).
+"""The steps a compiled sequence runs one op at a time, and what its sequence graphs read of it (`DecodeSteps`, a base
+of `compiled_sequence.CompiledSequence`).
 
 * The dispatch per step shape: every op's (args, kwargs) resolvers for this run. A binding of the shape symbols seen
   again gets resolvers built once for it, its symbols and expressions as constants (`DecodeSteps.dispatch`); the
   closures read the arena's slots straight from its list (`join_list`).
 * One op called, its result stored, its dead slots freed (`step_op`, `call_op`, `store_result`): the run loop's own
-  steps, which a decode step's sequence graph (sequence_graph.DecodeSequenceGraph) also runs for its eager ops.
-* What the sequence graph asks of the sequence: its ops, the reason a decode step stays eager, the step's key, the
-  slots a caller is handed, whether an op is intercepted, the rest of a step run from an op on.
+  steps, which a sequence graph (sequence_graph.SequenceGraph) also runs for its eager ops.
+* The sequence graph of a run's phase, a decode step or a prefill run (`sequence_graph_of`), and what it asks of the
+  sequence: its ops, the reason a run stays eager, the run's key, the slots a caller is handed, whether an op is
+  intercepted, the rest of a run from an op on.
 """
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, List, Tuple
+from typing import Any, Callable, List, Optional, Tuple
 
 import torch
 
-from neurobrix.pytorch.core.runtime.graph.sequence_graph import DecodeSequenceGraph
+from neurobrix.pytorch.core.runtime.graph.sequence_graph import DECODE, PREFILL, SequenceGraph
 
 # the run loop's own logger: the NaN guard's lines are read where the run loop says them
 _log = logging.getLogger("neurobrix.pytorch.core.runtime.graph.compiled_sequence")
@@ -109,9 +110,9 @@ def _nan_guarded(item, args, op, op_idx: int, i: int, n_ops: int, verbose: bool,
 
 
 class DecodeSteps:
-    """The op steps and the decode sequence graph's view of a compiled sequence (module docstring). Its state lives in
-    the sequence's own slots (`_generic_dispatch`, `_dispatch_seen`, `_dispatch_plans`, `_sequence_graph`,
-    `_weights_placed`), set by `_init_decode_steps`."""
+    """The op steps and the sequence graphs' view of a compiled sequence (module docstring). Its state lives in the
+    sequence's own slots (`_generic_dispatch`, `_dispatch_seen`, `_dispatch_plans`, `_sequence_graph`,
+    `_prefill_sequence_graph`, `_weights_placed`), set by `_init_decode_steps`."""
 
     def _init_decode_steps(self) -> None:
         # The resolved dispatch per step shape (`dispatch`): the compile-time resolvers, the bindings seen once,
@@ -119,8 +120,9 @@ class DecodeSteps:
         self._generic_dispatch = None
         self._dispatch_seen = {}
         self._dispatch_plans = {}
-        # The decode step's device sequence graph (sequence_graph.DecodeSequenceGraph), made at the first decode step
-        self._sequence_graph = None
+        # The device sequence graphs of the decode steps and of the prefill runs (sequence_graph.SequenceGraph), each
+        # made at the first run of its phase
+        self._sequence_graph = self._prefill_sequence_graph = None
         # The last weight map bound and the (slot, tensor) it placed (`bind_weights`)
         self._weights_placed = None
 
@@ -157,7 +159,7 @@ class DecodeSteps:
     # -- one op ------------------------------------------------------------------------------------------------------
     def step_op(self, arena, op_idx: int, dispatch) -> None:
         """One op as the run loop runs it outside its per-op diagnostics: resolved by `dispatch`, called, stored, its
-        dead slots freed (a decode step's sequence graph runs its eager ops through this)."""
+        dead slots freed (a sequence graph runs its eager ops through this)."""
         op = self._ops[op_idx]
         args_of, kwargs_of = dispatch[op_idx]
         args = args_of(arena)
@@ -210,20 +212,42 @@ class DecodeSteps:
                 arena[s] = item
         return result
 
-    # -- what the decode sequence graph reads -------------------------------------------------------------------------
+    # -- the sequence graphs and what they read ----------------------------------------------------------------------
     @property
     def ops(self):
         """The compiled ops, in run order."""
         return self._ops
 
-    def _decode_sequence_graph(self) -> DecodeSequenceGraph:
-        """The sequence graph of this sequence's decode steps (sequence_graph.DecodeSequenceGraph), made once."""
-        if self._sequence_graph is None:
-            self._sequence_graph = DecodeSequenceGraph(self)
-        return self._sequence_graph
+    def sequence_graph_of(self, decode_step: bool, prefill_step: bool) -> Optional[SequenceGraph]:
+        """The sequence graph of this run's phase (sequence_graph.SequenceGraph), made at the phase's first run: the
+        decode steps' for a decode step, the prefill runs' for a prefill run, None for a run the flow marks as
+        neither."""
+        if decode_step:
+            if self._sequence_graph is None:
+                self._sequence_graph = SequenceGraph(self, DECODE)
+            return self._sequence_graph
+        if prefill_step:
+            if self._prefill_sequence_graph is None:
+                self._prefill_sequence_graph = SequenceGraph(self, PREFILL)
+            return self._prefill_sequence_graph
+        return None
 
-    def decode_eager_reason(self, pre_op_callback, census, inv) -> str:
-        """Why this run's decode step must take the eager path, or '' when its sequence graph may replay it."""
+    def replayed(self, arena, decode_step, prefill_step: bool, served: bool, pre_op_callback, census,
+                 inv) -> bool:
+        """Whether the sequence graph of this run's phase (`sequence_graph_of`) ran it; False: the eager loop runs it.
+        `served`: the run is a served request's (`SequenceGraph.step`)."""
+        graph = self.sequence_graph_of(bool(decode_step), prefill_step)
+        return graph is not None and graph.step(
+            arena, pre_op_callback, census, inv,
+            rows=int(decode_step) if decode_step else 1, served=served,
+        )
+
+    def sequence_graphs(self) -> Tuple[SequenceGraph, ...]:
+        """The sequence graphs made so far (`sequence_graph_of`)."""
+        return tuple(g for g in (self._sequence_graph, self._prefill_sequence_graph) if g is not None)
+
+    def eager_reason(self, pre_op_callback, census, inv) -> str:
+        """Why this run must take the eager path, or '' when its sequence graph may replay it."""
         if self._is_multi_device:
             return "the sequence runs across devices"
         if pre_op_callback is not None:

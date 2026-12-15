@@ -335,7 +335,7 @@
     2
    ],
    "src/neurobrix/pytorch/core/runtime/graph/compiled_ops.py::CompiledOpResolver._make_attention": [
-    76,
+    74,
     1
    ],
    "src/neurobrix/pytorch/core/runtime/graph/compiled_ops.py::CompiledOpResolver._make_view_reshape.view_or_reshape": [
@@ -1018,24 +1018,12 @@
     64,
     2
    ],
-   "src/neurobrix/triton/sequence.py::TritonSequence._eliminate_dead_causal_mask_ops": [
-    125,
-    5
-   ],
    "src/neurobrix/triton/sequence.py::TritonSequence._eliminate_weight_transpose_ops": [
     74,
     3
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence._execute_const_fold": [
     63,
-    3
-   ],
-   "src/neurobrix/triton/sequence.py::TritonSequence._fuse_rope_ops": [
-    215,
-    4
-   ],
-   "src/neurobrix/triton/sequence.py::TritonSequence._fuse_rope_ops._detect_branch": [
-    78,
     3
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence._maybe_trace_nan": [
@@ -1086,7 +1074,7 @@
    "src/neurobrix/pytorch/prism/solver.py": 5512,
    "src/neurobrix/triton/prism/autodetect.py": 1810,
    "src/neurobrix/triton/prism/solver.py": 6046,
-   "src/neurobrix/triton/sequence.py": 2294
+   "src/neurobrix/triton/sequence.py": 1956
   },
   "mute": [
    "src/neurobrix/core/runtime/loader.py",
@@ -1137,7 +1125,7 @@
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.core.runtime.resolution.vace_spec._vae_latent_stats",
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.triton.i2v_conditioning._to_channels_first"
   ],
-  "reach": 418,
+  "reach": 416,
   "sep_c_copy": {
    "functions": {}
   },

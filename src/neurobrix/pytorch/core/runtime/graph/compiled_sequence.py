@@ -22,6 +22,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from neurobrix.core.module.temporal_stream_runner import STATE_OUT_PREFIX
 from neurobrix.core.runtime.sequence_steps import SequenceSteps   # the steps both sequences share
+from neurobrix.core.optim.passes.dead_causal_mask import eliminate_dead_causal_mask_ops
 import os
 import torch
 
@@ -161,8 +162,8 @@ def _refuse_unbound(symbol_id, trace_value) -> None:
     """ZERO FALLBACK for a symbol the ATen compiled path has no resolver to bind (a bound or unbound symbol of a
     resolver is the resolver's own answer, `SymbolicShapeResolver.symbol_value`)."""
     raise ShapeResolutionError(
-        f"ZERO FALLBACK: symbol '{symbol_id}' (None, binds from None) is not bound at runtime; its build-time value "
-        f"{trace_value} is a witnessed extent, not a value. Bound: no resolver.")
+        f"ZERO FALLBACK: symbol '{symbol_id}' is not bound at runtime: this sequence has no shape resolver; its "
+        f"build-time value {trace_value} is a witnessed extent, not a value.")
 
 
 @dataclass(frozen=True)
@@ -244,7 +245,7 @@ class TensorArena:
     This allows efficient clear_intermediates() by only clearing tail slots.
     The slot list (`memory`) and the layout (`num_weights`, `num_inputs`) are read
     directly by the hot path (`decode_steps.join_list`, the run loop, the decode
-    sequence graph): one list index per read, no method call.
+    and prefill sequence graphs): one list index per read, no method call.
     """
     __slots__ = ('memory', 'num_weights', 'num_inputs')
 
@@ -388,8 +389,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         '_generic_dispatch',  # every op's compile-time (args, kwargs) resolvers, built at the first run (`dispatch`)
         '_dispatch_seen',     # bindings of the shape symbols run once, kept to tell a repeated one (`dispatch`)
         '_dispatch_plans',    # {binding: resolvers with its symbols as constants} of the repeated bindings
-        '_sequence_graph',     # the DecodeSequenceGraph of the decode steps (sequence_graph.py), built at the first
-                              # decode step (`_decode_sequence_graph`)
+        '_sequence_graph', '_prefill_sequence_graph',  # the SequenceGraph of the decode steps and of the prefill
+                              # runs (sequence_graph.py), each made at its phase's first run (`sequence_graph_of`)
         '_weights_placed',    # the weights dict, its keys and value ids, and the slots the last bind placed:
                               # an unchanged rebind is skipped
     )
@@ -518,7 +519,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         self._sdpa_kv_layout: Dict[str, tuple] = {}
         self._invariant = None          # set at compile (_plan_invariant_state)
         self._inv_skip = None
-        self._init_decode_steps()       # the dispatch per step shape, the decode sequence graph (decode_steps.py)
+        self._init_decode_steps()       # the dispatch per step shape, the decode and prefill sequence graphs (decode_steps.py)
 
         # Weight tensor IDs that need pre-transposition (set by _eliminate_weight_transpose_ops)
         self._pretranspose_weights: set = set()
@@ -568,8 +569,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         and patches func references for matching op_types.
         """
         self._op_interceptors.update(interceptors)
-        if self._sequence_graph is not None:
-            self._sequence_graph.interceptors_changed()
+        for graph in self.sequence_graphs():
+            graph.interceptors_changed()
         if not self._ops:
             return
         patched = 0
@@ -599,8 +600,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         Same pattern as update_op_interceptors but matches by op_uid.
         """
         self._op_uid_interceptors.update(interceptors)
-        if self._sequence_graph is not None:
-            self._sequence_graph.interceptors_changed()
+        for graph in self.sequence_graphs():
+            graph.interceptors_changed()
         if not self._ops:
             return
         for op in self._ops:
@@ -644,6 +645,13 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         self._eliminate_weight_transpose_ops(tensors, ops_metadata, execution_order,
             returned=set(self.dag.get("output_tensor_ids") or []))
 
+        # Phase -0.45: Eliminate dead causal-mask chains (ones->tril->logical_not
+        # ->where->SDPA.attn_mask): each such attention takes is_causal=True and
+        # the chain leaves the sequence, so a prefill neither builds the [N, N]
+        # mask nor hands attention an explicit one (core/optim/passes/
+        # dead_causal_mask.py, the pass TritonSequence applies at the same phase).
+        eliminate_dead_causal_mask_ops(ops_metadata, execution_order)
+
         # Phase -0.4: const_fold partition (optim Phase 2). The shared
         # planner annotated dag["_optim_const_fold"] at the load hook;
         # here the partition leaves the hot sequence, and bind_weights()
@@ -658,8 +666,15 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         self._apply_cse_plan(tensors, execution_order)
 
         # Phase -0.35: PyTorch Kernel Fusion Store (SwiGLU, GeGLU, residual+RMSNorm)
-        from neurobrix.pytorch.kernels.ops.fusion_store_torch import apply_sequence_fusion_store
+        from neurobrix.pytorch.kernels.ops.fusion_store_torch import apply_sequence_fusion_store, apply_sequence_rope_fusion
         apply_sequence_fusion_store(self.dag, tensors, ops_metadata, execution_order, self.op_resolver.dtype_engine.fp32_op_uids, self._op_uid_interceptors, self._op_interceptors)
+
+        # Phase -0.2: the rotate_half RoPE chains on Q+K become one
+        # custom::rope_fused op per layer (core/optim/passes/rope_fusion.py, the
+        # pass TritonSequence applies after its fusion store), 14 ops fewer per
+        # layer, under the one rule the plan-time normalizer asks too (gate,
+        # census, fp32 pins, interceptors: `apply_sequence_rope_fusion`).
+        apply_sequence_rope_fusion(self.dag.get("component_name"), tensors, ops_metadata, execution_order, self.op_resolver.dtype_engine.fp32_op_uids, self._op_uid_interceptors, self._op_interceptors)
 
         # Phase -0.25: (retired) Windowing symbolization - pad→view num_blocks
         # = ceil(seq/W) - is now emitted at build time, so the graph
@@ -678,11 +693,9 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         # UNIVERSAL: Works for all LLMs, safe for diffusion models, collision-checked
         self._promote_seq_len_scalars_to_symbolic(tensors, ops_metadata)
 
-        # Graph-declared outputs MUST be protected from liveness analysis
-        graph_output_ids = set(self.dag.get("output_tensor_ids", []))
-
         # Phase 1: Categorize tensors and assign slots in order: weights, inputs, intermediates
-        self._categorize_and_assign_slots(tensors, ops_metadata, graph_output_ids)
+        # (the graph-declared outputs are protected from liveness analysis)
+        self._categorize_and_assign_slots(tensors, ops_metadata, set(self.dag.get("output_tensor_ids", [])))
 
         # Phase 1b: Identify constant tensors with build-time seq_len dimensions
         # These need dynamic slicing at runtime (RoPE cos/sin from CPU-computed rotary_emb)
@@ -698,11 +711,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             if op_data is None:
                 raise RuntimeError(f"Op '{op_uid}' not found in ops metadata")
 
-            # Get kill_slots for this op (slots to free AFTER this op executes)
-            kill_slots = tuple(dead_at_op.get(op_idx, []))
-
-            compiled_op = self._compile_op(op_uid, op_data, tensors, kill_slots)
-            self._ops.append(compiled_op)
+            # kill_slots: the slots to free AFTER this op executes
+            self._ops.append(self._compile_op(op_uid, op_data, tensors, tuple(dead_at_op.get(op_idx, []))))
 
         # Phase 4: Allocate arena with proper layout
         total_slots = self._num_weights + self._num_inputs + self._num_intermediates
@@ -3243,7 +3253,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         self,
         debug: bool = False,
         pre_op_callback: Optional[Callable[[int, "CompiledOp"], None]] = None,
-        decode_step: Union[bool, int] = False,
+        decode_step: Union[bool, int] = False, prefill_step: bool = False, served: bool = False,
     ) -> None:
         """
         Execute the compiled sequence.
@@ -3263,11 +3273,14 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                 path; single-device runs ignore it (zero3 is always
                 multi-device-classified because weights on CPU differ
                 from the CUDA executor device).
-            decode_step: the run is one decode step of an autoregressive
-                flow: its device sequence graph replays it where it can
-                (sequence_graph.DecodeSequenceGraph), the eager loop runs it
-                otherwise. True or 1: one token's step; n: a speculative
-                verify step of n rows, replayed under its own step key.
+            decode_step, prefill_step: the run is one decode step (True or 1:
+                one token; n: a speculative verify step of n rows, replayed
+                under its own step key), or one prefill run, of an
+                autoregressive flow: the phase's device sequence graph replays
+                it where it can (`sequence_graph_of`), the eager loop runs it
+                otherwise.
+            served: the run is a served request's (its executor held warm
+                between requests): only there can a prefill key repeat.
         """
         arena = self._arena
 
@@ -3296,7 +3309,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                 inv = None
             skip = self._inv_skip if inv is not None and inv.begin(arena) else None
             try:
-                if not (decode_step and self._decode_sequence_graph().step(arena, pre_op_callback, census, inv, decode_step)):
+                if not self.replayed(arena, decode_step, prefill_step, served, pre_op_callback, census, inv):
                     self.run_from(arena, 0, debug, pre_op_callback, census, skip)
             except BaseException:
                 if inv is not None:
@@ -3561,8 +3574,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         skip=None,
     ) -> None:
         """The run loop from op ``start`` on: 0 for a whole run, a later op when a
-        decode step's sequence graph hands the rest of a step back to it
-        (`sequence_graph.DecodeSequenceGraph`). Extracted for inference_mode
+        decode step's or a prefill run's sequence graph hands the rest of its run
+        back to it (`sequence_graph.SequenceGraph`). Extracted for inference_mode
         wrapping. ``census`` is the precision-calibration observer
         (core/dtype/calibration.RangeCensus) while a calibration runs, None
         otherwise."""
@@ -4208,8 +4221,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             self._arena.clear_all() if weights else (self._arena.clear_intermediates(), self._arena.clear_inputs())
         if weights:
             self._weights_placed = None         # it holds what the last bind placed
-            if self._sequence_graph is not None:
-                self._sequence_graph.release()   # its graphs read the weights where they were
+            for graph in self.sequence_graphs():
+                graph.release()                 # its graphs read the weights where they were
 
     @property
     def arena(self) -> TensorArena:

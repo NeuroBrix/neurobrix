@@ -16,29 +16,34 @@ Run: PYTHONPATH=src python -m pytest tests/unit/cli/test_the_registry_is_read_fr
 """
 from __future__ import annotations
 
-import importlib
-import sys
+from neurobrix.cli.utils import registry_url
 
 
-def _fresh_utils(monkeypatch, value):
+def _declared(monkeypatch, value):
+    """The registry read with `NEUROBRIX_REGISTRY` set to `value` (unset for None). The function the module's
+    `REGISTRY_URL` is read from is asked, so no shared module is replaced under the other tests."""
     if value is None:
         monkeypatch.delenv("NEUROBRIX_REGISTRY", raising=False)
     else:
         monkeypatch.setenv("NEUROBRIX_REGISTRY", value)
-    sys.modules.pop("neurobrix.cli.utils", None)
-    return importlib.import_module("neurobrix.cli.utils")
+    return registry_url()
 
 
 def test_the_public_name_is_the_default(monkeypatch):
     """A user anywhere in the world reaches the hub through it."""
-    assert _fresh_utils(monkeypatch, None).REGISTRY_URL == "https://neurobrix.org"
+    assert _declared(monkeypatch, None) == "https://neurobrix.org"
 
 
 def test_the_machine_declaration_wins(monkeypatch):
-    assert (_fresh_utils(monkeypatch, "http://192.0.2.39:3000").REGISTRY_URL
-            == "http://192.0.2.39:3000")
+    assert _declared(monkeypatch, "http://192.0.2.39:3000") == "http://192.0.2.39:3000"
 
 
 def test_an_empty_declaration_is_not_a_registry(monkeypatch):
     """`NEUROBRIX_REGISTRY=` must not turn the hub into an empty string."""
-    assert _fresh_utils(monkeypatch, "").REGISTRY_URL == "https://neurobrix.org"
+    assert _declared(monkeypatch, "") == "https://neurobrix.org"
+
+
+def test_the_module_value_is_the_functions_answer_at_import():
+    import os
+    from neurobrix.cli import utils
+    assert utils.REGISTRY_URL == (os.environ.get("NEUROBRIX_REGISTRY") or "https://neurobrix.org")

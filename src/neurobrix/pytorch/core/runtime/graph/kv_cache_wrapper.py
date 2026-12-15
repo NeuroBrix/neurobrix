@@ -24,7 +24,7 @@ import torch.nn.functional as F
 
 from neurobrix.pytorch.core.dtype.config import get_torch_dtype
 from neurobrix.core.runtime.decode_rows import DecodeRows
-from neurobrix.pytorch.core.runtime.graph.attention_mask import require_causal_frozen_mask
+from neurobrix.pytorch.core.runtime.graph.attention_mask import causal_at_end, require_causal_frozen_mask
 
 #: the op types the wrapper runs itself, each by its method (`KVCacheAttentionWrapper.get_interceptors`): the attention
 #: that reads and grows the cache, and the positions. The planner reads the same table for the ops a captured decode
@@ -368,15 +368,14 @@ class KVCacheAttentionWrapper(DecodeRows):
                 mask_dropped = True
 
         # Determine causal masking (prefill: a decode step attends in the cache above)
-        if mask_dropped:
-            # Prefill with dropped mask: use causal masking to replace it.
-            # Pattern-reassembled SDPA may have is_causal=False (because it
-            # expected an explicit mask), but since the mask was dropped,
-            # we MUST enable causal masking to prevent future-token leakage.
-            use_causal = True
-        else:
-            # Prefill: Use causal mask as requested
-            use_causal = is_causal
+        # Prefill with a dropped mask: causal masking replaces it. Pattern-reassembled
+        # SDPA may have is_causal=False (it expected an explicit mask), but with the
+        # mask dropped causal masking is what prevents future-token leakage.
+        use_causal = self._is_prefill and (mask_dropped or is_causal)
+        # A causal prefill whose queries follow cached keys reads them bottom-right
+        # (attention_mask.causal_at_end); torch's flag alone aligns top-left.
+        if use_causal and attn_mask is None:
+            attn_mask, use_causal = causal_at_end(int(q.shape[2]), int(k_full.shape[2]), q.device)
 
         # Align SDPA inputs to the KV cache dtype (set by Prism plan at allocation).
         # When bf16→fp16 on V100, query may arrive fp32 from graph intermediates
