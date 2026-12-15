@@ -1192,9 +1192,24 @@ class AutoregressiveHandler(FlowHandler):
             served.reset_for_new_sequence()
             served.cache.holder = None
             kv_wrapper = served
+        _hardware = (getattr(executor, 'vendor', None), getattr(executor, 'arch', None))
+        if kv_wrapper is None and kv_session is None:
+            # A request that runs alone on this executor takes the executor's cache for its config (R30 mirror of
+            # triton/flow/autoregressive.py's `_kv_cache_memo`): its layer pools stand for the executor's lifetime,
+            # the contents reset in place, instead of a new cache's pools allocated and freed every request. A
+            # request that starts while another is alive (core/serving/request_scope.py) owns a cache of its own.
+            from dataclasses import astuple
+            _key = astuple(StateCacheFactory.config(self.ctx, lm_config, _hardware))
+            _memo = executor.__dict__.setdefault("_kv_wrapper_memo", {})
+            if self.ctx.scope is None or self.ctx.scope.alone():
+                kv_wrapper = _memo.get(_key)
+                if kv_wrapper is not None:
+                    kv_wrapper.reset_for_new_sequence()
+                else:
+                    kv_wrapper = _memo[_key] = StateCacheFactory.create(self.ctx, lm_config, device, dtype,
+                                                                        hardware=_hardware)
         if kv_wrapper is None:
-            kv_wrapper = StateCacheFactory.create(self.ctx, lm_config, device, dtype,
-                                                  hardware=(getattr(executor, 'vendor', None), getattr(executor, 'arch', None)))
+            kv_wrapper = StateCacheFactory.create(self.ctx, lm_config, device, dtype, hardware=_hardware)
             if kv_session is not None:            # a served session: past the plan's cache, the host spill (R30)
                 from neurobrix.core.state.kv_tier import attach_spill, session_chunk_reserve
                 log.info(attach_spill(kv_wrapper.cache, self.ctx.kv_tier,
