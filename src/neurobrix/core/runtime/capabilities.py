@@ -1,0 +1,408 @@
+"""Universal pure-Python container capability discovery (zero torch, zero nbxtensor).
+
+Derives every supported mode, input modality, runtime control, voice catalogue,
+STT language/task capability, and generation default strictly from container
+metadata (manifest.json, topology.json, runtime/defaults.json, modules/voices/,
+modules/tokenizer/) and config/families/<family>.yml. Zero model names.
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+import yaml
+
+from neurobrix.core.module.tokenizer.chat_template import declared_kwargs
+from neurobrix.core.runtime.build_modes import build_refuses_mode
+
+_FAMILIES_DIR = Path(__file__).resolve().parents[1] / "config" / "families"
+
+_DEFAULT_KEYS = (
+    "temperature",
+    "top_p",
+    "top_k",
+    "repetition_penalty",
+    "max_tokens",
+    "steps",
+    "guidance_scale",
+    "width",
+    "height",
+    "num_frames",
+    "fps",
+    "voice",
+)
+
+_LANG_TOKEN_RE = re.compile(r"^<\|([a-z]{2,3})\|>$")
+
+
+def _load_json(path: Path) -> Dict[str, Any]:
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+    return {}
+
+
+def _load_family_cfg(family: str) -> Dict[str, Any]:
+    if not family:
+        return {}
+    cfg_path = _FAMILIES_DIR / f"{family}.yml"
+    if not cfg_path.is_file():
+        return {}
+    try:
+        data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, yaml.YAMLError):
+        return {}
+
+
+def _packed_components(manifest: Dict[str, Any], topology: Dict[str, Any], root: Path) -> List[str]:
+    names: List[str] = []
+    seen = set()
+    for src in (
+        (topology.get("components") or {}).keys() if isinstance(topology.get("components"), dict) else (),
+        (manifest.get("components") or {}).keys() if isinstance(manifest.get("components"), dict) else (),
+    ):
+        for k in src:
+            if k not in seen:
+                seen.add(k)
+                names.append(str(k))
+    comp_dir = root / "components"
+    if comp_dir.is_dir():
+        for child in sorted(comp_dir.iterdir()):
+            if child.is_dir() and child.name not in seen:
+                seen.add(child.name)
+                names.append(child.name)
+    return names
+
+
+def _has_vae_encoder(topology: Dict[str, Any], components: Sequence[str]) -> bool:
+    for name in components:
+        low = name.lower()
+        if low == "vae_encoder" or low.endswith(".vae_encoder") or low == "vae.encoder":
+            return True
+    flow = topology.get("flow") or {}
+    for key in ("vae_encoder", "image_encoder"):
+        if flow.get(key):
+            return True
+    return False
+
+
+def _has_reference_audio_cloning(topology: Dict[str, Any], components: Sequence[str]) -> bool:
+    comp_set = set(components)
+    flow = topology.get("flow") or {}
+    speech = flow.get("speech") or {}
+    sp_comps = speech.get("components") or {}
+    for key in ("speaker_encoder", "voice_encoder", "ve"):
+        cand = sp_comps.get(key)
+        if cand and cand in comp_set:
+            return True
+    if any(c in comp_set for c in ("ve", "speaker_encoder", "voice_encoder")):
+        if speech:
+            return True
+    ref_cfg = flow.get("reference_audio")
+    if isinstance(ref_cfg, dict) and ref_cfg.get("conditioning_input"):
+        for cand in ("codec.encoder", "reference_encoder", "acoustic_tokenizer", "voice_encoder"):
+            if cand in comp_set:
+                return True
+    return False
+
+
+def _read_chat_template_text(root: Path, chat_template_text: Optional[str], tokenizer) -> str:
+    if isinstance(chat_template_text, str):
+        return chat_template_text
+    if tokenizer is not None:
+        fn = getattr(tokenizer, "chat_template_text", None)
+        if callable(fn):
+            try:
+                txt = fn()
+                if isinstance(txt, str):
+                    return txt
+            except Exception:
+                pass
+        ct = getattr(tokenizer, "chat_template", None)
+        if isinstance(ct, str):
+            return ct
+    tok_dir = root / "modules" / "tokenizer"
+    jinja = tok_dir / "chat_template.jinja"
+    if jinja.is_file():
+        return jinja.read_text(encoding="utf-8")
+    cfg = _load_json(tok_dir / "tokenizer_config.json")
+    ct = cfg.get("chat_template")
+    return ct if isinstance(ct, str) else ""
+
+
+def _read_tokenizer_special_tokens(root: Path, tokenizer) -> List[str]:
+    tokens: List[str] = []
+    seen = set()
+
+    def _add(tok: Any) -> None:
+        if isinstance(tok, str) and tok and tok not in seen:
+            seen.add(tok)
+            tokens.append(tok)
+
+    if tokenizer is not None:
+        for target in (tokenizer, getattr(tokenizer, "_tokenizer", None)):
+            if target is None:
+                continue
+            cfg = getattr(target, "_config", None)
+            if isinstance(cfg, dict):
+                for entry in (cfg.get("added_tokens_decoder") or {}).values():
+                    if isinstance(entry, dict):
+                        _add(entry.get("content"))
+            get_vocab = getattr(target, "get_vocab", None)
+            if callable(get_vocab):
+                try:
+                    for tok in (get_vocab() or {}).keys():
+                        if isinstance(tok, str) and tok.startswith("<|") and tok.endswith("|>"):
+                            _add(tok)
+                except Exception:
+                    pass
+
+    tok_dir = root / "modules" / "tokenizer"
+    if tok_dir.is_dir():
+        cfg = _load_json(tok_dir / "tokenizer_config.json")
+        for entry in (cfg.get("added_tokens_decoder") or {}).values():
+            if isinstance(entry, dict):
+                _add(entry.get("content"))
+        added = _load_json(tok_dir / "added_tokens.json")
+        for tok in added.keys():
+            _add(tok)
+        tj = _load_json(tok_dir / "tokenizer.json")
+        for entry in tj.get("added_tokens") or []:
+            if isinstance(entry, dict):
+                _add(entry.get("content"))
+    return tokens
+
+
+def _modes_descriptor(family: str, family_cfg: Dict[str, Any], topology: Dict[str, Any],
+                      has_vae_enc: bool) -> Dict[str, Any]:
+    modes_cfg = family_cfg.get("modes") or {}
+    raw_supported = list(modes_cfg.get("supported") or [])
+    supported: List[str] = []
+    for mode in raw_supported:
+        if build_refuses_mode(topology, mode):
+            continue
+        if mode in ("img2img", "inpainting", "v2v") and family in ("image", "video") and not has_vae_enc:
+            continue
+        supported.append(mode)
+    default_mode = modes_cfg.get("default")
+    if default_mode not in supported:
+        default_mode = supported[0] if supported else None
+    return {"supported": supported, "default": default_mode}
+
+
+def _required_inputs_for_mode(family: str, family_cfg: Dict[str, Any], default_mode: Optional[str]) -> List[str]:
+    flag_to_mod = {
+        "--prompt": "text",
+        "--input-image": "image",
+        "--audio": "audio",
+        "--video": "video",
+        "--input-video": "video",
+    }
+    inp_cfg = family_cfg.get("inputs") or {}
+    req_flags = list(inp_cfg.get("required") or [])
+    if default_mode and isinstance(inp_cfg.get("by_mode"), dict):
+        mode_req = (inp_cfg["by_mode"].get(default_mode) or {}).get("required")
+        if isinstance(mode_req, list):
+            req_flags = mode_req
+    req: List[str] = []
+    for f in req_flags:
+        mod = flag_to_mod.get(f)
+        if mod and mod not in req:
+            req.append(mod)
+    if not req:
+        if family == "stt":
+            return ["audio"]
+        if family == "upscaler":
+            return ["image"]
+        if family == "audio_llm":
+            return ["text", "audio"]
+        if family in ("llm", "image", "video", "tts", "embedding"):
+            return ["text"]
+    return req
+
+
+def _inputs_descriptor(family: str, family_cfg: Dict[str, Any], topology: Dict[str, Any],
+                       components: Sequence[str], has_vae_enc: bool,
+                       has_ref_audio: bool, default_mode: Optional[str]) -> Dict[str, Any]:
+    inp_cfg = family_cfg.get("inputs") or {}
+    all_flags = set(inp_cfg.get("required") or []) | set(inp_cfg.get("optional") or [])
+    for m_cfg in (inp_cfg.get("by_mode") or {}).values():
+        if isinstance(m_cfg, dict):
+            all_flags |= set(m_cfg.get("required") or []) | set(m_cfg.get("optional") or [])
+    flow = topology.get("flow") or {}
+    comp_low = {c.lower() for c in components}
+    has_vision = any(k in comp_low for k in ("vision_encoder", "vpm", "visual", "vision_tower")) or bool(flow.get("vlm"))
+    has_audio_enc = any(k in comp_low for k in ("audio_encoder", "apm", "encoder")) and family in ("stt", "audio_llm", "multimodal")
+
+    text_ok = ("--prompt" in all_flags) or family in ("llm", "vlm", "multimodal", "audio_llm", "image", "video", "tts", "embedding")
+    image_ok = ("--input-image" in all_flags) or (family == "image" and has_vae_enc) or has_vision or family == "upscaler"
+    video_ok = ("--video" in all_flags) or ("--input-video" in all_flags) or (family == "video" and has_vae_enc)
+    audio_ok = ("--audio" in all_flags) or has_audio_enc or family in ("stt", "audio_llm")
+
+    return {
+        "text": bool(text_ok),
+        "image": bool(image_ok),
+        "video": bool(video_ok),
+        "audio": bool(audio_ok),
+        "reference_audio": bool(has_ref_audio),
+        "required": _required_inputs_for_mode(family, family_cfg, default_mode),
+    }
+
+
+def _voices_capabilities(root: Path, defaults: Dict[str, Any], has_ref_audio: bool) -> Dict[str, Any]:
+    from neurobrix.core.flow.audio_utils import declared_voice, voice_listing
+
+    listing = None
+    try:
+        listing = voice_listing(root, defaults)
+    except RuntimeError:
+        listing = None
+
+    if listing is not None:
+        return {
+            "supported": True,
+            "default": listing.get("default"),
+            "items": list(listing.get("voices") or []),
+            "cloning": bool(has_ref_audio),
+        }
+
+    d_voices = defaults.get("voices")
+    if isinstance(d_voices, (list, tuple)) and d_voices:
+        kind, dv = declared_voice(defaults)
+        return {
+            "supported": True,
+            "default": dv if kind == "name" else None,
+            "items": [{"id": str(v)} for v in d_voices],
+            "cloning": bool(has_ref_audio),
+        }
+
+    return {
+        "supported": bool(has_ref_audio),
+        "default": None,
+        "items": [],
+        "cloning": bool(has_ref_audio),
+    }
+
+
+def _stt_capabilities(family: str, root: Path, defaults: Dict[str, Any], tokenizer) -> Dict[str, Any]:
+    if family not in ("stt", "audio_llm"):
+        return {"supported": False, "languages": [], "supports_auto_language": False, "tasks": []}
+
+    specials = _read_tokenizer_special_tokens(root, tokenizer)
+    special_set = set(specials)
+    langs: List[str] = []
+    seen = set()
+
+    lang_table = defaults.get("language_tokens")
+    if isinstance(lang_table, dict):
+        for k in sorted(lang_table.keys()):
+            code = str(k).strip().lower()
+            if code and code not in seen:
+                seen.add(code)
+                langs.append(code)
+    for tok in specials:
+        m = _LANG_TOKEN_RE.match(tok)
+        if m:
+            code = m.group(1)
+            if code not in seen:
+                seen.add(code)
+                langs.append(code)
+
+    task_table = defaults.get("task_tokens") if isinstance(defaults.get("task_tokens"), dict) else {}
+    has_translate = ("<|translate|>" in special_set) or ("translate" in task_table)
+    tasks = ["transcribe"] + (["translate"] if has_translate else [])
+    supports_auto = bool(langs) or any(
+        int(pos) == 1 and tid is not None for pos, tid in (defaults.get("forced_decoder_ids") or [])
+    )
+    return {
+        "supported": True,
+        "languages": sorted(langs),
+        "supports_auto_language": bool(supports_auto),
+        "tasks": tasks,
+    }
+
+
+def _sanitized_defaults(defaults: Dict[str, Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for k in _DEFAULT_KEYS:
+        if k in defaults and defaults[k] is not None:
+            v = defaults[k]
+            if k == "voice" and isinstance(v, dict):
+                continue
+            out[k] = v
+    return out
+
+
+def describe_container_capabilities(
+    cache_path: Any,
+    *,
+    manifest: Optional[Dict[str, Any]] = None,
+    topology: Optional[Dict[str, Any]] = None,
+    defaults: Optional[Dict[str, Any]] = None,
+    chat_template_text: Optional[str] = None,
+    tokenizer: Any = None,
+) -> Dict[str, Any]:
+    """Return a deterministic JSON-serializable capability descriptor for a container."""
+    root = Path(cache_path)
+    man = manifest if manifest is not None else _load_json(root / "manifest.json")
+    topo = topology if topology is not None else _load_json(root / "topology.json")
+    defs = defaults if defaults is not None else _load_json(root / "runtime" / "defaults.json")
+
+    family = str(man.get("family") or (topo.get("flow") or {}).get("family") or "")
+    family_cfg = _load_family_cfg(family)
+    components = _packed_components(man, topo, root)
+    has_vae_enc = _has_vae_encoder(topo, components)
+    has_ref_audio = _has_reference_audio_cloning(topo, components)
+
+    modes = _modes_descriptor(family, family_cfg, topo, has_vae_enc)
+    inputs = _inputs_descriptor(
+        family, family_cfg, topo, components, has_vae_enc, has_ref_audio, modes["default"]
+    )
+
+    flow_type = str((topo.get("flow") or {}).get("type") or "")
+    is_diffusion = flow_type == "iterative_process" or family in ("image", "video")
+    tpl_text = _read_chat_template_text(root, chat_template_text, tokenizer)
+    ct_kwargs = declared_kwargs(tpl_text) if tpl_text else []
+    thinking_supported = "enable_thinking" in ct_kwargs
+    thinking_default = defs.get("enable_thinking") if thinking_supported else None
+
+    res_supported = family in ("image", "video") or bool((topo.get("flow") or {}).get("image_gen"))
+    vid_supported = family == "video"
+
+    controls = {
+        "negative_prompt": bool(is_diffusion),
+        "strength": {
+            "supported": bool(is_diffusion and has_vae_enc),
+            "default": float(defs["strength"]) if (is_diffusion and has_vae_enc and defs.get("strength") is not None) else (0.75 if (is_diffusion and has_vae_enc) else None),
+        },
+        "thinking": {
+            "supported": bool(thinking_supported),
+            "default": bool(thinking_default) if isinstance(thinking_default, bool) else None,
+        },
+        "voices": _voices_capabilities(root, defs, has_ref_audio),
+        "stt": _stt_capabilities(family, root, defs, tokenizer),
+        "resolution": {
+            "supported": bool(res_supported),
+            "default_width": int(defs["width"]) if (res_supported and defs.get("width") is not None) else None,
+            "default_height": int(defs["height"]) if (res_supported and defs.get("height") is not None) else None,
+        },
+        "video": {
+            "supported": bool(vid_supported),
+            "default_num_frames": int(defs["num_frames"]) if (vid_supported and defs.get("num_frames") is not None) else None,
+            "default_fps": int(defs["fps"]) if (vid_supported and defs.get("fps") is not None) else None,
+        },
+    }
+
+    return {
+        "family": family,
+        "modes": modes,
+        "inputs": inputs,
+        "controls": controls,
+        "defaults": _sanitized_defaults(defs),
+    }
