@@ -120,5 +120,6 @@ def test_the_host_decode_partial_is_the_librarys(scores_bytes):
     args = (q, k, v, 80, heads // kv_heads, d ** -0.5, scores_bytes)
     mine = neurobrix.pytorch.kv_host_tier._host_decode_partial(*args)
     theirs = nbxtensor._impl.ops.host_decode_partial.host_decode_partial(*args)
+    assert len(mine) == len(theirs) == 3                 # (acc, m, l), the contract both answer
     for a, b in zip(mine, theirs):
         np.testing.assert_allclose(np.asarray(a), np.asarray(b), rtol=1e-6, atol=1e-6)

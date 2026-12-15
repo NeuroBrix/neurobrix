@@ -314,7 +314,7 @@ def run_torch(inst, arrays, dev, res, warmup, reps, compile_mode=None):
         out, first, times = _time(call, dev.sync, warmup, reps)
         peak = (torch.cuda.max_memory_allocated() - base) / 2 ** 20
     else:
-        from neurobrix.core.device_utils import SampledDevicePeak
+        from neurobrix.pytorch.core.device_utils import SampledDevicePeak
         base = torch.mps.driver_allocated_memory()
         s = SampledDevicePeak(torch.mps.driver_allocated_memory).start()
         out, first, times = _time(call, dev.sync, warmup, reps)
