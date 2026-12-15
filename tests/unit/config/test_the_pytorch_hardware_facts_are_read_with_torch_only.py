@@ -132,8 +132,8 @@ def exercise(h):
     h.read_here(2)
     try:
         h.stamp(profile)                               # the real reading child (it sees the host's own torch)
-    except h.AcceleratorUnseen:
-        pass                                           # a host without a card: the refusal's path is guarded too
+    except RuntimeError as refused:                    # a host without a card: the refusal's path is guarded too
+        assert "no hardware profile is written" in str(refused), refused
     h._read_in_child = h.read_here                     # and in this process, on the stand-in
     h.complete({"devices": [dict(d) for d in profile["devices"]]})
     h.declare([dict(d, torch_facts=h.read_here(1)[0]["facts"]) for d in profile["devices"][:1]], stub_file_of)
@@ -312,7 +312,7 @@ def test_a_torch_that_sees_no_accelerator_refuses_the_profile_by_name_and_writes
     plan = _machine_with_driver_535(monkeypatch)
     monkeypatch.setattr(hf, "_read_in_child", hf.read_here)
     profile = {"devices": [{"model": "Tesla V100-SXM2-32GB"}]}
-    with pytest.raises(hf.AcceleratorUnseen) as refused:
+    with pytest.raises(RuntimeError, match="no hardware profile is written") as refused:
         hf.stamp(profile)
     said = str(refused.value)
     assert "sees no accelerator" in said and "Tesla V100-SXM2-32GB" in said
@@ -331,7 +331,7 @@ def test_the_driver_and_its_floor_are_said_and_a_driver_new_enough_is_not_called
     _torch_sees_nothing(monkeypatch, cuda=cuda)
     _machine_with_driver_535(monkeypatch)
     monkeypatch.setattr(hf, "_read_in_child", hf.read_here)
-    with pytest.raises(hf.AcceleratorUnseen) as refused:
+    with pytest.raises(RuntimeError, match="no hardware profile is written") as refused:
         hf.stamp({"devices": [{"model": "Tesla V100-SXM2-32GB"}]})
     assert facts in str(refused.value) and "too old" not in str(refused.value)
 
@@ -343,7 +343,7 @@ def test_a_profile_an_earlier_engine_marked_unread_is_read_again_and_refused(mon
     mark = {"engine": hf._engine_version(), "torch": "2.14.0", "read": False,
             "reason": "facts not read: torch 2.14.0+cu130 sees no accelerator"}
     profile = {"torch_facts_read": mark, "devices": [{"model": "Tesla V100-SXM2-32GB"}]}
-    with pytest.raises(hf.AcceleratorUnseen):
+    with pytest.raises(RuntimeError, match="no hardware profile is written"):
         hf.complete(profile)
     assert profile["torch_facts_read"] == mark
 

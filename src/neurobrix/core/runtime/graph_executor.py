@@ -2504,7 +2504,7 @@ class GraphExecutor:
 
         # SPRINT 0 - R0.2: Single TensorResolver instance for dtype checking
         # Avoid creating new TensorResolver for each input (was O(N) allocations)
-        dtype_resolver = self._torch_side().input_resolver(self, ctx)
+        dtype_resolver = self._torch_side("core.runtime.graph.tensor_resolver").TensorResolver(ctx)
 
         # Batch hint for rank alignment: the modal leading dim across the
         # component's tensor inputs (CFG batching doubles dim0 EVERYWHERE, so

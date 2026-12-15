@@ -5,11 +5,16 @@ from __future__ import annotations
 
 from typing import Any, Callable, List
 
-from nbxtensor import device as _nbx_device, memory as _nbx_memory, profile as _nbx_profile
-from nbxtensor.device import prewarm_compiler as _prewarm_compiler
+from nbxtensor import device as _nbx_device
+from nbxtensor.device import prewarm_compiler      # Triton's 1.3 s cache key, computed while the model loads
 from nbxtensor.errors import OutOfDeviceMemory
+from nbxtensor.memory import driver_bytes_peak as device_peak     # the run's device peak in bytes, from its allocator
+from nbxtensor.profile import ranked_call as profiled_call       # `fn()` inside the library's kernel-time session
 
-from neurobrix.triton.device_ops import drain_current as _drain_current
+from neurobrix.triton.device_ops import drain_current
+
+#: what the run command reads through the branch door (`branch_door.module("cli", "commands.run")`)
+__all__ = ["device_indices", "device_oom_test", "device_peak", "drain_current", "prewarm_compiler", "profiled_call"]
 
 
 def device_indices(hw_profile) -> List[int]:
@@ -18,26 +23,6 @@ def device_indices(hw_profile) -> List[int]:
     return [int(d.index) for d in hw_profile.devices if int(d.index) < count]
 
 
-def device_peak() -> int:
-    """The Triton run's device peak in bytes from its allocator."""
-    return _nbx_memory.driver_bytes_peak()
-
-
 def device_oom_test() -> Callable[[Any], bool]:
     """Whether an error is a Triton device out-of-memory."""
     return lambda x: isinstance(x, OutOfDeviceMemory)
-
-
-def profiled_call(fn: Callable[[], Any], out_path: str | None) -> Any:
-    """Run `fn()` inside `nbxtensor.profile.ranked_call`."""
-    return _nbx_profile.ranked_call(fn, out_path)
-
-
-def prewarm_compiler() -> None:
-    """Prewarm Triton's 1.3 s cache key while the model loads."""
-    _prewarm_compiler()
-
-
-def drain_current() -> None:
-    """Drain the Triton device's current stream."""
-    _drain_current()
