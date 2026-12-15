@@ -321,7 +321,10 @@ def capacity_refusal(details: str, *, on_card: bool, unified: bool, devices: lis
                             f"with that much host RAM free or a smaller input.{details}")
     over = [(mb, c, on, usable) for on, usable, comps in overflow.values() for c, mb in comps.items()]
     need, comp, on, usable = max(over) if over else (biggest[1], biggest[0], name, card.capacity_mb if card else 0.0)
-    free = next((d.capacity_mb for d in devices if d.device_string == on), None)
+    # what is free as the user reads it: the live reading where the plan took one (a busy card's budget is what is free
+    # less the runtime's growth, `busy_rung_mb`: said as free, the growth went missing from what the run keeps aside)
+    free = next((d.capacity_mb if getattr(d, "live_free_mb", None) is None else d.live_free_mb
+                 for d in devices if d.device_string == on), None)
     head = (f"No plan fits the card under the Triton engine: it computes on the card in every plan, its host rungs "
             f"included, and {comp} needs {need:,.0f} MB on {on} while {room_said(usable, free)}.")
     if host_mb is None or peak <= host_mb:
