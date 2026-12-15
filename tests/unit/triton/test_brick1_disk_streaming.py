@@ -521,3 +521,147 @@ def test_session_embed_from_ids_prefers_disk_stream_over_resident_positional_and
     # Over-subtraction when entry_mb > 0 must raise ValueError instead of silent clamp
     with pytest.raises(ValueError, match="exceeds host ledger entry"):
         subtract_disk_stream_saved_mb(10.0, 20.0, "m")
+
+
+def test_triton_audio_llm_never_injects_disk_stream_embed_ref_and_streams_tied_logits(monkeypatch):
+    import numpy as np
+    import nbxtensor
+    from neurobrix.triton.flow.audio_llm import TritonAudioLLMEngine
+    from neurobrix.triton.strategies.disk_tensor_stream import DiskStreamEmbedRef
+
+    # 1) Streamed table + tied model: DiskStreamEmbedRef must NOT be injected into executor._weights,
+    #    and tied logits must go through ref.stream_logits.
+    stream_ids_calls = []
+    stream_logits_calls = []
+
+    ref = object.__new__(DiskStreamEmbedRef)
+
+    def _fake_stream_ids(ids):
+        stream_ids_calls.append(list(ids))
+        return nbxtensor.from_numpy(np.ones((1, len(ids), 4), dtype=np.float32), device="cpu")
+
+    def _fake_stream_logits(last_hidden):
+        stream_logits_calls.append(tuple(last_hidden.shape))
+        # Token 2 (eos_token_id) wins argmax
+        return nbxtensor.from_numpy(np.array([[[0.1, 0.2, 5.0, 0.3]]], dtype=np.float32), device="cpu")
+
+    ref.stream_ids = _fake_stream_ids
+    ref.stream_logits = _fake_stream_logits
+
+    executor = SimpleNamespace(
+        _weights={},
+        _dag={
+            "tensors": {
+                "param::head.weight": {},
+                "param::model.token_embed.weight": {},
+            }
+        },
+        kv_cache=None,
+    )
+    resolved = {
+        "encoder.output_0": nbxtensor.from_numpy(np.ones((1, 2, 4), dtype=np.float32), device="cpu"),
+    }
+    defaults = {
+        "max_tokens": 2,
+        "eos_token_id": 2,
+        "stt_prefix_ids": [1],
+        "stt_suffix_ids": [],
+        "temperature": 0.0,
+        "top_k": 0,
+        "top_p": 1.0,
+        "repetition_penalty": 1.0,
+    }
+    topology = {
+        "flow": {
+            "audio": {
+                "stages": [
+                    {"component": "encoder", "execution": "forward"},
+                    {"component": "lm", "execution": "autoregressive", "logits_source": "embed_weight_tied"},
+                ]
+            }
+        }
+    }
+    ctx = SimpleNamespace(
+        executors={"lm": executor},
+        variable_resolver=SimpleNamespace(resolved=resolved, get=resolved.get, resolve_all=lambda: dict(resolved)),
+        pkg=SimpleNamespace(topology=topology, defaults=defaults),
+        persistent_mode=True,
+        primary_device="cpu",
+        compute_dtype="float32",
+    )
+
+    flow = object.__new__(TritonAudioLLMEngine)
+    flow.ctx = ctx
+    flow._compute_dtype = lambda: nbxtensor.from_numpy(np.zeros(1, dtype=np.float32), device="cpu").dtype
+    flow._ensure_weights_loaded = lambda comp: None
+    flow._get_embed_weight = lambda comp: ref
+    flow._get_last_forward_output = lambda stages: resolved["encoder.output_0"]
+
+    def _fake_execute_component(comp, *args, **kwargs):
+        assert "head.weight" not in executor._weights, "DiskStreamEmbedRef must not be injected into head.weight"
+        assert "model.token_embed.weight" not in executor._weights, (
+            "DiskStreamEmbedRef must not be injected into model.token_embed.weight"
+        )
+        resolved[f"{comp}.output_0"] = nbxtensor.from_numpy(np.ones((1, 3, 4), dtype=np.float32), device="cpu")
+
+    flow._execute_component = _fake_execute_component
+
+    monkeypatch.setattr("neurobrix.triton.audio_frontend.preprocess_audio_input_np", lambda *a, **kw: None)
+    monkeypatch.setattr("neurobrix.triton.audio_frontend.postprocess_text_output_np", lambda *a, **kw: None)
+    monkeypatch.setattr("neurobrix.triton.flow.decoder_cache.open_decoder_cache", lambda *a, **kw: None)
+
+    out = flow.execute()
+    assert "head.weight" not in executor._weights
+    assert "model.token_embed.weight" not in executor._weights
+    assert stream_ids_calls == [[1]]
+    assert stream_logits_calls == [(1, 1, 4)]
+    assert out["global.generated_token_ids"] == [2]
+
+    # 2) Resident Tensor embed weight IS still injected for weight-tied models.
+    resident_executor = SimpleNamespace(
+        _weights={},
+        _dag={
+            "tensors": {
+                "param::head.weight": {},
+                "param::model.token_embed.weight": {},
+            }
+        },
+        kv_cache=None,
+    )
+    resident_weight = nbxtensor.from_numpy(
+        np.array(
+            [
+                [0.0, 0.0, 0.0, 0.0],
+                [0.1, 0.1, 0.1, 0.1],
+                [2.0, 2.0, 2.0, 2.0],
+                [0.0, 0.0, 0.0, 0.0],
+            ],
+            dtype=np.float32,
+        )
+    )
+    resolved2 = {
+        "encoder.output_0": nbxtensor.from_numpy(np.ones((1, 2, 4), dtype=np.float32), device="cpu"),
+    }
+    ctx2 = SimpleNamespace(
+        executors={"lm": resident_executor},
+        variable_resolver=SimpleNamespace(resolved=resolved2, get=resolved2.get, resolve_all=lambda: dict(resolved2)),
+        pkg=SimpleNamespace(topology=topology, defaults=dict(defaults)),
+        persistent_mode=True,
+        primary_device="cpu",
+        compute_dtype="float32",
+    )
+    flow2 = object.__new__(TritonAudioLLMEngine)
+    flow2.ctx = ctx2
+    flow2._compute_dtype = lambda: nbxtensor.from_numpy(np.zeros(1, dtype=np.float32), device="cpu").dtype
+    flow2._ensure_weights_loaded = lambda comp: None
+    flow2._get_embed_weight = lambda comp: resident_weight
+    flow2._get_last_forward_output = lambda stages: resolved2["encoder.output_0"]
+
+    def _fake_exec2(comp, *args, **kwargs):
+        resolved2[f"{comp}.output_0"] = nbxtensor.from_numpy(np.ones((1, 3, 4), dtype=np.float32), device="cpu")
+
+    flow2._execute_component = _fake_exec2
+    out2 = flow2.execute()
+    assert resident_executor._weights["head.weight"] is resident_weight
+    assert resident_executor._weights["model.token_embed.weight"] is resident_weight
+    assert out2["global.generated_token_ids"] == [2]
