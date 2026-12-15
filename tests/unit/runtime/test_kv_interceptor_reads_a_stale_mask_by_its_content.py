@@ -110,7 +110,8 @@ def test_a_decode_step_s_cut_mask_that_constrains_the_cache_is_refused_by_the_ca
     (kv_cache_wrapper: require_causal_frozen_mask on the decode branch): a padding row, a window or a bias in the
     block constrains cached keys the paged read cannot honour, refused by name before the cache is touched. With the
     proof made a no-op each case runs on (red)."""
-    w = _wrapper(); q, k, v = _qkv(6, 7)
+    w = _wrapper()
+    q, k, v = _qkv(6, 7)
     w.intercept_attention(q, k, v, attn_mask=None, is_causal=True, layer_idx=0,
                           k_pre_transposed=False, v_pre_transposed=False)
     w.set_decode_mode()
