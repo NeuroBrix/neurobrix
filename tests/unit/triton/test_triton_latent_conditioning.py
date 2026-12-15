@@ -123,3 +123,26 @@ def test_triton_latent_conditioning_5d_axis_swap_and_batch_slice():
     assert start_idx == 1
     assert out.shape == (1, 16, 5, 4, 4)
     np.testing.assert_allclose(out.numpy(), np.ones((1, 16, 5, 4, 4), dtype=np.float32), atol=1e-6)
+
+
+def test_triton_latent_conditioning_unipc_flow_sigmas_and_ts_np_slice():
+    class _UniPCFlowDriver:
+        use_flow_sigmas = True
+
+        def __init__(self):
+            self._ts_np = np.array([1000, 800, 600, 400, 200], dtype=np.int64)
+            self.timesteps = [1000, 800, 600, 400, 200]
+            self.sigmas = np.array([1.0, 0.8, 0.6, 0.4, 0.2, 0.0], dtype=np.float64)
+            self._step_index = 0
+
+    clean = _CpuArrayTensor(np.full((1, 4, 2, 2), 2.0, dtype=np.float32))
+    noise = _CpuArrayTensor(np.full((1, 4, 2, 2), -1.0, dtype=np.float32))
+    drv = _UniPCFlowDriver()
+    out, start_idx = condition_latents_from_vae_encoder(clean, noise, drv, 0.6)
+    assert start_idx == 2
+    assert drv.timesteps == [600, 400, 200]
+    assert list(drv._ts_np) == [600, 400, 200]
+    assert len(drv.sigmas) == 4
+    assert drv._step_index is None
+    # sigma=0.6 => (1 - 0.6) * 2.0 + 0.6 * (-1.0) = 0.8 - 0.6 = 0.2
+    np.testing.assert_allclose(out.numpy(), np.full((1, 4, 2, 2), 0.2, dtype=np.float32), atol=1e-6)

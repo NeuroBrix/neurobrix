@@ -1257,6 +1257,12 @@ def cmd_run(args):
         for _k, _v in _vid.items():
             inputs[f"global.{_k}"] = _v
 
+    if getattr(args, "video", None) and "global.image" not in inputs:
+        from neurobrix.core.module.vision.input_processor import prepare_video_inputs
+        inputs["global.image"] = prepare_video_inputs(
+            args.video, height=height, width=width, num_frames=num_frames
+        )
+
     # VACE control conditioning (vendor WanVACEPipeline): the control encoder takes the pair
     # [V * (1 - M), V * M] - inactive and reactive - stacked on the batch axis, and the brick
     # folds the pixel mask M into the mask channels. No --input-image: V is zeros and M ones
@@ -1274,14 +1280,16 @@ def cmd_run(args):
             raise RuntimeError(
                 "ZERO FALLBACK: the VACE all-generate control needs a resolved height, width and "
                 f"frame count (got {height}, {width}, {num_frames})")
+        _keep_n = 0 if _clip is None else (int(_clip.shape[2]) if getattr(args, "video", None) else 1)
         _pair, _mask = vace_control_pair_np(
-            _clip, 0 if _clip is None else 1, int(num_frames or 0), int(height or 0), int(width or 0))
+            _clip, _keep_n, int(num_frames or 0), int(height or 0), int(width or 0))
         # Arrays, like every CLI input: the resolver puts them in the engine's container. The pair is built at the
         # run's resolved size, which rides with it: the executor no longer reads a size off the image (an
         # all-generate run has no conditioning image, and its size is the one cmd_run resolved, as before).
         inputs.update({"global.image": _pair, "global.vace_pixel_mask": _mask,
                        "global.height": int(height), "global.width": int(width)})
-        log.debug(f"   VACE control: pair {list(_pair.shape)} ({'image frame kept' if _clip is not None else 'all-generate'}) "
+        _vace_desc = ("video frames kept" if getattr(args, "video", None) else "image frame kept") if _clip is not None else "all-generate"
+        log.debug(f"   VACE control: pair {list(_pair.shape)} ({_vace_desc}) "
                   f"-> vae_encoder, pixel mask {list(_mask.shape)}")
 
     if args.cfg is not None:

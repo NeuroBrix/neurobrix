@@ -59,7 +59,11 @@ def condition_latents_from_vae_encoder(
     if float(scaling_factor) != 1.0:
         latents = latents * float(scaling_factor)
 
-    is_flow = bool(getattr(driver, "is_flow_matching", False)) or "flow" in type(driver).__name__.lower()
+    is_flow = (
+        bool(getattr(driver, "is_flow_matching", False))
+        or bool(getattr(driver, "use_flow_sigmas", False))
+        or "flow" in type(driver).__name__.lower()
+    )
     sigmas = getattr(driver, "sigmas", None)
     alphas_cumprod = getattr(driver, "alphas_cumprod", None)
 
@@ -84,4 +88,9 @@ def condition_latents_from_vae_encoder(
     driver.timesteps = timesteps[start_idx:]
     if sigmas is not None:
         driver.sigmas = sigmas[start_idx:]
+    ts_np = getattr(driver, "_ts_np", None)
+    if ts_np is not None:
+        driver._ts_np = ts_np[start_idx:]
+    if hasattr(driver, "_step_index"):
+        driver._step_index = None
     return noisy, start_idx
