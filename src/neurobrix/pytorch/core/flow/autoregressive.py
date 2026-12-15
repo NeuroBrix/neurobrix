@@ -699,9 +699,12 @@ class ImageStrategy(GenerationStrategy):
 
     def get_logits(self, last_hidden: torch.Tensor, step_idx: int) -> torch.Tensor:
         if self._use_cfg and last_hidden.shape[0] >= 2:
-            # Run head separately for cond/uncond (head built with batch=1)
-            logits_cond = self._run_head(last_hidden[0:1, ...], step_idx)
-            logits_uncond = self._run_head(last_hidden[1:2, ...], step_idx)
+            # One head call on the batched [2, 1, D] cond/uncond slice, then the two logit rows
+            # (the Triton twin's single _run_head pass, and the vendor's gen_head over the CFG batch).
+            head_in = (last_hidden if last_hidden.shape[0] == 2 else last_hidden[0:2]).contiguous()
+            logits = self._run_head(head_in, step_idx)
+            logits_cond = logits[0:1]
+            logits_uncond = logits[1:2]
             # CFG guidance via the unified CFGEngine (single formula authority).
             # Identical to the prior inline `uncond + scale*(cond - uncond)`.
             # Lazy import avoids the cfg.engine<->flow circular import at load.
