@@ -37,6 +37,7 @@ No card. Run: python -m pytest tests/unit/prism/test_the_captured_decode_steps_a
 """
 from __future__ import annotations
 
+import itertools
 import re
 from types import SimpleNamespace
 
@@ -807,15 +808,38 @@ def test_a_speculating_request_prices_every_kept_key_through_one_shared_pool(mon
     assert "64 KiB x 15 captured nodes" in price.note
 
 
-def test_the_kept_keys_events_are_each_keys_own_under_its_rows_in_ascending_rows():
+def test_the_kept_keys_events_are_each_keys_own_under_its_rows():
     graph = _step_graph()
     one = _events(graph)
-    pool, side, copies, nodes = cgr.kept_steps_events(
+    per_key = cgr.kept_steps_events(
         ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23, speculative="ngram"), _widths(graph))
     rows = cg.kept_step_rows("ngram")
-    assert nodes == len(rows) * one[3]
-    for got, single in ((pool, one[0]), (side, one[1]), (copies, one[2])):
-        assert got == [(e[0], (r, e[1])) + tuple(e[2:]) for r in rows for e in single]
+    assert tuple(per_key) == rows
+    for r in rows:
+        assert per_key[r][3] == one[3]
+        for got, single in zip(per_key[r][:3], one[:3]):
+            assert got == [(e[0], (r, e[1])) + tuple(e[2:]) for e in single]
+    pool, _side, _copies, nodes = cgr.captured_in_order(per_key, (3, 1))
+    assert nodes == 2 * one[3] and pool == per_key[3][0] + per_key[1][0]
+
+
+def test_the_kept_keys_are_priced_at_the_capture_order_that_reserves_most(monkeypatch):
+    """The engine captures the keys in the order the steps arrive: each key allocates a temporary of 320 KiB a row,
+    keeps an output of 64 KiB a row and frees the temporary. What the shared pool reserves depends on the order, so
+    the price is the largest over every order, never the ascending one alone."""
+    from neurobrix.pytorch.prism import attention_scratch
+    monkeypatch.setattr(attention_scratch, "vendor_memory", lambda device: {})
+    per_key = {r: ([("alloc", (r, "t"), r * 320 * _KB), ("alloc", (r, "o"), r * 64 * _KB), ("free", (r, "t"))],
+                   [], [], 1) for r in cg.kept_step_rows("ngram")}
+    monkeypatch.setattr(cgr, "kept_steps_events", lambda *a: per_key)
+    expandable = cgr.expandable_segments(cgr.allocator_settings({}))
+    reserve = {o: cgr.reserved_bytes(cgr.captured_in_order(per_key, o)[0], expandable)
+               for o in itertools.permutations(per_key)}
+    assert max(reserve.values()) > reserve[tuple(sorted(per_key))], "the case must make the order matter"
+    graph = _step_graph()
+    price = cgr.decode_reserve(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23, speculative="ngram"),
+                               True, profile(V100_16GB), "compiled", _widths(graph))
+    assert price.pool_bytes == max(reserve.values())
 
 
 def test_a_request_that_does_not_speculate_prices_its_one_token_key_alone(monkeypatch):
@@ -849,9 +873,10 @@ def test_each_kept_key_allocates_its_activations_at_its_own_rows():
     `rows x F x 4`, the step input's copy `rows x H x 2`. A reserve that bound one row for every key prices the verify
     steps at the one-token step's bytes (red)."""
     graph = _step_graph_over_rows()
-    pool, _side, copies, _nodes = cgr.kept_steps_events(
+    per_key = cgr.kept_steps_events(
         ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23, speculative="ngram"), _widths(graph))
     rows = cg.kept_step_rows("ngram")
+    pool, _side, copies, _nodes = cgr.captured_in_order(per_key, rows)
     assert len(rows) > 1 and rows[0] == 1
     out = {e[1][0]: e[2] for e in pool if e[0] == "alloc" and e[1][1] == "y"}
     assert out == {r: r * F * 4 for r in rows}, out

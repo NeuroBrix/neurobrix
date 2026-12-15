@@ -61,6 +61,7 @@ planner's import: they import torch.
 """
 from __future__ import annotations
 
+import itertools
 import math
 import os
 from dataclasses import dataclass, replace
@@ -339,22 +340,26 @@ def step_events(profiler, input_config, widths, rows: int = 1) -> Tuple[List[tup
     return pool, side, copies, sum(seg is not None for seg in seg_of.values())
 
 
-def kept_steps_events(profiler, input_config, widths) -> Tuple[List[tuple], List[tuple], List[tuple], int]:
-    """`step_events` of every step key the engine keeps for the request (`sequence_graph.kept_step_rows` of
-    `input_config.speculative`), one key after the other in ascending rows through the one pool and the one warm-up
-    stream they share (module docstring): each key's events under its own names, the input copies and the captured
-    nodes of all of them."""
+def kept_steps_events(profiler, input_config, widths) -> Dict[int, Tuple[List[tuple], List[tuple], List[tuple], int]]:
+    """{rows: `step_events` of that step key} for every step key the engine keeps for the request
+    (`sequence_graph.kept_step_rows` of `input_config.speculative`), each key's events under its own names."""
     from neurobrix.pytorch.core.runtime.graph.sequence_graph import kept_step_rows
-    pool: List[tuple] = []
-    side: List[tuple] = []
-    copies: List[tuple] = []
-    nodes = 0
+    out = {}
     for rows in kept_step_rows(input_config.speculative):
         p, s, c, n = step_events(profiler, input_config, widths, rows)
-        for out, events in ((pool, p), (side, s), (copies, c)):
-            out += [(e[0], (rows, e[1])) + tuple(e[2:]) for e in events]
-        nodes += n
-    return pool, side, copies, nodes
+        out[rows] = tuple([(e[0], (rows, e[1])) + tuple(e[2:]) for e in events] for events in (p, s, c)) + (n,)
+    return out
+
+
+def captured_in_order(per_key, order) -> Tuple[List[tuple], List[tuple], List[tuple], int]:
+    """The kept steps' events (`kept_steps_events`) captured one key after the other in `order` through the one pool
+    and the one warm-up stream they share (module docstring): the allocation sequences, the input copies and the
+    captured nodes of all of them."""
+    pool, side, copies = [], [], []
+    for rows in order:
+        p, s, c, _n = per_key[rows]
+        pool, side, copies = pool + p, side + s, copies + c
+    return pool, side, copies, sum(per_key[r][3] for r in order)
 
 
 def allocator_settings(memory: Dict[str, Any]) -> Optional[str]:
@@ -400,13 +405,16 @@ def decode_reserve(profiler, input_config, is_decode: bool, profile, mode: str, 
     devices = [d for d in getattr(profile, "devices", None) or () if captured_on(d.get_device_string(), mode)]
     if not is_decode or not devices:
         return CapturedStepPrice()
-    events = kept_steps_events(profiler, input_config, widths)
-    from neurobrix.pytorch.core.runtime.graph.sequence_graph import kept_step_rows
-    rows = kept_step_rows(input_config.speculative)
+    per_key = kept_steps_events(profiler, input_config, widths)
+    rows = tuple(per_key)
     models: Dict[str, Any] = {}
     for d in devices:
         models.setdefault(f"{getattr(getattr(d, 'brand', None), 'value', getattr(d, 'brand', '?'))}/{d.architecture}", d)
-    prices = {where: _priced_on(vendor_memory(d), events, where, rows) for where, d in models.items()}
+    # the engine captures the keys in the order the steps arrive (`DecodeSequenceGraph.step`), and what the shared pool
+    # reserves depends on it: every order is priced and the largest kept
+    prices = {where: max((_priced_on(vendor_memory(d), captured_in_order(per_key, order), where, rows)
+                          for order in itertools.permutations(rows)), key=lambda p: p.total_bytes)
+              for where, d in models.items()}
     where = max(prices, key=lambda w: prices[w].total_bytes)
     unmeasured = tuple(w for w, p in prices.items() if p.driver_bytes is None)
     if len(prices) == 1:
