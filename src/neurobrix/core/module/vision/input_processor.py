@@ -349,23 +349,21 @@ def prepare_video_inputs(
     width: Optional[int] = None,
     num_frames: Optional[int] = None,
 ) -> np.ndarray:
-    """Load a source video into a normalized [1, 3, T, H, W] float32 array in [-1.0, 1.0] for v2v conditioning."""
+    """Load a source video into a normalized [1, 3, T, H, W] float32 array in [-1.0, 1.0] for v2v conditioning.
+
+    Uses `imageio_ffmpeg` (already a core runtime dependency, available in both PyTorch and zero-Torch environments).
+    """
     from PIL import Image
+    import imageio_ffmpeg
 
     frames = []
     try:
-        import av
-        with av.open(str(video_path)) as container:
-            for frame in container.decode(video=0):
-                frames.append(frame.to_image().convert("RGB"))
-    except ImportError:
-        try:
-            import imageio.v3 as iio
-            arr = iio.imread(str(video_path))
-            for idx in range(len(arr)):
-                frames.append(Image.fromarray(arr[idx]).convert("RGB"))
-        except Exception as exc:
-            raise RuntimeError(f"ZERO FALLBACK: could not decode video {video_path!r} ({exc})") from exc
+        gen = imageio_ffmpeg.read_frames(str(video_path))
+        meta = next(gen)
+        w0, h0 = meta["size"]
+        for raw in gen:
+            arr = np.frombuffer(raw, dtype=np.uint8).reshape(h0, w0, 3)
+            frames.append(Image.fromarray(arr, mode="RGB"))
     except Exception as exc:
         raise RuntimeError(f"ZERO FALLBACK: could not decode video {video_path!r} ({exc})") from exc
 
