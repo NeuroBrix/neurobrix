@@ -213,7 +213,13 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
         # compiled flow; long-form drops a forced <|notimestamps|>).
         from neurobrix.core.module.audio.stt_longform import (
             whisper_begin_index, whisper_forced_map)
-        forced_map = whisper_forced_map(defaults, ts_ids, timestamps=seek_ctx is not None)
+        _res = self.ctx.variable_resolver.resolved
+        forced_map = whisper_forced_map(
+            defaults, ts_ids, timestamps=seek_ctx is not None,
+            language=_res.get("global.language") or _res.get("language"),
+            task=_res.get("global.task") or _res.get("task"),
+            tokenizer=self.ctx.modules.get("tokenizer"),
+        )
         begin = whisper_begin_index(forced_map)
 
         _log.debug(f"   [{dec_name}] Generating tokens (max={max_tokens})...")

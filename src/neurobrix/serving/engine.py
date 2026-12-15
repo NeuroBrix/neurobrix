@@ -415,7 +415,7 @@ class InferenceEngine:
     _GENERATE_INPUTS = {"steps": "global.num_inference_steps", "height": "global.height", "width": "global.width",
                         "cfg": "global.guidance_scale", "temperature": "global.temperature",
                         "repetition_penalty": "global.repetition_penalty", "top_k": "global.top_k", "top_p": "global.top_p",
-                        "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker",
+                        "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker", "language": "global.language", "task": "global.task", "reference_audio": "global.reference_audio",
                         "num_frames": "global.num_frames"}
 
     def _request_inputs(self, prompt: str, kwargs):

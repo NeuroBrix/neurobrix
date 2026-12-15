@@ -211,6 +211,10 @@ def _try_warm_path(args) -> bool:
         kwargs["mode"] = mode
     if getattr(args, 'speaker', None) is not None:
         kwargs["speaker"] = args.speaker
+    if getattr(args, 'language', None) is not None:
+        kwargs["language"] = args.language
+    if getattr(args, 'task', None) is not None:
+        kwargs["task"] = args.task
     if args.seed is not None:
         kwargs["seed"] = args.seed
     # the request's consent to a slow plan reaches the daemon (its re-plan after a device out-of-memory descends with it)
@@ -1273,6 +1277,10 @@ def cmd_run(args):
         inputs["global.mode"] = mode
     if getattr(args, 'speaker', None) is not None:
         inputs["global.speaker"] = args.speaker
+    if getattr(args, 'language', None) is not None:
+        inputs["global.language"] = args.language
+    if getattr(args, 'task', None) is not None:
+        inputs["global.task"] = args.task
 
     log.debug(f"   CLI inputs: {list(inputs.keys())}")
 

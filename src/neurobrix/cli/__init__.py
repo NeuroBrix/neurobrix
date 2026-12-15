@@ -185,8 +185,13 @@ def _add_run_arguments(p):
                             help='Style reference image (not wired in this version: refused by name)')
     p.add_argument('--reference-audio', default=None, dest='reference_audio',
                             help='Voice to clone from a recording (not wired in this version: refused by name)')
-    p.add_argument('--speaker', default=None,
-                            help='Speaker preset id (tts)')
+    p.add_argument('--speaker', '--voice', default=None, dest='speaker',
+                            help='Voice or speaker preset id (tts, speech)')
+    p.add_argument('--language', default=None, dest='language',
+                            help='Spoken language code or name, or auto (stt, audio_llm)')
+    p.add_argument('--task', default=None, dest='task',
+                            choices=['transcribe', 'translate'],
+                            help='Audio task: transcribe or translate (stt)')
     p.add_argument('--video', default=None, dest='video',
                             help='Input video path (video v2v)')
     p.add_argument('--num-frames', type=int, default=None, dest='num_frames',

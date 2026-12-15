@@ -246,3 +246,75 @@ def requested_voice(engine, available) -> str:
         f"declares none as its default (`voice` is absent from "
         f"runtime/defaults.json, where `phoneme_lang` is present). Choose one "
         f"with --speaker: {', '.join(available)}.")
+
+
+def _encode_no_special(tokenizer, text: str) -> List[int]:
+    try:
+        ids = tokenizer.encode(text, add_special_tokens=False)
+    except TypeError:
+        ids = tokenizer.encode(text)
+    ids = ids.get("input_ids", ids) if isinstance(ids, dict) else ids
+    return [int(x) for x in (ids.tolist() if hasattr(ids, "tolist") else list(ids))]
+
+
+def resolve_audio_llm_prompt_ids(resolved: Dict[str, Any], defaults: Dict[str, Any],
+                                 tokenizer) -> Tuple[List[int], List[int]]:
+    """Resolve (prefix_ids, suffix_ids) surrounding projected audio embeddings in audio_llm flows.
+
+    Uses the container's embedded `stt_prefix_ids` / `stt_suffix_ids` when no custom user prompt,
+    system prompt, or language override is requested. When the user supplies `--prompt`, `--system`,
+    or `--language`, encodes the user instruction around the audio embeddings via the container's
+    declared `audio_prompt_template`, chat template (with `audio_placeholder`), or `stt_prefix_ids`
+    plus tokenized instruction suffix. Zero model names; refuses if no tokenizer is present."""
+    default_prefix = [int(x) for x in defaults.get("stt_prefix_ids", [1])]
+    default_suffix = [int(x) for x in defaults.get("stt_suffix_ids", [])]
+
+    user_prompt = str(resolved.get("global.prompt") or resolved.get("prompt") or "").strip()
+    system_prompt = str(resolved.get("global.system") or resolved.get("system") or "").strip()
+    language = str(resolved.get("global.language") or resolved.get("language") or "").strip()
+    default_prompt = str(defaults.get("default_prompt") or "").strip()
+
+    has_custom_prompt = bool(user_prompt) and user_prompt != default_prompt
+    if not has_custom_prompt and not system_prompt and not language:
+        return default_prefix, default_suffix
+
+    if tokenizer is None:
+        raise RuntimeError(
+            "ZERO FALLBACK: custom --prompt/--system/--language on audio_llm requires the "
+            "container's embedded tokenizer module, but none is loaded."
+        )
+
+    effective_prompt = user_prompt or default_prompt or "Transcribe the audio."
+    if language and language.lower() != "auto":
+        if has_custom_prompt:
+            effective_prompt = f"{effective_prompt} (Language: {language})"
+        else:
+            effective_prompt = f"Transcribe the audio in {language}."
+
+    tpl = defaults.get("audio_prompt_template")
+    if isinstance(tpl, str) and "{audio}" in tpl:
+        rendered = tpl.format(audio="{audio}", prompt=effective_prompt, system=system_prompt, language=language)
+        pre_txt, post_txt = rendered.split("{audio}", 1)
+        return _encode_no_special(tokenizer, pre_txt), _encode_no_special(tokenizer, post_txt)
+
+    placeholder = defaults.get("audio_placeholder")
+    if (isinstance(placeholder, str) and placeholder
+            and callable(getattr(tokenizer, "apply_chat_template", None))
+            and getattr(tokenizer, "chat_template", None)):
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": f"{placeholder}\n{effective_prompt}"})
+        rendered = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+        if placeholder in rendered:
+            pre_txt, post_txt = rendered.split(placeholder, 1)
+            return _encode_no_special(tokenizer, pre_txt), _encode_no_special(tokenizer, post_txt)
+
+    prefix_ids = list(default_prefix)
+    if system_prompt:
+        prefix_ids = prefix_ids + _encode_no_special(tokenizer, f"{system_prompt}\n")
+    suffix_ids = _encode_no_special(tokenizer, f"\n{effective_prompt}\n")
+    tail = defaults.get("stt_suffix_tail_ids")
+    if isinstance(tail, list) and tail:
+        suffix_ids = suffix_ids + [int(x) for x in tail]
+    return prefix_ids, suffix_ids

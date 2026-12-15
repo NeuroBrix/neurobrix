@@ -162,7 +162,10 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         # the table lives (the host, under a `zero3` placement of the language
         # model - granite-speech on a 16 GB card), delivered where the context
         # lives. One rule for the prompt and for every decoded token.
-        prefix_ids, suffix_ids = defaults.get("stt_prefix_ids", [1]), defaults.get("stt_suffix_ids", [])
+        from neurobrix.core.flow.audio_utils import resolve_audio_llm_prompt_ids
+        _tok = (getattr(self.ctx, "modules", None) or {}).get("tokenizer")
+        prefix_ids, suffix_ids = resolve_audio_llm_prompt_ids(
+            self.ctx.variable_resolver.resolved, defaults, _tok)
         parts = []
         if prefix_ids:
             parts.append(gather_rows(embed_weight, [prefix_ids], device=audio_embeds.device, dtype=dtype))

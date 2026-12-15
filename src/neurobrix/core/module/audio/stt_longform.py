@@ -55,8 +55,80 @@ def whisper_timestamp_ids(defaults: dict) -> Optional[Tuple[int, int]]:
     return int(no_ts), int(no_ts) + 1
 
 
+def _lookup_special_token_id(token_str: str, tokenizer) -> Optional[int]:
+    """Look up a special token like `<|fr|>` in an embedded tokenizer without vendor packages."""
+    if tokenizer is None:
+        return None
+    for method in ("token_to_id", "convert_tokens_to_ids"):
+        fn = getattr(tokenizer, method, None)
+        if callable(fn):
+            try:
+                tid = fn(token_str)
+            except Exception:
+                tid = None
+            if isinstance(tid, int) and tid >= 0:
+                unk = getattr(tokenizer, "unk_token_id", None)
+                if unk is None or tid != unk:
+                    return int(tid)
+    get_vocab = getattr(tokenizer, "get_vocab", None)
+    if callable(get_vocab):
+        try:
+            vocab = get_vocab()
+        except Exception:
+            vocab = None
+        if isinstance(vocab, dict) and token_str in vocab:
+            return int(vocab[token_str])
+    return None
+
+
+def _resolve_stt_control_token(name: str, table, tokenizer, *, kind: str) -> int:
+    """Resolve a language or task token ID from container metadata or embedded tokenizer."""
+    key = name.strip().lower()
+    if isinstance(table, dict):
+        for k, v in table.items():
+            if str(k).strip().lower() == key and v is not None:
+                return int(v)
+    for cand in (f"<|{key}|>", key):
+        tid = _lookup_special_token_id(cand, tokenizer)
+        if tid is not None:
+            return tid
+    declared = sorted(str(k) for k in table.keys()) if isinstance(table, dict) else []
+    hint = f" (declared {kind}s: {declared})" if declared else ""
+    raise RuntimeError(
+        f"ZERO FALLBACK: --{kind} {name!r} is not supported by this container "
+        f"(no <|{key}|> token in tokenizer or {kind}_tokens in runtime/defaults.json){hint}."
+    )
+
+
+def _container_declares_multilingual(defaults: dict, tokenizer) -> bool:
+    if isinstance(defaults.get("language_tokens"), dict) and defaults["language_tokens"]:
+        return True
+    if _lookup_special_token_id("<|en|>", tokenizer) is not None:
+        return True
+    if any(int(pos) == 1 and tid is not None for pos, tid in (defaults.get("forced_decoder_ids") or [])):
+        return True
+    return False
+
+
+def refuse_unsupported_stt_language_task(resolved: dict, defaults: dict, flow_name: str) -> None:
+    """Honesty gate for monolingual STT flows (CTC/RNNT/TDT) that declare no language/task tokens."""
+    lang = (resolved.get("global.language") or resolved.get("language") or "").strip()
+    task = (resolved.get("global.task") or resolved.get("task") or "").strip().lower()
+    if lang and not (isinstance(defaults.get("language_tokens"), dict) and defaults["language_tokens"]):
+        raise RuntimeError(
+            f"ZERO FALLBACK: --language {lang!r} is not supported by this {flow_name} container "
+            f"(no language_tokens declared in runtime/defaults.json)."
+        )
+    if task == "translate" and not (isinstance(defaults.get("task_tokens"), dict) and "translate" in defaults["task_tokens"]):
+        raise RuntimeError(
+            f"ZERO FALLBACK: --task translate is not supported by this {flow_name} container "
+            f"(no translate task_tokens declared in runtime/defaults.json)."
+        )
+
+
 def whisper_forced_map(defaults: dict, ts_ids: Optional[Tuple[int, int]],
-                       *, timestamps: bool) -> Dict[int, int]:
+                       *, timestamps: bool, language: Optional[str] = None,
+                       task: Optional[str] = None, tokenizer=None) -> Dict[int, int]:
     """Forced decoder positions (`forced_decoder_ids`) as {position: id}.
 
     With timestamps on, the vendor removes `<|notimestamps|>` from the
@@ -64,13 +136,40 @@ def whisper_forced_map(defaults: dict, ts_ids: Optional[Tuple[int, int]],
     `no_timestamps_token_id` when timestamps are returned) - a forced
     `<|notimestamps|>` followed by a forced timestamp would be
     out-of-distribution decoding. Positions whose id is None (the
-    vendor's "let the model choose") are left to the model."""
-    forced = {int(pos): tid for pos, tid in (defaults.get("forced_decoder_ids") or [])
+    vendor's "let the model choose") are left to the model.
+
+    When `language` or `task` is provided, positions 1 (language) and 2 (task)
+    are resolved dynamically from the container's `language_tokens` / `task_tokens`
+    or embedded tokenizer vocabulary (`<|{lang}|>` / `<|{task}|>`). `language="auto"`
+    omits position 1 so the decoder predicts the language itself."""
+    forced = {int(pos): int(tid) for pos, tid in (defaults.get("forced_decoder_ids") or [])
               if tid is not None}
+    if language is not None and str(language).strip():
+        lang_norm = str(language).strip().lower()
+        if lang_norm == "auto":
+            if not _container_declares_multilingual(defaults, tokenizer):
+                raise RuntimeError(
+                    "ZERO FALLBACK: --language auto requires a multilingual container "
+                    "(no language tokens declared in tokenizer or runtime/defaults.json)."
+                )
+            forced.pop(1, None)
+        else:
+            forced[1] = _resolve_stt_control_token(
+                lang_norm, defaults.get("language_tokens"), tokenizer, kind="language"
+            )
+    if task is not None and str(task).strip():
+        task_norm = str(task).strip().lower()
+        if task_norm not in ("transcribe", "translate"):
+            raise RuntimeError(
+                f"ZERO FALLBACK: unsupported --task {task!r} (expected 'transcribe' or 'translate')."
+            )
+        forced[2] = _resolve_stt_control_token(
+            task_norm, defaults.get("task_tokens"), tokenizer, kind="task"
+        )
     if timestamps:
         if ts_ids is not None:
             forced = {pos: tid for pos, tid in forced.items() if int(tid) != ts_ids[0]}
-        if not forced:
+        if not forced and not (language and str(language).strip().lower() == "auto"):
             raise RuntimeError(
                 "ZERO FALLBACK: long-form decoding needs the model's prompt "
                 "(forced_decoder_ids: language/task tokens) in defaults.json - the "

@@ -141,6 +141,8 @@ class RNNTEngine(RNNTSteps, ComponentFlowHandler):
         from neurobrix.core.module.audio.mel_dsp import nemo_mel_params
         _p = nemo_mel_params(find_model_config_path(self.ctx))
         defaults = self.ctx.pkg.defaults
+        from neurobrix.core.module.audio.stt_longform import refuse_unsupported_stt_language_task
+        refuse_unsupported_stt_language_task(self.ctx.variable_resolver.resolved, defaults, "rnnt (compiled)")
         n_fft, win_length, hop_length, n_mels = _p["n_fft"], _p["win"], _p["hop"], _p["n_mels"]
         target_sr = _p["sr"]
         dither = defaults.get("dither", _p["dither"])

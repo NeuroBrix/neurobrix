@@ -193,8 +193,10 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
                    f"{tuple(audio_embeds.shape)}")
 
         # Build prompt: prefix_embeds + audio_embeds + suffix_embeds
-        prefix_ids = defaults.get("stt_prefix_ids", [1])
-        suffix_ids = defaults.get("stt_suffix_ids", [])
+        from neurobrix.core.flow.audio_utils import resolve_audio_llm_prompt_ids
+        _tok = (getattr(self.ctx, "modules", None) or {}).get("tokenizer")
+        prefix_ids, suffix_ids = resolve_audio_llm_prompt_ids(
+            self.ctx.variable_resolver.resolved, defaults, _tok)
 
         parts: List[Tensor] = []
         if prefix_ids:

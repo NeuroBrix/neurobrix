@@ -319,10 +319,10 @@ class _Handler(BaseHTTPRequestHandler):
         raise errors.SlowConsentApiError(self.door.daemon.served_name(), pending)
 
     def _dispatch_post(self, door: "HttpDoor", path: str) -> Any:
-        if path == "/v1/audio/transcriptions":
+        if path in ("/v1/audio/transcriptions", "/v1/audio/translations"):
             form = self._form()
             self._require_slow_consent(form=form)
-            out = routes.audio_transcriptions(door, self, form)
+            out = (routes.audio_translations(door, self, form) if path == "/v1/audio/translations" else routes.audio_transcriptions(door, self, form))
             if isinstance(out, str):
                 self._send_bytes(200, out.encode("utf-8"), "text/plain; charset=utf-8")
                 return None

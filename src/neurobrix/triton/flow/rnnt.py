@@ -238,6 +238,8 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
 
         # TDT config
         defaults = self.ctx.pkg.defaults
+        from neurobrix.core.module.audio.stt_longform import refuse_unsupported_stt_language_task
+        refuse_unsupported_stt_language_task(self.ctx.variable_resolver.resolved, defaults, "rnnt (triton)")
         num_tdt_durations = defaults.get("num_tdt_durations", 1)
         blank_id = defaults.get("blank_id", 1024)
         vocab_size = defaults.get("vocab_size", 1024)
