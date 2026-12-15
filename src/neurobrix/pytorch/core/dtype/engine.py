@@ -423,6 +423,32 @@ _FP16_NEED_FP32: FrozenSet[str] = _fp16_need_fp32_ops()
 # always and only stores fp16 under the contract.
 _FP16_GEMM_OPS: FrozenSet[str] = _fp16_gemm_ops()
 
+_HALF_DTYPES = (torch.float16, torch.bfloat16)
+
+
+def _fp32_out_overload(op_name: str, func: Callable):
+    """`func`'s own ATen `.dtype` overload - the same product with half operands read as they are, an
+    fp32 accumulate and an fp32 store (`mm.dtype`, `addmm.dtype`, `bmm.dtype`, read from the installed
+    torch). None where `func` is not the plain ATen op (a quantized or bound handler keeps its own call)
+    or the op has no such overload (`matmul`, `linear`)."""
+    packet = getattr(torch.ops.aten, op_name, None)
+    if func is not packet or "dtype" not in packet.overloads():
+        return None
+    return packet.dtype
+
+
+def _reads_half_operands(args: tuple) -> bool:
+    """True when the `.dtype` overload takes `args` (its positional tensor operands, out_dtype appended
+    after them) as they are: all on a CUDA device (the overload's only kernel), the two multiplied ones
+    (the last two) at one half dtype, an addend before them at that dtype or fp32 (the overload's own
+    check)."""
+    if not all(isinstance(a, torch.Tensor) and a.is_cuda for a in args):
+        return False
+    half = args[-1].dtype
+    return (half in _HALF_DTYPES and args[-2].dtype == half
+            and all(a.dtype in (half, torch.float32) for a in args[:-2]))
+
+
 # FP32-class ops whose fp16 CUDA kernels accumulate in fp32 internally
 # (vectorized_layer_norm_kernel<Half, float>, RowwiseMoments<Half>,
 # cunn_SoftMaxForward<..., float>): under the contract they take fp16 IO -
@@ -733,7 +759,9 @@ class DtypeEngine:
                     import os as _os_mm
                     if _os_mm.environ.get("NBX_DISABLE_MATMUL_FP32") == "1":
                         return self._make_lower_precision_wrapper(func)
-                    return self._make_fp32_wrapper(func)
+                    # The conservative default: fp32 accumulate and store; a GEMM's half
+                    # operands are read as they are (`_make_fp32_wrapper`'s `op_name`).
+                    return self._make_fp32_wrapper(func, op_name)
                 return self._make_lower_precision_wrapper(func)
 
             if op_name in AMP_PROMOTE_OPS:
@@ -845,7 +873,7 @@ class DtypeEngine:
             return func(*new_args, **kwargs)
         return complex_out_func
 
-    def _make_fp32_wrapper(self, func: Callable) -> Callable:
+    def _make_fp32_wrapper(self, func: Callable, op_name: Optional[str] = None) -> Callable:
         """
         AMP FP32: Upcast float inputs to fp32 for numerical stability.
 
@@ -864,7 +892,27 @@ class DtypeEngine:
         Note: .contiguous() is required because .float()/.to() preserve
         channels_last format from upstream conv/upsample ops, but ops like
         native_group_norm require standard contiguous layout.
+
+        A GEMM (`op_name` in _FP16_GEMM_OPS, the conservative matmul default)
+        keeps the same precision class without the operand copies: half
+        operands go to the op's own `.dtype` overload with out_dtype fp32
+        (exact fp16 products, fp32 accumulate, fp32 store - each weight read
+        once at its stored width, never copied to fp32 then made contiguous).
+        Where that overload does not take them (an fp32 operand, no CUDA
+        device, no overload), the operands are upcast but keep their strides:
+        cuBLAS reads a transposed operand as it is. The accumulation order is
+        cuBLAS's, so the last bits may differ from an fp32 SGEMM's.
         """
+        if op_name in _FP16_GEMM_OPS:
+            overload = _fp32_out_overload(op_name, func)
+
+            def fp32_gemm(*args, **kwargs):
+                if overload is not None and _reads_half_operands(args):
+                    return overload(*args, torch.float32, **kwargs)
+                return func(*(a.float() if isinstance(a, torch.Tensor) and a.is_floating_point()
+                              and a.dtype != torch.float32 else a for a in args), **kwargs)
+            return fp32_gemm
+
         def fp32_func(*args, **kwargs):
             new_args = tuple(
                 a.float().contiguous() if isinstance(a, torch.Tensor) and a.is_floating_point()

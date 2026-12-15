@@ -1,6 +1,7 @@
-"""The PyTorch decode loop runs one step ahead of the host: a token is sampled and kept on the device, its readback is
-queued, the next token's step is queued, and only then is the token read. The step that ran past the last token is
-rewound out of the cache, so tokens and cache match the per-token loop; where the rewind is not exact the loop reads
+"""The PyTorch decode loop runs one step ahead of the host from the second token on: a token is sampled and kept on the
+device, its readback is queued, the next token's step is queued, and only then is the token read. The first token is
+read before any decode step, so the run-ahead adds nothing to the time to the first token. The step that ran past the
+last token is rewound out of the cache, so tokens and cache match the per-token loop; where the rewind is not exact the loop reads
 each token first and says once why. Sampling and the repetition penalty never read the device back."""
 import logging
 
@@ -99,7 +100,27 @@ def _decode(monkeypatch, run_ahead, max_tokens=50):
 
 def test_the_next_step_is_queued_before_the_token_is_read(monkeypatch):
     _, _, events = _decode(monkeypatch, run_ahead=True)
-    assert events[:6] == [("readback", 7), ("step", 7), ("read", 7), ("readback", 5), ("step", 5), ("read", 5)]
+    assert events[:7] == [("step", 7), ("readback", 5), ("step", 5), ("read", 5), ("readback", 9), ("step", 9),
+                          ("read", 9)]
+
+
+def test_the_first_token_is_taken_before_any_decode_step_is_queued(monkeypatch):
+    """The time to the first token holds no decode step: the first token is committed (where `flow.first_token` is
+    stamped) and only then is the readback asked for and the first decode step queued."""
+    events = []
+    real_commit = AutoregressiveGenerator.commit
+
+    def commit(self, next_token, step_idx, *a, **k):
+        events.append(("commit", step_idx))
+        return real_commit(self, next_token, step_idx, *a, **k)
+    monkeypatch.setattr(AutoregressiveGenerator, "commit", commit)
+    readback = _Readback(events)
+    monkeypatch.setattr(decode_run_ahead, "readback_for", lambda *a: (events.append(("asked",)), readback)[1])
+    g = AutoregressiveGenerator({"max_tokens": 50, "temperature": 0.0, "top_p": 1.0, "top_k": 0,
+                                 "repetition_penalty": 1.0, "eos_token_id": _EOS, "vocab_size": _V})
+    handler = object.__new__(AutoregressiveHandler)
+    list(handler.decode_steps(_Session(events), _Strategy(), g, torch.zeros(1, 1, 1), 1))
+    assert events[:4] == [("commit", 0), ("asked",), ("step", 7), ("readback", 5)]
 
 
 def test_running_ahead_gives_the_tokens_and_the_cache_of_the_per_token_loop(monkeypatch):
@@ -110,9 +131,9 @@ def test_running_ahead_gives_the_tokens_and_the_cache_of_the_per_token_loop(monk
 
 
 def test_the_last_token_the_length_allows_is_read_before_any_step(monkeypatch):
-    tokens, length, events = _decode(monkeypatch, run_ahead=True, max_tokens=2)
-    assert tokens == [7, 5] and length == 4 + 1
-    assert events == [("readback", 7), ("step", 7), ("read", 7)]
+    tokens, length, events = _decode(monkeypatch, run_ahead=True, max_tokens=3)
+    assert tokens == [7, 5, 9] and length == 4 + 2
+    assert events == [("step", 7), ("readback", 5), ("step", 5), ("read", 5)]
 
 
 @pytest.mark.parametrize("change, why", [

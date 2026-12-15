@@ -4,8 +4,8 @@ where a decode step is captured.
 
 Why: the compiled engine replays the stateful decoder's decode step as sequence graphs
 (pytorch/core/runtime/graph/sequence_graph.py). A V100-SXM2-16GB measured, graphs on against off (128 tokens,
-temperature 0, batch 1, one step key captured): torch's reserved peak +204 MiB for TinyLlama-1.1B and +44 MiB for
-granite-3.1-1b-a400m, the device's used memory +326 and +166 - the 122 MiB beyond torch's pool identical for both, the
+temperature 0, batch 1, one step key captured): torch's reserved peak +204 MiB for TinyLlama-1.1B (+124 MiB once its
+uncalibrated fp16 GEMMs stopped copying their operands to fp32) and +44 MiB for granite-3.1-1b-a400m, the device's used memory +326 and +166 - the 122 MiB beyond torch's pool identical for both, the
 driver's.
 
 What the price is: torch's caching allocator (pytorch/prism/caching_pool_replay.py) replayed on the captured step's
@@ -28,7 +28,7 @@ What this file does if the code is wrong:
 6. a CPU or Apple silicon placement, the sequential engine, the diagnostic switch or a component that is not the
    stateful decoder is charged a reserve - red;
 7. on the installed TinyLlama-1.1B and granite-3.1-1b-a400m, the v100-16g price is not the card's reserved rise
-   (204 and 44 MiB) - red.
+   (124 and 44 MiB, within the 2 MiB pages the price rounds to) - red.
 
 No card. Run: python -m pytest tests/unit/prism/test_the_captured_decode_steps_are_priced_where_they_are_captured.py
 """
@@ -743,12 +743,16 @@ def test_the_gate_is_the_engines():
 
 # --- 6. on the installed decoders: the card's reserved rise ---
 
-@pytest.mark.parametrize("model, reserved_mb, nodes", [("TinyLlama-1.1B-Chat-v1.0", 206, 1939),
+@pytest.mark.parametrize("model, reserved_mb, nodes", [("TinyLlama-1.1B-Chat-v1.0", 126, 1939),
                                                        ("granite-3.1-1b-a400m-instruct", 46, 2091)])
 def test_compute_memory_prices_the_cards_reserved_rise_for_the_decoder_alone(monkeypatch, model, reserved_mb, nodes):
     """V100-SXM2-16GB, --compiled, 128 tokens, batch 1: torch's reserved peak rose by 204 MiB (TinyLlama) and 44 MiB
     (granite, its experts in the fused eager op) with the graphs on; the committed v100-16g profile measured no driver
     memory, so the price is the two pools and the segments' input copies (one 2 MiB page each: 206 and 46 MiB).
+    TinyLlama's 204 MiB was measured while its conservative fp16 GEMMs copied every operand to a contiguous fp32
+    tensor; they now read their half operands through the `.dtype` overload, and the captured step is priced without
+    those copies: 126 MiB, against a reserved rise measured at 124 MiB on the same card with the copies gone (2318
+    against 2194 MiB, graphs on against off, two runs each, identical bytes).
     With the driver measured at 22 MiB and 64 KiB a node, the step's captured ops (1939 and 2091) add 143 and 153
     MiB, over the 122 MiB the card held beyond torch's pool for each."""
     from tests.conftest import installed_container
