@@ -27,7 +27,15 @@ named keys only, every other value equal:
 - `memory.state_page_granule_bytes` (256) removed from the Apple vendor files (engine 52e635d42, an
   unmeasured figure): the 19 Apple chip files other than apple_m4_pro and apple_silicon;
 - `precision.compiled_inductor_fusions` ([]) added to every vendor file (the 2026-12-14 key above): the 25
-  vendor entries of this list."""
+  vendor entries of this list.
+2026-12-15 (pin nbxtensor 2bd2a55): the key `memory.last_level_cache_bytes` was added to every library device file
+(nbxtensor 4112820, library PR 166: the autotune bench flushes the caches through one scratch per device, sized from
+the device's last-level cache). The 48 entries it touched are re-derived here: the 44 vendor entries (every nvidia,
+amd, intel and apple class) and the 4 active ones (7.0, 8.0, 9.0, apple-m4-pro), each recomputed on 2bd2a55 with that
+key dropped and found equal to the stored figure: no other value moved. The value by class, in MiB: nvidia volta and
+turing 6, ampere 40, hopper 50, ada 96, blackwell 126; amd cdna and cdna2 8, rdna4 64, rdna3 96, cdna3 and cdna4 256;
+intel mtl 4, arl_h and arl_s 8, dg2, lnl, ptl_h, ptl_u and wcl 16, bmg 24, xe_lp 36, pvc 408; apple base chips (m1 to
+m6) 8, pro 24, max 48, ultra and apple_silicon 96."""
 import hashlib
 import json
 import subprocess
