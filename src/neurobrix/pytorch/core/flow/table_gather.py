@@ -47,19 +47,27 @@ def gather_rows(
 ) -> torch.Tensor:
     """`table[ids]`, gathered on the table's device and delivered on `device`.
 
-    table   the weight the flow read by name, wherever its plan placed it
+    table   the weight the flow read by name, wherever its plan placed it, or the handle of a table the plan
+            streams from disk (`DiskStreamEmbedRef`, from the shared steps' `_get_embed_weight`)
     ids     the row indices: an integer tensor on any device, or a (nested) list of ints -
             the result has the shape of `ids` plus the table's trailing dims
     device  where the caller's context lives (required: the caller names it, the table's
             placement is never assumed)
     dtype   the dtype the rows are delivered in; None keeps the table's
     """
-    if isinstance(ids, torch.Tensor):
-        index = ids.to(device=table.device)
+    if hasattr(table, "stream_ids"):
+        # a table streamed from disk (`pytorch/strategies/disk_tensor_stream.DiskStreamEmbedRef`): only the rows
+        # asked are read, on the device the plan streams to
+        index = ids if isinstance(ids, torch.Tensor) else torch.tensor(ids, dtype=torch.long)
+        flat = table.stream_ids(index.reshape(-1).tolist())
+        rows = flat.reshape(*index.shape, int(flat.shape[-1]))
     else:
-        index = torch.tensor(ids, dtype=torch.long, device=table.device)
-    with torch.no_grad():
-        rows = torch.nn.functional.embedding(index, table)
+        if isinstance(ids, torch.Tensor):
+            index = ids.to(device=table.device)
+        else:
+            index = torch.tensor(ids, dtype=torch.long, device=table.device)
+        with torch.no_grad():
+            rows = torch.nn.functional.embedding(index, table)
     if dtype is None:
         return rows.to(device=device)
     return rows.to(device=device, dtype=dtype)

@@ -390,20 +390,25 @@ def test_layer_streaming_excludes_disk_streamed_keys_and_executes_chunks(tmp_pat
     assert loaded_calls == [["norm.weight"]]
 
     offsets = _payload_offsets(blob)
-    emb_src = {"kind": "embed", "weight_key": "embed_tokens.weight", "chunk_bytes": 32 * 4, "shard_path": str(blob),
-               "base_offset": offsets["embed_tokens.weight"], "shape": [16, 8], "sf_dtype": "F32"}
-    w_src = {"kind": "lm_head", "weight_key": "lm_head.weight", "chunk_bytes": 32 * 4, "shard_path": str(blob),
-             "base_offset": offsets["lm_head.weight"], "shape": [12, 8], "sf_dtype": "F32"}
+    specs = {"embed_tokens.weight": {"kind": "embed", "weight_key": "embed_tokens.weight", "chunk_bytes": 32 * 4,
+                                     "shard_path": str(blob), "base_offset": offsets["embed_tokens.weight"],
+                                     "shape": [16, 8], "sf_dtype": "F32"}}
     idx = torch.tensor([0, 3, 15], dtype=torch.long)
-    h = strat.run_disk_stream_embedding("lm", "embed_tokens.weight", idx, emb_src)
-    assert torch.allclose(h, F.embedding(idx, emb))
+    h = strat.run_disk_stream_embed(specs, idx, device="cpu")
+    assert torch.equal(h, F.embedding(idx, emb))
     idx2 = torch.tensor([[1, 2], [15, 0]], dtype=torch.long)
-    assert torch.equal(strat.run_disk_stream_embedding("lm", "embed_tokens.weight", idx2, emb_src), F.embedding(idx2, emb))
-    with pytest.raises(ValueError, match="integer indices"):
-        strat.run_disk_stream_embedding("lm", "embed_tokens.weight", torch.tensor([1.5]), emb_src)
-    assert strat.run_disk_stream_embedding("lm", "norm.weight", idx, emb_src) is None
-    logits = strat.run_disk_stream_linear("lm", "lm_head.weight", h, w_src)
-    assert torch.allclose(logits, F.linear(h, w), atol=1e-5, rtol=1e-5)
+    assert torch.equal(strat.run_disk_stream_embed(specs, idx2, device="cpu"), F.embedding(idx2, emb))
+    assert torch.equal(strat.run_disk_stream_embed(specs, [4, 9], device="cpu"), emb[[4, 9]])
+    with pytest.raises(ValueError, match="integer ids"):
+        strat.run_disk_stream_embed(specs, torch.tensor([1.5]), device="cpu")
+    assert strat.run_disk_stream_embed({}, idx, device="cpu") is None
+
+    # the streamed table's handle (the shared steps' `_get_embed_weight`): its rows, and the tied logits over it
+    ref = strat.make_disk_stream_embed_ref(specs, device="cpu", compute_dtype=torch.float32)
+    assert ref.dtype == torch.float32
+    assert torch.equal(ref.stream_ids([2, 7]), emb[[2, 7]].reshape(1, 2, 8))
+    hidden = torch.randn(1, 2, 8, dtype=torch.float32)
+    assert torch.allclose(ref.stream_logits(hidden), hidden @ emb.T, atol=1e-5, rtol=1e-5)
 
 
 def test_pytorch_solver_and_mapped_pages_import_without_fcntl():
@@ -504,17 +509,20 @@ def test_layer_streaming_wires_real_disk_sources_and_runs_autoregressive_flow(tm
     assert loaded_calls == [["lm_head.bias", "norm.weight"]]
     assert base_exec.disk_stream_strategy is strat
     assert base_exec.disk_stream_component == "model"
-    assert base_exec.disk_stream_embed_key == "embed_tokens.weight"
-    assert base_exec.disk_stream_head_key == "lm_head.weight"
     offsets = _payload_offsets(shard_path)
-    assert base_exec.disk_stream_embed_source == {
-        "kind": "embed", "weight_key": "embed_tokens.weight", "chunk_bytes": disk_plan["model"]["embed_tokens.weight"],
-        "shard_path": str(shard_path), "base_offset": offsets["embed_tokens.weight"], "shape": [128, 32], "sf_dtype": "F32"}
-    assert base_exec.disk_stream_head_source["kind"] == "lm_head"
-    assert base_exec.disk_stream_head_source["base_offset"] == offsets["lm_head.weight"]
-    assert base_exec.disk_stream_head_bias_source["kind"] == "bias"
-    assert base_exec.disk_stream_head_bias_source["base_offset"] == offsets["lm_head.bias"]
-    assert base_exec.disk_stream_head_bias_source["shape"] == [128]
+    chunk = disk_plan["model"]
+    assert base_exec.disk_stream_specs == {
+        "embed_tokens.weight": {
+            "kind": "embed", "weight_key": "embed_tokens.weight", "chunk_bytes": chunk["embed_tokens.weight"],
+            "shard_path": str(shard_path), "base_offset": offsets["embed_tokens.weight"], "shape": [128, 32],
+            "sf_dtype": "F32"},
+        "lm_head.weight": {
+            "kind": "lm_head", "weight_key": "lm_head.weight", "chunk_bytes": chunk["lm_head.weight"],
+            "shard_path": str(shard_path), "base_offset": offsets["lm_head.weight"], "shape": [128, 32],
+            "sf_dtype": "F32",
+            "bias": {"kind": "bias", "weight_key": "lm_head.bias", "chunk_bytes": 0, "shard_path": str(shard_path),
+                     "base_offset": offsets["lm_head.bias"], "shape": [128], "sf_dtype": "F32"}},
+    }
 
     session = GraphLMSession.__new__(GraphLMSession)
     session.executor = base_exec
@@ -626,20 +634,30 @@ def test_is_fully_disk_streamed_and_vlm_flow_disk_streaming(tmp_path):
     strat._wire_disk_stream_sources("llm.model", lm_exec)
     assert strat.install_for_executor("llm.lm_head", head_exec) is True
 
-    class _FlowCtx:
-        def __init__(self, executors):
-            self.executors = executors
-
     flow = VLMEngine.__new__(VLMEngine)
-    flow.ctx = _FlowCtx({"llm.model": lm_exec, "llm.lm_head": head_exec})
+    flow.ctx = SimpleNamespace(executors={"llm.model": lm_exec, "llm.lm_head": head_exec},
+                               pkg=SimpleNamespace(defaults={}))
     flow._ensure_weights_loaded = lambda _name: None
 
-    embed_fn = flow._make_disk_embed_fn("llm.model", torch.device("cpu"), torch.float32)
+    # the shared step hands the streamed table's handle, as on the Triton branch
+    embed_weight = flow._get_embed_weight("llm.model")
+    assert hasattr(embed_weight, "stream_ids") and hasattr(embed_weight, "stream_logits")
+    embed_fn = flow._embed_fn("llm.model", embed_weight, torch.device("cpu"), torch.float32)
     embedded = embed_fn([0, 7, 127])
     assert torch.allclose(embedded, F.embedding(torch.tensor([[0, 7, 127]]), emb_ref), atol=1e-5, rtol=1e-5)
+    with pytest.raises(RuntimeError, match="requires embed_tokens weight"):
+        flow._embed_fn("llm.model", None, torch.device("cpu"), torch.float32)
 
-    logits = flow._compute_logits(embedded, None, "lm_head", "llm.lm_head")
+    logits = flow._compute_logits(embedded, embed_weight, "lm_head", "llm.lm_head")
     assert torch.allclose(logits, F.linear(embedded[:, -1:, :], head_ref), atol=1e-5, rtol=1e-5)
+    tied = flow._compute_logits(embedded, embed_weight, "embed_weight_tied", None)
+    assert tied.shape == (1, 1, 128)
+    assert torch.allclose(tied, F.linear(embedded[:, -1:, :], emb_ref), atol=1e-5, rtol=1e-5)
+
+    from neurobrix.pytorch.core.flow.audio_llm import AudioLLMEngine
+    audio = AudioLLMEngine.__new__(AudioLLMEngine)
+    audio.ctx = flow.ctx
+    assert torch.allclose(audio._compute_logits(embedded, embed_weight, "embed_weight_tied"), tied)
 
 
 def test_ssd_stream_budget_stays_empty_when_everything_fits():
@@ -821,9 +839,8 @@ def test_coderabbit_validation_and_bare_bias_fixes(tmp_path):
     strat._nbx_path = lambda _comp: str(nbx_dir)
     ex = SimpleNamespace(_weights={}, weight_loader=None, _dag={"tensors": {"param::weight": {}}}, non_block_keys=GraphExecutor.non_block_keys)
     strat._wire_disk_stream_sources("llm.lm_head", ex)
-    assert ex.disk_stream_head_key == "weight"
-    assert ex.disk_stream_head_bias_source is not None
-    assert ex.disk_stream_head_bias_source["weight_key"] == "bias"
+    assert sorted(ex.disk_stream_specs) == ["weight"]
+    assert ex.disk_stream_specs["weight"]["bias"]["weight_key"] == "bias"
 
 
 def test_has_promotable_beside_does_not_defer_on_zero_gain_candidate():
