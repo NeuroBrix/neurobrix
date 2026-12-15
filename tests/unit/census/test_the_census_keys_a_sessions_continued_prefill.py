@@ -84,3 +84,23 @@ def test_a_planned_chunk_keys_its_rows_only(monkeypatch):
     keys, rec = _derive(monkeypatch, chunk=128)
     assert AT128 in keys and AT64 not in keys and TURN2 not in keys
     assert rec["prefill_chunk"] == 128
+
+
+def test_a_chunk_reads_what_the_graph_wrote_where_a_one_pass_prefill_reads_the_cache_dtype(monkeypatch):
+    """A chunk over whole pages answers its attention in Q's dtype (`chunk_attention` gathers K and V in it): its
+    graph is derived with no cache dtype named, so the ops after the attention keep an fp32 Q's width. A one-pass
+    prefill aligns Q, K and V to the cache's dtype. Red if the chunk's graph reuses the one-pass prefill's binding."""
+    sys.path.insert(0, str(REPO / "tools"))
+    import derived_census as D
+    from nbxtensor import DType
+    seen = []
+
+    def run_at_inputs(model, comp, cdtype, mode, inputs, *a, decode_kv=None, **k):
+        seen.append(decode_kv)
+        return [("sdpa", "flash", ("k",)), ("sum", "reduce", ("fp32",))], {}
+    monkeypatch.setattr(D, "run_at_inputs", run_at_inputs)
+    got = D._chunk_at("m", "triton", "lm", "float32", lambda n: {"input_ids": [1, n]}, 64, True, (), None)
+    assert seen == [{"prefill": True}] and ("sum", "reduce", ("fp32",)) in got
+    ops = {"sdpa": {"op_type": "aten::scaled_dot_product_attention", "input_tensor_ids": ["q", "k", "v"]}}
+    assert D._cache_reads(ops, seen[0]) == {}
+    assert D._cache_reads(ops, {"prefill": True, "dtype": DType.float16}) == {"sdpa": dict.fromkeys("qkv", "float16")}

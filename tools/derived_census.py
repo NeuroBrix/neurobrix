@@ -2464,7 +2464,7 @@ def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unh
     found = set()
     for name, lo, hi, chain in extent_sites(model, topo, defaults, plan, prompt, audio_path,
                                             max_tokens_req, image_path, has_native_bf16, sdpa):
-        seen, full = {}, {}
+        seen = {}
 
         def at(n):
             if n not in seen:
@@ -2510,7 +2510,6 @@ def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unh
                     if _fl is not None:
                         keys |= set(_fl(comp, _dts))
                 found.update(keys)
-                full[n] = frozenset(keys)
                 seen[n] = frozenset((q_, k) for _u, q_, k in keys)
             return seen[n]
         # The launcher's own row breakpoints (kernels/launch_keys.row_breakpoints: the GEMV bound, every M bucket, the
@@ -2528,7 +2527,7 @@ def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unh
               f"in {len(seen)} derivation(s)")
         if getattr(chain, "session", None):
             keys, record = _session_chunks(model, mode, plan, defaults, chain.session, dtypes[chain.session["lm"]],
-                                           lambda n: (at(n), full[n])[1], has_native_bf16, sdpa, unhandled)
+                                           has_native_bf16, sdpa, unhandled)
             found.update(keys)
             SESSION_CHUNKS[mode] = record
     return found
@@ -2536,6 +2535,16 @@ def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unh
 
 #: the session-chunk record of the derivation that just ran, per mode (`_session_chunks`), read by `_derive_job`
 SESSION_CHUNKS: dict = {}
+
+
+def _chunk_at(model, mode, lm, cdtype, feed, n, has_native_bf16, sdpa, unhandled):
+    """The launches of a session chunk's whole graph at `n` rows. A chunk attends over whole pages
+    (`kv_cache._prefill_over_pages`): its Q, K and V are not aligned to the cache's dtype as a one-pass prefill's are,
+    and the attention answers in Q's dtype, so the ops downstream read what the graph wrote - derived with no cache
+    dtype named (`_cache_reads`), never the one-pass prefill's keys at the same rows."""
+    launches, _ = run_at_inputs(model, lm, cdtype, mode, dict(feed(n)), has_native_bf16, sdpa, unhandled,
+                                decode_kv={"prefill": True})
+    return frozenset(launches)
 
 
 def _continued_at(model, mode, lm, cdtype, feed, n, keys_len, has_native_bf16, sdpa, unhandled):
@@ -2546,14 +2555,14 @@ def _continued_at(model, mode, lm, cdtype, feed, n, keys_len, has_native_bf16, s
     return frozenset(launches)
 
 
-def _session_chunks(model, mode, plan, defaults, session, cdtype, graph_at, has_native_bf16, sdpa, unhandled):
+def _session_chunks(model, mode, plan, defaults, session, cdtype, has_native_bf16, sdpa, unhandled):
     """A serving session's prefill chunks on the plan's cache (docs/design/prism_kv.md §5bis): (the keys its turns
     form, the record Prism prices its chunk candidates from - `kernels/census_table.chunks_path`).
 
     The page is the session cache's (`core/state/price.paged_cache_params`, the plan's cache geometry and dtype); the
     keys past a turn's cached prefix are gathered as whole pages, Tk = pages x page, one page up to the session's reach.
-    - The plan's chunk C (`KVCachePlan.prefill_chunk`): every chunk has C rows - its graph is the prompt-length site's
-      at C, its attention keyed at every whole-page Tk from C (an empty cache) to the reach.
+    - The plan's chunk C (`KVCachePlan.prefill_chunk`): every chunk has C rows - its graph derived at C as a chunk
+      runs it (`_chunk_at`), its attention keyed at every whole-page Tk from C (an empty cache) to the reach.
     - No chunk planned: every candidate's chunk at every whole-page Tk - the keys whose certification lets Prism
       choose C (a turn running its own rows in one chunk crosses every length with every Tk: not derived, said below).
     - The record, for every candidate (`price.prefill_chunk_candidates`): the graph's keys at its rows (attention
@@ -2578,6 +2587,16 @@ def _session_chunks(model, mode, plan, defaults, session, cdtype, graph_at, has_
                                    int(kv["memory_bytes"]), _tiles, _nbx_itemsize)
     pages = -(-reach // page)
     cont = {}
+    whole = {}
+
+    sdpa_uids = {u for u, o in runtime_graph(model, lm)["ops"].items() if o.get("op_type") in _SDPA_KINDS}
+
+    def graph_at(n):
+        """A chunk's launches at `n` rows but its attention (derived over the cache's pages, `over_pages`)."""
+        if n not in whole:
+            whole[n] = frozenset(t for t in _chunk_at(model, mode, lm, cdtype, feed, n, has_native_bf16, sdpa,
+                                                      unhandled) if t[0] not in sdpa_uids)
+        return whole[n]
 
     def cont_at(n, j):
         if (n, j) not in cont:
@@ -2607,12 +2626,12 @@ def _session_chunks(model, mode, plan, defaults, session, cdtype, graph_at, has_
     # keys on TinyLlama, +1 169 on deepseek-moe-16b-chat; Qwen3-30B-A3B's ~442 pages x ~400 row classes on each of the
     # class's rungs did not finish in 50 minutes) - not derived, so such a turn under certified-only names its key.
     for c in ([int(C)] if C else cands_rows):
+        keys |= graph_at(c)
         for launches in over_pages(c, c // page).values():
             keys |= set(launches)
     what = (f"C={C}" if C else f"no chunk planned, the candidates {cands_rows}") + \
         f": {pages} page(s) of key length"
     # the record Prism prices the candidates from
-    sdpa_uids = {u for u, o in runtime_graph(model, lm)["ops"].items() if o.get("op_type") in _SDPA_KINDS}
     tuners = {}
 
     def file_dtype(q_, key):
@@ -2627,7 +2646,7 @@ def _session_chunks(model, mode, plan, defaults, session, cdtype, graph_at, has_
 
     cands = []
     for c in cands_rows:
-        graph = [t for t in graph_at(c) if t[0] not in sdpa_uids]
+        graph = sorted(graph_at(c), key=repr)
         attn = []
         for j, launches in over_pages(c, c // page).items():
             attn += [[j * page, *row] for row in grouped(launches)]
