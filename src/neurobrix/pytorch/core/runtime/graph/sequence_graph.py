@@ -16,7 +16,8 @@ step's kernels once and replays them for every token after:
 * The step key is the binding of the shape symbols and the shapes of the sequence's inputs. The first step of a key
   runs eagerly (the warm-up); the second is captured - each segment runs once more on a side stream, checked op by op,
   then is recorded and replayed; every later step of the key replays. One key is kept (`STEPS_KEPT`, the one Prism
-  prices): a step of another key releases it before its own capture.
+  prices): a step of another key releases it before its own capture. The run's steady step median reads the steps
+  past this rule's warm-up and capture (core/runtime/run_timings.STEADY_FROM_STEP): a change here is a change there.
 * A step's outputs that live in graph memory are cloned before they leave the sequence: the next replay never
   overwrites what a caller holds.
 
