@@ -302,6 +302,34 @@ class SpeechCFMLeg(FlowLeg):
                    f"{list(mel.shape)}")
         return mel
 
+
+    def _encode_reference_audio(self, comps, voc, ref_path: str, dtype):
+        """Run the container's declared speaker_encoder (and optional speech_tokenizer) on `--reference-audio`."""
+        from neurobrix.core.flow.speech_cfm import extract_reference_mel_np, reference_audio_encoder_slots
+        ref_slots = reference_audio_encoder_slots(comps, self.ctx.executors)
+        pcm_np, pmel_np = extract_reference_mel_np(ref_path, voc)
+        sp_enc = ref_slots["speaker_encoder"]
+        in_names = graph_input_names(self.ctx.executors.get(sp_enc))
+        in_key = in_names[0] if in_names else "input"
+        use_pcm = any(k in in_key.lower() for k in ("wav", "audio", "pcm"))
+        sp_arr = np.ascontiguousarray(pcm_np[None] if use_pcm else pmel_np[None])
+        sp_in = Tensor.from_numpy(sp_arr, device=self._dev).to(dtype)
+        xv = self._run(sp_enc, **{in_key: sp_in})
+        xvec = (xv[0] if isinstance(xv, (tuple, list)) else xv).to(dtype)
+        if "speech_tokenizer" in ref_slots:
+            st_comp = ref_slots["speech_tokenizer"]
+            st_names = graph_input_names(self.ctx.executors.get(st_comp))
+            st_key = st_names[0] if st_names else "input"
+            st_in = Tensor.from_numpy(np.ascontiguousarray(pcm_np[None]), device=self._dev).to(dtype)
+            st_out = self._run(st_comp, **{st_key: st_in})
+            pt_t = st_out[0] if isinstance(st_out, (tuple, list)) else st_out
+            ptoks_np = np.asarray(pt_t.numpy(), dtype=np.int64)
+            if ptoks_np.ndim == 1:
+                ptoks_np = ptoks_np[None, :]
+        else:
+            ptoks_np = np.zeros((1, 0), dtype=np.int64)
+        return xvec, ptoks_np, pmel_np, "reference_audio"
+
     def token2wav(self, codes: List[int], seed: int, dev: int, dtype, span_ids: List[int]) -> None:
         """The token2wav section, on speech codes (this leg's codec AR, or a speech-token TTS flow's speech LM): the
         speaker constants -> flow_encoder -> CFM -> vocoder on device `dev`; the waveform bound as
@@ -312,13 +340,18 @@ class SpeechCFMLeg(FlowLeg):
         comps = _require(sp, "components", "functional component slots")
         voc = _require(sp, "vocoder", "vocoder contract")
         slots = {k: _require(comps, k, "speech components") for k in ("flow_encoder", "flow_decoder", "vocoder")}
-        consts = self._load_speaker_constants_np()
-        _kb, req_spk = speaker_key(sp, self.resolved, consts)
-        xvec = Tensor.from_numpy(
-            consts[f"{_kb}.xvector"].astype(np.float32), device=self._dev) \
-            .to(dtype)
-        ptoks_np = consts[f"{_kb}.prompt_tokens"].astype(np.int64)
-        pmel_np = consts[f"{_kb}.prompt_mel"].astype(np.float32)
+        from neurobrix.core.flow.audio_utils import reference_audio_path
+        ref_path = reference_audio_path(self.resolved)
+        if ref_path is not None:
+            xvec, ptoks_np, pmel_np, req_spk = self._encode_reference_audio(comps, voc, ref_path, dtype)
+        else:
+            consts = self._load_speaker_constants_np()
+            _kb, req_spk = speaker_key(sp, self.resolved, consts)
+            xvec = Tensor.from_numpy(
+                consts[f"{_kb}.xvector"].astype(np.float32), device=self._dev) \
+                .to(dtype)
+            ptoks_np = consts[f"{_kb}.prompt_tokens"].astype(np.int64)
+            pmel_np = consts[f"{_kb}.prompt_mel"].astype(np.float32)
         all_tok = Tensor.from_numpy(
             np.concatenate(
                 [ptoks_np, np.asarray([codes], dtype=np.int64)], axis=1),

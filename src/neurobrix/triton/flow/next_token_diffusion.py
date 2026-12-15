@@ -129,6 +129,12 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
     # ─── public entry ──────────────────────────────────────────────────────────
     @refuses_a_cloned_voice_without_its_clip
     def execute(self) -> Dict[str, Any]:
+        from neurobrix.core.flow.audio_utils import check_reference_audio_component
+        check_reference_audio_component(
+            self.ctx.variable_resolver.resolved, self.ctx.executors,
+            required_components=("acoustic_tokenizer", "voice_encoder"), flow_name="next_token_diffusion (triton)",
+            topology=self.ctx.pkg.topology,
+        )
         defaults = self.ctx.pkg.defaults
         _nbx_device.select(parse_device_idx(self.ctx.primary_device))
 

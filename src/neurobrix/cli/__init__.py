@@ -184,7 +184,7 @@ def _add_run_arguments(p):
     p.add_argument('--reference-image', default=None, dest='reference_image',
                             help='Style reference image (not wired in this version: refused by name)')
     p.add_argument('--reference-audio', default=None, dest='reference_audio',
-                            help='Voice to clone from a recording (not wired in this version: refused by name)')
+                            help='Reference audio WAV path for voice cloning (tts, speech)')
     p.add_argument('--speaker', '--voice', default=None, dest='speaker',
                             help='Voice or speaker preset id (tts, speech)')
     p.add_argument('--language', default=None, dest='language',

@@ -211,6 +211,34 @@ class SpeechCFMLeg(FlowLeg):
         log.debug(f"   [speech_cfm] CFM {n_steps} steps -> mel {list(mel.shape)}")
         return mel
 
+
+    def _encode_reference_audio(self, comps, voc, ref_path: str, device, dtype):
+        """Run the container's declared speaker_encoder (and optional speech_tokenizer) on `--reference-audio`."""
+        from neurobrix.core.flow.speech_cfm import extract_reference_mel_np, reference_audio_encoder_slots
+        ref_slots = reference_audio_encoder_slots(comps, self.ctx.executors)
+        pcm_np, pmel_np = extract_reference_mel_np(ref_path, voc)
+        sp_enc = ref_slots["speaker_encoder"]
+        in_names = graph_input_names(self.ctx.executors.get(sp_enc))
+        in_key = in_names[0] if in_names else "input"
+        use_pcm = any(k in in_key.lower() for k in ("wav", "audio", "pcm"))
+        sp_in = (torch.from_numpy(pcm_np[None]).to(device=device, dtype=dtype)
+                 if use_pcm else torch.from_numpy(pmel_np[None]).to(device=device, dtype=dtype))
+        xv = self._run(sp_enc, **{in_key: sp_in})
+        xvec = (xv[0] if isinstance(xv, (tuple, list)) else xv).to(device=device, dtype=dtype)
+        if "speech_tokenizer" in ref_slots:
+            st_comp = ref_slots["speech_tokenizer"]
+            st_names = graph_input_names(self.ctx.executors.get(st_comp))
+            st_key = st_names[0] if st_names else "input"
+            st_in = torch.from_numpy(pcm_np[None]).to(device=device, dtype=dtype)
+            st_out = self._run(st_comp, **{st_key: st_in})
+            ptoks = (st_out[0] if isinstance(st_out, (tuple, list)) else st_out).to(device=device, dtype=torch.long)
+            if ptoks.dim() == 1:
+                ptoks = ptoks.unsqueeze(0)
+        else:
+            ptoks = torch.zeros((1, 0), dtype=torch.long, device=device)
+        pmel = torch.from_numpy(pmel_np).to(device=device, dtype=torch.float32)
+        return xvec, ptoks, pmel, "reference_audio"
+
     def token2wav(self, codes: List[int], seed: int, device, dtype, span_ids: List[int]) -> None:
         """The token2wav section, on speech codes (this leg's codec AR, or a speech-token TTS flow's speech LM): the
         speaker constants -> flow_encoder -> CFM -> vocoder; the waveform bound as `global.output_audio`, its rate
@@ -218,11 +246,16 @@ class SpeechCFMLeg(FlowLeg):
         sp = speech_contract(self.ctx)
         comps, voc = require(sp, "components", "functional component slots"), require(sp, "vocoder", "vocoder contract")
         slots = {k: require(comps, k, "speech components") for k in ("flow_encoder", "flow_decoder", "vocoder")}
-        consts = self._load_speaker_constants()
-        kb, req_spk = speaker_key(sp, self.resolved, consts)
-        xvec = consts[f"{kb}.xvector"].to(device=device, dtype=dtype)
-        ptoks = consts[f"{kb}.prompt_tokens"].to(device=device, dtype=torch.long)
-        pmel = consts[f"{kb}.prompt_mel"].to(device=device, dtype=torch.float32)
+        from neurobrix.core.flow.audio_utils import reference_audio_path
+        ref_path = reference_audio_path(self.resolved)
+        if ref_path is not None:
+            xvec, ptoks, pmel, req_spk = self._encode_reference_audio(comps, voc, ref_path, device, dtype)
+        else:
+            consts = self._load_speaker_constants()
+            kb, req_spk = speaker_key(sp, self.resolved, consts)
+            xvec = consts[f"{kb}.xvector"].to(device=device, dtype=dtype)
+            ptoks = consts[f"{kb}.prompt_tokens"].to(device=device, dtype=torch.long)
+            pmel = consts[f"{kb}.prompt_mel"].to(device=device, dtype=torch.float32)
         all_tok = torch.cat([ptoks, torch.tensor([codes], dtype=torch.long, device=device)], dim=1)  # [1, Tp+Tg]
         mel = self._solve_cfm_mel(slots, voc, all_tok, xvec, pmel, seed, device, dtype)  # [1, 80, Tg*up]
         wav = self._run(slots["vocoder"], speech_feat=mel.to(dtype))

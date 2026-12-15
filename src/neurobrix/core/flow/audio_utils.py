@@ -71,7 +71,7 @@ def validate_declared_voice(voice: Optional[str], defaults: Optional[Dict[str, A
             chosen = str(d["default_speaker"]).strip()
     if chosen is None:
         if required:
-            hint = f" Choose one with --voice/--speaker: {", ".join(allowed)}." if allowed else ""
+            hint = f" Choose one with --voice/--speaker: {', '.join(allowed)}." if allowed else ""
             raise RuntimeError(
                 f"ZERO FALLBACK: this container requires a voice name (tts_prompt_template uses {{voice}} "
                 f"and no default voice is declared).{hint}"
@@ -85,7 +85,7 @@ def validate_declared_voice(voice: Optional[str], defaults: Optional[Dict[str, A
             return lower_map[chosen.lower()]
         raise RuntimeError(
             f"ZERO FALLBACK: unknown voice {chosen!r} for this container "
-            f"(available voices: {", ".join(allowed)})."
+            f"(available voices: {', '.join(allowed)})."
         )
     return chosen
 
@@ -219,6 +219,17 @@ def declared_voice(defaults):
                        f'{{"reference_clip_required": true}}, so no voice is read from it')
 
 
+def reference_audio_path(resolved: Optional[Dict[str, Any]]) -> Optional[str]:
+    """The user-supplied reference audio path (`--reference-audio`), or None."""
+    if not isinstance(resolved, dict):
+        return None
+    for key in ("global.reference_audio", "reference_audio", "global.reference_audio_path"):
+        val = resolved.get(key)
+        if val is not None and str(val).strip():
+            return str(val).strip()
+    return None
+
+
 def refuses_a_cloned_voice_without_its_clip(execute):
     """A flow's `execute`, preceded by `refuse_without_reference_clip` on its container's defaults (one line at each
     audio flow that can meet such a container: the dual-AR pair and the next-token diffusion)."""
@@ -226,19 +237,55 @@ def refuses_a_cloned_voice_without_its_clip(execute):
 
     @functools.wraps(execute)
     def run(self, *a, **k):
-        refuse_without_reference_clip(self.ctx.pkg.defaults)      # a cloned voice and no clip: refused by name
+        resolved = getattr(getattr(self.ctx, "variable_resolver", None), "resolved", None)
+        refuse_without_reference_clip(self.ctx.pkg.defaults, resolved=resolved)
         return execute(self, *a, **k)
     return run
 
 
-def refuse_without_reference_clip(defaults) -> None:
-    """The run of a container that declares its voice is cloned from a reference clip, refused by name: this version
-    takes no clip (`--reference-audio` is refused at the command line, cli/utils.UNREAD_FLAGS), and the model has no
-    voice of its own to speak in - nothing is invented in its place (maintainer 23/11 08:00, order B)."""
-    if declared_voice(defaults)[0] == "clip_required":
-        raise RuntimeError("ZERO FALLBACK: this model speaks only in a voice cloned from a reference recording "
-                           '(runtime/defaults.json: voice {"reference_clip_required": true}), and cloning from a '
-                           "recording (--reference-audio) is not wired in this version: it cannot run yet")
+def refuse_without_reference_clip(defaults, resolved: Optional[Dict[str, Any]] = None) -> None:
+    """Refuse a container declaring `{"reference_clip_required": true}` when no `--reference-audio` clip is supplied."""
+    if declared_voice(defaults)[0] == "clip_required" and reference_audio_path(resolved) is None:
+        raise RuntimeError(
+            "ZERO FALLBACK: this model speaks only in a voice cloned from a reference recording "
+            '(runtime/defaults.json: voice {"reference_clip_required": true}): pass --reference-audio <wav>.'
+        )
+
+
+def refuse_reference_audio_on_preset_only(resolved: Optional[Dict[str, Any]], flow_name: str) -> None:
+    """Honesty gate for preset-only TTS containers that declare no reference-audio encoder."""
+    ref = reference_audio_path(resolved)
+    if ref is not None:
+        raise RuntimeError(
+            f"ZERO FALLBACK: --reference-audio ({ref!r}) is not supported by this {flow_name} container "
+            f"(no reference-audio encoder component declared in topology.json); choose a preset voice with --voice / --speaker."
+        )
+
+
+def check_reference_audio_component(resolved: Optional[Dict[str, Any]], available_components,
+                                    *, required_components: Tuple[str, ...],
+                                    flow_name: str,
+                                    topology: Optional[Dict[str, Any]] = None) -> Optional[Tuple[str, str]]:
+    """Check whether `--reference-audio` can run on a container declaring one of `required_components`.
+    Returns `(ref_path, encoder_name)` when present and declared with reference conditioning,
+    None when `--reference-audio` was not passed, or raises ZERO FALLBACK naming the missing encoder."""
+    ref = reference_audio_path(resolved)
+    if ref is None:
+        return None
+    avail = set(available_components or ())
+    ref_cfg = ((topology or {}).get("flow") or {}).get("reference_audio")
+    for comp in required_components:
+        if comp in avail and isinstance(ref_cfg, dict) and ref_cfg.get("conditioning_input"):
+            return ref, comp
+    missing_reason = (
+        "no declared reference_audio conditioning contract in topology.json"
+        if any(c in avail for c in required_components)
+        else f"none of {list(required_components)} is packed in this container"
+    )
+    raise RuntimeError(
+        f"ZERO FALLBACK: --reference-audio ({ref!r}) on {flow_name} cannot run because {missing_reason}. "
+        f"Rebuild the container with a declared {required_components[0]} reference-audio encoder."
+    )
 
 
 def voices_to_choose(cache_path, defaults) -> List[str]:
@@ -273,7 +320,7 @@ def voice_listing(nbx_path, defaults) -> Optional[Dict[str, Any]]:
             if kind == "name" and declared not in names:
                 raise RuntimeError(
                     f"ZERO FALLBACK: runtime/defaults.json declares voice {declared!r} as the default, "
-                    f"and defaults.voices lists no such voice ({", ".join(names)})"
+                    f"and defaults.voices lists no such voice ({', '.join(names)})"
                 )
             return {"default": declared if kind == "name" else None,
                     "voices": [{"id": v} for v in names]}

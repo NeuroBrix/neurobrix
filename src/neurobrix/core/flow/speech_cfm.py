@@ -149,3 +149,49 @@ def dump_leg(span_ids, codes, mel: np.ndarray, wav: np.ndarray, speaker: str) ->
     np.savez(str(Path(dump_dir) / "speech_leg_dump.npz"), span_ids=np.asarray(span_ids, dtype=np.int64),
              codes=np.asarray(codes, dtype=np.int64), mel=mel, wav=wav, speaker=np.asarray([speaker]))
     log.debug(f"   [speech_cfm] NBX_SPEECH_DUMP -> {dump_dir}/speech_leg_dump.npz")
+
+
+def reference_audio_encoder_slots(comps: Dict[str, Any], available_components) -> Dict[str, str]:
+    """Resolve declared speaker/voice encoder (and optional speech tokenizer) slots for runtime
+    `--reference-audio` voice cloning in speech_cfm. Refuses by name when the container declares none."""
+    avail = set(available_components or ())
+    sp_enc = None
+    for key in ("speaker_encoder", "voice_encoder", "ve"):
+        cand = comps.get(key)
+        if cand and cand in avail:
+            sp_enc = str(cand)
+            break
+    if sp_enc is None:
+        for cand in ("ve", "speaker_encoder", "voice_encoder"):
+            if cand in avail:
+                sp_enc = cand
+                break
+    if sp_enc is None:
+        raise RuntimeError(
+            "ZERO FALLBACK: --reference-audio on speech_cfm requires a declared speaker_encoder / ve "
+            "component in topology.flow.speech.components; this container ships none."
+        )
+    out: Dict[str, str] = {"speaker_encoder": sp_enc}
+    for key in ("speech_tokenizer", "prompt_encoder", "s3_encoder"):
+        cand = comps.get(key)
+        if cand and cand in avail:
+            out["speech_tokenizer"] = str(cand)
+            break
+    return out
+
+
+def extract_reference_mel_np(wav_path: str, voc: Dict[str, Any]) -> Tuple[np.ndarray, np.ndarray]:
+    """Load a reference WAV via core/module/audio/mel_dsp and compute (pcm_1d_f32, log_mel_2d_f32 [T, mel_bins])
+    using the container's declared vocoder/reference DSP parameters."""
+    from neurobrix.core.module.audio import mel_dsp
+    sr = int(voc.get("ref_sample_rate") or voc.get("sample_rate") or 24000)
+    mel_bins = int(voc.get("mel_bins") or 80)
+    n_fft = int(voc.get("ref_n_fft") or 1024)
+    hop = int(voc.get("ref_hop_length") or 256)
+    win = int(voc.get("ref_win_length") or n_fft)
+    pcm = mel_dsp._load_audio(wav_path, sr).astype(np.float32)
+    power = mel_dsp._stft_power(pcm, n_fft, win, hop)
+    fb = mel_dsp._mel_filters(sr, n_fft, mel_bins, htk=False, norm="slaney")
+    mel_spec = np.maximum(fb @ power, 1e-10)
+    log_mel = np.log(mel_spec).T.astype(np.float32)  # [T_mel, mel_bins]
+    return pcm, np.ascontiguousarray(log_mel)

@@ -53,6 +53,8 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
 
     def execute(self) -> Dict[str, Any]:
         """Execute the audio pipeline from topology.json flow.audio."""
+        from neurobrix.core.flow.audio_utils import refuse_reference_audio_on_preset_only
+        refuse_reference_audio_on_preset_only(self.ctx.variable_resolver.resolved, "audio TTS (triton)")
         flow = self.ctx.pkg.topology.get("flow", {})
         audio_config = flow.get("audio")
         if audio_config is None:

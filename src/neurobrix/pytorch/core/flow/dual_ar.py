@@ -263,6 +263,12 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
     @refuses_a_cloned_voice_without_its_clip
     def execute(self) -> Dict[str, Any]:
         """Execute DualAR pipeline."""
+        from neurobrix.core.flow.audio_utils import check_reference_audio_component
+        check_reference_audio_component(
+            self.ctx.variable_resolver.resolved, self.ctx.executors,
+            required_components=("codec.encoder", "reference_encoder"), flow_name="dual_ar (compiled)",
+            topology=self.ctx.pkg.topology,
+        )
         flow = self.ctx.pkg.topology.get("flow", {})
         stages, defaults = flow.get("audio", {}).get("stages", []), self.ctx.pkg.defaults
         if not stages:
