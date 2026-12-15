@@ -528,6 +528,34 @@ class _Rules:
                 r.append((t, d, len(self.built_shape(t)) == 0))
         return r
 
+    def experts_dtype(self, op, w) -> Optional[str]:
+        """A fused MoE op's output dtype, its experts' (its first gate weight's runtime dtype); None for any other op.
+        Every executor casts the hidden states to the experts' dtype and writes the output at it (the compiled closure
+        and the sequential `_moe_fused` read `w_dtype` off that weight; the library's `fused_moe` casts in
+        `_shape_and_route`), whatever the routing scores' width."""
+        from neurobrix.core.runtime.expert_residency import FUSED_OP
+        if op.get("op_type") != FUSED_OP:
+            return None
+        tid = ((op.get("attributes") or {}).get("expert_gate_weight_ids") or [None])[0]
+        if tid not in w:
+            raise ValueError(f"runtime_widths: the fused MoE op's first gate weight {tid!r} is not in the graph's "
+                             f"tensor table; its output's dtype is that weight's")
+        return w[tid]
+
+    def experts_cast(self, op, w) -> Optional[List[Tuple[str, str]]]:
+        """A fused MoE op's operand copy: its hidden state cast to the experts' dtype when it reaches the op at another
+        dtype, held while the op runs (the library's `_shape_and_route` keeps it as the call's hidden; the compiled
+        closure and the sequential `_moe_fused` cast it with `.to(w_dtype)` before the expert loop); [] when it is at
+        the experts' dtype; None for any other op."""
+        experts = self.experts_dtype(op, w)
+        if experts is None:
+            return None
+        tid = (op.get("attributes") or {}).get("hidden_states_tid")
+        if tid not in w:
+            raise ValueError(f"runtime_widths: the fused MoE op's hidden state {tid!r} is not in the graph's tensor "
+                             f"table; the copy its executor casts it to is not priced without it")
+        return [] if w[tid] == experts else [(tid, experts)]
+
     def widest(self, fl) -> Optional[str]:
         """The widest float operand, 0-dim operands excluded while a dimensioned one exists
         (wrappers.py:524-530 `_is_scalar`: a 0-d tensor is the scalar of a binary op and the
@@ -656,6 +684,9 @@ class _AtenRules(_Rules):
         (`rms_norm_fp32`) holds x in fp32, its normed fp32 and that at the weight's dtype while it writes its output.
         Measured: mochi's VAE chunk, an fp32 conv input cast to fp16 (1.4 GB) and an fp16 matmul operand upcast
         (1.2 GB, the op its run died at) - unpriced, 2026-10-17."""
+        moe = self.experts_cast(op, w)
+        if moe is not None:
+            return moe, []
         kept: List[str] = []
 
         def casts() -> List[Tuple[str, str]]:
@@ -715,6 +746,9 @@ class _AtenRules(_Rules):
         return casts(), kept
 
     def op_dtype(self, uid, op, ins, w) -> str:
+        moe = self.experts_dtype(op, w)
+        if moe is not None:
+            return moe
         c = self.c
         op_type = op.get("op_type", "")
         name = op_type.split("::")[-1].split(".")[0]      # config.strip_aten_prefix (:136-150)
