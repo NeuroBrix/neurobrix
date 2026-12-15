@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 
 from tests.unit.separation import sepc_copy_marks
-from tests.unit.child_env import pythonpath
+from tests.unit.child_env import child_env, pythonpath
 
 REPO = Path(__file__).resolve().parents[3]
 SRC = REPO / "src"
@@ -44,8 +44,8 @@ def _modules(root: Path, package: str) -> list:
 
 
 def _run(names, extra_path=None):
-    env = {"PYTHONPATH": pythonpath(SRC, extra_path), "PATH": "/usr/bin:/bin",
-           "HOME": str(Path.home()), "CUDA_VISIBLE_DEVICES": ""}
+    env = child_env({"PYTHONPATH": pythonpath(SRC, extra_path), "PATH": "/usr/bin:/bin",
+           "HOME": str(Path.home()), "CUDA_VISIBLE_DEVICES": ""})
     # The engine home the suite isolated each test into follows the walk: an import that creates its
     # cache directory (nbx/cache.py builds its cache at import) wrote the real ~/.neurobrix otherwise.
     env.update({k: os.environ[k] for k in ("NEUROBRIX_HOME", "NEUROBRIX_REPLAY_CACHE") if k in os.environ})

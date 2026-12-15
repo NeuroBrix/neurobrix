@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from tests.unit.child_env import child_env
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -60,7 +61,7 @@ assert "nbxtensor" not in sys.modules
 assert "triton" not in sys.modules
 print("PYTORCH_HELPERS_OK")
 """
-    env = {"PYTHONPATH": os.pathsep.join(sys.path), "PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "CUDA_VISIBLE_DEVICES": ""}
+    env = child_env({"PYTHONPATH": os.pathsep.join(sys.path), "PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "CUDA_VISIBLE_DEVICES": ""})
     proc = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, env=env, check=False)
     assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
     assert "PYTORCH_HELPERS_OK" in proc.stdout
@@ -134,7 +135,7 @@ assert "nbxtensor.io" not in sys.modules
 assert "neurobrix.kernels" not in sys.modules
 print("COMPILED_PATH_OK")
 """
-    env = {"PYTHONPATH": os.pathsep.join(sys.path), "PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "CUDA_VISIBLE_DEVICES": ""}
+    env = child_env({"PYTHONPATH": os.pathsep.join(sys.path), "PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "CUDA_VISIBLE_DEVICES": ""})
     proc = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, env=env, check=False)
     assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
     assert "COMPILED_PATH_OK" in proc.stdout
@@ -168,7 +169,7 @@ host.install()
 assert len(calls) == 1
 print("HOST_IDEMPOTENT_OK")
 """
-    env = {"PYTHONPATH": os.pathsep.join(sys.path), "PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "CUDA_VISIBLE_DEVICES": ""}
+    env = child_env({"PYTHONPATH": os.pathsep.join(sys.path), "PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "CUDA_VISIBLE_DEVICES": ""})
     proc = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, env=env, check=False)
     assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
     assert "HOST_IDEMPOTENT_OK" in proc.stdout
