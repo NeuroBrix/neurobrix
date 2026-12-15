@@ -96,6 +96,7 @@ class PyTekken:
         self._num_special = num_special_tokens
         self._vocab_size = vocab_size
         self._pat = re.compile(translate_regex(pat_str, onig=False))
+        self._cache: Dict[bytes, List[int]] = {}
 
         # special id -> string, and string -> id
         self._special_id_to_str: Dict[int, str] = {}

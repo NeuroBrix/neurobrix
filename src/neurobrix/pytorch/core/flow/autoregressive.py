@@ -1465,6 +1465,14 @@ class AutoregressiveHandler(FlowHandler):
         prompt = self.ctx.variable_resolver.get("global.prompt")
         if prompt is None:
             raise RuntimeError("ZERO FALLBACK: autoregressive_generation requires 'global.prompt' or 'global.input_token_ids'.")
+        _defs = self.ctx.pkg.defaults
+        if _defs.get("tts_prompt_template") or _defs.get("voices"):
+            from neurobrix.core.flow.audio_utils import apply_tts_template, _request_voice_from_resolved
+            prompt = apply_tts_template(
+                prompt, _defs.get("tts_prompt_template"),
+                voice=_request_voice_from_resolved(self.ctx.variable_resolver.resolved),
+                defaults=_defs,
+            )
 
         if "tokenizer" not in self.ctx.modules:
             raise RuntimeError("ZERO FALLBACK: autoregressive_generation requires 'tokenizer' module.")

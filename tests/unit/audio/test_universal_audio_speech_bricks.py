@@ -257,3 +257,14 @@ def test_whisper_forced_map_reads_wrapped_tokenizer_added_tokens():
     fm = whisper_forced_map(defaults, (50363, 50364), timestamps=False, language="fr", task="translate", tokenizer=_Wrapper())
     assert fm[1] == 50265
     assert fm[2] == 50358
+
+
+def test_pytekken_encode_initializes_cache_and_linalg_norm_alias():
+    from neurobrix.core.module.tokenizer.tekken_bpe import PyTekken
+    from neurobrix.core.aten_names import canonical_aten
+
+    ranks = {bytes([b]): b for b in range(256)}
+    tok = PyTekken(ranks, special_tokens=[(0, "<unk>"), (1, "<s>")], pat_str=r".", num_special_tokens=2, vocab_size=258)
+    ids = tok.encode("hi")
+    assert ids == [2 + ord("h"), 2 + ord("i")]
+    assert canonical_aten("linalg_norm") == "linalg_vector_norm"

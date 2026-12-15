@@ -309,6 +309,7 @@ class SpeechCFMLeg(FlowLeg):
         ref_slots = reference_audio_encoder_slots(comps, self.ctx.executors)
         pcm_np, pmel_np = extract_reference_mel_np(ref_path, voc)
         sp_enc = ref_slots["speaker_encoder"]
+        self.engine._ensure_weights_loaded(sp_enc)
         in_names = graph_input_names(self.ctx.executors.get(sp_enc))
         in_key = in_names[0] if in_names else "input"
         use_pcm = any(k in in_key.lower() for k in ("wav", "audio", "pcm"))
@@ -318,6 +319,7 @@ class SpeechCFMLeg(FlowLeg):
         xvec = (xv[0] if isinstance(xv, (tuple, list)) else xv).to(dtype)
         if "speech_tokenizer" in ref_slots:
             st_comp = ref_slots["speech_tokenizer"]
+            self.engine._ensure_weights_loaded(st_comp)
             st_names = graph_input_names(self.ctx.executors.get(st_comp))
             st_key = st_names[0] if st_names else "input"
             st_in = Tensor.from_numpy(np.ascontiguousarray(pcm_np[None]), device=self._dev).to(dtype)
