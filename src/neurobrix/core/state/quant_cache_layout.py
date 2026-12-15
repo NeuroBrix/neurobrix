@@ -392,6 +392,10 @@ def purge_quant_caches(nbx_path: str, *, dry_run: bool = False) -> Dict[str, Any
     matched: List[Tuple[Path, str]] = []
     for branch in QUANT_CACHE_BRANCHES:
         matched.extend(_iter_matching_cache_dirs(quant_cache_root(branch), "manifest.json", targets, model_prefix))
+    # the flat layout PyTorch quant wrote before the per-branch roots (`quant/<fp>/component_index.json`), still on
+    # disk on older installs: found here only so the purge removes it, nothing reads or loads it
+    matched.extend(_iter_matching_cache_dirs(quant_cache_root("pytorch").parent, "component_index.json", targets,
+                                             model_prefix))
     dirs = [d for d, _ in matched]
     bytes_freed, entries = _purge_under_component_locks(extracted_root, dirs, dry_run) if dirs else (0, [])
     return {

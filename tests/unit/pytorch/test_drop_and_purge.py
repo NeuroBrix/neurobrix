@@ -293,3 +293,25 @@ def test_a_drop_that_lands_between_the_check_and_the_locks_refuses_the_purge(tmp
                                            "were dropped for component\\(s\\) \\(model\\)"):
         layout.purge_quant_caches(str(m))
     assert q.is_dir()
+
+
+def test_the_purge_removes_the_models_caches_of_the_old_flat_pytorch_layout_and_keeps_another_models(tmp_path, monkeypatch):
+    """Installs that ran PyTorch quant before the per-branch roots hold `quant/<fp>/component_index.json`: the purge
+    finds the model's own, removes them under the component locks and counts them; another model's stays."""
+    from neurobrix.core.state.quant_cache_layout import purge_quant_caches, quant_cache_root
+
+    (tmp_path / "nbx_home").mkdir()
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    flat = quant_cache_root("pytorch").parent
+    dirs = {}
+    for name in ("m1", "m2"):
+        model = tmp_path / "cache" / name
+        (model / "components" / "model" / "weights").mkdir(parents=True)
+        d = dirs[name] = flat / f"{name}_model_fp"
+        d.mkdir(parents=True)
+        (d / "component_index.json").write_text(json.dumps({"version": 1, "component": "model", "mode": "int8",
+                                                            "nbx_path": str(model)}), encoding="utf-8")
+        (d / "w.nbxq1").write_bytes(b"Q" * 40)
+    res = purge_quant_caches(str(tmp_path / "cache" / "m1"))
+    assert res["removed_dirs"] == [str(dirs["m1"])] and res["bytes_freed"] > 40 and res["modes"] == ["int8"]
+    assert not dirs["m1"].exists() and dirs["m2"].is_dir()
