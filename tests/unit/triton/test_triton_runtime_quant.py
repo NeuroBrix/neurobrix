@@ -392,6 +392,7 @@ def test_each_quantized_weight_lands_where_the_plan_names_it_cold_and_warm(tmp_p
     (tmp_path / "m" / "components" / "model").mkdir(parents=True)
     monkeypatch.setattr(wp_mod, "read_weights_index", lambda _c, _d: index)
     monkeypatch.setattr(rq_mod, "gpu_backend", lambda: "cuda")
+    monkeypatch.setattr(rq_mod, "_quant_cache_root", lambda: tmp_path / "qcache")
     asked = {}
     real_load, real_quant = rq_mod.load_quantized_weight, rq_mod._quantize_entry_to_cache
     monkeypatch.setattr(rq_mod, "load_quantized_weight",
@@ -411,10 +412,12 @@ def test_each_quantized_weight_lands_where_the_plan_names_it_cold_and_warm(tmp_p
 
     for _pass in ("cold", "warm"):
         asked.clear()
+        roots = []
         _, n, _ = rq_mod.load_or_quantize_triton_linear_weights(
             str(tmp_path / "m"), "model", 0, DType.float16, set(keys), "int8", model_name="tiny",
-            cache_dir=tmp_path / "qcache", load_fn=_fake_load, shard_map=shard_map)
-        index_map = json.loads((tmp_path / "qcache" / "weights_index.json").read_text(encoding="utf-8"))
+            load_fn=_fake_load, shard_map=shard_map, resolved_root_out=roots)
+        assert len(roots) == 1 and roots[0].parent == tmp_path / "qcache", _pass
+        index_map = json.loads((roots[0] / "weights_index.json").read_text(encoding="utf-8"))
         assert n == 3, _pass
         assert {k: asked[index_map[k]] for k in keys} == {
             "layers.0.q.weight": "cuda:2", "layers.0.k.weight": "cuda:1", "layers.0.v.weight": "cuda:0"}, _pass
