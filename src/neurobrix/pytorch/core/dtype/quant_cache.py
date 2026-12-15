@@ -490,7 +490,7 @@ def _bind_fused_gemms(weights: Dict[str, Union[torch.Tensor, QuantizedWeight]], 
         weights[k] = bind_fused_gemm(w, choices[dev][0], dtype)
         tally[dev][0 if isinstance(weights[k], QuantizedWeight) else 1] += 1
     for dev, (spec, reason) in choices.items():
-        kernel = f"aten::{spec.kernel}" if spec is not None else f"dequantize+aten::mm ({reason})"
+        kernel = f"aten::{spec.kernel}" if spec is not None else f"dequantized row tiles+aten::mm ({reason})"
         _log.info(f"[RuntimeQuant] gemm: mode={mode} device={dev} dtype={str(dtype).split('.')[-1]} kernel={kernel} "
                   f"weights={tally[dev][0]} dense_untileable={tally[dev][1]}")
 

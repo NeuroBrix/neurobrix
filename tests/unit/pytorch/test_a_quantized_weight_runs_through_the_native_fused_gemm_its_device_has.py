@@ -3,7 +3,8 @@
 The rule (`fused_gemm_for`) reads the device type, its compute capability and the compute dtype, never a model or a card name:
 CPU runs `_weight_int8pack_mm` and `_weight_int4pack_mm_for_cpu` in f32/f16/bf16; CUDA runs `_weight_int8pack_mm` in fp32
 (a half activation widened to it, the product back in its dtype) and the int4 tinygemm `_weight_int4pack_mm` in bf16 from
-compute capability 8.0. Elsewhere an int8 weight keeps the dequantize then matmul path, logged with the reason, and an int4 mode is refused by name before any weight is read.
+compute capability 8.0. Elsewhere an int8 weight runs the dense GEMM of its dequantized row tiles, logged with the
+reason, and an int4 mode is refused by name before any weight is read.
 """
 from __future__ import annotations
 
@@ -228,8 +229,8 @@ def test_int8_on_a_build_with_no_kernel_keeps_the_dequantize_path_and_says_why(m
     with caplog.at_level("INFO"):
         qc._bind_fused_gemms(weights, "int8", F16)
     assert weights["w"] is qw
-    assert ("[RuntimeQuant] gemm: mode=int8 device=cpu dtype=float16 kernel=dequantize+aten::mm (this torch build "
-            "registers no CUDA kernel for aten::_weight_int8pack_mm) weights=1 dense_untileable=0") in caplog.text
+    assert ("[RuntimeQuant] gemm: mode=int8 device=cpu dtype=float16 kernel=dequantized row tiles+aten::mm (this torch "
+            "build registers no CUDA kernel for aten::_weight_int8pack_mm) weights=1 dense_untileable=0") in caplog.text
 
 
 def test_a_cpu_load_binds_every_quantized_weight_to_the_cpu_kernel(tmp_path, monkeypatch, caplog):

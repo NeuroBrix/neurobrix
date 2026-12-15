@@ -175,6 +175,37 @@ def test_a_tiled_product_gives_the_product_of_the_whole_dequantized_weight(op, b
     assert len(tiles_seen[-1]) == expected
 
 
+@pytest.mark.parametrize("dtype", [F32, F16, BF16])
+@pytest.mark.parametrize("op", ["linear", "mm_wt", "addmm_wt", "matmul_wt", "mm_w", "addmm_w", "matmul_w"])
+def test_a_weight_that_does_not_fit_is_never_dequantized_whole(op, dtype, monkeypatch):
+    """The claim itself: past the budget, every dequantization a GEMM makes is a row tile within it, none is the whole
+    weight (the per-GEMM whole-weight copy that made a 16 GB card refuse a placed model). A product that rebuilt the
+    whole weight gives the same values, so the values cannot show it: the dequantizations are counted."""
+    torch.manual_seed(0)
+    n, k, m = 24, 40, 3
+    qw = quantize_tensor(torch.randn(n, k).to(dtype), "int8")
+    out_cols = op == "linear" or op.endswith("_wt")
+    rows_m = 2 * m if op.startswith("matmul") else m
+    item = torch.finfo(dtype).bits // 8
+    acc = max(4, item)
+    out_bytes = rows_m * n * item if out_cols else rows_m * k * (acc + item)
+    per_row = k * (4 + 4 + item) + rows_m * 4
+    _budget(monkeypatch, out_bytes + 5 * per_row)                           # five stored rows per tile
+    calls = []
+    real = rq.dequantize_tensor
+    monkeypatch.setattr(rq, "dequantize_tensor", lambda w, **kw: calls.append(kw.get("rows")) or real(w, **kw))
+    qt = qw.with_pretransposed()
+    x2 = torch.randn(m, k if out_cols else n).to(dtype)
+    x3 = torch.randn(2, m, k if out_cols else n).to(dtype)
+    {"linear": lambda: quantized_linear(x2, qw, torch.randn(n).to(dtype)), "mm_wt": lambda: quantized_mm(x2, qt),
+     "addmm_wt": lambda: quantized_addmm(torch.randn(n).to(dtype), x2, qt), "matmul_wt": lambda: quantized_matmul(x3, qt),
+     "mm_w": lambda: quantized_mm(x2, qw), "addmm_w": lambda: quantized_addmm(torch.randn(k).to(dtype), x2, qw),
+     "matmul_w": lambda: quantized_matmul(x3, qw)}[op]()
+    assert len(calls) == 5 and None not in calls                             # 24 rows in tiles of 5: 5 tiles
+    assert all(isinstance(r, slice) and r.stop - r.start <= 5 for r in calls)
+    assert [r.start for r in calls] == [0, 5, 10, 15, 20] and calls[-1].stop == n
+
+
 def test_addmm_at_beta_zero_reads_no_bias_in_tiles(monkeypatch):
     qw = quantize_tensor(torch.randn(24, 40), "int8")
     _budget(monkeypatch, 3 * 40 * (4 + 4) + 2 * (40 * 12 + 3 * 4))
