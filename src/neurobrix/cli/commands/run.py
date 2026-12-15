@@ -619,6 +619,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # The request's output mode, resolved as `cmd_run` resolves it for the flow (`global.mode`): it
     # decides the legs the flow runs, so the components Prism prices.
     from neurobrix.core.runtime.output_dispatch import resolve_mode
+    from neurobrix.core.state.price import requested_weight_quant
     input_config = InputConfig(
         batch_size=batch_size,
         height=height,
@@ -626,6 +627,8 @@ def request_input_config(args, manifest: dict, family, cache_path):
         seq_len=seq_len,
         max_tokens=request_decode_bound(args, cached_defaults, _flow),
         max_context=getattr(args, "max_context", None),
+        # the weights `--quantize-weights` casts are priced at the width the run holds them in
+        quantize_weights=requested_weight_quant(getattr(args, "quantize_weights", None)),
         decode_tokens=None if (cached_defaults or {}).get("type") == "autoregressive_image" else getattr(args, "max_tokens", None),
         steps=(getattr(args, "steps", None) or cached_defaults.get("num_inference_steps")),
         flow=_flow,

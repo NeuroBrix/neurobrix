@@ -310,6 +310,7 @@ class InferenceEngine:
         # the batch (one item a request; doubled where the container's guidance is in force) and the dtype, by the
         # rule a run plans with - `batch_size=2` and "float16" stood here for every served family
         served_plan_fields = _branch_door.names("prism", "request_config", "served_plan_fields")[0]
+        from neurobrix.core.state.price import requested_weight_quant as _requested_weight_quant
         input_config = self._input_config = InputConfig(
             **served_plan_fields(self._family, cached_defaults, manifest),
             height=height,
@@ -320,6 +321,8 @@ class InferenceEngine:
             flow=(FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"))
                   if _topo_path.exists() else None),
             max_context=self.max_context,
+            # the weights `--quantize-weights` casts, priced at the width the served model holds them in
+            quantize_weights=_requested_weight_quant(self._quantize_weights),
         )
 
         # the session's plan, its prefill chunk raised while the plan holds (pytorch/prism/served_prefill.py)

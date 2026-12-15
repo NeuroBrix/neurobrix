@@ -159,13 +159,65 @@ def _consumed_weights(comp):
     return entries
 
 
-def _consumed_weight_bytes(comp, dtype_mult: float):
+def _consumed_weight_bytes(comp, dtype_mult: float, quant=None):
     """Bytes of the weights this component's graph actually reads (`_consumed_weights`) at `dtype_mult` of their
-    stored bytes, or None."""
+    stored bytes, or None. `quant` (`_weight_quant`): a request that quantizes its weights; each weight the cast takes
+    is priced at the bytes the run holds it in (`core.state.price.quantized_weight_bytes`), never at its stored width
+    (a 7B int8 priced at its fp16 14 974 MB was planned zero3 on a 16 GB card its 7 788 MB fit whole)."""
     entries = _consumed_weights(comp)
     if entries is None:
         return None
-    return int(sum(e[1] for e in entries) * dtype_mult)
+    if quant is None:
+        return int(sum(e[1] for e in entries) * dtype_mult)
+    held = _quantized_held_bytes(entries, quant)
+    return int(sum(e[1] for e in entries if e[0] not in held) * dtype_mult) + sum(held.values())
+
+
+def _weight_quant(comp, mode: Optional[str]):
+    """(mode, group size, the names of the weights the cast takes) of a request that quantizes its weights
+    (`InputConfig.quantize_weights`), or None when it quantizes none. The names are the Triton loader's rule:
+    `runtime_quant.collect_linear_weight_ids` on the component's graph (the weights only GEMMs read)."""
+    if not mode:
+        return None
+    graph = getattr(comp, "graph", None)
+    from neurobrix.triton.core.runtime.runtime_quant import collect_linear_weight_ids
+    names = frozenset(collect_linear_weight_ids(graph))
+    return mode, _int4_group_size(), names
+
+
+def _quantized_names(comp, quant) -> frozenset:
+    """The consumed weights `quant`'s cast takes (`_quantized_held_bytes`), none without a quantized request."""
+    if quant is None:
+        return frozenset()
+    entries = _consumed_weights(comp)
+    return frozenset(_quantized_held_bytes(entries, quant)) if entries is not None else frozenset()
+
+
+def _int4_group_size() -> int:
+    """The input columns one int4 scale covers on this branch: the library's `quantize_weight_2d` default, the one
+    the Triton loader casts with (`runtime_quant._default_group_size`)."""
+    from neurobrix.triton.core.runtime.runtime_quant import _default_group_size
+    return int(_default_group_size())
+
+
+def _quantized_held_bytes(entries, quant) -> Dict[str, int]:
+    """{name: bytes held} of the consumed weights `quant`'s cast takes: a 2D floating weight it names, at the width
+    `core.state.price.quantized_weight_bytes` gives (a weight it cannot take keeps its own width)."""
+    from neurobrix.core.state.price import quantized_weight_bytes
+    mode, group, names = quant
+    held = {}
+    for name, _stored, shape, dtype in entries:
+        if name not in names or not _is_floating_weight(dtype):
+            continue
+        nbytes = quantized_weight_bytes(shape, mode, group)
+        if nbytes is not None:
+            held[name] = nbytes
+    return held
+
+
+def _is_floating_weight(dtype) -> bool:
+    """A stored weight dtype the cast takes (a floating one; an integer or boolean table is never quantized)."""
+    return isinstance(dtype, str) and dtype.replace("torch.", "") in ("float16", "bfloat16", "float32", "float64")
 
 
 def _held_weight_sizes(comp, compute_dtype, exclude=frozenset()) -> Optional[List[int]]:
@@ -4332,7 +4384,9 @@ class PrismSolver:
             # which over-estimates rather than under-estimates: the safe
             # direction, and it is the previous behaviour exactly.
             _executed = self._graph_as_executed(comp, container)
-            weight_bytes = _consumed_weight_bytes(_executed, dtype_mult)
+            # a request that quantizes its weights: those the cast takes priced at the width the run holds them in
+            _quant = _weight_quant(_executed, getattr(input_config, "quantize_weights", None))
+            weight_bytes = _consumed_weight_bytes(_executed, dtype_mult, _quant)
             # The routed experts inside those bytes (expert_topology.py): read from the same graph as
             # executed, in the same units, stated by the plan - never read to place.
             if isinstance(getattr(_executed, "graph", None), dict):
@@ -4356,7 +4410,8 @@ class PrismSolver:
             from neurobrix.triton.prism.host_footprint import engine_of as _engine_of
             if _engine_of(getattr(self, "_mode", "compiled")) == "triton":
                 from nbxtensor.memory import arena_layout
-                _held = _held_weight_sizes(_executed, comp_dtype_str)
+                # a quantized weight is held apart from the arena (its own NBXQ1 buffers), so the arena lays out the rest
+                _held = _held_weight_sizes(_executed, comp_dtype_str, exclude=_quantized_names(_executed, _quant))
                 arena_bytes = None if _held is None else arena_layout(_held).total_bytes
                 _topo = self._expert_topology.get(comp.name)
                 if _topo is not None:

@@ -328,3 +328,36 @@ def validate_weight_quant_option(mode: Optional[str]) -> str:
             f"expected one of {ALLOWED_WEIGHT_QUANT_MODES}"
         )
     return norm
+
+
+def requested_weight_quant(mode: Optional[str]) -> Optional[str]:
+    """The weight quantization a request asks the planner to price (`InputConfig.quantize_weights`): the validated mode,
+    or None where it asks for none."""
+    norm = validate_weight_quant_option(mode)
+    return None if norm == "none" else norm
+
+
+#: The bytes of one quantization scale: both branches keep their scales in float32 (the PyTorch twin's
+#: `runtime_quant.quantize_tensor`, the library's `quantize_weight_2d`).
+QUANT_SCALE_BYTES = 4
+
+
+def quantized_weight_bytes(shape, mode: str, group_size: int) -> Optional[int]:
+    """The bytes a 2D weight `[N, K]` is held in once `--quantize-weights` casts it: `int8` one byte per element and one
+    scale per row; `int4` / `int4_hadamard` half a byte per element and one scale per row and group of `group_size`
+    input columns. None where the cast does not take the weight (not 2D, a symbolic dimension, or an int4 mode whose
+    input columns do not divide by the group): it is then held at its own width. The one arithmetic both branches'
+    planners price a quantized request by, so the plan sizes what the run holds (a 7B int8 priced at its fp16 bytes
+    was planned zero3 on a 16 GB card it fits whole)."""
+    norm = validate_weight_quant_option(mode)
+    if norm == "none":
+        raise ValueError("ZERO FALLBACK: quantized_weight_bytes asks for a quantized mode, got 'none'")
+    if shape is None or len(shape) != 2 or not all(isinstance(d, int) and d > 0 for d in shape):
+        return None
+    n, k = int(shape[0]), int(shape[1])
+    if norm == "int8":
+        return n * k + n * QUANT_SCALE_BYTES
+    g = int(group_size)
+    if g <= 0 or k % g or k % 2:
+        return None
+    return n * k // 2 + n * (k // g) * QUANT_SCALE_BYTES
