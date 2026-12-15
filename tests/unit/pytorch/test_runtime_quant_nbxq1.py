@@ -530,6 +530,9 @@ def test_serve_reuse_uses_real_get_status_output(monkeypatch):
     eng._drop_original_weights = False
     eng._plan = None
     eng._session = None
+    # __init__ always sets _executor (None until a model loads); get_status() reads its host tier since 626ed9aa9, so the
+    # hand-built engine carries it too.
+    eng._executor = None
     eng.one_name = lambda: eng.model_name
     eng.get_loaded_components = lambda: {}
 

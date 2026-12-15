@@ -39,7 +39,7 @@ sys.path.insert(0, str(REPO / "tools"))
 from neurobrix.core.paths import cache_dir as _cache_dir  # noqa: E402
 from one_name import cli_name  # noqa: E402  (the one name a command line passes; tools/one_name.py)
 
-CACHE = _cache_dir()
+CACHE = _cache_dir(create=False)   # read, never created: a reader of the catalogue makes no directory
 MODE_FLAGS = {"triton": "--triton", "triton-sequential": "--triton-sequential"}
 
 
@@ -1898,9 +1898,8 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     # tts_llm (triton/flow/tts_llm.py): the speech LM on its KV cache - the prefill over the whole
     # context [cond, text, bos] (L0 = cond + text + 1: the conditioning encoder's output length, the
     # flow's own `tts_llm_text_ids`, the BOS speech token), then one position per speech token;
-    # CFG runs its uncond context as a second branch of the same cache, batch 1.
-    # Then the vocoder on the n surviving speech tokens, 1 .. max_tokens, its inputs from the
-    # flow's own `tts_llm_vocoder_inputs` over the embedded default-voice conditioning.
+    # CFG runs its uncond context as a second branch of the same cache, batch 1. Its audio is
+    # the speech leg's token2wav (topology.flow.speech), which no site here derives.
     if flow.get("type") == "tts_llm" and prompt:
         sites.extend(_tts_llm_sites(model, topo, defaults, plan, prompt, max_tokens_req))
     # vlm (triton/flow/vlm.py, the splice path): the image through the request's own preprocessing,
@@ -1939,17 +1938,14 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
 def _tts_llm_sites(model, topo, defaults, plan, prompt, max_tokens_req):
     from neurobrix.core.runtime.decode_bound import decode_bound
     from neurobrix.core.runtime_values import require_max_tokens
-    from neurobrix.triton.flow.tts_llm import (COND_ENCODER, tts_llm_stages, tts_llm_text_ids,
-                                               tts_llm_vocoder_inputs)
+    from neurobrix.triton.flow.tts_llm import COND_ENCODER, tts_llm_stages, tts_llm_text_ids
     flow = topo.get("flow") or {}
     stages = (flow.get("audio") or flow).get("stages") or []
-    _ve, lm_stage, voc_stage = tts_llm_stages(stages)
+    _ve, lm_stage = tts_llm_stages(stages)
     if lm_stage is None:
         raise SystemExit(f"{model}: tts_llm flow with no speech-LM stage")
-    comps = {c["name"] for c in plan["components"]}
     lm = lm_stage["component"]
     mt = int(decode_bound(max_tokens_req if max_tokens_req is not None else require_max_tokens(defaults)))
-    root = CACHE / model
     # the conditioning encoder's output length: its graph's output, which must not be symbolic
     gc = raw_graph(model, COND_ENCODER)
     out = gc["tensors"][gc["output_tensor_ids"][0]]
@@ -1966,23 +1962,8 @@ def _tts_llm_sites(model, topo, defaults, plan, prompt, max_tokens_req):
     # the speech LM on its KV cache (core/flow/decoder_cache): the prefill over [cond, text, bos],
     # then one position per speech token; the CFG uncond context is a second branch of the same
     # cache, the same lengths at batch 1 - the same keys
-    sites = _decoder_sites(model, lm, plan, L0, mt,
-                           lambda n, dim=dim: {"inputs_embeds": [1, n, dim], "position_ids": [1, n]})
-    if voc_stage is not None and voc_stage["component"] in comps:
-        voc = voc_stage["component"]
-        conds_p = root / "runtime" / "default_conditioning.safetensors"
-        conds = None
-        if conds_p.exists():
-            from safetensors.numpy import load_file
-            conds = load_file(str(conds_p))
-        tensors = raw_graph(model, voc).get("tensors") or {}
-
-        def vocode(n, voc=voc, tensors=tensors, conds=conds):
-            return [(voc, {k: list(v.shape) for k, v in
-                           tts_llm_vocoder_inputs(tensors, [0] * n, conds).items()})]
-        start = first_full_binding(model, voc, 1, mt, lambda n: vocode(n)[0][1])
-        sites.append((f"{voc} speech tokens", start, mt, vocode))
-    return sites
+    return _decoder_sites(model, lm, plan, L0, mt,
+                          lambda n, dim=dim: {"inputs_embeds": [1, n, dim], "position_ids": [1, n]})
 
 
 class _Stub:

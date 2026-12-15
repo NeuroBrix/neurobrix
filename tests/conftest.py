@@ -17,6 +17,186 @@ from pathlib import Path
 
 import pytest
 
+# ---------------------------------------------------------------------------------------------------------------------
+# A card-less suite never writes the real home, whatever the caller sets.
+#
+# The engine keeps its per-user state under its home (`neurobrix.core.paths.engine_home()`: $NEUROBRIX_HOME, else
+# `~/.neurobrix/paths.json`'s `home`, else ~/.neurobrix): the replay cache (also read by the library through
+# $NEUROBRIX_REPLAY_CACHE), the setup probe cache, the daemon's directory and its request spool, the hardware profiles,
+# the calibration store, the render checkpoints, the license acceptances, the update check, the quantized weight cache;
+# the cache and the store follow the home unless $NEUROBRIX_CACHE / $NEUROBRIX_STORE name them; the machine's
+# configuration is `~/.neurobrix/paths.json` (`paths.CONFIG_FILE`). Before this block a unit run wrote several of
+# them into the real home (the probe cache and the spool of the account that ran it).
+#
+# So, before the engine is imported, the process's home is a session directory of its own, and each test runs in a
+# home of its own (`_isolated_home`, autouse): the variables set, and every module constant computed from the real
+# home (a path under it, `DAEMON_DIR`, `GENERATED_DIR`, `CONFIG_FILE`, ...) re-pointed into the test's home. A test
+# that needs the real home asks for it by name: the `real_home` fixture. `installed_container` reads the real cache
+# (a model installed on this machine) and writes nothing.
+# ---------------------------------------------------------------------------------------------------------------------
+import contextlib as _contextlib
+import os as _os
+import shutil as _shutil
+import tempfile as _tempfile
+
+#: the variables that place the engine's per-user state, as the caller set them (None: unset)
+HOME_VARIABLES = ("NEUROBRIX_HOME", "NEUROBRIX_CACHE", "NEUROBRIX_STORE", "NEUROBRIX_REPLAY_CACHE")
+REAL_ENV = {k: _os.environ.get(k) for k in HOME_VARIABLES}
+from neurobrix.core import paths as _paths  # noqa: E402
+REAL_CONFIG_FILE = _paths.CONFIG_FILE
+#: every root the real per-user state can sit under: the default home, the configured one, the caller's variables
+REAL_ROOTS = tuple(dict.fromkeys(
+    [Path.home() / ".neurobrix", _paths.engine_home()]
+    + [Path(v).expanduser() for v in REAL_ENV.values() if v]))
+#: the real home, cache and store as the caller's environment resolves them (what `real_home` puts back)
+REAL_HOME = _paths.engine_home()
+try:
+    REAL_CACHE, REAL_STORE = (_paths.cache_dir(create=False), _paths.store_dir(create=False))
+except _paths.PathNotConfigured:                    # a configured location that is not there: named by the engine
+    REAL_CACHE, REAL_STORE = (REAL_HOME / "cache", REAL_HOME / "store")
+_REPO = Path(__file__).resolve().parents[1]
+_SESSION_HOME = Path(_tempfile.mkdtemp(prefix="nbx-test-home-"))
+#: the prefix of every home this suite makes; a constant computed under one is re-pointed too
+_HOME_PREFIX = "nbx-test-home-"
+
+
+def _point_home_at(home: Path, setenv, delenv) -> None:
+    home.mkdir(parents=True, exist_ok=True)
+    setenv("NEUROBRIX_HOME", str(home))
+    setenv("NEUROBRIX_REPLAY_CACHE", str(home / "replay_cache"))
+    delenv("NEUROBRIX_CACHE")
+    delenv("NEUROBRIX_STORE")
+
+
+_point_home_at(_SESSION_HOME, _os.environ.__setitem__, lambda k: _os.environ.pop(k, None))
+
+
+def _under(value, roots):
+    """(root, relative part) when `value` is a path under one of `roots`, else None."""
+    if not isinstance(value, (str, Path)) or (isinstance(value, str) and not _os.path.isabs(value)):
+        return None
+    p = Path(value)
+    for root in roots:
+        try:
+            return root, p.relative_to(root)
+        except ValueError:
+            continue
+    return None
+
+
+def _made_home(value):
+    """The relative part of a path under a home this suite made (a constant computed while one was in force)."""
+    if not isinstance(value, (str, Path)) or (isinstance(value, str) and not _os.path.isabs(value)):
+        return None
+    parts = Path(value).parts
+    for i, part in enumerate(parts):
+        if part.startswith((_HOME_PREFIX, "nbx_test_home")):
+            return Path(*parts[i + 1:]) if i + 1 < len(parts) else Path()
+    return None
+
+
+#: module name -> the names of its upper-case constants, read once per module (a constant's name does not change)
+_CONSTANT_NAMES = {}
+
+
+def _constant_names(name, module):
+    names = _CONSTANT_NAMES.get(name)
+    if names is None:
+        names = _CONSTANT_NAMES[name] = tuple(
+            a for a in list(vars(module)) if a.lstrip("_")[:1].isupper() and a.lstrip("_").replace("_", "").isupper())
+    return names
+
+
+def _ours(name, module) -> bool:
+    """The engine, its library, and every module of this repository (its tools and benchmarks compute `CACHE` and
+    the like at their import)."""
+    if name.startswith(("neurobrix", "nbxtensor")):
+        return True
+    f = getattr(module, "__file__", None)
+    return bool(f) and str(f).startswith(str(_REPO) + _os.sep)
+
+
+def _home_constants(real: bool = True, made: bool = True):
+    """(module, name, relative part, type) of every upper-case module constant of the engine, its library or this
+    repository that is a path under a real root (`real`) or under a home this suite made (`made`)."""
+    found = []
+    for name, module in list(sys.modules.items()):
+        if module is None or module is sys.modules.get(__name__) or not _ours(name, module):
+            continue                    # this module's REAL_* constants keep the real paths real_home restores
+        for attr in _constant_names(name, module):
+            value = getattr(module, attr, None)
+            hit = _under(value, REAL_ROOTS) if real else None
+            rel = hit[1] if hit else (_made_home(value) if made else None)
+            if rel is not None:
+                found.append((module, attr, rel, type(value)))
+    return found
+
+
+@_contextlib.contextmanager
+def real_home_environment():
+    """The caller's own home for the duration: its variables, and `paths.CONFIG_FILE` as the engine computed it."""
+    saved = {k: _os.environ.get(k) for k in HOME_VARIABLES}
+    config_file = _paths.CONFIG_FILE
+    try:
+        for k, v in REAL_ENV.items():
+            if v is None:
+                _os.environ.pop(k, None)
+            else:
+                _os.environ[k] = v
+        _paths.CONFIG_FILE = REAL_CONFIG_FILE
+        yield
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                _os.environ.pop(k, None)
+            else:
+                _os.environ[k] = v
+        _paths.CONFIG_FILE = config_file
+
+
+def _real_of(rel: Path) -> Path:
+    """Where a path relative to a made home sits in the real one: the cache and the store where the caller keeps them."""
+    head = rel.parts[:1]
+    if head == ("cache",):
+        return REAL_CACHE.joinpath(*rel.parts[1:])
+    if head == ("store",):
+        return REAL_STORE.joinpath(*rel.parts[1:])
+    return REAL_HOME / rel
+
+
+@pytest.fixture
+def real_home(monkeypatch):
+    """The real home, asked for by name: the test runs with the caller's variables, and every constant a module
+    computed under a home this suite made points back at the real one; the test may write there. Only the tests that
+    read this machine's installed models or its generated hardware profile ask for it."""
+    for module, attr, rel, kind in _home_constants(real=False):
+        monkeypatch.setattr(module, attr, kind(_real_of(rel)) if kind is not str else str(_real_of(rel)))
+    with real_home_environment():
+        yield Path(_paths.engine_home())
+
+
+@pytest.fixture
+def real_home_roots():
+    """Every root the real per-user state can sit under (`REAL_ROOTS`), for the cell that proves it untouched."""
+    return REAL_ROOTS
+
+
+@pytest.fixture(autouse=True)
+def _isolated_home(request, monkeypatch, tmp_path_factory):
+    """Each test in a home of its own (see the block above); `real_home` opts out."""
+    if "real_home" in request.fixturenames:
+        yield None
+        return
+    home = tmp_path_factory.mktemp("nbx_test_home", numbered=True)
+    _point_home_at(home, monkeypatch.setenv, lambda k: monkeypatch.delenv(k, raising=False))
+    for module, attr, rel, kind in _home_constants():
+        monkeypatch.setattr(module, attr, kind(home / rel) if kind is not str else str(home / rel))
+    yield home
+
+
+def pytest_unconfigure(config):
+    _shutil.rmtree(_SESSION_HOME, ignore_errors=True)
+
 
 def _no_device_module():
     name = "_no_device"
@@ -66,7 +246,8 @@ def installed_container(name: str) -> Path:
     graph that will not load - is the container's defect and fails, so this helper is called first
     and never wrapped in a try."""
     from neurobrix.core import paths
-    root = paths.cache_dir() / name
+    with real_home_environment():                 # the machine's installed models: read, never written
+        root = paths.cache_dir(create=False) / name
     if not (root / "manifest.json").is_file():
         pytest.skip(f"container {name} not installed at {root}")
     return root
@@ -75,11 +256,11 @@ def installed_container(name: str) -> Path:
 # that imports nbxtensor alone runs under the engine all the same, whatever test ran before it.
 import neurobrix  # noqa: E402,F401
 try:
-    import nbxtensor as _nbxtensor  # noqa: E402,F401
+    import nbxtensor as _nbxtensor  # noqa: F401
 except ImportError:
     pass
 else:
-    import neurobrix.triton._nbxtensor_host as _nbxtensor_host  # noqa: E402
+    import neurobrix.triton._nbxtensor_host as _nbxtensor_host
     _nbxtensor_host.install()
 
 # No test asks the real package index: every `neurobrix` the suite starts (in process or as a child) runs with the
@@ -103,6 +284,36 @@ def engine_log(caplog):
         caplog.clear()
         return out
     return text
+
+
+@pytest.fixture(autouse=True)
+def _logging_restored():
+    """Each test leaves the logging as it found it. A command a test drives (`neurobrix.cli.main`, `plan`, `import`)
+    configures the terminal the way a process does once (`cli/terminal.configure`: the `neurobrix` and `nbxtensor`
+    levels, the root's level and its one stderr handler) and never undoes it; a later test that reads the engine's INFO
+    lines through `caplog` then read nothing (the Triton fusion store's and the chunked prefill's log cells, red in the
+    full run only)."""
+    import logging
+    named = ("neurobrix", "nbxtensor")
+    root = logging.getLogger()
+    saved = {n: (logging.getLogger(n).level, list(logging.getLogger(n).handlers), logging.getLogger(n).propagate,
+                 logging.getLogger(n).disabled) for n in named}
+    root_level, disable = root.level, logging.root.manager.disable
+    terminal = sys.modules.get("neurobrix.cli.terminal")
+    term = (terminal._HANDLER, list(terminal._TRACEBACKS)) if terminal is not None else (None, [False])
+    yield
+    for n, (level, handlers, propagate, disabled) in saved.items():
+        lg = logging.getLogger(n)
+        lg.setLevel(level)
+        lg.handlers[:] = handlers
+        lg.propagate, lg.disabled = propagate, disabled
+    root.setLevel(root_level)                 # the root's handlers are pytest's own capture: only the terminal's goes
+    logging.disable(disable)
+    terminal = sys.modules.get("neurobrix.cli.terminal")
+    if terminal is not None:
+        if terminal._HANDLER is not None and terminal._HANDLER is not term[0]:
+            root.removeHandler(terminal._HANDLER)
+        terminal._HANDLER, terminal._TRACEBACKS[:] = term[0], term[1]
 
 
 @pytest.fixture(autouse=True)

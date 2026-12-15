@@ -255,7 +255,7 @@ class _Cache:
 cache = _Cache()
 tier = KVTier(budget_mb=1, pinned=False, source="test", slice_positions=8, backend=pt_tier)
 assert tier.park(list(range(8)), cache) == 2
-sess = SimpleNamespace(token_ids=[])
+sess = SimpleNamespace(token_ids=[], match=lambda ids: 0)   # KVTier.prepare counts the session's match (9b692f725): none held
 assert tier.prepare(sess, cache, list(range(9))) == 8
 plan = SimpleNamespace(max_cache_len=8, num_layers=1, num_kv_heads=1, k_head_dim=2, v_head_dim=2)
 reach, _ = served_reach(plan, tier, 128)

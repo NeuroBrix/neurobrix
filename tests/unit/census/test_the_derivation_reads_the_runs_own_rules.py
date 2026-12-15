@@ -50,9 +50,14 @@ def test_the_text_axis_is_finalized_as_the_handler_finalizes_it():
         finalized_text_length({"zero_pad_embeddings": True}, 226)
 
 
+@pytest.mark.branch_side("pytorch")
 def test_the_handler_produces_the_length_the_rule_names():
     """`finalize_embeddings` refuses to hand on a length the rule does not name - the door
-    that keeps the census's binding and the run's tensor one number."""
+    that keeps the census's binding and the run's tensor one number.
+
+    The handler concatenates through the chosen branch's twin (eca6086cd: `_cat` reaches
+    `nbxtensor.cat` on the Triton side, `torch.cat` on the PyTorch side), so torch tensors are
+    handed to it on the PyTorch side; the file's default side is Triton."""
     torch = pytest.importorskip("torch")
     from neurobrix.core.components.handlers.text_encoder_handler import TextEncoderComponentHandler
     h = TextEncoderComponentHandler.__new__(TextEncoderComponentHandler)

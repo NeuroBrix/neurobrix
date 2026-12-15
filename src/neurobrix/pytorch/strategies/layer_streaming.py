@@ -931,14 +931,13 @@ class LayerStreamingStrategy(ExecutionStrategy):
                                 target_dtype=target_dtype, device=device)
 
     def run_disk_stream_linear(self, component_name: str, tensor_name: str, x, weight_source,
-                               bias_source=None, *, target_dtype=None):
+                               bias_source=None):
         plan = self.disk_stream_plan_for(component_name)
         chunk_bytes = plan.get(tensor_name)
         if not chunk_bytes:
             return None
         from neurobrix.pytorch.strategies.disk_tensor_stream import stream_linear
-        return stream_linear(x, weight_source, bias_source, chunk_bytes=chunk_bytes,
-                             target_dtype=target_dtype)
+        return stream_linear(x, weight_source, bias_source, chunk_bytes=chunk_bytes)
 
     def _load_piece(self, component_name: str, index: int, seg_exec, nbx_path: str) -> None:
         """Piece `index`'s weights loaded for its run: a piece Prism holds in host RAM (`_host_tier`) from its host copy,

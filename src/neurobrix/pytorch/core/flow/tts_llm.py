@@ -31,11 +31,12 @@ from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 from neurobrix.pytorch.core.flow.table_gather import gather_rows
 from neurobrix.core.runtime_values import max_tokens_of
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
-from neurobrix.core.flow.tts_llm import TTS_LLM_SEED, log  # this file's pure names: one object, shared state
+from neurobrix.core.flow.tts_llm import log  # this file's pure names: one object, shared state
+from neurobrix.core.flow.speech_cfm import graph_input_names, speech_codes, speech_contract
 
 
-# The vocoder's token table, found by its canonical token (the neurotaxe's rule 8): the vendors spell it
-# `input_embedding`, `embed_tokens`, `wte`, `shared` ...; the parser names every one `token_embed`.
+# The speech leg's token table (its flow_encoder's), found by its canonical token (the neurotaxe's rule 8): the vendors
+# spell it `input_embedding`, `embed_tokens`, `wte`, `shared` ...; the parser names every one `token_embed`.
 # It was `"embedding" in weight_name`, which the complete vocabulary (`input_embedding` -> `token_embed`) misses.
 _TOKEN_EMBED = SynonymRegistry.resolve("embed_tokens")
 
@@ -63,7 +64,7 @@ def _dump_t3_logits(path: str, step: int, cond, uncond, comb) -> None:
 @register_flow("tts_llm")
 class TTSLLMEngine(ComponentFlowHandler):
     """
-    TTS Speech LM: conditioning + text/speech embeddings → backbone → speech tokens → vocoder.
+    TTS Speech LM: conditioning + text/speech embeddings → backbone → speech tokens → the speech leg's token2wav.
 
     topology.flow:
         type: tts_llm
@@ -76,26 +77,23 @@ class TTSLLMEngine(ComponentFlowHandler):
             execution: autoregressive
             role: speech_lm
             auxiliary_weights: {text_emb, speech_emb, speech_head, ...}
-          - component: s3gen
-            execution: forward
-            role: vocoder
+        speech: {components: {flow_encoder, flow_decoder, vocoder}, speaker_constants, default_speaker, vocoder: {...}}
     """
 
     @staticmethod
     def _resolve_tts_stages(stages: List[Dict[str, Any]]):
-        """Separate tts_llm stages into `(ve_stage, lm_stage, vocoder_stage)`."""
-        ve_stage, lm_stage, vocoder_stage = None, None, None
+        """Separate tts_llm stages into `(ve_stage, lm_stage)`: the speaker embedding (its role, else the first forward
+        stage before the speech LM) and the speech LM. The audio is the speech leg's (topology.flow.speech), no stage."""
+        ve_stage, lm_stage = None, None
         for s in stages:
             role = s.get("role", s.get("execution", ""))
-            if role == "speaker_embedding" or (s.get("execution") == "forward" and ve_stage is None and role != "vocoder" and vocoder_stage is None):
+            if role == "speaker_embedding" or (s.get("execution") == "forward" and ve_stage is None and lm_stage is None):
                 ve_stage = s
             if s.get("execution") == "autoregressive" or role == "speech_lm":
                 lm_stage = s
-            if role == "vocoder" or (s.get("execution") == "forward" and lm_stage is not None):
-                vocoder_stage = s
         if lm_stage is None:
             raise RuntimeError("ZERO FALLBACK: tts_llm flow requires a stage with execution=autoregressive.")
-        return ve_stage, lm_stage, vocoder_stage
+        return ve_stage, lm_stage
 
     def _tokenize_tts_prompt(self, defaults: Dict[str, Any], device) -> torch.Tensor:
         """Tokenize `global.prompt` using sot/eot wrapping when declared, else standard encode."""
@@ -221,33 +219,27 @@ class TTSLLMEngine(ComponentFlowHandler):
         last = out[:, -1:, :]
         return torch.matmul(last, speech_head_w_typed.T.to(last.dtype))  # [1,1,vocab]
 
-    def _filter_vocoder_tokens(self, lm_name: str, generated_ids: List[int], defaults: Dict[str, Any], vocoder_stage, device):
-        """Strip special tokens >= `vocoder_vocab_size`, optionally dump, and bind resolved outputs."""
+    def _speak(self, generated_ids: List[int], text_ids: List[int], seed: int, device, dtype) -> None:
+        """The speech LM's ids the speech leg's encoder embeds (its start/stop ids dropped), bound as
+        `global.generated_token_ids`, spoken by the leg's token2wav section (topology.flow.speech) under the request's
+        `seed`, which binds `global.output_audio` for the output dispatch."""
         import os as _os_fsi
-        # Store generated speech tokens, filtering out special tokens (>= vocoder vocab_size)
-        # T3 generates tokens in [0, speech_vocab) + special tokens (start/stop speech).
-        # The vocoder embedding only covers [0, vocab_size), so strip special tokens.
-        voc_vocab = defaults.get("vocoder_vocab_size")
-        if voc_vocab is None and vocoder_stage is not None:
-            # Detect from vocoder graph's embedding weight shape
-            voc_dag = getattr(self.ctx.executors.get(vocoder_stage["component"]), "_dag", None) or {}
-            for _tid, tspec in voc_dag.get("tensors", {}).items():
-                if _TOKEN_EMBED in tspec.get("weight_name", "").split(".") and tspec.get("shape"):
-                    voc_vocab = tspec["shape"][0]
-                    break
-        speech_ids = [t for t in generated_ids if voc_vocab is None or t < voc_vocab]
+        from neurobrix.pytorch.core.flow.speech_cfm import SpeechCFMLeg
+        resolved, defaults = self.ctx.variable_resolver.resolved, self.ctx.pkg.defaults
+        speech_ids = speech_codes(generated_ids, defaults, self.ctx, _TOKEN_EMBED)
         if len(speech_ids) < len(generated_ids):
-            log.debug(f"   [{lm_name}] Filtered {len(generated_ids) - len(speech_ids)} special tokens (vocab_size={voc_vocab})")
+            log.debug(f"   [tts_llm] Filtered {len(generated_ids) - len(speech_ids)} special tokens")
         if _os_fsi.environ.get("NBX_DUMP_SPEECH_IDS"):
             import json as _jd_si
             with open(_os_fsi.environ["NBX_DUMP_SPEECH_IDS"], "w", encoding="utf-8") as f_si:
                 _jd_si.dump([int(t) for t in speech_ids], f_si)
-            log.debug(f"   [{lm_name}] Dumped {len(speech_ids)} speech ids -> {_os_fsi.environ['NBX_DUMP_SPEECH_IDS']}")
-        self.ctx.variable_resolver.resolved["global.generated_token_ids"] = speech_ids
-        speech_tokens = torch.tensor([speech_ids], dtype=torch.long, device=device)
-        self.ctx.variable_resolver.resolved["global.speech_tokens"] = speech_tokens
-        self.ctx.variable_resolver.resolved["speech_tokens"] = speech_tokens
-        return speech_ids, speech_tokens
+            log.debug(f"   [tts_llm] Dumped {len(speech_ids)} speech ids -> {_os_fsi.environ['NBX_DUMP_SPEECH_IDS']}")
+        resolved["global.generated_token_ids"] = speech_ids
+        SpeechCFMLeg(self).token2wav(speech_ids, seed, device, dtype, text_ids)
+        if not self.ctx.persistent_mode:
+            for comp in speech_contract(self.ctx)["components"].values():
+                self._unload_component_weights(comp)
+            release_flow_memory(self.ctx.primary_device)
 
     def _resolve_t3_sampling_and_cfg(self, lm_name: str, defaults: Dict[str, Any]):
         """Validate T3 sampling parameters, bounds, and CFGEngine settings."""
@@ -293,8 +285,9 @@ class TTSLLMEngine(ComponentFlowHandler):
             pass  # no guidance_scale in cascade -> disabled (cond-only)
         return max_tokens, temp, top_p, min_p, rep, eos_id, bos_id, do_cfg, g_scale, CFGEngine
 
-    def _run_t3_decode_loop(self, lm_name: str, lm_stage: Dict[str, Any], defaults: Dict[str, Any], speaker_emb, input_ids: torch.Tensor, vocoder_stage, device, dtype):
-        """Configure CFG, load T3 weights, and run the autoregressive speech token loop."""
+    def _run_t3_decode_loop(self, lm_name: str, lm_stage: Dict[str, Any], defaults: Dict[str, Any], speaker_emb, input_ids: torch.Tensor, seed: int, device, dtype) -> List[int]:
+        """Configure CFG, load T3 weights, and run the autoregressive speech token loop under the request's `seed`: the
+        ids it drew."""
         import os as _os_fsi
         from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
         from neurobrix.pytorch.core.flow.decode_topk import log_topk
@@ -308,7 +301,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         log.debug(f"   [{lm_name}] Generating speech tokens (max={max_tokens})...")
         start = time.perf_counter()
         # Diagnostic component-isolation hook (gated, default-off): force a fixed
-        # speech-token sequence (skip decode) so the vocoder can be diffed across
+        # speech-token sequence (skip decode) so the token2wav leg can be diffed across
         # engines on IDENTICAL tokens. Same class as NBX_DUMP_TIDS.
         force_ids = _os_fsi.environ.get("NBX_FORCE_SPEECH_IDS")
         t3dump = _os_fsi.environ.get("NBX_DUMP_T3_LOGITS")  # teacher-forcing dump
@@ -327,12 +320,12 @@ class TTSLLMEngine(ComponentFlowHandler):
         # lm_facts.decode_sequences). NBX_KV_RECOMPUTE=1 keeps the whole-context oracle.
         kv = open_decoder_cache(self.ctx, lm_name, max_tokens)
         c_steps, u_steps = DecodeSteps(kv, kv.branch_state() if kv is not None else None), DecodeSteps(kv, kv.new_branch() if kv is not None else None)
-        # Deterministic sampler shared with the triton handler (same algorithm +
-        # seed) - gives PER-MODE reproducibility. NB: it does NOT make the four
-        # modes pick identical tokens (the per-engine logits differ at the fp16
-        # level, so `choice` flips boundary tokens and the paths diverge). Seed
-        # overridable for diagnostics (seed sweep). Same pattern as dual_ar.
-        rng = np.random.RandomState(int(_os_fsi.environ.get("NBX_TTS_LLM_SEED", TTS_LLM_SEED)))
+        # Deterministic sampler shared with the triton handler (same algorithm, the
+        # request's one seed, the leg's too) - gives PER-MODE reproducibility. NB: it
+        # does NOT make the four modes pick identical tokens (the per-engine logits
+        # differ at the fp16 level, so `choice` flips boundary tokens and the paths
+        # diverge). A seed sweep is a --seed sweep.
+        rng = np.random.RandomState(seed)
         nsteps = len(forced_seq) if teacher else (0 if force_ids else max_tokens)
         for step in range(nsteps):
             # Conditional (and, under CFG, unconditional) forward(s) → guided logits.
@@ -373,53 +366,10 @@ class TTSLLMEngine(ComponentFlowHandler):
             if do_cfg:
                 uctx_e = torch.cat([uctx_e, tok_e], dim=1)
         log.debug(f"   [{lm_name}] Generated {len(generated_ids)} speech tokens in {(time.perf_counter() - start) * 1000:.0f}ms")
-        speech_ids, speech_tokens = self._filter_vocoder_tokens(lm_name, generated_ids, defaults, vocoder_stage, device)
         if not self.ctx.persistent_mode:
             self._unload_component_weights(lm_name)
             release_flow_memory(self.ctx.primary_device)
-        return speech_ids, speech_tokens
-
-    def _run_tts_vocoder(self, vocoder_stage: Optional[Dict[str, Any]], speech_ids: List[int], speech_tokens: torch.Tensor, device) -> None:
-        """Run the vocoder stage on generated speech tokens and bind its audio as `global.output_audio` (the output dispatch writes it)."""
-        if vocoder_stage is None:
-            return
-        voc_name = vocoder_stage["component"]
-        if voc_name not in self.ctx.executors:
-            return
-        log.debug(f"   [{voc_name}] Running vocoder...")
-        start = time.perf_counter()
-        self._ensure_weights_loaded(voc_name)
-        speech_len = torch.tensor([len(speech_ids)], dtype=torch.long, device=device)
-        voc_executor = self.ctx.executors.get(voc_name)
-        conds = self._load_default_conditioning()
-        # Build comp_inputs directly from graph DAG - bypass input resolver
-        # because topology connections wrongly map t3_cfg output to ALL s3gen inputs.
-        comp_inputs: Dict[str, Any] = {}
-        voc_dag = getattr(voc_executor, "_dag", None) if voc_executor is not None else None
-        for _tid, tspec in (voc_dag or {}).get("tensors", {}).items():
-            iname = tspec.get("input_name")
-            if not iname:
-                continue
-            if iname == "speech_tokens":
-                comp_inputs[iname] = speech_tokens
-            elif iname == "speech_token_lens":
-                comp_inputs[iname] = speech_len
-            elif iname.startswith("ref_dict.") and conds is not None and f"gen.{iname[len('ref_dict.'):]}" in conds:
-                # Reference-voice ref-dict from the embedded conditioning
-                comp_inputs[iname] = conds[f"gen.{iname[len('ref_dict.'):]}"].to(device)
-            else:
-                # Dummy inputs for any unmapped fields
-                t_dtype = torch.int64 if "int" in tspec.get("dtype", "float32") else torch.float32
-                comp_inputs[iname] = torch.zeros(tspec.get("shape", [1]), dtype=t_dtype, device=device)
-        output = voc_executor.run(comp_inputs)
-        # Extract audio from output
-        audio_output = (next(iter(output.values())) if output else None) if isinstance(output, dict) else (output if isinstance(output, torch.Tensor) else None)
-        log.debug(f"   [{voc_name}] Done in {(time.perf_counter() - start) * 1000:.0f}ms")
-        if audio_output is not None:
-            self.ctx.variable_resolver.resolved["global.output_audio"] = audio_output
-        if not self.ctx.persistent_mode:
-            self._unload_component_weights(voc_name)
-            release_flow_memory(self.ctx.primary_device)
+        return generated_ids
 
     def execute(self) -> Dict[str, Any]:
         """Execute TTS-LLM pipeline."""
@@ -428,16 +378,24 @@ class TTSLLMEngine(ComponentFlowHandler):
         audio_config = flow.get("audio", {}) or flow
         stages = audio_config.get("stages", [])
         defaults, device, dtype = self.ctx.pkg.defaults, self.ctx.primary_device, self.ctx.compute_dtype()
+        speech_contract(self.ctx)   # the token2wav leg the speech LM's ids are spoken by, refused before any decode
+        # The request's one seed (its --seed, else the container's): the speech LM's sampler and the leg's noise.
+        from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
+        seed = RuntimeExecutor.run_seed(self.ctx.variable_resolver.resolved, defaults)
+        if seed is None:
+            raise RuntimeError("ZERO FALLBACK: no RNG seed - the build must emit generation.seed into defaults.json; "
+                               "re-import a current build or pass --seed.")
+        seed = int(seed)
         # Separate stages by role
-        ve_stage, lm_stage, vocoder_stage = self._resolve_tts_stages(stages)
+        ve_stage, lm_stage = self._resolve_tts_stages(stages)
         # ── Step 1: Tokenize text input ──
         input_ids = self._tokenize_tts_prompt(defaults, device)
         # ── Step 2: Voice encoder (speaker embedding) ──
         speaker_emb = self._run_voice_encoder(ve_stage)
         # ── Step 3: Autoregressive speech token generation ──
-        speech_ids, speech_tokens = self._run_t3_decode_loop(lm_stage["component"], lm_stage, defaults, speaker_emb, input_ids, vocoder_stage, device, dtype)
-        # ── Step 4: Vocoder (speech tokens → audio) ──
-        self._run_tts_vocoder(vocoder_stage, speech_ids, speech_tokens, device)
+        generated_ids = self._run_t3_decode_loop(lm_stage["component"], lm_stage, defaults, speaker_emb, input_ids, seed, device, dtype)
+        # ── Step 4: the speech leg's token2wav (speech tokens → audio) ──
+        self._speak(generated_ids, input_ids[0].tolist(), seed, device, dtype)
         return self.ctx.variable_resolver.resolve_all()
 
     # ─── Helpers ──────────────────────────────────────────────────────────────
@@ -489,10 +447,10 @@ class TTSLLMEngine(ComponentFlowHandler):
     def _load_default_conditioning(self) -> Optional[Dict[str, torch.Tensor]]:
         """Load the embedded default-voice conditioning (built by the build toolchain).
 
-        runtime/default_conditioning.safetensors holds the conds.pt inputs:
-        t3.{speaker_emb, cond_prompt_speech_tokens, emotion_adv} for cond_enc
-        and gen.{prompt_token, prompt_token_len, prompt_feat, embedding} for
-        the s3gen ref-dict. Returns None if the build has no default voice.
+        runtime/default_conditioning.safetensors holds the speech LM's
+        conditioning: t3.{speaker_emb, cond_prompt_speech_tokens, emotion_adv}
+        for cond_enc (the token2wav reference is the speech leg's speaker
+        constants). Returns None if the build has no default voice.
         """
         if hasattr(self, "_default_conditioning_cache"):
             return self._default_conditioning_cache
@@ -501,14 +459,6 @@ class TTSLLMEngine(ComponentFlowHandler):
         conds = read_safetensors(path) if path.exists() else None
         self._default_conditioning_cache = conds
         return conds
-
-    def _graph_input_names(self, executor) -> List[str]:
-        """Return the graph DAG input_name list for a component executor."""
-        dag = getattr(executor, "_dag", None)
-        if not dag:
-            return []
-        return [t["input_name"] for t in dag.get("tensors", {}).values()
-                if t.get("input_name")]
 
     def _build_conditioning(
         self,
@@ -569,7 +519,7 @@ class TTSLLMEngine(ComponentFlowHandler):
             "cond_prompt_speech_tokens": cond_tokens,
         }
         comp_inputs = {n: comp_input_values[n]
-                       for n in self._graph_input_names(cond_executor)
+                       for n in graph_input_names(cond_executor)
                        if n in comp_input_values}
 
         self._ensure_weights_loaded(cond_name)

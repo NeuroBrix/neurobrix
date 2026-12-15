@@ -16,6 +16,7 @@ from neurobrix.core.runtime.resolution.flux_video_spec import (
 from neurobrix.nbx.weight_presence import BLOCK_RE, is_block_key
 from neurobrix.triton.cfg.engine import guidance_embedding_component as triton_gec
 from neurobrix.triton.weight_loader import BLOCK_RE as triton_block_re, is_block_key as triton_is_block_key
+from tests.unit.child_env import child_env
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -126,5 +127,5 @@ for rel in (
     spec.loader.exec_module(mod)
 """
     r = subprocess.run([sys.executable, "-c", code], cwd=str(REPO),
-                       env={"PATH": "/usr/bin:/bin"}, capture_output=True, text=True, timeout=30)
+                       env=child_env({"PATH": "/usr/bin:/bin"}), capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr

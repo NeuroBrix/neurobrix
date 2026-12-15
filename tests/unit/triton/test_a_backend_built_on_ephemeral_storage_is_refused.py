@@ -42,9 +42,13 @@ def test_a_durable_path_is_not_refused(tmp_path, monkeypatch):
     assert ephemeral_reason(kept / "x") is None
 
 
-def test_a_name_that_merely_contains_tmp_is_not_ephemeral():
+def test_a_name_that_merely_contains_tmp_is_not_ephemeral(monkeypatch):
     # `/Users/x/tmpwork` is NOT under a temp root; matching on the substring
     # would refuse a durable directory and teach everyone to disable the guard.
+    # The home `~` expands to is pinned: a runner whose HOME sits under /tmp made
+    # this red for where the runner lives, not for the substring.
+    monkeypatch.setenv("HOME", "/Users/x")
+    monkeypatch.setenv("USERPROFILE", "/Users/x")
     assert ephemeral_reason("~/Workspace/tmpwork/pkg") is None
 
 

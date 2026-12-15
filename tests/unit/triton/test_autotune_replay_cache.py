@@ -39,6 +39,10 @@ def rig(monkeypatch, tmp_path):
     # unnamed generator has no artifact (91672434) - the rig would then test nothing but that refusal
     monkeypatch.setattr(atc, "_running_generator", lambda: "triton 3.8.0 cuda-70")
     monkeypatch.setattr(atc, "_DIR", str(tmp_path / "replay"))     # never the real machine cache
+    # the artifact path is read from the environment at each call (`autotune_cache._dir`), not from `_DIR`: without
+    # this the membership cell wrote its artifact into the home's replay cache (the real one before the suite's home
+    # isolation)
+    monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path / "replay"))
     atc._TIMINGS.clear()
     return tuner, tmp_path
 

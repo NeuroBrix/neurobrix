@@ -31,6 +31,28 @@ import os
 #: A child that inherits these can compile; one that does not, cannot.
 _MACHINE_PREREQUISITES = ("TOOLCHAINS", "NEUROBRIX_METAL_BACKEND")
 
+#: The engine home the suite isolates each test into (tests/conftest.py). A child given only HOME
+#: resolved the real ~/.neurobrix and wrote there (a Triton CLI child created its cache directory).
+_ISOLATED_HOME = ("NEUROBRIX_HOME", "NEUROBRIX_REPLAY_CACHE")
+
+
+def pythonpath(*first) -> str:
+    """`first`, then every entry of this process's own PYTHONPATH not already named.
+
+    A child told only the repository's `src` lost the library where this process found it: on a
+    host that reaches the pinned library through PYTHONPATH (not installed), the child imported
+    whatever release the environment had installed instead (qa, 2026-12-15: 365 cells, "No module
+    named nbxtensor.tuning" from a stale 0.1.17). The parent's entries follow the test's own, so
+    the tree under test still wins. A relative entry is resolved against this process's directory:
+    a child started elsewhere (a gate in a checkpointed repository) would read it from its own.
+    """
+    entries = [str(p) for p in first if p]
+    for p in (os.environ.get("PYTHONPATH") or "").split(os.pathsep):
+        p = os.path.abspath(p) if p else p
+        if p and p not in entries:
+            entries.append(p)
+    return os.pathsep.join(entries)
+
 
 def child_env(base: dict | None = None, **extra) -> dict:
     """`base` (default: a minimal env) plus this machine's compile prerequisites.
@@ -43,11 +65,13 @@ def child_env(base: dict | None = None, **extra) -> dict:
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": os.environ.get("HOME", ""),
     }
-    for name in _MACHINE_PREREQUISITES:
+    for name in _MACHINE_PREREQUISITES + _ISOLATED_HOME:
         value = os.environ.get(name)
         if value:
             env.setdefault(name, value)
     env.update(extra)
+    if "PYTHONPATH" in extra:
+        env["PYTHONPATH"] = pythonpath(*extra["PYTHONPATH"].split(os.pathsep))
     return env
 
 

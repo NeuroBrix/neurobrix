@@ -245,52 +245,6 @@ def _apply_repetition_penalty(
     rows.copy_(torch.where(seen, torch.where(rows > 0, rows / penalty, rows * penalty), rows))
 
 
-class RepetitionPenaltySampler(SamplerBase):
-    """
-    Repetition Penalty Sampler.
-
-    Penalizes tokens that have appeared in the context.
-    Reduces repetition in generated text.
-    """
-
-    def __init__(self, config: Dict[str, Any]):
-        """Initialize with repetition_penalty from config."""
-        validated = SamplerConfig.validate(config)
-        self.repetition_penalty = validated["repetition_penalty"]
-        self.temperature = validated["temperature"]
-
-    def process_logits(
-        self,
-        logits: torch.Tensor,
-        input_ids: Optional[torch.Tensor] = None,
-        **kwargs
-    ) -> torch.Tensor:
-        """Apply repetition penalty to logits."""
-        _apply_repetition_penalty(logits, input_ids, self.repetition_penalty)
-
-        # Temperature scaling
-        if self.temperature != 1.0 and self.temperature > 0:
-            logits = logits / self.temperature
-
-        return logits
-
-    def __call__(
-        self,
-        logits: torch.Tensor,
-        input_ids: Optional[torch.Tensor] = None,
-        **kwargs
-    ) -> torch.Tensor:
-        """Sample with repetition penalty applied."""
-        processed = self.process_logits(logits, input_ids=input_ids, **kwargs)
-        probs = torch.softmax(processed, dim=-1)
-        return device_multinomial(probs, num_samples=1)
-
-    @classmethod
-    def from_config(cls, config: Dict[str, Any]) -> "RepetitionPenaltySampler":
-        """Create sampler from config."""
-        return cls(config)
-
-
 class CombinedSampler(SamplerBase):
     """
     Combined Sampler with all filtering strategies.
@@ -361,15 +315,14 @@ class CombinedSampler(SamplerBase):
         **kwargs
     ) -> torch.Tensor:
         """Sample with all filters applied."""
+        # Greedy needs no candidate set and draws nothing: the repetition penalty, then the argmax of the
+        # logits (the Triton twin's greedy path). No top-k mask, no sort, no softmax over the vocabulary.
+        if self.temperature <= 0:
+            _apply_repetition_penalty(logits, input_ids, self.repetition_penalty)
+            return logits.argmax(dim=-1, keepdim=True)
         processed = self.process_logits(logits, input_ids=input_ids, **kwargs)
         probs = torch.softmax(processed, dim=-1)
-
-        # Greedy decoding when temperature <= 0
-        if self.temperature <= 0:
-            result = probs.argmax(dim=-1, keepdim=True)
-        else:
-            result = device_multinomial(probs, num_samples=1)
-        return result
+        return device_multinomial(probs, num_samples=1)
 
     @classmethod
     def from_config(cls, config: Dict[str, Any]) -> "CombinedSampler":
@@ -381,22 +334,14 @@ class CombinedSampler(SamplerBase):
 # Convenience functions
 # =============================================================================
 
-def sample_top_k(logits: torch.Tensor, k: int, temperature: float = 1.0) -> torch.Tensor:
-    """Quick top-k sampling function."""
-    sampler = TopKSampler({"top_k": k, "temperature": temperature})
-    return sampler(logits)
-
-
-def sample_top_p(logits: torch.Tensor, p: float, temperature: float = 1.0) -> torch.Tensor:
-    """Quick top-p (nucleus) sampling function."""
-    sampler = TopPSampler({"top_p": p, "temperature": temperature})
-    return sampler(logits)
-
 
 def sample_next_id(sampler: CombinedSampler, logits: torch.Tensor, context_ids) -> int:
     """One token id from a decode step's logits ([1, S, V] or [1, V]) through `sampler`; the repetition penalty reads
     `context_ids` (the ids the flow holds: generated ones for an embedding-fed decode). The row is copied first - the
-    penalty scales in place and the logits stay the model's."""
+    penalty scales in place and the logits stay the model's. The ids go to the device only when a penalty reads them,
+    once per distinct id (the penalty acts once per distinct id: the same logits, bit for bit), as the Triton twin
+    hands its host ids to one library call that skips a penalty of 1.0."""
     row = (logits[:, -1, :] if logits.dim() == 3 else logits).clone()
-    ids = torch.tensor([list(context_ids)], device=row.device) if context_ids else None
+    ids = (torch.tensor([sorted(set(context_ids))], device=row.device)
+           if context_ids and sampler.repetition_penalty != 1.0 else None)
     return int(sampler(row, input_ids=ids).reshape(-1)[0].item())

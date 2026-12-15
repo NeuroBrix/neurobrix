@@ -28,6 +28,11 @@ def clean_env(monkeypatch, tmp_path):
     for var in ("NEUROBRIX_HOME", "NEUROBRIX_CACHE", "NEUROBRIX_STORE"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(P, "CONFIG_FILE", tmp_path / "paths.json")
+    # With NEUROBRIX_HOME cleared, the door's default is <HOME>/.neurobrix and asking for the cache
+    # creates it: the user's home moves into the test's directory, or the real one got an empty
+    # ~/.neurobrix from every run of this file.
+    monkeypatch.setenv("HOME", str(tmp_path / "user"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "user"))
     return tmp_path
 
 

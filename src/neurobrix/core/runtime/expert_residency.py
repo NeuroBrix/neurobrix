@@ -35,6 +35,30 @@ from typing import Any, Dict, Hashable, Iterable, List, Mapping, Optional, Tuple
 FUSED_OP = "custom::moe_fused"
 
 
+def fused_op_transient_bytes(op: Dict[str, Any], shape_of, width: int, live_set) -> int:
+    """What a fused MoE op (`custom::moe_fused`) holds beside its inputs and output while it runs, at the request, on
+    the executor `live_set` describes: `live_set(tokens, top_k, experts, hidden, inter, width)` -> the bytes that
+    executor holds at its peak with its experts at `width` bytes per element (each branch's Prism states its own: the
+    PyTorch expert loop, the library's grouped passes). `shape_of(tid)`: a tensor's shape at the request. The tokens
+    are the hidden state's rows, the intermediate size the up projection's rows (nn.Linear layout [F, H],
+    `moe_fusion.expert_weight_lists`; a stacked layout's per-expert entries carry that shape too). A hidden state or
+    an expert tensor with no shape at the request is refused by name: the op is never priced from a guess."""
+    attrs = op.get("attributes") or {}
+    shapes = []
+    for role, tid in (("hidden state", attrs["hidden_states_tid"]),
+                      ("first up projection", attrs["expert_up_weight_ids"][0])):
+        shape = [int(d) for d in (shape_of(tid) or ())]
+        if not shape:
+            raise ValueError(f"ZERO FALLBACK: a fused MoE op ({FUSED_OP}) reads its {role} {tid!r}, which has no "
+                             f"shape at this request; what the op holds is not priced without it")
+        shapes.append(shape)
+    (*rows, hidden), inter = shapes[0], shapes[1][0]
+    tokens = 1
+    for d in rows:
+        tokens *= d
+    return int(live_set(tokens, int(attrs["top_k"]), int(attrs["num_experts"]), hidden, inter, int(width)))
+
+
 class ExpertResidency:
     """One LRU of `n_slots` device slots keyed by (layer, expert)."""
 

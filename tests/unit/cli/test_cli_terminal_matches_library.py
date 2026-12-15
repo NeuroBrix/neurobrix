@@ -11,6 +11,7 @@ import pytest
 
 from nbxtensor import terminal as lib_terminal
 from neurobrix.cli import terminal as cli_terminal
+from tests.unit.child_env import child_env
 
 REPO = Path(__file__).resolve().parents[3]
 SRC = REPO / "src"
@@ -99,7 +100,7 @@ else:
 assert "nbxtensor" not in sys.modules
 print("CLI_OK")
 """
-    env = {"PYTHONPATH": str(SRC), "PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "CUDA_VISIBLE_DEVICES": ""}
+    env = child_env({"PYTHONPATH": str(SRC), "PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "CUDA_VISIBLE_DEVICES": ""})
     proc = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, env=env, check=False)
     assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
     assert "CLI_OK" in proc.stdout

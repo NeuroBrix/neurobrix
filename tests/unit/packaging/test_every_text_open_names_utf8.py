@@ -72,11 +72,18 @@ def _assigned_str_values(fn_node: Optional[ast.AST], var_name: str) -> Optional[
 
 
 def _is_binary_mode(call: ast.Call, fn_node: Optional[ast.AST]) -> bool:
-    """Return True when an `open`/`io.open`/`os.fdopen`/`Path.open` call opens in binary mode."""
+    """Return True when an `open`/`io.open`/`os.fdopen`/`Path.open` call opens in binary mode.
+
+    The positional mode is the second argument of `open(file, mode)`, `io.open(file, mode)` and
+    `os.fdopen(fd, mode)`, and the FIRST of a path's own `p.open(mode)`: `shard_path.open("rb")` opens bytes."""
     kw = {k.arg: k.value for k in call.keywords if k.arg}
     mode_node = kw.get("mode")
-    if mode_node is None and len(call.args) >= 2:
-        mode_node = call.args[1]
+    func = call.func
+    path_method = (isinstance(func, ast.Attribute) and func.attr == "open"
+                   and ast.unparse(func.value) not in ("io", "os", "codecs"))
+    mode_pos = 0 if path_method else 1
+    if mode_node is None and len(call.args) > mode_pos:
+        mode_node = call.args[mode_pos]
     if mode_node is None:
         return False
     if isinstance(mode_node, ast.Constant) and isinstance(mode_node.value, str):
@@ -116,6 +123,10 @@ def _is_distribution_read_text(call: ast.Call, rel: Path, has_metadata: bool) ->
     func = call.func
     if not isinstance(func, ast.Attribute) or func.attr != "read_text":
         return False
+    # importlib.metadata's Distribution.read_text(filename) reads a metadata file and takes no encoding: a receiver
+    # that is a `distribution(...)` call is one wherever it is written (core/paths.py direct_url, c0be2fd50)
+    if isinstance(func.value, ast.Call) and ast.unparse(func.value.func).split(".")[-1] == "distribution":
+        return len(call.args) == 1 and not call.keywords
     return has_metadata and rel == Path("cli/update_check.py") and len(call.args) == 1 and not call.keywords
 
 

@@ -27,6 +27,7 @@ import torch
 
 from neurobrix.pytorch.core.dtype.config import parse_dtype as _cfg_parse_dtype, DTYPE_MAP as _DTYPE_MAP
 from neurobrix.core.runtime import symexpr as _symexpr, liveness as _liveness
+from neurobrix.core.runtime.shape_resolver import ShapeResolutionError
 from neurobrix.pytorch.core.runtime.card_handoff import to_card
 from .compiled_ops import CompiledOpResolver
 from neurobrix.pytorch.core.runtime.graph.decode_steps import CONST, FN, NOP, SLOT, DecodeSteps, join_list
@@ -156,17 +157,12 @@ def _has_none_arg(args: tuple) -> bool:
 # ARGUMENT TYPES (compile-time only, never seen at runtime)
 # ============================================================================
 
-def _refuse_unbound(resolver, symbol_id, trace_value) -> None:
-    """ZERO FALLBACK for a symbol the runtime did not bind (the ATen compiled path)."""
-    from neurobrix.core.runtime.shape_resolver import ShapeResolutionError
-    info = {}
-    if resolver is not None:
-        info = getattr(resolver, "_symbols", {}).get(symbol_id) or {}
-    bound = sorted(resolver.get_bound_symbols()) if resolver is not None else "no resolver"
+def _refuse_unbound(symbol_id, trace_value) -> None:
+    """ZERO FALLBACK for a symbol the ATen compiled path has no resolver to bind (a bound or unbound symbol of a
+    resolver is the resolver's own answer, `SymbolicShapeResolver.symbol_value`)."""
     raise ShapeResolutionError(
-        f"ZERO FALLBACK: symbol '{symbol_id}' ({info.get('name')}, binds from "
-        f"{info.get('source')}) is not bound at runtime; its build-time value {trace_value} is a "
-        f"witnessed extent, not a value. Bound: {bound}.")
+        f"ZERO FALLBACK: symbol '{symbol_id}' (None, binds from None) is not bound at runtime; its build-time value "
+        f"{trace_value} is a witnessed extent, not a value. Bound: no resolver.")
 
 
 @dataclass(frozen=True)
@@ -2429,9 +2425,10 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             return CONST, arg.dtype
         if isinstance(arg, SymbolArg):
             if frozen is not None:
-                value = frozen.bound(arg.symbol_id)
-                if value is not None:
-                    return CONST, value + arg.offset
+                try:
+                    return CONST, frozen.symbol_value(arg.symbol_id, None) + arg.offset
+                except ShapeResolutionError:
+                    pass        # unbound: the generic path refuses it by name at its op
             return FN, self._make_symbol_resolver(arg.symbol_id, arg.trace_value, arg.offset)
         if isinstance(arg, ExprArg):
             if frozen is not None:
@@ -2460,15 +2457,15 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         Returns:
             Closure that resolves symbol at runtime
         """
+        built = {"trace_value": trace_value}     # the build value an unbound symbol's refusal names
+
         def resolve_symbol(_arena: TensorArena) -> int:
             # A bound symbol answers (0 included); an unbound one refuses by name - the
             # build value is a witnessed extent of one stimulus, never a value.
             r = self._shape_resolver
-            if r is not None:
-                value = r.bound(symbol_id)      # read in place: a copy of the bound set per call was a dict per op
-                if value is not None:
-                    return value + offset
-            _refuse_unbound(r, symbol_id, trace_value)
+            if r is None:
+                _refuse_unbound(symbol_id, trace_value)
+            return r.symbol_value(symbol_id, built) + offset    # read in place: no copy of the bound set per op
         return resolve_symbol
 
     def _make_expr_resolver(self, expr_dict: dict, trace_value: int,
@@ -2495,7 +2492,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         def resolve_expr(_arena: TensorArena) -> Any:
             r = self._shape_resolver
             if r is None:
-                _refuse_unbound(None, str(expr_dict)[:80], trace_value)
+                _refuse_unbound(str(expr_dict)[:80], trace_value)
             # the ONE evaluator (core/runtime/symexpr.py); an unbound symbol refuses by name inside
             return r._resolve_symint_dict(expr_dict, slot)
         return resolve_expr
@@ -3299,7 +3296,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             skip = self._inv_skip if inv is not None and inv.begin(arena) else None
             try:
                 if not (decode_step and self._decode_sequence_graph().step(arena, pre_op_callback, census, inv)):
-                    self._run_inner(arena, debug, pre_op_callback, census, skip)
+                    self.run_from(arena, 0, debug, pre_op_callback, census, skip)
             except BaseException:
                 if inv is not None:
                     inv.release()
@@ -3309,7 +3306,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             if inv is not None and skip is None:
                 inv.end(arena)
             if census is not None:
-                census.pass_done()
+                census.pass_done(decode=decode_step)
 
     def _dump_planned_ops(self) -> None:
         """Write the ops this sequence will ACTUALLY run to `NBX_DUMP_PLANNED_OPS`.
@@ -3553,20 +3550,21 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             raise RuntimeError(
                 f"Failed at op {op.op_uid} ({op.op_type}): {e}") from e
 
-    def _run_inner(
+    def run_from(
         self,
         arena,
+        start: int,
         debug: bool = False,
         pre_op_callback: Optional[Callable[[int, "CompiledOp"], None]] = None,
         census=None,
         skip=None,
-        start: int = 0,
     ) -> None:
-        """Inner loop extracted for inference_mode wrapping. ``census`` is the
-        precision-calibration observer (core/dtype/calibration.RangeCensus)
-        while a calibration runs, None otherwise. ``start``: the first op this
-        call runs (a decode step's sequence graph hands the rest of a step back
-        to this loop, `sequence_graph.DecodeSequenceGraph`)."""
+        """The run loop from op ``start`` on: 0 for a whole run, a later op when a
+        decode step's sequence graph hands the rest of a step back to it
+        (`sequence_graph.DecodeSequenceGraph`). Extracted for inference_mode
+        wrapping. ``census`` is the precision-calibration observer
+        (core/dtype/calibration.RangeCensus) while a calibration runs, None
+        otherwise."""
         trace_nan = _TRACE_NAN
         # Diagnostic switches read ONCE per run, not once per op: two
         # os.environ lookups per op were 7,800 reads on a warm whisper

@@ -372,17 +372,6 @@ def select_primary_device(devices: Tuple[DetectedDevice, ...]) -> DetectedDevice
     return max(devices, key=_rank)
 
 
-def cuda_driver_floor(matrix: Dict[str, Any], cuda_version: str, os_name: str) -> Tuple[int, ...]:
-    drv_cfg = matrix["nvidia_cuda_drivers"]
-    major = cuda_version.split(".")[0]
-    compat_floors = drv_cfg.get("minor_version_compat_floors") or {}
-    if major in compat_floors:
-        floor_str = compat_floors[major].get(os_name)
-        if floor_str:
-            return parse_ver(floor_str)
-    return parse_ver(drv_cfg["toolkit_ga_drivers"].get(cuda_version, {}).get(os_name, "999.0"))
-
-
 def provision_target(covered: Sequence[str]) -> str:
     """The CPython `neurobrix setup` provisions for a Python-scope refusal: the newest of the covered versions."""
     return max(covered, key=parse_ver)

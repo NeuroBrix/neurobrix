@@ -20,6 +20,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from tests.unit.child_env import child_env
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -58,9 +59,9 @@ def test_a_long_row_reduction_reserves_no_local_memory():
         print(used() - u0)
     """)
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=600,
-                       env={"PYTHONPATH": f"{REPO / 'src'}", "PYTHONNOUSERSITE": "1",
+                       env=child_env({"PYTHONPATH": f"{REPO / 'src'}", "PYTHONNOUSERSITE": "1",
                             "PATH": "/usr/bin:/bin",
-                            **{k: v for k, v in __import__("os").environ.items() if k.startswith(("CUDA", "LD_", "HOME"))}})
+                            **{k: v for k, v in __import__("os").environ.items() if k.startswith(("CUDA", "LD_", "HOME"))}}))
     assert r.returncode == 0, r.stderr[-2000:]
     grew = int(r.stdout.strip().splitlines()[-1])
     assert grew < 256, f"one row sum grew the driver's used memory by {grew} MB (local memory of a spilling tile)"

@@ -26,7 +26,7 @@ from neurobrix.core.runtime.resolution.negative_text_mask import negative_mask_f
 from neurobrix.core.runtime.resolution.negative_pooled_condition import negative_swaps as _negative_swaps
 from neurobrix.triton import i2v_conditioning as _i2v
 from neurobrix.triton import vace_control_conditioning as _vace
-import neurobrix.kernels.torch_interop as _torch_interop
+import neurobrix.triton.kernels.torch_interop as _torch_interop
 import logging
 _log = logging.getLogger(__name__)
 

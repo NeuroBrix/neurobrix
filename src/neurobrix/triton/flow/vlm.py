@@ -53,6 +53,7 @@ from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sa
 from neurobrix.core.module.sampling_contract import enforce_sampling_support, SAMPLER_IMPLEMENTS
 from neurobrix.core.flow.base import requests_speech, tts_template
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
+from neurobrix.core.runtime.prompt_length import image_positions   # the merged patch count Prism prices too
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
@@ -373,7 +374,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 self._unload_component_weights(vision_name)
                 release_flow_memory(self.ctx.primary_device)
             t, h, wgrid = _read_small_ints(vis_grid, 3)
-            expected = t * (h // merge) * (wgrid // merge)
+            expected = image_positions([(t, h, wgrid)], merge)
             if n_modal != expected:
                 raise RuntimeError(
                     f"ZERO FALLBACK: vision output has {n_modal} tokens but "
@@ -1319,7 +1320,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             img_embeds = proj_out.reshape(-1, proj_out.shape[-1]).to(dtype)
             t, h, wg = _read_small_ints(vis_grid, 3)
             vis_grid_llm = (t, h // merge, wg // merge)
-            expected = t * (h // merge) * (wg // merge)
+            expected = image_positions([(t, h, wg)], merge)
             if int(img_embeds.shape[0]) != expected:
                 raise RuntimeError(
                     f"ZERO FALLBACK: the visual chain produced "
