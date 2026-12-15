@@ -1609,8 +1609,13 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
             reprove_generator: bool = False, working_set_mb: Optional[int] = None,
             models: Optional[List[str]] = None, skip_proven_since: Optional[str] = None,
             skip_keys: Optional[str] = None, keys_path: Optional[str] = None,
-            reprove_epoch_from: Optional[str] = None) -> Dict[str, Any]:
+            reprove_epoch_from: Optional[str] = None, generators=None) -> Dict[str, Any]:
     """Certify every census shape for `profile` on this machine; write the files.
+
+    `generators` (a `certify_generators.GeneratorCover`, the CLI's): handed to the pass's writer (`_BoundedWriter`),
+    which binds it to the generator this pass runs - refused there, before any key is measured, when another pinned
+    generator has no interpreter - and tells it of every key filed, so the keys still unserved under another pinned
+    generator are re-proven under it after the pass.
 
     `working_set_mb`: the budget this run may hold - every key is priced by its phases before any
     draw and refused by name over it (`price_key`, `_refuse_unpriced`). It is the figure the run's
@@ -1681,7 +1686,7 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
                                "excluded_configs": 0, "key_source": key_source, "started": time.time()}
     # Certifications reach their file at a BOUNDED SHARE of the pass (`_BoundedWriter`); every
     # pending one is written before this function returns, on every path.
-    writer = _BoundedWriter(vendor, profile)
+    writer = _BoundedWriter(vendor, profile, generators=generators)
     try:
         return _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, reprove_unclocked,
                              reprove_generator, certifying_device, certifying_class, budget_bytes,
@@ -1700,10 +1705,17 @@ class _BoundedWriter:
     beside 36.2 % of bench waits) while the card sat idle. A file is written when the time since its
     last write reaches that write's own duration over `_WRITE_SHARE` - the rewrites then cost at most
     that share of the pass - and `flush_all` writes whatever is pending. Each write still places only
-    what this writer proved into the file as it stands, under the file's lock (`_write_file`)."""
+    what this writer proved into the file as it stands, under the file's lock (`_write_file`).
 
-    def __init__(self, vendor: str, profile: str, share: float = _WRITE_SHARE, write=None, clock=time.time):
+    `generators` (a `certify_generators.GeneratorCover`): bound here to the generator this pass runs, before any key
+    is measured (refused when another pinned generator has no interpreter), and told of every key filed (`add`)."""
+
+    def __init__(self, vendor: str, profile: str, share: float = _WRITE_SHARE, write=None, clock=time.time,
+                 generators=None):
         self.vendor, self.profile, self.share, self.clock = vendor, profile, share, clock
+        self.generators = generators
+        if generators is not None:
+            generators.bind(C.proof_backend({"backend": _backend()}))
         self.write = write or _write_file
         self.pending: Dict[Path, Dict[str, Dict]] = {}
         self.where: Dict[Path, Tuple[str, str, Dict[str, Dict]]] = {}
@@ -1715,6 +1727,8 @@ class _BoundedWriter:
         at, cost = self.last.get(path, (float("-inf"), 0.0))
         if self.clock() - at >= cost / self.share:
             self.flush(path)
+        if self.generators is not None:      # still unserved under another pinned generator: re-proven there after the pass
+            self.generators.note(C.entry_for_generator, qual, ktext, cache.get(ktext))
 
     def flush(self, path: Path) -> None:
         fresh = self.pending.pop(path, None)
