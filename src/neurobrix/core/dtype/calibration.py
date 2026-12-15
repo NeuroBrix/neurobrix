@@ -237,30 +237,119 @@ class RangeCensus:
 
 
 # Process-wide calibration session: {component_name: RangeCensus}. None when
-# no calibration runs - the sequences' op loops read it once per run.
+# no calibration runs - the sequences' op loops read it once per run. Two
+# ways in: `neurobrix calibrate` measures every component that asks
+# (`begin_calibration`, `_EVERY`); a model run measures only the components it
+# enrolled because they have no usable record (`enroll`, written at the end of
+# the request by `take_enrolled` + `record_of`).
 _ACTIVE: Optional[Dict[str, RangeCensus]] = None
+_EVERY = False
 
 
 def begin_calibration() -> Dict[str, RangeCensus]:
-    global _ACTIVE
-    _ACTIVE = {}
+    global _ACTIVE, _EVERY
+    _ACTIVE, _EVERY = {}, True
     return _ACTIVE
 
 
 def end_calibration() -> Optional[Dict[str, RangeCensus]]:
-    global _ACTIVE
-    session, _ACTIVE = _ACTIVE, None
+    global _ACTIVE, _EVERY
+    session, _ACTIVE, _EVERY = _ACTIVE, None, False
     return session
 
 
 def active_census(component_name: Optional[str]) -> Optional[RangeCensus]:
-    """The census of one component while a calibration is active, else None."""
+    """The census of one component while a calibration is active, or while a
+    model run measures that component (`enroll`), else None."""
     if _ACTIVE is None or not component_name:
         return None
     census = _ACTIVE.get(component_name)
-    if census is None:
+    if census is None and _EVERY:
         census = _ACTIVE[component_name] = RangeCensus()
     return census
+
+
+def enroll(component_name: str, dag: Dict[str, Any], cache_path: Optional[str]) -> Optional[RangeCensus]:
+    """A model run measures `component_name`'s record on its own conservative run: the census a
+    calibration installs, for this component only, bound to `dag`. None when nothing is enrolled:
+    a calibration is running (it measures every component and writes them itself), or the
+    component is already measured for another container in this process."""
+    global _ACTIVE
+    if _EVERY:
+        return None
+    if _ACTIVE is None:
+        _ACTIVE = {}
+    census = _ACTIVE.get(component_name)
+    if census is not None:
+        return census if census.cache_path == cache_path else None
+    census = _ACTIVE[component_name] = RangeCensus()
+    census.bind(dag, cache_path)
+    return census
+
+
+def measuring() -> bool:
+    """A model run measures at least one component (`enroll`) and no calibration is running."""
+    return _ACTIVE is not None and not _EVERY
+
+
+def take_enrolled(cache_path: Optional[str]) -> Dict[str, RangeCensus]:
+    """The censuses a model run enrolled for the container at `cache_path`, by component,
+    removed from the session (their measurement ends here); {} when there is none."""
+    global _ACTIVE
+    if _EVERY or _ACTIVE is None:
+        return {}
+    taken = {c: census for c, census in _ACTIVE.items() if census.cache_path == cache_path}
+    for c in taken:
+        del _ACTIVE[c]
+    if not _ACTIVE:
+        _ACTIVE = None
+    return taken
+
+
+# The request fields that describe the stimulus in a record; file inputs by
+# basename only, so a record never carries a local path.
+STIMULUS_FIELDS = ("prompt", "audio", "input_image", "input_video", "reference_audio",
+                   "reference_image", "steps", "cfg", "height", "width", "seed",
+                   "max_tokens", "num_frames", "fps", "mode", "speaker", "temperature")
+FILE_FIELDS = ("audio", "input_image", "input_video", "reference_audio", "reference_image")
+# The engine input (`global.<name>`) each request field travels as, where the names differ.
+_ENGINE_INPUT_FIELD = {"audio_path": "audio", "num_inference_steps": "steps", "guidance_scale": "cfg"}
+
+
+def stimulus_of(fields: Dict[str, Any]) -> Dict[str, Any]:
+    """The stimulus a record names: the request fields of `fields` that are set."""
+    out = {}
+    for k in STIMULUS_FIELDS:
+        v = fields.get(k)
+        if v is None:
+            continue
+        out[k] = os.path.basename(str(v)) if k in FILE_FIELDS else v
+    return out
+
+
+def stimulus_of_inputs(inputs: Dict[str, Any]) -> Dict[str, Any]:
+    """The stimulus of a request as the engine receives it (`global.<name>` inputs): the same
+    fields as `neurobrix calibrate` records, scalar values only (an array input is not named)."""
+    fields = {}
+    for key, v in (inputs or {}).items():
+        if not key.startswith("global.") or not isinstance(v, (str, int, float, bool)):
+            continue
+        name = key[len("global."):]
+        fields[_ENGINE_INPUT_FIELD.get(name, name)] = v
+    return stimulus_of(fields)
+
+
+def record_of(model_name: str, component: str, census: "RangeCensus", *, stimulus: Dict[str, Any],
+              engine: str) -> Optional["CalibrationRecord"]:
+    """The record a census measured on the `engine` reference path, None when the census never
+    bound to a graph. The one builder `neurobrix calibrate` and a measuring model run share."""
+    if census.dag is None:
+        return None
+    from neurobrix.core.config.loader import get_precision_calibration_policy
+    reference = str(get_precision_calibration_policy()["reference"]) + ("" if engine == "compiled" else f":{engine}")
+    return CalibrationRecord.build(model_name, component, census.dag, census.finalize(),
+                                   stimulus=stimulus, passes=census.passes, reference=reference,
+                                   non_finite=census.non_finite_ops(), graph_signature=census.signature)
 
 
 # ---------------------------------------------------------------------------

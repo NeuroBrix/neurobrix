@@ -467,24 +467,59 @@ class RuntimeExecutor:
         self._completed, self._replanned, self._oom_strategies, self._oom_observed = set(), set(), set(), {}
         # Get and execute flow handler
         handler = self._create_flow_handler(flow_type, ctx)
+        completed = None
         try:
             if not hasattr(handler, "execute_steps"):
-                return handler.execute()              # a flow without units: the whole request is one
-            from neurobrix.core.runtime.steps import in_context
-            return (yield from in_context(handler.execute_steps(), handler.unit_context))
+                result = handler.execute()              # a flow without units: the whole request is one
+            else:
+                from neurobrix.core.runtime.steps import in_context
+                result = yield from in_context(handler.execute_steps(), handler.unit_context)
+            completed = inputs
+            return result
         finally:
-            self._end_of_request(scope)
+            self._end_of_request(scope, completed)
 
-    def _end_of_request(self, scope: Any) -> None:
-        """What ends with a request, in whatever way it ends."""
+    def _end_of_request(self, scope: Any, completed: Optional[Dict[str, Any]] = None) -> None:
+        """What ends with a request, in whatever way it ends. `completed`: the inputs of a request that ran to its
+        end, None for one that failed."""
         # The invariant state each repeated component kept for this request (state engine step 4) ends with it,
         # when no other request is alive to use it (the last one out drops it).
-        for _ex in (self.executors or {}).values() if scope.alone() else ():
+        alone = scope.alone()
+        for _ex in (self.executors or {}).values() if alone else ():
             _rel = getattr(_ex, "release_invariant_state", None)
             if _rel is not None:
                 _rel()
+        from neurobrix.core.dtype import calibration as _cal
+        if alone and _cal.measuring():
+            self._write_measured_records(completed)
         from neurobrix.pytorch.core.runtime.graph import run_generator
         run_generator.arm(None)
+
+    def _write_measured_records(self, completed: Optional[Dict[str, Any]]) -> None:
+        """The precision records this run measured (`precision_contract.resolve(measure=True)` enrolled every
+        component it found without a usable record), written to the engine store by the builder `neurobrix
+        calibrate` uses, the request's fields as the stimulus; the next run reads them. A failed request writes
+        nothing (the next run measures again); a store that cannot be written is said by name and the run goes on."""
+        from neurobrix.core.dtype import calibration as cal
+        taken = cal.take_enrolled(str(ensure_extracted(Path(self._nbx_path_str))))
+        if not taken or completed is None:
+            return
+        from neurobrix.core.runtime.precision_contract import registry_model_name
+        stimulus = cal.stimulus_of_inputs(completed)
+        for component, census in taken.items():
+            model_name = registry_model_name(census.cache_path)
+            record = cal.record_of(model_name, component, census, stimulus=stimulus, engine=self.mode)
+            if record is None:
+                continue
+            path = cal.store_path(model_name, component)
+            try:
+                record.save(path)
+            except OSError as exc:
+                logger.warning(f"[DtypeEngine] {component}: the precision record this run measured could not be "
+                               f"written to {path} ({type(exc).__name__}: {exc}) - the next run measures again")
+                continue
+            logger.info(f"[DtypeEngine] {component}: precision record measured ({len(record.max_abs)} op(s), "
+                        f"{record.passes} pass(es)) and written -> {path}; the next run reads it")
 
     def _prepare_defaults(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         """Prepare merged defaults from family config, pkg defaults, and user inputs."""
