@@ -1,14 +1,14 @@
-"""The four timings every `neurobrix run` states, on one parseable line - both engines.
+"""The timings every `neurobrix run` states, on one parseable line - both engines.
 
-    [Timings] load_s=<s> ttft_s=<s> tpot_ms=<ms|na> tok_s=<r|na> tokens=<n|na> first=<token|output>
+    [Timings] load_s=<s> ttft_s=<s> tpot_ms=<ms|na> step_ms=<ms|na> tok_s=<r|na> tokens=<n|na> first=<token|output>
 
 Nothing is timed here: the line is READ from the hooks the engines already
 carry - the run ledger of `phase_trace` (the `run.container.open`,
 `run.exec.begin` and `run.exec.end` marks the CLI stamps, the
 `flow.first_token` mark stamped at the per-token emit site, the load spans
 around executor setup and every component weight load) and the token tally
-of `decode_progress`. stdlib only: R33 and R34 safe, the same module for the
-ATen and the Triton branch.
+of `decode_progress` (the instant of every emitted token). stdlib only: R33
+and R34 safe, the same module for the ATen and the Triton branch.
 
 Definitions (monotonic clock; L = the union of the load spans):
 
@@ -18,7 +18,13 @@ Definitions (monotonic clock; L = the union of the load spans):
   that emitted no token is timed to its output, the request's end
   (`first=output`).
 * tpot_ms - decode only: first to last token over (tokens - 1), L removed;
-  `na` below two tokens.
+  `na` below two tokens. Every decode step counts, the first ones with the
+  one-time work they carry (an engine's warm-up and capture, the first sample).
+* step_ms - decode only: the median decode step from step `STEADY_FROM_STEP`
+  on (step k: token k to token k + 1, L removed), the per-token time once that
+  one-time work is behind the run; `na` without such a step. Beside tpot_ms,
+  never instead of it: an A/B of the steady decode reads step_ms, a run's
+  decode wall reads tpot_ms.
 * tok_s   - tokens over the generation wall (request start to the last
   token, L removed); `na` without a token.
 * tokens  - tokens the request emitted; `na` without a token.
@@ -30,7 +36,8 @@ the parser are one function pair, held together by tests.
 from __future__ import annotations
 
 import re
-from typing import Iterable, List, Optional, Tuple
+import statistics
+from typing import Iterable, List, Optional, Sequence, Tuple
 
 from neurobrix import decode_progress
 from neurobrix.core.runtime import phase_trace
@@ -38,7 +45,22 @@ from neurobrix.core.runtime import phase_trace
 TAG = "[Timings]"
 NA = "na"
 #: The line's fields, in order; every one present on every line.
-FIELDS = ("load_s", "ttft_s", "tpot_ms", "tok_s", "tokens", "first")
+FIELDS = ("load_s", "ttft_s", "tpot_ms", "step_ms", "tok_s", "tokens", "first")
+#: The fields a line written by a tree older than them does not carry: read None, never refused (an A/B reads its
+#: base tree's logs).
+LATER_FIELDS = ("step_ms",)
+
+#: The first decode step `step_ms` reads (step k: the run's token k to its token k + 1). The steps before it carry
+#: each engine's one-time work for a step shape, as their step rules run it:
+#:   * PyTorch (pytorch/core/runtime/graph/sequence_graph.py): a step key's first decode step runs eagerly (the
+#:     warm-up), the second is captured (each segment runs once more on a side stream, is recorded, then replayed),
+#:     the third and every later one replays;
+#:   * Triton (triton/replay.py): a bucket's first run measures (autotune warms), the second records, the third
+#:     verifies (the plan replayed, then the normal path again on the same inputs), the fourth and every later one
+#:     replays;
+#: and the first sample's one-time work lands in step 1 on both. 4 is the first step that replays on both engines:
+#: one window, so the two branches' medians read the same steps.
+STEADY_FROM_STEP = 4
 
 OPEN = "run.container.open"
 BEGIN = "run.exec.begin"
@@ -88,15 +110,18 @@ def _inside(spans: List[Tuple[float, float]], a: float, b: float) -> float:
 
 
 def compute(t_open: float, t_begin: float, t_end: float, load_spans, t_first: Optional[float],
-            t_last: Optional[float], n_tokens: int) -> dict:
-    """The four timings from the ledger's instants. Pure: the tests feed it."""
+            t_tokens: Sequence[float]) -> dict:
+    """The timings from the ledger's instants and every emitted token's (`t_tokens`, in order). Pure: the tests feed
+    it."""
     spans = _union(load_spans)
     out = {"load_s": (t_begin - t_open) + _inside(spans, t_begin, t_end)}
+    n_tokens = len(t_tokens)
     if n_tokens > 0:
-        if t_first is None or t_last is None:
+        if t_first is None:
             raise RuntimeError(
                 f"ZERO FALLBACK: the run emitted {n_tokens} token(s) but its ledger holds no "
-                f"'{FIRST_TOKEN}' mark or no last-token instant; the timings would be invented.")
+                f"'{FIRST_TOKEN}' mark; the timings would be invented.")
+        t_last = t_tokens[-1]
         out["ttft_s"] = (t_first - t_begin) - _inside(spans, t_begin, t_first)
         gen = (t_last - t_begin) - _inside(spans, t_begin, t_last)
         out["tok_s"] = n_tokens / gen if gen > 0 else None
@@ -105,28 +130,30 @@ def compute(t_open: float, t_begin: float, t_end: float, load_spans, t_first: Op
             out["tpot_ms"] = 1000.0 * dec / (n_tokens - 1)
         else:
             out["tpot_ms"] = None
+        steady = [(b - a) - _inside(spans, a, b)
+                  for a, b in zip(t_tokens[STEADY_FROM_STEP - 1:], t_tokens[STEADY_FROM_STEP:])]
+        out["step_ms"] = 1000.0 * statistics.median(steady) if steady else None
         out["tokens"] = n_tokens
         out["first"] = "token"
     else:
         out["ttft_s"] = (t_end - t_begin) - _inside(spans, t_begin, t_end)
-        out.update(tpot_ms=None, tok_s=None, tokens=None, first="output")
+        out.update(tpot_ms=None, step_ms=None, tok_s=None, tokens=None, first="output")
     return out
 
 
 def measured() -> dict:
-    """The four timings of the request just ended, read from the hooks' ledgers."""
+    """The timings of the request just ended, read from the hooks' ledgers."""
     t_open, t_begin, t_end = (phase_trace.first(n) for n in (OPEN, BEGIN, END))
     missing = [n for n, t in ((OPEN, t_open), (BEGIN, t_begin), (END, t_end)) if t is None]
     if missing:
         raise RuntimeError(f"ZERO FALLBACK: the run ledger lacks the mark(s) {missing}; "
                            f"open_container / begin_request / end_request were not all called.")
-    tally = decode_progress.tally()
     return compute(t_open, t_begin, t_end, phase_trace.load_spans(), phase_trace.first(FIRST_TOKEN),
-                   tally["last"], tally["n"])
+                   decode_progress.tally()["at"])
 
 
 #: Printed resolution of the numeric fields (ms resolution on the second-valued ones).
-_DECIMALS = {"load_s": 3, "ttft_s": 3, "tpot_ms": 2, "tok_s": 2}
+_DECIMALS = {"load_s": 3, "ttft_s": 3, "tpot_ms": 2, "step_ms": 2, "tok_s": 2}
 
 
 def _fmt(key: str, value) -> str:
@@ -147,17 +174,18 @@ _LINE = re.compile(re.escape(TAG) + r" (.*)$", re.M)
 
 def parse_line(text: str) -> Optional[dict]:
     """The LAST timings line of a log as {field: float | int | str | None} (`na` -> None);
-    None when the log holds no such line. A line missing a field is refused by name."""
+    None when the log holds no such line. A line missing a field is refused by name, but a `LATER_FIELDS` one: read
+    None."""
     found = _LINE.findall(text)
     if not found:
         return None
     pairs = dict(kv.split("=", 1) for kv in found[-1].split())
-    absent = [k for k in FIELDS if k not in pairs]
+    absent = [k for k in FIELDS if k not in pairs and k not in LATER_FIELDS]
     if absent:
         raise ValueError(f"{TAG} line lacks {absent}: {found[-1]!r}")
     row: dict = {}
     for k in FIELDS:
-        v = pairs[k]
+        v = pairs.get(k, NA)
         if v == NA:
             row[k] = None
         elif k == "first":

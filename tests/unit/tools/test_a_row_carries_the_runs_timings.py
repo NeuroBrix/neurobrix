@@ -13,7 +13,7 @@ from tests.unit.workshop_configuration import the_workshop_configuration  # noqa
 with the_workshop_configuration():
     import regression_matrix as R  # noqa: E402
 
-FIELDS = ("load_s", "ttft_s", "tpot_ms", "tok_s", "tokens", "first_output")
+FIELDS = ("load_s", "ttft_s", "tpot_ms", "step_ms", "tok_s", "tokens", "first_output")
 
 
 def test_a_decoding_cell_row_carries_its_timings(tmp_path):
@@ -21,8 +21,34 @@ def test_a_decoding_cell_row_carries_its_timings(tmp_path):
     log.write_text("[Timing] Total execution: 3.10s\n"
                    "[Timings] load_s=12.345 ttft_s=0.210 tpot_ms=31.50 tok_s=24.70 tokens=8 first=token\n"
                    "[Peak] device_mb=14290\n")
-    assert R.timings_of(log) == {"load_s": 12.345, "ttft_s": 0.21, "tpot_ms": 31.5, "tok_s": 24.7,
+    assert R.timings_of(log) == {"load_s": 12.345, "ttft_s": 0.21, "tpot_ms": 31.5, "step_ms": None, "tok_s": 24.7,
                                  "tokens": 8, "first_output": "token", "device_peak_mb": 14290.0}
+
+
+def test_a_decoding_cell_row_carries_its_steady_step_beside_tpot(tmp_path):
+    """An A/B reads the steady decode (step_ms) beside tpot_ms, which averages the first steps' one-time work in; a
+    base tree's line without it leaves the row's step_ms None (above), never a timings error."""
+    log = tmp_path / "native.log"
+    log.write_text("[Timings] load_s=20.099 ttft_s=1.108 tpot_ms=54.29 step_ms=53.30 tok_s=17.12 tokens=256 "
+                   "first=token\n[Peak] device_mb=15800\n")
+    row = R.timings_of(log)
+    assert (row["tpot_ms"], row["step_ms"]) == (54.29, 53.3) and "timings_error" not in row
+
+
+def test_the_model_bench_row_carries_the_steady_step_beside_tpot(tmp_path, monkeypatch):
+    """The nbxtensor-vs-torch model rows: step_ms is a column right after tpot_ms, filled from the run's line."""
+    import subprocess
+    import types
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "benchmarks" / "nbxtensor_vs_torch"))
+    import model_bench as MB
+    assert MB.FIELDS[MB.FIELDS.index("tpot_ms") + 1] == "step_ms"
+    monkeypatch.setitem(sys.modules, "container_request", types.SimpleNamespace(
+        gate_request=lambda m: [], Z=types.SimpleNamespace(family_of=lambda m: "llm")))
+    line = "[Timings] load_s=1.000 ttft_s=0.500 tpot_ms=54.29 step_ms=53.30 tok_s=17.12 tokens=256 first=token\n"
+    monkeypatch.setattr(MB, "cli_name", lambda m: m)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: types.SimpleNamespace(returncode=0, stdout=line, stderr=""))
+    row = MB.run_cell("M", "nbxtensor", tmp_path, sys.executable)
+    assert (row["tpot_ms"], row["step_ms"]) == ("54.29", "53.30")
 
 
 def test_a_non_decoding_cell_row_says_none_where_the_run_says_na(tmp_path):

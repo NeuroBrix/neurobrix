@@ -112,12 +112,12 @@ def first_error(log: Path) -> str:
 
 
 #: The row fields a cell's `[Timings]` line fills, from the line's fields (core/runtime/run_timings.py).
-TIMING_ROW_FIELDS = {"load_s": "load_s", "ttft_s": "ttft_s", "tpot_ms": "tpot_ms", "tok_s": "tok_s",
-                     "tokens": "tokens", "first": "first_output"}
+TIMING_ROW_FIELDS = {"load_s": "load_s", "ttft_s": "ttft_s", "tpot_ms": "tpot_ms", "step_ms": "step_ms",
+                     "tok_s": "tok_s", "tokens": "tokens", "first": "first_output"}
 
 
 def timings_of(log: Path) -> dict:
-    """A cell's four timings, read from its log's `[Timings]` line by the engine's own parser.
+    """A cell's timings, read from its log's `[Timings]` line by the engine's own parser.
     Every row carries every field: None where the run does not define the value (`na`), and all
     None for a log without the line (a run that died before it, or a tree older than the line);
     a malformed line is said in `timings_error`, never guessed."""
