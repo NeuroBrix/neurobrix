@@ -40,7 +40,11 @@ def test_run_command_imports_both_gates():
     # (upscale chooses in its common entry, before the chosen branch's own upscale runs)
     for cmd in (run_cmd, upscale_cmd):
         assert "choose_engine(" in inspect.getsource(cmd), cmd.__name__
-    source = inspect.getsource(engine_choice)
+    # since 81c1b25c3 the engine choice reaches the gates through the branch door: it calls the Triton branch's
+    # triton_backend_refusal, which holds both gates
+    from neurobrix.triton import cli_support
+    assert "triton_backend_refusal(" in inspect.getsource(engine_choice)
+    source = inspect.getsource(cli_support.triton_backend_refusal)
     assert "ensure_triton_metal_or_raise" in source
     assert "ensure_triton_cpu_or_raise" in source, (
         "cpu_backend was orphan code from its creation until 2026-09-03"

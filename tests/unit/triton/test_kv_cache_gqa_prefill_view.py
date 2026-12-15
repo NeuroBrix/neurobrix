@@ -10,11 +10,13 @@ def test_gqa_prefill_passes_view_without_contiguous(monkeypatch) -> None:
     """TritonAttentionInterceptor GQA prefill passes one_head_per_group view directly to cache.prefill."""
     import nbxtensor.memory as mem_mod
     import nbxtensor.nn.functional as nbx_fn
+    from nbxtensor import DType
 
+    # The interceptor reads the public Tensor.nbx_dtype (25d5ae1d9), compared with the cache's dtype member.
     class _FakeTensor:
-        def __init__(self, tag: str, dtype: str = "float16") -> None:
+        def __init__(self, tag: str, dtype=DType.float16) -> None:
             self.tag = tag
-            self.dtype = dtype
+            self.nbx_dtype = dtype
             self.shape = (1, 4, 8, 64)
 
         def contiguous(self):
@@ -30,7 +32,7 @@ def test_gqa_prefill_passes_view_without_contiguous(monkeypatch) -> None:
     prefilled = []
     fake_cache = SimpleNamespace(
         num_kv_heads=2,
-        dtype="float16",
+        dtype=DType.float16,
         prefill=lambda layer_idx, k, v: prefilled.append((layer_idx, k.tag, v.tag)),
     )
     it = kv_mod.TritonAttentionInterceptor(fake_cache, num_heads=4)

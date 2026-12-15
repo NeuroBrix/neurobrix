@@ -587,6 +587,11 @@ def test_uncertified_warnings_are_emitted_at_default_cli_verbosity(quiet_default
 
     buf = io.StringIO()
     monkeypatch.setattr(terminal, "_HANDLER", None)
+    monkeypatch.setattr(terminal, "_TRACEBACKS", list(terminal._TRACEBACKS))
+    # configure() sets the root and the LOGGERS levels (WARNING with quiet_default). Left in place, they dropped every
+    # neurobrix INFO record for the rest of the session, which made the log assertions of later tests (chunked
+    # prefill gating, the fusion store line, both added on 2026-12-12) capture nothing. Restored in the finally.
+    levels = {name: logging.getLogger(name).level for name in ("", *LOGGERS)}
     handler = terminal.configure(*terminal.resolve(0, quiet_default=quiet_default), roots=LOGGERS, stream=buf)
     try:
         tr_mb._UNCERTIFIED_DRAIN_LOGGED.clear()
@@ -598,6 +603,8 @@ def test_uncertified_warnings_are_emitted_at_default_cli_verbosity(quiet_default
         pt_ow.conv3d_workspace_bytes(ada_mem, 1024 * 1024, profile_label="nvidia/ada")
     finally:
         logging.getLogger().removeHandler(handler)
+        for name, level in levels.items():
+            logging.getLogger(name).setLevel(level)
 
     emitted = buf.getvalue()
     assert "deferred_drain_cliff_bytes" in emitted and "slower until measured" in emitted, emitted
