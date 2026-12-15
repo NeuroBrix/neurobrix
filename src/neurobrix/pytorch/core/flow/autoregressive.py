@@ -905,6 +905,8 @@ class AutoregressiveHandler(FlowHandler):
         """The request's prefill and token-by-token decode as one generator, a yield per chunk and per token step (owning
         the prefill hidden's lifetime); a speculating request (ngram) yields once per draft-and-verify iteration."""
         from neurobrix.core.runtime.phase_trace import mark as _phase_mark
+        if start == 0:
+            yield from self._measuring_prefix(session, strategy, generator, input_ids, batch_size, chunk)
         # ── PREFILL ────────────────────────────────────
         hidden = yield from session.prefill_steps(input_ids, batch_size, start=start, chunk=chunk)
         _phase_mark("flow.prefill.done", dev_sync, mem_note)
@@ -914,6 +916,32 @@ class AutoregressiveHandler(FlowHandler):
         steps = self.decode_steps(session, strategy, generator, hidden, batch_size)
         del hidden                     # the prefill's rows are the generator's alone: its first decode step frees them
         yield from steps
+
+    def _measuring_prefix(self, session, strategy, generator, input_ids: torch.Tensor, batch_size: int, chunk):
+        """A request that measures precision records (core/dtype/calibration.py: a first run with no usable record) runs
+        its measurement first, on its own prefill and decode steps, and the request after it: a prefill, then greedy
+        decode steps until every census that ran in it has ended (`calibration.settle`: a decode step that adds no op,
+        then a component outside the decode step at its next pass that adds none), at most the request's own length
+        (`generator.max_tokens`), where the censuses still running end there (`calibration.end_measurement`). Nothing
+        of it reaches the request: no token is sampled, committed or emitted (the generator, its random stream and its
+        constraint are untouched) and the request's own prefill resets the sequence, so the request runs the
+        conservative path an unmeasured run runs, whose output it equals. Cost: one prefill and the decode steps the
+        censuses need (one or two). A request that measures nothing does nothing here."""
+        from neurobrix.core.dtype import calibration as cal
+        before = cal.measured_passes()
+        if not before:
+            return
+        hidden = yield from session.prefill_steps(input_ids, batch_size, start=0, chunk=chunk)
+        step_idx = 0
+        while True:
+            logits = strategy.get_logits(hidden[:, -1:, :], step_idx)
+            if not cal.measured_since(before) or step_idx + 1 >= int(generator.max_tokens):
+                break
+            token = (logits[:, -1, :] if logits.dim() == 3 else logits).argmax(dim=-1, keepdim=True)
+            hidden = self._decode_next(session, strategy, token, step_idx, batch_size)
+            step_idx += 1
+        del hidden
+        cal.end_measurement(before, getattr(session.executor, "mode", "compiled"))
 
     def decode_steps(self, session, strategy, generator, hidden: torch.Tensor, batch_size: int):
         """The token-by-token decode of a prefilled request, as a generator that yields after each token's step (the

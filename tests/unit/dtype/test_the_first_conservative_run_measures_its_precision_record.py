@@ -32,6 +32,7 @@ def _store(tmp_path, monkeypatch):
     monkeypatch.setattr(cal, "STORE_ROOT", tmp_path / "store")
     monkeypatch.setattr(cal, "_ACTIVE", None)
     monkeypatch.setattr(cal, "_EVERY", False, raising=False)
+    monkeypatch.setattr(cal, "_DECODING", set())
     monkeypatch.delenv("NBX_ACTIVATIONS_FP16_SAFE", raising=False)
     monkeypatch.delenv("NBX_DISABLE_FUSION", raising=False)
     yield
@@ -346,7 +347,7 @@ def test_a_calibration_keeps_one_census_per_container_for_a_shared_component_nam
 # record there, and runs the rest of the request as a conservative run does.
 # ---------------------------------------------------------------------------
 
-def _decode_dag():
+def _decode_dag(component="model"):
     """x, r -> add -> rms_norm -> silu * n = y (the fusion store's residual-RMSNorm and SwiGLU sites), and q * q = z: the
     prefill hands an empty q, so `op_sq` is first observed on a decode step (a decode-only op)."""
     def t(tid):
@@ -367,19 +368,19 @@ def _decode_dag():
     for i in ("x", "r", "q"):
         tensors[f"input::{i}"] = {"shape": [4, 16], "dtype": "float16", "is_input": True, "input_name": i}
     tensors["param::w"] = {"shape": [16], "dtype": "float16", "is_weight": True}
-    return {"format": "tensor_dag", "version": "0.1", "component_name": "model", "ops": ops,
+    return {"format": "tensor_dag", "version": "0.1", "component_name": component, "ops": ops,
             "execution_order": list(ops), "tensors": tensors,
             "input_tensor_ids": ["input::x", "input::r", "input::q"], "output_tensor_ids": ["y", "z"]}
 
 
-def _graph_executor(cache):
+def _graph_executor(cache, component="model"):
     """The compiled graph executor of the stand-in, loaded as the factory loads one (its container's cache path set
     before the graph), on the host with a V100's vendor profile (its fusion store listing)."""
     from neurobrix.core.runtime.graph_executor import GraphExecutor
     ex = GraphExecutor(family="llm", vendor="nvidia", arch="volta", device="cpu", dtype="float16", mode="compiled",
                        vendor_profile="volta")
     ex._cache_path = cache
-    ex.load_graph_from_dict(_decode_dag())
+    ex.load_graph_from_dict(_decode_dag(component))
     ex._weights = {"w": (torch.randn(16, generator=torch.Generator().manual_seed(3)) * 0.5).half()}
     return ex
 
@@ -453,3 +454,139 @@ def test_the_rest_of_the_request_runs_the_conservative_path_a_plain_run_has(tmp_
     assert rebuilt and rebuilt[-1] == _planned(tmp_path)[0] != measuring
     assert cal.active_census("model", cache) is None
     assert torch.equal(after, plain)
+
+
+# ---------------------------------------------------------------------------
+# A component outside the decode step (a head run once per token) ends its measurement at its first pass that adds no
+# op once the request decodes; a measuring request runs its measurement first and the request after it, on the path a
+# request with no measurement runs.
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("tokens", [4, 32])
+def test_a_component_outside_the_decode_step_stops_at_its_first_pass_that_adds_no_op(tmp_path, tokens, engine_log):
+    """The head runs once per token after the decode step: its second pass (the request decodes by then) adds no op, so
+    its record is written there with 2 passes whatever the request's length, and it is measured no more."""
+    cache = _container(tmp_path)
+    model, head = _graph_executor(cache), _graph_executor(cache, "head")
+    for ex in (model, head):
+        ex._resolve_fp16_activation_policy(torch.float16)
+    _start_request(cache)
+    feeds = _decode_feeds()
+    _step(model, cache, {**feeds, "q": feeds["q"][:0]}, decode=False)
+    _step(head, cache, feeds, decode=False)
+    for _ in range(tokens):
+        _step(model, cache, feeds, decode=True)
+        _step(head, cache, feeds, decode=False)
+    rec = cal.CalibrationRecord.load(cal.store_path(MODEL, "head"))
+    assert rec.passes == 2 and set(rec.max_abs) == set(_decode_dag()["ops"])
+    assert cal.CalibrationRecord.load(cal.store_path(MODEL, "model")).passes == 3
+    assert "0 decode step(s), settled" in engine_log() and not cal.measuring()
+
+
+def test_a_component_run_with_no_decode_step_measures_the_whole_request(tmp_path):
+    """No decode step (a diffusion denoiser run once per step): the component keeps measuring to the request's end."""
+    cache = _container(tmp_path)
+    head = _graph_executor(cache, "head")
+    head._resolve_fp16_activation_policy(torch.float16)
+    _start_request(cache)
+    for _ in range(5):
+        _step(head, cache, _decode_feeds(), decode=False)
+    assert not cal.store_path(MODEL, "head").exists() and cal.active_census("head", cache).passes == 5
+    _end_request(cache)
+    assert cal.CalibrationRecord.load(cal.store_path(MODEL, "head")).passes == 5
+
+
+VOCAB = 8
+
+
+class _Session:
+    """A stand-in language-model session over the stand-in graph executor: the hidden state carries the next token,
+    the last token plus one - plus two on a run the census observes, standing for the unfused measuring path whose
+    logits differ from the conservative path's. `kv` is the sequence the session holds."""
+
+    def __init__(self, cache):
+        self.cache, self.executor, self.kv = cache, _graph_executor(cache), []
+
+    def _hidden(self, measured):
+        return torch.nn.functional.one_hot(torch.tensor([[(self.kv[-1] + 1 + int(measured)) % VOCAB]]), VOCAB).float()
+
+    def _run(self, feeds, decode):
+        measured = cal.active_census("model", self.cache) is not None
+        _step(self.executor, self.cache, feeds, decode)
+        return self._hidden(measured)
+
+    def prefill_steps(self, input_ids, batch_size, start=0, chunk=None):
+        if False:
+            yield
+        self.kv = [int(t) for t in input_ids[0].tolist()]
+        feeds = _decode_feeds()
+        return self._run({**feeds, "q": feeds["q"][:0]}, decode=False)
+
+    def decode_step(self, ids, inputs_embeds=None):
+        self.kv.append(int(ids.reshape(-1)[0]))
+        return self._run(_decode_feeds(), decode=True)
+
+
+class _Strategy:
+    """The head: a real graph executor run once per token (measured like any component), the logits read off the
+    hidden state."""
+
+    def __init__(self, cache):
+        self.cache, self.head = cache, _graph_executor(cache, "head")
+
+    def get_logits(self, last_hidden, step_idx):
+        _step(self.head, self.cache, _decode_feeds(), decode=False)
+        return last_hidden
+
+    def embed_token(self, next_token, step_idx):
+        return next_token
+
+    def prepare_decode_input(self, next_token, token_embed, batch_size):
+        return next_token, None
+
+
+class _Generator:
+    def __init__(self, max_tokens):
+        self.max_tokens, self.tokens = max_tokens, []
+
+    def __iter__(self):
+        return iter(range(self.max_tokens))
+
+    def sample(self, logits, step_idx):
+        return logits[:, -1, :].argmax(dim=-1, keepdim=True)
+
+    def commit(self, next_token, step_idx, token_id=None):
+        self.tokens.append(int(next_token.reshape(-1)[0]))
+        return len(self.tokens) >= self.max_tokens
+
+
+def _request(cache, max_tokens, enrolled):
+    """One request of the autoregressive flow over the stand-ins (the container's work, as the runtime executor runs it);
+    `enrolled`: loaded with no record, so this request measures. Its generated tokens."""
+    from neurobrix.core.runtime.steps import drain
+    from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
+    session, strategy, generator = _Session(cache), _Strategy(cache), _Generator(max_tokens)
+    if enrolled:
+        for ex in (session.executor, strategy.head):
+            ex._resolve_fp16_activation_policy(torch.float16)
+        _start_request(cache)
+    handler = AutoregressiveHandler.__new__(AutoregressiveHandler)
+    handler.ctx = SimpleNamespace(speculative="none")
+    with cal.container_scope(cache):
+        drain(handler._request_steps(session, strategy, generator, torch.tensor([[3, 5]]), 1, 0, None, None, None))
+    return generator.tokens
+
+
+@pytest.mark.parametrize("max_tokens", [1, 6])
+def test_a_measuring_request_s_output_equals_a_request_that_measures_nothing(tmp_path, max_tokens):
+    """The measured path's logits differ from the conservative path's (the stand-in's census path adds one): the
+    measuring request runs its measurement first and its own prefill and decode after it, so its tokens are a request
+    with no measurement's, and the records are written (ended at the request's length when it is shorter than the
+    censuses need)."""
+    plain = _request(_container_named(tmp_path, "Plain"), max_tokens, enrolled=False)
+    cache = _container(tmp_path)
+    measured = _request(cache, max_tokens, enrolled=True)
+    assert measured == plain == [(5 + 1 + i) % VOCAB for i in range(max_tokens)]
+    for component in ("model", "head"):
+        assert cal.CalibrationRecord.load(cal.store_path(MODEL, component)).max_abs
+    assert not cal.measuring()

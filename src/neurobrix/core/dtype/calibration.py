@@ -187,7 +187,8 @@ class RangeCensus:
         self._nonfinite_host: Dict[str, bool] = {}
         self.passes = 0
         self.decode_steps = 0      # the passes that were one decode step of an autoregressive flow
-        self.settled = False       # a decode step observed no op the census had not seen (`pass_done`)
+        self.settled = False       # its measurement may end: a pass observed no op the census had not seen (`settle`)
+        self.added = False         # the last pass observed an op the passes before it had not
         self._seen = 0             # ops observed when the last pass ended
         self.stimulus: Dict[str, Any] = {}   # the measuring request's fields (`measure_request`)
         self.dag: Optional[Dict[str, Any]] = None
@@ -231,19 +232,21 @@ class RangeCensus:
         """One pass of the component ended. `decode`: the pass was one decode step of an autoregressive flow;
         the first decode step that observed no op the census had not seen before it settles the census
         (`settled`): every op the request runs has been seen, and a model run's measurement may end there
-        (`settle`). A calibration ignores it and measures the whole request."""
+        (`settle`, which also settles a component outside the decode step). A calibration ignores it and
+        measures the whole request."""
         self.passes += 1
         seen = len(self._acc.keys() | self._acc_host.keys())
+        self.added = seen != self._seen
         if decode:
             self.decode_steps += 1
-            self.settled = self.settled or seen == self._seen
+            self.settled = self.settled or not self.added
         self._seen = seen
 
     def discard(self) -> None:
         """Forget what was observed; the binding (graph and signature) stays."""
         self._acc, self._nonfinite, self._acc_host, self._nonfinite_host = {}, {}, {}, {}
         self.passes = self.decode_steps = self._seen = 0
-        self.settled = False
+        self.settled = self.added = False
 
     def finalize(self) -> Dict[str, float]:
         """Largest finite magnitude per op (one host read per op)."""
@@ -267,10 +270,13 @@ class RangeCensus:
 # does not hold it reads the container whose work runs (`container_scope`). Two ways in:
 # `neurobrix calibrate` measures every component that asks (`begin_calibration`, `_EVERY`);
 # a model run measures only the components it enrolled because they have no usable record
-# (`enroll`; written by `write_measured` when the census settles on a decode step, `settle`,
-# else at the end of the request, `take_enrolled`).
+# (`enroll`; written by `write_measured` when the census settles, `settle`, else at the end of
+# the request, `take_enrolled`).
 _ACTIVE: Optional[Dict[Tuple[Optional[str], str], RangeCensus]] = None
 _EVERY = False
+# The containers whose measuring request has run a decode step (`request_decodes`): a component
+# they still measure outside the decode step settles at its first pass that adds no op (`settle`).
+_DECODING: set = set()
 _CONTAINER: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("nbx_census_container", default=None)
 _UNMEASURED: contextvars.ContextVar[bool] = contextvars.ContextVar("nbx_unmeasured_request", default=False)
 
@@ -355,22 +361,31 @@ def measuring() -> bool:
     return _ACTIVE is not None and not _EVERY
 
 
+def _release(keys) -> None:
+    """The censuses at `keys` leave the session (their measurement ended); a container with no census
+    left is no longer decoding under measurement, and an empty session is no session."""
+    global _ACTIVE
+    for key in keys:
+        del _ACTIVE[key]
+    left = {key[0] for key in _ACTIVE}
+    _DECODING.intersection_update(left)
+    if not _ACTIVE:
+        _ACTIVE = None
+
+
 def take_enrolled(container: Optional[str]) -> Dict[str, RangeCensus]:
     """The censuses a model run enrolled for `container`, by component, removed from the session
     (their measurement ends here); {} when there is none. Inside `unmeasured_request` nothing is
     taken: the censuses are emptied of what that request observed and stay enrolled."""
-    global _ACTIVE
     if _EVERY or _ACTIVE is None:
         return {}
     mine = {key: census for key, census in _ACTIVE.items() if key[0] == container}
     if not request_measures():
         for census in mine.values():
             census.discard()
+        _DECODING.discard(container)
         return {}
-    for key in mine:
-        del _ACTIVE[key]
-    if not _ACTIVE:
-        _ACTIVE = None
+    _release(mine)
     return {component: census for (_, component), census in mine.items()}
 
 
@@ -384,23 +399,72 @@ def measure_request(container: Optional[str], stimulus: Dict[str, Any]) -> None:
             census.stimulus = dict(stimulus)
 
 
+def request_decodes(container: Optional[str] = None) -> None:
+    """A decode step of the request now running on `container` (default: the container whose work
+    runs, `container_scope`) has run, while that request measures: from here on a component it still
+    measures outside the decode step settles at its first pass that adds no op (`settle`)."""
+    if measuring() and request_measures():
+        _DECODING.add(_key("", container)[0])
+
+
 def settle(container: Optional[str], component_name: str, engine: str) -> bool:
-    """A model run's census of `component_name` that settled on its last pass (`RangeCensus.settled`):
-    its record is written now and its measurement ends (the component leaves the session); the rest of
-    the request runs as an unmeasured run does. False when nothing settled, inside a request that
-    measures nothing (`unmeasured_request`), and while a calibration runs (it measures whole requests)."""
-    global _ACTIVE
+    """A model run's census of `component_name` whose measurement may end on its last pass: a decode
+    step that observed no op the census had not seen (`RangeCensus.settled`), or - once its request
+    decodes (`request_decodes`) - any later pass of a component outside the decode step that observed
+    none. Its record is written now and its measurement ends (the component leaves the session); the
+    rest of the request runs as an unmeasured run does, so the number of passes measured no longer
+    grows with the request's length. False when nothing settled, inside a request that measures
+    nothing (`unmeasured_request`), and while a calibration runs (it measures whole requests)."""
     if _EVERY or _ACTIVE is None or not request_measures():
         return False
     key = _key(component_name, container)
     census = _ACTIVE.get(key)
-    if census is None or not census.settled:
+    if census is None:
         return False
-    del _ACTIVE[key]
-    if not _ACTIVE:
-        _ACTIVE = None
+    if not census.settled:
+        if key[0] not in _DECODING or census.passes < 2 or census.added:
+            return False
+        census.settled = True
+    _release([key])
     write_measured(key[0], component_name, census, engine)
     return True
+
+
+def measured_passes(container: Optional[str] = None) -> Dict[str, int]:
+    """{component: passes so far} of the censuses the request now running on `container` (default: the
+    container whose work runs) measures; {} when it measures nothing (no component enrolled, a
+    calibration running, or `unmeasured_request`). The mark a flow takes before a measuring prefix
+    (`measured_since`, `end_measurement`)."""
+    if _EVERY or _ACTIVE is None or not request_measures():
+        return {}
+    owner = _key("", container)[0]
+    return {component: census.passes for (c, component), census in _ACTIVE.items() if c == owner}
+
+
+def measured_since(before: Dict[str, int], container: Optional[str] = None) -> Dict[str, RangeCensus]:
+    """The censuses of `before` that ran a pass since it was taken and are still measured (unsettled)."""
+    if _ACTIVE is None:
+        return {}
+    owner = _key("", container)[0]
+    out = {}
+    for component, passes in before.items():
+        census = _ACTIVE.get((owner, component))
+        if census is not None and census.passes > passes:
+            out[component] = census
+    return out
+
+
+def end_measurement(before: Dict[str, int], engine: str, container: Optional[str] = None) -> None:
+    """The measurement of every census of `before` that ran since it was taken ends now, settled or not:
+    its record is written (`write_measured`) and the component leaves the session, so the rest of the
+    request runs it as an unmeasured run does. A census that did not run since keeps measuring."""
+    owner = _key("", container)[0]
+    ended = measured_since(before, owner)
+    if not ended:
+        return
+    _release([(owner, component) for component in ended])
+    for component, census in ended.items():
+        write_measured(owner, component, census, engine)
 
 
 def write_measured(container: Optional[str], component_name: str, census: RangeCensus, engine: str) -> None:

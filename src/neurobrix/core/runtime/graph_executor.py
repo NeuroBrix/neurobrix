@@ -2892,6 +2892,12 @@ class GraphExecutor:
         self._range_census = _cal_seq.active_census(self._component_name, getattr(self, "_cache_path", None))
         # COMPILED MODE (default): uses CompiledSequence with PyTorch ops
         if self.mode == "compiled":
+            # A sequence compiled while a census observed it runs every op unfused: once the measurement ended (or
+            # began) it is rebuilt as a run in that state compiles it.
+            measured = self._range_census is not None
+            if measured != self.__dict__.get("_compiled_measured", measured):
+                self._interceptors_dirty = True
+            self._compiled_measured = measured
             self._execute_compiled_graph()
             self._settle_census()
             return
@@ -2973,17 +2979,20 @@ class GraphExecutor:
         self._settle_census()
 
     def _settle_census(self) -> None:
-        """A model run's census that settled on this run (a decode step observed no op it had not seen,
-        `RangeCensus.settled`): its record is written now (`calibration.settle`) and the rest of the request
-        runs the conservative path as an unmeasured run does - the compiled sequence rebuilt from the next
-        run on, so the fusion store and the captured decode step come back."""
-        census = getattr(self, "_range_census", None)
-        if census is None or not census.settled:
-            return
+        """The end of one run of this component while its request measures: a decode step marks the request as
+        decoding (`calibration.request_decodes`), and a census whose measurement may end on this run (a decode
+        step that observed no op it had not seen, or a later pass of a component outside the decode step once
+        its request decodes) is written now (`calibration.settle`); the rest of the request runs the conservative
+        path as an unmeasured run does - the compiled sequence rebuilt from the next run on, so the fusion store
+        and the captured decode step come back."""
         from neurobrix.core.dtype import calibration as _cal
-        if _cal.settle(getattr(self, "_cache_path", None), self._component_name, self.mode):
+        if not _cal.measuring():
+            return
+        container = getattr(self, "_cache_path", None)
+        if self.decode_step:
+            _cal.request_decodes(container)
+        if getattr(self, "_range_census", None) is not None and _cal.settle(container, self._component_name, self.mode):
             self._range_census = None
-            self._interceptors_dirty = True
 
     def _native_entry(self, input_name: str, value):
         """An input as the native engines take it at the component's entry (the PyTorch branch's `entry`)."""

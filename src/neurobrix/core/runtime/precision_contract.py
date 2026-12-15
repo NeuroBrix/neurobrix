@@ -300,7 +300,7 @@ def resolve(cache_path: Optional[str], component_name: str,
 def _measure_on_this_run(cache_path: Optional[str], component_name: str, dag: Dict[str, Any]) -> None:
     """The component runs the conservative path for want of a usable record: the census
     `neurobrix calibrate` installs observes this run (keyed by this container and component) and
-    its record is written to the engine store when its census settles on a decode step
+    its record is written to the engine store when its census settles (a pass that adds no op)
     (`calibration.settle`), else at the end of the request (the PyTorch executor's
     `_end_of_request`); the next load reads it. A record the
     container carries is never measured over, even when refused: it keeps precedence. A

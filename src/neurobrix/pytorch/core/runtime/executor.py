@@ -516,7 +516,7 @@ class RuntimeExecutor:
 
     def _write_measured_records(self, completed: Optional[Dict[str, Any]]) -> None:
         """The precision records this request still measures at its end (`precision_contract.resolve(measure=True)`
-        enrolled every component it found without a usable record; a census that settled on a decode step was
+        enrolled every component it found without a usable record; a census that settled during the request was
         written there, `calibration.settle`), written by `calibration.write_measured`; the next load reads them. A
         failed request writes nothing (the next run measures again); a request that measures nothing
         (`calibration.unmeasured_request`, a serving daemon's warmup) leaves them enrolled for the next one."""
