@@ -37,14 +37,15 @@ def test_the_budget_is_the_declared_figure_whatever_is_free(monkeypatch, free):
 
 
 def test_the_engine_s_measured_base_comes_off_the_declared_figure(monkeypatch):
+    from neurobrix.triton.prism import solver as TS          # a --triton run's Prism (the branch door)
     st = HM.MemoryState(available_mb=11581, source="the Mac's reading")
-    monkeypatch.setattr(S, "memory_state", lambda: st)
-    monkeypatch.setattr(S, "_census_shadow_active", lambda: False)
+    monkeypatch.setattr(TS, "memory_state", lambda: st)
+    monkeypatch.setattr(TS, "_census_shadow_active", lambda: False)
     import dataclasses
     base = profile(APPLE_M4_PRO)
     def with_base(mb):
         return dataclasses.replace(base, cpu=dataclasses.replace(base.cpu, runtime_base_mb=mb))
-    solver = S.PrismSolver()
+    solver = TS.PrismSolver()
     solver._mode = "triton"
     declared = _pool(APPLE_M4_PRO)                               # no coefficient since 2026-10-25
     assert solver._prepare_devices(with_base({"triton": 1500}))[0].budget_mb == pytest.approx(declared - 1500)

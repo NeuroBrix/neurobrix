@@ -15,7 +15,6 @@ Covers three interacting defects that caused OOMs on multi-GPU pipeline_parallel
 from __future__ import annotations
 
 from types import SimpleNamespace
-import pytest
 
 MB = 1024 * 1024
 
@@ -46,16 +45,12 @@ def _make_mem(weight_mb: float, act_mb: float = 100.0, overhead_mb: float = 0.0)
     )
 
 
-@pytest.mark.parametrize("branch", ["pytorch", "triton"])
-def test_per_card_kv_accounting_and_drain_cliff_respect_heavier_card(branch):
-    if branch == "pytorch":
-        from neurobrix.pytorch.prism.solver import (
-            PrismSolver, DeviceState, ComponentAllocation, ExecutionPlan, KVCachePlan,
-        )
-    else:
-        from neurobrix.triton.prism.solver import (
-            PrismSolver, DeviceState, ComponentAllocation, ExecutionPlan, KVCachePlan,
-        )
+def test_per_card_kv_accounting_and_drain_cliff_respect_heavier_card():
+    # the drain cliffs and the card room beside the KV share are the Triton Prism's: a --triton run is never planned
+    # by the PyTorch Prism (the branch door)
+    from neurobrix.triton.prism.solver import (
+        PrismSolver, DeviceState, ComponentAllocation, ExecutionPlan, KVCachePlan,
+    )
 
     solver = PrismSolver()
     solver._mode = "triton"
@@ -63,7 +58,7 @@ def test_per_card_kv_accounting_and_drain_cliff_respect_heavier_card(branch):
     solver._serve_requested = False
     solver._serve_cold_fallback = False
     solver._input_config = None
-    solver._load_copies_mb = 0.0
+    solver._load_copies_mb = 0.0         # the Triton loader's copies in flight: the Triton Prism's alone
 
     mem_cfg = {
         "deferred_drain_cliff_bytes": 2000 * MB,

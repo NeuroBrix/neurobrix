@@ -26,19 +26,19 @@ def _facts(unified=True, rates=RATES):
     base = {n: None for n in fields}
     base.update(unified=unified, load_rates=rates)
     for n in fields:
-        if base[n] is None and n not in ("load_rates", "gemv_rates", "expert_copy_bps"):
+        if base[n] is None and n not in ("load_rates", "gemv_rates"):
             base[n] = 1.0
     return T.DeviceFacts(**base)
 
 
 def test_a_unified_miss_is_priced():
-    assert T._miss_bps(_facts(), "triton", "model", "BF16", "mps:0") is not None
+    assert T._miss_bps(_facts(), "triton", "BF16", "mps:0") is not None
 
 
 def test_it_is_the_measured_cold_device_load_rate():
-    assert T._miss_bps(_facts(), "triton", "model", "BF16", "mps:0") == pytest.approx(2.38e9)
+    assert T._miss_bps(_facts(), "triton", "BF16", "mps:0") == pytest.approx(2.38e9)
 
 
 def test_an_unmeasured_rate_is_refused_by_name():
     with pytest.raises(T.MissingFact, match="weight_load_gbps.triton.BF16.device.cold"):
-        T._miss_bps(_facts(rates={}), "triton", "model", "BF16", "mps:0")
+        T._miss_bps(_facts(rates={}), "triton", "BF16", "mps:0")

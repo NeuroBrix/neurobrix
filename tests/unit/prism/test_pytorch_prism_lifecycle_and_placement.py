@@ -45,7 +45,6 @@ def test_single_gpu_lifecycle_uses_max_persistent_activation(monkeypatch):
 
     monkeypatch.setattr(solver, "_classify_lifecycle", lambda _c: ({"comp_a", "comp_b"}, {"comp_t"}))
     monkeypatch.setattr(solver, "_effective_capacity_mb", lambda d: d.capacity_mb)
-    monkeypatch.setattr(solver, "_arena_over_allocation", lambda *a, **kw: False)
 
     res = solver._try_single_gpu_lifecycle(
         sorted_comps, comp_mem, devices, shard_sizes, profile=SimpleNamespace(), container=SimpleNamespace()
@@ -78,7 +77,6 @@ def test_component_placement_attention_has_no_20000mb_hardcoded_floor(monkeypatc
         return fresh[0] if (fresh[0].capacity_mb - fresh[0].used_mb) >= min_req else None
 
     monkeypatch.setattr(solver, "_find_pipeline_device", _fake_find)
-    monkeypatch.setattr(solver, "_arena_over_allocation", lambda *a, **kw: False)
 
     res = solver._try_component_placement(
         sorted_comps, comp_mem, devices, shard_sizes, profile=SimpleNamespace(), container=SimpleNamespace()

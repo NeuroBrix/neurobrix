@@ -73,8 +73,8 @@ def test_the_compiled_engine_reads_the_text_head_s_transpose_in_place_and_no_oth
                               "head_component": "lm_head"})
     cfg = InputConfig(batch_size=1, dtype="float16", flow=fb)
     free = ActivationProfiler.weight_transposes_free
-    assert free("compiled", cfg, "lm_head") and not free("compiled", cfg, "language_model")
-    assert free("triton", cfg, "language_model") and not free("compiled", InputConfig(batch_size=1), "lm_head")
+    assert free(cfg, "lm_head") and not free(cfg, "language_model")
+    assert not free(InputConfig(batch_size=1), "lm_head")
 
 
 def test_the_daemon_states_no_batch_and_no_dtype_of_its_own():

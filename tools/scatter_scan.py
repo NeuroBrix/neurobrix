@@ -72,15 +72,15 @@ NOT_SEMANTIC = {
     ("triton/core/module/tiling_engine.py", "_detect_pixel_shuffle_broadcast_chains"): "graph pattern detection",
     ("core/runtime/graph/promotion.py", "_promote_int"): "symbolic seq_len promotion of build constants (a graph pass)",
     ("core/runtime/graph/promotion.py", "_promote_int_value"): "symbolic seq_len promotion of build constants (a graph pass)",
-    ("pytorch/prism/solver.py", "_arena_over_allocation"): "Prism's decision on a fact of the library (the arena's "
+    ("triton/prism/solver.py", "_arena_over_allocation"): "Prism's decision on a fact of the library (the arena's "
         "bytes, nbxtensor.memory.layout; the device's largest allocation, the profile) - COST.md section 2",
-    ("pytorch/prism/solver.py", "_store_arena_over_allocation"): "Prism's decision on a fact of the library (an expert "
+    ("triton/prism/solver.py", "_store_arena_over_allocation"): "Prism's decision on a fact of the library (an expert "
         "store's dense arena, nbxtensor.memory.layout) - COST.md section 2",
     ("triton/prism/autodetect.py", "_measure_arena_factor"): "the engine measuring a profile fact at its first launch "
         "(the arena's hold over Prism's walk, triton/prism/arena_probe): the hold is the library's own peak window",
-    ("pytorch/prism/solver.py", "_arena_door"): "Prism's policy over a plan, reading the two facts above - COST.md "
+    ("triton/prism/solver.py", "_arena_door"): "Prism's policy over a plan, reading the two facts above - COST.md "
         "section 2",
-    ("pytorch/prism/solver.py", "_arena_mb_of"): "reads the arena bytes the library laid out (ComponentMemory.arena_bytes) "
+    ("triton/prism/solver.py", "_arena_mb_of"): "reads the arena bytes the library laid out (ComponentMemory.arena_bytes) "
         "and refuses where none was",
     ("pytorch/strategies/zero3.py", "_install_block_on_arena"): "the zero3 ratchet handing a block's device copy to "
         "the sequence (`seq.rebind_partial`, `recompute_op_devices_for_slots`): a call of the sequence's binding API, "

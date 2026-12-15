@@ -139,7 +139,8 @@ def test_the_kv_refusal_names_every_rejection_after_scoring(monkeypatch):
     # device's whole memory, so every whole candidate is still scored and rejected by the KV check.
     machine = copy.deepcopy(APPLE_M4_PRO)
     machine["devices"][0]["max_allocation_mb"] = machine["devices"][0]["memory_mb"]
-    probe = PrismSolver()
+    from neurobrix.triton.prism.solver import PrismSolver as TritonPrismSolver   # the drain is the Triton Prism's
+    probe = TritonPrismSolver()
     probe._mode = "triton"
     drain = probe._deferred_drain_mb(probe._prepare_devices(profile(machine))[0])
     impose_rung(monkeypatch, 15360 + int(round(drain)))

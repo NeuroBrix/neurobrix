@@ -479,19 +479,19 @@
     4
    ],
    "src/neurobrix/pytorch/prism/host_footprint.py::host_footprint": [
-    96,
-    3
+    86,
+    2
    ],
    "src/neurobrix/pytorch/prism/layer_partition.py::LayerPartitioner._chunk_regions": [
-    68,
+    61,
     5
    ],
    "src/neurobrix/pytorch/prism/layer_partition.py::LayerPartitioner._greedy_on": [
-    99,
+    93,
     3
    ],
    "src/neurobrix/pytorch/prism/layer_partition.py::LayerPartitioner._greedy_swapped": [
-    78,
+    74,
     4
    ],
    "src/neurobrix/pytorch/prism/layer_partition.py::LayerPartitioner._new_region": [
@@ -523,7 +523,7 @@
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._compute_memory": [
-    228,
+    227,
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._detect_op_level_tiling_pairs": [
@@ -539,7 +539,7 @@
     6
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._fail_error": [
-    95,
+    81,
     3
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._identify_pixel_shuffle_chain_proxy_uids": [
@@ -547,7 +547,7 @@
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._place_component": [
-    79,
+    67,
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._scale_activations_to_request": [
@@ -559,7 +559,7 @@
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._solve_at_rung": [
-    568,
+    544,
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._spatial_component_tiling": [
@@ -575,15 +575,15 @@
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._try_layer_streaming_against": [
-    255,
+    237,
     3
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._try_layer_streaming_against._cut": [
-    129,
+    113,
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._try_op_level_tiling": [
-    85,
+    80,
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._try_pipeline_parallel": [
@@ -607,7 +607,7 @@
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::explain_plan": [
-    111,
+    108,
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::plan_record": [
@@ -1091,7 +1091,7 @@
    "src/neurobrix/core/runtime/graph_executor.py": 1954,
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2440,
    "src/neurobrix/pytorch/prism/autodetect.py": 1765,
-   "src/neurobrix/pytorch/prism/solver.py": 5893,
+   "src/neurobrix/pytorch/prism/solver.py": 5530,
    "src/neurobrix/triton/prism/autodetect.py": 1810,
    "src/neurobrix/triton/prism/solver.py": 6064,
    "src/neurobrix/triton/sequence.py": 2294

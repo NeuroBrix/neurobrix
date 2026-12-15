@@ -245,8 +245,8 @@ def test_the_compiled_load_of_a_unified_store_passes_only_its_dense_part_through
     plan = SimpleNamespace(components={"model": alloc}, component_memory={"model": _model_mem()},
                            loading_mode="lazy")
     keys = {"model": {"dense.w": 100 * MB, "e0": 50 * MB, "e1": 50 * MB}}
-    args = (plan, keys, {"model": {"s0": 100 * MB, "s1": 50 * MB, "s2": 50 * MB}}, "compiled", None, {"bfloat16": 2},
-            lambda k: False, {"model": {"bfloat16"}})
+    args = (plan, keys, {"model": {"s0": 100 * MB, "s1": 50 * MB, "s2": 50 * MB}}, None, {"bfloat16": 2},
+            {"model": {"bfloat16"}})
     one = {"load_workers": 3, "pinned_in_flight": 4}
     # 3 workers, a shard each: the 100 MB tensor, and a run of at most the 64 MiB bound for each 50 MB expert
     assert host_footprint(*args, **one)["transient_bytes"] == (100 + 64 + 64) * MB

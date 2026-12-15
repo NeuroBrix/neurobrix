@@ -39,7 +39,7 @@ def test_the_profiler_counts_its_graph_outputs_at_the_binding():
 def test_the_output_term_is_part_of_the_figure():
     plan = NS(components={"m": NS(device="cuda:0", dtype="float16", shard_map={})},
               component_memory={}, loading_mode="lazy")
-    f = H.host_footprint(plan, {"m": {}}, {"m": {}}, "triton", 0, {"float16": 2}, lambda k: False,
+    f = H.host_footprint(plan, {"m": {}}, {"m": {}}, 0, {"float16": 2},
                          output_bytes=346 * MB)
     assert f["output_bytes"] == 346 * MB and f["total_bytes"] == 346 * MB
     assert "output 346 MB" in H.summary(f)

@@ -1,5 +1,6 @@
 """The Triton engine's refusal is typed as an engine switch (`CpuPlanUnderPyTorch`: the command's door offers the
-PyTorch engine's CPU plan) only where the failed solve established that plan - both twins of `prism/slow_plan`.
+PyTorch engine's CPU plan) only where the failed solve established that plan (`triton/prism/slow_plan`). The PyTorch
+Prism plans the CPU plan itself: its refusals are plain, never an engine switch (the last two tests).
 
   * the busy re-plan (`busy_refusal`): its solve's refusal said the CPU plan fits (typed); a refusal that said it does
     not (its largest component over the host RAM available), or any other refusal, stays what it is;
@@ -17,7 +18,7 @@ import pytest
 
 from neurobrix.core.slow_consent import CpuPlanUnderPyTorch
 
-TWINS = ("neurobrix.triton.prism.slow_plan", "neurobrix.pytorch.prism.slow_plan")
+TWINS = ("neurobrix.triton.prism.slow_plan",)
 DOOR = "cuda:0: the plan places 5062 MB on this pool and 284 MB are free now"
 NEED = (5062.0, 284.0, "on cuda:0")
 
@@ -92,3 +93,30 @@ def test_the_capacity_refusal_reads_the_known_budget(solver):
     import inspect
     mod = importlib.import_module(solver)
     assert "host_mb=host_budget_known(profile, self._host_budget_mb)" in inspect.getsource(mod.PrismSolver)
+
+
+def test_the_pytorch_busy_refusal_says_the_door_and_the_re_plan_s_refusal():
+    """Injection: the door or the re-plan's first line dropped, or a typed engine switch returned -> RED."""
+    from neurobrix.pytorch.prism import slow_plan as sp
+    refusal = sp.busy_refusal(DOOR, 15558.0, RuntimeError("No plan fits the memory free\nthe ladder"))
+    assert type(refusal) is RuntimeError, type(refusal)
+    said = str(refusal)
+    assert said.startswith(DOOR + "\nRe-planned on the memory free now (machine busy: 15558 MB taken by other "
+                           "applications) - no plan fits it either:\nNo plan fits the memory free"), said
+    assert "the ladder" not in said, said
+
+
+def test_the_pytorch_capacity_refusal_names_the_cpu_plan_or_the_unified_pool():
+    """Injection: a typed engine switch, the host budget unsaid, or the unified pool said as a host rung -> RED."""
+    from neurobrix.pytorch.prism import slow_plan as sp
+    card = SimpleNamespace(device_string="cuda:0", capacity_mb=284.0)
+    comps = [("transformer", SimpleNamespace(total_mb=57000.0))]
+    kw = dict(devices=[card], sorted_comps=comps, biggest=("transformer", 57000.0))
+    host = sp.capacity_refusal(" [ladder]", unified=False, host_mb=16000.0, **kw)
+    assert type(host) is RuntimeError and str(host) == (
+        "No plan fits the memory free: the last rung, the CPU plan, needs 57,000 MB of host RAM for transformer, the "
+        "CPU plan's largest component, and 16,000 MB are available. It runs with that much host RAM free or a smaller "
+        "input. [ladder]"), str(host)
+    assert "the host RAM available is not measured" in str(sp.capacity_refusal("", unified=False, host_mb=None, **kw))
+    pool = str(sp.capacity_refusal("", unified=True, host_mb=16000.0, **kw))
+    assert pool.startswith("No plan fits the memory of cuda:0: transformer needs 57,000 MB and 284 MB are usable"), pool

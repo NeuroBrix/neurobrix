@@ -13,7 +13,8 @@ from neurobrix.triton.prism.solver import PrismSolver as TritonPrismSolver
 
 def _make_solver(cls, dev_cls, *, routed_moe: bool, demote_override=None):
     solver = cls()
-    solver._mode = "triton" if cls is TritonPrismSolver else "compiled"
+    triton = cls is TritonPrismSolver
+    solver._mode = "triton" if triton else "compiled"
     solver._component_tiling = {}
     solver._component_stream = {}
     solver._unified_expert_stores = {}
@@ -22,7 +23,9 @@ def _make_solver(cls, dev_cls, *, routed_moe: bool, demote_override=None):
         device_string="cuda:0",
         capacity_mb=31284.0,
         external_used_mb=0.0,
-        budget_mb=31284.0,
+        # the Triton hot loop keeps its smallest drain (256 MB) off the card's budget; the compiled engine queues
+        # none, so its card is given the budget the Triton one leaves: the same room on both sides
+        budget_mb=31284.0 if triton else 31284.0 - 256.0,
         spec=SimpleNamespace(has_unified_memory=False, brand="nvidia", architecture="volta", index=0, memory_mb=32768),
     )
     dev.get_cost_multiplier = lambda _dt: 1.0
@@ -39,10 +42,11 @@ def _make_solver(cls, dev_cls, *, routed_moe: bool, demote_override=None):
     solver._get_component_dtype = lambda _c, _n: "float16"
     solver._live_activation_mb = lambda m, _d=None: float(m.activation_mb)
     solver._whole_component_mb = lambda _c, _n, m, _d: float(m.weight_mb + m.activation_mb)
-    solver._whole_usable_mb = lambda _d: 31028.0
     solver._usable_mb = lambda _d: 31028.0
-    solver._arena_over_allocation = lambda *_a: None
-    solver._deferred_drain_floor_mb = lambda _d: 256.0
+    if triton:
+        solver._whole_usable_mb = lambda _d: 31028.0
+        solver._arena_over_allocation = lambda *_a: None
+        solver._deferred_drain_floor_mb = lambda _d: 256.0
     solver._phase_peak_carried_mb = lambda _c, costs: sum(costs.values()) / (1024 * 1024)
     solver._zero3_window_mb = lambda _c, _n: 512.0
 
