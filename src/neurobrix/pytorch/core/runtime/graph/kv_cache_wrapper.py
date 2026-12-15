@@ -17,6 +17,7 @@ ZERO FALLBACK: Missing layer_idx annotation = explicit error.
 """
 
 from dataclasses import dataclass
+import math
 from typing import Callable, Dict, List, Optional, Tuple
 import torch
 import torch.nn.functional as F
@@ -126,6 +127,7 @@ class KVCacheAttentionWrapper:
     _chunk_start = 0
     _chunk_real = None
     _whole_pages = False
+    _rows = 1               # new positions the decode step under way brings (`begin_rows`)
 
     def __init__(self, config: KVCacheConfig, num_heads: int = 0):
         """
@@ -155,6 +157,23 @@ class KVCacheAttentionWrapper:
         self._chunk_real: Optional[int] = None
         self._whole_pages = False
         self._chunk_masks: Dict = {}
+
+    def rows_supported(self, n: int) -> bool:
+        """Whether the cache takes a decode step of `n` new positions (`PagedKVCache.decode_rows`): one sequence, the
+        fp cache, nothing spilled, `n` within what it declares."""
+        c = self.cache
+        return 1 < n <= c.max_decode_rows and c.batch == 1 and not c.spilled and c.kv_quant == "none"
+
+    def begin_rows(self, n: int) -> None:
+        """The next run is a decode step of `n` new positions (a speculative verify pass): it appends and attends at
+        the layer's length like a one-token step, `n` rows at once - the same calls, the same captured step."""
+        if not self.rows_supported(n):
+            raise RuntimeError(f"ZERO FALLBACK: a decode step of {n} rows needs the fp, unspilled, one-sequence paged cache")
+        self.set_decode_mode()
+        self._rows = int(n)
+
+    def end_rows(self) -> None:
+        self._rows = 1                  # the position offset is the session's `set_decode_mode` after the run
 
     def begin_chunk(self, start: int, real: int, whole_pages: bool) -> None:
         """The next prefill run is one chunk: positions start .. start+rows-1 of which `real` are the request's, the
@@ -329,22 +348,27 @@ class KVCacheAttentionWrapper:
         if self._is_prefill and self._whole_pages:
             return self._prefill_over_pages(q, k, v, attn_mask, dropout_p, scale, layer_idx)
 
+        if not self._is_prefill:
+            # The paged cache: append at the layer's length, attend over the sequence's positions (the Triton
+            # twin's decode branch, triton/kv_cache.py). The graph's own decode mask covers only the step's keys (the
+            # built causal mask over the new positions): every query row reads every cached position before it,
+            # which the cache's decode does. A mask over MORE keys than the step brought would constrain the cache
+            # and cannot be honoured: refused by name, never dropped.
+            if attn_mask is not None and int(attn_mask.shape[-1]) != int(k.shape[2]):
+                raise RuntimeError(
+                    "ZERO FALLBACK: a decode step's attention carries a mask over the cache the paged KV read does "
+                    f"not apply ({tuple(attn_mask.shape)}); the paged cache reads each sequence's own length")
+            sc = float(scale) if scale is not None else 1.0 / math.sqrt(int(q.shape[-1]))
+            step = self.cache.decode_rows if self._rows > 1 else self.cache.decode
+            return step(layer_idx, q, k, v, sc, q_round=get_torch_dtype(self.config.dtype))
+
         # Update cache (lazy allocation on k's device)
         k_full, v_full = self.cache.update(layer_idx, k, v)
-        if self.cache.spilled and not self._is_prefill:
-            return self._decode_over_spill(q, k_full, v_full, attn_mask, scale, layer_idx)
-
-        # GQA: Re-expand cached K/V from num_kv_heads to num_heads for SDPA
-        if self._gqa_group_size > 1:
-            batch, kv_heads, cached_len, k_dim = k_full.shape
-            k_full = k_full.unsqueeze(2).expand(-1, -1, self._gqa_group_size, -1, -1).reshape(batch, self._num_heads, cached_len, k_dim)
-            v_dim = v_full.shape[-1]
-            v_full = v_full.unsqueeze(2).expand(-1, -1, self._gqa_group_size, -1, -1).reshape(batch, self._num_heads, cached_len, v_dim)
 
         # Drop stale mask from pattern-reassembled SDPA.
         # After KV cache concatenation, k_full's seq_len grows beyond
         # the mask's static dimensions. The wrapper handles causal
-        # masking via is_causal (prefill) or attend-all (decode).
+        # masking via is_causal.
         mask_dropped = False
         if attn_mask is not None:
             kv_seq = k_full.shape[2]
@@ -356,22 +380,13 @@ class KVCacheAttentionWrapper:
                 # refused by name (attention_mask.require_causal_frozen_mask).
                 require_causal_frozen_mask(
                     attn_mask, q.shape[2], kv_seq,
-                    f"KV interceptor (layer {layer_idx}, "
-                    f"{'prefill' if self._is_prefill else 'decode'})",
+                    f"KV interceptor (layer {layer_idx}, prefill)",
                     align_lengths=self._is_prefill)
                 attn_mask = None
                 mask_dropped = True
 
-        # Determine causal masking
-        # CRITICAL FIX: During decode with KV cache, is_causal=True is WRONG!
-        # PyTorch's is_causal creates a lower-triangular mask based on Q length.
-        # With padded Q (seq=64) and cached K/V (seq=cache_len+1), position 0 of Q
-        # would only see position 0 of K, instead of ALL cached positions!
-        # Solution: During decode (not prefill), disable is_causal and attend to all K/V.
-        if not self._is_prefill:
-            # Decode: Q position 0 should attend to ALL cached K/V (no causal mask needed)
-            use_causal = False
-        elif mask_dropped:
+        # Determine causal masking (prefill: a decode step attends in the cache above)
+        if mask_dropped:
             # Prefill with dropped mask: use causal masking to replace it.
             # Pattern-reassembled SDPA may have is_causal=False (because it
             # expected an explicit mask), but since the mask was dropped,
@@ -513,35 +528,6 @@ class KVCacheAttentionWrapper:
                                f"writes {4 * heads * block} bytes of scores beside {key_bytes * block} "
                                f"bytes of keys; the plan leaves {budget}")
         return block, span
-
-    def _decode_over_spill(self, q, k_card, v_card, attn_mask, scale, layer_idx: int) -> torch.Tensor:
-        """A decode step of a sequence whose oldest positions spilled to host memory: the card's partial over its
-        positions (unnormalised acc, max m, sum l, fp32, as the Triton split kernel's) and the host's over the spilled
-        ones (pytorch/kv_host_tier's host decode partial, the same op as the Triton engine's), merged by log-sum-exp -
-        exact.
-        q [1, H, 1, D] · k_card / v_card [1, H_kv, T_card, D] (the KV heads, never expanded) -> [1, H, 1, D_v]."""
-        if attn_mask is not None:
-            require_causal_frozen_mask(attn_mask, 1, int(attn_mask.shape[-1]),
-                                       f"KV interceptor (layer {layer_idx}, decode over spilled positions)")
-        cache_dtype = k_card.dtype
-        heads, d = int(q.shape[1]), int(q.shape[3])
-        kv_heads = int(k_card.shape[1])
-        groups = heads // kv_heads
-        sc = float(scale) if scale is not None else d ** -0.5
-        qr = q.to(cache_dtype).float()                                     # q as the card reads it
-        qg = qr.reshape(kv_heads, groups, d)
-        s = torch.matmul(qg, k_card[0].float().transpose(1, 2)) * sc       # [H_kv, groups, T_card]
-        m = s.amax(dim=2)
-        p = torch.exp(s - m[..., None])
-        acc, l = torch.matmul(p, v_card[0].float()), p.sum(dim=2)
-        h_acc, h_m, h_l = (torch.from_numpy(x).to(q.device) for x in self.cache.host_spill.partial(
-            layer_idx, qr.reshape(heads, d).cpu().numpy(), groups, sc))
-        h_acc, h_m, h_l = h_acc.reshape(kv_heads, groups, -1), h_m.reshape(kv_heads, groups), h_l.reshape(kv_heads, groups)
-        mn = torch.maximum(m, h_m)
-        c1 = torch.where(torch.isneginf(m), torch.zeros_like(m), torch.exp(m - mn))
-        c2 = torch.where(torch.isneginf(h_m), torch.zeros_like(h_m), torch.exp(h_m - mn))
-        out = (acc * c1[..., None] + h_acc * c2[..., None]) / (l * c1 + h_l * c2)[..., None]
-        return out.reshape(1, heads, 1, -1).to(cache_dtype)
 
     def reset_for_new_sequence(self) -> None:
         """Reset cache for a new generation sequence."""
