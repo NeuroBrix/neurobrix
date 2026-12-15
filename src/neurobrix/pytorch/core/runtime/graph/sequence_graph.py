@@ -30,8 +30,9 @@ The replay launches the kernels the eager path launched, on the same shapes and 
 the eager path's bytes. Every refusal is said once, by name, and the run keeps the eager path: a device whose torch
 exposes no sequence-graph backend (the host, Apple silicon), the diagnostic switch NBX_DISABLE_SEQUENCE_GRAPH=1, a
 sequence across cards, a per-op callback, an invariant partition, deferred inputs, a calibration, a per-op diagnostic
-switch, run shapes that never repeat. A one-shot request's single prefill is its key's warm-up: a key replays from its
-third run on (a served prompt length's third request, a prefill's third chunk of one size).
+switch, run shapes that never repeat. A prefill is captured only in a served request (its executor held warm between
+requests, where a prompt length comes back): a one-shot run, in one pass or in chunks, keeps the eager path for its
+prefill (`ONE_SHOT`) and Prism prices no prefill key for it; a served key replays from its third run on.
 
 The backend calls (`DeviceGraphBackend`) are torch's: `CUDAGraph`, `graph_pool_handle` and streams of the device's own
 torch module, present where torch drives the device with sequence graphs (its CUDA and ROCm builds). Tests hand the
@@ -61,6 +62,9 @@ STEPS_KEPT = 1
 #: captured prefill keys kept per sequence: the one Prism prices (`sequence_graph_reserve.prefill_reserve`, the planned
 #: request's prompt rows); a prefill of another key (another length) releases it before its own pool is made
 PREFILL_KEYS_KEPT = 1
+#: why a prefill outside a served request is never captured: a one-shot run's prefill keys do not come back across
+#: requests, and Prism prices no prefill key for it (`sequence_graph_reserve.captured_reserve`)
+ONE_SHOT = "a one-shot run prefills each key once"
 #: per phase: the keys kept, and what one run of it is called where a refusal or a capture is said
 KEPT = {DECODE: STEPS_KEPT, PREFILL: PREFILL_KEYS_KEPT}
 RUN_NAME = {DECODE: "decode step", PREFILL: "prefill run"}
@@ -296,8 +300,10 @@ class SequenceGraph:
         self.replays = 0
 
     # -- the run ---------------------------------------------------------------------------------------------------
-    def step(self, arena, pre_op_callback=None, census=None, inv=None) -> bool:
-        why = self._off or self._seq.eager_reason(pre_op_callback, census, inv)
+    def step(self, arena, pre_op_callback=None, census=None, inv=None, served: bool = False) -> bool:
+        """`served`: the run is a served request's; a prefill run outside one keeps the eager path (`ONE_SHOT`)."""
+        one_shot = ONE_SHOT if self._phase == PREFILL and not served else ""
+        why = self._off or one_shot or self._seq.eager_reason(pre_op_callback, census, inv)
         if why:
             self._say(f"{self._name()}: {self._run_name}s run eagerly - {why}")
             return False

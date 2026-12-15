@@ -3101,7 +3101,7 @@ class GraphExecutor:
         # - func: direct function reference (no string dispatch)
         # - output_slots: tuple of integer indices
         self._compiled_seq.run(pre_op_callback=self._pre_op_callback, decode_step=self.decode_step,
-                               prefill_step=self.prefill_step)
+                               prefill_step=self.prefill_step, served=self._persistent)
 
         self._compiled_exec_count += 1
 

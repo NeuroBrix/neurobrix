@@ -3255,7 +3255,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         self,
         debug: bool = False,
         pre_op_callback: Optional[Callable[[int, "CompiledOp"], None]] = None,
-        decode_step: bool = False, prefill_step: bool = False,
+        decode_step: bool = False, prefill_step: bool = False, served: bool = False,
     ) -> None:
         """
         Execute the compiled sequence.
@@ -3279,6 +3279,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                 prefill run, of an autoregressive flow: the phase's device
                 sequence graph replays it where it can (`sequence_graph_of`),
                 the eager loop runs it otherwise.
+            served: the run is a served request's (its executor held warm
+                between requests): only there can a prefill key repeat.
         """
         arena = self._arena
 
@@ -3307,7 +3309,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                 inv = None
             skip = self._inv_skip if inv is not None and inv.begin(arena) else None
             try:
-                if not self.replayed(arena, decode_step, prefill_step, pre_op_callback, census, inv):
+                if not self.replayed(arena, decode_step, prefill_step, served, pre_op_callback, census, inv):
                     self._run_inner(arena, debug, pre_op_callback, census, skip)
             except BaseException:
                 if inv is not None:

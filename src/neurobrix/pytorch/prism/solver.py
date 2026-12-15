@@ -3882,9 +3882,9 @@ class PrismSolver:
                     )
                     self.__dict__.setdefault("_output_elements", {})[comp.name] = int(ap.output_elements)
                     # what the kept captured runs hold (sequence_graph_reserve.py): the decode step's pools replayed at
-                    # one token, the prefill run's at the request's prompt rows
-                    graph_price = captured_reserve(profiler, input_config, needs_kv_cache and comp.name == lm_component_name, profile,
-                                                   getattr(self, "_mode", "compiled"), widths, _executed is not comp and set(_executed.graph["ops"]))
+                    # one token, and for a served request the prefill run's at the request's prompt rows
+                    graph_price = captured_reserve(profiler, input_config, needs_kv_cache and comp.name == lm_component_name, profile, getattr(self, "_mode", "compiled"),
+                                                   widths, _executed is not comp and set(_executed.graph["ops"]), bool(getattr(self, "_serve_requested", False)))
                     # The request's symbols, compute width AND each activation's runtime width, for
                     # every other place that sizes this component's activations (the layer
                     # partitioner): one resolver, one request, one width rule.

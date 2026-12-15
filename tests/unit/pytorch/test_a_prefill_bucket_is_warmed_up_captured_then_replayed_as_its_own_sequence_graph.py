@@ -1,6 +1,7 @@
-"""A prefill run of the compiled sequence is replayed per bucket as its own device sequence graph, with the normal
-path's bytes (pytorch/core/runtime/graph/sequence_graph.SequenceGraph, phase PREFILL), and Prism prices the prefill key
-it keeps beside the decode step's (pytorch/prism/sequence_graph_reserve.captured_reserve).
+"""A served request's prefill run of the compiled sequence is replayed per bucket as its own device sequence graph, with
+the normal path's bytes (pytorch/core/runtime/graph/sequence_graph.SequenceGraph, phase PREFILL), and Prism prices the
+prefill key it keeps beside the decode step's (pytorch/prism/sequence_graph_reserve.captured_reserve). A one-shot run,
+in one pass or in chunks, never captures a prefill and Prism prices none for it.
 
 No card is needed: the backend handed to the graph records every aten call of a capture and replays it on the tensors it
 recorded (tests/unit/runtime/test_a_decode_step_replays_as_one_sequence_graph.py), what a device graph does with its
@@ -16,7 +17,9 @@ What these tests would do if the code were wrong:
   * a decline skipped (switch, no backend, callback, calibration, invariant partition, deferred inputs, several
     devices, a per-op diagnostic, shapes that never repeat): the run is captured - red; said more than once - red;
   * the flow not marking its prefill run, or leaving the mark on: red at the wiring;
-  * the kept prefill key left out of the reserve Prism prices beside the decode step's: red.
+  * the kept prefill key left out of the reserve Prism prices beside the decode step's: red;
+  * a one-shot run's prefill captured, or priced (its reserve not the decode step's alone): red; a served request's
+    prefill never captured or never priced: red.
 """
 from __future__ import annotations
 
@@ -52,11 +55,12 @@ def _sequence(w1, w2, backend=None, **backend_of):
     return seq, SymbolicShapeResolver(dag["symbolic_context"])
 
 
-def _run(seq, resolver, x, prefill=True, decode=False, **kw):
+def _run(seq, resolver, x, prefill=True, decode=False, served=True, **kw):
+    """One run of `seq` on `x`: a served request's prefill run by default."""
     resolver.bind_from_inputs({"x": x}, seq.dag["tensors"])
     seq.bind_symbols(resolver)
     seq.bind_inputs({"input::x": x})
-    seq.run(prefill_step=prefill, decode_step=decode, **kw)
+    seq.run(prefill_step=prefill, decode_step=decode, served=served, **kw)
     return seq.gather_outputs(["t::y"])["t::y"]
 
 
@@ -339,14 +343,79 @@ def test_the_kept_prefill_key_is_priced_at_the_request_s_rows_beside_the_decode_
     widths = ExecutedWidths({tid: 2 for tid in graph["tensors"]})
     request = InputConfig(batch_size=1, seq_len=4096)
     args = (ActivationProfiler(graph), request, True, profile(V100_16GB), "compiled", widths)
-    decode, prefill, kept = cgr.decode_reserve(*args), cgr.prefill_reserve(*args), cgr.captured_reserve(*args)
+    decode, prefill = cgr.decode_reserve(*args), cgr.prefill_reserve(*args)
+    kept = cgr.captured_reserve(*args, served=True)
     pool, _, _, _ = cgr.step_events(ActivationProfiler(graph), replace(request, seq_len=1), widths, cgr.eager_rule(),
                                     4096)
     assert prefill.pool_bytes == reserved_bytes(pool, True) and prefill.pool_bytes > decode.pool_bytes
     assert kept.total_bytes == decode.total_bytes + prefill.total_bytes
     assert kept.note.startswith("captured decode step: ") and "; captured prefill run: " in kept.note
     monkeypatch.setattr(cg, "PREFILL_KEYS_KEPT", 2)           # each kept key is priced
-    assert cgr.captured_reserve(*args).total_bytes == decode.total_bytes + 2 * prefill.total_bytes
-    assert cgr.captured_reserve(*args[:2], False, *args[3:]).total_bytes == 0     # not the stateful decoder
+    assert cgr.captured_reserve(*args, served=True).total_bytes == decode.total_bytes + 2 * prefill.total_bytes
+    assert cgr.captured_reserve(*args[:2], False, *args[3:], served=True).total_bytes == 0   # not the stateful decoder
     # the planner prices the component's captured runs through this one function
     assert solver.captured_reserve is cgr.captured_reserve
+
+
+# ---------------------------------------------------------------------------
+# 6. one-shot never captures a prefill nor prices one; served does both
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("plan", [[3], [3, 3, 3, 3, 3]], ids=["one pass", "five chunks of one size"])
+def test_a_one_shot_run_never_captures_its_prefill_and_says_so_once(plan, weights, caplog):
+    backend = _RecordingBackend()
+    seq, r = _sequence(*weights, backend)
+    ref, rr = _sequence(*weights)
+    with caplog.at_level(logging.INFO, logger=cg.__name__):
+        for i, x in enumerate(_prompts(plan)):
+            assert torch.equal(_run(seq, r, x, served=False), _run(ref, rr, x, prefill=False)), i
+    graph = seq._prefill_sequence_graph
+    assert graph.captures == graph.replays == backend.warmups == backend.captured == 0 and not graph._seen
+    said = [m for m in caplog.messages if m.startswith("[PrefillSequenceGraph]")]
+    assert said == [f"[PrefillSequenceGraph] toy: prefill runs run eagerly - {cg.ONE_SHOT}"]
+
+
+def test_a_served_request_s_prefill_is_captured_where_a_one_shot_run_s_is_not(weights):
+    one_shot, r1 = _sequence(*weights, _RecordingBackend())
+    served, r2 = _sequence(*weights, _RecordingBackend())
+    for x in _prompts([3] * 3):
+        _run(one_shot, r1, x, served=False)
+        _run(served, r2, x, served=True)
+    assert (one_shot._prefill_sequence_graph.captures, one_shot._prefill_sequence_graph.replays) == (0, 0)
+    assert (served._prefill_sequence_graph.captures, served._prefill_sequence_graph.replays) == (1, 1)
+
+
+def test_the_executor_hands_the_sequence_its_served_flag_with_the_prefill_mark():
+    """The run's served flag is the executor's warm hold (`GraphExecutor._persistent`, set by the serving daemon's
+    `hold_components(True)`), read where the executor hands the run to its compiled sequence."""
+    import inspect
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    source = inspect.getsource(GraphExecutor._execute_compiled_graph)
+    assert "prefill_step=self.prefill_step, served=self._persistent)" in source
+
+
+@pytest.mark.usefixtures("branch_side")
+@pytest.mark.branch_side("pytorch")
+def test_a_one_shot_plan_prices_the_decode_step_alone_and_a_served_one_adds_the_prefill_key(monkeypatch):
+    """One-shot: the reserve is the decode step's price, field for field (the price before prefill keys were kept);
+    served: the decode step's plus the prefill key's."""
+    from neurobrix.pytorch.prism import attention_scratch
+    from neurobrix.pytorch.prism import sequence_graph_reserve as cgr
+    from neurobrix.pytorch.prism.profiler import ActivationProfiler, InputConfig
+    from neurobrix.pytorch.prism.runtime_widths import ExecutedWidths
+    from tests.unit.prism._pinned_machine import V100_16GB, profile
+
+    monkeypatch.setattr(attention_scratch, "vendor_memory", lambda device: {
+        "compiled_allocator_settings": "expandable_segments:True"})
+    graph = _prefill_graph()
+    args = (ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=4096), True, profile(V100_16GB), "compiled",
+            ExecutedWidths({tid: 2 for tid in graph["tensors"]}))
+    decode = cgr.decode_reserve(*args)
+    assert cgr.captured_reserve(*args) == cgr.captured_reserve(*args, served=False) == decode
+    served = cgr.captured_reserve(*args, served=True)
+    assert served.total_bytes == decode.total_bytes + cgr.prefill_reserve(*args).total_bytes > decode.total_bytes
+    # the planner's served flag is the request's serve intent (`_serve_requested`), never toggled by a cold re-plan
+    import inspect
+    from neurobrix.pytorch.prism.solver import PrismSolver
+    assert 'set(_executed.graph["ops"]), bool(getattr(self, "_serve_requested", False)))' in inspect.getsource(
+        PrismSolver._compute_memory)

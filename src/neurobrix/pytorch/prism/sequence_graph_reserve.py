@@ -45,9 +45,10 @@ What the graphs hold, read from the engine and priced from the graph:
   MiB). Unmeasured, it is not priced and the plan says so (`CapturedStepPrice.note`).
 
 The keys the engine keeps are priced (`captured_reserve`): `sequence_graph.STEPS_KEPT` decode steps at the planned
-request's key (its batch and its one decode token), `sequence_graph.PREFILL_KEYS_KEPT` prefill runs at the planned
-request's prompt rows (`prefill_reserve`: a prefill in chunks runs at most those rows a chunk); a run of another key, in
-a run or a serving daemon, releases the least recent kept one of its phase before its own capture. The allocator's mode is the one the run sets: the operator's own settings
+request's key (its batch and its one decode token), and for a served request alone (the engine captures no prefill in a
+one-shot run, `sequence_graph.ONE_SHOT`) `sequence_graph.PREFILL_KEYS_KEPT` prefill runs at the planned request's
+prompt rows (`prefill_reserve`: a prefill in chunks runs at most those rows a chunk); a run of another key releases the
+least recent kept one of its phase before its own capture. The allocator's mode is the one the run sets: the operator's own settings
 (`torch_allocator.OPERATOR_ENV`), else the vendor file's `memory.compiled_allocator_settings`. The step is priced on
 each card model that captures it, from that model's vendor file, and the largest price is kept: the decoder is placed
 after it is priced, on any of them.
@@ -383,21 +384,23 @@ def prefill_reserve(profiler, input_config, is_decode: bool, profile, mode: str,
     return _reserve(profiler, input_config, is_decode, profile, mode, widths, executed_ops, None, "captured prefill run")
 
 
-def captured_reserve(profiler, input_config, is_decode: bool, profile, mode: str, widths,
-                     executed_ops=None) -> CapturedStepPrice:
-    """What the keys the engine keeps hold together (module docstring): `sequence_graph.STEPS_KEPT` decode steps and
-    `sequence_graph.PREFILL_KEYS_KEPT` prefill runs, each priced alone (`decode_reserve`, `prefill_reserve`)."""
+def captured_reserve(profiler, input_config, is_decode: bool, profile, mode: str, widths, executed_ops=None,
+                     served: bool = False) -> CapturedStepPrice:
+    """What the keys the engine keeps hold together (module docstring): `sequence_graph.STEPS_KEPT` decode steps and,
+    for a served request (`served`), `sequence_graph.PREFILL_KEYS_KEPT` prefill runs, each priced alone
+    (`decode_reserve`, `prefill_reserve`)."""
     from neurobrix.pytorch.core.runtime.graph.sequence_graph import PREFILL_KEYS_KEPT, STEPS_KEPT
     args = (profiler, input_config, is_decode, profile, mode, widths, executed_ops)
-    return kept_together([decode_reserve(*args)] * STEPS_KEPT + [prefill_reserve(*args)] * PREFILL_KEYS_KEPT)
+    prefills = [prefill_reserve(*args)] * PREFILL_KEYS_KEPT if served else []
+    return kept_together([decode_reserve(*args)] * STEPS_KEPT + prefills)
 
 
 def kept_together(prices: List[CapturedStepPrice]) -> CapturedStepPrice:
     """`prices` held at once: each figure summed (the driver's share None where one of them leaves it unmeasured), the
     sentences joined, the card models any of them lacks a driver share on."""
     priced = [p for p in prices if p.note]
-    if not priced:
-        return CapturedStepPrice()
+    if len(priced) <= 1:
+        return priced[0] if priced else CapturedStepPrice()
     drivers = [p.driver_bytes for p in priced]
     return CapturedStepPrice(sum(p.pool_bytes for p in priced), sum(p.warm_up_bytes for p in priced),
                              None if None in drivers else sum(drivers), "; ".join(p.note for p in priced),
