@@ -133,8 +133,9 @@ def test_the_triton_arena_lays_out_only_the_weights_the_cast_leaves_dense():
     S = _twin("triton")
     comp = _component()
     q = S._weight_quant(comp, "int8")
-    assert S._quantized_names(comp, q) == {"proj.weight", "odd.weight"}
-    assert S._quantized_names(comp, None) == frozenset()
+    assert set(S._quantized_held_bytes(S._consumed_weights(comp), q)) == {"proj.weight", "odd.weight"}
+    dense = S._held_weight_sizes(comp, "float16", exclude=frozenset({"proj.weight", "odd.weight"}))
+    assert dense == [VOCAB * K * 2], "the arena holds the embedding table alone"
 
 
 # ───────────────────────────── the request reaches the plan ─────────────────────────────

@@ -185,14 +185,6 @@ def _weight_quant(comp, mode: Optional[str]):
     return mode, _int4_group_size(), names
 
 
-def _quantized_names(comp, quant) -> frozenset:
-    """The consumed weights `quant`'s cast takes (`_quantized_held_bytes`), none without a quantized request."""
-    if quant is None:
-        return frozenset()
-    entries = _consumed_weights(comp)
-    return frozenset(_quantized_held_bytes(entries, quant)) if entries is not None else frozenset()
-
-
 def _int4_group_size() -> int:
     """The input columns one int4 scale covers on this branch: the library's `quantize_weight_2d` default, the one
     the Triton loader casts with (`runtime_quant._default_group_size`)."""
@@ -4411,7 +4403,9 @@ class PrismSolver:
             if _engine_of(getattr(self, "_mode", "compiled")) == "triton":
                 from nbxtensor.memory import arena_layout
                 # a quantized weight is held apart from the arena (its own NBXQ1 buffers), so the arena lays out the rest
-                _held = _held_weight_sizes(_executed, comp_dtype_str, exclude=_quantized_names(_executed, _quant))
+                _entries = _consumed_weights(_executed) if _quant is not None else None
+                _held = _held_weight_sizes(_executed, comp_dtype_str, exclude=frozenset(
+                    _quantized_held_bytes(_entries, _quant) if _entries is not None else ()))
                 arena_bytes = None if _held is None else arena_layout(_held).total_bytes
                 _topo = self._expert_topology.get(comp.name)
                 if _topo is not None:
