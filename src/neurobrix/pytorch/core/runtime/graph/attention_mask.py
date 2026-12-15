@@ -12,9 +12,9 @@ _FIXED: dict = {}
 
 
 def hold_fixed_content(mask) -> None:
-    """`mask` is a tensor a decode step's sequence graph recomputes at every replay from its step key alone (no input
-    reaches it, `sequence_graph.DecodeSequenceGraph`): its content is the same at every replay, so its causal proof is
-    read once and stands for every later step. Forgotten when the tensor dies."""
+    """`mask` is a tensor a sequence graph recomputes at every replay from its run's key alone (no input reaches it,
+    `sequence_graph.SequenceGraph`): its content is the same at every replay, so its causal proof is read once and
+    stands for every later run. Forgotten when the tensor dies."""
     key = id(mask)
     if key not in _FIXED:
         _FIXED[key] = [weakref.ref(mask), None]
@@ -49,6 +49,20 @@ def require_causal_frozen_mask(mask, seq_q: int, seq_k: int, op_name: str,
             f"{op_name}: the attention mask {tuple(mask.shape)} is shorter than the sequence it must cover (query "
             f"{seq_q}, key {seq_k}) - its extent froze at the build-time length, a symbolic-coverage defect of the "
             f"container - and {why}. Refusing to extend it: re-propagate the mask symbolically in the container builder.")
+
+
+def causal_at_end(seq_q: int, seq_k: int, device):
+    """(attn_mask, is_causal) for torch's attention under a causal flag whose queries are the LAST `seq_q` of `seq_k`
+    keys (bottom-right: query i reads key j when j <= i + seq_k - seq_q, the Triton kernels' causal bias): the flag
+    itself when the lengths agree, else that boolean mask, since torch's `is_causal` aligns them top-left. More
+    queries than keys leave rows with no key to read and are refused by name."""
+    if seq_q == seq_k:
+        return None, True
+    if seq_q > seq_k:
+        raise RuntimeError(f"ZERO FALLBACK: a causal attention of {seq_q} queries over {seq_k} keys - the queries "
+                           f"must be the last of the keys")
+    import torch as _t
+    return _t.ones(seq_q, seq_k, dtype=_t.bool, device=device).tril(seq_k - seq_q), False
 
 
 #: the proof's own boolean temporaries alive at once per element of a band (its triangle, a comparison, its negation, the

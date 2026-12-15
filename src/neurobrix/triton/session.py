@@ -416,7 +416,7 @@ class TritonLMSession:
                 self.kv_wrapper.end_rows()
         else:
             raise RuntimeError(f"ZERO FALLBACK: a verify pass of {n} rows needs a KV cache that takes a decode step of "
-                               f"{n} rows (one sequence, unspilled, unquantised, max_decode_rows >= {n}); "
+                               f"{n} rows (one sequence, no host spill attached, unquantised, max_decode_rows >= {n}); "
                                f"`--speculative ngram` refuses such a cache before it drafts")
         self.kv_wrapper.set_decode_mode()
         hidden = None

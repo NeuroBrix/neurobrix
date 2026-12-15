@@ -37,6 +37,7 @@ from neurobrix.triton.prism import runtime_widths as RW  # noqa: E402
 from neurobrix.triton import census as _census  # noqa: E402
 
 MODEL, COMP = "synthetic-value-axis", "predictor"
+SEQ = (MODEL, COMP, "float32", "triton")        # the key of the sequence-graph and value-axis caches
 S1 = {"type": "symbol", "id": "s1", "trace": 23}
 
 
@@ -132,16 +133,19 @@ def synthetic(monkeypatch):
     set_for_test(monkeypatch, hardware_profile=load_profile("c4140-4xv100-16GB-nvlink"))  # as the census binds it
 
     def install(g):
-        for cache in (D._RUNTIME_GRAPHS, D._VALUE_AXES, D._INERT_AXES):
-            cache.pop((MODEL, COMP), None)
+        D._RUNTIME_GRAPHS.pop((MODEL, COMP), None)
+        for cache in (D._SEQUENCE_GRAPHS, D._VALUE_AXES, D._INERT_AXES):
+            cache.pop(SEQ, None)
         D._RUNTIME_GRAPHS[(MODEL, COMP)] = g
+        D._SEQUENCE_GRAPHS[SEQ] = g        # no fusible chain: the sequence launches the graph as built
         return g
     monkeypatch.setattr(D, "_contract", lambda *a, **k: _Contract())
     monkeypatch.setattr(RW, "runtime_dtypes",
                         lambda g, *a, **k: {tid: m["dtype"] for tid, m in g["tensors"].items()})
     yield install
-    for cache in (D._RUNTIME_GRAPHS, D._VALUE_AXES, D._INERT_AXES):
-        cache.pop((MODEL, COMP), None)
+    D._RUNTIME_GRAPHS.pop((MODEL, COMP), None)
+    for cache in (D._SEQUENCE_GRAPHS, D._VALUE_AXES, D._INERT_AXES):
+        cache.pop(SEQ, None)
 
 
 def _derive(L, unhandled):
@@ -150,7 +154,7 @@ def _derive(L, unhandled):
 
 def test_the_axis_is_found_bounded_and_carried(synthetic):
     g = synthetic(graph())
-    (grp,) = D.value_axes(MODEL, COMP)
+    (grp,) = D.value_axes(MODEL, COMP, "float32", "triton")
     (ax,) = grp
     assert ax.uid == "aten.repeat_interleave::0" and ax.built == 34 and ax.refused is None
     shape = D._shape_fn(g, COMP, {"s1": 94}, {}, {})
@@ -171,7 +175,7 @@ def test_the_bisection_meets_every_class_the_envelope_holds(synthetic, tl_dot_ge
     u = collections.Counter()
     got = set(_derive(L, u))
     assert not D.unplaced(u), u
-    (grp,) = D.value_axes(MODEL, COMP)
+    (grp,) = D.value_axes(MODEL, COMP, "float32", "triton")
     lo, hi = grp[0].extent_range(g, D._shape_fn(g, COMP, {"s1": L}, {}, {}))
     want = set()
     for n in range(lo, hi + 1):
@@ -237,11 +241,11 @@ def test_a_given_output_size_or_a_constant_is_not_value_derived(synthetic):
     g = graph()
     g["ops"]["aten.repeat_interleave::0"]["attributes"]["kwargs"]["output_size"] = 34
     synthetic(g)
-    assert D.value_axes(MODEL, COMP) == []
+    assert D.value_axes(MODEL, COMP, "float32", "triton") == []
     g2 = copy.deepcopy(graph())
     g2["tensors"]["input::dur"]["is_parameter"] = True               # durations stored, not computed
     synthetic(g2)
-    assert D.value_axes(MODEL, COMP) == []
+    assert D.value_axes(MODEL, COMP, "float32", "triton") == []
 
 
 def test_an_axis_no_kernel_reads_is_inert_not_refused(synthetic):
@@ -256,8 +260,8 @@ def test_an_axis_no_kernel_reads_is_inert_not_refused(synthetic):
     g["tensors"]["aten.repeat_interleave::0::out_0"]["shape"] = [1]
     g["output_tensor_ids"] = []
     synthetic(g)
-    assert D.value_axes(MODEL, COMP) == []
-    (ax,) = D._INERT_AXES[(MODEL, COMP)]
+    assert D.value_axes(MODEL, COMP, "float32", "triton") == []
+    (ax,) = D._INERT_AXES[SEQ]
     assert ax.inert and ax.refused is None
     u = collections.Counter()
     _derive(94, u)
@@ -293,8 +297,8 @@ def test_an_extent_carried_through_padding_and_slicing_but_reaching_no_kernel_is
             [T_("input::enc"), S_(2), T_(sq)])
     add("aten.bmm::0", "aten::bmm", [x, "param::m"], [1, 640, 8], [T_(x), T_("param::m")])
     synthetic(g)
-    assert D.value_axes(MODEL, COMP) == []
-    (ax,) = D._INERT_AXES[(MODEL, COMP)]
+    assert D.value_axes(MODEL, COMP, "float32", "triton") == []
+    (ax,) = D._INERT_AXES[SEQ]
     assert ax.inert and ax.refused is None
     assert ax.carry[p][0](229) == 230 and ax.carry[s][0](229) == 229
     u = collections.Counter()

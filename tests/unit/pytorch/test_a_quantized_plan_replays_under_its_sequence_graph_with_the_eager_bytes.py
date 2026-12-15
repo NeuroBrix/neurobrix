@@ -1,5 +1,5 @@
 """A decode step whose linears read `--quantize-weights` weights (NBXQ1: int8, int4, int4_hadamard) replays under its
-device sequence graph with the eager path's bytes (pytorch/core/runtime/graph/sequence_graph.DecodeSequenceGraph over
+device sequence graph with the eager path's bytes (pytorch/core/runtime/graph/sequence_graph.SequenceGraph over
 compiled_sequence.CompiledSequence).
 
 No card is needed: the graph is handed the recording backend of
@@ -143,7 +143,7 @@ def _sequence(dag, weights, backend=None, interceptor=True):
     seq.compile()
     seq.bind_weights(weights)
     if backend is not None:
-        seq._sequence_graph = cg.DecodeSequenceGraph(seq, backend_of=lambda _d: (backend, ""))
+        seq._sequence_graph = cg.SequenceGraph(seq, cg.DECODE, backend_of=lambda _d: (backend, ""))
     return seq, SymbolicShapeResolver(dag["symbolic_context"])
 
 
