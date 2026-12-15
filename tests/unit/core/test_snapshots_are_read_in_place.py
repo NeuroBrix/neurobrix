@@ -15,7 +15,6 @@ package is imported at runtime - is its own workstream. This stops the duplicati
 import ast
 from pathlib import Path
 
-
 from neurobrix.core.workspace import snapshots_root
 
 REPO = Path(__file__).resolve().parents[3]

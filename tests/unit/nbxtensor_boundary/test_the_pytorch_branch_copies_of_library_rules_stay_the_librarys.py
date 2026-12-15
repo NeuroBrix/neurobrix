@@ -90,8 +90,9 @@ def test_the_tile_starts_are_the_librarys(extent, tile, stride):
     assert positions == list(LIB_TILES.tile_starts(extent, tile, stride))
 
 
-def _shard(path: Path, sizes):
-    """A safetensors file holding one uint8 tensor per size, in order, with no gap between them."""
+def _shard(path: Path, sizes, skipped=()):
+    """A safetensors file holding one uint8 tensor per size, in order and back to back; the keys returned leave out
+    the indices in `skipped`, so each skipped tensor is a gap of its size between two wanted ones."""
     hdr, off = {}, 0
     for i, n in enumerate(sizes):
         hdr[f"t{i}"] = {"dtype": "U8", "shape": [n], "data_offsets": [off, off + n]}
@@ -99,15 +100,26 @@ def _shard(path: Path, sizes):
     h = json.dumps(hdr).encode()
     h += b" " * (-len(h) % 8)
     path.write_bytes(struct.pack("<Q", len(h)) + h + bytes(off))
-    return [f"t{i}" for i in range(len(sizes))]
+    return [f"t{i}" for i in range(len(sizes)) if i not in skipped]
 
 
-@pytest.mark.parametrize("max_run", [1, 100, 4096, 1 << 20])
+GAP = LIB_DIRECT.MERGE_GAP
+#: tensor sizes and the indices left out: gaps of 0, exactly the merge gap, one byte past it, and one byte short
+SHARD = ([10, 0, 300, GAP, 4096, GAP + 1, 7, GAP - 1, 5000, 1], {3, 5, 7})
+
+
+def test_the_pytorch_copy_merges_across_the_librarys_gap():
+    assert ENG_DIRECT._MERGE_GAP == LIB_DIRECT.MERGE_GAP
+
+
+@pytest.mark.parametrize("max_run", [1, 100, 4096, 1 << 20, 1 << 22])
 def test_the_runs_a_read_coalesces_are_the_librarys(tmp_path, max_run):
-    keys = _shard(tmp_path / "s.safetensors", [10, 0, 300, 4096, 7, 5000, 1])
+    keys = _shard(tmp_path / "s.safetensors", *SHARD)
     mine = ENG_DIRECT.coalesce(ENG_DIRECT.ShardLayout(str(tmp_path / "s.safetensors")), keys, max_run)
     theirs = LIB_DIRECT.coalesce(LIB_DIRECT.ShardLayout(str(tmp_path / "s.safetensors")), keys, max_run)
     assert [(r.begin, r.end, list(r.keys)) for r in mine] == [(r.begin, r.end, list(r.keys)) for r in theirs]
+    if max_run >= 1 << 20:      # the boundary is read: a gap of exactly MERGE_GAP merges, one byte more splits
+        assert len(theirs) == 2
 
 
 @pytest.mark.parametrize("scores_bytes", [None, 4096])
