@@ -31,6 +31,10 @@ import os
 #: A child that inherits these can compile; one that does not, cannot.
 _MACHINE_PREREQUISITES = ("TOOLCHAINS", "NEUROBRIX_METAL_BACKEND")
 
+#: The engine home the suite isolates each test into (tests/conftest.py). A child given only HOME
+#: resolved the real ~/.neurobrix and wrote there (a Triton CLI child created its cache directory).
+_ISOLATED_HOME = ("NEUROBRIX_HOME", "NEUROBRIX_REPLAY_CACHE")
+
 
 def child_env(base: dict | None = None, **extra) -> dict:
     """`base` (default: a minimal env) plus this machine's compile prerequisites.
@@ -43,7 +47,7 @@ def child_env(base: dict | None = None, **extra) -> dict:
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": os.environ.get("HOME", ""),
     }
-    for name in _MACHINE_PREREQUISITES:
+    for name in _MACHINE_PREREQUISITES + _ISOLATED_HOME:
         value = os.environ.get(name)
         if value:
             env.setdefault(name, value)
