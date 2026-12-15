@@ -1,0 +1,276 @@
+"""The compiled engine rotates a layer's queries and keys in one RoPE op instead of the rotate_half chain.
+
+A graph that spells RoPE out (per side: slice, slice, neg, cat, mul, mul, add) ran 14 ops a layer under --compiled.
+`CompiledSequence.compile` now applies the RoPE fusion (core/optim/passes/rope_fusion.py, the one the Triton sequence
+applies): each Q/K pair reading one (cos, sin) pair becomes one `custom::rope_fused` op, which the PyTorch branch
+computes as the chain computes it, each product and sum rounded once in the chain's dtype. The plan-time normalizer
+applies the same pass for `compiled`, none for `sequential` (the op-by-op oracle), and NBX_DISABLE_ROPE_FUSION=1
+keeps the chain on every side.
+
+The graphs and tensors are invented (random q / k / cos / sin), never a vendor's output.
+
+What these tests do if the code is wrong: a sequence or a normalizer that keeps the chain is red on the structural
+cells; a pass that fuses a shared intermediate, another layout, an off-centre cut, another cat dim, a scaled add, a
+lone branch or a blocked op is red on the guard cells; a rotation with a flipped sign, swapped halves or another
+rounding is red on the numeric cells; a gate not honoured is red on the gate cells.
+"""
+from __future__ import annotations
+
+import copy
+
+import pytest
+
+torch = pytest.importorskip("torch")
+
+from neurobrix.core.optim.passes.rope_fusion import FUSED_OP, fuse_rope_ops  # noqa: E402
+from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_branch  # noqa: E402
+from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence  # noqa: E402
+from neurobrix.pytorch.kernels.ops.fusion_store_torch import fused_rope  # noqa: E402
+
+B, HQ, HK, S, D = 2, 4, 2, 5, 8          # GQA: more query heads than key heads
+HALF = D // 2
+INT64_MAX = 9223372036854775807
+GATE = "NBX_DISABLE_ROPE_FUSION"
+
+
+def _t(tid):
+    return {"type": "tensor", "tensor_id": tid}
+
+
+def _s(v):
+    return {"type": "scalar", "value": v}
+
+
+def _op(op_type, inputs, out, args=None, kwargs=None):
+    return {"op_type": op_type, "input_tensor_ids": list(inputs), "output_tensor_ids": [out],
+            "attributes": {"args": args if args is not None else [_t(i) for i in inputs], "kwargs": kwargs or {}}}
+
+
+def _branch(ops, side, x, cos, sin, left_end=HALF, slice_dim=3, cat_dim=-1, add_args=()):
+    """The rotate_half chain on `x`: add(mul(x, cos), mul(cat([neg(x[..., D/2:]), x[..., :D/2]]), sin))."""
+    p = f"t::{side}"
+    ops[f"aten.mul::{side}c"] = _op("aten::mul", [x, cos], f"{p}_xc")
+    ops[f"aten.slice::{side}l"] = _op("aten::slice", [x], f"{p}_l",
+                                      args=[_t(x), _s(slice_dim), _s(0), _s(left_end)])
+    ops[f"aten.slice::{side}r"] = _op("aten::slice", [x], f"{p}_r",
+                                      args=[_t(x), _s(slice_dim), _s(HALF), _s(INT64_MAX)])
+    ops[f"aten.neg::{side}"] = _op("aten::neg", [f"{p}_r"], f"{p}_n")
+    ops[f"aten.cat::{side}"] = _op("aten::cat", [f"{p}_n", f"{p}_l"], f"{p}_rot",
+                                   args=[{"type": "tensor_tuple", "tensor_ids": [f"{p}_n", f"{p}_l"]}, _s(cat_dim)])
+    ops[f"aten.mul::{side}s"] = _op("aten::mul", [f"{p}_rot", sin], f"{p}_rs")
+    ops[f"aten.add::{side}"] = _op("aten::add", [f"{p}_xc", f"{p}_rs"], f"{p}_out",
+                                   args=[_t(f"{p}_xc"), _t(f"{p}_rs")] + list(add_args))
+    return f"{p}_out"
+
+
+def _dag(layers=1, rank=4, lone=False, cat_reader=False, **chain):
+    """q, k, cos, sin inputs; per layer the Q and K chains reading one (cos, sin) pair; each output read by a neg."""
+    ops, outs = {}, []
+    sides = ["q"] if lone else ["q", "k"]
+    for n in range(layers):
+        for side in sides:
+            out = _branch(ops, f"{side}{n}", f"input::{side}", f"input::cos{n}", f"input::sin{n}", **chain)
+            ops[f"aten.neg::{side}{n}_read"] = _op("aten::neg", [out], f"{out}_read")
+            outs.append(f"{out}_read")
+    if cat_reader:                                   # an op outside the chains reads the Q chain's cat
+        ops["aten.neg::cat_read"] = _op("aten::neg", ["t::q0_rot"], "t::cat_read")
+        outs.append("t::cat_read")
+    if rank == 4:
+        shape = {"q": [B, HQ, S, D], "k": [B, HK, S, D], "cos": [1, 1, S, D]}
+    else:                                            # the packed [S, H, D] layout
+        shape = {"q": [S, HQ, D], "k": [S, HK, D], "cos": [S, 1, D]}
+    tensors = {"input::q": {"shape": shape["q"], "dtype": "float32"},
+               "input::k": {"shape": shape["k"], "dtype": "float32"}}
+    for n in range(layers):
+        tensors[f"input::cos{n}"] = {"shape": shape["cos"], "dtype": "float32"}
+        tensors[f"input::sin{n}"] = {"shape": shape["cos"], "dtype": "float32"}
+    for side in sides:
+        for n in range(layers):
+            tensors[f"t::{side}{n}_out"] = {"shape": shape[side], "dtype": "float32"}
+    inputs = [t for t in tensors if t.startswith("input::")]
+    return {"component_name": "toy", "torch_dtype": "float32", "input_tensor_ids": inputs,
+            "output_tensor_ids": outs, "symbolic_context": {"symbols": {}}, "tensors": tensors,
+            "ops": ops, "execution_order": list(ops)}
+
+
+def _chain_uids(layer):
+    """The 14 ops of one layer's Q and K chains."""
+    return [f"aten.{kind}::{side}{layer}{tag}" for side in "qk" for kind, tag in (
+        ("mul", "c"), ("slice", "l"), ("slice", "r"), ("neg", ""), ("cat", ""), ("mul", "s"), ("add", ""))]
+
+
+def _chain(x, cos, sin):
+    """The ATen chain the graph spells: add(mul(x, cos), mul(cat([neg(x2), x1], -1), sin))."""
+    rot = torch.cat([torch.neg(x[..., HALF:]), x[..., :HALF]], -1)
+    return torch.add(torch.mul(x, cos), torch.mul(rot, sin))
+
+
+def _inputs(seed, layers=1, dtype=torch.float32, table_dtype=None, cos_batch=1):
+    g = torch.Generator().manual_seed(seed)
+    feeds = {"input::q": torch.randn(B, HQ, S, D, generator=g).to(dtype),
+             "input::k": torch.randn(B, HK, S, D, generator=g).to(dtype)}
+    for n in range(layers):
+        angles = torch.randn(cos_batch, 1, S, HALF, generator=g)
+        angles = torch.cat([angles, angles], -1)
+        feeds[f"input::cos{n}"] = angles.cos().to(table_dtype or dtype)
+        feeds[f"input::sin{n}"] = angles.sin().to(table_dtype or dtype)
+    return feeds
+
+
+def _run(dag, feeds):
+    seq = CompiledSequence(dag, torch.device("cpu"), torch.float32)
+    seq.compile()
+    seq.bind_weights({})
+    seq.bind_inputs(feeds)
+    seq.run()
+    return seq, seq.gather_outputs(list(dag["output_tensor_ids"]))
+
+
+# -- (1) the sequence fuses each Q/K pair into one op and computes what the chain computed ---------------------------
+
+def test_the_compiled_sequence_fuses_each_layer_s_pair_into_one_rope_op():
+    dag = _dag(layers=2)
+    feeds = _inputs(0, layers=2)
+    seq, outs = _run(dag, feeds)
+    assert [op.op_type for op in seq._ops] == [FUSED_OP, "aten::neg", "aten::neg", FUSED_OP, "aten::neg", "aten::neg"]
+    fused = dag["ops"]["custom.rope_fused::0"]
+    assert fused["input_tensor_ids"] == ["input::q", "input::k", "input::cos0", "input::sin0"]
+    assert fused["output_tensor_ids"] == ["t::q0_out", "t::k0_out"]
+    assert not any(u.startswith(("aten.slice", "aten.cat", "aten.mul", "aten.add")) for u in dag["execution_order"])
+    for n in range(2):
+        cos, sin = feeds[f"input::cos{n}"], feeds[f"input::sin{n}"]
+        for side in "qk":
+            ref = torch.neg(_chain(feeds[f"input::{side}"], cos, sin))
+            assert torch.allclose(outs[f"t::{side}{n}_out_read"], ref, atol=1e-6)
+
+
+def test_the_fused_run_equals_the_chain_run_bit_for_bit(monkeypatch):
+    feeds = _inputs(1, layers=2)
+    _, fused = _run(_dag(layers=2), feeds)
+    monkeypatch.setenv(GATE, "1")
+    seq, chain = _run(_dag(layers=2), feeds)
+    assert FUSED_OP not in {op.op_type for op in seq._ops}
+    for tid, val in chain.items():
+        assert torch.equal(fused[tid], val), tid
+
+
+# -- (2) the guards: anything but the exact Q/K rotate_half pair keeps its chain -------------------------------------
+
+@pytest.mark.parametrize("variant", [
+    dict(cat_reader=True),                           # an op outside the chains reads a chain intermediate
+    dict(rank=3, slice_dim=-1),                      # the packed [S, H, D] layout
+    dict(lone=True),                                 # a single branch reads the (cos, sin) pair
+    dict(left_end=HALF - 1),                         # the cut is off the middle of the last dim
+    dict(slice_dim=2),                               # the slices cut another dim
+    dict(cat_dim=0),                                 # the cat joins on another dim
+    dict(add_args=[_s(2)]),                          # the add scales its second operand
+], ids=["shared_intermediate", "packed_3d", "lone_branch", "off_centre_cut", "slice_other_dim", "cat_other_dim",
+        "add_alpha_2"])
+def test_a_chain_that_is_not_the_exact_pair_is_left_as_built(variant):
+    dag = _dag(**variant)
+    before = copy.deepcopy(dag)
+    assert fuse_rope_ops(dag["tensors"], dag["ops"], dag["execution_order"]) == 0
+    assert dag == before
+
+
+def test_a_pair_touching_a_blocked_op_keeps_its_chain():
+    dag = _dag(layers=2)
+    assert fuse_rope_ops(dag["tensors"], dag["ops"], dag["execution_order"], blocked={"aten.mul::k1s"}) == 1
+    assert set(_chain_uids(1)) <= set(dag["execution_order"])
+    assert not set(_chain_uids(0)) & set(dag["execution_order"])
+    assert "custom.rope_fused::0" in dag["execution_order"]
+
+
+def test_an_op_the_compiled_engine_runs_in_fp32_keeps_its_pair_unfused():
+    dag = _dag()
+    seq = CompiledSequence(dag, torch.device("cpu"), torch.float32)
+    seq.op_resolver.dtype_engine.fp32_op_uids = frozenset({"aten.add::q0"})
+    seq.compile()
+    assert FUSED_OP not in {op.op_type for op in seq._ops}
+
+
+# -- (3) numerics: the torch op is the chain, in the chain's dtype -----------------------------------------------------
+
+@pytest.mark.parametrize("dtype,table_dtype,cos_batch", [
+    (torch.float32, None, 1), (torch.float32, None, B),
+    (torch.float16, None, 1), (torch.bfloat16, None, 1),
+    (torch.float16, torch.float32, 1),               # half activations, fp32 tables: the chain promotes to fp32
+], ids=["fp32", "fp32_batched_tables", "fp16", "bf16", "fp16_fp32_tables"])
+def test_the_torch_rope_op_equals_the_chain(dtype, table_dtype, cos_batch):
+    f = _inputs(2, dtype=dtype, table_dtype=table_dtype, cos_batch=cos_batch)
+    q, k, cos, sin = f["input::q"], f["input::k"], f["input::cos0"], f["input::sin0"]
+    q_out, k_out = fused_rope(q, k, cos, sin)
+    for got, x in ((q_out, q), (k_out, k)):
+        ref = _chain(x, cos, sin)
+        assert got.dtype == ref.dtype and got.shape == ref.shape and got.is_contiguous()
+        assert torch.allclose(got.float(), ref.float(), atol=1e-6)
+        assert torch.equal(got, ref)                 # each product and sum rounded as the chain rounds it
+
+
+def test_the_torch_rope_op_on_a_transposed_view_equals_the_chain():
+    """The graph's q and k are [B, S, H, D] projections viewed as [B, H, S, D]."""
+    f = _inputs(3)
+    q = f["input::q"].transpose(1, 2).contiguous().transpose(1, 2)
+    k = f["input::k"].transpose(1, 2).contiguous().transpose(1, 2)
+    q_out, k_out = fused_rope(q, k, f["input::cos0"], f["input::sin0"])
+    assert torch.equal(q_out, _chain(q, f["input::cos0"], f["input::sin0"]))
+    assert torch.equal(k_out, _chain(k, f["input::cos0"], f["input::sin0"]))
+
+
+@pytest.mark.parametrize("bad", ["sin_dtype", "sin_shape", "odd_dim"])
+def test_tables_the_op_cannot_rotate_by_are_refused_by_name(bad):
+    f = _inputs(4)
+    q, k, cos, sin = f["input::q"], f["input::k"], f["input::cos0"], f["input::sin0"]
+    if bad == "sin_dtype":
+        sin = sin.double()
+    elif bad == "sin_shape":
+        sin = sin.expand(B, 1, S, D).contiguous()
+    else:
+        q, k, cos, sin = q[..., :D - 1], k[..., :D - 1], cos[..., :D - 1], sin[..., :D - 1]
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: custom::rope_fused"):
+        fused_rope(q, k, cos, sin)
+
+
+# -- (4) the plan-time normalizer cuts the graph the sequence runs; the gate holds on every side ------------------------
+
+def test_the_compiled_plan_fuses_the_ops_the_sequence_fuses():
+    dag = _dag(layers=2)
+    planned = normalize_for_branch(dag, "compiled")
+    assert dag == _dag(layers=2)                         # the caller's graph is never mutated
+    seq_dag = _dag(layers=2)
+    _run(seq_dag, _inputs(5, layers=2))
+    assert planned["execution_order"] == seq_dag["execution_order"]
+    assert [planned["ops"][u]["op_type"] for u in planned["execution_order"]].count(FUSED_OP) == 2
+
+
+def test_the_sequential_plan_keeps_the_graph_as_loaded():
+    dag = _dag(layers=2)
+    planned = normalize_for_branch(dag, "sequential")
+    assert planned["execution_order"] == dag["execution_order"]
+    assert planned["ops"] == dag["ops"]
+
+
+def test_the_gate_keeps_the_chain_in_the_plan_and_the_sequence(monkeypatch):
+    monkeypatch.setenv(GATE, "1")
+    dag = _dag(layers=2)
+    assert normalize_for_branch(dag, "compiled")["execution_order"] == dag["execution_order"]
+    seq, _ = _run(dag, _inputs(6, layers=2))
+    assert FUSED_OP not in {op.op_type for op in seq._ops}
+    assert dag["execution_order"] == _dag(layers=2)["execution_order"]
+
+
+def test_the_triton_plan_fuses_the_same_pairs_and_honours_the_gate(monkeypatch):
+    pytest.importorskip("nbxtensor")
+    from neurobrix.triton.core.optim.passes.normalize import normalize_for_branch as triton_normalize
+    planned = triton_normalize(_dag(layers=2), "triton")
+    assert planned["execution_order"] == normalize_for_branch(_dag(layers=2), "compiled")["execution_order"]
+    monkeypatch.setenv(GATE, "1")
+    assert triton_normalize(_dag(layers=2), "triton")["execution_order"] == _dag(layers=2)["execution_order"]
+
+
+def test_the_fusion_runs_once():
+    """A streamed piece compiles the plan's already-fused graph: the pass finds nothing left to do."""
+    planned = normalize_for_branch(_dag(layers=2), "compiled")
+    again = copy.deepcopy(planned)
+    assert fuse_rope_ops(again["tensors"], again["ops"], again["execution_order"]) == 0
+    assert again == planned

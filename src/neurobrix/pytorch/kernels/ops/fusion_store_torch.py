@@ -54,9 +54,44 @@ def fused_adaln_modulate(x_normed: torch.Tensor, scale: torch.Tensor, shift: tor
     return torch.add(torch.mul(x_normed, torch.add(scale, 1)), shift)
 
 
+def _rope_matrix(cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
+    """The rotation's coefficients as [..., 2 (output half i), 2 (input half j), D/2]: [[cos0, -sin0], [sin1, cos1]],
+    from one cat of the halves (cos0, cos1, sin0, sin1, cos0, cos1), read as the view whose (i, j) row is 3i + 2j,
+    and one negation of sin0 in place."""
+    half = cos.shape[-1] // 2
+    rows = torch.cat((cos.unflatten(-1, (2, half)), sin.unflatten(-1, (2, half)), cos.unflatten(-1, (2, half))), -2)
+    rows.select(-2, 2).neg_()
+    st = rows.stride()
+    return rows.as_strided(rows.shape[:-2] + (2, 2, half), st[:-2] + (3 * st[-2], 2 * st[-2], st[-1]),
+                           rows.storage_offset())
+
+
+def _rope_apply(x: torch.Tensor, m: torch.Tensor) -> torch.Tensor:
+    """`x * cos + rotate_half(x) * sin` from the coefficients `m`: one multiply makes the chain's four products
+    (x0*cos0, x1*(-sin0), x0*sin1, x1*cos1, each rounded as the chain's mul rounds it, the negation exact) and one add
+    sums each output half's two, as the chain's add does."""
+    p = x.unflatten(-1, (2, x.shape[-1] // 2)).unsqueeze(-3) * m
+    return torch.add(p.select(-2, 0), p.select(-2, 1)).flatten(-2)
+
+
+def fused_rope(q: torch.Tensor, k: torch.Tensor, cos: torch.Tensor,
+               sin: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    """RoPE on a layer's queries and keys, `x * cos + rotate_half(x) * sin` for each, as the rotate_half chain it
+    replaces computes it: each product and each sum rounded once in torch's promoted dtype of x and the tables, 2
+    launches for the shared coefficients and 2 for each of q and k (the chain: 5 for each). The tables' last dim is
+    the rotated dim; tables that differ in shape or dtype, or a dim that is not theirs or not even, are refused."""
+    d = cos.shape[-1]
+    if cos.shape != sin.shape or cos.dtype != sin.dtype or d % 2 or q.shape[-1] != d or k.shape[-1] != d:
+        raise RuntimeError(f"ZERO FALLBACK: custom::rope_fused rotates the last dim of q and k by cos and sin tables "
+                           f"of one shape and dtype over an even dim; got q {tuple(q.shape)}, k {tuple(k.shape)}, "
+                           f"cos {tuple(cos.shape)} {cos.dtype}, sin {tuple(sin.shape)} {sin.dtype}")
+    m = _rope_matrix(cos, sin)
+    return _rope_apply(q, m), _rope_apply(k, m)
+
+
 #: the fused ops `CompiledOpResolver` hands to `resolve_fused_op`
 FUSED_OP_NAMES = frozenset({"custom::swiglu", "swiglu", "custom::geglu", "geglu", "custom::residual_rms_norm",
-                            "residual_rms_norm", "custom::adaln_modulate", "adaln_modulate"})
+                            "residual_rms_norm", "custom::adaln_modulate", "adaln_modulate", "custom::rope_fused"})
 
 
 #: the fused ops a vendor file may name in `precision.compiled_inductor_fusions`, each its eager function: the name says
@@ -123,6 +158,8 @@ def resolve_fused_op(op_name: str, attrs: Dict[str, Any],
         return _fused("geglu" if approx == "none" else "geglu_tanh", compiled)
     if op_name in ("custom::adaln_modulate", "adaln_modulate"):
         return _fused("adaln_modulate", compiled)
+    if op_name == "custom::rope_fused":
+        return fused_rope
     if op_name in ("custom::residual_rms_norm", "residual_rms_norm"):
         eps = float(attrs.get("epsilon", attrs.get("kwargs", {}).get("epsilon", 1e-6)))
         if "residual_rms_norm" not in compiled:
@@ -506,3 +543,26 @@ def apply_sequence_fusion_store(
     if any(counts.values()):
         _log.debug(f"[FusionStore:pytorch] {counts}")
     return counts
+
+
+def apply_sequence_rope_fusion(
+    dag: Dict[str, Any],
+    tensors: Dict[str, Any],
+    ops_metadata: Dict[str, Any],
+    execution_order: List[str],
+    fp32_op_uids: FrozenSet[str],
+    op_uid_interceptors: Dict[str, Any],
+    op_interceptors: Dict[str, Any],
+) -> int:
+    """Fuse a ``CompiledSequence``'s Q/K rotate_half pairs into ``custom::rope_fused`` during ``compile()``
+    (core/optim/passes/rope_fusion.py), as the fusion store fuses: not under NBX_DISABLE_ROPE_FUSION=1, not while a
+    range census measures the component's ops, and never over an op this engine runs otherwise than the chain (a
+    vendor fp32 pin, or an interceptor bound by op uid or by op type). Returns the number of pairs fused."""
+    from neurobrix.core.dtype import calibration as _cal
+    from neurobrix.core.optim.passes.rope_fusion import fuse_rope_ops
+    if os.environ.get("NBX_DISABLE_ROPE_FUSION") == "1" or _cal.active_census(dag.get("component_name")) is not None:
+        return 0
+    typed = frozenset(op_interceptors)
+    blocked = (frozenset(fp32_op_uids) | frozenset(op_uid_interceptors)
+               | {u for u in execution_order if (ops_metadata.get(u) or {}).get("op_type") in typed})
+    return fuse_rope_ops(tensors, ops_metadata, execution_order, blocked)

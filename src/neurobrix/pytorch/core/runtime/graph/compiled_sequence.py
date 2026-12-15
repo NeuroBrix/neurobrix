@@ -670,8 +670,14 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         self._apply_cse_plan(tensors, execution_order)
 
         # Phase -0.35: PyTorch Kernel Fusion Store (SwiGLU, GeGLU, residual+RMSNorm)
-        from neurobrix.pytorch.kernels.ops.fusion_store_torch import apply_sequence_fusion_store
+        from neurobrix.pytorch.kernels.ops.fusion_store_torch import apply_sequence_fusion_store, apply_sequence_rope_fusion
         apply_sequence_fusion_store(self.dag, tensors, ops_metadata, execution_order, self.op_resolver.dtype_engine.fp32_op_uids, self._op_uid_interceptors, self._op_interceptors)
+
+        # Phase -0.2: the rotate_half RoPE chains on Q+K become one
+        # custom::rope_fused op per layer (core/optim/passes/rope_fusion.py, the
+        # pass TritonSequence applies after its fusion store), 14 ops fewer per
+        # layer. NBX_DISABLE_ROPE_FUSION=1 keeps the chains.
+        apply_sequence_rope_fusion(self.dag, tensors, ops_metadata, execution_order, self.op_resolver.dtype_engine.fp32_op_uids, self._op_uid_interceptors, self._op_interceptors)
 
         # Phase -0.25: (retired) Windowing symbolization - pad→view num_blocks
         # = ceil(seq/W) - is now emitted at build time, so the graph
@@ -690,11 +696,9 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         # UNIVERSAL: Works for all LLMs, safe for diffusion models, collision-checked
         self._promote_seq_len_scalars_to_symbolic(tensors, ops_metadata)
 
-        # Graph-declared outputs MUST be protected from liveness analysis
-        graph_output_ids = set(self.dag.get("output_tensor_ids", []))
-
         # Phase 1: Categorize tensors and assign slots in order: weights, inputs, intermediates
-        self._categorize_and_assign_slots(tensors, ops_metadata, graph_output_ids)
+        # (the graph-declared outputs are protected from liveness analysis)
+        self._categorize_and_assign_slots(tensors, ops_metadata, set(self.dag.get("output_tensor_ids", [])))
 
         # Phase 1b: Identify constant tensors with build-time seq_len dimensions
         # These need dynamic slicing at runtime (RoPE cos/sin from CPU-computed rotary_emb)

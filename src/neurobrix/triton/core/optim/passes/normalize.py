@@ -22,9 +22,9 @@ same ops.
 WHAT IS AND IS NOT APPLIED HERE
 -------------------------------
 Only the rewrites that are **pure over the graph** - they take `(tensors, ops, order)` and
-touch nothing else. Verified by reading them: `_fuse_swiglu_ops` and `_fuse_rope_ops` carry no
-`self.*` reference at all, and `eliminate_dead_causal_mask_ops` (core/optim/passes/dead_causal_mask.py)
-is a module function both branches' sequences call.
+touch nothing else. Verified by reading it: `_fuse_swiglu_ops` carries no `self.*` reference at
+all, and `eliminate_dead_causal_mask_ops` (core/optim/passes/dead_causal_mask.py) and `fuse_rope_ops`
+(core/optim/passes/rope_fusion.py) are module functions both branches' sequences call.
 
 The others are deliberately NOT applied, and the reason is not tidiness:
 
@@ -65,6 +65,7 @@ import os
 from typing import Any, Dict, Optional, Set
 from neurobrix.core.optim.passes.normalize import sequence_rewrites_graph, graph_copy  # this file's pure names: one object, shared state
 from neurobrix.core.optim.passes.dead_causal_mask import eliminate_dead_causal_mask_ops
+from neurobrix.core.optim.passes.rope_fusion import fuse_rope_ops
 
 
 def skip_fusion_store_for_component(component_name: Optional[str]) -> bool:
@@ -98,7 +99,7 @@ def _triton_pure_passes(fp32_op_uids: Optional[Set[str]] = None, skip_fusion_sto
             ("residual_rms_norm", lambda _s, t, o, e: fuse_residual_rms_norm_ops(t, o, e, fp32_op_uids), "NBX_DISABLE_RESIDUAL_RMSNORM_FUSION"),
         ])
     # Phase -0.2: the rotate_half chain -> custom::rope_fused.
-    passes.append(("rope", _TS._fuse_rope_ops, "NBX_DISABLE_ROPE_FUSION"))
+    passes.append(("rope", lambda _s, t, o, e: fuse_rope_ops(t, o, e), "NBX_DISABLE_ROPE_FUSION"))
     return passes
 
 
