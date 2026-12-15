@@ -27,8 +27,8 @@ def _selected_serve_mode(args) -> tuple[str, str | None]:
         getattr(args, 'triton_sequential', False),
     ]
     if sum(bool(f) for f in flags) > 1:
-        log.error("Error: only one execution mode flag may be passed "
-                  "(--compiled / --sequential / --triton / --triton-sequential).")
+        log.error("Error: only one execution mode flag can be passed at a time: one of --compiled, --sequential, "
+                  "--triton, --triton-sequential")
         sys.exit(1)
     if getattr(args, 'sequential', False):
         return "sequential", None
