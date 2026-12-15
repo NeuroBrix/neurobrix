@@ -838,3 +838,28 @@ def test_a_speculative_mode_with_no_kept_set_is_refused_by_name_where_the_step_i
     with pytest.raises(RuntimeError, match="ZERO FALLBACK: no captured decode step set for --speculative 'medusa'"):
         cgr.decode_reserve(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23, speculative="medusa"),
                            True, profile(V100_16GB), "compiled", _widths(graph))
+
+
+def _step_graph_over_rows():
+    """`_step_graph` with its activations over the symbolic row axis (`seq_len`, bound to a key's rows): x [rows, H]
+    -> mm under the fp32 wrapper -> y [rows, F] fp32 -> silu -> o [rows, F]."""
+    g = _step_graph()
+    for tid in ("input::x", "y", "o"):
+        g["tensors"][tid]["shape"] = ["seq_len"] + g["tensors"][tid]["shape"][1:]
+    return g
+
+
+def test_each_kept_key_allocates_its_activations_at_its_own_rows():
+    """Every key's allocations are sized at its rows, read off the graph independently here: the mm's fp32 output
+    `rows x F x 4`, the step input's copy `rows x H x 2`. A reserve that bound one row for every key prices the verify
+    steps at the one-token step's bytes (red)."""
+    graph = _step_graph_over_rows()
+    pool, _side, copies, _nodes = cgr.kept_steps_events(
+        ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23, speculative="ngram"), _widths(graph),
+        cgr.eager_rule(None))
+    rows = cg.kept_step_rows("ngram")
+    assert len(rows) > 1 and rows[0] == 1
+    out = {e[1][0]: e[2] for e in pool if e[0] == "alloc" and e[1][1] == "y"}
+    assert out == {r: r * F * 4 for r in rows}, out
+    x_copy = {e[1][0]: e[2] for e in copies if e[0] == "alloc" and e[1][1][-1] == "input::x"}
+    assert x_copy == {r: r * H * 2 for r in rows}, x_copy

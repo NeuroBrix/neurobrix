@@ -111,3 +111,42 @@ def test_the_ngram_flow_refuses_a_cache_that_cannot_take_its_verify_rows_before_
     gen = SimpleNamespace(temperature=0.0, constraint=None)
     with pytest.raises(RuntimeError, match=f"ZERO FALLBACK: --speculative ngram verifies up to {ar.MAX_DRAFT + 1} rows"):
         h._can_speculate_ngram(s, object(), gen, 1)
+
+
+def test_the_ngram_flow_asks_each_draft_of_at_most_max_draft_tokens_and_verifies_what_it_drafted(monkeypatch):
+    """The permitted drafting path, run: each pass asks `lookup_ngram_draft` for at most MAX_DRAFT tokens (fewer near
+    the request's end, one token left for the verify's own), and verifies the draft it got as one pass of its tokens
+    plus one. A flow that ignored MAX_DRAFT, or never drafted, is red here."""
+    import neurobrix.core.state.ngram_speculative as ns
+    asked, verified = [], []
+
+    def _lookup(context, max_draft_tokens):
+        asked.append(max_draft_tokens)
+        return list(range(100, 100 + max_draft_tokens))
+    monkeypatch.setattr(ns, "lookup_ngram_draft", _lookup)
+
+    class _Gen:
+        max_tokens, tokens = 10, []
+
+        def get_generated_tokens(self):
+            return self.tokens
+
+        def step(self, logits, step_idx):
+            self.tokens.append(1)
+            return torch.tensor([[1]]), False
+    gen = _Gen()
+    gen.tokens = []
+    h = AutoregressiveHandler.__new__(AutoregressiveHandler)
+
+    def _verify(session, strategy, generator, next_token, draft, step_idx, device):
+        verified.append(len(draft))
+        emitted = list(draft) + [1]
+        generator.tokens.extend(emitted)
+        return emitted, len(draft), False, torch.tensor([[1]])
+    monkeypatch.setattr(h, "_speculate_verify_step", _verify)
+    strategy = SimpleNamespace(get_logits=lambda hidden, i: hidden)
+    list(h._ngram_speculative_steps(object(), strategy, gen, torch.tensor([[5, 6, 7]]), torch.zeros(1, 3, 4)))
+    # 1 token from the prefill; 9 left: a draft of MAX_DRAFT (4) verified as 5; 4 left: a draft of 3 verified as 4
+    assert ar.MAX_DRAFT == 4
+    assert asked == [ar.MAX_DRAFT, 3] and verified == [ar.MAX_DRAFT, 3], (asked, verified)
+    assert len(gen.tokens) == gen.max_tokens
