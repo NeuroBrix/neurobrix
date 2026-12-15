@@ -3771,8 +3771,8 @@ class GraphExecutor:
         if self._compiled_seq is not None:
             assert hasattr(self._compiled_seq, '_arena')
             self._compiled_seq.drop_slots(weights=not self._persistent)
-        if not self._persistent:
-            self._weight_map_held = None    # the weights the arena held (`graph_weight_map`) go with it
+        # the weights the arena held (`graph_weight_map`) go with them, kept where they stay bound
+        self._weight_map_held = self._weight_map_held if self._persistent else None
         if getattr(self, "_triton_seq", None) is not None:
             self._triton_side().release_triton_store(self)
         if hasattr(self, '_tritonseq_captured'):
