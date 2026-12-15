@@ -36,6 +36,22 @@ _MACHINE_PREREQUISITES = ("TOOLCHAINS", "NEUROBRIX_METAL_BACKEND")
 _ISOLATED_HOME = ("NEUROBRIX_HOME", "NEUROBRIX_REPLAY_CACHE")
 
 
+def pythonpath(*first) -> str:
+    """`first`, then every entry of this process's own PYTHONPATH not already named.
+
+    A child told only the repository's `src` lost the library where this process found it: on a
+    host that reaches the pinned library through PYTHONPATH (not installed), the child imported
+    whatever release the environment had installed instead (qa, 2026-12-15: 365 cells, "No module
+    named nbxtensor.tuning" from a stale 0.1.17). The parent's entries follow the test's own, so
+    the tree under test still wins.
+    """
+    entries = [str(p) for p in first if p]
+    for p in (os.environ.get("PYTHONPATH") or "").split(os.pathsep):
+        if p and p not in entries:
+            entries.append(p)
+    return os.pathsep.join(entries)
+
+
 def child_env(base: dict | None = None, **extra) -> dict:
     """`base` (default: a minimal env) plus this machine's compile prerequisites.
 
@@ -52,6 +68,8 @@ def child_env(base: dict | None = None, **extra) -> dict:
         if value:
             env.setdefault(name, value)
     env.update(extra)
+    if "PYTHONPATH" in extra:
+        env["PYTHONPATH"] = pythonpath(*extra["PYTHONPATH"].split(os.pathsep))
     return env
 
 

@@ -32,6 +32,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from atelier import writable  # noqa: E402
 
 
+def _pythonpath(tree: Path) -> str:
+    """The tree's own src first, then this process's PYTHONPATH: the library where this process found it.
+    A child told only the tree's src imported whatever library release the environment had installed."""
+    return os.pathsep.join([str(tree / "src")] + [p for p in (os.environ.get("PYTHONPATH") or "").split(os.pathsep) if p])
+
+
 def the_row(rows: Path, model: str, mode: str) -> dict:
     """The cell's LAST row in the gate's matrix (a replay appends): refused by name when there is none."""
     files = sorted(rows.glob("rows_card*.jsonl")) if rows.is_dir() else [rows]
@@ -86,7 +92,7 @@ def classify(lines, tree: Path, memory_class: int, vendor: str, profile: str) ->
         "        out['uncertified'].append(ln)\n"
         "print(json.dumps(out))\n")
     p = subprocess.run([sys.executable, "-c", code, str(memory_class), vendor, profile], input=json.dumps(sorted(lines)), text=True,
-                       capture_output=True, cwd=tree, env=dict(os.environ, PYTHONPATH=str(tree / "src")))
+                       capture_output=True, cwd=tree, env=dict(os.environ, PYTHONPATH=_pythonpath(tree)))
     if p.returncode:
         raise SystemExit(f"classifying the keys failed in {tree}: {p.stderr[-800:]}")
     return json.loads(p.stdout.strip().splitlines()[-1])
@@ -112,7 +118,7 @@ def main(argv=None) -> int:
     rec.unlink(missing_ok=True)
     cmd = diagnostic_command(row, out)
     env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(a.card), NBX_KEY_RECORD=str(rec),
-               NEUROBRIX_REPLAY_CACHE=str(replay), PYTHONPATH=str(tree / "src"), PYTHONNOUSERSITE="1")
+               NEUROBRIX_REPLAY_CACHE=str(replay), PYTHONPATH=_pythonpath(tree), PYTHONNOUSERSITE="1")
     env.pop("NBX_AUTOTUNE_CERTIFIED_ONLY", None)
     with open(out / "run.log", "w") as log:
         rc = subprocess.run(cmd, cwd=tree, env=env, stdout=log, stderr=subprocess.STDOUT).returncode

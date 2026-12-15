@@ -15,6 +15,7 @@ from neurobrix import branch_door
 from neurobrix.cli import main
 from neurobrix.cli.json_out import SCHEMAS
 from neurobrix.nbx.plan_inputs import extract_plan_inputs
+from tests.unit.child_env import pythonpath
 from tests.unit.nbx.test_plan_inputs import _write_synthetic_llm_nbx
 
 
@@ -269,7 +270,7 @@ main()
 """
     r = subprocess.run(
         [sys.executable, "-c", child],
-        env={"PATH": "/usr/bin:/bin", "PYTHONPATH": str(Path(__file__).resolve().parents[3] / "src"),
+        env={"PATH": "/usr/bin:/bin", "PYTHONPATH": pythonpath(Path(__file__).resolve().parents[3] / "src"),
              "CUDA_VISIBLE_DEVICES": ""},
         capture_output=True,
         text=True,
