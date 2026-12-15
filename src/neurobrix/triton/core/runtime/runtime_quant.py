@@ -780,12 +780,29 @@ def _drop_triton_shards_if_ready(
             f"ZERO FALLBACK: cannot --drop-original-weights for {component!r}: missing quantized shards in {cache_dir}"
         )
     _save_triton_nonquant_cache(cache_dir, loaded)
+    _refuse_a_drop_that_loses_a_tensor(nbx_path, component, cache_dir, idx)
     unlink_extracted_shards_under_lock(
         nbx_path, component,
         fingerprint=cache_dir.name,
         mode=qw_mode,
         dtype_label=getattr(compute_dtype, "name", str(compute_dtype)),
     )
+
+
+def _refuse_a_drop_that_loses_a_tensor(nbx_path: str, component: str, cache_dir: Path, quant_index: dict) -> None:
+    """Refuse by name, before any shard is unlinked, a drop whose cache would not hold every tensor the component's
+    weights index declares (a declared tensor the graph never reads is in neither the quantized index nor the dense
+    table saved from what the executor consumed): its shard would be the only copy."""
+    from neurobrix.nbx.completeness import uncovered_declared
+    index_path = Path(nbx_path) / "components" / component / "weights_index.json"
+    meta_path = cache_dir / "nonquant_meta.json"
+    dense = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+    lost = uncovered_declared(json.loads(index_path.read_text(encoding="utf-8")), quant_index, dense) \
+        if index_path.is_file() else []
+    if lost:
+        raise RuntimeError(f"ZERO FALLBACK: cannot --drop-original-weights for {component!r}: the quant cache at "
+                           f"{cache_dir} would not hold {len(lost)} declared tensor(s) ({', '.join(lost[:5])}"
+                           f"{', ...' if len(lost) > 5 else ''}); its shards are kept")
 
 
 def load_triton_component_or_quant(

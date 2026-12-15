@@ -12,7 +12,9 @@ torch = pytest.importorskip("torch")
 
 # `only` None (a direct call) and the executor's consumed set (what the entry hands on): the drop runs for both
 @pytest.mark.parametrize("consumed", [None, {"layers.0.q.weight", "embed_tokens.weight"}])
-def test_pytorch_drop_original_weights_warm_load_and_refusals(tmp_path, monkeypatch, consumed):
+# a declared tensor the graph never reads: neither quantized nor consumed, so the drop would leave its shard the only copy
+@pytest.mark.parametrize("declares_unread", [False, True])
+def test_pytorch_drop_original_weights_warm_load_and_refusals(tmp_path, monkeypatch, consumed, declares_unread):
     import neurobrix.pytorch.core.runtime.runtime_quant as rq
     from neurobrix.core.state.quant_cache_layout import inspect_quant_disk_cache, read_dropped_marker
 
@@ -24,7 +26,9 @@ def test_pytorch_drop_original_weights_warm_load_and_refusals(tmp_path, monkeypa
     shard = w_dir / "model-00001-of-00001.safetensors"
     shard.write_bytes(b"S" * 128)
     (nbx_dir / "components" / "model" / "weights_index.json").write_text(
-        json.dumps({"tensors": {"layers.0.q.weight": {"shard": shard.name, "shape": [8, 64], "dtype": "float16"}}}),
+        json.dumps({"tensors": {"layers.0.q.weight": {"shard": shard.name, "shape": [8, 64], "dtype": "float16"},
+                                **({"unread.extra": {"shard": shard.name, "shape": [4], "dtype": "float16"}}
+                                   if declares_unread else {})}}),
         encoding="utf-8",
     )
     dag = {
@@ -53,6 +57,16 @@ def test_pytorch_drop_original_weights_warm_load_and_refusals(tmp_path, monkeypa
     )
     monkeypatch.setattr(rq, "load_quantized_tensor", lambda p, device="cpu": SimpleNamespace(loaded_from=str(p), device=device))
 
+    if declares_unread:
+        with pytest.raises(RuntimeError, match="ZERO FALLBACK: cannot --drop-original-weights for 'model': the quant "
+                                               "cache at .* would not hold 1 declared tensor\\(s\\) \\(unread.extra\\)"):
+            rq.load_component_or_quant(
+                "int8", dag, "tiny", lambda ids, *_: {"layers.0.q.weight"}, str(nbx_dir), "model",
+                "cpu", torch.float16, None, consumed, None, _fake_load, lambda _l, q: q,
+                drop_original_weights=True,
+            )
+        assert shard.exists() and read_dropped_marker(str(nbx_dir), "model") is None
+        return
     loaded = rq.load_component_or_quant(
         "int8", dag, "tiny", lambda ids, *_: {"layers.0.q.weight"}, str(nbx_dir), "model",
         "cpu", torch.float16, None, consumed, None, _fake_load, lambda _l, q: q,
