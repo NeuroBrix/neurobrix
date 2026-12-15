@@ -10,7 +10,8 @@ INT4_ROW_MULTIPLE`: any other int4 weight stays dense). Where an int8 GEMM takes
 (`weight_quant.int8_gemm_route`: a CUDA device, or one whose torch registers no int8 kernel reading the activation),
 the GEMM holds its weight cast in `weight_quant.cast_slices` row slices while it runs, and on the "cast_fp32_out"
 route (a GEMV, at most `weight_quant.int8_gemv_rows()` rows) its [M, N] product in fp32: every route the device takes
-(`weight_quant.int8_gemm_transients`) is priced, the largest GEMM beside the held ones (`gemm_transient_bytes`). The Triton twin reads the Triton loader.
+(`weight_quant.int8_gemm_transients`) is priced, the largest GEMM beside the held ones (`gemm_transient_bytes`). The
+Triton twin reads the Triton loader.
 """
 
 from typing import Dict, List, NamedTuple, Optional

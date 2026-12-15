@@ -75,14 +75,17 @@ def registered(monkeypatch):
 
 
 class _Calls(TorchDispatchMode):
-    """The aten calls made under it, with the shape each returns."""
+    """The aten calls made under it, with the shape each returns (`calls`) and the dtypes of its tensor arguments
+    (`dtypes`)."""
     def __init__(self):
         super().__init__()
-        self.calls = []
+        self.calls, self.dtypes = [], []
 
     def __torch_dispatch__(self, func, types, args=(), kwargs=None):
         out = func(*args, **(kwargs or {}))
-        self.calls.append((func.overloadpacket.__name__, tuple(out.shape) if isinstance(out, torch.Tensor) else None))
+        name = func.overloadpacket.__name__
+        self.calls.append((name, tuple(out.shape) if isinstance(out, torch.Tensor) else None))
+        self.dtypes.append((name, tuple(a.dtype for a in args if isinstance(a, torch.Tensor))))
         return out
 
 
@@ -127,8 +130,9 @@ def _close(y, ref, dtype):
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("device_type, dtype, keys, route", [
-    ("cpu", F32, {"CPU"}, "int8pack"), ("cpu", F16, {"CPU"}, "int8pack"), ("cpu", BF16, {"CPU"}, "int8pack"),
-    ("mps", F32, {"MPS"}, "int8pack"), ("mps", F16, {"MPS"}, "int8pack"), ("mps", BF16, {"MPS"}, "int8pack"),
+    ("cpu", F32, {"CPU"}, "int8pack"), ("cpu", F16, {"CPU"}, "dequantize"), ("cpu", BF16, {"CPU"}, "int8pack"),
+    ("mps", F32, {"MPS"}, "int8pack"), ("mps", F16, {"MPS"}, "dequantize"), ("mps", BF16, {"MPS"}, "int8pack"),
+    ("cpu", F16, {"CPU", "mm.dtype@CPU"}, "cast_fp32_out"),
     ("cuda", F32, {"CUDA", "mm.dtype@CUDA"}, "cast"),
     ("cuda", F16, {"CUDA", "mm.dtype@CUDA"}, "cast_fp32_out"), ("cuda", BF16, {"CUDA", "mm.dtype@CUDA"}, "cast_fp32_out"),
     ("cuda", F16, {"CUDA"}, "dequantize"), ("cpu", F16, set(), "dequantize"), ("cpu", F32, set(), "cast"),
@@ -140,9 +144,9 @@ def test_the_int8_route_is_named_per_device_type_and_activation_dtype(device_typ
 
 def test_the_mps_route_is_read_from_the_registration_not_from_a_device(registered):
     registered({"MPS"})
-    assert int8_gemm_route("mps", F16, 1) == "int8pack"
+    assert int8_gemm_route("mps", BF16, 1) == "int8pack"
     registered(set())
-    assert int8_gemm_route("mps", F16, 1) == "dequantize"
+    assert int8_gemm_route("mps", BF16, 1) == "dequantize"
     assert int8_gemm_route("mps", F32, 1) == "cast"
 
 
@@ -162,7 +166,7 @@ def test_an_activation_no_int8_gemm_reads_is_refused_by_name_never_cast(register
     assert not any(name in ("_weight_int8pack_mm", "mm", "addmm", "_to_copy") for name, _ in seen.calls), seen.calls
 
 
-@pytest.mark.parametrize("dtype", [F32, F16, BF16])
+@pytest.mark.parametrize("dtype", [F32, BF16])
 def test_the_int8pack_route_runs_the_int8_kernel_within_tolerance_in_the_activation_dtype(dtype, registered):
     registered({"CPU"})
     qw = quantize_tensor(_weight(), "int8").to("cpu")
@@ -286,7 +290,8 @@ def test_a_half_gemm_takes_fp32_out_at_the_cut_and_dequantize_one_row_past_it(dt
 
 @pytest.mark.parametrize("keys, dtype, transients", [
     ({"mm.dtype@CUDA"}, F16, ((1, 2, 16), (3, 6, 0))), ({"mm.dtype@CUDA"}, BF16, ((1, 2, 16), (3, 6, 0))),
-    ({"mm.dtype@CUDA"}, F32, ((2, 4, 0),)), (set(), F16, ((3, 6, 0),)), ({"CPU"}, F16, ()),
+    ({"mm.dtype@CUDA"}, F32, ((2, 4, 0),)), (set(), F16, ((3, 6, 0),)), ({"CPU"}, BF16, ()),
+    ({"CPU"}, F16, ((3, 6, 0),)),
 ])
 def test_the_route_transients_prism_prices_are_read_from_the_route_and_its_cut(keys, dtype, transients, registered):
     """Prism prices every route a device takes (`int8_gemm_transients`): the GEMV's fp32 output is at most cut rows of
@@ -501,11 +506,12 @@ def test_the_device_int4_pack_round_trip_equals_the_dequantized_weight(device):
 @pytest.mark.parametrize("mode", ["int4", "int4_hadamard"])
 @pytest.mark.parametrize("dtype", [F32, F16, BF16])
 def test_the_cpu_int4_gemm_is_within_tolerance_of_the_dequantized_product(mode, dtype):
+    """fp16 within bf16 tolerance: the kernel runs it in bf16 (`INT4_SCALE_DTYPES`)."""
     qw = quantize_tensor(_weight(32, 128), mode)
     x = _x(dtype=dtype)
     y = quantized_linear(x, qw.to("cpu"))
     assert y.dtype == dtype
-    assert _close(y, _reference(x, qw), dtype)
+    assert _close(y, _reference(x, qw), wq.INT4_SCALE_DTYPES.get(dtype, dtype))
 
 
 @pytest.mark.parametrize("device_type, capability, keys, why", [
@@ -520,6 +526,49 @@ def test_a_device_without_an_int4_kernel_is_refused_by_name(device_type, capabil
     with pytest.raises(RuntimeError) as err:
         int4_kernel_for(device_type, capability)
     assert str(err.value) == why
+
+
+def _tiny_rows(n, k, amax):
+    """[n, k] weights of magnitude up to `amax` (each row a step of 0.5 to 1 x `amax`), a third of them negative: a
+    small `amax` puts the row (or group) scale among fp16's subnormals or under them."""
+    sign = torch.where(torch.arange(k) % 3 == 0, -1.0, 1.0)
+    return (torch.linspace(0.5, 1.0, n).unsqueeze(1) * amax * sign).contiguous()
+
+
+@pytest.mark.parametrize("keys", [{"CPU"}, {"CPU", "mm.dtype@CPU"}])
+@pytest.mark.parametrize("rows", [1, 5])
+def test_an_fp16_int8_gemm_never_reads_its_row_scale_in_fp16_where_the_int8_kernel_is_registered(keys, rows,
+                                                                                              registered,
+                                                                                              mm_dtype_on_cpu):
+    """Weights of 1e-4 over K 4096 (fp16 normals, an fp16 checkpoint holds them): the row scale (up to 7.9e-7) is an
+    fp16 subnormal, a few steps of 2^-24, so read in fp16 it is off by percents. The CPU int8 kernel reads its scales
+    in the activation dtype, so an fp16 activation takes the half gpt-fast routes (fp32 scales) even where the kernel
+    is registered: the output holds the fp32 reference within fp16 tolerance, where the fp16 scale does not."""
+    registered(keys)
+    qw = quantize_tensor(_tiny_rows(8, 4096, 1e-4), "int8").to("cpu")
+    x = torch.ones(rows, 4096, dtype=F16)
+    old = (x.float() @ qw.data.float().t()) * qw.scale.to(F16).float()
+    assert not _within(old, _reference(x, qw), F16), "the case must break a scale read in fp16"
+    assert int8_gemm_route("cpu", F16, rows) != "int8pack"
+    with _Calls() as seen:
+        y = quantized_linear(x, qw)
+    assert "_weight_int8pack_mm" not in [n for n, _ in seen.calls]
+    assert y.dtype == F16 and _within(y, _reference(x, qw), F16)
+
+
+@pytest.mark.parametrize("mode", ["int4", "int4_hadamard"])
+def test_an_fp16_int4_gemm_runs_the_kernel_in_bf16_so_its_group_scale_never_rounds_to_fp16(mode):
+    """Weights of 3e-7: each group scale (about 4e-8) is under fp16's smallest subnormal, so the kernel fed fp16 scales
+    loses the weight. An fp16 activation runs the kernel in bf16 (`INT4_SCALE_DTYPES`), its output rounded back to
+    fp16, within bf16 tolerance of the fp32 reference."""
+    qw = quantize_tensor(_tiny_rows(32, 4096, 3e-7), mode)
+    packed = qw.to("cpu")
+    x = torch.ones(3, 4096, dtype=F16)
+    with _Calls() as seen:
+        y = quantized_linear(x, packed)
+    kernel = [d for n, d in seen.dtypes if n == "_weight_int4pack_mm_for_cpu"]
+    assert len(kernel) == 1 and (kernel[0][0], kernel[0][-1]) == (BF16, BF16), kernel
+    assert y.dtype == F16 and bool((y != 0).all()) and _within(y, _reference(x, qw), 2e-2)
 
 
 def test_an_int4_activation_the_kernel_does_not_read_is_refused_by_name(monkeypatch):

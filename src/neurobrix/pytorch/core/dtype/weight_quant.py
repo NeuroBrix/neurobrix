@@ -50,14 +50,14 @@ _FLOAT_DTYPES = (_F16, _BF16, _F32)
 #: the dispatch key a torch device type registers its kernels under
 _DISPATCH_KEYS = {"cpu": "CPU", "cuda": "CUDA", "mps": "MPS"}
 #: the activation dtypes `aten::_weight_int8pack_mm` is taken for (its scales in the same dtype), by device type: the CPU
-#: and MPS kernels read fp32/fp16/bf16. CUDA is not named: its kernel (`weight_int8pack_mm_kernel(const float*, ...)`,
+#: and MPS kernels read fp32/fp16/bf16, fp16 is not named: an fp16 row scale is subnormal below a row amax of 127 x
+#: 2^-14 (7.7e-3) and 0 below 127 x 2^-24 (7.6e-6), so an fp16 activation takes the half gpt-fast routes, whose scales
+#: stay fp32. CUDA is not named: its kernel (`weight_int8pack_mm_kernel(const float*, ...)`,
 #: fp32 alone) is one GEMV a row of the activation, slower than the gpt-fast cast at every M measured on a V100
 #: (N 18944, K 3584: 1.32 against 0.83 ms at M 1, 382 against 11.6 ms at M 1024)
-INT8PACK_DTYPES = {"cpu": (_F32, _F16, _BF16), "mps": (_F32, _F16, _BF16)}
-#: the activation dtypes the gpt-fast weight-only GEMM takes: fp32 holds its unscaled product; a half dtype does not
-#: (an int8 code is up to 127 times the row scale), so a half activation's product is stored in fp32 or its weight
-#: scaled before the product
-GPT_FAST_DTYPES = (_F16, _BF16, _F32)
+INT8PACK_DTYPES = {"cpu": (_F32, _BF16), "mps": (_F32, _BF16)}
+#: the half activation dtypes of the gpt-fast weight-only GEMM: an int8 code is up to 127 times the row scale, so a half
+#: activation's product is stored in fp32 or its weight scaled before the product; fp32 holds its unscaled product
 _HALF_DTYPES = (_F16, _BF16)
 #: the bytes an element of a weight slice holds while each gpt-fast route runs: its cast in the activation dtype, and
 #: for "dequantize" the fp32 scaled copy it rounds from
@@ -94,7 +94,8 @@ def int8_gemv_rows() -> int:
     [M, N] output at most 4 x N x 4 bytes), past them "dequantize" (no widened output, so a prefill chunk is never
     priced an fp32 [tokens, N] output). A decode step of more rows (a speculative or n-gram verify of 4 drafts or more,
     a batched serve of more than 4 live requests) takes "dequantize" too: correct, at about 3x a one-row GEMV on a V100
-    (N 18944, K 3584: 1.88 against 0.66 ms at M 1)."""
+    (N 18944, K 3584: 1.88 against 0.66 ms at M 1). The library's GEMV also asks K >= 256; the cut here keeps the
+    row bound alone: K changes only what the GEMM holds (memory), both routes run any K."""
     return _GEMV_WORD_BITS // INT8_BITS
 
 
@@ -114,7 +115,7 @@ def _int8_gemm_route(device_type: str, dtype: torch.dtype, gemv: bool) -> Option
         route = "int8pack"
     elif dtype in _HALF_DTYPES:
         route = "cast_fp32_out" if gemv and _registered("mm", device_type, "dtype") else "dequantize"
-    elif dtype in GPT_FAST_DTYPES:
+    elif dtype == _F32:
         route = "cast"
     logger.info("[RuntimeQuant] int8 gemm: device=%s activation=%s rows%s%d route=%s%s", device_type,
                 dtype_name(dtype), "<=" if gemv else ">", int8_gemv_rows(), route,
@@ -139,7 +140,8 @@ class Int4Kernel(NamedTuple):
 
 # CPU: the packer reads the codes as int32 [N, K] and tiles 16 output rows. CUDA (tinygemm): bf16 alone, no kernel image
 # below sm_80, the packer reads uint8 [N, K/2] with the even column in the high nibble and tiles 8 rows. MPS: the same
-# packer input and tile, fp32/fp16/bf16 activations.
+# packer input and tile, fp32/fp16/bf16 activations. The kernels read their scales in the activation dtype
+# (`INT4_SCALE_DTYPES`).
 INT4_GEMMS = {
     "cpu": Int4Kernel("_convert_weight_to_int4pack_for_cpu", "_weight_int4pack_mm_for_cpu", (_F32, _F16, _BF16), None,
                       16, (2,)),
@@ -164,6 +166,12 @@ def int4_kernel_for(device_type: str, capability: Optional[Tuple[int, int]]) -> 
         raise RuntimeError(f"ZERO FALLBACK: aten::{spec.kernel} is built for compute capability {need} and above; "
                            f"the device has {have}")
     return spec
+
+
+#: the dtype a packed int4 GEMM runs an activation dtype in, its scales read in the same: an fp16 scale is subnormal below
+#: a group amax of 7 x 2^-14 and 0 below 7 x 2^-24, so an fp16 activation runs the kernel in bf16 (the fp32 exponent)
+#: and its output is rounded back to fp16
+INT4_SCALE_DTYPES = {_F16: _BF16}
 
 
 #: The output rows an int4 weight must divide by for every device's int4 packing to take it: the runtime keeps any
@@ -329,19 +337,18 @@ def _cast_fp32_out(x2, w, s):
 
 
 def _dequantize(x2, w, s):
-    """A half dtype without `aten::mm.dtype`: the codes scaled in fp32, rounded to the activation dtype, the product."""
+    """A half GEMM past the GEMV cut, or any half GEMM where `aten::mm.dtype` is not registered: the codes scaled in
+    fp32, rounded to the activation dtype, the product."""
     return F.linear(x2, w.to(_F32).mul_(s.unsqueeze(1)).to(x2.dtype))
 
 
 _GPT_FAST_GEMMS = {"cast": _cast, "cast_fp32_out": _cast_fp32_out, "dequantize": _dequantize}
 
 
-def route_transient(route: Optional[str], dtype: torch.dtype) -> Tuple[int, int, int]:
-    """What a GEMM of `route` holds beside its operands while it runs, for an activation of `dtype`: (the row slices
-    it casts the weight in, the bytes an element of a slice holds, the bytes an element of its [M, N] output holds
-    before it is rounded to `dtype`, 0 where it is not widened). (1, 0, 0) for a route that casts nothing."""
-    if route not in _SLICE_BYTES:
-        return 1, 0, 0
+def route_transient(route: str, dtype: torch.dtype) -> Tuple[int, int, int]:
+    """What a gpt-fast GEMM of `route` holds beside its operands while it runs, for an activation of `dtype`: (the row
+    slices it casts the weight in, the bytes an element of a slice holds, the bytes an element of its [M, N] output
+    holds before it is rounded to `dtype`, 0 where it is not widened)."""
     return cast_slices(route, dtype), _SLICE_BYTES[route](dtype), _F32.itemsize if route == "cast_fp32_out" else 0
 
 
@@ -358,9 +365,6 @@ def int8_gemm_transients(device_type: str, dtype: torch.dtype) -> Tuple[Tuple[in
         if route not in _SLICE_BYTES:
             continue
         slices, item, out_item = route_transient(route, dtype)
-        if out_item and rows > gemv:
-            raise RuntimeError(f"ZERO FALLBACK: the int8 route {route!r} widens an output of {rows} rows past the GEMV "
-                               f"cut ({gemv}): its fp32 output would be priced at no bound")
         entry = (slices, item, out_item * rows)
         if entry not in out:
             out.append(entry)
@@ -387,7 +391,9 @@ def _int4_gemm(x2: torch.Tensor, qw: QuantizedWeight) -> torch.Tensor:
                            f"{'/'.join(dtype_name(d) for d in spec.dtypes)} activations, not {dtype_name(x2.dtype)}")
     if qw.mode == "int4_hadamard":
         x2 = hadamard_rotate(x2, qw.group_size)
-    return getattr(torch.ops.aten, qw.kernel)(x2.contiguous(), qw.data, qw.group_size, qw.scale.to(x2.dtype))
+    run = INT4_SCALE_DTYPES.get(x2.dtype, x2.dtype)
+    out = getattr(torch.ops.aten, qw.kernel)(x2.to(run).contiguous(), qw.data, qw.group_size, qw.scale.to(run))
+    return out.to(x2.dtype)
 
 
 def quantized_linear(x: torch.Tensor, weight: Union[QuantizedWeight, torch.Tensor],

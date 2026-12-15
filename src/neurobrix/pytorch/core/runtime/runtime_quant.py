@@ -877,7 +877,7 @@ def load_component_or_quant(
     if marker is not None:
         drop_mode = str(marker.get("mode") or "").strip().lower()
         drop_dt = str(marker.get("torch_dtype") or "").split(".")[-1].lower()
-        req_dt = dtype_name(compute_dtype).split(".")[-1].lower()
+        req_dt = dtype_name(compute_dtype)
         if qw_mode != drop_mode or (req_dt and drop_dt and req_dt != drop_dt):
             refuse_if_shards_dropped(
                 nbx_path, component, requested_mode=qw_mode,

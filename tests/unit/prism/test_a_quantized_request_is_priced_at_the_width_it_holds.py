@@ -538,7 +538,8 @@ HALF_ROUTES = ((1, 2, 16), (3, 6, 0))     # the GEMV's one fp16 slice and 4 fp32
 @pytest.mark.parametrize("device_type, compute, keys, transients", [
     ("cuda", "float16", {"CUDA", "mm.dtype@CUDA"}, HALF_ROUTES), ("cuda", "bfloat16", {"CUDA", "mm.dtype@CUDA"}, HALF_ROUTES),
     ("cuda", "float32", {"CUDA", "mm.dtype@CUDA"}, ((2, 4, 0),)), ("cuda", "float16", {"CUDA"}, ((3, 6, 0),)),
-    ("cpu", "float16", {"CPU"}, ()), ("mps", "float16", {"MPS"}, ()), ("mps", "float16", set(), ((3, 6, 0),)),
+    ("cpu", "bfloat16", {"CPU"}, ()), ("mps", "bfloat16", {"MPS"}, ()), ("mps", "float16", set(), ((3, 6, 0),)),
+    ("cpu", "float16", {"CPU"}, ((3, 6, 0),)), ("mps", "float16", {"MPS"}, ((3, 6, 0),)),
     (None, "float16", {"CUDA"}, ()),
 ])
 @pytest.mark.parametrize("tokens", [2, 1024])
@@ -565,6 +566,30 @@ def test_a_pytorch_int8_gemm_that_casts_its_weight_prices_the_largest_cast_weigh
         held = N * K + N * QUANT_SCALE_BYTES + N * 100 + N * QUANT_SCALE_BYTES
         transient = max((-(-N // s) * K * b + N * o for s, b, o in transients), default=0)
         assert S._consumed_weight_bytes(comp, 1.0, q) == STORED["embed.weight"] + held + transient
+    finally:
+        int8_gemm_route.cache_clear()
+
+
+def test_a_short_weight_is_priced_at_the_route_past_the_cut_where_that_route_holds_more_than_the_gemv(monkeypatch):
+    """A weight of 4 output rows (N 4, K 512) under fp16 with `aten::mm.dtype`: the GEMV casts one slice of 4 rows (4 x
+    512 x 2 bytes) and widens 4 rows of 4 fp32 bytes a column (64 bytes), 4160 bytes; "dequantize" casts ceil(4 / 3) =
+    2 rows at 6 bytes an element, 6144 bytes. The second entry holds more, and is the one priced: a price read from
+    the GEMV entry alone is short."""
+    from neurobrix.pytorch.core.dtype import weight_quant as wq
+    from neurobrix.pytorch.core.dtype.weight_quant import int8_gemm_route
+
+    keys = {"CUDA", "mm.dtype@CUDA"}
+    monkeypatch.setattr(wq, "_registered", lambda op, device, overload="default": (
+        wq._DISPATCH_KEYS.get(device) in keys if overload == "default" else f"{op}.{overload}@CUDA" in keys))
+    int8_gemm_route.cache_clear()
+    try:
+        S, QP = _twin("pytorch")
+        comp = _component_of("float16", 2, n=4)
+        q = QP.weight_quant(comp, SimpleNamespace(quantize_weights="int8", batch_size=1, seq_len=2), "float16", "cuda")
+        assert q.transients == HALF_ROUTES
+        gemv, past = (-(-4 // s) * K * b + 4 * o for s, b, o in HALF_ROUTES)
+        assert (gemv, past) == (4160, 6144)
+        assert S._consumed_weight_bytes(comp, 1.0, q) == 4 * K + 4 * QUANT_SCALE_BYTES + past
     finally:
         int8_gemm_route.cache_clear()
 
