@@ -1362,17 +1362,16 @@ class PrismSolver:
 
     def _moe_op_reserve_mb(self, name: str, layers) -> Optional[float]:
         """What a card running a routed layer's fused MoE op holds beside its experts, at the request: the op's
-        activation inputs and outputs, and its own intermediates - every routed token's gate and up projections
-        (2 x intermediate) and its down product (hidden) at the compute width (`moe_fusion.fused_op_transient_bytes`,
-        the activation walk's rule) - the largest over `layers`. None when the request's sizing or the op's shapes are
-        not known (the caller then reserves the component's live peak)."""
-        from neurobrix.core.runtime.graph.moe_fusion import fused_op_transient_bytes
+        activation inputs and outputs, and its own intermediates as this branch's executor holds them at the
+        experts' width (`ActivationProfiler.fused_moe_transient_bytes`, the activation walk's rule) - the largest over
+        `layers`. None when the request's sizing or the op's shapes are not known (the caller then reserves the
+        component's live peak)."""
         from neurobrix.pytorch.prism.profiler import ActivationProfiler
         graph = (self.__dict__.get("_executed_graphs") or {}).get(name)
         sizing = (self.__dict__.get("_request_sizing") or {}).get(name)
         if graph is None or sizing is None:
             return None
-        smap, width, _w = sizing
+        smap, _width, widths = sizing
         prof = ActivationProfiler(graph)
         best = 0
         for l in layers:
@@ -1387,8 +1386,7 @@ class PrismSolver:
                 return None
             io = sum(prof._compute_size(prof._resolve_shape(prof.tensors[t], smap), prof.tensors[t])
                      for t in acts)
-            best = max(best, io + fused_op_transient_bytes(
-                op, lambda t: prof._resolve_shape(prof.tensors.get(t, {}), smap), width))
+            best = max(best, io + prof.fused_moe_transient_bytes(op, smap, widths))
         return best / (1024 * 1024)
 
     def _refuse_unheld_expert_files(self, container, name: str, alloc) -> None:
@@ -3061,6 +3059,8 @@ class PrismSolver:
 
             # the graph as the engines run it, as the activation walk reads it (`_compute_memory`)
             comp = self._graph_as_executed(comp, container)
+            _c3_resident = (int(getattr(alloc, "memory_mb", 0) * 1024 * 1024)
+                            if not isinstance(alloc, tuple) else 0)
             profiler = ActivationProfiler(comp.graph)
             ap = profiler.estimate_peak_memory(
                 input_config=input_config,
@@ -3078,8 +3078,7 @@ class PrismSolver:
                 # weights and the other does not, they disagree about which
                 # upsamples are free, which is the desync
                 # `_tiling_aware_zero_alloc_uids` was written to prevent.
-                resident_bytes=int(getattr(alloc, "memory_mb", 0) * 1024 * 1024)
-                if not isinstance(alloc, tuple) else 0,
+                resident_bytes=_c3_resident,
             )
             # S5: residual chains are detected unconditionally - even
             # when no overflow_ops are reported on this hardware, the
@@ -3092,8 +3091,6 @@ class PrismSolver:
             # one-shot peak (`tiling_sizes.conv3d_need`) exceeds the op budget - the op budget
             # fraction of the card minus the component's resident weights, the budget above -
             # streams its temporal output in chunks, registered as its op interceptor.
-            _c3_resident = (int(getattr(alloc, "memory_mb", 0) * 1024 * 1024)
-                            if not isinstance(alloc, tuple) else 0)
             _c3_uids = self._conv3d_chunk_uids(comp, profiler, input_config, dtype_bytes,
                                                _tiling.op_budget_bytes(comp_vram, _c3_resident))
             has_chains = bool(

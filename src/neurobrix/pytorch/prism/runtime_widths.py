@@ -528,6 +528,20 @@ class _Rules:
                 r.append((t, d, len(self.built_shape(t)) == 0))
         return r
 
+    def experts_dtype(self, op, w) -> Optional[str]:
+        """A fused MoE op's output dtype, its experts' (its first gate weight's runtime dtype); None for any other op.
+        Every executor casts the hidden states to the experts' dtype and writes the output at it (the compiled closure
+        and the sequential `_moe_fused` read `w_dtype` off that weight; the library's `fused_moe` casts in
+        `_shape_and_route`), whatever the routing scores' width."""
+        from neurobrix.core.runtime.expert_residency import FUSED_OP
+        if op.get("op_type") != FUSED_OP:
+            return None
+        tid = ((op.get("attributes") or {}).get("expert_gate_weight_ids") or [None])[0]
+        if tid not in w:
+            raise ValueError(f"runtime_widths: the fused MoE op's first gate weight {tid!r} is not in the graph's "
+                             f"tensor table; its output's dtype is that weight's")
+        return w[tid]
+
     def widest(self, fl) -> Optional[str]:
         """The widest float operand, 0-dim operands excluded while a dimensioned one exists
         (wrappers.py:524-530 `_is_scalar`: a 0-d tensor is the scalar of a binary op and the
@@ -715,6 +729,9 @@ class _AtenRules(_Rules):
         return casts(), kept
 
     def op_dtype(self, uid, op, ins, w) -> str:
+        moe = self.experts_dtype(op, w)
+        if moe is not None:
+            return moe
         c = self.c
         op_type = op.get("op_type", "")
         name = op_type.split("::")[-1].split(".")[0]      # config.strip_aten_prefix (:136-150)

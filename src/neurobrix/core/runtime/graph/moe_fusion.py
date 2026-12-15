@@ -1539,21 +1539,6 @@ def expert_weight_lists(attrs: Dict[str, Any], fetch):
     return gate, up, down
 
 
-def fused_op_transient_bytes(op: Dict[str, Any], shape_of, width: int) -> int:
-    """What a fused MoE op (`custom::moe_fused`) holds beside its inputs and output while it runs, at the request:
-    every routed token's gate and up projections (2 x the experts' intermediate size) and its down product (hidden),
-    at `width` bytes per element. `shape_of(tid)`: a tensor's shape at the request. The token count is the hidden
-    state's rows, the intermediate size the up projection's rows (nn.Linear layout [F, H], `expert_weight_lists`;
-    a stacked layout's per-expert entries carry that shape too). One rule for every planner that prices the op."""
-    attrs = op.get("attributes") or {}
-    hidden = [int(d) for d in shape_of(attrs["hidden_states_tid"])]
-    inter = int(shape_of(attrs["expert_up_weight_ids"][0])[0])
-    tokens = 1
-    for d in hidden[:-1]:
-        tokens *= d
-    return tokens * int(attrs["top_k"]) * (2 * inter + hidden[-1]) * int(width)
-
-
 class Declined:
     """A stacked-expert matcher's refusal, with its reason. Never a tuple, so
     it can never be mistaken for a fusion result."""

@@ -5,18 +5,22 @@ slice per expert whose bounds are the build's routing - frozen by design, since 
 (`moe_fusion.detect_and_fuse_moe`) replaces the whole region with one `custom::moe_fused` op. The plan's activation
 walk read the container's graph and evaluated those slices at the request: at one decode token the last expert's rows
 (the routed rows less the build's start) are negative, and the compiled plan refused the model; the Triton plan priced
-them at their build sizes. Both now walk the graph the solver fused (`_graph_as_executed`) and price the fused op's
-own intermediates (`moe_fusion.fused_op_transient_bytes`).
+them at their build sizes. Both now walk the graph the solver fused (`_graph_as_executed`) - the activation walk, the
+op-level tiling check and the tiled peak - and price the fused op's own intermediates as each branch's executor holds
+them (`expert_residency.fused_op_transient_bytes` with each profiler's `fused_moe_live_bytes`: the PyTorch expert loop,
+the library's grouped passes), at the experts' width (`runtime_widths`, `experts_dtype`).
 
 What would this file do if the walk read the container's graph again? The compiled plan refuses (ZERO FALLBACK on the
-last expert's slice) and the Triton plan profiles the region's ops: both turn red. If the fused op's intermediates
-were not priced, the fused op's in-op figure below lacks them and turns red.
+last expert's slice) and the Triton plan profiles the region's ops: both turn red, in each pass that walks. If the
+fused op's intermediates were not priced, or priced by another executor's live set, the in-op figure and the pinned
+figures below turn red; if the fused op's width followed its fp32 routing scores, the width cell turns red.
 
 Run: PYTHONPATH=src python -m pytest tests/unit/prism/test_the_activation_walk_prices_the_fused_moe_op_never_the_unrolled_experts.py
 """
 from __future__ import annotations
 
 import importlib
+import importlib.util
 from types import SimpleNamespace
 
 import pytest
@@ -118,9 +122,14 @@ def _traced_moe_layer():
 REGION = {"aten.index::0", "aten.slice::0", "aten.slice::1", "aten.cat::0", "aten.index_put::0", "aten.sum::0"}
 
 
+def _needs_torch(branch):
+    """The PyTorch branch's cells need torch installed; an installed torch that fails to import fails them."""
+    if branch == "pytorch" and importlib.util.find_spec("torch") is None:
+        pytest.skip("torch is not installed: the PyTorch branch's Prism is not importable on this host")
+
+
 def _branch(branch):
-    if branch == "pytorch":
-        pytest.importorskip("torch")
+    _needs_torch(branch)
     return (importlib.import_module(f"neurobrix.{branch}.prism.solver"),
             importlib.import_module(f"neurobrix.{branch}.prism.profiler"),
             importlib.import_module(f"neurobrix.{branch}.prism.loader"))
@@ -160,9 +169,8 @@ def test_a_declared_moe_is_profiled_at_one_token_as_its_fused_op(branch, mode, m
 
 
 @pytest.mark.parametrize("branch, mode", BRANCHES)
-def test_the_fused_op_holds_its_routed_tokens_projections(branch, mode):
+def test_the_fused_op_holds_what_its_branch_executor_holds(branch, mode):
     S, P, _ = _branch(branch)
-    from neurobrix.core.runtime.graph.moe_fusion import fused_op_transient_bytes
     s = S.PrismSolver.__new__(S.PrismSolver)
     s._read_lm_config = lambda container: {"num_experts": E, "norm_topk_prob": True}
     comp = SimpleNamespace(graph=_traced_moe_layer(), weights_index=None, name="model")
@@ -172,10 +180,135 @@ def test_the_fused_op_holds_its_routed_tokens_projections(branch, mode):
     prof = P.ActivationProfiler(fused)
     priced = prof.estimate_peak_memory(input_config=request, dtype_bytes=2)
     smap = prof.build_symbol_map(request)
-    expected = fused_op_transient_bytes(op, lambda t: prof._resolve_shape(fused["tensors"][t], smap), 2)
+    tokens = smap["s0"] * smap["s1"]
+    held = prof.fused_moe_transient_bytes(op, smap, None)
     # the hidden state's rows at the request (the batch symbol as the walk binds it), at the output's width (float16)
-    assert expected == smap["s0"] * smap["s1"] * K * (2 * F + H) * 2
+    assert held == _live_set(P, branch)(tokens, K, E, H, F, 2)
     # its in-op figure: what is live before it, its output [tokens, H], and its own intermediates
     assert priced.peak_op_uid == "moe_fused::block.0"
-    out_bytes = smap["s0"] * smap["s1"] * H * 2
-    assert priced.peak_bytes == priced.live_before_op["moe_fused::block.0"] + out_bytes + expected
+    out_bytes = tokens * H * 2
+    assert priced.peak_bytes == priced.live_before_op["moe_fused::block.0"] + out_bytes + held
+
+
+def _live_set(P, branch):
+    return P.fused_moe_live_bytes if branch == "pytorch" else (
+        lambda *dims: P.fused_moe_live_bytes(*dims, dtype="float16"))
+
+
+def _routing_bytes(tokens, top_k, experts):
+    """The PyTorch loop's routing, held through it: scores fp32 and four int64 tables per routed row, the counts and
+    boundaries [experts] int64, the compiled engine's fp32 router copy [tokens, experts]."""
+    return tokens * top_k * 36 + 16 * experts + 4 * tokens * experts
+
+
+@pytest.mark.parametrize("top_k, experts, rows", [
+    # one routed expert per token: one expert takes every token, nothing of a previous expert beside it - the scatter
+    # (input, gate, up, expert_out, the weighted product, the scores) peaks: tokens x (2F + 3H + 1)
+    (1, 8, lambda T, Hd, Fd: T * (2 * Fd + 3 * Hd + 1)),
+    # two experts, top-2: each takes every token; the down product of the second (input, gate, up, gate*up,
+    # expert_out: 3F + 2H) beside the first's expert_out and scores (H + 1)
+    (2, 2, lambda T, Hd, Fd: T * (3 * Fd + 2 * Hd) + T * (Hd + 1)),
+])
+def test_the_pytorch_expert_loop_holds_one_expert_and_the_previous_ones_rebound_tensors(top_k, experts, rows):
+    _needs_torch("pytorch")
+    P = importlib.import_module("neurobrix.pytorch.prism.profiler")
+    # compiled_sequence.py `moe_fused` loop / graph_executor_torch.py `_run_experts`: fp32, 4096 tokens, H 4096, F 1024
+    T, Hd, Fd = 4096, 4096, 1024
+    got = P.fused_moe_live_bytes(T, top_k, experts, Hd, Fd, 4)
+    assert got == rows(T, Hd, Fd) * 4 + _routing_bytes(T, top_k, experts)
+    assert got >= T * (2 * Fd + 3 * Hd) * 4         # the scatter's own live set, 224 MiB: never under it
+
+
+@pytest.mark.parametrize("tokens, top_k, experts, hidden, inter, dtype, width, padded", [
+    # 64 tokens, top-2 of 2 experts: n = 128 routed rows, block 16: min(128 x 16, 128 + 2 x 15) = 158 -> 160 rows
+    (64, 2, 2, 128, 256, "float32", 4, 160),
+    # QA 3380's layer, bf16 at 1 024 tokens: top-6 of 64, n = 6 144: min(98 304, 6 144 + 64 x 15) = 7 104 rows
+    (1024, 6, 64, 2048, 1408, "bfloat16", 2, 7104),
+])
+def test_the_triton_grouped_passes_hold_the_aligned_rows_four_intermediates_and_the_down_product(
+        tokens, top_k, experts, hidden, inter, dtype, width, padded):
+    P = importlib.import_module("neurobrix.triton.prism.profiler")
+    n = tokens * top_k
+    # nbxtensor moe_fused.py `_three_passes`: gate_out, up_out [padded, F] (:388, :391), silu (:394), the SwiGLU
+    # product (:395), down_out [padded, H] (:397) alive together; moe_wrappers.py `moe_align_block_size` (:416-427):
+    # sorted ids [padded], block experts [padded / 16], the padded count [1], int64; `_shape_and_route`: the flat
+    # expert ids int64 and the scores in the experts' dtype, one per routed row
+    expected = padded * (4 * inter + hidden) * width + 8 * (padded + padded // 16 + 1) + n * (8 + width)
+    assert P.fused_moe_live_bytes(tokens, top_k, experts, hidden, inter, width, dtype=dtype) == expected
+
+
+def test_an_expert_tensor_with_no_shape_is_refused_by_name():
+    from neurobrix.core.runtime.expert_residency import fused_op_transient_bytes
+    op = {"op_type": "custom::moe_fused", "attributes": {
+        "hidden_states_tid": "x", "expert_up_weight_ids": ["w::stacked::up::0"], "top_k": 2, "num_experts": 2}}
+    shapes = {"x": [8, H]}
+    with pytest.raises(ValueError, match=r"first up projection 'w::stacked::up::0', which has no shape"):
+        fused_op_transient_bytes(op, lambda t: shapes.get(t, []), 2, lambda *dims: 0)
+
+
+@pytest.mark.parametrize("branch, mode", BRANCHES)
+def test_the_fused_op_is_written_at_its_experts_width_not_its_routing_scores(branch, mode):
+    S, P, L = _branch(branch)
+    s = S.PrismSolver()
+    s._mode = mode
+    s._read_lm_config = lambda container: {"num_experts": E, "norm_topk_prob": True}
+    comp = s._graph_as_executed(SimpleNamespace(graph=_traced_moe_layer(), weights_index=None, name="model"),
+                                _Container())
+    op = comp.graph["ops"]["moe_fused::block.0"]
+    assert any(comp.graph["tensors"][t]["dtype"] == "float32" for t in op["input_tensor_ids"]), "fp32 scores read"
+    prof = P.ActivationProfiler(comp.graph)
+    widths = s._activation_widths(comp, _Container(), prof, P.InputConfig(batch_size=1, seq_len=8), "float16",
+                                  L.load_profile("v100-32g"))
+    assert widths[op["output_tensor_ids"][0]] == 2
+
+
+def _planned(branch, mode, monkeypatch):
+    """A solver with the traced layer as its one component, and the op orders every activation walk reads."""
+    S, P, L = _branch(branch)
+    walked = []
+    real_walk = P.ActivationProfiler.estimate_peak_memory
+    monkeypatch.setattr(P.ActivationProfiler, "estimate_peak_memory",
+                        lambda self, *a, **k: walked.append(list(self.execution_order)) or real_walk(self, *a, **k))
+    comp = SimpleNamespace(graph=_traced_moe_layer(), weights_index={"tensors": {}}, name="model",
+                           get_dominant_dtype=lambda: "float16")
+    s = S.PrismSolver()
+    s._mode, s._model_category, s._needs_kv_cache = mode, "llm", True
+    s._read_lm_config = lambda container: {"num_experts": E, "norm_topk_prob": True, "component_name": "model"}
+    s._neural_components, s._target_dtype_str = [comp], "float16"
+    return s, comp, walked, P.InputConfig(batch_size=1, seq_len=1, dtype="float16", max_tokens=8), \
+        L.load_profile("v100-32g")
+
+
+@pytest.mark.parametrize("branch, mode", BRANCHES)
+def test_the_op_level_tiling_check_walks_the_fused_graph(branch, mode, monkeypatch):
+    s, comp, walked, one_token, profile = _planned(branch, mode, monkeypatch)
+    device = profile.devices[0].get_device_string()
+    s._detect_op_level_tiling_pairs(_Container(), [comp], {"model": SimpleNamespace(device=device, memory_mb=64)},
+                                    profile, one_token, "float16")
+    assert walked and not any(REGION & set(order) for order in walked), "an unrolled expert op was walked"
+
+
+@pytest.mark.parametrize("branch, mode", BRANCHES)
+def test_the_tiled_peak_sits_at_the_fused_op(branch, mode, monkeypatch):
+    s, comp, walked, one_token, profile = _planned(branch, mode, monkeypatch)
+    plan = SimpleNamespace(fusion_pairs=[], tiled_ops=[], residual_chains=[], inplace_adds=[])
+    _bytes, at = s._tiled_peak_bytes(_Container(), "model", plan, profile, one_token)
+    assert at == "moe_fused::block.0", at
+    assert walked and not any(REGION & set(order) for order in walked), "an unrolled expert op was walked"
+
+
+@pytest.mark.parametrize("branch, mode", BRANCHES)
+def test_an_expert_card_reserves_its_branch_executor_s_live_set(branch, mode):
+    S, P, _ = _branch(branch)
+    s = S.PrismSolver.__new__(S.PrismSolver)
+    s._read_lm_config = lambda container: {"num_experts": E, "norm_topk_prob": True}
+    fused = s._graph_as_executed(SimpleNamespace(graph=_traced_moe_layer(), weights_index=None, name="model"),
+                                 _Container()).graph
+    smap = P.ActivationProfiler(fused).build_symbol_map(P.InputConfig(batch_size=1, seq_len=64))
+    s._executed_graphs, s._request_sizing = {"model": fused}, {"model": (smap, 2, {})}
+    reserve = s._moe_op_reserve_mb("model", [SimpleNamespace(op_uid="moe_fused::block.0")])
+    tokens = smap["s0"] * smap["s1"]
+    # the op's activations as built (float16): the hidden state and the output [tokens, H], the fp32 routing scores
+    # [tokens, E], beside what its executor holds
+    io = tokens * H * 2 * 2 + tokens * E * 4
+    assert reserve * 2 ** 20 == io + _live_set(P, branch)(tokens, K, E, H, F, 2)
