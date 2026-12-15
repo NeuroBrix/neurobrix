@@ -44,7 +44,7 @@ from neurobrix.pytorch.prism.per_card_kv import (
 )
 from neurobrix.pytorch.prism import owed_facts as OF
 from neurobrix.pytorch.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
-from neurobrix.pytorch.prism import disk_stream_plan as _dsp, load_ceiling, prefill_chunk as PC, slow_plan as SP
+from neurobrix.pytorch.prism import disk_stream_plan as _dsp, load_ceiling, prefill_chunk as PC, quant_price as QP, slow_plan as SP
 from neurobrix.pytorch.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
 from neurobrix.core.host_memory import MemoryState, memory_state
 from neurobrix.pytorch.prism.memory_budget import (DeviceReading, budget_mb as _budget_mb, tile_rung_mb as _tile_rung_mb,
@@ -152,54 +152,12 @@ def _consumed_weights(comp):
 
 def _consumed_weight_bytes(comp, dtype_mult: float, quant=None):
     """Bytes of the weights this component's graph actually reads (`_consumed_weights`) at `dtype_mult` of their
-    stored bytes, or None. `quant` (`_weight_quant`): a request that quantizes its weights; each weight the cast takes
-    is priced at the bytes the run holds it in (`core.state.price.quantized_weight_bytes`), never at its stored width
-    (a 7B int8 priced at its fp16 14 974 MB was planned zero3 on a 16 GB card its 7 788 MB fit whole)."""
+    stored bytes, or None. `quant` (`quant_price.weight_quant`): a request that quantizes its weights; each weight the
+    cast takes is priced at the bytes the run holds it in (`quant_price.priced_weight_bytes`)."""
     entries = _consumed_weights(comp)
     if entries is None:
         return None
-    if quant is None:
-        return int(sum(e[1] for e in entries) * dtype_mult)
-    held = _quantized_held_bytes(entries, quant)
-    return int(sum(e[1] for e in entries if e[0] not in held) * dtype_mult) + sum(held.values())
-
-
-def _weight_quant(comp, mode: Optional[str]):
-    """(mode, group size, the names of the weights the cast takes) of a request that quantizes its weights
-    (`InputConfig.quantize_weights`), or None when it quantizes none. The names are the PyTorch loader's rule:
-    `quant_cache.eligible_linear_weight_ids` on the component's graph (the weights only GEMMs read)."""
-    if not mode:
-        return None
-    graph = getattr(comp, "graph", None)
-    from neurobrix.pytorch.core.dtype.quant_cache import eligible_linear_weight_ids
-    names = frozenset(eligible_linear_weight_ids(graph, mode))
-    return mode, _int4_group_size(), names
-
-
-def _int4_group_size() -> int:
-    """The input columns one int4 scale covers on this branch (`runtime_quant.INT4_GROUP_SIZE`)."""
-    from neurobrix.pytorch.core.dtype.runtime_quant import INT4_GROUP_SIZE
-    return int(INT4_GROUP_SIZE)
-
-
-def _quantized_held_bytes(entries, quant) -> Dict[str, int]:
-    """{name: bytes held} of the consumed weights `quant`'s cast takes: a 2D floating weight it names, at the width
-    `core.state.price.quantized_weight_bytes` gives (a weight it cannot take keeps its own width)."""
-    from neurobrix.core.state.price import quantized_weight_bytes
-    mode, group, names = quant
-    held = {}
-    for name, _stored, shape, dtype in entries:
-        if name not in names or not _is_floating_weight(dtype):
-            continue
-        nbytes = quantized_weight_bytes(shape, mode, group)
-        if nbytes is not None:
-            held[name] = nbytes
-    return held
-
-
-def _is_floating_weight(dtype) -> bool:
-    """A stored weight dtype the cast takes (a floating one; an integer or boolean table is never quantized)."""
-    return isinstance(dtype, str) and dtype.replace("torch.", "") in ("float16", "bfloat16", "float32", "float64")
+    return QP.priced_weight_bytes(entries, dtype_mult, quant)
 
 
 def unified_device_bytes(plan, profile, peak_loaded_bytes: Optional[int] = None) -> int:
@@ -3843,8 +3801,7 @@ class PrismSolver:
             # direction, and it is the previous behaviour exactly.
             _executed = self._graph_as_executed(comp, container)
             # a request that quantizes its weights: those the cast takes priced at the width the run holds them in
-            _quant = _weight_quant(_executed, getattr(input_config, "quantize_weights", None))
-            weight_bytes = _consumed_weight_bytes(_executed, dtype_mult, _quant)
+            weight_bytes = _consumed_weight_bytes(_executed, dtype_mult, QP.weight_quant(_executed, input_config, comp_dtype_str))
             # The routed experts inside those bytes (expert_topology.py): read from the same graph as
             # executed, in the same units, stated by the plan - never read to place.
             if isinstance(getattr(_executed, "graph", None), dict):
