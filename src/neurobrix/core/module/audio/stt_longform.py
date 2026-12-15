@@ -56,28 +56,38 @@ def whisper_timestamp_ids(defaults: dict) -> Optional[Tuple[int, int]]:
 
 
 def _lookup_special_token_id(token_str: str, tokenizer) -> Optional[int]:
-    """Look up a special token like `<|fr|>` in an embedded tokenizer without vendor packages."""
+    """Look up a special token like `<|fr|>` in an embedded tokenizer (including added_tokens) without vendor packages."""
     if tokenizer is None:
         return None
-    for method in ("token_to_id", "convert_tokens_to_ids"):
-        fn = getattr(tokenizer, method, None)
-        if callable(fn):
+    targets = [tokenizer]
+    inner = getattr(tokenizer, "_tokenizer", None)
+    if inner is not None and inner is not tokenizer:
+        targets.append(inner)
+    for target in targets:
+        for method in ("token_to_id", "convert_tokens_to_ids"):
+            fn = getattr(target, method, None)
+            if callable(fn):
+                try:
+                    tid = fn(token_str)
+                except Exception:
+                    tid = None
+                if isinstance(tid, int) and tid >= 0:
+                    unk = getattr(target, "unk_token_id", None)
+                    if unk is None or tid != unk:
+                        return int(tid)
+        get_vocab = getattr(target, "get_vocab", None)
+        if callable(get_vocab):
             try:
-                tid = fn(token_str)
+                vocab = get_vocab()
             except Exception:
-                tid = None
-            if isinstance(tid, int) and tid >= 0:
-                unk = getattr(tokenizer, "unk_token_id", None)
-                if unk is None or tid != unk:
-                    return int(tid)
-    get_vocab = getattr(tokenizer, "get_vocab", None)
-    if callable(get_vocab):
-        try:
-            vocab = get_vocab()
-        except Exception:
-            vocab = None
-        if isinstance(vocab, dict) and token_str in vocab:
-            return int(vocab[token_str])
+                vocab = None
+            if isinstance(vocab, dict) and token_str in vocab:
+                return int(vocab[token_str])
+        cfg = getattr(target, "_config", None)
+        if isinstance(cfg, dict):
+            for k, entry in (cfg.get("added_tokens_decoder") or {}).items():
+                if isinstance(entry, dict) and entry.get("content") == token_str:
+                    return int(k)
     return None
 
 

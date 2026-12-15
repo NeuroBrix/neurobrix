@@ -241,3 +241,19 @@ def test_speech_cfm_reference_audio_encoder_and_mel_extraction(tmp_path):
     pcm, pmel = extract_reference_mel_np(str(wav_p), {"ref_sample_rate": 16000, "mel_bins": 80})
     assert pcm.ndim == 1 and pcm.size > 0
     assert pmel.ndim == 2 and pmel.shape[1] == 80 and pmel.shape[0] > 0
+
+
+def test_whisper_forced_map_reads_wrapped_tokenizer_added_tokens():
+    class _Inner:
+        def token_to_id(self, tok):
+            return {"<|fr|>": 50265, "<|transcribe|>": 50359}.get(tok)
+
+    class _Wrapper:
+        def __init__(self):
+            self._tokenizer = _Inner()
+            self._config = {"added_tokens_decoder": {"50358": {"content": "<|translate|>"}}}
+
+    defaults = {"forced_decoder_ids": [[1, 50259], [2, 50359], [3, 50363]]}
+    fm = whisper_forced_map(defaults, (50363, 50364), timestamps=False, language="fr", task="translate", tokenizer=_Wrapper())
+    assert fm[1] == 50265
+    assert fm[2] == 50358

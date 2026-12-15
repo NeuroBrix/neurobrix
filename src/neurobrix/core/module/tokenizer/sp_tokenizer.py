@@ -1144,6 +1144,16 @@ class HFTokenizer:
         """Return vocabulary size."""
         return self._tokenizer.get_vocab_size()
 
+    def token_to_id(self, token: str) -> Optional[int]:
+        """Return the integer id of a vocab or added/special token, or None."""
+        tid = self._tokenizer.token_to_id(token)
+        if isinstance(tid, int) and tid >= 0:
+            return tid
+        for k, entry in (self._config.get("added_tokens_decoder") or {}).items():
+            if isinstance(entry, dict) and entry.get("content") == token:
+                return int(k)
+        return None
+
 
 class TiktokenTokenizer:
     """
