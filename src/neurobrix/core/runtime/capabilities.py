@@ -10,14 +10,14 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence
 
 import yaml
 
 from neurobrix.core.module.tokenizer.chat_template import declared_kwargs
 from neurobrix.core.runtime.build_modes import build_refuses_mode
 
-_FAMILIES_DIR = Path(__file__).resolve().parents[1] / "config" / "families"
+_FAMILIES_DIR = Path(__file__).resolve().parents[2] / "config" / "families"
 
 _DEFAULT_KEYS = (
     "temperature",
@@ -136,46 +136,48 @@ def _read_chat_template_text(root: Path, chat_template_text: Optional[str], toke
     return ct if isinstance(ct, str) else ""
 
 
-def _read_tokenizer_special_tokens(root: Path, tokenizer) -> List[str]:
-    tokens: List[str] = []
-    seen = set()
+def _decoder_contents(cfg: Any) -> List[str]:
+    if not isinstance(cfg, dict):
+        return []
+    dec = cfg.get("added_tokens_decoder") or {}
+    return [e["content"] for e in dec.values() if isinstance(e, dict) and isinstance(e.get("content"), str)]
 
-    def _add(tok: Any) -> None:
-        if isinstance(tok, str) and tok and tok not in seen:
+
+def _tokens_from_tokenizer_obj(tokenizer) -> List[str]:
+    out: List[str] = []
+    if tokenizer is None:
+        return out
+    for target in (tokenizer, getattr(tokenizer, "_tokenizer", None)):
+        if target is None:
+            continue
+        out.extend(_decoder_contents(getattr(target, "_config", None)))
+        get_vocab = getattr(target, "get_vocab", None)
+        if callable(get_vocab):
+            try:
+                vocab = get_vocab() or {}
+            except Exception:
+                vocab = {}
+            out.extend(t for t in vocab if isinstance(t, str) and t.startswith("<|") and t.endswith("|>"))
+    return out
+
+
+def _tokens_from_tokenizer_dir(tok_dir: Path) -> List[str]:
+    if not tok_dir.is_dir():
+        return []
+    out = _decoder_contents(_load_json(tok_dir / "tokenizer_config.json"))
+    out.extend(k for k in _load_json(tok_dir / "added_tokens.json") if isinstance(k, str))
+    tj = _load_json(tok_dir / "tokenizer.json")
+    out.extend(e["content"] for e in (tj.get("added_tokens") or []) if isinstance(e, dict) and isinstance(e.get("content"), str))
+    return out
+
+
+def _read_tokenizer_special_tokens(root: Path, tokenizer) -> List[str]:
+    seen = set()
+    tokens: List[str] = []
+    for tok in _tokens_from_tokenizer_obj(tokenizer) + _tokens_from_tokenizer_dir(root / "modules" / "tokenizer"):
+        if tok and tok not in seen:
             seen.add(tok)
             tokens.append(tok)
-
-    if tokenizer is not None:
-        for target in (tokenizer, getattr(tokenizer, "_tokenizer", None)):
-            if target is None:
-                continue
-            cfg = getattr(target, "_config", None)
-            if isinstance(cfg, dict):
-                for entry in (cfg.get("added_tokens_decoder") or {}).values():
-                    if isinstance(entry, dict):
-                        _add(entry.get("content"))
-            get_vocab = getattr(target, "get_vocab", None)
-            if callable(get_vocab):
-                try:
-                    for tok in (get_vocab() or {}).keys():
-                        if isinstance(tok, str) and tok.startswith("<|") and tok.endswith("|>"):
-                            _add(tok)
-                except Exception:
-                    pass
-
-    tok_dir = root / "modules" / "tokenizer"
-    if tok_dir.is_dir():
-        cfg = _load_json(tok_dir / "tokenizer_config.json")
-        for entry in (cfg.get("added_tokens_decoder") or {}).values():
-            if isinstance(entry, dict):
-                _add(entry.get("content"))
-        added = _load_json(tok_dir / "added_tokens.json")
-        for tok in added.keys():
-            _add(tok)
-        tj = _load_json(tok_dir / "tokenizer.json")
-        for entry in tj.get("added_tokens") or []:
-            if isinstance(entry, dict):
-                _add(entry.get("content"))
     return tokens
 
 
@@ -196,6 +198,20 @@ def _modes_descriptor(family: str, family_cfg: Dict[str, Any], topology: Dict[st
     return {"supported": supported, "default": default_mode}
 
 
+def _extract_flags(raw: Any) -> List[str]:
+    out: List[str] = []
+    if isinstance(raw, str):
+        out.append(raw)
+    elif isinstance(raw, dict):
+        f = raw.get("flag")
+        if isinstance(f, str):
+            out.append(f)
+    elif isinstance(raw, (list, tuple)):
+        for item in raw:
+            out.extend(_extract_flags(item))
+    return out
+
+
 def _required_inputs_for_mode(family: str, family_cfg: Dict[str, Any], default_mode: Optional[str]) -> List[str]:
     flag_to_mod = {
         "--prompt": "text",
@@ -205,11 +221,11 @@ def _required_inputs_for_mode(family: str, family_cfg: Dict[str, Any], default_m
         "--input-video": "video",
     }
     inp_cfg = family_cfg.get("inputs") or {}
-    req_flags = list(inp_cfg.get("required") or [])
+    req_flags = _extract_flags(inp_cfg.get("required"))
     if default_mode and isinstance(inp_cfg.get("by_mode"), dict):
         mode_req = (inp_cfg["by_mode"].get(default_mode) or {}).get("required")
-        if isinstance(mode_req, list):
-            req_flags = mode_req
+        if mode_req is not None:
+            req_flags = _extract_flags(mode_req)
     req: List[str] = []
     for f in req_flags:
         mod = flag_to_mod.get(f)
@@ -231,10 +247,10 @@ def _inputs_descriptor(family: str, family_cfg: Dict[str, Any], topology: Dict[s
                        components: Sequence[str], has_vae_enc: bool,
                        has_ref_audio: bool, default_mode: Optional[str]) -> Dict[str, Any]:
     inp_cfg = family_cfg.get("inputs") or {}
-    all_flags = set(inp_cfg.get("required") or []) | set(inp_cfg.get("optional") or [])
+    all_flags = set(_extract_flags(inp_cfg.get("required"))) | set(_extract_flags(inp_cfg.get("optional")))
     for m_cfg in (inp_cfg.get("by_mode") or {}).values():
         if isinstance(m_cfg, dict):
-            all_flags |= set(m_cfg.get("required") or []) | set(m_cfg.get("optional") or [])
+            all_flags |= set(_extract_flags(m_cfg.get("required"))) | set(_extract_flags(m_cfg.get("optional")))
     flow = topology.get("flow") or {}
     comp_low = {c.lower() for c in components}
     has_vision = any(k in comp_low for k in ("vision_encoder", "vpm", "visual", "vision_tower")) or bool(flow.get("vlm"))

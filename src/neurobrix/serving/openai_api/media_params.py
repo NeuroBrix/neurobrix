@@ -12,7 +12,7 @@ from neurobrix.serving.openai_api import errors
 
 def served_capabilities(door) -> Dict[str, Any]:
     """Build the capability descriptor for the currently served container."""
-    engine = door.daemon._engine
+    engine = getattr(door.daemon, "_engine", None)
     pkg = getattr(engine, "package", None)
     if pkg is None and callable(getattr(door.daemon, "served_package", None)):
         pkg = door.daemon.served_package()

@@ -416,7 +416,11 @@ class InferenceEngine:
                         "cfg": "global.guidance_scale", "temperature": "global.temperature",
                         "repetition_penalty": "global.repetition_penalty", "top_k": "global.top_k", "top_p": "global.top_p",
                         "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker",
-                        "num_frames": "global.num_frames"}
+                        "num_frames": "global.num_frames", "fps": "global.fps",
+                        "negative_prompt": "global.negative_prompt", "strength": "global.strength",
+                        "language": "global.language", "task": "global.task",
+                        "reference_audio_path": "global.reference_audio", "video_path": "global.video_path",
+                        "chat_template_kwargs": "global.chat_template_kwargs"}
 
     def _request_inputs(self, prompt: str, kwargs):
         """The executor inputs of a `generate` request (the same structure `cmd_run` builds) and the upscaler's original
