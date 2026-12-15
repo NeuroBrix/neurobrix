@@ -590,3 +590,33 @@ def test_a_measuring_request_s_output_equals_a_request_that_measures_nothing(tmp
     for component in ("model", "head"):
         assert cal.CalibrationRecord.load(cal.store_path(MODEL, component)).max_abs
     assert not cal.measuring()
+
+
+def test_an_op_by_op_run_counts_its_pass_and_a_compiled_run_leaves_it_to_its_sequence():
+    """The end of one run of a component (`calibration.end_of_run`): an op-by-op run counts its pass on the census
+    bound to it, with its decode flag (the compiled sequence counts its own, so a compiled run's end counts none);
+    a run observed by no census counts nothing; outside a measuring model run nothing settles."""
+    class _Census:
+        def __init__(self):
+            self.calls = []
+
+        def pass_done(self, decode=False):
+            self.calls.append(decode)
+
+    c = _Census()
+    assert cal.end_of_run(c, "/c", "model", "sequential", True, pass_done=True) is False   # no model run measures
+    assert cal.end_of_run(c, "/c", "model", "sequential", False, pass_done=True) is False
+    assert c.calls == [True, False]
+    cal.end_of_run(c, "/c", "model", "compiled", True)
+    assert c.calls == [True, False], "a compiled run's sequence counts its own pass"
+    assert cal.end_of_run(None, "/c", "model", "sequential", True, pass_done=True) is False
+
+
+def test_the_executor_s_op_by_op_pass_ends_through_end_of_run_with_its_pass_counted():
+    """The op-by-op loop of `GraphExecutor._execute_all_ops` ends each pass through `end_of_run(..., pass_done=True)`
+    and its compiled path through `end_of_run` without it (driving the op-by-op loop needs a full executor)."""
+    import inspect
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    src = inspect.getsource(GraphExecutor._execute_all_ops)
+    assert src.count("_cal_seq.end_of_run(self._range_census,") == 2
+    assert src.count("self.decode_step, pass_done=True)") == 1

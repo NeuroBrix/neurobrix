@@ -1248,8 +1248,7 @@ class GraphExecutor:
         from neurobrix.core.runtime.precision_contract import registry_model_name
         return registry_model_name(getattr(self, "_cache_path", None))
 
-    def precision_contract(self, compute_dtype, supports_op_pins: bool = True, at_compile: bool = False,
-                           measure: bool = False) -> tuple:
+    def precision_contract(self, compute_dtype, supports_op_pins: bool = True, at_compile: bool = False, measure: bool = False) -> tuple:
         """(activations_fp16_safe, fp32_op_uids, narrow_op_uids): a streamed piece's is its
         component's, resolved through its base on the whole graph at the caller's compute dtype
         (`_contract_from`); anything else resolves its own (`precision_contract.resolve`). The
@@ -1264,8 +1263,7 @@ class GraphExecutor:
         between two compiles, are merged after. `measure`: a component with no usable record is measured by this
         run (`precision_contract.resolve`)."""
         if self._contract_from is not None:
-            safe, pins, narrow = self._contract_from.precision_contract(compute_dtype, supports_op_pins,
-                                                                        measure=measure)
+            safe, pins, narrow = self._contract_from.precision_contract(compute_dtype, supports_op_pins, measure=measure)
         else:
             from neurobrix.core.runtime.precision_contract import resolve
             kept = self.__dict__.setdefault("_contract_at_first_compile", {}) if at_compile else None
@@ -2894,12 +2892,12 @@ class GraphExecutor:
         if self.mode == "compiled":
             # A sequence compiled while a census observed it runs every op unfused: once the measurement ended (or
             # began) it is rebuilt as a run in that state compiles it.
-            measured = self._range_census is not None
-            if measured != self.__dict__.get("_compiled_measured", measured):
-                self._interceptors_dirty = True
-            self._compiled_measured = measured
+            measured, self._compiled_measured = self.__dict__.get("_compiled_measured"), self._range_census is not None
+            self._interceptors_dirty |= measured is not None and measured != self._compiled_measured
             self._execute_compiled_graph()
-            self._settle_census()
+            # the run's end: while its request measures, the census may end its measurement here (its record written,
+            # the component out of the session: the next run binds no census and runs as an unmeasured run does)
+            _cal_seq.end_of_run(self._range_census, getattr(self, "_cache_path", None), self._component_name, self.mode, self.decode_step)
             return
 
         # Compute last use of each tensor for memory management
@@ -2971,28 +2969,8 @@ class GraphExecutor:
                 # `_cuda_live_bytes` sum.
                 self._torch_side().live_track(self, i, op_uid, op_data)
 
-        # Precision calibration: one pass of this component is complete
-        from neurobrix.core.dtype import calibration as _cal
-        _census = _cal.active_census(self._component_name, getattr(self, "_cache_path", None))
-        if _census is not None:
-            _census.pass_done(decode=self.decode_step)
-        self._settle_census()
-
-    def _settle_census(self) -> None:
-        """The end of one run of this component while its request measures: a decode step marks the request as
-        decoding (`calibration.request_decodes`), and a census whose measurement may end on this run (a decode
-        step that observed no op it had not seen, or a later pass of a component outside the decode step once
-        its request decodes) is written now (`calibration.settle`); the rest of the request runs the conservative
-        path as an unmeasured run does - the compiled sequence rebuilt from the next run on, so the fusion store
-        and the captured decode step come back."""
-        from neurobrix.core.dtype import calibration as _cal
-        if not _cal.measuring():
-            return
-        container = getattr(self, "_cache_path", None)
-        if self.decode_step:
-            _cal.request_decodes(container)
-        if getattr(self, "_range_census", None) is not None and _cal.settle(container, self._component_name, self.mode):
-            self._range_census = None
+        # Precision calibration: one pass of this component is complete (a compiled run's sequence counts its own)
+        _cal_seq.end_of_run(self._range_census, getattr(self, "_cache_path", None), self._component_name, self.mode, self.decode_step, pass_done=True)
 
     def _native_entry(self, input_name: str, value):
         """An input as the native engines take it at the component's entry (the PyTorch branch's `entry`)."""

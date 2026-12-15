@@ -430,6 +430,21 @@ def settle(container: Optional[str], component_name: str, engine: str) -> bool:
     return True
 
 
+def end_of_run(census: Optional[RangeCensus], container: Optional[str], component_name: str, engine: str,
+               decode_step: bool, pass_done: bool = False) -> bool:
+    """One run of `component_name` on `container` ended with `census` bound to it (None: not observed). An
+    op-by-op run counts its pass (`pass_done`, `RangeCensus.pass_done`); while a model run measures, a decode step
+    marks its request as decoding (`request_decodes`) and an observed census whose measurement may end on this run
+    is written (`settle`). True when it settled: the census left the session, the component's next run binds none."""
+    if pass_done and census is not None:
+        census.pass_done(decode=decode_step)
+    if not measuring():
+        return False
+    if decode_step:
+        request_decodes(container)
+    return census is not None and settle(container, component_name, engine)
+
+
 def measured_passes(container: Optional[str] = None) -> Dict[str, int]:
     """{component: passes so far} of the censuses the request now running on `container` (default: the
     container whose work runs) measures; {} when it measures nothing (no component enrolled, a
