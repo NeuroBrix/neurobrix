@@ -100,9 +100,19 @@ def test_the_steady_step_starts_at_the_first_step_both_engines_replay():
 
 def test_a_load_inside_a_steady_step_is_not_decode_time():
     """A weight loaded between two tokens (a streamed layer, a component swapped in) is load time: removed from the
-    step it falls in, as from tpot_ms."""
-    tokens = _instants(2.0, [0.1, 0.1, 0.1, 0.05, 2.05, 0.05])     # step 5 holds a 2 s load
-    t = RT.compute(0.0, 1.0, 9.0, [(2.4, 4.4)], 2.0, tokens)
+    step it falls in, as from tpot_ms. Two of the three steady steps hold a 2 s load, so a median that kept them would
+    read 2050 ms."""
+    tokens = _instants(2.0, [0.1, 0.1, 0.1, 2.05, 2.05, 0.05])     # steps 4 and 5 each hold a 2 s load
+    t = RT.compute(0.0, 1.0, 9.0, [(2.325, 4.325), (4.375, 6.375)], 2.0, tokens)
+    assert t["step_ms"] == pytest.approx(50.0)
+
+
+def test_the_steady_step_is_the_median_so_one_late_stall_does_not_move_it():
+    """One-time work can land after the warm-up too (a recapture for a new step key, a collector pause): the steady
+    step is the MEDIAN of its window, so one 500 ms stall among nine 50 ms steps leaves it at 50 ms (a mean would read
+    95 ms)."""
+    tokens = _instants(2.0, [0.6, 0.2, 0.05] + [0.05] * 4 + [0.5] + [0.05] * 5)
+    t = RT.compute(0.0, 1.0, 9.0, [], 2.0, tokens)
     assert t["step_ms"] == pytest.approx(50.0)
 
 
