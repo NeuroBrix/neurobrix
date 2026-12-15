@@ -43,14 +43,14 @@ from neurobrix.core.state.quant_cache_layout import (
 
 _log = logging.getLogger("neurobrix.triton.runtime_quant")
 
-_FLOAT_DTYPES = (DType.float16, DType.bfloat16, DType.float32)
+QUANTIZABLE_DTYPES = (DType.float16, DType.bfloat16, DType.float32)
 
 
 def _quant_cache_root() -> Path:
     return engine_home() / "cache" / "quant" / "triton"
 
 
-def _default_group_size() -> int:
+def default_group_size() -> int:
     return int(inspect.signature(quantize_weight_2d).parameters["group_size"].default)
 
 
@@ -68,7 +68,7 @@ def triton_tensor_nbytes(tensor: Any) -> int:
 def _is_eligible_linear(tensor: Any, norm_mode: str, group_size: int) -> bool:
     if not isinstance(tensor, Tensor) or tensor.ndim != 2:
         return False
-    if parse_dtype(tensor.dtype) not in _FLOAT_DTYPES:
+    if parse_dtype(tensor.dtype) not in QUANTIZABLE_DTYPES:
         return False
     if norm_mode in ("int4", "int4_hadamard") and int(tensor.shape[1]) % int(group_size) != 0:
         return False
@@ -519,7 +519,7 @@ def load_or_quantize_triton_linear_weights(
     if norm_mode == "none":
         return {}, 0, 0.0
     parse_weight_quant_mode(norm_mode)
-    gs = _default_group_size() if group_size is None else int(group_size)
+    gs = default_group_size() if group_size is None else int(group_size)
     if not only_quant:
         raise RuntimeError(f"ZERO FALLBACK: --quantize-weights {norm_mode} matched 0 linear weights in '{component}'")
 
@@ -735,7 +735,7 @@ def _load_dropped_triton_cache(
     if not fp:
         raise RuntimeError(f"ZERO FALLBACK: incomplete .shards_dropped.json for {component!r} (missing fingerprint)")
     root = _quant_cache_root() / fp
-    gs = _default_group_size()
+    gs = default_group_size()
     index_map, _ = _read_cached_index(root, qw_mode, gs)
     if not index_map:
         raise RuntimeError(

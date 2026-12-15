@@ -44,7 +44,7 @@ from neurobrix.pytorch.prism.per_card_kv import (
 )
 from neurobrix.pytorch.prism import owed_facts as OF
 from neurobrix.pytorch.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
-from neurobrix.pytorch.prism import disk_stream_plan as _dsp, load_ceiling, prefill_chunk as PC, slow_plan as SP
+from neurobrix.pytorch.prism import disk_stream_plan as _dsp, load_ceiling, prefill_chunk as PC, quant_price as QP, slow_plan as SP
 from neurobrix.pytorch.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
 from neurobrix.core.host_memory import MemoryState, memory_state
 from neurobrix.pytorch.prism.memory_budget import (DeviceReading, budget_mb as _budget_mb, tile_rung_mb as _tile_rung_mb,
@@ -150,13 +150,14 @@ def _consumed_weights(comp):
     return entries
 
 
-def _consumed_weight_bytes(comp, dtype_mult: float):
+def _consumed_weight_bytes(comp, dtype_mult: float, quant=None):
     """Bytes of the weights this component's graph actually reads (`_consumed_weights`) at `dtype_mult` of their
-    stored bytes, or None."""
+    stored bytes, or None. `quant` (`quant_price.weight_quant`): a request that quantizes its weights; each weight the
+    cast takes is priced at the bytes the run holds it in (`quant_price.priced_weight_bytes`)."""
     entries = _consumed_weights(comp)
     if entries is None:
         return None
-    return int(sum(e[1] for e in entries) * dtype_mult)
+    return QP.priced_weight_bytes(entries, dtype_mult, quant)
 
 
 def unified_device_bytes(plan, profile, peak_loaded_bytes: Optional[int] = None) -> int:
@@ -3799,7 +3800,8 @@ class PrismSolver:
             # which over-estimates rather than under-estimates: the safe
             # direction, and it is the previous behaviour exactly.
             _executed = self._graph_as_executed(comp, container)
-            weight_bytes = _consumed_weight_bytes(_executed, dtype_mult)
+            # a request that quantizes its weights: those the cast takes priced at the width the run holds them in
+            weight_bytes = _consumed_weight_bytes(_executed, dtype_mult, QP.weight_quant(_executed, input_config, comp_dtype_str))
             # The routed experts inside those bytes (expert_topology.py): read from the same graph as
             # executed, in the same units, stated by the plan - never read to place.
             if isinstance(getattr(_executed, "graph", None), dict):

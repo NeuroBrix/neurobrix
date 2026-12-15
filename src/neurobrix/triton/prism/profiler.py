@@ -61,6 +61,10 @@ class InputConfig:
     # an image, video or audio input - granite-speech's 32 tokens were estimated as the package's 448, 2026-11-03).
     # None: not stated, the package's max_tokens.
     decode_tokens: Optional[int] = None
+    # The weight quantization the request asks for (`--quantize-weights`: none / int8 / int4 / int4_hadamard, as given;
+    # validated where it is read): the planner prices the weights the cast takes at the width the run holds them in
+    # (triton/prism/quant_price.py). None or "none": the weights at their own width.
+    quantize_weights: Optional[str] = None
     # The request's denoising steps (`--steps`, else the container's `num_inference_steps`): how many times a flow's
     # loop runs its components, read by Prism's time estimate (triton/prism/time_estimate.py). None: not stated.
     steps: Optional[int] = None

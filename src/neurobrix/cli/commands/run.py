@@ -625,7 +625,8 @@ def request_input_config(args, manifest: dict, family, cache_path):
         width=width,
         seq_len=seq_len,
         max_tokens=request_decode_bound(args, cached_defaults, _flow),
-        max_context=getattr(args, "max_context", None),
+        # the weights `--quantize-weights` casts are priced at the width the run holds them in (Prism's quant_price)
+        max_context=getattr(args, "max_context", None), quantize_weights=getattr(args, "quantize_weights", None),
         decode_tokens=None if (cached_defaults or {}).get("type") == "autoregressive_image" else getattr(args, "max_tokens", None),
         steps=(getattr(args, "steps", None) or cached_defaults.get("num_inference_steps")),
         flow=_flow,
