@@ -14,10 +14,17 @@ def test_the_sampler_keeps_the_largest_reading_of_the_span():
 
 
 def test_the_native_peak_line_reads_the_sampler_where_cuda_is_absent(monkeypatch):
-    import sys
     from types import SimpleNamespace
+    from neurobrix import branch_door
     from neurobrix.cli.commands import run
-    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False)))
+    # Since 0c2bf816f the peak is read by the PyTorch branch's run module, which binds torch at its import. Faking
+    # sys.modules["torch"] around that first import left the cached module holding the fake for the rest of the
+    # session (a later test's isinstance(x, torch.OutOfMemoryError) then failed), and since 4da205ede the import itself
+    # fails under the fake (it reaches torch.nn). The module is imported with the real torch and only its own torch
+    # name is faked, which monkeypatch restores.
+    for mode in ("compiled", "sequential"):
+        torch_run = branch_door.module("cli", "commands.run", mode=mode)
+        monkeypatch.setattr(torch_run, "torch", SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False)))
     sampler = SimpleNamespace(stop=lambda: 7 * 2**20)
     for mode in ("compiled", "sequential"):
         assert run.run_device_peak(mode, sampler) == 7 * 2**20
