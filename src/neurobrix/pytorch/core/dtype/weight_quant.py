@@ -1,5 +1,5 @@
 """Runtime weight quantization of the PyTorch branch: the torch counterpart of the tensor library's weight quantization
-(`QuantizedWeight`, `quantize_tensor`, `quantized_linear` / `quantized_matmul` / `quantized_addmm`, the NBXQ1 file),
+(`QuantizedWeight`, `quantize_tensor`, `quantized_linear` / `quantized_matmul`, the NBXQ1 file),
 read by pytorch/core/runtime/runtime_quant.py as its Triton twin reads the library.
 
 Storage, the library's layout: `int8` is `[N, K]` int8 codes and one float32 scale a row (`[N]`, max(amax / 127, 1e-8));
@@ -263,23 +263,6 @@ def _pack_int4(qw: QuantizedWeight) -> QuantizedWeight:
     return replace(qw, data=packed, scale=scales_and_zeros, kernel=spec.kernel)
 
 
-def dequantize_tensor(qw: QuantizedWeight, *, out_dtype: Optional[torch.dtype] = None) -> torch.Tensor:
-    """An unpacked `QuantizedWeight` restored to a dense `out_dtype` (or `orig_dtype`) weight in its original basis, as
-    the graph reads it (`W.T` where `pretransposed`)."""
-    if qw.kernel is not None:
-        raise RuntimeError(f"ZERO FALLBACK: an {qw.mode} weight packed for aten::{qw.kernel} is read only by that kernel")
-    n, k = int(qw.orig_shape[0]), int(qw.orig_shape[1])
-    if qw.mode == "int8":
-        w = qw.data.float() * qw.scale.float().reshape(n, 1)
-    else:
-        codes = int4_codes(qw).float() - 8.0
-        w = (codes.reshape(n, k // qw.group_size, qw.group_size) * qw.scale.float().unsqueeze(-1)).reshape(n, k)
-        if qw.mode == "int4_hadamard":
-            w = hadamard_rotate(w, qw.group_size)
-    w = w.to(out_dtype if out_dtype is not None else qw.orig_dtype)
-    return w.t() if qw.pretransposed else w
-
-
 def cast_slices(dtype: torch.dtype) -> int:
     """The row slices the gpt-fast GEMM casts an int8 weight in for an activation of `dtype`: as many as keep each
     slice's cast no wider in bytes than the whole weight at a half dtype, within one row where the rows do not divide
@@ -329,11 +312,6 @@ def quantized_matmul(a: torch.Tensor, b: Union[QuantizedWeight, torch.Tensor]) -
     if not isinstance(b, QuantizedWeight):
         return torch.matmul(a, b)
     return quantized_linear(a, b, bias=None)
-
-
-def quantized_addmm(bias: torch.Tensor, a: torch.Tensor, b: Union[QuantizedWeight, torch.Tensor]) -> torch.Tensor:
-    """`bias + a @ b` where `b` may be a `QuantizedWeight`."""
-    return quantized_linear(a, b, bias=bias)
 
 
 def save_quantized_tensor(qw: QuantizedWeight, path: Union[str, os.PathLike]) -> Path:

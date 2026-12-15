@@ -19,6 +19,8 @@ What these cells would do if the code were wrong:
 """
 from __future__ import annotations
 
+from typing import Optional
+
 import pytest
 
 torch = pytest.importorskip("torch")
@@ -29,7 +31,6 @@ from torch.utils._python_dispatch import TorchDispatchMode  # noqa: E402
 import neurobrix.pytorch.core.dtype.weight_quant as wq  # noqa: E402
 from neurobrix.pytorch.core.dtype.weight_quant import (  # noqa: E402
     QuantizedWeight,
-    dequantize_tensor,
     hadamard_rotate,
     int4_codes,
     int4_kernel_for,
@@ -75,6 +76,23 @@ class _Calls(TorchDispatchMode):
         out = func(*args, **(kwargs or {}))
         self.calls.append((func.overloadpacket.__name__, tuple(out.shape) if isinstance(out, torch.Tensor) else None))
         return out
+
+
+def dequantize_tensor(qw: QuantizedWeight, *, out_dtype: Optional[torch.dtype] = None) -> torch.Tensor:
+    """The test reference: an unpacked `QuantizedWeight` restored to a dense `out_dtype` (or `orig_dtype`) weight in its original basis, as
+    the graph reads it (`W.T` where `pretransposed`)."""
+    if qw.kernel is not None:
+        raise RuntimeError(f"ZERO FALLBACK: an {qw.mode} weight packed for aten::{qw.kernel} is read only by that kernel")
+    n, k = int(qw.orig_shape[0]), int(qw.orig_shape[1])
+    if qw.mode == "int8":
+        w = qw.data.float() * qw.scale.float().reshape(n, 1)
+    else:
+        codes = int4_codes(qw).float() - 8.0
+        w = (codes.reshape(n, k // qw.group_size, qw.group_size) * qw.scale.float().unsqueeze(-1)).reshape(n, k)
+        if qw.mode == "int4_hadamard":
+            w = hadamard_rotate(w, qw.group_size)
+    w = w.to(out_dtype if out_dtype is not None else qw.orig_dtype)
+    return w.t() if qw.pretransposed else w
 
 
 def _weight(n=32, k=128, seed=0):
@@ -355,8 +373,6 @@ def test_a_packed_weight_never_moves_to_another_device_type():
     packed = quantize_tensor(_weight(32, 128), "int4").to("cpu")
     with pytest.raises(RuntimeError, match="ZERO FALLBACK: an int4 weight packed for aten::_weight_int4pack_mm_for_cpu"):
         packed.to("meta")
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK: an int4 weight packed"):
-        dequantize_tensor(packed)
 
 
 def test_hadamard_rotation_is_its_own_inverse_and_int4_hadamard_dequantizes_to_the_original_basis():

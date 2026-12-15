@@ -34,7 +34,6 @@ from neurobrix.pytorch.core.dtype.weight_quant import (
     INT4_ROW_MULTIPLE,
     load_quantized_tensor,
     quantize_tensor,
-    quantized_addmm,
     quantized_linear,
     quantized_matmul,
     save_quantized_tensor,
@@ -295,21 +294,9 @@ def _quant_cache_lock(cache_root: Path, *, exclusive: bool):
             release_file_lock(fh)
 
 
-def _configured_cache_limits(
-    max_entries: Optional[int], max_bytes: Optional[int]
-) -> Tuple[int, int]:
-    return triton_quant_cache_limits(max_entries=max_entries, max_bytes=max_bytes)
-
-
-def _evict_quant_cache(
-    cache_root: Path,
-    *,
-    keep_dir: Optional[Path] = None,
-    max_entries: Optional[int] = None,
-    max_bytes: Optional[int] = None,
-) -> None:
-    max_entries, max_bytes = _configured_cache_limits(max_entries, max_bytes)
-    if (max_entries is None and max_bytes is None) or not cache_root.is_dir():
+def _evict_quant_cache(cache_root: Path, *, keep_dir: Optional[Path] = None) -> None:
+    max_entries, max_bytes = triton_quant_cache_limits()
+    if not cache_root.is_dir():
         return
     with _quant_cache_lock(cache_root, exclusive=True):
         dirs = [d for d in cache_root.iterdir() if d.is_dir()]
@@ -322,8 +309,8 @@ def _evict_quant_cache(
         sized.sort(key=lambda item: item[0])
         remaining = len(sized)
         for _mtime, d, d_bytes in sized:
-            entries_ok = max_entries is None or remaining <= max_entries
-            bytes_ok = max_bytes is None or total_bytes <= max_bytes
+            entries_ok = remaining <= max_entries
+            bytes_ok = total_bytes <= max_bytes
             if entries_ok and bytes_ok:
                 break
             if keep_dir is not None and d.resolve() == keep_dir.resolve():
@@ -507,8 +494,6 @@ def load_or_quantize_linear_weights(
     mode: str,
     *,
     model_name: str = "",
-    group_size: Optional[int] = None,
-    cache_dir: Optional[Path] = None,
     krsc: Optional[Set[str]] = None,
     load_fn: Optional[Callable] = None,
     shard_map: Optional[Dict[str, str]] = None,
@@ -520,7 +505,7 @@ def load_or_quantize_linear_weights(
     norm_mode = validate_weight_quant_option(mode)
     if norm_mode == "none":
         return {}, 0, 0.0
-    gs = default_group_size() if group_size is None else int(group_size)
+    gs = default_group_size()
     if not only_quant:
         raise RuntimeError(f"ZERO FALLBACK: --quantize-weights {norm_mode} matched 0 linear weights in '{component}'")
 
@@ -535,7 +520,7 @@ def load_or_quantize_linear_weights(
         model_name, nbx_path, component, norm_mode, gs, dtype_name(compute_dtype), only_quant, index_tensors
     )
     if fp is not None:
-        warm_root = Path(cache_dir) if cache_dir is not None else (_quant_cache_root() / fp)
+        warm_root = _quant_cache_root() / fp
         warm = _try_warm_nbxq1_load(
             warm_root, norm_mode, gs, dev_str, only_quant, nbx_path, component,
             device, compute_dtype, krsc, load_fn, t0, shard_map=shard_map,
@@ -547,7 +532,7 @@ def load_or_quantize_linear_weights(
 
     return _cold_quantize_and_log(
         nbx_path, component, device, compute_dtype, only_quant, norm_mode, gs,
-        dev_str, fp, model_name, cache_dir, krsc, load_fn, pretrans_keys, t0,
+        dev_str, fp, model_name, krsc, load_fn, pretrans_keys, t0,
         resolved_root_out=resolved_root_out,
     )
 
@@ -563,7 +548,6 @@ def _cold_quantize_and_log(
     dev_str: str,
     fp: Optional[str],
     model_name: str,
-    cache_dir: Optional[Path],
     krsc: Optional[Set[str]],
     load_fn: Callable,
     pretrans_keys: Optional[Set[str]],
@@ -579,7 +563,7 @@ def _cold_quantize_and_log(
         raise RuntimeError(f"ZERO FALLBACK: --quantize-weights {norm_mode} found 0 eligible 2D linear weights in '{component}'")
     if fp is None:
         fp = _quant_fingerprint(model_name, component, norm_mode, gs, dtype_name(compute_dtype), eligible)
-    root = Path(cache_dir) if cache_dir is not None else (_quant_cache_root() / fp)
+    root = _quant_cache_root() / fp
     n_quant, saved_bytes, quant_time_s = _quantize_eligible_map(
         eligible, out_weights, root, norm_mode, gs, dtype_name(compute_dtype),
         model_name, component, dev_str, pretrans_keys=pretrans_keys, nbx_path=nbx_path,
@@ -590,8 +574,7 @@ def _cold_quantize_and_log(
         del kept_arenas
     if resolved_root_out is not None:
         resolved_root_out.append(root)
-    if cache_dir is None:
-        _evict_quant_cache(_quant_cache_root(), keep_dir=root)
+    _evict_quant_cache(_quant_cache_root(), keep_dir=root)
     _log.info(
         f"[RuntimeQuant] active: mode={norm_mode} quantized_tensors={n_quant} "
         f"cache_hits=0 saved_mb={saved_bytes / (1024 * 1024):.1f} "
@@ -657,7 +640,7 @@ def resolve_quantized_linear_op(op_name: str, fallback_func: Callable) -> Callab
             if isinstance(b, QuantizedWeight):
                 if float(beta) != 1.0 or float(alpha) != 1.0:
                     raise ValueError(f"ZERO FALLBACK: quantized_addmm requires alpha=1, beta=1 (got {alpha}, {beta})")
-                return quantized_addmm(bias, a, b)
+                return quantized_linear(a, b, bias=bias)
             return fallback_func(bias, a, b, beta=beta, alpha=alpha)
         return _quant_addmm
     if op_name == "linear":
