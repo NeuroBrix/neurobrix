@@ -347,8 +347,7 @@ def test_the_kept_prefill_key_is_priced_at_the_request_s_rows_beside_the_decode_
     args = (ActivationProfiler(graph), request, True, profile(V100_16GB), "compiled", widths)
     decode, prefill = cgr.decode_reserve(*args), cgr.prefill_reserve(*args)
     kept = cgr.captured_reserve(*args, served=True)
-    pool, _, _, _ = cgr.step_events(ActivationProfiler(graph), replace(request, seq_len=1), widths, cgr.eager_rule(),
-                                    4096)
+    pool, _, _, _ = cgr.step_events(ActivationProfiler(graph), replace(request, seq_len=1), widths, 4096)
     assert prefill.pool_bytes == reserved_bytes(pool, True) and prefill.pool_bytes > decode.pool_bytes
     assert kept.total_bytes == decode.total_bytes + prefill.total_bytes
     assert kept.note.startswith("captured decode step: ") and "; captured prefill run: " in kept.note
@@ -481,5 +480,5 @@ def test_a_one_shot_plan_prices_the_decode_step_alone_and_a_served_one_adds_the_
     # the planner's served flag is the request's serve intent (`_serve_requested`), never toggled by a cold re-plan
     import inspect
     from neurobrix.pytorch.prism.solver import PrismSolver
-    assert 'set(_executed.graph["ops"]), bool(getattr(self, "_serve_requested", False)))' in inspect.getsource(
+    assert 'widths, bool(getattr(self, "_serve_requested", False)))' in inspect.getsource(
         PrismSolver._compute_memory)

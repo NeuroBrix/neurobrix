@@ -507,7 +507,7 @@
     3
    ],
    "src/neurobrix/pytorch/prism/profiler.py::ActivationProfiler.estimate_peak_memory": [
-    367,
+    366,
     5
    ],
    "src/neurobrix/pytorch/prism/runtime_widths.py::runtime_dtypes": [
@@ -895,7 +895,7 @@
     3
    ],
    "src/neurobrix/triton/prism/profiler.py::ActivationProfiler.estimate_peak_memory": [
-    355,
+    354,
     5
    ],
    "src/neurobrix/triton/prism/runtime_widths.py::runtime_dtypes": [
@@ -1071,9 +1071,9 @@
    "src/neurobrix/core/runtime/graph_executor.py": 1954,
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2435,
    "src/neurobrix/pytorch/prism/autodetect.py": 1765,
-   "src/neurobrix/pytorch/prism/solver.py": 5530,
+   "src/neurobrix/pytorch/prism/solver.py": 5512,
    "src/neurobrix/triton/prism/autodetect.py": 1810,
-   "src/neurobrix/triton/prism/solver.py": 6064,
+   "src/neurobrix/triton/prism/solver.py": 6046,
    "src/neurobrix/triton/sequence.py": 1956
   },
   "mute": [
@@ -1125,7 +1125,7 @@
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.core.runtime.resolution.vace_spec._vae_latent_stats",
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.triton.i2v_conditioning._to_channels_first"
   ],
-  "reach": 419,
+  "reach": 416,
   "sep_c_copy": {
    "functions": {}
   },

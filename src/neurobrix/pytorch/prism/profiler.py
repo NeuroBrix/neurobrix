@@ -24,6 +24,33 @@ from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
 
 
+def fused_moe_live_bytes(tokens: int, top_k: int, experts: int, hidden: int, inter: int, width: int) -> int:
+    """What this branch's fused MoE op holds beside its inputs and output at its peak: the expert loop of the compiled
+    engine (compiled_sequence.py, the `moe_fused` closure) and of the sequential one (graph_executor_torch.py
+    `_run_experts`), one expert at a time. One expert receives at most every token (each token routes to `top_k`
+    distinct experts), and a name rebound in the loop frees the previous expert's tensor only once the new one is
+    made, so the previous expert's `r1` rows stay beside the current expert's `r2` (r1, r2 <= tokens, r1 + r2 <=
+    tokens x top_k), in elements at the experts' `width`:
+      * the gather `expert_input = hidden_states[ids]`: r2 x H new, beside the previous input, gate, up, expert_out
+        and scores: r1 x (2F + 2H + 1);
+      * `F.silu(x @ gate.t())`: the product and the silu, r2 x 2F, beside the input r2 x H and the previous gate,
+        up, expert_out and scores: r1 x (2F + H + 1);
+      * `(gate * up) @ down.t()`: input, gate, up, their product and the new expert_out, r2 x (3F + 2H), beside the
+        previous expert_out and scores: r1 x (H + 1);
+      * the scatter `index_add_(ids, expert_out * expert_scores)`: input, gate, up, expert_out, the weighted product
+        and the scores, r2 x (2F + 3H + 1).
+    Held through the loop: the routing (scores fp32, indices, sorted ids, permutation and token ids int64, each one
+    per routed row: 36 bytes), the counts and boundaries ([experts] int64 each) and the compiled engine's fp32 router
+    copy [tokens, experts] (`routing_upcast_fp32`, kept bound through the loop; none when the logits are fp32 already,
+    the larger answer)."""
+    t, n = int(tokens), int(tokens) * int(top_k)
+    other = min(t, n - t) if int(experts) > 1 else 0
+    states = ((2 * inter + 2 * hidden + 1, hidden), (2 * inter + hidden + 1, 2 * inter + hidden),
+              (hidden + 1, 3 * inter + 2 * hidden), (0, 2 * inter + 3 * hidden + 1))
+    peak = max(max(a * r1 + b * r2 for r1, r2 in ((other, t), (t, other))) for a, b in states)
+    return int(peak * int(width) + n * 36 + 16 * int(experts) + 4 * t * int(experts))
+
+
 def _is_attention(op_type) -> bool:
     """An attention op, by the canonical op names the runtime widths read (pytorch/prism/runtime_widths._SDPA)."""
     from neurobrix.pytorch.prism.runtime_widths import _SDPA
@@ -952,6 +979,52 @@ class ActivationProfiler:
             self._cross_attention = cross_attention_uids(self.dag)
         return self._cross_attention
 
+    def fused_moe_transient_bytes(self, op: Dict[str, Any], symbol_map: Dict[str, int], widths) -> int:
+        """What a fused MoE op holds beside its inputs and output on this branch's executors at the request
+        (`expert_residency.fused_op_transient_bytes` with `fused_moe_live_bytes`), at its output's width (the
+        experts' dtype: the executors cast the hidden states to it, `runtime_widths`)."""
+        from neurobrix.core.runtime.expert_residency import fused_op_transient_bytes
+        out = op["output_tensor_ids"][0]
+        width = widths[out] if widths is not None else self._compute_size([1], self.tensors.get(out, {}))
+        return fused_op_transient_bytes(op, lambda t: self._resolve_shape(self.tensors.get(t, {}), symbol_map),
+                                        width, fused_moe_live_bytes)
+
+    def fused_moe_reserve_bytes(self, op_uid: str, symbol_map: Dict[str, int], widths) -> Optional[int]:
+        """What a card running the fused MoE op `op_uid` holds beside its experts at the request, as the activation
+        walk prices the op: its activation inputs and outputs at their runtime widths (`widths`, else their build
+        widths), its own intermediates (`fused_moe_transient_bytes`) and the operand copies its executor makes
+        (`widths.casts`: the hidden state cast to the experts' dtype). None when its hidden state has no shape at
+        the request."""
+        op = (self.ops or {}).get(op_uid) or {}
+        acts = [t for t in (op.get("input_tensor_ids") or []) + (op.get("output_tensor_ids") or [])
+                if t in self.tensors and not (self.tensors[t].get("is_parameter") or self.tensors[t].get("is_buffer")
+                                              or self.tensors[t].get("constant"))]
+        x = next((t for t in (op.get("input_tensor_ids") or []) if t in acts), None)
+        if x is None or not self._resolve_shape(self.tensors[x], symbol_map):
+            return None
+
+        def numel(tid):
+            n = 1
+            for d in self._resolve_shape(self.tensors[tid], symbol_map):
+                n *= int(d)
+            return n
+        io = sum(numel(t) * widths[t] if widths is not None
+                 else self._compute_size(self._resolve_shape(self.tensors[t], symbol_map), self.tensors[t]) for t in acts)
+        casts = sum(numel(t) * w for t, w in (getattr(widths, "casts", None) or {}).get(op_uid, ()))
+        return int(io + self.fused_moe_transient_bytes(op, symbol_map, widths) + casts)
+
+    def _held_beside(self, op_uid: str, op: Dict[str, Any], symbol_map: Dict[str, int], widths, dtype_bytes: int,
+                     tiled_convs, zero_alloc: bool) -> int:
+        """What an op holds beside its inputs and output by its kind: a band-streamed 2-D conv its largest band's input
+        buffer and output (`tiled_conv_band_bytes`), the fused MoE op the engines run in place of the build's unrolled
+        experts its own intermediates (`fused_moe_transient_bytes`); 0 for any other op."""
+        from neurobrix.core.runtime.expert_residency import FUSED_OP
+        if tiled_convs and op_uid in tiled_convs and not zero_alloc:
+            return self.tiled_conv_band_bytes(op, symbol_map, widths, dtype_bytes, tiled_convs[op_uid])
+        if op.get("op_type") == FUSED_OP and op.get("output_tensor_ids"):
+            return self.fused_moe_transient_bytes(op, symbol_map, widths)
+        return 0
+
     def tiled_conv_band_bytes(self, op: Dict[str, Any], symbol_map: Dict[str, int], widths, dtype_bytes: int,
                               factor: int) -> int:
         """What a 2-D convolution run in `factor` bands holds beside its input and whole output
@@ -1416,9 +1489,8 @@ class ActivationProfiler:
                     out_width = ((widths[out_tid0] if widths is not None else self._compute_size([1], self.tensors.get(out_tid0, {})))
                                  if out_tid0 else 0)
                     in_op += int(op_workspace(op.get("op_type"), x_shape, x_width, out_width))
-            # a band-streamed 2-D conv: its largest band's input buffer and output, beside the whole output
-            if tiled_convs and op_uid in tiled_convs and not op_is_zero_alloc:
-                in_op += self.tiled_conv_band_bytes(op, symbol_map, widths, dtype_bytes, tiled_convs[op_uid])
+            # a band-streamed 2-D conv's largest band, the fused MoE op's intermediates (`_held_beside`)
+            in_op += self._held_beside(op_uid, op, symbol_map, widths, dtype_bytes, tiled_convs, op_is_zero_alloc)
             # the operand copies the engine's precision wrapper makes while the op runs (`ExecutedWidths.casts`)
             for cast_tid, cast_width in (op_casts.get(op_uid, ()) if not op_is_zero_alloc else ()):
                 n_cast = 1
