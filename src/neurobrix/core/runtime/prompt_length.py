@@ -118,12 +118,18 @@ def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, 
     )
     thinking_kwargs = {}
     if enable_thinking is not None:
+        if not _use_chat_template:
+            raise RuntimeError(
+                "ZERO FALLBACK: --thinking / --no-thinking requires an active chat_template "
+                "(not supported on raw/SFT or chat_mode=False tokenization)."
+            )
         from neurobrix.core.module.tokenizer.chat_template import (
             tokenizer_chat_template_text,
             validate_thinking_toggle,
         )
-        _tpl_text = tokenizer_chat_template_text(tokenizer) if _use_chat_template else None
-        thinking_kwargs = validate_thinking_toggle(enable_thinking, _tpl_text, defaults=defaults)
+        thinking_kwargs = validate_thinking_toggle(
+            enable_thinking, tokenizer_chat_template_text(tokenizer), defaults=defaults
+        )
     if (is_image_ar and sft_format and special_token_ids
             and hasattr(tokenizer, "format_generation_prompt")):
         # Priority 1: SFT format (Janus-style image AR). Only taken for

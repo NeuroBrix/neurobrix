@@ -944,6 +944,13 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
         if not isinstance(neg, str):
             raise errors.ApiError(400, "`negative_prompt` must be a string", param="negative_prompt")
         if neg:
+            from neurobrix.core.flow.latent_conditioning import validate_negative_prompt
+            _eng = getattr(getattr(door, "daemon", None), "_engine", None)
+            _topo = getattr(getattr(_eng, "_pkg", None), "topology", None)
+            try:
+                validate_negative_prompt(neg, family=served.family, mode=mode, topology=_topo, guidance_scale=cfg)
+            except RuntimeError as exc:
+                raise errors.ApiError(400, str(exc), param="negative_prompt") from exc
             params["negative_prompt"] = neg
     seed = _number(body, "seed", int)
     data = []

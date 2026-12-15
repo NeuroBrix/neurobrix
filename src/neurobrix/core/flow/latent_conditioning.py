@@ -58,13 +58,9 @@ def is_cfg_iterative_diffusion(family: str, mode: Optional[str], topology: Optio
             ftype = str(flow.get("type") or "")
             if ftype == "iterative_process":
                 return True
-            if ftype and ftype != "multimodal":
+            if ftype:
                 return False
-    if family in ("image", "video"):
-        return True
-    if family == "multimodal" and mode in ("image", "video"):
-        return True
-    return False
+    return family in ("image", "video")
 
 
 def validate_negative_prompt(

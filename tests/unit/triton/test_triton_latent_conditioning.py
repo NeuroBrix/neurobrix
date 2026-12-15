@@ -115,14 +115,20 @@ def test_triton_latent_conditioning_5d_axis_swap_and_batch_slice():
             self.timesteps = [1000.0, 500.0]
             self.sigmas = [1.0, 0.5, 0.0]
 
-    # VACE-style [2, T=5, C=16, H=4, W=4] vs denoiser [1, C=16, T=5, H=4, W=4]
-    clean = _CpuArrayTensor(np.ones((2, 5, 16, 4, 4), dtype=np.float32) * 2.0)
+    # VACE-style [2, T=5, C=16, H=4, W=4] vs denoiser [1, C=16, T=5, H=4, W=4] with distinct (b, t, c) values
+    arr = np.zeros((2, 5, 16, 4, 4), dtype=np.float32)
+    for b in range(2):
+        for t in range(5):
+            for c in range(16):
+                arr[b, t, c] = float(b * 1000 + t * 100 + c)
+    clean = _CpuArrayTensor(arr)
     noise = _CpuArrayTensor(np.zeros((1, 16, 5, 4, 4), dtype=np.float32))
     drv = _FlowDriver()
     out, start_idx = condition_latents_from_vae_encoder(clean, noise, drv, 0.5)
     assert start_idx == 1
     assert out.shape == (1, 16, 5, 4, 4)
-    np.testing.assert_allclose(out.numpy(), np.ones((1, 16, 5, 4, 4), dtype=np.float32), atol=1e-6)
+    expected = np.transpose(arr[:1], (0, 2, 1, 3, 4)) * 0.5
+    np.testing.assert_allclose(out.numpy(), expected, atol=1e-6)
 
 
 def test_triton_latent_conditioning_unipc_flow_sigmas_and_ts_np_slice():

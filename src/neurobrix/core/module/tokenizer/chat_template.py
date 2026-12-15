@@ -118,7 +118,7 @@ def validate_thinking_toggle(
     if thinking is None:
         return {}
     opts = (defaults or {}).get("chat_template_options") if isinstance(defaults, dict) else None
-    declared = set(declared_kwargs(template_text, strict=False))
+    declared = set(declared_kwargs(template_text, strict=True))
     if isinstance(opts, dict):
         declared.update(str(k) for k in opts)
     if "enable_thinking" not in declared:

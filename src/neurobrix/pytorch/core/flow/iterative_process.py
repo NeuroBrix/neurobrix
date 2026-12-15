@@ -158,13 +158,13 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         # CFG settings from engine (already resolved in from_topology)
         do_cfg = self._cfg_engine.is_enabled if self._cfg_engine else False
         guidance_scale = self._cfg_engine.guidance_scale if self._cfg_engine else 1.0
-        _neg_prompt = self.ctx.variable_resolver.get("global.negative_prompt")
+        _neg_prompt = self.ctx.variable_resolver.get("global.negative_prompt", default=None)
         if _neg_prompt:
             from neurobrix.core.flow.latent_conditioning import validate_negative_prompt
             validate_negative_prompt(
                 _neg_prompt,
                 family=getattr(self.ctx.pkg, "family", None) or "image",
-                mode=self.ctx.variable_resolver.get("global.mode"),
+                mode=self.ctx.variable_resolver.get("global.mode", default=None),
                 topology=self.ctx.pkg.topology,
                 guidance_scale=(guidance_scale if do_cfg else 1.0),
             )
@@ -544,7 +544,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
 
         # img2img / v2v latent conditioning from vae_encoder (universal brick, --strength)
         _conditioned_from_vae = False
-        _req_mode = self.ctx.variable_resolver.get("global.mode")
+        _req_mode = self.ctx.variable_resolver.get("global.mode", default=None)
         if _req_mode in ("img2img", "v2v"):
             from neurobrix.core.flow.latent_conditioning import (
                 has_vae_encoder,
@@ -572,7 +572,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                 elif current_state.dim() == 3 and _vae_latent.dim() == 5:
                     _vae_latent = self._pack_latents_5d(_vae_latent)
                 _strength = validate_strength(
-                    self.ctx.variable_resolver.get("global.strength"),
+                    self.ctx.variable_resolver.get("global.strength", default=None),
                     defaults=getattr(self.ctx.pkg, "defaults", None),
                 )
                 _scale, _shift = vae_latent_scale_shift(
@@ -584,7 +584,14 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                     scaling_factor=_scale, shift_factor=_shift,
                 )
                 self.ctx.variable_resolver.set(state_key, current_state)
+                if hasattr(driver, "timesteps") and driver.timesteps is not None:
+                    num_steps = len(driver.timesteps)
                 _conditioned_from_vae = True
+            else:
+                raise RuntimeError(
+                    f"ZERO FALLBACK: --mode {_req_mode} requires a resolved vae_encoder latent before denoising "
+                    f"(component={_vae_enc!r} produced no output)"
+                )
 
         # Scale initial noise (skipped when img2img/v2v already mixed noise at the starting timestep)
         if not _conditioned_from_vae and hasattr(driver, "init_noise_sigma"):

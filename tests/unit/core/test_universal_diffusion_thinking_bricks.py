@@ -64,7 +64,7 @@ def test_validate_negative_prompt_accepts_cfg_diffusion_and_refuses_non_cfg():
     topo_diff = {"flow": {"type": "iterative_process"}}
     validate_negative_prompt("blurry", family="image", mode=None, topology=topo_diff, guidance_scale=7.5)
     validate_negative_prompt("blurry", family="video", mode="t2v", topology=topo_diff, guidance_scale=5.0)
-    validate_negative_prompt("blurry", family="multimodal", mode="image", topology=None, guidance_scale=4.0)
+    validate_negative_prompt("blurry", family="multimodal", mode="image", topology=topo_diff, guidance_scale=4.0)
     validate_negative_prompt("", family="llm", mode=None, topology={"flow": {"type": "autoregressive"}}, guidance_scale=1.0)
     validate_negative_prompt(None, family="llm", mode=None, topology=None, guidance_scale=1.0)
 
@@ -365,10 +365,16 @@ def test_pytorch_latent_conditioning_5d_axis_swap_and_batch_slice():
             self.timesteps = torch.tensor([1000.0, 500.0])
             self.sigmas = torch.tensor([1.0, 0.5, 0.0])
 
-    clean = torch.ones((2, 5, 16, 4, 4), dtype=torch.float32) * 2.0
+    # Distinct per-(batch, time, channel) values so wrong axis order or batch slice fails
+    clean = torch.zeros((2, 5, 16, 4, 4), dtype=torch.float32)
+    for b in range(2):
+        for t in range(5):
+            for c in range(16):
+                clean[b, t, c] = float(b * 1000 + t * 100 + c)
     noise = torch.zeros((1, 16, 5, 4, 4), dtype=torch.float32)
     drv = _FlowDriver()
     out, start_idx = pt_condition_latents(clean, noise, drv, 0.5)
     assert start_idx == 1
     assert tuple(out.shape) == (1, 16, 5, 4, 4)
-    assert torch.allclose(out, torch.ones_like(out), atol=1e-6)
+    expected = clean[:1].permute(0, 2, 1, 3, 4) * 0.5
+    assert torch.allclose(out, expected, atol=1e-6)

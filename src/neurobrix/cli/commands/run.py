@@ -935,6 +935,15 @@ def plan_container(
             _topo_obj = _jt.loads(_topo_f.read_text(encoding="utf-8"))
         _eff_cfg = getattr(args, "cfg", None)
         if _eff_cfg is None:
+            for _item in (getattr(args, "set", None) or ()):
+                if isinstance(_item, str) and "=" in _item:
+                    _k, _v = _item.split("=", 1)
+                    if _k.strip() in ("global.guidance_scale", "guidance_scale"):
+                        try:
+                            _eff_cfg = float(_v.strip())
+                        except ValueError:
+                            pass
+        if _eff_cfg is None:
             _def_f = cache_path / "runtime" / "defaults.json"
             if _def_f.is_file():
                 import json as _jd
@@ -1257,6 +1266,10 @@ def cmd_run(args):
         for _k, _v in _vid.items():
             inputs[f"global.{_k}"] = _v
 
+    if getattr(args, "video", None) and getattr(args, "input_image", None):
+        raise RuntimeError(
+            "ZERO FALLBACK: --video and --input-image cannot be combined in the same run; pass one conditioning input."
+        )
     if getattr(args, "video", None) and "global.image" not in inputs:
         from neurobrix.core.module.vision.input_processor import prepare_video_inputs
         inputs["global.image"] = prepare_video_inputs(
