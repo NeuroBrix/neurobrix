@@ -88,4 +88,4 @@ def keep_until_end(scope, executor: Any, cache: Any) -> None:
             _replay.drop_plans_by_contribution(retire_predicate(uid))
         finally:
             executor.__dict__[_LIVE].remove(cache)
-    scope.at_end(end)
+    scope.ends.append(end)

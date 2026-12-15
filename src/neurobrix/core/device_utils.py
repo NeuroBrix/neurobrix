@@ -63,12 +63,6 @@ def _parse_device(device) -> Tuple[str, int]:
     return kind, int(idx) if idx is not None else 0
 
 
-def _aten_side():
-    """The PyTorch branch's device helpers (`pytorch/core/device_utils.py`): each entry below hands a device the ATen
-    branch owns (torch loaded in this process, `aten()`) to its torch path there, the device's kind parsed here."""
-    return branch_door.module("core", "device_utils", mode="compiled")
-
-
 def device_sync(device: Optional[str] = None) -> None:
     """
     Synchronize device - wait for all async operations to complete.
@@ -79,7 +73,7 @@ def device_sync(device: Optional[str] = None) -> None:
         return
     kind, idx = _parse_device(device)
     if branch_door.side() == "pytorch":
-        _aten_side().sync(device, kind)
+        branch_door.module("core", "device_utils", mode="compiled").sync(device, kind)
         return
     if kind == "cuda":
         branch_door.module("device_ops", mode="triton").drain(idx)
@@ -113,7 +107,7 @@ def device_empty_cache(device: Optional[str] = None) -> None:
         return
     kind, idx = _parse_device(device)
     if branch_door.side() == "pytorch":
-        _aten_side().empty_cache(kind)
+        branch_door.module("core", "device_utils", mode="compiled").empty_cache(kind)
         return
     if kind == "cuda":
         branch_door.module("device_ops", mode="triton").release_cached()
@@ -128,7 +122,8 @@ def device_seed(device: Optional[str], seed: int) -> None:
     """
     if branch_door.side() != "pytorch":
         return
-    _aten_side().seed(None if device is None else _parse_device(device)[0], seed)
+    branch_door.module("core", "device_utils", mode="compiled").seed(
+        None if device is None else _parse_device(device)[0], seed)
 
 
 def device_memory_stats(device: Optional[str] = None) -> Dict[str, float]:
@@ -141,7 +136,7 @@ def device_memory_stats(device: Optional[str] = None) -> Dict[str, float]:
         return empty
     kind, idx = _parse_device(device)
     if branch_door.side() == "pytorch":
-        return _aten_side().memory_stats(device)
+        return branch_door.module("core", "device_utils", mode="compiled").memory_stats(device)
     if kind == "cuda":
         return branch_door.module("device_ops", mode="triton").memory_stats(idx)
     return empty
@@ -153,7 +148,8 @@ def device_allocator_figures(device: Optional[str]) -> Dict[str, float]:
     device has no torch allocator (the CPU, a process without torch). The diagnostic lines read only the keys present."""
     if device is None or branch_door.side() != "pytorch":
         return {}
-    return _aten_side().allocator_figures(device, _parse_device(device)[0])
+    return branch_door.module("core", "device_utils", mode="compiled").allocator_figures(
+        device, _parse_device(device)[0])
 
 
 def device_reset_peak(device: Optional[str]) -> Optional[Tuple[int, int]]:
@@ -161,39 +157,4 @@ def device_reset_peak(device: Optional[str]) -> Optional[Tuple[int, int]]:
     restart), or None where the allocator keeps no peak (MPS, the CPU, a process without torch)."""
     if device is None or branch_door.side() != "pytorch":
         return None
-    return _aten_side().reset_peak(device, _parse_device(device)[0])
-
-
-class SampledDevicePeak:
-    """The most a device's driver held over a span, for a runtime that keeps NO peak counter: Apple's MPS answers its
-    driver's current allocation (`torch.mps.driver_allocated_memory`) and nothing about the past, so the native [Peak] of
-    every Metal run read "na" (rule 3: every gate cell writes its peak). A thread reads the driver every `period_s`
-    between `start()` and `stop()`; the peak is the largest reading - what the driver held for this process, caches
-    included, the same quantity the Triton allocator reports for its own driver (`DeviceAllocator.driver_bytes_peak`).
-    A runtime that keeps a counter (CUDA's max_memory_reserved) is read directly, never sampled. `cache_read` (MPS: the
-    driver less the allocator's live bytes) is kept as `cache_start` and its largest, `cache_peak`."""
-
-    def __init__(self, read, period_s: float = 0.002, cache_read=None):
-        import threading
-        self._read, self._period, self._cache_read = read, float(period_s), cache_read
-        self.peak = 0
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._loop, name="nbx-device-peak", daemon=True)
-
-    def _loop(self) -> None:
-        while not self._stop.is_set():
-            self.peak = max(self.peak, int(self._read()))
-            self.cache_peak = max(self.cache_peak, int(self._cache_read())) if self._cache_read else None
-            self._stop.wait(self._period)
-
-    def start(self) -> "SampledDevicePeak":
-        self.peak = int(self._read())
-        self.cache_start = self.cache_peak = int(self._cache_read()) if self._cache_read else None
-        self._thread.start()
-        return self
-
-    def stop(self) -> int:
-        self._stop.set()
-        self._thread.join()
-        self.peak = max(self.peak, int(self._read()))
-        return self.peak
+    return branch_door.module("core", "device_utils", mode="compiled").reset_peak(device, _parse_device(device)[0])

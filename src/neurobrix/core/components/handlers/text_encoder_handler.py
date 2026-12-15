@@ -19,11 +19,6 @@ from ..registry import register_handler
 from neurobrix import branch_door
 
 
-def _cat(tensors, dim):
-    """Concatenate `tensors` along `dim` through the active branch's handler."""
-    return branch_door.module("core", "components.handlers.text_encoder_handler").cat(tensors, dim)
-
-
 def finalized_text_length(tokenizer_config: Optional[Dict[str, Any]], encoded: int) -> int:
     """The sequence length `finalize_embeddings` hands the denoiser for an encoder output of
     `encoded` positions - the ONE rule, which the handler asserts and the derived census binds
@@ -221,13 +216,15 @@ class TextEncoderComponentHandler(ComponentHandler):
             slice_start = (orig_seq_len - keep_rest) if has_chi_prefix else 1
             first_token = hidden_state.narrow(1, 0, 1)
             rest_chunk = hidden_state.narrow(1, slice_start, keep_rest)
-            hidden_state = _cat([first_token, rest_chunk], dim=1)
+            hidden_state = branch_door.module("core", "components.handlers.text_encoder_handler").cat(
+                [first_token, rest_chunk], dim=1)
 
             # Apply same slicing to attention_mask if present
             if attention_mask is not None and attention_mask.shape[1] > max_sequence_length:
                 mask_first = attention_mask.narrow(1, 0, 1)
                 mask_rest = attention_mask.narrow(1, slice_start, keep_rest)
-                attention_mask = _cat([mask_first, mask_rest], dim=1)
+                attention_mask = branch_door.module("core", "components.handlers.text_encoder_handler").cat(
+                    [mask_first, mask_rest], dim=1)
 
         # Zero the padded text embeddings (data-driven via tokenizer_config flag).
         # T5/UMT5 encoders emit NON-ZERO embeddings for pad tokens; a DiT that
@@ -259,11 +256,11 @@ class TextEncoderComponentHandler(ComponentHandler):
                 and hidden_state.shape[1] < max_sequence_length):
             pad_len = max_sequence_length - hidden_state.shape[1]
             b, _seq, d = hidden_state.shape
-            hidden_state = _cat(
+            hidden_state = branch_door.module("core", "components.handlers.text_encoder_handler").cat(
                 [hidden_state, hidden_state.new_zeros((b, pad_len, d))], dim=1)
             if (attention_mask is not None
                     and attention_mask.shape[1] < max_sequence_length):
-                attention_mask = _cat(
+                attention_mask = branch_door.module("core", "components.handlers.text_encoder_handler").cat(
                     [attention_mask, attention_mask.new_zeros((b, pad_len))], dim=1)
 
         if hidden_state.shape[1] != target_len:

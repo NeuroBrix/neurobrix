@@ -221,7 +221,7 @@ def _declined(case, seq, monkeypatch):
         def on_one_card(self, arena, *rest):      # the cross-device loop needs cards: the ops run on the host here
             self._is_multi_device = False
             try:
-                self._run_inner(arena, *rest)
+                self.run_from(arena, 0, *rest)
             finally:
                 self._is_multi_device = True
         monkeypatch.setattr(CompiledSequence, "_run_inner_multi_device", on_one_card)

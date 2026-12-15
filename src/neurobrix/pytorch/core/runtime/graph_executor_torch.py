@@ -250,11 +250,6 @@ def run(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         return outputs
 
 
-def input_resolver(self, ctx):
-    """The resolver `_prepare_execution` reads the inputs' dtypes from (`TensorResolver.get_input_dtype`)."""
-    return TensorResolver(ctx)
-
-
 def entry(self, input_name: str, value):
     """An input as the native engines take it at the component's entry: at the resolver's dtype
     (`tensor_resolver.get_input_dtype`), on the executor's device."""

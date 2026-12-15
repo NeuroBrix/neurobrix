@@ -218,10 +218,6 @@ class DecodeSteps:
         """The compiled ops, in run order."""
         return self._ops
 
-    def run_from(self, arena, start: int) -> None:
-        """The run loop from op `start` on (a sequence graph hands the rest of a run back to it)."""
-        self._run_inner(arena, start=start)
-
     def sequence_graph_of(self, decode_step: bool, prefill_step: bool) -> Optional[SequenceGraph]:
         """The sequence graph of this run's phase (sequence_graph.SequenceGraph), made at the phase's first run: the
         decode steps' for a decode step, the prefill runs' for a prefill run, None for a run the flow marks as
