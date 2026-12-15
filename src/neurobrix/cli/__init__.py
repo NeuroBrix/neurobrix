@@ -275,6 +275,14 @@ _REPROVE_GENERATOR_HELP = ('skip only the shapes certified for this card\'s clas
                            'pass - until then the RUNTIME DOES NOT SERVE IT (a configuration is a property of the compiler '
                            'that produced it: the shape sweeps at runtime and lands in the local replay cache; '
                            'NBX_AUTOTUNE_ANY_GENERATOR=1 serves it anyway, at the caller\'s risk)')
+_GENERATOR_PYTHON_HELP = ('the interpreter of an environment that runs another triton the engine pins (one per '
+                          'pinned generator other than the running one; each is asked which it runs): every key '
+                          'this pass files is re-proven under it after the pass, on the same card, into the same '
+                          'directory. Without one per pinned generator the pass is refused before any key is measured')
+_ONE_GENERATOR_HELP = ('prove under the running generator only, deliberately: the keys filed are not served under '
+                       'the other triton the engine pins until a pass under it re-proves them')
+_OFF_PROTOCOL_CLOCK_HELP = ('certify even though a card is off this machine\'s protocol clock (the run says so, '
+                            'and its timings are not comparable with on-protocol ones)')
 _REPROVE_EPOCH_HELP = ('re-prove, into the draft tree --out (required, apart from this one), every key whose '
                        'certification for this card\'s class in CERTIFIED_TREE carries another bits epoch than '
                        'the library\'s: the stored configuration alone, by the oracle and one timing; a key '
@@ -501,9 +509,9 @@ def create_parser(show_dev: bool = False):
                                 'does not say its clock is re-proven at the protocol clock')
     certify_p.add_argument('--reprove-generator', action='store_true', help=_REPROVE_GENERATOR_HELP)
     certify_p.add_argument('--reprove-epoch-from', default=None, metavar='CERTIFIED_TREE', help=_REPROVE_EPOCH_HELP)
-    certify_p.add_argument('--allow-off-protocol-clock', action='store_true',
-                           help='certify even though a card is off this machine\'s protocol clock (the run says so, '
-                                'and its timings are not comparable with on-protocol ones)')
+    certify_p.add_argument('--generator-python', action='append', default=None, metavar='PYTHON', help=_GENERATOR_PYTHON_HELP)
+    certify_p.add_argument('--one-generator', action='store_true', help=_ONE_GENERATOR_HELP)
+    certify_p.add_argument('--allow-off-protocol-clock', action='store_true', help=_OFF_PROTOCOL_CLOCK_HELP)
     check_p = autotune_sub.add_parser('check', help='the directory gate, file by file')
     check_p.add_argument('--dir', default=None)
     check_p.add_argument('--restamp', action='store_true',
