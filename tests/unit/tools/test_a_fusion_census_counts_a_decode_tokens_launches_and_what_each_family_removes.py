@@ -12,6 +12,13 @@ count by hand:
                 layout copy of one position               a device copy, no kernel
                 output product, residual add              2
                                                          15 a layer, 30 a token
+
+That count is the graph as recorded. The engine's load passes also rewrite the norms (the fusion store, wired at
+load by 6e57cf6c8): `elide_norm_casts` drops the float32 cast before each norm (the library's norm accumulates in
+float32) and `fuse_residual_rms_norm_ops` folds a residual add into the norm that reads it. The family readings
+below are pinned on the graph as recorded, with that rewrite switched off by the engine's own switch
+(`NBX_DISABLE_RESIDUAL_RMSNORM_FUSION`); `test_today_the_norm_rewrites_take_three_launches_a_token` pins what the
+engine launches today with the rewrite on: 30 - 2 casts - 1 add = 27.
 """
 from __future__ import annotations
 
@@ -30,6 +37,14 @@ sys.modules[_spec.name] = census
 _spec.loader.exec_module(census)
 
 HIDDEN, HEADS, KV_HEADS, HEAD_DIM = 8, 2, 1, 4
+#: the engine's switch for its two norm rewrites (`elide_norm_casts`, `fuse_residual_rms_norm_ops`): set, the graph
+#: keeps the cast before each norm and the residual add apart, as recorded
+NORM_REWRITES_OFF = "NBX_DISABLE_RESIDUAL_RMSNORM_FUSION"
+
+
+@pytest.fixture(autouse=True)
+def _norm_rewrites_off(monkeypatch):
+    monkeypatch.setenv(NORM_REWRITES_OFF, "1")
 
 
 class _Graph:
@@ -129,7 +144,21 @@ def _container(path: Path, layers: int = 2, state: bool = True) -> Path:
 
 @pytest.fixture(scope="module")
 def counted(tmp_path_factory):
-    return census.census_of(_container(tmp_path_factory.mktemp("zoo") / "small.nbx"))["decoders"][0]
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv(NORM_REWRITES_OFF, "1")
+        return census.census_of(_container(tmp_path_factory.mktemp("zoo") / "small.nbx"))["decoders"][0]
+
+
+def test_today_the_norm_rewrites_take_three_launches_a_token(tmp_path, monkeypatch):
+    """With the engine's norm rewrites on (its default), the cast before each norm launches nothing and the first
+    layer's residual add runs inside the second layer's norm: 30 - 2 - 1 = 27 launches a token."""
+    monkeypatch.delenv(NORM_REWRITES_OFF, raising=False)
+    today = census.census_of(_container(tmp_path / "small.nbx"))["decoders"][0]
+    assert today["launches"] == 27 and today["device_copies"] == 2
+    kernels = today["by_kernel"]
+    assert not any(k.startswith("copy (") for k in kernels)
+    assert kernels["rms_norm"] == 1 and kernels["residual_rms_norm_fused"] == 1 and kernels["add"] == 1
+    assert kernels["mm"] == 8 and kernels["strided_copy"] == 4
 
 
 def test_a_decode_token_launches_what_its_ops_launch(counted):
