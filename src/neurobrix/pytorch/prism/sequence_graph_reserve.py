@@ -15,8 +15,11 @@ What the graphs hold, read from the engine and priced from the graph:
   token, in execution order (`step_events`): each captured op's outputs at the widths of the request figure
   (`runtime_widths`), a view allocating nothing, and the operand copies its precision wrapper makes while it runs
   (`ExecutedWidths.casts`): the copy of a permuted operand (a transposed weight) is made in its layout then copied
-  contiguous (`DtypeEngine._make_fp32_wrapper`: `a.float().contiguous()`), the two held together for a moment; one
-  whose dimensions keep their row-major order (a stepped slice) is compacted by the cast itself. A view's layout follows its chain of views.
+  contiguous (`DtypeEngine._make_fp32_wrapper` off its GEMM path: `a.float().contiguous()`), the two held together for
+  a moment; one whose dimensions keep their row-major order (a stepped slice) is compacted by the cast itself. The
+  conservative GEMM's upcast keeps its operand's layout, one copy and no contiguous one
+  (`ExecutedWidths.casts_keep_layout`); on a CUDA device its half operands are read as they are, no copy at all. A
+  view's layout follows its chain of views.
 * THE WARM-UP STREAM. Each segment first runs on the side stream outside the capture: its blocks come from the
   stream's own cache, which the default stream never takes back; the warm-up's tensors read past the segment live
   until the capture replaces them. The same allocations, with each segment's held tensors freed at its end.
@@ -268,19 +271,21 @@ def _lives(profiler, seg_of, root) -> Tuple[Dict[str, int], set]:
 
 
 def _op_events(uid, op, casts, strided, numel, widths, root) -> List[tuple]:
-    """One captured op's allocations: its operand copies (a permuted one made in its layout, then contiguous; another
-    strided one compacted by its cast, `_layout_kind`), the contiguous copy of each strided operand its fp32 wrapper keeps at
+    """One captured op's allocations: its operand copies (a permuted one made in its layout, then contiguous unless the
+    op's casts keep their layout, `ExecutedWidths.casts_keep_layout`; another strided one compacted by its cast,
+    `_layout_kind`), the contiguous copy of each strided operand its fp32 wrapper keeps at
     its width (`ExecutedWidths.layout`; a contiguous one is read as it is), its outputs that are buffers of their own,
     then the copies freed as it returns. `strided`: {a tensor that is not contiguous: its layout}."""
     events: List[tuple] = []
     copies = []
+    in_layout = uid in (getattr(widths, "casts_keep_layout", None) or ())
     for t in (getattr(widths, "layout", None) or {}).get(uid, ()):
         if t in strided:
             events.append(("alloc", ("layout", uid, t), numel(t) * int(widths[t])))
             copies.append(("layout", uid, t))
     for k, (t, width) in enumerate(casts.get(uid, ())):
         events.append(("alloc", ("copy", uid, k), numel(t) * int(width)))
-        if strided.get(t) == "permuted":
+        if strided.get(t) == "permuted" and not in_layout:
             events += [("alloc", ("dense", uid, k), numel(t) * int(width)), ("free", ("copy", uid, k))]
             copies.append(("dense", uid, k))
         else:
