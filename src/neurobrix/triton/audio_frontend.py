@@ -39,8 +39,8 @@ from neurobrix.core.module.audio.mel_dsp import (  # noqa: F401
     frozen_dim_padding,
     resolve_preprocessing,
 )
-from neurobrix.triton.core.flow.audio_utils import get_component_input_shape, postprocess_text_output as postprocess_text_output_np
-from neurobrix.core.flow.audio_utils import requested_voice, shipped_voices
+from neurobrix.triton.core.flow.audio_utils import postprocess_text_output as postprocess_text_output_np
+from neurobrix.core.flow.audio_utils import get_component_input_shape, requested_voice, shipped_voices
 from neurobrix.core.module.audio.voice_index import index_of
 from nbxtensor.io import read_stored_constants
 import logging
@@ -187,11 +187,12 @@ def preprocess_phonemizer_input_np(engine, prompt: str, phoneme_vocab: Dict) -> 
     _load_voicepack_np(engine, actual_len)
 
 
-def fit_features(feats: np.ndarray, input_shape) -> np.ndarray:
-    """Features zero-padded on each dim the first stage's graph freezes (mirror of the torch path,
-    `frozen_dim_padding`: a symbolic dim keeps the input's length, a longer input than a frozen dim is
-    refused) - the extent the encoder then runs at, which the derived census binds from."""
-    pads = frozen_dim_padding(feats.shape, input_shape)
+def fit_features(feats: np.ndarray, input_shape, preprocessing: str) -> np.ndarray:
+    """Features zero-padded on the time axis where the first stage's graph freezes it (mirror of the
+    torch path, `frozen_dim_padding`: a symbolic dim keeps the input's length, a longer input than a
+    frozen dim or a feature axis that differs from the graph's is refused) - the extent the encoder then
+    runs at, which the derived census binds from."""
+    pads = frozen_dim_padding(feats.shape, input_shape, preprocessing)
     if pads:
         feats = np.pad(feats, [(0, p) for p in pads])
     return np.ascontiguousarray(feats.astype(np.float32))
@@ -218,7 +219,7 @@ def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> No
     _log.debug(f"   [Audio·np] Loading: {audio_path}")
 
     def _fit(feats):
-        return fit_features(feats, input_shape)
+        return fit_features(feats, input_shape, preprocessing)
 
     # Long-form (D-STT-LONGFORM-CHUNKING, R30 mirror of the torch
     # path): audio longer than the whisper-class window runs the

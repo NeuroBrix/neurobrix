@@ -252,18 +252,33 @@ def resolve_preprocessing(preprocessing: str, input_shape) -> str:
     return preprocessing
 
 
-def frozen_dim_padding(feat_shape, input_shape) -> "Optional[list]":
+# The axis each feature extractor's clip extent runs along ([1, frames, feats] for the conformer front end,
+# [1, mels | channels, frames | samples] for every other); every other axis is a feature axis.
+_TIME_DIM = {"mel_spectrogram": 2, "nemo_mel": 2, "raw_waveform": 2, "conformer": 1}
+
+
+def frozen_dim_padding(feat_shape, input_shape, preprocessing: str) -> "Optional[list]":
     """Zeros to append on each dim of the features so they meet the first stage's graph input: a dim
-    the graph declares symbolic (None in `input_shape`) keeps the input's own length, a frozen dim is
-    zero-padded up to its extent, and an input longer than a frozen dim is refused, never cut. The
-    batch dim is never fitted. None when the ranks differ (nothing to fit)."""
+    the graph declares symbolic (None in `input_shape`) keeps the input's own length; on the clip's
+    time axis (`preprocessing`'s) a frozen dim is zero-padded up to its extent and an input longer than
+    it is refused, never cut; on a feature axis a frozen dim must equal the input's, else the input is
+    refused (zeros are never features). The batch dim is never fitted. None when the ranks differ."""
     if not (input_shape and len(input_shape) == len(feat_shape) and len(input_shape) >= 3):
         return None
+    if preprocessing not in _TIME_DIM:
+        raise RuntimeError(f"ZERO FALLBACK: no time axis known for audio preprocessing {preprocessing!r} "
+                           f"(known: {', '.join(sorted(_TIME_DIM))}).")
+    time_dim = _TIME_DIM[preprocessing]
     pads = [0] * len(feat_shape)
     for d in range(1, len(input_shape)):
         built, actual = input_shape[d], int(feat_shape[d])
         if built is None or actual == built:
             continue
+        if d != time_dim:
+            raise RuntimeError(
+                f"ZERO FALLBACK: the audio features are {actual} wide on dim {d}, a feature axis the "
+                f"first stage's graph freezes at {built} (input shape {tuple(input_shape)}, "
+                f"{preprocessing} features). A feature axis is never padded or cut.")
         if actual > built:
             raise RuntimeError(
                 f"ZERO FALLBACK: the audio input is {actual} long on dim {d}, past the {built} the "
@@ -286,7 +301,7 @@ def _raw_waveform(audio_path: str, model_path: Path, input_shape) -> np.ndarray:
         wf = audio[:, None, :]                              # [1, 1, samples]
         if channels is not None and channels > 1:
             wf = np.repeat(wf, channels, axis=1)
-        wf = np.pad(wf, [(0, p) for p in frozen_dim_padding(wf.shape, input_shape)])
+        wf = np.pad(wf, [(0, p) for p in frozen_dim_padding(wf.shape, input_shape, "raw_waveform")])
         return wf.astype(np.float32)
     return audio.astype(np.float32)
 

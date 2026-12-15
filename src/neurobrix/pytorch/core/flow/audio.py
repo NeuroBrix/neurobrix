@@ -22,8 +22,9 @@ from typing import Any, Dict, List
 from neurobrix.core.flow.base import register_flow
 from neurobrix.pytorch.core.flow.base import TorchComponentFlowHandler   # its components' outputs read as torch tensors
 from neurobrix.pytorch.core.flow.shared_steps import AudioSteps   # the steps both branches share
+from neurobrix.core.flow.audio_utils import get_component_input_shape
 from neurobrix.core.module.audio.mel_dsp import resolve_preprocessing
-from neurobrix.pytorch.core.flow.audio_utils import fit_features_to_build, get_component_input_shape
+from neurobrix.pytorch.core.flow.audio_utils import fit_features_to_build
 import logging
 _log = logging.getLogger(__name__)
 
@@ -147,8 +148,8 @@ class AudioEngine(AudioSteps, TorchComponentFlowHandler):
             input_shape=input_shape,
         )
 
-        # Zero-pad the dims the encoder's graph freezes; a longer input is refused, never cut
-        features = fit_features_to_build(features, input_shape)
+        # Zero-pad the time axis where the encoder's graph freezes it; a longer input is refused, never cut
+        features = fit_features_to_build(features, input_shape, preprocessing)
 
         _log.debug(f"   [Audio] Features: {features.shape} ({preprocessing})")
 

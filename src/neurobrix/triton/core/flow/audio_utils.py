@@ -8,7 +8,7 @@ ZERO SEMANTIC: No model knowledge. All config from topology/defaults.
 from __future__ import annotations
 import nbxtensor
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Optional
 from neurobrix.core.flow.base import FlowContext
 from neurobrix.core.flow.audio_utils import log, crop_waveform_to_content_ratio  # this file's pure names: one object, shared state
 
@@ -171,31 +171,6 @@ def find_model_config_path(ctx: FlowContext) -> Path:
         "or `modules/tokenizer/` inside the .nbx. Re-import the model "
         "with the current builder which embeds these directories."
     )
-
-
-def get_component_input_shape(
-    ctx: FlowContext, comp_name: Optional[str],
-) -> Optional[Tuple[Optional[int], ...]]:
-    """First input tensor shape of the component's graph (DATA-DRIVEN): an int per dim the graph
-    freezes, None per dim it declares symbolic (a variable extent, whatever its trace value)."""
-    if comp_name is None:
-        return None
-    executor = ctx.executors.get(comp_name)
-    if executor is None:
-        return None
-    dag = getattr(executor, '_dag', None)
-    if dag is None:
-        return None
-    for tid, spec in dag.get("tensors", {}).items():
-        is_input = (
-            spec.get("type") == "input"
-            or spec.get("input_name") is not None
-            or tid.startswith("input::")
-        )
-        if is_input:
-            dims = (spec.get("symbolic_shape") or {}).get("dims") or spec.get("shape", [])
-            return tuple(dim if isinstance(dim, int) else None for dim in dims)
-    return None
 
 
 def get_embed_weight(ctx: FlowContext, comp_name: str) -> Optional[nbxtensor.Tensor]:

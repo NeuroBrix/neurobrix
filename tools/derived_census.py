@@ -2347,6 +2347,7 @@ def _vlm_staged_sites(model, topo, defaults, plan, image_path, prompt, max_token
 
 def _audio_llm_sites(model, topo, defaults, plan, audio_path, max_tokens_req, has_native_bf16=False,
                      sdpa=(0, 1, 1)):
+    from neurobrix.core.flow.audio_utils import get_component_input_shape
     from neurobrix.core.module.audio.mel_dsp import extract_features_np, fixed_window_mels
     from neurobrix.core.runtime.decode_bound import decode_bound
     from neurobrix.triton import audio_frontend as AF
@@ -2358,15 +2359,15 @@ def _audio_llm_sites(model, topo, defaults, plan, audio_path, max_tokens_req, ha
     lm = next(st["component"] for st in stages if st.get("execution") == "autoregressive")
     graph = lambda c: json.loads((root / "components" / c / "graph.json").read_text())
     ctx = _Stub(executors={fwd[0]: _Stub(_dag=graph(fwd[0]))}, nbx_path_str=str(root))
-    input_shape = AF.get_component_input_shape(ctx, fwd[0])   # the one reader (core/flow/audio_utils, d2571d44)
+    input_shape = get_component_input_shape(ctx, fwd[0])   # the one reader both branches import
     prep = AF.resolve_preprocessing((audio.get("input") or {}).get("preprocessing"), input_shape)
     cfg = AF._model_config_path(ctx)
     wins = None
     if prep == "mel_spectrogram" and os.environ.get("NBX_DISABLE_STT_CHUNKING") != "1":
         wins = fixed_window_mels(str(audio_path), Path(cfg), input_shape)
-    feats = (AF.fit_features(wins[0][None], input_shape) if wins is not None
+    feats = (AF.fit_features(wins[0][None], input_shape, prep) if wins is not None
              else AF.fit_features(extract_features_np(prep, str(audio_path), Path(cfg), input_shape),
-                                  input_shape))
+                                  input_shape, prep))
     n_win = len(wins) if wins is not None else 1
     variable = (audio.get("input") or {}).get("variable", "global.input_features")
     conns = topo.get("connections") or []
