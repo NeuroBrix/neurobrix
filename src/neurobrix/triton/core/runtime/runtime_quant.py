@@ -179,7 +179,7 @@ def _load_shard_digest_cache(cache_file: Path) -> Dict[str, dict]:
 
 
 def _save_shard_digest_cache(cache_file: Path, updates: Dict[str, dict]) -> None:
-    with _quant_cache_lock(cache_file.parent, exclusive=True):
+    with quant_cache_lock(cache_file.parent, "triton", exclusive=True):
         merged = _load_shard_digest_cache(cache_file)
         merged.update(updates)
         tmp = cache_file.parent / f".shard_digests.{os.getpid()}.tmp"
@@ -300,15 +300,11 @@ def _fingerprint_from_index(
     return h.hexdigest()[:24]
 
 
-def _quant_cache_lock(cache_root: Path, *, exclusive: bool):
-    return quant_cache_lock(cache_root, "triton", exclusive=exclusive)
-
-
 def _evict_quant_cache(cache_root: Path, *, keep_dir: Optional[Path] = None) -> None:
     max_entries, max_bytes = triton_quant_cache_limits()
     if not cache_root.is_dir():
         return
-    with _quant_cache_lock(cache_root, exclusive=True):
+    with quant_cache_lock(cache_root, "triton", exclusive=True):
         dirs = [d for d in cache_root.iterdir() if d.is_dir()]
         sized = []
         total_bytes = 0
@@ -411,7 +407,7 @@ def _try_warm_nbxq1_load(
     shard_map: Optional[Dict[str, str]] = None,
     placed: Optional[Dict[str, str]] = None,
 ) -> Optional[Tuple[Dict[str, Any], int, float]]:
-    with _quant_cache_lock(root.parent, exclusive=False):
+    with quant_cache_lock(root.parent, "triton", exclusive=False):
         cached_index, saved_bytes = _read_cached_index(root, norm_mode, group_size)
         if not cached_index or not all((root / rel).is_file() for rel in cached_index.values()):
             return None
@@ -655,7 +651,7 @@ def load_triton_weights_split(
     return loaded, q_weights
 
 
-def resolve_triton_quantized_linear_op(op_name: str, fallback_func: Callable) -> Callable:
+def resolve_quantized_linear_op(op_name: str, fallback_func: Callable) -> Callable:
     """Wrap `fallback_func` for `mm`/`addmm`/`matmul`/`linear` to dispatch `QuantizedWeight` via `nbxtensor`."""
     if op_name in ("mm", "matmul"):
         def _quant_mm(a: Tensor, b: Any) -> Tensor:
@@ -679,7 +675,7 @@ def resolve_triton_quantized_linear_op(op_name: str, fallback_func: Callable) ->
 def maybe_wrap_quantized_op(enabled: bool, op_name: str, fallback_func: Callable) -> Callable:
     """Return quantized linear wrapper when `enabled` and `op_name` is a linear op."""
     if enabled and op_name in ("mm", "addmm", "matmul", "linear"):
-        return resolve_triton_quantized_linear_op(op_name, fallback_func)
+        return resolve_quantized_linear_op(op_name, fallback_func)
     return fallback_func
 
 
@@ -788,7 +784,7 @@ def _drop_triton_shards_if_ready(
         raise RuntimeError(f"ZERO FALLBACK: cannot --drop-original-weights for {component!r}: no quant cache")
     # eviction's lock, held from the cache's check to the shards' unlink: an eviction that won the lock first left no
     # cache (refused here), and none can remove it once checked, before its pin lands with the marker
-    with _quant_cache_lock(cache_dir.parent, exclusive=True):
+    with quant_cache_lock(cache_dir.parent, "triton", exclusive=True):
         if not (cache_dir / "manifest.json").is_file() or not (cache_dir / "weights_index.json").is_file():
             raise RuntimeError(
                 f"ZERO FALLBACK: cannot --drop-original-weights for {component!r}: incomplete quant cache at {cache_dir}"

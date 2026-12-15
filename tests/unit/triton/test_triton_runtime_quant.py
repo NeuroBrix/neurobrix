@@ -11,7 +11,7 @@ from neurobrix.core.state.price import validate_weight_quant_option
 from neurobrix.serving.engine import InferenceEngine
 from neurobrix.triton.core.runtime.executor import RuntimeExecutor
 from neurobrix.triton.core.runtime.runtime_quant import (
-    resolve_triton_quantized_linear_op,
+    resolve_quantized_linear_op,
 )
 
 
@@ -54,7 +54,7 @@ def test_triton_runtime_quant_nbxq1_cache_roundtrip_and_op_dispatch(tmp_path):
     assert isinstance(qw2, QuantizedWeight)
 
     x_t = Tensor.from_numpy(rng.normal(0.0, 0.25, size=(4, 64)).astype(np.float16), device="cpu")
-    lin_op = resolve_triton_quantized_linear_op("linear", lambda *_a: "FALLBACK")
+    lin_op = resolve_quantized_linear_op("linear", lambda *_a: "FALLBACK")
     out_q = lin_op(x_t, qw2, None)
     assert tuple(int(d) for d in out_q.shape) == (4, 16)
     assert lin_op(x_t, w_t, None) == "FALLBACK"
@@ -346,7 +346,7 @@ def test_quant_cache_lock_refuses_without_fcntl(tmp_path, monkeypatch):
 
     monkeypatch.setattr(qcl, "_fcntl", None)
     with pytest.raises(RuntimeError, match="ZERO FALLBACK: --quantize-weights requires POSIX fcntl.flock"):
-        with rq._quant_cache_lock(tmp_path / "cache", exclusive=True):
+        with rq.quant_cache_lock(tmp_path / "cache", "triton", exclusive=True):
             pass
 
 

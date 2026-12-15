@@ -343,16 +343,16 @@ def test_a_drop_whose_cache_an_eviction_removed_first_refuses_and_keeps_the_shar
                                          encoding="utf-8")
     (cache / "weights_index.json").write_text(json.dumps({"w": "w.nbxq1"}), encoding="utf-8")
     (cache / "w.nbxq1").write_bytes(b"q")
-    real_lock = rq._quant_cache_lock
+    real_lock = rq.quant_cache_lock
 
     @contextmanager
-    def _evicted_before_the_lock(root, *, exclusive):
+    def _evicted_before_the_lock(root, branch, *, exclusive):
         if cache.is_dir():
             shutil.rmtree(cache)                        # the eviction that held the lock first
-        with real_lock(root, exclusive=exclusive):
+        with real_lock(root, branch, exclusive=exclusive):
             yield
 
-    monkeypatch.setattr(rq, "_quant_cache_lock", _evicted_before_the_lock)
+    monkeypatch.setattr(rq, "quant_cache_lock", _evicted_before_the_lock)
     with pytest.raises(RuntimeError, match="ZERO FALLBACK: cannot --drop-original-weights for 'lm': incomplete quant cache"):
         rq._drop_shards_if_ready(str(model_dir), "lm", "int8", torch.float16, {}, cache_dir=cache)
     assert (comp_dir / "shard_0.safetensors").is_file() and not (comp_dir / ".shards_dropped.json").exists()

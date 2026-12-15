@@ -322,7 +322,7 @@ def test_quant_cache_lock_refuses_without_fcntl(tmp_path, monkeypatch):
 
     monkeypatch.setattr(qcl, "_fcntl", None)
     with pytest.raises(RuntimeError, match="ZERO FALLBACK: --quantize-weights requires POSIX fcntl.flock"):
-        with rq._quant_cache_lock(tmp_path / "cache", exclusive=True):
+        with rq.quant_cache_lock(tmp_path / "cache", "pytorch", exclusive=True):
             pass
 
 
