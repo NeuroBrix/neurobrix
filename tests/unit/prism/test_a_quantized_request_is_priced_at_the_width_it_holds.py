@@ -230,16 +230,22 @@ def test_an_int4_group_is_priced_at_the_metadata_its_loader_keeps(branch, comput
     assert priced == N * K // 2 + N * (K // q.group_size) * group_bytes
 
 
+UNREAD = 2 * MB      # a block weight the shards hold and the graph never reads (the loaders skip it)
+
+
 def _blocks():
-    """`parse_blocks`' answer for `_component`: proj is block 0, the embedding and odd are non-block (MB on disk)."""
-    return {"blocks": {0: ["proj.weight"]}, "block_sizes": {0: STORED["proj.weight"] / MB},
+    """`parse_blocks`' answer for `_component`: proj and an unread weight are block 0, the embedding and odd are
+    non-block (MB on disk; the parser reads every key of the shards)."""
+    return {"blocks": {0: ["proj.weight", "layers.0.unread.weight"]},
+            "block_sizes": {0: (STORED["proj.weight"] + UNREAD) / MB},
             "non_block_keys": ["embed.weight", "odd.weight"],
             "non_block_mb": (STORED["embed.weight"] + STORED["odd.weight"]) / MB}
 
 
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
 def test_each_card_of_a_block_scatter_holds_its_own_weights_at_their_held_width(branch, monkeypatch):
-    """One ratio over a component that mixes cast and dense weights priced the dense embedding below its width."""
+    """One ratio over a component that mixes cast and dense weights priced the dense embedding below its width; an
+    unread weight left in the parsed blocks diluted every card's share."""
     S, QP = _twin(branch)
     comp = _component()
     q = QP.weight_quant(comp, _asks("int8"), "float16")

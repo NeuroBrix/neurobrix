@@ -14,7 +14,7 @@ from typing import Dict, List, NamedTuple, Optional
 class WeightQuant(NamedTuple):
     """A request's weight cast: its mode, the input columns one int4 scale covers, the weights it may take, the
     compute dtype the loader holds them in before it casts, the bytes an int4 group keeps beside its codes, and the
-    output rows an int4 weight must divide by to stay packed. `held` and `shrink` are what `priced_weight_bytes`
+    output rows an int4 weight must divide by to stay packed. `held` and `loaded` are what `priced_weight_bytes`
     priced, kept for the reads that place the component's weights by block (`blocks_at_held_width`, `held_apart_bytes`)."""
     mode: str
     group_size: int
@@ -23,7 +23,7 @@ class WeightQuant(NamedTuple):
     group_bytes: int
     row_multiple: int
     held: dict
-    shrink: dict
+    loaded: dict
 
 
 def weight_quant(comp, input_config, compute_dtype: str) -> Optional[WeightQuant]:
@@ -82,7 +82,7 @@ def priced_weight_bytes(entries, dtype_mult: float, quant: Optional[WeightQuant]
     held = quantized_held_bytes(entries, quant)
     if quant is not None:
         quant.held.update(held)
-        quant.shrink.update({e[0]: e[1] - held[e[0]] / dtype_mult for e in entries if e[0] in held and dtype_mult})
+        quant.loaded.update({e[0]: (held[e[0]] / dtype_mult if e[0] in held else e[1]) for e in entries if dtype_mult})
     return int(sum(e[1] for e in entries if e[0] not in held) * dtype_mult) + sum(held.values())
 
 
@@ -93,19 +93,19 @@ def unquantized(entries, quant: Optional[WeightQuant]) -> List[tuple]:
 
 
 def blocks_at_held_width(blocks: dict, quant: Optional[WeightQuant]) -> dict:
-    """`blocks` (`block_parser.parse_blocks`: on-disk MB a block and its non-block weights) with each weight `quant`
-    cast counted at the stored bytes its held width stands for, so the one ratio a block placement scales them by
-    (the component's priced bytes over these) prices every block at what it holds: a quantized block at its cast
-    width and a dense weight (an embedding table) at its own, never one average over both. `blocks` itself is never
-    changed; unchanged where the request casts nothing."""
-    if quant is None or not quant.shrink:
+    """`blocks` (`block_parser.parse_blocks`: on-disk MB a block and its non-block weights, every key of the shards)
+    rebuilt from the weights the run loads (`quant.loaded`, the set `priced_weight_bytes` priced): a cast weight at
+    the stored bytes its held width stands for, a dense one at its stored bytes, a weight the graph never reads at
+    none. The one ratio a block placement scales them by (the component's priced bytes over these) then prices every
+    block at what it holds: a quantized block at its cast width, a dense weight (an embedding table) at its own, and
+    no unread weight dilutes the rest. `blocks` itself is never changed; unchanged where the request casts nothing."""
+    if quant is None or not quant.loaded:
         return blocks
     mib = 1024 * 1024
     out = dict(blocks)
-    out["block_sizes"] = {b: mb - sum(quant.shrink.get(k, 0.0) for k in blocks["blocks"].get(b, ())) / mib
-                          for b, mb in (blocks.get("block_sizes") or {}).items()}
-    out["non_block_mb"] = (blocks.get("non_block_mb") or 0.0) - sum(
-        quant.shrink.get(k, 0.0) for k in blocks.get("non_block_keys") or ()) / mib
+    out["block_sizes"] = {b: sum(quant.loaded.get(k, 0.0) for k in blocks["blocks"].get(b, ())) / mib
+                          for b in (blocks.get("block_sizes") or {})}
+    out["non_block_mb"] = sum(quant.loaded.get(k, 0.0) for k in blocks.get("non_block_keys") or ()) / mib
     return out
 
 
