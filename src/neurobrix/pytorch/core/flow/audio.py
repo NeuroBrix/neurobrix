@@ -22,7 +22,8 @@ from typing import Any, Dict, List
 from neurobrix.core.flow.base import register_flow
 from neurobrix.pytorch.core.flow.base import TorchComponentFlowHandler   # its components' outputs read as torch tensors
 from neurobrix.pytorch.core.flow.shared_steps import AudioSteps   # the steps both branches share
-from neurobrix.pytorch.core.flow.audio_utils import get_component_input_shape
+from neurobrix.core.module.audio.mel_dsp import resolve_preprocessing
+from neurobrix.pytorch.core.flow.audio_utils import fit_features_to_build, get_component_input_shape
 import logging
 _log = logging.getLogger(__name__)
 
@@ -130,15 +131,7 @@ class AudioEngine(AudioSteps, TorchComponentFlowHandler):
         input_shape = get_component_input_shape(self.ctx, first_comp)
 
         # Auto-correct preprocessing type from graph input shape when topology is wrong
-        # [1, mel_bins, frames] with mel_bins in {40,64,80,128} -> mel_spectrogram
-        # [1, frames, feat_dim] with feat_dim > 80 -> conformer
-        if input_shape and len(input_shape) >= 3:
-            dim1, dim2 = input_shape[1], input_shape[2]
-            if preprocessing == "raw_waveform":
-                if dim1 in (40, 64, 80, 128) and dim2 > dim1:
-                    preprocessing = "mel_spectrogram"
-                elif dim2 in (40, 64, 80, 128, 160, 256) and dim1 > dim2:
-                    preprocessing = "conformer"
+        preprocessing = resolve_preprocessing(preprocessing, input_shape)
 
         _log.debug(f"   [Audio] Loading: {audio_path}")
         if input_shape:
@@ -154,22 +147,8 @@ class AudioEngine(AudioSteps, TorchComponentFlowHandler):
             input_shape=input_shape,
         )
 
-        # Pad/truncate to match build-time dimensions for encoders
-        # with non-symbolic position ops (relative PE, repeat, etc.)
-        if input_shape and len(input_shape) == len(features.shape) and len(input_shape) >= 3:
-            for dim_idx in range(1, len(input_shape)):  # Skip batch dim
-                build_size = input_shape[dim_idx]
-                actual_size = features.shape[dim_idx]
-                if actual_size != build_size:
-                    if actual_size > build_size:
-                        slices = [slice(None)] * len(features.shape)
-                        slices[dim_idx] = slice(None, build_size)
-                        features = features[tuple(slices)]
-                    else:
-                        pad_shape = list(features.shape)
-                        pad_shape[dim_idx] = build_size - actual_size
-                        pad = torch.zeros(pad_shape, device=features.device, dtype=features.dtype)
-                        features = torch.cat([features, pad], dim=dim_idx)
+        # Zero-pad the dims the encoder's graph freezes; a longer input is refused, never cut
+        features = fit_features_to_build(features, input_shape)
 
         _log.debug(f"   [Audio] Features: {features.shape} ({preprocessing})")
 

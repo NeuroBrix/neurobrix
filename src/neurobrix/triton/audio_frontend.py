@@ -17,7 +17,6 @@ core/flow/audio_utils.preprocess_audio_input (torch boundary wrap); the triton
 flows call preprocess_audio_input_np here (numpy → NBXTensor). Both now share the
 same DSP core (mel_dsp.py).
 """
-import json
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple  # noqa: F401
 
@@ -37,6 +36,8 @@ from neurobrix.core.module.audio.mel_dsp import (  # noqa: F401
     _nemo_mel,
     _raw_waveform,
     extract_features_np,
+    frozen_dim_padding,
+    resolve_preprocessing,
 )
 from neurobrix.triton.core.flow.audio_utils import get_component_input_shape, postprocess_text_output as postprocess_text_output_np
 from neurobrix.core.flow.audio_utils import requested_voice, shipped_voices
@@ -186,32 +187,13 @@ def preprocess_phonemizer_input_np(engine, prompt: str, phoneme_vocab: Dict) -> 
     _load_voicepack_np(engine, actual_len)
 
 
-def resolve_preprocessing(preprocessing: str, input_shape) -> str:
-    """The feature extractor the first stage's graph shape asks for (mirror of the torch path):
-    a raw-waveform declaration on a graph that takes [B, mels, frames] is a mel spectrogram, one on
-    [B, frames, feats] a conformer front end."""
-    if input_shape and len(input_shape) >= 3 and preprocessing == "raw_waveform":
-        d1, d2 = input_shape[1], input_shape[2]
-        if d1 in (40, 64, 80, 128) and d2 > d1:
-            return "mel_spectrogram"
-        if d2 in (40, 64, 80, 128, 160, 256) and d1 > d2:
-            return "conformer"
-    return preprocessing
-
-
 def fit_features(feats: np.ndarray, input_shape) -> np.ndarray:
-    """Features padded / truncated to the first stage's build dims (mirror of the torch path) -
-    the extent the encoder then runs at, which the derived census binds from."""
-    if input_shape and len(input_shape) == feats.ndim and feats.ndim >= 3:
-        for d in range(1, len(input_shape)):
-            built, actual = input_shape[d], feats.shape[d]
-            if actual > built:
-                sl = [slice(None)] * feats.ndim
-                sl[d] = slice(None, built)
-                feats = feats[tuple(sl)]
-            elif actual < built:
-                ps = list(feats.shape); ps[d] = built - actual
-                feats = np.concatenate([feats, np.zeros(ps, np.float32)], axis=d)
+    """Features zero-padded on each dim the first stage's graph freezes (mirror of the torch path,
+    `frozen_dim_padding`: a symbolic dim keeps the input's length, a longer input than a frozen dim is
+    refused) - the extent the encoder then runs at, which the derived census binds from."""
+    pads = frozen_dim_padding(feats.shape, input_shape)
+    if pads:
+        feats = np.pad(feats, [(0, p) for p in pads])
     return np.ascontiguousarray(feats.astype(np.float32))
 
 

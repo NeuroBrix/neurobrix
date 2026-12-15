@@ -14,23 +14,17 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from neurobrix.core.flow.base import FlowContext
 from neurobrix.core.flow.audio_utils import log, crop_waveform_to_content_ratio  # this file's pure names: one object, shared state
+from neurobrix.core.module.audio.mel_dsp import frozen_dim_padding, resolve_preprocessing
 
 
-def _fit_features_to_build(feats, input_shape):
-    """Pad or truncate audio features to match build-time graph dimensions."""
+def fit_features_to_build(feats, input_shape):
+    """Audio features zero-padded on each dim the first stage's graph freezes (`mel_dsp.frozen_dim_padding`:
+    a symbolic dim keeps the input's length, a longer input than a frozen dim is refused)."""
     import torch
-    if not (input_shape and len(input_shape) == len(feats.shape) and len(input_shape) >= 3):
-        return feats
-    # Pad/truncate to match build-time dimensions
-    for dim_idx in range(1, len(input_shape)):
-        build_size, actual_size = input_shape[dim_idx], feats.shape[dim_idx]
-        if actual_size > build_size:
-            slices = [slice(None)] * len(feats.shape)
-            slices[dim_idx] = slice(None, build_size)
-            feats = feats[tuple(slices)]
-        elif actual_size < build_size:
+    for dim_idx, pad in enumerate(frozen_dim_padding(tuple(feats.shape), input_shape) or ()):
+        if pad:
             pad_shape = list(feats.shape)
-            pad_shape[dim_idx] = build_size - actual_size
+            pad_shape[dim_idx] = pad
             feats = torch.cat([feats, torch.zeros(pad_shape, device=feats.device, dtype=feats.dtype)], dim=dim_idx)
     return feats
 
@@ -51,7 +45,7 @@ def _extract_audio_features(ctx: FlowContext, audio_path, preprocessing: str, in
         from neurobrix.core.module.audio import mel_dsp as _mel_dsp
         seek = _mel_dsp.whisper_seek_context(str(audio_path), find_model_config_path(ctx), input_shape)
         if seek is not None:
-            seek["build"] = lambda mel_np: _fit_features_to_build(torch.from_numpy(_np_sw.ascontiguousarray(mel_np)).to(device=device, dtype=dtype), input_shape)
+            seek["build"] = lambda mel_np: fit_features_to_build(torch.from_numpy(_np_sw.ascontiguousarray(mel_np)).to(device=device, dtype=dtype), input_shape)
             ctx._stt_seek = seek
             features = torch.from_numpy(_np_sw.ascontiguousarray(_mel_dsp.whisper_window_mel(seek, 0))).to(device=device, dtype=dtype)
     # Audio-LLM long-form (D-AUDIOLLM-LONGFORM): the whisper-class encoder
@@ -64,14 +58,14 @@ def _extract_audio_features(ctx: FlowContext, audio_path, preprocessing: str, in
         from neurobrix.core.module.audio import mel_dsp as _mel_dsp
         wins = _mel_dsp.fixed_window_mels(str(audio_path), find_model_config_path(ctx), input_shape)
         if wins is not None:
-            ctx._audio_windows = [_fit_features_to_build(torch.from_numpy(_np_sw.ascontiguousarray(w[None])).to(device=device, dtype=dtype), input_shape) for w in wins]
+            ctx._audio_windows = [fit_features_to_build(torch.from_numpy(_np_sw.ascontiguousarray(w[None])).to(device=device, dtype=dtype), input_shape) for w in wins]
             features = ctx._audio_windows[0]
     if features is None:
         features = AudioInputProcessor.process(
             preprocessing_type=preprocessing, audio_path=str(audio_path),
             model_path=find_model_config_path(ctx), device=device, dtype=dtype, input_shape=input_shape,
         )
-    return _fit_features_to_build(features, input_shape)
+    return fit_features_to_build(features, input_shape)
 
 
 def preprocess_audio_input(
@@ -103,13 +97,7 @@ def preprocess_audio_input(
     input_shape = get_component_input_shape(ctx, first_comp)
 
     # Auto-correct preprocessing type from graph input shape
-    if input_shape and len(input_shape) >= 3:
-        dim1, dim2 = input_shape[1], input_shape[2]
-        if preprocessing == "raw_waveform":
-            if dim1 in (40, 64, 80, 128) and dim2 > dim1:
-                preprocessing = "mel_spectrogram"
-            elif dim2 in (40, 64, 80, 128, 160, 256) and dim1 > dim2:
-                preprocessing = "conformer"
+    preprocessing = resolve_preprocessing(preprocessing, input_shape)
 
     log.debug(f"   [Audio] Loading: {audio_path}")
     if input_shape:
@@ -313,8 +301,9 @@ def find_model_config_path(ctx: FlowContext) -> Path:
 
 def get_component_input_shape(
     ctx: FlowContext, comp_name: Optional[str],
-) -> Optional[Tuple[int, ...]]:
-    """Read first input tensor shape from component's graph (DATA-DRIVEN)."""
+) -> Optional[Tuple[Optional[int], ...]]:
+    """First input tensor shape of the component's graph (DATA-DRIVEN): an int per dim the graph
+    freezes, None per dim it declares symbolic (a variable extent, whatever its trace value)."""
     if comp_name is None:
         return None
     executor = ctx.executors.get(comp_name)
@@ -330,16 +319,8 @@ def get_component_input_shape(
             or tid.startswith("input::")
         )
         if is_input:
-            shape = spec.get("shape", [])
-            resolved = []
-            for dim in shape:
-                if isinstance(dim, dict):
-                    resolved.append(dim.get("trace_value", dim.get("trace", 0)))
-                elif isinstance(dim, int):
-                    resolved.append(dim)
-                else:
-                    resolved.append(0)
-            return tuple(resolved)
+            dims = (spec.get("symbolic_shape") or {}).get("dims") or spec.get("shape", [])
+            return tuple(dim if isinstance(dim, int) else None for dim in dims)
     return None
 
 
