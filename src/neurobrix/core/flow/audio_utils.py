@@ -184,7 +184,12 @@ def voices_to_choose(cache_path, defaults) -> List[str]:
     `requested_voice` would refuse inside the run, known before it (a served request missing `voice` is a 400)."""
     from neurobrix.core.module.audio.voice_index import index_of
     vdir = Path(cache_path) / "modules" / "voices"
-    if declared_voice(defaults)[0] == "name" or not vdir.is_dir():
+    if declared_voice(defaults)[0] == "name":
+        return []
+    if not vdir.is_dir():
+        d_voices = (defaults or {}).get("voices")
+        if isinstance(d_voices, (list, tuple)) and d_voices:
+            return [str(v) for v in d_voices]
         return []
     index = index_of(cache_path)
     return [] if index is not None and index.default else shipped_voices(cache_path)[1]
@@ -199,6 +204,17 @@ def voice_listing(nbx_path, defaults) -> Optional[Dict[str, Any]]:
     is refused by name: it is never advertised, nor replaced by the index's default."""
     from neurobrix.core.module.audio.voice_index import index_of
     if not (Path(nbx_path) / "modules" / "voices").is_dir():
+        d_voices = (defaults or {}).get("voices")
+        if isinstance(d_voices, (list, tuple)) and d_voices:
+            kind, declared = declared_voice(defaults or {})
+            names = [str(v) for v in d_voices]
+            if kind == "name" and declared not in names:
+                raise RuntimeError(
+                    f"ZERO FALLBACK: runtime/defaults.json declares voice {declared!r} as the default, "
+                    f"and defaults.voices lists no such voice ({', '.join(names)})"
+                )
+            return {"default": declared if kind == "name" else None,
+                    "voices": [{"id": v} for v in names]}
         return None
     kind, declared = declared_voice(defaults or {})
     index = index_of(nbx_path)
