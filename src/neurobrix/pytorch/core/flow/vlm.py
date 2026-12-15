@@ -94,6 +94,46 @@ def _keep_forward_rows(rows, resolved, output, was_whole) -> None:
         rows.keep(output, was_whole)
 
 
+class _ContextEmbedsBuffer:
+    """Pre-allocated `[B, init_len + max_tokens, D]` buffer eliminating O(S^2) cat copies in decode.
+
+    The torch twin of the triton flow's buffer: the context is written once into a buffer sized by the
+    decode bound, each new token embed lands in its slice, and the LM reads a narrow view; the bytes it
+    reads are the bytes a cat of the whole context would have built.
+    """
+
+    def __init__(self, initial: torch.Tensor, max_tokens: int) -> None:
+        if int(max_tokens) < 0:
+            raise ValueError(f"_ContextEmbedsBuffer max_tokens must be non-negative, got {max_tokens}")
+        b, init_len, d = int(initial.shape[0]), int(initial.shape[1]), int(initial.shape[2])
+        self._len = init_len
+        self._cap = init_len + int(max_tokens)
+        self._buf = torch.zeros(
+            (b, self._cap, d), dtype=initial.dtype, device=initial.device
+        )
+        if init_len > 0:
+            self._buf[:, :init_len, :] = initial
+
+    @property
+    def seq_len(self) -> int:
+        return self._len
+
+    def view(self) -> torch.Tensor:
+        return self._buf.narrow(1, 0, self._len)
+
+    def last(self) -> torch.Tensor:
+        return self._buf.narrow(1, self._len - 1, 1)
+
+    def append(self, token_embed: torch.Tensor) -> None:
+        step = int(token_embed.shape[1])
+        if self._len + step > self._cap:
+            raise ValueError(
+                f"_ContextEmbedsBuffer capacity {self._cap} exceeded by append of {step} at len {self._len}"
+            )
+        self._buf[:, self._len:self._len + step, :] = token_embed
+        self._len += step
+
+
 @register_flow("vlm")
 class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
     """Vision-conditioned LLM: encode image → merge embeds → decode text.
@@ -516,6 +556,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # the whole context, and a cached step covers one position): the prefill's rows, then one row per
         # cached step, in position order.
         _tap_rows = KeptRows()
+        _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
         for step in range(max_tokens):
             n_gen = len(generated_ids)
             if n_gen:
@@ -528,7 +569,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
             # A cached step hands the LM the one new token at its absolute position; the prefill
             # (and the recompute oracle) the whole context - core/flow/decoder_cache.DecodeSteps.
-            feed_embeds = _steps.feed(context_embeds, context_embeds[:, -1:])
+            feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
             feed_positions = _steps.feed(position_ids, position_ids[..., -1:])
             if _os_vlm.environ.get("NBX_DEBUG") == "1":
                 _log.debug(f"[vlm] handing the LM inputs_embeds {tuple(feed_embeds.shape)} "
@@ -600,11 +641,11 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                                  int(next_token), next_token in eos_ids or _stop)
             if next_token in eos_ids or _stop:
                 break
-            context_embeds = torch.cat(
-                [context_embeds, _embed([next_token]).to(device=device)], dim=1)
+            _ctx_buf.append(_embed([next_token]).to(device=device))
 
         elapsed = (time.perf_counter() - start) * 1000
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in {elapsed:.0f}ms")
+        context_embeds = _ctx_buf.view()
         resolved["global.generated_token_ids"] = generated_ids
 
         # ── Generative-speech leg (P-OMNI-GEN §1) ──
@@ -984,11 +1025,12 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # reads the whole tts span, and a cached step covers one position): the prefill's rows, then one
         # row per cached step, in position order.
         _kept_rows = KeptRows()
+        _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
         for step in range(max_tokens):
-            S = context_embeds.shape[1]
+            S = _ctx_buf.seq_len
             # A cached step hands the LM the one new token at its absolute position S - 1, no
             # modal span in it; the prefill (and the recompute oracle) the whole context.
-            feed_embeds = _steps.feed(context_embeds, context_embeds[:, -1:])
+            feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
             _s = feed_embeds.shape[1]
             vis_mask = torch.zeros(1, _s, hidden_size, dtype=torch.bool,
                                    device=device)
@@ -1033,8 +1075,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                                  int(next_token), next_token in eos_ids or _stop)
             if next_token in eos_ids or _stop:
                 break
-            context_embeds = torch.cat(
-                [context_embeds, _embed([next_token])], dim=1)
+            _ctx_buf.append(_embed([next_token]))
 
         elapsed = (time.perf_counter() - start) * 1000
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens "
@@ -1545,6 +1586,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         generated_ids: List[int] = []
         from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
+        _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
         for _step in range(max_tokens):
             n_gen = len(generated_ids)
             if n_gen:
@@ -1556,7 +1598,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 position_ids = base_positions
             # A cached step hands the LM the one new token at its absolute position, no modal span
             # in it; the prefill (and the recompute oracle) the whole context.
-            feed_embeds = _steps.feed(context_embeds, context_embeds[:, -1:])
+            feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
             feed_positions = _steps.feed(position_ids, position_ids[..., -1:])
             _s = feed_embeds.shape[1]
             img_mask = torch.zeros(1, _s, hidden_size, dtype=torch.bool,
@@ -1598,8 +1640,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                                  int(next_token), next_token in eos_ids or _stop)
             if next_token in eos_ids or _stop:
                 break
-            context_embeds = torch.cat(
-                [context_embeds, _embed([next_token])], dim=1)
+            _ctx_buf.append(_embed([next_token]))
 
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in "
                    f"{(time.perf_counter() - start) * 1000:.0f}ms")
