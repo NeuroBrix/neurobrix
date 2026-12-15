@@ -5,7 +5,8 @@ A graph that spells RoPE out (per side: slice, slice, neg, cat, mul, mul, add) r
 applies): each Q/K pair reading one (cos, sin) pair becomes one `custom::rope_fused` op, which the PyTorch branch
 computes as the chain computes it, each product and sum rounded once in the chain's dtype. The plan-time normalizer
 applies the same pass for `compiled`, none for `sequential` (the op-by-op oracle), and NBX_DISABLE_ROPE_FUSION=1
-keeps the chain on every side.
+keeps the chain on every side. Plan and sequence ask one rule (`apply_sequence_rope_fusion`): an fp32 pin keeps its
+pair's chain on both sides, and a range census (active, or one the run will enroll) keeps every chain on both.
 
 The graphs and tensors are invented (random q / k / cos / sin), never a vendor's output.
 
@@ -22,7 +23,9 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
+from neurobrix.core.dtype import calibration as _cal  # noqa: E402
 from neurobrix.core.optim.passes.rope_fusion import FUSED_OP, fuse_rope_ops  # noqa: E402
+from neurobrix.core.runtime.precision_contract import FLAG_ENV, measured_by_this_run  # noqa: E402
 from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_branch  # noqa: E402
 from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence  # noqa: E402
 from neurobrix.pytorch.kernels.ops.fusion_store_torch import fused_rope  # noqa: E402
@@ -274,3 +277,58 @@ def test_the_fusion_runs_once():
     again = copy.deepcopy(planned)
     assert fuse_rope_ops(again["tensors"], again["ops"], again["execution_order"]) == 0
     assert again == planned
+
+
+# -- (5) the plan and the sequence ask one rule: same pins, same census, same op ids ------------------------------------
+
+def _sequence_order(dag, pins=frozenset()):
+    seq = CompiledSequence(dag, torch.device("cpu"), torch.float32)
+    seq.op_resolver.dtype_engine.fp32_op_uids = frozenset(pins)
+    seq.compile()
+    return dag["execution_order"]
+
+
+def test_an_fp32_pin_on_a_rope_mul_keeps_the_same_chain_in_the_plan_and_the_sequence():
+    pins = frozenset({"aten.mul::k1s"})
+    planned = normalize_for_branch(_dag(layers=2), "compiled", component_name="toy", fp32_op_uids=pins)
+    ran = _sequence_order(_dag(layers=2), pins)
+    assert planned["execution_order"] == ran
+    assert set(_chain_uids(1)) <= set(ran)                 # the pinned pair keeps its chain
+    assert not set(_chain_uids(0)) & set(ran)              # the other pair is fused on both sides
+
+
+@pytest.fixture
+def census():
+    """A range census measures the component 'toy' (a run that enrolled it)."""
+    assert _cal.enroll(None, "toy", _dag(layers=2))
+    yield
+    _cal.take_enrolled(None)
+
+
+def test_an_active_census_keeps_every_chain_in_the_plan_and_the_sequence(census):
+    planned = normalize_for_branch(_dag(layers=2), "compiled", component_name="toy")
+    ran = _sequence_order(_dag(layers=2))
+    assert planned["execution_order"] == ran == _dag(layers=2)["execution_order"]
+
+
+def test_a_census_the_run_will_enroll_keeps_the_chains_in_the_plan():
+    """The plan runs before the run enrolls its census (`measured_by_this_run`): its graph is the one the measured
+    sequence compiles."""
+    assert _cal.active_census("toy") is None
+    planned = normalize_for_branch(_dag(layers=2), "compiled", component_name="toy", measured=True)
+    assert _cal.enroll(None, "toy", _dag(layers=2))
+    try:
+        ran = _sequence_order(_dag(layers=2))
+    finally:
+        _cal.take_enrolled(None)
+    assert planned["execution_order"] == ran == _dag(layers=2)["execution_order"]
+
+
+def test_a_float16_component_with_no_record_is_measured_by_its_run(tmp_path, monkeypatch):
+    monkeypatch.delenv(FLAG_ENV, raising=False)
+    dag = _dag()
+    assert measured_by_this_run(str(tmp_path), "toy", dag, "float16")
+    assert not measured_by_this_run(str(tmp_path), "toy", dag, "bfloat16")    # the contract exists for float16 only
+    assert not measured_by_this_run(None, "toy", dag, "float16")              # no container: nothing to record
+    monkeypatch.setenv(FLAG_ENV, "0")
+    assert not measured_by_this_run(str(tmp_path), "toy", dag, "float16")     # the contract forced off

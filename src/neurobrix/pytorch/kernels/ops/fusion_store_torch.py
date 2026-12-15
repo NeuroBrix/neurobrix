@@ -4,7 +4,7 @@ from __future__ import annotations
 import functools
 import logging
 import os
-from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 import torch
 import torch.nn.functional as F
@@ -546,21 +546,26 @@ def apply_sequence_fusion_store(
 
 
 def apply_sequence_rope_fusion(
-    dag: Dict[str, Any],
+    component_name: Optional[str],
     tensors: Dict[str, Any],
     ops_metadata: Dict[str, Any],
     execution_order: List[str],
     fp32_op_uids: FrozenSet[str],
-    op_uid_interceptors: Dict[str, Any],
-    op_interceptors: Dict[str, Any],
+    op_uid_interceptors: Iterable[str],
+    op_interceptors: Iterable[str],
+    measured: bool = False,
 ) -> int:
-    """Fuse a ``CompiledSequence``'s Q/K rotate_half pairs into ``custom::rope_fused`` during ``compile()``
-    (core/optim/passes/rope_fusion.py), as the fusion store fuses: not under NBX_DISABLE_ROPE_FUSION=1, not while a
-    range census measures the component's ops, and never over an op this engine runs otherwise than the chain (a
-    vendor fp32 pin, or an interceptor bound by op uid or by op type). Returns the number of pairs fused."""
+    """THE RoPE fusion rule of the PyTorch branch: fuse the Q/K rotate_half pairs into ``custom::rope_fused``
+    (core/optim/passes/rope_fusion.py) unless NBX_DISABLE_ROPE_FUSION=1 or a range census measures the component's
+    ops (one active now, or `measured`: one the run will enroll), and never over an op this engine runs otherwise than
+    the chain (a vendor fp32 pin, an op intercepted by uid, an op of a type intercepted by type). The compiled
+    sequence calls it at compile with what it holds; the plan-time normalizer calls it with what a plan can know
+    (`normalize_for_branch`), so the graph Prism cuts and the graph the sequence runs carry the same op ids.
+    Returns the number of pairs fused."""
     from neurobrix.core.dtype import calibration as _cal
     from neurobrix.core.optim.passes.rope_fusion import fuse_rope_ops
-    if os.environ.get("NBX_DISABLE_ROPE_FUSION") == "1" or _cal.active_census(dag.get("component_name")) is not None:
+    if (os.environ.get("NBX_DISABLE_ROPE_FUSION") == "1" or measured
+            or _cal.active_census(component_name) is not None):
         return 0
     typed = frozenset(op_interceptors)
     blocked = (frozenset(fp32_op_uids) | frozenset(op_uid_interceptors)

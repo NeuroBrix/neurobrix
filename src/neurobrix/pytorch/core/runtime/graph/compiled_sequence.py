@@ -676,8 +676,9 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         # Phase -0.2: the rotate_half RoPE chains on Q+K become one
         # custom::rope_fused op per layer (core/optim/passes/rope_fusion.py, the
         # pass TritonSequence applies after its fusion store), 14 ops fewer per
-        # layer. NBX_DISABLE_ROPE_FUSION=1 keeps the chains.
-        apply_sequence_rope_fusion(self.dag, tensors, ops_metadata, execution_order, self.op_resolver.dtype_engine.fp32_op_uids, self._op_uid_interceptors, self._op_interceptors)
+        # layer, under the one rule the plan-time normalizer asks too (gate,
+        # census, fp32 pins, interceptors: `apply_sequence_rope_fusion`).
+        apply_sequence_rope_fusion(self.dag.get("component_name"), tensors, ops_metadata, execution_order, self.op_resolver.dtype_engine.fp32_op_uids, self._op_uid_interceptors, self._op_interceptors)
 
         # Phase -0.25: (retired) Windowing symbolization - pad→view num_blocks
         # = ceil(seq/W) - is now emitted at build time, so the graph

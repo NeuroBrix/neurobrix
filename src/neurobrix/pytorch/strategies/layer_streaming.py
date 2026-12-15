@@ -312,9 +312,12 @@ class LayerStreamingStrategy(ExecutionStrategy):
         its boundary ids - a fusion made on one side only can leave every boundary of a
         few-piece plan on an untouched op (register 106). Checked when the pieces are built AND
         again before the component first runs, after its flow has declared what it declares: a
-        flow that fuses what the plan did not is refused rather than run on unfused pieces.
+        flow that fuses what the plan did not is refused rather than run on unfused pieces. The RoPE fusion is asked
+        with the run's own fp32 pins and census (`normalize_for_branch`), the terms the plan asked from the container:
+        a pin or a measurement the plan did not foresee is refused here, never run over a fused chain.
         """
         from neurobrix.core.optim.passes.normalize import graph_fingerprint
+        from neurobrix.core.runtime.precision_contract import measured_by_this_run
         from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_branch
         dag = getattr(base, "_dag", None)
         if not isinstance(dag, dict):
@@ -322,7 +325,11 @@ class LayerStreamingStrategy(ExecutionStrategy):
                 f"layer_streaming: '{component_name}' has no graph to cut")
         dag = normalize_for_branch(dag, base.mode, base.family,
                                    declared_moe=(getattr(self.context, "layer_moe", None) or {})
-                                   .get(component_name))
+                                   .get(component_name),
+                                   component_name=component_name,
+                                   fp32_op_uids=getattr(getattr(base, "_dtype_engine", None), "fp32_op_uids", frozenset()),
+                                   measured=measured_by_this_run(getattr(base, "_cache_path", None), component_name,
+                                                                 dag, getattr(base, "dtype", "float32")))
         planned = (getattr(self.context, "layer_graphs", None) or {}).get(component_name)
         here = graph_fingerprint(dag)
         if planned is None:

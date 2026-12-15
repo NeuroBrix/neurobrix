@@ -26,16 +26,15 @@ would still go absent. The gate asserts the INVARIANT - every boundary present i
 will run - so if one of them ever takes a boundary, the gate says so instead of passing.
 """
 from __future__ import annotations
-import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, FrozenSet, Optional
 from neurobrix import branch_door as _branch_door
 from neurobrix.core.optim.passes.normalize import graph_copy  # this file's pure names: one object, shared state
 from neurobrix.core.optim.passes.dead_causal_mask import eliminate_dead_causal_mask_ops
-from neurobrix.core.optim.passes.rope_fusion import fuse_rope_ops
 
 
 def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
-                         declared_moe: Optional[bool] = None) -> Dict[str, Any]:
+                         declared_moe: Optional[bool] = None, component_name: str = "",
+                         fp32_op_uids: FrozenSet[str] = frozenset(), measured: bool = False) -> Dict[str, Any]:
     """A COPY of `graph` rewritten the way `mode`'s sequence will rewrite it.
 
     Never mutates the caller's graph: the container's graph is read by other components and
@@ -52,6 +51,13 @@ def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
     The PyTorch modes (compiled, sequential) get a copy with the MoE and Gated Delta Rule fusions applied; `compiled`
     also gets the dead causal-mask pass and the RoPE fusion its sequence applies, `sequential` nothing more. A Triton
     mode is refused by name: its plan is normalized by the Triton branch's own normalizer.
+
+    The RoPE fusion is the sequence's own rule (`apply_sequence_rope_fusion`), asked with what a plan knows of the
+    component: `component_name` (an active range census), `fp32_op_uids` (the plan-time precision contract's fp32
+    islands, `plan_time_contract`), `measured` (the run will enroll a census, `measured_by_this_run`), and the op types
+    the engine intercepts by type (the KV cache's, `INTERCEPTED_OPS`). Which op an interceptor takes by uid is not
+    known to a plan: none is passed, on the plan's side and on the streamed run's (`layer_streaming`), so both cut one
+    graph; a streamed piece compiles that graph, so a uid interceptor never splits a chain the plan fused.
     """
     if _branch_door.side_of(mode) != "pytorch":
         raise RuntimeError(f"ZERO FALLBACK: the PyTorch branch normalizes a graph for --compiled and --sequential; mode "
@@ -86,7 +92,23 @@ def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
     from neurobrix.core.runtime.graph.gated_delta_rule_fusion import detect_and_fuse_gated_delta_rule
     detect_and_fuse_gated_delta_rule(out)
     if mode == "compiled" and isinstance(out.get("ops"), dict) and isinstance(out.get("execution_order"), list):
+        from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import INTERCEPTED_OPS
+        from neurobrix.pytorch.kernels.ops.fusion_store_torch import apply_sequence_rope_fusion
         eliminate_dead_causal_mask_ops(out["ops"], out["execution_order"])
-        if os.environ.get("NBX_DISABLE_ROPE_FUSION") != "1":
-            fuse_rope_ops(out.get("tensors") or {}, out["ops"], out["execution_order"])
+        apply_sequence_rope_fusion(component_name or out.get("component_name"), out.get("tensors") or {}, out["ops"],
+                                   out["execution_order"], fp32_op_uids, (), INTERCEPTED_OPS, measured=measured)
     return out
+
+
+def normalize_for_container(graph: Dict[str, Any], mode: str, family: str, container: Any, component_name: str,
+                            compute_dtype: str, declared_moe: Optional[bool] = None) -> Dict[str, Any]:
+    """`normalize_for_branch` with what a plan knows of `component_name` from its container: the plan-time precision
+    contract's fp32 islands (`plan_time_contract`) and whether the run measures it (`measured_by_this_run`)."""
+    from neurobrix.core.runtime.precision_contract import measured_by_this_run
+    cache_path = getattr(container, "cache_path", None)
+    fp32: FrozenSet[str] = frozenset()
+    if cache_path:
+        from neurobrix.pytorch.prism.runtime_widths import plan_time_contract
+        fp32 = plan_time_contract(cache_path, component_name, graph, compute_dtype).fp32_op_uids
+    return normalize_for_branch(graph, mode, family, declared_moe, component_name=component_name, fp32_op_uids=fp32,
+                                measured=measured_by_this_run(cache_path, component_name, graph, compute_dtype))

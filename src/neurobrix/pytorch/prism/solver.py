@@ -8356,7 +8356,7 @@ class PrismSolver:
                 # design-rejected (the Plan dataclass), so the graph is normalized HERE instead
                 # and both sides then speak about the same ops.
                 from neurobrix.core.optim.passes.normalize import graph_fingerprint
-                from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_branch
+                from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_container
                 # The family lives in the MANIFEST, not the topology - checked, because reading
                 # the wrong file returned "" and silently skipped the MoE fusion, which is the
                 # single largest rewrite (11 722 ops -> 2 678 on DeepSeek) and therefore the one
@@ -8384,10 +8384,11 @@ class PrismSolver:
                     moe_declared[comp_name] = _moe
                 if comp_name not in _normalized:
                     # a declared MoE is cut from the graph the weight sizing fused (`_fused_as_declared`, the same
-                    # declared fusion normalize_for_branch would apply): only the branch's rewrites are left
-                    _normalized[comp_name] = (
-                        normalize_for_branch(graph, getattr(self, "_mode", "compiled"), _family) if _moe is None
-                        else normalize_for_branch(self._fused_as_declared(graph, _moe), getattr(self, "_mode", "compiled")))
+                    # declared fusion normalize_for_branch would apply): only the branch's rewrites are left, the RoPE fusion
+                    # asked with what the plan knows of the component (`normalize_for_container`)
+                    _normalized[comp_name] = normalize_for_container(
+                        graph if _moe is None else self._fused_as_declared(graph, _moe), getattr(self, "_mode", "compiled"), _family if _moe is None else "",
+                        container, comp_name, (getattr(self, "_component_dtypes", None) or {}).get(comp_name) or getattr(self, "_target_dtype_str", "float32"))
                 graph = _normalized[comp_name]
                 # A piece borrows the non-block weights the base holds (reserved above), so it is
                 # sized over its block weights: a non-block weight counts 0 here, not its bytes a
