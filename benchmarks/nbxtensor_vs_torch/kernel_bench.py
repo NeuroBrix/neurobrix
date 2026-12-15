@@ -63,12 +63,14 @@ TILE = 1 << 22
 
 
 class _ArgResolver:
-    """The engine's own argument resolution (`GraphExecutor._resolve_sequential_arg`), bound to a store of the
-    contender's tensors - one resolver, both engines."""
+    """The engine's own argument resolution (the Triton branch's `resolve_sequential_arg`, which
+    `GraphExecutor._resolve_sequential_arg` hands to through the branch door), bound to a store of the contender's
+    tensors - one resolver, both engines. It is read from the branch module itself: the executor's method reaches it
+    through `self._triton_side()`, which this resolver, not an executor, does not have."""
 
     def __init__(self):
-        from neurobrix.core.runtime.graph_executor import GraphExecutor
-        self._fn = GraphExecutor._resolve_sequential_arg
+        from neurobrix import branch_door
+        self._fn = branch_door.module("core", "runtime.graph_executor_triton", mode="triton").resolve_sequential_arg
 
     def _resolve_sequential_arg(self, *a, **k):
         return self._fn(self, *a, **k)
