@@ -342,10 +342,11 @@ def requested_weight_quant(mode: Optional[str]) -> Optional[str]:
 QUANT_SCALE_BYTES = 4
 
 
-def quantized_weight_bytes(shape, mode: str, group_size: int) -> Optional[int]:
+def quantized_weight_bytes(shape, mode: str, group_size: int, group_bytes: int = QUANT_SCALE_BYTES) -> Optional[int]:
     """The bytes a 2D weight `[N, K]` is held in once `--quantize-weights` casts it: `int8` one byte per element and one
-    scale per row; `int4` / `int4_hadamard` half a byte per element and one scale per row and group of `group_size`
-    input columns. None where the cast does not take the weight (not 2D, a symbolic dimension, or an int4 mode whose
+    scale per row; `int4` / `int4_hadamard` half a byte per element and `group_bytes` per row and group of `group_size`
+    input columns (one float32 scale on the Triton side; the PyTorch kernels bind a scale and a zero in the compute
+    dtype). None where the cast does not take the weight (not 2D, a symbolic dimension, or an int4 mode whose
     input columns do not divide by the group): it is then held at its own width. The one arithmetic both branches'
     planners price a quantized request by, so the plan sizes what the run holds (a 7B int8 priced at its fp16 bytes
     was planned zero3 on a 16 GB card it fits whole)."""
@@ -360,4 +361,4 @@ def quantized_weight_bytes(shape, mode: str, group_size: int) -> Optional[int]:
     g = int(group_size)
     if g <= 0 or k % g or k % 2:
         return None
-    return n * k // 2 + n * (k // g) * QUANT_SCALE_BYTES
+    return n * k // 2 + n * (k // g) * int(group_bytes)

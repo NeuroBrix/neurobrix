@@ -345,6 +345,9 @@ class ComponentMemory:
     # Set where `activation_bytes` was raised to a demand observed at a device out-of-memory (`observed_demand`): the
     # estimate it replaced. The observed figure is already in the allocator's units; the arena factor applies to this.
     activation_estimate_bytes: Optional[int] = None
+    # The request's weight cast (`quant_price.weight_quant`) and what it priced: a block placement reads each cast
+    # weight at its held width through it (`quant_price.blocks_at_held_width`). None where the request casts nothing.
+    weight_quant: Optional[Any] = None
 
     @property
     def total_bytes(self) -> int:
@@ -1240,7 +1243,7 @@ class PrismSolver:
 
     def _fgp_per_card_weights_bytes(self, container, comp_name: str, mem, shard_map: Dict[str, str]) -> Tuple[Dict[str, int], Dict[str, int]]:
         """Per-card compute-dtype weight bytes and block counts for a block-sharded (`fgp:`) component."""
-        return fgp_per_card_weights_bytes(self._parse_blocks, container, comp_name, mem, shard_map)
+        return fgp_per_card_weights_bytes(lambda c, n: QP.blocks_at_held_width(self._parse_blocks(c, n), getattr(mem, "weight_quant", None)), container, comp_name, mem, shard_map)
 
     def _per_card_kv_accounting(self, strat_name: str, strat_allocs: Dict, component_memory: Dict, cards, profile, kv_already_counted: int = 0, container=None) -> Optional[Tuple[Dict[str, int], Dict[str, float]]]:
         """Per-card (held_bytes, kv_layer_share) when a decoder's blocks are spread over several cards (`fgp:`)."""
@@ -4628,10 +4631,11 @@ class PrismSolver:
 
             overhead_bytes = self._overhead_bytes(weight_bytes, activation_bytes, activation_profiled)
             # What the Triton allocator holds at its peak, the walk replayed through its pool and its deferred queue
-            # (`ActivationProfile.held_peak_bytes`), beside the component's arena: stated, read by no decision yet.
+            # (`ActivationProfile.held_peak_bytes`), beside the component's arena and the cast weights held apart from it:
+            # stated, read by no decision yet.
             held_peak_bytes = None
             if _kept is not None and _kept.held_peak_bytes is not None:
-                held_peak_bytes = int(_kept.held_peak_bytes) + int(arena_bytes or 0)
+                held_peak_bytes = int(_kept.held_peak_bytes) + int(arena_bytes or 0) + QP.held_apart_bytes(_quant)
             # what the pool alone holds over the walked live set (every dead tensor freed at once): stated beside the
             # device's measured arena factor it is to replace once a measured cell of each kind agrees with it (M3)
             pool_ratio = None
@@ -4652,7 +4656,7 @@ class PrismSolver:
                 dense_arena_bytes=dense_arena_bytes,
                 held_peak_bytes=held_peak_bytes,
                 pool_ratio=pool_ratio,
-                kv_bytes=int(kv_estimate),
+                kv_bytes=int(kv_estimate), weight_quant=_quant,
             )
 
         store_memory_cache(self, _mem_key, result)
@@ -4903,8 +4907,6 @@ class PrismSolver:
         return activation_bytes` stood here, which would have turned any bug in
         this method back into the build-sized estimate that caused the problem.
         """
-        from neurobrix.core.runtime_values import MissingRuntimeValue
-
         graph = getattr(comp, "graph", None) or {}
         syms = ((graph.get("symbolic_context") or {}).get("symbols") or {})
         if not isinstance(syms, dict) or not syms:
@@ -6095,7 +6097,7 @@ class PrismSolver:
         current_dev_idx = 0
 
         for comp_name, mem in needs_split:
-            blocks = self._parse_blocks(container, comp_name)
+            blocks = QP.blocks_at_held_width(self._parse_blocks(container, comp_name), getattr(mem, "weight_quant", None))
             if not blocks['blocks']:
                 return self._decline("pipeline_parallel", f"{comp_name}: no repeating block structure found in its weights (nothing to scatter block by block)")
 
@@ -6104,6 +6106,8 @@ class PrismSolver:
             n_blocks = len(blocks['blocks'])
             act_per_block = mem.activation_mb / n_blocks
 
+            # A request that casts its weights: each cast weight counts at its held width (`quant_price.blocks_at_held_width`),
+            # so the one scale below prices a dense weight at its own width and a cast one at its cast width.
             # _parse_blocks reports ON-DISK sizes (safetensors header dtype, e.g.
             # F32 for Wan = 65.6GB), but the runtime loads each weight at the
             # COMPUTE dtype (fp16 on V100 = 32.8GB). Scale the block/non-block

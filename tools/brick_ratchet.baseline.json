@@ -547,7 +547,7 @@
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._scale_activations_to_request": [
-    97,
+    96,
     3
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._score_strategy": [
@@ -935,7 +935,7 @@
     2
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._scale_activations_to_request": [
-    97,
+    96,
     3
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._score_strategy": [
@@ -1218,6 +1218,7 @@
    "src/neurobrix/triton/prism/plan_advice.py": "src/neurobrix/pytorch/prism/plan_advice.py",
    "src/neurobrix/triton/prism/prefill_chunk.py": "src/neurobrix/pytorch/prism/prefill_chunk.py",
    "src/neurobrix/triton/prism/profiler.py": "src/neurobrix/pytorch/prism/profiler.py",
+   "src/neurobrix/triton/prism/quant_price.py": "src/neurobrix/pytorch/prism/quant_price.py",
    "src/neurobrix/triton/prism/request_config.py": "src/neurobrix/pytorch/prism/request_config.py",
    "src/neurobrix/triton/prism/runtime_widths.py": "src/neurobrix/pytorch/prism/runtime_widths.py",
    "src/neurobrix/triton/prism/served_prefill.py": "src/neurobrix/pytorch/prism/served_prefill.py",
