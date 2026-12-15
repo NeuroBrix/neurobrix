@@ -45,7 +45,7 @@ def census(tmp_path, monkeypatch):
     C_log = __import__("logging").getLogger("t")
     monkeypatch.setattr("neurobrix.cli.commands.run.cmd_run", run)
     one = SimpleNamespace(dag={}, passes=1, signature="s", finalize=lambda: {}, non_finite_ops=lambda: [])
-    monkeypatch.setattr(cal, "begin_calibration", lambda: {"lm": one})
+    monkeypatch.setattr(cal, "begin_calibration", lambda: {(None, "lm"): one})
     monkeypatch.setattr(cal, "end_calibration", lambda: None)
 
     def build(*a, **k):

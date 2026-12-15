@@ -109,16 +109,17 @@ class Run:
     keys: List[str] = field(default_factory=list)
 
 
-def coalesce(layout: ShardLayout, keys: Iterable[str], max_run: int, gap: int = _MERGE_GAP) -> List[Run]:
+def coalesce(layout: ShardLayout, keys: Iterable[str], max_run: int) -> List[Run]:
     """The runs that read the non-empty tensors `keys` of `layout`: in file order, a tensor joins the run before it
-    when it starts at most `gap` bytes after that run's end and the run stays within `max_run` bytes (a tensor larger
-    than `max_run` is a run of its own). Each run starts at its first tensor (`ShardLayout` refused overlaps)."""
+    when it starts at most `_MERGE_GAP` bytes after that run's end and the run stays within `max_run` bytes (a
+    tensor larger than `max_run` is a run of its own). Each run starts at its first tensor (`ShardLayout` refused
+    overlaps)."""
     runs: List[Run] = []
     for k in sorted(keys, key=lambda k: layout.entries[k].begin):
         e = layout.entries[k]
         if e.nbytes == 0:
             continue
-        if runs and e.begin - runs[-1].end <= gap and e.end - runs[-1].begin <= max_run:
+        if runs and e.begin - runs[-1].end <= _MERGE_GAP and e.end - runs[-1].begin <= max_run:
             runs[-1].end = e.end
             runs[-1].keys.append(k)
         else:
@@ -270,15 +271,14 @@ def _load_staged(ld: _Load, keys: List[str], slots: int, cuda: bool) -> Dict[str
 def read_safetensors(path, keys: Optional[Iterable[str]] = None, device: str = "cpu", *,
                      hold_as: Optional[Callable[[torch.dtype], torch.dtype]] = None,
                      convert: Optional[Callable[..., torch.Tensor]] = None,
-                     staged: Optional[bool] = None, chunk_bytes: Optional[int] = None,
-                     slots: Optional[int] = None) -> Dict[str, torch.Tensor]:
+                     staged: Optional[bool] = None, slots: Optional[int] = None) -> Dict[str, torch.Tensor]:
     """{key: tensor on `device`} for the tensors of the safetensors file `path` named in `keys` (every tensor when
     None; a key the file lacks is not returned), in sorted key order, read without mapping the file.
 
     `hold_as(stored dtype)` names the dtype a tensor is held in and `convert(tensor, dtype, out=None)` makes it (into
     `out` when given, `tensor` then being the loader's own buffer: `safe_dtype_convert`); `staged` (default: a CUDA /
-    HIP `device`) streams through a ring of `slots` pinned buffers (default `io.pinned_uploads_in_flight`); `chunk_bytes` (default
-    `io.direct_read_chunk_bytes`) caps a run and a ring slot, never above the largest tensor read
+    HIP `device`) streams through a ring of `slots` pinned buffers (default `io.pinned_uploads_in_flight`); the
+    configured read size (`io.direct_read_chunk_bytes`) caps a run and a ring slot, never above the largest tensor read
     (`core.workspace.direct_read_bound`)."""
     path = os.fspath(path)
     layout = ShardLayout(path)
@@ -287,7 +287,7 @@ def read_safetensors(path, keys: Optional[Iterable[str]] = None, device: str = "
     cuda = str(device).split(":", 1)[0] in ("cuda", "hip")
     if hold_as is not None and convert is None:
         raise ValueError("ZERO FALLBACK: read_safetensors was given `hold_as` without the `convert` that makes it")
-    bound = direct_read_bound(max((layout.entries[k].nbytes for k in wanted), default=1), chunk_bytes)
+    bound = direct_read_bound(max((layout.entries[k].nbytes for k in wanted), default=1))
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     try:
         ld = _Load(fd, layout, str(device), hold_as, convert, bound, weight_reader(path))

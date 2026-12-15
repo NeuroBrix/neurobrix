@@ -65,6 +65,25 @@ def _verify_installed(plan: SetupPlan) -> Tuple[bool, str]:
     return (res.returncode == 0, out)
 
 
+def _consented(question: str, not_done: str, args) -> bool:
+    """True when the step may run: `--yes`, or `y` / `yes` typed at `question`. Anything else (no terminal to answer
+    included) is a refusal: said on stderr with what was not done (`not_done`) and the command that does it, and the
+    caller exits non-zero."""
+    if getattr(args, "yes", False):
+        return True
+    try:
+        answer = input(f"{question} [y/N] ").strip().lower()
+    except EOFError:
+        answer = None
+    if answer in ("y", "yes"):
+        return True
+    why = "no terminal to answer" if answer is None else "the answer was not yes"
+    branch = getattr(args, "branch", None)
+    again = "neurobrix setup --yes" + (f" --branch {branch}" if branch else "")
+    print(f"Cancelled ({why}): {not_done}. Run `{again}` to do it.", file=sys.stderr)
+    return False
+
+
 #: the line a caller (NeuroBrix Studio, `nibux engine setup`) reads to take over the engine setup provisioned
 ENGINE_PATH_LINE = "NBX-ENGINE-PATH"
 
@@ -87,14 +106,9 @@ def _provision_python(plan: SetupPlan, args) -> int:
     print(plan.remedy)
     if getattr(args, "plan_only", False):
         return 0
-    if not getattr(args, "yes", False):
-        try:
-            answer = input(f"Provision CPython {target} for the engine? [y/N] ").strip().lower()
-        except EOFError:
-            answer = ""
-        if answer not in ("y", "yes"):
-            print("Cancelled.")
-            return 0
+    if not _consented(f"Provision CPython {target} for the engine?",
+                      f"CPython {target} was not provisioned and the engine was not set up on it", args):
+        return 1
     try:
         done = python_provision.provision(target, branch=plan.target_branch or "auto")
     except python_provision.ProvisionFailed as exc:
@@ -165,14 +179,9 @@ def cmd_setup(args) -> int:
     if getattr(args, "plan_only", False):
         return 0
 
-    if not getattr(args, "yes", False):
-        try:
-            answer = input("Proceed with installation? [y/N] ").strip().lower()
-        except EOFError:
-            answer = ""
-        if answer not in ("y", "yes"):
-            print("Cancelled.")
-            return 0
+    if not _consented("Proceed with installation?",
+                      f"{plan.pip_spec or 'the runtime'} was not installed and nothing was verified", args):
+        return 1
 
     cmd = _build_installer_cmd(plan)
     print(f"Running: {printable(cmd)}")

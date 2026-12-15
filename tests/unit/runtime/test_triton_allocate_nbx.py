@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import types
 
+import nbxtensor
 import numpy as np
 import pytest
 
@@ -27,7 +28,9 @@ def test_triton_allocate_nbx_uniform(monkeypatch):
     assert len(calls) == 1
     shape, dtype, device = calls[0]
     assert shape == [2, 3]
-    assert str(dtype).endswith("float32")
+    # nbxtensor.DType is an IntEnum: from Python 3.11 its str() is the integer ("2"), so the member itself is compared
+    # (the str() reading, written in 061a6790f, held on Python 3.10 only).
+    assert dtype is nbxtensor.DType.float32
     assert device == "cuda:0"
 
 
@@ -52,7 +55,7 @@ def test_triton_allocate_nbx_full_with_fill_value(monkeypatch):
     assert captured["arr"].shape == (2, 2)
     assert captured["arr"].dtype == np.float32
     assert np.allclose(captured["arr"], 3.5)
-    assert str(out.to_dtype).endswith("float32")
+    assert out.to_dtype is nbxtensor.DType.float32   # the member, not its str() (an IntEnum's str() is its integer)
 
 
 def test_triton_allocate_nbx_full_without_fill_value_raises():

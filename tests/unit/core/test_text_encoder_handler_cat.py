@@ -1,4 +1,4 @@
-"""Tests for branch-dispatched tensor concatenation in text_encoder_handler._cat."""
+"""Tests for the branch-dispatched tensor concatenation text_encoder_handler finalizes embeddings with."""
 from __future__ import annotations
 
 import importlib.abc
@@ -6,7 +6,6 @@ import sys
 import types
 
 from neurobrix import branch_door
-from neurobrix.core.components.handlers import text_encoder_handler
 
 
 class _BlockTorchAndPytorchFinder(importlib.abc.MetaPathFinder):
@@ -19,7 +18,8 @@ class _BlockTorchAndPytorchFinder(importlib.abc.MetaPathFinder):
 
 
 def test_cat_on_triton_dispatches_to_nbxtensor_cat_without_torch(monkeypatch) -> None:
-    """_cat on Triton routes to triton.core.components.handlers.text_encoder_handler.cat (nt.cat) without torch."""
+    """The handler's concatenation door on Triton routes to triton.core.components.handlers.text_encoder_handler.cat
+    (nt.cat) without torch."""
     calls = []
 
     class _FakeTensor:
@@ -42,7 +42,7 @@ def test_cat_on_triton_dispatches_to_nbxtensor_cat_without_torch(monkeypatch) ->
     monkeypatch.setattr(sys, "meta_path", [_BlockTorchAndPytorchFinder(), *sys.meta_path])
 
     t0, t1 = _FakeTensor(), _FakeTensor()
-    out = text_encoder_handler._cat([t0, t1], dim=1)
+    out = branch_door.module("core", "components.handlers.text_encoder_handler").cat([t0, t1], dim=1)
 
     assert out == ("catted", 2, 1)
     assert calls == [([t0, t1], 1)]

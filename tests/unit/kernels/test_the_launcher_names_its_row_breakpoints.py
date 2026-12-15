@@ -28,9 +28,13 @@ def test_the_breakpoints_are_the_gemv_bound_every_bucket_step_and_the_units_take
     from nbxtensor import DType
     bps = LK.row_breakpoints(1, 200)
     assert 5 in bps                                                   # M <= 4: the per-row GEMV, no key
+    assert LK.gemv_rows_max() + 1 in bps                              # past the GEMV-rows band: the GEMM
     half, single = DType.float16, DType.float32
-    def klass(m):      # the launcher's own class of a row count: GEMV bound, M bucket, the unit's take-over per representation
-        return (m <= 4, LK.bucket_of("M", m), LK.matrix_unit_takes(half, half, m), LK.matrix_unit_takes(single, half, m))
+    # the launcher's own class of a row count: GEMV bound, the GEMV-rows band (nbxtensor 913e626: a device file states
+    # how far up it goes), M bucket, the unit's take-over per representation
+    def klass(m):
+        return (m <= 4, m <= LK.gemv_rows_max(), LK.bucket_of("M", m), LK.matrix_unit_takes(half, half, m),
+                LK.matrix_unit_takes(single, half, m))
     units = [m for m in range(1, 201) if LK.matrix_unit_takes(half, half, m)]
     if units:                                                         # a profile with a matrix unit: its take-over is a breakpoint
         assert units[0] in bps

@@ -24,18 +24,28 @@ from neurobrix.pytorch.core.module.scheduler.flow.flow_euler import FlowEulerSch
 from neurobrix.pytorch.core.module.text.processor import TextProcessor   # mode "compiled": the PyTorch branch's
 from neurobrix.core.runtime.resolution.input_resolver import InputResolver
 from neurobrix.triton.core.runtime.resolution.list_batched_denoiser import _repeat_timestep as _triton_repeat_timestep
+from neurobrix.triton.core.runtime.resolution.list_batched_denoiser import (  # noqa: E402
+    trim_caption_embedding as _triton_trim_caption_embedding,
+)
 from neurobrix.pytorch.core.runtime.resolution.list_batched_denoiser import (
     _repeat_timestep,
     build_list_batched_passes,
+    trim_caption_embedding as _torch_trim_caption_embedding,
 )
 from neurobrix.core.runtime.resolution.list_batched_denoiser import (
     apply_model_timestep_convention,
     apply_velocity_sign,
     flow_step_convention,
     list_batched_spec,
-    trim_caption_embedding,
     unpack_list_batched_output,
 )
+
+
+def trim_caption_embedding(emb, mask=None):
+    """The trim `extract_caption_embeddings` reaches: the active branch's, through the branch door."""
+    from neurobrix import branch_door
+    return branch_door.module("core", "runtime.resolution.list_batched_denoiser").trim_caption_embedding(
+        emb, mask=mask)
 
 
 def _make_nextdit_dag(slots: int = 2) -> dict:
@@ -246,12 +256,15 @@ def test_apply_timestep_and_velocity_conventions():
 # ---------------------------------------------------------------------------
 
 def test_trim_caption_embedding_torch_and_nbx_match():
+    """Each branch trims with its own twin: the common `trim_caption_embedding` hands the call to the branch the
+    process chose (ee6e6454c), so torch tensors go to the PyTorch twin and library tensors to the Triton twin, each
+    called by its own module here."""
     rng = np.random.default_rng(0)
     arr = rng.standard_normal((1, 12, 16)).astype(np.float32)
     mask_arr = np.array([[1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0]], dtype=np.int64)
 
-    t_out = trim_caption_embedding(torch.from_numpy(arr), torch.from_numpy(mask_arr))
-    n_out = trim_caption_embedding(_FakeTensor(arr), _FakeTensor(mask_arr))
+    t_out = _torch_trim_caption_embedding(torch.from_numpy(arr), torch.from_numpy(mask_arr))
+    n_out = _triton_trim_caption_embedding(_FakeTensor(arr), _FakeTensor(mask_arr))
 
     assert len(t_out) == 1 and len(n_out) == 1
     assert tuple(t_out[0].shape) == (5, 16)

@@ -19,7 +19,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "tools"))
 sys.path.insert(0, str(REPO / "src"))
-from tests.unit.workshop_configuration import the_workshop_configuration  # noqa: E402
+from tests.unit.workshop_configuration import needs_dev_extra, the_workshop_configuration  # noqa: E402
 with the_workshop_configuration():
     import regression_matrix as R  # noqa: E402
 
@@ -44,6 +44,7 @@ def test_the_available_figure_is_the_engine_s(monkeypatch):
 
 
 def test_a_cell_s_resident_tree_counts_its_children():
+    needs_dev_extra("psutil")
     child = subprocess.Popen([sys.executable, "-c",
                               "b = bytearray(200 << 20)\nimport time\ntime.sleep(20)"])
     try:

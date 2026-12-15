@@ -177,25 +177,24 @@ def nbxtensor_requirement():
 def library_commit():
     """The commit the installed nbxtensor was built from, as pip recorded it (`direct_url.json`): the commit of a git
     install, "" for a published wheel (no record: not any commit), None when it cannot say (a local tree)."""
-    import json
-    from importlib.metadata import PackageNotFoundError, distribution
-    try:
-        raw = distribution(LIBRARY).read_text("direct_url.json")
-    except PackageNotFoundError:
+    from neurobrix.core.paths import direct_url
+    record = direct_url(LIBRARY)
+    if record is None:
         return None
-    if not raw:
+    if not record:
         return ""
-    return (json.loads(raw).get("vcs_info") or {}).get("commit_id")
+    return (record.get("vcs_info") or {}).get("commit_id")
 
 
 def _install_kind():
     """How this neurobrix was installed, as far as its metadata and its environment say: (kind, source directory)."""
     from importlib.metadata import PackageNotFoundError, distribution
+    from neurobrix.core.paths import direct_url
     try:
         dist = distribution(ENGINE)
     except PackageNotFoundError:
         return "pip", None
-    direct = json.loads(dist.read_text("direct_url.json") or "{}")
+    direct = direct_url(ENGINE) or {}
     if direct.get("dir_info", {}).get("editable") and str(direct.get("url", "")).startswith("file://"):
         from urllib.parse import unquote, urlparse
         return "editable", unquote(urlparse(direct["url"]).path)

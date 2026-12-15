@@ -22,6 +22,7 @@ from nbxtensor.ops import tiling_sizes as TS
 from neurobrix.pytorch.prism import InputConfig, PrismSolver
 from neurobrix.pytorch.prism.solver import ComponentMemory
 from nbxtensor.ops import launch_keys as LK
+from tests.unit.child_env import child_env
 
 MB = 1024 ** 2
 GiB = 1024 ** 3
@@ -345,6 +346,6 @@ def test_the_sizing_half_imports_no_torch():
     probe = ("import sys; import nbxtensor.ops.tiling_sizes as T; T.conv3d_chunk_bytes(); "
              "print('torch' in sys.modules)")
     out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, timeout=60,
-                         env={"PYTHONPATH": src, "PYTHONNOUSERSITE": "1", "CUDA_VISIBLE_DEVICES": ""})
+                         env=child_env({"PYTHONPATH": src, "PYTHONNOUSERSITE": "1", "CUDA_VISIBLE_DEVICES": ""}))
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip() == "False", out.stdout

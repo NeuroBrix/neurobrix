@@ -12,6 +12,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tests.unit.child_env import child_env
+
 REPO = Path(__file__).resolve().parents[3]
 TOOL = REPO / "tools/census_table.py"
 sys.path.insert(0, str(REPO / "src"))
@@ -35,7 +37,7 @@ def _setup(tmp_path, in_cache=("kept",)):
 
 def _run(*args):
     return subprocess.run([sys.executable, str(TOOL), "retire-absent", *map(str, args)],
-                          capture_output=True, text=True, env={"PYTHONPATH": str(REPO / "src"), "PATH": ""})
+                          capture_output=True, text=True, env=child_env({"PYTHONPATH": str(REPO / "src"), "PATH": ""}))
 
 
 def test_it_retires_the_absent_model_and_records_its_rows_first(workshop_configuration, tmp_path):

@@ -38,12 +38,6 @@ def _out_frames(dag: Dict[str, Any], out_tid: str, axis: int, symbol: str, frame
     return int(_symexpr.evaluate(node, sym, _symexpr.SHAPE))
 
 
-def _torch_side():
-    """The PyTorch branch's allocations (`neurobrix.pytorch.core.module.temporal_stream_runner`): a tensor that is no
-    NBXTensor is a torch tensor, which only the PyTorch branch holds."""
-    return branch_door.module("core", "module.temporal_stream_runner", mode="compiled")
-
-
 def empty_like_shape(ref: Any, shape: List[int]) -> Any:
     mode = "triton" if is_nbx(ref) else "compiled"
     return branch_door.module("core", "module.temporal_stream_runner", mode=mode).empty_like_shape(ref, shape)
@@ -97,7 +91,8 @@ class ParkedTensor:
             self._host = t.to_host(pinned=t.device.kind == "cuda")
             self._device = t.device if t.device.kind != "cpu" else None
         else:
-            self._host = _torch_side().host_copy(t)
+            # a tensor that is no NBXTensor is a torch tensor, which only the PyTorch branch holds
+            self._host = branch_door.module("core", "module.temporal_stream_runner", mode="compiled").host_copy(t)
             self._device = t.device
         self.shape = tuple(t.shape)
         self.dtype = t.dtype

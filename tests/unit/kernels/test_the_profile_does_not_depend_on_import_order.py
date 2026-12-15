@@ -27,6 +27,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.unit.child_env import child_env
+
 SRC = Path(__file__).resolve().parents[3] / "src"
 
 PROBE = r"""
@@ -43,10 +45,10 @@ print("VENDOR", p.get("_vendor", "<none>"))
 
 def _run():
     return subprocess.run([sys.executable, "-c", PROBE], capture_output=True,
-                          text=True, env={"PATH": "/usr/bin:/bin",
+                          text=True, env=child_env({"PATH": "/usr/bin:/bin",
                                           "PYTHONPATH": str(SRC),
                                           "TOOLCHAINS": "Metal",
-                                          "HOME": str(Path.home())}, timeout=300)
+                                          "HOME": str(Path.home())}), timeout=300)
 
 
 def _has_profile():

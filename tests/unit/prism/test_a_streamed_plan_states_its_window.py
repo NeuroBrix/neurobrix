@@ -27,7 +27,7 @@ from tests.unit.workshop_configuration import the_workshop_configuration  # noqa
 
 
 @pytest.mark.usefixtures("branch_side")     # the plan is a Triton one: its vendor file is read on the Triton side
-def test_a_streamed_plan_states_a_window_inside_its_rung():
+def test_a_streamed_plan_states_a_window_inside_its_rung(real_home):    # the installed model, read by the child
     installed_container(MODEL)
     # `v100-16g` is the committed profile of the card the scenario was measured on; the rack's
     # generated `default-ff6008b7` is gitignored, absent from a worktree and from every other

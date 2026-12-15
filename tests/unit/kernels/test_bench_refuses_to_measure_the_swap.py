@@ -39,17 +39,13 @@ def test_the_decision_is_the_live_available_memory(monkeypatch):
     from nbxtensor.backend import launcher as L
     import nbxtensor.backend.host_memory as hm
 
-    # The numbers straddle `available - the bench's own flush buffer`, not
-    # `available` alone: `do_bench` allocates a 256 MiB L2 flush buffer per
-    # call, so the sweep needs the arguments PLUS that, and the door counts it
-    # (launcher.py `_BENCH_FLUSH_BYTES`, added 2026-09-17 after a baddbmm key
-    # carrying 5.92 GB of arguments answered False and the machine died).
-    # This file straddled `available` alone and was left behind by that change,
-    # so it failed on CUDA the first time it ran here: 99 MB of arguments plus
-    # 256 MiB of flush is over a 100 MB line, and the door was right.
-    # The flush is a measured allocation, not a margin to tune, so the test's
-    # own point - the comparison IS the whole decision - is unchanged.
-    flush_mb = L._BENCH_FLUSH_BYTES // 2 ** 20
+    # The numbers straddle `available - the flush the next bench allocates`, not `available` alone: the sweep needs
+    # the arguments PLUS that flush, and the door counts it (added 2026-09-17 after a baddbmm key carrying 5.92 GB of
+    # arguments answered False and the machine died). The flush is the library's public figure
+    # `bench_flush_to_allocate()` (sized from the device file, nothing once the device holds its scratch); it is set
+    # here to a known size so the decision is read card-free and against that figure alone.
+    flush_mb = 256
+    monkeypatch.setattr(L, "bench_flush_to_allocate", lambda: flush_mb * 2 ** 20)
 
     class _M:
         available_mb = 1000
@@ -63,14 +59,9 @@ def test_the_decision_is_the_live_available_memory(monkeypatch):
     swaps, _ = L.bench_would_swap((1000 - flush_mb - 1) * 2 ** 20)
     assert swaps is False, (
         "under the line nothing is gated: the comparison is the whole test, "
-        "and the only thing added to the arguments is the allocation do_bench "
-        "actually makes")
+        "and the only thing added to the arguments is the flush the next bench allocates")
 
-    # The gate counts EXACTLY what do_bench allocates. Read from the source of
-    # both, so a future edit to one and not the other fails here rather than in
-    # a sweep on somebody's machine.
-    # A machine with less available than the flush alone cannot sweep at all,
-    # and must say so with zero arguments.
+    # A machine with less available than the flush alone cannot sweep at all, and must say so with zero arguments.
     class _Tiny(_M):
         available_mb = flush_mb - 1
 
@@ -80,13 +71,11 @@ def test_the_decision_is_the_live_available_memory(monkeypatch):
         "below the flush the sweep allocates, every sweep measures the swap, "
         "arguments or no arguments")
 
-    import inspect
-    bench_src = inspect.getsource(L.do_bench)
-    assert "_BENCH_FLUSH_BYTES // 4" in bench_src, (
-        "do_bench must allocate its flush at _BENCH_FLUSH_BYTES; a literal "
-        "repeated there can drift from the gate that counts it, and then the "
-        "gate is about nothing. Found:\n" +
-        "\n".join(l for l in bench_src.splitlines() if "flush" in l))
+    # Once the device holds its scratch the next bench allocates nothing more, and the door counts the arguments alone.
+    monkeypatch.setattr(L, "bench_flush_to_allocate", lambda: 0)
+    monkeypatch.setattr(hm, "memory_state", lambda: _M())
+    swaps, _ = L.bench_would_swap((1000 - 1) * 2 ** 20)
+    assert swaps is False, "a held scratch is not counted twice"
 
 
 def test_an_unreadable_platform_gates_nothing(monkeypatch):

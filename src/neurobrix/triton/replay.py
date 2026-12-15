@@ -34,6 +34,10 @@ Per-bucket state machine (bucket = shape/symbol/interceptor signature):
   3rd+     REPLAY   - copy new inputs into the frozen input buffers,
                       iterate the action list as direct C calls,
                       restore the recorded arena view.
+  (the 3rd run first VERIFIES: the plan replayed, then the normal path
+  on the same inputs, see maybe_run; the run's steady step median reads
+  the steps past these, core/runtime/run_timings.STEADY_FROM_STEP: a
+  change here is a change there.)
 
 Plan-breakers (loud, capability-gate class - the graph keeps the
 normal path forever): any host read of device data during recording
