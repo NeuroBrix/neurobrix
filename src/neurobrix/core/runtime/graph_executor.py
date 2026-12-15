@@ -1248,7 +1248,7 @@ class GraphExecutor:
         from neurobrix.core.runtime.precision_contract import registry_model_name
         return registry_model_name(getattr(self, "_cache_path", None))
 
-    def precision_contract(self, compute_dtype, supports_op_pins: bool = True, at_compile: bool = False) -> tuple:
+    def precision_contract(self, compute_dtype, supports_op_pins: bool = True, at_compile: bool = False, measure: bool = False) -> tuple:
         """(activations_fp16_safe, fp32_op_uids, narrow_op_uids): a streamed piece's is its
         component's, resolved through its base on the whole graph at the caller's compute dtype
         (`_contract_from`); anything else resolves its own (`precision_contract.resolve`). The
@@ -1260,9 +1260,10 @@ class GraphExecutor:
         a recompile), so a component compiled again after its release resolved on the rewritten graph, whose
         signature no calibration record matches: the conservative contract, fp32 activations (DeepSeek-Coder-V2-Lite's
         second `run --turns` turn stopped on a certified-only miss, 2026-11-08). The plan's own pins, which may grow
-        between two compiles, are merged after."""
+        between two compiles, are merged after. `measure`: a component with no usable record is measured by this
+        run (`precision_contract.resolve`)."""
         if self._contract_from is not None:
-            safe, pins, narrow = self._contract_from.precision_contract(compute_dtype, supports_op_pins)
+            safe, pins, narrow = self._contract_from.precision_contract(compute_dtype, supports_op_pins, measure=measure)
         else:
             from neurobrix.core.runtime.precision_contract import resolve
             kept = self.__dict__.setdefault("_contract_at_first_compile", {}) if at_compile else None
@@ -1272,7 +1273,7 @@ class GraphExecutor:
             else:
                 safe, pins, narrow = resolve(getattr(self, "_cache_path", None), self._component_name,
                                              getattr(self, "_dag", None), compute_dtype=compute_dtype,
-                                             supports_op_pins=supports_op_pins)
+                                             supports_op_pins=supports_op_pins, measure=measure)
                 if kept is not None:
                     kept[key] = (safe, pins, narrow)
         plan = self._plan_fp32_pins
@@ -1286,8 +1287,9 @@ class GraphExecutor:
         calibration record (islands measured on the conservative path) or the
         conservative default. This is the compiled / sequential consumer, with
         per-op islands. While a calibration runs, the component's census is
-        bound to this graph so the record can be written at the end."""
-        return self.precision_contract(compute_dtype)   # binds the census
+        bound to this graph so the record can be written at the end; a
+        component with no usable record is measured by this run (`measure`)."""
+        return self.precision_contract(compute_dtype, measure=getattr(self, "mode", None) in _branch_door.PYTORCH_MODES)
 
     def _placement_torch_dtype(self):
         """The dtype this component computes in and holds its data in, on the
@@ -2885,10 +2887,17 @@ class GraphExecutor:
         # Precision calibration: the component's census, None outside a
         # calibration - one lookup per run, read per op in _store_op_outputs.
         from neurobrix.core.dtype import calibration as _cal_seq
-        self._range_census = _cal_seq.active_census(self._component_name)
+        self._range_census = _cal_seq.active_census(self._component_name, getattr(self, "_cache_path", None))
         # COMPILED MODE (default): uses CompiledSequence with PyTorch ops
         if self.mode == "compiled":
+            # A sequence compiled while a census observed it runs every op unfused: once the measurement ended (or
+            # began) it is rebuilt as a run in that state compiles it.
+            measured, self._compiled_measured = self.__dict__.get("_compiled_measured"), self._range_census is not None
+            self._interceptors_dirty |= measured is not None and measured != self._compiled_measured
             self._execute_compiled_graph()
+            # the run's end: while its request measures, the census may end its measurement here (its record written,
+            # the component out of the session: the next run binds no census and runs as an unmeasured run does)
+            _cal_seq.end_of_run(self._range_census, getattr(self, "_cache_path", None), self._component_name, self.mode, self.decode_step)
             return
 
         # Compute last use of each tensor for memory management
@@ -2960,11 +2969,8 @@ class GraphExecutor:
                 # `_cuda_live_bytes` sum.
                 self._torch_side().live_track(self, i, op_uid, op_data)
 
-        # Precision calibration: one pass of this component is complete
-        from neurobrix.core.dtype import calibration as _cal
-        _census = _cal.active_census(self._component_name)
-        if _census is not None:
-            _census.pass_done()
+        # Precision calibration: one pass of this component is complete (a compiled run's sequence counts its own)
+        _cal_seq.end_of_run(self._range_census, getattr(self, "_cache_path", None), self._component_name, self.mode, self.decode_step, pass_done=True)
 
     def _native_entry(self, input_name: str, value):
         """An input as the native engines take it at the component's entry (the PyTorch branch's `entry`)."""

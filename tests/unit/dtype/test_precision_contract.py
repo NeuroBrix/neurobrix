@@ -341,7 +341,7 @@ def test_calibrate_runs_the_census_on_the_engine_asked_for(monkeypatch, tmp_path
     def fake_run(args):
         seen["triton"] = args.triton
         census = cal.active_census("model")
-        census.bind({"ops": {}}, None)
+        census.bind({"ops": {}})
         census.observe("aten.mm::0", None)
         return 0
     import neurobrix.cli.commands.run as R
@@ -419,7 +419,7 @@ def test_calibrate_leaves_the_process_environment_as_it_found_it(monkeypatch, tm
     def fake_run(args):
         seen["flag"] = os.environ.get("NBX_ACTIVATIONS_FP16_SAFE")
         census = cal.active_census("model")
-        census.bind({"ops": {}}, None)
+        census.bind({"ops": {}})
         census.observe("aten.mm::0", None)
         return 0
     import neurobrix.cli.commands.run as R
