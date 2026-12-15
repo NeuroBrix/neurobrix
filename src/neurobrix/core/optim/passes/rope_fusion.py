@@ -16,9 +16,9 @@ after their fusion stores, and both plan-time normalizers apply it for those mod
 partitions the graph the sequence runs.
 
 Safety:
-- only the canonical rotate_half topology matches (interleaved, complex or partial rotations
-  never do): each slice cuts the last dim of X exactly at D/2 with step 1, the cat joins on the
-  last dim, the add has alpha 1;
+- only the canonical rotate_half topology matches (interleaved or complex rotations never do; a
+  partial rotation matches on the slice it rotates, X being that slice): each slice cuts the last
+  dim of X exactly at D/2 with step 1, the cat joins on the last dim, the add has alpha 1;
 - every chain op's output is consumed only inside the pair's two chains (the two adds' outputs
   excepted): a shared intermediate leaves the pair unfused;
 - a (cos, sin) pair read by other than exactly two branches is left unfused;

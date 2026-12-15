@@ -16,7 +16,8 @@ normalizers apply it for those modes only, so Prism partitions the graph the seq
 Safety:
 - fires only when the attention is the ONLY consumer of the where's output, the mask is its last
   positional argument, the where's fill values are exactly -inf (True branch) and 0.0 (False branch),
-  and the tril keeps the main diagonal (diagonal 0);
+  the ones is square (its two dims the same integer or the same symbol) and the tril keeps the main
+  diagonal (diagonal 0);
 - scalar_tensor / ones / tril / logical_not ops are dropped only when ALL their consumers are dropped
   too: a shared consumer keeps the op alive.
 Non-causal masks (cross-attention, padding, arbitrary where ops) never match: the fill check and the
@@ -67,6 +68,32 @@ def _keeps_main_diagonal(tril: Dict[str, Any]) -> bool:
     return (given.get("value") if isinstance(given, dict) else given) == 0
 
 
+def _square_dim(d: Any) -> Any:
+    """One dim of a size list as a comparable value: an integer, or a symbol (its id and offset); None for any other
+    expression."""
+    if isinstance(d, dict) and d.get("type") in ("scalar", "const"):
+        d = d.get("value")
+    if isinstance(d, int) and not isinstance(d, bool):
+        return d
+    if isinstance(d, str):
+        return (d, 0)
+    if isinstance(d, dict) and d.get("type") == "symbol":
+        return (d.get("id", d.get("symbol_id")), d.get("offset", 0))
+    return None
+
+
+def _is_square(ones: Dict[str, Any]) -> bool:
+    """The `ones` is [N, N]: its two dims are the same integer or the same symbol."""
+    attrs = ones.get("attributes") or {}
+    args = attrs.get("args") or []
+    size = args[0] if args else (attrs.get("kwargs") or {}).get("size")
+    dims = size.get("value") if isinstance(size, dict) and size.get("type") == "list" else size
+    if not isinstance(dims, (list, tuple)) or len(dims) != 2:
+        return False
+    first, second = _square_dim(dims[0]), _square_dim(dims[1])
+    return first is not None and first == second
+
+
 def _upstream(ops: Dict[str, Any], producer: Dict[str, str], tid: Optional[str], op_type: str) -> Optional[str]:
     """The producer of `tid` when it is an op of `op_type`, else None."""
     uid = producer.get(tid) if tid else None
@@ -93,7 +120,7 @@ def _mask_chain(uid: str, ops: Dict[str, Any], producer: Dict[str, str],
     lnot = _upstream(ops, producer, w_in[0], "aten::logical_not")
     tril = lnot and _upstream(ops, producer, (ops[lnot].get("input_tensor_ids") or [None])[0], "aten::tril")
     ones = tril and _upstream(ops, producer, (ops[tril].get("input_tensor_ids") or [None])[0], "aten::ones")
-    if not ones or not _keeps_main_diagonal(ops[tril]):
+    if not ones or not _is_square(ops[ones]) or not _keeps_main_diagonal(ops[tril]):
         return None
     return [where_uid, producer[w_in[1]], producer[w_in[2]], lnot, tril, ones]
 

@@ -49,14 +49,14 @@ def _op(op_type, inputs, out, args=None, kwargs=None):
             "attributes": {"args": args if args is not None else [_t(i) for i in inputs], "kwargs": kwargs or {}}}
 
 
-def _branch(ops, side, x, cos, sin, left_end=HALF, slice_dim=3, cat_dim=-1, add_args=()):
+def _branch(ops, side, x, cos, sin, left_end=HALF, slice_dim=3, cat_dim=-1, add_args=(), right_start=HALF):
     """The rotate_half chain on `x`: add(mul(x, cos), mul(cat([neg(x[..., D/2:]), x[..., :D/2]]), sin))."""
     p = f"t::{side}"
     ops[f"aten.mul::{side}c"] = _op("aten::mul", [x, cos], f"{p}_xc")
     ops[f"aten.slice::{side}l"] = _op("aten::slice", [x], f"{p}_l",
                                       args=[_t(x), _s(slice_dim), _s(0), _s(left_end)])
     ops[f"aten.slice::{side}r"] = _op("aten::slice", [x], f"{p}_r",
-                                      args=[_t(x), _s(slice_dim), _s(HALF), _s(INT64_MAX)])
+                                      args=[_t(x), _s(slice_dim), _s(right_start), _s(INT64_MAX)])
     ops[f"aten.neg::{side}"] = _op("aten::neg", [f"{p}_r"], f"{p}_n")
     ops[f"aten.cat::{side}"] = _op("aten::cat", [f"{p}_n", f"{p}_l"], f"{p}_rot",
                                    args=[{"type": "tensor_tuple", "tensor_ids": [f"{p}_n", f"{p}_l"]}, _s(cat_dim)])
@@ -190,6 +190,91 @@ def test_an_op_the_compiled_engine_runs_in_fp32_keeps_its_pair_unfused():
     seq.op_resolver.dtype_engine.fp32_op_uids = frozenset({"aten.add::q0"})
     seq.compile()
     assert FUSED_OP not in {op.op_type for op in seq._ops}
+
+
+RD = HALF                                # partial rotary: the rotated part of the head dim
+
+
+def _partial_dag():
+    """Partial rotary: per side the first RD of D rotate (the rotate_half chain on that slice, cut at RD / 2), the
+    rest passes, and the two are joined again (both sides sliced, then rotated, then joined)."""
+    ops, outs = {}, []
+    for side in "qk":
+        x = f"input::{side}"
+        ops[f"aten.slice::{side}0rot"] = _op("aten::slice", [x], f"t::{side}_rot", args=[_t(x), _s(3), _s(0), _s(RD)])
+        ops[f"aten.slice::{side}0pass"] = _op("aten::slice", [x], f"t::{side}_pass",
+                                              args=[_t(x), _s(3), _s(RD), _s(INT64_MAX)])
+    for side in "qk":
+        _branch(ops, f"{side}0", f"t::{side}_rot", "input::cos0", "input::sin0", left_end=RD // 2, right_start=RD // 2)
+    for side in "qk":
+        out = f"t::{side}0_out"
+        ops[f"aten.cat::{side}0join"] = _op("aten::cat", [out, f"t::{side}_pass"], f"t::{side}_emb",
+                                            args=[{"type": "tensor_tuple", "tensor_ids": [out, f"t::{side}_pass"]},
+                                                  _s(-1)])
+        outs.append(f"t::{side}_emb")
+    heads = {"q": HQ, "k": HK}
+    tensors = {f"input::{n}": {"shape": [B, heads[n], S, D], "dtype": "float32"} for n in "qk"}
+    tensors.update({f"input::{n}0": {"shape": [1, 1, S, RD], "dtype": "float32"} for n in ("cos", "sin")})
+    for side in "qk":
+        tensors[f"t::{side}_rot"] = {"shape": [B, heads[side], S, RD], "dtype": "float32"}
+        tensors[f"t::{side}0_out"] = {"shape": [B, heads[side], S, RD], "dtype": "float32"}
+    return {"component_name": "toy", "torch_dtype": "float32", "input_tensor_ids": [t for t in tensors if
+                                                                                    t.startswith("input::")],
+            "output_tensor_ids": outs, "symbolic_context": {"symbols": {}}, "tensors": tensors,
+            "ops": ops, "execution_order": list(ops)}
+
+
+def test_a_partial_rotary_pair_is_fused_on_its_rotated_slice_and_runs_the_chain_s_bytes(monkeypatch):
+    g = torch.Generator().manual_seed(7)
+    angles = torch.randn(1, 1, S, RD // 2, generator=g)
+    angles = torch.cat([angles, angles], -1)
+    feeds = {"input::q": torch.randn(B, HQ, S, D, generator=g), "input::k": torch.randn(B, HK, S, D, generator=g),
+             "input::cos0": angles.cos(), "input::sin0": angles.sin()}
+    seq, fused = _run(_partial_dag(), feeds)
+    assert [op.op_type for op in seq._ops].count(FUSED_OP) == 1
+    monkeypatch.setenv(GATE, "1")
+    seq, chain = _run(_partial_dag(), feeds)
+    assert FUSED_OP not in {op.op_type for op in seq._ops}
+    for tid, val in chain.items():
+        assert torch.equal(fused[tid], val), tid
+    for side in "qk":
+        x = feeds[f"input::{side}"]
+        ref = torch.cat([_chain_at(x[..., :RD], feeds["input::cos0"], feeds["input::sin0"], RD // 2), x[..., RD:]], -1)
+        assert torch.equal(fused[f"t::{side}_emb"], ref)
+
+
+def _chain_at(x, cos, sin, half):
+    rot = torch.cat([torch.neg(x[..., half:]), x[..., :half]], -1)
+    return torch.add(torch.mul(x, cos), torch.mul(rot, sin))
+
+
+def _interleaved_dag():
+    """The interleaved layout (rotate_every_two): x1 = x[..., 0::2], x2 = x[..., 1::2], the rotation
+    stack([-x2, x1], -1) viewed back as [..., D]."""
+    ops, outs = {}, []
+    for side in "qk":
+        x, p = f"input::{side}", f"t::{side}"
+        ops[f"aten.mul::{side}c"] = _op("aten::mul", [x, "input::cos0"], f"{p}_xc")
+        ops[f"aten.slice::{side}e"] = _op("aten::slice", [x], f"{p}_e", args=[_t(x), _s(3), _s(0), _s(INT64_MAX), _s(2)])
+        ops[f"aten.slice::{side}o"] = _op("aten::slice", [x], f"{p}_o", args=[_t(x), _s(3), _s(1), _s(INT64_MAX), _s(2)])
+        ops[f"aten.neg::{side}"] = _op("aten::neg", [f"{p}_o"], f"{p}_n")
+        ops[f"aten.stack::{side}"] = _op("aten::stack", [f"{p}_n", f"{p}_e"], f"{p}_st",
+                                         args=[{"type": "tensor_tuple", "tensor_ids": [f"{p}_n", f"{p}_e"]}, _s(-1)])
+        ops[f"aten.view::{side}"] = _op("aten::view", [f"{p}_st"], f"{p}_rot",
+                                        args=[_t(f"{p}_st"), {"type": "list", "value": [B, -1, S, D]}])
+        ops[f"aten.mul::{side}s"] = _op("aten::mul", [f"{p}_rot", "input::sin0"], f"{p}_rs")
+        ops[f"aten.add::{side}"] = _op("aten::add", [f"{p}_xc", f"{p}_rs"], f"{p}_out")
+        outs.append(f"{p}_out")
+    dag = _dag()
+    dag.update(ops=ops, execution_order=list(ops), output_tensor_ids=outs)
+    return dag
+
+
+def test_an_interleaved_pair_is_left_as_built():
+    dag = _interleaved_dag()
+    before = copy.deepcopy(dag)
+    assert fuse_rope_ops(dag["tensors"], dag["ops"], dag["execution_order"]) == 0
+    assert dag == before
 
 
 # -- (3) numerics: the torch op is the chain, in the chain's dtype -----------------------------------------------------

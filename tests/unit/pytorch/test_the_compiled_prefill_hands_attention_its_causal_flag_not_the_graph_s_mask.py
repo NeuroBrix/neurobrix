@@ -10,9 +10,9 @@ the same pass for `compiled` and none for `sequential` (the op-by-op oracle).
 The graphs are invented (random q / k / v), never a vendor's output.
 
 What these tests do if the code is wrong: a sequence that keeps the chain, or a normalizer that does not mirror it, is
-red on the structural cells; a rewrite that fires on a shared mask, another fill, a shifted diagonal or a trailing
-positional argument is red on the guard cells; a flag read top-left where the queries follow cached keys is red on the
-numeric cells.
+red on the structural cells; a rewrite that fires on a shared mask, another fill, a shifted diagonal, a trailing
+positional argument, an extra additive term or a ones that is not square is red on the guard cells; a flag read
+top-left where the queries follow cached keys is red on the numeric cells.
 """
 from __future__ import annotations
 
@@ -43,27 +43,34 @@ def _op(op_type, inputs, out, args=None, kwargs=None):
             "attributes": {"args": args if args is not None else [_t(i) for i in inputs], "kwargs": kwargs or {}}}
 
 
-def _dag(true_fill=float("-inf"), false_fill=0.0, tril_args=None, sdpa_extra_args=(), mask_reader=False):
-    """q, k, v inputs; the causal additive mask built by the chain; SDPA reading it as attn_mask."""
+def _dag(true_fill=float("-inf"), false_fill=0.0, tril_args=None, sdpa_extra_args=(), mask_reader=False,
+         ones_size=(S, S), extra_term=False):
+    """q, k, v inputs; the causal additive mask built by the chain; SDPA reading it as attn_mask. `extra_term`: the
+    where's output plus a bias input is the mask."""
+    where_out = "t::where" if extra_term else "t::mask"
     ops = {
-        "aten.ones::0": _op("aten::ones", [], "t::ones", args=[{"type": "list", "value": [S, S]}],
+        "aten.ones::0": _op("aten::ones", [], "t::ones", args=[{"type": "list", "value": list(ones_size)}],
                             kwargs={"dtype": {"type": "dtype", "value": "torch.bool"}}),
         "aten.tril::0": _op("aten::tril", ["t::ones"], "t::tril",
                             args=[_t("t::ones")] + list(tril_args or [])),
         "aten.logical_not::0": _op("aten::logical_not", ["t::tril"], "t::cond"),
         "aten.scalar_tensor::0": _op("aten::scalar_tensor", [], "t::fill_t", args=[{"type": "scalar", "value": true_fill}]),
         "aten.scalar_tensor::1": _op("aten::scalar_tensor", [], "t::fill_f", args=[{"type": "scalar", "value": false_fill}]),
-        "aten.where::0": _op("aten::where", ["t::cond", "t::fill_t", "t::fill_f"], "t::mask"),
+        "aten.where::0": _op("aten::where", ["t::cond", "t::fill_t", "t::fill_f"], where_out),
         SDPA: _op("aten::scaled_dot_product_attention", ["input::q", "input::k", "input::v", "t::mask"], "t::out",
                   args=[_t("input::q"), _t("input::k"), _t("input::v"), _t("t::mask")] + list(sdpa_extra_args),
                   kwargs={"is_causal": False}),
     }
     ops[SDPA]["attributes"]["nbx_k_pre_transposed"] = False
+    if extra_term:                                     # mask = where(...) + bias, built before the attention
+        ops = {**{u: o for u, o in ops.items() if u != SDPA},
+               "aten.add::bias": _op("aten::add", [where_out, "input::bias"], "t::mask"), SDPA: ops[SDPA]}
     outputs = ["t::out"]
     if mask_reader:                                    # a second consumer of the where's output
         ops["aten.neg::0"] = _op("aten::neg", ["t::mask"], "t::neg")
         outputs.append("t::neg")
     tensors = {f"input::{n}": {"shape": [B, H, S, D], "dtype": "float32"} for n in "qkv"}
+    tensors["input::bias"] = {"shape": [S, S], "dtype": "float32"}
     tensors.update({"t::out": {"shape": [B, H, S, D], "dtype": "float32"}, "t::mask": {"shape": [S, S], "dtype": "float32"},
                     "t::neg": {"shape": [S, S], "dtype": "float32"}})
     return {"component_name": "toy", "torch_dtype": "float32", "input_tensor_ids": ["input::q", "input::k", "input::v"],
@@ -120,13 +127,28 @@ def test_the_compiled_sequence_drops_the_mask_chain_and_runs_attention_causal():
     dict(false_fill=0.5),                                            # an additive bias on the kept keys
     dict(tril_args=[{"type": "scalar", "value": 1}]),                # tril shifted off the main diagonal
     dict(sdpa_extra_args=[{"type": "scalar", "value": 0.0}]),        # a positional argument after the mask
-], ids=["second_consumer", "fill_not_neg_inf", "fill_not_zero", "tril_diagonal_1", "positional_after_mask"])
+    dict(extra_term=True),                                           # an additive term on the mask after the where
+    dict(ones_size=(S, S + 1)),                                      # the ones is not square
+    dict(ones_size=({"type": "symbol", "id": "s0"}, {"type": "symbol", "id": "s1"})),   # two symbols
+    dict(ones_size=({"type": "symbol", "id": "s0"}, {"type": "symbol", "id": "s0", "offset": 1})),
+    dict(ones_size=({"type": "symbol", "id": "s0"}, S)),             # a symbol and an integer
+], ids=["second_consumer", "fill_not_neg_inf", "fill_not_zero", "tril_diagonal_1", "positional_after_mask",
+        "extra_term", "ones_not_square", "ones_two_symbols", "ones_symbol_offset", "ones_symbol_and_int"])
 def test_a_chain_that_is_not_exactly_the_causal_mask_is_left_as_built(variant):
     from neurobrix.core.optim.passes.dead_causal_mask import eliminate_dead_causal_mask_ops
     dag = _dag(**variant)
     before = copy.deepcopy(dag)
     assert eliminate_dead_causal_mask_ops(dag["ops"], dag["execution_order"]) == 0
     assert dag == before
+
+
+@pytest.mark.parametrize("dim", [{"type": "symbol", "id": "s0"}, {"type": "scalar", "value": S}],
+                         ids=["one_symbol", "wrapped_integer"])
+def test_a_square_ones_of_one_symbol_or_one_integer_is_the_causal_mask(dim):
+    from neurobrix.core.optim.passes.dead_causal_mask import eliminate_dead_causal_mask_ops
+    dag = _dag(ones_size=(dim, dim))
+    assert eliminate_dead_causal_mask_ops(dag["ops"], dag["execution_order"]) == 1
+    assert dag["execution_order"] == [SDPA]
 
 
 def test_a_chain_op_another_op_reads_stays_in_the_sequence():
