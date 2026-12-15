@@ -316,19 +316,24 @@ def test_a_torch_that_sees_no_accelerator_refuses_the_profile_by_name_and_writes
         hf.stamp(profile)
     said = str(refused.value)
     assert "sees no accelerator" in said and "Tesla V100-SXM2-32GB" in said
-    assert "NVIDIA driver 535.309.01 is too old for this torch build: CUDA 13.0 needs a driver >= 580.65.06" in said
+    assert ("The NVIDIA driver is 535.309.01; this torch build is for CUDA 13.0, which needs a driver >= 580.65.06: "
+            "the driver is too old." in said)
     assert plan.action == "install_pytorch" and f"{plan.pip_spec} from {plan.index_url}" in said
     assert "neurobrix setup --branch pytorch" in said
     assert profile == {"devices": [{"model": "Tesla V100-SXM2-32GB"}]}          # nothing written
 
 
-def test_a_driver_new_enough_is_not_called_too_old(monkeypatch):
-    _torch_sees_nothing(monkeypatch, cuda="12.6")
+@pytest.mark.parametrize("cuda, facts", [
+    ("12.6", "The NVIDIA driver is 535.309.01; this torch build is for CUDA 12.6, which needs a driver >= 525.60.13."),
+    ("99.1", "The NVIDIA driver is 535.309.01; this torch build is for CUDA 99.1, which the runtime matrix does not "
+             "list.")], ids=["new-enough", "cuda-not-listed"])
+def test_the_driver_and_its_floor_are_said_and_a_driver_new_enough_is_not_called_too_old(monkeypatch, cuda, facts):
+    _torch_sees_nothing(monkeypatch, cuda=cuda)
     _machine_with_driver_535(monkeypatch)
     monkeypatch.setattr(hf, "_read_in_child", hf.read_here)
     with pytest.raises(hf.AcceleratorUnseen) as refused:
         hf.stamp({"devices": [{"model": "Tesla V100-SXM2-32GB"}]})
-    assert "too old" not in str(refused.value)
+    assert facts in str(refused.value) and "too old" not in str(refused.value)
 
 
 def test_a_profile_an_earlier_engine_marked_unread_is_read_again_and_refused(monkeypatch):

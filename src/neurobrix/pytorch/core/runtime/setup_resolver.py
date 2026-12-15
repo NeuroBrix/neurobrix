@@ -10,8 +10,26 @@ import sys
 from dataclasses import replace
 from typing import Any, Dict, List, Optional, Tuple
 from neurobrix.pytorch.torch_version import VALIDATED_TORCH
-from neurobrix.core.runtime.setup_resolver import DetectedDevice, HardwareProbe, INTEL_MAC_REFUSAL_REASON, OTHER_BRANCH, SetupPlan, TRITON_NEEDS_A_DEVICE, TRITON_NEEDS_A_DEVICE_REMEDY, cuda_driver_floor, desired_backend_for, parse_ver, prerelease_python_refusal, select_primary_device, accelerators, cuda_arch_runnable, is_intel_mac, load_runtime_matrix, provision_remedy, python_not_used_line  # this file's pure names: one object, shared state
+from neurobrix.core.runtime.setup_resolver import DetectedDevice, HardwareProbe, INTEL_MAC_REFUSAL_REASON, OTHER_BRANCH, SetupPlan, TRITON_NEEDS_A_DEVICE, TRITON_NEEDS_A_DEVICE_REMEDY, desired_backend_for, parse_ver, prerelease_python_refusal, select_primary_device, accelerators, cuda_arch_runnable, is_intel_mac, load_runtime_matrix, provision_remedy, python_not_used_line  # this file's pure names: one object, shared state
 
+
+
+def cuda_driver_floor_text(matrix: Dict[str, Any], cuda_version: str, os_name: str) -> str:
+    """The oldest NVIDIA driver that runs CUDA `cuda_version` on `os_name`, as NVIDIA writes it ("580.65.06"): the
+    runtime matrix's minor-version compatibility floor of its major, else its toolkit's GA driver; "999.0" for a CUDA
+    the matrix does not list."""
+    drv_cfg = matrix["nvidia_cuda_drivers"]
+    major = cuda_version.split(".")[0]
+    compat_floors = drv_cfg.get("minor_version_compat_floors") or {}
+    if major in compat_floors:
+        floor_str = compat_floors[major].get(os_name)
+        if floor_str:
+            return str(floor_str)
+    return str(drv_cfg["toolkit_ga_drivers"].get(cuda_version, {}).get(os_name, "999.0"))
+
+
+def cuda_driver_floor(matrix: Dict[str, Any], cuda_version: str, os_name: str) -> Tuple[int, ...]:
+    return parse_ver(cuda_driver_floor_text(matrix, cuda_version, os_name))
 
 def _prerelease_targets(probe: HardwareProbe, primary: DetectedDevice, mat: Dict[str, Any]) -> List[str]:
     """The minors a pre-release interpreter is replaced by: the minors a validated torch build covers on this machine

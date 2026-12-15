@@ -29,8 +29,10 @@ DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "ho
            # the PyTorch branch reads its hardware facts with torch (red line 34); the probes it owes are its own, and
            # their torch measures, which its probing child runs with this file alone; it resolves with its own twin of
            # the library's rule (`merged`, its refusal and its helpers), where the Triton branch calls the library's
-           # `device_files.merged`; a torch that sees no card is refused with the torch build the setup plan names
-           "hardware_facts.py": {"_platform", "_props_facts", "_torch_facts", "_unseen_refusal", "measurements_owed",
+           # `device_files.merged`; a torch that sees no card is refused with the driver, its floor and the torch build
+           # the setup plan names
+           "hardware_facts.py": {"_platform", "_props_facts", "_torch_facts", "_unseen_refusal", "_driver_facts",
+                                 "measurements_owed",
                                  "merged", "_policy_value", "_set", "_value",
                                  "_probe_ops", "_beyond", "_ceil2", "op_workspace_measured",
                                   "conv3d_workspace_measured", "private_reserve_measured", "sequence_graph_driver_measured",

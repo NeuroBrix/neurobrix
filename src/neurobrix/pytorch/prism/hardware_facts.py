@@ -266,6 +266,20 @@ def _log_facts(index: int, facts: Dict[str, Dict[str, Any]]) -> None:
         _log.info(f"[hardware facts] device {index}: {key} = {entry['value']}  <- {entry['source']}")
 
 
+def _driver_facts(driver: str, cuda: Optional[str], matrix: Dict[str, Any], os_name: str) -> str:
+    """The NVIDIA driver, the CUDA this torch was built for and that CUDA's driver floor in the runtime matrix, said
+    whatever the comparison; "too old" added when the driver is under a floor the matrix lists."""
+    from neurobrix.pytorch.core.runtime.setup_resolver import cuda_driver_floor_text
+    from neurobrix.core.runtime.setup_resolver import parse_ver
+    if not cuda:
+        return f"The NVIDIA driver is {driver}; this torch build names no CUDA."
+    floor = cuda_driver_floor_text(matrix, cuda, os_name)
+    if parse_ver(floor) >= parse_ver("999.0"):
+        return f"The NVIDIA driver is {driver}; this torch build is for CUDA {cuda}, which the runtime matrix does not list."
+    told = f"The NVIDIA driver is {driver}; this torch build is for CUDA {cuda}, which needs a driver >= {floor}"
+    return told + (": the driver is too old." if parse_ver(driver) < parse_ver(floor) else ".")
+
+
 def _unseen_refusal(exc: FactsNotRead, devices: List[Dict[str, Any]]) -> AcceleratorUnseen:
     """The refusal of a profile whose devices torch does not see: torch's words, the devices, and from the setup plan
     of this machine (`core/runtime/setup_resolver`, the runtime matrix's data): the NVIDIA driver, whether it is older
@@ -280,11 +294,8 @@ def _unseen_refusal(exc: FactsNotRead, devices: List[Dict[str, Any]]) -> Acceler
     except Exception as probe_exc:  # noqa: BLE001 - the refusal stands; what the machine's probe said is added
         return AcceleratorUnseen(" ".join(said + [f"The machine's driver could not be read ({probe_exc})."]))
     driver = next((d.driver_version for d in sr.accelerators(probe) if d.vendor == "nvidia" and d.driver_version), None)
-    if driver and exc.cuda:
-        floor = sr.cuda_driver_floor_text(matrix, str(exc.cuda), probe.os_name)   # 999.0: a CUDA not in the matrix
-        if sr.parse_ver(driver) < sr.parse_ver(floor) < sr.parse_ver("999.0"):
-            said.append(f"The NVIDIA driver {driver} is too old for this torch build: CUDA {exc.cuda} needs a driver "
-                        f">= {floor}.")
+    if driver:
+        said.append(_driver_facts(driver, exc.cuda and str(exc.cuda), matrix, probe.os_name))
     if plan.action == "install_pytorch":
         said.append(f"The torch build for this machine is {plan.pip_spec} from {plan.index_url}: "
                     f"`neurobrix setup --branch pytorch` installs it.")

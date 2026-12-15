@@ -372,24 +372,6 @@ def select_primary_device(devices: Tuple[DetectedDevice, ...]) -> DetectedDevice
     return max(devices, key=_rank)
 
 
-def cuda_driver_floor_text(matrix: Dict[str, Any], cuda_version: str, os_name: str) -> str:
-    """The oldest NVIDIA driver that runs CUDA `cuda_version` on `os_name`, as NVIDIA writes it ("580.65.06"): the
-    runtime matrix's minor-version compatibility floor of its major, else its toolkit's GA driver; "999.0" for a CUDA
-    the matrix does not list."""
-    drv_cfg = matrix["nvidia_cuda_drivers"]
-    major = cuda_version.split(".")[0]
-    compat_floors = drv_cfg.get("minor_version_compat_floors") or {}
-    if major in compat_floors:
-        floor_str = compat_floors[major].get(os_name)
-        if floor_str:
-            return str(floor_str)
-    return str(drv_cfg["toolkit_ga_drivers"].get(cuda_version, {}).get(os_name, "999.0"))
-
-
-def cuda_driver_floor(matrix: Dict[str, Any], cuda_version: str, os_name: str) -> Tuple[int, ...]:
-    return parse_ver(cuda_driver_floor_text(matrix, cuda_version, os_name))
-
-
 def provision_target(covered: Sequence[str]) -> str:
     """The CPython `neurobrix setup` provisions for a Python-scope refusal: the newest of the covered versions."""
     return max(covered, key=parse_ver)
