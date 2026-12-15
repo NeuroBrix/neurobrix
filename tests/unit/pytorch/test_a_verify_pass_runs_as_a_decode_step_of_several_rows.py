@@ -76,15 +76,6 @@ def test_the_decode_attention_calls_decode_rows_for_several_rows_and_decode_for_
     assert calls == [want]
 
 
-def test_a_decode_mask_over_more_keys_than_the_step_brought_is_refused_by_name():
-    w = _wrapper()
-    w._is_prefill = False
-    x = torch.zeros((1, 2, 1, 4), dtype=torch.float16)
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK: a decode step's attention carries a mask"):
-        w.intercept_attention(x, x, x, attn_mask=torch.zeros((1, 1, 1, 7)), layer_idx=0,
-                              k_pre_transposed=False, v_pre_transposed=False)
-
-
 # -- the paged read and the decode attention, on a real cache (fp32 on the host: bitwise) -----------------------------
 def _cache(kv_quant="none", kv_heads=2, page_tokens=4):
     cfg = KVCacheConfig(num_layers=2, num_kv_heads=kv_heads, k_head_dim=8, v_head_dim=8, max_cache_len=64,

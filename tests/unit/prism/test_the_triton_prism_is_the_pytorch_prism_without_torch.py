@@ -41,6 +41,10 @@ DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "ho
             # their power-of-two class; the Triton loader holds none. A Triton load is priced by the Triton twin alone
             # (`triton_load_transient_bytes`, its direct reader's ring): this one prices the compiled engine only
             "host_footprint.py": {"pinned_class"},
+            # where torch has no int8 GEMM for the activation dtype (CUDA fp16 / bf16) the compiled engine casts the
+            # whole weight to that dtype at each GEMM (gpt-fast's WeightOnlyInt8Linear), a transient its price counts
+            # by the device type the plan runs on; the Triton GEMMs dequantize inside the kernel and hold none
+            "quant_price.py": {"gemm_transient_bytes", "planned_device_type"},
             # the compiled engine's streaming window: its pieces after the one computing load ahead on torch's transfer
             # stream, so its partition prices the window and records it on the plan; the Triton strategy loads one
             # piece at a time and its solver records its cut itself

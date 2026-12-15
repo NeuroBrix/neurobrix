@@ -5,7 +5,7 @@ int8 (`int8_gemm_route`): torch's `_weight_int8pack_mm` where the build register
 the activation dtype (CPU and MPS fp32/fp16/bf16, CUDA fp32), else the gpt-fast weight-only GEMM for a half activation
 (the int8 weight cast to the activation dtype, the row scales on the output), else refused by name. int4: torch's int4
 pack and GEMM for the device type, packed when the weight moves there, refused by name elsewhere. Registrations are
-mocked (`torch._C._dispatch_has_kernel_for_dispatch_key`): no cell probes a device; the CUDA and MPS packer cells run
+mocked (`weight_quant._registered`): no cell probes a device; the CUDA and MPS packer cells run
 only where that device is.
 
 What these cells would do if the code were wrong:
@@ -59,7 +59,7 @@ def _fresh_routes():
 def registered(monkeypatch):
     """Answers the registration query from the dispatch keys a test names: `registered({"CPU", "MPS"})`."""
     def _set(keys):
-        monkeypatch.setattr(torch._C, "_dispatch_has_kernel_for_dispatch_key", lambda _op, key: key in keys)
+        monkeypatch.setattr(wq, "_registered", lambda _op, device_type: wq._DISPATCH_KEYS.get(device_type) in keys)
         int8_gemm_route.cache_clear()
     return _set
 

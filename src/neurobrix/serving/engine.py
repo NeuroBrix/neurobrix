@@ -319,10 +319,9 @@ class InferenceEngine:
             temporal_compression=temporal_compression,
             flow=(FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"))
                   if _topo_path.exists() else None),
-            # the weights `--quantize-weights` casts, priced at the width the served model holds them in
-            max_context=self.max_context, quantize_weights=self._quantize_weights,
-            # the captured decode steps a speculating session keeps, priced beside its weights
-            speculative=self._speculative,
+            # the weights `--quantize-weights` casts, priced at the width the served model holds them in, and the
+            # captured decode steps a speculating session keeps
+            max_context=self.max_context, quantize_weights=self._quantize_weights, speculative=self._speculative,
         )
 
         # the session's plan, its prefill chunk raised while the plan holds (pytorch/prism/served_prefill.py)

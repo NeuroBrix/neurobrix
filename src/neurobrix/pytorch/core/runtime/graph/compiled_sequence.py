@@ -3299,8 +3299,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                 inv = None
             skip = self._inv_skip if inv is not None and inv.begin(arena) else None
             try:
-                if not (decode_step and self._decode_sequence_graph().step(arena, pre_op_callback, census, inv,
-                                                                             rows=int(decode_step))):
+                if not (decode_step and self._decode_sequence_graph().step(arena, pre_op_callback, census, inv, decode_step)):
                     self._run_inner(arena, debug, pre_op_callback, census, skip)
             except BaseException:
                 if inv is not None:

@@ -350,14 +350,13 @@ class KVCacheAttentionWrapper:
 
         if not self._is_prefill:
             # The paged cache: append at the layer's length, attend over the sequence's positions (the Triton
-            # twin's decode branch, triton/kv_cache.py). The graph's own decode mask covers only the step's keys (the
-            # built causal mask over the new positions): every query row reads every cached position before it,
-            # which the cache's decode does. A mask over MORE keys than the step brought would constrain the cache
-            # and cannot be honoured: refused by name, never dropped.
-            if attn_mask is not None and int(attn_mask.shape[-1]) != int(k.shape[2]):
-                raise RuntimeError(
-                    "ZERO FALLBACK: a decode step's attention carries a mask over the cache the paged KV read does "
-                    f"not apply ({tuple(attn_mask.shape)}); the paged cache reads each sequence's own length")
+            # twin's decode branch, triton/kv_cache.py). The graph's own decode mask, cut above to the step's keys,
+            # covers only the new positions: every query row reads every cached position before it, which the cache's
+            # decode does - so the mask is read by its content and only the causal pattern passes (a padding row, a
+            # window, a bias would constrain the cache and cannot be honoured: refused by name, never dropped).
+            if attn_mask is not None:
+                require_causal_frozen_mask(attn_mask, int(q.shape[2]), self.cache.lens.get(layer_idx, 0) + int(k.shape[2]),
+                                           f"KV interceptor (layer {layer_idx}, decode)", align_lengths=False)
             sc = float(scale) if scale is not None else 1.0 / math.sqrt(int(q.shape[-1]))
             step = self.cache.decode_rows if self._rows > 1 else self.cache.decode
             return step(layer_idx, q, k, v, sc, q_round=get_torch_dtype(self.config.dtype))

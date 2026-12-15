@@ -178,7 +178,7 @@ def no_requantization(monkeypatch):
 
 def _no_host_kernel(monkeypatch):
     """A torch build that registers no host weight-only GEMM (`weight_quant._registered` reads the registration)."""
-    monkeypatch.setattr(torch._C, "_dispatch_has_kernel_for_dispatch_key", lambda _op, _key: False)
+    monkeypatch.setattr(wq, "_registered", lambda _op, _device_type: False)
     wq.int8_gemm_route.cache_clear()
 
 

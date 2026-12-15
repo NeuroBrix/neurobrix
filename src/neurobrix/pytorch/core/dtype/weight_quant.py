@@ -60,7 +60,7 @@ def _base_mode(mode: str) -> str:
 def _registered(op: str, device_type: str) -> bool:
     """Whether this torch build registers a kernel for `aten::<op>` under the dispatch key of `device_type`."""
     key = _DISPATCH_KEYS.get(device_type)
-    return key is not None and bool(torch._C._dispatch_has_kernel_for_dispatch_key(f"aten::{op}", key))
+    return key is not None and getattr(torch.ops.aten, op).default.has_kernel_for_dispatch_key(key)
 
 
 @lru_cache(maxsize=None)
@@ -271,7 +271,7 @@ def dequantize_tensor(qw: QuantizedWeight, *, out_dtype: Optional[torch.dtype] =
 def _int8_gemm(x2: torch.Tensor, qw: QuantizedWeight) -> torch.Tensor:
     route = int8_gemm_route(x2.device.type, x2.dtype)
     if route == "int8pack":
-        return torch.ops.aten._weight_int8pack_mm(x2.contiguous(), qw.data, qw.scale.to(x2.dtype))
+        return getattr(torch.ops.aten, "_weight_int8pack_mm")(x2.contiguous(), qw.data, qw.scale.to(x2.dtype))
     if route == "gpt_fast":
         return F.linear(x2, qw.data.to(x2.dtype)) * qw.scale.to(x2.dtype)
     raise RuntimeError(f"ZERO FALLBACK: an int8 weight has no GEMM for a {dtype_name(x2.dtype)} activation on "
