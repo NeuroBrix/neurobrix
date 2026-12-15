@@ -168,6 +168,15 @@ def test_each_twin_casts_the_stored_dtypes_its_loader_casts(branch, stored, take
     assert QP.casts_dtype(stored, "float16") is taken
 
 
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_a_weight_that_states_no_dtype_is_priced_at_its_stored_width(branch):
+    """A weight the index gives no dtype is never counted as cast: priced at its stored bytes (the safe direction)."""
+    S, QP = _twin(branch)
+    assert QP.casts_dtype(None, "float16") is False
+    comp = _component_of(None, 2)
+    assert S._consumed_weight_bytes(comp, 1.0, QP.weight_quant(comp, _asks("int8"), "float16")) == N * K * 2
+
+
 def _component_of(dtype, itemsize, n=N):
     """One GEMM weight [n, K] stored in `dtype`."""
     tensors = {"param::w": {"is_parameter": True, "weight_name": "w", "shape": [n, K], "dtype": dtype}}
