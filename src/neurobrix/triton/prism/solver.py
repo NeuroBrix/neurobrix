@@ -4907,7 +4907,6 @@ class PrismSolver:
         return activation_bytes` stood here, which would have turned any bug in
         this method back into the build-sized estimate that caused the problem.
         """
-
         graph = getattr(comp, "graph", None) or {}
         syms = ((graph.get("symbolic_context") or {}).get("symbols") or {})
         if not isinstance(syms, dict) or not syms:

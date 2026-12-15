@@ -30,7 +30,8 @@ class WeightQuant(NamedTuple):
 def weight_quant(comp, input_config, compute_dtype: str) -> Optional[WeightQuant]:
     """The cast the request `input_config` asks of component `comp` (its graph as executed) under `compute_dtype`
     (`InputConfig.quantize_weights`, as the request gave it: validated here), or None when it asks for none (absent
-    or "none")."""
+    or "none"). Its `held` and `loaded` maps are new on every call: `priced_weight_bytes` fills them for the one
+    component priced, and `blocks_at_held_width` / `held_apart_bytes` read them back from its `ComponentMemory`."""
     from neurobrix.core.state.price import requested_weight_quant
     norm = requested_weight_quant(getattr(input_config, "quantize_weights", None))
     if norm is None:
