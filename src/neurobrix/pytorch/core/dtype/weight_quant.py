@@ -9,9 +9,10 @@ weight's input columns by the orthonormal Hadamard matrix, and the activation is
 
 The GEMM is torch's own, chosen by a named rule on the device type and the activation dtype, never by trying a kernel:
   * int8 (`int8_gemm_route`): `aten::_weight_int8pack_mm` where the torch build registers it for the device and its
-    kernel reads the activation dtype (CPU and MPS: fp32/fp16/bf16; CUDA: fp32 alone); else, for an fp16/bf16
-    activation, the weight-only GEMM of gpt-fast (the int8 weight cast to the activation dtype, the product, the row
-    scales applied to the output). An fp32 activation never takes the cast: it would hold an fp32 copy of the weight.
+    kernel reads the activation dtype (CPU and MPS: fp32/fp16/bf16); else the weight-only GEMM of gpt-fast (the int8
+    weight cast to the activation dtype, the product, the row scales applied to the output), the cast taken in row
+    slices each no wider in bytes than the whole weight at a half dtype (`cast_slices`: one for fp16/bf16, two for
+    fp32), so no GEMM holds more than the one transient weight Prism prices.
   * int4 (`int4_kernel_for`): torch's int4 pack and GEMM for the device type (CPU: `_weight_int4pack_mm_for_cpu`; CUDA
     from compute capability 8.0 and MPS: `_weight_int4pack_mm`), packed once when the weight moves to its device
     (`QuantizedWeight.to`); refused by name where the device has none.
@@ -20,6 +21,7 @@ The output is in the activation dtype; a bias is added after the product, out of
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import struct
@@ -35,17 +37,24 @@ import torch.nn.functional as F
 from neurobrix.core.state.price import validate_weight_quant_option
 from neurobrix.pytorch.core.dtype.config import parse_dtype
 
+logger = logging.getLogger(__name__)
+
 QUANT_CACHE_MAGIC = b"NBXQ1"
 _F32, _F16, _BF16 = torch.float32, torch.float16, torch.bfloat16
 _FLOAT_DTYPES = (_F16, _BF16, _F32)
 #: the dispatch key a torch device type registers its kernels under
 _DISPATCH_KEYS = {"cpu": "CPU", "cuda": "CUDA", "mps": "MPS"}
-#: the activation dtypes `aten::_weight_int8pack_mm` reads (its scales in the same dtype), by device type: the CPU and
-#: MPS kernels read fp32/fp16/bf16, the CUDA kernel (`weight_int8pack_mm_kernel(const float*, ...)`) fp32 alone
-INT8PACK_DTYPES = {"cpu": (_F32, _F16, _BF16), "mps": (_F32, _F16, _BF16), "cuda": (_F32,)}
-#: the activation dtypes the gpt-fast weight-only GEMM takes: a half dtype, whose cast of the int8 weight is one
-#: transient weight no wider than the one the request quantized
-GPT_FAST_DTYPES = (_F16, _BF16)
+#: the activation dtypes `aten::_weight_int8pack_mm` is taken for (its scales in the same dtype), by device type: the CPU
+#: and MPS kernels read fp32/fp16/bf16. CUDA is not named: its kernel (`weight_int8pack_mm_kernel(const float*, ...)`,
+#: fp32 alone) is one GEMV a row of the activation, slower than the gpt-fast cast at every M measured on a V100
+#: (N 18944, K 3584: 1.32 against 0.83 ms at M 1, 382 against 11.6 ms at M 1024)
+INT8PACK_DTYPES = {"cpu": (_F32, _F16, _BF16), "mps": (_F32, _F16, _BF16)}
+#: the activation dtypes the gpt-fast weight-only GEMM takes; its cast of the int8 weight is taken in `cast_slices`
+#: row slices, so the transient stays one weight at a half dtype
+GPT_FAST_DTYPES = (_F16, _BF16, _F32)
+#: the bytes an element of the transient weight may take, a slice's cast at most the whole weight at this width: the
+#: widest half dtype's
+_TRANSIENT_ITEMSIZE = max(d.itemsize for d in (_F16, _BF16))
 
 
 def dtype_name(dtype: torch.dtype) -> str:
@@ -66,13 +75,16 @@ def _registered(op: str, device_type: str) -> bool:
 @lru_cache(maxsize=None)
 def int8_gemm_route(device_type: str, dtype: torch.dtype) -> Optional[str]:
     """The int8 GEMM an activation of `dtype` on a device of `device_type` runs through: "int8pack" (torch's
-    `_weight_int8pack_mm`, registered for the device and reading that dtype), "gpt_fast" (a half activation elsewhere),
-    or None: refused by name at the GEMM (`quantized_linear`)."""
+    `_weight_int8pack_mm`, registered for the device and named for that dtype), "gpt_fast" (a float activation
+    elsewhere), or None: refused by name at the GEMM (`quantized_linear`)."""
+    route = None
     if dtype in INT8PACK_DTYPES.get(device_type, ()) and _registered("_weight_int8pack_mm", device_type):
-        return "int8pack"
-    if dtype in GPT_FAST_DTYPES:
-        return "gpt_fast"
-    return None
+        route = "int8pack"
+    elif dtype in GPT_FAST_DTYPES:
+        route = "gpt_fast"
+    logger.info("[RuntimeQuant] int8 gemm: device=%s activation=%s route=%s%s", device_type, dtype_name(dtype), route,
+                f" cast_slices={cast_slices(dtype)}" if route == "gpt_fast" else "")
+    return route
 
 
 class Int4Kernel(NamedTuple):
@@ -268,12 +280,20 @@ def dequantize_tensor(qw: QuantizedWeight, *, out_dtype: Optional[torch.dtype] =
     return w.t() if qw.pretransposed else w
 
 
+def cast_slices(dtype: torch.dtype) -> int:
+    """The row slices the gpt-fast GEMM casts an int8 weight in for an activation of `dtype`: as many as keep each
+    slice's cast no wider in bytes than the whole weight at a half dtype, within one row where the rows do not divide
+    (one for fp16/bf16, two for fp32). Prism prices the largest slice (`prism/quant_price.gemm_transient_bytes`)."""
+    return max(1, math.ceil(dtype.itemsize / _TRANSIENT_ITEMSIZE))
+
+
 def _int8_gemm(x2: torch.Tensor, qw: QuantizedWeight) -> torch.Tensor:
     route = int8_gemm_route(x2.device.type, x2.dtype)
     if route == "int8pack":
         return getattr(torch.ops.aten, "_weight_int8pack_mm")(x2.contiguous(), qw.data, qw.scale.to(x2.dtype))
     if route == "gpt_fast":
-        return F.linear(x2, qw.data.to(x2.dtype)) * qw.scale.to(x2.dtype)
+        rows = math.ceil(qw.data.shape[0] / cast_slices(x2.dtype))
+        return torch.cat([F.linear(x2, w.to(x2.dtype)) for w in qw.data.split(rows)], dim=-1) * qw.scale.to(x2.dtype)
     raise RuntimeError(f"ZERO FALLBACK: an int8 weight has no GEMM for a {dtype_name(x2.dtype)} activation on "
                        f"{x2.device.type}: this torch build registers no aten::_weight_int8pack_mm reading it there")
 

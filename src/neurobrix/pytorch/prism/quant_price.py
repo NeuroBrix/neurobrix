@@ -7,9 +7,9 @@ of the graph (`runtime_quant.collect_linear_weight_ids`), whose dtype once loade
 every floating weight to the compute dtype, `core.dtype.config.compiled_weight_dtype`), with the quantizer's int4
 group (`runtime_quant.default_group_size`) and the output rows torch's int4 packing tiles (`weight_quant.
 INT4_ROW_MULTIPLE`: any other int4 weight stays dense). Where an int8 GEMM takes the gpt-fast route
-(`weight_quant.int8_gemm_route`: a half activation on a device whose torch registers no int8 kernel reading it), the
-GEMM holds its weight cast whole to the activation dtype while it runs: the largest such weight is priced beside the
-held ones (`gemm_transient_bytes`). The Triton twin reads the Triton loader.
+(`weight_quant.int8_gemm_route`: a CUDA device, or one whose torch registers no int8 kernel reading the activation),
+the GEMM holds its weight cast to the activation dtype in `weight_quant.cast_slices` row slices while it runs: the
+largest slice of the largest such weight is priced beside the held ones (`gemm_transient_bytes`). The Triton twin reads the Triton loader.
 """
 
 from typing import Dict, List, NamedTuple, Optional
@@ -20,8 +20,9 @@ class WeightQuant(NamedTuple):
     compute dtype the loader holds them in before it casts, the bytes an int4 group keeps beside its codes, and the
     output rows an int4 weight must divide by to be quantized. `held` and `loaded` are what `priced_weight_bytes`
     priced, kept for the reads that place the component's weights by block (`blocks_at_held_width`, `held_apart_bytes`).
-    `transient_itemsize`: the bytes an element of a cast weight takes while its GEMM holds it whole in the activation
-    dtype (the int8 gpt-fast route), 0 where no GEMM casts its weight."""
+    `transient_itemsize`: the bytes an element of a cast weight takes while its GEMM holds it in the activation dtype
+    (the int8 gpt-fast route), 0 where no GEMM casts its weight; `transient_slices`: the row slices that GEMM casts the
+    weight in (`weight_quant.cast_slices`), one held at a time."""
     mode: str
     group_size: int
     names: frozenset
@@ -31,6 +32,7 @@ class WeightQuant(NamedTuple):
     held: dict
     loaded: dict
     transient_itemsize: int = 0
+    transient_slices: int = 1
 
 
 def weight_quant(comp, input_config, compute_dtype: str, device_type: Optional[str] = None) -> Optional[WeightQuant]:
@@ -45,7 +47,7 @@ def weight_quant(comp, input_config, compute_dtype: str, device_type: Optional[s
         return None
     from neurobrix.core.state.price import QUANT_SCALE_BYTES
     from neurobrix.pytorch.core.dtype.config import parse_dtype
-    from neurobrix.pytorch.core.dtype.weight_quant import INT4_ROW_MULTIPLE, int8_gemm_route
+    from neurobrix.pytorch.core.dtype.weight_quant import INT4_ROW_MULTIPLE, cast_slices, int8_gemm_route
     from neurobrix.pytorch.core.runtime.runtime_quant import collect_linear_weight_ids, default_group_size
     from neurobrix.pytorch.torch_dtypes import itemsize
     names = frozenset(collect_linear_weight_ids(getattr(comp, "graph", None)))
@@ -54,7 +56,8 @@ def weight_quant(comp, input_config, compute_dtype: str, device_type: Optional[s
     casts = norm == "int8" and device_type is not None and int8_gemm_route(device_type, dtype) == "gpt_fast"
     # an int4 group keeps a float32 scale and a float32 zero beside its codes (`weight_quant.QuantizedWeight.to`)
     return WeightQuant(norm, int(default_group_size()), names, compute_dtype, 2 * QUANT_SCALE_BYTES,
-                       INT4_ROW_MULTIPLE, {}, {}, itemsize(compute_dtype) if casts else 0)
+                       INT4_ROW_MULTIPLE, {}, {}, itemsize(compute_dtype) if casts else 0,
+                       cast_slices(dtype) if casts else 1)
 
 
 def planned_device_type(profile) -> Optional[str]:
@@ -114,12 +117,14 @@ def priced_weight_bytes(entries, dtype_mult: float, quant: Optional[WeightQuant]
 
 
 def gemm_transient_bytes(entries, quant: Optional[WeightQuant], held: Dict[str, int]) -> int:
-    """The bytes the GEMM of the largest cast weight of `entries` holds while it runs, its weight whole in the
-    activation dtype (`quant.transient_itemsize`; one GEMM at a time): Qwen2.5-7B's lm_head 152064 x 3584 under fp16
-    holds about 1 040 MiB. 0 where no GEMM casts its weight or nothing is cast."""
+    """The bytes the GEMM of the largest cast weight of `entries` holds while it runs: its largest row slice
+    (`quant.transient_slices`) in the activation dtype (`quant.transient_itemsize`; one GEMM, one slice at a time):
+    Qwen2.5-7B's lm_head 152064 x 3584 under fp16 (one slice) holds about 1 040 MiB. 0 where no GEMM casts its weight
+    or nothing is cast."""
     if quant is None or not quant.transient_itemsize:
         return 0
-    sizes = [int(shape[0]) * int(shape[1]) for name, _stored, shape, _dtype in entries if name in held]
+    slices = max(1, int(quant.transient_slices))
+    sizes = [-(-int(shape[0]) // slices) * int(shape[1]) for name, _stored, shape, _dtype in entries if name in held]
     return max(sizes, default=0) * int(quant.transient_itemsize)
 
 

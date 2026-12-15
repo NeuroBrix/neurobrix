@@ -674,6 +674,15 @@ def maybe_wrap_quantized_op(enabled: bool, op_name: str, fallback_func: Callable
     return fallback_func
 
 
+def wrap_compiled_op(dtype_engine: Any, use_quantized: bool, bare_name: str, func: Callable, op_uid: Optional[str],
+                     op_data: dict) -> Callable:
+    """Wrap compiled op with dtype engine and optional quantized linear dispatch: a `QuantizedWeight` reaches its GEMM
+    with the activation the graph holds, the dtype engine's casts apply to the dense op it falls back to."""
+    dtype_op_type = bare_name if "::" in bare_name else f"aten::{bare_name}"
+    wrapped = dtype_engine.compile_op(dtype_op_type, func, op_data, op_uid=op_uid)
+    return maybe_wrap_quantized_op(use_quantized, bare_name, wrapped)
+
+
 def _save_nonquant_cache(root: Path, dense_weights: Dict[str, Any]) -> None:
     import numpy as np
 

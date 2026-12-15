@@ -43,6 +43,7 @@ from neurobrix.pytorch.core.dtype.weight_quant import (  # noqa: E402
 from neurobrix.pytorch.core.runtime.runtime_quant import (  # noqa: E402
     _is_eligible_linear,
     resolve_quantized_linear_op,
+    wrap_compiled_op,
 )
 
 F32, F16, BF16 = torch.float32, torch.float16, torch.bfloat16
@@ -102,7 +103,7 @@ def _close(y, ref, dtype):
 @pytest.mark.parametrize("device_type, dtype, keys, route", [
     ("cpu", F32, {"CPU"}, "int8pack"), ("cpu", F16, {"CPU"}, "int8pack"), ("cpu", BF16, {"CPU"}, "int8pack"),
     ("mps", F32, {"MPS"}, "int8pack"), ("mps", F16, {"MPS"}, "int8pack"), ("mps", BF16, {"MPS"}, "int8pack"),
-    ("cuda", F32, {"CUDA"}, "int8pack"),
+    ("cuda", F32, {"CUDA"}, "gpt_fast"),
     ("cuda", F16, {"CUDA"}, "gpt_fast"), ("cuda", BF16, {"CUDA"}, "gpt_fast"),
 ])
 def test_the_int8_route_is_named_per_device_type_and_activation_dtype(device_type, dtype, keys, route, registered):
@@ -115,16 +116,21 @@ def test_the_mps_route_is_read_from_the_registration_not_from_a_device(registere
     assert int8_gemm_route("mps", F16) == "int8pack"
     registered(set())
     assert int8_gemm_route("mps", F16) == "gpt_fast"
-    assert int8_gemm_route("mps", F32) is None
+    assert int8_gemm_route("mps", F32) == "gpt_fast"
 
 
-def test_an_fp32_activation_without_an_int8_kernel_is_refused_by_name_never_cast(registered):
+def test_the_cuda_int8pack_kernel_is_never_taken_even_where_torch_registers_it(registered):
+    registered({"CUDA"})
+    assert all(int8_gemm_route("cuda", d) == "gpt_fast" for d in (F32, F16, BF16))
+
+
+def test_an_activation_no_int8_gemm_reads_is_refused_by_name_never_cast(registered):
     registered(set())
-    assert int8_gemm_route("cpu", F32) is None
-    qw = quantize_tensor(_weight(), "int8")
+    assert int8_gemm_route("cpu", torch.float64) is None
+    qw, x = quantize_tensor(_weight(), "int8"), _x(dtype=torch.float64)
     with _Calls() as seen, pytest.raises(RuntimeError) as err:
-        quantized_linear(_x(dtype=F32), qw)
-    assert str(err.value) == ("ZERO FALLBACK: an int8 weight has no GEMM for a float32 activation on cpu: this torch "
+        quantized_linear(x, qw)
+    assert str(err.value) == ("ZERO FALLBACK: an int8 weight has no GEMM for a float64 activation on cpu: this torch "
                               "build registers no aten::_weight_int8pack_mm reading it there")
     assert not any(name in ("_weight_int8pack_mm", "mm", "addmm", "_to_copy") for name, _ in seen.calls), seen.calls
 
@@ -169,6 +175,35 @@ def test_the_gpt_fast_route_casts_the_weight_to_the_activation_dtype_and_scales_
     assert _close(y, _reference(x, qw, bias), dtype)
 
 
+@pytest.mark.parametrize("dtype, slices", [(F16, 1), (BF16, 1), (F32, 2)])
+@pytest.mark.parametrize("n", [32, 33])
+def test_the_gpt_fast_cast_is_taken_in_row_slices_no_wider_than_a_half_weight(dtype, slices, n, registered):
+    """An fp32 activation (the CUDA route now) casts the int8 weight in row slices, each at most the bytes of the whole
+    weight at a half dtype (one row more where the rows do not divide); the product equals the one unsliced cast, the
+    last partial slice included (n 33)."""
+    registered(set())
+    assert wq.cast_slices(dtype) == slices
+    qw = quantize_tensor(_weight(n=n), "int8").to("cpu")
+    x, bias = _x(dtype=dtype), torch.randn(n).to(dtype)
+    casts = []
+    real_linear = F.linear
+
+    def spy(a, w, b=None):
+        casts.append(tuple(w.shape))
+        return real_linear(a, w, b)
+
+    wq.F.linear, restore = spy, wq.F.linear
+    try:
+        y = quantized_linear(x, qw, bias)
+    finally:
+        wq.F.linear = restore
+    assert len(casts) == slices and sum(r for r, _ in casts) == n, casts
+    assert max(r for r, _ in casts) == -(-n // slices), "every slice but the last takes the same rows"
+    whole = (real_linear(x, qw.data.to(dtype)) * qw.scale.to(dtype) + bias)
+    assert y.shape == (3, n) and _close(y, whole.float(), dtype)
+    assert _close(y, _reference(x, qw, bias), dtype)
+
+
 def test_a_dropped_or_misplaced_gpt_fast_scale_leaves_the_reference(registered):
     """The scales are not 1: a GEMM without them (or with them twice) is far from the reference."""
     registered(set())
@@ -193,6 +228,26 @@ def test_addmm_with_alpha_or_beta_other_than_one_is_refused_by_name():
     dense = _weight().t()
     assert torch.equal(op(torch.ones(32), _x(), dense, beta=0.5, alpha=2.0),
                        torch.addmm(torch.ones(32), _x(), dense, beta=0.5, alpha=2.0))
+
+
+def test_a_quantized_gemm_reads_the_graph_s_activation_and_the_dtype_engine_wraps_the_dense_op(registered):
+    """The Triton twin's order (`wrap_compiled_op`): the dtype engine's casts wrap the dense op only, a
+    `QuantizedWeight` reaches its GEMM with the activation the graph holds (an fp32 pin never feeds it fp32)."""
+    registered(set())
+    compiled = []
+
+    class _Upcasting:
+        def compile_op(self, op_type, func, attrs, op_uid=None):
+            compiled.append((op_type, op_uid))
+            return lambda x, w, b=None: func(x.float(), w.float(), None if b is None else b.float())
+
+    op = wrap_compiled_op(_Upcasting(), True, "linear", torch.ops.aten.linear, "u1", {})
+    assert compiled == [("aten::linear", "u1")]
+    qw = quantize_tensor(_weight(), "int8").to("cpu")
+    x = _x(dtype=F16)
+    assert op(x, qw).dtype == F16
+    assert op(x, _weight().to(F16)).dtype == F32
+    assert wrap_compiled_op(_Upcasting(), False, "linear", torch.ops.aten.linear, "u2", {})(x, _weight().to(F16)).dtype == F32
 
 
 def test_an_unsupported_op_is_refused_by_name():

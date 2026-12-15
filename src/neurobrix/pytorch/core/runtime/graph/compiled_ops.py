@@ -254,10 +254,10 @@ class CompiledOpResolver:
         # Resolve the raw function via special handlers or standard lookup
         func = self._resolve_op_func(op_name, attrs, op_uid=op_uid)
 
-        # DtypeEngine wraps with AMP casting at compile time
-        # Custom ops already have their prefix; only add aten:: for standard ops
-        dtype_op_type = op_name if "::" in op_name else f"aten::{op_name}"
-        return self.dtype_engine.compile_op(dtype_op_type, func, attrs, op_uid=op_uid)
+        # DtypeEngine wraps with AMP casting at compile time, the quantized GEMM dispatch outside it (the Triton twin's
+        # order: a QuantizedWeight's GEMM reads the activation the graph holds)
+        from neurobrix.pytorch.core.runtime.runtime_quant import wrap_compiled_op
+        return wrap_compiled_op(self.dtype_engine, self.use_quantized_weights, op_name, func, op_uid, attrs)
 
     def _resolve_op_func(self, op_name: str, attrs: Dict[str, Any],
                          op_uid: Optional[str] = None) -> Callable:
@@ -1095,9 +1095,6 @@ class CompiledOpResolver:
         if op_name in self._op_cache:
             return self._op_cache[op_name]
 
-        if self.use_quantized_weights and op_name in ("mm", "addmm", "matmul", "linear"):
-            from neurobrix.pytorch.core.runtime.runtime_quant import maybe_wrap_quantized_op
-            return maybe_wrap_quantized_op(True, op_name, getattr(torch.ops.aten, op_name))
         # Priority 1: torch.ops.aten
         if hasattr(torch.ops.aten, op_name):
             op = getattr(torch.ops.aten, op_name)
