@@ -38,17 +38,22 @@ Lever record: validation_outputs/precision_census_2026_09_05/RECORD.md.
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import hashlib
 import json
+import logging
 import math
 import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, Optional
+from typing import Any, Dict, FrozenSet, Optional, Tuple
 
 from neurobrix.core.aten_names import is_metadata_op
 from neurobrix import branch_door
+
+_log = logging.getLogger(__name__)
 
 FORMAT = "nbx-precision-calibration/1"
 from neurobrix.core.paths import engine_home as _engine_home
@@ -181,18 +186,20 @@ class RangeCensus:
         self._acc_host: Dict[str, float] = {}         # outputs measured on the host (`observe_host`)
         self._nonfinite_host: Dict[str, bool] = {}
         self.passes = 0
+        self.decode_steps = 0      # the passes that were one decode step of an autoregressive flow
+        self.settled = False       # a decode step observed no op the census had not seen (`pass_done`)
+        self._seen = 0             # ops observed when the last pass ended
+        self.stimulus: Dict[str, Any] = {}   # the measuring request's fields (`measure_request`)
         self.dag: Optional[Dict[str, Any]] = None
-        self.cache_path: Optional[str] = None
         self.signature: Optional[str] = None
 
-    def bind(self, dag: Dict[str, Any], cache_path: Optional[str]) -> None:
+    def bind(self, dag: Dict[str, Any]) -> None:
         """Bind the census to the graph at the point the precision contract
         is resolved - and freeze the graph signature THERE: the executor
         rewrites its graph afterwards (attention rescale normalisation,
         expert fusion), and the record must carry the identity the next
         load compares against, not the identity of the rewritten graph."""
         self.dag = dag
-        self.cache_path = cache_path
         self.signature = graph_signature(dag)
 
     def observe_host(self, op_uid: str, magnitude: float, nonfinite: bool) -> None:
@@ -220,8 +227,23 @@ class RangeCensus:
         else:
             measure.accumulate(acc, self._nonfinite[op_uid], mx, nf)
 
-    def pass_done(self) -> None:
+    def pass_done(self, decode: bool = False) -> None:
+        """One pass of the component ended. `decode`: the pass was one decode step of an autoregressive flow;
+        the first decode step that observed no op the census had not seen before it settles the census
+        (`settled`): every op the request runs has been seen, and a model run's measurement may end there
+        (`settle`). A calibration ignores it and measures the whole request."""
         self.passes += 1
+        seen = len(self._acc.keys() | self._acc_host.keys())
+        if decode:
+            self.decode_steps += 1
+            self.settled = self.settled or seen == self._seen
+        self._seen = seen
+
+    def discard(self) -> None:
+        """Forget what was observed; the binding (graph and signature) stays."""
+        self._acc, self._nonfinite, self._acc_host, self._nonfinite_host = {}, {}, {}, {}
+        self.passes = self.decode_steps = self._seen = 0
+        self.settled = False
 
     def finalize(self) -> Dict[str, float]:
         """Largest finite magnitude per op (one host read per op)."""
@@ -236,55 +258,96 @@ class RangeCensus:
         return sorted(seen)
 
 
-# Process-wide calibration session: {component_name: RangeCensus}. None when
-# no calibration runs - the sequences' op loops read it once per run. Two
-# ways in: `neurobrix calibrate` measures every component that asks
-# (`begin_calibration`, `_EVERY`); a model run measures only the components it
-# enrolled because they have no usable record (`enroll`, written at the end of
-# the request by `take_enrolled` + `record_of`).
-_ACTIVE: Optional[Dict[str, RangeCensus]] = None
+# Process-wide calibration session: {(container, component_name): RangeCensus}. None when
+# no calibration runs - the sequences' op loops read it once per run. A census belongs to
+# one container and one of its components: two models served in one process commonly share
+# component names (transformer, text_encoder, vae), each keeps its own. The container is the
+# extracted container's cache path, the one the engine reads the container's own record and
+# names the store record by (`precision_contract.registry_model_name`); a census site that
+# does not hold it reads the container whose work runs (`container_scope`). Two ways in:
+# `neurobrix calibrate` measures every component that asks (`begin_calibration`, `_EVERY`);
+# a model run measures only the components it enrolled because they have no usable record
+# (`enroll`; written by `write_measured` when the census settles on a decode step, `settle`,
+# else at the end of the request, `take_enrolled`).
+_ACTIVE: Optional[Dict[Tuple[Optional[str], str], RangeCensus]] = None
 _EVERY = False
+_CONTAINER: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("nbx_census_container", default=None)
+_UNMEASURED: contextvars.ContextVar[bool] = contextvars.ContextVar("nbx_unmeasured_request", default=False)
 
 
-def begin_calibration() -> Dict[str, RangeCensus]:
+@contextlib.contextmanager
+def container_scope(container: Optional[str]):
+    """The work inside belongs to `container` (an extracted container's cache path): a census site
+    that names only its component reads that container's census. The runtime executor enters it
+    around its setup and around each unit of a request."""
+    token = _CONTAINER.set(container)
+    try:
+        yield
+    finally:
+        _CONTAINER.reset(token)
+
+
+@contextlib.contextmanager
+def unmeasured_request():
+    """The request inside measures nothing (a serving daemon's warmup request): what its run
+    observed is dropped at its end and the components stay enrolled for the next request."""
+    token = _UNMEASURED.set(True)
+    try:
+        yield
+    finally:
+        _UNMEASURED.reset(token)
+
+
+def request_measures() -> bool:
+    """False inside `unmeasured_request`."""
+    return not _UNMEASURED.get()
+
+
+def _key(component_name: str, container: Optional[str]) -> Tuple[Optional[str], str]:
+    return (container if container is not None else _CONTAINER.get(), component_name)
+
+
+def begin_calibration() -> Dict[Tuple[Optional[str], str], RangeCensus]:
     global _ACTIVE, _EVERY
     _ACTIVE, _EVERY = {}, True
     return _ACTIVE
 
 
-def end_calibration() -> Optional[Dict[str, RangeCensus]]:
+def end_calibration() -> Optional[Dict[Tuple[Optional[str], str], RangeCensus]]:
     global _ACTIVE, _EVERY
     session, _ACTIVE, _EVERY = _ACTIVE, None, False
     return session
 
 
-def active_census(component_name: Optional[str]) -> Optional[RangeCensus]:
-    """The census of one component while a calibration is active, or while a
-    model run measures that component (`enroll`), else None."""
+def active_census(component_name: Optional[str], container: Optional[str] = None) -> Optional[RangeCensus]:
+    """The census of one component of `container` (default: the container whose work runs,
+    `container_scope`) while a calibration is active, or while a model run measures that
+    component (`enroll`), else None."""
     if _ACTIVE is None or not component_name:
         return None
-    census = _ACTIVE.get(component_name)
+    key = _key(component_name, container)
+    census = _ACTIVE.get(key)
     if census is None and _EVERY:
-        census = _ACTIVE[component_name] = RangeCensus()
+        census = _ACTIVE[key] = RangeCensus()
     return census
 
 
-def enroll(component_name: str, dag: Dict[str, Any], cache_path: Optional[str]) -> Optional[RangeCensus]:
-    """A model run measures `component_name`'s record on its own conservative run: the census a
-    calibration installs, for this component only, bound to `dag`. None when nothing is enrolled:
-    a calibration is running (it measures every component and writes them itself), or the
-    component is already measured for another container in this process."""
+def enroll(container: Optional[str], component_name: str, dag: Dict[str, Any]) -> bool:
+    """A model run measures `component_name`'s record of `container` on its own conservative run:
+    the census a calibration installs, for this component only, bound to `dag`. False when nothing
+    is newly enrolled: a calibration is running (it measures every component and writes them
+    itself), or this component of this container is enrolled already."""
     global _ACTIVE
     if _EVERY:
-        return None
+        return False
     if _ACTIVE is None:
         _ACTIVE = {}
-    census = _ACTIVE.get(component_name)
-    if census is not None:
-        return census if census.cache_path == cache_path else None
-    census = _ACTIVE[component_name] = RangeCensus()
-    census.bind(dag, cache_path)
-    return census
+    key = _key(component_name, container)
+    if key in _ACTIVE:
+        return False
+    census = _ACTIVE[key] = RangeCensus()
+    census.bind(dag)
+    return True
 
 
 def measuring() -> bool:
@@ -292,18 +355,79 @@ def measuring() -> bool:
     return _ACTIVE is not None and not _EVERY
 
 
-def take_enrolled(cache_path: Optional[str]) -> Dict[str, RangeCensus]:
-    """The censuses a model run enrolled for the container at `cache_path`, by component,
-    removed from the session (their measurement ends here); {} when there is none."""
+def take_enrolled(container: Optional[str]) -> Dict[str, RangeCensus]:
+    """The censuses a model run enrolled for `container`, by component, removed from the session
+    (their measurement ends here); {} when there is none. Inside `unmeasured_request` nothing is
+    taken: the censuses are emptied of what that request observed and stay enrolled."""
     global _ACTIVE
     if _EVERY or _ACTIVE is None:
         return {}
-    taken = {c: census for c, census in _ACTIVE.items() if census.cache_path == cache_path}
-    for c in taken:
-        del _ACTIVE[c]
+    mine = {key: census for key, census in _ACTIVE.items() if key[0] == container}
+    if not request_measures():
+        for census in mine.values():
+            census.discard()
+        return {}
+    for key in mine:
+        del _ACTIVE[key]
     if not _ACTIVE:
         _ACTIVE = None
-    return taken
+    return {component: census for (_, component), census in mine.items()}
+
+
+def measure_request(container: Optional[str], stimulus: Dict[str, Any]) -> None:
+    """The request now running on `container` is the one its enrolled censuses measure: the stimulus
+    their records will name."""
+    if _EVERY or _ACTIVE is None:
+        return
+    for key, census in _ACTIVE.items():
+        if key[0] == container:
+            census.stimulus = dict(stimulus)
+
+
+def settle(container: Optional[str], component_name: str, engine: str) -> bool:
+    """A model run's census of `component_name` that settled on its last pass (`RangeCensus.settled`):
+    its record is written now and its measurement ends (the component leaves the session); the rest of
+    the request runs as an unmeasured run does. False when nothing settled, inside a request that
+    measures nothing (`unmeasured_request`), and while a calibration runs (it measures whole requests)."""
+    global _ACTIVE
+    if _EVERY or _ACTIVE is None or not request_measures():
+        return False
+    key = _key(component_name, container)
+    census = _ACTIVE.get(key)
+    if census is None or not census.settled:
+        return False
+    del _ACTIVE[key]
+    if not _ACTIVE:
+        _ACTIVE = None
+    write_measured(key[0], component_name, census, engine)
+    return True
+
+
+def write_measured(container: Optional[str], component_name: str, census: RangeCensus, engine: str) -> None:
+    """A model run's measured record of `component_name`, written to the engine store by the builder
+    `neurobrix calibrate` uses (`record_of`), its request's fields as the stimulus; the next load reads it.
+    A census that observed no op is a gap of the census: said by name, nothing written, the next run
+    measures again. A store that cannot be written is said by name and the run goes on."""
+    from neurobrix.core.runtime.precision_contract import registry_model_name
+    model_name = registry_model_name(container)
+    record = record_of(model_name, component_name, census, stimulus=census.stimulus, engine=engine)
+    if record is None:
+        return
+    if record.observed_nothing():
+        _log.warning(f"[DtypeEngine] {model_name}/{component_name}: the census could not see this component's "
+                     f"run ({record.passes} pass(es), no op observed) - no precision record written; the next run "
+                     f"measures it again")
+        return
+    path = store_path(model_name, component_name)
+    try:
+        record.save(path)
+    except OSError as exc:
+        _log.warning(f"[DtypeEngine] {component_name}: the precision record this run measured could not be "
+                     f"written to {path} ({type(exc).__name__}: {exc}) - the next run measures again")
+        return
+    _log.info(f"[DtypeEngine] {component_name}: precision record measured ({len(record.max_abs)} op(s), "
+              f"{record.passes} pass(es), {census.decode_steps} decode step(s)"
+              f"{', settled' if census.settled else ''}) and written -> {path}; the next load reads it")
 
 
 # The request fields that describe the stimulus in a record; file inputs by
@@ -387,6 +511,11 @@ class CalibrationRecord:
                    engine_version=str(engine_version),
                    created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                    non_finite=sorted(non_finite or []))
+
+    def observed_nothing(self) -> bool:
+        """The census saw no op of the component (it ran on a path the census does not see, or did
+        not run): the record carries no information."""
+        return self.passes < 1 or not self.max_abs
 
     def matches(self, dag: Dict[str, Any]) -> bool:
         return self.graph_signature == graph_signature(dag)

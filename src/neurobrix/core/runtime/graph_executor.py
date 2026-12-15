@@ -2889,10 +2889,11 @@ class GraphExecutor:
         # Precision calibration: the component's census, None outside a
         # calibration - one lookup per run, read per op in _store_op_outputs.
         from neurobrix.core.dtype import calibration as _cal_seq
-        self._range_census = _cal_seq.active_census(self._component_name)
+        self._range_census = _cal_seq.active_census(self._component_name, getattr(self, "_cache_path", None))
         # COMPILED MODE (default): uses CompiledSequence with PyTorch ops
         if self.mode == "compiled":
             self._execute_compiled_graph()
+            self._settle_census()
             return
 
         # Compute last use of each tensor for memory management
@@ -2966,9 +2967,23 @@ class GraphExecutor:
 
         # Precision calibration: one pass of this component is complete
         from neurobrix.core.dtype import calibration as _cal
-        _census = _cal.active_census(self._component_name)
+        _census = _cal.active_census(self._component_name, getattr(self, "_cache_path", None))
         if _census is not None:
-            _census.pass_done()
+            _census.pass_done(decode=self.decode_step)
+        self._settle_census()
+
+    def _settle_census(self) -> None:
+        """A model run's census that settled on this run (a decode step observed no op it had not seen,
+        `RangeCensus.settled`): its record is written now (`calibration.settle`) and the rest of the request
+        runs the conservative path as an unmeasured run does - the compiled sequence rebuilt from the next
+        run on, so the fusion store and the captured decode step come back."""
+        census = getattr(self, "_range_census", None)
+        if census is None or not census.settled:
+            return
+        from neurobrix.core.dtype import calibration as _cal
+        if _cal.settle(getattr(self, "_cache_path", None), self._component_name, self.mode):
+            self._range_census = None
+            self._interceptors_dirty = True
 
     def _native_entry(self, input_name: str, value):
         """An input as the native engines take it at the component's entry (the PyTorch branch's `entry`)."""

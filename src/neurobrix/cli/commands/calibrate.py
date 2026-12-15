@@ -136,7 +136,8 @@ def cmd_calibrate(args) -> int:
         return int(rc)
 
     written = []
-    for component, census in session.items():
+    # The session holds a census per (container, component): the reference run's one container here.
+    for (_container, component), census in session.items():
         record = cal.record_of(model_name, component, census, stimulus=stimulus, engine=engine)
         if record is None:
             print(f"[calibrate] {component}: census never bound to a graph - skipped")

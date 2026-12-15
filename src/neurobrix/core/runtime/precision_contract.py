@@ -188,7 +188,7 @@ def load_calibration(cache_path: Optional[str], component_name: str,
         record = _cal.load_record(model_name, component_name)         # the engine store
     if record is None or dag is None:
         return record
-    if record.passes < 1 or not record.max_abs:
+    if record.observed_nothing():
         # A record that observed nothing (the component ran on a path the
         # census does not see) carries no information: the contract would
         # switch on blind. Refused loudly; the component stays conservative.
@@ -231,9 +231,9 @@ def resolve(cache_path: Optional[str], component_name: str,
     # HERE - the one resolve site every engine goes through (compiled,
     # sequential, triton, triton_sequential) - so the record can be written
     # at the end whatever the engine and whatever the compute dtype.
-    census = _cal.active_census(component_name)
-    if census is not None and dag is not None and census.cache_path in (None, cache_path):
-        census.bind(dag, cache_path)
+    census = _cal.active_census(component_name, cache_path)
+    if census is not None and dag is not None:
+        census.bind(dag)
     compute_dtype = str(compute_dtype).replace("torch.", "")
     if compute_dtype != "float16":
         return False, frozenset(), frozenset()
@@ -299,8 +299,10 @@ def resolve(cache_path: Optional[str], component_name: str,
 
 def _measure_on_this_run(cache_path: Optional[str], component_name: str, dag: Dict[str, Any]) -> None:
     """The component runs the conservative path for want of a usable record: the census
-    `neurobrix calibrate` installs observes this run and its record is written to the engine
-    store at the end of the request (the PyTorch executor's `_end_of_request`). A record the
+    `neurobrix calibrate` installs observes this run (keyed by this container and component) and
+    its record is written to the engine store when its census settles on a decode step
+    (`calibration.settle`), else at the end of the request (the PyTorch executor's
+    `_end_of_request`); the next load reads it. A record the
     container carries is never measured over, even when refused: it keeps precedence. A
     stored record refused here (stale or empty) is measured again and overwritten."""
     if _cal.load_embedded_record(cache_path, component_name) is not None:
@@ -308,8 +310,7 @@ def _measure_on_this_run(cache_path: Optional[str], component_name: str, dag: Di
     model_name = registry_model_name(cache_path)
     if not model_name:
         return
-    already = _cal.active_census(component_name)
-    if _cal.enroll(component_name, dag, cache_path) is None or already is not None:
+    if not _cal.enroll(cache_path, component_name, dag):
         return
     path = _cal.store_path(model_name, component_name)
     if path.exists():

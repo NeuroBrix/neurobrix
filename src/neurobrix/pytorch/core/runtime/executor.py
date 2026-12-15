@@ -318,16 +318,19 @@ class RuntimeExecutor:
         """
         if self._is_setup:
             return
-        # before any executor loads a weight (pytorch/core/runtime/torch_allocator.py, read through the branch door)
-        configure_torch_allocator, configure_memory_fraction, bound_to_imposed_rung = _branch_door.names(
-            "core.runtime", "torch_allocator", "configure_torch_allocator", "configure_memory_fraction",
-            "bound_to_imposed_rung", mode="compiled")
-        configure_torch_allocator(self.plan)
-        bound_to_imposed_rung(self.plan, declared=configure_memory_fraction(self.plan))
-        self._setup_modules()
-        self._setup_executors()
-        self._init_strategy()
-        self._is_setup = True
+        # The census sites of what this setup compiles read this container's censuses (core/dtype/calibration.py).
+        from neurobrix.core.dtype import calibration as _cal
+        with _cal.container_scope(self._container_identity()):
+            # before any executor loads a weight (pytorch/core/runtime/torch_allocator.py, read through the branch door)
+            configure_torch_allocator, configure_memory_fraction, bound_to_imposed_rung = _branch_door.names(
+                "core.runtime", "torch_allocator", "configure_torch_allocator", "configure_memory_fraction",
+                "bound_to_imposed_rung", mode="compiled")
+            configure_torch_allocator(self.plan)
+            bound_to_imposed_rung(self.plan, declared=configure_memory_fraction(self.plan))
+            self._setup_modules()
+            self._setup_executors()
+            self._init_strategy()
+            self._is_setup = True
 
     def _arm_random_streams(self, inputs: Dict[str, Any], merged_defaults: Dict[str, Any]) -> None:
         """Arm the run's random streams, once per request.
@@ -383,7 +386,20 @@ class RuntimeExecutor:
         with load_span():
             self.setup()
         scope = self._request_state().scope(f"{self.mode} request")
-        return scope.run(self._request_units(scope, inputs, kv_session, constraint))
+        # Each unit runs as this container's work: a census site reads this container's censuses.
+        from neurobrix.core.dtype import calibration as _cal
+        from neurobrix.core.runtime.steps import in_context
+        identity = self._container_identity()
+        return in_context(scope.run(self._request_units(scope, inputs, kv_session, constraint)),
+                          lambda: _cal.container_scope(identity))
+
+    def _container_identity(self) -> str:
+        """The container this executor runs, as the engine identifies it: its extracted cache path (the graph
+        executors' `_cache_path`, the key of its censuses and of its records' model name), read once."""
+        identity = self.__dict__.get("_container_id")
+        if identity is None:
+            identity = self._container_id = str(ensure_extracted(Path(self._nbx_path_str)))
+        return identity
 
     def _process_wide_slots(self):
         """The branch's process-wide request state: the run stream and the graph's random-op generator."""
@@ -434,6 +450,9 @@ class RuntimeExecutor:
         # resolver binds them.
         from neurobrix.core.runtime.resolution.variable_resolver import to_engine_container
         inputs = to_engine_container(inputs, self.mode)
+        from neurobrix.core.dtype import calibration as _cal
+        if _cal.measuring():                    # the stimulus the records this request measures will name
+            _cal.measure_request(self._container_identity(), _cal.stimulus_of_inputs(inputs))
         merged_defaults = self._prepare_defaults(inputs)
         if self._binned_request is not None:
             # The request's own height/width are bound into the resolver as given; a binned
@@ -496,30 +515,18 @@ class RuntimeExecutor:
         run_generator.arm(None)
 
     def _write_measured_records(self, completed: Optional[Dict[str, Any]]) -> None:
-        """The precision records this run measured (`precision_contract.resolve(measure=True)` enrolled every
-        component it found without a usable record), written to the engine store by the builder `neurobrix
-        calibrate` uses, the request's fields as the stimulus; the next run reads them. A failed request writes
-        nothing (the next run measures again); a store that cannot be written is said by name and the run goes on."""
+        """The precision records this request still measures at its end (`precision_contract.resolve(measure=True)`
+        enrolled every component it found without a usable record; a census that settled on a decode step was
+        written there, `calibration.settle`), written by `calibration.write_measured`; the next load reads them. A
+        failed request writes nothing (the next run measures again); a request that measures nothing
+        (`calibration.unmeasured_request`, a serving daemon's warmup) leaves them enrolled for the next one."""
         from neurobrix.core.dtype import calibration as cal
-        taken = cal.take_enrolled(str(ensure_extracted(Path(self._nbx_path_str))))
+        identity = self._container_identity()
+        taken = cal.take_enrolled(identity)
         if not taken or completed is None:
             return
-        from neurobrix.core.runtime.precision_contract import registry_model_name
-        stimulus = cal.stimulus_of_inputs(completed)
         for component, census in taken.items():
-            model_name = registry_model_name(census.cache_path)
-            record = cal.record_of(model_name, component, census, stimulus=stimulus, engine=self.mode)
-            if record is None:
-                continue
-            path = cal.store_path(model_name, component)
-            try:
-                record.save(path)
-            except OSError as exc:
-                logger.warning(f"[DtypeEngine] {component}: the precision record this run measured could not be "
-                               f"written to {path} ({type(exc).__name__}: {exc}) - the next run measures again")
-                continue
-            logger.info(f"[DtypeEngine] {component}: precision record measured ({len(record.max_abs)} op(s), "
-                        f"{record.passes} pass(es)) and written -> {path}; the next run reads it")
+            cal.write_measured(identity, component, census, self.mode)
 
     def _prepare_defaults(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         """Prepare merged defaults from family config, pkg defaults, and user inputs."""
