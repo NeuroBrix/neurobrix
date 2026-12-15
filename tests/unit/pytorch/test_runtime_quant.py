@@ -427,10 +427,11 @@ def test_the_windows_lock_holds_the_first_byte_reports_busy_and_waits_out_its_re
     import errno
     import neurobrix.core.state.quant_cache_layout as qcl
 
+    import os
     calls, busy = [], {"left": 2}
 
     def _locking(fd, mode, nbytes):
-        calls.append((mode, nbytes))
+        calls.append((mode, nbytes, os.lseek(fd, 0, os.SEEK_CUR)))
         if mode == 2:
             raise OSError(errno.EACCES, "locked")
         if mode == 1 and busy["left"]:
@@ -441,8 +442,12 @@ def test_the_windows_lock_holds_the_first_byte_reports_busy_and_waits_out_its_re
     monkeypatch.setattr(qcl, "_msvcrt", SimpleNamespace(LK_UNLCK=0, LK_LOCK=1, LK_NBLCK=2, locking=_locking),
                         raising=False)
     with (tmp_path / "l").open("a+", encoding="utf-8") as fh:
+        fh.write("xy")
+        fh.flush()
         with pytest.raises(BlockingIOError):
             qcl.acquire_file_lock(fh, exclusive=True, nonblocking=True)
+        fh.seek(2)
         qcl.acquire_file_lock(fh, exclusive=False, nonblocking=False)
+        fh.seek(2)
         qcl.release_file_lock(fh)
-    assert calls == [(2, 1), (1, 1), (1, 1), (1, 1), (0, 1)]
+    assert calls == [(2, 1, 0), (1, 1, 0), (1, 1, 0), (1, 1, 0), (0, 1, 0)]

@@ -179,12 +179,12 @@ INT4_RUN_DTYPES = {_F16: _F32}
 _ROTATION_F32_ROWS = 4
 
 
-def int4_row_block(n: int, k: int, run: torch.dtype, rotate: bool = False) -> int:
-    """The activation rows an int4 GEMM over an [n, k] weight runs at a time in `run` (`INT4_RUN_DTYPES`): as many as
-    keep the block's `run` copy and its `run` output ([rows, k + n]), and where the weight is `rotate`d
-    (int4_hadamard) the rotation's fp32 rows of the block, within the packed codes' bytes (ceil(n / 2) x k), at least
-    one."""
-    per_row = (k + n) * run.itemsize + (_ROTATION_F32_ROWS * k * _F32.itemsize if rotate else 0)
+def int4_row_block(n: int, k: int, run: torch.dtype, rotate: bool = False, *, cast: bool = True) -> int:
+    """The activation rows an int4 GEMM over an [n, k] weight runs at a time: as many as keep the block's transients
+    within the packed codes' bytes (ceil(n / 2) x k), at least one. When `cast` is True (`run != x.dtype`,
+    `INT4_RUN_DTYPES`), each row holds its `run` copy and its `run` output ([rows, k + n]); when `rotate` is True
+    (int4_hadamard), each row holds the rotation's fp32 rows (`_ROTATION_F32_ROWS` of `k`)."""
+    per_row = ((k + n) * run.itemsize if cast else 0) + (_ROTATION_F32_ROWS * k * _F32.itemsize if rotate else 0)
     return max(1, (math.ceil(n / 2) * k) // per_row)
 
 
@@ -416,16 +416,19 @@ def _int4_gemm(x2: torch.Tensor, qw: QuantizedWeight) -> torch.Tensor:
                            f"{'/'.join(dtype_name(d) for d in spec.dtypes)} activations, not {dtype_name(x2.dtype)}")
     kernel = getattr(torch.ops.aten, qw.kernel)
     run, rotate = INT4_RUN_DTYPES.get(x2.dtype, x2.dtype), qw.mode == "int4_hadamard"
-    if run == x2.dtype and not rotate:
+    cast = run != x2.dtype
+    if not cast and not rotate:
         return kernel(x2.contiguous(), qw.data, qw.group_size, qw.scale.to(x2.dtype))
     n, k = int(qw.orig_shape[0]), int(qw.orig_shape[1])
-    rows, scale = int4_row_block(n, k, run, rotate), qw.scale.to(run)
+    rows, scale = int4_row_block(n, k, run, rotate, cast=cast), qw.scale.to(run)
+    if not cast and x2.shape[0] <= rows:
+        return kernel(hadamard_rotate(x2, qw.group_size).contiguous(), qw.data, qw.group_size, scale)
     out = x2.new_empty(x2.shape[0], n)
     for start in range(0, x2.shape[0], rows):
         block = x2[start:start + rows]
         if rotate:
             block = hadamard_rotate(block, qw.group_size)
-        out[start:start + rows] = kernel(block.to(run).contiguous(), qw.data, qw.group_size, scale)
+        out[start:start + rows] = kernel((block.to(run) if cast else block).contiguous(), qw.data, qw.group_size, scale)
     return out
 
 

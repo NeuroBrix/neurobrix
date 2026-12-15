@@ -603,14 +603,22 @@ def test_an_fp16_int4_gemm_runs_the_fp32_kernel_in_row_blocks_within_the_packed_
 
 
 def test_an_int4_hadamard_gemm_rotates_and_runs_its_activation_in_row_blocks_within_the_packed_codes_bytes():
-    """A 300-row bf16 activation over a [64, 128] int4_hadamard weight: each block's rotation (fp32 rows of K) and its
-    copy and output stay within the packed codes' bytes (32 x 128), so the kernel runs ceil(300 / block) times, the
-    output equal to the whole activation rotated then run once."""
+    """A 300-row bf16 activation over a [64, 128] int4_hadamard weight: when the run dtype equals the activation dtype,
+    only the rotation's fp32 rows are bounded against the packed codes' bytes (32 x 128), so a batch that fits runs in
+    one kernel call and a 300-row activation runs ceil(300 / block) times, equal to rotating whole then running once."""
     qw = quantize_tensor(_weight(64, 128), "int4_hadamard")
     packed = qw.to("cpu")
+    block = wq.int4_row_block(64, 128, BF16, rotate=True, cast=False)
+    assert block == (32 * 128) // (4 * 128 * 4) == 2
+    x_fit = _x(m=block, dtype=BF16)
+    with _Calls() as seen_fit:
+        y_fit = quantized_linear(x_fit, packed)
+    fit_shapes = [s for n, s in seen_fit.calls if n == "_weight_int4pack_mm_for_cpu"]
+    assert len(fit_shapes) == 1 and fit_shapes[0][0] == block, fit_shapes
+    assert y_fit.dtype == BF16 and torch.equal(
+        y_fit, torch.ops.aten._weight_int4pack_mm_for_cpu(hadamard_rotate(x_fit, qw.group_size), packed.data,
+                                                          qw.group_size, packed.scale.to(BF16)))
     x = _x(m=300, dtype=BF16)
-    block = wq.int4_row_block(64, 128, BF16, rotate=True)
-    assert block == (32 * 128) // (192 * 2 + 4 * 128 * 4) == 1
     with _Calls() as seen:
         y = quantized_linear(x, packed)
     shapes = [s for n, s in seen.calls if n == "_weight_int4pack_mm_for_cpu"]

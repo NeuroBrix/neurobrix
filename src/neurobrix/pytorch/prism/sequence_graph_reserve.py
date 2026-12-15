@@ -46,10 +46,10 @@ The step keys priced are the set the engine keeps (`sequence_graph.kept_step_row
 its one-token step, and for a request that verifies drafts (`InputConfig.speculative`, `--speculative ngram`) a verify
 step of each row count it may bring (its token and 1 .. MAX_STEP_ROWS - 1 drafted), one captured step each; a step of
 another shape, in a run or a serving daemon, releases the kept one of its row count before its own capture. The kept
-steps share ONE pool and one warm-up stream: their allocations are replayed one key after the other through the one
-allocator, in ascending rows (the one-token key is captured first, the verify keys as drafts arrive), so a block a key
-frees serves the next and only what each holds past its segments adds up; the input copies and the driver's graph
-memory are each key's own, added. The allocator's mode is the one the run sets: the operator's own settings
+steps share ONE pool and one warm-up stream: the engine captures each key in the order its step arrives, and the
+pool reservation depends on that order (a block one key frees can serve the next), so every capture order is priced
+(`decode_reserve`) and the largest reservation is kept; the input copies and the driver's graph memory are each
+key's own, added. The allocator's mode is the one the run sets: the operator's own settings
 (`torch_allocator.OPERATOR_ENV`), else the vendor file's `memory.compiled_allocator_settings`. The step is priced on
 each card model that captures it, from that model's vendor file, and the largest price is kept: the decoder is placed
 after it is priced, on any of them.
@@ -428,7 +428,7 @@ def decode_reserve(profiler, input_config, is_decode: bool, profile, mode: str, 
 
 
 def _priced_on(memory: Dict[str, Any], events, where: str, rows: Tuple[int, ...] = (1,)) -> CapturedStepPrice:
-    """The kept steps' `events` (`kept_steps_events`, of the step keys of `rows`) priced from one card model's vendor
+    """The kept steps' `events` (`captured_in_order`, for one capture order of `rows`) priced from one card model's vendor
     file (`memory`: its memory section), `where` its name."""
     pool_events, side_events, copy_events, nodes = events
     expandable = expandable_segments(allocator_settings(memory))
