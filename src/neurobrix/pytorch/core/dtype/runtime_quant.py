@@ -5,8 +5,11 @@
 orthonormal Hadamard matrix, so the activations are rotated the same way at the GEMM (the Triton branch's semantics).
 
 A quantized weight runs through torch's native weight-only GEMM where the device has one for its compute dtype
-(`fused_gemm_for`, the one capability rule), bound once when the weight reaches its device (`bind_fused_gemm`). Otherwise an
-`int8` weight is dequantized at each GEMM and an `int4` one is refused by name: the PyTorch branch has no int4 GEMM of its own.
+(`fused_gemm_for`, the one capability rule; a half activation is widened to the fp32 a kernel reads), bound once when the
+weight reaches its device (`bind_fused_gemm`). A kernel bounded to a GEMV (`FusedGemm.gemv_bits`) computes the decode rows,
+and a wider product, like an `int8` weight with no kernel, runs the dense GEMM of its dequantized row tiles, as many rows at
+once as the device's free bytes hold (`_quantized_product`, the Triton twin's per-tile dequant). An `int4` weight with no
+kernel is refused by name: the PyTorch branch has no int4 GEMM of its own.
 """
 from __future__ import annotations
 
@@ -17,7 +20,6 @@ import struct
 from typing import Callable, Optional, Tuple, Union
 
 import torch
-import torch.nn.functional as F
 
 from neurobrix.core.state.price import validate_weight_quant_option
 from neurobrix.core.state.quant_cache_layout import VALID_RUNTIME_QUANT_MODES as VALID_RUNTIME_QUANT_MODES
@@ -38,21 +40,37 @@ class FusedGemm:
     dtypes: Tuple[torch.dtype, ...]              # the activation dtypes it reads (its scales take the same dtype)
     min_capability: Optional[Tuple[int, int]]    # the lowest compute capability its kernel image is built for
     n_multiple: int                              # the output rows its packing takes in one tile
+    #: rows x weight bits up to which the kernel computes a product (a weight-streaming GEMV); above it the weight's
+    #: tiles are dequantized for the device's dense GEMM. The nbxtensor rule its Triton twin runs by
+    #: (`quantized_matmul_gpu`: Split-K GEMV while `M * quant_bits <= 32`, the 32-bit FMA word measured on V100, a
+    #: Tensor-Core GEMM above). None: the kernel computes every product.
+    gemv_bits: Optional[int] = None
+
+    def reads(self, dtype: torch.dtype) -> Optional[torch.dtype]:
+        """The dtype this kernel reads a `dtype` activation in: `dtype` itself, else the narrowest of its own dtypes
+        that holds every `dtype` value exactly (an fp16 or bf16 activation widened to fp32), else None. The kernel
+        accumulates in fp32 and the product returns to the activation's dtype (`_fused_linear`), so a widened
+        activation computes what the dense GEMM of that dtype computes, without the weight ever dequantized."""
+        if dtype in self.dtypes:
+            return dtype
+        held = [d for d in self.dtypes if d.is_floating_point and torch.promote_types(dtype, d) == d]
+        return min(held, key=lambda d: torch.finfo(d).bits) if held else None
 
 
 _F32, _F16, _BF16 = torch.float32, torch.float16, torch.bfloat16
 # int8: `_weight_int8pack_mm` (CPU: f32/f16/bf16; CUDA: `weight_int8pack_mm_kernel(const float*, ...)` reads fp32 alone,
-# built for every arch). int4: the CPU kernel packs 16 output rows; the CUDA tinygemm kernel takes bf16 alone
+# built for every arch: a half activation is widened to it, `FusedGemm.reads`). int4: the CPU kernel packs 16 output rows;
+# the CUDA tinygemm kernel takes bf16 alone
 # (`A.dtype() == at::kBFloat16`) and its translation unit holds no function below sm_80: a lower card has no int4 kernel image.
 _FUSED_GEMMS = {
     ("cpu", "int8"): FusedGemm("_weight_int8pack_mm", None, "CPU", (_F32, _F16, _BF16), None, 1),
-    ("cuda", "int8"): FusedGemm("_weight_int8pack_mm", None, "CUDA", (_F32,), None, 1),
+    ("cuda", "int8"): FusedGemm("_weight_int8pack_mm", None, "CUDA", (_F32,), None, 1, gemv_bits=32),
     ("cpu", "int4"): FusedGemm("_weight_int4pack_mm_for_cpu", "_convert_weight_to_int4pack_for_cpu", "CPU", (_F32, _F16, _BF16),
                                None, 16),
     ("cuda", "int4"): FusedGemm("_weight_int4pack_mm", "_convert_weight_to_int4pack", "CUDA", (_BF16,), (8, 0), 8),
 }
-# the activation dtypes each bound kernel reads, by (kernel, device type): read at every fused GEMM
-_KERNEL_DTYPES = {(s.kernel, dev): s.dtypes for (dev, _), s in _FUSED_GEMMS.items()}
+# each bound kernel, by (kernel, device type): its dtypes and its GEMV bound, read at every fused GEMM
+_KERNELS = {(s.kernel, dev): s for (dev, _), s in _FUSED_GEMMS.items()}
 
 
 def _base_mode(mode: str) -> str:
@@ -78,9 +96,9 @@ def fused_gemm_for(device_type: str, capability: Optional[Tuple[int, int]], dtyp
         need = ".".join(map(str, spec.min_capability))
         have = ".".join(map(str, capability)) if capability is not None else "unknown"
         return None, f"aten::{spec.kernel} is built for compute capability {need} and above; the device has {have}"
-    if dtype not in spec.dtypes:
+    if spec.reads(dtype) is None:
         return None, (f"aten::{spec.kernel} on {device_type} reads {'/'.join(str(d).split('.')[-1] for d in spec.dtypes)} "
-                      f"activations; the compute dtype is {str(dtype).split('.')[-1]}")
+                      f"activations, none of which holds the compute dtype {str(dtype).split('.')[-1]} exactly")
     return spec, ""
 
 
@@ -211,10 +229,20 @@ def tinygemm_bytes(qw: QuantizedWeight) -> torch.Tensor:
     return (((qw.data & 0x0F) << 4) | (qw.data >> 4)).contiguous()
 
 
-def dequantize_tensor(qw: QuantizedWeight, *, out_dtype: Optional[torch.dtype] = None) -> torch.Tensor:
-    """Restore a `QuantizedWeight` to `out_dtype` (or `qw.orig_dtype`), in its original basis."""
+def dequantize_tensor(qw: QuantizedWeight, *, out_dtype: Optional[torch.dtype] = None,
+                      rows: Optional[slice] = None) -> torch.Tensor:
+    """Restore a `QuantizedWeight` to `out_dtype` (or `qw.orig_dtype`), in its original basis: the whole weight, or the
+    stored rows `rows` alone, as `dequantize_tensor(qw)[rows]` in the stored `[N, K]` basis (`[:, rows]` of a pretransposed
+    weight): an int8 weight's rows each carry their own scale, and a GEMM over a weight that does not fit the device
+    dequantized whole reads it tile by tile (`_quantized_product`)."""
     target_dtype = out_dtype if out_dtype is not None else qw.orig_dtype
-    if _base_mode(qw.mode) == "int8":
+    if rows is not None:
+        if _base_mode(qw.mode) != "int8" or len(qw.orig_shape) != 2:
+            raise RuntimeError(f"ZERO FALLBACK: an {qw.mode} weight {tuple(qw.orig_shape)} is dequantized whole: only a 2D "
+                               f"int8 weight is stored by row")
+        n = qw.data.shape[0]
+        w = qw.data[rows].float() * qw.scale.float().reshape(n, 1)[rows]
+    elif _base_mode(qw.mode) == "int8":
         w = (qw.data.float() * qw.scale.float().reshape(qw.data.shape[0], 1)).reshape(qw.orig_shape)
     elif qw.kernel is not None:
         raise RuntimeError(f"ZERO FALLBACK: an {qw.mode} weight bound to aten::{qw.kernel} runs only through that kernel, "
@@ -250,8 +278,9 @@ def bind_fused_gemm(qw: QuantizedWeight, spec: Optional[FusedGemm],
                     dtype: torch.dtype) -> Union[QuantizedWeight, torch.Tensor]:
     """Bind a weight already on its device to `spec`'s kernel computing in `dtype` (`fused_gemm_for`'s answer for that device).
 
-    An int8 weight with no kernel stays as it is (dequantized at each GEMM). An int4 weight whose output rows the kernel's
-    packing cannot tile is restored once to a dense `dtype` weight holding its int4 values."""
+    An int8 weight with no kernel stays as it is (its row tiles dequantized at each GEMM, `_quantized_product`). An int4
+    weight whose output rows the kernel's packing cannot tile is restored once to a dense `dtype` weight holding its int4
+    values."""
     if spec is None:
         if _base_mode(qw.mode) == "int4":
             raise RuntimeError(f"ZERO FALLBACK: an {qw.mode} weight reached {qw.device} with no fused int4 GEMM to run it")
@@ -260,11 +289,11 @@ def bind_fused_gemm(qw: QuantizedWeight, spec: Optional[FusedGemm],
     if n % spec.n_multiple:
         return dequantize_tensor(qw, out_dtype=dtype)
     if spec.packer is None:
-        return replace(qw, scale=_scales_in(qw, dtype, spec.kernel).reshape(n), kernel=spec.kernel)
+        return replace(qw, scale=_scales_in(qw, spec.reads(dtype), spec.kernel).reshape(n), kernel=spec.kernel)
     g = qw.group_size
     if qw.mode == "int4_hadamard":
         _hadamard_matrix(g, str(qw.device))       # built now, on its device, so no capture or decode step creates it
-    scale = _scales_in(qw, dtype, spec.kernel).t()
+    scale = _scales_in(qw, spec.reads(dtype), spec.kernel).t()
     scales_and_zeros = torch.stack([scale, torch.zeros_like(scale)], dim=-1).contiguous()
     pack = getattr(torch.ops.aten, spec.packer)
     if spec.dispatch_key == "CPU":
@@ -292,7 +321,7 @@ def _fused_linear(x: torch.Tensor, qw: QuantizedWeight, bias: Optional[torch.Ten
     would compute the op below the precision its graph or a precision pin asks."""
     x2 = x.reshape(-1, x.shape[-1])
     compute = torch.promote_types(x2.dtype, qw.scale.dtype)
-    reads = _KERNEL_DTYPES[(qw.kernel, x.device.type)]
+    reads = _KERNELS[(qw.kernel, x.device.type)].dtypes
     if compute not in reads:
         raise RuntimeError(f"ZERO FALLBACK: aten::{qw.kernel} on {x.device.type} reads "
                            f"{'/'.join(str(d).split('.')[-1] for d in reads)} activations; a "
@@ -325,10 +354,80 @@ def _fused_as_transposed(b) -> bool:
     return isinstance(b, QuantizedWeight) and b.kernel is not None and b.pretransposed
 
 
-def _materialize_weight(weight: Union[torch.Tensor, QuantizedWeight], dtype: torch.dtype) -> torch.Tensor:
-    if isinstance(weight, QuantizedWeight):
-        return dequantize_tensor(weight, out_dtype=dtype)
-    return weight
+def _free_device_bytes(device: torch.device) -> Optional[int]:
+    """The bytes a GEMM may take on `device` now: what the driver has free plus what the caching allocator holds unused;
+    None where the device states none (the host), and the weight is then dequantized whole."""
+    if device.type != "cuda":
+        return None
+    free, _total = torch.cuda.mem_get_info(device)
+    return int(free + torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device))
+
+
+def _row_tiles(qw: QuantizedWeight, dtype: torch.dtype, m_rows: int, out_bytes: int) -> list:
+    """The stored rows of `qw` in the tiles a GEMM dequantizes at once: as many rows as the device's free bytes hold
+    beside the product (`out_bytes`): each row held once in float32 (the scale applied) and once in `dtype`, with the
+    float32 column of the product (or of the activation) it meets. One tile covering every row where the weight fits
+    whole, or where the device states no free bytes; an int4 weight, packed by group, is always one tile."""
+    n, k = int(qw.data.shape[0]), int(qw.orig_shape[-1])
+    free = _free_device_bytes(qw.device)
+    if free is None or _base_mode(qw.mode) != "int8" or len(qw.orig_shape) != 2:
+        return [slice(0, n)]
+    f32 = torch.finfo(torch.float32).bits // 8
+    per_row = k * (f32 + torch.finfo(dtype).bits // 8) + m_rows * f32
+    step = max(1, min(n, (free - out_bytes) // per_row))
+    return [slice(i, min(i + step, n)) for i in range(0, n, step)]
+
+
+def _quantized_product(a: torch.Tensor, qw: QuantizedWeight, dtype: torch.dtype, transpose: bool = False,
+                       bias: Optional[torch.Tensor] = None, beta: float = 1, alpha: float = 1) -> torch.Tensor:
+    """`beta * bias + alpha * (a @ R)` (no bias: `a @ R`) for a 2D `a`, where `R` is `qw` dequantized to `dtype` as a GEMM
+    reads it (`dequantize_tensor`), transposed when `transpose` (a linear's `W.T`). The weight is never held dequantized
+    whole when it does not fit the device: its stored rows are read in tiles (`_row_tiles`), the technique of the Triton
+    twin's GEMM (nbxtensor `quantized_matmul_gpu` dequantizes each tile inside its kernel). A stored row is an output
+    column of the product when `R` is the stored `W.T`; it is a slice of the reduction otherwise, and those partial
+    products are summed in float32 before the one narrowing. One tile is the dense GEMM of the whole weight, exactly."""
+    out_cols = (not qw.pretransposed) if transpose else qw.pretransposed
+    n_out = int(qw.data.shape[0]) if out_cols else int(qw.orig_shape[-1])
+    m = int(a.shape[0])
+    tiles = _row_tiles(qw, dtype, m, m * n_out * torch.finfo(torch.float32).bits // 8)
+
+    def r_of(rows):
+        w = dequantize_tensor(qw, out_dtype=dtype, rows=rows)
+        return w.t() if transpose else w
+
+    if len(tiles) == 1:
+        r = r_of(None)
+        return torch.ops.aten.mm(a, r) if bias is None else torch.ops.aten.addmm(bias, a, r, beta=beta, alpha=alpha)
+    if out_cols:
+        parts = []
+        for rows in tiles:
+            b = None if bias is None else (bias[..., rows] if bias.ndim and bias.shape[-1] == n_out else bias)
+            r = r_of(rows)
+            parts.append(torch.ops.aten.mm(a, r) if b is None else torch.ops.aten.addmm(b, a, r, beta=beta, alpha=alpha))
+        return torch.cat(parts, dim=-1)
+    acc = None
+    for rows in tiles:
+        part = torch.ops.aten.mm(a[:, rows].float(), r_of(rows).float())
+        acc = part if acc is None else acc.add_(part)
+    if bias is not None:
+        acc = acc.mul_(alpha)
+        if beta != 0:                                   # addmm reads no bias at beta 0
+            acc = acc.add_(bias.float(), alpha=beta)
+    return acc.to(dtype)
+
+
+def _runs_fused(qw: QuantizedWeight, rows: int) -> bool:
+    """A bound weight's product runs through its kernel: always, or up to its GEMV bound (`FusedGemm.gemv_bits`: the
+    rows a weight-streaming kernel computes faster than the dense GEMM of the dequantized tiles)."""
+    spec = _KERNELS[(qw.kernel, qw.device.type)]
+    bits = 8 if _base_mode(qw.mode) == "int8" else 4
+    return spec.gemv_bits is None or rows * bits <= spec.gemv_bits
+
+
+def _whole(w: Union[torch.Tensor, QuantizedWeight], dtype: torch.dtype) -> torch.Tensor:
+    """A GEMM operand as a dense tensor: a quantized left operand (a weight read as `A @ b`, which no model graph forms
+    over a projection) is dequantized whole to `dtype`."""
+    return dequantize_tensor(w, out_dtype=dtype) if isinstance(w, QuantizedWeight) else w
 
 
 def quantized_linear(
@@ -336,22 +435,28 @@ def quantized_linear(
     weight: Union[torch.Tensor, QuantizedWeight],
     bias: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
-    """Apply linear projection; dense weights go straight to `aten.linear`, bound ones to their fused kernel."""
+    """Apply linear projection; dense weights go straight to `aten.linear`, bound ones to their fused kernel, others to
+    the GEMM of their dequantized tiles."""
     if not isinstance(weight, QuantizedWeight):
         return torch.ops.aten.linear(x, weight, bias)
-    if weight.kernel is not None and not weight.pretransposed:
+    x2 = x.reshape(-1, x.shape[-1])
+    if weight.kernel is not None and not weight.pretransposed and _runs_fused(weight, int(x2.shape[0])):
         return _fused_linear(x, weight, bias)
-    return F.linear(x, _materialize_weight(weight, x.dtype), bias)
+    y = _quantized_product(x2, weight, x.dtype, transpose=True, bias=bias)
+    return y.reshape(*x.shape[:-1], y.shape[-1])
 
 
 def quantized_mm(a: torch.Tensor, b: Union[torch.Tensor, QuantizedWeight]) -> torch.Tensor:
-    """Fast-path `torch.mm` for dense tensors; a bound `W.T` runs its fused kernel, another `QuantizedWeight` is dequantized."""
+    """Fast-path `torch.mm` for dense tensors; a bound `W.T` runs its fused kernel, another `QuantizedWeight` the GEMM of
+    its dequantized tiles."""
     if not isinstance(b, QuantizedWeight) and not isinstance(a, QuantizedWeight):
         return torch.ops.aten.mm(a, b)
-    if _fused_as_transposed(b) and not isinstance(a, QuantizedWeight):
+    if isinstance(a, QuantizedWeight):
+        dtype = b.dtype if isinstance(b, torch.Tensor) else a.dtype
+        return torch.ops.aten.mm(_whole(a, dtype), _whole(b, dtype))
+    if _fused_as_transposed(b) and _runs_fused(b, int(a.shape[0])):
         return _fused_linear(a, b)
-    dtype = a.dtype if isinstance(a, torch.Tensor) else b.dtype
-    return torch.ops.aten.mm(_materialize_weight(a, dtype), _materialize_weight(b, dtype))
+    return _quantized_product(a, b, a.dtype)
 
 
 def quantized_addmm(
@@ -362,24 +467,32 @@ def quantized_addmm(
     beta: float = 1,
     alpha: float = 1,
 ) -> torch.Tensor:
-    """Fast-path `torch.addmm` for dense tensors; a bound `W.T` runs its fused kernel, others are dequantized."""
+    """Fast-path `torch.addmm` for dense tensors; a bound `W.T` runs its fused kernel, others the GEMM of their
+    dequantized tiles."""
     if not isinstance(b, QuantizedWeight) and not isinstance(a, QuantizedWeight):
         return torch.ops.aten.addmm(bias, a, b, beta=beta, alpha=alpha)
-    if _fused_as_transposed(b) and not isinstance(a, QuantizedWeight):
+    if isinstance(a, QuantizedWeight):
+        dtype = b.dtype if isinstance(b, torch.Tensor) else a.dtype
+        return torch.ops.aten.addmm(bias, _whole(a, dtype), _whole(b, dtype), beta=beta, alpha=alpha)
+    if _fused_as_transposed(b) and _runs_fused(b, int(a.shape[0])):
         # beta 0: the bias is not read; otherwise it is scaled and added in float32 at least, before the narrowing
         return _fused_linear(a, b, None if beta == 0 else bias, alpha=alpha, beta=beta)
-    dtype = a.dtype if isinstance(a, torch.Tensor) else b.dtype
-    return torch.ops.aten.addmm(bias, _materialize_weight(a, dtype), _materialize_weight(b, dtype), beta=beta, alpha=alpha)
+    return _quantized_product(a, b, a.dtype, bias=bias, beta=beta, alpha=alpha)
 
 
 def quantized_matmul(a: torch.Tensor, b: Union[torch.Tensor, QuantizedWeight]) -> torch.Tensor:
-    """Fast-path `torch.matmul` for dense tensors; a bound `W.T` runs its fused kernel, others are dequantized."""
+    """Fast-path `torch.matmul` for dense tensors; a bound `W.T` runs its fused kernel, others the GEMM of their
+    dequantized tiles (a batched activation read as its rows)."""
     if not isinstance(b, QuantizedWeight) and not isinstance(a, QuantizedWeight):
         return torch.ops.aten.matmul(a, b)
-    if _fused_as_transposed(b) and not isinstance(a, QuantizedWeight):
+    if isinstance(a, QuantizedWeight):
+        dtype = b.dtype if isinstance(b, torch.Tensor) else a.dtype
+        return torch.ops.aten.matmul(_whole(a, dtype), _whole(b, dtype))
+    a2 = a.reshape(-1, a.shape[-1])
+    if _fused_as_transposed(b) and _runs_fused(b, int(a2.shape[0])):
         return _fused_linear(a, b)
-    dtype = a.dtype if isinstance(a, torch.Tensor) else b.dtype
-    return torch.ops.aten.matmul(_materialize_weight(a, dtype), _materialize_weight(b, dtype))
+    y = _quantized_product(a2, b, a.dtype)
+    return y.reshape(*a.shape[:-1], y.shape[-1])
 
 
 def resolve_quantized_linear_op(op_name: str):

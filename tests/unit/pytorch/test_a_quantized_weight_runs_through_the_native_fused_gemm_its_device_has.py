@@ -1,12 +1,13 @@
 """A `--quantize-weights` weight runs through torch's native weight-only GEMM where its device has one for the compute dtype.
 
 The rule (`fused_gemm_for`) reads the device type, its compute capability and the compute dtype, never a model or a card name:
-CPU runs `_weight_int8pack_mm` and `_weight_int4pack_mm_for_cpu` in f32/f16/bf16; CUDA runs `_weight_int8pack_mm` in fp32 alone
-and the int4 tinygemm `_weight_int4pack_mm` in bf16 from compute capability 8.0. Elsewhere an int8 weight keeps the dequantize
-then matmul path, logged with the reason, and an int4 mode is refused by name before any weight is read.
+CPU runs `_weight_int8pack_mm` and `_weight_int4pack_mm_for_cpu` in f32/f16/bf16; CUDA runs `_weight_int8pack_mm` in fp32
+(a half activation widened to it, the product back in its dtype) and the int4 tinygemm `_weight_int4pack_mm` in bf16 from
+compute capability 8.0. Elsewhere an int8 weight keeps the dequantize then matmul path, logged with the reason, and an int4 mode is refused by name before any weight is read.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -52,6 +53,8 @@ def every_kernel_registered(monkeypatch):
     ("cpu", None, F16, "int4", "_weight_int4pack_mm_for_cpu"),
     ("cpu", None, BF16, "int4_hadamard", "_weight_int4pack_mm_for_cpu"),
     ("cuda", (7, 0), F32, "int8", "_weight_int8pack_mm"),
+    ("cuda", (7, 0), F16, "int8", "_weight_int8pack_mm"),       # a half activation widened to the fp32 it reads
+    ("cuda", (8, 0), BF16, "int8", "_weight_int8pack_mm"),
     ("cuda", (8, 0), BF16, "int4", "_weight_int4pack_mm"),
     ("cuda", (9, 0), BF16, "int4_hadamard", "_weight_int4pack_mm"),
 ])
@@ -62,12 +65,12 @@ def test_the_rule_names_the_native_kernel_where_the_device_has_one(device_type, 
 
 
 @pytest.mark.parametrize("device_type, capability, dtype, mode, reason", [
-    ("cuda", (7, 0), F16, "int8", "aten::_weight_int8pack_mm on cuda reads float32 activations; the compute dtype is float16"),
     ("cuda", (7, 0), F16, "int4",
      "aten::_weight_int4pack_mm is built for compute capability 8.0 and above; the device has 7.0"),
     ("cuda", (7, 5), BF16, "int4_hadamard",
      "aten::_weight_int4pack_mm is built for compute capability 8.0 and above; the device has 7.5"),
-    ("cuda", (8, 6), F16, "int4", "aten::_weight_int4pack_mm on cuda reads bfloat16 activations; the compute dtype is float16"),
+    ("cuda", (8, 6), F16, "int4", "aten::_weight_int4pack_mm on cuda reads bfloat16 activations, none of which holds "
+                                  "the compute dtype float16 exactly"),
     ("mps", None, F16, "int8", "no fused int8 GEMM is admitted on mps"),
     ("mps", None, F16, "int4", "no fused int4 GEMM is admitted on mps"),
 ])
@@ -204,16 +207,29 @@ def test_an_int4_mode_on_a_card_with_no_int4_kernel_is_refused_by_name_before_a_
         "has none: aten::_weight_int4pack_mm is built for compute capability 8.0 and above; the device has 7.0")
 
 
-def test_int8_on_a_card_with_no_fp16_kernel_keeps_the_dequantize_path_and_says_why(monkeypatch, caplog,
-                                                                                    every_kernel_registered):
+def test_int8_on_a_card_under_fp16_binds_the_kernel_its_scales_in_fp32(monkeypatch, caplog, every_kernel_registered):
+    """The CUDA int8 kernel reads fp32 alone; an fp16 compute binds it all the same (the activation is widened to fp32
+    exactly, `FusedGemm.reads`), its scales held in fp32, never dequantized at decode."""
     monkeypatch.setattr(qc, "device_gemm_facts", lambda _d: ("cuda", (7, 0)))
     qw = quantize_tensor(torch.randn(16, 64), "int8")
     weights = {"w": qw, "norm": torch.ones(16)}
     with caplog.at_level("INFO"):
         qc._bind_fused_gemms(weights, "int8", F16)
+    assert weights["w"].kernel == "_weight_int8pack_mm" and weights["w"].scale.dtype == F32
+    assert ("[RuntimeQuant] gemm: mode=int8 device=cpu dtype=float16 kernel=aten::_weight_int8pack_mm weights=1 "
+            "dense_untileable=0") in caplog.text
+
+
+def test_int8_on_a_build_with_no_kernel_keeps_the_dequantize_path_and_says_why(monkeypatch, caplog):
+    monkeypatch.setattr(qc, "device_gemm_facts", lambda _d: ("cuda", (7, 0)))
+    monkeypatch.setattr(rq, "_has_kernel", lambda _op, _key: False)
+    qw = quantize_tensor(torch.randn(16, 64), "int8")
+    weights = {"w": qw, "norm": torch.ones(16)}
+    with caplog.at_level("INFO"):
+        qc._bind_fused_gemms(weights, "int8", F16)
     assert weights["w"] is qw
-    assert ("[RuntimeQuant] gemm: mode=int8 device=cpu dtype=float16 kernel=dequantize+aten::mm (aten::_weight_int8pack_mm "
-            "on cuda reads float32 activations; the compute dtype is float16) weights=1 dense_untileable=0") in caplog.text
+    assert ("[RuntimeQuant] gemm: mode=int8 device=cpu dtype=float16 kernel=dequantize+aten::mm (this torch build "
+            "registers no CUDA kernel for aten::_weight_int8pack_mm) weights=1 dense_untileable=0") in caplog.text
 
 
 def test_a_cpu_load_binds_every_quantized_weight_to_the_cpu_kernel(tmp_path, monkeypatch, caplog):
@@ -277,7 +293,8 @@ def test_an_activation_the_kernel_would_round_is_refused_by_name(monkeypatch):
     would be rounded to bf16 and computed there. Shown on the CPU kernel, made to read bf16 alone."""
     qw = quantize_tensor(torch.randn(16, 64), "int4")
     bound = bind_fused_gemm(qw, fused_gemm_for("cpu", None, BF16, "int4")[0], BF16)
-    monkeypatch.setitem(rq._KERNEL_DTYPES, ("_weight_int4pack_mm_for_cpu", "cpu"), (BF16,))
+    key = ("_weight_int4pack_mm_for_cpu", "cpu")
+    monkeypatch.setitem(rq._KERNELS, key, replace(rq._KERNELS[key], dtypes=(BF16,)))
     assert quantized_linear(torch.randn(2, 64, dtype=BF16), bound).dtype == BF16
     with pytest.raises(RuntimeError, match="ZERO FALLBACK: aten::_weight_int4pack_mm_for_cpu on cpu reads bfloat16 "
                                            "activations; a float32 activation reached a weight bound for bfloat16"):
@@ -293,7 +310,8 @@ def test_a_sliced_activation_at_a_bf16_only_int4_kernel_runs_in_bf16_and_a_pinne
     accumulator) is refused by name, never rounded to bf16 slice by slice."""
     qw = quantize_tensor(torch.randn(16, 128), mode)
     bound = bind_fused_gemm(qw, fused_gemm_for("cpu", None, BF16, mode)[0], BF16)
-    monkeypatch.setitem(rq._KERNEL_DTYPES, ("_weight_int4pack_mm_for_cpu", "cpu"), (BF16,))
+    key = ("_weight_int4pack_mm_for_cpu", "cpu")
+    monkeypatch.setitem(rq._KERNELS, key, replace(rq._KERNELS[key], dtypes=(BF16,)))
     whole = torch.randn(6, 2, 128, dtype=BF16)
     part = whole[:, 1]                                                   # a strided view, as a slice is
     assert not part.is_contiguous()
