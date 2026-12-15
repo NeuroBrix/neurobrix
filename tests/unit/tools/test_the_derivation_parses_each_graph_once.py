@@ -35,10 +35,10 @@ def test_the_precision_contract_is_computed_once_per_component(monkeypatch):
     from neurobrix.triton.prism import runtime_widths as RW
     monkeypatch.setattr(RW, "plan_time_contract", lambda *a, **k: calls.append(a) or object())
     monkeypatch.setattr(D, "_CONTRACTS", {})
-    g = {}
-    first = D._contract("M", "c", g, "float16")
+    monkeypatch.setattr(D, "runtime_graph", lambda *a: {})
+    first = D._contract("M", "c", "float16")
     for _ in range(20):
-        assert D._contract("M", "c", g, "float16") is first
+        assert D._contract("M", "c", "float16") is first
     assert len(calls) == 1, calls
-    D._contract("M", "c", g, "bfloat16")          # another compute dtype is another contract
+    D._contract("M", "c", "bfloat16")          # another compute dtype is another contract
     assert len(calls) == 2, calls

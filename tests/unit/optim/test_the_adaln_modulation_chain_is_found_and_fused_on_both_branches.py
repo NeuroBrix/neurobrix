@@ -149,13 +149,12 @@ def test_the_plan_time_graph_is_rewritten_like_the_run_where_two_passes_match(bl
     from neurobrix.triton.core.optim.passes.normalize import _triton_pure_passes
     from neurobrix.triton import fusion_store as fs
     names = [p[0] for p in _triton_pure_passes(set())]
-    assert names.index("swiglu") < names.index("adaln_modulate") < names.index("geglu")
-    assert dict((p[0], p[2]) for p in _triton_pure_passes(set()))["adaln_modulate"] == "NBX_DISABLE_ADALN_FUSION"
-    assert "adaln_modulate" not in [p[0] for p in _triton_pure_passes(set(), skip_fusion_store=True)]
+    assert names.count("fusion_store") == 1          # the sequence's own entry, its order and gates inside it
+    assert "fusion_store" not in [p[0] for p in _triton_pure_passes(set(), skip_fusion_store=True)]
     planned = _silu_fed(blocked)[:3]
     fp32 = _silu_fed(blocked)[3]
     for name, run_pass, _gate in _triton_pure_passes(fp32):
-        if name in ("swiglu", "adaln_modulate", "geglu", "elide_norm_casts", "residual_rms_norm"):
+        if name == "fusion_store":
             run_pass(None, *planned)
     run = _silu_fed(blocked)[:3]
     fs.apply_sequence_fusion_passes({}, *run, fp32)      # the entry the sequence calls

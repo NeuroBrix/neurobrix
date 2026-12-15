@@ -19,6 +19,7 @@ What this test does if the code is wrong (TinyLlama, the 16 GB profile, its top 
 Run: python -m pytest tests/unit/census/test_the_census_keys_a_sessions_continued_prefill.py
 """
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -84,3 +85,64 @@ def test_a_planned_chunk_keys_its_rows_only(monkeypatch):
     keys, rec = _derive(monkeypatch, chunk=128)
     assert AT128 in keys and AT64 not in keys and TURN2 not in keys
     assert rec["prefill_chunk"] == 128
+
+
+def test_a_chunk_reads_what_the_graph_wrote_where_a_one_pass_prefill_reads_the_cache_dtype(monkeypatch):
+    """A chunk over whole pages answers its attention in Q's dtype (`chunk_attention` gathers K and V in it): its
+    graph is derived with no cache dtype named, so the ops after the attention keep an fp32 Q's width. A one-pass
+    prefill aligns Q, K and V to the cache's dtype. Red if the chunk's graph reuses the one-pass prefill's binding."""
+    sys.path.insert(0, str(REPO / "tools"))
+    import derived_census as D
+    from nbxtensor import DType
+    seen = []
+
+    def run_at_inputs(model, comp, cdtype, mode, inputs, *a, decode_kv=None, **k):
+        seen.append(decode_kv)
+        return [("sdpa", "flash", ("k",)), ("sum", "reduce", ("fp32",))], {}
+    monkeypatch.setattr(D, "run_at_inputs", run_at_inputs)
+    got = D._chunk_at("m", "triton", "lm", "float32", lambda n: {"input_ids": [1, n]}, 64, True, (), None)
+    assert seen == [{"prefill": True}] and ("sum", "reduce", ("fp32",)) in got
+    ops = {"sdpa": {"op_type": "aten::scaled_dot_product_attention", "input_tensor_ids": ["q", "k", "v"]}}
+    assert D._cache_reads(ops, seen[0]) == {}
+    assert D._cache_reads(ops, {"prefill": True, "dtype": DType.float16}) == {"sdpa": dict.fromkeys("qkv", "float16")}
+
+
+def test_a_chunks_own_keys_reach_the_census_and_its_record_leaves_attention_to_the_pages(monkeypatch):
+    """`_session_chunks` end to end, every reader of the machine and the container stubbed: the chunk's graph keys at
+    its rows (an fp32 reduction after a whole-page attention) are in the keys the census certifies AND in the record
+    Prism prices from; the attention is keyed only at the whole-page key lengths, never in the record's graph. Red if
+    the chunk's keys are left out of the census, or the record's graph keeps the attention."""
+    sys.path.insert(0, str(REPO / "tools"))
+    import derived_census as D
+    import nbxtensor.device
+    from nbxtensor import tuning
+    from neurobrix.core.state import price as P
+    from neurobrix.kernels import census_table
+    from neurobrix.triton.kernels import autotune_certify
+    page = 64
+    monkeypatch.setattr(tuning, "certified", lambda: types.SimpleNamespace(output_dtype=lambda t, k: "fp32",
+                                                                            key_repr=repr))
+    monkeypatch.setattr(tuning, "tiling_sizes", lambda: types.SimpleNamespace(PAGED_DECODE_TILE_CANDIDATES=(16,)))
+    monkeypatch.setattr(nbxtensor.device, "device_files", lambda: types.SimpleNamespace(
+        in_force=lambda: {"memory": {"state_page_granule_bytes": 1, "async_release": False}}))
+    monkeypatch.setattr(P, "paged_cache_params", lambda *a: (page, None))
+    monkeypatch.setattr(P, "prefill_chunk_candidates", lambda pg, rows: [page])
+    monkeypatch.setattr(P, "session_prefill_rows", lambda defaults: page)
+    monkeypatch.setattr(autotune_certify, "census_tuners", lambda names: {})
+    monkeypatch.setattr(census_table, "container_sha", lambda path: "sha")
+    monkeypatch.setattr(D, "runtime_graph", lambda model, comp: {"ops": {
+        "sdpa": {"op_type": "aten::scaled_dot_product_attention"}, "sum": {"op_type": "aten::sum"}}})
+    chunk = [("sdpa", "flash", ("one-pass",)), ("sum", "reduce", ("fp32",))]
+    monkeypatch.setattr(D, "run_at_inputs", lambda *a, decode_kv=None, **k: (chunk, {}))
+    monkeypatch.setattr(D, "_continued_at", lambda m, mo, lm, cd, feed, n, keys_len, *a: frozenset(
+        {("sdpa", "flash", ("pages", keys_len))}))
+    plan = {"kv_cache": {"num_kv_heads": 1, "k_head_dim": 8, "v_head_dim": 8, "dtype": "float16",
+                         "memory_bytes": 1 << 20, "prefill_chunk": None}}
+    session = {"lm": "lm", "feed": lambda n: {"input_ids": [1, n]}, "reach": 2 * page}
+    keys, record = D._session_chunks("m", "triton", plan, {}, session, "float32", True, (), None)
+    assert ("sum", "reduce", ("fp32",)) in keys, "the chunk's own keys are not in the census"
+    assert ("sdpa", "flash", ("one-pass",)) not in keys, "a one-pass attention a chunk never launches is keyed"
+    assert {("sdpa", "flash", ("pages", j * page)) for j in (1, 2)} <= keys
+    (cand,) = record["candidates"]
+    assert [r[0] for r in cand["graph"]] == ["reduce"], "the record's graph keeps the attention"
+    assert sorted({a[0] for a in cand["attention"]}) == [page, 2 * page]
