@@ -43,12 +43,17 @@ def test_decode_bound_imports_without_the_runtime_stack():
 
 
 def test_lazy_names_still_resolve():
+    """Every name the runtime package lists in `__all__` resolves lazily. `RuntimeExecutor` is not one of them: the
+    separation split (71f86efbb) gave each branch its own executor (`neurobrix.pytorch.core.runtime.executor`,
+    `neurobrix.triton.core.runtime.executor`), so the common package no longer exports it."""
     out = _run(
         "from neurobrix.core.module import AutoregressiveFactory\n"
-        "from neurobrix.core.runtime import RuntimeExecutor, ShapeResolutionError, GraphExecutor\n"
+        "from neurobrix.core.runtime import ShapeResolutionError, GraphExecutor\n"
         "import neurobrix.core.runtime as r\n"
+        "for name in r.__all__:\n"
+        "    getattr(r, name)\n"
         "try:\n"
         "    r.NoSuchName\n"
         "except AttributeError:\n"
-        "    print('ok', AutoregressiveFactory.__name__, RuntimeExecutor.__name__)")
-    assert out == "ok AutoregressiveFactory RuntimeExecutor", out
+        "    print('ok', AutoregressiveFactory.__name__, GraphExecutor.__name__, 'RuntimeExecutor' in r.__all__)")
+    assert out == "ok AutoregressiveFactory GraphExecutor False", out
