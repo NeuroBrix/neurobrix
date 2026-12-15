@@ -67,7 +67,7 @@ def _op(op_type, reads, outputs, arg_specs=True):
 
 
 def _graph(ops=(), device=torch.device("cpu"), protected=frozenset()):
-    g = object.__new__(cg.DecodeSequenceGraph)
+    g = object.__new__(cg.SequenceGraph)
     g._seq = SimpleNamespace(ops=list(ops), protected_slots=lambda: protected, intercepted=lambda op: False)
     g._backend = SimpleNamespace(device=device)
     g._learnt_eager, g._part, g._part_key, g._steps = set(), None, None, {}

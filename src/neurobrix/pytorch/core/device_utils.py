@@ -146,7 +146,7 @@ def oom_figures(exc: BaseException, device=None) -> Optional[Tuple[str, int, int
 
 def graph_pool_bytes(device: str) -> int:
     """The bytes allocated on a CUDA `device` in the private pools of captured sequence graphs (torch's memory snapshot:
-    a segment of a pool other than the default one, (0, 0)): Prism prices them apart, as the captured decode step's
+    a segment of a pool other than the default one, (0, 0)): Prism prices them apart, as the captured runs'
     reserve (`ComponentMemory.sequence_graph_bytes`), never as a component's demand. 0 elsewhere."""
     import torch
     if not device.startswith("cuda") or not torch.cuda.is_available():

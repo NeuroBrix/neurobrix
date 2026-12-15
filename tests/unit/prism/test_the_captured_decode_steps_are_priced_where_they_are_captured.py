@@ -538,7 +538,7 @@ def test_a_view_whose_arguments_do_not_settle_its_layout_is_refused_after_a_stri
 
 def test_each_segment_copies_what_it_reads_from_outside_the_captured_ops_and_keeps_it():
     """After the eager attention, segment 1 reads the attention's output and the graph's input again: each is copied
-    into a buffer of that segment (`DecodeSequenceGraph._capture_segment`), none freed; y, segment 0's output, is the
+    into a buffer of that segment (`SequenceGraph._capture_segment`), none freed; y, segment 0's output, is the
     graph's own and is not copied."""
     graph = _step_graph(attention=True)
     graph["tensors"]["m"] = _t([1, F])

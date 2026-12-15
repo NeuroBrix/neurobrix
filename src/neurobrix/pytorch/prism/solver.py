@@ -24,7 +24,7 @@ from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
 from neurobrix.core.memory.observed_demand import declared_activation, priced_at_observed, tiled_peak_at_observed
 from neurobrix.pytorch.prism.host_footprint import engine_of, streamed_loads
-from neurobrix.pytorch.prism.sequence_graph_reserve import CapturedStepPrice, decode_reserve, held_mb, plan_fields
+from neurobrix.pytorch.prism.sequence_graph_reserve import CapturedStepPrice, captured_reserve, held_mb, plan_fields
 from neurobrix.pytorch.mapped_pages import can_drop_pages
 from neurobrix.pytorch.prism.zero3_window import held_blocks, zero3_admission_mb, zero3_window_mb
 from neurobrix.pytorch.prism.expert_topology import (
@@ -309,9 +309,9 @@ class ComponentMemory:
     # The request's weight cast (`quant_price.weight_quant`) and what it priced: a block placement reads each cast
     # weight at its held width through it (`quant_price.blocks_at_held_width`). None where the request casts nothing.
     weight_quant: Optional[Any] = None
-    # What the captured decode step's sequence graphs hold where the component is the stateful decoder and its device
-    # captures them (`sequence_graph_reserve.py`): resident as long as the component is loaded, beside its weights; 0
-    # elsewhere. `sequence_graph_note`: what the figure holds and what it leaves unpriced, as the plan states it;
+    # What the captured decode step's and prefill run's sequence graphs hold where the component is the stateful
+    # decoder and its device captures them (`sequence_graph_reserve.py`): resident as long as the component is loaded,
+    # beside its weights; 0 elsewhere. `sequence_graph_note`: what the figure holds and what it leaves unpriced, as the plan states it;
     # `sequence_graph_unmeasured_on`: the card models whose driver share it lacks, where no fit holding it is a bound
     # (`sequence_graph_reserve.unbounded_fit`).
     sequence_graph_bytes: int = 0
@@ -1756,7 +1756,7 @@ class PrismSolver:
                             dev: "DeviceState") -> float:
         """What `comp_name` costs held whole on `dev`: its weights at the device's cost for the
         component's dtype, plus its activations (`_live_activation_mb`).
-        The figure `_usable_mb` is compared to. With them, what its captured decode steps hold there (`held_mb`): no bound
+        The figure `_usable_mb` is compared to. With them, what its captured runs hold there (`held_mb`): no bound
         where a card model's driver share is unmeasured, as the plan states (`sequence_graph_reserve.unbounded_fit`)."""
         return (mem.weight_mb * dev.get_cost_multiplier(self._get_component_dtype(container, comp_name))
                 + self._live_activation_mb(mem) + held_mb(mem, dev.device_string, getattr(self, "_mode", "compiled")))
@@ -2561,7 +2561,7 @@ class PrismSolver:
                     # the decoder's KV estimate comes out of ITS figures before any MAX (`_kv_stripped`)
                     _mem = self._kv_stripped(component_memory, kv_already_counted)   # a local copy: the loop's figures stay whole
                     persistent, transient = self._classify_lifecycle(container)
-                    # Persistent: all weights resident, each with its captured decode steps, + peak activation
+                    # Persistent: all weights resident, each with its captured runs, + peak activation
                     persistent_weights = sum(
                         m.weight_bytes + m.sequence_graph_bytes for name, m in _mem.items()
                         if name in persistent
@@ -2582,7 +2582,7 @@ class PrismSolver:
                     _mem = self._kv_stripped(component_memory, kv_already_counted)   # a local copy: the loop's figures stay whole
                     serve_mode = getattr(self, '_serve_mode', False)
                     if serve_mode:
-                        # Hot: all weights resident, each with its captured decode steps, + peak activations
+                        # Hot: all weights resident, each with its captured runs, + peak activations
                         total_weights = sum(m.weight_bytes + m.sequence_graph_bytes for m in _mem.values())
                         max_act = max((m.activation_bytes for m in _mem.values()), default=0)
                         total_allocated = total_weights + max_act
@@ -3881,9 +3881,10 @@ class PrismSolver:
                         attention_scratch=self._attention_scratch(profile, comp_dtype_str), conv3d_workspace=self._conv3d_workspace(profile, comp_dtype_str), op_workspace=self._op_workspace(profile), pool=_pool_rules, cached_keys=self._cached_keys(container, comp.name, input_config),
                     )
                     self.__dict__.setdefault("_output_elements", {})[comp.name] = int(ap.output_elements)
-                    # what the captured decode step holds (sequence_graph_reserve.py): its pools replayed at one token
-                    graph_price = decode_reserve(profiler, input_config, needs_kv_cache and comp.name == lm_component_name, profile,
-                                                 getattr(self, "_mode", "compiled"), widths, _executed is not comp and set(_executed.graph["ops"]))
+                    # what the kept captured runs hold (sequence_graph_reserve.py): the decode step's pools replayed at
+                    # one token, the prefill run's at the request's prompt rows
+                    graph_price = captured_reserve(profiler, input_config, needs_kv_cache and comp.name == lm_component_name, profile,
+                                                   getattr(self, "_mode", "compiled"), widths, _executed is not comp and set(_executed.graph["ops"]))
                     # The request's symbols, compute width AND each activation's runtime width, for
                     # every other place that sizes this component's activations (the layer
                     # partitioner): one resolver, one request, one width rule.
@@ -5083,7 +5084,7 @@ class PrismSolver:
 
         largest = devices[0]
         serve_mode = getattr(self, '_serve_mode', False)
-        mode = getattr(self, "_mode", "compiled")      # a component's captured decode steps: held with its weights
+        mode = getattr(self, "_mode", "compiled")      # a component's captured runs: held with its weights
 
         if serve_mode:
             # Hot mode: all weights resident + peak activation of any single component

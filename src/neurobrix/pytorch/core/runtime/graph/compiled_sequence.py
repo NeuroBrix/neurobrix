@@ -393,8 +393,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         '_generic_dispatch',  # every op's compile-time (args, kwargs) resolvers, built at the first run (`dispatch`)
         '_dispatch_seen',     # bindings of the shape symbols run once, kept to tell a repeated one (`dispatch`)
         '_dispatch_plans',    # {binding: resolvers with its symbols as constants} of the repeated bindings
-        '_sequence_graph',     # the DecodeSequenceGraph of the decode steps (sequence_graph.py), built at the first
-                              # decode step (`_decode_sequence_graph`)
+        '_sequence_graph', '_prefill_sequence_graph',  # the SequenceGraph of the decode steps and of the prefill
+                              # runs (sequence_graph.py), each made at its phase's first run (`sequence_graph_of`)
         '_weights_placed',    # the weights dict, its keys and value ids, and the slots the last bind placed:
                               # an unchanged rebind is skipped
     )
@@ -573,8 +573,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         and patches func references for matching op_types.
         """
         self._op_interceptors.update(interceptors)
-        if self._sequence_graph is not None:
-            self._sequence_graph.interceptors_changed()
+        for graph in self.sequence_graphs():
+            graph.interceptors_changed()
         if not self._ops:
             return
         patched = 0
@@ -604,8 +604,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         Same pattern as update_op_interceptors but matches by op_uid.
         """
         self._op_uid_interceptors.update(interceptors)
-        if self._sequence_graph is not None:
-            self._sequence_graph.interceptors_changed()
+        for graph in self.sequence_graphs():
+            graph.interceptors_changed()
         if not self._ops:
             return
         for op in self._ops:
@@ -3255,7 +3255,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         self,
         debug: bool = False,
         pre_op_callback: Optional[Callable[[int, "CompiledOp"], None]] = None,
-        decode_step: bool = False,
+        decode_step: bool = False, prefill_step: bool = False,
     ) -> None:
         """
         Execute the compiled sequence.
@@ -3275,10 +3275,10 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                 path; single-device runs ignore it (zero3 is always
                 multi-device-classified because weights on CPU differ
                 from the CUDA executor device).
-            decode_step: the run is one decode step of an autoregressive
-                flow: its device sequence graph replays it where it can
-                (sequence_graph.DecodeSequenceGraph), the eager loop runs it
-                otherwise.
+            decode_step, prefill_step: the run is one decode step, or one
+                prefill run, of an autoregressive flow: the phase's device
+                sequence graph replays it where it can (`sequence_graph_of`),
+                the eager loop runs it otherwise.
         """
         arena = self._arena
 
@@ -3307,7 +3307,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                 inv = None
             skip = self._inv_skip if inv is not None and inv.begin(arena) else None
             try:
-                if not (decode_step and self._decode_sequence_graph().step(arena, pre_op_callback, census, inv)):
+                if not self.replayed(arena, decode_step, prefill_step, pre_op_callback, census, inv):
                     self._run_inner(arena, debug, pre_op_callback, census, skip)
             except BaseException:
                 if inv is not None:
@@ -3575,7 +3575,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         precision-calibration observer (core/dtype/calibration.RangeCensus)
         while a calibration runs, None otherwise. ``start``: the first op this
         call runs (a decode step's sequence graph hands the rest of a step back
-        to this loop, `sequence_graph.DecodeSequenceGraph`)."""
+        to this loop, `sequence_graph.SequenceGraph`)."""
         trace_nan = _TRACE_NAN
         # Diagnostic switches read ONCE per run, not once per op: two
         # os.environ lookups per op were 7,800 reads on a warm whisper
@@ -4218,8 +4218,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             self._arena.clear_all() if weights else (self._arena.clear_intermediates(), self._arena.clear_inputs())
         if weights:
             self._weights_placed = None         # it holds what the last bind placed
-            if self._sequence_graph is not None:
-                self._sequence_graph.release()   # its graphs read the weights where they were
+            for graph in self.sequence_graphs():
+                graph.release()                 # its graphs read the weights where they were
 
     @property
     def arena(self) -> TensorArena:

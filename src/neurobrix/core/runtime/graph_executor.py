@@ -243,10 +243,10 @@ class GraphExecutor:
     #: with the piece from its first load so every later one only places them; None until then, and for an executor
     #: that is not a piece. Given back with the plan's host tier (`host_held.drop_decoded_constants`).
     decoded_constants: Optional[Dict[str, Any]] = None
-    #: The run in flight is one decode step of an autoregressive flow (set by the flow around its decode run): the
-    #: compiled sequence replays it as its device sequence graph where it can (the PyTorch branch's
-    #: `sequence_graph.DecodeSequenceGraph`). False: any other run.
-    decode_step = False
+    #: The run in flight is one decode step, or one prefill run, of an autoregressive flow (set by the flow around the
+    #: run): the compiled sequence replays it as its phase's device sequence graph where it can (the PyTorch branch's
+    #: `sequence_graph.SequenceGraph`). False: any other run.
+    decode_step = prefill_step = False
 
     def __init__(
         self,
@@ -3100,9 +3100,8 @@ class GraphExecutor:
         # - kwargs_resolver: lambda arena: {"k1": arena[s3], ...}
         # - func: direct function reference (no string dispatch)
         # - output_slots: tuple of integer indices
-        assert self._compiled_seq is not None
-
-        self._compiled_seq.run(pre_op_callback=self._pre_op_callback, decode_step=self.decode_step)
+        self._compiled_seq.run(pre_op_callback=self._pre_op_callback, decode_step=self.decode_step,
+                               prefill_step=self.prefill_step)
 
         self._compiled_exec_count += 1
 
