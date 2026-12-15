@@ -27,6 +27,7 @@ from __future__ import annotations
 import pytest
 
 from neurobrix.pytorch.prism.solver import ComponentMemory, PrismSolver
+from neurobrix.triton.prism.solver import PrismSolver as TritonPrismSolver
 
 _MB = 1024 * 1024
 
@@ -51,7 +52,9 @@ def _refusal(mode: str) -> str:
         ("text_encoder", ComponentMemory(component_name="text_encoder", weight_bytes=9973 * _MB,
                                          activation_bytes=115 * _MB, overhead_bytes=504 * _MB)),
     ]
-    s = PrismSolver.__new__(PrismSolver)
+    # a --triton run is planned by the Triton branch's Prism (the branch door); the PyTorch one plans --compiled only
+    cls = TritonPrismSolver if mode.startswith("triton") else PrismSolver
+    s = cls.__new__(cls)
     s._mode = mode
     s._strategies_tried = ["layer_streaming", "cpu_streaming"]
     s._layer_streaming_declined = STREAM_DECLINE
@@ -81,7 +84,7 @@ def test_a_component_the_tiling_engine_declined_is_offered_no_tile_count():
 
 def test_a_reason_a_rung_line_already_prints_is_pointed_at_not_repeated():
     """The SANA refusal printed the transformer's decline on its rung lines; the advice points at it."""
-    s = PrismSolver.__new__(PrismSolver)
+    s = TritonPrismSolver.__new__(TritonPrismSolver)
     s._mode = "triton"
     s._strategies_tried = ["layer_streaming"]
     s._layer_streaming_declined = STREAM_DECLINE

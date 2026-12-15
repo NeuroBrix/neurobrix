@@ -131,31 +131,29 @@ def vendor_file(monkeypatch):
 
 
 def test_the_depth_is_read_from_the_device_s_vendor_file(vendor_file):
-    assert LP.prefetch_depth(_device("nvidia"), "compiled") == 3
-    assert LP.prefetch_depth(_device("amd"), "compiled") == 3
+    assert LP.prefetch_depth(_device("nvidia")) == 3
+    assert LP.prefetch_depth(_device("amd")) == 3
 
 
 def test_a_vendor_file_that_states_no_depth_is_refused_by_name(vendor_file):
     vendor_file["memory"].clear()
     with pytest.raises(RuntimeError, match="layer_stream_prefetch_depth"):
-        LP.prefetch_depth(_device(), "compiled")
+        LP.prefetch_depth(_device())
 
 
 def test_the_process_may_set_the_depth(vendor_file, monkeypatch):
     monkeypatch.setenv("NBX_PRISM_PREFETCH_DEPTH", "2")
-    assert LP.prefetch_depth(_device(), "compiled") == 2
+    assert LP.prefetch_depth(_device()) == 2
     monkeypatch.setenv("NBX_PRISM_PREFETCH_DEPTH", "0")
     with pytest.raises(ValueError):
-        LP.prefetch_depth(_device(), "compiled")
+        LP.prefetch_depth(_device())
 
 
-@pytest.mark.parametrize("device,mode", [(_device("apple"), "compiled"), (_device("cpu"), "compiled"),
-                                         (_device("intel"), "compiled"), (_device("nvidia", unified=True), "compiled"),
-                                         (_device("nvidia"), "triton")])
-def test_a_load_with_nothing_to_overlap_holds_one_piece_at_a_time(vendor_file, device, mode):
-    assert LP.prefetch_depth(device, mode) == 1
+@pytest.mark.parametrize("device", [_device("apple"), _device("cpu"), _device("intel"), _device("nvidia", unified=True)])
+def test_a_load_with_nothing_to_overlap_holds_one_piece_at_a_time(vendor_file, device):
+    assert LP.prefetch_depth(device) == 1
 
 
 def test_a_plan_with_no_device_is_refused(vendor_file):
     with pytest.raises(RuntimeError, match="no device"):
-        LP.prefetch_depth(None, "compiled")
+        LP.prefetch_depth(None)

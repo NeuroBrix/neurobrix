@@ -73,8 +73,10 @@ def test_the_solver_prices_the_compiled_engine_from_the_vendor_table_and_the_tri
     S._mode = "compiled"
     hook = S._op_workspace(prof)
     assert hook("aten::linalg_vector_norm", [1, 8, 4, 4], 2, 2) == 128 * 2 * 2 and hook("aten::add", [1, 8, 4, 4], 2, 2) == 0
-    S._mode = "triton"
-    assert S._op_workspace(prof) is None
+    from neurobrix.triton.prism import PrismSolver as TritonPrismSolver     # a --triton run's Prism
+    T = TritonPrismSolver()
+    T._mode = "triton"
+    assert T._op_workspace(prof) is None
     assert S._op_workspace(None) is None
 
 

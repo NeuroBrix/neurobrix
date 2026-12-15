@@ -25,7 +25,7 @@ from neurobrix.core.config.loader import (CONFIG_ROOT, get_device_prefix, get_ve
 from neurobrix.core.dtype.config import device_supports_fp64
 from neurobrix.pytorch.prism import autodetect as pytorch_autodetect
 from neurobrix.pytorch.prism import loader as profile_loader
-from neurobrix.pytorch.prism.memory_budget import deferred_drain_policy_of
+from neurobrix.triton.prism.memory_budget import deferred_drain_policy_of
 from neurobrix.triton.prism import autodetect as triton_autodetect
 
 ENGINE = CONFIG_ROOT / "vendors" / "nvidia"

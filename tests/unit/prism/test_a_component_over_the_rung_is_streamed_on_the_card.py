@@ -148,9 +148,10 @@ def test_the_largest_component_sits_between_the_rung_and_the_capacity(monkeypatc
     # Since 2026-10-25 the device has ONE planning figure (capacity_mb == budget_mb == the rung here); the
     # device's own declared figure is `recommended_mb` - the scenario is a component the DEVICE could hold that
     # the rung cannot, streamed on the card.
-    # the larger of the two figures a whole component is judged against (`_whole_usable_mb`: the rung's part less the
-    # drain floor, where a component that leaves the floor is held whole and drains at the room beside it)
-    usable = max(s._usable_mb(dev), s._whole_usable_mb(dev))
+    # the larger of the two figures a whole component is judged against: `_usable_mb` on both engines and, on the Triton
+    # one, `_whole_usable_mb` (the rung's part less the drain floor, where a component that leaves the floor is held whole
+    # and drains at the room beside it); the PyTorch Prism has no drain, so its usable part is its only figure
+    usable = s._usable_mb(dev) if mode == "compiled" else max(s._usable_mb(dev), s._whole_usable_mb(dev))
     assert usable < largest < dev.recommended_mb, (
         f"{model}: largest component {largest:.1f} MB is not strictly between the usable part "
         f"{usable:.1f} of the rung {rung} and the device's figure {dev.recommended_mb:.1f} - the scenario "
