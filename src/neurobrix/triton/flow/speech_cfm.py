@@ -42,8 +42,8 @@ from nbxtensor.random import SeededDrawStream, seeded_gaussian
 from nbxtensor.memory import needs_move, transfer_tensor
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
 from neurobrix.core.flow.speech_cfm import (   # the token2wav contract's pure readers, both branches
-    ENCODER_PROMPT_INPUT, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names, speaker_key,
-    speech_contract,
+    ENCODER_PROMPT_INPUT, causal_ar_bucket, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names,
+    is_causal_backbone_dag, speaker_key, speech_contract,
 )
 from neurobrix.triton.flow.speech import _require
 import logging
@@ -181,15 +181,34 @@ class SpeechCFMLeg(FlowLeg):
         _rep_win = int(_require(samp, "repetition_window", "sampling"))
         codes: List[int] = []
         context = prefix
+        self.engine._ensure_weights_loaded(c_bb)
+        _bb_exec = self.ctx.executors.get(c_bb)
+        _bb_dag = getattr(_bb_exec, "_dag", None) if _bb_exec is not None else None
+        _use_buckets = is_causal_backbone_dag(_bb_dag)
+        _pos_cache: Dict[int, Tensor] = {}
         _log.debug(f"   [speech_cfm:triton] codec AR start (min {min_new}, "
-                   f"max {max_new})...")
+                   f"max {max_new}, causal_buckets={_use_buckets})...")
         for t in range(max_new):
             S = int(context.shape[1])
-            _pos = Tensor.from_numpy(
-                np.arange(S, dtype=np.int64).reshape(1, -1), device=self._dev)
-            hidden = self._run(c_bb, inputs_embeds=context,
+            B = causal_ar_bucket(S) if _use_buckets else S
+            if B > S:
+                pad = nbxtensor.zeros(
+                    (int(context.shape[0]), B - S, int(context.shape[2])),
+                    dtype=context.dtype,
+                    device=self._dev,
+                )
+                feed = nbxtensor.cat([context, pad], dim=1)
+            else:
+                feed = context
+            _pos = _pos_cache.get(B)
+            if _pos is None:
+                _pos = Tensor.from_numpy(
+                    np.arange(B, dtype=np.int64).reshape(1, -1), device=self._dev)
+                if _use_buckets:
+                    _pos_cache[B] = _pos
+            hidden = self._run(c_bb, inputs_embeds=feed,
                                position_ids=_pos)
-            last = hidden[:, -1:].contiguous().to(dtype)
+            last = hidden[:, S - 1 : S].contiguous().to(dtype)
             logits = self._run(c_head, input=last)
             # bf16-safe boundary: exact into fp64 via fp32 (omni idiom).
             z = logits.to(DType.float32).numpy() \

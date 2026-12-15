@@ -149,3 +149,35 @@ def dump_leg(span_ids, codes, mel: np.ndarray, wav: np.ndarray, speaker: str) ->
     np.savez(str(Path(dump_dir) / "speech_leg_dump.npz"), span_ids=np.asarray(span_ids, dtype=np.int64),
              codes=np.asarray(codes, dtype=np.int64), mel=mel, wav=wav, speaker=np.asarray([speaker]))
     log.debug(f"   [speech_cfm] NBX_SPEECH_DUMP -> {dump_dir}/speech_leg_dump.npz")
+
+
+_NON_CAUSAL_REDUCTION_OPS = frozenset({
+    "aten::mean",
+    "aten::sum",
+    "aten::var",
+    "aten::std",
+    "aten::batch_norm",
+    "aten::_native_batch_norm_legit",
+})
+
+
+def is_causal_backbone_dag(dag) -> bool:
+    """Return True when a backbone DAG applies a causal upper-triangular mask
+    and contains no cross-position reduction or batch-norm op, so zero-padding
+    the sequence tail to a power-of-two bucket leaves every prefix position
+    strictly unchanged."""
+    if not isinstance(dag, dict):
+        return False
+    ops = dag.get("ops")
+    if not isinstance(ops, dict) or not ops:
+        return False
+    op_types = {op.get("op_type") for op in ops.values() if isinstance(op, dict)}
+    return "aten::triu" in op_types and not (op_types & _NON_CAUSAL_REDUCTION_OPS)
+
+
+def causal_ar_bucket(seq_len: int, min_bucket: int = 32) -> int:
+    """Smallest power-of-two sequence bucket >= max(seq_len, min_bucket), so
+    full-context causal AR steps share constant input shapes for SequenceGraph
+    capture and avoid per-length autotune sweeps."""
+    n = max(int(seq_len), int(min_bucket))
+    return 1 << (n - 1).bit_length()
