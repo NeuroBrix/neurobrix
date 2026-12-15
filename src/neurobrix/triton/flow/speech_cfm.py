@@ -17,17 +17,20 @@ Structure is the compiled leg's, section for section:
      - wrappers + Tensor operators, no torch
   3. codec AR, full-context re-run per step (the validated omni brick:
      component forwards hold no KV session between calls)
-  4. token2wav: per-speaker constants (package safetensors, numpy
-     boundary) → flow_encoder → cosine-grid CFM Euler with batch-2 CFG
-     (vendor combine (1+r)·c − r·u) → mel slice → vocoder
+  4. token2wav (the public `token2wav`, which the speech-token TTS flow
+     calls alone): per-speaker constants (package safetensors, numpy
+     boundary) → flow_encoder → CFM Euler on the t_scheduler grid with
+     batch-2 CFG (vendor combine (1+r)·c − r·u) → mel slice → vocoder
   5. waveform to resolved["global.output_audio"] (NBX fp32; the
      tts_llm/omni triton store idiom)
+
+The contract readers (steps, schedule, finalize, speaker, seed) are the
+pure ones of core/flow/speech_cfm.py, which both branches share.
 
 Every quantity comes from topology.flow.speech / pkg.defaults - no
 model names, no literals (ZERO FALLBACK on missing contract keys).
 """
 
-import math
 import time
 from typing import Any, Dict, List
 
@@ -38,6 +41,10 @@ from nbxtensor import DType, Tensor
 from nbxtensor.random import SeededDrawStream, seeded_gaussian
 from nbxtensor.memory import needs_move, transfer_tensor
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
+from neurobrix.core.flow.speech_cfm import (   # the token2wav contract's pure readers, both branches
+    ENCODER_PROMPT_INPUT, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names, leg_seed, speaker_key,
+    speech_contract,
+)
 from neurobrix.triton.flow.speech import _require
 import logging
 _log = logging.getLogger(__name__)
@@ -46,7 +53,7 @@ _log = logging.getLogger(__name__)
 class SpeechCFMLeg(FlowLeg):
     """Triton-engine CFM speech leg over the flow.speech contract."""
 
-    _dev: int = 0   # bound to lm_hidden's device in run()
+    _dev: int = 0   # bound to lm_hidden's device in run(), to the caller's in token2wav()
 
     # ── component plumbing (dual-write + run, omni-leg idiom) ──
 
@@ -61,7 +68,7 @@ class SpeechCFMLeg(FlowLeg):
             raise RuntimeError(f"ZERO FALLBACK: {comp} produced no output.")
         if needs_move(out, self._dev):
             out = transfer_tensor(out, self._dev)
-        # Multi-output components (flow_encoder h+spk, hift wav+source):
+        # Multi-output components (flow_encoder h+spk(+conds), hift wav+source):
         # OutputExtractor stores output_1..N aliases alongside output_0.
         extras = []
         i = 1
@@ -92,50 +99,10 @@ class SpeechCFMLeg(FlowLeg):
 
     # ── the leg ──
 
-    def run(self, state: Dict[str, Any]) -> None:
-        sp = self.ctx.pkg.topology.get("flow", {}).get("speech")
-        if not sp:
-            raise RuntimeError(
-                "ZERO FALLBACK: CFM speech leg invoked without "
-                "topology.flow.speech.")
-        t0 = time.perf_counter()
-        full_ids: List[int] = state["full_ids"]
-        lm_hidden: Tensor = state["lm_hidden"]      # [1, S, H_llm]
-        dtype = lm_hidden.dtype
-        self._dev = int(lm_hidden.device.index)
-
-        comps = _require(sp, "components", "functional component slots")
-        c_bb = _require(comps, "backbone", "speech components")
-        c_head = _require(comps, "codec_head", "speech components")
-        c_cemb = _require(comps, "codec_embedding", "speech components")
-        c_temb = _require(comps, "text_embedding", "speech components")
-        c_hproj = _require(comps, "hidden_projection", "speech components")
-        c_fenc = _require(comps, "flow_encoder", "speech components")
-        c_fdec = _require(comps, "flow_decoder", "speech components")
-        c_voc = _require(comps, "vocoder", "speech components")
-
+    def _extract_tts_span(self, sp, full_ids: List[int], lm_hidden: Tensor):
+        """The final tts-bos..tts-eos span: its ids and the LM's hidden rows [T, H_llm]."""
         tts_bos = int(_require(sp, "tts_bos_token_id", "tts span"))
         tts_eos = int(_require(sp, "tts_eos_token_id", "tts span"))
-        audio_bos = int(_require(sp, "audio_bos_token_id", "prefix ids"))
-        text_eos = int(_require(sp, "text_eos_token_id", "prefix ids"))
-        codec_eos = int(_require(sp, "codec_eos_token_id", "codec eos"))
-        min_new = int(_require(sp, "min_new_token", "AR bounds"))
-        max_new = int(_require(sp, "max_new_token", "AR bounds"))
-        norm_proj = bool(_require(sp, "normalize_projected_hidden",
-                                  "condition"))
-        samp = _require(sp, "talker_sampling", "sampling contract")
-        voc = _require(sp, "vocoder", "vocoder contract")
-
-        _seed_v = self.resolved.get("global.seed")
-        if _seed_v is None:
-            _seed_v = self.ctx.pkg.defaults.get("seed")
-        if _seed_v is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: no RNG seed - the build must emit "
-                "generation.seed into defaults.json.")
-        seed = int(_seed_v)
-
-        # ── 1. tts span over the full sequence ──────────────────────
         _bos_pos = [i for i, t in enumerate(full_ids) if t == tts_bos]
         if not _bos_pos:
             raise RuntimeError(
@@ -161,12 +128,18 @@ class SpeechCFMLeg(FlowLeg):
                 f"ZERO FALLBACK: the final decode forward covers "
                 f"{int(lm_hidden.shape[1])} positions but the tts span "
                 f"ends at {hi} - hidden rows unavailable.")
-        span_ids = full_ids[lo:hi]
-        span_hidden = lm_hidden[0, lo:hi].contiguous()      # [T, H_llm]
         _log.debug(f"   [speech_cfm:triton] tts span [{lo}:{hi}) - "
-                   f"{len(span_ids)} tokens, seed={seed}")
+                   f"{hi - lo} tokens")
+        return full_ids[lo:hi], lm_hidden[0, lo:hi].contiguous()
 
-        # ── 2. condition: additive merge + prefix ────────────────────
+    def _build_speech_prefix(self, sp, comps, span_ids: List[int], span_hidden: Tensor, dtype):
+        """The additive text + L2norm(projected hidden) condition, then the [text_eos, audio_bos] embeds."""
+        audio_bos = int(_require(sp, "audio_bos_token_id", "prefix ids"))
+        text_eos = int(_require(sp, "text_eos_token_id", "prefix ids"))
+        norm_proj = bool(_require(sp, "normalize_projected_hidden",
+                                  "condition"))
+        c_temb = _require(comps, "text_embedding", "speech components")
+        c_hproj = _require(comps, "hidden_projection", "speech components")
         _ids_t = Tensor.from_numpy(
             np.asarray([span_ids], dtype=np.int64), device=self._dev)
         text_emb = self._run(c_temb, input=_ids_t)          # [1, T, H]
@@ -185,12 +158,19 @@ class SpeechCFMLeg(FlowLeg):
         _fix_t = Tensor.from_numpy(
             np.asarray([[text_eos, audio_bos]], dtype=np.int64), device=self._dev)
         fix_emb = self._run(c_temb, input=_fix_t)           # [1, 2, H]
-        prefix = nbxtensor.cat(
+        return nbxtensor.cat(
             [merged.to(dtype), fix_emb.to(dtype)], dim=1)
 
-        # ── 3. codec AR loop (shared seeded frontier) ────────────────
-        # Full-context re-run per step - the validated omni-leg brick
-        # (component forwards hold no KV session between calls).
+    def _generate_codec_codes(self, sp, comps, prefix: Tensor, seed: int, dtype) -> List[int]:
+        """The codec AR (shared seeded frontier), full-context re-run per step - the validated omni-leg brick
+        (component forwards hold no KV session between calls)."""
+        codec_eos = int(_require(sp, "codec_eos_token_id", "codec eos"))
+        min_new = int(_require(sp, "min_new_token", "AR bounds"))
+        max_new = int(_require(sp, "max_new_token", "AR bounds"))
+        samp = _require(sp, "talker_sampling", "sampling contract")
+        c_bb = _require(comps, "backbone", "speech components")
+        c_head = _require(comps, "codec_head", "speech components")
+        c_cemb = _require(comps, "codec_embedding", "speech components")
         stream = SeededDrawStream(seed)
         _temp = float(_require(samp, "temperature", "sampling"))
         _top_p = float(_require(samp, "top_p", "sampling"))
@@ -230,67 +210,64 @@ class SpeechCFMLeg(FlowLeg):
             raise RuntimeError(
                 "ZERO FALLBACK: the codec AR emitted no speech codes.")
         _log.debug(f"   [speech_cfm:triton] {len(codes)} speech codes")
+        return codes
 
-        # ── 4. token2wav: constants → flow → CFM → vocoder ──────────
-        spk_prefix = str(_require(sp, "speaker_constants",
-                                  "speaker constants"))
-        req_spk = str(self.resolved.get("global.speaker")
-                      or _require(sp, "default_speaker",
-                                  "speaker selection")).lower()
-        consts = self._load_speaker_constants_np()
-        declared = sorted({k.split(".")[1] for k in consts
-                           if k.startswith(f"{spk_prefix}.")})
-        if req_spk not in declared:
-            raise RuntimeError(
-                f"ZERO FALLBACK: unknown speaker '{req_spk}' - declared "
-                f"speakers: {declared}.")
-        _kb = f"{spk_prefix}.{req_spk}"
-        xvec = Tensor.from_numpy(
-            consts[f"{_kb}.xvector"].astype(np.float32), device=self._dev) \
-            .to(dtype)
-        ptoks_np = consts[f"{_kb}.prompt_tokens"].astype(np.int64)
-        pmel_np = consts[f"{_kb}.prompt_mel"].astype(np.float32)
-        n_steps = int(_require(voc, "n_timesteps", "CFM"))
-        cfg_rate = float(_require(voc, "inference_cfg_rate", "CFM"))
-        mel_bins = int(_require(voc, "mel_bins", "vocoder geometry"))
-        sample_rate = int(_require(voc, "sample_rate", "vocoder output"))
-
-        all_tok = Tensor.from_numpy(
-            np.concatenate(
-                [ptoks_np, np.asarray([codes], dtype=np.int64)], axis=1),
-            device=self._dev)                                      # [1, Tp+Tg]
-        _fe_out = self._run(c_fenc, token=all_tok, embedding=xvec)
-        if isinstance(_fe_out, (tuple, list)):
-            h, spk_p = _fe_out[0], _fe_out[1]
-        else:
+    def _encode(self, c_fenc: str, all_tok: Tensor, xvec: Tensor, pmel_np: np.ndarray, dtype):
+        """flow_encoder on the prompt + generated tokens: (h [1, Tm, mel] fp32, spks, conds [1, mel, Tm] or None).
+        An encoder that declares the reference-mel input is handed `pmel[None]` and returns the condition itself."""
+        inputs = {"token": all_tok, "embedding": xvec}
+        takes_prompt = ENCODER_PROMPT_INPUT in graph_input_names(self.ctx.executors.get(c_fenc))
+        if takes_prompt:
+            inputs[ENCODER_PROMPT_INPUT] = Tensor.from_numpy(
+                np.ascontiguousarray(pmel_np[None]), device=self._dev).to(dtype)
+        _fe_out = self._run(c_fenc, **inputs)
+        if not isinstance(_fe_out, (tuple, list)):
             raise RuntimeError(
                 "ZERO FALLBACK: flow_encoder must return (h, spk) - "
                 "rebuild the container's flow_encoder component.")
-        h = h.to(DType.float32)                          # [1, Tm, 80]
-        mel_len1 = int(pmel_np.shape[0])
-        mel_len2 = int(h.shape[1]) - mel_len1
-        if mel_len2 <= 0:
+        if takes_prompt and len(_fe_out) < 3:
             raise RuntimeError(
-                f"ZERO FALLBACK: encoder mel extent {int(h.shape[1])} "
-                f"does not exceed the prompt mel {mel_len1}.")
-        # conds assembly is host-constant work (prompt mel + zeros) -
-        # numpy boundary, uploaded once (the Ming constants idiom).
-        _Tm = int(h.shape[1])
-        conds_np = np.zeros((1, _Tm, int(h.shape[2])), dtype=np.float32)
-        conds_np[:, :mel_len1] = pmel_np
-        conds = Tensor.from_numpy(
+                f"ZERO FALLBACK: flow_encoder takes '{ENCODER_PROMPT_INPUT}' but "
+                f"returns no conds (third output) - rebuild its component.")
+        conds = _fe_out[2].to(DType.float32) if takes_prompt else None
+        return _fe_out[0].to(DType.float32), _fe_out[1], conds
+
+    def _host_conds(self, pmel_np: np.ndarray, Tm: int, mel: int) -> Tensor:
+        """[1, mel, Tm]: the prompt mel then zeros - host-constant work (numpy boundary, uploaded once; the Ming
+        constants idiom), for an encoder that does not build it."""
+        conds_np = np.zeros((1, Tm, mel), dtype=np.float32)
+        conds_np[:, :int(pmel_np.shape[0])] = pmel_np
+        return Tensor.from_numpy(
             np.ascontiguousarray(conds_np.transpose(0, 2, 1)), device=self._dev)
+
+    def _solve_cfm_mel(self, slots, voc, all_tok: Tensor, xvec: Tensor, pmel_np: np.ndarray, seed: int, dtype):
+        """flow_encoder, then the CFG CFM Euler integration on the t_scheduler grid: the mel [1, mel, Tm - prompt]."""
+        n_steps = cfm_steps(self.resolved, voc)
+        cfg_rate = float(_require(voc, "inference_cfg_rate", "CFM"))
+        mel_bins = int(_require(voc, "mel_bins", "vocoder geometry"))
+        h, spk_p, conds = self._encode(slots["flow_encoder"], all_tok, xvec, pmel_np, dtype)
+        trim = encoder_trim(voc)
+        if trim:
+            h = h[:, :int(h.shape[1]) - trim].contiguous()
+            conds = conds[:, :, :int(h.shape[1])].contiguous() if conds is not None else None
+        mel_len1 = int(pmel_np.shape[0])
+        _Tm = int(h.shape[1])
+        if _Tm - mel_len1 <= 0:
+            raise RuntimeError(
+                f"ZERO FALLBACK: encoder mel extent {_Tm} "
+                f"does not exceed the prompt mel {mel_len1}.")
+        if conds is None:
+            conds = self._host_conds(pmel_np, _Tm, int(h.shape[2]))
         mu = h.transpose(1, 2).contiguous()                 # [1, 80, Tm]
         mask = Tensor.from_numpy(
             np.ones((1, 1, _Tm), dtype=np.float32), device=self._dev)
-        # CFM Euler on the cosine grid; initial noise from the SHARED
+        # CFM Euler on the t_scheduler grid; initial noise from the SHARED
         # frontier; CFG batch-2 with zeroed uncond mu/spks/cond
         # (vendor solve_euler verbatim, combine (1+r)*c − r*u).
         x = Tensor.from_numpy(
             seeded_gaussian(seed, (1, mel_bins, _Tm)).astype(np.float32),
             device=self._dev)
-        ts = [1.0 - math.cos(v * 0.5 * math.pi)
-              for v in np.linspace(0.0, 1.0, n_steps + 1)]
+        ts = cfm_time_grid(voc, n_steps)
         spk_f = spk_p.to(DType.float32)
         mu_in = nbxtensor.cat(
             [mu, nbxtensor.zeros(tuple(mu.shape), dtype=mu.dtype)], dim=0)
@@ -307,7 +284,7 @@ class SpeechCFMLeg(FlowLeg):
             t_in = Tensor.from_numpy(
                 np.full((2,), float(t_cur), dtype=np.float32), device=self._dev)
             dphi = self._run(
-                c_fdec, x=x_in.to(dtype), mask=mask_in.to(dtype),
+                slots["flow_decoder"], x=x_in.to(dtype), mask=mask_in.to(dtype),
                 mu=mu_in.to(dtype), t=t_in.to(dtype),
                 spks=spks_in.to(dtype), cond=cond_in.to(dtype))
             if isinstance(dphi, (tuple, list)):
@@ -323,30 +300,55 @@ class SpeechCFMLeg(FlowLeg):
         mel = x[:, :, mel_len1:].contiguous()               # [1, 80, Tg*up]
         _log.debug(f"   [speech_cfm:triton] CFM {n_steps} steps -> mel "
                    f"{list(mel.shape)}")
+        return mel
 
-        wav = self._run(c_voc, speech_feat=mel.to(dtype))
+    def token2wav(self, codes: List[int], seed: int, dev: int, dtype, span_ids: List[int]) -> None:
+        """The token2wav section, on speech codes (this leg's codec AR, or a speech-token TTS flow's speech LM): the
+        speaker constants -> flow_encoder -> CFM -> vocoder on device `dev`; the waveform bound as
+        `global.output_audio`, its rate as `global.audio_sample_rate`. `span_ids` are the text ids the codes speak
+        (the diagnostic dump's)."""
+        self._dev = dev
+        sp = speech_contract(self.ctx)
+        comps = _require(sp, "components", "functional component slots")
+        voc = _require(sp, "vocoder", "vocoder contract")
+        slots = {k: _require(comps, k, "speech components") for k in ("flow_encoder", "flow_decoder", "vocoder")}
+        consts = self._load_speaker_constants_np()
+        _kb, req_spk = speaker_key(sp, self.resolved, consts)
+        xvec = Tensor.from_numpy(
+            consts[f"{_kb}.xvector"].astype(np.float32), device=self._dev) \
+            .to(dtype)
+        ptoks_np = consts[f"{_kb}.prompt_tokens"].astype(np.int64)
+        pmel_np = consts[f"{_kb}.prompt_mel"].astype(np.float32)
+        all_tok = Tensor.from_numpy(
+            np.concatenate(
+                [ptoks_np, np.asarray([codes], dtype=np.int64)], axis=1),
+            device=self._dev)                                      # [1, Tp+Tg]
+        mel = self._solve_cfm_mel(slots, voc, all_tok, xvec, pmel_np, seed, dtype)
+        wav = self._run(slots["vocoder"], speech_feat=mel.to(dtype))
         if isinstance(wav, (tuple, list)):
             wav = wav[0]
         waveform = wav.reshape((-1,)).to(DType.float32)
-        # §8 diagnostic (default-off): NBX_SPEECH_DUMP=<dir> - the same
-        # bisection dump as the compiled leg (vendor-replay adjudication).
-        import os as _os_sd
-        _dump_dir = _os_sd.environ.get("NBX_SPEECH_DUMP")
-        if _dump_dir:
-            from pathlib import Path as _P_sd
-            _P_sd(_dump_dir).mkdir(parents=True, exist_ok=True)
-            np.savez(
-                str(_P_sd(_dump_dir) / "speech_leg_dump.npz"),
-                span_ids=np.asarray(span_ids, dtype=np.int64),
-                codes=np.asarray(codes, dtype=np.int64),
-                mel=mel.to(DType.float32).numpy(),
-                wav=waveform.numpy(),
-                speaker=np.asarray([req_spk]),
-            )
-            _log.debug(f"   [speech_cfm:triton] NBX_SPEECH_DUMP -> "
-                       f"{_dump_dir}/speech_leg_dump.npz")
+        dump_leg(span_ids, codes, mel.to(DType.float32).numpy(), waveform.numpy(), req_spk)
         self.resolved["global.output_audio"] = waveform
-        self.resolved["global.audio_sample_rate"] = sample_rate
-        dt_s = time.perf_counter() - t0
+        self.resolved["global.audio_sample_rate"] = int(_require(voc, "sample_rate", "vocoder output"))
+
+    def run(self, state: Dict[str, Any]) -> None:
+        sp = speech_contract(self.ctx)
+        t0 = time.perf_counter()
+        lm_hidden: Tensor = state["lm_hidden"]      # [1, S, H_llm]
+        dtype = lm_hidden.dtype
+        self._dev = int(lm_hidden.device.index)
+        comps = _require(sp, "components", "functional component slots")
+        seed = leg_seed(self.resolved, self.ctx.pkg.defaults)
+        # ── 1. tts span over the full sequence ──────────────────────
+        span_ids, span_hidden = self._extract_tts_span(sp, state["full_ids"], lm_hidden)
+        # ── 2. condition: additive merge + prefix ────────────────────
+        prefix = self._build_speech_prefix(sp, comps, span_ids, span_hidden, dtype)
+        # ── 3. codec AR loop (shared seeded frontier) ────────────────
+        codes = self._generate_codec_codes(sp, comps, prefix, seed, dtype)
+        # ── 4. token2wav: constants → flow → CFM → vocoder ──────────
+        self.token2wav(codes, seed, self._dev, dtype, span_ids)
+        waveform = self.resolved["global.output_audio"]
         _log.debug(f"   [speech_cfm:triton] waveform {int(waveform.shape[0])} "
-                   f"samples @ {sample_rate} Hz in {dt_s:.1f}s")
+                   f"samples @ {self.resolved['global.audio_sample_rate']} Hz in "
+                   f"{time.perf_counter() - t0:.1f}s")

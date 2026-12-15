@@ -38,30 +38,33 @@ def test_neither_branch_s_tts_flow_writes_audio_or_reads_the_working_directory(f
     assert _writes_in_cwd(ast.parse(source)) == []
 
 
-def test_the_pytorch_vocoder_step_binds_the_waveform_and_leaves_the_working_directory_empty(tmp_path, monkeypatch):
+def test_the_pytorch_speech_step_binds_the_waveform_and_leaves_the_working_directory_empty(tmp_path, monkeypatch):
     torch = pytest.importorskip("torch")
+    import neurobrix.pytorch.core.flow.speech_cfm as speech_cfm
     from neurobrix.pytorch.core.flow.tts_llm import TTSLLMEngine
 
     wave = torch.linspace(-2.0, 2.0, 480)                      # beyond [-1, 1]: the old copy was peak-normalised
     seen = {}
 
-    class _Vocoder:
-        _dag = {"tensors": {"t0": {"input_name": "speech_tokens", "shape": [1, 3], "dtype": "int64"},
-                            "t1": {"input_name": "speech_token_lens", "shape": [1], "dtype": "int64"}}}
+    class _Leg:   # the speech leg's token2wav section binds its waveform for the output dispatch
+        def __init__(self, engine):
+            self.resolved = engine.ctx.variable_resolver.resolved
 
-        def run(self, inputs):
-            seen.update(inputs)
-            return {"audio": wave}
+        def token2wav(self, codes, seed, device, dtype, span_ids):
+            seen["codes"] = codes
+            self.resolved["global.output_audio"] = wave
 
+    monkeypatch.setattr(speech_cfm, "SpeechCFMLeg", _Leg)
+    encoder = SimpleNamespace(_dag={"tensors": {"w": {"weight_name": "token_embed.weight", "shape": [8, 4]}}})
     flow = object.__new__(TTSLLMEngine)
-    flow.ctx = SimpleNamespace(executors={"s3gen": _Vocoder()}, persistent_mode=True,
-                               variable_resolver=SimpleNamespace(resolved={}))
-    flow._ensure_weights_loaded = lambda name: None
-    flow._default_conditioning_cache = None                     # a build with no default voice
+    flow.ctx = SimpleNamespace(executors={"enc": encoder}, persistent_mode=True,
+                               pkg=SimpleNamespace(defaults={}, topology={"flow": {"speech": {
+                                   "components": {"flow_encoder": "enc"}}}}),
+                               variable_resolver=SimpleNamespace(resolved={"global.seed": 0}))
     monkeypatch.chdir(tmp_path)
 
-    flow._run_tts_vocoder({"component": "s3gen"}, [5, 6, 7], torch.tensor([[5, 6, 7]]), "cpu")
+    flow._speak([5, 6, 7], [1], "cpu", torch.float32)
 
     assert list(tmp_path.iterdir()) == []
     assert flow.ctx.variable_resolver.resolved["global.output_audio"] is wave
-    assert seen["speech_tokens"].tolist() == [[5, 6, 7]] and seen["speech_token_lens"].tolist() == [3]
+    assert seen["codes"] == [5, 6, 7]

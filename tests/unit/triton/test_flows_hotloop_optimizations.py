@@ -120,7 +120,8 @@ def test_tts_llm_on_device_speech_head_and_kv_no_concat(monkeypatch) -> None:
     eng.ctx = SimpleNamespace(
         pkg=SimpleNamespace(
             manifest={},
-            topology={"flow": {"audio": {"stages": [{"component": "lm", "execution": "autoregressive", "auxiliary_weights": {}}]}}},
+            topology={"flow": {"audio": {"stages": [{"component": "lm", "execution": "autoregressive", "auxiliary_weights": {}}]},
+                               "speech": {"components": {}}}},
             defaults={"max_tokens": 4, "temperature": 0.0, "eos_token_id": 99, "bos_token_id": 0},
         ),
         variable_resolver=SimpleNamespace(resolved=resolved, get=lambda k, d=None: resolved.get(k, d), resolve_all=lambda: resolved),
@@ -131,6 +132,7 @@ def test_tts_llm_on_device_speech_head_and_kv_no_concat(monkeypatch) -> None:
     )
     eng._ensure_weights_loaded = lambda name: None
     eng._build_conditioning_via_graph = lambda *a: np.zeros((1, 2, 4), dtype=np.float32)
+    eng._speak = lambda *a: None   # the speech leg's token2wav: not this cell's subject
 
     seen_feeds = []
 
