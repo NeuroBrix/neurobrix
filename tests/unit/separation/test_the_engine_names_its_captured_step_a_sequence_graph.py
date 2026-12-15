@@ -1,7 +1,7 @@
 """The engine names its captured decode step a SequenceGraph, and its text holds no em dash.
 
 A device's recorded launch sequence is one engine concept on every backend; its name is neutral (SequenceGraph,
-DecodeSequenceGraph, stream capture), never a vendor's product name or an older engine name. The external torch API
+stream capture), never a vendor's product name or an older engine name. The external torch API
 the PyTorch branch calls keeps its own spelling (`torch.cuda.CUDAGraph`, `torch.cuda.graph(`, `CUDAGraph(`): those
 literal tokens are taken out before the scan.
 

@@ -21,7 +21,9 @@ What these tests would do if the code were wrong:
   * a one-shot run's prefill captured, or priced (its reserve not the decode step's alone): red; a served request's
     prefill never captured or never priced: red;
   * the end of a served request releasing the captured keys, or a replay over a weight that moved: red at the ladder
-    across requests.
+    across requests;
+  * a held executor dropping its weight map at a request's end, or a one-shot one keeping it: red;
+  * the daemon's unload of a held executor keeping a captured step, an arena weight or the weight map: red.
 """
 from __future__ import annotations
 
@@ -432,14 +434,19 @@ def _served_request(ex, x, measure=False):
     return outs[0]["t::y"]
 
 
+def _recorded_capture(monkeypatch):
+    """Every sequence graph the compiled sequence makes captures on a recording backend (`_RecordingBackend`)."""
+    backend = _RecordingBackend()
+    monkeypatch.setattr(decode_steps, "SequenceGraph",
+                        lambda seq, phase: cg.SequenceGraph(seq, phase, backend_of=lambda _d: (backend, "")))
+
+
 @pytest.mark.parametrize("first_measures", [False, True], ids=["plain", "first_request_calibrates"])
 def test_a_served_prefill_key_is_captured_and_replayed_across_requests(weights, first_measures, monkeypatch):
     """Three served requests of one prompt length: warm-up on the first, capture on the second, replay on the third,
     each with the bytes of the same executor's unmarked run. A daemon whose first request runs under a precision
     calibration declines that request only. A weight that moves between requests drops the captured run."""
-    backend = _RecordingBackend()
-    monkeypatch.setattr(decode_steps, "SequenceGraph",
-                        lambda seq, phase: cg.SequenceGraph(seq, phase, backend_of=lambda _d: (backend, "")))
+    _recorded_capture(monkeypatch)
     ex, ref = _served_executor(weights), _served_executor(weights)
     prompts = _prompts([3] * (5 if first_measures else 4))
     ladder = []
@@ -455,6 +462,42 @@ def test_a_served_prefill_key_is_captured_and_replayed_across_requests(weights, 
     expected = [(0, 0), (1, 0), (1, 1), (1, 1)]
     assert ladder == ([(0, 0)] + expected if first_measures else expected)
     assert ref._compiled_seq.sequence_graphs() == ()
+
+
+def test_a_served_executor_keeps_its_bound_weight_map_between_requests_and_a_one_shot_one_drops_it(weights,
+                                                                                                   monkeypatch):
+    """A held executor's arena keeps its weights bound across requests, and with them the weight map it bound them
+    from (`graph_weight_map`); an executor that is not held drops both at its request's end."""
+    _recorded_capture(monkeypatch)
+    ex, one_shot = _served_executor(weights), _served_executor(weights)
+    one_shot._persistent = False
+    x = _prompts([3])[0]
+    _served_request(ex, x)
+    held = ex._weight_map_held
+    assert held is not None
+    ex.cleanup()
+    assert ex._weight_map_held is held
+    one_shot.run({"x": x})
+    assert one_shot._weight_map_held is not None
+    one_shot.cleanup()
+    assert one_shot._weight_map_held is None
+
+
+def test_a_held_executor_released_by_the_daemon_frees_its_weights_and_its_sequence_graphs(weights, monkeypatch):
+    """The daemon's unload (`ServingEngine.unload`) clears the hold (`hold_components(False)`) and unloads each
+    executor: the served executor's captured prefill graph, its arena's weights and its weight map go."""
+    _recorded_capture(monkeypatch)
+    ex = _served_executor(weights)
+    for x in _prompts([3] * 3):
+        _served_request(ex, x)
+    seq = ex._compiled_seq
+    assert seq._prefill_sequence_graph.replays == 1 and seq._prefill_sequence_graph._steps
+    assert any(slot is not None for slot in seq._arena.memory)
+    ex._persistent = False
+    ex.unload_weights()
+    assert ex._compiled_seq is None and ex._weight_map_held is None
+    assert all(not graph._steps for graph in seq.sequence_graphs())
+    assert all(slot is None for slot in seq._arena.memory)
 
 
 @pytest.mark.usefixtures("branch_side")
