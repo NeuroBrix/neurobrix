@@ -18,7 +18,7 @@ ZERO FALLBACK: Missing layer_idx annotation = explicit error.
 
 from dataclasses import dataclass
 import math
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, Optional, Tuple
 import torch
 import torch.nn.functional as F
 
@@ -96,14 +96,14 @@ def _partial(qg, k, v, sc: float, allowed):
 
 def _merge_partials(a, b):
     """Two partials of the same rows over disjoint keys as one (log-sum-exp); `a` None: `b`. A row with no key in
-    a part (l = 0) weighs nothing."""
+    a part (its sum 0) weighs nothing."""
     if a is None:
         return b
-    (acc, m, l), (acc2, m2, l2) = a, b
+    (acc, m, s1), (acc2, m2, s2) = a, b
     mn = torch.maximum(m, m2)
-    c1 = torch.where(l > 0, torch.exp(m - mn), torch.zeros_like(l))
-    c2 = torch.where(l2 > 0, torch.exp(m2 - mn), torch.zeros_like(l2))
-    return acc * c1[..., None] + acc2 * c2[..., None], mn, l * c1 + l2 * c2
+    c1 = torch.where(s1 > 0, torch.exp(m - mn), torch.zeros_like(s1))
+    c2 = torch.where(s2 > 0, torch.exp(m2 - mn), torch.zeros_like(s2))
+    return acc * c1[..., None] + acc2 * c2[..., None], mn, s1 * c1 + s2 * c2
 
 
 class KVCacheAttentionWrapper:
@@ -502,8 +502,8 @@ class KVCacheAttentionWrapper:
             for kb, vb in cache.host_spill.blocks(layer_idx, block):          # every spilled position precedes the chunk
                 got = _merge_partials(got, _partial(qg, torch.from_numpy(kb).to(q.device),
                                                     torch.from_numpy(vb).to(q.device), sc, None))
-            acc, _m, l = got
-            out.append((acc / torch.where(l > 0, l, torch.ones_like(l))[..., None]).reshape(heads, b - a, -1))
+            acc, _m, total = got
+            out.append((acc / torch.where(total > 0, total, torch.ones_like(total))[..., None]).reshape(heads, b - a, -1))
         return torch.cat(out, dim=1)[None].to(cache_dtype)
 
     def _spill_cut(self, heads: int, kv_heads: int, kv_dims: int, keys: int) -> Tuple[int, int]:
