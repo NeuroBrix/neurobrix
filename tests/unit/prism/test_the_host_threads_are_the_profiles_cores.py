@@ -54,6 +54,17 @@ def test_each_prism_refuses_the_other_branch_s_mode_by_name(side, mode):
         cc.apply_thread_config(_cpu(4), involves_cpu=False, mode=mode)
 
 
+@pytest.mark.parametrize("side,mode", [("pytorch", "triton"), ("pytorch", "triton_sequential"),
+                                       ("triton", "compiled"), ("triton", "sequential")])
+def test_a_refused_mode_leaves_the_thread_variables_untouched(monkeypatch, side, mode):
+    for v in _VARS:
+        monkeypatch.setenv(v, "40")
+    cc = importlib.import_module(f"neurobrix.{side}.prism.cpu_config")
+    with pytest.raises(ValueError):
+        cc.apply_thread_config(_cpu(4), involves_cpu=False, mode=mode)
+    assert {v: os.environ[v] for v in _VARS} == dict.fromkeys(_VARS, "40"), "the refusal came after the writes"
+
+
 def test_no_thread_count_is_read_from_the_machine():
     src = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
     cli = (src / "cli" / "__init__.py").read_text()

@@ -182,7 +182,7 @@ def discrete_entry_host_mb(
         if w == dev_str:
             costs[n] = int(ops["whole_mb"](container, n, m, dev) * mib)
         elif w == where:
-            costs[n] = int(ops["live_act_mb"](m, dev) * mib + m.overhead_bytes)
+            costs[n] = int(ops["live_act_mb"](m) * mib + m.overhead_bytes)
     held_mb = (ops["phase_peak"](container, costs, holding=name)
                if ops["loads_on_demand"](strategy) else sum(costs.values())) / mib
     dtype_str = ops["comp_dtype"](container, name)
@@ -250,7 +250,7 @@ def zero3_device_costs(
     for n, m in plan.component_memory.items():
         a = plan.components.get(n)
         if a is not None and a.strategy in ("zero3", "expert_store"):
-            c = int(live_act_mb(m, by_name.get(a.device, dev)) * mib) + int(m.overhead_bytes) + granted.get(n, 0)
+            c = int(live_act_mb(m) * mib) + int(m.overhead_bytes) + granted.get(n, 0)
             if a.strategy == "expert_store" and is_unified(a.device, profile):
                 c += int(graph_constants_mb(container, n, by_name.get(a.device) or dev) * mib)
         else:

@@ -300,10 +300,10 @@ class ComponentMemory:
     #: freed at once); stated, read by no decision yet; None where nothing was replayed
     pool_ratio: Optional[float] = None
     # The KV cache inside `activation_bytes` (the language model's): one allocation the state engine makes once,
-    # never the arena's per-op activations - `_live_activation_mb` keeps it out of the arena factor.
+    # never the per-op activations the caching allocator reuses - `_live_activation_mb` prices the figure as profiled.
     kv_bytes: int = 0
     # Set where `activation_bytes` was raised to a demand observed at a device out-of-memory (`observed_demand`): the
-    # estimate it replaced. The observed figure is already in the allocator's units; the arena factor applies to this.
+    # estimate it replaced. The observed figure is the allocator's own and is priced as it stands.
     activation_estimate_bytes: Optional[int] = None
     # What the captured decode step's sequence graphs hold where the component is the stateful decoder and its device
     # captures them (`sequence_graph_reserve.py`): resident as long as the component is loaded, beside its weights; 0
@@ -1086,7 +1086,7 @@ class PrismSolver:
             elif store_mb is not None:
                 # an expert store on a unified device: its dense part and the floor of its expert
                 # cache beside its activations - the routed experts stay in the container's pages.
-                # Its activations as the arena holds them (`_live_activation_mb`): the figure the
+                # Its activations as the compiled engine's caching allocator holds them (`_live_activation_mb`): the figure the
                 # store was placed against (`_place_component` Strategy 2.5) and is granted its cache
                 # from (`_zero3_resident_budgets`). At the profiled figure a served cache took the
                 # difference (DeepSeek-Coder-V2-Lite, triton, 51.6 MB) out of the store's floor.
@@ -1657,7 +1657,7 @@ class PrismSolver:
         usable = self._usable_mb(dev) if usable_mb is None else usable_mb
         return self._whole_component_mb(container, comp_name, mem, dev) <= usable
 
-    def _live_activation_mb(self, mem: "ComponentMemory", dev: Optional["DeviceState"] = None) -> float:
+    def _live_activation_mb(self, mem: "ComponentMemory") -> float:
         """A component's activation as the compiled engine's caching allocator holds it while the component runs WHOLE
         on a device: the profiled peak. Read by the three decisions that hold a component whole on a card -
         `_place_component`'s whole, zero3 and tiling-trigger tests."""
@@ -1711,7 +1711,7 @@ class PrismSolver:
         and cache (`_held_component_mb`), any other its whole cost. The ONE figure the execution door and the lazy
         plan's phase check read."""
         if str(alloc.strategy) == "zero3":
-            return (r := float(alloc.resident_weight_mb or 0.0)) + self._live_activation_mb(mem, dev) + self._zero3_window_mb(container, comp_name, r)
+            return (r := float(alloc.resident_weight_mb or 0.0)) + self._live_activation_mb(mem) + self._zero3_window_mb(container, comp_name, r)
         if tiling is not None:
             return self._tiled_component_mb(container, comp_name, mem, dev, tiling)
         if stream is not None:
@@ -1745,7 +1745,7 @@ class PrismSolver:
             return self._whole_component_mb(container, comp_name, mem, dev)
         consts = (self._graph_constants_mb(container, comp_name, dev)
                   if getattr(getattr(dev, "spec", None), "has_unified_memory", False) else 0.0)
-        return (float(alloc.resident_weight_mb) + float(alloc.expert_cache_mb) + self._live_activation_mb(mem, dev)
+        return (float(alloc.resident_weight_mb) + float(alloc.expert_cache_mb) + self._live_activation_mb(mem)
                 + consts)
 
     def _whole_component_mb(self, container, comp_name: str, mem: "ComponentMemory",
@@ -1755,7 +1755,7 @@ class PrismSolver:
         The figure `_usable_mb` is compared to. With them, what its captured decode steps hold there (`held_mb`): no bound
         where a card model's driver share is unmeasured, as the plan states (`sequence_graph_reserve.unbounded_fit`)."""
         return (mem.weight_mb * dev.get_cost_multiplier(self._get_component_dtype(container, comp_name))
-                + self._live_activation_mb(mem, dev) + held_mb(mem, dev.device_string, getattr(self, "_mode", "compiled")))
+                + self._live_activation_mb(mem) + held_mb(mem, dev.device_string, getattr(self, "_mode", "compiled")))
 
     def _effective_capacity_mb(self, dev: "DeviceState") -> float:
         """What a whole plan may be budgeted against on `dev`: `dev.budget_mb`, the memory law's
@@ -4071,8 +4071,8 @@ class PrismSolver:
             held_peak_bytes = None
             if _kept is not None and _kept.held_peak_bytes is not None:
                 held_peak_bytes = int(_kept.held_peak_bytes) + int(arena_bytes or 0)
-            # what the pool alone holds over the walked live set (every dead tensor freed at once): stated beside the
-            # device's measured arena factor it is to replace once a measured cell of each kind agrees with it (M3)
+            # what the pool alone holds over the walked live set (every dead tensor freed at once): stated, read by no
+            # decision here (M3)
             pool_ratio = None
             if _kept is not None and _kept.held_live_bytes is not None and _kept.peak_bytes > 0:
                 pool_ratio = max(1.0, _kept.held_live_bytes / _kept.peak_bytes)
@@ -5575,13 +5575,12 @@ class PrismSolver:
                                   and current_dev_idx < n_pp - 1)
                     # PER-DEVICE activation headroom: the reserve is an
                     # ABSOLUTE working-set floor (hidden states + attention
-                    # workspace + triton arena/autotune overhead are the same
+                    # workspace + allocator overhead are the same
                     # wherever the segment lives - they do NOT scale with card
                     # size). The comment above always stated "each GPU keeps
                     # headroom"; the reserve was only used to pick n_pp, so a
                     # 16 GB card could be packed to 13.1/16 GB of weights and
-                    # the resident segment OOMed at its SDPA under the triton
-                    # arena (Wan2.2 transformer_2 block 36 on cuda:0,
+                    # the resident segment OOMed at its SDPA (Wan2.2 transformer_2 block 36 on cuda:0,
                     # 2026-07-03). Enforce it in the per-device fit test.
                     if dev.can_fit(total_block + act_reserve_mb) and not over_share:
                         dev.used_mb += total_block
@@ -6806,7 +6805,7 @@ class PrismSolver:
             # DeepSeek-Coder-V2-Lite's 1 080 MB of RoPE tables beside a store granted to the byte.
             consts_mb = self._graph_constants_mb(container, comp_name, largest)
             store = self._expert_store_budget(comp_name, real_weight,
-                                              usable - self._live_activation_mb(mem, largest) - consts_mb, cost_mult)
+                                              usable - self._live_activation_mb(mem) - consts_mb, cost_mult)
             if store is not None:
                 dense_mb, floor_mb, _ = self._expert_store_floor(comp_name, real_weight, cost_mult)
                 self.__dict__.setdefault("_unified_expert_stores", {})[comp_name] = dense_mb + floor_mb + consts_mb
@@ -6824,7 +6823,7 @@ class PrismSolver:
         # (Sana 4Kpx compiled on mps, torch.cuda.set_device, 2026-09-21).
         # Selection consults the same device door the budget does.
         if (not _device_is_unified(largest.device_string, profile)
-                and self._live_activation_mb(mem, largest) + zero3_admission_mb(self._zero3_window_mb(container, comp_name), self._expert_store_floor(comp_name, real_weight, cost_mult), usable - self._live_activation_mb(mem, largest), real_weight) <= usable):
+                and self._live_activation_mb(mem) + zero3_admission_mb(self._zero3_window_mb(container, comp_name), self._expert_store_floor(comp_name, real_weight, cost_mult), usable - self._live_activation_mb(mem), real_weight) <= usable):
             # charged its window, or a routed component its expert store's floor where the grant serves it as a store
             # in this room (`zero3_admission_mb`, `expert_store_takes` - the grant's one condition): charged its full
             # window it left zero3 before the grant could convert it; charged the floor where the grant then kept it

@@ -123,14 +123,14 @@ def apply_thread_config(cpu: CPUConfig, involves_cpu: bool, mode: str = "compile
     Intra-op: `cpu.compute_threads` (the performance cores of a hybrid CPU, else the physical cores); inter-op:
     a quarter of them, at most 4. `involves_cpu` stays in the signature for the callers; it no longer gates.
     """
+    if mode in ("triton", "triton_sequential"):
+        raise ValueError(f"apply_thread_config: mode {mode!r} runs the Triton branch, whose thread variables are set by "
+                         f"its own Prism (neurobrix.triton.prism.cpu_config); the PyTorch Prism sets the PyTorch modes'")
     intra_threads = cpu.compute_threads
     inter_threads = max(1, min(4, intra_threads // 4))
     import os
     for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "TRITON_CPU_MAX_THREADS"):
         os.environ[var] = str(intra_threads)
-    if mode in ("triton", "triton_sequential"):
-        raise ValueError(f"apply_thread_config: mode {mode!r} runs the Triton branch, whose thread variables are set by "
-                         f"its own Prism (neurobrix.triton.prism.cpu_config); the PyTorch Prism sets the PyTorch modes'")
     import torch  # the ATen branch's thread pool
     torch.set_num_threads(intra_threads)
     try:
