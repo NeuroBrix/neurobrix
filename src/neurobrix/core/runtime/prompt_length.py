@@ -148,6 +148,17 @@ def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, 
     return _flatten_tokenizer_output(token_ids)
 
 
+def image_positions(grid_rows, merge: int) -> int:
+    """The language model positions a vision-language request's images take: each grid row (t, h, w) the vision tower
+    is fed hands the language model t x (h // merge) x (w // merge) merged patches, one placeholder position each - the
+    VLM flows' own count (their merged-token check) and the one Prism prices a run's cache with
+    (`cli/commands/run.request_decode_bound`)."""
+    m = int(merge)
+    if m < 1:
+        raise ValueError(f"ZERO FALLBACK: spatial_merge_size {merge!r} - the merged patch count is undefined")
+    return sum(int(t) * (int(h) // m) * (int(w) // m) for t, h, w in grid_rows)
+
+
 def generation_type(root: Path) -> Optional[str]:
     """The flow's generation type the container declares (`topology.json` flow.generation.type), or None."""
     topo = json.loads((Path(root) / "topology.json").read_text(encoding="utf-8"))
