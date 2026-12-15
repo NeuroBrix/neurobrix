@@ -77,5 +77,9 @@ def test_every_per_user_write_lands_in_the_tests_own_home(_isolated_home, real_h
     before = _snapshot(real_home_roots)
     written = _writes(_isolated_home)
     assert before == _snapshot(real_home_roots), "a write reached the real home"
+    missing = [str(p) for p in written if not Path(p).exists()]
+    assert missing == [], f"a representative write did not happen: {missing}"
+    from neurobrix.cli.commands import registry
+    assert "org/model" in Path(registry._ACCEPTANCES_FILE).read_text(encoding="utf-8")
     outside = [str(p) for p in written if not Path(p).resolve().is_relative_to(Path(_isolated_home).resolve())]
     assert outside == [], f"written outside the test's home: {outside}"
