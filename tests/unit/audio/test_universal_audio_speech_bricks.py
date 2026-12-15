@@ -316,3 +316,22 @@ def test_extract_graph_audio_input_matches_ve_declared_shape_and_ref_slots_stric
     assert in_name == "mels"
     assert arr.shape == (1, 200, 40)
     assert dt == "float32"
+
+
+def test_triton_bound_op_linalg_vector_norm_defaults_none_ord_to_l2(monkeypatch):
+    import nbxtensor.linalg as _linalg
+    from neurobrix.triton.kernels.attribute_bound_ops import bound_op
+
+    seen = {}
+
+    def _fake_vn(x, ord=2.0, dim=None, keepdim=False):
+        seen["args"] = (x, ord, dim, keepdim)
+        return "ok"
+
+    monkeypatch.setattr(_linalg, "vector_norm", _fake_vn)
+    fn = bound_op("linalg_vector_norm", {"args": []})
+    assert fn is not None
+    assert fn("X", None, [1], True) == "ok"
+    assert seen["args"] == ("X", 2.0, [1], True)
+    assert fn("X", 1.0, [1], False) == "ok"
+    assert seen["args"] == ("X", 1.0, [1], False)

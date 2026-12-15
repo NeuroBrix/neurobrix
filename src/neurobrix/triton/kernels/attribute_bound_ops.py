@@ -23,7 +23,15 @@ def _bucketize(attrs: Dict[str, Any]) -> Callable:
     return bucketize
 
 
-_BOUND = {"bucketize": _bucketize}
+def _linalg_vector_norm(attrs: Dict[str, Any]) -> Callable:
+    from nbxtensor.linalg import vector_norm as _vector_norm_op
+
+    def linalg_vector_norm(x, ord=2.0, dim=None, keepdim=False, **_named):
+        return _vector_norm_op(x, 2.0 if ord is None else ord, dim, keepdim)
+    return linalg_vector_norm
+
+
+_BOUND = {"bucketize": _bucketize, "linalg_vector_norm": _linalg_vector_norm}
 
 
 def bound_op(name: str, attrs: Dict[str, Any]) -> Optional[Callable]:
