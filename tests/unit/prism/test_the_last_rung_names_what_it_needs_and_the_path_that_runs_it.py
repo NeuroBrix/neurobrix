@@ -28,6 +28,9 @@ from neurobrix.core.slow_consent import CpuPlanUnderPyTorch
 
 MB = 1 << 20
 TWINS = ("neurobrix.triton.prism.solver", "neurobrix.pytorch.prism.solver")
+#: the Triton engine's refusal (its host rungs sized on the card, its CPU plan the PyTorch engine's) is its Prism's alone:
+#: a --triton run is never planned by the PyTorch Prism (the branch door)
+TRITON_TWIN = TWINS[:1]
 CARD_MB, USABLE_MB, HOST_MB = 15845.0, 15072.0, 120000.0
 
 
@@ -58,7 +61,7 @@ def _refusal(twin: str, mode: str, host_mb=HOST_MB, unified: bool = False) -> Ru
     return refused.value
 
 
-@pytest.mark.parametrize("twin", TWINS)
+@pytest.mark.parametrize("twin", TRITON_TWIN)
 def test_the_idle_card_triton_refusal_is_the_typed_cpu_plan_the_door_answers(twin):
     refusal = _refusal(twin, "triton")
     assert isinstance(refusal, CpuPlanUnderPyTorch), type(refusal)
@@ -70,7 +73,7 @@ def test_the_idle_card_triton_refusal_is_the_typed_cpu_plan_the_door_answers(twi
     assert head.endswith("The CPU plan runs under the PyTorch engine (`--compiled`)."), head
 
 
-@pytest.mark.parametrize("twin", TWINS)
+@pytest.mark.parametrize("twin", TRITON_TWIN)
 def test_a_cpu_plan_the_host_cannot_hold_is_never_offered(twin):
     refusal = _refusal(twin, "triton", host_mb=16000.0)
     assert not isinstance(refusal, CpuPlanUnderPyTorch), "the PyTorch CPU plan would not run either"
@@ -91,7 +94,7 @@ def test_the_compiled_last_rung_says_the_host_figures(twin):
 
 @pytest.mark.parametrize("twin", TWINS)
 def test_unified_memory_says_the_device_figures(twin):
-    refusal = _refusal(twin, "triton", unified=True)
+    refusal = _refusal(twin, "triton" if twin.startswith("neurobrix.triton") else "compiled", unified=True)
     assert not isinstance(refusal, CpuPlanUnderPyTorch), "unified memory: the host rungs free no byte of the device"
     head = str(refusal).split("\n\n")[0]
     assert "cannot run" not in str(refusal), head

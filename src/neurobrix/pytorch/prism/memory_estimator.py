@@ -10,7 +10,6 @@ from neurobrix.pytorch import dtype_rules as _dtypes
 
 
 def estimate_op_workspace_bytes(
-    mode: str,
     op_type: str,
     input_shapes: List[List[int]],
     output_shapes: List[List[int]],
@@ -26,14 +25,8 @@ def estimate_op_workspace_bytes(
     and 0.75 × VRAM (R3-style: hardware-driven, no global hardcoded
     ceiling).
 
-    Triton mode = ~0 workspace (kernels write direct to output, no im2col
-    matrix materialized) → returns 0.
-
     Used by ActivationProfiler.overflow_ops to flag ops Prism must tile.
     """
-    if mode in ("triton", "triton_sequential"):
-        return 0  # Triton kernels stream, no extra workspace
-
     cl = op_type.split("::")[-1]
 
     if cl in ("convolution", "conv2d", "conv1d", "_convolution"):

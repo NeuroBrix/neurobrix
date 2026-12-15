@@ -139,44 +139,14 @@ def finalize_rung_kv_room(
     per_card_fn, kv_capacity_fn, kv_growth_fn,
     strat_name, strat_allocs, component_memory, kv_only, profile,
     kv_already_counted, container, remaining: int, kv_growth_reserve: int, bounded,
-):
-    """Compute optional per-card KV accounting and clamp remaining KV room for `_solve_at_rung`."""
+) -> int:
+    """The remaining KV room for `_solve_at_rung`, clamped by the per-card KV accounting where the cache spans cards."""
     per_card_kv = (
         per_card_fn(strat_name, strat_allocs, component_memory, kv_only, profile, kv_already_counted, container=container)
         if kv_only and len(kv_only) > 1 else None
     )
     remaining = clamp_remaining_by_card_kv(remaining, kv_growth_reserve, kv_only, bounded, per_card_kv, kv_capacity_fn, kv_growth_fn)
-    return per_card_kv, remaining
-
-
-def kv_card_room_map(cards, held: int, kv_plan, per_card, mode: str, engine_of_fn, rung_part_mb_fn) -> Optional[Dict[str, int]]:
-    """Compute per-card remaining room bytes after held components and KV cache on Triton."""
-    if kv_plan is None or not cards or engine_of_fn(mode) != "triton":
-        return None
-    if len(cards) == 1:
-        room = int(rung_part_mb_fn(cards[0]) * 1024 * 1024)
-        return {cards[0].device_string: room - held - int(kv_plan.memory_bytes)}
-    if per_card is not None:
-        held_by_card, kv_share = per_card
-        return {
-            d.device_string: (
-                int(rung_part_mb_fn(d) * 1024 * 1024)
-                - int(held_by_card.get(d.device_string, 0))
-                - int(kv_plan.memory_bytes * kv_share.get(d.device_string, 0.0))
-            )
-            for d in cards
-        }
-    return None
-
-
-def compute_fgp_drain_costs_mb(fgp_weights_fn, container, name: str, m, shard_map, by_name, whole_mb: Dict[str, float]) -> None:
-    """Accumulate per-card whole-component cost (MB) for a block-sharded component."""
-    w_by_card, _ = fgp_weights_fn(container, name, m, shard_map)
-    mib = 1024 * 1024
-    for d_key, w_bytes in w_by_card.items():
-        if d_key in by_name:
-            cost_mb = (w_bytes + m.activation_bytes + m.overhead_bytes) / mib
-            whole_mb[d_key] = max(whole_mb.get(d_key, 0.0), cost_mb)
+    return remaining
 
 
 def compute_kv_floor_bytes(defaults: dict, max_context: Optional[int], token_bytes: int) -> int:

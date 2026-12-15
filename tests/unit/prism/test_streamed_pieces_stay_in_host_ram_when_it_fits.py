@@ -115,8 +115,8 @@ def test_nothing_is_held_where_holding_gains_nothing(branch, case):
     assert plan.selection_reason == before["selection_reason"]
 
 
-@pytest.mark.parametrize("branch", ["pytorch", "triton"])
-@pytest.mark.parametrize("engine", ["compiled", "triton"])
+# the PyTorch twin prices the compiled engine alone (no engine argument); the Triton twin is told its engine
+@pytest.mark.parametrize("branch,engine", [("pytorch", None), ("triton", "compiled"), ("triton", "triton")])
 def test_the_held_pieces_are_steady_host_bytes(branch, engine):
     _lp, hf, _cc, _sv = _branch(branch)
     keys = {f"model.layers.{i}.w": 10 * MB for i in range(4)}
@@ -124,8 +124,11 @@ def test_the_held_pieces_are_steady_host_bytes(branch, engine):
               component_memory={"model": NS(weight_bytes=40 * MB, activation_bytes=0, overhead_bytes=0)},
               loading_mode="lazy", layer_stream_host_held={})
     kw = dict(streamed_loads={"model": [{k} for k in keys]}, load_workers=1, pinned_in_flight=1)   # a piece a layer
-    args = (plan, {"model": keys}, {"model": {"s0": 40 * MB}}, engine, None, {"float16": 2}, lambda k: True,
-            {"model": {"float16"}})
+    if engine is None:
+        args = (plan, {"model": keys}, {"model": {"s0": 40 * MB}}, None, {"float16": 2}, {"model": {"float16"}})
+    else:
+        args = (plan, {"model": keys}, {"model": {"s0": 40 * MB}}, engine, None, {"float16": 2}, lambda k: True,
+                {"model": {"float16"}})
     before = hf.host_footprint(*args, **kw)
     assert before["steady_bytes"] == 0 and "held 0 MB" in hf.summary(before)
     plan.layer_stream_host_held = {"model": {"pieces": [1, 2], "bytes": 20 * MB, "pinned": [1], "pinned_bytes": 10 * MB}}

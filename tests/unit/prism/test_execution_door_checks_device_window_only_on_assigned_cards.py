@@ -138,7 +138,8 @@ def _run_hetero_solve(
     monkeypatch.setattr(solver, "_declared_vae_scale", lambda *a, **kw: None)
     monkeypatch.setattr(solver, "_read_lm_config", lambda *a, **kw: None)
     monkeypatch.setattr(solver, "_weight_sizes_by_component", lambda *a, **kw: {"dit": {"w": 35 * (1024 ** 3)}})
-    monkeypatch.setattr(solver, "_assign_drain_cliffs", lambda *a, **kw: None)
+    if hasattr(solver, "_assign_drain_cliffs"):       # the Triton twin's drain cliffs
+        monkeypatch.setattr(solver, "_assign_drain_cliffs", lambda *a, **kw: None)
     monkeypatch.setattr(solver, "_assign_attention_budgets", lambda *a, **kw: None)
 
     return solver.solve(_FakeContainer(), profile, mod.InputConfig(batch_size=1), mode=mode)

@@ -16,7 +16,7 @@ def _dev(budget_mb: float = 15845.0):
 
 def test_resolve_lazy_phase_overflow_dense_none_floor_declines_without_typeerror():
     """When expert_floor returns None on a dense component, return False instead of TypeError."""
-    dev = _dev(budget_mb=15845.0)
+    dev = _dev(budget_mb=15589.0)
     allocations = {"model": ("cuda:0", None), "head": ("cuda:0", None)}
     mem_of = {
         "model": SimpleNamespace(weight_mb=14218.0),
@@ -30,7 +30,6 @@ def test_resolve_lazy_phase_overflow_dense_none_floor_declines_without_typeerror
         "whole_mb": lambda _c, _n, m, _d: m.weight_mb,
         "live_act_mb": lambda _m: 64.0,
         "phase_peak": lambda _c, costs: sum(costs.values()) / (1024 * 1024),
-        "drain_floor": lambda _d: 256.0,
         "expert_floor": lambda _n, _w, _m: None,
         "place_comp": lambda *_a, **_kw: ("zero3:cuda:0", None),
     }
@@ -40,7 +39,7 @@ def test_resolve_lazy_phase_overflow_dense_none_floor_declines_without_typeerror
 
 def test_resolve_lazy_phase_overflow_routed_moe_demotes_to_zero3():
     """When expert_floor returns a positive floor, overflowing MoE component demotes to zero3."""
-    dev = _dev(budget_mb=15845.0)
+    dev = _dev(budget_mb=15589.0)
     allocations = {"moe": ("cuda:0", None), "head": ("cuda:0", None)}
     mem_of = {
         "moe": SimpleNamespace(weight_mb=14218.0),
@@ -54,7 +53,6 @@ def test_resolve_lazy_phase_overflow_routed_moe_demotes_to_zero3():
         "whole_mb": lambda _c, _n, m, _d: m.weight_mb,
         "live_act_mb": lambda _m: 64.0,
         "phase_peak": lambda _c, costs: sum(costs.values()) / (1024 * 1024),
-        "drain_floor": lambda _d: 256.0,
         "expert_floor": lambda _n, _w, _m: (2000.0, 2000.0, 12218.0),
         "place_comp": lambda *_a, **_kw: ("zero3:cuda:0", None),
     }

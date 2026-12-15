@@ -13,7 +13,8 @@ from tests.unit.prism._pinned_machine import APPLE_M4_PRO, V100_16GB, pin_dedica
 
 def test_a_unified_pool_plans_at_its_declared_figure_less_the_engines_measured_base(monkeypatch):
     pin_host(monkeypatch, 24576, 18186, "the Mac, idle")
-    s = PrismSolver(); s._mode = "triton"
+    from neurobrix.triton.prism import PrismSolver as TritonPrismSolver   # a --triton run's Prism (the branch door)
+    s = TritonPrismSolver(); s._mode = "triton"
     dev = s._prepare_devices(profile(APPLE_M4_PRO))[0]
     base = (APPLE_M4_PRO.get("cpu", {}).get("runtime_base_mb") or {}).get("triton", 0)
     # the declared working set within what the system leaves of the installed RAM (its measured share, 2026-10-26)

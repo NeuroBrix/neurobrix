@@ -150,12 +150,10 @@ def test_triton_plan_on_ada_is_planned_not_refused_and_logs_uncertified_once(cap
     and logs the uncertified deferred-drain cliff warning ONCE per profile."""
     from types import SimpleNamespace
     from neurobrix.core.config.loader import get_vendor_config
-    from neurobrix.pytorch.prism import memory_budget as pt_mb
     from neurobrix.triton.prism import memory_budget as tr_mb
     from neurobrix.triton.prism.solver import ComponentAllocation, DeviceState, ExecutionPlan, PrismSolver
 
     tr_mb._UNCERTIFIED_DRAIN_LOGGED.clear()
-    pt_mb._UNCERTIFIED_DRAIN_LOGGED.clear()
 
     solver = PrismSolver()
     solver._mode = "triton"
@@ -203,11 +201,11 @@ def test_triton_plan_on_ada_is_planned_not_refused_and_logs_uncertified_once(cap
     assert len(drain_warnings) == 1, [r.getMessage() for r in drain_warnings]
     assert "slower until measured" in drain_warnings[0].getMessage()
 
-    # Both twins agree on all uncertified NVIDIA profiles (no refusal, 0 cliff)
+    # Every uncertified NVIDIA profile runs on the Triton branch's drain policy (no refusal, 0 cliff); the PyTorch
+    # branch queues no dead tensor and reads none
     for arch in ("ada", "turing", "blackwell", "blackwell_consumer"):
         mem = get_vendor_config("nvidia", arch)["memory"]
         assert tr_mb.deferred_drain_policy_of(mem, profile_label=f"nvidia/{arch}") == (0, 0, 0, 1 << 30)
-        assert pt_mb.deferred_drain_policy_of(mem, profile_label=f"nvidia/{arch}") == (0, 0, 0, 1 << 30)
 
 
 def test_compiled_conv3d_on_ada_is_priced_by_the_cuda_policy_not_refused(caplog):

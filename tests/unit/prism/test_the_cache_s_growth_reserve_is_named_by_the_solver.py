@@ -35,7 +35,9 @@ CARDS = [SimpleNamespace(device_string="cuda:0"), SimpleNamespace(device_string=
 
 
 def _solver(mode, vendor_mb=None, serve=False, asked=5):
-    s = PrismSolver()
+    # a --triton run is planned by the Triton branch's Prism (the branch door)
+    from neurobrix.triton.prism import PrismSolver as TritonPrismSolver
+    s = (TritonPrismSolver if mode.startswith("triton") else PrismSolver)()
     s._mode = mode
     s.oom_reserve_mb = RESERVE_MB
     s._vendor_plan_reserve_mb = vendor_mb

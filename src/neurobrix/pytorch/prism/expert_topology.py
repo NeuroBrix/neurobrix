@@ -311,15 +311,15 @@ def host_held_weight_mb(floor, weight_mb: float, alloc=None) -> float:
     return dense_mb + (routed_mb if pinned is None else float(pinned))
 
 
-def can_read_discrete_expert_files(topo: Optional[ExpertTopology], container, compute_dtype: str, engine: str) -> bool:
+def can_read_discrete_expert_files(topo: Optional[ExpertTopology], container, compute_dtype: str) -> bool:
     """True when `topo`'s routed experts can be mapped directly from container files without conversion (m3).
 
-    Returns False when `container` has no on-disk cache or when mapped page release is unsupported on `compiled`
+    Returns False when `container` has no on-disk cache or when the compiled engine cannot release mapped pages
     (e.g. Windows); otherwise verifies `weights_index.json` exists and every routed expert's stored dtype equals
-    its held dtype on `engine`."""
+    its held dtype on the compiled engine."""
     if topo is None or not topo.layers:
         return False
-    if engine == "compiled" and not can_drop_pages():
+    if not can_drop_pages():
         return False
     from neurobrix.core.runtime.expert_files import is_stored_in_held_dtype
     from neurobrix.pytorch.strategies.expert_store import expert_dtype_reader
@@ -356,8 +356,7 @@ def _plan_routing_frequency(topo: Optional[ExpertTopology], container, name: str
 def pin_experts_to_host_budget(floor_fn, host_mb_fn, is_unified_fn, refuse_fn, container, plan,
                                name: str, alloc, profile, *,
                                topo: Optional[ExpertTopology] = None,
-                               others_mb_fn=None, engine: Optional[str] = None,
-                               can_read_files: bool = True) -> None:
+                               others_mb_fn=None, can_read_files: bool = True) -> None:
     """Pin routed experts up to the remaining host budget; the rest stay read from the container files.
 
     Reads the routing frequency once, computes `expert_host_homes` once, and hands both on `alloc` (m2).
@@ -388,7 +387,7 @@ def pin_experts_to_host_budget(floor_fn, host_mb_fn, is_unified_fn, refuse_fn, c
         alloc.expert_host_pinned_mb = None
         alloc.expert_host_homes = None
         return
-    if engine == "compiled" and not can_drop_pages():
+    if not can_drop_pages():
         from .host_ram_ledger import HostPageReleaseUnsupportedError
         raise HostPageReleaseUnsupportedError(name)
     if not can_read_files:
@@ -572,12 +571,12 @@ def spread_home_experts(
     return remaining_cache_mb
 
 
-def refuse_unheld_expert_files(topo: Optional[ExpertTopology], container, name: str, alloc, engine: str) -> None:
+def refuse_unheld_expert_files(topo: Optional[ExpertTopology], container, name: str, alloc) -> None:
     """Refuse at plan time a unified expert store whose routed experts cannot be mapped unconverted or released."""
-    if engine == "compiled" and not can_drop_pages():
+    if not can_drop_pages():
         from .host_ram_ledger import HostPageReleaseUnsupportedError
         raise HostPageReleaseUnsupportedError(name)
     from neurobrix.core.runtime.expert_files import refuse_unheld_expert_files as _refuse
     from neurobrix.pytorch.strategies.expert_store import expert_dtype_reader
     names = {n for l in (topo.layers if topo else []) for n in l.expert_weight_names}
-    _refuse(names, container, name, alloc.device, alloc.dtype, engine, expert_dtype_reader())
+    _refuse(names, container, name, alloc.device, alloc.dtype, "compiled", expert_dtype_reader())
