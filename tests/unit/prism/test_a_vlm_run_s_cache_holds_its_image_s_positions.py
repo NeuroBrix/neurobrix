@@ -35,10 +35,10 @@ def test_the_image_takes_its_merged_patches():
 
 
 def test_the_cli_counts_the_image_s_positions_into_the_run_s_bound():
-    positions = run.request_image_positions(_flow({"hidden_states": (1176, 1176), "grid_thw": np.array(GRID)}))
-    assert positions == 294
+    flow = _flow({"hidden_states": (1176, 1176), "grid_thw": np.array(GRID)})
+    assert run.request_image_positions(flow) == 294
     args = SimpleNamespace(max_tokens=ASKED, prompt=PROMPT, input_image="two_people_welcome.png")
-    bound = run.request_decode_bound(args, {"type": "autoregressive_text"}, positions)
+    bound = run.request_decode_bound(args, {"type": "autoregressive_text"}, flow)
     assert bound == ASKED + 294 + len(PROMPT.encode("utf-8"))
     # the text the template wraps around the image's placeholder sits in the prompt's bytes and the margin
     assert bound + MARGIN >= CONTEXT + ASKED
@@ -53,9 +53,9 @@ def test_a_tower_fed_no_grid_leaves_the_image_to_the_package():
 
 
 def test_the_plan_holds_the_vlm_run_the_package_bound_cut_to_640():
-    positions = run.request_image_positions(_flow({"hidden_states": (1176, 1176), "grid_thw": np.array(GRID)}))
+    flow = _flow({"hidden_states": (1176, 1176), "grid_thw": np.array(GRID)})
     args = SimpleNamespace(max_tokens=ASKED, prompt=PROMPT, input_image="two_people_welcome.png")
-    bound = run.request_decode_bound(args, {"type": "autoregressive_text"}, positions)
+    bound = run.request_decode_bound(args, {"type": "autoregressive_text"}, flow)
     size = kv_cache_size(KV, TOKEN, PACKAGE_MAX, MARGIN, False, 32 * 2 ** 30, floor_max_tokens=bound)
     assert size["max_cache_len"] >= CONTEXT + ASKED, f"{size['max_cache_len']} positions for {CONTEXT} + {ASKED}"
 
