@@ -38,6 +38,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import torch
 
+from neurobrix.pytorch.core.dtype.runtime_quant import QuantizedWeight   # a bound quantized weight is a weight
+
 from neurobrix.pytorch.core.runtime.graph.attention_mask import hold_fixed_content
 
 _log = logging.getLogger(__name__)
@@ -91,10 +93,19 @@ def _storage(t: torch.Tensor) -> int:
     return t.untyped_storage().data_ptr()
 
 
-def _placement(t: torch.Tensor) -> tuple:
+def _placement(t) -> tuple:
     """Where a recorded kernel reads `t`: its storage, its element offset in it, its shape, strides and dtype. Two
-    tensors of one placement have one address: the storage's plus the offset times the dtype's size."""
+    tensors of one placement have one address: the storage's plus the offset times the dtype's size. A bound quantized
+    weight (pytorch/core/dtype/runtime_quant.QuantizedWeight) is read where its packed data and its scales are, by the
+    kernel it is bound to."""
+    if isinstance(t, QuantizedWeight):
+        return ("quantized", t.mode, t.kernel, t.pretransposed, t.group_size, _placement(t.data), _placement(t.scale))
     return _storage(t), t.storage_offset(), t.shape, t.stride(), t.dtype
+
+
+def _read_tensors(t) -> tuple:
+    """The tensors a kernel reads through the value of a slot: a bound quantized weight's packed data and scales."""
+    return (t.data, t.scale) if isinstance(t, QuantizedWeight) else (t,)
 
 
 def _slots_of(spec, out: List[int]) -> None:
@@ -438,7 +449,7 @@ class DecodeSequenceGraph:
         copies, weights, reads_owned = [], [], []
         for s in seg.inputs:
             t = mem[s]
-            if not isinstance(t, torch.Tensor):
+            if not isinstance(t, torch.Tensor) and not (s < nw and isinstance(t, QuantizedWeight)):
                 self._run_eagerly(arena, seg, dispatch)
                 return None, f"it reads {type(t).__name__} where a tensor was expected", seg.first_reader[s]
             if s in owned:
@@ -453,7 +464,7 @@ class DecodeSequenceGraph:
                 buf.copy_(t)
                 mem[s] = buf
                 copies.append((s, buf))
-        outside = {_storage(mem[s]) for s in seg.inputs}
+        outside = {_storage(x) for s in seg.inputs for x in _read_tensors(mem[s])}
         try:
             self._backend.run_on_side_stream(lambda: self._run_segment(arena, seg, dispatch, outside))
         except _Refused as r:
@@ -571,7 +582,7 @@ class DecodeSequenceGraph:
             t = mem[w[0]]
             if t is w[1]:
                 continue
-            if not isinstance(t, torch.Tensor) or _placement(t) != w[2]:
+            if not isinstance(t, (torch.Tensor, QuantizedWeight)) or _placement(t) != w[2]:
                 return f"weight slot {w[0]} moved or changed"
             w[1] = t
         for s, t in rec.owned:
