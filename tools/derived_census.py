@@ -1396,12 +1396,14 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
                                                      dt(ins[0]), dt(ins[1]), dt(w_t) if w_t else None, dt(ins[0]))
         elif kind == "custom::gated_delta_rule":
             # (q, k, v, g, beta[, state]) -> `nbxtensor.nn.functional.gated_delta_rule` (the op manages its own
-            # dtypes: the operands as they arrive, the recurrence in float32): the serial scan or the chunked passes,
-            # as `gated_delta_rule_path` answers for the call's dimensions - a call in no census cell refused by name
+            # dtypes: the operands as they arrive, never an island's casts - the sequences call it unwrapped - and the
+            # recurrence in float32): the serial scan or the chunked passes, as `gated_delta_rule_path` answers for
+            # the call's dimensions - a call in no census cell refused by name
             B_, L_, Hk_, dk_ = shape(ins[0])
             Hv_, dv_ = shape(ins[2])[2:]
+            arrive = loaded_dt or dt
             try:
-                launches = LK.gated_delta_rule_op_launches(B_, L_, Hk_, Hv_, dk_, dv_, *(dt(t) for t in ins[:5]))
+                launches = LK.gated_delta_rule_op_launches(B_, L_, Hk_, Hv_, dk_, dv_, *(arrive(t) for t in ins[:5]))
             except ValueError as exc:
                 unhandled[f"gated delta rule {uid}: {exc}"] += 1
                 return []

@@ -70,3 +70,17 @@ def test_a_call_in_no_census_cell_is_named_not_keyed():
                          lambda t: DType.float32 if t == "g" else DType.bfloat16, LK, SimpleNamespace(safe=False),
                          "bfloat16", True, 0, 0, 0, 0, unhandled)
     assert got == [] and any("no census cell" in w for w in unhandled), unhandled
+
+
+def test_an_island_casts_nothing_the_rule_reads():
+    """The rule manages its own dtypes and the sequences call it unwrapped: an fp32 contract island over its uid
+    (`dt` widening every half operand) leaves its key at the dtypes the operands arrive in (`loaded_dt`)."""
+    from nbxtensor import DType
+    from nbxtensor.ops import launch_keys as LK
+    o, shapes = _gdr_op()
+    arrived = {"q": DType.float16, "k": DType.float16, "v": DType.float16, "g": DType.float32, "beta": DType.float16}
+    island = lambda t: DType.float32
+    got = D._op_launches(o["op_type"], "custom.gated_delta_rule::0", o, o["input_tensor_ids"], shapes.__getitem__,
+                         island, LK, SimpleNamespace(safe=False), "float16", True, 0, 0, 0, 0, Counter(),
+                         loaded_dt=arrived.__getitem__)
+    assert got == LK.gated_delta_rule_op_launches(1, 1, 2, 4, 8, 8, *(arrived[n] for n in o["input_tensor_ids"]))
