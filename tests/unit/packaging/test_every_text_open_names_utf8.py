@@ -123,6 +123,10 @@ def _is_distribution_read_text(call: ast.Call, rel: Path, has_metadata: bool) ->
     func = call.func
     if not isinstance(func, ast.Attribute) or func.attr != "read_text":
         return False
+    # importlib.metadata's Distribution.read_text(filename) reads a metadata file and takes no encoding: a receiver
+    # that is a `distribution(...)` call is one wherever it is written (core/paths.py direct_url, c0be2fd50)
+    if isinstance(func.value, ast.Call) and ast.unparse(func.value.func).split(".")[-1] == "distribution":
+        return len(call.args) == 1 and not call.keywords
     return has_metadata and rel == Path("cli/update_check.py") and len(call.args) == 1 and not call.keywords
 
 
