@@ -99,8 +99,6 @@ NOT_SEMANTIC = {
     ("core/state/residency_tier.py", "_host_pinned_budget_mb"): "Prism's host-tier budget in MB, a residency policy "
         "over the profile's host facts (host_measured, cpu.ram_mb, runtime_base_mb): no tensor, layout or allocation; "
         "the library exposes no host budget (its backend.host_memory reads the free RAM, a fact, not a policy)",
-    ("pytorch/neurotax/tie.py", "_carriers"): "a walk of topology.json's keys (the places under the flow that carry a "
-        "logits_source key, by path): no tensor, no shape, no memory; 'carrier' here is a key's carrier",
     ("pytorch/prism/host_footprint.py", "pinned_class"): "the size class torch's own caching host allocator rounds a "
         "pinned block to (ATen CachingHostAllocator roundSize), priced by the PyTorch Prism: torch is that branch's "
         "tensor library and the branch never imports nbxtensor (red line R34)",

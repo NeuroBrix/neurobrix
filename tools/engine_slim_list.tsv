@@ -3,8 +3,8 @@
 # the findings count, and the scatter count of scatter_list.tsv, only go down; engine_lines is a measure:
 # the test prints the current count against it and never fails on it.
 # nbxtensor: 2bd2a557958bcde6657d5d308b336ba4638d920e
-# engine_lines: 128673
-# findings: 164
+# engine_lines: 128261
+# findings: 162
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else
 dead	src/neurobrix/core/optim/passes/normalize.py	boundaries_present	a test seam: read by tests/unit/prism/test_a_segment_boundary_names_an_op_the_executor_still_has.py (the invariant a gate asserts), nothing else
@@ -39,7 +39,6 @@ duplicate	src/neurobrix/triton/i2v_conditioning.py	build_condition	the same disp
 duplicate	src/neurobrix/triton/samplers.py	__init__	the Triton branch's twin of core/module/autoregressive/samplers.py, which imports torch at module level (R33)
 duplicate	src/neurobrix/triton/scheduler/ddim.py	_init_step_index	the per-class hook the census shadows (kernels/census.py replaces `_init_step_index` on every scheduler class that defines it in its own body): one copy per scheduler class, by design
 duplicate	src/neurobrix/triton/scheduler/unipc_multistep.py	_init_step_index	the per-class hook the census shadows (kernels/census.py replaces `_init_step_index` on every scheduler class that defines it in its own body): one copy per scheduler class, by design
-pending	src/neurobrix/pytorch/neurotax/tie.py	read_tie	
 wrapper	src/neurobrix/cli/commands/registry.py	_strip_build_stamp	a named rule (the build stamp a comparison ignores), pinned by its test
 wrapper	src/neurobrix/cli/commands/registry.py	download_resumable(chunk_size)	a test seam: the download tests pass small chunks to exercise resumption without megabytes
 wrapper	src/neurobrix/cli/commands/run.py	_rt	the one door for every runtime dimension (request -> container defaults -> family config -> refusal), 8 callers
@@ -116,7 +115,6 @@ wrapper	src/neurobrix/pytorch/core/runtime/graph/kv_cache_wrapper.py	intercept_a
 wrapper	src/neurobrix/pytorch/core/runtime/graph/sequence_graph.py	new_pool	one member of the DeviceGraphBackend interface DecodeSequenceGraph calls on whatever backend it is handed (tests hand it a recording one)
 wrapper	src/neurobrix/pytorch/core/runtime/graph_executor_torch.py	input_resolver	the PyTorch-side entry core/runtime/graph_executor.py reaches by name through its _torch_side door
 wrapper	src/neurobrix/pytorch/core/runtime/resolution/variable_resolver.py	from_numpy	the PyTorch twin of the Triton resolver's from_numpy, reached by name through branch_door.module('core', 'runtime.resolution.variable_resolver')
-wrapper	src/neurobrix/pytorch/neurotax/tie.py	TieDeclarationError	a named refusal: the tie reader's one type for a malformed or misplaced tie declaration (its message names the container, the place, the key and the remedy), caught by name by the tie reader's tests and by the tie bind, where a bare `ValueError` would name nothing; its Triton twin is this row (2026-11-24)
 wrapper	src/neurobrix/pytorch/prism/arena_probe.py	ProbeUncertified	the arena probe's child says by name that its request formed a key the certified directory does not serve - the measure's bound, crossing a process boundary as text; the library's KeyNotCertified is raised in the child (2026-11-07)
 wrapper	src/neurobrix/pytorch/prism/disk_stream_plan.py	resolve_flow_read_budget(budget_fraction)	in a file open PR 423 rewrites now: cured or kept there, so the two lots do not collide; its Triton twin is in the disk-stream port
 wrapper	src/neurobrix/pytorch/prism/hardware_facts.py	AcceleratorUnseen	the PyTorch twin of the Triton hardware_facts refusal: no accelerator seen, told apart from any other RuntimeError
