@@ -121,8 +121,8 @@ def _home_constants(real: bool = True, made: bool = True):
     repository that is a path under a real root (`real`) or under a home this suite made (`made`)."""
     found = []
     for name, module in list(sys.modules.items()):
-        if module is None or not _ours(name, module):
-            continue
+        if module is None or module is sys.modules.get(__name__) or not _ours(name, module):
+            continue                    # this module's REAL_* constants keep the real paths real_home restores
         for attr in _constant_names(name, module):
             value = getattr(module, attr, None)
             hit = _under(value, REAL_ROOTS) if real else None
