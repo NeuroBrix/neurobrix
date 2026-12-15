@@ -100,6 +100,12 @@ def test_the_shape_reader_reports_a_symbolic_dim_as_variable():
         "a bare string id and an expression node are symbolic"
 
 
+def test_a_dim_outside_the_symbolic_vocabulary_is_refused_by_name():
+    from neurobrix.core.runtime import symexpr
+    with pytest.raises(symexpr.UnknownExpression, match="weird_op"):
+        _reader([_sym("s0", 1), {"type": "weird_op"}, 3000])
+
+
 @pytest.mark.parametrize("literal", [{"type": "const", "value": 128}, {"type": "scalar", "value": 128}, {"value": 128}])
 def test_a_literal_wrapped_in_a_dict_is_a_frozen_dim(literal):
     dims = [_sym("s0", 1), literal, 3000]
