@@ -8,7 +8,7 @@ ZERO SEMANTIC: No model knowledge. All config from topology/defaults.
 from __future__ import annotations
 import nbxtensor
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Optional
 from neurobrix.core.flow.base import FlowContext
 from neurobrix.core.flow.audio_utils import log, crop_waveform_to_content_ratio  # this file's pure names: one object, shared state
 
@@ -171,38 +171,6 @@ def find_model_config_path(ctx: FlowContext) -> Path:
         "or `modules/tokenizer/` inside the .nbx. Re-import the model "
         "with the current builder which embeds these directories."
     )
-
-
-def get_component_input_shape(
-    ctx: FlowContext, comp_name: Optional[str],
-) -> Optional[Tuple[int, ...]]:
-    """Read first input tensor shape from component's graph (DATA-DRIVEN)."""
-    if comp_name is None:
-        return None
-    executor = ctx.executors.get(comp_name)
-    if executor is None:
-        return None
-    dag = getattr(executor, '_dag', None)
-    if dag is None:
-        return None
-    for tid, spec in dag.get("tensors", {}).items():
-        is_input = (
-            spec.get("type") == "input"
-            or spec.get("input_name") is not None
-            or tid.startswith("input::")
-        )
-        if is_input:
-            shape = spec.get("shape", [])
-            resolved = []
-            for dim in shape:
-                if isinstance(dim, dict):
-                    resolved.append(dim.get("trace_value", dim.get("trace", 0)))
-                elif isinstance(dim, int):
-                    resolved.append(dim)
-                else:
-                    resolved.append(0)
-            return tuple(resolved)
-    return None
 
 
 def get_embed_weight(ctx: FlowContext, comp_name: str) -> Optional[nbxtensor.Tensor]:

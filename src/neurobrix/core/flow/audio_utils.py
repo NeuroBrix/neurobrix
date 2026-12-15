@@ -11,7 +11,38 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import logging
+
+from neurobrix.core.runtime import symexpr
+
 log = logging.getLogger(__name__)
+
+
+def _input_dim(dim) -> Optional[int]:
+    """One dim of a graph input in the symbolic vocabulary (`symexpr`): None for a symbol (a dict leaf, an
+    expression node or a bare string id), the int for a literal (a bare int, or one wrapped in a dict)."""
+    if isinstance(dim, str) or symexpr.is_symbolic(dim):
+        return None
+    return symexpr.evaluate(dim, _no_symbol, symexpr.SHAPE)
+
+
+def _no_symbol(sid, node):
+    raise symexpr.ExpressionError(f"a literal dim cannot name a symbol ({sid!r}): {node!r}")
+
+
+def get_component_input_shape(ctx, comp_name: Optional[str]) -> Optional[Tuple[Optional[int], ...]]:
+    """First input tensor shape of the component's graph (DATA-DRIVEN, both branches read it): an int per dim
+    the graph freezes, None per dim it declares symbolic (a variable extent, whatever its trace value)."""
+    if comp_name is None:
+        return None
+    executor = ctx.executors.get(comp_name)
+    dag = getattr(executor, "_dag", None) if executor is not None else None
+    if dag is None:
+        return None
+    for tid, spec in dag.get("tensors", {}).items():
+        if spec.get("type") == "input" or spec.get("input_name") is not None or tid.startswith("input::"):
+            dims = (spec.get("symbolic_shape") or {}).get("dims") or spec.get("shape", [])
+            return tuple(_input_dim(dim) for dim in dims)
+    return None
 
 
 def apply_tts_template(prompt: str, tts_template: Optional[str]) -> str:
