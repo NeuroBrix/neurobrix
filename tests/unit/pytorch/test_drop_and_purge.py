@@ -315,3 +315,37 @@ def test_the_purge_removes_the_models_caches_of_the_old_flat_pytorch_layout_and_
     res = purge_quant_caches(str(tmp_path / "cache" / "m1"))
     assert res["removed_dirs"] == [str(dirs["m1"])] and res["bytes_freed"] > 40 and res["modes"] == ["int8"]
     assert not dirs["m1"].exists() and dirs["m2"].is_dir()
+
+
+def test_a_drop_whose_cache_an_eviction_removed_first_refuses_and_keeps_the_shards(tmp_path, monkeypatch):
+    """The drop checks its cache under eviction's lock: an eviction that held the lock first left no cache, so the drop
+    refuses by name and the original shards stay (checked before the lock, the drop would unlink them with no copy)."""
+    import shutil
+    from contextlib import contextmanager
+    import neurobrix.pytorch.core.runtime.runtime_quant as rq
+
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path))
+    model_dir = tmp_path / "models" / "ModelEvicted"
+    comp_dir = model_dir / "components" / "lm"
+    comp_dir.mkdir(parents=True)
+    (comp_dir / "shard_0.safetensors").write_bytes(b"orig")
+    (comp_dir / "weights_index.json").write_text(json.dumps({"w": "shard_0.safetensors"}), encoding="utf-8")
+    cache = tmp_path / "cache" / "quant" / "pytorch" / "fp_evicted"
+    cache.mkdir(parents=True)
+    (cache / "manifest.json").write_text(json.dumps({"nbx_path": str(model_dir.resolve()), "component": "lm"}),
+                                         encoding="utf-8")
+    (cache / "weights_index.json").write_text(json.dumps({"w": "w.nbxq1"}), encoding="utf-8")
+    (cache / "w.nbxq1").write_bytes(b"q")
+    real_lock = rq._quant_cache_lock
+
+    @contextmanager
+    def _evicted_before_the_lock(root, *, exclusive):
+        if cache.is_dir():
+            shutil.rmtree(cache)                        # the eviction that held the lock first
+        with real_lock(root, exclusive=exclusive):
+            yield
+
+    monkeypatch.setattr(rq, "_quant_cache_lock", _evicted_before_the_lock)
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: cannot --drop-original-weights for 'lm': incomplete quant cache"):
+        rq._drop_shards_if_ready(str(model_dir), "lm", "int8", torch.float16, {}, cache_dir=cache)
+    assert (comp_dir / "shard_0.safetensors").is_file() and not (comp_dir / ".shards_dropped.json").exists()

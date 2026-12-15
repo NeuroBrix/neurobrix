@@ -332,11 +332,27 @@ def _priced(branch, mode, solver_mode, monkeypatch=None, routed=()):
     return solver._compute_memory(container, [comp], request, "float16", load_profile("v100-16g"))["lm"]
 
 
+@pytest.fixture
+def cuda_mm_dtype(monkeypatch):
+    """Pin the registrations the PyTorch int8 route reads to a CUDA torch with `aten::mm.dtype` (torch 2.14's), so a
+    cell's route never depends on the torch build it runs under; the routes read under it are cleared after."""
+    from neurobrix.pytorch.core.dtype import weight_quant as wq
+
+    def _answer(op, device, overload="default"):
+        return device == "cuda" and (overload == "default" or f"{op}.{overload}" == "mm.dtype")
+    monkeypatch.setattr(wq, "_registered", _answer)
+    wq.int8_gemm_route.cache_clear()
+    yield
+    wq.int8_gemm_route.cache_clear()
+
+
 @pytest.mark.parametrize("branch,solver_mode", [
     pytest.param("pytorch", "compiled", marks=pytest.mark.branch_side("pytorch")),
     pytest.param("triton", "triton", marks=pytest.mark.branch_side("triton"))])
 @pytest.mark.usefixtures("branch_side")
-def test_the_planner_prices_an_int8_request_at_the_held_width(branch, solver_mode):
+def test_the_planner_prices_an_int8_request_at_the_held_width(branch, solver_mode, request):
+    if branch == "pytorch":
+        request.getfixturevalue("cuda_mm_dtype")
     dense = _priced(branch, None, solver_mode)
     int8 = _priced(branch, "int8", solver_mode)
     held = N * K + N * QUANT_SCALE_BYTES + N * 100 + N * QUANT_SCALE_BYTES
@@ -359,13 +375,11 @@ def test_the_planner_prices_an_int8_request_at_the_held_width(branch, solver_mod
 @pytest.mark.parametrize("compute, transients", [
     ("float16", ((1, 2, 16), (3, 6, 0))), ("bfloat16", ((1, 2, 16), (3, 6, 0))), ("float32", ((2, 4, 0),))])
 @pytest.mark.parametrize("rows", [N, N + 1])
-def test_the_pytorch_gpt_fast_transient_is_priced_at_its_largest_row_slice(compute, transients, rows):
+def test_the_pytorch_gpt_fast_transient_is_priced_at_its_largest_row_slice(compute, transients, rows, cuda_mm_dtype):
     """On a CUDA card the int8 GEMM casts its weight in `cast_slices` row slices, one held at a time, and a half GEMV
     stores its at most 4 rows in fp32: the plan prices the route of the largest cast weight that holds most, its
     largest slice (the last partial slice rounded up) and its widened output."""
-    from neurobrix.pytorch.core.dtype.weight_quant import int8_gemm_route
     from neurobrix.pytorch.prism import quant_price as QP
-    int8_gemm_route.cache_clear()
     comp = _component()
     comp.graph["tensors"]["param::proj.weight"]["shape"] = [rows, K]
     quant = QP.weight_quant(comp, _asks("int8"), compute, device_type="cuda")

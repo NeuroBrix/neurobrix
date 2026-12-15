@@ -796,18 +796,22 @@ def _drop_triton_shards_if_ready(
     loaded: Dict[str, Any],
     cache_dir: Optional[Path] = None,
 ) -> None:
-    if cache_dir is None or not (cache_dir / "manifest.json").is_file() or not (cache_dir / "weights_index.json").is_file():
-        raise RuntimeError(
-            f"ZERO FALLBACK: cannot --drop-original-weights for {component!r}: incomplete quant cache at {cache_dir}"
-        )
-    idx = json.loads((cache_dir / "weights_index.json").read_text(encoding="utf-8"))
-    if not idx or not all((cache_dir / fname).is_file() for fname in idx.values()):
-        raise RuntimeError(
-            f"ZERO FALLBACK: cannot --drop-original-weights for {component!r}: missing quantized shards in {cache_dir}"
-        )
-    _save_triton_nonquant_cache(cache_dir, loaded)
-    _refuse_a_drop_that_loses_a_tensor(nbx_path, component, cache_dir, idx)
-    with _quant_cache_lock(cache_dir.parent, exclusive=True):     # eviction's lock: the pin lands with the marker
+    if cache_dir is None:
+        raise RuntimeError(f"ZERO FALLBACK: cannot --drop-original-weights for {component!r}: no quant cache")
+    # eviction's lock, held from the cache's check to the shards' unlink: an eviction that won the lock first left no
+    # cache (refused here), and none can remove it once checked, before its pin lands with the marker
+    with _quant_cache_lock(cache_dir.parent, exclusive=True):
+        if not (cache_dir / "manifest.json").is_file() or not (cache_dir / "weights_index.json").is_file():
+            raise RuntimeError(
+                f"ZERO FALLBACK: cannot --drop-original-weights for {component!r}: incomplete quant cache at {cache_dir}"
+            )
+        idx = json.loads((cache_dir / "weights_index.json").read_text(encoding="utf-8"))
+        if not idx or not all((cache_dir / fname).is_file() for fname in idx.values()):
+            raise RuntimeError(
+                f"ZERO FALLBACK: cannot --drop-original-weights for {component!r}: missing quantized shards in {cache_dir}"
+            )
+        _save_triton_nonquant_cache(cache_dir, loaded)
+        _refuse_a_drop_that_loses_a_tensor(nbx_path, component, cache_dir, idx)
         write_drop_pin(cache_dir, nbx_path, component)
         unlink_extracted_shards_under_lock(
             nbx_path, component,
