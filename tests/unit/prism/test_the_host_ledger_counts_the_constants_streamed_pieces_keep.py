@@ -140,7 +140,8 @@ def test_the_pieces_held_in_host_ram_are_chosen_within_the_budget_less_them(bran
     # the footprint's own readers: their own tests (the price is never taken here, `load_ceiling.settle` is stubbed)
     for name in ("_weight_sizes_by_component", "_stored_dtypes_by_component", "_file_backed_experts", "_streamed_loads"):
         monkeypatch.setattr(s, name, lambda *a, **k: {})
-    for name in ("_output_bytes", "_peak_loaded_bytes", "_peak_loaded_weight_bytes"):
+    # what a Triton load sits beside on a unified device (`_peak_loaded_weight_bytes`): the Triton Prism's alone
+    for name in ("_output_bytes", "_peak_loaded_bytes") + (("_peak_loaded_weight_bytes",) if branch == "triton" else ()):
         monkeypatch.setattr(s, name, lambda *a, **k: 0)
     container.get_shard_sizes = lambda: {}
     plan = NS(strategy="layer_streaming", components={"lm": NS(device="cuda:0", strategy="layer_streaming")},

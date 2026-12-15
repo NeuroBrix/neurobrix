@@ -1,5 +1,5 @@
-"""The Triton engine's refusal where no plan fits the card (both twins of `prism/slow_plan`) says its figures as a user
-reads them.
+"""The Triton engine's refusal where no plan fits the card (`triton/prism/slow_plan`) says its figures as a user
+reads them. The PyTorch Prism never plans a Triton engine (the branch door): its twin carries none of these refusals.
 
   * never a negative "usable" figure: a busy 16 GB card with 284 MB free, less what the run keeps aside (the runtime's
     growth during a run, its reserves), read "-1,623 MB are usable"; when what is kept aside exceeds what is free, the
@@ -22,7 +22,7 @@ import pytest
 from neurobrix.cli.slow_consent import offer_the_cpu_plan
 from neurobrix.core.slow_consent import CpuPlanUnderPyTorch
 
-TWINS = ("neurobrix.triton.prism.slow_plan", "neurobrix.pytorch.prism.slow_plan")
+TWINS = ("neurobrix.triton.prism.slow_plan",)
 DOOR = ("cuda:0: ZERO FALLBACK: the plan places 5062 MB on this pool and 284 MB are free now (15558 MB held by other "
         "processes)")
 
@@ -96,13 +96,20 @@ def test_the_layer_streaming_rung_declines_without_a_negative_figure(solver):
     assert not re.search(r"-\d", said), said
 
 
+def _sizes_host_rungs_on_the_card(solver: str) -> bool:
+    """The Triton engine computes a host-placed component on the card, so its Prism sizes the host rungs there; the
+    compiled engine computes it on the host, and the PyTorch Prism prints no such line."""
+    return solver.startswith("neurobrix.triton")
+
+
 def _ladder_refusal(solver: str, usable: float) -> str:
     """`_fail_error`'s ladder lines on the busy card (284 MB free): a host-placed component the card cannot hold, and
     a rung's tiling declines beside the figure it held them to - both read the usable part of the rung."""
     mod = importlib.import_module(solver)
     s = object.__new__(mod.PrismSolver)
     s._strategies_tried, s._layer_streaming_declined = ["cpu_streaming"], None
-    s._host_device_overflow = {"cpu_streaming": ("cuda:0", usable, {"vae": 2102.0})}
+    if _sizes_host_rungs_on_the_card(solver):
+        s._host_device_overflow = {"cpu_streaming": ("cuda:0", usable, {"vae": 2102.0})}
     s._tiling_declined_by_rung = {"cpu_streaming": {"vae": "no axis"}, "zero3": {"transformer": "no axis"}}
     s._tiling_rung_figure = {"zero3": ("cuda:0", usable)}
     s._tiled_components, s._tiling_declined = {}, {}
@@ -119,7 +126,8 @@ def _ladder_refusal(solver: str, usable: float) -> str:
 def test_the_ladder_lines_say_no_negative_usable_figure(solver):
     said = _ladder_refusal(solver, -1623.0)
     assert not re.search(r"-\d", said), said
-    assert said.count("nothing is usable there: 284 MB are free and the run keeps 1,907 MB aside") == 2, said
+    lines = 2 if _sizes_host_rungs_on_the_card(solver) else 1
+    assert said.count("nothing is usable there: 284 MB are free and the run keeps 1,907 MB aside") == lines, said
 
 
 @pytest.mark.parametrize("solver", SOLVERS)
@@ -127,4 +135,5 @@ def test_the_ladder_lines_say_a_positive_usable_figure(solver):
     said = _ladder_refusal(solver, 150.0)
     assert "within its" not in said and "(150 MB usable)" not in said, said
     assert "no component tile on cuda:0 (150 MB are usable there)" in said, said
-    assert "activations (2,102 MB untiled; no tile: no axis) while 150 MB are usable there" in said, said
+    if _sizes_host_rungs_on_the_card(solver):
+        assert "activations (2,102 MB untiled; no tile: no axis) while 150 MB are usable there" in said, said

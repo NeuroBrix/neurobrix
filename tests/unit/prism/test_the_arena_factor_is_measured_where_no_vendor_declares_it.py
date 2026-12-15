@@ -16,7 +16,7 @@ import types
 import pytest
 from pathlib import Path
 
-from neurobrix.pytorch.prism import solver as S
+from neurobrix.triton.prism import solver as S     # the arena factor is the Triton engine's (its Prism alone)
 
 pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 

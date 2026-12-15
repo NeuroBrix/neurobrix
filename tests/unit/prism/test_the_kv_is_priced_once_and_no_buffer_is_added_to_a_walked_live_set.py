@@ -84,7 +84,8 @@ def test_the_arena_factor_is_the_planned_devices_measured_fact(monkeypatch):
     assert vendor_memory_of("apple", "apple_m4_pro")["triton_arena_activation_factor"] is None
     from neurobrix.core.config.system import get_prism_defaults
     assert "triton_arena_activation_factor" not in get_prism_defaults()
-    s = PrismSolver()
+    from neurobrix.triton.prism.solver import PrismSolver as TritonPrismSolver    # the arena factor is Triton's
+    s = TritonPrismSolver()
     s._mode = "triton"
     s._planned_profile = profile(APPLE_M4_PRO)
     assert s._triton_arena_factor() == pytest.approx(1.477)
@@ -93,7 +94,7 @@ def test_the_arena_factor_is_the_planned_devices_measured_fact(monkeypatch):
 
 
 def test_a_device_whose_file_declares_none_reads_its_family(monkeypatch):
-    from neurobrix.pytorch.prism.solver import PlanNotComputable
+    from neurobrix.triton.prism.solver import PlanNotComputable
     import neurobrix.core.config.loader as L
     real = L.vendor_config_for_device
 
@@ -102,7 +103,8 @@ def test_a_device_whose_file_declares_none_reads_its_family(monkeypatch):
         cfg["memory"] = {n: v for n, v in (cfg.get("memory") or {}).items() if n != "triton_arena_activation_factor"}
         return cfg
     monkeypatch.setattr(L, "vendor_config_for_device", unmeasured)
-    s = PrismSolver()
+    from neurobrix.triton.prism.solver import PrismSolver as TritonPrismSolver    # the arena factor is Triton's
+    s = TritonPrismSolver()
     s._mode = "triton"
     s._planned_profile = profile(V100_16GB)
     assert s._triton_arena_factor() == pytest.approx(1.35)          # the nvidia family's (measured on Volta)

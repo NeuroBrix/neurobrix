@@ -108,7 +108,8 @@ def _solver(branch, monkeypatch, free_mb=FREE_MB):
     monkeypatch.setattr(solver, "_read_lm_config", lambda *a, **kw: None)
     monkeypatch.setattr(solver, "_weight_sizes_by_component", lambda *a, **kw: {
         n: {"w": int(w * MB)} for n, (w, *_r) in COMPONENTS.items()})
-    monkeypatch.setattr(solver, "_assign_drain_cliffs", lambda *a, **kw: None)
+    if hasattr(solver, "_assign_drain_cliffs"):       # the Triton twin's drain cliffs
+        monkeypatch.setattr(solver, "_assign_drain_cliffs", lambda *a, **kw: None)
     monkeypatch.setattr(solver, "_assign_attention_budgets", lambda *a, **kw: None)
     monkeypatch.setattr(solver, "_component_output_bytes", lambda *a, **kw: 0)
     solver._lm_component_name = None                 # no language model (the streamed rung, stubbed, sets it)

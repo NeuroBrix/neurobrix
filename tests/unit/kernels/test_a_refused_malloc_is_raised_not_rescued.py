@@ -5,7 +5,7 @@ Until 2026-10-11 `DeviceAllocator.alloc_device` answered a refused malloc by cal
 reclaim hooks (drain the deferred dead-tensor queue) and retrying: `[NBX_OOM_RECLAIM] freed ...`
 fired 1 279 times in Allegro's 16 GB triton run of the mq24 gate, up to 1 883 MB a time in
 CogVideoX-5b-I2V's. The plan had not priced the queue, and the run fitted only through the rescue.
-Prism now prices it (`PrismSolver._deferred_drain_mb`); a malloc refused anyway is a plan defect
+Prism now prices it (`triton/prism/solver.PrismSolver._deferred_drain_mb`); a malloc refused anyway is a plan defect
 and is raised, and the hot loop names the op, what it asked, what the queue held and the price.
 
 What these tests would do on the old code: the first one would PASS the retried malloc (the hook

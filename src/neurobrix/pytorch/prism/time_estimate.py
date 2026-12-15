@@ -46,10 +46,6 @@ class DeviceFacts:
     #: the weight bandwidth a decode step's matrix-vector product reaches on each ENGINE (`gemv_gbps`,
     #: pytorch/prism/facts_probe.py): {engine: {dtype: GB/s}}; None: not measured
     gemv_rates: Optional[Mapping[str, Any]] = None
-    #: the Triton expert store's miss copy, bytes/s - a kernel reading page-locked host memory over the link, measured at
-    #: the first Triton launch (`measured.expert_copy.gbps`, `moe_device_residency.measure_miss_copy`); the compiled
-    #: store copies with the DMA (`h2d_bps`). None: not measured
-    expert_copy_bps: Optional[float] = None
     #: the device shares one memory pool with the host (Apple): an expert store maps its experts in place, nothing copied
     unified: bool = False
 
@@ -83,9 +79,7 @@ def device_facts(measured: Optional[Mapping[str, Any]], where: str) -> DeviceFac
         return DeviceFacts(matmul_flops={k: float(v) * 1e12 for k, v in measured["matmul_tflops"].items()},
                            memory_bps=float(measured["memory_gbps"]) * 1e9, h2d_bps=float(measured["h2d_gbps"]) * 1e9,
                            h2d_pageable_bps=float(pageable) * 1e9 if pageable is not None else None,
-                           load_rates=measured.get("weight_load_gbps"), gemv_rates=measured.get("gemv_gbps"),
-                           expert_copy_bps=(float(measured["expert_copy"]["gbps"]) * 1e9
-                                            if (measured.get("expert_copy") or {}).get("gbps") else None))
+                           load_rates=measured.get("weight_load_gbps"), gemv_rates=measured.get("gemv_gbps"))
     except KeyError as exc:
         raise MissingFact(f"{where}: the measured facts lack {exc.args[0]!r}") from exc
 
@@ -279,22 +273,15 @@ def _link(links: Mapping[tuple, float], a: str, b: str) -> float:
     return float(bps)
 
 
-def _miss_bps(f: DeviceFacts, engine: Optional[str], comp: str, stored: Optional[str] = None,
+def _miss_bps(f: DeviceFacts, engine: Optional[str], stored: Optional[str] = None,
               dev: Optional[str] = None) -> Optional[float]:
     """The rate an expert store's miss is served at, bytes/s: on a unified device the store reads the expert IN PLACE in
     the container's mapped file, so a miss is a page-in from storage at the engine's measured COLD device load rate of
     the stored dtype (`weight_load_gbps`) - priced as free until 2026-11-08, DeepSeek-Coder-V2-Lite's Triton expert
     store was estimated at 18 s and chosen over layer_streaming (79-90 s) for a run of more than 2 400 s on the M4 Pro;
-    on a discrete card the Triton store's copy kernel at its measured rate (`expert_copy_bps`, 5.5 GB/s on a V100 where
-    the DMA moves 8.1 - priced at the DMA, a DeepSeek decode's misses were under-priced by a third, 2026-11-03), the
-    compiled store's DMA (`h2d_bps`); refused by name when the rate is not measured."""
+    on a discrete card the compiled store's DMA (`h2d_bps`)."""
     if f.unified:
         return _loader_bps(f, engine, stored, "device", "cold", dev)
-    if engine == "triton":
-        if f.expert_copy_bps is None:
-            raise MissingFact(f"{comp}: the Triton expert store's miss copy is not measured (`measured.expert_copy`, "
-                              f"measured at the first Triton launch)")
-        return f.expert_copy_bps
     return f.h2d_bps
 
 
@@ -386,7 +373,7 @@ def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
         if strategy not in RESIDENT_STRATEGIES and (w.expert_bytes_per_use or (first and first.expert_bytes_per_use)):
             # an expert store: the routed experts a use reads cross the host link at every use (per token for a
             # generating component, the prompt's set once) - unpriced, Qwen3-30B estimated 15 s against 174 s measured
-            bps = _miss_bps(f, engine, comp, st, dev)
+            bps = _miss_bps(f, engine, st, dev)
             if bps:
                 total += n * w.expert_bytes_per_use / bps
                 if first is not None:

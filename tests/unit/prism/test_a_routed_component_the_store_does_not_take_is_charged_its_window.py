@@ -77,8 +77,9 @@ def test_admission_and_the_grant_agree_on_every_room(branch):
 def test_both_admissions_pass_the_room_and_the_grant_reads_the_one_predicate(branch):
     _, mod, _ = _solver(branch)
     place = inspect.getsource(mod.PrismSolver._place_component)
+    live = "self._live_activation_mb(mem)" if branch == "pytorch" else "self._live_activation_mb(mem, largest)"   # the Triton arena factor reads the card
     assert "zero3_admission_mb(self._zero3_window_mb(container, comp_name), self._expert_store_floor(comp_name, " \
-           "real_weight, cost_mult), usable - self._live_activation_mb(mem, largest), real_weight)" in place
+           f"real_weight, cost_mult), usable - {live}, real_weight)" in place
     z3 = inspect.getsource(mod.PrismSolver._try_zero3)
     assert "self._usable_mb(largest) - mem.activation_mb, mem.weight_mb * _mult)" in z3
     # the grant's store budget is the library of the twin's expert topology (`expert_topology.expert_store_budget`)

@@ -33,7 +33,7 @@ SEGMENTS = [{f"block.{b}.w{i}" for b in range(0, 6) for i in range(4)} | {"block
 
 
 def _price(workers, in_flight, stored="float16", shards=SHARDS):
-    return H.host_footprint(_plan(), {"lm": KEYS}, {"lm": shards}, "compiled", None, DT, lambda k: True,
+    return H.host_footprint(_plan(), {"lm": KEYS}, {"lm": shards}, None, DT,
                             {"lm": {stored}}, streamed_loads={"lm": SEGMENTS},
                             load_workers=workers, pinned_in_flight=in_flight)["transient_bytes"]
 
@@ -57,7 +57,7 @@ def test_a_conversion_adds_nothing_on_the_host(stored):
 
 def test_a_segment_in_another_key_space_is_refused():
     with pytest.raises(ValueError, match="another key space"):
-        H.host_footprint(_plan(), {"lm": KEYS}, {"lm": SHARDS}, "compiled", None, DT, lambda k: True,
+        H.host_footprint(_plan(), {"lm": KEYS}, {"lm": SHARDS}, None, DT,
                          {"lm": {"float16"}}, streamed_loads={"lm": [{"model.layers.0.w"}]},
                          load_workers=1, pinned_in_flight=1)
 
