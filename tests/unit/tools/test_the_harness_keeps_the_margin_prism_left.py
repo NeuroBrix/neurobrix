@@ -20,6 +20,8 @@ figure is RED on `host_reserved`."""
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 from tests.unit.workshop_configuration import the_workshop_configuration  # noqa: E402
 with the_workshop_configuration():
@@ -49,12 +51,14 @@ def test_a_unified_plan_is_admitted_on_the_margin_prism_left(tmp_path, monkeypat
 
 
 def test_the_cell_of_a_unified_plan_carries_its_figure_without_a_second_headroom(tmp_path, monkeypatch):
+    pytest.importorskip("psutil", reason="needs psutil, a [dev] extra")
     _host(monkeypatch, 24 * GiB, 11 * GiB)
     row = _cell(tmp_path, monkeypatch, (10 * GiB, "plan-unified"))
     assert (row["host_reserved"], row["host_reserved_from"]) == (10 * GiB, "plan-unified")
 
 
 def test_a_discrete_plan_and_the_estimate_are_written_as_they_are(tmp_path, monkeypatch):
+    pytest.importorskip("psutil", reason="needs psutil, a [dev] extra")
     _host(monkeypatch, 24 * GiB, 11 * GiB)
     row = _cell(tmp_path, monkeypatch, (10 * GiB, "plan"))
     assert (row["host_reserved"], row["host_reserved_from"]) == (10 * GiB, "plan")

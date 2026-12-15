@@ -16,6 +16,8 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "tools"))
 sys.path.insert(0, str(REPO / "src"))
@@ -44,6 +46,7 @@ def test_the_available_figure_is_the_engine_s(monkeypatch):
 
 
 def test_a_cell_s_resident_tree_counts_its_children():
+    pytest.importorskip("psutil", reason="needs psutil, a [dev] extra")
     child = subprocess.Popen([sys.executable, "-c",
                               "b = bytearray(200 << 20)\nimport time\ntime.sleep(20)"])
     try:

@@ -11,6 +11,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 from tests.unit.workshop_configuration import the_workshop_configuration  # noqa: E402
 with the_workshop_configuration():
@@ -20,6 +22,7 @@ MB = 1 << 20
 
 
 def test_the_peak_of_a_child_is_measured():
+    pytest.importorskip("psutil", reason="needs psutil, a [dev] extra")
     with R.PeakRSS(interval=0.1) as peak:
         subprocess.run([sys.executable, "-c",
                         "import time; b = bytearray(300 * 1024 * 1024); b[::4096] = b'x' * len(b[::4096]); time.sleep(1.0)"],
@@ -28,6 +31,7 @@ def test_the_peak_of_a_child_is_measured():
 
 
 def test_a_row_records_the_cells_host_peak(tmp_path, monkeypatch):
+    pytest.importorskip("psutil", reason="needs psutil, a [dev] extra")
     monkeypatch.setattr(R, "container_bytes", lambda m: 1 << 30)
 
     def fake_run_cell(model, mode, gpu, out, timeout, src):

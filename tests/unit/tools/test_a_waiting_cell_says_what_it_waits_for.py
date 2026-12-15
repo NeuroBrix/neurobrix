@@ -19,6 +19,8 @@ that dropped the PAUSE door runs the cell while the gate holds it - the second t
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 from tests.unit.workshop_configuration import the_workshop_configuration  # noqa: E402
 with the_workshop_configuration():
@@ -42,6 +44,7 @@ def _host_below_the_plan(monkeypatch, sleep):
 
 
 def test_a_cell_says_at_once_it_runs_at_the_plan_without_admission(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("psutil", reason="needs psutil, a [dev] extra")
     def sleep(s):
         raise AssertionError("the cell slept with no PAUSE: it waited for host memory")
     ran = _host_below_the_plan(monkeypatch, sleep)
@@ -54,6 +57,7 @@ def test_a_cell_says_at_once_it_runs_at_the_plan_without_admission(tmp_path, mon
 
 
 def test_the_only_door_a_cell_waits_behind_is_the_gates_pause(tmp_path, monkeypatch):
+    pytest.importorskip("psutil", reason="needs psutil, a [dev] extra")
     (tmp_path / "PAUSE").write_text("")
     slept = []
 

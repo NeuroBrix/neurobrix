@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 TOOLS = Path(__file__).resolve().parents[3] / "tools"
 sys.path.insert(0, str(TOOLS))
@@ -30,15 +31,18 @@ def _video(path, h, w, flat=False):
 
 
 def test_a_video_at_the_latent_size_is_named_degenerate(tmp_path):
+    pytest.importorskip("imageio", reason="needs imageio, a [dev] extra")
     m = R.mechanical(_video(tmp_path / "native.mp4", 64, 160), "video", (512, 1280))
     assert m["degenerate"] and "geometry (64, 160) is not the requested (512, 1280)" in m["reasons"][0]
 
 
 def test_a_video_at_the_requested_size_passes(tmp_path):
+    pytest.importorskip("imageio", reason="needs imageio, a [dev] extra")
     m = R.mechanical(_video(tmp_path / "native.mp4", 64, 160), "video", (64, 160))
     assert not m["degenerate"] and m["shape"] == [64, 160] and m["frames"] == 5
 
 
 def test_a_flat_video_is_named(tmp_path):
+    pytest.importorskip("imageio", reason="needs imageio, a [dev] extra")
     m = R.mechanical(_video(tmp_path / "native.mp4", 64, 160, flat=True), "video", (64, 160))
     assert m["degenerate"] and "flat colour" in m["reasons"][0]

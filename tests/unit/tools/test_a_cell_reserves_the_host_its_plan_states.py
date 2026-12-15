@@ -67,6 +67,7 @@ def _no_admission(monkeypatch):
 
 
 def test_the_row_says_where_its_host_figure_came_from(tmp_path, no_request, monkeypatch):
+    pytest.importorskip("psutil", reason="needs psutil, a [dev] extra")
     src = _fake_tree(tmp_path, {"host_footprint": {"total_bytes": 7 << 30}})
     monkeypatch.setattr(R, "container_bytes", lambda model: 100 << 30)
     _no_admission(monkeypatch)
@@ -79,6 +80,7 @@ def test_the_row_says_where_its_host_figure_came_from(tmp_path, no_request, monk
 def test_a_tree_stating_none_is_priced_by_the_tree_named_in_price_src(tmp_path, no_request, monkeypatch):
     """A tree before prism-prices-the-host is priced by a plan-identical tree named in <out>/price_src.
     If the code ignored price_src, the static estimate would be written (RED)."""
+    pytest.importorskip("psutil", reason="needs psutil, a [dev] extra")
     under = _fake_tree(tmp_path / "under", {"strategy": "single_gpu"})
     pricer = _fake_tree(tmp_path / "pricer", {"host_footprint": {"total_bytes": 9 << 30}})
     out = tmp_path / "out"; out.mkdir()
