@@ -352,3 +352,28 @@ def test_shard_content_digest_uses_stat_cache_on_warm_load(tmp_path, monkeypatch
     monkeypatch.setattr(Path, "open", _forbid_shard_open)
     d2 = rq._shard_content_digest(str(nbx_dir), "transformer", index_tensors, {"w"})
     assert d1 == d2
+
+
+def test_each_quantized_weight_lands_where_the_plan_names_it_cold_and_warm(tmp_path, monkeypatch):
+    """A weight-name entry and a shard-path entry of the plan's shard_map each place their weight, cold and warm; a key
+    the map does not name lands on the component's device (the loader's placement of the dense weights)."""
+    import neurobrix.nbx.weight_presence as wp_mod
+    import neurobrix.pytorch.core.runtime.runtime_quant as rq_mod
+
+    keys = ("layers.0.q.weight", "layers.0.k.weight", "layers.0.v.weight")
+    index = {k: {"shape": [16, 64], "dtype": "float16", "shard": f"shard_{i}.safetensors"} for i, k in enumerate(keys)}
+    (tmp_path / "m" / "components" / "model").mkdir(parents=True)
+    monkeypatch.setattr(wp_mod, "read_weights_index", lambda _c, _d: index)
+    monkeypatch.setattr(rq_mod, "_quant_cache_root", lambda: tmp_path / "qcache")
+    shard_map = {"layers.0.q.weight": "cpu", "components/model/weights/shard_1.safetensors": "meta"}
+
+    def _fake_load(_p, _c, _d, _dt, shard_map=None, only=None, **_kw):
+        return {k: _normal((16, 64), 0.2, i) for i, k in enumerate(sorted(only or ()))}
+
+    for _pass in ("cold", "warm"):
+        out, n, _ = rq_mod.load_or_quantize_linear_weights(
+            str(tmp_path / "m"), "model", "meta", torch.float16, set(keys), "int8", model_name="tiny",
+            load_fn=_fake_load, shard_map=shard_map)
+        assert n == 3, _pass
+        assert {k: out[k].data.device.type for k in keys} == {
+            "layers.0.q.weight": "cpu", "layers.0.k.weight": "meta", "layers.0.v.weight": "meta"}, _pass

@@ -1,6 +1,7 @@
 """CPU unit tests for Triton runtime weight quantization via public nbxtensor API."""
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 import numpy as np
 import pytest
@@ -373,3 +374,45 @@ def test_shard_content_digest_uses_stat_cache_on_warm_load(tmp_path, monkeypatch
     monkeypatch.setattr(Path, "open", _forbid_shard_open)
     d2 = rq._shard_content_digest(str(nbx_dir), "transformer", index_tensors, {"w"})
     assert d1 == d2
+
+
+def test_each_quantized_weight_lands_where_the_plan_names_it_cold_and_warm(tmp_path, monkeypatch):
+    """A weight-name entry and a shard-path entry of the plan's shard_map each place their weight on their card, cold
+    and warm; a key the map does not name lands on the component's card (the loader's placement of the dense ones).
+    Card-less: the device each weight is asked onto is recorded, the weight itself read on the host."""
+    import numpy as np
+    from nbxtensor import DType, Tensor
+    import neurobrix.nbx.weight_presence as wp_mod
+    import neurobrix.triton.core.runtime.runtime_quant as rq_mod
+
+    keys = ("layers.0.q.weight", "layers.0.k.weight", "layers.0.v.weight")
+    index = {k: {"shape": [16, 64], "dtype": "float16", "shard": f"shard_{i}.safetensors"} for i, k in enumerate(keys)}
+    (tmp_path / "m" / "components" / "model").mkdir(parents=True)
+    monkeypatch.setattr(wp_mod, "read_weights_index", lambda _c, _d: index)
+    monkeypatch.setattr(rq_mod, "gpu_backend", lambda: "cuda")
+    asked = {}
+    real_load, real_quant = rq_mod.load_quantized_weight, rq_mod._quantize_entry_to_cache
+    monkeypatch.setattr(rq_mod, "load_quantized_weight",
+                        lambda p, device="cpu": (asked.__setitem__(p.name, device), real_load(p, device="cpu"))[1])
+
+    def _quant(orig, path, mode, gs, dev_str, pretranspose=False):
+        out = real_quant(orig, path, mode, gs, "cpu", pretranspose)       # its own host reload recorded first
+        asked[path.name] = dev_str
+        return out
+    monkeypatch.setattr(rq_mod, "_quantize_entry_to_cache", _quant)
+    shard_map = {"layers.0.q.weight": "cuda:2", "components/model/weights/shard_1.safetensors": "cuda:1"}
+
+    def _fake_load(_p, _c, _d, _dt, shard_map=None, only=None, **_kw):
+        rng = np.random.default_rng(3)
+        return {k: Tensor.from_numpy(rng.normal(0.0, 0.2, (16, 64)).astype(np.float16), device="cpu")
+                for k in sorted(only or ())}
+
+    for _pass in ("cold", "warm"):
+        asked.clear()
+        _, n, _ = rq_mod.load_or_quantize_triton_linear_weights(
+            str(tmp_path / "m"), "model", 0, DType.float16, set(keys), "int8", model_name="tiny",
+            cache_dir=tmp_path / "qcache", load_fn=_fake_load, shard_map=shard_map)
+        index_map = json.loads((tmp_path / "qcache" / "weights_index.json").read_text(encoding="utf-8"))
+        assert n == 3, _pass
+        assert {k: asked[index_map[k]] for k in keys} == {
+            "layers.0.q.weight": "cuda:2", "layers.0.k.weight": "cuda:1", "layers.0.v.weight": "cuda:0"}, _pass

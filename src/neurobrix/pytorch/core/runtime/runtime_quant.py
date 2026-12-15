@@ -374,6 +374,14 @@ def _read_cached_index(root: Path, norm_mode: str, group_size: int) -> Tuple[Dic
     return {}, 0
 
 
+def _planned_devices(keys, shard_map: Optional[Dict[str, str]], index_tensors: Optional[dict]) -> Dict[str, str]:
+    """Each key's device as the plan's `shard_map` names it (`weight_presence.planned_device`), as the loader places
+    the dense weights; a key the map does not name lands on the component's device."""
+    from neurobrix.nbx.weight_presence import planned_device
+    named = {k: planned_device(k, shard_map, index_tensors) for k in keys}
+    return {k: str(torch.device(d)) for k, d in named.items() if d is not None}
+
+
 def _try_warm_nbxq1_load(
     root: Path,
     norm_mode: str,
@@ -388,13 +396,14 @@ def _try_warm_nbxq1_load(
     load_fn: Callable,
     t0: float,
     shard_map: Optional[Dict[str, str]] = None,
+    placed: Optional[Dict[str, str]] = None,
 ) -> Optional[Tuple[Dict[str, Any], int, float]]:
     with _quant_cache_lock(root.parent, exclusive=False):
         cached_index, saved_bytes = _read_cached_index(root, norm_mode, group_size)
         if not cached_index or not all((root / rel).is_file() for rel in cached_index.values()):
             return None
         out_weights: Dict[str, Any] = {
-            k: load_quantized_tensor(root / rel, device=dev_str) for k, rel in cached_index.items()
+            k: load_quantized_tensor(root / rel, device=(placed or {}).get(k, dev_str)) for k, rel in cached_index.items()
         }
         remaining = set(only_quant) - set(cached_index.keys())
         if remaining:
@@ -434,7 +443,7 @@ def _quantize_entry_to_cache(
 
 
 def _partition_cpu_loaded(
-    loaded_q: Dict[str, Any], norm_mode: str, group_size: int, dev_str: str
+    loaded_q: Dict[str, Any], norm_mode: str, group_size: int, dev_str: str, placed: Optional[Dict[str, str]] = None
 ) -> Tuple[Dict[str, torch.Tensor], Dict[str, Any], Any]:
     arenas = loaded_q.pop("_arenas", None)
     eligible: Dict[str, torch.Tensor] = {}
@@ -444,7 +453,7 @@ def _partition_cpu_loaded(
         if _is_eligible_linear(v, norm_mode, group_size):
             eligible[k] = v
         elif isinstance(v, torch.Tensor) and v.device.type == "cpu":
-            passthrough[k] = v.to(dev_str)
+            passthrough[k] = v.to((placed or {}).get(k, dev_str))
             del v
         else:
             passthrough[k] = v
@@ -464,6 +473,7 @@ def _quantize_eligible_map(
     dev_str: str,
     pretrans_keys: Optional[Set[str]] = None,
     nbx_path: str = "",
+    placed: Optional[Dict[str, str]] = None,
 ) -> Tuple[int, int, float]:
     root.mkdir(parents=True, exist_ok=True)
     new_index: Dict[str, str] = {}
@@ -472,7 +482,7 @@ def _quantize_eligible_map(
         orig = eligible.pop(k)
         nbxq_path = root / f"w_{idx:05d}.nbxq1"
         qw, saved, qt = _quantize_entry_to_cache(
-            orig, nbxq_path, norm_mode, group_size, dev_str,
+            orig, nbxq_path, norm_mode, group_size, (placed or {}).get(k, dev_str),
             pretranspose=bool(pretrans_keys and k in pretrans_keys),
         )
         del orig
@@ -516,6 +526,7 @@ def load_or_quantize_linear_weights(
 
     dev_str = str(torch.device(device))
     index_tensors = read_weights_index(component, Path(nbx_path) / "components" / component)
+    placed = _planned_devices(only_quant, shard_map, index_tensors)
     fp = _fingerprint_from_index(
         model_name, nbx_path, component, norm_mode, gs, dtype_name(compute_dtype), only_quant, index_tensors
     )
@@ -523,7 +534,7 @@ def load_or_quantize_linear_weights(
         warm_root = _quant_cache_root() / fp
         warm = _try_warm_nbxq1_load(
             warm_root, norm_mode, gs, dev_str, only_quant, nbx_path, component,
-            device, compute_dtype, krsc, load_fn, t0, shard_map=shard_map,
+            device, compute_dtype, krsc, load_fn, t0, shard_map=shard_map, placed=placed,
         )
         if warm is not None:
             if resolved_root_out is not None:
@@ -533,7 +544,7 @@ def load_or_quantize_linear_weights(
     return _cold_quantize_and_log(
         nbx_path, component, device, compute_dtype, only_quant, norm_mode, gs,
         dev_str, fp, model_name, krsc, load_fn, pretrans_keys, t0,
-        resolved_root_out=resolved_root_out,
+        resolved_root_out=resolved_root_out, placed=placed,
     )
 
 
@@ -553,11 +564,12 @@ def _cold_quantize_and_log(
     pretrans_keys: Optional[Set[str]],
     t0: float,
     resolved_root_out: Optional[List[Path]] = None,
+    placed: Optional[Dict[str, str]] = None,
 ) -> Tuple[Dict[str, Any], int, float]:
     loaded_q = load_fn(
         nbx_path, component, device, compute_dtype, shard_map={"__all__": "cpu"}, only=only_quant, krsc=krsc
     )
-    eligible, out_weights, kept_arenas = _partition_cpu_loaded(loaded_q, norm_mode, gs, dev_str)
+    eligible, out_weights, kept_arenas = _partition_cpu_loaded(loaded_q, norm_mode, gs, dev_str, placed)
     if not eligible:
         del kept_arenas
         raise RuntimeError(f"ZERO FALLBACK: --quantize-weights {norm_mode} found 0 eligible 2D linear weights in '{component}'")
@@ -566,7 +578,7 @@ def _cold_quantize_and_log(
     root = _quant_cache_root() / fp
     n_quant, saved_bytes, quant_time_s = _quantize_eligible_map(
         eligible, out_weights, root, norm_mode, gs, dtype_name(compute_dtype),
-        model_name, component, dev_str, pretrans_keys=pretrans_keys, nbx_path=nbx_path,
+        model_name, component, dev_str, pretrans_keys=pretrans_keys, nbx_path=nbx_path, placed=placed,
     )
     if kept_arenas is not None and any(not isinstance(v, QuantizedWeight) for v in out_weights.values()):
         out_weights["_arenas"] = kept_arenas
@@ -690,7 +702,7 @@ def _save_nonquant_cache(root: Path, dense_weights: Dict[str, Any]) -> None:
     atomic_write_bytes(root / "nonquant_meta.json", json.dumps(meta, indent=2).encode("utf-8"))
 
 
-def _load_nonquant_cache(root: Path, dev_str: str) -> Dict[str, Any]:
+def _load_nonquant_cache(root: Path, dev_str: str, placed: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     import numpy as np
 
     meta_path = root / "nonquant_meta.json"
@@ -703,10 +715,11 @@ def _load_nonquant_cache(root: Path, dev_str: str) -> Dict[str, Any]:
         for k, dt_name in meta.items():
             dt = parse_dtype(dt_name)
             arr = data[k]
+            dev = (placed or {}).get(k, dev_str)
             out[k] = (
-                torch.from_numpy(arr).view(torch.bfloat16).to(dev_str)
+                torch.from_numpy(arr).view(torch.bfloat16).to(dev)
                 if dt == torch.bfloat16
-                else torch.from_numpy(arr).to(dev_str)
+                else torch.from_numpy(arr).to(dev)
             )
     return out
 
@@ -719,7 +732,9 @@ def _load_dropped_cache(
     compute_dtype: Any,
     qw_mode: str,
     join_fn: Callable,
+    shard_map: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
+    from neurobrix.nbx.weight_presence import read_weights_index
     fp = str(marker.get("fingerprint") or "").strip()
     if not fp:
         raise RuntimeError(f"ZERO FALLBACK: incomplete .shards_dropped.json for {component!r} (missing fingerprint)")
@@ -731,13 +746,15 @@ def _load_dropped_cache(
             f"ZERO FALLBACK: original shards for {component!r} were dropped, and PyTorch NBXQ1 cache at {root} is missing"
         )
     dev_str = str(torch.device(device))
+    index_tensors = read_weights_index(component, Path(nbx_path) / "components" / component) or {}
+    placed = _planned_devices(index_tensors, shard_map, index_tensors)
     qw_weights: Dict[str, Any] = {}
     for k, fname in index_map.items():
         qw_path = root / fname
         if not qw_path.is_file():
             raise RuntimeError(f"ZERO FALLBACK: missing cached weight {qw_path} after --drop-original-weights")
-        qw_weights[k] = load_quantized_tensor(qw_path, device=dev_str)
-    loaded = _load_nonquant_cache(root, dev_str)
+        qw_weights[k] = load_quantized_tensor(qw_path, device=placed.get(k, dev_str))
+    loaded = _load_nonquant_cache(root, dev_str, placed)
     loaded.update(join_fn(loaded, qw_weights))
     _log.info(
         f"[RuntimeQuant] active: mode={qw_mode} quantized_tensors={len(qw_weights)} "
@@ -835,7 +852,7 @@ def load_component_or_quant(
                 nbx_path, component, requested_mode=qw_mode,
                 requested_dtype=dtype_name(compute_dtype),
             )
-        return _load_dropped_cache(marker, nbx_path, component, device, compute_dtype, qw_mode, join_fn)
+        return _load_dropped_cache(marker, nbx_path, component, device, compute_dtype, qw_mode, join_fn, shard_map)
     with shared_component_lock(nbx_path, component):
         loaded, qw = load_weights_split(
             qw_mode, dag, model_name, consumed_fn, nbx_path, component,
