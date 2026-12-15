@@ -24,7 +24,12 @@ What these tests would do if the code were wrong:
   * a weight quantized or bound again during the decode (the cost the NBXQ1 cache exists to remove): red at the spy;
     a slot holding other packed bytes than the ones the load bound: red at the slot check (seen, with
     `QuantizedWeight.with_pretransposed` copying its data);
-  * an int4 mode run on a host with no int4 kernel instead of refused: red at the refusal's name.
+  * an int4 mode run on a host with no int4 kernel instead of refused: red at the refusal's name;
+  * a quantized weight rebound between two replays (new packed data, new scales only, or the same codes bound to
+    another kernel) replayed on its old bytes: red at the eager bytes and at the dropped step's name (seen, with
+    `_placement` of a QuantizedWeight a constant, and with the replay skipping its placement check);
+  * a segment op writing in place into a quantized weight's scales not refused as outside memory: red at the learnt
+    op and its name (seen, with `_read_tensors` yielding the packed data alone).
 
 The quantized GEMM itself replays inside the captured segment: a bound `QuantizedWeight` in a weight slot is read
 where its packed data and scales are and checked there at every replay, like any weight. Were it refused as "not a
@@ -33,6 +38,9 @@ past `CAPTURE_ATTEMPTS` (24) refusals the whole decode would stay eager: red at 
 `CAPTURE_ATTEMPTS + 1` linears (seen on main fe9dc8373).
 """
 from __future__ import annotations
+
+import logging
+from dataclasses import replace
 
 import pytest
 
@@ -253,3 +261,117 @@ def test_an_int4_mode_the_host_has_no_kernel_for_is_refused_by_name_at_binding(m
     assert str(err.value) == (
         f"ZERO FALLBACK: --quantize-weights={mode} runs on the PyTorch branch only through a fused int4 GEMM, and cpu "
         "has none: this torch build registers no CPU kernel for aten::_weight_int4pack_mm_for_cpu")
+
+
+# ---------------------------------------------------------------------------
+# A slot rebound between two replays
+# ---------------------------------------------------------------------------
+
+def _replaying(mode, weights):
+    """A graph sequence and two eager twins (one to go on with the rebound weight, one with the old: each holds its own
+    growing factor), run until the graph replays every step."""
+    graph_seq, gr = _sequence(_toy_dag(), weights, _RecordingBackend())
+    eager_seq, er = _sequence(_toy_dag(), weights)
+    stale_seq, sr = _sequence(_toy_dag(), weights)
+    for i, x in enumerate(_tokens(6)):
+        ref = _step(eager_seq, er, weights, x, False)
+        assert torch.equal(_step(graph_seq, gr, weights, x, True), ref), (mode, i)
+        assert torch.equal(_step(stale_seq, sr, weights, x, False), ref), (mode, i)
+    assert graph_seq._sequence_graph.replays > 0
+    return graph_seq, gr, eager_seq, er, stale_seq, sr
+
+
+def _rebound_runs_eagerly_then_replays_the_new_bytes(mode, weights, swapped, caplog):
+    """`swapped` bound in place of `weights` between two replays: the replay refuses the step (the slot moved or
+    changed), the step runs eagerly with the new bytes, the next steps capture and replay them."""
+    graph_seq, gr, eager_seq, er, stale_seq, sr = _replaying(mode, weights)
+    cgraph = graph_seq._sequence_graph
+    replays, captures = cgraph.replays, cgraph.captures
+    xs = _tokens(6, seed=7)
+    stale = _step(stale_seq, sr, weights, xs[0], False)          # what a replay of the old bytes would give
+    with caplog.at_level(logging.INFO, logger=cg.__name__):
+        y = _step(graph_seq, gr, swapped, xs[0], True)
+    ref = _step(eager_seq, er, swapped, xs[0], False)
+    assert not torch.equal(ref, stale), "the rebound weight must change the step's bytes"
+    assert torch.equal(y, ref), mode
+    assert cgraph.replays == replays, "a step whose weight slot moved was replayed"
+    assert any("was dropped" in m and "weight slot" in m and "moved or changed" in m for m in caplog.messages), \
+        caplog.messages
+    for i, x in enumerate(xs[1:]):
+        assert torch.equal(_step(graph_seq, gr, swapped, x, True), _step(eager_seq, er, swapped, x, False)), (mode, i)
+    assert cgraph.captures == captures + 1 and cgraph.replays > replays
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_quantized_weight_rebound_with_new_packed_data_is_refused_at_replay_and_runs_with_the_new_bytes(mode,
+                                                                                                         caplog):
+    weights = _quantized(mode, 2)
+    other = _quantized(mode, 2, seed=5)["param::w1"]
+    w1 = weights["param::w1"]
+    assert other.data.shape == w1.data.shape and other.data.dtype == w1.data.dtype
+    swapped = dict(weights, **{"param::w1": replace(w1, data=other.data)})
+    _rebound_runs_eagerly_then_replays_the_new_bytes(mode, weights, swapped, caplog)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_quantized_weight_rebound_with_new_scales_only_is_refused_at_replay_and_runs_with_the_new_bytes(mode,
+                                                                                                         caplog):
+    weights = _quantized(mode, 2)
+    w1 = weights["param::w1"]
+    swapped = dict(weights, **{"param::w1": replace(w1, scale=w1.scale * 2)})     # same packed data, new scales
+    _rebound_runs_eagerly_then_replays_the_new_bytes(mode, weights, swapped, caplog)
+
+
+def test_an_int8_weight_rebound_from_the_dequantize_path_to_its_fused_kernel_is_refused_at_replay(caplog):
+    """The same int8 codes, first read through dequantize-then-matmul, then bound to the host's fused GEMM (its kernel
+    and the scales it reads change; the packed data stays the very tensor)."""
+    g = torch.Generator().manual_seed(0)
+    weights = {f"param::w{i}": quantize_tensor(torch.randn(D, D, generator=g) / 8, "int8") for i in (1, 2)}
+    assert all(w.kernel is None for w in weights.values())
+    spec, why = rq.fused_gemm_for("cpu", None, F32, "int8")
+    if spec is None:
+        pytest.skip(why)
+    fused = rq.bind_fused_gemm(weights["param::w1"], spec, F32)
+    assert fused.kernel == KERNEL["int8"] and fused.data is weights["param::w1"].data
+    _rebound_runs_eagerly_then_replays_the_new_bytes("int8", weights, dict(weights, **{"param::w1": fused}), caplog)
+
+
+def test_an_in_place_write_into_a_quantized_weight_s_scales_inside_a_segment_is_refused_as_outside_memory(caplog):
+    """A segment op writes in place into the scales of the quantized weight the segment reads (a kernel hands the
+    scales of `w2` on, `aten::add_` writes into them): the warm-up refuses it as memory the step does not own, the
+    op runs eagerly from then on, and the step keeps the eager bytes."""
+    ops = {}
+    _linear(ops, 0, "input::x", "param::w1", "t::h")
+    ops["aten::alias::2"] = {"op_type": "aten::alias", "attributes": {"args": [_t("param::w2")]},
+                             "output_tensor_ids": ["t::s"]}
+    ops["aten::add_::3"] = {"op_type": "aten::add_", "attributes": {"args": [_t("t::s"), {"type": "scalar",
+                                                                                          "value": 0.0}]},
+                            "output_tensor_ids": ["t::s2"]}
+    ops["aten::add::4"] = {"op_type": "aten::add", "attributes": {"args": [_t("t::h"), _t("t::h")]},
+                           "output_tensor_ids": ["t::y"]}
+    dag = _dag(ops, 2, "t::y")
+    dag["output_tensor_ids"] = ["t::y", "t::s2"]
+    dag["tensors"]["t::s"] = dag["tensors"]["t::s2"] = {"shape": [D], "dtype": "float32"}
+
+    def scales_of(qw):          # the kernel that hands a bound weight's scales on
+        return qw.scale.view(-1)[:D]
+
+    def built(weights, backend=None):
+        seq, r = _sequence(dag, weights, backend, interceptor=False)
+        (alias,) = [op for op in seq._ops if op.op_uid == "aten::alias::2"]
+        alias.func = scales_of
+        return seq, r
+
+    weights, eager_weights = _quantized("int8", 2), _quantized("int8", 2)
+    seq, r = built(weights, _RecordingBackend())
+    eager, er = built(eager_weights)
+    with caplog.at_level(logging.INFO, logger=cg.__name__):
+        for i, x in enumerate(_tokens(8)):
+            y = _step(seq, r, weights, x, True)
+            ref = _step(eager, er, eager_weights, x, False)
+            assert torch.equal(y, ref), i
+    cgraph = seq._sequence_graph
+    learnt = sorted(seq._ops[i].op_uid for i in cgraph._learnt_eager)
+    assert learnt == ["aten::add_::3"], learnt
+    assert any("aten::add_::3" in m and "writes in place into memory the step does not own" in m
+               for m in caplog.messages), caplog.messages
