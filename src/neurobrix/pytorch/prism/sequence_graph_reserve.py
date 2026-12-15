@@ -28,7 +28,7 @@ What the graphs hold, read from the engine and priced from the graph:
   its warm-up and kept with the captured step (`DecodeSequenceGraph._capture_segment`): one allocation per segment and
   input, none freed while the step lives.
 * NOT IN ANY OF THEM: the weights, the KV cache and what the eager ops make (the attention and positions
-  the cache's wrapper runs, `INTERCEPTED_OPS`; a fused MoE, whose expert ops the executed graph folds; random and
+  the cache's wrapper runs, `INTERCEPTED_OPS`; a fused MoE, which routes on the host; random and
   host-read ops; an in-place write into memory the segment did not make). An op a capture refuses at run time is not
   known here: it is priced as captured.
 * THE DRIVER. What the device's driver holds for instantiated graphs and the capture stream, outside torch's
@@ -110,17 +110,18 @@ def captured_on(device_string: str, mode: str) -> bool:
     return not sequence_graph_refusal(str(device_string).split(":")[0])
 
 
-def eager_rule(executed_ops=None) -> Callable[[str, Dict[str, Any], set], bool]:
+def eager_rule() -> Callable[[str, Dict[str, Any], set], bool]:
     """(op uid, op, the tensors its segment made so far) -> whether the captured step runs the op eagerly, by the
-    engine's own tables (`sequence_graph`, `kv_cache_wrapper.INTERCEPTED_OPS`); `executed_ops`: the uids of the graph as
-    executed (a fused MoE folds its expert ops into one eager op), None or empty when it is the container's graph."""
+    engine's own tables (`sequence_graph`, `kv_cache_wrapper.INTERCEPTED_OPS`), over the graph as executed: a fused MoE
+    (`expert_residency.FUSED_OP`) routes on the host, and its compiled op carries no argument specs a capture reads
+    (`CompiledOp.arg_specs`)."""
+    from neurobrix.core.runtime.expert_residency import FUSED_OP
     from neurobrix.pytorch.core.runtime.graph.sequence_graph import HOST_READ_OPS, RANDOM_OPS, writes_in_place
     from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import INTERCEPTED_OPS
 
     def eager(uid: str, op: Dict[str, Any], made: set) -> bool:
         kind = op.get("op_type")
-        if (executed_ops and uid not in executed_ops) or kind in INTERCEPTED_OPS \
-                or kind in RANDOM_OPS or kind in HOST_READ_OPS:
+        if kind == FUSED_OP or kind in INTERCEPTED_OPS or kind in RANDOM_OPS or kind in HOST_READ_OPS:
             return True
         ins = op.get("input_tensor_ids") or []
         return writes_in_place(str(kind)) and bool(ins) and ins[0] not in made
@@ -301,13 +302,12 @@ def _op_events(uid, op, casts, strided, numel, widths, root) -> List[tuple]:
     return events + [("free", c) for c in copies]
 
 
-def step_events(profiler, input_config, widths, eager=None, rows: int = 1) -> Tuple[List[tuple], List[tuple], List[tuple], int]:
+def step_events(profiler, input_config, widths, rows: int = 1) -> Tuple[List[tuple], List[tuple], List[tuple], int]:
     """(the private pool's allocation sequence, the warm-up stream's, the segments' input copies, the step's captured
     nodes) of the decode step of `rows` new positions (module docstring), each event ("alloc", key, bytes) or ("free",
-    key), the nodes its captured ops, one each. `eager`: the rule classing the ops (`eager_rule`; None: the container
-    graph's)."""
+    key), the nodes its captured ops, one each. The ops are classed by `eager_rule`."""
     symbol_map = profiler.build_symbol_map(replace(input_config, seq_len=int(rows)))
-    seg_of, root, strided = _segments(profiler, eager or eager_rule(), symbol_map)
+    seg_of, root, strided = _segments(profiler, eager_rule(), symbol_map)
     last, held = _lives(profiler, seg_of, root)
     frees_at: Dict[int, List[str]] = {}
     for r, i in last.items():
@@ -339,7 +339,7 @@ def step_events(profiler, input_config, widths, eager=None, rows: int = 1) -> Tu
     return pool, side, copies, sum(seg is not None for seg in seg_of.values())
 
 
-def kept_steps_events(profiler, input_config, widths, eager=None) -> Tuple[List[tuple], List[tuple], List[tuple], int]:
+def kept_steps_events(profiler, input_config, widths) -> Tuple[List[tuple], List[tuple], List[tuple], int]:
     """`step_events` of every step key the engine keeps for the request (`sequence_graph.kept_step_rows` of
     `input_config.speculative`), one key after the other in ascending rows through the one pool and the one warm-up
     stream they share (module docstring): each key's events under its own names, the input copies and the captured
@@ -350,7 +350,7 @@ def kept_steps_events(profiler, input_config, widths, eager=None) -> Tuple[List[
     copies: List[tuple] = []
     nodes = 0
     for rows in kept_step_rows(input_config.speculative):
-        p, s, c, n = step_events(profiler, input_config, widths, eager, rows)
+        p, s, c, n = step_events(profiler, input_config, widths, rows)
         for out, events in ((pool, p), (side, s), (copies, c)):
             out += [(e[0], (rows, e[1])) + tuple(e[2:]) for e in events]
         nodes += n
@@ -391,17 +391,16 @@ def _note(pool: int, side: int, copies: int, expandable: bool, memory: Dict[str,
             f"{driver}")
 
 
-def decode_reserve(profiler, input_config, is_decode: bool, profile, mode: str, widths,
-                   executed_ops=None) -> CapturedStepPrice:
+def decode_reserve(profiler, input_config, is_decode: bool, profile, mode: str, widths) -> CapturedStepPrice:
     """What the captured decode step of a component holds (module docstring), where the component is the stateful
     decode component (`is_decode`) and a device of `profile` captures it (`captured_on`): priced from the vendor file
-    of each card model that does, the largest price kept; an empty price otherwise. `widths`: the request figure's
-    (`runtime_widths`); `executed_ops`: the uids of the graph as executed, None or False when it is the container's."""
+    of each card model that does, the largest price kept; an empty price otherwise. `profiler`: over the graph as
+    executed (`Solver._graph_as_executed`); `widths`: the request figure's (`runtime_widths`)."""
     from neurobrix.pytorch.prism.attention_scratch import vendor_memory
     devices = [d for d in getattr(profile, "devices", None) or () if captured_on(d.get_device_string(), mode)]
     if not is_decode or not devices:
         return CapturedStepPrice()
-    events = kept_steps_events(profiler, input_config, widths, eager_rule(executed_ops))
+    events = kept_steps_events(profiler, input_config, widths)
     from neurobrix.pytorch.core.runtime.graph.sequence_graph import kept_step_rows
     rows = kept_step_rows(input_config.speculative)
     models: Dict[str, Any] = {}
