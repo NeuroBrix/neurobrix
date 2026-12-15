@@ -105,6 +105,29 @@ class GeneratorCover:
         return rcs
 
 
+def cover_for(args) -> Optional[GeneratorCover]:
+    """The cover a `certify` command's pass owes: none for an epoch re-prove (a draft of stored configurations, merged
+    by its own tool); every other pass owes each key it files to every pinned generator (`--generator-python`, or
+    `--one-generator` deliberately)."""
+    if getattr(args, "reprove_epoch_from", None):
+        return None
+    return GeneratorCover(getattr(args, "generator_python", None) or (), one_generator=getattr(args, "one_generator", False))
+
+
+def reprove_after(cover: Optional[GeneratorCover], args, summary: Dict, say=print) -> bool:
+    """After a pass that did not abort: the keys it owes re-proven under each other pinned generator, by the same
+    command (`child_argv`), their key lists under the engine home's certify_owed/. A re-proof that does not end rc 0 is
+    said by name. True when every re-proof passed or none was owed."""
+    if cover is None or summary.get("aborted"):
+        return True
+    from neurobrix.core.paths import engine_home
+    bad = {g: rc for g, rc in cover.reprove_owed(child_argv(args), engine_home() / "certify_owed", say=say).items() if rc != 0}
+    if bad:
+        say("[certify] the re-proof under " + ", ".join(f"{g} ended rc {rc}" for g, rc in bad.items())
+            + ": the keys it owed are named above, not served there until it passes")
+    return not bad
+
+
 def child_argv(args) -> List[str]:
     """The arguments of a certify command a re-proof under another generator repeats: where it writes and the doors
     the first pass was let through, never the key source (the owed keys replace it)."""
@@ -122,4 +145,5 @@ def child_argv(args) -> List[str]:
     return out
 
 
-__all__ = ["PINNED_GENERATORS", "GeneratorCover", "child_argv", "interpreter_generator", "other_generators"]
+__all__ = ["PINNED_GENERATORS", "GeneratorCover", "child_argv", "cover_for", "interpreter_generator", "other_generators",
+           "reprove_after"]

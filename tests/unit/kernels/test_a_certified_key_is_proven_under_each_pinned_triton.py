@@ -10,6 +10,9 @@ SEEN RED, each restored:
 - `GeneratorCover.note` with its body replaced by `return`: `test_a_key_filed_under_one_generator_is_reproven_under_the_other`.
 - `bind` with its `if missing: raise` removed: `test_a_pass_without_the_other_generators_interpreter_is_refused`.
 - `PINNED_GENERATORS = ("triton 3.8.0",)`: `test_the_certifier_pins_the_generators_pyproject_pins`.
+- `_BoundedWriter.add` with its `if self.generators is not None:` made `if False:` (QA 3374 M6, moved with the wiring):
+  `test_the_pass_s_writer_binds_the_cover_and_owes_each_key_it_files`.
+- `_BoundedWriter.__init__` without its bind: the same test.
 
 Run: CUDA_VISIBLE_DEVICES= PYTHONPATH=src python -m pytest tests/unit/kernels/test_a_certified_key_is_proven_under_each_pinned_triton.py
 """
@@ -116,10 +119,29 @@ def test_nothing_owed_runs_nothing(tmp_path):
     assert all(c[1] == "-c" for c in run.calls)
 
 
-def test_the_certifier_binds_and_notes_through_the_cover():
-    """The certify pass is where the cover is bound (at entry) and told of each key filed: read from its source,
-    since driving it needs a card."""
-    import inspect
+def test_the_pass_s_writer_binds_the_cover_and_owes_each_key_it_files(tmp_path, monkeypatch):
+    """The pass's writer (`_BoundedWriter`, the one `certify` builds with the CLI's cover) binds the cover to the
+    generator this pass runs when it is built, before any key is measured, and owes every key it files that is still
+    unserved under another pinned generator; a key already served there is owed nothing. Card-less: the running
+    generator's stamp and the files are faked."""
+    if len(G.PINNED_GENERATORS) < 2:
+        pytest.skip("one pinned generator: nothing is owed")
     from neurobrix.triton.kernels import autotune_certify as A
-    assert "generators.bind(" in inspect.getsource(certify)
-    assert "generators.note(C.entry_for_generator" in inspect.getsource(A._certify_loop)
+    monkeypatch.setattr(A, "_backend", lambda: {"name": "cuda", "triton": _A.split()[1]})
+    with pytest.raises(RuntimeError, match=f"also pins {_B}"):                   # no interpreter for the other: refused
+        A._BoundedWriter("nvidia", "volta", generators=G.GeneratorCover([], run=_Run({})))
+    other = _python(tmp_path, "other")
+    cover = G.GeneratorCover([other], run=_Run({other: _B}))
+    w = A._BoundedWriter("nvidia", "volta", write=lambda *a, **k: None, generators=cover)
+    assert cover.owed == {_B: []}, "bound at construction"
+    va, vb = _A.split()[1], _B.split()[1]
+    w.add(tmp_path / "matmul.json", "matmul", "fp16", {"(1, 2)": _entry(va)}, "(1, 2)", _entry(va))
+    w.add(tmp_path / "matmul.json", "matmul", "fp16", {"(3, 4)": _entry(va, variants={"g": _entry(vb)})}, "(3, 4)",
+          _entry(va))
+    assert cover.owed[_B] == ["matmul::(1, 2)"]
+
+
+def test_certify_hands_the_cover_to_its_writer():
+    """`certify` builds the pass's writer with the cover it was given (driving `certify` itself needs a card)."""
+    import inspect
+    assert "_BoundedWriter(vendor, profile, generators=generators)" in inspect.getsource(certify)
