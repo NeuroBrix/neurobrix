@@ -525,9 +525,64 @@ def test_session_embed_from_ids_prefers_disk_stream_over_resident_positional_and
 
 def test_triton_audio_llm_never_injects_disk_stream_embed_ref_and_streams_tied_logits(monkeypatch):
     import numpy as np
-    import nbxtensor
+    from neurobrix.triton.flow import audio_llm as triton_audio_llm
     from neurobrix.triton.flow.audio_llm import TritonAudioLLMEngine
     from neurobrix.triton.strategies.disk_tensor_stream import DiskStreamEmbedRef
+
+    class _FakeTensor:
+        def __init__(self, arr, dtype=None):
+            self._arr = np.asarray(arr, dtype=np.float32) if dtype is None else np.asarray(arr)
+            self.dtype = dtype or np.float32
+
+        @property
+        def shape(self):
+            return self._arr.shape
+
+        def to(self, dtype):
+            return _FakeTensor(self._arr, dtype=dtype)
+
+        def narrow(self, dim, start, length):
+            sl = [slice(None)] * self._arr.ndim
+            sl[dim] = slice(start, start + length)
+            return _FakeTensor(self._arr[tuple(sl)], dtype=self.dtype)
+
+        def __getitem__(self, item):
+            return _FakeTensor(self._arr[item], dtype=self.dtype)
+
+        def reshape(self, *shape):
+            if len(shape) == 1 and isinstance(shape[0], tuple):
+                shape = shape[0]
+            return _FakeTensor(self._arr.reshape(shape), dtype=self.dtype)
+
+        def transpose(self, d0, d1):
+            axes = list(range(self._arr.ndim))
+            axes[d0], axes[d1] = axes[d1], axes[d0]
+            return _FakeTensor(self._arr.transpose(axes), dtype=self.dtype)
+
+        def contiguous(self):
+            return _FakeTensor(np.ascontiguousarray(self._arr), dtype=self.dtype)
+
+        def numpy(self):
+            return self._arr
+
+    monkeypatch.setattr(triton_audio_llm.Tensor, "from_numpy", staticmethod(lambda arr, device=None: _FakeTensor(arr)))
+    monkeypatch.setattr(
+        triton_audio_llm.nbxtensor,
+        "cat",
+        lambda tensors, dim=0: _FakeTensor(
+            np.concatenate([t._arr for t in tensors], axis=dim), dtype=tensors[0].dtype
+        ),
+    )
+    monkeypatch.setattr(
+        triton_audio_llm.nbxtensor,
+        "matmul",
+        lambda a, b: _FakeTensor(np.matmul(a._arr, b._arr), dtype=a.dtype),
+    )
+    monkeypatch.setattr("neurobrix.triton.flow.decode_topk.log_topk", lambda *a, **kw: None)
+    monkeypatch.setattr("neurobrix.triton.samplers.sample_next_id", lambda sampler, logits, gen: int(np.argmax(logits.numpy().reshape(-1))))
+    monkeypatch.setattr("neurobrix.triton.audio_frontend.preprocess_audio_input_np", lambda *a, **kw: None)
+    monkeypatch.setattr("neurobrix.triton.audio_frontend.postprocess_text_output_np", lambda *a, **kw: None)
+    monkeypatch.setattr("neurobrix.triton.flow.decoder_cache.open_decoder_cache", lambda *a, **kw: None)
 
     # 1) Streamed table + tied model: DiskStreamEmbedRef must NOT be injected into executor._weights,
     #    and tied logits must go through ref.stream_logits.
@@ -538,12 +593,11 @@ def test_triton_audio_llm_never_injects_disk_stream_embed_ref_and_streams_tied_l
 
     def _fake_stream_ids(ids):
         stream_ids_calls.append(list(ids))
-        return nbxtensor.from_numpy(np.ones((1, len(ids), 4), dtype=np.float32), device="cpu")
+        return _FakeTensor(np.ones((1, len(ids), 4), dtype=np.float32))
 
     def _fake_stream_logits(last_hidden):
         stream_logits_calls.append(tuple(last_hidden.shape))
-        # Token 2 (eos_token_id) wins argmax
-        return nbxtensor.from_numpy(np.array([[[0.1, 0.2, 5.0, 0.3]]], dtype=np.float32), device="cpu")
+        return _FakeTensor(np.array([[[0.1, 0.2, 5.0, 0.3]]], dtype=np.float32))
 
     ref.stream_ids = _fake_stream_ids
     ref.stream_logits = _fake_stream_logits
@@ -559,7 +613,7 @@ def test_triton_audio_llm_never_injects_disk_stream_embed_ref_and_streams_tied_l
         kv_cache=None,
     )
     resolved = {
-        "encoder.output_0": nbxtensor.from_numpy(np.ones((1, 2, 4), dtype=np.float32), device="cpu"),
+        "encoder.output_0": _FakeTensor(np.ones((1, 2, 4), dtype=np.float32)),
     }
     defaults = {
         "max_tokens": 2,
@@ -586,29 +640,27 @@ def test_triton_audio_llm_never_injects_disk_stream_embed_ref_and_streams_tied_l
         variable_resolver=SimpleNamespace(resolved=resolved, get=resolved.get, resolve_all=lambda: dict(resolved)),
         pkg=SimpleNamespace(topology=topology, defaults=defaults),
         persistent_mode=True,
+        plan=None,
         primary_device="cpu",
         compute_dtype="float32",
     )
 
     flow = object.__new__(TritonAudioLLMEngine)
     flow.ctx = ctx
-    flow._compute_dtype = lambda: nbxtensor.from_numpy(np.zeros(1, dtype=np.float32), device="cpu").dtype
+    flow._compute_dtype = lambda: np.float32
     flow._ensure_weights_loaded = lambda comp: None
     flow._get_embed_weight = lambda comp: ref
     flow._get_last_forward_output = lambda stages: resolved["encoder.output_0"]
+    flow._get_component_output = lambda comp: resolved.get(f"{comp}.output_0")
 
     def _fake_execute_component(comp, *args, **kwargs):
         assert "head.weight" not in executor._weights, "DiskStreamEmbedRef must not be injected into head.weight"
         assert "model.token_embed.weight" not in executor._weights, (
             "DiskStreamEmbedRef must not be injected into model.token_embed.weight"
         )
-        resolved[f"{comp}.output_0"] = nbxtensor.from_numpy(np.ones((1, 3, 4), dtype=np.float32), device="cpu")
+        resolved[f"{comp}.output_0"] = _FakeTensor(np.ones((1, 3, 4), dtype=np.float32))
 
     flow._execute_component = _fake_execute_component
-
-    monkeypatch.setattr("neurobrix.triton.audio_frontend.preprocess_audio_input_np", lambda *a, **kw: None)
-    monkeypatch.setattr("neurobrix.triton.audio_frontend.postprocess_text_output_np", lambda *a, **kw: None)
-    monkeypatch.setattr("neurobrix.triton.flow.decoder_cache.open_decoder_cache", lambda *a, **kw: None)
 
     out = flow.execute()
     assert "head.weight" not in executor._weights
@@ -628,7 +680,7 @@ def test_triton_audio_llm_never_injects_disk_stream_embed_ref_and_streams_tied_l
         },
         kv_cache=None,
     )
-    resident_weight = nbxtensor.from_numpy(
+    resident_weight = _FakeTensor(
         np.array(
             [
                 [0.0, 0.0, 0.0, 0.0],
@@ -640,25 +692,28 @@ def test_triton_audio_llm_never_injects_disk_stream_embed_ref_and_streams_tied_l
         )
     )
     resolved2 = {
-        "encoder.output_0": nbxtensor.from_numpy(np.ones((1, 2, 4), dtype=np.float32), device="cpu"),
+        "encoder.output_0": _FakeTensor(np.ones((1, 2, 4), dtype=np.float32)),
     }
     ctx2 = SimpleNamespace(
         executors={"lm": resident_executor},
         variable_resolver=SimpleNamespace(resolved=resolved2, get=resolved2.get, resolve_all=lambda: dict(resolved2)),
         pkg=SimpleNamespace(topology=topology, defaults=dict(defaults)),
         persistent_mode=True,
+        plan=None,
         primary_device="cpu",
         compute_dtype="float32",
     )
     flow2 = object.__new__(TritonAudioLLMEngine)
     flow2.ctx = ctx2
-    flow2._compute_dtype = lambda: nbxtensor.from_numpy(np.zeros(1, dtype=np.float32), device="cpu").dtype
+    flow2._compute_dtype = lambda: np.float32
     flow2._ensure_weights_loaded = lambda comp: None
     flow2._get_embed_weight = lambda comp: resident_weight
     flow2._get_last_forward_output = lambda stages: resolved2["encoder.output_0"]
+    flow2._get_component_output = lambda comp: resolved2.get(f"{comp}.output_0")
+    flow2._embed_ids = lambda ids, w, dt: _FakeTensor(np.ones((1, len(ids), 4), dtype=np.float32))
 
     def _fake_exec2(comp, *args, **kwargs):
-        resolved2[f"{comp}.output_0"] = nbxtensor.from_numpy(np.ones((1, 3, 4), dtype=np.float32), device="cpu")
+        resolved2[f"{comp}.output_0"] = _FakeTensor(np.ones((1, 3, 4), dtype=np.float32))
 
     flow2._execute_component = _fake_exec2
     out2 = flow2.execute()
