@@ -396,7 +396,10 @@ class InferenceEngine:
                 "global.max_tokens": 1,
                 "global.chat_mode": True,
             }
-            self._executor.execute(warmup_inputs)
+            # The warmup is no request of the user's: it measures no precision record (the first real request does).
+            from neurobrix.core.dtype import calibration as _cal
+            with _cal.unmeasured_request():
+                self._executor.execute(warmup_inputs)
 
     def generate(self, prompt: str = "", **kwargs) -> Dict[str, Any]:
         """

@@ -3309,7 +3309,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             if inv is not None and skip is None:
                 inv.end(arena)
             if census is not None:
-                census.pass_done()
+                census.pass_done(decode=decode_step)
 
     def _dump_planned_ops(self) -> None:
         """Write the ops this sequence will ACTUALLY run to `NBX_DUMP_PLANNED_OPS`.

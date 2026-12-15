@@ -49,7 +49,7 @@ from neurobrix.pytorch.prism.structure import AllocationStrategy, DeviceSpec, Pr
 from neurobrix.core.host_memory import MemoryState, memory_state
 from neurobrix.pytorch.prism.memory_budget import (DeviceReading, budget_mb as _budget_mb, tile_rung_mb as _tile_rung_mb,
                                                 rung_down_mb, describe as _describe_budget, read_device_sharing,
-                                                execution_door, host_budget_known)
+                                                execution_door, host_budget_known, busy_rung_mb, growth_held_back_mb)
 from neurobrix.pytorch.prism.profiler import ActivationProfiler, InputConfig
 from neurobrix.core.runtime_values import MissingRuntimeValue
 _log = logging.getLogger(__name__)
@@ -1960,7 +1960,8 @@ class PrismSolver:
         it refused. An expert card is never unified (`_spread_experts` takes none): its spec's flag reads False."""
         why = execution_door(DeviceReading(kind="device", capacity_mb=float(dev.capacity_mb), free_mb=float(dev.live_free_mb),
             unified=bool(getattr(dev.spec, "has_unified_memory", False)), held_by_others_mb=float(dev.live_held_mb or 0.0),
-            measured=True, source=str(dev.budget_note or "")), planned_mb)
+            measured=True, source=str(dev.budget_note or "")), planned_mb, growth_held_back_mb(float(dev.live_free_mb),
+            self._effective_capacity_mb(dev), self._runtime_growth_fact(dev.spec), self.whole_component_fraction))
         if why:
             plan.execution_door, plan.execution_door_mb = f"{label}: {why}", {
                 "device": dev.device_string, "planned_mb": planned_mb, "free_mb": float(dev.live_free_mb)}
@@ -4988,9 +4989,8 @@ class PrismSolver:
             _growth, _gnote = self._runtime_growth(dev)
             budget = max(0.0, budget - _growth)
             note = f"{note}; {_gnote}" if _gnote else note
-            _busy = (getattr(self, "_busy_caps", None) or {}).get(dev.get_device_string())
-            if _busy is not None:
-                budget = min(budget, float(_busy))      # a busy machine re-planned on what is free now (`solve_smart`)
+            if (_busy := (getattr(self, "_busy_caps", None) or {}).get(dev.get_device_string())) is not None:
+                budget = busy_rung_mb(float(_busy), budget, self._runtime_growth_fact(dev), self.whole_component_fraction)
             # The rung a tiled or streamed component sizes its pieces from follows a rung LOWERED below the facts - the
             # unified descent or a busy re-plan: left at the device's nominal rung, mochi-1-preview's VAE kept its
             # [1,2,2] temporal chunks down to the 4 096 MB rung and the busy re-plan refused where 1-frame chunks ran

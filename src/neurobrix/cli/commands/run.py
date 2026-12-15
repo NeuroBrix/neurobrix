@@ -346,22 +346,45 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
     sys.exit(0)
 
 
-def request_decode_bound(args, cached_defaults=None):
+def request_decode_bound(args, cached_defaults=None, flow=None):
     """The positions a RUN's cache floor is priced for beyond the package's prompt margin (Prism `InputConfig.max_tokens`):
     the request's --max-tokens plus its prompt's and system prompt's UTF-8 bytes, a bound on its text tokens (a token is at least one byte;
-    the template's special tokens sit in the margin). None - the package's declared max_tokens - when the request names
-    no --max-tokens, decodes something other than text (runtime/defaults.json `type`), or carries an image, video or
-    audio input: their positions (Ming's apple, 243) are no request
+    the template's special tokens sit in the margin), plus the positions its --input-image takes in the language model's
+    context (`request_image_positions` of the plan's `flow`). None - the package's declared max_tokens - when the request
+    names no --max-tokens, decodes something other than text (runtime/defaults.json `type`), or carries a video or audio
+    input, or an image whose positions the flow does not count: their positions (Ming's apple, 243) are no request
     fact here. Apple silicon, 2026-10-19: the bound at --max-tokens alone let Ming plan a 273-position cache for a
-    275-position request."""
+    275-position request; a 9B VLM planned 640 positions (512 declared + the margin) for a 256-token answer after
+    424 context positions, 294 of them its image's."""
     asked = getattr(args, 'max_tokens', None)
     # only a flow that decodes TEXT spends --max-tokens positions: an image flow decodes its declared image tokens
     # (Janus: 576), whatever --max-tokens says
     if (cached_defaults or {}).get('type') != 'autoregressive_text':
         return None
-    if not asked or any(getattr(args, a, None) for a in ('input_image', 'input_video', 'audio', 'reference_audio')):
+    if not asked or any(getattr(args, a, None) for a in ('input_video', 'audio', 'reference_audio')):
         return None
-    return int(asked) + sum(len((getattr(args, a, None) or '').encode('utf-8')) for a in ('prompt', 'system'))
+    image_positions = request_image_positions(flow) if getattr(args, 'input_image', None) else None
+    if getattr(args, 'input_image', None) and image_positions is None:
+        return None
+    return (int(asked) + int(image_positions or 0)
+            + sum(len((getattr(args, a, None) or '').encode('utf-8')) for a in ('prompt', 'system')))
+
+
+def request_image_positions(flow) -> Optional[int]:
+    """The language model positions the request's image takes (`prompt_length.image_positions`) for a VLM flow whose
+    vision tower is fed a grid: the grid the plan's own read of the build's processor gives
+    (`FlowBindings.vision_inputs`) and the merge the container declares (topology `flow.vlm.spatial_merge_size`).
+    None for another flow, a request without an image, or a tower fed no grid (the staged contract)."""
+    vlm = (getattr(flow, "flow", None) or {}).get("vlm") or {}
+    comp, merge = vlm.get("vision_component"), vlm.get("spatial_merge_size")
+    if not comp or not merge:
+        return None
+    fed = flow.vision_inputs(comp)
+    if not fed or fed.get("grid_thw") is None:
+        return None
+    import numpy as np
+    from neurobrix.core.runtime.prompt_length import image_positions
+    return image_positions(np.asarray(fed["grid_thw"]).reshape(-1, 3).tolist(), int(merge))
 
 
 def binning_asked(args) -> Optional[bool]:
@@ -601,7 +624,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
         height=height,
         width=width,
         seq_len=seq_len,
-        max_tokens=request_decode_bound(args, cached_defaults),
+        max_tokens=request_decode_bound(args, cached_defaults, _flow),
         max_context=getattr(args, "max_context", None),
         decode_tokens=None if (cached_defaults or {}).get("type") == "autoregressive_image" else getattr(args, "max_tokens", None),
         steps=(getattr(args, "steps", None) or cached_defaults.get("num_inference_steps")),
