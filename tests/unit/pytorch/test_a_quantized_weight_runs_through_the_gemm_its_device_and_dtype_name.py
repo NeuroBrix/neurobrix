@@ -248,23 +248,35 @@ def test_addmm_with_alpha_or_beta_other_than_one_is_refused_by_name():
                        torch.addmm(torch.ones(32), _x(), dense, beta=0.5, alpha=2.0))
 
 
-def test_a_quantized_gemm_reads_the_graph_s_activation_and_the_dtype_engine_wraps_the_dense_op(registered):
-    """The Triton twin's order (`wrap_compiled_op`): the dtype engine's casts wrap the dense op only, a
-    `QuantizedWeight` reaches its GEMM with the activation the graph holds (an fp32 pin never feeds it fp32)."""
+def test_a_quantized_gemm_reads_the_activation_the_dtype_engine_casts_for_its_op(registered):
+    """The dispatch sits inside the dtype engine (`wrap_compiled_op`): an op the engine pins to fp32 reaches the
+    quantized GEMM in fp32 (gpt-fast forms its product before the scales: fed fp16, a pinned op would overflow), and
+    the dense op the dispatch falls back to is cast the same way."""
     registered(set())
-    compiled = []
+    compiled, seen = [], []
+    real = wq.quantized_linear
 
     class _Upcasting:
         def compile_op(self, op_type, func, attrs, op_uid=None):
             compiled.append((op_type, op_uid))
-            return lambda x, w, b=None: func(x.float(), w.float(), None if b is None else b.float())
+            return lambda x, w, b=None: func(x.float(), w if isinstance(w, QuantizedWeight) else w.float(),
+                                             None if b is None else b.float())
 
-    op = wrap_compiled_op(_Upcasting(), True, "linear", torch.ops.aten.linear, "u1", {})
-    assert compiled == [("aten::linear", "u1")]
-    qw = quantize_tensor(_weight(), "int8").to("cpu")
-    x = _x(dtype=F16)
-    assert op(x, qw).dtype == F16
-    assert op(x, _weight().to(F16)).dtype == F32
+    def spy(x, w, bias=None):
+        seen.append(x.dtype)
+        return real(x, w, bias=bias)
+
+    import neurobrix.pytorch.core.runtime.runtime_quant as rq
+    rq.quantized_linear, restore = spy, rq.quantized_linear
+    try:
+        op = wrap_compiled_op(_Upcasting(), True, "linear", torch.ops.aten.linear, "u1", {})
+        assert compiled == [("aten::linear", "u1")]
+        qw = quantize_tensor(_weight(), "int8").to("cpu")
+        x = _x(dtype=F16)
+        assert op(x, qw).dtype == F32 and seen == [F32]
+        assert op(x, _weight().to(F16)).dtype == F32 and seen == [F32]
+    finally:
+        rq.quantized_linear = restore
     assert wrap_compiled_op(_Upcasting(), False, "linear", torch.ops.aten.linear, "u2", {})(x, _weight().to(F16)).dtype == F32
 
 

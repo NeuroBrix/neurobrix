@@ -659,11 +659,13 @@ def maybe_wrap_quantized_op(enabled: bool, op_name: str, fallback_func: Callable
 
 def wrap_compiled_op(dtype_engine: Any, use_quantized: bool, bare_name: str, func: Callable, op_uid: Optional[str],
                      op_data: dict) -> Callable:
-    """Wrap compiled op with dtype engine and optional quantized linear dispatch: a `QuantizedWeight` reaches its GEMM
-    with the activation the graph holds, the dtype engine's casts apply to the dense op it falls back to."""
+    """Wrap compiled op with dtype engine and optional quantized linear dispatch, the dispatch inside the engine: the
+    dtype engine's casts (an fp32 pin of the precision record) apply to a `QuantizedWeight`'s GEMM as to the dense op.
+    The Triton twin wraps the other way, its library kernel applying the row scales inside its fp32 accumulator; the
+    gpt-fast GEMM forms its product before the scales, so a pinned op fed fp16 would overflow there."""
     dtype_op_type = bare_name if "::" in bare_name else f"aten::{bare_name}"
-    wrapped = dtype_engine.compile_op(dtype_op_type, func, op_data, op_uid=op_uid)
-    return maybe_wrap_quantized_op(use_quantized, bare_name, wrapped)
+    return dtype_engine.compile_op(dtype_op_type, maybe_wrap_quantized_op(use_quantized, bare_name, func), op_data,
+                                   op_uid=op_uid)
 
 
 def _save_nonquant_cache(root: Path, dense_weights: Dict[str, Any]) -> None:

@@ -254,8 +254,8 @@ class CompiledOpResolver:
         # Resolve the raw function via special handlers or standard lookup
         func = self._resolve_op_func(op_name, attrs, op_uid=op_uid)
 
-        # DtypeEngine wraps with AMP casting at compile time, the quantized GEMM dispatch outside it (the Triton twin's
-        # order: a QuantizedWeight's GEMM reads the activation the graph holds)
+        # DtypeEngine wraps with AMP casting at compile time, the quantized GEMM dispatch inside it
+        # (`runtime_quant.wrap_compiled_op`): an op the engine pins to fp32 reaches its GEMM in fp32
         from neurobrix.pytorch.core.runtime.runtime_quant import wrap_compiled_op
         return wrap_compiled_op(self.dtype_engine, self.use_quantized_weights, op_name, func, op_uid, attrs)
 
