@@ -258,6 +258,36 @@ def engine_log(caplog):
 
 
 @pytest.fixture(autouse=True)
+def _logging_restored():
+    """Each test leaves the logging as it found it. A command a test drives (`neurobrix.cli.main`, `plan`, `import`)
+    configures the terminal the way a process does once (`cli/terminal.configure`: the `neurobrix` and `nbxtensor`
+    levels, the root's level and its one stderr handler) and never undoes it; a later test that reads the engine's INFO
+    lines through `caplog` then read nothing (the Triton fusion store's and the chunked prefill's log cells, red in the
+    full run only)."""
+    import logging
+    named = ("neurobrix", "nbxtensor")
+    root = logging.getLogger()
+    saved = {n: (logging.getLogger(n).level, list(logging.getLogger(n).handlers), logging.getLogger(n).propagate,
+                 logging.getLogger(n).disabled) for n in named}
+    root_level, disable = root.level, logging.root.manager.disable
+    terminal = sys.modules.get("neurobrix.cli.terminal")
+    term = (terminal._HANDLER, list(terminal._TRACEBACKS)) if terminal is not None else (None, [False])
+    yield
+    for n, (level, handlers, propagate, disabled) in saved.items():
+        lg = logging.getLogger(n)
+        lg.setLevel(level)
+        lg.handlers[:] = handlers
+        lg.propagate, lg.disabled = propagate, disabled
+    root.setLevel(root_level)                 # the root's handlers are pytest's own capture: only the terminal's goes
+    logging.disable(disable)
+    terminal = sys.modules.get("neurobrix.cli.terminal")
+    if terminal is not None:
+        if terminal._HANDLER is not None and terminal._HANDLER is not term[0]:
+            root.removeHandler(terminal._HANDLER)
+        terminal._HANDLER, terminal._TRACEBACKS[:] = term[0], term[1]
+
+
+@pytest.fixture(autouse=True)
 def _branch_door_unchosen():
     """Each test starts with no branch chosen (`neurobrix.branch_door`) and no profile declared to a branch's facts
     twin: a process runs one branch, and a test process runs many commands one after the other, each choosing its own

@@ -8,6 +8,10 @@ from neurobrix.cli import utils as cli_utils
 from neurobrix.cli.commands import calibrate as cal_cmd
 from neurobrix.core.config import loader as cfg_loader
 from neurobrix.core.dtype import calibration as cal_mod
+# Imported before any test patches `cfg_loader.get_precision_calibration_policy`: the contract binds that function by
+# name at its import, and a first import under the patch kept the fake (no `headroom_bits`) for the rest of the
+# session (tests/unit/dtype/test_precision_contract.py red after this file).
+from neurobrix.core.runtime import precision_contract as _precision_contract  # noqa: E402,F401
 from neurobrix.core.runtime import output_dispatch as out_disp
 from neurobrix.serving import client as srv_client
 
