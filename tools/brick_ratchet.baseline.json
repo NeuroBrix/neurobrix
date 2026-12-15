@@ -211,7 +211,7 @@
     7
    ],
    "src/neurobrix/core/runtime/resolution/input_synthesizer.py::InputSynthesizer.synthesize_missing_inputs": [
-    114,
+    112,
     3
    ],
    "src/neurobrix/core/runtime/resolution/output_extractor.py::OutputExtractor.produces_encoder_hidden_states": [
@@ -382,10 +382,6 @@
     218,
     7
    ],
-   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._run_inner": [
-    204,
-    8
-   ],
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._run_inner_multi_device": [
     199,
     8
@@ -393,6 +389,10 @@
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence.compute_op_devices": [
     65,
     5
+   ],
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence.run_from": [
+    204,
+    8
    ],
    "src/neurobrix/pytorch/core/runtime/graph/kv_cache_wrapper.py::KVCacheAttentionWrapper.intercept_attention": [
     104,
@@ -1081,7 +1081,7 @@
   },
   "modules": {
    "src/neurobrix/core/runtime/graph_executor.py": 1954,
-   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2440,
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2435,
    "src/neurobrix/pytorch/prism/autodetect.py": 1765,
    "src/neurobrix/pytorch/prism/solver.py": 5530,
    "src/neurobrix/triton/prism/autodetect.py": 1810,
@@ -1182,7 +1182,6 @@
    "src/neurobrix/triton/kernels/ops/__init__.py": "src/neurobrix/pytorch/kernels/ops/__init__.py",
    "src/neurobrix/triton/kernels/ops/fused_upsample_conv_torch.py": "src/neurobrix/pytorch/kernels/ops/fused_upsample_conv_torch.py",
    "src/neurobrix/triton/neurotax/__init__.py": "src/neurobrix/pytorch/neurotax/__init__.py",
-   "src/neurobrix/triton/neurotax/tie.py": "src/neurobrix/pytorch/neurotax/tie.py",
    "src/neurobrix/triton/prism/__init__.py": "src/neurobrix/pytorch/prism/__init__.py",
    "src/neurobrix/triton/prism/arena_probe.py": "src/neurobrix/pytorch/prism/arena_probe.py",
    "src/neurobrix/triton/prism/attention_scratch.py": "src/neurobrix/pytorch/prism/attention_scratch.py",

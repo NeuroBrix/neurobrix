@@ -2,7 +2,7 @@
 where torch shares the device heap, through the host where it does not), the dtype and device names handed to torch.
 
 Tests and diagnostic tools compare the library's results with torch's; the engine never needs this direction, so it
-lives outside the engine package (`neurobrix.kernels.torch_interop` keeps only the engine's own entry,
+lives outside the engine package (`neurobrix.triton.kernels.torch_interop` keeps only the engine's own entry,
 `torch_to_nbx`). Import it as `tools.nbx_torch_bridge` from the tests, `nbx_torch_bridge` from a script in tools/.
 """
 from __future__ import annotations

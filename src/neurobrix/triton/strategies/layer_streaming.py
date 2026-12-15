@@ -854,24 +854,23 @@ class LayerStreamingStrategy(TritonStrategy):
                        inputs: Dict[str, Any]) -> Dict[str, Any]:
         return self.transfer_dict(inputs, self.context.get_device(component_name))
 
-    def get_disk_shard_maps(self, shard_maps=None):
-        if shard_maps is not None:
-            return shard_maps
+    def get_disk_shard_maps(self):
         if self._disk_shard_maps is None:
             import mmap
-            from neurobrix.triton.mapped_pages import ShardMaps
+            from nbxtensor.io import ShardMaps
             self._disk_shard_maps = ShardMaps(access=mmap.ACCESS_READ, no_cache=True)
         return self._disk_shard_maps
 
     def run_disk_stream_tensors(
-        self, component_name: str, inputs: Dict[str, Any], shard_maps=None, *, device: str = "cpu", compute_dtype: Any = None
+        self, component_name: str, inputs: Dict[str, Any], *, device: str = "cpu", compute_dtype: Any = None
     ) -> Dict[str, Any]:
         """Execute `plan.disk_stream_tensors` for `component_name` when non-empty."""
         specs = (getattr(self.context, "disk_stream_tensors", None) or {}).get(component_name) or {}
         if not specs:
             return {}
         from neurobrix.triton.strategies.disk_tensor_stream import execute_disk_stream_tensors
-        return execute_disk_stream_tensors(self.get_disk_shard_maps(shard_maps), specs, inputs, device=device, compute_dtype=compute_dtype)
+        return execute_disk_stream_tensors(self.get_disk_shard_maps(), specs, inputs, device=device,
+                                           compute_dtype=compute_dtype)
 
     def make_disk_stream_embed_ref(self, specs: Dict[str, Any], *, device: str, compute_dtype: Any = None):
         from neurobrix.triton.strategies.disk_tensor_stream import DiskStreamEmbedRef

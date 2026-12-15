@@ -1,5 +1,5 @@
 """A torch tensor reaching the Triton branch arrives as the values it shows, whatever its dtype, strides or device,
-through ONE helper (`kernels/torch_interop.torch_to_nbx`, over `nbxtensor.interop.from_dlpack`).
+through ONE helper (`triton/kernels/torch_interop.torch_to_nbx`, over `nbxtensor.interop.from_dlpack`).
 
 Before (audit 2026-11-12, TENSOR_IN_ENGINE_A rows 93/95): four copies of the conversion (cfg/engine `_ensure_nbx`,
 flow/iterative_process `_to_nbx`, flow/audio `_torch_to_nbx`, flow/forward_pass `_ensure_nbx_tensor`). Measured on the
@@ -29,7 +29,7 @@ def _device():
 
 
 def test_a_bfloat16_tensor_arrives_bit_for_bit():
-    from neurobrix.kernels.torch_interop import torch_to_nbx
+    from neurobrix.triton.kernels.torch_interop import torch_to_nbx
     _device()
     t = torch.linspace(-3, 3, 64, dtype=torch.float32).to(torch.bfloat16).reshape(8, 8)
     got = torch_to_nbx(t)
@@ -38,7 +38,7 @@ def test_a_bfloat16_tensor_arrives_bit_for_bit():
 
 
 def test_a_channels_last_view_arrives_in_the_order_it_shows():
-    from neurobrix.kernels.torch_interop import torch_to_nbx
+    from neurobrix.triton.kernels.torch_interop import torch_to_nbx
     _device()
     hwc = torch.arange(2 * 3 * 4, dtype=torch.float32).reshape(2, 3, 4)
     chw = hwc.permute(2, 0, 1)                                  # what run.py's --input-image hands a VAE encoder
@@ -47,7 +47,7 @@ def test_a_channels_last_view_arrives_in_the_order_it_shows():
 
 
 def test_an_mps_tensor_arrives_through_the_host():
-    from neurobrix.kernels.torch_interop import torch_to_nbx
+    from neurobrix.triton.kernels.torch_interop import torch_to_nbx
     if not torch.backends.mps.is_available():
         pytest.skip("no MPS device")
     _device()
@@ -56,14 +56,14 @@ def test_an_mps_tensor_arrives_through_the_host():
 
 
 def test_a_tensor_that_needs_grad_is_taken_as_its_values():
-    from neurobrix.kernels.torch_interop import torch_to_nbx
+    from neurobrix.triton.kernels.torch_interop import torch_to_nbx
     _device()
     t = torch.ones(3, requires_grad=True) * 2
     assert np.array_equal(torch_to_nbx(t).numpy(), np.full(3, 2.0, dtype=np.float32))
 
 
 def test_what_is_not_a_foreign_tensor_passes_through():
-    from neurobrix.kernels.torch_interop import torch_to_nbx
+    from neurobrix.triton.kernels.torch_interop import torch_to_nbx
     from nbxtensor import Tensor
     _device()
     n = Tensor.from_numpy(np.ones(2, dtype=np.float32))

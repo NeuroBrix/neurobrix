@@ -169,15 +169,3 @@ def alphas_to_sigmas(alphas_cumprod: torch.Tensor) -> torch.Tensor:
     """
     return ((1 - alphas_cumprod) / alphas_cumprod) ** 0.5
 
-
-def sigmas_to_alphas(sigmas: torch.Tensor) -> torch.Tensor:
-    """
-    Convert sigmas to alphas.
-
-    Args:
-        sigmas: Sigma values tensor
-
-    Returns:
-        Alpha values tensor
-    """
-    return 1.0 / (1.0 + sigmas ** 2)

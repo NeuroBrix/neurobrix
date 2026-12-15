@@ -2,4 +2,4 @@
 # destination in nbxtensor. The count only goes down.
 # definitions: 1
 path	symbol	destination in nbxtensor
-pytorch/prism/solver.py	_triton_arena_factor	M3: memory.pool.simulate (the walk replayed through the queue and the pool) replaces the measured factor
+triton/prism/solver.py	_triton_arena_factor	M3: memory.pool.simulate (the walk replayed through the queue and the pool) replaces the measured factor

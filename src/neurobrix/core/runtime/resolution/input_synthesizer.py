@@ -107,13 +107,10 @@ class InputSynthesizer:
         mode = getattr(self._variable_resolver, "mode", "compiled")
         _synth_mod = branch_door.module("core", "runtime.resolution.input_synthesizer", mode=mode)
 
-        def _tensor_like(v):
-            return _synth_mod.is_branch_tensor(v)
-
         # Get batch size from existing inputs
         batch_size = 1
         for val in inputs.values():
-            if _tensor_like(val) and len(val.shape) > 0:
+            if _synth_mod.is_branch_tensor(val) and len(val.shape) > 0:
                 batch_size = val.shape[0]
                 break
 

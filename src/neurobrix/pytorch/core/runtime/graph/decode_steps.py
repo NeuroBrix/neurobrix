@@ -216,10 +216,6 @@ class DecodeSteps:
         """The compiled ops, in run order."""
         return self._ops
 
-    def run_from(self, arena, start: int) -> None:
-        """The run loop from op `start` on (a decode step's sequence graph hands the rest of a step back to it)."""
-        self._run_inner(arena, start=start)
-
     def _decode_sequence_graph(self) -> DecodeSequenceGraph:
         """The sequence graph of this sequence's decode steps (sequence_graph.DecodeSequenceGraph), made once."""
         if self._sequence_graph is None:

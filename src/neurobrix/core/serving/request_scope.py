@@ -96,7 +96,10 @@ class RequestScope:
         self.label = label
         self.state: Optional[list] = None
         self.alone_reason: Optional[str] = None
-        self._ends: List[Callable[[], None]] = []
+        #: what runs when this request ends, however it ends (after its steps closed, before it leaves the object): what
+        #: the request made for itself alone, taken back. A cleanup is registered with `ends.append(cleanup)`; they run
+        #: last made first (`_end`).
+        self.ends: List[Callable[[], None]] = []
 
     @contextmanager
     def turn(self) -> Generator[None, None, None]:
@@ -104,14 +107,9 @@ class RequestScope:
         self.shared.acquire(self)
         yield
 
-    def at_end(self, cleanup: Callable[[], None]) -> None:
-        """`cleanup()` runs when this request ends, however it ends (after its steps closed, before it leaves the
-        object): what the request made for itself alone, taken back."""
-        self._ends.append(cleanup)
-
     def _end(self) -> None:
         """The request's cleanups, last made first. Every one runs; the first that raised is raised after them."""
-        pending, self._ends = self._ends, []
+        pending, self.ends = self.ends, []
         failed: List[BaseException] = []
         for cleanup in reversed(pending):
             try:
