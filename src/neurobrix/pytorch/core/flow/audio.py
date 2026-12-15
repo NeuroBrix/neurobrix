@@ -179,8 +179,12 @@ class AudioEngine(AudioSteps, TorchComponentFlowHandler):
 
         # Apply TTS prompt template if configured (DATA-DRIVEN from defaults.json)
         tts_template = self.ctx.pkg.defaults.get("tts_prompt_template")
-        if tts_template and "{text}" in tts_template:
-            prompt = tts_template.format(text=prompt)
+        from neurobrix.core.flow.audio_utils import apply_tts_template, _request_voice_from_resolved
+        prompt = apply_tts_template(
+            prompt, tts_template,
+            voice=_request_voice_from_resolved(self.ctx.variable_resolver.resolved),
+            defaults=self.ctx.pkg.defaults,
+        )
 
         tokenizer = self.ctx.modules.get("tokenizer")
 

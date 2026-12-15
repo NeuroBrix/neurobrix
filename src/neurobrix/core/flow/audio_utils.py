@@ -45,9 +45,65 @@ def get_component_input_shape(ctx, comp_name: Optional[str]) -> Optional[Tuple[O
     return None
 
 
-def apply_tts_template(prompt: str, tts_template: Optional[str]) -> str:
-    """The container's `tts_prompt_template` around the prompt (its `{text}` slot), or the prompt."""
-    return tts_template.format(text=prompt) if tts_template and "{text}" in tts_template else prompt
+def _request_voice_from_resolved(resolved: Optional[Dict[str, Any]]) -> Optional[str]:
+    if not isinstance(resolved, dict):
+        return None
+    for key in ("global.speaker", "speaker", "global.voice", "voice"):
+        val = resolved.get(key)
+        if val is not None and str(val).strip():
+            return str(val).strip()
+    return None
+
+
+def validate_declared_voice(voice: Optional[str], defaults: Optional[Dict[str, Any]],
+                            *, required: bool = False) -> Optional[str]:
+    """Resolve and validate a prompt/tag voice against `defaults.voices` and `defaults.voice`.
+    Returns the canonical voice string, or None when no voice is needed or declared."""
+    d = defaults or {}
+    declared_list = d.get("voices")
+    allowed = [str(v) for v in declared_list] if isinstance(declared_list, (list, tuple)) and declared_list else []
+    chosen = str(voice).strip() if (voice is not None and str(voice).strip()) else None
+    if chosen is None:
+        kind, dv = declared_voice(d)
+        if kind == "name":
+            chosen = dv
+        elif d.get("default_speaker") is not None and str(d.get("default_speaker")).strip():
+            chosen = str(d["default_speaker"]).strip()
+    if chosen is None:
+        if required:
+            hint = f" Choose one with --voice/--speaker: {", ".join(allowed)}." if allowed else ""
+            raise RuntimeError(
+                f"ZERO FALLBACK: this container requires a voice name (tts_prompt_template uses {{voice}} "
+                f"and no default voice is declared).{hint}"
+            )
+        return None
+    if allowed:
+        if chosen in allowed:
+            return chosen
+        lower_map = {v.lower(): v for v in allowed}
+        if chosen.lower() in lower_map:
+            return lower_map[chosen.lower()]
+        raise RuntimeError(
+            f"ZERO FALLBACK: unknown voice {chosen!r} for this container "
+            f"(available voices: {", ".join(allowed)})."
+        )
+    return chosen
+
+
+def apply_tts_template(prompt: str, tts_template: Optional[str], *,
+                       voice: Optional[str] = None,
+                       defaults: Optional[Dict[str, Any]] = None) -> str:
+    """Format the container's `tts_prompt_template` with `{text}` and optional `{voice}`,
+    validating `voice` against `defaults.voices` when declared."""
+    needs_voice = bool(tts_template and "{voice}" in tts_template)
+    resolved_voice = validate_declared_voice(voice, defaults, required=needs_voice)
+    if not tts_template:
+        return prompt
+    if "{text}" in tts_template and "{voice}" in tts_template:
+        return tts_template.format(text=prompt, voice=resolved_voice)
+    if "{text}" in tts_template:
+        return tts_template.format(text=prompt)
+    return prompt
 
 
 def tts_llm_token_ids(tokenizer, text: str, templated: bool) -> List[int]:
@@ -62,20 +118,26 @@ def tts_llm_token_ids(tokenizer, text: str, templated: bool) -> List[int]:
     return [int(x) for x in (ids.tolist() if hasattr(ids, "tolist") else list(ids))]
 
 
-def dual_ar_prompt_ids(input_ids: List[int], bos_id, interleave_id, tokenizer) -> List[int]:
-    """The dual-AR slow model's prompt column ids (fish_speech ContentSequence.encode_for_inference,
-    verified by the flows): the text ids without a leading BOS, after <|interleave|> and the TEXT
-    subwords of "<|speaker:0|>" (not a special token). Both dual-AR flows and the derived census
-    call it - the census's grid starts at its length."""
+def dual_ar_prompt_ids(input_ids: List[int], bos_id, interleave_id, tokenizer, *,
+                       voice: Optional[str] = None,
+                       defaults: Optional[Dict[str, Any]] = None) -> List[int]:
+    """The dual-AR slow model's prompt column ids: text ids without a leading BOS, after
+    `<|interleave|>` and the text subwords of the container's `speaker_tag_template`
+    (default `<|speaker:{voice}|>`, with `{voice}` resolved from `--voice`/`--speaker`,
+    container default, or `0`). Both dual-AR flows and the derived census call it."""
     ids = [int(x) for x in input_ids]
     if bos_id is not None and ids and ids[0] == bos_id:
         ids = ids[1:]
+    d = defaults or {}
+    resolved_voice = validate_declared_voice(voice, d, required=False)
+    tag_tpl = str(d.get("speaker_tag_template") or "<|speaker:{voice}|>")
+    tag = tag_tpl.format(voice=resolved_voice if resolved_voice is not None else "0") if "{voice}" in tag_tpl else tag_tpl
     speaker = []
     if tokenizer is not None:
         try:
-            s = tokenizer.encode("<|speaker:0|>", add_special_tokens=False)
+            s = tokenizer.encode(tag, add_special_tokens=False)
         except TypeError:
-            s = tokenizer.encode("<|speaker:0|>")
+            s = tokenizer.encode(tag)
         speaker = [int(x) for x in (s.tolist() if hasattr(s, "tolist") else s)]
     return ([interleave_id] if interleave_id is not None else []) + speaker + ids
 
@@ -184,7 +246,12 @@ def voices_to_choose(cache_path, defaults) -> List[str]:
     `requested_voice` would refuse inside the run, known before it (a served request missing `voice` is a 400)."""
     from neurobrix.core.module.audio.voice_index import index_of
     vdir = Path(cache_path) / "modules" / "voices"
-    if declared_voice(defaults)[0] == "name" or not vdir.is_dir():
+    if declared_voice(defaults)[0] == "name":
+        return []
+    if not vdir.is_dir():
+        d_voices = (defaults or {}).get("voices")
+        if isinstance(d_voices, (list, tuple)) and d_voices:
+            return [str(v) for v in d_voices]
         return []
     index = index_of(cache_path)
     return [] if index is not None and index.default else shipped_voices(cache_path)[1]
@@ -199,6 +266,17 @@ def voice_listing(nbx_path, defaults) -> Optional[Dict[str, Any]]:
     is refused by name: it is never advertised, nor replaced by the index's default."""
     from neurobrix.core.module.audio.voice_index import index_of
     if not (Path(nbx_path) / "modules" / "voices").is_dir():
+        d_voices = (defaults or {}).get("voices")
+        if isinstance(d_voices, (list, tuple)) and d_voices:
+            kind, declared = declared_voice(defaults or {})
+            names = [str(v) for v in d_voices]
+            if kind == "name" and declared not in names:
+                raise RuntimeError(
+                    f"ZERO FALLBACK: runtime/defaults.json declares voice {declared!r} as the default, "
+                    f"and defaults.voices lists no such voice ({", ".join(names)})"
+                )
+            return {"default": declared if kind == "name" else None,
+                    "voices": [{"id": v} for v in names]}
         return None
     kind, declared = declared_voice(defaults or {})
     index = index_of(nbx_path)

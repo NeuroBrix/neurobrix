@@ -595,8 +595,11 @@ def request_input_config(args, manifest: dict, family, cache_path):
     _prompt = getattr(args, 'prompt', None)
     if _vocab and _prompt is not None and "tokenizer" not in (manifest.get("modules") or {}):
         from neurobrix.core.module.audio.g2p import phoneme_ids, request_voice
-        _tpl = cached_defaults.get("tts_prompt_template")
-        _text = _tpl.format(text=_prompt) if _tpl and "{text}" in _tpl else _prompt
+        from neurobrix.core.flow.audio_utils import apply_tts_template
+        _text = apply_tts_template(
+            _prompt, cached_defaults.get("tts_prompt_template"),
+            voice=getattr(args, "speaker", None), defaults=cached_defaults,
+        )
         seq_len = len(phoneme_ids(_text, str(cache_path), _vocab,
                                   cached_defaults.get("phoneme_lang", "a"),
                                   request_voice({"speaker": getattr(args, 'speaker', None)},

@@ -134,10 +134,13 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             raise RuntimeError("ZERO FALLBACK: DualAR requires 'model.fast' (rebuild its container with the fast split).")
         self._ensure_weights_loaded("model.fast")
 
-        from neurobrix.core.flow.audio_utils import dual_ar_prompt_ids
-        prompt_ids = dual_ar_prompt_ids(np.asarray(input_ids_np).reshape(-1).tolist(),
-                                        defaults.get("bos_token_id"), special.get("<|interleave|>"),
-                                        self.ctx.modules.get("tokenizer"))
+        from neurobrix.core.flow.audio_utils import dual_ar_prompt_ids, _request_voice_from_resolved
+        prompt_ids = dual_ar_prompt_ids(
+            np.asarray(input_ids_np).reshape(-1).tolist(),
+            defaults.get("bos_token_id"), special.get("<|interleave|>"),
+            self.ctx.modules.get("tokenizer"),
+            voice=_request_voice_from_resolved(_ov), defaults=defaults,
+        )
         _log.debug(f"   [{comp_name}] prompt tokens ({len(prompt_ids)}): {prompt_ids[:16]}")
 
         rep_pen = _ov.get("global.repetition_penalty", defaults.get("repetition_penalty", 1.2))
