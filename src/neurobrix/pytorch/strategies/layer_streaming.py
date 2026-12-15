@@ -282,6 +282,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         #: Per streamed component, the tids each piece's ops produce, in piece order.
         self._produced: Dict[str, List[set]] = {}
         self._last_read: Dict[str, Dict[str, int]] = {}   # component -> {input name: last piece reading it}
+        self._disk_shard_maps = None
         self._host_tiers: Dict[str, Any] = {}   # component -> its pieces held in host RAM (`_host_tier`)
 
     # -- segment executors -------------------------------------------------
@@ -804,32 +805,24 @@ class LayerStreamingStrategy(ExecutionStrategy):
         return dict((getattr(getattr(self, "context", None), "disk_stream_tensors", None) or {}).get(component_name) or {})
 
     @staticmethod
-    def _resolve_shard_file(nbx_path: str, component_name: str, shard: str) -> str:
-        direct = os.path.join(str(nbx_path), shard)
-        if os.path.isfile(direct):
-            return direct
-        comp_path = os.path.join(str(nbx_path), "components", component_name, "weights", os.path.basename(shard))
-        if os.path.isfile(comp_path):
-            return comp_path
-        raise FileNotFoundError(
-            f"Disk-stream shard {shard!r} for component {component_name!r} not found under {nbx_path!r}"
-        )
-
-    def _build_disk_tensor_source(self, nbx_path: str, component_name: str, key: str, meta: Mapping[str, Any]):
-        from neurobrix.pytorch.strategies.disk_tensor_stream import DiskTensorSource
-        shard = meta.get("shard")
-        if not shard:
-            raise KeyError(
-                f"Disk-stream tensor {key!r} in component {component_name!r} is missing shard in weights_index.json"
-            )
-        file_path = self._resolve_shard_file(nbx_path, component_name, str(shard))
-        shape = tuple(int(d) for d in (meta.get("shape") or ()))
-        dtype = meta.get("dtype")
-        if not shape or dtype is None:
-            raise ValueError(
-                f"Disk-stream tensor {key!r} in component {component_name!r} has incomplete shape/dtype metadata"
-            )
-        return DiskTensorSource(file_path=file_path, tensor_name=key, shape=shape, dtype=dtype)
+    def _disk_stream_specs(nbx_path: str, component_name: str, roles: Mapping[str, str],
+                           chunk_bytes: Mapping[str, int]) -> Dict[str, Dict[str, Any]]:
+        """{key: its disk-stream spec} for `roles` ({key: kind}), each located in its shard by the weights index and
+        the shard's header (`expert_files.locate`): the spec `disk_tensor_stream` reads, the Triton plan's form."""
+        from neurobrix.core.runtime.expert_files import locate
+        spans = locate(nbx_path, component_name, roles)
+        return {
+            key: {
+                "kind": kind,
+                "weight_key": key,
+                "chunk_bytes": int(chunk_bytes.get(key) or 0),
+                "shard_path": spans[key].shard,
+                "base_offset": spans[key].offset,
+                "shape": list(spans[key].shape),
+                "sf_dtype": spans[key].dtype,
+            }
+            for key, kind in roles.items()
+        }
 
     @staticmethod
     def _role_keys_from_facts(
@@ -870,7 +863,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         return embed_key, head_key
 
     def _wire_disk_stream_sources(self, component_name: str, executor: Any) -> Dict[str, int]:
-        """Populate disk-stream attributes and `DiskTensorSource` descriptors on `executor`."""
+        """Populate disk-stream attributes and the streamed tensors' disk-stream specs on `executor`."""
         streamed_keys = self.disk_stream_plan_for(component_name)
         if not streamed_keys:
             return {}
@@ -902,42 +895,73 @@ class LayerStreamingStrategy(ExecutionStrategy):
                 f"{unresolved} with no resolvable embedding or head streaming role"
             )
 
+        roles = {}
         if embed_key is not None:
-            executor.disk_stream_embed_key = embed_key
-            executor.disk_stream_embed_source = self._build_disk_tensor_source(
-                nbx_path, component_name, embed_key, tensors_meta[embed_key]
-            )
+            roles[embed_key] = "embed"
+        bias_key = None
         if head_key is not None:
-            executor.disk_stream_head_key = head_key
-            executor.disk_stream_head_source = self._build_disk_tensor_source(
-                nbx_path, component_name, head_key, tensors_meta[head_key]
-            )
+            roles[head_key] = "lm_head"
             cand_bias = "bias" if head_key == "weight" else (head_key[:-len(".weight")] + ".bias" if head_key.endswith(".weight") else None)
             bias_key = cand_bias if cand_bias and cand_bias in tensors_meta else None
-            executor.disk_stream_head_bias_source = (
-                self._build_disk_tensor_source(nbx_path, component_name, bias_key, tensors_meta[bias_key])
-                if bias_key is not None else None
-            )
+            if bias_key is not None:
+                roles[bias_key] = "bias"
+        specs = self._disk_stream_specs(nbx_path, component_name, roles, streamed_keys)
+        if embed_key is not None:
+            executor.disk_stream_embed_key = embed_key
+            executor.disk_stream_embed_source = specs[embed_key]
+        if head_key is not None:
+            executor.disk_stream_head_key = head_key
+            executor.disk_stream_head_source = specs[head_key]
+            executor.disk_stream_head_bias_source = specs[bias_key] if bias_key is not None else None
         return streamed_keys
+
+    def get_disk_shard_maps(self):
+        if self._disk_shard_maps is None:
+            from neurobrix.pytorch.mapped_pages import ShardMaps
+            from neurobrix.pytorch.strategies.disk_tensor_stream import disk_stream_supported
+            if not disk_stream_supported():
+                raise RuntimeError("ZERO FALLBACK: disk streaming gives each read span's mapped pages back "
+                                   "(mmap.madvise(MADV_DONTNEED)), which this platform's mmap does not carry")
+            self._disk_shard_maps = ShardMaps(no_cache=True)
+        return self._disk_shard_maps
 
     def run_disk_stream_embedding(self, component_name: str, tensor_name: str, indices, source,
                                   *, target_dtype=None, device=None):
-        plan = self.disk_stream_plan_for(component_name)
-        chunk_bytes = plan.get(tensor_name)
-        if not chunk_bytes:
+        """Stream the rows of `indices` from the embedding table `source` (a disk-stream spec) without loading the
+        table: `[*indices.shape, hidden]`, at `target_dtype` by the resident loader's rule, on `device` (the indices'
+        device when none is given). None when the plan streams no `tensor_name` for `component_name`."""
+        if not self.disk_stream_plan_for(component_name).get(tensor_name):
             return None
-        from neurobrix.pytorch.strategies.disk_tensor_stream import stream_embedding
-        return stream_embedding(indices, source, chunk_bytes=chunk_bytes,
-                                target_dtype=target_dtype, device=device)
+        import torch
+        from neurobrix.pytorch.strategies.disk_tensor_stream import execute_disk_stream_tensors
+        if indices.is_floating_point() or indices.is_complex() or indices.dtype == torch.bool:
+            raise ValueError(f"ZERO FALLBACK: disk-streamed embedding requires integer indices, got {indices.dtype}")
+        out = execute_disk_stream_tensors(
+            self.get_disk_shard_maps(), {tensor_name: source},
+            {"token_ids": indices.reshape(-1).tolist()},
+            device=str(device if device is not None else indices.device), compute_dtype=target_dtype,
+        )[tensor_name]
+        return out.reshape(*indices.shape, int(source["shape"][1]))
 
     def run_disk_stream_linear(self, component_name: str, tensor_name: str, x, weight_source,
                                bias_source=None):
-        plan = self.disk_stream_plan_for(component_name)
-        chunk_bytes = plan.get(tensor_name)
+        """`x @ weight.T (+ bias)` with the weight `weight_source` (a disk-stream spec: a head, or the tied embedding
+        table) streamed in the plan's chunks, computed at `x`'s dtype (the resident loader's rule for a floating
+        weight) on `x`'s device. None when the plan streams no `tensor_name` for `component_name`."""
+        chunk_bytes = self.disk_stream_plan_for(component_name).get(tensor_name)
         if not chunk_bytes:
             return None
-        from neurobrix.pytorch.strategies.disk_tensor_stream import stream_linear
-        return stream_linear(x, weight_source, bias_source, chunk_bytes=chunk_bytes)
+        from neurobrix.pytorch.mapped_pages import read_mapped_tensor
+        from neurobrix.pytorch.strategies.disk_tensor_stream import execute_disk_stream_tensors
+        out = execute_disk_stream_tensors(
+            self.get_disk_shard_maps(), {tensor_name: dict(weight_source, kind="linear", chunk_bytes=chunk_bytes)},
+            {"input": x}, device=str(x.device), compute_dtype=x.dtype,
+        )[tensor_name]
+        if bias_source is not None:
+            bias = read_mapped_tensor(self.get_disk_shard_maps(), bias_source["shard_path"], bias_source["base_offset"],
+                                      tuple(bias_source["shape"]), bias_source["sf_dtype"], device=str(x.device))
+            out = out + bias.to(out.dtype)
+        return out
 
     def _load_piece(self, component_name: str, index: int, seg_exec, nbx_path: str) -> None:
         """Piece `index`'s weights loaded for its run: a piece Prism holds in host RAM (`_host_tier`) from its host copy,

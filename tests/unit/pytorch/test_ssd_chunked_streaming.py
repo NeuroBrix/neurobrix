@@ -1,6 +1,7 @@
 """CPU unit tests for PyTorch disk-backed chunked streaming, page-cache eviction, and slow_plan estimates."""
 from __future__ import annotations
 
+import mmap
 import sys
 from types import SimpleNamespace
 import pytest
@@ -13,186 +14,213 @@ from neurobrix.pytorch.prism.slow_plan import (  # noqa: E402
     assess_slow_plan,
     stamp_plan,
 )
-from neurobrix.pytorch.strategies import disk_tensor_stream as dts  # noqa: E402
+from neurobrix.pytorch.mapped_pages import ShardMaps, read_mapped_tensor  # noqa: E402
 from neurobrix.pytorch.strategies.disk_tensor_stream import (  # noqa: E402
-    DiskTensorSource,
-    stream_embedding,
-    stream_linear,
+    execute_disk_stream_tensors,
+    stream_embedding_rows,
+    stream_linear_chunks,
 )
 
 
-def test_stream_embedding_bit_exact_and_bounded_slices(tmp_path, monkeypatch):
-    torch.manual_seed(7)
-    vocab_size, embed_dim = 67, 16
-    weight = torch.randn(vocab_size, embed_dim, dtype=torch.float32)
-    shard = tmp_path / "embed.safetensors"
-    safetensors_torch.save_file({"model.embed_tokens.weight": weight}, str(shard))
 
-    source = DiskTensorSource(
-        file_path=str(shard),
-        tensor_name="model.embed_tokens.weight",
-        shape=tuple(weight.shape),
-        dtype=weight.dtype,
-    )
-    row_bytes = embed_dim * 4
-    chunk_bytes = row_bytes * 7  # 7 rows per chunk -> 10 chunks for 67 rows
-
-    observed_slice_bytes = []
-    from safetensors import safe_open as real_safe_open
-
-    class _TrackedSlice:
-        def __init__(self, inner):
-            self._inner = inner
-
-        def get_shape(self):
-            return self._inner.get_shape()
-
-        def __getitem__(self, item):
-            tensor = self._inner[item]
-            observed_slice_bytes.append(tensor.numel() * tensor.element_size())
-            return tensor
-
-    class _TrackedFile:
-        def __init__(self, inner):
-            self._inner = inner
-
-        def __enter__(self):
-            self._inner.__enter__()
-            return self
-
-        def __exit__(self, *args):
-            return self._inner.__exit__(*args)
-
-        def get_slice(self, name):
-            return _TrackedSlice(self._inner.get_slice(name))
-
-    monkeypatch.setattr("safetensors.safe_open", lambda *a, **kw: _TrackedFile(real_safe_open(*a, **kw)))
-
-    indices = torch.tensor([[0, 6, 7, 66], [14, 15, 0, 65]], dtype=torch.long)
-    actual = stream_embedding(indices, source, chunk_bytes=chunk_bytes)
-    expected = F.embedding(indices, weight)
-
-    assert torch.equal(actual, expected)
-    assert observed_slice_bytes
-    assert max(observed_slice_bytes) <= chunk_bytes
-    assert max(observed_slice_bytes) < weight.numel() * weight.element_size()
-
-    empty_idx = torch.empty((2, 0), dtype=torch.long)
-    assert torch.equal(stream_embedding(empty_idx, source, chunk_bytes=chunk_bytes), F.embedding(empty_idx, weight))
+def _payload_offsets(path) -> dict:
+    """`{key: absolute byte offset of its data}` read from a safetensors file's header."""
+    from neurobrix.nbx.weight_presence import read_safetensors_header
+    header, data_start = read_safetensors_header(str(path))
+    return {k: data_start + int(v["data_offsets"][0]) for k, v in header.items() if k != "__metadata__"}
 
 
-def test_stream_linear_bit_exact_and_bounded_slices(tmp_path, monkeypatch):
-    torch.manual_seed(11)
-    out_features, in_features = 53, 12
-    weight = torch.randn(out_features, in_features, dtype=torch.float32)
-    bias = torch.randn(out_features, dtype=torch.float32)
-    shard = tmp_path / "lm_head.safetensors"
-    safetensors_torch.save_file({"lm_head.weight": weight, "lm_head.bias": bias}, str(shard))
-
-    w_src = DiskTensorSource(str(shard), "lm_head.weight", tuple(weight.shape), weight.dtype)
-    b_src = DiskTensorSource(str(shard), "lm_head.bias", tuple(bias.shape), bias.dtype)
-    row_bytes = in_features * 4
-    chunk_bytes = row_bytes * 5
-
-    observed_weight_bytes = []
-    from safetensors import safe_open as real_safe_open
-
-    class _TrackedSlice:
-        def __init__(self, inner, is_weight: bool):
-            self._inner = inner
-            self._is_weight = is_weight
-
-        def get_shape(self):
-            return self._inner.get_shape()
-
-        def __getitem__(self, item):
-            tensor = self._inner[item]
-            if self._is_weight:
-                observed_weight_bytes.append(tensor.numel() * tensor.element_size())
-            return tensor
-
-    class _TrackedFile:
-        def __init__(self, inner):
-            self._inner = inner
-
-        def __enter__(self):
-            self._inner.__enter__()
-            return self
-
-        def __exit__(self, *args):
-            return self._inner.__exit__(*args)
-
-        def get_slice(self, name):
-            return _TrackedSlice(self._inner.get_slice(name), name == "lm_head.weight")
-
-    monkeypatch.setattr("safetensors.safe_open", lambda *a, **kw: _TrackedFile(real_safe_open(*a, **kw)))
-
-    x = torch.randn(2, 4, in_features, dtype=torch.float32)
-    actual_with_bias = stream_linear(x, w_src, b_src, chunk_bytes=chunk_bytes)
-    expected_with_bias = F.linear(x, weight, bias)
-    assert torch.allclose(actual_with_bias, expected_with_bias, atol=1e-5, rtol=1e-5)
-
-    actual_no_bias = stream_linear(x, w_src, None, chunk_bytes=chunk_bytes)
-    expected_no_bias = F.linear(x, weight, None)
-    assert torch.allclose(actual_no_bias, expected_no_bias, atol=1e-5, rtol=1e-5)
-
-    assert observed_weight_bytes
-    assert max(observed_weight_bytes) <= chunk_bytes
-    assert max(observed_weight_bytes) < weight.numel() * weight.element_size()
+def _spied_maps(monkeypatch):
+    """`ShardMaps(no_cache=True)` whose `give_back` calls and page-cache evictions are recorded."""
+    maps = ShardMaps(no_cache=True)
+    give_back_calls, evicted = [], []
+    orig_give_back = maps.give_back
+    monkeypatch.setattr(maps, "give_back", lambda view: give_back_calls.append(view) or orig_give_back(view))
+    orig_evict = mapped_pages.evict_path_pages
+    monkeypatch.setattr(mapped_pages, "evict_path_pages",
+                        lambda path, offset=0, length=0: evicted.append((str(path), offset, length))
+                        or orig_evict(path, offset, length))
+    return maps, give_back_calls, evicted
 
 
-def test_synthetic_lm_graph_end_to_end_bit_exact(tmp_path):
-    torch.manual_seed(42)
-    vocab, hidden = 97, 24
-    embed_w = torch.randn(vocab, hidden, dtype=torch.float32)
-    mlp_w = torch.randn(hidden, hidden, dtype=torch.float32)
-    head_w = torch.randn(vocab, hidden, dtype=torch.float32)
-    head_b = torch.randn(vocab, dtype=torch.float32)
-
+def test_read_mapped_tensor_f32_and_bf16_give_back_per_slice(tmp_path, monkeypatch):
     shard = tmp_path / "model.safetensors"
-    safetensors_torch.save_file(
-        {"embed.weight": embed_w, "head.weight": head_w, "head.bias": head_b},
-        str(shard),
+    f32 = torch.arange(12, dtype=torch.float32).reshape(3, 4)
+    bf16 = torch.ones(2, 4, dtype=torch.bfloat16)
+    safetensors_torch.save_file({"f32": f32, "bf16": bf16}, str(shard))
+    offsets = _payload_offsets(shard)
+    maps, give_back_calls, evicted = _spied_maps(monkeypatch)
+
+    got_f32 = read_mapped_tensor(maps, str(shard), offsets["f32"], (3, 4), "F32", device="cpu")
+    assert torch.equal(got_f32, f32)
+    got_bf16 = read_mapped_tensor(maps, str(shard), offsets["bf16"], (2, 4), "BF16", device="cpu")
+    assert got_bf16.dtype == torch.bfloat16
+    assert torch.equal(got_bf16, bf16)
+    assert len(give_back_calls) == 2
+    # no_cache: the whole shard once when it is mapped, then each given-back span's own pages
+    assert evicted[0] == (str(shard), 0, 0)
+    assert [e[1:] for e in evicted[1:]] == [
+        (o - o % mmap.PAGESIZE, o + n - (o - o % mmap.PAGESIZE))
+        for o, n in ((offsets["f32"], f32.nbytes), (offsets["bf16"], bf16.nbytes))
+    ]
+    # a copy, never a view of the mapping: the pages given back are not read again
+    got_f32.add_(1.0)
+    assert torch.equal(read_mapped_tensor(maps, str(shard), offsets["f32"], (3, 4), "F32", device="cpu"), f32)
+    with pytest.raises(ValueError, match="Unsupported safetensors dtype"):
+        read_mapped_tensor(maps, str(shard), offsets["f32"], (3, 4), "U16", device="cpu")
+
+
+def test_stream_embedding_and_linear_use_torch_ops_and_chunk_bytes(tmp_path, monkeypatch):
+    shard = tmp_path / "model.safetensors"
+    emb = torch.arange(20, dtype=torch.float32).reshape(5, 4)
+    head = torch.arange(24, dtype=torch.float32).reshape(6, 4)
+    safetensors_torch.save_file({"token_embed.weight": emb, "lm_head.weight": head}, str(shard))
+    offsets = _payload_offsets(shard)
+    maps, give_back_calls, _ = _spied_maps(monkeypatch)
+
+    read_shapes = []
+    orig_read = read_mapped_tensor
+
+    def spy_read(*args, **kwargs):
+        read_shapes.append(tuple(args[3]))
+        return orig_read(*args, **kwargs)
+
+    import neurobrix.pytorch.strategies.disk_tensor_stream as dts
+    monkeypatch.setattr(dts, "read_mapped_tensor", spy_read)
+    ops_called = []
+    for name in ("matmul", "transpose", "cat"):
+        orig = getattr(torch, name)
+        monkeypatch.setattr(dts.torch, name, lambda *a, _n=name, _o=orig, **kw: ops_called.append(_n) or _o(*a, **kw))
+
+    gathered = stream_embedding_rows(
+        maps, str(shard), offsets["token_embed.weight"], [3, 1], 5, 4, "F32", device="cpu"
     )
+    assert torch.equal(gathered, emb[[3, 1]])
+    assert read_shapes == [(1, 4), (1, 4)]
+    with pytest.raises(IndexError, match="out of range"):
+        stream_embedding_rows(maps, str(shard), offsets["token_embed.weight"], [5], 5, 4, "F32", device="cpu")
 
-    tokens = torch.tensor([[1, 19, 44, 96], [0, 33, 72, 8]], dtype=torch.long)
+    ops_called.clear()
+    read_shapes.clear()
+    hidden = torch.ones(2, 4, dtype=torch.float32)
+    # 32 bytes = 2 rows per chunk -> 3 chunks for 6 rows -> 3 matmul calls + 1 cat call
+    logits = stream_linear_chunks(
+        maps, str(shard), offsets["lm_head.weight"], hidden, 6, 4, "F32", chunk_bytes=32
+    )
+    assert torch.equal(logits, hidden @ head.T)
+    assert ops_called.count("matmul") == 3
+    assert ops_called.count("transpose") == 3
+    assert "cat" in ops_called
+    assert read_shapes == [(2, 4), (2, 4), (2, 4)]
+    assert len(give_back_calls) == 2 + 3
 
-    # Resident execution
-    res_h = F.relu(F.linear(F.embedding(tokens, embed_w), mlp_w))
-    res_logits = F.linear(res_h, head_w, head_b)
+    # an uneven last chunk: 48 bytes = 3 rows per chunk over 5 rows -> 3 + 2
+    read_shapes.clear()
+    five = stream_linear_chunks(maps, str(shard), offsets["lm_head.weight"], hidden, 5, 4, "F32", chunk_bytes=48)
+    assert torch.equal(five, hidden @ head[:5].T)
+    assert read_shapes == [(3, 4), (2, 4)]
 
-    # Disk-streamed execution for oversized non-block tensors (embed + lm_head)
-    chunk_bytes = hidden * 4 * 8
-    emb_src = DiskTensorSource(str(shard), "embed.weight", tuple(embed_w.shape), embed_w.dtype)
-    head_w_src = DiskTensorSource(str(shard), "head.weight", tuple(head_w.shape), head_w.dtype)
-    head_b_src = DiskTensorSource(str(shard), "head.bias", tuple(head_b.shape), head_b.dtype)
+    res = execute_disk_stream_tensors(
+        maps,
+        {
+            "lm_head.weight": {
+                "kind": "lm_head",
+                "weight_key": "lm_head.weight",
+                "shard_path": str(shard),
+                "base_offset": offsets["lm_head.weight"],
+                "shape": [6, 4],
+                "sf_dtype": "F32",
+                "chunk_bytes": 32,
+            },
+            "token_embed.weight": {
+                "kind": "embed",
+                "weight_key": "token_embed.weight",
+                "shard_path": str(shard),
+                "base_offset": offsets["token_embed.weight"],
+                "shape": [5, 4],
+                "sf_dtype": "F32",
+                "chunk_bytes": 32,
+            },
+        },
+        {"input": hidden, "token_ids": [4, 0]},
+        device="cpu",
+    )
+    assert torch.equal(res["lm_head.weight"], logits)
+    assert torch.equal(res["token_embed.weight"], emb[[4, 0]])
+    assert execute_disk_stream_tensors(maps, {}, {}, device="cpu") == {}
+    with pytest.raises(ValueError, match="Unsupported disk_stream_tensors kind"):
+        execute_disk_stream_tensors(maps, [{"kind": "conv", "weight_key": "w", "shape": [1, 1], "sf_dtype": "F32"}],
+                                    {}, device="cpu")
 
-    strm_h = F.relu(F.linear(stream_embedding(tokens, emb_src, chunk_bytes=chunk_bytes), mlp_w))
-    strm_logits = stream_linear(strm_h, head_w_src, head_b_src, chunk_bytes=chunk_bytes)
 
-    assert torch.allclose(strm_logits, res_logits, atol=1e-5, rtol=1e-5)
+def test_read_mapped_tensor_transfers_to_named_device_and_gives_back(tmp_path, monkeypatch):
+    shard = tmp_path / "model.safetensors"
+    w = torch.arange(8, dtype=torch.float32).reshape(2, 4)
+    safetensors_torch.save_file({"w": w}, str(shard))
+    offsets = _payload_offsets(shard)
+    maps, give_back_calls, _ = _spied_maps(monkeypatch)
+
+    # the meta device stands for any named device a card-less run cannot reach
+    out = read_mapped_tensor(maps, str(shard), offsets["w"], (2, 4), "F32", device="meta")
+    assert out.device.type == "meta" and tuple(out.shape) == (2, 4) and out.dtype == torch.float32
+    assert len(give_back_calls) == 1
+    hidden = torch.ones(1, 4, dtype=torch.float32, device="meta")
+    proj = stream_linear_chunks(maps, str(shard), offsets["w"], hidden, 2, 4, "F32", chunk_bytes=16)
+    assert proj.device.type == "meta" and tuple(proj.shape) == (1, 2)
+
+
+def test_coderabbit_guards_unaligned_row_budget(tmp_path):
+    shard = tmp_path / "m.safetensors"
+    safetensors_torch.save_file({"w": torch.arange(8, dtype=torch.float32).reshape(2, 4)}, str(shard))
+    offsets = _payload_offsets(shard)
+    maps = ShardMaps(no_cache=True)
+
+    hidden = torch.ones(1, 4, dtype=torch.float32)
+    with pytest.raises(ValueError, match="smaller than one weight row"):
+        stream_linear_chunks(maps, str(shard), offsets["w"], hidden, 2, 4, "F32", chunk_bytes=8)
+    with pytest.raises(ValueError, match="chunk_bytes must be > 0"):
+        stream_linear_chunks(maps, str(shard), offsets["w"], hidden, 2, 4, "F32", chunk_bytes=0)
+    with pytest.raises(ValueError, match="Unsupported disk tensor stream dtype"):
+        stream_linear_chunks(maps, str(shard), offsets["w"], hidden, 2, 4, "U16", chunk_bytes=16)
+
+
+def test_disk_stream_applies_resident_compute_dtype_rule(tmp_path):
+    # BF16 bytes (1.5, 2.0, 3.0, 4.0) held at the compute dtype the compiled loader gives them (`compiled_weight_dtype`)
+    shard = tmp_path / "model.safetensors"
+    stored = torch.tensor([[1.5, 2.0], [3.0, 4.0]], dtype=torch.bfloat16)
+    safetensors_torch.save_file({"token_embed.weight": stored}, str(shard))
+    offsets = _payload_offsets(shard)
+    maps = ShardMaps(no_cache=True)
+
+    kept = stream_embedding_rows(maps, str(shard), offsets["token_embed.weight"], [0, 1], 2, 2, "BF16", device="cpu")
+    assert kept.dtype == torch.bfloat16
+    out = stream_embedding_rows(
+        maps, str(shard), offsets["token_embed.weight"], [0, 1], 2, 2, "BF16",
+        device="cpu", compute_dtype="float16",
+    )
+    assert out.dtype == torch.float16
+    assert torch.equal(out, torch.tensor([[1.5, 2.0], [3.0, 4.0]], dtype=torch.float16))
+    assert stream_embedding_rows(maps, str(shard), offsets["token_embed.weight"], [], 2, 2, "BF16",
+                                 device="cpu", compute_dtype=torch.float32).dtype == torch.float32
+
+    hidden = torch.tensor([[1.0, 1.0]], dtype=torch.float16)
+    proj = stream_linear_chunks(
+        maps, str(shard), offsets["token_embed.weight"], hidden, 2, 2, "BF16",
+        chunk_bytes=4096, compute_dtype="float16",
+    )
+    assert proj.dtype == torch.float16
+    assert torch.equal(proj, torch.tensor([[3.5, 7.0]], dtype=torch.float16))
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX-only page eviction")
-def test_page_cache_eviction_helpers_and_stream_hook(tmp_path, monkeypatch):
+def test_page_cache_eviction_helpers(tmp_path):
     blob = tmp_path / "weights.safetensors"
     safetensors_torch.save_file({"w": torch.ones(16, 8, dtype=torch.float32)}, str(blob))
 
     with open(blob, "rb") as handle:
-        assert mapped_pages.advise_nocache_fd(handle.fileno()) is True
         assert mapped_pages.evict_file_pages(handle.fileno()) is True
     assert mapped_pages.evict_path_pages(blob) is True
     assert mapped_pages.evict_path_pages(tmp_path / "missing.safetensors") is False
-
-    evicted = []
-    monkeypatch.setattr(dts, "evict_path_pages", lambda p: evicted.append(str(p)) or True)
-    src = DiskTensorSource(str(blob), "w", (16, 8), torch.float32)
-
-    stream_embedding(torch.tensor([0, 1]), src, chunk_bytes=8 * 4 * 4, evict_pages=False)
-    assert evicted == []
-
-    stream_embedding(torch.tensor([0, 1]), src, chunk_bytes=8 * 4 * 4, evict_pages=True)
-    assert evicted == [str(blob)]
 
 
 def test_a_slow_plan_prism_refused_keeps_no_estimate():
@@ -312,27 +340,6 @@ def test_evict_file_pages_darwin_uses_msync_invalidate(tmp_path, monkeypatch):
     assert any(name == "munmap" for name, _ in calls)
 
 
-def test_disk_tensor_stream_bfloat16_parity(tmp_path):
-    blob = tmp_path / "bf16.safetensors"
-    emb = (torch.randn(24, 16) * 0.2).to(torch.bfloat16)
-    w = (torch.randn(20, 16) * 0.2).to(torch.bfloat16)
-    b = (torch.randn(20) * 0.1).to(torch.bfloat16)
-    safetensors_torch.save_file({"emb.weight": emb, "lm_head.weight": w, "lm_head.bias": b}, str(blob))
-
-    emb_src = DiskTensorSource(str(blob), "emb.weight", (24, 16), torch.bfloat16)
-    w_src = DiskTensorSource(str(blob), "lm_head.weight", (20, 16), "bf16")
-    b_src = DiskTensorSource(str(blob), "lm_head.bias", (20,), "bfloat16")
-
-    idx = torch.tensor([[1, 7, 23], [0, 12, 5]], dtype=torch.long)
-    out_emb = stream_embedding(idx, emb_src, chunk_bytes=5 * 16 * 2, target_dtype="bfloat16", evict_pages=False)
-    assert out_emb.dtype == torch.bfloat16
-    assert torch.equal(out_emb, F.embedding(idx, emb))
-
-    out_lin = stream_linear(out_emb, w_src, b_src, chunk_bytes=6 * 16 * 2, target_dtype=torch.bfloat16, evict_pages=False)
-    assert out_lin.dtype == torch.bfloat16
-    assert torch.allclose(out_lin, F.linear(out_emb, w, b), atol=1e-2, rtol=1e-2)
-
-
 def test_choose_disk_stream_keys_aligns_to_mmap_pagesize(monkeypatch):
     import mmap
     from neurobrix.pytorch.prism.disk_stream_plan import choose_disk_stream_keys
@@ -382,11 +389,19 @@ def test_layer_streaming_excludes_disk_streamed_keys_and_executes_chunks(tmp_pat
     # embed_tokens.weight is excluded because it is disk-streamed; only norm.weight is loaded resident.
     assert loaded_calls == [["norm.weight"]]
 
-    emb_src = DiskTensorSource(str(blob), "embed_tokens.weight", (16, 8), torch.float32)
-    w_src = DiskTensorSource(str(blob), "lm_head.weight", (12, 8), torch.float32)
+    offsets = _payload_offsets(blob)
+    emb_src = {"kind": "embed", "weight_key": "embed_tokens.weight", "chunk_bytes": 32 * 4, "shard_path": str(blob),
+               "base_offset": offsets["embed_tokens.weight"], "shape": [16, 8], "sf_dtype": "F32"}
+    w_src = {"kind": "lm_head", "weight_key": "lm_head.weight", "chunk_bytes": 32 * 4, "shard_path": str(blob),
+             "base_offset": offsets["lm_head.weight"], "shape": [12, 8], "sf_dtype": "F32"}
     idx = torch.tensor([0, 3, 15], dtype=torch.long)
     h = strat.run_disk_stream_embedding("lm", "embed_tokens.weight", idx, emb_src)
     assert torch.allclose(h, F.embedding(idx, emb))
+    idx2 = torch.tensor([[1, 2], [15, 0]], dtype=torch.long)
+    assert torch.equal(strat.run_disk_stream_embedding("lm", "embed_tokens.weight", idx2, emb_src), F.embedding(idx2, emb))
+    with pytest.raises(ValueError, match="integer indices"):
+        strat.run_disk_stream_embedding("lm", "embed_tokens.weight", torch.tensor([1.5]), emb_src)
+    assert strat.run_disk_stream_embedding("lm", "norm.weight", idx, emb_src) is None
     logits = strat.run_disk_stream_linear("lm", "lm_head.weight", h, w_src)
     assert torch.allclose(logits, F.linear(h, w), atol=1e-5, rtol=1e-5)
 
@@ -413,7 +428,6 @@ def test_layer_streaming_wires_real_disk_sources_and_runs_autoregressive_flow(tm
     from neurobrix.pytorch.core.flow.autoregressive import GraphLMSession, TextStrategy
     from neurobrix.pytorch.prism.disk_stream_plan import effective_key_sizes, plan_disk_stream_for_components
     from neurobrix.pytorch.strategies.base import StrategyContext
-    from neurobrix.pytorch.strategies.disk_tensor_stream import DiskTensorSource
     from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
     import neurobrix.pytorch.prism.layer_partition as lp
 
@@ -492,9 +506,15 @@ def test_layer_streaming_wires_real_disk_sources_and_runs_autoregressive_flow(tm
     assert base_exec.disk_stream_component == "model"
     assert base_exec.disk_stream_embed_key == "embed_tokens.weight"
     assert base_exec.disk_stream_head_key == "lm_head.weight"
-    assert isinstance(base_exec.disk_stream_embed_source, DiskTensorSource)
-    assert isinstance(base_exec.disk_stream_head_source, DiskTensorSource)
-    assert isinstance(base_exec.disk_stream_head_bias_source, DiskTensorSource)
+    offsets = _payload_offsets(shard_path)
+    assert base_exec.disk_stream_embed_source == {
+        "kind": "embed", "weight_key": "embed_tokens.weight", "chunk_bytes": disk_plan["model"]["embed_tokens.weight"],
+        "shard_path": str(shard_path), "base_offset": offsets["embed_tokens.weight"], "shape": [128, 32], "sf_dtype": "F32"}
+    assert base_exec.disk_stream_head_source["kind"] == "lm_head"
+    assert base_exec.disk_stream_head_source["base_offset"] == offsets["lm_head.weight"]
+    assert base_exec.disk_stream_head_bias_source["kind"] == "bias"
+    assert base_exec.disk_stream_head_bias_source["base_offset"] == offsets["lm_head.bias"]
+    assert base_exec.disk_stream_head_bias_source["shape"] == [128]
 
     session = GraphLMSession.__new__(GraphLMSession)
     session.executor = base_exec
@@ -636,26 +656,6 @@ def test_ssd_stream_budget_stays_empty_when_everything_fits():
     assert seg_budget == 6 * gib
 
 
-def test_stream_linear_matches_resident_linear_cold_and_hot(tmp_path):
-    from safetensors.torch import save_file
-    import torch.nn.functional as F
-    from neurobrix.pytorch.strategies.disk_tensor_stream import DiskTensorSource, stream_linear
-
-    blob = tmp_path / "head.safetensors"
-    w = torch.randn(40, 16, dtype=torch.bfloat16)
-    b = torch.randn(40, dtype=torch.bfloat16)
-    save_file({"weight": w, "bias": b}, str(blob))
-    w_src = DiskTensorSource(str(blob), "weight", (40, 16), "bfloat16")
-    b_src = DiskTensorSource(str(blob), "bias", (40,), "bfloat16")
-
-    x = torch.randn(1, 1, 16, dtype=torch.bfloat16)
-    ref = F.linear(x, w, b)
-    cold = stream_linear(x, w_src, b_src, chunk_bytes=7 * 16 * 2, target_dtype="bfloat16", evict_pages=True)
-    hot = stream_linear(x, w_src, b_src, chunk_bytes=7 * 16 * 2, target_dtype="bfloat16", evict_pages=False)
-    assert float((cold - hot).abs().max().item()) == 0.0
-    assert torch.allclose(cold, ref, atol=1e-2, rtol=1e-2)
-
-
 def test_streamed_head_component_is_not_loaded_whole_under_layer_streaming(tmp_path):
     import json
     from types import SimpleNamespace
@@ -785,7 +785,6 @@ def test_coderabbit_validation_and_bare_bias_fixes(tmp_path):
     from neurobrix.cli.commands.serve import _build_daemon_kwargs
     from neurobrix.core.runtime.graph_executor import GraphExecutor
     from neurobrix.pytorch.strategies.base import StrategyContext
-    from neurobrix.pytorch.strategies.disk_tensor_stream import DiskTensorSource, stream_embedding
     from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
     from neurobrix.serving.server import ServingDaemon
 
@@ -795,18 +794,8 @@ def test_coderabbit_validation_and_bare_bias_fixes(tmp_path):
     with pytest.raises(ValueError, match="ssd_stream_budget_mb"):
         ServingDaemon("dummy", None, ssd_stream_budget_mb=-1, engine=object())
 
-    blob = tmp_path / "emb_head.safetensors"
     w = torch.randn(16, 8, dtype=torch.float32)
     b = torch.randn(16, dtype=torch.float32)
-    save_file({"weight": w, "bias": b}, str(blob))
-    src = DiskTensorSource(str(blob), "weight", (16, 8), "float32")
-    with pytest.raises(ValueError, match="integer indices"):
-        stream_embedding(torch.tensor([1.5]), src, chunk_bytes=1024, evict_pages=False)
-    with pytest.raises(ValueError, match="smaller than one row"):
-        stream_embedding(torch.tensor([0]), src, chunk_bytes=4, evict_pages=False)
-    from neurobrix.pytorch.strategies.disk_tensor_stream import stream_linear
-    with pytest.raises(ValueError, match="smaller than one row"):
-        stream_linear(torch.randn(1, 8), src, chunk_bytes=4, evict_pages=False)
 
     nbx_dir = tmp_path / "bare.nbx"
     wdir = nbx_dir / "components" / "llm.lm_head" / "weights"
@@ -834,7 +823,7 @@ def test_coderabbit_validation_and_bare_bias_fixes(tmp_path):
     strat._wire_disk_stream_sources("llm.lm_head", ex)
     assert ex.disk_stream_head_key == "weight"
     assert ex.disk_stream_head_bias_source is not None
-    assert ex.disk_stream_head_bias_source.tensor_name == "bias"
+    assert ex.disk_stream_head_bias_source["weight_key"] == "bias"
 
 
 def test_has_promotable_beside_does_not_defer_on_zero_gain_candidate():
