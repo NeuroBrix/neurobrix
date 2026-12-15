@@ -281,7 +281,7 @@ def test_the_fused_op_is_written_at_its_experts_width_not_its_routing_scores(bra
 
 
 @pytest.mark.parametrize("hidden_dtype, cast", [("float32", 2), ("float16", None)], ids=["fp32-hidden", "at-experts"])
-@pytest.mark.parametrize("branch, mode", BRANCHES)
+@pytest.mark.parametrize("branch, mode", BRANCHES + [("triton", "compiled")])     # the Triton Prism's ATen rules too
 def test_a_hidden_state_at_another_dtype_than_the_experts_is_priced_as_its_cast_copy(branch, mode, hidden_dtype,
                                                                                     cast):
     S, P, L = _branch(branch)
@@ -301,6 +301,39 @@ def test_a_hidden_state_at_another_dtype_than_the_experts_is_priced_as_its_cast_
     # the executors hold the hidden state cast to the experts' dtype through the op (library `_shape_and_route`,
     # the compiled closure and the sequential `_moe_fused` `.to(w_dtype)`): [tokens, H] at the experts' width
     assert made == ([(hidden, cast)] if cast else [])
+    # the expert cards' reserve prices the op as the walk does: its activations at their runtime widths, its own
+    # intermediates and that copy
+    smap = prof.build_symbol_map(P.InputConfig(batch_size=1, seq_len=8))
+    s._executed_graphs, s._request_sizing = {"model": comp.graph}, {"model": (smap, 2, widths)}
+    tokens = smap["s0"] * smap["s1"]
+    acts = [t for t in op["input_tensor_ids"] + op["output_tensor_ids"]
+            if not comp.graph["tensors"][t].get("is_parameter")]
+    numel = {t: tokens * (H if t in (hidden, op["output_tensor_ids"][0]) else E) for t in acts}
+    expected = (sum(numel[t] * widths[t] for t in acts) + prof.fused_moe_transient_bytes(op, smap, widths)
+                + (tokens * H * cast if cast else 0))
+    assert s._moe_op_reserve_mb("model", [SimpleNamespace(op_uid="moe_fused::block.0")]) * 2 ** 20 == expected
+
+
+@pytest.mark.parametrize("branch, mode", BRANCHES)
+def test_an_expert_card_reserve_reads_the_fused_op_s_activations_at_their_runtime_widths(branch, mode):
+    S, P, _ = _branch(branch)
+    s = S.PrismSolver.__new__(S.PrismSolver)
+    s._read_lm_config = lambda container: {"num_experts": E, "norm_topk_prob": True}
+    fused = s._graph_as_executed(SimpleNamespace(graph=_traced_moe_layer(), weights_index=None, name="model"),
+                                 _Container()).graph
+    op = fused["ops"]["moe_fused::block.0"]
+    prof = P.ActivationProfiler(fused)
+    smap = prof.build_symbol_map(P.InputConfig(batch_size=1, seq_len=64))
+    tokens = smap["s0"] * smap["s1"]
+
+    class _Widths(dict):            # experts run wider than built (fp32 compute over fp16 weights): output at 4 B
+        casts = {}
+    widths = _Widths({t: 4 for t in fused["tensors"]})
+    acts = [t for t in op["input_tensor_ids"] + op["output_tensor_ids"] if not fused["tensors"][t].get("is_parameter")]
+    io = sum(tokens * (E if fused["tensors"][t]["dtype"] == "float32" and t != op["output_tensor_ids"][0]
+                       and t != op["attributes"]["hidden_states_tid"] else H) * 4 for t in acts)
+    assert prof.fused_moe_reserve_bytes("moe_fused::block.0", smap, widths) == (
+        io + prof.fused_moe_transient_bytes(op, smap, widths))
 
 
 def _planned(branch, mode, monkeypatch):

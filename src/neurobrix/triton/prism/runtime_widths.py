@@ -1021,6 +1021,9 @@ class _AtenRules(_Rules):
         `custom::rms_norm` kernel (`rms_norm_fp32`) holds x in fp32, its normed fp32 and that at the weight's
         dtype while it writes its output. Measured: mochi's VAE chunk, an fp32 conv input cast to fp16 (1.4 GB)
         and an fp16 matmul operand upcast (1.2 GB, the op its run died at) - unpriced, 2026-10-17."""
+        moe = self.experts_cast(op, w)
+        if moe is not None:
+            return moe
         c = self.c
         name = op.get("op_type", "").split("::")[-1].split(".")[0]
         fl = [(t, d) for t, d, zero in self.floats(ins, w) if not zero]

@@ -1010,6 +1010,30 @@ class ActivationProfiler:
         return fused_op_transient_bytes(op, lambda t: self._resolve_shape(self.tensors.get(t, {}), symbol_map), width,
                                         lambda *dims: fused_moe_live_bytes(*dims, dtype=dtype))
 
+    def fused_moe_reserve_bytes(self, op_uid: str, symbol_map: Dict[str, int], widths) -> Optional[int]:
+        """What a card running the fused MoE op `op_uid` holds beside its experts at the request, as the activation
+        walk prices the op: its activation inputs and outputs at their runtime widths (`widths`, else their build
+        widths), its own intermediates (`fused_moe_transient_bytes`) and the operand copies its executor makes
+        (`widths.casts`: the hidden state cast to the experts' dtype). None when its hidden state has no shape at
+        the request."""
+        op = (self.ops or {}).get(op_uid) or {}
+        acts = [t for t in (op.get("input_tensor_ids") or []) + (op.get("output_tensor_ids") or [])
+                if t in self.tensors and not (self.tensors[t].get("is_parameter") or self.tensors[t].get("is_buffer")
+                                              or self.tensors[t].get("constant"))]
+        x = next((t for t in (op.get("input_tensor_ids") or []) if t in acts), None)
+        if x is None or not self._resolve_shape(self.tensors[x], symbol_map):
+            return None
+
+        def numel(tid):
+            n = 1
+            for d in self._resolve_shape(self.tensors[tid], symbol_map):
+                n *= int(d)
+            return n
+        io = sum(numel(t) * widths[t] if widths is not None
+                 else self._compute_size(self._resolve_shape(self.tensors[t], symbol_map), self.tensors[t]) for t in acts)
+        casts = sum(numel(t) * w for t, w in (getattr(widths, "casts", None) or {}).get(op_uid, ()))
+        return int(io + self.fused_moe_transient_bytes(op, symbol_map, widths) + casts)
+
     def _held_beside(self, op_uid: str, op: Dict[str, Any], symbol_map: Dict[str, int], widths, dtype_bytes: int,
                      tiled_convs, zero_alloc: bool) -> int:
         """What an op holds beside its inputs and output by its kind: a band-streamed 2-D conv its largest band's input

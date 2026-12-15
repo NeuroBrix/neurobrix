@@ -1362,9 +1362,8 @@ class PrismSolver:
 
     def _moe_op_reserve_mb(self, name: str, layers) -> Optional[float]:
         """What a card running a routed layer's fused MoE op holds beside its experts, at the request: the op's
-        activation inputs and outputs, and its own intermediates as this branch's executor holds them at the
-        experts' width (`ActivationProfiler.fused_moe_transient_bytes`, the activation walk's rule) - the largest over
-        `layers`. None when the request's sizing or the op's shapes are not known (the caller then reserves the
+        activation inputs and outputs, its own intermediates and its operand copies, as the activation walk prices
+        them (`ActivationProfiler.fused_moe_reserve_bytes`) - the largest over `layers`. None when the request's sizing or the op's shapes are not known (the caller then reserves the
         component's live peak)."""
         from neurobrix.pytorch.prism.profiler import ActivationProfiler
         graph = (self.__dict__.get("_executed_graphs") or {}).get(name)
@@ -1373,21 +1372,8 @@ class PrismSolver:
             return None
         smap, widths = sizing[0], sizing[2] or None     # an unmeasured width map is kept as {}: the build widths
         prof = ActivationProfiler(graph)
-        best = 0
-        for l in layers:
-            op = (prof.ops or {}).get(l.op_uid) or {}
-            acts = [t for t in (op.get("input_tensor_ids") or []) + (op.get("output_tensor_ids") or [])
-                    if t in prof.tensors and not (prof.tensors[t].get("is_parameter") or prof.tensors[t].get("is_buffer")
-                                                   or prof.tensors[t].get("constant"))]
-            x = next((t for t in (op.get("input_tensor_ids") or []) if t in acts), None)
-            if x is None:
-                return None
-            if not prof._resolve_shape(prof.tensors[x], smap):
-                return None
-            io = sum(prof._compute_size(prof._resolve_shape(prof.tensors[t], smap), prof.tensors[t])
-                     for t in acts)
-            best = max(best, io + prof.fused_moe_transient_bytes(op, smap, widths))
-        return best / (1024 * 1024)
+        held = [prof.fused_moe_reserve_bytes(l.op_uid, smap, widths) for l in layers]
+        return None if None in held else max(held, default=0) / (1024 * 1024)
 
     def _refuse_unheld_expert_files(self, container, name: str, alloc) -> None:
         """Refuses, at plan time and by name, a unified expert store whose routed experts cannot be mapped unconverted."""

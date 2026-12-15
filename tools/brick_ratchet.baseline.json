@@ -1091,9 +1091,9 @@
    "src/neurobrix/core/runtime/graph_executor.py": 1954,
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2440,
    "src/neurobrix/pytorch/prism/autodetect.py": 1765,
-   "src/neurobrix/pytorch/prism/solver.py": 5525,
+   "src/neurobrix/pytorch/prism/solver.py": 5512,
    "src/neurobrix/triton/prism/autodetect.py": 1810,
-   "src/neurobrix/triton/prism/solver.py": 6059,
+   "src/neurobrix/triton/prism/solver.py": 6046,
    "src/neurobrix/triton/sequence.py": 2294
   },
   "mute": [
@@ -1145,7 +1145,7 @@
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.core.runtime.resolution.vace_spec._vae_latent_stats",
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.triton.i2v_conditioning._to_channels_first"
   ],
-  "reach": 421,
+  "reach": 418,
   "sep_c_copy": {
    "functions": {}
   },
