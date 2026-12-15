@@ -50,13 +50,13 @@ class TritonAttentionInterceptor:
         declares."""
         c = self.cache
         return (1 < n <= c.max_decode_rows and c.batch == 1 and not c.spilled
-                and getattr(c, "host_spill", None) is None and c.kv_quant == "none")
+                and c.host_spill is None and c.kv_quant == "none")
 
     def begin_rows(self, n: int) -> None:
         """The next run is a decode step of `n` new positions (a speculative verify pass): it appends and attends at
         the device length like a one-token step, `n` rows at once - the same kernels, the same replay."""
         if not self.rows_supported(n):
-            raise RuntimeError(f"ZERO FALLBACK: a decode step of {n} rows needs the fp, unspilled, one-sequence paged cache")
+            raise RuntimeError(f"ZERO FALLBACK: a decode step of {n} rows needs the fp, one-sequence paged cache with no host spill attached")
         self.set_decode_mode()
         self._rows = int(n)
 

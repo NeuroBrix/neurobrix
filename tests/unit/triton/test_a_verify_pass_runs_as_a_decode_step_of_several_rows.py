@@ -11,6 +11,7 @@ from neurobrix.triton.kv_cache import TritonAttentionInterceptor
 
 class _Cache:
     num_kv_heads, batch, spilled, kv_quant, max_decode_rows, dtype = 2, 1, 0, "none", 5, "float16"
+    host_spill = None
     lens = None
 
     def __init__(self):
@@ -124,10 +125,10 @@ def test_a_failed_verify_run_still_restores_one_row(monkeypatch):
     assert kv._rows == 1
 
 
-@pytest.mark.parametrize("fact,value", [("kv_quant", "int8"), ("spilled", 3), ("batch", 2), ("max_decode_rows", 1)])
+@pytest.mark.parametrize("fact,value", [("kv_quant", "int8"), ("spilled", 3), ("host_spill", object()), ("batch", 2), ("max_decode_rows", 1)])
 def test_a_cache_that_cannot_take_rows_refuses_the_verify_pass_by_name_and_runs_nothing(monkeypatch, fact, value):
     s, kv, _ = _session(monkeypatch, **{fact: value})
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK.*verify pass of 2 rows"):
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK.*verify pass of 2 rows.*no host spill attached"):
         s.decode_multi_step([5, 6])
     assert s.executor.seen == [] and kv._rows == 1
 
