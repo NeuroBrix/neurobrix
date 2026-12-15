@@ -188,12 +188,17 @@ def resolve_mode(family: str, args) -> Optional[str]:
 
     explicit = getattr(args, "mode", None)
     if explicit and explicit != "auto":
-        if supported and explicit not in supported:
-            raise RuntimeError(
-                f"ZERO FALLBACK: --mode '{explicit}' not supported for family '{family}'. "
-                f"Supported: {supported}"
-            )
-        return explicit
+        if explicit == family and supported and explicit not in supported and default:
+            # Redundant family-level mode (e.g. --mode image on image family, --mode video on video family):
+            # fall through to optional-flag deduction or family default instead of refusing.
+            explicit = None
+        else:
+            if supported and explicit not in supported:
+                raise RuntimeError(
+                    f"ZERO FALLBACK: --mode '{explicit}' not supported for family '{family}'. "
+                    f"Supported: {supported}"
+                )
+            return explicit
 
     # Auto-deduce from optional flags
     optional = cfg.get("inputs", {}).get("optional", [])
@@ -218,6 +223,142 @@ def resolve_mode(family: str, args) -> Optional[str]:
 def _flag_to_dest(flag: str) -> str:
     """Convert '--input-image' → 'input_image' (argparse dest convention)."""
     return flag.lstrip("-").replace("-", "_")
+
+
+_FILE_INPUT_FLAGS = ("--audio", "--input-image", "--input-video", "--video", "--reference-audio")
+_IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif"})
+_VIDEO_EXTS = frozenset({".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"})
+_AUDIO_EXTS = frozenset({".wav", ".mp3", ".flac", ".ogg", ".m4a", ".opus", ".aac", ".pcm"})
+_REF_AUDIO_ENCODER_HINTS = ("speaker_encoder", "voice_encoder", "reference_audio_encoder", "campplus", "speech_encoder")
+
+
+def has_reference_audio_encoder(topology: Optional[Dict[str, Any]]) -> bool:
+    """Whether a container topology declares a runtime reference-audio / speaker-conditioning encoder component."""
+    if not isinstance(topology, dict):
+        return False
+    flow = topology.get("flow") or {}
+    speech = flow.get("speech") if isinstance(flow, dict) else None
+    if isinstance(speech, dict):
+        if speech.get("reference_audio_encoder") or speech.get("speaker_encoder"):
+            return True
+    components = topology.get("components")
+    if isinstance(components, dict):
+        for name, spec in components.items():
+            low = str(name).lower()
+            role = str((spec or {}).get("role", "")).lower() if isinstance(spec, dict) else ""
+            if any(h in low or h in role for h in _REF_AUDIO_ENCODER_HINTS):
+                return True
+    return False
+
+
+def _container_supports_image_input(family: str, topology: Optional[Dict[str, Any]]) -> bool:
+    """Whether a container of `family` declares image input capability (data-driven from topology)."""
+    if family in ("upscaler", "vlm", "multimodal"):
+        return True
+    if not isinstance(topology, dict):
+        return True
+    flow = topology.get("flow") or {}
+    if isinstance(flow, dict):
+        if any(k in flow for k in ("image_input", "img2img", "i2v", "vlm", "conditioning_image")):
+            return True
+        if isinstance(flow.get("conditioning"), dict) and any(
+            k in flow["conditioning"] for k in ("image", "input_image", "image_encoder")
+        ):
+            return True
+    components = topology.get("components")
+    if isinstance(components, dict):
+        for name in components:
+            low = str(name).lower()
+            if any(k in low for k in ("image_encoder", "vae_encoder", "vision", "clip_vision")):
+                return True
+    return False
+
+
+def route_generic_input(family: str, args, topology: Optional[Dict[str, Any]] = None) -> Optional[str]:
+    """Route `--input <path>` strictly by the family's declared inputs and the container's topology capabilities
+    (zero model-name hardcode). Binds the target flag attribute on `args` and returns the resolved flag name, or None
+    when `--input` was not given. Refuses by name on conflict with a specific file flag or unsupported modality."""
+    raw = getattr(args, "input", None)
+    if not raw:
+        return None
+    conflicts = [f for f in _FILE_INPUT_FLAGS if getattr(args, _flag_to_dest(f), None)]
+    if conflicts:
+        raise RuntimeError(
+            f"ZERO FALLBACK: --input cannot be combined with {conflicts[0]}; pass one input flag."
+        )
+    cfg = get_family_config(family)
+    inp_cfg = cfg.get("inputs") or {}
+    req_flags = []
+    for item in inp_cfg.get("required") or []:
+        if isinstance(item, str) and item in _FILE_INPUT_FLAGS:
+            req_flags.append(item)
+        elif isinstance(item, list):
+            for alt in item:
+                if alt in _FILE_INPUT_FLAGS:
+                    req_flags.append(alt)
+    opt_flags = [
+        entry["flag"] for entry in (inp_cfg.get("optional") or [])
+        if isinstance(entry, dict) and entry.get("flag") in _FILE_INPUT_FLAGS
+    ]
+    candidates = list(dict.fromkeys(req_flags + opt_flags))
+    if not candidates:
+        raise RuntimeError(
+            f"ZERO FALLBACK: --input '{raw}' is not accepted by family '{family}' (no file input declared)."
+        )
+
+    # Filter candidates by container capability when topology is available
+    eligible = []
+    for flag in candidates:
+        if flag == "--reference-audio":
+            if topology is not None and not has_reference_audio_encoder(topology):
+                continue
+        elif flag == "--input-image":
+            if not _container_supports_image_input(family, topology):
+                continue
+        elif flag == "--video":
+            if getattr(args, "mode", None) != "v2v" and family == "video":
+                if not isinstance(topology, dict) or "v2v" not in (topology.get("flow") or {}):
+                    continue
+        eligible.append(flag)
+
+    if not eligible:
+        if "--reference-audio" in candidates:
+            raise RuntimeError(
+                f"ZERO FALLBACK: --input '{raw}' cannot bind to --reference-audio: this container declares no "
+                f"runtime reference-audio encoder (use --voice / --speaker for preset voices)."
+            )
+        raise RuntimeError(
+            f"ZERO FALLBACK: --input '{raw}' is not accepted by this container (family '{family}' "
+            f"declares no matching runtime input capability in its topology)."
+        )
+
+    target = None
+    if len(eligible) == 1:
+        target = eligible[0]
+    else:
+        # Disambiguate multi-modality families (e.g. vlm / multimodal) by explicit mode or file extension
+        ext = Path(str(raw)).suffix.lower()
+        mode = getattr(args, "mode", None)
+        if mode == "audio" and "--audio" in eligible:
+            target = "--audio"
+        elif ext in _AUDIO_EXTS and "--audio" in eligible:
+            target = "--audio"
+        elif ext in _VIDEO_EXTS and "--input-video" in eligible:
+            target = "--input-video"
+        elif ext in _VIDEO_EXTS and "--video" in eligible:
+            target = "--video"
+        elif ext in _IMAGE_EXTS and "--input-image" in eligible:
+            target = "--input-image"
+        elif req_flags and req_flags[0] in eligible:
+            target = req_flags[0]
+        else:
+            raise RuntimeError(
+                f"ZERO FALLBACK: --input '{raw}' is ambiguous for family '{family}' (accepts {eligible}); "
+                f"use a specific flag ({', '.join(eligible)})."
+            )
+
+    setattr(args, _flag_to_dest(target), raw)
+    return target
 
 
 # ---------------------------------------------------------------------------

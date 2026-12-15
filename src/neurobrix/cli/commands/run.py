@@ -204,7 +204,8 @@ def _try_warm_path(args) -> bool:
         client.close()
         raise RuntimeError(f"ZERO FALLBACK: the daemon serving {args.model} states no family; its output format cannot "
                            f"be resolved. Restart it: neurobrix stop && neurobrix serve --model {args.model}")
-    from neurobrix.core.runtime.output_dispatch import get_output_format, resolve_mode
+    from neurobrix.core.runtime.output_dispatch import get_output_format, resolve_mode, route_generic_input
+    route_generic_input(family, args)
     mode = resolve_mode(family, args)
     fmt = get_output_format(family)
     if mode is not None:
@@ -898,7 +899,7 @@ def plan_container(
     `context_without_prompt` (--explain-plan): a request with no --prompt nor --turns on a model that declares a context
     window is planned as a serving session at that context (`model_context`, the prism's `solve_served`), never
     refused for its missing prompt; the result's "context" names it (None otherwise)."""
-    from neurobrix.core.runtime.output_dispatch import resolve_mode, validate_required_inputs
+    from neurobrix.core.runtime.output_dispatch import resolve_mode, route_generic_input, validate_required_inputs
     from neurobrix.nbx import NBXContainer
     from neurobrix.processors import open_declared
 
@@ -914,7 +915,13 @@ def plan_container(
     neural_components = container.get_neural_components()
     context = model_context(cache_path, neural_components, args) if context_without_prompt else None
 
+    _topo_obj = None
+    _topo_file = cache_path / "topology.json"
+    if _topo_file.is_file():
+        import json as _json_topo
+        _topo_obj = _json_topo.loads(_topo_file.read_text(encoding="utf-8"))
     try:
+        route_generic_input(family, args, topology=_topo_obj)
         if validate_inputs:
             validate_required_inputs(family, args, waived=("--prompt",) if context else ())
         mode = resolve_mode(family, args)

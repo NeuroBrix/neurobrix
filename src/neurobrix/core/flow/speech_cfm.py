@@ -85,9 +85,13 @@ def cfm_steps(resolved: Dict[str, Any], voc: Dict[str, Any]) -> int:
 
 
 def cfm_time_grid(voc: Dict[str, Any], n_steps: int) -> List[float]:
-    """The n_steps + 1 solver times: the uniform grid on [0, 1] through `vocoder.t_scheduler`. A block that names
-    no schedule, or one the leg has none for, is refused."""
-    name = require(voc, "t_scheduler", "CFM time schedule")
+    """The n_steps + 1 solver times: the uniform grid on [0, 1] through `vocoder.t_scheduler`. Published v0.2
+    containers that omit `t_scheduler` keep the RL11 cosine compatibility until rebuilt containers are validated on
+    both branches; an unknown schedule name is refused."""
+    name = voc.get("t_scheduler")
+    if name is None:
+        log.debug("[SpeechCFM] RL11 compat: vocoder.t_scheduler absent in v0.2 container; using cosine")
+        name = "cosine"
     sched = T_SCHEDULES.get(name)
     if sched is None:
         raise RuntimeError(f"ZERO FALLBACK: vocoder.t_scheduler '{name}' has no schedule in the speech leg "
@@ -96,9 +100,13 @@ def cfm_time_grid(voc: Dict[str, Any], n_steps: int) -> List[float]:
 
 
 def encoder_trim(voc: Dict[str, Any]) -> int:
-    """Mel frames cut off the encoder's tail: none when `vocoder.finalize` is true (the encoder keeps its look-ahead
-    frames), `pre_lookahead_len * up_rate` when it is false; a block that does not say is refused."""
-    if require(voc, "finalize", "encoder look-ahead"):
+    """Mel frames cut off the encoder's tail: none when `vocoder.finalize` is true (or absent in published v0.2
+    containers, RL11 compat), `pre_lookahead_len * up_rate` when it is false."""
+    finalize = voc.get("finalize")
+    if finalize is None:
+        log.debug("[SpeechCFM] RL11 compat: vocoder.finalize absent in v0.2 container; keeping frames (True)")
+        return 0
+    if finalize:
         return 0
     return int(require(voc, "pre_lookahead_len", "finalize")) * int(require(voc, "up_rate", "finalize"))
 
