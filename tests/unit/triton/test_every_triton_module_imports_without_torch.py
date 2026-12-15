@@ -14,6 +14,7 @@ ImportError: cannot import name 'load_safetensors'` (54/55).
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import textwrap
@@ -44,6 +45,9 @@ def _modules(root: Path, package: str) -> list:
 def _run(names, extra_path=None):
     env = {"PYTHONPATH": str(SRC) + (f":{extra_path}" if extra_path else ""), "PATH": "/usr/bin:/bin",
            "HOME": str(Path.home()), "CUDA_VISIBLE_DEVICES": ""}
+    # The engine home the suite isolated each test into follows the walk: an import that creates its
+    # cache directory (nbx/cache.py builds its cache at import) wrote the real ~/.neurobrix otherwise.
+    env.update({k: os.environ[k] for k in ("NEUROBRIX_HOME", "NEUROBRIX_REPLAY_CACHE") if k in os.environ})
     return subprocess.run([sys.executable, str(TOOL), *names], capture_output=True, text=True, env=env)
 
 
