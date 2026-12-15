@@ -17,12 +17,14 @@ import subprocess
 import sys
 import pytest
 
-PROBE = """
+HARDWARE = "default-ff6008b7"
+
+PROBE = f"""
 import inspect
 from nbxtensor import Tensor
 real = list(inspect.signature(Tensor.from_numpy).parameters)
 from neurobrix.triton import census
-census.install(hardware="default-ff6008b7")
+census.install(hardware={HARDWARE!r})
 shadow = list(inspect.signature(Tensor.from_numpy).parameters)
 print(real, shadow)
 assert shadow == real, (shadow, real)
@@ -31,7 +33,12 @@ assert shadow == real, (shadow, real)
 
 @pytest.mark.cardless
 @pytest.mark.needs_gpu_runtime
-def test_the_installed_shadow_has_the_real_signature():
+def test_the_installed_shadow_has_the_real_signature(real_home):    # the machine's generated hardware profile
+    # The probe binds the census to this machine's generated profile; a host that never generated it (a fresh
+    # home, another machine) has nothing to bind, and says so by name instead of failing in the child.
+    from neurobrix.triton.prism.loader import profile_path
+    if not profile_path(HARDWARE).exists():
+        pytest.skip(f"needs the generated hardware profile {HARDWARE!r} at {profile_path(HARDWARE)}")
     # the shadow refuses a process that sees a card (`census.install`): the probe runs with none in sight, as a census does
     r = subprocess.run([sys.executable, "-c", PROBE], capture_output=True, text=True, timeout=300,
                        env={**os.environ, "CUDA_VISIBLE_DEVICES": ""})

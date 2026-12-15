@@ -141,17 +141,14 @@ def _chattts_window_penalty(z: np.ndarray, seen_ids, penalty: float, window: int
     return np.where(z < 0, z * alpha, z / alpha)
 
 
-class UnusableDistribution(ValueError):
-    """A draw was asked of logits it cannot sample: a NaN or +inf logit, or every logit masked (-inf). Refused by
-    name before the stream is drawn, so no draw is consumed."""
-
-
 def _refuse_unusable(z: np.ndarray, where: str) -> None:
     """Refuse logits no draw can use: a NaN or +inf logit, or no finite logit at all. Read on the logits as they come
-    in, before the greedy branch and before top-k / top-p, which would otherwise mask a NaN to -inf and draw on."""
+    in, before the greedy branch and before top-k / top-p, which would otherwise mask a NaN to -inf and draw on. The
+    refusal is a ValueError, as the library's (`nbxtensor.errors.UnusableDistribution` is one), raised before the
+    stream is drawn, so no draw is consumed."""
     if np.isnan(z).any() or np.isposinf(z).any() or not np.isfinite(z).any():
-        raise UnusableDistribution(f"SeededDrawStream.{where}: the probabilities are not finite (a NaN or +inf "
-                                   "logit, or every logit masked); no token is drawn from them")
+        raise ValueError(f"SeededDrawStream.{where}: the probabilities are not finite (a NaN or +inf "
+                         "logit, or every logit masked); no token is drawn from them")
 
 
 class SeededDrawStream:
@@ -213,8 +210,8 @@ class SeededDrawStream:
             p /= p.sum()
 
         if not np.all(np.isfinite(p)):      # a temperature that overflows a logit to +inf: inf-inf above
-            raise UnusableDistribution("SeededDrawStream.draw: the probabilities are not finite (a NaN or +inf logit, "
-                                       "or every logit masked); no token is drawn from them")
+            raise ValueError("SeededDrawStream.draw: the probabilities are not finite (a NaN or +inf logit, "
+                             "or every logit masked); no token is drawn from them")
         return self._sample_inverse_cdf(p, diag_rec)
 
     def draw_chattts(

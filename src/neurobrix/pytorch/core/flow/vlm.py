@@ -47,6 +47,7 @@ from neurobrix.pytorch.core.flow.table_gather import gather_rows
 from neurobrix import decode_progress, decode_stop
 from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
+from neurobrix.core.runtime.prompt_length import image_positions   # the merged patch count Prism prices too
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
 import logging
 _log = logging.getLogger(__name__)
@@ -287,7 +288,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
             # merged-token sanity: placeholder count must equal t*h*w/merge²
             t, h, w = (int(x) for x in vis_grid.reshape(-1)[:3])
-            expected = t * (h // merge) * (w // merge)
+            expected = image_positions([(t, h, w)], merge)
             if n_modal != expected:
                 raise RuntimeError(
                     f"ZERO FALLBACK: vision output has {n_modal} tokens but "
@@ -1293,7 +1294,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 -1, proj_out.shape[-1]).to(device=device, dtype=dtype)
             t, h, w = (int(x) for x in vis_grid.reshape(-1)[:3])
             vis_grid_llm = (t, h // merge, w // merge)
-            expected = t * (h // merge) * (w // merge)
+            expected = image_positions([(t, h, w)], merge)
             if int(img_embeds.shape[0]) != expected:
                 raise RuntimeError(
                     f"ZERO FALLBACK: the visual chain produced "

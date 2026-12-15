@@ -85,7 +85,7 @@ def test_doctor_speaks_one_record_and_keeps_its_diagnosis_on_stderr():
 
 
 @pytest.mark.skipif(not CACHE.exists() or not any(CACHE.glob("*/manifest.json")), reason="no installed container")
-def test_inspect_and_coverage_speak_records():
+def test_inspect_and_coverage_speak_records(real_home):    # the installed models
     model = sorted(p.parent.name for p in CACHE.glob("*/manifest.json"))[0]
     from one_name import cli_name                    # the entry's one name (tools/one_name.py)
     with the_workshop_configuration():
@@ -124,7 +124,7 @@ def test_every_schema_is_versioned_and_named():
 
 
 @pytest.mark.skipif(not (CACHE / "TinyLlama-1.1B-Chat-v1.0" / "manifest.json").exists(), reason="TinyLlama not installed")
-def test_explain_plan_speaks_one_record():
+def test_explain_plan_speaks_one_record(real_home):        # the installed model
     pytest.importorskip("torch")
     from one_name import cli_name                    # the model's one name (tools/one_name.py)
     with the_workshop_configuration():

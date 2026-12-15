@@ -35,7 +35,6 @@ census enumerating rungs; a measurement), said in clear.
 """
 from __future__ import annotations
 
-import logging
 import os
 from dataclasses import dataclass
 from typing import Callable, List, Optional
@@ -121,17 +120,40 @@ def tile_rung_mb(r: DeviceReading) -> int:
     return rung_down_mb(r.capacity_mb)
 
 
-def execution_door(r: DeviceReading, planned_mb: float) -> Optional[str]:
-    """The door the moment's reading keeps: a plan sized by the pool's facts that does not fit what is FREE now is
-    refused by name - what holds the memory is said - never traded for a slower plan. None when the reading is no
-    live one (a census shadow, an unreadable device) or the plan fits."""
-    if door_mb() is not None or r.kind != "device" or not r.measured or planned_mb <= r.free_mb:
+def busy_rung_mb(free_mb: float, budget_mb: float, growth_fact, fraction: float) -> float:
+    """The rung a busy card is re-planned at (`PrismSolver.solve_smart`): what is free now (the reading less this
+    process's context) less what the runtime grows to on the card during the run, never above the facts' `budget_mb`.
+    That growth is an amount, not a share of what is free: the measured one where it is a fact (`growth_fact`, the
+    solver's `_runtime_growth_fact`: (MB, words); the facts' budget already holds it), else the part of the device's own
+    budget the whole-component fraction keeps for it (`budget_mb x (1 - fraction)`), stated as the rung whose usable part
+    (`fraction` of it, `_part_of_rung_mb`) is what is left. Before, the rung was what is free: a V100-16GB another daemon
+    held all but 422 MB of kept 34 MB for a growth of 78 MB (the compiled engine, TinyLlama served zero3) and the Triton
+    engine none for its 911 MB; the run ran out of device memory at its first request."""
+    held_back = float(growth_fact[0]) if growth_fact is not None else budget_mb * (1.0 - fraction)
+    rung = free_mb - held_back if growth_fact is not None else (free_mb - held_back) / fraction
+    return max(0.0, min(float(budget_mb), rung))
+
+
+def growth_held_back_mb(free_mb: float, budget_mb: float, growth_fact, fraction: float) -> float:
+    """What the execution door holds back of what is free for the runtime's growth during the run beside the plan's own
+    figure: what is free less the rung the moment gives (`busy_rung_mb`). A plan that fits what is free only without
+    it is not let through: the busy re-plan sizes the next one on that rung."""
+    return max(0.0, float(free_mb) - busy_rung_mb(free_mb, budget_mb, growth_fact, fraction))
+
+
+def execution_door(r: DeviceReading, planned_mb: float, grows_mb: float = 0.0) -> Optional[str]:
+    """The door the moment's reading keeps: a plan sized by the pool's facts that does not fit what is FREE now, with
+    what the runtime grows to there during the run beside it (`grows_mb`, `growth_held_back_mb`), is refused by name -
+    what holds the memory is said - never traded for a slower plan. None when the reading is no live one (a census
+    shadow, an unreadable device) or the plan fits."""
+    if door_mb() is not None or r.kind != "device" or not r.measured or planned_mb + grows_mb <= r.free_mb:
         return None
     holder = (f"{r.held_by_others_mb:.0f} MB held by other processes" if r.held_by_others_mb > 0
               else "a display on it" if r.display_active
               else "the pool is shared with the host" if r.unified
               else "the device's free memory is below its declared capacity")
-    return (f"ZERO FALLBACK: the plan places {planned_mb:.0f} MB on this pool and {r.free_mb:.0f} MB are free now "
+    grows = f", the runtime grows {grows_mb:.0f} MB beyond its context there during the run," if grows_mb > 0 else ""
+    return (f"ZERO FALLBACK: the plan places {planned_mb:.0f} MB on this pool{grows} and {r.free_mb:.0f} MB are free now "
             f"({holder}); the plan is sized by the pool's declared {r.capacity_mb:.0f} MB and is not traded for a "
             f"slower one - free the memory or plan under a smaller profile" + (f" [{r.source}]" if r.source else ""))
 
@@ -209,134 +231,3 @@ def host_budget_known(profile, budget: Callable[[object], float]) -> Optional[fl
 def host_budget_mb() -> int:
     """Host RAM through the same law: the free reading rounded down onto the ladder."""
     return budget_mb(host_reading())
-
-
-# ----------------------------------------------------------------------------- the deferred drain
-#: The env door that pins the drain cliff (`triton/sequence.py::_resolve_drain_policy`), read here
-#: by the same name so the plan prices the cliff the run will hold.
-DEFERRED_DRAIN_DOOR = "NBX_DEFERRED_DRAIN_BYTES"
-#: The tensors the queue holds at most before it drains whatever its bytes (many small tensors that never reach the
-#: cliff): the hot loops' default (`NBX_DEFERRED_DRAIN_COUNT` overrides it) and the plan's price of the queue.
-DEFERRED_DRAIN_COUNT = 512
-
-
-def refused_card(memory: dict) -> None:
-    """A card the Triton branch has no code for (below sm_70: Maxwell, Pascal - the project lead, 2026-11-24): its vendor
-    file's `memory.triton_refused` says so and names the remedy; raised by name before any drain figure is read."""
-    if (memory or {}).get("triton_refused"):
-        raise KeyError(str(memory["triton_refused"]))
-
-
-_log = logging.getLogger(__name__)
-_UNCERTIFIED_DRAIN_LOGGED: set = set()
-
-
-def _log_uncertified_drain_once(profile_label: str, key: str) -> None:
-    token = (profile_label or "unknown", key)
-    if token in _UNCERTIFIED_DRAIN_LOGGED:
-        return
-    _UNCERTIFIED_DRAIN_LOGGED.add(token)
-    who = f" ({profile_label})" if profile_label else ""
-    _log.warning(
-        "Uncertified hardware profile%s: memory.%s is absent; running on the uncertified Triton "
-        "path with no deferred-drain cliff assumed (0 bytes retained, immediate drain; slower until measured).",
-        who, key,
-    )
-
-
-def deferred_drain_policy_of(memory: dict, *, profile_label: str = "") -> tuple:
-    """The Triton engine's deferred-free drain policy from ONE vendor profile's `memory:` section,
-    as `(cliff_bytes, floor_bytes, pressure_reserve_bytes, freecheck_interval)` - the pure reading
-    shared by the runtime (`deferred_drain_policy` below, which the hot loops drain by) and the
-    plan (`PrismSolver._deferred_drain_mb`, which prices it). One function, so the two can never
-    read two figures.
-
-    The hot loops retire every dead or overwritten tensor onto a queue and free it only after a
-    device sync, when the queue reaches `cliff` bytes (or, with the pressure branch armed and the
-    allocator pool off, earlier). Between two drains the queue's bytes are dead to the program and
-    alive to the card. When an uncertified profile omits `deferred_drain_cliff_bytes` (or sets it
-    to null), no figure is guessed and the card is not refused: `(0, 0, 0, 1 << 30)` is returned
-    (immediate drain, 0 bytes retained) and logged once per profile/key."""
-    refused_card(memory)
-    mem = memory or {}
-    cliff_raw = mem.get("deferred_drain_cliff_bytes")
-    if cliff_raw is None:
-        _log_uncertified_drain_once(profile_label, "deferred_drain_cliff_bytes")
-        return (0, 0, 0, 1 << 30)
-    cliff = int(cliff_raw)
-    reserve = int(mem.get("deferred_drain_pressure_reserve_bytes") or 0)
-    if reserve <= 0:
-        return (cliff, cliff, 0, 1 << 30)
-    floor_raw = mem.get("deferred_drain_floor_bytes")
-    if floor_raw is None:
-        _log_uncertified_drain_once(profile_label, "deferred_drain_floor_bytes")
-        return (cliff, cliff, 0, 1 << 30)
-    floor = min(int(floor_raw), cliff)
-    interval = max(1, int(mem.get("deferred_drain_freecheck_interval") or 8))
-    return (cliff, floor, reserve, interval)
-
-
-def deferred_drain_retained_bytes(memory: dict, *, profile_label: str = "") -> int:
-    """The most dead bytes a Triton hot loop's queue holds at any allocation: its CLIFF.
-
-    Why the cliff bounds it exactly: the loop appends an op's evicted tensors AFTER the op ran and
-    tests the cliff right there, so every allocation an op makes sees a queue below the cliff. The
-    pressure branch only drains earlier, and under the allocator pool (the default) it is off - so
-    the cliff, not the floor, is what a card must hold room for. The door pins it as it pins the
-    run's cliff."""
-    door = _drain_door_bytes()
-    return door if door > 0 else deferred_drain_policy_of(memory, profile_label=profile_label)[0]
-
-
-def _drain_door_bytes() -> int:
-    """The door's pinned cliff in bytes, 0 when the door is shut (unset, empty, unparsable, <= 0)."""
-    door = os.environ.get(DEFERRED_DRAIN_DOOR)
-    if not door:
-        return 0
-    try:
-        return max(0, int(door))
-    except ValueError:
-        return 0
-
-
-def deferred_drain_floor_of(memory: dict, *, profile_label: str = "") -> int:
-    """The SMALLEST queue a plan may leave the Triton hot loop: the profile's
-    `deferred_drain_floor_bytes`, clamped to the cliff.
-
-    Source: the same key the runtime's pressure branch drains early at (`deferred_drain_policy_of`)
-    - the profile's statement of the queue size below which draining costs more than it frees
-    (each drain is a device sync, then a free per dead tensor). On an uncertified profile that
-    omits `deferred_drain_cliff_bytes` or `deferred_drain_floor_bytes`, no figure is guessed and
-    the card is not refused: 0 is returned and logged once per profile/key."""
-    refused_card(memory)
-    mem = memory or {}
-    if mem.get("deferred_drain_cliff_bytes") is None:
-        _log_uncertified_drain_once(profile_label, "deferred_drain_cliff_bytes")
-        return 0
-    floor_raw = mem.get("deferred_drain_floor_bytes")
-    if floor_raw is None:
-        _log_uncertified_drain_once(profile_label, "deferred_drain_floor_bytes")
-        return 0
-    return min(int(floor_raw), deferred_drain_policy_of(mem, profile_label=profile_label)[0])
-
-
-def planned_drain_cliff_bytes(memory: dict, room_bytes: float, *, profile_label: str = "") -> int:
-    """THE drain cliff a plan gives one device, read by Prism (which plans and prices it) and, through
-    the plan, by the Triton hot loop (which drains at it):
-
-        cliff = min(profile cliff, room),   room = what the device's usable part leaves beside the
-                                            largest component the plan holds whole on it.
-
-    Pass a room at or above the profile cliff when nothing is held whole. The door
-    (`NBX_DEFERRED_DRAIN_BYTES`) pins the result, as it pins the run. Never below 0; a room under
-    the floor (`deferred_drain_floor_of`) is a placement the plan refuses, not a cliff it returns."""
-    door = _drain_door_bytes()
-    if door > 0:
-        return door
-    return max(0, min(deferred_drain_policy_of(memory, profile_label=profile_label)[0], int(room_bytes)))
-
-
-def planned_drain_floor_bytes(memory: dict, *, profile_label: str = "") -> int:
-    """The room a component held whole must leave the queue: the floor, or the door's pinned cliff."""
-    door = _drain_door_bytes()
-    return door if door > 0 else deferred_drain_floor_of(memory, profile_label=profile_label)

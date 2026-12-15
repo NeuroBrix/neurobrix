@@ -120,6 +120,9 @@ ATEN_AMP_FP16_OPS: FrozenSet[str] = frozenset({
 # Read from core/dtype/op_classes (single brick shared with DtypeEngine).
 ATEN_FP16_NEED_FP32: FrozenSet[str] = fp16_need_fp32_ops()
 ATEN_FP16_GEMM_OPS: FrozenSet[str] = fp16_gemm_ops()
+# The GEMMs of that set with an ATen `.dtype` overload (out_dtype): the ones the conservative wrapper runs on half
+# operands read as they are, on a CUDA device (engine.py `_fp32_out_overload`, read there from the installed torch).
+ATEN_FP32_OUT_OVERLOAD_GEMMS: FrozenSet[str] = frozenset({"addmm", "bmm", "mm"})
 ATEN_FP32_OPS_HALF_IO: FrozenSet[str] = frozenset({
     "native_layer_norm", "layer_norm", "native_group_norm", "group_norm",
     "_softmax", "softmax", "_log_softmax", "log_softmax",
@@ -168,6 +171,14 @@ class PrecisionContract:
     #: False: the flow runs this component with AMP off (`DtypeEngine.amp_enabled`): `compile_op` wraps nothing, so no
     #: operand is copied to another dtype while an op runs (the compiled engine's text generation head)
     amp: bool = True
+
+
+def profile_runs_cuda(profile) -> bool:
+    """Whether every device of the hardware profile is one torch runs as a `cuda` device (an NVIDIA card; an AMD one
+    under ROCm): there the conservative fp16 GEMM reads its half operands as they are (`runtime_dtypes`
+    `cuda_devices`). No profile, or one with no device (the host), prices the upcast copies."""
+    devices = getattr(profile, "devices", None) if profile is not None else None
+    return bool(devices) and all(getattr(d.brand, "value", d.brand) in ("nvidia", "amd") for d in devices)
 
 
 def conservative_contract(why: str) -> PrecisionContract:
@@ -314,6 +325,7 @@ class ExecutedWidths(dict):
     that width, alive while the op runs and freed when it returns. The profiler adds them to the op's in-op figure."""
     casts: Dict[str, List[Tuple[str, int]]]
     layout: Dict[str, List[str]]    # {op uid: its fp32 operands made contiguous when strided} (`_Rules.wrapper_copies`)
+    casts_keep_layout: FrozenSet[str]   # the op uids whose casts keep their operand's strides (a GEMM's upcast)
     dtypes: Dict[str, str]          # the same tensors' dtype names (`runtime_dtypes`)
 
 
@@ -322,33 +334,40 @@ def runtime_widths(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
                    stores_fp64: bool,
                    tiling: Optional[TilingView] = None,
                    shape_of: Optional[Callable[[str], List[int]]] = None,
-                   seams: Optional[Mapping[str, str]] = None) -> ExecutedWidths:
+                   seams: Optional[Mapping[str, str]] = None,
+                   cuda_devices: bool = False) -> ExecutedWidths:
     """{tensor_id: bytes per element at runtime} for every tensor of `dag` - see
     `runtime_dtypes` - with the operand casts each op makes while it runs (`ExecutedWidths.casts`)."""
     casts: Dict[str, List[Tuple[str, str]]] = {}
     layout: Dict[str, List[str]] = {}
+    keep_layout: set = set()
     names = runtime_dtypes(
         dag, compute_dtype, engine, has_native_bf16=has_native_bf16,
         attention_operands=attention_operands, contract=contract,
-        stores_fp64=stores_fp64, tiling=tiling, shape_of=shape_of, casts=casts, layout=layout, seams=seams)
+        stores_fp64=stores_fp64, tiling=tiling, shape_of=shape_of, casts=casts, layout=layout, seams=seams,
+        cuda_devices=cuda_devices, casts_keep_layout=keep_layout)
     w = ExecutedWidths((tid, _dtypes().itemsize(n)) for tid, n in names.items())
     w.dtypes = names
     w.casts = {uid: [(t, _dtypes().itemsize(d)) for t, d in cs] for uid, cs in casts.items()}
     w.layout = layout
+    w.casts_keep_layout = frozenset(keep_layout)
     return w
 
 
 def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
-                   has_native_bf16: bool, attention_operands: str, contract: PrecisionContract,
-                   stores_fp64: bool,
-                   tiling: Optional[TilingView] = None,
-                   shape_of: Optional[Callable[[str], List[int]]] = None,
+                   has_native_bf16: bool, attention_operands: str, contract: PrecisionContract, stores_fp64: bool,
+                   tiling: Optional[TilingView] = None, shape_of: Optional[Callable[[str], List[int]]] = None,
                    casts: Optional[Dict[str, List[Tuple[str, str]]]] = None, layout: Optional[Dict[str, List[str]]] = None,
-                   seams: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
+                   seams: Optional[Mapping[str, str]] = None, cuda_devices: bool = False,
+                   casts_keep_layout: Optional[set] = None) -> Dict[str, str]:
     """{tensor_id: dtype name at runtime}. `casts`, when given, is filled with each op's operand casts
-    ({uid: [(tensor id, dtype name)]}, `_Rules.operand_casts`) and `layout` with the fp32 operands each op's wrapper
-    makes contiguous when strided ({uid: [tensor id]}, `_Rules.wrapper_copies`). `seams`: {seam input tid: the dtype
-    its producer runs at}, from the caller that priced the producing graph - a seam enters in that dtype; absent,
+    ({uid: [(tensor id, dtype name)]}, `_Rules.operand_casts`), `layout` with the fp32 operands each op's wrapper
+    makes contiguous when strided ({uid: [tensor id]}, `_Rules.wrapper_copies`) and `casts_keep_layout` with the ops
+    whose casts keep their operand's strides (no contiguous copy after them: the conservative GEMM's upcast).
+    `cuda_devices`: whether every device the plan prices is a CUDA device of torch's (torch's `is_cuda`), where the
+    conservative GEMM wrapper reads half operands through the op's `.dtype` overload and copies none; False (a host,
+    MPS, XPU, or a caller that does not say) prices the upcast copies, the larger answer. `seams`: {seam input tid: the
+    dtype its producer runs at}, from the caller that priced the producing graph - a seam enters in that dtype; absent,
     its built one. `shape_of(tid)` answers a tensor's shape at the request (the matmul store rule reads M); absent,
     the built shape answers. `stores_fp64`: whether the engine priced holds float64 / complex128 on the profile,
     read by its OWN branch
@@ -368,6 +387,7 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
     if engine not in ATEN_ENGINES:
         raise ValueError(f"runtime_widths: engine {engine!r} is none of {sorted(ATEN_ENGINES)}")
     rule = _AtenRules(dag, c, engine, has_native_bf16, contract, tiling, stores_fp64)
+    rule.cuda_devices, rule.casts_keep_layout = bool(cuda_devices), set() if casts_keep_layout is None else casts_keep_layout
     tensors = dag.get("tensors") or {}
     ops = dag.get("ops") or {}
 
@@ -508,6 +528,34 @@ class _Rules:
                 r.append((t, d, len(self.built_shape(t)) == 0))
         return r
 
+    def experts_dtype(self, op, w) -> Optional[str]:
+        """A fused MoE op's output dtype, its experts' (its first gate weight's runtime dtype); None for any other op.
+        Every executor casts the hidden states to the experts' dtype and writes the output at it (the compiled closure
+        and the sequential `_moe_fused` read `w_dtype` off that weight; the library's `fused_moe` casts in
+        `_shape_and_route`), whatever the routing scores' width."""
+        from neurobrix.core.runtime.expert_residency import FUSED_OP
+        if op.get("op_type") != FUSED_OP:
+            return None
+        tid = ((op.get("attributes") or {}).get("expert_gate_weight_ids") or [None])[0]
+        if tid not in w:
+            raise ValueError(f"runtime_widths: the fused MoE op's first gate weight {tid!r} is not in the graph's "
+                             f"tensor table; its output's dtype is that weight's")
+        return w[tid]
+
+    def experts_cast(self, op, w) -> Optional[List[Tuple[str, str]]]:
+        """A fused MoE op's operand copy: its hidden state cast to the experts' dtype when it reaches the op at another
+        dtype, held while the op runs (the library's `_shape_and_route` keeps it as the call's hidden; the compiled
+        closure and the sequential `_moe_fused` cast it with `.to(w_dtype)` before the expert loop); [] when it is at
+        the experts' dtype; None for any other op."""
+        experts = self.experts_dtype(op, w)
+        if experts is None:
+            return None
+        tid = (op.get("attributes") or {}).get("hidden_states_tid")
+        if tid not in w:
+            raise ValueError(f"runtime_widths: the fused MoE op's hidden state {tid!r} is not in the graph's tensor "
+                             f"table; the copy its executor casts it to is not priced without it")
+        return [] if w[tid] == experts else [(tid, experts)]
+
     def widest(self, fl) -> Optional[str]:
         """The widest float operand, 0-dim operands excluded while a dimensioned one exists
         (wrappers.py:524-530 `_is_scalar`: a 0-d tensor is the scalar of a binary op and the
@@ -615,6 +663,11 @@ class _AtenRules(_Rules):
             return compiled_constant_dtype(built, self.c, self.graph_dtype)
         return compiled_weight_dtype(built, self.c)
 
+    #: Whether every device priced is a CUDA device of torch's, and the ops whose casts keep their operand's strides
+    #: (`runtime_dtypes` sets both; the second is its caller's `casts_keep_layout` when given).
+    cuda_devices: bool = False
+    casts_keep_layout: set
+
     def operand_casts(self, uid, op, ins, w) -> List[Tuple[str, str]]:
         """The operand copies this op's dtype wrapper makes (`wrapper_copies`)."""
         return self.wrapper_copies(uid, op, ins, w)[0]
@@ -622,12 +675,18 @@ class _AtenRules(_Rules):
     def wrapper_copies(self, uid, op, ins, w) -> Tuple[List[Tuple[str, str]], List[str]]:
         """`DtypeEngine.compile_op`'s wrapper for this op, in its order: (the operand copies it makes, the fp32
         operands its fp32 wrapper `_make_fp32_wrapper` makes contiguous: copied at their own width while the op runs
-        when they reach it strided, untouched when contiguous). An fp32 wrapper `.float()`s every half operand, the
-        lower-precision one `.to(C)`s every operand not at C, the promote one widens every narrower operand, the fp16
-        squaring guard upcasts both of `x * x`; the
-        `custom::rms_norm` kernel (`rms_norm_fp32`) holds x in fp32, its normed fp32 and that at the weight's
-        dtype while it writes its output. Measured: mochi's VAE chunk, an fp32 conv input cast to fp16 (1.4 GB)
-        and an fp16 matmul operand upcast (1.2 GB, the op its run died at) - unpriced, 2026-10-17."""
+        when they reach it strided, untouched when contiguous). An fp32 wrapper `.float()`s every half operand; on the
+        conservative GEMM path (an fp16 GEMM no contract, pin or island lifts) it copies none where every device is a
+        CUDA one and the op has a `.dtype` overload taking its operands (`ATEN_FP32_OUT_OVERLOAD_GEMMS`: half operands
+        read as they are, an fp32 output), else upcasts the half ones in their own layout, made contiguous neither
+        (`casts_keep_layout`); the lower-precision one `.to(C)`s every operand not at C, the promote one widens every
+        narrower operand, the fp16 squaring guard upcasts both of `x * x`; the `custom::rms_norm` kernel
+        (`rms_norm_fp32`) holds x in fp32, its normed fp32 and that at the weight's dtype while it writes its output.
+        Measured: mochi's VAE chunk, an fp32 conv input cast to fp16 (1.4 GB) and an fp16 matmul operand upcast
+        (1.2 GB, the op its run died at) - unpriced, 2026-10-17."""
+        moe = self.experts_cast(op, w)
+        if moe is not None:
+            return moe, []
         kept: List[str] = []
 
         def casts() -> List[Tuple[str, str]]:
@@ -640,9 +699,20 @@ class _AtenRules(_Rules):
             def to(target):
                 return [(t, target) for t, d in fl if d != target]
 
-            def fp32():         # `_make_fp32_wrapper`: every operand to fp32, and `.contiguous()` on each
+            def fp32():         # `_make_fp32_wrapper` off its GEMM path: every operand to fp32, `.contiguous()` on each
                 kept[:] = [t for t, d in fl if d == "float32"]
                 return to("float32")
+
+            def fp32_gemm():    # `_make_fp32_wrapper`'s GEMM path: the `.dtype` overload, else an upcast in layout
+                every = [d for _t, d, _z in self.floats(ins, w)]
+                if (self.cuda_devices and name in ATEN_FP32_OUT_OVERLOAD_GEMMS and len(every) == len(ins) >= 2
+                        and every[-1] in _HALF and every[-2] == every[-1]
+                        and all(d in (every[-1], "float32") for d in every[:-2])):
+                    return []           # half operands read as they are, fp32 accumulate and store
+                made = to("float32")
+                if made:
+                    self.casts_keep_layout.add(uid)
+                return made
             if uid in self.contract.fp32_op_uids:                               # :851-854
                 return fp32()
             if name == "rms_norm":
@@ -663,7 +733,7 @@ class _AtenRules(_Rules):
                 if c == "float16" and name in ATEN_FP16_NEED_FP32:
                     if contract and (name in ATEN_FP16_GEMM_OPS or uid in self.contract.narrow_op_uids):
                         return to(c)
-                    return fp32()
+                    return fp32_gemm() if name in ATEN_FP16_GEMM_OPS else fp32()
                 return to(c)
             if name in ATEN_AMP_PROMOTE_OPS:
                 widest = self.widest([(t, d, False) for t, d in fl])
@@ -676,6 +746,9 @@ class _AtenRules(_Rules):
         return casts(), kept
 
     def op_dtype(self, uid, op, ins, w) -> str:
+        moe = self.experts_dtype(op, w)
+        if moe is not None:
+            return moe
         c = self.c
         op_type = op.get("op_type", "")
         name = op_type.split("::")[-1].split(".")[0]      # config.strip_aten_prefix (:136-150)

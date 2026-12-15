@@ -16,25 +16,9 @@ from neurobrix.pytorch.prism.slow_plan import (  # noqa: E402
 from neurobrix.pytorch.strategies import disk_tensor_stream as dts  # noqa: E402
 from neurobrix.pytorch.strategies.disk_tensor_stream import (  # noqa: E402
     DiskTensorSource,
-    choose_chunk_bytes,
-    needs_disk_tensor_stream,
     stream_embedding,
     stream_linear,
 )
-
-
-def test_chunk_budget_and_threshold_helpers():
-    row_bytes = 64 * 4
-    chunk = choose_chunk_bytes(free_bytes=4096, row_bytes=row_bytes, budget_fraction=0.25)
-    assert chunk == 1024
-    assert chunk % row_bytes == 0
-    assert needs_disk_tensor_stream(tensor_bytes=2000, free_bytes=3000, safety_fraction=0.5) is True
-    assert needs_disk_tensor_stream(tensor_bytes=1000, free_bytes=3000, safety_fraction=0.5) is False
-
-    with pytest.raises(ValueError, match="ZERO FALLBACK"):
-        choose_chunk_bytes(free_bytes=0, row_bytes=row_bytes)
-    with pytest.raises(ValueError, match="ZERO FALLBACK"):
-        needs_disk_tensor_stream(tensor_bytes=100, free_bytes=100, safety_fraction=1.5)
 
 
 def test_stream_embedding_bit_exact_and_bounded_slices(tmp_path, monkeypatch):

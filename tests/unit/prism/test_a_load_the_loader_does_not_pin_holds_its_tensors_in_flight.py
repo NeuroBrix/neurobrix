@@ -35,10 +35,6 @@ def _plan(loading, **comps):
               loading_mode=loading)
 
 
-def _block(k):
-    return k.startswith("block.")
-
-
 # text encoder: 4 shards of 400 MB, its largest tensors 250, 200, 100 MB; transformer: one 300 MB shard
 KEYS = {"te": {"embed": 250 * MB, "block.0.w": 200 * MB, "block.1.w": 100 * MB,
                **{f"block.{i}.x": 50 * MB for i in range(2, 23)}},
@@ -49,7 +45,7 @@ STORED = {"te": {"float32"}, "tr": {"bfloat16"}}
 
 def _price(device, loading="eager", workers=2):
     plan = _plan(loading, te=(device, "bfloat16"), tr=(device, "bfloat16"))
-    return H.host_footprint(plan, KEYS, SHARDS, "compiled", None, DT, _block, STORED,
+    return H.host_footprint(plan, KEYS, SHARDS, None, DT, STORED,
                             load_workers=workers, pinned_in_flight=4)
 
 
@@ -79,7 +75,7 @@ def test_a_bound_under_the_read_size_is_priced_at_its_pinned_class():
     # tr's largest tensor 3 MB: the bound 3 MB (a multiple of 4096 already), its pinned class 4 MiB.
     keys = {"tr": {"block.0.w": 3 * MB, "block.1.w": 1 * MB}}
     plan = _plan("eager", tr=("cuda:0", "bfloat16"))
-    f = H.host_footprint(plan, keys, {"tr": {"s0": 4 * MB}}, "compiled", None, DT, _block, {"tr": {"bfloat16"}},
+    f = H.host_footprint(plan, keys, {"tr": {"s0": 4 * MB}}, None, DT, {"tr": {"bfloat16"}},
                          load_workers=8, pinned_in_flight=2)
     assert f["transient_bytes"] == 3 * MB + 2 * 4 * MB
     assert H.pinned_class(3 * MB) == 4 * MB and H.pinned_class(4 * MB) == 4 * MB and H.pinned_class(1) == 1
@@ -88,7 +84,7 @@ def test_a_bound_under_the_read_size_is_priced_at_its_pinned_class():
 def test_the_configured_read_size_sets_the_bound():
     keys = {"tr": {"block.0.w": 100 * MB}}
     plan = _plan("eager", tr=("cuda:0", "float16"))
-    f = H.host_footprint(plan, keys, {"tr": {"s0": 100 * MB}}, "compiled", None, DT, _block, {"tr": {"float16"}},
+    f = H.host_footprint(plan, keys, {"tr": {"s0": 100 * MB}}, None, DT, {"tr": {"float16"}},
                          load_workers=1, pinned_in_flight=2, read_chunk_bytes=16 * MB)
     assert f["transient_bytes"] == (16 + 2 * 16) * MB
 
@@ -98,7 +94,7 @@ def test_a_run_never_passes_its_shard_where_the_rounded_bound_would():
     # shard; the run read is the shard's 3000 bytes, never the bound's 4096 (no conversion: stored as held).
     keys = {"tr": {"block.0.w": 2000, "block.1.w": 1000}}
     plan = _plan("eager", tr=("mps:0", "bfloat16"))
-    f = H.host_footprint(plan, keys, {"tr": {"s0": 3000}}, "compiled", None, DT, _block, {"tr": {"bfloat16"}},
+    f = H.host_footprint(plan, keys, {"tr": {"s0": 3000}}, None, DT, {"tr": {"bfloat16"}},
                          load_workers=2, pinned_in_flight=4)
     assert f["transient_bytes"] == 3000, f["transient_bytes"]
 
@@ -119,7 +115,7 @@ def test_a_streamed_cuda_component_still_adds_up_under_eager():
 
     def price(*names):
         plan = _plan("eager", **{n: ("cuda:0", "float16") for n in names})
-        return H.host_footprint(plan, {n: keys[n] for n in names}, {n: shards[n] for n in names}, "compiled", None,
-                                DT, _block, {n: {"float16"} for n in names},
+        return H.host_footprint(plan, {n: keys[n] for n in names}, {n: shards[n] for n in names}, None,
+                                DT, {n: {"float16"} for n in names},
                                 streamed_loads={n: loads[n] for n in names}, **kw)["transient_bytes"]
     assert price("lm", "te") == price("lm") + price("te"), (price("lm", "te") / MB, price("lm") / MB, price("te") / MB)

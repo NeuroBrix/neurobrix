@@ -342,9 +342,9 @@ def test_every_cleanup_of_a_request_runs_and_the_first_failure_is_raised():
     def boom():
         order.append("boom")
         raise ValueError("first failure")
-    scope.at_end(lambda: order.append("a"))
-    scope.at_end(boom)
-    scope.at_end(lambda: order.append("c"))
+    scope.ends.append(lambda: order.append("a"))
+    scope.ends.append(boom)
+    scope.ends.append(lambda: order.append("c"))
     run = scope.run(_units())
     next(run)
     with pytest.raises(ValueError, match="first failure"):
@@ -363,8 +363,8 @@ def test_an_interrupt_in_one_cleanup_does_not_stop_the_earlier_ones():
     def interrupted():
         order.append("interrupted")
         raise KeyboardInterrupt
-    scope.at_end(lambda: order.append("a"))
-    scope.at_end(interrupted)
+    scope.ends.append(lambda: order.append("a"))
+    scope.ends.append(interrupted)
     run = scope.run(_units())
     next(run)
     with pytest.raises(KeyboardInterrupt):

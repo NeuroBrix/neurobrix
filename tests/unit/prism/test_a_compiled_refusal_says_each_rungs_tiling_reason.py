@@ -82,10 +82,14 @@ def _refusal(s, comp="enc"):
 
 
 def _declined(tmp_path, mode):
-    s = PrismSolver()
+    # a --triton run is planned by the Triton branch's Prism, whose host rungs size on the card
+    import neurobrix.triton.prism.solver as TS
+    PS, IC, CM = ((TS.PrismSolver, TS.InputConfig, TS.ComponentMemory) if mode == "triton"
+                  else (PrismSolver, InputConfig, ComponentMemory))
+    s = PS()
     s._mode = mode
-    s._input_config = InputConfig(batch_size=1, height=720, width=1280, num_frames=88, temporal_compression=4)
-    mem = ComponentMemory(component_name="enc", weight_bytes=244 * MB, activation_bytes=319_500 * MB,
+    s._input_config = IC(batch_size=1, height=720, width=1280, num_frames=88, temporal_compression=4)
+    mem = CM(component_name="enc", weight_bytes=244 * MB, activation_bytes=319_500 * MB,
                           overhead_bytes=0)
     assert s._spatial_component_tiling(_encoder(tmp_path), "enc", mem, 32768) is None
     return s

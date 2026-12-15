@@ -15,7 +15,27 @@ catches: any edit that moves a value an existing class reads - red. No card.
 2026-12-14: the key `precision.compiled_inductor_fusions` (the fused ops a device runs compiled, owed
 by every accelerator file: core/config/profile_contract.py) was added to every vendor file; the 19 entries of the
 classes that passed on main (af19a05a1) are re-derived here, each recomputed with that key dropped and found equal to
-main's stored figure: no other profile value moved. The entries red on main before are left as main has them."""
+main's stored figure: no other profile value moved. The entries red on main before are left as main has them.
+2026-12-15: those 28 entries are re-derived. Each was computed on engine 841f09e6b with nbxtensor 6c6135b84 (all
+138 cases green there) and again on main 1e28edacc with nbxtensor 65b0ed472; the canonical objects differ by these
+named keys only, every other value equal:
+- `gemv_rows.max_rows` (5) added to the library's volta device file (nbxtensor 913e626, mm at 2 to 4 rows in one
+  GEMV-rows launch): vendor nvidia/volta, active 7.0;
+- `fp32_dot.tf32_default` (true) added to the library's device files of the TF32 classes (nbxtensor 8afe81b, the
+  strict fp32 dot follows the device's TF32 fact; 6a51af6 for AMD CDNA3): vendor nvidia/ampere, ada, hopper,
+  blackwell, amd/cdna3, active 8.0 and 9.0;
+- `memory.state_page_granule_bytes` (256) removed from the Apple vendor files (engine 52e635d42, an
+  unmeasured figure): the 19 Apple chip files other than apple_m4_pro and apple_silicon;
+- `precision.compiled_inductor_fusions` ([]) added to every vendor file (the 2026-12-14 key above): the 25
+  vendor entries of this list.
+2026-12-15 (pin nbxtensor 2bd2a55): the key `memory.last_level_cache_bytes` was added to every library device file
+(nbxtensor 4112820, library PR 166: the autotune bench flushes the caches through one scratch per device, sized from
+the device's last-level cache). The 48 entries it touched are re-derived here: the 44 vendor entries (every nvidia,
+amd, intel and apple class) and the 4 active ones (7.0, 8.0, 9.0, apple-m4-pro), each recomputed on 2bd2a55 with that
+key dropped and found equal to the stored figure: no other value moved. The value by class, in MiB: nvidia volta and
+turing 6, ampere 40, hopper 50, ada 96, blackwell 126; amd cdna and cdna2 8, rdna4 64, rdna3 96, cdna3 and cdna4 256;
+intel mtl 4, arl_h and arl_s 8, dg2, lnl, ptl_h, ptl_u and wcl 16, bmg 24, xe_lp 36, pvc 408; apple base chips (m1 to
+m6) 8, pro 24, max 48, ultra and apple_silicon 96."""
 import hashlib
 import json
 import subprocess

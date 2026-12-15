@@ -35,7 +35,9 @@ CARDS = [SimpleNamespace(device_string="cuda:0"), SimpleNamespace(device_string=
 
 
 def _solver(mode, vendor_mb=None, serve=False, asked=5):
-    s = PrismSolver()
+    # a --triton run is planned by the Triton branch's Prism (the branch door)
+    from neurobrix.triton.prism import PrismSolver as TritonPrismSolver
+    s = (TritonPrismSolver if mode.startswith("triton") else PrismSolver)()
     s._mode = mode
     s.oom_reserve_mb = RESERVE_MB
     s._vendor_plan_reserve_mb = vendor_mb
@@ -123,14 +125,22 @@ def _plan(monkeypatch, mode, asked=120):
     man = c.get_manifest() or {}
     argv = ["run", "--model", MODEL, "--prompt", "Write a Python function that returns the n-th Fibonacci number.",
             "--max-tokens", str(asked)] + (["--triton"] if mode == "triton" else [])
-    s, rooms = PrismSolver(), []
+    # Each engine plans through its own Prism (29edc26f0: the PyTorch Prism refuses a Triton engine; this helper was
+    # written before that split and built the PyTorch solver for both modes). The Triton solver reads the profile its
+    # own loader writes.
+    if mode == "triton":
+        from neurobrix.triton.prism import PrismSolver as TritonPrismSolver, loader as triton_loader
+        s, hw = TritonPrismSolver(), profile(V100_16GB, loader=triton_loader)
+    else:
+        s, hw = PrismSolver(), profile(V100_16GB)
+    rooms = []
     sized = s._compute_kv_cache_plan
 
     def _sized(container, dtype, remaining, **kw):
         rooms.append((remaining, kw.get("growth_reserve_bytes", 0)))
         return sized(container, dtype, remaining, **kw)
     monkeypatch.setattr(s, "_compute_kv_cache_plan", _sized)
-    plan = s.solve(c, profile(V100_16GB), request_input_config(create_parser().parse_args(argv), man, man.get("family"),
+    plan = s.solve(c, hw, request_input_config(create_parser().parse_args(argv), man, man.get("family"),
                                                                c.cache_path), mode=mode)
     return s, plan, rooms
 

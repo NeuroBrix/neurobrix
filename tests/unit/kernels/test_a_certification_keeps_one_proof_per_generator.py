@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from nbxtensor.ops import autotune_certified as C
+from tests.unit.child_env import pythonpath
 
 REPO = Path(__file__).resolve().parents[3]
 KEY = (10, 1536, 1536)
@@ -265,7 +266,7 @@ def test_the_rename_tool_renames_every_proof_of_a_multi_proof_entry(tmp_path):
 
 def test_the_checkpointers_gate_commits_a_multi_proof_file_and_refuses_a_bad_further_proof(tmp_path, monkeypatch):
     # the gate runs in the checkpointed repository's directory: the engine under test is named absolutely
-    monkeypatch.setenv("PYTHONPATH", f"{REPO / 'src'}")
+    monkeypatch.setenv("PYTHONPATH", pythonpath(REPO / "src"))     # then the library where this process found it
     sys.path.insert(0, str(REPO / "tools"))
     import certified_checkpoint as CP
 

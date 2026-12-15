@@ -165,7 +165,6 @@ def test_the_tiling_rung_says_why_it_declines_sana_4k_on_16gb(monkeypatch):
     s.oom_reserve_mb = 3072
     s._live_floor = {"vae": (15808 * MB, "aten.view::95")}
     s._neural_components = []
-    monkeypatch.setattr(s, "_arena_over_allocation", lambda *a, **k: None)
     monkeypatch.setattr(s, "_flow_topology", lambda c: {})
     from neurobrix.core.flow import residency as _res
     monkeypatch.setattr(_res, "resident_beside", lambda topo, name, serve: [])   # Sana's flow releases the others
@@ -179,7 +178,6 @@ def test_the_tiling_rung_says_why_it_declines_sana_4k_on_16gb(monkeypatch):
     assert "15808 MB are live before aten.view::95" in why and "never what earlier ops hold" in why, why
     # and on a 32 GB card nothing overflows the room a component runs in: a whole-component rung serves it
     s2 = S.PrismSolver.__new__(S.PrismSolver); s2.oom_reserve_mb = 3072; s2._live_floor = {}; s2._neural_components = []
-    monkeypatch.setattr(s2, "_arena_over_allocation", lambda *a, **k: None)
     monkeypatch.setattr(s2, "_flow_topology", lambda c: {})
     assert s2._try_op_level_tiling([("vae", vae), ("transformer", tr), ("text_encoder", te)], None,
                                    [DeviceState(device_string="cuda:0", capacity_mb=31130.0)], {}, None, None) is None

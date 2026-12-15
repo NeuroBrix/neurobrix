@@ -551,13 +551,11 @@ class LayerStreamingStrategy(ExecutionStrategy):
         # each load (`GraphExecutor._component_from`): a computable buffer is computed from it.
         seg_exec._component_from = base
         seg_exec._flow_reads_weights = False
-        # A piece computes under its COMPONENT's plan figures, which the factory gives the base only: the attention
-        # scores budget its device's compiled attention is cut at (`ComponentAllocation.attention_scores_budget_bytes`)
-        # and the drain cliff its Triton hot loop drains at (`deferred_drain_cliff_bytes`). Unset, a streamed
-        # transformer's pieces reached their attention with no budget and were refused on Apple silicon (Allegro 720x1280,
-        # 2026-10-15 16:02), and drained at the profile's cliff instead of the plan's.
+        # A piece computes under its COMPONENT's plan figure, which the factory gives the base only: the attention
+        # scores budget its device's compiled attention is cut at (`ComponentAllocation.attention_scores_budget_bytes`).
+        # Unset, a streamed transformer's pieces reached their attention with no budget and were refused on Apple
+        # silicon (Allegro 720x1280, 2026-10-15 16:02).
         seg_exec._attention_scores_budget_bytes = getattr(base, "_attention_scores_budget_bytes", None)
-        seg_exec._deferred_drain_cliff_bytes = getattr(base, "_deferred_drain_cliff_bytes", None)
         # A piece loads what its own ops consume, and BORROWS any key it consumes that its
         # lender holds: the base's non-block weights, resident for the flow's by-name reads
         # (`_ensure_flow_reads`) - one copy; before, every piece reloaded every non-block weight
@@ -933,14 +931,13 @@ class LayerStreamingStrategy(ExecutionStrategy):
                                 target_dtype=target_dtype, device=device)
 
     def run_disk_stream_linear(self, component_name: str, tensor_name: str, x, weight_source,
-                               bias_source=None, *, target_dtype=None):
+                               bias_source=None):
         plan = self.disk_stream_plan_for(component_name)
         chunk_bytes = plan.get(tensor_name)
         if not chunk_bytes:
             return None
         from neurobrix.pytorch.strategies.disk_tensor_stream import stream_linear
-        return stream_linear(x, weight_source, bias_source, chunk_bytes=chunk_bytes,
-                             target_dtype=target_dtype)
+        return stream_linear(x, weight_source, bias_source, chunk_bytes=chunk_bytes)
 
     def _load_piece(self, component_name: str, index: int, seg_exec, nbx_path: str) -> None:
         """Piece `index`'s weights loaded for its run: a piece Prism holds in host RAM (`_host_tier`) from its host copy,

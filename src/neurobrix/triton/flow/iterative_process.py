@@ -27,7 +27,7 @@ from neurobrix.triton import flux_video_conditioning
 from neurobrix.core.runtime.resolution.flux_video_spec import declared_packing
 from neurobrix.core.runtime.progress import StepProgress
 from neurobrix.core.runtime.resolution.negative_pooled_condition import pooled_text_outputs
-import neurobrix.kernels.torch_interop as _torch_interop
+import neurobrix.triton.kernels.torch_interop as _torch_interop
 import logging
 from nbxtensor import device as _nbx_device, memory as _nbx_memory
 _log = logging.getLogger(__name__)

@@ -10,12 +10,11 @@ from typing import List, Sequence
 def lookup_ngram_draft(
     context_tokens: Sequence[int],
     *,
-    min_ngram: int = 2,
-    max_ngram: int = 5,
     max_draft_tokens: int = 4,
 ) -> List[int]:
     """Find the most recent prior match of the trailing suffix and draft following tokens."""
-    if min_ngram < 1 or max_ngram < min_ngram or max_draft_tokens < 1:
+    min_ngram, max_ngram = 2, 5      # the shortest and longest trailing suffix searched for
+    if max_draft_tokens < 1:
         raise ValueError("ZERO FALLBACK: invalid n-gram lookup bounds")
     n_ctx = len(context_tokens)
     if n_ctx <= min_ngram:

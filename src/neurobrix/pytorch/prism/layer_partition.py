@@ -187,16 +187,15 @@ def hold_on_host(plan, partitions: Optional[Dict[str, Partition]], reentered: Ca
     return bool(held)
 
 
-def prefetch_depth(device, mode: str) -> int:
-    """How many streamed pieces a layer-streamed component holds on `device` (a `DeviceSpec`) at once under the engine
-    of `mode`: the piece computing and the ones loading ahead of it on a transfer stream
+def prefetch_depth(device) -> int:
+    """How many streamed pieces a layer-streamed component holds on `device` (a `DeviceSpec`) at once under the compiled
+    engine: the piece computing and the ones loading ahead of it on a transfer stream
     (`LayerStreamingStrategy._piece_window`). The device's vendor file states it, `memory.layer_stream_prefetch_depth`,
     refused by name when absent; `NBX_PRISM_PREFETCH_DEPTH` sets it for this process. One piece at a time wherever a load
-    has nothing to overlap with: a device whose memory is the host's, a device torch gives no second stream (anything but
-    CUDA and HIP), and the Triton engine, whose streamed pieces are its own branch's."""
+    has nothing to overlap with: a device whose memory is the host's and a device torch gives no second stream (anything
+    but CUDA and HIP)."""
     from neurobrix.core.config.loader import vendor_config_for_device
     from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
-    from neurobrix.branch_door import engine_of
     if device is None:
         raise RuntimeError("ZERO FALLBACK: a streamed piece's window is read from the vendor file of the device it "
                            "runs on, and this plan names no device for it")
@@ -209,8 +208,7 @@ def prefetch_depth(device, mode: str) -> int:
     depth = int(os.environ.get("NBX_PRISM_PREFETCH_DEPTH") or stated)
     if depth < 1:
         raise ValueError(f"a streamed window holds at least the piece computing, not {depth}")
-    if (engine_of(mode) == "triton" or device.has_unified_memory
-            or PLATFORM_OF_VENDOR.get(brand) not in ("cuda", "rocm")):
+    if device.has_unified_memory or PLATFORM_OF_VENDOR.get(brand) not in ("cuda", "rocm"):
         return 1
     return depth
 
@@ -248,7 +246,7 @@ class LayerPartitioner:
                  compute_dtype_bytes: Optional[int] = None,
                  widths: Optional[Dict[str, int]] = None,
                  token_split: bool = False, swap_values: bool = False, beyond_walls: bool = False,
-                 op_extra: Optional[Dict[str, int]] = None, activation_factor: float = 1.0,
+                 op_extra: Optional[Dict[str, int]] = None,
                  intercepted_op_types: Optional[Iterable[str]] = None,
                  intercepted_op_uids: Optional[Iterable[str]] = None,
                  cached_keys: bool = False, prefetch_depth: int = 1):
@@ -271,13 +269,6 @@ class LayerPartitioner:
             self._intercepted_op_uids: FrozenSet[str] = recurrent_intercepted_op_uids(graph)
         else:
             self._intercepted_op_uids = frozenset(intercepted_op_uids)
-        # What the engine's allocator holds over the walked activations while a piece runs: the Triton arena and its
-        # pool park freed blocks inside segments that still hold a live one (`memory.triton_arena_activation_factor`,
-        # the device's measured fact, passed by the solver under the Triton engines - the rule a component held whole
-        # is priced by, `PrismSolver._live_activation_mb`); 1.0 under the compiled engine, whose pieces hold no arena.
-        # Wan2.2-I2V-A14B triton V100-16GB: its first piece, cut on the walk alone, refused a 731 MB attention with
-        # 614 MB parked in 6 blocks the pool could not return (2026-10-28).
-        self._activation_factor = float(activation_factor)
         # {op uid: bytes} an op holds WHILE it runs beside its inputs and outputs, priced by the solver at the request
         # (`PrismSolver._conv_band_bytes`: a band-streamed conv's largest band - its input buffer and output - beside
         # its whole output): added to that op's figure on the op peak curve, as the activation walk adds it.
@@ -453,7 +444,7 @@ class LayerPartitioner:
 
     # -- the partition ----------------------------------------------------
 
-    def hybrid(self, budget_bytes: int, max_arena_bytes: Optional[int] = None) -> Partition:
+    def hybrid(self, budget_bytes: int) -> Partition:
         """The cut for a component the flow RE-ENTERS (a language model per token, a denoiser per step): the pieces the
         budget holds beside the streaming window stay loaded between runs (`Partition.resident`), and only the rest is
         reloaded at every run. Of the cuts `partition` takes at the plain cut's budget and at each halving of its weight
@@ -463,7 +454,7 @@ class LayerPartitioner:
         `budget_bytes`. Janus-Pro-7B's language model on the busy Mac (16 732 MB free):
         two pieces both re-read per token, 716 reloads in 38 min, where 190 MB was missing (2026-10-27).
         A cut that runs stretches in slices or parks values on the host is kept as it is."""
-        plain = self.partition(budget_bytes, max_arena_bytes)
+        plain = self.partition(budget_bytes)
         if not plain.fits or len(plain.segments) < 2 or plain.chunks or plain.swapped:
             return plain
         best, best_streamed = plain, plain.total_weight_bytes
@@ -474,7 +465,7 @@ class LayerPartitioner:
             cut = live + (cut - live) // 2
             if cut < floor:
                 break
-            part = self.partition(cut, max_arena_bytes)
+            part = self.partition(cut)
             if not part.fits or part.chunks or part.swapped:
                 break
             # the window holds the device's `prefetch_depth` streamed pieces whatever the cut they came from: priced
@@ -521,7 +512,7 @@ class LayerPartitioner:
                      default=0)
         return (max(peaks) if peaks else 0) + one_op
 
-    def partition(self, budget_bytes: int, max_arena_bytes: Optional[int] = None) -> Partition:
+    def partition(self, budget_bytes: int) -> Partition:
         """The cut between ops (`_greedy_on` over the activation curve); when it refuses and the
         solver allows it, the same cut over the curve that running some stretches in slices of a
         token axis leaves (`_chunk_regions`), each such stretch a piece of its own. A piece change
@@ -531,32 +522,32 @@ class LayerPartitioner:
         A device that holds several pieces at once (`prefetch_depth`) is cut first for that window, each piece at its
         share of the weights' room; when that cut refuses, one piece at a time, as every cut below is priced."""
         self._regions_used = None
-        part = self._greedy_on(self.live_activation_curve(), budget_bytes, max_arena_bytes,
+        part = self._greedy_on(self.live_activation_curve(), budget_bytes,
                                peaks=self.op_peak_curve(), depth=self._depth)
         if not part.fits and self._depth > 1:
-            part = self._greedy_on(self.live_activation_curve(), budget_bytes, max_arena_bytes,
+            part = self._greedy_on(self.live_activation_curve(), budget_bytes,
                                    peaks=self.op_peak_curve())
         if part.fits or not (self._token_split or self._swap):
             return part
         if not self._token_split or self._resolver is None:      # the slices need the request's resolver
             if not self._swap:
                 return part                    # slices asked for, no resolver bound: the refusal as it was
-            parked = self._greedy_swapped(budget_bytes, max_arena_bytes)
+            parked = self._greedy_swapped(budget_bytes)
             if not parked.fits:
                 parked.refusal = f"{part.refusal} Nor with the values between pieces parked on the host: {parked.refusal}"
             return parked
         if self._swap:
-            parked = self._greedy_swapped(budget_bytes, max_arena_bytes)
+            parked = self._greedy_swapped(budget_bytes)
             if parked.fits:
                 return parked
             part.refusal = f"{part.refusal} Nor with the values between pieces parked on the host: {parked.refusal}"
-        regions, why = self._chunk_regions(budget_bytes, max_arena_bytes)
+        regions, why = self._chunk_regions(budget_bytes)
         if regions is None:
             part.refusal = (f"{part.refusal} Nor does running a stretch of it in slices of a token "
                             f"axis: {why}.")
             return part
         if self._swap:
-            again = self._greedy_swapped(budget_bytes, max_arena_bytes, regions)
+            again = self._greedy_swapped(budget_bytes, regions)
             if again.fits:
                 self._regions_used = (regions, max(r.peak_bytes for r in regions))
                 again.chunks = [r.record() for r in regions]
@@ -565,7 +556,7 @@ class LayerPartitioner:
                                  f"values between pieces parked still refuses: {again.refusal}")
             return again
         eff, reserve = self._effective_curve(regions)
-        again = self._greedy_on(self.live_activation_curve(), budget_bytes, max_arena_bytes, regions,
+        again = self._greedy_on(self.live_activation_curve(), budget_bytes, regions,
                                 reserve, peaks=eff)
         if again.fits:
             self._regions_used = (regions, reserve)
@@ -620,8 +611,7 @@ class LayerPartitioner:
         memo[memo_key] = (prod, last, size, root)
         return prod, last, size, root
 
-    def _greedy_swapped(self, budget_bytes: int, max_arena_bytes: Optional[int] = None,
-                        regions: Sequence["_Region"] = ()) -> Partition:
+    def _greedy_swapped(self, budget_bytes: int, regions: Sequence["_Region"] = ()) -> Partition:
         """The cut when the values between pieces wait on the HOST: a piece holds on the device its
         weights, every input it reads that an earlier piece (or the caller) produced - uploaded when it
         starts, held to its end - and the tensors it produces while they live (their in-op figure: an
@@ -677,8 +667,7 @@ class LayerPartitioner:
                 in_op = act_bytes + sum(size[t] for t in outs)
                 extra = self._op_extra.get(self.order[i], 0)      # what the op holds beside them while it runs
                 need = op_w + op_in + max(run_peak, in_op + extra)
-                arena_over = max_arena_bytes is not None and op_w > max_arena_bytes
-                if need > budget_bytes or arena_over:
+                if need > budget_bytes:
                     if i == s:
                         return Partition(
                             segments=[], total_weight_bytes=0, peak_resident_bytes=0,
@@ -686,9 +675,7 @@ class LayerPartitioner:
                             refusal=(f"op {self.order[i]!r} holds {need / _MB:.1f} MB on its own with the values "
                                      f"between pieces parked (weights {op_w / _MB:.1f}, the inputs it reads "
                                      f"{op_in / _MB:.1f}, its live set {(in_op + extra) / _MB:.1f}), over the "
-                                     f"{budget_bytes / _MB:.1f} MB budget"
-                                     + (f" (its weights over the device's largest allocation, "
-                                        f"{max_arena_bytes / _MB:.1f} MB)" if arena_over else "")))
+                                     f"{budget_bytes / _MB:.1f} MB budget"))
                     break
                 names, wbytes, in_bytes, run_peak = op_names, op_w, op_in, max(run_peak, in_op + extra)
                 inputs.update(new_in)
@@ -708,7 +695,7 @@ class LayerPartitioner:
         return Partition(segments=segments, total_weight_bytes=total, peak_resident_bytes=peak_resident,
                          peak_live_bytes=peak_live, swapped=True)
 
-    def _greedy_on(self, curve: List[int], budget_bytes: int, max_arena_bytes: Optional[int] = None,
+    def _greedy_on(self, curve: List[int], budget_bytes: int,
                    regions: Sequence["_Region"] = (), reserve: Optional[int] = None,
                    peaks: Optional[List[int]] = None, depth: int = 1) -> Partition:
         """Greedy left-to-right: extend while the segment's weights fit.
@@ -717,11 +704,6 @@ class LayerPartitioner:
         it - so the only freedom is where to cut, and taking as much as fits
         before each cut minimises the number of loads. It is not an
         optimisation problem with a better answer hiding in it.
-
-        `max_arena_bytes` bounds one segment's weights on their own: they are
-        ONE allocation when the piece loads (its arena), and a device grants a
-        single allocation only up to its largest one (the profile's
-        `max_allocation_mb`). None: the device grants its whole memory in one.
 
         `regions`: stretches run in slices (`_chunk_regions`). Each is one piece of its own - cut
         before its first op and after its last - and `reserve` is the activations' peak with them
@@ -738,7 +720,6 @@ class LayerPartitioner:
         peak_live = max(peaks) if peaks else 0
         if reserve is not None:
             peak_live = max(peak_live, reserve)
-        peak_live = int(peak_live * self._activation_factor)    # the allocator's hold over the walk (`__init__`)
         starts = {r.first: r for r in regions}
 
         # The weights get the budget MINUS what the activations will hold.
@@ -748,11 +729,6 @@ class LayerPartitioner:
         # this method. The number this returns is the number the strategy
         # promises, so it has to be the one that is actually held.
         weight_budget = (budget_bytes - peak_live) // depth
-        arena_bound = ""
-        if max_arena_bytes is not None and max_arena_bytes < weight_budget:
-            weight_budget = int(max_arena_bytes)
-            arena_bound = (f" (one segment's weights are one allocation, bounded by the "
-                           f"device's largest: {max_arena_bytes / (1024*1024):.1f} MB)")
         if weight_budget <= 0:
             return Partition(
                 segments=[], total_weight_bytes=0, peak_resident_bytes=0,
@@ -801,7 +777,7 @@ class LayerPartitioner:
                             f"{region.symbol} reads {add / (1024*1024):.1f} MB of weights, over the "
                             f"{weight_budget / (1024*1024):.1f} MB left once activations are reserved "
                             f"({peak_live / (1024*1024):.1f} MB of a "
-                            f"{budget_bytes / (1024*1024):.1f} MB budget){arena_bound}"))
+                            f"{budget_bytes / (1024*1024):.1f} MB budget)"))
                 cur_first, cur_names, cur_bytes = op_uid, set(names), add
                 cur_ops = region.last - region.first + 1
                 close(region.last)
@@ -823,7 +799,7 @@ class LayerPartitioner:
                         f"{weight_budget / (1024*1024):.1f} MB left for "
                         f"weights once activations are reserved "
                         f"({peak_live / (1024*1024):.1f} MB of a "
-                        f"{budget_bytes / (1024*1024):.1f} MB budget){arena_bound}. "
+                        f"{budget_bytes / (1024*1024):.1f} MB budget). "
                         f"A cut cannot "
                         f"run half an op, so no partition of this graph "
                         f"fits. Serving it needs the op's own weights "
@@ -1007,8 +983,7 @@ class LayerPartitioner:
             worst = max(worst, self._pass_peak(cp, plan.symbol, c, cp.chunked, plan.unit) + fed)
         return before + outs + acc + worst
 
-    def _chunk_regions(self, budget_bytes: int, max_arena_bytes: Optional[int]
-                       ) -> Tuple[Optional[List["_Region"]], str]:
+    def _chunk_regions(self, budget_bytes: int) -> Tuple[Optional[List["_Region"]], str]:
         """The stretches to run in slices of a token axis so the cut between ops fits, or (None,
         why not). Activations first: the curve's hottest op not yet in a stretch is enclosed in
         one (`_new_region`), a stretch over the target is sliced finer, until every op's live set
@@ -1019,12 +994,6 @@ class LayerPartitioner:
             return None, "no symbol of this graph is bound from a dimension of one of its inputs"
         regions: List[_Region] = []
         while True:
-            for r in regions:
-                w = sum(self._bytes_for(n) for n in r.weight_names)
-                if max_arena_bytes is not None and w > max_arena_bytes:
-                    return None, (f"the stretch {r.first_op!r}..{r.last_op!r} reads {w / _MB:.1f} MB "
-                                  f"of weights, over the device's largest allocation "
-                                  f"({max_arena_bytes / _MB:.1f} MB)")
             eff, _ = self._effective_curve(regions)
             target = budget_bytes - self._weights_floor(regions)
             h = max(range(len(eff)), key=lambda i: eff[i]) if eff else 0

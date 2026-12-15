@@ -29,20 +29,26 @@ DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "ho
            # the PyTorch branch reads its hardware facts with torch (red line 34); the probes it owes are its own, and
            # their torch measures, which its probing child runs with this file alone; it resolves with its own twin of
            # the library's rule (`merged`, its refusal and its helpers), where the Triton branch calls the library's
-           # `device_files.merged`
-           "hardware_facts.py": {"_platform", "_props_facts", "_torch_facts", "_torch_version", "measurements_owed",
+           # `device_files.merged`; a torch that sees no card is refused with the driver, its floor and the torch build
+           # the setup plan names
+           "hardware_facts.py": {"_platform", "_props_facts", "_torch_facts", "_unseen_refusal", "_driver_facts",
+                                 "measurements_owed",
                                  "merged", "_policy_value", "_set", "_value",
                                  "_probe_ops", "_beyond", "_ceil2", "op_workspace_measured",
                                   "conv3d_workspace_measured", "private_reserve_measured", "sequence_graph_driver_measured",
                                   "sequence_graph_driver_fit", "compiled_memory_here"},
             # the compiled loader stages a card's reads through blocks of PyTorch's caching host allocator, priced at
-            # their power-of-two class; the Triton loader holds none. A Triton load is priced by the Triton twin's own
-            # rule (`triton_load_transient_bytes`, its direct reader's ring), not by the copies this one prices
-            "host_footprint.py": {"pinned_class", "triton_load_copies_bytes"},
+            # their power-of-two class; the Triton loader holds none. A Triton load is priced by the Triton twin alone
+            # (`triton_load_transient_bytes`, its direct reader's ring): this one prices the compiled engine only
+            "host_footprint.py": {"pinned_class"},
             # the compiled engine's streaming window: its pieces after the one computing load ahead on torch's transfer
             # stream, so its partition prices the window and records it on the plan; the Triton strategy loads one
             # piece at a time and its solver records its cut itself
-            "layer_partition.py": {"prefetch_depth", "record_partitions", "window_peak"}}
+            "layer_partition.py": {"prefetch_depth", "record_partitions", "window_peak"},
+            # the compiled engine's conservative fp16 GEMM reads half operands through torch's `.dtype` overload on a
+            # device torch runs as `cuda`: its width pass asks the plan's profile; the Triton GEMMs align their operands
+            # in the kernel wrapper and ask nothing
+            "runtime_widths.py": {"profile_runs_cuda"}}
 #: what the PyTorch twin drops: Triton-only helpers that the PyTorch Prism never runs (R34 PR1)
 TRITON_ONLY = {
     "arena_probe.py": {
@@ -68,10 +74,20 @@ TRITON_ONLY = {
     # the largest single allocation bounds the Triton engine's arena only (`solver._max_allocation_mb`): the PyTorch
     # loader does not refuse a unified device whose profile lacks it (torch states none for an Intel GPU)
     "loader.py": {"_refuse_unified_without_largest_allocation"},
-    "memory_budget.py": {"apply_imposed_rung", "deferred_drain_policy"},
+    # the deferred-free queue is the Triton hot loop's: its policy, its door and the cliff a plan gives a card are priced
+    # by the Triton Prism alone; the PyTorch engine frees through torch's allocator and queues nothing
+    "memory_budget.py": {"apply_imposed_rung", "deferred_drain_policy", "refused_card", "_log_uncertified_drain_once",
+                         "deferred_drain_policy_of", "deferred_drain_retained_bytes", "_drain_door_bytes",
+                         "deferred_drain_floor_of", "planned_drain_cliff_bytes", "planned_drain_floor_bytes"},
+    # a card's room beside its KV share and the drain cliffs a pipeline's cards leave: what the Triton plan gives each
+    # card's deferred-free queue (`memory_budget.planned_drain_cliff_bytes`), which the PyTorch engine never queues
+    "per_card_kv.py": {"kv_card_room_map", "compute_fgp_drain_costs_mb"},
     "prefill_chunk.py": {"certified_times", "chunk_record"},
     "runtime_widths.py": {"_TritonRules", "_cached_itemsize", "_cached_storage_dtype", "_nbx", "_nbx_name", "_triton_remap", "_wider"},
     "solver.py": {"_held_weight_sizes", "_vendor_arch"},
+    # the Triton engine computes on the card in every plan: where none of its plans fits, the PyTorch engine's CPU plan
+    # is offered by a typed refusal; the PyTorch Prism plans that CPU plan itself and offers nothing
+    "slow_plan.py": {"cpu_plan_refusal"},
 }
 
 

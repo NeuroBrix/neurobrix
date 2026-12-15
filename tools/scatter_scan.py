@@ -72,15 +72,15 @@ NOT_SEMANTIC = {
     ("triton/core/module/tiling_engine.py", "_detect_pixel_shuffle_broadcast_chains"): "graph pattern detection",
     ("core/runtime/graph/promotion.py", "_promote_int"): "symbolic seq_len promotion of build constants (a graph pass)",
     ("core/runtime/graph/promotion.py", "_promote_int_value"): "symbolic seq_len promotion of build constants (a graph pass)",
-    ("pytorch/prism/solver.py", "_arena_over_allocation"): "Prism's decision on a fact of the library (the arena's "
+    ("triton/prism/solver.py", "_arena_over_allocation"): "Prism's decision on a fact of the library (the arena's "
         "bytes, nbxtensor.memory.layout; the device's largest allocation, the profile) - COST.md section 2",
-    ("pytorch/prism/solver.py", "_store_arena_over_allocation"): "Prism's decision on a fact of the library (an expert "
+    ("triton/prism/solver.py", "_store_arena_over_allocation"): "Prism's decision on a fact of the library (an expert "
         "store's dense arena, nbxtensor.memory.layout) - COST.md section 2",
     ("triton/prism/autodetect.py", "_measure_arena_factor"): "the engine measuring a profile fact at its first launch "
         "(the arena's hold over Prism's walk, triton/prism/arena_probe): the hold is the library's own peak window",
-    ("pytorch/prism/solver.py", "_arena_door"): "Prism's policy over a plan, reading the two facts above - COST.md "
+    ("triton/prism/solver.py", "_arena_door"): "Prism's policy over a plan, reading the two facts above - COST.md "
         "section 2",
-    ("pytorch/prism/solver.py", "_arena_mb_of"): "reads the arena bytes the library laid out (ComponentMemory.arena_bytes) "
+    ("triton/prism/solver.py", "_arena_mb_of"): "reads the arena bytes the library laid out (ComponentMemory.arena_bytes) "
         "and refuses where none was",
     ("pytorch/strategies/zero3.py", "_install_block_on_arena"): "the zero3 ratchet handing a block's device copy to "
         "the sequence (`seq.rebind_partial`, `recompute_op_devices_for_slots`): a call of the sequence's binding API, "
@@ -99,8 +99,24 @@ NOT_SEMANTIC = {
     ("core/state/residency_tier.py", "_host_pinned_budget_mb"): "Prism's host-tier budget in MB, a residency policy "
         "over the profile's host facts (host_measured, cpu.ram_mb, runtime_base_mb): no tensor, layout or allocation; "
         "the library exposes no host budget (its backend.host_memory reads the free RAM, a fact, not a policy)",
-    ("pytorch/neurotax/tie.py", "_carriers"): "a walk of topology.json's keys (the places under the flow that carry a "
-        "logits_source key, by path): no tensor, no shape, no memory; 'carrier' here is a key's carrier",
+    ("pytorch/prism/host_footprint.py", "pinned_class"): "the size class torch's own caching host allocator rounds a "
+        "pinned block to (ATen CachingHostAllocator roundSize), priced by the PyTorch Prism: torch is that branch's "
+        "tensor library and the branch never imports nbxtensor (red line R34)",
+    ("pytorch/prism/sequence_graph_reserve.py", "_view_strides"): "the PyTorch Prism predicting, before any tensor "
+        "exists, the strides torch gives a view so it can price a captured step's pool: torch is that branch's tensor "
+        "library and the branch never imports nbxtensor (red line R34)",
+    ("pytorch/prism/sequence_graph_reserve.py", "allocator_settings"): "reads which settings string the operator or "
+        "the vendor file gives torch's caching allocator: a configuration lookup, no size, layout or allocation",
+    ("pytorch/strategies/disk_tensor_stream.py", "nbytes"): "a streamed torch weight's byte size from its shape and "
+        "torch's element size: torch is that branch's tensor library and the branch never imports nbxtensor (red line "
+        "R34)",
+    ("core/memory/observed_demand.py", "arena_activation_mb"): "Prism's price of a component's activation: the "
+        "estimate scaled by the device's arena factor (a profile fact), floored by an observed demand; a planning "
+        "decision over facts, no tensor, layout or allocation",
+    ("triton/core/runtime/runtime_quant.py", "triton_tensor_nbytes"): "picks which of the library's own byte counts "
+        "a loaded weight answers (QuantizedWeight.nbytes_total or Tensor.nbytes): no size is computed here",
+    ("triton/prism/runtime_widths.py", "_cached_itemsize"): "the Triton Prism's memo of the library's own answer "
+        "(nbxtensor.dtype.itemsize), read once per dtype name over a graph of thousands of tensors: no size computed",
 }
 
 # Names that are tensor semantics wherever they are defined.

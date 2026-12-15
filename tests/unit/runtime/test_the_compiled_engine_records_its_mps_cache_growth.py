@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-from neurobrix.core.device_utils import SampledDevicePeak
+from neurobrix.pytorch.core.device_utils import SampledDevicePeak
 from neurobrix.core.runtime import runtime_growth as RG
 
 

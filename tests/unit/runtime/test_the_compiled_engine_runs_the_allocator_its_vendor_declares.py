@@ -69,6 +69,7 @@ def _setup(monkeypatch, mode, plan):
     executor = branch_door.module("core.runtime", "executor", mode=mode).RuntimeExecutor   # the mode's branch's own
     ex = executor.__new__(executor)
     ex.mode, ex.plan, ex._is_setup = mode, plan, False
+    ex._container_id = "/stand-in/container"   # the container identity a real load reads (`_container_identity`)
     for name in ("_setup_modules", "_setup_executors", "_init_strategy"):
         monkeypatch.setattr(ex, name, lambda: None)
     ex.setup()
@@ -78,6 +79,7 @@ def test_the_compiled_setup_applies_the_vendors_allocator_before_the_executors(m
     order = []
     ex = RuntimeExecutor.__new__(RuntimeExecutor)
     ex.mode, ex.plan, ex._is_setup = "compiled", _plan(V100), False
+    ex._container_id = "/stand-in/container"   # the container identity a real load reads (`_container_identity`)
     for name in ("_setup_modules", "_init_strategy"):
         monkeypatch.setattr(ex, name, lambda: None)
     monkeypatch.setattr(ex, "_setup_executors", lambda: order.append(list(setter)))
@@ -181,6 +183,7 @@ def _loader(monkeypatch, tmp_path, loaded, ext):
     """A loader whose container is a cache holding one weight file: the real per-file path, the transfer stubbed."""
     ld = WeightLoader.__new__(WeightLoader)
     ld._zip, ld.use_cache, ld._cache_path, ld.file = object(), True, tmp_path, f"components/c/weights/a{ext}"
+    ld.nbx_path = tmp_path / "model.nbx"      # the shared component lock and the dropped-shard refusal key on it
     (tmp_path / ld.file).parent.mkdir(parents=True)
     (tmp_path / ld.file).write_bytes(b"")
     monkeypatch.setattr(ld, "_verify_weights_present", lambda *a: None)

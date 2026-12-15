@@ -28,6 +28,12 @@ TWINS = [pytest.param(pt_solver, pt_topo, "compiled", id="pytorch"),
          pytest.param(tr_solver, tr_topo, "triton", id="triton")]
 
 
+def _engine(topo_mod, engine):
+    """The engine keyword the Triton twin's expert-file rules take; the PyTorch Prism plans the compiled engine only,
+    so its rules take none."""
+    return {} if topo_mod is pt_topo else {"engine": engine}
+
+
 def _topology(topo_mod):
     layers = []
     for i in range(LAYERS):
@@ -427,7 +433,8 @@ def test_b1_narrowed_two_zero3_components_entry_predicts_store_settle_declines(
             "lm": _mem(solver_mod, WEIGHT_MB, a=2_000, o=700),
         })
         monkeypatch.setattr(s, "_usable_mb", lambda dev: 10_000.0)
-        monkeypatch.setattr(s, "_whole_usable_mb", lambda dev: 10_000.0)
+        if hasattr(s, "_whole_usable_mb"):              # the Triton twin's whole figure (net of its drain floor)
+            monkeypatch.setattr(s, "_whole_usable_mb", lambda dev: 10_000.0)
         monkeypatch.setattr(s, "_host_budget_mb", lambda _p: 9_000.0)
         monkeypatch.setattr(s, "_parse_blocks", lambda c, n: {"block_sizes": {0: 2_400.0, 1: 2_400.0}} if n == "aux" else {"block_sizes": {0: 400.0, 1: 400.0}})
         monkeypatch.setattr(s, "_live_activation_mb", lambda mem, dev=None: float(mem.activation_mb))
@@ -441,7 +448,8 @@ def test_b1_narrowed_two_zero3_components_entry_predicts_store_settle_declines(
         monkeypatch.setattr(s, "_weight_sizes_by_component", lambda *a, **kw: {
             "aux": {"w": 6_000 * MB}, "lm": {"w": WEIGHT_MB * MB},
         })
-        monkeypatch.setattr(s, "_assign_drain_cliffs", lambda *a, **kw: None)
+        if hasattr(s, "_assign_drain_cliffs"):       # the Triton twin's drain cliffs
+            monkeypatch.setattr(s, "_assign_drain_cliffs", lambda *a, **kw: None)
         monkeypatch.setattr(s, "_assign_attention_budgets", lambda *a, **kw: None)
         monkeypatch.setattr(s, "_price_host_footprint", lambda *a, **kw: None)
         for name in ("_try_single_gpu", "_try_single_gpu_lifecycle", "_try_lazy_sequential",
@@ -497,9 +505,10 @@ def test_can_read_discrete_expert_files_returns_false_when_cache_absent(
 ):
     monkeypatch.setattr(topo_mod, "can_drop_pages", lambda: True)
     topo = _topology(topo_mod)
-    assert topo_mod.can_read_discrete_expert_files(topo, None, "float16", mode) is False
-    assert topo_mod.can_read_discrete_expert_files(topo, SimpleNamespace(cache_path=None), "float16", mode) is False
-    assert topo_mod.can_read_discrete_expert_files(topo, SimpleNamespace(cache_path=tmp_path / "missing"), "float16", mode) is False
+    assert topo_mod.can_read_discrete_expert_files(topo, None, "float16", **_engine(topo_mod, mode)) is False
+    assert topo_mod.can_read_discrete_expert_files(topo, SimpleNamespace(cache_path=None), "float16", **_engine(topo_mod, mode)) is False
+    assert topo_mod.can_read_discrete_expert_files(topo, SimpleNamespace(cache_path=tmp_path / "missing"), "float16",
+                                             **_engine(topo_mod, mode)) is False
 
 
 def test_compiled_file_backed_plan_rejected_when_page_release_unsupported(monkeypatch, tmp_path):
@@ -507,7 +516,7 @@ def test_compiled_file_backed_plan_rejected_when_page_release_unsupported(monkey
     s, prof, devs = _solver(pt_solver, pt_topo, "compiled")
     container = _write_weights_index(tmp_path, s._expert_topology["lm"], "float16")
     monkeypatch.delattr(mmap, "MADV_DONTNEED", raising=False)
-    assert pt_topo.can_read_discrete_expert_files(s._expert_topology["lm"], container, "float16", "compiled") is False
+    assert pt_topo.can_read_discrete_expert_files(s._expert_topology["lm"], container, "float16") is False
     assert s._try_zero3([("lm", _mem(pt_solver, WEIGHT_MB))], {}, devs, {}, prof, container) is None
 
 
@@ -662,12 +671,13 @@ def test_page_release_unsupported_uses_distinct_typed_exception(solver_mod, topo
         topo_mod.pin_experts_to_host_budget(
             s._expert_store_floor, s._host_budget_mb,
             lambda d, p: False, None, container, plan, "lm", plan.components["lm"], prof,
-            engine="compiled",
+            **({} if topo_mod is pt_topo else {"engine": "compiled"}),
         )
     assert not isinstance(exc_info.value, hrl.HostDenseBudgetError)
 
     with pytest.raises(hrl.HostPageReleaseUnsupportedError):
-        topo_mod.refuse_unheld_expert_files(s._expert_topology["lm"], container, "lm", plan.components["lm"], "compiled")
+        topo_mod.refuse_unheld_expert_files(s._expert_topology["lm"], container, "lm", plan.components["lm"],
+                                            **_engine(topo_mod, "compiled"))
 
     # settle_candidate_host_budget explicitly declines HostPageReleaseUnsupportedError so Prism steps down
     p, _cm, why = hrl.settle_candidate_host_budget(
@@ -780,8 +790,10 @@ def test_discrete_store_can_read_files_returns_false_when_cache_absent(
         name="lm", devices=["cuda:0"], dtype="float16", memory_mb=0.0,
         architecture="volta", vendor="nvidia", strategy="expert_store",
     )
-    args = ({"lm": topo}, {"lm": "float16"}, "float16", mode, "lm", alloc,
-            topo_mod.can_read_discrete_expert_files, solver_mod.engine_of)
+    args = (({"lm": topo}, {"lm": "float16"}, "float16", "lm", alloc, topo_mod.can_read_discrete_expert_files)
+            if topo_mod is pt_topo else
+            ({"lm": topo}, {"lm": "float16"}, "float16", mode, "lm", alloc,
+             topo_mod.can_read_discrete_expert_files, solver_mod.engine_of))
     assert hrl.discrete_store_can_read_files(None, *args) is False
     assert hrl.discrete_store_can_read_files(SimpleNamespace(cache_path=None), *args) is False
     assert hrl.discrete_store_can_read_files(SimpleNamespace(cache_path=tmp_path / "missing"), *args) is False

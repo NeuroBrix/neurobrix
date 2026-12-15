@@ -4,8 +4,8 @@ where a decode step is captured.
 
 Why: the compiled engine replays the stateful decoder's decode step as sequence graphs
 (pytorch/core/runtime/graph/sequence_graph.py). A V100-SXM2-16GB measured, graphs on against off (128 tokens,
-temperature 0, batch 1, one step key captured): torch's reserved peak +204 MiB for TinyLlama-1.1B and +44 MiB for
-granite-3.1-1b-a400m, the device's used memory +326 and +166 - the 122 MiB beyond torch's pool identical for both, the
+temperature 0, batch 1, one step key captured): torch's reserved peak +204 MiB for TinyLlama-1.1B (+124 MiB once its
+uncalibrated fp16 GEMMs stopped copying their operands to fp32) and +44 MiB for granite-3.1-1b-a400m, the device's used memory +326 and +166 - the 122 MiB beyond torch's pool identical for both, the
 driver's.
 
 What the price is: torch's caching allocator (pytorch/prism/caching_pool_replay.py) replayed on the captured step's
@@ -28,7 +28,7 @@ What this file does if the code is wrong:
 6. a CPU or Apple silicon placement, the sequential engine, the diagnostic switch or a component that is not the
    stateful decoder is charged a reserve - red;
 7. on the installed TinyLlama-1.1B and granite-3.1-1b-a400m, the v100-16g price is not the card's reserved rise
-   (204 and 44 MiB) - red.
+   (124 and 44 MiB, within the 2 MiB pages the price rounds to) - red.
 
 No card. Run: python -m pytest tests/unit/prism/test_the_captured_decode_steps_are_priced_where_they_are_captured.py
 """
@@ -250,9 +250,8 @@ def _widths(graph):
     return w
 
 
-def _events(graph, executed_ops=None):
-    return cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), _widths(graph),
-                           cgr.eager_rule(executed_ops))
+def _events(graph):
+    return cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), _widths(graph))
 
 
 def test_the_step_sequence_is_its_ops_allocations_a_strided_copy_twice_and_no_view():
@@ -283,8 +282,7 @@ def test_a_strided_fp32_operand_the_fp32_wrapper_keeps_at_its_width_is_copied_co
     w = _widths(graph)
     w.casts = {"aten.mm::0": [("input::x", 4)]}
     w.layout = {"aten.mm::0": ["wt", "input::x"]}
-    pool, side, _, _ = cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), w,
-                                       cgr.eager_rule(None))
+    pool, side, _, _ = cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), w)
     assert pool == side == [
         ("alloc", ("layout", "aten.mm::0", "wt"), F * H * 4),          # W^T made contiguous, at fp32
         ("alloc", ("copy", "aten.mm::0", 0), H * 4),                  # x to fp32
@@ -459,8 +457,7 @@ def test_an_fp32_operand_a_view_makes_strided_is_copied_contiguous_and_a_dense_o
              "output_tensor_ids": ["o"]}
     w = ExecutedWidths({tid: (4 if meta["dtype"] == "float32" else 2) for tid, meta in t.items()})
     w.casts, w.layout = {"aten.mm::0": [("input::x", 4)]}, {"aten.mm::0": ["wv", "input::x"]}
-    pool, _, _, _ = cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), w,
-                                    cgr.eager_rule(None))
+    pool, _, _, _ = cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), w)
     layout = [e for e in pool if e[0] == "alloc" and e[1][0] == "layout"]
     assert layout == ([("alloc", ("layout", "aten.mm::0", "wv"), H * F * 4)] if copied else [])
 
@@ -491,8 +488,7 @@ def test_a_half_operand_is_copied_once_where_its_cast_compacts_it_and_twice_wher
              "output_tensor_ids": ["o"]}
     w = ExecutedWidths({tid: (4 if meta["dtype"] == "float32" else 2) for tid, meta in t.items()})
     w.casts = {"aten.mm::0": [("input::x", 4), (prev, 4)]}
-    pool, _, _, _ = cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), w,
-                                    cgr.eager_rule(None))
+    pool, _, _, _ = cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), w)
     assert [e[1][0] for e in pool if e[0] == "alloc" and isinstance(e[1], tuple) and e[1][2] == 1] == priced
 
 
@@ -512,8 +508,7 @@ def _fp32_view_chain_step(views, src):
              "output_tensor_ids": ["o"]}
     w = ExecutedWidths({tid: (4 if meta["dtype"] == "float32" else 2) for tid, meta in t.items()})
     w.casts, w.layout = {"aten.mm::0": [("input::x", 4)]}, {"aten.mm::0": [prev, "input::x"]}
-    pool, _, _, _ = cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), w,
-                                    cgr.eager_rule(None))
+    pool, _, _, _ = cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), w)
     return [e for e in pool if e[0] == "alloc" and isinstance(e[1], tuple) and e[1][0] == "layout"]
 
 
@@ -562,17 +557,17 @@ def test_a_tensor_an_eager_op_reads_is_held_by_the_pool_and_dropped_by_the_warm_
         ("alloc", "o", F * 2)]
 
 
-def test_an_op_the_executed_graph_folds_runs_eagerly_and_allocates_nothing_in_the_pool():
+def test_a_fused_moe_op_runs_eagerly_and_allocates_nothing_in_the_pool():
     graph = _step_graph()
-    pool, _, _, nodes = _events(graph, executed_ops={"aten.t::0", "aten.silu::0"})   # the mm folded into a fused eager op
+    graph["ops"]["aten.mm::0"]["op_type"] = "custom::moe_fused"      # the mm as the fused MoE the executed graph runs
+    pool, _, _, nodes = _events(graph)
     assert pool == [("alloc", "o", F * 2)] and nodes == 2
 
 
 def test_the_eager_rule_reads_the_engines_tables():
     from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import INTERCEPTED_OPS
-    eager = cgr.eager_rule({"kept"})
-    assert eager("folded", {"op_type": "aten::mm"}, set())                       # outside the graph as executed
     eager = cgr.eager_rule()
+    assert eager("u", {"op_type": "custom::moe_fused"}, set())                   # routes on the host
     assert all(eager("u", {"op_type": kind}, set()) for kind in INTERCEPTED_OPS)
     assert eager("u", {"op_type": "aten::item"}, set()) and eager("u", {"op_type": "aten::randn"}, set())
     assert eager("u", {"op_type": "aten::index_put_", "input_tensor_ids": ["cache"]}, set())
@@ -743,14 +738,19 @@ def test_the_gate_is_the_engines():
 
 # --- 6. on the installed decoders: the card's reserved rise ---
 
-@pytest.mark.parametrize("model, reserved_mb, nodes", [("TinyLlama-1.1B-Chat-v1.0", 206, 1939),
-                                                       ("granite-3.1-1b-a400m-instruct", 46, 2091)])
+@pytest.mark.parametrize("model, reserved_mb, nodes", [("TinyLlama-1.1B-Chat-v1.0", 126, 1939),
+                                                       ("granite-3.1-1b-a400m-instruct", 46, 2115)])
 def test_compute_memory_prices_the_cards_reserved_rise_for_the_decoder_alone(monkeypatch, model, reserved_mb, nodes):
     """V100-SXM2-16GB, --compiled, 128 tokens, batch 1: torch's reserved peak rose by 204 MiB (TinyLlama) and 44 MiB
     (granite, its experts in the fused eager op) with the graphs on; the committed v100-16g profile measured no driver
     memory, so the price is the two pools and the segments' input copies (one 2 MiB page each: 206 and 46 MiB).
-    With the driver measured at 22 MiB and 64 KiB a node, the step's captured ops (1939 and 2091) add 143 and 153
-    MiB, over the 122 MiB the card held beyond torch's pool for each."""
+    TinyLlama's 204 MiB was measured while its conservative fp16 GEMMs copied every operand to a contiguous fp32
+    tensor; they now read their half operands through the `.dtype` overload, and the captured step is priced without
+    those copies: 126 MiB, against a reserved rise measured at 124 MiB on the same card with the copies gone (2318
+    against 2194 MiB, graphs on against off, two runs each, identical bytes).
+    With the driver measured at 22 MiB and 64 KiB a node, the step's captured ops (1939 and 2115) add 143 and 154
+    MiB, over the 122 MiB the card held beyond torch's pool for each. granite's are counted on the graph the engine
+    runs: its fusion's routing softmax, one a layer, is captured, its fused MoE op is not."""
     from tests.conftest import installed_container
     cache = installed_container(model)
     from neurobrix.nbx import NBXContainer

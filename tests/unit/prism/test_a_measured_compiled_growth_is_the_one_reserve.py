@@ -24,7 +24,6 @@ def _solver(mode="compiled"):
     s = PrismSolver()
     s._mode = mode
     s._growth_model = "mochi-1-preview"
-    s._load_copies_mb = 0.0
     return s
 
 

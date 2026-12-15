@@ -43,6 +43,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.unit.child_env import pythonpath
 from tests.unit.separation import sepc_copy_marks
 
 REPO = Path(__file__).resolve().parents[3]
@@ -441,7 +442,7 @@ def _smoke(package: str, blocked):
 
 @functools.cache
 def _smoke_report(package: str, blocked):
-    env = dict(os.environ, PYTHONNOUSERSITE="1", PYTHONPATH=str(SRC), CUDA_VISIBLE_DEVICES="")
+    env = dict(os.environ, PYTHONNOUSERSITE="1", PYTHONPATH=pythonpath(SRC), CUDA_VISIBLE_DEVICES="")
     names = ",".join(_common_modules()) if package == "common" else ""
     out = subprocess.run([sys.executable, "-c", _SMOKE, package, ",".join(blocked), names], env=env, capture_output=True,
                          text=True, timeout=600)

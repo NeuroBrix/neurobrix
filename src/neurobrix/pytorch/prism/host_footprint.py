@@ -1,10 +1,10 @@
-"""What a plan holds in HOST memory, per engine - priced from the plan Prism chose, never from a model's name.
+"""What a plan holds in HOST memory on the compiled engine - priced from the plan Prism chose, never from a model's name.
 
 The owner's rule (2026-09-27 14:27): the host footprint of a run is computed by Prism from the plan it
 chose for this container on this hardware profile; a host ledger reserves what the plan says, and a
 cell's measured peak (`host_peak_rss` in its matrix row) is the PROOF of the figure, never its source.
 
-The holdings below are the runtime's own rules, read in both engines (2026-09-27) - each line names
+The holdings below are the runtime's own rules, read in the compiled engine (2026-09-27) - each line names
 where the rule lives, so a change there is a change to price here:
 
   steady - held for as long as the component is loaded:
@@ -12,9 +12,6 @@ where the rule lives, so a change there is a change to price here:
         activations and overhead (graph_executor.py: the host path runs fp32; dtype/engine.py);
     compiled, a component whose shards Prism mapped to "cpu" (zero3): those weights at the plan's
         dtype, pinned, for the whole run (strategies/zero3.py `_pin_cpu_weights`);
-    triton, a component with shards on "cpu" (zero3, or a "cpu" staging placement): its BLOCK weights
-        pinned; everything else and all compute stay on the card (triton/weight_loader.py
-        `_load_to_pinned_cpu`, graph_executor.py re-routes compute to a card);
   transient - while a component loads:
     compiled, a component the plan holds as an EXPERT STORE on a unified device: only its dense part
         passes through the host as below; its routed experts are never loaded whole - the store maps
@@ -46,7 +43,6 @@ where the rule lives, so a change there is a change to price here:
         `is_cuda` test): a worker holds the run it reads (the bound, or a lone tensor larger: the largest that many
         tensors, one per worker) and, where the load converts, the converted tensor beside it, moved to the device
         and dropped; the device copy is the device plan's;
-    triton: one tensor at a time, as read and as converted (triton/weight_loader.py);
   resident - what the planning process already holds when Prism prices: the interpreter, the CLI and
     the parsed container (NBXContainer.load keeps every component's graph and profile, 1.5-4.8x their
     JSON bytes, measured 2026-09-27 - not a constant, so it is read, not priced), passed in measured;
@@ -82,12 +78,8 @@ from neurobrix.branch_door import engine_of as engine_of
 from neurobrix.core.workspace import direct_read_bound
 from neurobrix.pytorch.prism.disk_stream_plan import effective_key_sizes
 
-#: Copies of one tensor the triton loader holds: as read and as converted (triton/weight_loader.py).
-TRITON_COPIES_PER_TENSOR = 2
 #: Bytes per element the compiled host path computes in.
 HOST_COMPUTE_BYTES = 4
-
-ENGINES = ("compiled", "triton")
 
 
 def pinned_class(nbytes: int) -> int:
@@ -100,13 +92,7 @@ def _on_host(device) -> bool:
     return str(device).startswith("cpu")
 
 
-def triton_load_copies_bytes(key_sizes: Mapping[str, Mapping[str, int]]) -> int:
-    """What the Triton loader holds in host memory for the tensor it loads at one moment: the largest tensor, as read
-    and as converted (`TRITON_COPIES_PER_TENSOR`), from {component: {weight: stored bytes}}."""
-    return TRITON_COPIES_PER_TENSOR * max((n for ks in key_sizes.values() for n in ks.values()), default=0)
-
-
-def _steady(plan, key_sizes, shard_sizes, engine: str, dtype_bytes, is_block_key) -> Dict[str, int]:
+def _steady(plan, shard_sizes, dtype_bytes) -> Dict[str, int]:
     """{component: the host bytes it holds for as long as it is loaded} (the module's `steady` rules): a host-computed
     or host-sharded component's weights, and the streamed pieces Prism holds in host memory between runs
     (`plan.layer_stream_host_held`, `layer_partition.hold_on_host`) at the bytes the partition priced them."""
@@ -114,157 +100,138 @@ def _steady(plan, key_sizes, shard_sizes, engine: str, dtype_bytes, is_block_key
     host_held = getattr(plan, "layer_stream_host_held", None) or {}
     for name, alloc in plan.components.items():
         mem = plan.component_memory.get(name)
-        keys = key_sizes.get(name) or {}
         shards = shard_sizes.get(name) or {}
         host_shards = {s for s, d in (alloc.shard_map or {}).items() if _on_host(d)}
         held = int((host_held.get(name) or {}).get("bytes", 0))
-        if engine == "compiled":
-            if _on_host(alloc.device):
-                if mem is None:
-                    raise ValueError(f"ZERO FALLBACK: {name} computes on the host and has no priced memory")
-                width = dtype_bytes[str(alloc.dtype)]
-                held += mem.weight_bytes * HOST_COMPUTE_BYTES // width + mem.activation_bytes + mem.overhead_bytes
-            elif host_shards and mem is not None:
-                total = sum(shards.values())
-                on_host = sum(shards.get(s, 0) for s in host_shards)
-                held += mem.weight_bytes * on_host // total if total else mem.weight_bytes
-        elif host_shards or _on_host(alloc.device):
-            held += sum(n for k, n in keys.items() if is_block_key(k))
+        if _on_host(alloc.device):
+            if mem is None:
+                raise ValueError(f"ZERO FALLBACK: {name} computes on the host and has no priced memory")
+            width = dtype_bytes[str(alloc.dtype)]
+            held += mem.weight_bytes * HOST_COMPUTE_BYTES // width + mem.activation_bytes + mem.overhead_bytes
+        elif host_shards and mem is not None:
+            total = sum(shards.values())
+            on_host = sum(shards.get(s, 0) for s in host_shards)
+            held += mem.weight_bytes * on_host // total if total else mem.weight_bytes
         if held:
             steady[name] = int(held)
     return steady
 
 
 def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
-                   shard_sizes: Mapping[str, Mapping[str, int]], engine: str,
+                   shard_sizes: Mapping[str, Mapping[str, int]],
                    base_mb: Optional[int], dtype_bytes: Mapping[str, int],
-                   is_block_key, stored_dtypes: Optional[Mapping[str, set]] = None,
+                   stored_dtypes: Optional[Mapping[str, set]] = None,
                    resident_bytes: int = 0, output_bytes: int = 0, device_bytes: int = 0,
                    streamed_loads: Optional[Mapping[str, Sequence[Collection[str]]]] = None,
                    load_workers: int = 0, pinned_in_flight: int = 0, read_chunk_bytes: Optional[int] = None,
-                   file_backed: Optional[Mapping[str, Collection[str]]] = None,
-                   device_weight_bytes: Optional[int] = None) -> Dict:
-    """The host bytes `plan` holds on `engine`: {total, resident, base, steady (+ per component), transient}.
+                   file_backed: Optional[Mapping[str, Collection[str]]] = None) -> Dict:
+    """The host bytes `plan` holds on the compiled engine: {total, resident, base, steady (+ per component), transient}.
 
     key_sizes    {component: {weight key: stored bytes}}  (the weights index)
     shard_sizes  {component: {shard name: bytes}}         (the container's shards)
     stored_dtypes {component: {stored floating dtypes}}  (the weights index): what a load reads at, beside
                  the plan's dtype it pins at
-    base_mb      what this engine's device work adds on this machine, or None (not measured)
+    base_mb      what the compiled engine's device work adds on this machine, or None (not measured)
     resident_bytes what the planning process holds when it prices (the caller measures it)
     output_bytes   what the output boundary holds (the largest graph output x the family's save cost)
     device_bytes   the device plan's bytes when the device draws on host memory (unified), 0 otherwise
     streamed_loads {component: [weight keys of each segment]} for the components the plan streams; the
-                 keys no segment names load together as one more load (the compiled engine's rule)
+                 keys no segment names load together as one more load
     load_workers, pinned_in_flight  the loader's workers and its uploads outstanding per worker
-                 (core.workspace), required when a component is streamed on the compiled engine
+                 (core.workspace), required when a component is streamed
     read_chunk_bytes the loader's read size (`io.direct_read_chunk_bytes`, its own source when None): the bound of a
                  load, with its largest tensor (`core.workspace.direct_read_bound`)
     file_backed  {component: weight keys} its loads never read: an expert store's routed experts, mapped
                  from the container's files on a unified device; every one must be sized by the index
-    device_weight_bytes  on a unified device under a plan that loads on demand: the weights its dearest phase holds
-                 (the KV cache that outlives its owner included). A Triton load's tensors in flight sit beside the
-                 weights already landed, never beside the activations of the compute that follows the load, so the
-                 load and the peak are priced as the larger of the two - Janus-Pro-7B triton on the idle Mac held
-                 14 151 MB of device at its peak where the sum priced 1 600 MB of copies beside it (2026-10-28)
     """
-    if engine not in ENGINES:
-        raise ValueError(f"ZERO FALLBACK: no host rules for engine {engine!r} (known: {ENGINES})")
-    steady = _steady(plan, effective_key_sizes(key_sizes, getattr(plan, "disk_stream_tensors", None)), shard_sizes, engine, dtype_bytes, is_block_key)
+    steady = _steady(plan, shard_sizes, dtype_bytes)
     steady_bytes = (max(steady.values(), default=0) if plan.loading_mode == "lazy"
                     else sum(steady.values()))
-    if engine == "compiled":
-        def _at_plan(name, stored_bytes):
-            # a tensor of `stored_bytes` converted to the plan's dtype (from its narrowest stored dtype: the widest
-            # conversion)
-            alloc = plan.components.get(name)
-            widths = [dtype_bytes[d] for d in ((stored_dtypes or {}).get(name) or ()) if d in dtype_bytes]
-            if alloc is not None and widths and str(alloc.dtype) in dtype_bytes:
-                return stored_bytes * dtype_bytes[str(alloc.dtype)] // min(widths)
-            return stored_bytes
-        def _pins(name):
-            # The loader's own test (core/io/weight_loader.py `_load_weight_file`: `is_cuda`).
-            if any(map(_on_host, (plan.components[name].shard_map or {}).values())):
-                return False                       # held on the host: loaded there unpinned (zero3 / expert store)
-            return str(plan.components[name].device).startswith(("cuda", "hip"))
-        def _streams_through(name, loads, among=None):
-            # `among`: the keys the loader reads (a unified store's file-backed experts are never read).
-            keys = effective_key_sizes(key_sizes, getattr(plan, "disk_stream_tensors", None)).get(name) or {}
-            if among is not None:
-                keys = {k: n for k, n in keys.items() if k in among}
-            if not keys:
-                raise ValueError(f"ZERO FALLBACK: {name} is streamed and the weights index sizes none of its keys")
-            pins = name in plan.components and _pins(name)
-            if load_workers < 1 or (pins and pinned_in_flight < 1):
-                raise ValueError(f"ZERO FALLBACK: {name} is loaded per tensor and no loader workers / uploads in "
-                                 f"flight were given ({load_workers}, {pinned_in_flight})")
-            for load in loads:
-                # A name the index does not size is a constant the graph holds (a rotary inv_freq), never read
-                # from a shard; a segment that names weights yet sizes NONE reads another key space.
-                if load and not any(k in keys for k in load):
-                    raise ValueError(f"ZERO FALLBACK: {name}: a segment's weights are all absent from the "
-                                     f"weights index (another key space?): {sorted(load)[:3]}")
-            # One shard per worker (the module's rule): a worker's read buffer and, where the loader pins, its ring
-            # of `pinned_in_flight` slots of the bound, each at its pinned class (a second ring of the smaller
-            # classes where a worker reads more than one shard); where it does not pin, the run it reads - the bound
-            # or a lone tensor larger, never more than a shard - and the tensor converted from it.
-            shards = shard_sizes.get(name) or {}
-            workers = min(load_workers, len(shards)) if shards else load_workers
-            bound = direct_read_bound(max(keys.values()), read_chunk_bytes)
-            if pins:
-                classes = 2 if len(shards) > workers else 1
-                return workers * (bound + pinned_in_flight * classes * pinned_class(bound))
-            alloc = plan.components.get(name)
-            stored = set((stored_dtypes or {}).get(name) or ())
-            converts = alloc is not None and bool(stored) and stored != {str(alloc.dtype)}
-            shard = max(shards.values()) if shards else None
+    def _at_plan(name, stored_bytes):
+        # a tensor of `stored_bytes` converted to the plan's dtype (from its narrowest stored dtype: the widest
+        # conversion)
+        alloc = plan.components.get(name)
+        widths = [dtype_bytes[d] for d in ((stored_dtypes or {}).get(name) or ()) if d in dtype_bytes]
+        if alloc is not None and widths and str(alloc.dtype) in dtype_bytes:
+            return stored_bytes * dtype_bytes[str(alloc.dtype)] // min(widths)
+        return stored_bytes
+    def _pins(name):
+        # The loader's own test (core/io/weight_loader.py `_load_weight_file`: `is_cuda`).
+        if any(map(_on_host, (plan.components[name].shard_map or {}).values())):
+            return False                       # held on the host: loaded there unpinned (zero3 / expert store)
+        return str(plan.components[name].device).startswith(("cuda", "hip"))
+    def _streams_through(name, loads, among=None):
+        # `among`: the keys the loader reads (a unified store's file-backed experts are never read).
+        keys = effective_key_sizes(key_sizes, getattr(plan, "disk_stream_tensors", None)).get(name) or {}
+        if among is not None:
+            keys = {k: n for k, n in keys.items() if k in among}
+        if not keys:
+            raise ValueError(f"ZERO FALLBACK: {name} is streamed and the weights index sizes none of its keys")
+        pins = name in plan.components and _pins(name)
+        if load_workers < 1 or (pins and pinned_in_flight < 1):
+            raise ValueError(f"ZERO FALLBACK: {name} is loaded per tensor and no loader workers / uploads in "
+                             f"flight were given ({load_workers}, {pinned_in_flight})")
+        for load in loads:
+            # A name the index does not size is a constant the graph holds (a rotary inv_freq), never read
+            # from a shard; a segment that names weights yet sizes NONE reads another key space.
+            if load and not any(k in keys for k in load):
+                raise ValueError(f"ZERO FALLBACK: {name}: a segment's weights are all absent from the "
+                                 f"weights index (another key space?): {sorted(load)[:3]}")
+        # One shard per worker (the module's rule): a worker's read buffer and, where the loader pins, its ring
+        # of `pinned_in_flight` slots of the bound, each at its pinned class (a second ring of the smaller
+        # classes where a worker reads more than one shard); where it does not pin, the run it reads - the bound
+        # or a lone tensor larger, never more than a shard - and the tensor converted from it.
+        shards = shard_sizes.get(name) or {}
+        workers = min(load_workers, len(shards)) if shards else load_workers
+        bound = direct_read_bound(max(keys.values()), read_chunk_bytes)
+        if pins:
+            classes = 2 if len(shards) > workers else 1
+            return workers * (bound + pinned_in_flight * classes * pinned_class(bound))
+        alloc = plan.components.get(name)
+        stored = set((stored_dtypes or {}).get(name) or ())
+        converts = alloc is not None and bool(stored) and stored != {str(alloc.dtype)}
+        shard = max(shards.values()) if shards else None
 
-            def _run(n):
-                run = max(bound, n)
-                return run if shard is None else min(run, max(shard, n))
-            return sum(_run(n) + (_at_plan(name, n) if converts else 0)
-                       for n in sorted(keys.values(), reverse=True)[:workers])
-        def _loaded(name, stored_bytes):
-            skipped = set((file_backed or {}).get(name) or ())
-            if not skipped:
-                return stored_bytes
-            keys = key_sizes.get(name) or {}
-            unsized = sorted(skipped - set(keys))
-            if unsized:
-                raise ValueError(f"ZERO FALLBACK: {name}: {len(unsized)} file-backed expert weight(s) are absent "
-                                 f"from the weights index (another key space?): {unsized[:3]}")
-            return stored_bytes - sum(keys[k] for k in skipped)
-        def _whole(name):
-            # The non-streamed load reads the component in one pass: one load of every key not file-backed.
-            _loaded(name, 0)                       # refuses a file-backed key the index does not size
-            skipped = set((file_backed or {}).get(name) or ())
-            return set(key_sizes.get(name) or {}) - skipped
-        held, kept = [], []
-        for name, sh in shard_sizes.items():
-            if not sh:
-                continue
-            if name in (streamed_loads or {}):
-                passes = _streams_through(name, streamed_loads[name])
-                (kept if name in plan.components and _pins(name) else held).append(passes)
-            else:                                  # the whole component as one load, one tensor at a time
-                read = _whole(name)
-                (kept if name in plan.components and _pins(name) else held).append(
-                    _streams_through(name, [read], among=read))
-        # What a pinning load leaves in the caching host allocator adds up under eager, beneath any later
-        # load; a host-read load gives everything back when it ends.
-        if plan.loading_mode == "eager":
-            transient = sum(kept) + max(held, default=0)
-        else:
-            transient = max(held + kept, default=0)
+        def _run(n):
+            run = max(bound, n)
+            return run if shard is None else min(run, max(shard, n))
+        return sum(_run(n) + (_at_plan(name, n) if converts else 0)
+                   for n in sorted(keys.values(), reverse=True)[:workers])
+    def _loaded(name, stored_bytes):
+        skipped = set((file_backed or {}).get(name) or ())
+        if not skipped:
+            return stored_bytes
+        keys = key_sizes.get(name) or {}
+        unsized = sorted(skipped - set(keys))
+        if unsized:
+            raise ValueError(f"ZERO FALLBACK: {name}: {len(unsized)} file-backed expert weight(s) are absent "
+                             f"from the weights index (another key space?): {unsized[:3]}")
+        return stored_bytes - sum(keys[k] for k in skipped)
+    def _whole(name):
+        # The non-streamed load reads the component in one pass: one load of every key not file-backed.
+        _loaded(name, 0)                       # refuses a file-backed key the index does not size
+        skipped = set((file_backed or {}).get(name) or ())
+        return set(key_sizes.get(name) or {}) - skipped
+    held, kept = [], []
+    for name, sh in shard_sizes.items():
+        if not sh:
+            continue
+        if name in (streamed_loads or {}):
+            passes = _streams_through(name, streamed_loads[name])
+            (kept if name in plan.components and _pins(name) else held).append(passes)
+        else:                                  # the whole component as one load, one tensor at a time
+            read = _whole(name)
+            (kept if name in plan.components and _pins(name) else held).append(
+                _streams_through(name, [read], among=read))
+    # What a pinning load leaves in the caching host allocator adds up under eager, beneath any later
+    # load; a host-read load gives everything back when it ends.
+    if plan.loading_mode == "eager":
+        transient = sum(kept) + max(held, default=0)
     else:
-        transient = triton_load_copies_bytes(key_sizes)
+        transient = max(held + kept, default=0)
     base = int(base_mb) << 20 if base_mb is not None else 0
-    if engine == "triton" and device_weight_bytes is not None:
-        loaded_or_peak = max(int(device_bytes), int(device_weight_bytes) + transient)
-    else:
-        loaded_or_peak = int(device_bytes) + transient
-    return {"engine": engine,
-            "total_bytes": int(resident_bytes) + base + steady_bytes + loaded_or_peak + int(output_bytes),
+    return {"engine": "compiled",
+            "total_bytes": int(resident_bytes) + base + steady_bytes + int(device_bytes) + transient + int(output_bytes),
             "resident_bytes": int(resident_bytes), "output_bytes": int(output_bytes), "device_bytes": int(device_bytes),
             "base_bytes": base, "base_measured": base_mb is not None,
             "steady_bytes": steady_bytes, "steady": steady, "transient_bytes": transient,

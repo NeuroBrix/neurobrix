@@ -8,6 +8,10 @@ and the only per-token wait is the token's own readback. When token t ends the g
 a stop), the step that ran ahead is dropped: its cache rows are truncated, so the cache holds exactly what the
 per-token loop leaves.
 
+The first token is read before any decode step is queued, as the per-token loop reads it: the first decode steps are
+the ones that compile and capture their step, and queueing one ahead of the first token's read puts that host work in
+the time to the first token. The run-ahead starts at the second token.
+
 The run-ahead is taken only where that rewind is exact; anywhere else the loop reads each token before the next
 step and says once, by name, why (`refusal`).
 """

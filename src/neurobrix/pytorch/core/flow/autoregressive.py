@@ -905,6 +905,8 @@ class AutoregressiveHandler(FlowHandler):
         """The request's prefill and token-by-token decode as one generator, a yield per chunk and per token step (owning
         the prefill hidden's lifetime); a speculating request (ngram) yields once per draft-and-verify iteration."""
         from neurobrix.core.runtime.phase_trace import mark as _phase_mark
+        if start == 0:
+            yield from self._measuring_prefix(session, strategy, generator, input_ids, batch_size, chunk)
         # ── PREFILL ────────────────────────────────────
         hidden = yield from session.prefill_steps(input_ids, batch_size, start=start, chunk=chunk)
         _phase_mark("flow.prefill.done", dev_sync, mem_note)
@@ -915,11 +917,37 @@ class AutoregressiveHandler(FlowHandler):
         del hidden                     # the prefill's rows are the generator's alone: its first decode step frees them
         yield from steps
 
+    def _measuring_prefix(self, session, strategy, generator, input_ids: torch.Tensor, batch_size: int, chunk):
+        """A request that measures precision records (core/dtype/calibration.py: a first run with no usable record) runs
+        its measurement first, on its own prefill and decode steps, and the request after it: a prefill, then greedy
+        decode steps until every census that ran in it has ended (`calibration.settle`: a decode step that adds no op,
+        then a component outside the decode step at its next pass that adds none), at most the request's own length
+        (`generator.max_tokens`), where the censuses still running end there (`calibration.end_measurement`). Nothing
+        of it reaches the request: no token is sampled, committed or emitted (the generator, its random stream and its
+        constraint are untouched) and the request's own prefill resets the sequence, so the request runs the
+        conservative path an unmeasured run runs, whose output it equals. Cost: one prefill and the decode steps the
+        censuses need (one or two). A request that measures nothing does nothing here."""
+        from neurobrix.core.dtype import calibration as cal
+        before = cal.measured_passes()
+        if not before:
+            return
+        hidden = yield from session.prefill_steps(input_ids, batch_size, start=0, chunk=chunk)
+        step_idx = 0
+        while True:
+            logits = strategy.get_logits(hidden[:, -1:, :], step_idx)
+            if not cal.measured_since(before) or step_idx + 1 >= int(generator.max_tokens):
+                break
+            token = (logits[:, -1, :] if logits.dim() == 3 else logits).argmax(dim=-1, keepdim=True)
+            hidden = self._decode_next(session, strategy, token, step_idx, batch_size)
+            step_idx += 1
+        del hidden
+        cal.end_measurement(before, getattr(session.executor, "mode", "compiled"))
+
     def decode_steps(self, session, strategy, generator, hidden: torch.Tensor, batch_size: int):
         """The token-by-token decode of a prefilled request, as a generator that yields after each token's step (the
         step index) and ends when the generator is done (core/runtime/steps.drain runs it whole). Where the request
-        allows it (decode_run_ahead), the step of the next token is queued before the token is read back, and the
-        step that ran past the last token is rewound."""
+        allows it (decode_run_ahead), from the second token on the step of the next token is queued before the token is
+        read back, and the step that ran past the last token is rewound."""
         from neurobrix.pytorch.core.flow.decode_run_ahead import readback_for
         # ── DECODE LOOP ────────────────────────────────
         _debug_decode = os.environ.get("NBX_DEBUG_DECODE", "0") == "1"
@@ -946,8 +974,6 @@ class AutoregressiveHandler(FlowHandler):
             # `flow.first_token` is stamped inside the step, at the per-token
             # emit site every decoding flow shares (decode_progress.emit).
             next_token = generator.sample(logits, step_idx)
-            if step_idx == 0:
-                readback = readback_for(session, batch_size, next_token, _debug_decode)
             if readback is not None and step_idx + 1 < generator.max_tokens:
                 # run ahead: the token's readback is queued, then the next step, and only then is the token read
                 readback.start(next_token)
@@ -969,6 +995,10 @@ class AutoregressiveHandler(FlowHandler):
                           f"cache_seq={cache_info.get('seq_len', '?')} pos_off={cache_info.get('position_offset', '?')}")
             if is_done:
                 break
+            if step_idx == 0:
+                # the first token is read before the first decode step (where its step is compiled and captured) is
+                # queued, so the run-ahead starts at the second token and adds nothing to the time to the first
+                readback = readback_for(session, batch_size, next_token, _debug_decode)
             hidden = self._decode_next(session, strategy, next_token, step_idx, batch_size)
             yield step_idx
 
