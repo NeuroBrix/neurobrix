@@ -292,6 +292,7 @@ class GraphExecutor:
         # handed to the compiled engines; None where the plan states none.
         self._attention_scores_budget_bytes: Optional[int] = None
         self._compiled_seq: Optional["Any"] = None  # For compiled mode (zero-overhead)
+        self._weight_map_held = None  # held weight map for persistent compiled sequence
         self._compiled_exec_count = 0  # Track executions for verbose control
 
         self._dag = None
@@ -3773,7 +3774,8 @@ class GraphExecutor:
             assert hasattr(self._compiled_seq, '_arena')
             self._compiled_seq.drop_slots(weights=not self._persistent)
         # the weights the arena held (`graph_weight_map`) go with them, kept where they stay bound
-        self._weight_map_held = self._weight_map_held if self._persistent else None
+        if not self._persistent:
+            self._weight_map_held = None
         if getattr(self, "_triton_seq", None) is not None:
             self._triton_side().release_triton_store(self)
         if hasattr(self, '_tritonseq_captured'):
