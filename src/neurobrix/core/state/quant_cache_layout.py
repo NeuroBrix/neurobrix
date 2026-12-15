@@ -348,6 +348,18 @@ def inspect_quant_disk_cache(nbx_path: str) -> Dict[str, Any]:
     }
 
 
+def _refuse_purge_if_dropped(extracted_root: Path) -> None:
+    """Refuse the purge by name while any component's original shards are dropped: its cache is their only copy."""
+    _, _, dropped = _scan_original_shards(extracted_root)
+    if dropped:
+        comps = ", ".join(sorted(dropped))
+        raise RuntimeError(
+            f"ZERO FALLBACK: cannot --purge-quant-cache for {extracted_root.name!r}: "
+            f"original weight shards were dropped for component(s) ({comps}); "
+            "re-import the model first (neurobrix remove ... && neurobrix import ...)"
+        )
+
+
 def _purge_under_component_locks(
     extracted_root: Path, dirs: List[Path], dry_run: bool,
 ) -> Tuple[int, List[Dict[str, Any]]]:
@@ -360,6 +372,7 @@ def _purge_under_component_locks(
     with ExitStack() as stack:
         for cname in comp_names:
             stack.enter_context(exclusive_component_lock_nonblocking(str(extracted_root), cname))
+        _refuse_purge_if_dropped(extracted_root)          # a drop that finished before the locks were taken
         for cdir in dirs:
             sz = _dir_size_bytes(cdir)
             bytes_freed += sz
@@ -373,14 +386,7 @@ def purge_quant_caches(nbx_path: str, *, dry_run: bool = False) -> Dict[str, Any
     """Purge NBXQ1 quant caches scoped to `nbx_path` under component locks."""
     raw_path = Path(nbx_path)
     extracted_root = _resolve_extracted_root(nbx_path)
-    _, _, dropped = _scan_original_shards(extracted_root)
-    if dropped:
-        comps = ", ".join(sorted(dropped))
-        raise RuntimeError(
-            f"ZERO FALLBACK: cannot --purge-quant-cache for {extracted_root.name!r}: "
-            f"original weight shards were dropped for component(s) ({comps}); "
-            "re-import the model first (neurobrix remove ... && neurobrix import ...)"
-        )
+    _refuse_purge_if_dropped(extracted_root)
     targets = {str(extracted_root.resolve()), str(raw_path.resolve())}
     model_prefix = f"{extracted_root.name}_"
     matched: List[Tuple[Path, str]] = []

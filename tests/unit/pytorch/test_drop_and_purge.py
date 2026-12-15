@@ -264,3 +264,32 @@ def test_a_dropped_components_cache_survives_the_eviction_of_another_models_cold
     _load("b", False)
     assert (root / fp_a / "weights_index.json").is_file()
     assert len([d for d in root.iterdir() if d.is_dir()]) == 2
+
+
+def test_a_drop_that_lands_between_the_check_and_the_locks_refuses_the_purge(tmp_path, monkeypatch):
+    """The purge checks the dropped markers again once it holds every component lock: a drop that wrote its marker
+    after the first check refuses the purge by name, and the cache (that component's only copy) stays."""
+    from contextlib import contextmanager
+    import neurobrix.core.state.quant_cache_layout as layout
+
+    (tmp_path / "nbx_home").mkdir()
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    m = tmp_path / "cache" / "m"
+    (m / "components" / "model" / "weights").mkdir(parents=True)
+    q = layout.quant_cache_root("pytorch") / "fp_m"
+    q.mkdir(parents=True)
+    (q / "manifest.json").write_text(json.dumps({"nbx_path": str(m.resolve()), "mode": "int8"}), encoding="utf-8")
+    real_lock = layout.exclusive_component_lock_nonblocking
+
+    @contextmanager
+    def _lock_after_a_drop(nbx_path, component):
+        layout.dropped_marker_path(nbx_path, component).write_text(
+            json.dumps({"mode": "int8", "fingerprint": "fp_m"}), encoding="utf-8")
+        with real_lock(nbx_path, component):
+            yield
+
+    monkeypatch.setattr(layout, "exclusive_component_lock_nonblocking", _lock_after_a_drop)
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: cannot --purge-quant-cache for 'm': original weight shards "
+                                           "were dropped for component\\(s\\) \\(model\\)"):
+        layout.purge_quant_caches(str(m))
+    assert q.is_dir()
