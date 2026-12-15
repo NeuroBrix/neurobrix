@@ -32,17 +32,11 @@ from nbxtensor.random import draw_from_masked_logits
 from neurobrix.core.runtime_values import max_tokens_of
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 from neurobrix.core.flow.shared_steps import _is_tensor, float32_host   # dual_ar and tts_llm, the same
-from neurobrix.core.flow.speech_cfm import graph_input_names, leg_seed, speech_codes, speech_contract
+from neurobrix.core.flow.speech_cfm import graph_input_names, speech_codes, speech_contract
 import logging
 from nbxtensor import device as _nbx_device
 from neurobrix.triton import census as _triton_census   # the shadow's pace and extent walk (the Triton branch's census)
 _log = logging.getLogger(__name__)
-
-
-# Deterministic sampler seed - shared by both triton modes so triton-seq and
-# triton-compiled produce reproducible (and, given matching logits, identical)
-# speech tokens. Same discipline as core/flow/dual_ar's _DUALAR_SEED.
-_TTS_LLM_SEED = 1234
 
 
 # The speech leg's token table (its flow_encoder's), found by its canonical token (the neurotaxe's rule 8): the vendors
@@ -88,21 +82,24 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
     def execute(self) -> Dict[str, Any]:
         """Execute TTS-LLM pipeline."""
         flow = self.ctx.pkg.topology.get("flow", {})
-        audio_config = flow.get("audio", {})
-        if not audio_config:
-            audio_config = flow
+        audio_config = flow.get("audio", {}) or flow
         stages = audio_config.get("stages", [])
         defaults = self.ctx.pkg.defaults
         device_idx = parse_device_idx(self.ctx.primary_device)
         _nbx_device.select(device_idx)
 
         speech_contract(self.ctx)   # the token2wav leg the speech LM's ids are spoken by, refused before any decode
+        # The request's one seed (its --seed, else the container's): the speech LM's sampler and the leg's noise.
+        from neurobrix.triton.core.runtime.executor import RuntimeExecutor
+        seed = RuntimeExecutor.run_seed(self.ctx.variable_resolver.resolved, defaults)
+        if seed is None:
+            raise RuntimeError("ZERO FALLBACK: no RNG seed - the build must emit generation.seed into defaults.json; "
+                               "re-import a current build or pass --seed.")
+        seed = int(seed)
         ve_stage, lm_stage = tts_llm_stages(stages)
 
         if lm_stage is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: tts_llm flow requires a stage with execution=autoregressive."
-            )
+            raise RuntimeError("ZERO FALLBACK: tts_llm flow requires a stage with execution=autoregressive.")
 
         # -- Step 1: Tokenize text input --
         prompt = self.ctx.variable_resolver.resolved.get("global.prompt")
@@ -261,12 +258,10 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         _log.debug(f"   [{lm_name}] Generating speech tokens (max={max_tokens})...")
         start = time.perf_counter()
 
-        # Deterministic sampler - PER-MODE reproducibility (not cross-mode token
-        # identity: per-engine logits differ at fp16, so `choice` flips boundary
-        # tokens). Seed overridable for diagnostics. Same pattern as dual_ar.
-        import os as _os_seed
-        rng = np.random.RandomState(
-            int(_os_seed.environ.get("NBX_TTS_LLM_SEED", _TTS_LLM_SEED)))
+        # Deterministic sampler on the request's one seed (the leg's too) - PER-MODE
+        # reproducibility (not cross-mode token identity: per-engine logits differ at
+        # fp16, so `choice` flips boundary tokens). A seed sweep is a --seed sweep.
+        rng = np.random.RandomState(seed)
 
         # The speech LM decodes on its KV cache (triton/flow/decoder_cache): one sequence per
         # context, the CFG uncond context a second BRANCH of the same cache (Prism prices both,
@@ -300,8 +295,8 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         generated_ids: list = []
 
         # Diagnostic component-isolation hook (gated, default-off): force a fixed
-        # speech-token sequence (skip decode) so the vocoder can be diffed across
-        # engines on IDENTICAL tokens. Mirror of core (R30). Same class as
+        # speech-token sequence (skip decode) so the token2wav leg can be diffed
+        # across engines on IDENTICAL tokens. Mirror of core (R30). Same class as
         # NBX_DUMP_TIDS.
         import os as _os_fsi
         _force_ids = _os_fsi.environ.get("NBX_FORCE_SPEECH_IDS")
@@ -391,15 +386,15 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
             release_flow_memory(self.ctx.primary_device)
 
         # -- Step 4: the speech leg's token2wav (speech tokens -> audio) --
-        self._speak(generated_ids, ids, max_tokens)
+        self._speak(generated_ids, ids, seed, max_tokens)
 
         return self.ctx.variable_resolver.resolve_all()
 
-    def _speak(self, generated_ids: List[int], text_ids: List[int], max_tokens: int) -> None:
+    def _speak(self, generated_ids: List[int], text_ids: List[int], seed: int, max_tokens: int) -> None:
         """The speech LM's ids the speech leg's encoder embeds (its start/stop ids dropped), bound as
-        `global.generated_token_ids`, spoken by the leg's token2wav section (topology.flow.speech), which binds
-        `global.output_audio` for the output dispatch. A census shadow meets every key class of the codes' extent
-        (a value it does not have) up to the request's token bound."""
+        `global.generated_token_ids`, spoken by the leg's token2wav section (topology.flow.speech) under the request's
+        `seed`, which binds `global.output_audio` for the output dispatch. A census shadow meets every key class of the
+        codes' extent (a value it does not have) up to the request's token bound."""
         import os as _os_fsi
         from neurobrix.kernels import census as _census
         from neurobrix.triton.flow.speech_cfm import SpeechCFMLeg
@@ -413,7 +408,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
                 _jd_si.dump([int(t) for t in speech_ids], _f_si)
             _log.debug(f"   [tts_llm] Dumped {len(speech_ids)} speech ids -> {_os_fsi.environ['NBX_DUMP_SPEECH_IDS']}")
         resolved["global.generated_token_ids"] = speech_ids
-        leg, seed = SpeechCFMLeg(self), leg_seed(resolved, defaults)
+        leg = SpeechCFMLeg(self)
         dev, dtype = parse_device_idx(self.ctx.primary_device), self._compute_dtype()
 
         def _token2wav(codes):

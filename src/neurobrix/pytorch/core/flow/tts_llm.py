@@ -31,8 +31,8 @@ from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 from neurobrix.pytorch.core.flow.table_gather import gather_rows
 from neurobrix.core.runtime_values import max_tokens_of
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
-from neurobrix.core.flow.tts_llm import TTS_LLM_SEED, log  # this file's pure names: one object, shared state
-from neurobrix.core.flow.speech_cfm import graph_input_names, leg_seed, speech_codes, speech_contract
+from neurobrix.core.flow.tts_llm import log  # this file's pure names: one object, shared state
+from neurobrix.core.flow.speech_cfm import graph_input_names, speech_codes, speech_contract
 
 
 # The speech leg's token table (its flow_encoder's), found by its canonical token (the neurotaxe's rule 8): the vendors
@@ -219,10 +219,10 @@ class TTSLLMEngine(ComponentFlowHandler):
         last = out[:, -1:, :]
         return torch.matmul(last, speech_head_w_typed.T.to(last.dtype))  # [1,1,vocab]
 
-    def _speak(self, generated_ids: List[int], text_ids: List[int], device, dtype) -> None:
+    def _speak(self, generated_ids: List[int], text_ids: List[int], seed: int, device, dtype) -> None:
         """The speech LM's ids the speech leg's encoder embeds (its start/stop ids dropped), bound as
-        `global.generated_token_ids`, spoken by the leg's token2wav section (topology.flow.speech), which binds
-        `global.output_audio` for the output dispatch."""
+        `global.generated_token_ids`, spoken by the leg's token2wav section (topology.flow.speech) under the request's
+        `seed`, which binds `global.output_audio` for the output dispatch."""
         import os as _os_fsi
         from neurobrix.pytorch.core.flow.speech_cfm import SpeechCFMLeg
         resolved, defaults = self.ctx.variable_resolver.resolved, self.ctx.pkg.defaults
@@ -235,7 +235,7 @@ class TTSLLMEngine(ComponentFlowHandler):
                 _jd_si.dump([int(t) for t in speech_ids], f_si)
             log.debug(f"   [tts_llm] Dumped {len(speech_ids)} speech ids -> {_os_fsi.environ['NBX_DUMP_SPEECH_IDS']}")
         resolved["global.generated_token_ids"] = speech_ids
-        SpeechCFMLeg(self).token2wav(speech_ids, leg_seed(resolved, defaults), device, dtype, text_ids)
+        SpeechCFMLeg(self).token2wav(speech_ids, seed, device, dtype, text_ids)
         if not self.ctx.persistent_mode:
             for comp in speech_contract(self.ctx)["components"].values():
                 self._unload_component_weights(comp)
@@ -285,8 +285,9 @@ class TTSLLMEngine(ComponentFlowHandler):
             pass  # no guidance_scale in cascade -> disabled (cond-only)
         return max_tokens, temp, top_p, min_p, rep, eos_id, bos_id, do_cfg, g_scale, CFGEngine
 
-    def _run_t3_decode_loop(self, lm_name: str, lm_stage: Dict[str, Any], defaults: Dict[str, Any], speaker_emb, input_ids: torch.Tensor, device, dtype) -> List[int]:
-        """Configure CFG, load T3 weights, and run the autoregressive speech token loop: the ids it drew."""
+    def _run_t3_decode_loop(self, lm_name: str, lm_stage: Dict[str, Any], defaults: Dict[str, Any], speaker_emb, input_ids: torch.Tensor, seed: int, device, dtype) -> List[int]:
+        """Configure CFG, load T3 weights, and run the autoregressive speech token loop under the request's `seed`: the
+        ids it drew."""
         import os as _os_fsi
         from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
         from neurobrix.pytorch.core.flow.decode_topk import log_topk
@@ -319,12 +320,12 @@ class TTSLLMEngine(ComponentFlowHandler):
         # lm_facts.decode_sequences). NBX_KV_RECOMPUTE=1 keeps the whole-context oracle.
         kv = open_decoder_cache(self.ctx, lm_name, max_tokens)
         c_steps, u_steps = DecodeSteps(kv, kv.branch_state() if kv is not None else None), DecodeSteps(kv, kv.new_branch() if kv is not None else None)
-        # Deterministic sampler shared with the triton handler (same algorithm +
-        # seed) - gives PER-MODE reproducibility. NB: it does NOT make the four
-        # modes pick identical tokens (the per-engine logits differ at the fp16
-        # level, so `choice` flips boundary tokens and the paths diverge). Seed
-        # overridable for diagnostics (seed sweep). Same pattern as dual_ar.
-        rng = np.random.RandomState(int(_os_fsi.environ.get("NBX_TTS_LLM_SEED", TTS_LLM_SEED)))
+        # Deterministic sampler shared with the triton handler (same algorithm, the
+        # request's one seed, the leg's too) - gives PER-MODE reproducibility. NB: it
+        # does NOT make the four modes pick identical tokens (the per-engine logits
+        # differ at the fp16 level, so `choice` flips boundary tokens and the paths
+        # diverge). A seed sweep is a --seed sweep.
+        rng = np.random.RandomState(seed)
         nsteps = len(forced_seq) if teacher else (0 if force_ids else max_tokens)
         for step in range(nsteps):
             # Conditional (and, under CFG, unconditional) forward(s) → guided logits.
@@ -378,6 +379,13 @@ class TTSLLMEngine(ComponentFlowHandler):
         stages = audio_config.get("stages", [])
         defaults, device, dtype = self.ctx.pkg.defaults, self.ctx.primary_device, self.ctx.compute_dtype()
         speech_contract(self.ctx)   # the token2wav leg the speech LM's ids are spoken by, refused before any decode
+        # The request's one seed (its --seed, else the container's): the speech LM's sampler and the leg's noise.
+        from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
+        seed = RuntimeExecutor.run_seed(self.ctx.variable_resolver.resolved, defaults)
+        if seed is None:
+            raise RuntimeError("ZERO FALLBACK: no RNG seed - the build must emit generation.seed into defaults.json; "
+                               "re-import a current build or pass --seed.")
+        seed = int(seed)
         # Separate stages by role
         ve_stage, lm_stage = self._resolve_tts_stages(stages)
         # ── Step 1: Tokenize text input ──
@@ -385,9 +393,9 @@ class TTSLLMEngine(ComponentFlowHandler):
         # ── Step 2: Voice encoder (speaker embedding) ──
         speaker_emb = self._run_voice_encoder(ve_stage)
         # ── Step 3: Autoregressive speech token generation ──
-        generated_ids = self._run_t3_decode_loop(lm_stage["component"], lm_stage, defaults, speaker_emb, input_ids, device, dtype)
+        generated_ids = self._run_t3_decode_loop(lm_stage["component"], lm_stage, defaults, speaker_emb, input_ids, seed, device, dtype)
         # ── Step 4: the speech leg's token2wav (speech tokens → audio) ──
-        self._speak(generated_ids, input_ids[0].tolist(), device, dtype)
+        self._speak(generated_ids, input_ids[0].tolist(), seed, device, dtype)
         return self.ctx.variable_resolver.resolve_all()
 
     # ─── Helpers ──────────────────────────────────────────────────────────────

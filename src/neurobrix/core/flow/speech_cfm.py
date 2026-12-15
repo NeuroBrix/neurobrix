@@ -3,8 +3,8 @@ compiled engine.
 
 Second speech-leg VARIANT, dispatched DATA-DRIVEN on the contract's
 condition_type (`hidden_text_merge`) - the tap+chatml class keeps
-core/flow/speech.py. Vendor chain (MiniCPM-o class,
-_generate_speech_non_streaming):
+core/flow/speech.py. Vendor chain (_generate_speech_non_streaming of the
+omni class):
 
   1. tts span over the FULL id sequence (prompt carries the tts-bos
      marker via the template; generation runs until the tts-eos or the
@@ -74,17 +74,6 @@ def speech_contract(ctx) -> Dict[str, Any]:
     return sp
 
 
-def leg_seed(resolved: Dict[str, Any], defaults: Dict[str, Any]) -> int:
-    """The request's seed (`global.seed`), else the container's `seed`; none is refused (seed 0 is a seed)."""
-    seed = resolved.get("global.seed")
-    if seed is None:
-        seed = defaults.get("seed")
-    if seed is None:
-        raise RuntimeError("ZERO FALLBACK: no RNG seed - the build must emit generation.seed into defaults.json "
-                           "(or the request gives --seed).")
-    return int(seed)
-
-
 def cfm_steps(resolved: Dict[str, Any], voc: Dict[str, Any]) -> int:
     """The CFM step count: the request's `--steps` (`global.num_inference_steps`, the key the command line and the
     server write) before the container's `vocoder.n_timesteps`."""
@@ -97,9 +86,8 @@ def cfm_steps(resolved: Dict[str, Any], voc: Dict[str, Any]) -> int:
 
 def cfm_time_grid(voc: Dict[str, Any], n_steps: int) -> List[float]:
     """The n_steps + 1 solver times: the uniform grid on [0, 1] through `vocoder.t_scheduler`. A block that names
-    no schedule is integrated on the cosine grid it was built for (MiniCPM-o's); a name the leg has no schedule for
-    is refused."""
-    name = voc.get("t_scheduler", "cosine")
+    no schedule, or one the leg has none for, is refused."""
+    name = require(voc, "t_scheduler", "CFM time schedule")
     sched = T_SCHEDULES.get(name)
     if sched is None:
         raise RuntimeError(f"ZERO FALLBACK: vocoder.t_scheduler '{name}' has no schedule in the speech leg "
@@ -109,8 +97,8 @@ def cfm_time_grid(voc: Dict[str, Any], n_steps: int) -> List[float]:
 
 def encoder_trim(voc: Dict[str, Any]) -> int:
     """Mel frames cut off the encoder's tail: none when `vocoder.finalize` is true (the encoder keeps its look-ahead
-    frames) or absent; `pre_lookahead_len * up_rate` when it is false."""
-    if voc.get("finalize", True):
+    frames), `pre_lookahead_len * up_rate` when it is false; a block that does not say is refused."""
+    if require(voc, "finalize", "encoder look-ahead"):
         return 0
     return int(require(voc, "pre_lookahead_len", "finalize")) * int(require(voc, "up_rate", "finalize"))
 

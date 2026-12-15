@@ -3,8 +3,8 @@ compiled engine.
 
 Second speech-leg VARIANT, dispatched DATA-DRIVEN on the contract's
 condition_type (`hidden_text_merge`) - the tap+chatml class keeps
-core/flow/speech.py. Vendor chain (MiniCPM-o class,
-_generate_speech_non_streaming):
+core/flow/speech.py. Vendor chain (_generate_speech_non_streaming of the
+omni class):
 
   1. tts span over the FULL id sequence (prompt carries the tts-bos
      marker via the template; generation runs until the tts-eos or the
@@ -22,7 +22,7 @@ _generate_speech_non_streaming):
   4. token2wav: speaker constants (runtime/speech_constants.safetensors
      - BUILD-precomputed x-vector + prompt tokens + prompt mel; the
      runtime NEVER runs ONNX, R34) -> flow_encoder component on
-     cat(prompt, generated) tokens -> CFM Euler loop (cosine t_span,
+     cat(prompt, generated) tokens -> CFM Euler loop (t_scheduler grid,
      CFG (1+r)*cond - r*uncond, initial noise from the SHARED
      seeded_gaussian frontier) over the flow_decoder component ->
      mel slice -> vocoder component -> 24 kHz waveform in
@@ -38,7 +38,7 @@ import torch
 from neurobrix.pytorch.seeded_draw import SeededDrawStream, seeded_gaussian
 from neurobrix.core.flow.base import FlowLeg
 from neurobrix.core.flow.speech_cfm import (  # this file's pure names: one object, shared state
-    ENCODER_PROMPT_INPUT, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names, leg_seed, log, require,
+    ENCODER_PROMPT_INPUT, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names, log, require,
     speaker_key, speech_contract,
 )
 
@@ -250,7 +250,13 @@ class SpeechCFMLeg(FlowLeg):
         slots = {k: require(comps, k, "speech components") for k in (
             "text_embedding", "hidden_projection", "backbone", "codec_head", "codec_embedding",
         )}
-        seed = leg_seed(self.resolved, self.ctx.pkg.defaults)
+        # The request's seed (its --seed, else the container's): the codec draws and the solver noise.
+        from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
+        seed = RuntimeExecutor.run_seed(self.resolved, self.ctx.pkg.defaults)
+        if seed is None:
+            raise RuntimeError("ZERO FALLBACK: no RNG seed - the build must emit generation.seed into defaults.json; "
+                               "re-import a current build or pass --seed.")
+        seed = int(seed)
         # ── 1. tts span over the full sequence ──────────────────────
         span_ids, span_hidden, lo, hi = self._extract_tts_span(tts_bos, tts_eos, state["full_ids"], state["lm_hidden"], device)
         log.debug(f"   [speech_cfm] tts span [{lo}:{hi}) - {len(span_ids)} tokens, seed={seed}")

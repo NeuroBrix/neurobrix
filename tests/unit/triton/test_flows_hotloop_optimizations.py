@@ -115,7 +115,7 @@ def test_tts_llm_on_device_speech_head_and_kv_no_concat(monkeypatch) -> None:
 
     monkeypatch.setattr(tts_llm_mod.np, "concatenate", _spy_concat)
 
-    resolved = {"global.prompt": "hi"}
+    resolved = {"global.prompt": "hi", "global.seed": 0}
     eng = object.__new__(tts_llm_mod.TritonTTSLLMEngine)
     eng.ctx = SimpleNamespace(
         pkg=SimpleNamespace(

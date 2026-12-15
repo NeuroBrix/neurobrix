@@ -60,10 +60,10 @@ def test_the_pytorch_speech_step_binds_the_waveform_and_leaves_the_working_direc
     flow.ctx = SimpleNamespace(executors={"enc": encoder}, persistent_mode=True,
                                pkg=SimpleNamespace(defaults={}, topology={"flow": {"speech": {
                                    "components": {"flow_encoder": "enc"}}}}),
-                               variable_resolver=SimpleNamespace(resolved={"global.seed": 0}))
+                               variable_resolver=SimpleNamespace(resolved={}))
     monkeypatch.chdir(tmp_path)
 
-    flow._speak([5, 6, 7], [1], "cpu", torch.float32)
+    flow._speak([5, 6, 7], [1], 0, "cpu", torch.float32)
 
     assert list(tmp_path.iterdir()) == []
     assert flow.ctx.variable_resolver.resolved["global.output_audio"] is wave

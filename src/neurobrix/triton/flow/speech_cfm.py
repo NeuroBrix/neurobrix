@@ -24,7 +24,7 @@ Structure is the compiled leg's, section for section:
   5. waveform to resolved["global.output_audio"] (NBX fp32; the
      tts_llm/omni triton store idiom)
 
-The contract readers (steps, schedule, finalize, speaker, seed) are the
+The contract readers (steps, schedule, finalize, speaker) are the
 pure ones of core/flow/speech_cfm.py, which both branches share.
 
 Every quantity comes from topology.flow.speech / pkg.defaults - no
@@ -42,7 +42,7 @@ from nbxtensor.random import SeededDrawStream, seeded_gaussian
 from nbxtensor.memory import needs_move, transfer_tensor
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
 from neurobrix.core.flow.speech_cfm import (   # the token2wav contract's pure readers, both branches
-    ENCODER_PROMPT_INPUT, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names, leg_seed, speaker_key,
+    ENCODER_PROMPT_INPUT, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names, speaker_key,
     speech_contract,
 )
 from neurobrix.triton.flow.speech import _require
@@ -339,7 +339,13 @@ class SpeechCFMLeg(FlowLeg):
         dtype = lm_hidden.dtype
         self._dev = int(lm_hidden.device.index)
         comps = _require(sp, "components", "functional component slots")
-        seed = leg_seed(self.resolved, self.ctx.pkg.defaults)
+        # The request's seed (its --seed, else the container's): the codec draws and the solver noise.
+        from neurobrix.triton.core.runtime.executor import RuntimeExecutor
+        seed = RuntimeExecutor.run_seed(self.resolved, self.ctx.pkg.defaults)
+        if seed is None:
+            raise RuntimeError("ZERO FALLBACK: no RNG seed - the build must emit generation.seed into defaults.json; "
+                               "re-import a current build or pass --seed.")
+        seed = int(seed)
         # ── 1. tts span over the full sequence ──────────────────────
         span_ids, span_hidden = self._extract_tts_span(sp, state["full_ids"], lm_hidden)
         # ── 2. condition: additive merge + prefix ────────────────────
