@@ -48,6 +48,13 @@ REAL_CONFIG_FILE = _paths.CONFIG_FILE
 REAL_ROOTS = tuple(dict.fromkeys(
     [Path.home() / ".neurobrix", _paths.engine_home()]
     + [Path(v).expanduser() for v in REAL_ENV.values() if v]))
+#: the real home, cache and store as the caller's environment resolves them (what `real_home` puts back)
+REAL_HOME = _paths.engine_home()
+try:
+    REAL_CACHE, REAL_STORE = (_paths.cache_dir(create=False), _paths.store_dir(create=False))
+except _paths.PathNotConfigured:                    # a configured location that is not there: named by the engine
+    REAL_CACHE, REAL_STORE = (REAL_HOME / "cache", REAL_HOME / "store")
+_REPO = Path(__file__).resolve().parents[1]
 _SESSION_HOME = Path(_tempfile.mkdtemp(prefix="nbx-test-home-"))
 #: the prefix of every home this suite makes; a constant computed under one is re-pointed too
 _HOME_PREFIX = "nbx-test-home-"
@@ -100,17 +107,26 @@ def _constant_names(name, module):
     return names
 
 
-def _home_constants():
-    """(module, name, relative part, type) of every upper-case module constant of the engine or of its library that
-    is a path under a real root or under a home this suite made."""
+def _ours(name, module) -> bool:
+    """The engine, its library, and every module of this repository (its tools and benchmarks compute `CACHE` and
+    the like at their import)."""
+    if name.startswith(("neurobrix", "nbxtensor")):
+        return True
+    f = getattr(module, "__file__", None)
+    return bool(f) and str(f).startswith(str(_REPO) + _os.sep)
+
+
+def _home_constants(real: bool = True, made: bool = True):
+    """(module, name, relative part, type) of every upper-case module constant of the engine, its library or this
+    repository that is a path under a real root (`real`) or under a home this suite made (`made`)."""
     found = []
     for name, module in list(sys.modules.items()):
-        if module is None or not name.startswith(("neurobrix", "nbxtensor")):
+        if module is None or not _ours(name, module):
             continue
         for attr in _constant_names(name, module):
             value = getattr(module, attr, None)
-            hit = _under(value, REAL_ROOTS)
-            rel = hit[1] if hit else _made_home(value)
+            hit = _under(value, REAL_ROOTS) if real else None
+            rel = hit[1] if hit else (_made_home(value) if made else None)
             if rel is not None:
                 found.append((module, attr, rel, type(value)))
     return found
@@ -138,10 +154,23 @@ def real_home_environment():
         _paths.CONFIG_FILE = config_file
 
 
+def _real_of(rel: Path) -> Path:
+    """Where a path relative to a made home sits in the real one: the cache and the store where the caller keeps them."""
+    head = rel.parts[:1]
+    if head == ("cache",):
+        return REAL_CACHE.joinpath(*rel.parts[1:])
+    if head == ("store",):
+        return REAL_STORE.joinpath(*rel.parts[1:])
+    return REAL_HOME / rel
+
+
 @pytest.fixture
-def real_home():
-    """The real home, asked for by name: the test runs with the caller's variables and the engine's own constants, and
-    may write there. No test of the card-less suite asks for it."""
+def real_home(monkeypatch):
+    """The real home, asked for by name: the test runs with the caller's variables, and every constant a module
+    computed under a home this suite made points back at the real one; the test may write there. Only the tests that
+    read this machine's installed models or its generated hardware profile ask for it."""
+    for module, attr, rel, kind in _home_constants(real=False):
+        monkeypatch.setattr(module, attr, kind(_real_of(rel)) if kind is not str else str(_real_of(rel)))
     with real_home_environment():
         yield Path(_paths.engine_home())
 
