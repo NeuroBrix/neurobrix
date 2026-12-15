@@ -356,3 +356,61 @@ def test_a_drop_whose_cache_an_eviction_removed_first_refuses_and_keeps_the_shar
     with pytest.raises(RuntimeError, match="ZERO FALLBACK: cannot --drop-original-weights for 'lm': incomplete quant cache"):
         rq._drop_shards_if_ready(str(model_dir), "lm", "int8", torch.float16, {}, cache_dir=cache)
     assert (comp_dir / "shard_0.safetensors").is_file() and not (comp_dir / ".shards_dropped.json").exists()
+
+
+def test_a_purge_that_runs_during_a_drop_never_loses_the_weights(tmp_path, monkeypatch):
+    """A purge started while a drop holds its branch's cache lock (here inside the drop's dense save) waits on that lock:
+    either the drop completes with its cache intact and the purge then refuses by name on the dropped marker, or the
+    purge ran first and the drop refuses by name keeping the original shards. The weights always keep one copy."""
+    import threading
+    import time
+    import neurobrix.pytorch.core.runtime.runtime_quant as rq
+    from neurobrix.core.state.quant_cache_layout import purge_quant_caches, quant_cache_root
+
+    (tmp_path / "nbx_home").mkdir()
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    model_dir = tmp_path / "models" / "ModelRace"
+    comp_dir = model_dir / "components" / "lm"
+    comp_dir.mkdir(parents=True)
+    shard = comp_dir / "shard_0.safetensors"
+    shard.write_bytes(b"orig")
+    (comp_dir / "weights_index.json").write_text(json.dumps({"w": "shard_0.safetensors"}), encoding="utf-8")
+    cache = quant_cache_root("pytorch") / "ModelRace_lm_fp"
+    cache.mkdir(parents=True)
+    (cache / "manifest.json").write_text(json.dumps({"nbx_path": str(model_dir.resolve()), "component": "lm",
+                                                     "mode": "int8"}), encoding="utf-8")
+    (cache / "weights_index.json").write_text(json.dumps({"w": "w.nbxq1"}), encoding="utf-8")
+    (cache / "w.nbxq1").write_bytes(b"q")
+    purge = {}
+
+    def _purge():
+        try:
+            purge["result"] = purge_quant_caches(str(model_dir))
+        except RuntimeError as exc:
+            purge["error"] = str(exc)
+
+    thread = threading.Thread(target=_purge)
+    real_save = rq._save_nonquant_cache
+
+    def _save_then_purge(cache_dir, loaded):
+        real_save(cache_dir, loaded)
+        thread.start()
+        time.sleep(0.5)                                      # the purge's moment, inside the drop's locked window
+
+    monkeypatch.setattr(rq, "_save_nonquant_cache", _save_then_purge)
+    drop_error = None
+    try:
+        rq._drop_shards_if_ready(str(model_dir), "lm", "int8", torch.float16, {"norm.weight": torch.ones(4, dtype=torch.float16)}, cache_dir=cache)
+    except RuntimeError as exc:
+        drop_error = str(exc)
+    thread.join(timeout=30)
+    assert not thread.is_alive()
+    if drop_error is None:
+        assert (cache / "weights_index.json").is_file() and (cache / "w.nbxq1").is_file()
+        assert (comp_dir / ".shards_dropped.json").is_file() and not shard.exists()
+        assert "result" not in purge
+        assert "ZERO FALLBACK: cannot --purge-quant-cache for 'ModelRace'" in purge["error"]
+    else:
+        assert "ZERO FALLBACK: cannot --drop-original-weights for 'lm'" in drop_error
+        assert shard.is_file() and not (comp_dir / ".shards_dropped.json").exists()
+        assert "result" in purge

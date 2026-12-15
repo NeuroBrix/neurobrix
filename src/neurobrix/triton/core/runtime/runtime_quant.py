@@ -6,7 +6,6 @@ import inspect
 import json
 import logging
 import os
-from contextlib import contextmanager
 import shutil
 import time
 from pathlib import Path
@@ -31,12 +30,11 @@ from nbxtensor.dtype import parse_dtype
 from neurobrix.core.paths import engine_home
 from neurobrix.core.state.price import validate_weight_quant_option
 from neurobrix.core.state.quant_cache_layout import (
-    acquire_file_lock,
     atomic_write_bytes,
     drop_pin_is_live,
+    quant_cache_lock,
     read_dropped_marker,
     refuse_if_shards_dropped,
-    release_file_lock,
     shared_component_lock,
     triton_quant_cache_limits,
     unlink_extracted_shards_under_lock,
@@ -302,18 +300,8 @@ def _fingerprint_from_index(
     return h.hexdigest()[:24]
 
 
-@contextmanager
 def _quant_cache_lock(cache_root: Path, *, exclusive: bool):
-    cache_root.mkdir(parents=True, exist_ok=True)
-    lock_path = cache_root / ".triton_quant_cache.lock"
-    with lock_path.open("a+", encoding="utf-8") as fh:
-        acquire_file_lock(
-            fh, exclusive=exclusive, nonblocking=False, operation="--quantize-weights"
-        )
-        try:
-            yield
-        finally:
-            release_file_lock(fh)
+    return quant_cache_lock(cache_root, "triton", exclusive=exclusive)
 
 
 def _evict_quant_cache(cache_root: Path, *, keep_dir: Optional[Path] = None) -> None:

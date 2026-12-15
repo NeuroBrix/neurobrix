@@ -44,6 +44,14 @@ def quant_cache_root(branch: str) -> Path:
     return engine_home() / "cache" / "quant" / branch
 
 
+def quant_cache_lock_name(branch: str) -> str:
+    """The name of `branch`'s cache lock file, kept in its cache root: eviction and the drop take it exclusive, the warm
+    load shared, and the purge exclusive on every branch before its component locks (the drop's own order)."""
+    if branch not in QUANT_CACHE_BRANCHES:
+        raise ValueError(f"ZERO FALLBACK: no quant cache for branch {branch!r}; expected one of {QUANT_CACHE_BRANCHES}")
+    return f".{branch}_quant_cache.lock"
+
+
 def component_lock_path(nbx_path: str, component: str) -> Path:
     """Return the component-level lockfile path for extracted shard access."""
     return Path(nbx_path) / "components" / component / ".weights.lock"
@@ -158,6 +166,18 @@ def exclusive_component_lock_nonblocking(nbx_path: str, component: str):
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with open(lock_path, "a+", encoding="utf-8") as fh:
         acquire_file_lock(fh, exclusive=True, nonblocking=True)
+        try:
+            yield
+        finally:
+            release_file_lock(fh)
+
+
+@contextmanager
+def quant_cache_lock(cache_root: Path, branch: str, *, exclusive: bool, operation: str = "--quantize-weights"):
+    """Hold `branch`'s blocking cache lock on `cache_root` (`quant_cache_root(branch)`, or the root a test names)."""
+    cache_root.mkdir(parents=True, exist_ok=True)
+    with (cache_root / quant_cache_lock_name(branch)).open("a+", encoding="utf-8") as fh:
+        acquire_file_lock(fh, exclusive=exclusive, nonblocking=False, operation=operation)
         try:
             yield
         finally:
@@ -362,6 +382,11 @@ def _purge_under_component_locks(
     comp_root = extracted_root / "components"
     comp_names = sorted(p.name for p in comp_root.iterdir() if p.is_dir()) if comp_root.is_dir() else []
     with ExitStack() as stack:
+        # every branch's cache lock first, blocking: a drop holds its branch's from the cache check to the shards'
+        # unlink, so the purge waits for it to finish (then refuses below on its marker) or runs before its check
+        for branch in QUANT_CACHE_BRANCHES:
+            stack.enter_context(quant_cache_lock(quant_cache_root(branch), branch, exclusive=True,
+                                                 operation="--purge-quant-cache"))
         for cname in comp_names:
             stack.enter_context(exclusive_component_lock_nonblocking(str(extracted_root), cname))
         _refuse_purge_if_dropped(extracted_root)          # a drop that finished before the locks were taken
