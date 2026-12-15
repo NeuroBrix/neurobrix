@@ -33,12 +33,14 @@ from neurobrix.core.state.price import validate_weight_quant_option
 from neurobrix.core.state.quant_cache_layout import (
     acquire_file_lock,
     atomic_write_bytes,
+    drop_pin_is_live,
     read_dropped_marker,
     refuse_if_shards_dropped,
     release_file_lock,
     shared_component_lock,
     triton_quant_cache_limits,
     unlink_extracted_shards_under_lock,
+    write_drop_pin,
 )
 
 _log = logging.getLogger("neurobrix.triton.runtime_quant")
@@ -346,6 +348,8 @@ def _evict_quant_cache(
             if entries_ok and bytes_ok:
                 break
             if keep_dir is not None and d.resolve() == keep_dir.resolve():
+                continue
+            if drop_pin_is_live(d):            # a dropped component's only copy of its weights
                 continue
             shutil.rmtree(d)
             remaining -= 1
@@ -819,12 +823,14 @@ def _drop_triton_shards_if_ready(
         )
     _save_triton_nonquant_cache(cache_dir, loaded)
     _refuse_a_drop_that_loses_a_tensor(nbx_path, component, cache_dir, idx)
-    unlink_extracted_shards_under_lock(
-        nbx_path, component,
-        fingerprint=cache_dir.name,
-        mode=qw_mode,
-        dtype_label=getattr(compute_dtype, "name", str(compute_dtype)),
-    )
+    with _quant_cache_lock(cache_dir.parent, exclusive=True):     # eviction's lock: the pin lands with the marker
+        write_drop_pin(cache_dir, nbx_path, component)
+        unlink_extracted_shards_under_lock(
+            nbx_path, component,
+            fingerprint=cache_dir.name,
+            mode=qw_mode,
+            dtype_label=getattr(compute_dtype, "name", str(compute_dtype)),
+        )
 
 
 def _refuse_a_drop_that_loses_a_tensor(nbx_path: str, component: str, cache_dir: Path, quant_index: dict) -> None:

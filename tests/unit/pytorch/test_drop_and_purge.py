@@ -227,3 +227,40 @@ def test_purge_per_dir_bytes_and_remove_all_reports_skipped(tmp_path, monkeypatc
     out = capsys.readouterr().out
     assert "Skipped quant cache purge for ModelPurgeBytes" in out
     assert rec_all["skipped_quant_caches"][0]["model"] == "ModelPurgeBytes"
+
+
+def test_a_dropped_components_cache_survives_the_eviction_of_another_models_cold_build(tmp_path, monkeypatch):
+    """The cache a dropped component's marker names is that component's only copy: a cold build of another model under a
+    one-entry bound evicts around it (its pin, written with the marker under the cache lock), never it."""
+    import os
+    import neurobrix.pytorch.core.runtime.runtime_quant as rq
+    from neurobrix.core.state.quant_cache_layout import quant_cache_root, read_dropped_marker
+
+    (tmp_path / "nbx_home").mkdir()
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    monkeypatch.setenv("NBX_QUANT_CACHE_MAX_ENTRIES", "1")
+    monkeypatch.setattr(rq, "_quantize_entry_to_cache", lambda orig, nbxq_path, mode, gs, dev_str, pretranspose=False: (
+        (nbxq_path.write_bytes(b"NBXQ1"), SimpleNamespace(mode=mode))[1], 64, 0.001))
+    monkeypatch.setattr(rq, "load_quantized_tensor", lambda p, device="cpu": SimpleNamespace(loaded_from=str(p)))
+    dag = {"ops": {"lin": {"op_type": "aten::linear", "input_tensor_ids": ["x", "param::layers.0.q.weight"],
+                           "output_tensor_ids": ["y"]}}}
+    w = torch.zeros((8, 64), dtype=torch.float16)
+
+    def _load(name, drop):
+        nbx_dir = tmp_path / "models" / name
+        (nbx_dir / "components" / "model" / "weights").mkdir(parents=True)
+        (nbx_dir / "components" / "model" / "weights" / "s.safetensors").write_bytes(b"S" * 64)
+        (nbx_dir / "components" / "model" / "weights_index.json").write_text(json.dumps(
+            {"tensors": {"layers.0.q.weight": {"shard": "s.safetensors", "shape": [8, 64], "dtype": "float16"}}}),
+            encoding="utf-8")
+        rq.load_component_or_quant("int8", dag, name, lambda *_: {"layers.0.q.weight"}, str(nbx_dir), "model", "cpu",
+                                   torch.float16, None, None, None, lambda *_a, **_k: {"layers.0.q.weight": w},
+                                   lambda _l, q: q, drop_original_weights=drop)
+        return nbx_dir
+
+    fp_a = read_dropped_marker(str(_load("a", True)), "model")["fingerprint"]
+    root = quant_cache_root("pytorch")
+    os.utime(root / fp_a, (100.0, 100.0))                    # the oldest entry: the first eviction would take it
+    _load("b", False)
+    assert (root / fp_a / "weights_index.json").is_file()
+    assert len([d for d in root.iterdir() if d.is_dir()]) == 2

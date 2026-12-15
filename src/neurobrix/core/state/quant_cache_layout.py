@@ -236,6 +236,27 @@ def unlink_extracted_shards_under_lock(
         return 0
 
 
+DROP_PIN = "drop_pin.json"
+
+
+def write_drop_pin(cache_dir: Path, nbx_path: str, component: str) -> None:
+    """Pin `cache_dir` before its component's shards are dropped (under the branch's cache lock, which eviction holds):
+    it names the container and the component whose live `.shards_dropped.json` makes it their only copy."""
+    payload = {"nbx_path": str(Path(nbx_path).resolve()), "component": component}
+    atomic_write_bytes(cache_dir / DROP_PIN, json.dumps(payload, indent=2).encode("utf-8"))
+
+
+def drop_pin_is_live(cache_dir: Path) -> bool:
+    """Whether `cache_dir` is the only copy of a dropped component's weights: its pin names a component whose dropped
+    marker's fingerprint is this directory. Eviction never removes such a directory."""
+    pin = cache_dir / DROP_PIN
+    if not pin.is_file():
+        return False
+    named = json.loads(pin.read_text(encoding="utf-8"))
+    marker = read_dropped_marker(str(named["nbx_path"]), str(named["component"]))
+    return marker is not None and str(marker.get("fingerprint") or "") == cache_dir.name
+
+
 def _dir_size_bytes(path: Path) -> int:
     return sum(item.stat().st_size for item in path.rglob("*") if item.is_file())
 
