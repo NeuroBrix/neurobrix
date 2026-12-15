@@ -11,7 +11,7 @@ makes): on the host, int8 runs `aten::_weight_int8pack_mm` and both int4 modes `
 a host whose torch registers no such kernel keeps int8 on the dequantize-then-matmul path and refuses an int4 mode by
 name. The sequence resolves its linears as the executor makes it (`op_resolver.use_quantized_weights`).
 
-The toy step, in its traced form (each weight read through `aten::t`, eliminated at compile into a pre-transposed
+The toy step, in its built graph form (each weight read through `aten::t`, eliminated at compile into a pre-transposed
 bind): a = (x @ w1.T) * k + x, y = a @ w2.T + a, where the multiply is an intercepted op whose factor grows every step
 (Python state, as the KV cache's length): it runs eagerly between captured stretches, and the step's output is made
 by a captured op, in graph memory.
@@ -65,7 +65,7 @@ KERNEL = {"int8": "_weight_int8pack_mm", "int4": "_weight_int4pack_mm_for_cpu",
 
 
 # ---------------------------------------------------------------------------
-# The traced step
+# The built step
 # ---------------------------------------------------------------------------
 
 def _t(tid):

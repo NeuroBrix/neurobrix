@@ -9,7 +9,7 @@ card-less run (`needs_device`). The weights are quantized by the library's publi
 linears as the executor makes it (`use_quantized_weights`, then `wrap_compiled_op`), so each `aten::mm` runs the
 library's `quantized_matmul` on the card.
 
-The toy step, in its traced form (each weight read through `aten::t`, eliminated at compile into a pre-transposed
+The toy step, in its built graph form (each weight read through `aten::t`, eliminated at compile into a pre-transposed
 bind): a = x @ w1.T + x, y = a @ w2.T + a. A new token every step; the first run of the bucket measures, the second
 records, the third replays then runs the normal path beside it (the divergence guard), every later one replays.
 
