@@ -1096,8 +1096,8 @@ class CompiledOpResolver:
             return self._op_cache[op_name]
 
         if self.use_quantized_weights and op_name in ("mm", "addmm", "matmul", "linear"):
-            from neurobrix.pytorch.core.dtype.runtime_quant import resolve_quantized_linear_op
-            return resolve_quantized_linear_op(op_name)
+            from neurobrix.pytorch.core.runtime.runtime_quant import maybe_wrap_quantized_op
+            return maybe_wrap_quantized_op(True, op_name, getattr(torch.ops.aten, op_name))
         # Priority 1: torch.ops.aten
         if hasattr(torch.ops.aten, op_name):
             op = getattr(torch.ops.aten, op_name)

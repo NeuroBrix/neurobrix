@@ -39,7 +39,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import torch
 
-from neurobrix.pytorch.core.dtype.runtime_quant import QuantizedWeight   # a bound quantized weight is a weight
+from neurobrix.pytorch.core.dtype.weight_quant import QuantizedWeight   # a bound quantized weight is a weight
 
 from neurobrix.pytorch.core.runtime.graph.attention_mask import hold_fixed_content
 
@@ -97,7 +97,7 @@ def _storage(t: torch.Tensor) -> int:
 def _placement(t) -> tuple:
     """Where a recorded kernel reads `t`: its storage, its element offset in it, its shape, strides and dtype. Two
     tensors of one placement have one address: the storage's plus the offset times the dtype's size. A bound quantized
-    weight (pytorch/core/dtype/runtime_quant.QuantizedWeight) is read where its packed data and its scales are, by the
+    weight (pytorch/core/dtype/weight_quant.QuantizedWeight) is read where its packed data and its scales are, by the
     kernel it is bound to."""
     if isinstance(t, QuantizedWeight):
         return ("quantized", t.mode, t.kernel, t.pretransposed, t.group_size, _placement(t.data), _placement(t.scale))

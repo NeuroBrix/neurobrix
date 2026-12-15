@@ -11,7 +11,7 @@ from neurobrix.cli.commands.info import cmd_inspect
 from neurobrix.core.state.quant_cache_layout import (
     dropped_marker_path,
     inspect_quant_disk_cache,
-    quant_cache_dir,
+    quant_cache_root,
 )
 
 
@@ -29,9 +29,9 @@ def test_inspect_quant_disk_cache_two_model_isolation_and_cli_json(tmp_path, mon
     shard_a = comp_a / "model-00001.safetensors"
     shard_a.write_bytes(b"0" * 128)
 
-    c_a = quant_cache_dir("TinyLlama_model_aaaa1111")
+    c_a = quant_cache_root("pytorch") / "TinyLlama_model_aaaa1111"
     c_a.mkdir(parents=True)
-    (c_a / "component_index.json").write_text(
+    (c_a / "manifest.json").write_text(
         json.dumps({"mode": "int8", "nbx_path": str(nbx_a)}), encoding="utf-8",
     )
     (c_a / "weights.nbxq1").write_bytes(b"q" * 64)
@@ -43,16 +43,16 @@ def test_inspect_quant_disk_cache_two_model_isolation_and_cli_json(tmp_path, mon
         json.dumps({"model_name": "OtherModel", "nbx_container_version": "0.2", "family": "llm"}),
         encoding="utf-8",
     )
-    c_b = quant_cache_dir("OtherModel_model_bbbb2222")
+    c_b = quant_cache_root("pytorch") / "OtherModel_model_bbbb2222"
     c_b.mkdir(parents=True)
-    (c_b / "component_index.json").write_text(
+    (c_b / "manifest.json").write_text(
         json.dumps({"mode": "int4", "nbx_path": str(nbx_b)}), encoding="utf-8",
     )
     (c_b / "weights.nbxq1").write_bytes(b"b" * 200)
 
-    c_b_bad = quant_cache_dir("OtherModel_model_corrupt")
+    c_b_bad = quant_cache_root("pytorch") / "OtherModel_model_corrupt"
     c_b_bad.mkdir(parents=True)
-    (c_b_bad / "component_index.json").write_text("{not-json", encoding="utf-8")
+    (c_b_bad / "manifest.json").write_text("{not-json", encoding="utf-8")
 
     # Inspecting TinyLlama sees ONLY TinyLlama (ignores OtherModel int4 and OtherModel corrupt)
     info_a = inspect_quant_disk_cache(str(nbx_a))
@@ -108,9 +108,9 @@ def test_inspect_quant_disk_cache_refuses_corrupt_index_for_same_model(tmp_path,
     monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "home"))
     nbx = tmp_path / "TinyLlama"
     (nbx / "components" / "model").mkdir(parents=True)
-    bad_dir = quant_cache_dir("TinyLlama_model_bad")
+    bad_dir = quant_cache_root("pytorch") / "TinyLlama_model_bad"
     bad_dir.mkdir(parents=True)
-    (bad_dir / "component_index.json").write_text("{not-json", encoding="utf-8")
+    (bad_dir / "manifest.json").write_text("{not-json", encoding="utf-8")
 
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         inspect_quant_disk_cache(str(nbx))

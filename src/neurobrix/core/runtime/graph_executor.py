@@ -1970,7 +1970,7 @@ class GraphExecutor:
                     f"--triton, or use the full-precision build published "
                     f"next to this variant. (Chantier: compiled-mode "
                     f"encoded-weight execution.)")
-        WeightLoader = self._torch_side("core.io.weight_loader").WeightLoader
+        load_component_weights = self._torch_side("core.io.weight_loader").load_component_weights
         held_weights = self._torch_side("strategies.pinned_block").held_weights     # a piece Prism holds in host RAM
         # The weights arrive in the dtype the component COMPUTES in - fp32 on
         # a host placement, the plan's dtype on a card - so the engine's
@@ -1986,11 +1986,14 @@ class GraphExecutor:
         _only, _taken = self._borrow(_only) if only is None else (_only, {})
         _only, _mapped = self._split_expert_files(_only, only, nbx_path, component, torch_dtype)
         _t_load = time.perf_counter()
-        def _read(device):          # the container's bytes on `device` (a piece held in host RAM: "cpu", once)
-            with WeightLoader(nbx_path) as loader:
-                return (loader.load_component_with_shard_map(component, shard_map, torch_dtype, only=_only)
-                        if shard_map else loader.load_component(component, device, torch_dtype, only=_only))
-        loaded = self._torch_side("core.dtype.quant_cache").load_native_or_quantized(self, _read, held_weights, nbx_path, component, shard_map, only, weight_loader_cls=WeightLoader, torch_dtype=torch_dtype, only_keys=_only)
+        def _held(piece, path, comp, device, dtype, keys, _krsc):   # a piece held in host RAM: read on "cpu", once
+            return held_weights(piece, lambda: load_component_weights(path, comp, "cpu", dtype, only=keys), device)
+        loaded = self._torch_side("core.runtime.runtime_quant").load_weights_entry(
+            str(getattr(self, "quantize_weights", "none") or "none").strip().lower(), self.host_held,
+            getattr(self, "_dag", None), self._registry_model_name(), self._consumed_in_loader_space,
+            nbx_path, component, str(self.device), torch_dtype, shard_map, only, _only, None,
+            _held, load_component_weights, lambda _held_weights, q: q,
+            drop_original_weights=bool(getattr(self, "drop_original_weights", False)))
         if only is None and self.host_held is None:
             # the loader measures itself (S2): the bytes it landed and the time, written into a generated profile
             from neurobrix.core.device_utils import device_sync as _device_sync_l

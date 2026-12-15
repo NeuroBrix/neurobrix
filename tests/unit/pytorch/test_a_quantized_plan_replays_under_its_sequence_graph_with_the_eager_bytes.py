@@ -5,11 +5,12 @@ compiled_sequence.CompiledSequence).
 No card is needed: the graph is handed the recording backend of
 tests/unit/runtime/test_a_decode_step_replays_as_one_sequence_graph.py (a capture records every aten call under a
 dispatch mode; a replay recomputes each call on the very tensors it recorded and writes the result into the tensors
-the capture produced, as a device graph does with its static addresses). The weights are quantized and bound by the
-loader's own calls (`quantize_tensor`, then `quant_cache._bind_fused_gemms`, the binding `load_native_or_quantized`
-makes): on the host, int8 runs `aten::_weight_int8pack_mm` and both int4 modes `aten::_weight_int4pack_mm_for_cpu`;
-a host whose torch registers no such kernel keeps int8 on the dequantize-then-matmul path and refuses an int4 mode by
-name. The sequence resolves its linears as the executor makes it (`op_resolver.use_quantized_weights`).
+the capture produced, as a device graph does with its static addresses). The weights are quantized and moved to their
+device by the loader's own calls (`weight_quant.quantize_tensor`, then `QuantizedWeight.to`, which packs an int4 weight
+for its device, as `runtime_quant.load_quantized_tensor(path, device=...)` does): on the host, int8 runs
+`aten::_weight_int8pack_mm` and both int4 modes `aten::_weight_int4pack_mm_for_cpu`; a host whose torch registers no
+int4 kernel refuses an int4 mode by name. The sequence resolves its linears as the executor makes it
+(`op_resolver.use_quantized_weights`).
 
 The toy step, in its built graph form (each weight read through `aten::t`, eliminated at compile into a pre-transposed
 bind): a = (x @ w1.T) * k + x, y = a @ w2.T + a, where the multiply is an intercepted op whose factor grows every step
@@ -21,12 +22,12 @@ What these tests would do if the code were wrong:
     captured one - red at the first replayed step (seen, with the copy in `_feed` removed);
   * an output handed out of graph memory: a token held across the next step changes - red at the held check (seen,
     with the clone in `_finish` removed);
-  * a weight quantized or bound again during the decode (the cost the NBXQ1 cache exists to remove): red at the spy;
+  * a weight quantized or packed again during the decode (the cost the NBXQ1 cache exists to remove): red at the spy;
     a slot holding other packed bytes than the ones the load bound: red at the slot check (seen, with
     `QuantizedWeight.with_pretransposed` copying its data);
   * an int4 mode run on a host with no int4 kernel instead of refused: red at the refusal's name;
-  * a quantized weight rebound between two replays (new packed data, new scales only, or the same codes bound to
-    another kernel) replayed on its old bytes: red at the eager bytes and at the dropped step's name (seen, with
+  * a quantized weight rebound between two replays (new packed data or new scales only) replayed on its old bytes:
+    red at the eager bytes and at the dropped step's name (seen, with
     `_placement` of a QuantizedWeight a constant, and with the replay skipping its placement check);
   * a segment op writing in place into a quantized weight's scales not refused as outside memory: red at the learnt
     op and its name (seen, with `_read_tensors` yielding the packed data alone).
@@ -46,10 +47,9 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-import neurobrix.pytorch.core.dtype.quant_cache as qc  # noqa: E402
-import neurobrix.pytorch.core.dtype.runtime_quant as rq  # noqa: E402
+import neurobrix.pytorch.core.dtype.weight_quant as wq  # noqa: E402
 from neurobrix.core.runtime.shape_resolver import SymbolicShapeResolver  # noqa: E402
-from neurobrix.pytorch.core.dtype.runtime_quant import QuantizedWeight, quantize_tensor  # noqa: E402
+from neurobrix.pytorch.core.dtype.weight_quant import QuantizedWeight, quantize_tensor  # noqa: E402
 from neurobrix.pytorch.core.runtime.graph import sequence_graph as cg  # noqa: E402
 from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence  # noqa: E402
 from tests.unit.runtime.test_a_decode_step_replays_as_one_sequence_graph import (  # noqa: E402
@@ -62,6 +62,7 @@ D = 64                       # one int4 group of 64 input columns; 64 output row
 MODES = ("int8", "int4", "int4_hadamard")
 KERNEL = {"int8": "_weight_int8pack_mm", "int4": "_weight_int4pack_mm_for_cpu",
           "int4_hadamard": "_weight_int4pack_mm_for_cpu"}
+PACKED = {"int8": None, "int4": KERNEL["int4"], "int4_hadamard": KERNEL["int4_hadamard"]}   # `QuantizedWeight.kernel`
 
 
 # ---------------------------------------------------------------------------
@@ -128,11 +129,9 @@ def _chain_dag(n):
 
 
 def _quantized(mode, n, seed=0):
-    """The loader's weights: quantized, then bound to the fused GEMM the host has (`_bind_fused_gemms`)."""
+    """The loader's weights: quantized, then moved to the host (an int4 weight packed for its kernel there)."""
     g = torch.Generator().manual_seed(seed)
-    weights = {f"param::w{i}": quantize_tensor(torch.randn(D, D, generator=g) / 8, mode) for i in range(1, n + 1)}
-    qc._bind_fused_gemms(weights, mode, F32)
-    return weights
+    return {f"param::w{i}": quantize_tensor(torch.randn(D, D, generator=g) / 8, mode).to("cpu") for i in range(1, n + 1)}
 
 
 def _sequence(dag, weights, backend=None, interceptor=True):
@@ -163,40 +162,34 @@ def _tokens(n, seed=1):
 
 @pytest.fixture
 def no_requantization(monkeypatch):
-    """Arms a spy: once armed, any quantization or binding of a weight is red."""
+    """Arms a spy: once armed, any quantization or packing of a weight is red."""
     armed = []
 
     def spy(name, real):
         def call(*a, **k):
             if armed:
-                raise AssertionError(f"{name} ran during a decode step: a weight was quantized or bound again")
+                raise AssertionError(f"{name} ran during a decode step: a weight was quantized or packed again")
             return real(*a, **k)
         return call
-    for mod in (rq, qc):
-        for name in ("quantize_tensor", "bind_fused_gemm", "_bind_fused_gemms"):
-            if hasattr(mod, name):
-                monkeypatch.setattr(mod, name, spy(f"{mod.__name__}.{name}", getattr(mod, name)))
+    for name in ("quantize_tensor", "_pack_int4"):
+        monkeypatch.setattr(wq, name, spy(f"{wq.__name__}.{name}", getattr(wq, name)))
     return armed
 
 
 def _no_host_kernel(monkeypatch):
-    """A torch build that registers no host weight-only GEMM (`fused_gemm_for` reads the registration)."""
-    monkeypatch.setattr(rq, "_has_kernel", lambda _op, _key: False)
+    """A torch build that registers no host weight-only GEMM (`weight_quant._registered` reads the registration)."""
+    monkeypatch.setattr(torch._C, "_dispatch_has_kernel_for_dispatch_key", lambda _op, _key: False)
+    wq.int8_gemm_route.cache_clear()
 
 
 # ---------------------------------------------------------------------------
 # The cells
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("mode, kernel", [
-    ("int8", "fused"), ("int4", "fused"), ("int4_hadamard", "fused"), ("int8", "dequantize"),
-])
-def test_a_quantized_decode_step_replays_under_its_sequence_graph_with_the_eager_bytes(mode, kernel, monkeypatch,
-                                                                                         no_requantization):
-    if kernel == "dequantize":
-        _no_host_kernel(monkeypatch)
+@pytest.mark.parametrize("mode", MODES)
+def test_a_quantized_decode_step_replays_under_its_sequence_graph_with_the_eager_bytes(mode, no_requantization):
     weights = _quantized(mode, 2)
-    expected = KERNEL[mode] if kernel == "fused" else None
+    expected = PACKED[mode]
     assert all(isinstance(w, QuantizedWeight) and w.kernel == expected for w in weights.values())
     packed = {k: w.data.data_ptr() for k, w in weights.items()}
     backend = _RecordingBackend()
@@ -208,7 +201,7 @@ def test_a_quantized_decode_step_replays_under_its_sequence_graph_with_the_eager
         before = graph_seq._sequence_graph.replays
         y = _step(graph_seq, gr, weights, x, decode=True)
         ref = _step(eager_seq, er, weights, x, decode=False)
-        assert torch.equal(y, ref), (mode, kernel, i)
+        assert torch.equal(y, ref), (mode, i)
         held.append((y, ref.clone()))
         if graph_seq._sequence_graph.replays > before:
             replayed_at.append(i)
@@ -253,14 +246,12 @@ def test_a_step_of_more_quantized_linears_than_capture_attempts_still_replays():
 
 
 @pytest.mark.parametrize("mode", ["int4", "int4_hadamard"])
-def test_an_int4_mode_the_host_has_no_kernel_for_is_refused_by_name_at_binding(mode, monkeypatch):
+def test_an_int4_mode_the_host_has_no_kernel_for_is_refused_by_name_when_it_moves_there(mode, monkeypatch):
     _no_host_kernel(monkeypatch)
-    weights = {"param::w1": quantize_tensor(torch.randn(D, D), mode)}
     with pytest.raises(RuntimeError) as err:
-        qc._bind_fused_gemms(weights, mode, F32)
+        quantize_tensor(torch.randn(D, D), mode).to("cpu")
     assert str(err.value) == (
-        f"ZERO FALLBACK: --quantize-weights={mode} runs on the PyTorch branch only through a fused int4 GEMM, and cpu "
-        "has none: this torch build registers no CPU kernel for aten::_weight_int4pack_mm_for_cpu")
+        "ZERO FALLBACK: this torch build registers no CPU kernel for aten::_convert_weight_to_int4pack_for_cpu")
 
 
 # ---------------------------------------------------------------------------
@@ -320,20 +311,6 @@ def test_a_quantized_weight_rebound_with_new_scales_only_is_refused_at_replay_an
     w1 = weights["param::w1"]
     swapped = dict(weights, **{"param::w1": replace(w1, scale=w1.scale * 2)})     # same packed data, new scales
     _rebound_runs_eagerly_then_replays_the_new_bytes(mode, weights, swapped, caplog)
-
-
-def test_an_int8_weight_rebound_from_the_dequantize_path_to_its_fused_kernel_is_refused_at_replay(caplog):
-    """The same int8 codes, first read through dequantize-then-matmul, then bound to the host's fused GEMM (its kernel
-    and the scales it reads change; the packed data stays the very tensor)."""
-    g = torch.Generator().manual_seed(0)
-    weights = {f"param::w{i}": quantize_tensor(torch.randn(D, D, generator=g) / 8, "int8") for i in (1, 2)}
-    assert all(w.kernel is None for w in weights.values())
-    spec, why = rq.fused_gemm_for("cpu", None, F32, "int8")
-    if spec is None:
-        pytest.skip(why)
-    fused = rq.bind_fused_gemm(weights["param::w1"], spec, F32)
-    assert fused.kernel == KERNEL["int8"] and fused.data is weights["param::w1"].data
-    _rebound_runs_eagerly_then_replays_the_new_bytes("int8", weights, dict(weights, **{"param::w1": fused}), caplog)
 
 
 def test_an_in_place_write_into_a_quantized_weight_s_scales_inside_a_segment_is_refused_as_outside_memory(caplog):

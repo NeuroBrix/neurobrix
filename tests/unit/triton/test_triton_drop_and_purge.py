@@ -102,13 +102,13 @@ def test_purge_quant_caches_scopes_by_model_and_refuses_dropped(tmp_path, monkey
 
     q_triton_1 = tmp_path / "nbx_home" / "cache" / "quant" / "triton" / "fp_m1"
     q_triton_2 = tmp_path / "nbx_home" / "cache" / "quant" / "triton" / "fp_m2"
-    q_pt_1 = tmp_path / "nbx_home" / "cache" / "quant" / "m1_model_abc"
+    q_pt_1 = tmp_path / "nbx_home" / "cache" / "quant" / "pytorch" / "m1_model_abc"
     for d, nbx, mode in ((q_triton_1, m1, "int4"), (q_triton_2, m2, "int8")):
         d.mkdir(parents=True)
         (d / "manifest.json").write_text(json.dumps({"nbx_path": str(nbx.resolve()), "mode": mode}), encoding="utf-8")
         (d / "w.nbxq1").write_bytes(b"X" * 64)
     q_pt_1.mkdir(parents=True)
-    (q_pt_1 / "component_index.json").write_text(json.dumps({"nbx_path": str(m1.resolve()), "mode": "int8"}), encoding="utf-8")
+    (q_pt_1 / "manifest.json").write_text(json.dumps({"nbx_path": str(m1.resolve()), "mode": "int8"}), encoding="utf-8")
     (q_pt_1 / "w.nbxq1").write_bytes(b"Y" * 64)
 
     info1 = inspect_quant_disk_cache(str(m1))
@@ -190,9 +190,9 @@ def test_purge_per_dir_bytes_and_remove_all_reports_skipped(tmp_path, monkeypatc
     comp_dir.mkdir(parents=True)
     (comp_dir / "shard_0.safetensors").write_bytes(b"orig")
 
-    d1 = tmp_path / "cache" / "quant" / "ModelPurgeBytes_lm_1"
+    d1 = tmp_path / "cache" / "quant" / "pytorch" / "ModelPurgeBytes_lm_1"
     d1.mkdir(parents=True)
-    (d1 / "component_index.json").write_text(json.dumps({"nbx_path": str(model_dir.resolve()), "mode": "int8"}), encoding="utf-8")
+    (d1 / "manifest.json").write_text(json.dumps({"nbx_path": str(model_dir.resolve()), "mode": "int8"}), encoding="utf-8")
     (d1 / "a.bin").write_bytes(b"1" * 100)
 
     d2 = tmp_path / "cache" / "quant" / "triton" / "ModelPurgeBytes_lm_2"

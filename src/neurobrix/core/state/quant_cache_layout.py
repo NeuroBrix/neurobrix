@@ -2,13 +2,12 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-import hashlib
 import json
 import logging
 import os
 import shutil
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from neurobrix.core.paths import engine_home
 
@@ -38,19 +37,16 @@ def triton_quant_cache_limits(
     return max(1, int(max_entries)), max(1, int(max_bytes))
 
 
-def quant_cache_dir(fingerprint: str) -> Path:
-    """Return persistent NBXQ1 cache directory under `engine_home() / cache / quant / <fingerprint>`."""
-    safe_fp = "".join(ch if (ch.isalnum() or ch in "._-") else "_" for ch in str(fingerprint or "default"))
-    return engine_home() / "cache" / "quant" / safe_fp
+#: the branches that each keep their own NBXQ1 cache (`<branch>/runtime_quant._quant_cache_root`)
+QUANT_CACHE_BRANCHES = ("pytorch", "triton")
 
 
-def cache_key_path(cache_dir: Union[str, os.PathLike], fingerprint: str, tensor_name: str, mode: str = "int8") -> Path:
-    """Return deterministic `.nbxq1` cache path for `(fingerprint, tensor_name, mode)`."""
-    norm_mode = str(mode).strip().lower()
-    if norm_mode not in VALID_RUNTIME_QUANT_MODES:
-        raise ValueError(f"ZERO FALLBACK: unsupported quant cache mode {mode!r}; expected one of {', '.join(VALID_RUNTIME_QUANT_MODES)}")
-    digest = hashlib.sha256(f"{fingerprint}|{tensor_name}|{norm_mode}".encode("utf-8")).hexdigest()[:24]
-    return Path(cache_dir) / f"{digest}.nbxq1"
+def quant_cache_root(branch: str) -> Path:
+    """The NBXQ1 cache root of `branch`: `engine_home() / cache / quant / <branch>`, one directory a fingerprint, each
+    holding its `manifest.json`, its `weights_index.json` and its `.nbxq1` files."""
+    if branch not in QUANT_CACHE_BRANCHES:
+        raise ValueError(f"ZERO FALLBACK: no quant cache for branch {branch!r}; expected one of {QUANT_CACHE_BRANCHES}")
+    return engine_home() / "cache" / "quant" / branch
 
 
 def component_lock_path(nbx_path: str, component: str) -> Path:
@@ -306,12 +302,11 @@ def _iter_matching_cache_dirs(
 
 
 def _scan_quant_caches(extracted_root: Path, raw_path: Path) -> Dict[str, int]:
-    q_root = engine_home() / "cache" / "quant"
     targets = {str(extracted_root.resolve()), str(raw_path.resolve())}
     model_prefix = f"{extracted_root.name}_"
     bytes_by_mode: Dict[str, int] = {}
-    for root, fname in ((q_root, "component_index.json"), (q_root / "triton", "manifest.json")):
-        for cdir, mode in _iter_matching_cache_dirs(root, fname, targets, model_prefix):
+    for branch in QUANT_CACHE_BRANCHES:
+        for cdir, mode in _iter_matching_cache_dirs(quant_cache_root(branch), "manifest.json", targets, model_prefix):
             bytes_by_mode[mode] = bytes_by_mode.get(mode, 0) + _dir_size_bytes(cdir)
     return bytes_by_mode
 
@@ -365,12 +360,11 @@ def purge_quant_caches(nbx_path: str, *, dry_run: bool = False) -> Dict[str, Any
             f"original weight shards were dropped for component(s) ({comps}); "
             "re-import the model first (neurobrix remove ... && neurobrix import ...)"
         )
-    q_root = engine_home() / "cache" / "quant"
     targets = {str(extracted_root.resolve()), str(raw_path.resolve())}
     model_prefix = f"{extracted_root.name}_"
     matched: List[Tuple[Path, str]] = []
-    for root, fname in ((q_root, "component_index.json"), (q_root / "triton", "manifest.json")):
-        matched.extend(_iter_matching_cache_dirs(root, fname, targets, model_prefix))
+    for branch in QUANT_CACHE_BRANCHES:
+        matched.extend(_iter_matching_cache_dirs(quant_cache_root(branch), "manifest.json", targets, model_prefix))
     dirs = [d for d, _ in matched]
     bytes_freed, entries = _purge_under_component_locks(extracted_root, dirs, dry_run) if dirs else (0, [])
     return {

@@ -314,8 +314,9 @@ def validate_speculative_option(mode: Optional[str], *, execution_mode: Optional
 
 def validate_weight_quant_option(mode: Optional[str]) -> str:
     """Validate `--quantize-weights` (`none`/`int8`/`int4`/`int4_hadamard`, both branches). Whether the device runs the mode
-    is decided where its weights load, from the device and the compute dtype: on the PyTorch branch an int4 mode runs only
-    through a fused native int4 GEMM and is refused by name where the device has none (`fused_gemm_for`)."""
+    is decided where its weights meet their GEMM, from the device and the activation dtype: on the PyTorch branch an int4
+    mode runs only through torch's int4 GEMM and is refused by name where the device has none (`weight_quant.
+    int4_kernel_for`)."""
     norm = str("none" if mode is None else mode).strip().lower()
     if norm in ("2-bit", "2bit", "int2") or "2bit" in norm or "2-bit" in norm:
         raise ValueError(
@@ -338,15 +339,15 @@ def requested_weight_quant(mode: Optional[str]) -> Optional[str]:
 
 
 #: The bytes of one quantization scale: both branches keep their scales in float32 (the PyTorch twin's
-#: `runtime_quant.quantize_tensor`, the library's `quantize_weight_2d`).
+#: `weight_quant.quantize_tensor`, the library's `quantize_weight_2d`).
 QUANT_SCALE_BYTES = 4
 
 
 def quantized_weight_bytes(shape, mode: str, group_size: int, group_bytes: int = QUANT_SCALE_BYTES) -> Optional[int]:
     """The bytes a 2D weight `[N, K]` is held in once `--quantize-weights` casts it: `int8` one byte per element and one
     scale per row; `int4` / `int4_hadamard` half a byte per element and `group_bytes` per row and group of `group_size`
-    input columns (one float32 scale on the Triton side; the PyTorch kernels bind a scale and a zero in the compute
-    dtype). None where the cast does not take the weight (not 2D, a symbolic dimension, or an int4 mode whose
+    input columns (one float32 scale on the Triton side; a float32 scale and a float32 zero beside the PyTorch branch's
+    packed int4 codes). None where the cast does not take the weight (not 2D, a symbolic dimension, or an int4 mode whose
     input columns do not divide by the group): it is then held at its own width. The one arithmetic both branches'
     planners price a quantized request by, so the plan sizes what the run holds (a 7B int8 priced at its fp16 bytes
     was planned zero3 on a 16 GB card it fits whole)."""

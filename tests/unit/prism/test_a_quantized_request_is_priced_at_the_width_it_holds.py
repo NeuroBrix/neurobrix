@@ -106,12 +106,12 @@ def _asks(mode):
 
 
 def _loader_group(branch):
-    """The input columns one int4 scale covers where each loader casts: the PyTorch twin's `INT4_GROUP_SIZE`, the
-    library's `quantize_weight_2d` default on the Triton side."""
-    if branch == "pytorch":
-        from neurobrix.pytorch.core.dtype.runtime_quant import INT4_GROUP_SIZE
-        return INT4_GROUP_SIZE
+    """The input columns one int4 scale covers where each loader casts: the PyTorch twin's `quantize_tensor` default,
+    the library's `quantize_weight_2d` default on the Triton side."""
     import inspect
+    if branch == "pytorch":
+        from neurobrix.pytorch.core.dtype.weight_quant import quantize_tensor
+        return inspect.signature(quantize_tensor).parameters["group_size"].default
     from nbxtensor.weight_quant import quantize_weight_2d
     return inspect.signature(quantize_weight_2d).parameters["group_size"].default
 
@@ -149,7 +149,7 @@ def test_an_int4_request_keeps_a_weight_whose_columns_do_not_divide_by_the_group
     assert g == _loader_group(branch), "the group the loader casts int4 with"
     assert K % g == 0 and 100 % g, "the cell's shapes: proj divides by the group, odd does not"
     taken = S._consumed_weight_bytes(comp, 1.0, q) - STORED["embed.weight"] - STORED["odd.weight"]
-    assert taken == N * K // 2 + N * (K // g) * QUANT_SCALE_BYTES
+    assert taken == N * K // 2 + N * (K // g) * q.group_bytes
 
 
 # Which stored dtypes each loader casts is its own rule, read and never restated: the Triton loader keeps an fp64
@@ -202,15 +202,15 @@ def test_a_pytorch_fp8_weight_is_priced_at_the_width_its_cast_holds():
 
 
 def test_the_pytorch_int4_rows_divide_by_every_admitted_kernel_s_tile():
-    from neurobrix.pytorch.core.dtype.runtime_quant import _FUSED_GEMMS, int4_row_multiple
-    tiles = {s.n_multiple for (_, mode), s in _FUSED_GEMMS.items() if mode == "int4"}
-    assert tiles and all(int4_row_multiple() % t == 0 for t in tiles)
-    assert int4_row_multiple() == 16, "the CPU kernel tiles 16 rows, the CUDA kernel 8"
+    from neurobrix.pytorch.core.dtype.weight_quant import INT4_GEMMS, INT4_ROW_MULTIPLE
+    tiles = {s.n_multiple for s in INT4_GEMMS.values()}
+    assert tiles and all(INT4_ROW_MULTIPLE % t == 0 for t in tiles)
+    assert INT4_ROW_MULTIPLE == 16, "the CPU kernel tiles 16 rows, the CUDA and MPS kernels 8"
 
 
 @pytest.mark.parametrize("mode", ["int4", "int4_hadamard"])
 def test_a_pytorch_int4_weight_whose_rows_the_kernel_cannot_tile_is_priced_dense(mode):
-    """`bind_fused_gemm` restores it to a dense compute-dtype weight (CodeRabbit's [4097, 512] case)."""
+    """The runtime keeps it dense (`runtime_quant._is_eligible_linear`, CodeRabbit's [4097, 512] case)."""
     S, QP = _twin("pytorch")
     comp = _component_of("float16", 2, n=4097)
     assert S._consumed_weight_bytes(comp, 1.0, QP.weight_quant(comp, _asks(mode), "float16")) == 4097 * K * 2
@@ -218,11 +218,11 @@ def test_a_pytorch_int4_weight_whose_rows_the_kernel_cannot_tile_is_priced_dense
     assert S._consumed_weight_bytes(comp, 1.0, QP.weight_quant(comp, _asks(mode), "float16")) < 4096 * K * 2
 
 
-@pytest.mark.parametrize("branch,compute,group_bytes", [("pytorch", "float32", 8), ("pytorch", "float16", 4),
-                                                         ("pytorch", "bfloat16", 4), ("triton", "float32", 4),
+@pytest.mark.parametrize("branch,compute,group_bytes", [("pytorch", "float32", 8), ("pytorch", "float16", 8),
+                                                         ("pytorch", "bfloat16", 8), ("triton", "float32", 4),
                                                          ("triton", "float16", 4)])
 def test_an_int4_group_is_priced_at_the_metadata_its_loader_keeps(branch, compute, group_bytes):
-    """PyTorch binds a scale and a zero a group in the compute dtype; the library keeps one float32 scale."""
+    """PyTorch packs a float32 scale and a float32 zero a group beside its codes; the library keeps one float32 scale."""
     S, QP = _twin(branch)
     comp = _component_of("float32", 4)
     q = QP.weight_quant(comp, _asks("int4"), compute)
@@ -340,8 +340,12 @@ def test_the_planner_prices_an_int8_request_at_the_held_width(branch, solver_mod
     dense = _priced(branch, None, solver_mode)
     int8 = _priced(branch, "int8", solver_mode)
     held = N * K + N * QUANT_SCALE_BYTES + N * 100 + N * QUANT_SCALE_BYTES
+    # on a CUDA card at fp16 the PyTorch int8 GEMM casts one whole weight to fp16 while it runs (the gpt-fast route):
+    # the largest one (`proj` [N, K]) is priced once beside the held ones
+    transient = N * max(K, 100) * 2 if branch == "pytorch" else 0
     assert dense.weight_bytes == sum(STORED.values())
-    assert int8.weight_bytes == STORED["embed.weight"] + held, f"[{branch}] the plan priced {int8.weight_bytes} B"
+    assert int8.weight_bytes == STORED["embed.weight"] + held + transient, \
+        f"[{branch}] the plan priced {int8.weight_bytes} B"
     # the planner's memory carries the cast it priced, so a block placement reads each cast weight at its held width
     _, QP = _twin(branch)
     assert dense.weight_quant is None and int8.weight_quant.mode == "int8"
@@ -481,6 +485,45 @@ def test_the_rack_s_7b_int8_is_planned_whole_on_a_16_gb_card(monkeypatch, mode):
     weights_mb = sum(m.weight_mb for m in plan.component_memory.values())
     # the run holds 7 788 MB (model 7 268 + head 520); the plan adds the 56 rotary tables (448 MB) the compiled loader
     # does not hold, an over-estimate in the safe direction and the same with or without quantization. At fp16 the
-    # plan priced 14 974 MB.
-    assert weights_mb < 8300, f"[{mode}] the plan priced {weights_mb:.0f} MB of weights; the run holds 7 788 MB"
+    # plan priced 14 974 MB. On the compiled branch a V100 at fp16 runs the int8 GEMM by casting one whole weight to
+    # fp16 (the gpt-fast route): each component prices its largest cast weight once, the head's 152064 x 3584
+    # (1 040 MB) and the model's largest MLP weight 18944 x 3584 (130 MB).
+    transient_mb = {"compiled": 1040 + 130, "triton": 0}[mode]
+    assert weights_mb < 8300 + transient_mb, \
+        f"[{mode}] the plan priced {weights_mb:.0f} MB of weights; the run holds 7 788 MB + {transient_mb} MB transient"
     assert plan.strategy in {"single_gpu", "single_gpu_lifecycle"}, f"[{mode}] planned {plan.strategy!r}"
+
+
+@pytest.mark.parametrize("device_type, compute, keys, transient", [
+    ("cuda", "float16", {"CUDA"}, True), ("cuda", "bfloat16", {"CUDA"}, True), ("cuda", "float32", {"CUDA"}, False),
+    ("cpu", "float16", {"CPU"}, False), ("mps", "float16", {"MPS"}, False), ("mps", "float16", set(), True),
+    (None, "float16", {"CUDA"}, False),
+])
+def test_a_pytorch_int8_gemm_that_casts_its_weight_prices_the_largest_cast_weight_beside_the_held_ones(
+        device_type, compute, keys, transient, monkeypatch):
+    """The gpt-fast route (`weight_quant.int8_gemm_route`) holds its weight whole in the activation dtype while it runs:
+    the largest cast weight (here `odd` [N, 100] and `proj` [N, K]: proj) is priced once beside the held int8 weights,
+    where the planned device takes that route, and nowhere else."""
+    import torch
+    from neurobrix.pytorch.core.dtype.weight_quant import int8_gemm_route
+    monkeypatch.setattr(torch._C, "_dispatch_has_kernel_for_dispatch_key", lambda _op, key: key in keys)
+    int8_gemm_route.cache_clear()
+    try:
+        S, QP = _twin("pytorch")
+        comp = _component()
+        q = QP.weight_quant(comp, _asks("int8"), compute, device_type)
+        held = N * K + N * QUANT_SCALE_BYTES + N * 100 + N * QUANT_SCALE_BYTES
+        itemsize = {"float16": 2, "bfloat16": 2, "float32": 4}[compute]
+        assert S._consumed_weight_bytes(comp, 1.0, q) == \
+            STORED["embed.weight"] + held + (N * K * itemsize if transient else 0)
+    finally:
+        int8_gemm_route.cache_clear()
+
+
+def test_the_planned_device_type_is_read_from_the_profile_s_smallest_device():
+    _, QP = _twin("pytorch")
+    dev = lambda brand, mb: SimpleNamespace(brand=brand, memory_mb=mb)  # noqa: E731
+    assert QP.planned_device_type(None) is None
+    assert QP.planned_device_type(SimpleNamespace(devices=[])) == "cpu"
+    assert QP.planned_device_type(SimpleNamespace(devices=[dev("nvidia", 32000), dev("amd", 16000)])) == "cuda"
+    assert QP.planned_device_type(SimpleNamespace(devices=[dev("apple", 48000)])) == "mps"
