@@ -648,12 +648,13 @@ def raw_graph(model: str, comp: str) -> dict:
 def runtime_graph(model: str, comp: str) -> dict:
     """The component's graph as the executor RUNS it - its own load-time passes, in its order
     (GraphExecutor.__init__): the SDPA scaling normalised, the K/V layout marked, the MoE experts
-    fused (`detect_and_fuse_moe`, every mode; declared for a MoE LM packaged under another family,
-    `set_moe_config`). The calibration record is signed on this graph (DeepSeek-Coder's record
+    fused then the gated delta rule (`run_moe_and_gdr_fusion`, every mode; the MoE declared for a MoE LM packaged
+    under another family, `set_moe_config`). The calibration record is signed on this graph (DeepSeek-Coder's record
     matches it and not the raw one), and a fused expert launches no autotuned matmul."""
     key = (model, comp)
     if key not in _RUNTIME_GRAPHS:
         from neurobrix.core.runtime.graph_executor import GraphExecutor
+        from neurobrix.core.runtime.graph.moe_choice_routing import run_moe_and_gdr_fusion
         from neurobrix.core.runtime.graph.moe_fusion import detect_and_fuse_moe, unfused_routers
         from neurobrix.triton.neurotax import moe_tokens
         base, fname = component_file(comp)
@@ -663,8 +664,7 @@ def runtime_graph(model: str, comp: str) -> dict:
         GraphExecutor._normalize_sdpa_scaling(stub)
         GraphExecutor._mark_sdpa_k_layout(stub)
         manifest = json.loads((CACHE / model / "manifest.json").read_text())
-        g = detect_and_fuse_moe(stub._dag, manifest.get("family"), norm_topk_prob=True,
-                                tokens=moe_tokens())
+        g = run_moe_and_gdr_fusion(stub._dag, manifest.get("family"), True, moe_tokens())
         if comp == declared_moe_lm(model) and unfused_routers(g):
             # the flow's `set_moe_config` on its LM (lm_config.num_experts > 1): the declared pass
             # over every router still unfused, with the registry's norm_topk_prob - as it runs
@@ -1152,7 +1152,7 @@ _KEYED_KINDS = frozenset({
     "aten::_softmax", "aten::softmax", "aten::_safe_softmax", "aten::_log_softmax", "aten::log_softmax",
     "aten::native_group_norm", "aten::group_norm", "aten::mean", "aten::sum", "aten::amax",
     "aten::_weight_norm", "aten::norm", "custom::moe_fused"}) | frozenset(_FUSED_ELEMENTWISE_KINDS) | frozenset({
-    "custom::residual_rms_norm_fused"})
+    "custom::residual_rms_norm_fused", "custom::gated_delta_rule"})
 
 
 def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_bf16,
@@ -1394,6 +1394,17 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
             w_t = ins[2] if len(ins) > 2 else None
             launches = LK.residual_rms_norm_launches(int(_prod(x_s[:-1])), x_s[-1] if x_s else 1, w_t is not None,
                                                      dt(ins[0]), dt(ins[1]), dt(w_t) if w_t else None, dt(ins[0]))
+        elif kind == "custom::gated_delta_rule":
+            # (q, k, v, g, beta[, state]) -> `nbxtensor.nn.functional.gated_delta_rule` (the op manages its own
+            # dtypes: the operands as they arrive, the recurrence in float32): the serial scan or the chunked passes,
+            # as `gated_delta_rule_path` answers for the call's dimensions - a call in no census cell refused by name
+            B_, L_, Hk_, dk_ = shape(ins[0])
+            Hv_, dv_ = shape(ins[2])[2:]
+            try:
+                launches = LK.gated_delta_rule_op_launches(B_, L_, Hk_, Hv_, dk_, dv_, *(dt(t) for t in ins[:5]))
+            except ValueError as exc:
+                unhandled[f"gated delta rule {uid}: {exc}"] += 1
+                return []
         elif kind in _FUSED_ELEMENTWISE_KINDS:
             launches = LK.elementwise_launches(int(_prod(shape(o["output_tensor_ids"][0]))))
         elif kind in ("aten::_softmax", "aten::softmax", "aten::_safe_softmax", "aten::_log_softmax", "aten::log_softmax"):
