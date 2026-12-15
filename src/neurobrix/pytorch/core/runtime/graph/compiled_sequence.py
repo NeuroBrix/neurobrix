@@ -249,7 +249,7 @@ class TensorArena:
     This allows efficient clear_intermediates() by only clearing tail slots.
     The slot list (`memory`) and the layout (`num_weights`, `num_inputs`) are read
     directly by the hot path (`decode_steps.join_list`, the run loop, the decode
-    sequence graph): one list index per read, no method call.
+    and prefill sequence graphs): one list index per read, no method call.
     """
     __slots__ = ('memory', 'num_weights', 'num_inputs')
 
@@ -523,7 +523,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         self._sdpa_kv_layout: Dict[str, tuple] = {}
         self._invariant = None          # set at compile (_plan_invariant_state)
         self._inv_skip = None
-        self._init_decode_steps()       # the dispatch per step shape, the decode sequence graph (decode_steps.py)
+        self._init_decode_steps()       # the dispatch per step shape, the decode and prefill sequence graphs (decode_steps.py)
 
         # Weight tensor IDs that need pre-transposition (set by _eliminate_weight_transpose_ops)
         self._pretranspose_weights: set = set()
@@ -3576,8 +3576,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         """Inner loop extracted for inference_mode wrapping. ``census`` is the
         precision-calibration observer (core/dtype/calibration.RangeCensus)
         while a calibration runs, None otherwise. ``start``: the first op this
-        call runs (a decode step's sequence graph hands the rest of a step back
-        to this loop, `sequence_graph.SequenceGraph`)."""
+        call runs (a decode step's or a prefill run's sequence graph hands the
+        rest of its run back to this loop, `sequence_graph.SequenceGraph`)."""
         trace_nan = _TRACE_NAN
         # Diagnostic switches read ONCE per run, not once per op: two
         # os.environ lookups per op were 7,800 reads on a warm whisper
