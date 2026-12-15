@@ -192,3 +192,43 @@ def test_each_flow_hands_its_recurrent_state_to_prepare(flow):
              and n.func.attr == "prepare" and ast.unparse(n.func.value) == "self.ctx.kv_tier"]
     assert len(calls) == 1
     assert [ast.unparse(a) for a in calls[0].args][3:] == ["session.recurrent_state"]
+
+
+def test_batched_stateless_requests_share_parked_prefixes_across_private_caches():
+    """G02: under --max-concurrent > 1, batched requests own no KVSession and run on separate paged caches.
+    Request 1 prefills and parks its prompt pages; concurrent Request 2 restores the shared prefix byte for byte
+    through KVTier.restore_into and updates the prefix-reuse counters."""
+    t = tier()
+    cache1, cache2 = FakeCache(), FakeCache()
+    r1 = SYSTEM + [11, 12, 13, 14, 15]
+    r2 = SYSTEM + [21, 22, 23, 24, 25]
+
+    assert t.restore_into(cache1, r1) == 0
+    cache1.prefill(r1, 0)
+    parked = t.park(r1, cache1)
+    assert parked == len(r1) // TPP
+
+    start2 = t.restore_into(cache2, r2)
+    assert start2 == len(SYSTEM)
+    want = np.stack([page_bytes(SYSTEM[i * TPP:(i + 1) * TPP]) for i in range(len(SYSTEM) // TPP)])
+    assert np.array_equal(cache2.store[:len(SYSTEM) // TPP], want)
+    assert cache2.tier_length() == len(SYSTEM)
+    st = t.prefix_status()
+    assert st["requests"] == 2 and st["hit_requests"] == 1
+    assert st["reused_positions"] == len(SYSTEM) and st["restored_positions"] == len(SYSTEM)
+
+
+def test_batched_restore_into_skips_copy_when_recurrent_state_cannot_rewind():
+    """A hybrid model whose recurrent state cannot rewind gets 0 reused and triggers no host restore copy."""
+    t = tier()
+    cache1, cache2 = FakeCache(), FakeCache()
+    r1 = SYSTEM + [1, 2, 3, 4, 5]
+    r2 = SYSTEM + [6, 7, 8, 9, 10]
+    cache1.prefill(r1, 0)
+    t.park(r1, cache1)
+    non_rewindable = SimpleNamespace(seq_len=0)
+    before_restored = t.restored_pages
+    assert t.restore_into(cache2, r2, recurrent_state=non_rewindable) == 0
+    assert t.restored_pages == before_restored
+    assert cache2.tier_length() == 0
+    assert t.prefix_status()["reused_positions"] == 0

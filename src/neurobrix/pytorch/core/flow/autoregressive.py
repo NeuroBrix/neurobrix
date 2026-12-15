@@ -918,6 +918,9 @@ class AutoregressiveHandler(FlowHandler):
         # ── PREFILL ────────────────────────────────────
         hidden = yield from session.prefill_steps(input_ids, batch_size, start=start, chunk=chunk)
         _phase_mark("flow.prefill.done", dev_sync, mem_note)
+        _kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
+        if getattr(self.ctx, "kv_session", None) is None and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
+            self.ctx.kv_tier.park([int(t) for t in input_ids[0].tolist()], _kv_cache)
         if self._can_speculate_ngram(session, strategy, generator, batch_size):
             yield from self._ngram_speculative_steps(session, strategy, generator, input_ids, hidden)
             return
@@ -1032,6 +1035,11 @@ class AutoregressiveHandler(FlowHandler):
             # weight release that left the strategy holding the previous request's load
             from neurobrix.core.runtime.lm_facts import session_lm_name as _lm_name
             self._unload_component_weights(_lm_name(gen_info, self.ctx.executors))
+        _kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
+        if kv_session is None and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
+            from neurobrix.pytorch.kv_session import held_ids
+            generated = [int(t) for t in generated_tokens.flatten().tolist()] if hasattr(generated_tokens, "flatten") else [int(t) for t in generated_tokens]
+            self.ctx.kv_tier.park(held_ids(prompt_ids, generated, cache_len), _kv_cache)
         session.cleanup(keep_cache=kv_session is not None)
         if kv_session is not None:
             from neurobrix.pytorch.kv_session import held_ids
@@ -1039,7 +1047,10 @@ class AutoregressiveHandler(FlowHandler):
             kv_session.record(held_ids(prompt_ids, generated, cache_len), start, len(prompt_ids),
                               session.prefilled_rows, session.padded_rows)
         self._unload_non_lm_weights(gen_info)
-        return self._resolved_with_the_prefilled_ids(input_ids)
+        out = self._resolved_with_the_prefilled_ids(input_ids)
+        if start:
+            out["global.cached_tokens"] = int(start)
+        return out
 
     def execute(self) -> Dict[str, Any]:
         """Execute autoregressive_generation flow - universal for all models: `execute_steps` run to its end, in the
@@ -1098,9 +1109,15 @@ class AutoregressiveHandler(FlowHandler):
             getattr(getattr(self.ctx.plan, "kv_cache_plan", None), "prefill_chunk", None)
             if kv_session is not None else None
         )
-        if kv_session is not None and self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
-            self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)   # a parked continuation restored
-        start = reusable_prefix(kv_session.match(prompt_ids) if kv_session is not None else 0, session.recurrent_state)
+        _kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
+        if kv_session is not None:
+            if self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
+                self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)   # a parked continuation restored
+            start = reusable_prefix(kv_session.match(prompt_ids), session.recurrent_state)
+        elif self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_resume"):
+            start = self.ctx.kv_tier.restore_into(_kv_cache, prompt_ids, session.recurrent_state)
+        else:
+            start = 0
         with reset_recurrent_on_error(session):
             yield from self._request_steps(session, strategy, generator, input_ids, batch_size, start, chunk, _dev_sync, _mem_note)
         _dev_sync()

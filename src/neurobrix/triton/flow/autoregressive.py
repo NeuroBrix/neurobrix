@@ -306,13 +306,21 @@ class TritonAutoregressiveHandler:
         # the plan's chunk is a SESSION's (its turns' bytes must not depend on where a turn ended); a one-shot request
         # prefills in one pass
         chunk = getattr(kv_plan, "prefill_chunk", None) if kv_session is not None else None
-        if kv_session is not None and self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
-            self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)   # a parked continuation restored
+        _kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
+        if kv_session is not None:
+            if self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
+                self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)   # a parked continuation restored
+            start = reusable_prefix(kv_session.match(prompt_ids), session.recurrent_state)
+        elif self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_resume"):
+            start = self.ctx.kv_tier.restore_into(_kv_cache, prompt_ids, session.recurrent_state)
+        else:
+            start = 0
         with _reset_triton_recurrent_on_error(session):
-            start = reusable_prefix(kv_session.match(prompt_ids) if kv_session is not None else 0, session.recurrent_state)
             # the host ids always: a prompt past a served card's pages takes the chunked path too (TritonLMSession.prefill)
             hidden = yield from session.prefill_steps(input_ids, batch_size, start=start, chunk=chunk, ids=prompt_ids)
             _phase_mark("flow.prefill.done", _dev_sync, _mem_note)
+            if kv_session is None and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
+                self.ctx.kv_tier.park(prompt_ids, _kv_cache)
 
             # Teacher-forced scoring mode (quant-ppl-scoring, tier row
             # clause 2): --set global.score_mode=1 turns the request into
@@ -370,12 +378,19 @@ class TritonAutoregressiveHandler:
                 # every later request pinned a second copy (deepseek-moe-16b-chat, `run --turns`: 30 -> 60 GB of
                 # pinned host, killed in turn 3; DeepSeek-Coder-V2-Lite on 32 GB: a device OOM in turn 2, 2026-11-08)
                 self._unload_component_weights(session_lm_name(gen_info, self.ctx.executors))
+            _kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
+            if kv_session is None and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
+                from nbxtensor.memory import held_ids
+                self.ctx.kv_tier.park(held_ids(prompt_ids, generated_tokens, session.get_cache_len()), _kv_cache)
             session.cleanup(keep_cache=kv_session is not None)
         if kv_session is not None:
             from nbxtensor.memory import held_ids
             kv_session.record(held_ids(prompt_ids, generated_tokens, session.get_cache_len()), start,
                               len(prompt_ids), session.prefilled_rows, session.padded_rows)
-        return self._resolved_with_the_prefilled_ids(input_ids)
+        out = self._resolved_with_the_prefilled_ids(input_ids)
+        if start:
+            out["global.cached_tokens"] = int(start)
+        return out
 
     def _decode_steps(self, session, strategy, generator, hidden, batch_size: int, prompt_ids):
         """The token-by-token decode of a prefilled request, as a generator that yields after each token's step (the

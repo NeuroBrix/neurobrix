@@ -140,6 +140,18 @@ class KVTier:
         self.note_request(len(prompt_ids), reused, min(restored, reused))
         return restored
 
+    def restore_into(self, cache, prompt_ids: Sequence[int], recurrent_state=None) -> int:
+        """Before a stateless/batched request's prefill (no `kv_session`, e.g. `--max-concurrent > 1`): restore any
+        parked prefix of `prompt_ids` from the host tier into `cache`, count the request (`note_request`), and return
+        the starting position to prefill from (0: none). Skips the host copy when a hybrid model's `recurrent_state`
+        cannot rewind (`reusable_prefix`)."""
+        if cache.spilled or not prompt_ids or recurrent_state is not None:
+            self.note_request(len(prompt_ids), 0, 0)
+            return 0
+        end = self._match_and_restore(cache, prompt_ids, common=0)
+        self.note_request(len(prompt_ids), end, end)
+        return end
+
     def _restore(self, kv_session, cache, prompt_ids: Sequence[int]) -> int:
         if cache.spilled:
             return 0
@@ -149,6 +161,13 @@ class KVTier:
             common += 1
         if len(held) > common:
             self.park(held, cache)
+        end = self._match_and_restore(cache, prompt_ids, common=common)
+        if end <= common:
+            return 0
+        kv_session.token_ids = [int(t) for t in prompt_ids[:end]]
+        return end - common
+
+    def _match_and_restore(self, cache, prompt_ids: Sequence[int], common: int) -> int:
         if self.index is None:
             return 0
         tpp = cache.page_tokens
@@ -180,9 +199,8 @@ class KVTier:
         cache.tier_resume(end)
         pages = self.backend.sequence_pages(cache.tables, cache.batch)
         cache.tier_restore(self.host, [n.page for n in chain[first:]], pages[first:len(chain)])
-        kv_session.token_ids = [int(t) for t in prompt_ids[:end]]
         self.restored_pages += len(chain) - first
-        return end - common
+        return end
 
     def note_request(self, prompt_positions: int, reused_positions: int, restored_positions: int = 0) -> None:
         """One session request's prefix reuse (`prepare` calls this, so only while the host tier is on), as its flow settled it: `reused_positions` of the `prompt_positions` were
