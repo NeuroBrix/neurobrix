@@ -42,7 +42,11 @@ DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "ho
             # the compiled engine's streaming window: its pieces after the one computing load ahead on torch's transfer
             # stream, so its partition prices the window and records it on the plan; the Triton strategy loads one
             # piece at a time and its solver records its cut itself
-            "layer_partition.py": {"prefetch_depth", "record_partitions", "window_peak"}}
+            "layer_partition.py": {"prefetch_depth", "record_partitions", "window_peak"},
+            # the compiled engine's conservative fp16 GEMM reads half operands through torch's `.dtype` overload on a
+            # device torch runs as `cuda`: its width pass asks the plan's profile; the Triton GEMMs align their operands
+            # in the kernel wrapper and ask nothing
+            "runtime_widths.py": {"profile_runs_cuda"}}
 #: what the PyTorch twin drops: Triton-only helpers that the PyTorch Prism never runs (R34 PR1)
 TRITON_ONLY = {
     "arena_probe.py": {
