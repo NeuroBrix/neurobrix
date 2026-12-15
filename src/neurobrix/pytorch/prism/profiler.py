@@ -22,6 +22,8 @@ from neurobrix.pytorch import dtype_rules as _dtypes
 from neurobrix.core.runtime_values import MissingRuntimeValue
 from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
+from neurobrix.core.runtime.expert_residency import FUSED_OP
+from neurobrix.core.runtime.graph.moe_fusion import fused_op_transient_bytes
 
 
 def _is_attention(op_type) -> bool:
@@ -1415,6 +1417,13 @@ class ActivationProfiler:
             # a band-streamed 2-D conv: its largest band's input buffer and output, beside the whole output
             if tiled_convs and op_uid in tiled_convs and not op_is_zero_alloc:
                 in_op += self.tiled_conv_band_bytes(op, symbol_map, widths, dtype_bytes, tiled_convs[op_uid])
+            # the fused MoE op the engines run in place of the build's unrolled experts: its routed tokens' gate, up
+            # and down products, at its output's width (`moe_fusion.fused_op_transient_bytes`)
+            if op.get("op_type") == FUSED_OP and output_tids:
+                in_op += fused_op_transient_bytes(
+                    op, lambda t: self._resolve_shape(self.tensors.get(t, {}), symbol_map),
+                    widths[output_tids[0]] if widths is not None
+                    else self._compute_size([1], self.tensors.get(output_tids[0], {})))
             # the operand copies the engine's precision wrapper makes while the op runs (`ExecutedWidths.casts`)
             for cast_tid, cast_width in (op_casts.get(op_uid, ()) if not op_is_zero_alloc else ()):
                 n_cast = 1

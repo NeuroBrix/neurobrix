@@ -1363,8 +1363,10 @@ class PrismSolver:
     def _moe_op_reserve_mb(self, name: str, layers) -> Optional[float]:
         """What a card running a routed layer's fused MoE op holds beside its experts, at the request: the op's
         activation inputs and outputs, and its own intermediates - every routed token's gate and up projections
-        (2 x intermediate) and its down product (hidden) at the compute width - the largest over `layers`. None when
-        the request's sizing or the op's shapes are not known (the caller then reserves the component's live peak)."""
+        (2 x intermediate) and its down product (hidden) at the compute width (`moe_fusion.fused_op_transient_bytes`,
+        the activation walk's rule) - the largest over `layers`. None when the request's sizing or the op's shapes are
+        not known (the caller then reserves the component's live peak)."""
+        from neurobrix.core.runtime.graph.moe_fusion import fused_op_transient_bytes
         from neurobrix.pytorch.prism.profiler import ActivationProfiler
         graph = (self.__dict__.get("_executed_graphs") or {}).get(name)
         sizing = (self.__dict__.get("_request_sizing") or {}).get(name)
@@ -1381,17 +1383,12 @@ class PrismSolver:
             x = next((t for t in (op.get("input_tensor_ids") or []) if t in acts), None)
             if x is None:
                 return None
-            shape = prof._resolve_shape(prof.tensors[x], smap)
-            if not shape:
+            if not prof._resolve_shape(prof.tensors[x], smap):
                 return None
-            hidden = int(shape[-1])
-            tokens = 1
-            for d in shape[:-1]:
-                tokens *= int(d)
-            inter = l.expert_bytes // max(1, 3 * hidden * int(width))
             io = sum(prof._compute_size(prof._resolve_shape(prof.tensors[t], smap), prof.tensors[t])
                      for t in acts)
-            best = max(best, io + tokens * l.top_k * (2 * inter + hidden) * int(width))
+            best = max(best, io + fused_op_transient_bytes(
+                op, lambda t: prof._resolve_shape(prof.tensors.get(t, {}), smap), width))
         return best / (1024 * 1024)
 
     def _refuse_unheld_expert_files(self, container, name: str, alloc) -> None:
@@ -3062,6 +3059,8 @@ class PrismSolver:
             if comp_vram == 0:
                 continue
 
+            # the graph as the engines run it, as the activation walk reads it (`_compute_memory`)
+            comp = self._graph_as_executed(comp, container)
             profiler = ActivationProfiler(comp.graph)
             ap = profiler.estimate_peak_memory(
                 input_config=input_config,
@@ -3824,7 +3823,10 @@ class PrismSolver:
 
             if comp.graph is not None and comp.name not in unloaded:
                 try:
-                    profiler = ActivationProfiler(comp.graph)
+                    # the graph as the engines run it (`_graph_as_executed`): a declared MoE's experts priced as the fused
+                    # op that replaces them, never as the build's unrolled per-expert ops (their slices are the build's
+                    # routing, no size at another request)
+                    profiler = ActivationProfiler(_executed.graph)
                     dtype_bytes = _dtypes().itemsize(comp_dtype_str)
                     # Tiling-aware budget: smallest GPU in the profile.
                     # When profile is None (legacy callers), this stays 0
@@ -3850,7 +3852,7 @@ class PrismSolver:
                     # widths come from the engine's own rules
                     # (pytorch/prism/runtime_widths).
                     widths = self._activation_widths(
-                        comp, container, profiler, input_config, comp_dtype_str, profile)
+                        _executed, container, profiler, input_config, comp_dtype_str, profile)
                     # The Triton engines read a transposed weight in place; the compiled engine's
                     # estimate keeps its bytes (profiler.weight_transposes_read_in_place says why) except for
                     # the component its flow runs with AMP off - the text generation head.
@@ -3877,7 +3879,7 @@ class PrismSolver:
                     self.__dict__.setdefault("_output_elements", {})[comp.name] = int(ap.output_elements)
                     # what the captured decode step holds (sequence_graph_reserve.py): its pools replayed at one token
                     graph_price = decode_reserve(profiler, input_config, needs_kv_cache and comp.name == lm_component_name, profile,
-                                                 getattr(self, "_mode", "compiled"), widths, _executed is not comp and set(_executed.graph["ops"]))
+                                                 getattr(self, "_mode", "compiled"), widths)
                     # The request's symbols, compute width AND each activation's runtime width, for
                     # every other place that sizes this component's activations (the layer
                     # partitioner): one resolver, one request, one width rule.
@@ -3892,7 +3894,7 @@ class PrismSolver:
                     self.__dict__.setdefault("_conv_band_bytes", {})[comp.name] = {}
                     if smallest_gpu_bytes > 0 and ap.overflow_ops:
                         fusion_uids = self._identify_fusion_upsample_uids(
-                            comp.graph, ap.overflow_ops, input_config,
+                            _executed.graph, ap.overflow_ops, input_config,
                             dtype_bytes, smallest_gpu_bytes,
                         )
                         # On a torch tensor (compiled, sequential) a pixel_shuffle broadcast chain's
@@ -3904,21 +3906,21 @@ class PrismSolver:
                         # single_gpu on 16g and routes VAE to GPU
                         # under the residual-chain wrapper.
                         chain_uids = self._identify_residual_chain_proxy_uids(
-                            comp.graph, input_config
+                            _executed.graph, input_config
                         )
                         zero_uids = fusion_uids | chain_uids
                         # The standalone convs op-level tiling runs band by band (the fusion pairs' convs excepted:
                         # each pair's conv is its upsample's one consumer) - decided HERE, once, and carried to the
                         # plan (`_detect_op_level_tiling_pairs`); each holds its largest band beside its whole output,
                         # priced in its in-op figure and in the layer partition's op curve (`_conv_band_bytes`).
-                        _cons = {t: u for u, o in (comp.graph.get("ops") or {}).items()
+                        _cons = {t: u for u, o in (_executed.graph.get("ops") or {}).items()
                                  for t in (o.get("input_tensor_ids") or [])}
                         _pair_convs = {_cons.get(t) for u in fusion_uids
-                                       for t in ((comp.graph.get("ops") or {}).get(u) or {}).get("output_tensor_ids", [])}
-                        conv_tiles = self._standalone_conv_tiles(comp.graph, ap.overflow_ops, _pair_convs,
+                                       for t in ((_executed.graph.get("ops") or {}).get(u) or {}).get("output_tensor_ids", [])}
+                        conv_tiles = self._standalone_conv_tiles(_executed.graph, ap.overflow_ops, _pair_convs,
                                                                  smallest_gpu_bytes)
                         self.__dict__.setdefault("_conv_tiles", {})[comp.name] = dict(conv_tiles)
-                        _gops = comp.graph.get("ops") or {}
+                        _gops = _executed.graph.get("ops") or {}
                         self.__dict__.setdefault("_conv_band_bytes", {})[comp.name] = {
                             u: profiler.tiled_conv_band_bytes(_gops[u], dict(ap.symbol_map or {}), widths, dtype_bytes, f)
                             for u, f in conv_tiles.items()}
@@ -3930,7 +3932,7 @@ class PrismSolver:
                         # input's lifetime through downstream consumers and
                         # zero-allocates the output.
                         inplace_adds = self._identify_inplace_add_candidates_static(
-                            comp.graph, input_config=input_config
+                            _executed.graph, input_config=input_config
                         )
                         if zero_uids or inplace_adds or conv_tiles:
                             ap_tiled = profiler.estimate_peak_memory(
@@ -3962,7 +3964,7 @@ class PrismSolver:
                         # add detection alone (relevant for shapes where
                         # in-place adds dominate even without upsample fusion).
                         inplace_adds = self._identify_inplace_add_candidates_static(
-                            comp.graph, input_config=input_config
+                            _executed.graph, input_config=input_config
                         )
                         if inplace_adds:
                             ap_tiled = profiler.estimate_peak_memory(
@@ -4108,8 +4110,8 @@ class PrismSolver:
         return int((weight_bytes + activation_bytes) * self.overhead_factor)
 
     def _read_defaults(self, container) -> Optional[Dict]:
-        """Read defaults.json from cache."""
-        if not container.cache_path:
+        """Read defaults.json from cache; None for no container (a caller planning a graph alone)."""
+        if container is None or not container.cache_path:
             return None
         p = container.cache_path / "runtime" / "defaults.json"
         if not p.exists():
@@ -4169,10 +4171,9 @@ class PrismSolver:
         Sized on the un-fused graph, a MoE LM under a non-llm family
         budgeted only the experts the build routed to while the fused
         kernel reads them all - Qwen3-Omni's thinker at 5.2 GB planned,
-        57 GB executed (2026-09-13). Weight bytes only: the activation
-        profile and the layer partition still read the container's graph
-        (noted in the ledger). The copy is fused, never the container's
-        graph."""
+        57 GB executed (2026-09-13). The activation profile reads it too: the
+        fused op priced in place of the unrolled experts. The copy is fused,
+        never the container's graph."""
         graph = getattr(comp, "graph", None)
         if not isinstance(graph, dict):
             return comp
@@ -8008,7 +8009,8 @@ class PrismSolver:
         plan's own tiling view gives. Returns (bytes, the op the peak sits at)."""
         from neurobrix.pytorch.prism.profiler import ActivationProfiler
         from neurobrix.pytorch.prism.runtime_widths import TilingView
-        comp = next(c for c in (getattr(self, "_neural_components", None) or []) if c.name == comp_name)
+        comp = self._graph_as_executed(       # the graph as the engines run it, as `_compute_memory` prices it
+            next(c for c in (getattr(self, "_neural_components", None) or []) if c.name == comp_name), container)
         comp_dtype = (getattr(self, "_component_dtypes", None) or {}).get(comp_name) or self._target_dtype_str
         dtype_bytes = _dtypes().itemsize(comp_dtype)
         profiler = ActivationProfiler(comp.graph)
