@@ -446,14 +446,14 @@ def end_of_run(census: Optional[RangeCensus], container: Optional[str], componen
     return census is not None and settle(container, component_name, engine)
 
 
-def measured_passes(container: Optional[str] = None) -> Dict[str, int]:
-    """{component: passes so far} of the censuses the request now running on `container` (default: the
-    container whose work runs) measures; {} when it measures nothing (no component enrolled, a
+def measured_passes() -> Dict[str, int]:
+    """{component: passes so far} of the censuses the request now running on the container whose work runs
+    measures; {} when it measures nothing (no component enrolled, a
     calibration running, or `unmeasured_request`). The mark a flow takes before a measuring prefix
     (`measured_since`, `end_measurement`)."""
     if _EVERY or _ACTIVE is None or not request_measures():
         return {}
-    owner = _key("", container)[0]
+    owner = _key("", None)[0]
     return {component: census.passes for (c, component), census in _ACTIVE.items() if c == owner}
 
 
@@ -470,11 +470,11 @@ def measured_since(before: Dict[str, int], container: Optional[str] = None) -> D
     return out
 
 
-def end_measurement(before: Dict[str, int], engine: str, container: Optional[str] = None) -> None:
+def end_measurement(before: Dict[str, int], engine: str) -> None:
     """The measurement of every census of `before` that ran since it was taken ends now, settled or not:
     its record is written (`write_measured`) and the component leaves the session, so the rest of the
     request runs it as an unmeasured run does. A census that did not run since keeps measuring."""
-    owner = _key("", container)[0]
+    owner = _key("", None)[0]
     ended = measured_since(before, owner)
     if not ended:
         return

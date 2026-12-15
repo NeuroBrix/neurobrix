@@ -251,16 +251,16 @@ def _windows_commit() -> Dict[str, int]:
             "process_private_mb": int(proc.PrivateUsage) // _MB}
 
 
-def commit_line(read=None, platform: Optional[str] = None) -> str:
+def commit_line() -> str:
     """The Windows commit figures as one log phrase, '' on any other platform. Windows refuses an allocation (os error
     1455) when the machine's commit charge reaches its limit, whatever RAM is free: said beside the device figures of
     every streamed segment, the commit charge and this process's private bytes show what a held tier really commits
     against what the plan priced. A reading that FAILS on Windows is said, with the call and the OS error: the one
-    run this line exists for must never look like a run off Windows. `read`/`platform`: the readers' seams."""
-    if (platform or sys.platform) != "win32":
+    run this line exists for must never look like a run off Windows."""
+    if sys.platform != "win32":
         return ""
     try:
-        figures = (read or _windows_commit)()
+        figures = _windows_commit()
     except CommitUnreadable as exc:
         return f"host commit unreadable ({exc})"
     return (f"host commit {figures['commit_mb']} of {figures['commit_limit_mb']} MB, "

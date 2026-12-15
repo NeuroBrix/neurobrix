@@ -1311,13 +1311,14 @@ class GraphExecutor:
         brick, _, sub = path.partition(".")
         return _branch_door.module(brick, sub, mode=self.mode)
 
-    def _triton_side(self, path: str = "core.runtime.graph_executor_triton"):
-        """The Triton branch's module `neurobrix.triton.<path>` for this executor's mode, through the branch door."""
+    def _triton_side(self):
+        """The Triton branch's executor module `neurobrix.triton.core.runtime.graph_executor_triton` for this
+        executor's mode, through the branch door."""
         if self.mode not in _branch_door.TRITON_MODES:
-            raise RuntimeError(f"ZERO FALLBACK: the executor's triton path ({path}) is the Triton branch's (modes "
-                               f"{sorted(_branch_door.TRITON_MODES)}); mode {self.mode!r} runs the PyTorch branch")
-        brick, _, sub = path.partition(".")
-        return _branch_door.module(brick, sub, mode=self.mode)
+            raise RuntimeError("ZERO FALLBACK: the executor's triton path (core.runtime.graph_executor_triton) is the "
+                               f"Triton branch's (modes {sorted(_branch_door.TRITON_MODES)}); mode {self.mode!r} "
+                               "runs the PyTorch branch")
+        return _branch_door.module("core", "runtime.graph_executor_triton", mode=self.mode)
 
     def _should_enable_amp(self) -> bool:
         """Determine whether AMP should be enabled for this component.

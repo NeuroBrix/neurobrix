@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from neurobrix.cli.commands import doctor, setup
+from neurobrix.triton import cli_support
 from neurobrix.pytorch import torch_version
 from neurobrix.core.runtime.setup_resolver import HardwareProbe, SetupPlan, load_runtime_matrix
 
@@ -377,7 +378,7 @@ def test_winerror_193_is_not_misclassified_as_missing_vcredist(monkeypatch):
 def _patch_doctor_missing_c10(monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(doctor, "is_intel_mac", lambda: False)
-    monkeypatch.setattr(doctor, "_apple_silicon", lambda: False)
+    monkeypatch.setattr(cli_support, "is_apple_silicon", lambda: False)
     monkeypatch.setattr(doctor, "_report_gpu_drivers", lambda: None)
     monkeypatch.setattr(doctor, "_triton_engine", lambda: (False, "not installed (No module named triton)"))
     monkeypatch.setattr(doctor, "_torch_present", lambda: True)

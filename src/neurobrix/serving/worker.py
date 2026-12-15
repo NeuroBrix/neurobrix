@@ -259,7 +259,9 @@ class InferenceWorker:
             if job is _STOP:
                 return
             if job.stepped is not None:
-                self._run_stepped(job)
+                # `job`, and the stepped jobs that follow it in the queue, run as one batch to its end
+                # (serving/batch.py); with `max_concurrent` 1 the batch is the one job, its units one after the other
+                Batch(self._max_concurrent, self._token_budget or 1, self._take_stepped, self._ended).run(job)
                 continue
             try:
                 job.result = job.fn()
@@ -281,8 +283,3 @@ class InferenceWorker:
             if self._jobs and self._jobs[0] is not _STOP and self._jobs[0].stepped is not None:
                 return self._jobs.popleft()
         return None
-
-    def _run_stepped(self, first: Job) -> None:
-        """`first`, and the stepped jobs that follow it in the queue, run as one batch to its end (serving/batch.py).
-        With `max_concurrent` 1 the batch is the one job (its units one after the other, as a plain call)."""
-        Batch(self._max_concurrent, self._token_budget or 1, self._take_stepped, self._ended).run(first)

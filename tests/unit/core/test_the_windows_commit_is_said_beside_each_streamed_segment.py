@@ -11,6 +11,7 @@ What this test does if the code is wrong:
 No Windows, no device: the OS reading is a stand-in. Run: python -m pytest tests/unit/core/test_the_windows_commit_is_said_beside_each_streamed_segment.py"""
 import ctypes
 import inspect
+import types
 
 import pytest
 
@@ -19,28 +20,40 @@ from neurobrix.core import host_memory as H
 FIGURES = {"commit_mb": 61234, "commit_limit_mb": 97385, "process_private_mb": 48012}
 
 
-def test_windows_says_the_machine_commit_its_limit_and_the_process_private_bytes():
-    line = H.commit_line(read=lambda: FIGURES, platform="win32")
+def _on(monkeypatch, platform, read=None):
+    """The module sees `platform` as its OS (its own `sys` name only, the process's stays real) and, when given,
+    `read` as its OS reading."""
+    monkeypatch.setattr(H, "sys", types.SimpleNamespace(platform=platform))
+    if read is not None:
+        monkeypatch.setattr(H, "_windows_commit", read)
+
+
+def test_windows_says_the_machine_commit_its_limit_and_the_process_private_bytes(monkeypatch):
+    _on(monkeypatch, "win32", lambda: FIGURES)
+    line = H.commit_line()
     assert "host commit 61234 of 97385 MB" in line and "this process private 48012 MB" in line
 
 
 @pytest.mark.parametrize("platform", ["linux", "darwin"])
-def test_other_platforms_say_nothing_and_never_read(platform):
+def test_other_platforms_say_nothing_and_never_read(platform, monkeypatch):
     def boom():
         raise AssertionError("read off Windows")
-    assert H.commit_line(read=boom, platform=platform) == ""
+    _on(monkeypatch, platform, boom)
+    assert H.commit_line() == ""
 
 
-def test_a_reading_that_failed_on_windows_says_which_call_and_the_error():
+def test_a_reading_that_failed_on_windows_says_which_call_and_the_error(monkeypatch):
     def failed():
         raise H.CommitUnreadable("K32GetPerformanceInfo failed, error 5")
-    assert H.commit_line(read=failed, platform="win32") == (
+    _on(monkeypatch, "win32", failed)
+    assert H.commit_line() == (
         "host commit unreadable (K32GetPerformanceInfo failed, error 5)")
 
 
 def test_kernel32_missing_on_a_windows_platform_is_said_too(monkeypatch):
     monkeypatch.setattr(H, "_private_kernel32", lambda: (_ for _ in ()).throw(AttributeError("no WinDLL")))
-    assert "host commit unreadable (kernel32 unavailable" in H.commit_line(platform="win32")
+    _on(monkeypatch, "win32")
+    assert "host commit unreadable (kernel32 unavailable" in H.commit_line()
 
 
 def test_the_shared_kernel32_prototypes_are_never_touched():

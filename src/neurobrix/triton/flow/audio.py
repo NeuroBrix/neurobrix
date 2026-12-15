@@ -18,7 +18,7 @@ from typing import Any, Dict, List
 from nbxtensor import Tensor
 from neurobrix.triton.core.flow.shared_steps import AudioSteps   # the steps both branches share
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
-import neurobrix.kernels.torch_interop as _torch_interop
+import neurobrix.triton.kernels.torch_interop as _torch_interop
 import logging
 _log = logging.getLogger(__name__)
 

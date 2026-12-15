@@ -593,7 +593,7 @@ def conv3d_chunked(input_tensor, weight, bias=None, stride=1, padding=0, dilatio
 
 # --- the interceptors the plan wires (the PyTorch twin's, one by one, on the library's kernels) -------------------------
 
-def _fusion_conv_interceptor(tile_factor: int) -> Callable:
+def make_conv_interceptor(tile_factor: int) -> Callable:
     """The conv of a fusion pair: reads the upsample's proxy and runs the band-streamed fused kernel."""
     from neurobrix.triton.kernels.ops.fused_upsample_conv_torch import fused_upsample_conv2d
 
@@ -608,7 +608,7 @@ def _fusion_conv_interceptor(tile_factor: int) -> Callable:
     return _conv
 
 
-def _tiled_conv_interceptor(tile_factor: int) -> Callable:
+def make_tiled_conv(tile_factor: int) -> Callable:
     """A standalone conv run in bands of its output rows (its input already materialized; its workspace would OOM)."""
     from neurobrix.triton.kernels.ops.fused_upsample_conv_torch import tiled_conv2d_spatial
 
@@ -623,7 +623,7 @@ def _tiled_conv_interceptor(tile_factor: int) -> Callable:
     return _tiled
 
 
-def _tiled_rms_interceptor(tile_factor: int) -> Callable:
+def make_tiled_rms(tile_factor: int) -> Callable:
     """An rms_norm run in bands of rows."""
     from neurobrix.triton.kernels.ops.fused_upsample_conv_torch import tiled_rms_norm_spatial
 
@@ -1187,7 +1187,7 @@ class OpLevelTilingEngine:
             interceptors[upsample_uid] = make_upsample_proxy_interceptor()
 
             # Conv interceptor: detects proxy, runs band-streaming fused kernel
-            interceptors[conv_uid] = _fusion_conv_interceptor(tile_factor)
+            interceptors[conv_uid] = make_conv_interceptor(tile_factor)
 
         # Standalone tiled ops (no fusion - input already materialized but
         # the op's workspace alone would OOM)
@@ -1226,9 +1226,9 @@ class OpLevelTilingEngine:
         for op_uid, op_type, tile_factor in self.plan.tiled_ops:
             cl = op_type.split("::")[-1]
             if cl in ("convolution", "conv2d", "_convolution"):
-                interceptors[op_uid] = _tiled_conv_interceptor(tile_factor)
+                interceptors[op_uid] = make_tiled_conv(tile_factor)
             elif cl == "rms_norm":
-                interceptors[op_uid] = _tiled_rms_interceptor(tile_factor)
+                interceptors[op_uid] = make_tiled_rms(tile_factor)
             else:
                 raise RuntimeError(
                     f"[OpLevelTilingEngine] '{self.plan.component_name}': the plan tiles "

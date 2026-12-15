@@ -3,7 +3,6 @@ the three tensors a synthesis rule builds, as NBXTensors on the synthesized inpu
 Zero `torch` import (Red Line A1)."""
 from __future__ import annotations
 
-import sys
 from typing import Any, Callable, Optional, Tuple
 
 import numpy as np
@@ -11,11 +10,8 @@ import numpy as np
 from nbxtensor import Tensor
 from nbxtensor.dtype import parse_dtype as _nbx_dtype
 
-
-def is_torch_input(x: Any) -> bool:
-    """True for a torch.Tensor without importing torch (torch is already in sys.modules if one exists)."""
-    torch_mod = sys.modules.get("torch")
-    return torch_mod is not None and isinstance(x, torch_mod.Tensor)
+# the common code asks each branch is_torch_input through the door; this branch answers with the shared check
+from neurobrix.core.runtime.tensor_compat import is_torch_tensor as is_torch_input
 
 
 def is_branch_tensor(x: Any) -> bool:

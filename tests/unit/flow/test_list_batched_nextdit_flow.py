@@ -37,9 +37,15 @@ from neurobrix.core.runtime.resolution.list_batched_denoiser import (
     apply_velocity_sign,
     flow_step_convention,
     list_batched_spec,
-    trim_caption_embedding,
     unpack_list_batched_output,
 )
+
+
+def trim_caption_embedding(emb, mask=None):
+    """The trim `extract_caption_embeddings` reaches: the active branch's, through the branch door."""
+    from neurobrix import branch_door
+    return branch_door.module("core", "runtime.resolution.list_batched_denoiser").trim_caption_embedding(
+        emb, mask=mask)
 
 
 def _make_nextdit_dag(slots: int = 2) -> dict:

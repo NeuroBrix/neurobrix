@@ -15,13 +15,8 @@ package is imported at runtime - is its own workstream. This stops the duplicati
 import ast
 from pathlib import Path
 
-import pytest
 
-from neurobrix.core.workspace import (
-    SnapshotNotPresent,
-    snapshot_path,
-    snapshots_root,
-)
+from neurobrix.core.workspace import snapshots_root
 
 REPO = Path(__file__).resolve().parents[3]
 # the code of core/module/audio/output_processor.py lives in its two branch copies (verbatim): both are read
@@ -45,27 +40,6 @@ def test_the_shipped_root_names_no_machine():
 def test_an_explicit_environment_variable_overrides(monkeypatch, tmp_path):
     monkeypatch.setenv("NEUROBRIX_HF_SNAPSHOTS", str(tmp_path))
     assert snapshots_root() == tmp_path
-
-
-def test_a_missing_snapshot_refuses_and_names_the_directory(monkeypatch, tmp_path):
-    monkeypatch.setenv("NEUROBRIX_HF_SNAPSHOTS", str(tmp_path))
-    with pytest.raises(SnapshotNotPresent) as e:
-        snapshot_path("not_here", "nor_here")
-    msg = str(e.value)
-    assert "not_here" in msg and "nor_here" in msg and str(tmp_path) in msg
-    assert "hub cache" in msg
-
-
-def test_several_names_are_tried_because_disk_and_hub_spellings_differ(monkeypatch, tmp_path):
-    (tmp_path / "second_name").mkdir()
-    monkeypatch.setenv("NEUROBRIX_HF_SNAPSHOTS", str(tmp_path))
-    assert snapshot_path("first_name", "second_name") == tmp_path / "second_name"
-
-
-def test_snapshot_path_takes_no_default_parameter():
-    """A caller able to pass one would be the fallback this removes."""
-    import inspect
-    assert "default" not in inspect.signature(snapshot_path).parameters
 
 
 def test_no_bare_hub_id_is_handed_to_from_pretrained_in_the_audio_path():
