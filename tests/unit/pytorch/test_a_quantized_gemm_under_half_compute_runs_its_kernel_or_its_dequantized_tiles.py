@@ -9,6 +9,7 @@ weight's stored rows are dequantized a tile at a time, as many rows as the devic
 from __future__ import annotations
 
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -102,7 +103,7 @@ def _budget(monkeypatch, free):
 
 def test_the_row_tiles_are_sized_from_the_free_bytes_beside_the_product(monkeypatch):
     qw = quantize_tensor(torch.randn(100, 64), "int8")
-    per_row = 64 * (4 + 2) + 50 * 4                      # fp32 + fp16 row, and the fp32 column it meets
+    per_row = 64 * (4 + 2 + 4) + 50 * 4                  # fp32 + fp16 + widened row, and the fp32 column it meets
     _budget(monkeypatch, 1000 + 7 * per_row)
     tiles = rq._row_tiles(qw, F16, 50, 1000)
     assert [t.stop - t.start for t in tiles] == [7] * 14 + [2]
@@ -140,12 +141,12 @@ def test_a_tiled_product_gives_the_product_of_the_whole_dequantized_weight(op, b
     qw = quantize_tensor(torch.randn(n, k), "int8")
     w = dequantize_tensor(qw)
     rows_m = 2 * m if op.startswith("matmul") else m     # a batched activation is read as its rows
-    per_row = k * (4 + 4) + rows_m * 4
+    per_row = k * (4 + 4 + 4) + rows_m * 4
     tiles_seen = []
     real = rq._row_tiles
     monkeypatch.setattr(rq, "_row_tiles", lambda *a: tiles_seen.append(real(*a)) or tiles_seen[-1])
     out_cols = op in ("linear",) or op.endswith("_wt")
-    out_bytes = rows_m * (n if out_cols else k) * 4
+    out_bytes = rows_m * n * 4 if out_cols else rows_m * k * (4 + 4)     # the output; accumulator + narrowed
     _budget(monkeypatch, out_bytes + budget_rows * per_row)
     qt = qw.with_pretransposed()
     if op == "linear":
@@ -176,7 +177,7 @@ def test_a_tiled_product_gives_the_product_of_the_whole_dequantized_weight(op, b
 
 def test_addmm_at_beta_zero_reads_no_bias_in_tiles(monkeypatch):
     qw = quantize_tensor(torch.randn(24, 40), "int8")
-    _budget(monkeypatch, 3 * 40 * 4 + 2 * (40 * 8 + 3 * 4))
+    _budget(monkeypatch, 3 * 40 * (4 + 4) + 2 * (40 * 12 + 3 * 4))
     x, bias = torch.randn(3, 24), torch.full((40,), float("nan"))
     y = quantized_addmm(bias, x, qw, beta=0, alpha=1)
     assert torch.isfinite(y).all() and torch.allclose(y, x @ dequantize_tensor(qw), rtol=1e-4, atol=1e-4)
@@ -188,7 +189,7 @@ def test_a_half_tiled_reduction_is_summed_in_fp32_before_its_one_narrowing(monke
     x = torch.randn(1, 256).half()
     _budget(monkeypatch, None)
     whole = quantized_mm(x, qw)
-    _budget(monkeypatch, 1 * 8 * 4 + 16 * (8 * 6 + 4))
+    _budget(monkeypatch, 1 * 8 * (4 + 2) + 16 * (8 * 10 + 4))
     tiled = quantized_mm(x, qw)
     ref = (x.float() @ dequantize_tensor(qw, out_dtype=F16).float()).half()
     assert tiled.dtype == F16 and torch.equal(tiled, ref)
@@ -202,9 +203,74 @@ def test_a_quantized_left_operand_is_dequantized_whole():
     assert torch.allclose(quantized_matmul(qw, b), dequantize_tensor(qw) @ b, rtol=1e-5, atol=1e-5)
 
 
-def test_the_free_bytes_are_the_drivers_free_plus_what_the_allocator_holds_unused(monkeypatch):
-    assert rq._free_device_bytes(torch.device("cpu")) is None
-    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda _d: (1000, 5000))
-    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda _d: 300)
-    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda _d: 120)
-    assert rq._free_device_bytes(torch.device("cuda", 0)) == 1180
+def test_the_budget_is_the_drivers_free_plus_what_the_allocator_holds_unused(monkeypatch):
+    """`torch_device_memory.usable_bytes`, the one reading of a device's memory the PyTorch branch takes: the driver's
+    free bytes (`card_memory`) plus the caching allocator's reserved and unused ones, on torch's own accelerator."""
+    import neurobrix.pytorch.torch_device_memory as tdm
+    assert tdm.usable_bytes(torch.device("cpu")) is None
+    monkeypatch.setattr(torch.accelerator, "is_available", lambda: True)
+    monkeypatch.setattr(torch.accelerator, "current_accelerator", lambda: torch.device("cuda"))
+    seen = []
+    module = SimpleNamespace(memory_reserved=lambda i: seen.append(("r", i)) or 300,
+                             memory_allocated=lambda i: seen.append(("a", i)) or 120, current_device=lambda: 1)
+    monkeypatch.setattr(tdm, "_device_module", lambda: module)
+    monkeypatch.setattr(tdm, "card_memory", lambda i: seen.append(("f", i)) or (1000, 5000))
+    assert tdm.usable_bytes(torch.device("cuda", 0)) == 1180 and seen == [("f", 0), ("r", 0), ("a", 0)]
+    seen.clear()
+    assert tdm.usable_bytes(torch.device("cuda")) == 1180 and seen[0] == ("f", 1)      # the current device
+    assert tdm.usable_bytes(torch.device("xpu", 0)) is None                            # not torch's accelerator
+    assert rq._free_device_bytes is tdm.usable_bytes
+
+
+def _tiled(monkeypatch, rows_per_tile):
+    """Tiles of `rows_per_tile` stored rows, whatever the device holds."""
+    monkeypatch.setattr(rq, "_row_tiles", lambda qw, dtype, m, out: [
+        slice(i, min(i + rows_per_tile, int(qw.data.shape[0]))) for i in range(0, int(qw.data.shape[0]), rows_per_tile)])
+
+
+@pytest.mark.parametrize("op", ["mm_w", "mm_wt", "linear"])
+def test_a_contraction_the_shapes_do_not_share_is_refused_by_name(op, monkeypatch):
+    """A tile loop reads only the stored rows it slices: an activation with surplus columns would be summed short and
+    look like an answer. aten::mm refuses that pair; so does the tiled product, whatever the tile count."""
+    _tiled(monkeypatch, 3)
+    qw = quantize_tensor(torch.randn(24, 40), "int8")
+    with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: an activation \(2, 25\) meets a quantized int8 weight "
+                                           r"\(24, 40\) over a contraction of (24|40)"):
+        if op == "mm_w":
+            quantized_mm(torch.randn(2, 25), qw)
+        elif op == "mm_wt":
+            quantized_mm(torch.randn(2, 25), qw.with_pretransposed())
+        else:
+            quantized_linear(torch.randn(2, 25), qw)
+
+
+@pytest.mark.parametrize("pre", [False, True])
+def test_a_tiled_addmm_at_alpha_zero_reads_no_activation(pre, monkeypatch):
+    """aten::addmm's zero product: a non-finite activation row gives its bias, scaled; the fused route does the same."""
+    _tiled(monkeypatch, 5)
+    qw = quantize_tensor(torch.randn(24, 40), "int8")
+    w = qw.with_pretransposed() if pre else qw
+    x = torch.full((3, 40 if pre else 24), float("nan"))
+    n_out = 24 if pre else 40
+    y = quantized_addmm(torch.full((n_out,), 3.0), x, w, beta=2, alpha=0)
+    assert torch.equal(y, torch.full((3, n_out), 6.0))
+
+
+def test_a_wide_reduction_keeps_its_float64(monkeypatch):
+    """The reduction accumulates at float32 or wider: a float64 product is never summed in float32."""
+    _tiled(monkeypatch, 5)
+    torch.manual_seed(0)
+    qw = quantize_tensor(torch.randn(24, 40), "int8")
+    x = torch.randn(3, 24, dtype=torch.float64)
+    y = quantized_mm(x, qw)
+    ref = x @ dequantize_tensor(qw, out_dtype=torch.float64)
+    assert y.dtype == torch.float64 and torch.allclose(y, ref, rtol=1e-12, atol=1e-12)
+
+
+def test_the_output_columns_are_written_into_one_output(monkeypatch):
+    """No list of parts and no concatenation: each tile's columns land in the one output buffer."""
+    _tiled(monkeypatch, 5)
+    monkeypatch.setattr(torch, "cat", lambda *a, **k: (_ for _ in ()).throw(AssertionError("concatenated")))
+    qw = quantize_tensor(torch.randn(24, 40), "int8")
+    x = torch.randn(3, 40)
+    assert torch.allclose(quantized_linear(x, qw), x @ dequantize_tensor(qw).t(), rtol=1e-5, atol=1e-5)

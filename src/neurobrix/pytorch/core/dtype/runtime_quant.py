@@ -22,6 +22,7 @@ from typing import Callable, Optional, Tuple, Union
 import torch
 
 from neurobrix.core.state.price import validate_weight_quant_option
+from neurobrix.pytorch.torch_device_memory import usable_bytes as _free_device_bytes
 from neurobrix.core.state.quant_cache_layout import VALID_RUNTIME_QUANT_MODES as VALID_RUNTIME_QUANT_MODES
 
 _MODE_CODES = {"int8": 1, "int4": 2, "int4_hadamard": 3}
@@ -241,9 +242,9 @@ def dequantize_tensor(qw: QuantizedWeight, *, out_dtype: Optional[torch.dtype] =
             raise RuntimeError(f"ZERO FALLBACK: an {qw.mode} weight {tuple(qw.orig_shape)} is dequantized whole: only a 2D "
                                f"int8 weight is stored by row")
         n = qw.data.shape[0]
-        w = qw.data[rows].float() * qw.scale.float().reshape(n, 1)[rows]
+        w = qw.data[rows].float().mul_(qw.scale.float().reshape(n, 1)[rows])    # the scale applied in place
     elif _base_mode(qw.mode) == "int8":
-        w = (qw.data.float() * qw.scale.float().reshape(qw.data.shape[0], 1)).reshape(qw.orig_shape)
+        w = qw.data.float().mul_(qw.scale.float().reshape(qw.data.shape[0], 1)).reshape(qw.orig_shape)
     elif qw.kernel is not None:
         raise RuntimeError(f"ZERO FALLBACK: an {qw.mode} weight bound to aten::{qw.kernel} runs only through that kernel, "
                            f"as a [N, K] weight of a linear; it reached a GEMM in the [K, N] orientation")
@@ -354,26 +355,20 @@ def _fused_as_transposed(b) -> bool:
     return isinstance(b, QuantizedWeight) and b.kernel is not None and b.pretransposed
 
 
-def _free_device_bytes(device: torch.device) -> Optional[int]:
-    """The bytes a GEMM may take on `device` now: what the driver has free plus what the caching allocator holds unused;
-    None where the device states none (the host), and the weight is then dequantized whole."""
-    if device.type != "cuda":
-        return None
-    free, _total = torch.cuda.mem_get_info(device)
-    return int(free + torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device))
-
-
 def _row_tiles(qw: QuantizedWeight, dtype: torch.dtype, m_rows: int, out_bytes: int) -> list:
-    """The stored rows of `qw` in the tiles a GEMM dequantizes at once: as many rows as the device's free bytes hold
-    beside the product (`out_bytes`): each row held once in float32 (the scale applied) and once in `dtype`, with the
-    float32 column of the product (or of the activation) it meets. One tile covering every row where the weight fits
-    whole, or where the device states no free bytes; an int4 weight, packed by group, is always one tile."""
+    """The stored rows of `qw` in the tiles a GEMM dequantizes at once: as many rows as the bytes this process may still
+    take on the weight's device hold (`torch_device_memory.usable_bytes`) beside the product's own buffers
+    (`out_bytes`). A row costs its float32 dequantization (the scale applied in place), its copy in `dtype` and a
+    float32 copy of that (the reduction reads the rounded weight widened), with the float32 column of the activation
+    or of the product it meets; the previous tile is released before the next is made. One tile covering every row
+    where the weight fits whole, or where the device states no budget; an int4 weight, packed by group, is always one
+    tile."""
     n, k = int(qw.data.shape[0]), int(qw.orig_shape[-1])
     free = _free_device_bytes(qw.device)
     if free is None or _base_mode(qw.mode) != "int8" or len(qw.orig_shape) != 2:
         return [slice(0, n)]
     f32 = torch.finfo(torch.float32).bits // 8
-    per_row = k * (f32 + torch.finfo(dtype).bits // 8) + m_rows * f32
+    per_row = k * (2 * f32 + torch.finfo(dtype).bits // 8) + m_rows * f32
     step = max(1, min(n, (free - out_bytes) // per_row))
     return [slice(i, min(i + step, n)) for i in range(0, n, step)]
 
@@ -384,12 +379,21 @@ def _quantized_product(a: torch.Tensor, qw: QuantizedWeight, dtype: torch.dtype,
     reads it (`dequantize_tensor`), transposed when `transpose` (a linear's `W.T`). The weight is never held dequantized
     whole when it does not fit the device: its stored rows are read in tiles (`_row_tiles`), the technique of the Triton
     twin's GEMM (nbxtensor `quantized_matmul_gpu` dequantizes each tile inside its kernel). A stored row is an output
-    column of the product when `R` is the stored `W.T`; it is a slice of the reduction otherwise, and those partial
-    products are summed in float32 before the one narrowing. One tile is the dense GEMM of the whole weight, exactly."""
+    column of the product when `R` is the stored `W.T`, written into the one output; it is a slice of the reduction
+    otherwise, accumulated in place at float32 or wider (`dtype` promoted) before the one narrowing. One tile is the
+    dense GEMM of the whole weight, exactly. A contraction `a` and `R` do not share is refused by name, as aten::mm
+    refuses it; at alpha 0 the activation is not read (aten::addmm's zero product, as the fused route)."""
     out_cols = (not qw.pretransposed) if transpose else qw.pretransposed
     n_out = int(qw.data.shape[0]) if out_cols else int(qw.orig_shape[-1])
+    inner = int(qw.orig_shape[-1]) if out_cols else int(qw.data.shape[0])
+    if a.ndim != 2 or int(a.shape[1]) != inner:
+        raise RuntimeError(f"ZERO FALLBACK: an activation {tuple(a.shape)} meets a quantized {qw.mode} weight "
+                           f"{tuple(qw.orig_shape)} over a contraction of {inner}: the shapes cannot be multiplied")
     m = int(a.shape[0])
-    tiles = _row_tiles(qw, dtype, m, m * n_out * torch.finfo(torch.float32).bits // 8)
+    acc_dtype = torch.promote_types(dtype, torch.float32)
+    size = (m * n_out * torch.finfo(dtype).bits // 8 if out_cols                   # the one output
+            else m * n_out * (torch.finfo(acc_dtype).bits + torch.finfo(dtype).bits) // 8)   # accumulator + narrowed
+    tiles = _row_tiles(qw, dtype, m, size)
 
     def r_of(rows):
         w = dequantize_tensor(qw, out_dtype=dtype, rows=rows)
@@ -398,21 +402,28 @@ def _quantized_product(a: torch.Tensor, qw: QuantizedWeight, dtype: torch.dtype,
     if len(tiles) == 1:
         r = r_of(None)
         return torch.ops.aten.mm(a, r) if bias is None else torch.ops.aten.addmm(bias, a, r, beta=beta, alpha=alpha)
+    if bias is not None and alpha == 0:                  # the zero product: the activation unread, the bias scaled
+        out = torch.zeros((m, n_out), dtype=acc_dtype, device=a.device)
+        if beta != 0:
+            out = out.add_(bias.to(acc_dtype), alpha=beta)
+        return out.to(dtype)
     if out_cols:
-        parts = []
+        out = torch.empty((m, n_out), dtype=dtype, device=a.device)
         for rows in tiles:
             b = None if bias is None else (bias[..., rows] if bias.ndim and bias.shape[-1] == n_out else bias)
             r = r_of(rows)
-            parts.append(torch.ops.aten.mm(a, r) if b is None else torch.ops.aten.addmm(b, a, r, beta=beta, alpha=alpha))
-        return torch.cat(parts, dim=-1)
-    acc = None
+            out[:, rows] = torch.ops.aten.mm(a, r) if b is None else torch.ops.aten.addmm(b, a, r, beta=beta, alpha=alpha)
+            del r                                        # released before the next tile is made
+        return out
+    acc = torch.zeros((m, n_out), dtype=acc_dtype, device=a.device)
     for rows in tiles:
-        part = torch.ops.aten.mm(a[:, rows].float(), r_of(rows).float())
-        acc = part if acc is None else acc.add_(part)
+        r = r_of(rows).to(acc_dtype)
+        acc.addmm_(a[:, rows].to(acc_dtype), r)
+        del r                                            # released before the next tile is made
     if bias is not None:
-        acc = acc.mul_(alpha)
-        if beta != 0:                                   # addmm reads no bias at beta 0
-            acc = acc.add_(bias.float(), alpha=beta)
+        acc.mul_(alpha)
+        if beta != 0:                                    # addmm reads no bias at beta 0
+            acc.add_(bias.to(acc_dtype), alpha=beta)
     return acc.to(dtype)
 
 

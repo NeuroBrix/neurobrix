@@ -49,6 +49,22 @@ def card_memory(index: int) -> Tuple[int, int]:
     return int(free), int(total)
 
 
+def usable_bytes(device: Any) -> Optional[int]:
+    """The bytes this process may still take on `device` now: what the driver has free (`card_memory`) plus what torch's
+    caching allocator holds and does not use (reserved less allocated), the room a transient (a GEMM's dequantized
+    weight tile) can be cut to. None for the host or a device of a type other than torch's accelerator: no budget is
+    stated there."""
+    import torch
+    dev = torch.device(device)
+    if dev.type == "cpu" or not torch.accelerator.is_available() or \
+            dev.type != torch.accelerator.current_accelerator().type:
+        return None
+    module = _device_module()
+    index = dev.index if dev.index is not None else module.current_device()
+    free, _total = card_memory(index)
+    return free + int(module.memory_reserved(index)) - int(module.memory_allocated(index))
+
+
 def _pci_bus_id(index: int) -> Optional[str]:
     """The PCI bus id of device `index` ("0000:3b:00.0", NVML's name of the card), None when torch does not give it."""
     props = _device_module().get_device_properties(int(index))
