@@ -174,20 +174,29 @@ def int4_kernel_for(device_type: str, capability: Optional[Tuple[int, int]]) -> 
 INT4_RUN_DTYPES = {_F16: _F32}
 
 
-def int4_row_block(n: int, k: int, run: torch.dtype) -> int:
+#: the fp32 rows of `k` elements `hadamard_rotate` holds for one activation row: its fp32 copy, the rotated product,
+#: and the rounded result with the finiteness check's masks (at most one more fp32 row), with margin
+_ROTATION_F32_ROWS = 4
+
+
+def int4_row_block(n: int, k: int, run: torch.dtype, rotate: bool = False) -> int:
     """The activation rows an int4 GEMM over an [n, k] weight runs at a time in `run` (`INT4_RUN_DTYPES`): as many as
-    keep the block's `run` copy and its `run` output ([rows, k + n]) within the packed codes' bytes (ceil(n / 2) x k),
-    at least one."""
-    return max(1, (math.ceil(n / 2) * k) // ((k + n) * run.itemsize))
+    keep the block's `run` copy and its `run` output ([rows, k + n]), and where the weight is `rotate`d
+    (int4_hadamard) the rotation's fp32 rows of the block, within the packed codes' bytes (ceil(n / 2) x k), at least
+    one."""
+    per_row = (k + n) * run.itemsize + (_ROTATION_F32_ROWS * k * _F32.itemsize if rotate else 0)
+    return max(1, (math.ceil(n / 2) * k) // per_row)
 
 
-def int4_gemm_transients(device_type: str, dtype: torch.dtype) -> Tuple[Tuple[int, int, int], ...]:
-    """What an int4 GEMM holds beside its operands on a device of `device_type` for an activation of `dtype`, in the
-    entries of `int8_gemm_transients`: an activation the kernel runs in another dtype (`INT4_RUN_DTYPES`) holds a row
-    block's copies, at most the packed codes' bytes: ceil(n / 2) rows of 1 byte, (2, 1, 0). Empty where the kernel runs
-    the activation itself, or the device has no int4 GEMM reading it."""
+def int4_gemm_transients(device_type: str, dtype: torch.dtype, mode: str) -> Tuple[Tuple[int, int, int], ...]:
+    """What an `mode` (int4, int4_hadamard) GEMM holds beside its operands on a device of `device_type` for an
+    activation of `dtype`, in the entries of `int8_gemm_transients`: an activation the kernel runs in another dtype
+    (`INT4_RUN_DTYPES`), or rotated first (int4_hadamard), holds a row block's copies (`int4_row_block`), at most the
+    packed codes' bytes: ceil(n / 2) rows of 1 byte, (2, 1, 0). Empty where the kernel runs the activation itself, or
+    the device has no int4 GEMM reading it."""
     spec = INT4_GEMMS.get(device_type)
-    return ((2, 1, 0),) if spec is not None and dtype in INT4_RUN_DTYPES and dtype in spec.dtypes else ()
+    blocked = dtype in INT4_RUN_DTYPES or mode == "int4_hadamard"
+    return ((2, 1, 0),) if spec is not None and dtype in spec.dtypes and blocked else ()
 
 
 #: The output rows an int4 weight must divide by for every device's int4 packing to take it: the runtime keeps any
@@ -405,17 +414,18 @@ def _int4_gemm(x2: torch.Tensor, qw: QuantizedWeight) -> torch.Tensor:
     if x2.dtype not in spec.dtypes:
         raise RuntimeError(f"ZERO FALLBACK: aten::{qw.kernel} on {x2.device.type} reads "
                            f"{'/'.join(dtype_name(d) for d in spec.dtypes)} activations, not {dtype_name(x2.dtype)}")
-    if qw.mode == "int4_hadamard":
-        x2 = hadamard_rotate(x2, qw.group_size)
     kernel = getattr(torch.ops.aten, qw.kernel)
-    run = INT4_RUN_DTYPES.get(x2.dtype)
-    if run is None:
+    run, rotate = INT4_RUN_DTYPES.get(x2.dtype, x2.dtype), qw.mode == "int4_hadamard"
+    if run == x2.dtype and not rotate:
         return kernel(x2.contiguous(), qw.data, qw.group_size, qw.scale.to(x2.dtype))
     n, k = int(qw.orig_shape[0]), int(qw.orig_shape[1])
-    rows, scale = int4_row_block(n, k, run), qw.scale.to(run)
+    rows, scale = int4_row_block(n, k, run, rotate), qw.scale.to(run)
     out = x2.new_empty(x2.shape[0], n)
     for start in range(0, x2.shape[0], rows):
-        out[start:start + rows] = kernel(x2[start:start + rows].to(run).contiguous(), qw.data, qw.group_size, scale)
+        block = x2[start:start + rows]
+        if rotate:
+            block = hadamard_rotate(block, qw.group_size)
+        out[start:start + rows] = kernel(block.to(run).contiguous(), qw.data, qw.group_size, scale)
     return out
 
 

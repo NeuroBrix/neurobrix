@@ -570,18 +570,20 @@ def test_a_pytorch_int8_gemm_that_casts_its_weight_prices_the_largest_cast_weigh
         int8_gemm_route.cache_clear()
 
 
-@pytest.mark.parametrize("device_type, compute, transients", [
-    ("cpu", "float16", ((2, 1, 0),)), ("mps", "float16", ((2, 1, 0),)), ("cpu", "bfloat16", ()), ("cpu", "float32", ()),
-    ("cuda", "bfloat16", ()), (None, "float16", ()),
+@pytest.mark.parametrize("mode, device_type, compute, transients", [
+    ("int4", "cpu", "float16", ((2, 1, 0),)), ("int4", "mps", "float16", ((2, 1, 0),)), ("int4", "cpu", "bfloat16", ()),
+    ("int4", "cpu", "float32", ()), ("int4", "cuda", "bfloat16", ()), ("int4", None, "float16", ()),
+    ("int4_hadamard", "cpu", "bfloat16", ((2, 1, 0),)), ("int4_hadamard", "cpu", "float32", ((2, 1, 0),)),
+    ("int4_hadamard", "cuda", "bfloat16", ((2, 1, 0),)), ("int4_hadamard", None, "bfloat16", ()),
 ])
-def test_a_pytorch_int4_gemm_that_runs_its_activation_in_fp32_prices_a_row_block_beside_the_held_weights(
-        device_type, compute, transients):
-    """An fp16 activation runs the cpu/mps int4 kernel in fp32 row blocks (`weight_quant.int4_gemm_transients`): each
-    block's fp32 copy and output hold at most the packed codes' bytes, ceil(N / 2) x K, priced once beside the held
-    int4 weight; a dtype the kernel reads itself holds none."""
+def test_a_pytorch_int4_gemm_run_in_row_blocks_prices_a_row_block_beside_the_held_weights(
+        mode, device_type, compute, transients):
+    """An int4 GEMM whose activation the cpu/mps kernel runs in fp32 (fp16), or that is rotated first (int4_hadamard),
+    runs in row blocks (`weight_quant.int4_gemm_transients`): each block's copies hold at most the packed codes' bytes,
+    ceil(N / 2) x K, priced once beside the held int4 weight; an activation the kernel reads unrotated holds none."""
     S, QP = _twin("pytorch")
     comp = _component_of("float16", 2)
-    q = QP.weight_quant(comp, SimpleNamespace(quantize_weights="int4", batch_size=1, seq_len=1024), compute,
+    q = QP.weight_quant(comp, SimpleNamespace(quantize_weights=mode, batch_size=1, seq_len=1024), compute,
                         device_type)
     assert q.transients == transients
     held = quantized_weight_bytes([N, K], "int4", q.group_size, q.group_bytes)

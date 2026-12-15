@@ -11,8 +11,8 @@ INT4_ROW_MULTIPLE`: any other int4 weight stays dense). Where an int8 GEMM takes
 the GEMM holds its weight cast in `weight_quant.cast_slices` row slices while it runs, and on the "cast_fp32_out"
 route (a GEMV, at most `weight_quant.int8_gemv_rows()` rows) its [M, N] product in fp32: every route the device takes
 (`weight_quant.int8_gemm_transients`) is priced, the largest GEMM beside the held ones (`gemm_transient_bytes`). An
-int4 GEMM whose kernel runs the activation in another dtype holds that dtype's copies of a row block, at most the
-packed codes' bytes (`weight_quant.int4_gemm_transients`). The Triton twin reads the Triton loader.
+int4 GEMM whose kernel runs the activation in another dtype, or that rotates it first (int4_hadamard), holds a row
+block's copies, at most the packed codes' bytes (`weight_quant.int4_gemm_transients`). The Triton twin reads the Triton loader.
 """
 
 from typing import Dict, List, NamedTuple, Optional
@@ -55,8 +55,9 @@ def weight_quant(comp, input_config, compute_dtype: str, device_type: Optional[s
     from neurobrix.pytorch.core.runtime.runtime_quant import collect_linear_weight_ids, default_group_size
     names = frozenset(collect_linear_weight_ids(getattr(comp, "graph", None)))
     # what the quantized GEMM holds while it runs, a route the planned device takes (none named: no route to price)
-    gemm_transients = int8_gemm_transients if norm == "int8" else int4_gemm_transients
-    transients = gemm_transients(device_type, parse_dtype(compute_dtype)) if device_type is not None else ()
+    dtype = parse_dtype(compute_dtype)
+    transients = (() if device_type is None else int8_gemm_transients(device_type, dtype) if norm == "int8"
+                  else int4_gemm_transients(device_type, dtype, norm))
     # an int4 group keeps a float32 scale and a float32 zero beside its codes (`weight_quant.QuantizedWeight.to`)
     return WeightQuant(norm, int(default_group_size()), names, compute_dtype, 2 * QUANT_SCALE_BYTES,
                        INT4_ROW_MULTIPLE, {}, {}, transients)

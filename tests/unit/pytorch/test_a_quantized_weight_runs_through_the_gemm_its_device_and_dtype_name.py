@@ -565,7 +565,8 @@ def test_an_fp16_int4_gemm_runs_the_kernel_in_fp32_so_its_group_scale_never_roun
     with _Calls() as seen:
         y = quantized_linear(x, qw.to("cpu"))
     kernel = [d for n, d in seen.dtypes if n == "_weight_int4pack_mm_for_cpu"]
-    assert len(kernel) == 1 and (kernel[0][0], kernel[0][-1]) == (F32, F32), kernel
+    block = wq.int4_row_block(32, 4096, F32, rotate=mode == "int4_hadamard")
+    assert len(kernel) == -(-3 // block) and {(d[0], d[-1]) for d in kernel} == {(F32, F32)}, kernel
     assert y.dtype == F16 and bool((y != 0).all()) and _within(y, _reference(x, qw), F16)
 
 
@@ -599,6 +600,24 @@ def test_an_fp16_int4_gemm_runs_the_fp32_kernel_in_row_blocks_within_the_packed_
     assert len(shapes) == -(-300 // block) and max(s[0] for s in shapes) * (128 + 64) * 4 <= 32 * 128, shapes
     whole = torch.ops.aten._weight_int4pack_mm_for_cpu(x.float(), packed.data, qw.group_size, packed.scale).to(F16)
     assert y.dtype == F16 and torch.equal(y, whole)
+
+
+def test_an_int4_hadamard_gemm_rotates_and_runs_its_activation_in_row_blocks_within_the_packed_codes_bytes():
+    """A 300-row bf16 activation over a [64, 128] int4_hadamard weight: each block's rotation (fp32 rows of K) and its
+    copy and output stay within the packed codes' bytes (32 x 128), so the kernel runs ceil(300 / block) times, the
+    output equal to the whole activation rotated then run once."""
+    qw = quantize_tensor(_weight(64, 128), "int4_hadamard")
+    packed = qw.to("cpu")
+    x = _x(m=300, dtype=BF16)
+    block = wq.int4_row_block(64, 128, BF16, rotate=True)
+    assert block == (32 * 128) // (192 * 2 + 4 * 128 * 4) == 1
+    with _Calls() as seen:
+        y = quantized_linear(x, packed)
+    shapes = [s for n, s in seen.calls if n == "_weight_int4pack_mm_for_cpu"]
+    assert len(shapes) == -(-300 // block) and max(s[0] for s in shapes) == block, len(shapes)
+    whole = torch.ops.aten._weight_int4pack_mm_for_cpu(hadamard_rotate(x, qw.group_size), packed.data,
+                                                       qw.group_size, packed.scale.to(BF16))
+    assert y.dtype == BF16 and torch.equal(y, whole)
 
 
 def test_an_int4_activation_the_kernel_does_not_read_is_refused_by_name(monkeypatch):
