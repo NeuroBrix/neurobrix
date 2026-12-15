@@ -10,8 +10,9 @@ INT4_ROW_MULTIPLE`: any other int4 weight stays dense). Where an int8 GEMM takes
 (`weight_quant.int8_gemm_route`: a CUDA device, or one whose torch registers no int8 kernel reading the activation),
 the GEMM holds its weight cast in `weight_quant.cast_slices` row slices while it runs, and on the "cast_fp32_out"
 route (a GEMV, at most `weight_quant.int8_gemv_rows()` rows) its [M, N] product in fp32: every route the device takes
-(`weight_quant.int8_gemm_transients`) is priced, the largest GEMM beside the held ones (`gemm_transient_bytes`). The
-Triton twin reads the Triton loader.
+(`weight_quant.int8_gemm_transients`) is priced, the largest GEMM beside the held ones (`gemm_transient_bytes`). An
+int4 GEMM whose kernel runs the activation in another dtype holds that dtype's copies of a row block, at most the
+packed codes' bytes (`weight_quant.int4_gemm_transients`). The Triton twin reads the Triton loader.
 """
 
 from typing import Dict, List, NamedTuple, Optional
@@ -22,8 +23,8 @@ class WeightQuant(NamedTuple):
     compute dtype the loader holds them in before it casts, the bytes an int4 group keeps beside its codes, and the
     output rows an int4 weight must divide by to be quantized. `held` and `loaded` are what `priced_weight_bytes`
     priced, kept for the reads that place the component's weights by block (`blocks_at_held_width`, `held_apart_bytes`).
-    `transients`: what an int8 GEMM over a cast weight holds while it runs, one entry a route the planned device takes
-    (`weight_quant.int8_gemm_transients`): (the row slices it casts the weight in, one held at a time; the bytes an
+    `transients`: what the GEMM over a cast weight holds while it runs, one entry a route the planned device takes
+    (`weight_quant.int8_gemm_transients`, `weight_quant.int4_gemm_transients`): (the row slices it casts the weight in, one held at a time; the bytes an
     element of a slice holds; the bytes an output column holds in fp32 before it is rounded), empty where no GEMM
     casts its weight."""
     mode: str
@@ -49,12 +50,13 @@ def weight_quant(comp, input_config, compute_dtype: str, device_type: Optional[s
         return None
     from neurobrix.core.state.price import QUANT_SCALE_BYTES
     from neurobrix.pytorch.core.dtype.config import parse_dtype
-    from neurobrix.pytorch.core.dtype.weight_quant import INT4_ROW_MULTIPLE, int8_gemm_transients
+    from neurobrix.pytorch.core.dtype.weight_quant import (INT4_ROW_MULTIPLE, int4_gemm_transients,
+                                                           int8_gemm_transients)
     from neurobrix.pytorch.core.runtime.runtime_quant import collect_linear_weight_ids, default_group_size
     names = frozenset(collect_linear_weight_ids(getattr(comp, "graph", None)))
-    # what the int8 GEMM holds while it runs, a route the planned device takes (none named: no route to price)
-    transients = (int8_gemm_transients(device_type, parse_dtype(compute_dtype))
-                  if norm == "int8" and device_type is not None else ())
+    # what the quantized GEMM holds while it runs, a route the planned device takes (none named: no route to price)
+    gemm_transients = int8_gemm_transients if norm == "int8" else int4_gemm_transients
+    transients = gemm_transients(device_type, parse_dtype(compute_dtype)) if device_type is not None else ()
     # an int4 group keeps a float32 scale and a float32 zero beside its codes (`weight_quant.QuantizedWeight.to`)
     return WeightQuant(norm, int(default_group_size()), names, compute_dtype, 2 * QUANT_SCALE_BYTES,
                        INT4_ROW_MULTIPLE, {}, {}, transients)

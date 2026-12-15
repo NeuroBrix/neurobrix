@@ -570,6 +570,25 @@ def test_a_pytorch_int8_gemm_that_casts_its_weight_prices_the_largest_cast_weigh
         int8_gemm_route.cache_clear()
 
 
+@pytest.mark.parametrize("device_type, compute, transients", [
+    ("cpu", "float16", ((2, 1, 0),)), ("mps", "float16", ((2, 1, 0),)), ("cpu", "bfloat16", ()), ("cpu", "float32", ()),
+    ("cuda", "bfloat16", ()), (None, "float16", ()),
+])
+def test_a_pytorch_int4_gemm_that_runs_its_activation_in_fp32_prices_a_row_block_beside_the_held_weights(
+        device_type, compute, transients):
+    """An fp16 activation runs the cpu/mps int4 kernel in fp32 row blocks (`weight_quant.int4_gemm_transients`): each
+    block's fp32 copy and output hold at most the packed codes' bytes, ceil(N / 2) x K, priced once beside the held
+    int4 weight; a dtype the kernel reads itself holds none."""
+    S, QP = _twin("pytorch")
+    comp = _component_of("float16", 2)
+    q = QP.weight_quant(comp, SimpleNamespace(quantize_weights="int4", batch_size=1, seq_len=1024), compute,
+                        device_type)
+    assert q.transients == transients
+    held = quantized_weight_bytes([N, K], "int4", q.group_size, q.group_bytes)
+    block = -(-N // 2) * K if transients else 0
+    assert S._consumed_weight_bytes(comp, 1.0, q) == held + block
+
+
 def test_a_short_weight_is_priced_at_the_route_past_the_cut_where_that_route_holds_more_than_the_gemv(monkeypatch):
     """A weight of 4 output rows (N 4, K 512) under fp16 with `aten::mm.dtype`: the GEMV casts one slice of 4 rows (4 x
     512 x 2 bytes) and widens 4 rows of 4 fp32 bytes a column (64 bytes), 4160 bytes; "dequantize" casts ceil(4 / 3) =

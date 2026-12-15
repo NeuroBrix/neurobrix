@@ -506,12 +506,11 @@ def test_the_device_int4_pack_round_trip_equals_the_dequantized_weight(device):
 @pytest.mark.parametrize("mode", ["int4", "int4_hadamard"])
 @pytest.mark.parametrize("dtype", [F32, F16, BF16])
 def test_the_cpu_int4_gemm_is_within_tolerance_of_the_dequantized_product(mode, dtype):
-    """fp16 within bf16 tolerance: the kernel runs it in bf16 (`INT4_SCALE_DTYPES`)."""
     qw = quantize_tensor(_weight(32, 128), mode)
     x = _x(dtype=dtype)
     y = quantized_linear(x, qw.to("cpu"))
     assert y.dtype == dtype
-    assert _close(y, _reference(x, qw), wq.INT4_SCALE_DTYPES.get(dtype, dtype))
+    assert _close(y, _reference(x, qw), dtype)
 
 
 @pytest.mark.parametrize("device_type, capability, keys, why", [
@@ -557,18 +556,49 @@ def test_an_fp16_int8_gemm_never_reads_its_row_scale_in_fp16_where_the_int8_kern
 
 
 @pytest.mark.parametrize("mode", ["int4", "int4_hadamard"])
-def test_an_fp16_int4_gemm_runs_the_kernel_in_bf16_so_its_group_scale_never_rounds_to_fp16(mode):
+def test_an_fp16_int4_gemm_runs_the_kernel_in_fp32_so_its_group_scale_never_rounds_to_fp16(mode):
     """Weights of 3e-7: each group scale (about 4e-8) is under fp16's smallest subnormal, so the kernel fed fp16 scales
-    loses the weight. An fp16 activation runs the kernel in bf16 (`INT4_SCALE_DTYPES`), its output rounded back to
-    fp16, within bf16 tolerance of the fp32 reference."""
+    loses the weight. An fp16 activation runs the kernel in fp32 (`INT4_RUN_DTYPES`): activation and scales unrounded,
+    the output rounded once to fp16, within fp16 tolerance of the fp32 reference."""
     qw = quantize_tensor(_tiny_rows(32, 4096, 3e-7), mode)
-    packed = qw.to("cpu")
     x = torch.ones(3, 4096, dtype=F16)
     with _Calls() as seen:
-        y = quantized_linear(x, packed)
+        y = quantized_linear(x, qw.to("cpu"))
     kernel = [d for n, d in seen.dtypes if n == "_weight_int4pack_mm_for_cpu"]
-    assert len(kernel) == 1 and (kernel[0][0], kernel[0][-1]) == (BF16, BF16), kernel
-    assert y.dtype == F16 and bool((y != 0).all()) and _within(y, _reference(x, qw), 2e-2)
+    assert len(kernel) == 1 and (kernel[0][0], kernel[0][-1]) == (F32, F32), kernel
+    assert y.dtype == F16 and bool((y != 0).all()) and _within(y, _reference(x, qw), F16)
+
+
+def test_an_fp16_int4_gemm_over_a_wide_activation_range_is_closer_run_in_fp32_than_in_bf16():
+    """An fp16 activation over [1, 60000], K 4096: the kernel run in fp32 holds the fp32 reference within fp16
+    tolerance, and nearer than the same kernel run in bf16 (8 mantissa bits for the activation, against fp16's 11):
+    fp32 keeps the activation fp16 gave."""
+    qw = quantize_tensor(torch.randn(32, 4096, generator=torch.Generator().manual_seed(3)) * 1e-4, "int4")
+    packed = qw.to("cpu")
+    x = (1 + torch.rand(4, 4096, generator=torch.Generator().manual_seed(4)) * 59999).to(F16)
+    ref = _reference(x, qw)
+    y = quantized_linear(x, packed)
+    bf16 = torch.ops.aten._weight_int4pack_mm_for_cpu(x.to(BF16), packed.data, qw.group_size,
+                                                      packed.scale.to(BF16)).to(F16)
+    err = float((y.float() - ref).abs().max())
+    assert _within(y, ref, F16) and err < float((bf16.float() - ref).abs().max())
+
+
+def test_an_fp16_int4_gemm_runs_the_fp32_kernel_in_row_blocks_within_the_packed_codes_bytes():
+    """A 300-row fp16 activation over a [64, 128] weight: each fp32 block's copy and output ([rows, K + N] x 4 bytes)
+    stay within the packed codes' bytes (32 x 128), so the kernel runs ceil(300 / block) times, the output equal to
+    one fp32 run rounded once."""
+    qw = quantize_tensor(_weight(64, 128), "int4")
+    packed = qw.to("cpu")
+    x = _x(m=300, dtype=F16)
+    block = wq.int4_row_block(64, 128, F32)
+    assert block == (32 * 128) // (192 * 4) == 5
+    with _Calls() as seen:
+        y = quantized_linear(x, packed)
+    shapes = [s for n, s in seen.calls if n == "_weight_int4pack_mm_for_cpu"]
+    assert len(shapes) == -(-300 // block) and max(s[0] for s in shapes) * (128 + 64) * 4 <= 32 * 128, shapes
+    whole = torch.ops.aten._weight_int4pack_mm_for_cpu(x.float(), packed.data, qw.group_size, packed.scale).to(F16)
+    assert y.dtype == F16 and torch.equal(y, whole)
 
 
 def test_an_int4_activation_the_kernel_does_not_read_is_refused_by_name(monkeypatch):

@@ -141,7 +141,7 @@ class Int4Kernel(NamedTuple):
 # CPU: the packer reads the codes as int32 [N, K] and tiles 16 output rows. CUDA (tinygemm): bf16 alone, no kernel image
 # below sm_80, the packer reads uint8 [N, K/2] with the even column in the high nibble and tiles 8 rows. MPS: the same
 # packer input and tile, fp32/fp16/bf16 activations. The kernels read their scales in the activation dtype
-# (`INT4_SCALE_DTYPES`).
+# (`INT4_RUN_DTYPES`).
 INT4_GEMMS = {
     "cpu": Int4Kernel("_convert_weight_to_int4pack_for_cpu", "_weight_int4pack_mm_for_cpu", (_F32, _F16, _BF16), None,
                       16, (2,)),
@@ -169,9 +169,25 @@ def int4_kernel_for(device_type: str, capability: Optional[Tuple[int, int]]) -> 
 
 
 #: the dtype a packed int4 GEMM runs an activation dtype in, its scales read in the same: an fp16 scale is subnormal below
-#: a group amax of 7 x 2^-14 and 0 below 7 x 2^-24, so an fp16 activation runs the kernel in bf16 (the fp32 exponent)
-#: and its output is rounded back to fp16
-INT4_SCALE_DTYPES = {_F16: _BF16}
+#: a group amax of 7 x 2^-14 and 0 below 7 x 2^-24, so an fp16 activation runs the kernel in fp32 (activation, scales
+#: and product unrounded) in row blocks (`int4_row_block`), each output block rounded once to fp16
+INT4_RUN_DTYPES = {_F16: _F32}
+
+
+def int4_row_block(n: int, k: int, run: torch.dtype) -> int:
+    """The activation rows an int4 GEMM over an [n, k] weight runs at a time in `run` (`INT4_RUN_DTYPES`): as many as
+    keep the block's `run` copy and its `run` output ([rows, k + n]) within the packed codes' bytes (ceil(n / 2) x k),
+    at least one."""
+    return max(1, (math.ceil(n / 2) * k) // ((k + n) * run.itemsize))
+
+
+def int4_gemm_transients(device_type: str, dtype: torch.dtype) -> Tuple[Tuple[int, int, int], ...]:
+    """What an int4 GEMM holds beside its operands on a device of `device_type` for an activation of `dtype`, in the
+    entries of `int8_gemm_transients`: an activation the kernel runs in another dtype (`INT4_RUN_DTYPES`) holds a row
+    block's copies, at most the packed codes' bytes: ceil(n / 2) rows of 1 byte, (2, 1, 0). Empty where the kernel runs
+    the activation itself, or the device has no int4 GEMM reading it."""
+    spec = INT4_GEMMS.get(device_type)
+    return ((2, 1, 0),) if spec is not None and dtype in INT4_RUN_DTYPES and dtype in spec.dtypes else ()
 
 
 #: The output rows an int4 weight must divide by for every device's int4 packing to take it: the runtime keeps any
@@ -391,9 +407,16 @@ def _int4_gemm(x2: torch.Tensor, qw: QuantizedWeight) -> torch.Tensor:
                            f"{'/'.join(dtype_name(d) for d in spec.dtypes)} activations, not {dtype_name(x2.dtype)}")
     if qw.mode == "int4_hadamard":
         x2 = hadamard_rotate(x2, qw.group_size)
-    run = INT4_SCALE_DTYPES.get(x2.dtype, x2.dtype)
-    out = getattr(torch.ops.aten, qw.kernel)(x2.to(run).contiguous(), qw.data, qw.group_size, qw.scale.to(run))
-    return out.to(x2.dtype)
+    kernel = getattr(torch.ops.aten, qw.kernel)
+    run = INT4_RUN_DTYPES.get(x2.dtype)
+    if run is None:
+        return kernel(x2.contiguous(), qw.data, qw.group_size, qw.scale.to(x2.dtype))
+    n, k = int(qw.orig_shape[0]), int(qw.orig_shape[1])
+    rows, scale = int4_row_block(n, k, run), qw.scale.to(run)
+    out = x2.new_empty(x2.shape[0], n)
+    for start in range(0, x2.shape[0], rows):
+        out[start:start + rows] = kernel(x2[start:start + rows].to(run).contiguous(), qw.data, qw.group_size, scale)
+    return out
 
 
 def quantized_linear(x: torch.Tensor, weight: Union[QuantizedWeight, torch.Tensor],
