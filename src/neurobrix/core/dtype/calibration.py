@@ -339,6 +339,15 @@ def active_census(component_name: Optional[str], container: Optional[str] = None
     return census
 
 
+def census_exists(component_name: Optional[str], container: Optional[str] = None) -> bool:
+    """Whether `active_census` would return a census for this component of `container` (default: the container whose
+    work runs, `container_scope`), read without installing one: a calibration measures every component, an enrolled
+    run only its own. A plan or a fusion gate asks it; the run's resolve site (`active_census`) installs the census."""
+    if _ACTIVE is None or not component_name:
+        return False
+    return _EVERY or _key(component_name, container) in _ACTIVE
+
+
 def enroll(container: Optional[str], component_name: str, dag: Dict[str, Any]) -> bool:
     """A model run measures `component_name`'s record of `container` on its own conservative run:
     the census a calibration installs, for this component only, bound to `dag`. False when nothing

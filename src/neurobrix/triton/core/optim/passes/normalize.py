@@ -22,8 +22,9 @@ same ops.
 WHAT IS AND IS NOT APPLIED HERE
 -------------------------------
 Only the rewrites that are **pure over the graph** - they take `(tensors, ops, order)` and
-touch nothing else. Verified by reading them: `_eliminate_dead_causal_mask_ops`,
-`_fuse_swiglu_ops` and `_fuse_rope_ops` carry no `self.*` reference at all.
+touch nothing else. Verified by reading it: `_fuse_swiglu_ops` carries no `self.*` reference at
+all, and `eliminate_dead_causal_mask_ops` (core/optim/passes/dead_causal_mask.py) and `fuse_rope_ops`
+(core/optim/passes/rope_fusion.py) are module functions both branches' sequences call.
 
 The others are deliberately NOT applied, and the reason is not tidiness:
 
@@ -63,12 +64,14 @@ from __future__ import annotations
 import os
 from typing import Any, Dict, Optional, Set
 from neurobrix.core.optim.passes.normalize import sequence_rewrites_graph, graph_copy  # this file's pure names: one object, shared state
+from neurobrix.core.optim.passes.dead_causal_mask import eliminate_dead_causal_mask_ops
+from neurobrix.core.optim.passes.rope_fusion import fuse_rope_ops
 
 
 def skip_fusion_store_for_component(component_name: Optional[str]) -> bool:
     """Return True when a calibration census is active for `component_name`."""
     from neurobrix.core.dtype import calibration as _cal
-    return _cal.active_census(component_name) is not None
+    return _cal.census_exists(component_name)
 
 
 def _triton_pure_passes(fp32_op_uids: Optional[Set[str]] = None, skip_fusion_store: bool = False):
@@ -81,8 +84,8 @@ def _triton_pure_passes(fp32_op_uids: Optional[Set[str]] = None, skip_fusion_sto
     from neurobrix.triton.fusion_store import apply_sequence_fusion_passes
     from neurobrix.triton.sequence import TritonSequence as _TS
     passes = [
-        # Phase -0.4: the flash kernel handles causality itself, so the mask chain is dead.
-        ("dead_causal_mask", _TS._eliminate_dead_causal_mask_ops, None),
+        # Phase -0.4: the causal-mask chain becomes the attention's causal flag.
+        ("dead_causal_mask", lambda _s, t, o, e: eliminate_dead_causal_mask_ops(o, e), None),
     ]
     if not skip_fusion_store:
         # Phase -0.3: the sequence's own call (silu + mul -> custom::swiglu_fused, THE one that takes the
@@ -91,7 +94,7 @@ def _triton_pure_passes(fp32_op_uids: Optional[Set[str]] = None, skip_fusion_sto
         passes.append(("fusion_store", lambda _s, t, o, e: apply_sequence_fusion_passes({}, t, o, e, fp32_op_uids),
                        None))
     # Phase -0.2: the rotate_half chain -> custom::rope_fused.
-    passes.append(("rope", _TS._fuse_rope_ops, "NBX_DISABLE_ROPE_FUSION"))
+    passes.append(("rope", lambda _s, t, o, e: fuse_rope_ops(t, o, e), "NBX_DISABLE_ROPE_FUSION"))
     return passes
 
 

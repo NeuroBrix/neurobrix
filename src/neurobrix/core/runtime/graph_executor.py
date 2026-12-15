@@ -243,10 +243,10 @@ class GraphExecutor:
     #: with the piece from its first load so every later one only places them; None until then, and for an executor
     #: that is not a piece. Given back with the plan's host tier (`host_held.drop_decoded_constants`).
     decoded_constants: Optional[Dict[str, Any]] = None
-    #: The run in flight is one decode step of an autoregressive flow (set by the flow around its decode run): the
-    #: compiled sequence replays it as its device sequence graph where it can (the PyTorch branch's
-    #: `sequence_graph.DecodeSequenceGraph`). False: any other run.
-    decode_step = False
+    #: The run in flight is one decode step, or one prefill run, of an autoregressive flow (set by the flow around the
+    #: run): the compiled sequence replays it as its phase's device sequence graph where it can (the PyTorch branch's
+    #: `sequence_graph.SequenceGraph`). False: any other run.
+    decode_step = prefill_step = False
 
     def __init__(
         self,
@@ -3101,9 +3101,8 @@ class GraphExecutor:
         # - kwargs_resolver: lambda arena: {"k1": arena[s3], ...}
         # - func: direct function reference (no string dispatch)
         # - output_slots: tuple of integer indices
-        assert self._compiled_seq is not None
-
-        self._compiled_seq.run(pre_op_callback=self._pre_op_callback, decode_step=self.decode_step)
+        self._compiled_seq.run(pre_op_callback=self._pre_op_callback, decode_step=self.decode_step,
+                               prefill_step=self.prefill_step, served=self._persistent)
 
         self._compiled_exec_count += 1
 
@@ -3764,13 +3763,17 @@ class GraphExecutor:
         requests can rebind fresh weights into the same compiled slot
         mapping without recompiling the op graph.
         """
-        # Both modes: the per-request state goes (the arena slots, the triton_sequential capture refs - the
-        # unload_weights Step 1c retention hazard - and the execution context). The sequences themselves stay:
-        # R2 rebinds fresh weights into the same slots (`_persistent_tensor_ids` remain valid).
+        # Both modes: the per-request state goes (the arena's request slots, the triton_sequential capture refs - the
+        # unload_weights Step 1c retention hazard - and the execution context). The sequences themselves stay. A
+        # persistent executor keeps its weights, so its arena keeps them bound and the compiled sequence keeps the
+        # sequence graphs captured over them: a served prefill or decode key seen in one request is captured and
+        # replayed in the next (a weight that moved since drops its captured run at the replay's own check). Any
+        # other executor drops every slot: R2 rebinds fresh weights into the same slots.
         if self._compiled_seq is not None:
             assert hasattr(self._compiled_seq, '_arena')
-            self._compiled_seq.drop_slots(weights=True)
-        self._weight_map_held = None        # the weights the arena held (`graph_weight_map`) go with it
+            self._compiled_seq.drop_slots(weights=not self._persistent)
+        # the weights the arena held (`graph_weight_map`) go with them, kept where they stay bound
+        self._weight_map_held = self._weight_map_held if self._persistent else None
         if getattr(self, "_triton_seq", None) is not None:
             self._triton_side().release_triton_store(self)
         if hasattr(self, '_tritonseq_captured'):

@@ -166,7 +166,7 @@ class GraphLMSession:
         self.kv_wrapper.begin_chunk(start_pos, real, whole_pages=True)
         if self.recurrent_state is not None:
             self.recurrent_state.begin_chunk(real=real)
-        self.executor.run(run_inputs)
+        self._run_marked(run_inputs, "prefill_step")
         if self.recurrent_state is not None:
             self.recurrent_state.begin_chunk(real=None)
 
@@ -360,7 +360,10 @@ class GraphLMSession:
 
         self._add_visual_stubs(run_inputs)
 
-        self.executor.run(run_inputs)
+        if self.kv_wrapper is not None or self.recurrent_state is not None:
+            self._run_marked(run_inputs, "prefill_step")     # a stateful session's prefill, as its decode steps are marked
+        else:
+            self.executor.run(run_inputs)
 
         # Switch to decode mode after prefill
         if self.kv_wrapper is not None:
@@ -418,11 +421,16 @@ class GraphLMSession:
         else:
             run_inputs = {"input_ids": input_ids}
         self._add_visual_stubs(run_inputs)
-        self.executor.decode_step = True        # one token's step: the sequence may replay it as a sequence graph
+        self._run_marked(run_inputs, "decode_step")
+
+    def _run_marked(self, run_inputs, phase: str) -> None:
+        """The executor's run with its `phase` flag ("decode_step": one token's step, "prefill_step": a prefill run)
+        set for that run alone: the sequence may replay the run as its phase's sequence graph."""
+        setattr(self.executor, phase, True)
         try:
             self.executor.run(run_inputs)
         finally:
-            self.executor.decode_step = False
+            setattr(self.executor, phase, False)
 
     def _run_unstateful_decode_step(self, input_ids: torch.Tensor, inputs_embeds: Optional[torch.Tensor], device) -> int:
         """Execute one O(n) fallback decode step over the accumulated context."""
