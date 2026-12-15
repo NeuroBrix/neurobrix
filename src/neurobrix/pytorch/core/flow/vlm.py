@@ -1863,8 +1863,11 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         enable_thinking = self.ctx.variable_resolver.get("global.enable_thinking", default=None)
         if enable_thinking is None:
             return {}
-        from neurobrix.core.module.tokenizer.chat_template import validate_thinking_toggle
-        tpl = getattr(tokenizer, "chat_template", None)
+        from neurobrix.core.module.tokenizer.chat_template import (
+            tokenizer_chat_template_text,
+            validate_thinking_toggle,
+        )
+        tpl = tokenizer_chat_template_text(tokenizer)
         defaults = getattr(self.ctx.pkg, "defaults", None)
         return validate_thinking_toggle(enable_thinking, tpl, defaults=defaults)
 

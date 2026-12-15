@@ -127,3 +127,23 @@ def validate_thinking_toggle(
             "(its chat_template does not declare 'enable_thinking'). Remove the flag."
         )
     return {"enable_thinking": bool(thinking)}
+
+
+def tokenizer_chat_template_text(tokenizer) -> str | None:
+    """Extract the raw chat_template Jinja2 text from any NeuroBrix or HuggingFace tokenizer wrapper."""
+    if tokenizer is None:
+        return None
+    fn = getattr(tokenizer, "chat_template_text", None)
+    if callable(fn):
+        txt = fn()
+        if isinstance(txt, str) and txt:
+            return txt
+    txt = getattr(tokenizer, "chat_template", None)
+    if isinstance(txt, str) and txt:
+        return txt
+    inner = getattr(tokenizer, "_tokenizer", None)
+    if inner is not None:
+        txt = getattr(inner, "chat_template", None)
+        if isinstance(txt, str) and txt:
+            return txt
+    return None

@@ -319,3 +319,39 @@ def test_family_yamls_declare_new_optional_flags():
         flags = _opt_flags(data)
         assert "--thinking" in flags
         assert "--no-thinking" in flags
+
+
+def test_prompt_token_ids_enforces_thinking_toggle_for_triton_ar_and_wrappers():
+    from neurobrix.core.runtime.prompt_length import prompt_token_ids
+
+    class _WrappedTok:
+        def __init__(self, tpl: str):
+            self._tpl = tpl
+            self.last_kwargs = None
+
+        def has_chat_template(self):
+            return bool(self._tpl)
+
+        def chat_template_text(self):
+            return self._tpl
+
+        def apply_chat_template(self, messages, add_generation_prompt=True, **kwargs):
+            self.last_kwargs = dict(kwargs)
+            return [1, 2, 3]
+
+    tok_yes = _WrappedTok("{% for m in messages %}{{ m.content }}{% endfor %}{% if enable_thinking %}<think>{% endif %}")
+    ids = prompt_token_ids(tok_yes, "hi", {}, False, True, enable_thinking=True)
+    assert ids == [1, 2, 3]
+    assert tok_yes.last_kwargs == {"enable_thinking": True}
+
+    ids_no = prompt_token_ids(tok_yes, "hi", {}, False, True, enable_thinking=False)
+    assert ids_no == [1, 2, 3]
+    assert tok_yes.last_kwargs == {"enable_thinking": False}
+
+    tok_plain = _WrappedTok("{% for m in messages %}{{ m.content }}{% endfor %}")
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        prompt_token_ids(tok_plain, "hi", {}, False, True, enable_thinking=True)
+
+    # Also refused when chat_mode=False
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        prompt_token_ids(tok_yes, "hi", {}, False, False, enable_thinking=True)

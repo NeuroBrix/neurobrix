@@ -124,8 +124,11 @@ class TextProcessor:
         enable_thinking = self._resolver.get("global.enable_thinking", default=None)
         thinking_kwargs = {}
         if enable_thinking is not None and not is_unconditional:
-            from neurobrix.core.module.tokenizer.chat_template import validate_thinking_toggle
-            tpl_text = getattr(self._tokenizer, "chat_template", None) if (chat_mode and has_template) else None
+            from neurobrix.core.module.tokenizer.chat_template import (
+                tokenizer_chat_template_text,
+                validate_thinking_toggle,
+            )
+            tpl_text = tokenizer_chat_template_text(self._tokenizer) if (chat_mode and has_template) else None
             thinking_kwargs = validate_thinking_toggle(enable_thinking, tpl_text, defaults=self._defaults)
         # Priority 1: HuggingFace chat_template
         if (chat_mode

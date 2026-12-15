@@ -103,13 +103,27 @@ def _flatten_tokenizer_output(token_ids: Any) -> List[int]:
     return token_ids
 
 
-def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, chat_mode: bool):
+def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, chat_mode: bool, enable_thinking: bool | None = None):
     """The prompt's token ids by the autoregressive flow's rule (`_tokenize` priorities 1-3): the
     SFT format for an image-AR model, the HF chat template when chat_mode is on, else a basic encode
     WITH the tokenizer's specials and no padding (orpheus, openaudio). `_tokenize` calls it; so does
     the derived census, whose prefill length is its length."""
     sft_format = defaults.get("sft_format")
     special_token_ids = defaults.get("special_token_ids")
+    _use_chat_template = (
+        chat_mode and not is_image_ar
+        and hasattr(tokenizer, "apply_chat_template")
+        and (not hasattr(tokenizer, "has_chat_template")
+             or tokenizer.has_chat_template())
+    )
+    thinking_kwargs = {}
+    if enable_thinking is not None:
+        from neurobrix.core.module.tokenizer.chat_template import (
+            tokenizer_chat_template_text,
+            validate_thinking_toggle,
+        )
+        _tpl_text = tokenizer_chat_template_text(tokenizer) if _use_chat_template else None
+        thinking_kwargs = validate_thinking_toggle(enable_thinking, _tpl_text, defaults=defaults)
     if (is_image_ar and sft_format and special_token_ids
             and hasattr(tokenizer, "format_generation_prompt")):
         # Priority 1: SFT format (Janus-style image AR). Only taken for
@@ -120,16 +134,13 @@ def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, 
             special_token_ids=special_token_ids,
             is_unconditional=False,
         )
-    elif (chat_mode and not is_image_ar
-          and hasattr(tokenizer, "apply_chat_template")
-          and (not hasattr(tokenizer, "has_chat_template")
-               or tokenizer.has_chat_template())):
+    elif _use_chat_template:
         # Priority 2: HF chat_template - ONLY when chat_mode is enabled
         # (TextProcessor parity). Preserves the Triton chat-LLM path
         # (TinyLlama, Qwen3, DeepSeek-MoE all set chat_mode=True).
         messages = [{"role": "user", "content": prompt}]
         token_ids = tokenizer.apply_chat_template(
-            messages, add_generation_prompt=True)
+            messages, add_generation_prompt=True, **thinking_kwargs)
     elif hasattr(tokenizer, "encode_with_mask"):
         # Priority 3a: basic tokenization WITH special tokens (TextProcessor
         # parity for chat_mode=False models - orpheus, openaudio).
