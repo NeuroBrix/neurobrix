@@ -26,16 +26,20 @@ from neurobrix.core.runtime import liveness as _liveness
 
 
 def fused_moe_live_bytes(tokens: int, top_k: int, experts: int, hidden: int, inter: int, width: int,
-                              dtype: str) -> int:
+                         dtype: str) -> int:
     """What this branch's fused MoE op holds beside its inputs and output at its peak: the library's grouped passes
-    (`nbxtensor.nn.functional.fused_moe`, `_three_passes`) when `down_out` [padded, H] is made, gate_out, up_out, their
-    SwiGLU (silu, then the product) [padded, F] each alive, so padded x (4F + H) at the experts' `width`; padded the
-    rows of the routing aligned at the grouped kernel's row block (`moe_align_block_size`: the n = tokens x top_k
-    routed rows padded per expert to the block, min(n x block, n + experts x (block - 1)) rounded up to the block).
-    Beside them: each alignment the call holds, int64 - the sorted ids [padded at its block], the block experts
-    [padded / block], the padded count [1] - at every block the library aligns a layer of experts in `dtype` at
-    (`launch_keys.moe_align_launches`: the grouped kernel's, first, and a matrix unit's tiles that take the experts'
-    dtype), and the flat routing: the expert ids int64 and the scores at the experts' width, one per routed row."""
+    (`nbxtensor.nn.functional.fused_moe`, `_three_passes`) keep gate_out, up_out, their SwiGLU (silu, then the
+    product) [padded, F] each and down_out [padded, H] alive until they return, so padded x (4F + H) at the experts'
+    `width`; their last step, the sum over top_k (`sum_wrapper`), adds while they live the [n, H] copy of the routed
+    rows it reduces (its `movedim(...).contiguous()`, made when top_k > 1) and its fp32 accumulator [tokens, H]. The
+    store-grouped path (`_store_grouped`) holds no more at either moment: its three buffers [padded, F], [padded, F],
+    [padded, H], one run's SwiGLU pair, then the same sum. padded: the rows of the routing aligned at the grouped
+    kernel's row block (`moe_align_block_size`: the n = tokens x top_k routed rows padded per expert to the block,
+    min(n x block, n + experts x (block - 1)) rounded up to the block). Beside them: each alignment the call holds,
+    int64 - the sorted ids [padded at its block], the block experts [padded / block], the padded count [1] - at every
+    block the library aligns a layer of experts in `dtype` at (`launch_keys.moe_align_launches`: the grouped kernel's,
+    first, and a matrix unit's tiles that take the experts' dtype), and the flat routing: the expert ids int64 and the
+    scores at the experts' width, one per routed row."""
     from nbxtensor import tuning as _tuning
     from nbxtensor.dtype import parse_dtype
     lk = _tuning.launch_keys()
@@ -48,7 +52,9 @@ def fused_moe_live_bytes(tokens: int, top_k: int, experts: int, hidden: int, int
                          f"guess")
     padded = [-(-min(n * b, n + int(experts) * (b - 1)) // b) * b for b in blocks]
     aligned = sum(8 * (p + p // b + 1) for p, b in zip(padded, blocks))
-    return int(padded[0] * (4 * int(inter) + int(hidden)) * int(width) + aligned + n * (8 + int(width)))
+    passes = padded[0] * (4 * int(inter) + int(hidden)) * int(width)
+    reduce = (n * int(hidden) * int(width) if int(top_k) > 1 else 0) + 4 * int(tokens) * int(hidden)
+    return int(passes + reduce + aligned + n * (8 + int(width)))
 
 
 def _is_attention(op_type) -> bool:
@@ -996,8 +1002,11 @@ class ActivationProfiler:
         (the experts': the library casts the hidden states to it, `runtime_widths`)."""
         from neurobrix.core.runtime.expert_residency import fused_op_transient_bytes
         out = op["output_tensor_ids"][0]
-        width = widths[out] if widths else self._compute_size([1], self.tensors.get(out, {}))
+        width = widths[out] if widths is not None else self._compute_size([1], self.tensors.get(out, {}))
         dtype = (getattr(widths, "dtypes", None) or {}).get(out) or self.tensors.get(out, {}).get("dtype")
+        if not dtype:
+            raise ValueError(f"ZERO FALLBACK: the fused MoE op's output {out!r} has no dtype at this request; the "
+                             f"library aligns its routed rows by the experts' dtype, so the op is not priced without it")
         return fused_op_transient_bytes(op, lambda t: self._resolve_shape(self.tensors.get(t, {}), symbol_map), width,
                                         lambda *dims: fused_moe_live_bytes(*dims, dtype=dtype))
 

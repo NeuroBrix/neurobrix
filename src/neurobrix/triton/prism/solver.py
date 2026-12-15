@@ -1487,7 +1487,7 @@ class PrismSolver:
         sizing = (self.__dict__.get("_request_sizing") or {}).get(name)
         if graph is None or sizing is None:
             return None
-        smap, _width, widths = sizing
+        smap, widths = sizing[0], sizing[2] or None     # an unmeasured width map is kept as {}: the build widths
         prof = ActivationProfiler(graph)
         best = 0
         for l in layers:

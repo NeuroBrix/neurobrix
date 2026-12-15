@@ -981,7 +981,7 @@ class ActivationProfiler:
         experts' dtype: the executors cast the hidden states to it, `runtime_widths`)."""
         from neurobrix.core.runtime.expert_residency import fused_op_transient_bytes
         out = op["output_tensor_ids"][0]
-        width = widths[out] if widths else self._compute_size([1], self.tensors.get(out, {}))
+        width = widths[out] if widths is not None else self._compute_size([1], self.tensors.get(out, {}))
         return fused_op_transient_bytes(op, lambda t: self._resolve_shape(self.tensors.get(t, {}), symbol_map),
                                         width, fused_moe_live_bytes)
 

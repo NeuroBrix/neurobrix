@@ -8,7 +8,8 @@ walk read the container's graph and evaluated those slices at the request: at on
 them at their build sizes. Both now walk the graph the solver fused (`_graph_as_executed`) - the activation walk, the
 op-level tiling check and the tiled peak - and price the fused op's own intermediates as each branch's executor holds
 them (`expert_residency.fused_op_transient_bytes` with each profiler's `fused_moe_live_bytes`: the PyTorch expert loop,
-the library's grouped passes), at the experts' width (`runtime_widths`, `experts_dtype`).
+the library's grouped passes and their sum over top_k), at the experts' width (`runtime_widths`, `experts_dtype`), with
+the hidden state's cast to the experts' dtype priced as the op's operand copy when it reaches the op at another dtype.
 
 What would this file do if the walk read the container's graph again? The compiled plan refuses (ZERO FALLBACK on the
 last expert's slice) and the Triton plan profiles the region's ops: both turn red, in each pass that walks. If the
@@ -222,19 +223,36 @@ def test_the_pytorch_expert_loop_holds_one_expert_and_the_previous_ones_rebound_
 @pytest.mark.parametrize("tokens, top_k, experts, hidden, inter, dtype, width, padded", [
     # 64 tokens, top-2 of 2 experts: n = 128 routed rows, block 16: min(128 x 16, 128 + 2 x 15) = 158 -> 160 rows
     (64, 2, 2, 128, 256, "float32", 4, 160),
-    # QA 3380's layer, bf16 at 1 024 tokens: top-6 of 64, n = 6 144: min(98 304, 6 144 + 64 x 15) = 7 104 rows
+    # a layer of H 2048, F 1408, top-6 of 64 experts, bf16 at 1 024 tokens: n = 6 144, min(98 304, 6 144 + 64 x 15)
+    # = 7 104 rows; its peak 136.18 MiB, the down product's moment alone 104.18
     (1024, 6, 64, 2048, 1408, "bfloat16", 2, 7104),
+    # the same layer routed top-1: n = 1 024, min(16 384, 1 024 + 960) = 1 984 rows; the sum copies nothing
+    (1024, 1, 64, 2048, 1408, "bfloat16", 2, 1984),
 ])
-def test_the_triton_grouped_passes_hold_the_aligned_rows_four_intermediates_and_the_down_product(
+def test_the_triton_grouped_passes_hold_the_aligned_rows_four_intermediates_the_down_product_and_the_sum(
         tokens, top_k, experts, hidden, inter, dtype, width, padded):
     P = importlib.import_module("neurobrix.triton.prism.profiler")
     n = tokens * top_k
     # nbxtensor moe_fused.py `_three_passes`: gate_out, up_out [padded, F] (:388, :391), silu (:394), the SwiGLU
-    # product (:395), down_out [padded, H] (:397) alive together; moe_wrappers.py `moe_align_block_size` (:416-427):
-    # sorted ids [padded], block experts [padded / 16], the padded count [1], int64; `_shape_and_route`: the flat
-    # expert ids int64 and the scores in the experts' dtype, one per routed row
-    expected = padded * (4 * inter + hidden) * width + 8 * (padded + padded // 16 + 1) + n * (8 + width)
+    # product (:395), down_out [padded, H] (:397) alive until it returns; its last step `sum_wrapper(result, dim=1)`
+    # (:400-401, reduction_wrappers.py :400-403) copies the routed rows [n, H] contiguous when top_k > 1 and
+    # allocates its fp32 accumulator [tokens, H] while the five live; moe_wrappers.py `moe_align_block_size`
+    # (:416-427): sorted ids [padded], block experts [padded / 16], the padded count [1], int64; `_shape_and_route`:
+    # the flat expert ids int64 and the scores in the experts' dtype, one per routed row
+    passes = padded * (4 * inter + hidden) * width
+    reduce = (n * hidden * width if top_k > 1 else 0) + 4 * tokens * hidden
+    expected = passes + reduce + 8 * (padded + padded // 16 + 1) + n * (8 + width)
     assert P.fused_moe_live_bytes(tokens, top_k, experts, hidden, inter, width, dtype=dtype) == expected
+
+
+def test_a_fused_op_with_no_dtype_at_the_request_is_refused_by_name():
+    P = importlib.import_module("neurobrix.triton.prism.profiler")
+    graph = _traced_moe_layer()
+    op = {"op_type": "custom::moe_fused", "output_tensor_ids": ["nodtype"], "attributes": {}}
+    graph["tensors"]["nodtype"] = {"shape": [1, H]}
+    prof = P.ActivationProfiler(graph)
+    with pytest.raises(ValueError, match=r"output 'nodtype' has no dtype at this request"):
+        prof.fused_moe_transient_bytes(op, {}, {"nodtype": 2})
 
 
 def test_an_expert_tensor_with_no_shape_is_refused_by_name():
@@ -260,6 +278,29 @@ def test_the_fused_op_is_written_at_its_experts_width_not_its_routing_scores(bra
     widths = s._activation_widths(comp, _Container(), prof, P.InputConfig(batch_size=1, seq_len=8), "float16",
                                   L.load_profile("v100-32g"))
     assert widths[op["output_tensor_ids"][0]] == 2
+
+
+@pytest.mark.parametrize("hidden_dtype, cast", [("float32", 2), ("float16", None)], ids=["fp32-hidden", "at-experts"])
+@pytest.mark.parametrize("branch, mode", BRANCHES)
+def test_a_hidden_state_at_another_dtype_than_the_experts_is_priced_as_its_cast_copy(branch, mode, hidden_dtype,
+                                                                                    cast):
+    S, P, L = _branch(branch)
+    s = S.PrismSolver()
+    s._mode = mode
+    s._read_lm_config = lambda container: {"num_experts": E, "norm_topk_prob": True}
+    comp = s._graph_as_executed(SimpleNamespace(graph=_traced_moe_layer(), weights_index=None, name="model"),
+                                _Container())
+    op = comp.graph["ops"]["moe_fused::block.0"]
+    hidden = op["attributes"]["hidden_states_tid"]
+    for tid in ("input::x", hidden):                            # an fp32 residual stream into fp16 experts: the
+        comp.graph["tensors"][tid]["dtype"] = hidden_dtype      # input enters at its built width, its view keeps it
+    prof = P.ActivationProfiler(comp.graph)
+    widths = s._activation_widths(comp, _Container(), prof, P.InputConfig(batch_size=1, seq_len=8), "float16",
+                                  L.load_profile("v100-32g"))
+    made = widths.casts.get("moe_fused::block.0", [])
+    # the executors hold the hidden state cast to the experts' dtype through the op (library `_shape_and_route`,
+    # the compiled closure and the sequential `_moe_fused` `.to(w_dtype)`): [tokens, H] at the experts' width
+    assert made == ([(hidden, cast)] if cast else [])
 
 
 def _planned(branch, mode, monkeypatch):
