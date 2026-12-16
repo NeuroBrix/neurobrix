@@ -87,7 +87,7 @@ def test_graph_executor_recomputes_op_devices_when_interceptors_dirty():
     ex.prefill_step = False
     ex._persistent = False
     ex._compiled_exec_count = 0
-    ex._compile_execution_sequence = lambda: setattr(ex, "_compiled_seq", new_seq)
+    ex._torch_side = lambda: SimpleNamespace(compile_execution_sequence=lambda inst: setattr(inst, "_compiled_seq", new_seq))
     ex._reconcile_weight_keys = lambda: None
     ex._bind_fp32_constants = lambda: None
     ex._graph_input_tids = lambda tensors: []
