@@ -11,6 +11,7 @@ from typing import Dict, Optional, Sequence
 
 import numpy as np
 
+from nbxtensor.dtype.itemsize import itemsize
 from nbxtensor.io import ShardMaps, advise_no_cache
 from nbxtensor.memory import HostPages, HostSpill, spill_bytes_per_position
 from nbxtensor.memory.kv_host_tier import HostPagePool, PrefixIndex, host_tier_pages, sequence_pages
@@ -105,6 +106,7 @@ __all__ = [
     "L3PageStore",
     "PrefixIndex",
     "host_tier_pages",
+    "itemsize",
     "sequence_pages",
     "spill_bytes_per_position",
 ]
