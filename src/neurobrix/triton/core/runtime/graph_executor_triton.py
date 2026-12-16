@@ -374,6 +374,11 @@ def _load_stored_constant_triton(self, fetch, weight_name: str) -> None:
     _place_constant_triton(self, weight_name, decoded_constant(self, weight_name, _decode))
 
 
+def read_stored_constant(fetch):
+    """Invoke `fetch(read, itemsize)` with the library's safetensors constant reader and dtype table."""
+    return fetch(read_stored_constants, _dtype_itemsize_mod.itemsize)
+
+
 def _place_constant_triton(self, weight_name: str, decoded) -> None:
     """Place a decoded constant `(array, the dtype its bits are)` on the executor's device in the dtype the Triton
     dtype engine binds a constant in; None (an archive with no storage) places nothing."""
