@@ -642,7 +642,7 @@ def test_pytorch_finalize_skips_stateless_park_for_batch2_and_session():
     from types import SimpleNamespace
     from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
 
-    for is_session, batch in [(False, 2), (True, 1)]:
+    for is_session, batch, gen_type in [(False, 2, "autoregressive_text"), (True, 1, "autoregressive_text"), (False, 1, "autoregressive_image")]:
         parked = []
         kv_cache = SimpleNamespace(paged=True, tier_offload=lambda *a: None)
         sess = SimpleNamespace(
@@ -664,7 +664,7 @@ def test_pytorch_finalize_skips_stateless_park_for_batch2_and_session():
         h._resolved_with_the_prefilled_ids = lambda _ids: {}
         gen = SimpleNamespace(get_generated_tokens=lambda: [99])
         strat = SimpleNamespace(process_output=lambda *a, **kw: None)
-        h._finalize_execute({}, sess, strat, gen, torch.ones((batch, 4), dtype=torch.long), [1, 2, 3, 4], kv_sess, 0)
+        h._finalize_execute({"type": gen_type}, sess, strat, gen, torch.ones((batch, 4), dtype=torch.long), [1, 2, 3, 4], kv_sess, 0)
         assert parked == [], f"expected no stateless park for session={is_session} batch={batch}"
 
 

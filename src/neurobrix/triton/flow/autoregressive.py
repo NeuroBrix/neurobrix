@@ -374,7 +374,7 @@ class TritonAutoregressiveHandler:
                 # pinned host, killed in turn 3; DeepSeek-Coder-V2-Lite on 32 GB: a device OOM in turn 2, 2026-11-08)
                 self._unload_component_weights(session_lm_name(gen_info, self.ctx.executors))
             _kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
-            if int(input_ids.shape[0]) == 1 and kv_session is None and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
+            if gen_info.get("type") == "autoregressive_text" and int(input_ids.shape[0]) == 1 and kv_session is None and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
                 from nbxtensor.memory import held_ids
                 self.ctx.kv_tier.park(held_ids(prompt_ids, generated_tokens, session.get_cache_len()), _kv_cache)
             session.cleanup(keep_cache=kv_session is not None)

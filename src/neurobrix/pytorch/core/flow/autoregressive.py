@@ -1041,7 +1041,7 @@ class AutoregressiveHandler(FlowHandler):
             from neurobrix.core.runtime.lm_facts import session_lm_name as _lm_name
             self._unload_component_weights(_lm_name(gen_info, self.ctx.executors))
         _kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
-        if int(input_ids.shape[0]) == 1 and kv_session is None and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
+        if gen_info.get("type") == "autoregressive_text" and int(input_ids.shape[0]) == 1 and kv_session is None and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
             from neurobrix.pytorch.kv_session import held_ids
             generated = [int(t) for t in generated_tokens.flatten().tolist()] if hasattr(generated_tokens, "flatten") else [int(t) for t in generated_tokens]
             self.ctx.kv_tier.park(held_ids(prompt_ids, generated, cache_len), _kv_cache)
@@ -1119,7 +1119,7 @@ class AutoregressiveHandler(FlowHandler):
             if self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
                 self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)   # a parked continuation restored
             start = reusable_prefix(kv_session.match(prompt_ids), session.recurrent_state)
-        elif batch_size == 1 and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_resume") and self._can_restore_prefix(_kv_cache):
+        elif gen_type == "autoregressive_text" and batch_size == 1 and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_resume") and self._can_restore_prefix(_kv_cache):
             start = self.ctx.kv_tier.restore_into(_kv_cache, prompt_ids, session.recurrent_state)
         else:
             start = 0
