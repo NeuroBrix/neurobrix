@@ -151,33 +151,140 @@ def dump_leg(span_ids, codes, mel: np.ndarray, wav: np.ndarray, speaker: str) ->
     log.debug(f"   [speech_cfm] NBX_SPEECH_DUMP -> {dump_dir}/speech_leg_dump.npz")
 
 
-_NON_CAUSAL_REDUCTION_OPS = frozenset({
-    "aten::mean",
-    "aten::sum",
-    "aten::var",
-    "aten::std",
-    "aten::batch_norm",
-    "aten::_native_batch_norm_legit",
+# Power-of-two bucket floor for causal AR SequenceGraph capture: amortizes graph
+# captures across the first 32 tokens without padding tiny steps past a warp tile.
+CAUSAL_AR_MIN_BUCKET = 32
+
+_CAUSAL_MASK_PROP_OPS = frozenset({
+    "aten::triu", "aten::tril", "aten::slice", "aten::unsqueeze", "aten::squeeze",
+    "aten::expand", "aten::view", "aten::_unsafe_view", "aten::reshape",
+    "aten::_to_copy", "aten::to", "aten::clone", "aten::contiguous",
+    "aten::where", "aten::logical_not", "aten::masked_fill", "aten::mul",
+})
+
+_CAUSAL_BACKBONE_ALLOWED_OPS = frozenset({
+    "aten::scaled_dot_product_attention", "aten::_softmax", "aten::softmax",
+    "aten::mm", "aten::bmm", "aten::matmul", "aten::linear", "aten::addmm",
+    "aten::add", "aten::sub", "aten::mul", "aten::div", "aten::neg",
+    "aten::silu", "aten::gelu", "aten::relu", "aten::tanh", "aten::sigmoid",
+    "aten::cos", "aten::sin", "aten::rsqrt", "aten::pow", "aten::sqrt",
+    "aten::cat", "aten::slice", "aten::select", "aten::index_select", "aten::embedding",
+    "aten::view", "aten::_unsafe_view", "aten::reshape", "aten::transpose", "aten::permute",
+    "aten::t", "aten::unsqueeze", "aten::squeeze", "aten::expand", "aten::contiguous",
+    "aten::clone", "aten::alias", "aten::detach", "aten::dropout",
+    "aten::_to_copy", "aten::to", "aten::arange", "aten::full", "aten::ones", "aten::zeros",
+    "aten::scalar_tensor", "aten::gt", "aten::lt", "aten::ge", "aten::le", "aten::eq",
+    "aten::triu", "aten::tril", "aten::logical_not", "aten::where", "aten::masked_fill",
+    "aten::layer_norm", "aten::native_layer_norm", "aten::rms_norm",
+    "custom::rms_norm", "custom::swiglu", "custom::geglu", "custom::residual_rms_norm",
 })
 
 
+def _op_is_causal_sdpa(op: Dict[str, Any], producer: Dict[str, str], tainted: set) -> bool:
+    attrs = op.get("attributes") or {}
+    if attrs.get("nbx_causal_from_mask"):
+        return True
+    kw = attrs.get("kwargs") or {}
+    if kw.get("is_causal") is True:
+        return True
+    args = attrs.get("args") or []
+    if len(args) > 5:
+        c = args[5]
+        if (c.get("value") if isinstance(c, dict) else c) is True:
+            return True
+    ins = op.get("input_tensor_ids") or []
+    return len(ins) > 3 and producer.get(ins[3]) in tainted
+
+
+_SCORE_PASSTHROUGH_OPS = frozenset({
+    "aten::_to_copy", "aten::to", "aten::clone", "aten::contiguous",
+    "aten::view", "aten::_unsafe_view", "aten::reshape",
+})
+
+
+def _op_is_causal_softmax(op: Dict[str, Any], ops: Dict[str, Any], producer: Dict[str, str], tainted: set) -> bool:
+    ins = op.get("input_tensor_ids") or []
+    if not ins:
+        return False
+    src_uid = producer.get(ins[0])
+    for _ in range(4):
+        if src_uid is None:
+            return False
+        if src_uid in tainted:
+            return True
+        src_op = ops.get(src_uid) or {}
+        ot = src_op.get("op_type")
+        if ot in ("aten::add", "aten::masked_fill", "aten::where"):
+            return any(producer.get(t) in tainted for t in (src_op.get("input_tensor_ids") or []))
+        if ot in _SCORE_PASSTHROUGH_OPS and src_op.get("input_tensor_ids"):
+            src_uid = producer.get(src_op["input_tensor_ids"][0])
+            continue
+        return False
+    return False
+
+
+def _propagate_causal_mask_producers(ops: Dict[str, Any], consumers: Dict[str, List[str]]) -> set:
+    tainted = {
+        uid for uid, op in ops.items()
+        if isinstance(op, dict) and op.get("op_type") in ("aten::triu", "aten::tril")
+    }
+    queue = list(tainted)
+    while queue:
+        uid = queue.pop(0)
+        for tid in (ops[uid].get("output_tensor_ids") or []):
+            for cid in consumers.get(tid, ()):
+                if cid not in tainted and (ops.get(cid) or {}).get("op_type") in _CAUSAL_MASK_PROP_OPS:
+                    tainted.add(cid)
+                    queue.append(cid)
+    return tainted
+
+
 def is_causal_backbone_dag(dag) -> bool:
-    """Return True when a backbone DAG applies a causal upper-triangular mask
-    and contains no cross-position reduction or batch-norm op, so zero-padding
-    the sequence tail to a power-of-two bucket leaves every prefix position
-    strictly unchanged."""
+    """Return True only when every op in `dag` is in the strict position-wise /
+    causal-attention allow-list and EVERY attention op (SDPA or explicit softmax)
+    is topologically proved causal (is_causal=True or fed by a triu/tril mask)."""
     if not isinstance(dag, dict):
         return False
     ops = dag.get("ops")
     if not isinstance(ops, dict) or not ops:
         return False
-    op_types = {op.get("op_type") for op in ops.values() if isinstance(op, dict)}
-    return "aten::triu" in op_types and not (op_types & _NON_CAUSAL_REDUCTION_OPS)
+    producer: Dict[str, str] = {}
+    consumers: Dict[str, List[str]] = {}
+    for uid, op in ops.items():
+        if not isinstance(op, dict):
+            return False
+        if op.get("op_type") not in _CAUSAL_BACKBONE_ALLOWED_OPS:
+            return False
+        for tid in (op.get("output_tensor_ids") or []):
+            producer[tid] = uid
+        for tid in (op.get("input_tensor_ids") or []):
+            consumers.setdefault(tid, []).append(uid)
+
+    tainted = _propagate_causal_mask_producers(ops, consumers)
+    attn_count = 0
+    for op in ops.values():
+        ot = op.get("op_type")
+        if ot == "aten::scaled_dot_product_attention":
+            attn_count += 1
+            if not _op_is_causal_sdpa(op, producer, tainted):
+                return False
+        elif ot in ("aten::_softmax", "aten::softmax"):
+            attn_count += 1
+            if not _op_is_causal_softmax(op, ops, producer, tainted):
+                return False
+    return attn_count > 0
 
 
-def causal_ar_bucket(seq_len: int, min_bucket: int = 32) -> int:
-    """Smallest power-of-two sequence bucket >= max(seq_len, min_bucket), so
-    full-context causal AR steps share constant input shapes for SequenceGraph
-    capture and avoid per-length autotune sweeps."""
-    n = max(int(seq_len), int(min_bucket))
-    return 1 << (n - 1).bit_length()
+def causal_ar_bucket(seq_len: int, min_bucket: int, max_pos: int | None = None) -> int:
+    """Smallest power-of-two sequence bucket >= max(seq_len, min_bucket), capped at
+    `max_pos` when declared (refusing any seq_len > max_pos by name)."""
+    s = int(seq_len)
+    if max_pos is not None:
+        mp = int(max_pos)
+        if s > mp:
+            raise RuntimeError(
+                f"ZERO FALLBACK: causal AR sequence length {s} exceeds backbone max_pos {mp}."
+            )
+    n = max(s, int(min_bucket))
+    bucket = 1 << (n - 1).bit_length()
+    return min(bucket, int(max_pos)) if max_pos is not None else bucket
