@@ -379,3 +379,101 @@ def test_triton_handler_init_sets_primary_kv_cache_none():
     h = TritonAutoregressiveHandler(SimpleNamespace(), None, None, None)
     assert h._primary_kv_cache is None
     assert h._private_kv is None
+
+
+def test_triton_execute_steps_restore_branch_uses_real_triton_lm_session(monkeypatch):
+    """Drive TritonAutoregressiveHandler.execute_steps through the real TritonLMSession up to KVTier.restore_into."""
+    from types import SimpleNamespace
+    import nbxtensor as nbx
+    from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
+    from neurobrix.triton.session import TritonLMSession
+
+    class _SentinelStop(Exception):
+        pass
+
+    seen = {}
+
+    class _PrivCache:
+        paged = True
+        num_layers = 1
+        num_kv_heads = 2
+        k_head_dim = 4
+        v_head_dim = 4
+        dtype = "float16"
+
+        def __init__(self):
+            self.k_pools = [None]
+            self.length = 0
+
+        def prefill(self, li, zk, zv, real=1):
+            self.k_pools[li] = zk
+            self.length += int(real)
+
+        def clear(self):
+            self.length = 0
+
+        def tier_length(self):
+            return self.length
+
+        def tier_resume(self, *a, **kw):
+            return 0
+
+    class _KVTierSpy:
+        def restore_into(self, cache, prompt_ids, recurrent_state):
+            seen["restored_cache"] = cache
+            seen["restored_prompt_ids"] = list(prompt_ids)
+            raise _SentinelStop()
+
+    monkeypatch.setattr(nbx, "zeros", lambda shape, dtype=None, device=None: SimpleNamespace(shape=shape, device=device))
+
+    exec_obj = SimpleNamespace(device="cuda:0")
+    priv_cache = _PrivCache()
+    real_session = TritonLMSession(
+        executor=exec_obj,
+        kv_wrapper=SimpleNamespace(cache=priv_cache),
+        hidden_dim=8,
+        graph_inputs=["input_ids"],
+        uses_embeds=False,
+    )
+
+    ctx = SimpleNamespace(
+        pkg=SimpleNamespace(
+            topology={"flow": {"generation": {"type": "autoregressive_text"}}},
+            defaults={},
+        ),
+        kv_session=None,
+        kv_tier=_KVTierSpy(),
+        plan=SimpleNamespace(kv_cache_plan=None),
+        primary_device="cuda:0",
+        variable_resolver=SimpleNamespace(resolved={}),
+        constraint=None,
+    )
+    handler = TritonAutoregressiveHandler(ctx, None, None, None)
+
+    def _fake_create_session(gen_info):
+        handler._private_kv = priv_cache
+        handler._primary_kv_cache = None
+        return real_session
+
+    class _FakeGen:
+        constraint = None
+        def set_generation_params(self, **kw): pass
+        def set_prompt_ids(self, ids): pass
+
+    monkeypatch.setattr(handler, "_create_session", _fake_create_session)
+    monkeypatch.setattr(handler, "_create_strategy", lambda g, s: SimpleNamespace(create_generator=lambda d, v: _FakeGen()))
+    monkeypatch.setattr(handler, "_tokenize", lambda g, d: SimpleNamespace(shape=(1, 3)))
+    monkeypatch.setattr(handler, "_read_ids_to_list", lambda ids: [11, 22, 33])
+    monkeypatch.setattr(handler, "_refuse_oversized_reservation", lambda n: None)
+    monkeypatch.setattr("neurobrix.triton.flow.autoregressive.claim_the_executor", lambda *a, **kw: None)
+
+    gen = handler.execute_steps()
+    try:
+        next(gen)
+    except _SentinelStop:
+        pass
+    assert seen["restored_cache"] is priv_cache
+    assert seen["restored_prompt_ids"] == [11, 22, 33]
+    assert priv_cache.k_pools[0] is not None
+    assert priv_cache.k_pools[0].device == "cuda:0"
+    assert priv_cache.tier_length() == 0
