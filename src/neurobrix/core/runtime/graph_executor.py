@@ -1492,6 +1492,8 @@ class GraphExecutor:
     def _compile_execution_sequence(self) -> None:
         """Pre-compile the DAG into a CompiledSequence (the PyTorch branch's `compile_execution_sequence`)."""
         self._torch_side().compile_execution_sequence(self)
+        self._weights_bound = False
+        self._devices_computed = False
 
     def load_graph_from_dict(self, dag: Dict[str, Any]) -> None:
         """
@@ -2973,7 +2975,6 @@ class GraphExecutor:
         if self._compiled_seq is None or self._interceptors_dirty:
             self._compile_execution_sequence()
             self._interceptors_dirty = False
-            self._weights_bound = False  # Force rebind after recompile
 
         assert self._dag is not None
         tensors = self._dag.get("tensors", {})
