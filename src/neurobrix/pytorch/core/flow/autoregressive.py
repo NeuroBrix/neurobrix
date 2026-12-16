@@ -1273,9 +1273,28 @@ class AutoregressiveHandler(FlowHandler):
             served.reset_for_new_sequence()
             served.cache.holder = None
             kv_wrapper = served
+        _hardware = (getattr(executor, 'vendor', None), getattr(executor, 'arch', None))
+        if kv_wrapper is None and kv_session is None:
+            # A request that runs alone on this executor takes the executor's cache for its config (R30 mirror of
+            # triton/flow/autoregressive.py's `_kv_cache_memo`): its layer pools stand for the executor's lifetime,
+            # the contents reset in place, instead of a new cache's pools allocated and freed every request. A
+            # request that starts while another is alive (core/serving/request_scope.py) owns a cache of its own.
+            # The one taken is marked until the request ends (RuntimeExecutor._end_of_request): the others are what
+            # `release_kept_kv_caches` gives back first when the device has no room.
+            from dataclasses import astuple
+            from neurobrix.pytorch.core.runtime.executor import KV_MEMO, KV_TAKEN
+            _key = astuple(StateCacheFactory.config(self.ctx, lm_config, _hardware))
+            _memo = executor.__dict__.setdefault(KV_MEMO, {})
+            if self.ctx.scope is None or self.ctx.scope.alone():
+                kv_wrapper = _memo.get(_key)
+                if kv_wrapper is not None:
+                    kv_wrapper.reset_for_new_sequence()
+                else:
+                    kv_wrapper = _memo[_key] = StateCacheFactory.create(self.ctx, lm_config, device, dtype,
+                                                                        hardware=_hardware)
+                executor.__dict__[KV_TAKEN] = kv_wrapper
         if kv_wrapper is None:
-            kv_wrapper = StateCacheFactory.create(self.ctx, lm_config, device, dtype,
-                                                  hardware=(getattr(executor, 'vendor', None), getattr(executor, 'arch', None)))
+            kv_wrapper = StateCacheFactory.create(self.ctx, lm_config, device, dtype, hardware=_hardware)
             if hasattr(kv_wrapper.cache, "default_device"):
                 kv_wrapper.cache.default_device = torch.device(device)
                 kv_wrapper.cache._layer_devices = executor.__dict__.get("_kv_layer_devices")
