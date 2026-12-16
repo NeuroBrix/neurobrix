@@ -537,6 +537,18 @@ class PagedKVCache:
         self.default_device = default_device
         self._layer_devices = dict(layer_devices) if layer_devices else None
 
+    def placement_known(self, *, split: bool = False) -> bool:
+        """Return True when every layer has a known device (from live pools, a full layer map, or a
+        non-split default device); False when a split plan lacks a complete layer map."""
+        n = self.config.num_layers
+        if len(self.k_pools) >= n:
+            return True
+        if self._layer_devices is not None:
+            return len(self._layer_devices) >= n
+        if split or self.default_device is None:
+            return False
+        return True
+
     def get_layer_devices(self) -> Dict[int, torch.device]:
         return {i: p.device for i, p in self.k_pools.items()}
 

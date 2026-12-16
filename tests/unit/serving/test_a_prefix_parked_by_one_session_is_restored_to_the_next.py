@@ -572,7 +572,7 @@ def test_pytorch_execute_steps_passes_restore_into_start_to_request_steps(monkey
             seen["restored"] = (cache, list(prompt_ids))
             return 8
 
-    kv_cache = SimpleNamespace(paged=True, default_device=torch.device("cpu"), tier_resume=lambda *a: 0)
+    kv_cache = SimpleNamespace(paged=True, default_device=torch.device("cpu"), tier_resume=lambda *a: 0, placement_known=lambda split=False: not split)
     sess = SimpleNamespace(kv_wrapper=SimpleNamespace(cache=kv_cache), recurrent_state=None)
     ctx = SimpleNamespace(
         pkg=SimpleNamespace(
@@ -644,7 +644,7 @@ def test_pytorch_finalize_skips_stateless_park_for_batch2_and_session():
 
     for is_session, batch, gen_type in [(False, 2, "autoregressive_text"), (True, 1, "autoregressive_text"), (False, 1, "autoregressive_image")]:
         parked = []
-        kv_cache = SimpleNamespace(paged=True, tier_offload=lambda *a: None)
+        kv_cache = SimpleNamespace(paged=True, tier_offload=lambda *a: None, placement_known=lambda split=False: not split)
         sess = SimpleNamespace(
             kv_wrapper=SimpleNamespace(cache=kv_cache, get_cache_len=lambda: 5),
             prefilled_rows=4,
@@ -693,7 +693,7 @@ def test_split_cache_without_primary_layer_map_skips_restore_with_log_on_both_br
         SimpleNamespace(
             kv_tier=SimpleNamespace(restore_into=lambda *a: called.append("triton") or 8),
             kv_session=None,
-            primary_device="cuda:0,1",
+            primary_device="cuda:0", plan=SimpleNamespace(allocations={"model": SimpleNamespace(device="fgp:cuda:0,cuda:1", devices=None)}),
         ),
         None, None, None,
     )
@@ -709,7 +709,168 @@ def test_split_cache_without_primary_layer_map_skips_restore_with_log_on_both_br
     cfg = KVCacheConfig(num_layers=2, num_kv_heads=2, k_head_dim=4, v_head_dim=4, max_cache_len=16, dtype="float32")
     pt_cache = PagedKVCache(cfg, page_tokens=4, async_release=False)
     pt_cache.place(torch.device("cpu"), None)
-    ph = AutoregressiveHandler(SimpleNamespace(primary_device="cuda:0,1"), None, None, None)
+    ph = AutoregressiveHandler(SimpleNamespace(primary_device="cuda:0", plan=SimpleNamespace(allocations={"model": SimpleNamespace(device="fgp:cuda:0,cuda:1", devices=None)})), None, None, None)
     with caplog.at_level(logging.INFO):
         assert ph._can_restore_prefix(pt_cache) is False
     assert "prefix reuse off: no layer map on a split cache" in caplog.text
+
+def test_split_plan_allocation_skips_prefix_reuse_on_both_twins(caplog):
+    """3337-6 (M11a/M11b/M12): real split allocation shaped as ExecutorFactory receives it (fgp:cuda:0,cuda:1)
+    with no complete layer map skips restore cleanly with one named log line on both PyTorch and Triton."""
+    import logging
+    from types import SimpleNamespace
+    from neurobrix.core.state.kv_tier import is_split_lm_plan
+    from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
+    import torch
+    from neurobrix.pytorch.core.runtime.graph.paged_kv_cache import PagedKVCache
+    from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheConfig
+    from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
+
+    split_plan = SimpleNamespace(allocations={"model": SimpleNamespace(device="fgp:cuda:0,cuda:1", devices=None)})
+    single_plan = SimpleNamespace(allocations={"model": SimpleNamespace(device="cuda:0", devices=None)})
+    assert is_split_lm_plan(split_plan, "model") is True
+    assert is_split_lm_plan(single_plan, "model") is False
+
+    # PyTorch: fresh cache with default_device=cpu, no layer map, split plan -> skipped!
+    cfg = KVCacheConfig(num_layers=4, num_kv_heads=2, k_head_dim=8, v_head_dim=8, max_cache_len=64, dtype="float32")
+    cache = PagedKVCache(cfg, page_tokens=4, async_release=False)
+    cache.place(torch.device("cpu"), None)
+    assert cache.placement_known(split=False) is True
+    assert cache.placement_known(split=True) is False
+    # Partial layer map (only 2 of 4 layers) -> placement_known is False even without split (kills M11a!)
+    cache.place(torch.device("cpu"), {0: torch.device("cpu"), 1: torch.device("cpu")})
+    assert cache.placement_known(split=False) is False
+    assert cache.placement_known(split=True) is False
+    # Complete layer map -> True even on split plan
+    cache.place(torch.device("cpu"), {i: torch.device("cpu") for i in range(4)})
+    assert cache.placement_known(split=True) is True
+
+    # Handler _can_restore_prefix with real split plan and no layer map -> returns False + named log line
+    cache_empty = PagedKVCache(cfg, page_tokens=4, async_release=False)
+    cache_empty.place(torch.device("cpu"), None)
+    pt_h = object.__new__(AutoregressiveHandler)
+    pt_h.ctx = SimpleNamespace(plan=split_plan, executors={"model": SimpleNamespace()})
+    with caplog.at_level(logging.INFO):
+        assert pt_h._can_restore_prefix(cache_empty, {"component": "model"}) is False
+    assert any("prefix reuse off: no layer map on a split cache" in r.message for r in caplog.records)
+
+    # Triton: _place_private_cache_for_restore with real split plan and no/partial primary pools -> returns False + named log line
+    caplog.clear()
+    tr_h = object.__new__(TritonAutoregressiveHandler)
+    tr_h.ctx = SimpleNamespace(plan=split_plan, executors={"model": SimpleNamespace()})
+    tr_cache = SimpleNamespace(k_pools=[None, None, None, None], num_layers=4)
+    tr_h._private_kv = tr_cache
+    tr_h._primary_kv_cache = SimpleNamespace(k_pools=[SimpleNamespace(device="cuda:0"), None])  # partial map
+    with caplog.at_level(logging.INFO):
+        assert tr_h._place_private_cache_for_restore(tr_cache, SimpleNamespace(device="cuda:0"), {"component": "model"}) is False
+    assert any("prefix reuse off: no layer map on a split cache" in r.message for r in caplog.records)
+
+
+def test_autoregressive_image_skips_restore_and_park_on_both_twins():
+    import numpy as np
+    import torch
+    """3337-11 (kills G1, G2, G3): batch-1 autoregressive_image requests never restore_into or park on either twin."""
+    from types import SimpleNamespace
+    from neurobrix.core.state.kv_tier import stateless_text_prefix_allowed
+    from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
+    from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
+
+    assert stateless_text_prefix_allowed("autoregressive_text", 1) is True
+    assert stateless_text_prefix_allowed("autoregressive_text", 2) is False
+    assert stateless_text_prefix_allowed("autoregressive_image", 1) is False
+
+    calls = []
+    fake_tier = SimpleNamespace(
+        restore_into=lambda *a, **kw: calls.append("restore") or 16,
+        park=lambda *a, **kw: calls.append("park") or 1,
+    )
+    fake_cache = SimpleNamespace(paged=True, placement_known=lambda **kw: True)
+    fake_session = SimpleNamespace(
+        kv_wrapper=SimpleNamespace(cache=fake_cache, get_cache_len=lambda: 32),
+        recurrent_state=None,
+        executor=SimpleNamespace(device="cuda:0"),
+        cleanup=lambda keep_cache=False: None,
+        get_cache_len=lambda: 32,
+        prefilled_rows=0,
+        padded_rows=0,
+    )
+
+    # Triton: _restore_prefix + _park_prefix_after_prefill + _finalize_execute all skip autoregressive_image (kills G3!)
+    tr_h = object.__new__(TritonAutoregressiveHandler)
+    tr_h.ctx = SimpleNamespace(kv_tier=fake_tier, persistent_mode=True, plan=None, executors={})
+    tr_h._unload_non_lm_weights = lambda *a, **kw: None
+    tr_h._run_snac_codec_decoder = lambda *a, **kw: None
+    tr_h._resolved_with_the_prefilled_ids = lambda ids: {}
+    assert tr_h._restore_prefix(None, fake_session, [1, 2, 3], 1, "autoregressive_image", {"type": "autoregressive_image"}) == 0
+    tr_h._park_prefix_after_prefill(None, fake_session, [1, 2, 3], 1, "autoregressive_image")
+    tr_h._finalize_execute(
+        {"type": "autoregressive_image"},
+        fake_session,
+        SimpleNamespace(process_output=lambda *a, **kw: None),
+        SimpleNamespace(get_generated_tokens=lambda: [4, 5], max_tokens=10),
+        np.array([[1, 2, 3]]),
+        [1, 2, 3],
+        None,
+        0,
+    )
+    assert calls == []
+
+    # PyTorch: execute_steps restore (kills G1!) AND _finalize_execute park (kills G2!) skip autoregressive_image
+    pt_h = object.__new__(AutoregressiveHandler)
+    pt_h.ctx = SimpleNamespace(
+        kv_tier=fake_tier, persistent_mode=True, plan=None, executors={},
+        kv_session=None, primary_device="cpu", constraint=None,
+        pkg=SimpleNamespace(topology={"flow": {"type": "autoregressive_image", "generation": {"type": "autoregressive_image"}}}, defaults={}),
+        variable_resolver=SimpleNamespace(get=lambda k, default=None: default, resolved={}),
+    )
+    pt_h._run_snac_codec_decoder = lambda *a, **kw: None
+    pt_h._unload_non_lm_weights = lambda *a, **kw: None
+    pt_h._resolved_with_the_prefilled_ids = lambda ids: {}
+    class _FG:
+        constraint = None
+        def set_generation_params(self, **kw): pass
+        def set_prompt_ids(self, ids): pass
+        def get_generated_tokens(self): return torch.tensor([[4, 5]])
+    pt_h._create_session = lambda _g: fake_session
+    pt_h._create_strategy = lambda _g, _s: SimpleNamespace(create_generator=lambda d, v: _FG(), process_output=lambda *a, **kw: None)
+    pt_h._tokenize = lambda _g, _d: torch.tensor([[1, 2, 3]], dtype=torch.long)
+    seen_starts = []
+    def _fake_steps(sess, strat, gen, ids, bs, start, chunk, sync, note):
+        seen_starts.append(start)
+        if False:
+            yield
+    pt_h._request_steps = _fake_steps
+    from neurobrix.core.runtime.steps import drain
+    import neurobrix.pytorch.core.flow.autoregressive as _pt_ar_mod
+    _orig_claim = _pt_ar_mod.claim_the_executor
+    _pt_ar_mod.claim_the_executor = lambda *a, **kw: None
+    try:
+        drain(pt_h.execute_steps())
+    finally:
+        _pt_ar_mod.claim_the_executor = _orig_claim
+    assert seen_starts == [0]
+    assert calls == []
+
+
+def test_prefill_sequence_graph_does_not_evict_larger_chunk_for_short_suffix():
+    import torch
+    """3337-3: a short prefix-hit suffix (e.g. 39 rows) must not evict a captured larger prefill chunk (e.g. 512)."""
+    from types import SimpleNamespace
+    from neurobrix.pytorch.core.runtime.graph.sequence_graph import PREFILL, SequenceGraph, _Step
+
+    seq = SimpleNamespace(
+        device=torch.device("cpu"),
+        dag={"component_name": "model"},
+        eager_reason=lambda *a, **kw: "",
+        binding_key=lambda: (),
+        ops=[],
+        intercepted=lambda op: False,
+        protected_slots=lambda: frozenset(),
+    )
+    sg = SequenceGraph(seq, PREFILL, backend_of=lambda dev: (SimpleNamespace(), ""))
+    sg._steps[("big",)] = _Step(512, None)
+    arena = SimpleNamespace(num_weights=0, num_inputs=0, memory=[])
+    assert sg.step(arena, rows=39, served=True) is False
+    assert sg.step(arena, rows=39, served=True) is False
+    assert ("big",) in sg._steps
+    assert sg.captures == 0

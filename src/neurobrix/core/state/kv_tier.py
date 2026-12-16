@@ -446,3 +446,24 @@ def kv_tier_for(plan, profile, *, backend: Any, hicache_l2_mb: Optional[int] = N
     return KVTier(budget, pinned, source, plan.kv_cache_plan.max_cache_len, backend=backend, l3_store=l3_store), (
         f"KV host tier: {budget:.0f} MB of {tier_kind} host memory ({source}{l3_note})"
     )
+
+
+def stateless_text_prefix_allowed(gen_type: Optional[str], batch_size: int) -> bool:
+    """Return True only for single-sequence autoregressive text requests (never batch > 1 or VQ image flows)."""
+    return gen_type == "autoregressive_text" and int(batch_size) == 1
+
+
+def is_split_lm_plan(plan, lm_name: Optional[str] = None) -> bool:
+    """Return True when the execution plan splits the LM component across multiple devices (e.g. fgp:cuda:0,cuda:1)."""
+    allocs = getattr(plan, "allocations", None) if plan is not None else None
+    if not isinstance(allocs, dict) or not allocs:
+        return False
+    targets = [allocs[lm_name]] if (lm_name and lm_name in allocs) else list(allocs.values())
+    for alloc in targets:
+        devs = getattr(alloc, "devices", None)
+        if devs and len(devs) > 1:
+            return True
+        dev_str = str(getattr(alloc, "device", "") or "")
+        if "," in dev_str:
+            return True
+    return False

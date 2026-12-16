@@ -9,7 +9,7 @@ No torch imports in this file.
 import os
 import numpy as np
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Tuple
+from typing import Optional, Any, Callable, Dict, List, Tuple
 
 import nbxtensor
 from nbxtensor import DType, Tensor
@@ -308,12 +308,12 @@ class TritonAutoregressiveHandler:
         # the plan's chunk is a SESSION's (its turns' bytes must not depend on where a turn ended); a one-shot request
         # prefills in one pass
         chunk = getattr(kv_plan, "prefill_chunk", None) if kv_session is not None else None
-        start = self._restore_prefix(kv_session, session, prompt_ids, batch_size)
+        start = self._restore_prefix(kv_session, session, prompt_ids, batch_size, gen_info.get("type"), gen_info)
         with _reset_triton_recurrent_on_error(session):
             # the host ids always: a prompt past a served card's pages takes the chunked path too (TritonLMSession.prefill)
             hidden = yield from session.prefill_steps(input_ids, batch_size, start=start, chunk=chunk, ids=prompt_ids)
             _phase_mark("flow.prefill.done", _dev_sync, _mem_note)
-            self._park_prefix_after_prefill(kv_session, session, prompt_ids, batch_size)
+            self._park_prefix_after_prefill(kv_session, session, prompt_ids, batch_size, gen_info.get("type"))
 
             # Teacher-forced scoring mode (quant-ppl-scoring, tier row
             # clause 2): --set global.score_mode=1 turns the request into
@@ -374,7 +374,8 @@ class TritonAutoregressiveHandler:
                 # pinned host, killed in turn 3; DeepSeek-Coder-V2-Lite on 32 GB: a device OOM in turn 2, 2026-11-08)
                 self._unload_component_weights(session_lm_name(gen_info, self.ctx.executors))
             _kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
-            if gen_info.get("type") == "autoregressive_text" and int(input_ids.shape[0]) == 1 and kv_session is None and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
+            from neurobrix.core.state.kv_tier import stateless_text_prefix_allowed as _allow_prefix
+            if _allow_prefix(gen_info.get("type"), int(input_ids.shape[0])) and kv_session is None and self.ctx.kv_tier is not None and _kv_cache is not None and _kv_cache.paged:
                 from nbxtensor.memory import held_ids
                 self.ctx.kv_tier.park(held_ids(prompt_ids, generated_tokens, session.get_cache_len()), _kv_cache)
             session.cleanup(keep_cache=kv_session is not None)
@@ -762,47 +763,60 @@ class TritonAutoregressiveHandler:
         kv_cache = self._get_or_create_kv_cache(executor, lm_config, kv_quant_mode, kv_session)
         return self._register_kv_interceptors(executor, kv_cache, num_heads, uses_abs_pos, sdpa_types)
 
-    def _restore_prefix(self, kv_session, session, prompt_ids, batch_size: int) -> int:
-        """Restore any reusable prefix for a session or single-sequence stateless request before prefill."""
+    def _restore_prefix(
+        self, kv_session, session, prompt_ids, batch_size: int,
+        gen_type: Optional[str] = "autoregressive_text",
+        gen_info: Optional[Dict[str, Any]] = None,
+    ) -> int:
+        """Restore any reusable prefix for a session or single-sequence stateless text request before prefill."""
+        from neurobrix.core.state.kv_tier import stateless_text_prefix_allowed
         kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
         if kv_session is not None:
             if self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
                 self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)
             return reusable_prefix(kv_session.match(prompt_ids), session.recurrent_state)
-        if batch_size == 1 and self.ctx.kv_tier is not None and kv_cache is not None and getattr(kv_cache, "paged", False) and hasattr(kv_cache, "tier_resume"):
-            if not self._place_private_cache_for_restore(kv_cache, session.executor):
+        if stateless_text_prefix_allowed(gen_type, batch_size) and self.ctx.kv_tier is not None and kv_cache is not None and kv_cache.paged:
+            if not self._place_private_cache_for_restore(kv_cache, session.executor, gen_info):
                 return 0
             return self.ctx.kv_tier.restore_into(kv_cache, prompt_ids, session.recurrent_state)
         return 0
 
-    def _park_prefix_after_prefill(self, kv_session, session, prompt_ids, batch_size: int) -> None:
-        """Park freshly prefilled pages of a single-sequence stateless request so concurrent requests can reuse them."""
+    def _park_prefix_after_prefill(
+        self, kv_session, session, prompt_ids, batch_size: int,
+        gen_type: Optional[str] = "autoregressive_text",
+    ) -> None:
+        """Park freshly prefilled pages of a single-sequence stateless text request so concurrent requests can reuse them."""
+        from neurobrix.core.state.kv_tier import stateless_text_prefix_allowed
         kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
-        if batch_size == 1 and kv_session is None and self.ctx.kv_tier is not None and kv_cache is not None and getattr(kv_cache, "paged", False) and hasattr(kv_cache, "tier_offload"):
+        if stateless_text_prefix_allowed(gen_type, batch_size) and kv_session is None and self.ctx.kv_tier is not None and kv_cache is not None and kv_cache.paged:
             self.ctx.kv_tier.park(prompt_ids, kv_cache)
 
-    def _place_private_cache_for_restore(self, kv_cache, executor) -> bool:
+    def _place_private_cache_for_restore(
+        self, kv_cache, executor, gen_info: Optional[Dict[str, Any]] = None,
+    ) -> bool:
         """Allocate a fresh private paged KV cache's layer pools so `KVTier.restore_into` can restore a parked
         prefix into a concurrent request before its first prefill. Returns False (skipping restore cleanly) when a
-        multi-device split has no primary layer map yet.
+        multi-device split has no complete primary layer map yet.
 
         `nbxtensor.memory.PagedKVCache` exposes no standalone public `allocate()` method, so each layer's pool is
         materialized through the public `prefill(li, zk, zv, real=1)` call on the primary cache's own pool device
         (backend-agnostic: CUDA, ROCm, or Metal), followed immediately by `PagedKVCache.clear()` which frees every
         table page and resets `length` and `spilled` to 0 while keeping `k_pools`/`v_pools` allocated in place."""
+        from neurobrix.core.runtime.lm_facts import session_lm_name
+        from neurobrix.core.state.kv_tier import is_split_lm_plan
         primary = self._primary_kv_cache
         self._primary_kv_cache = None
         if self._private_kv is not kv_cache:
             return True
-        if not any(p is None for p in getattr(kv_cache, "k_pools", ())):
+        if not any(p is None for p in kv_cache.k_pools):
             return True
         import nbxtensor as _nbx
-        if primary is not None and len(primary.k_pools) == kv_cache.num_layers:
+        if primary is not None and len(primary.k_pools) == kv_cache.num_layers and all(kp is not None for kp in primary.k_pools):
             layer_devs = [kp.device for kp in primary.k_pools]
         else:
-            primary_dev = getattr(getattr(self, "ctx", None), "primary_device", None)
+            lm_name = session_lm_name(gen_info, self.ctx.executors) if (gen_info and getattr(self.ctx, "executors", None)) else None
+            is_split = is_split_lm_plan(getattr(self.ctx, "plan", None), lm_name)
             exec_dev = getattr(executor, "device", None)
-            is_split = ("," in str(primary_dev or "")) or ("," in str(exec_dev or ""))
             if exec_dev is None or is_split:
                 _log.info("[KVPrivate] prefix reuse off: no layer map on a split cache")
                 return False

@@ -341,6 +341,8 @@ class SequenceGraph:
         if captured is not None:
             self._replay(arena, key, captured)
             return True
+        if self._phase == PREFILL and any(s.rows > rows for s in self._steps.values()):
+            return False        # keep a larger captured prefill chunk rather than evicting it for a short suffix
         if key not in self._seen:
             if len(self._seen) >= KEYS_SEEN_MAX:
                 if not self._steps and not self.captures:
