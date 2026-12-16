@@ -64,6 +64,9 @@ def test_route_generic_input_disambiguated_by_mode_and_refusals():
 
 def test_resolve_mode_accepts_redundant_family_mode():
     assert resolve_mode("image", _ns(mode="image")) == "t2i"
+    assert resolve_mode("image", _ns(mode="image", input_image="cat.png")) == "img2img"
     assert resolve_mode("video", _ns(mode="video")) == "t2v"
+    assert resolve_mode("video", _ns(mode="video", input_image="frame.png")) == "i2v"
+    assert resolve_mode("video", _ns(mode="video", video="clip.mp4")) == "v2v"
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         resolve_mode("image", _ns(mode="bogus"))

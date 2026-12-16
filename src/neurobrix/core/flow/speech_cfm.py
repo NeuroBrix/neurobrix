@@ -37,7 +37,9 @@ read from the container through the pure readers below, which both
 branches share.
 
 Every quantity from topology.flow.speech / pkg.defaults - ZERO
-FALLBACK on missing contract keys; no model names anywhere.
+FALLBACK on unknown or missing contract keys (published v0.2 containers
+omitting t_scheduler or finalize keep RL11 cosine/True compatibility);
+no model names anywhere.
 """
 
 import functools

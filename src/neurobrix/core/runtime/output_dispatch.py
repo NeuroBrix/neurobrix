@@ -187,9 +187,7 @@ def resolve_mode(family: str, args) -> Optional[str]:
     default = modes_cfg.get("default")
 
     explicit = getattr(args, "mode", None)
-    if explicit and explicit != "auto":
-        if explicit == family and default is not None:
-            return default
+    if explicit and explicit != "auto" and not (explicit == family and default is not None):
         if supported and explicit not in supported:
             raise RuntimeError(
                 f"ZERO FALLBACK: --mode '{explicit}' not supported for family '{family}'. "
