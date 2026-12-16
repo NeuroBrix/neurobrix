@@ -486,7 +486,7 @@ class InferenceEngine:
             _upscale_orig_hw = inputs.pop("_upscale_orig_hw", None)
         from neurobrix.core.flow.audio_utils import validate_audio_speech_request_flags
         validate_audio_speech_request_flags(
-            self._family,
+            getattr(self, "_family", None),
             language=kwargs["language"] if "language" in kwargs else None,
             task=kwargs["task"] if "task" in kwargs else None,
             reference_audio=kwargs["reference_audio"] if "reference_audio" in kwargs else None,
