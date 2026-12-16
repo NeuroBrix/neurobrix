@@ -857,14 +857,16 @@ class LayerStreamingStrategy(TritonStrategy):
 
     @staticmethod
     def _validate_disk_stream_spec(spec: Mapping[str, Any]) -> None:
-        from neurobrix.triton.strategies.disk_tensor_stream import _require_sf_dtype
+        from neurobrix.triton.strategies.disk_tensor_stream import row_bytes_for_stream
         shard_path = spec["shard_path"]
         key = spec.get("weight_key") or spec.get("name") or "<unknown>"
         if not os.path.isfile(shard_path):
             raise ValueError(f"ZERO FALLBACK: disk-stream shard missing for {key!r}: {shard_path}")
         fsize = os.path.getsize(shard_path)
-        info = _require_sf_dtype(spec["sf_dtype"])
-        need = math.prod(int(d) for d in spec["shape"]) * int(info[2])
+        rows_count = math.prod(int(d) for d in spec["shape"][:-1]) if len(spec["shape"]) > 1 else 1
+        cols = int(spec["shape"][-1]) if spec["shape"] else 0
+        row_bytes, _, _ = row_bytes_for_stream(spec["sf_dtype"], cols)
+        need = rows_count * row_bytes
         offset = int(spec["base_offset"])
         if fsize <= 0 or offset < 0 or offset + need > fsize:
             raise ValueError(
@@ -905,9 +907,8 @@ class LayerStreamingStrategy(TritonStrategy):
         """Stream embedding rows for `input_ids` from `specs` without loading the full table."""
         import nbxtensor as _nbx
         from neurobrix.triton.strategies.disk_tensor_stream import (
-            _require_sf_dtype,
-            _resolve_target_dtype,
             disk_stream_supported,
+            row_bytes_for_stream,
             stream_embedding_rows,
         )
         embed_candidates = [s for s in specs.values() if s.get("kind") == "embed"]
@@ -921,11 +922,7 @@ class LayerStreamingStrategy(TritonStrategy):
         self._validate_disk_stream_spec(embed_spec)
         ids = input_ids.numpy().reshape(-1).tolist() if hasattr(input_ids, "numpy") else list(input_ids)
         rows, hidden_dim = embed_spec["shape"]
-        info = _require_sf_dtype(embed_spec["sf_dtype"])
-        target_dtype = _resolve_target_dtype(embed_spec["sf_dtype"], compute_dtype)
-        from nbxtensor.dtype.itemsize import itemsize as _dtype_itemsize
-        target_itemsize = int(_dtype_itemsize(target_dtype))
-        row_b = int(hidden_dim) * (info[2] + target_itemsize) if target_dtype != info[1] else int(hidden_dim) * info[2]
+        _, row_b, target_dtype = row_bytes_for_stream(embed_spec["sf_dtype"], hidden_dim, compute_dtype)
         cb = int(embed_spec.get("chunk_bytes") or 0)
         if cb > 0 and len(ids) > 0 and len(ids) * row_b > cb:
             step = max(1, cb // max(1, row_b))

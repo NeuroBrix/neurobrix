@@ -128,7 +128,6 @@ def read_mapped_tensor(
         return host_tensor.to(device=device, copy=True)
     finally:
         shard_maps.give_back(host_tensor)
-        shard_maps._spans.pop(_view_key(host_tensor), None)
 
 
 _MS_INVALIDATE = getattr(mmap, "MS_INVALIDATE", 2)

@@ -55,7 +55,6 @@ def _write_safetensors(path: Path, tensors: dict[str, tuple[str, tuple[int, ...]
     return {k: base + v["data_offsets"][0] for k, v in header.items()}
 
 
-
 class _CpuPreallocBuf:
     """Card-less stand-in for `nbxtensor.empty` on device="cpu" in unit tests."""
 
@@ -79,6 +78,7 @@ class _CpuPreallocBuf:
         out = _CpuPreallocBuf(self._arr.reshape(*shape).shape, self._dtype)
         out._arr = self._arr.reshape(*shape)
         return out
+
 
 def test_read_mapped_tensor_f32_and_bf16_give_back_per_slice(tmp_path: Path, monkeypatch):
     shard = tmp_path / "model.safetensors"
@@ -628,7 +628,10 @@ def test_triton_disk_stream_guards_and_embed_batching(tmp_path: Path, monkeypatc
     with pytest.raises(ValueError, match="missing"):
         strat.run_disk_stream_embed(missing_spec, [0], device="cpu")
 
-    # Kills Triton G7: disk_stream_supported() False refused in run_disk_stream_embed and get_disk_shard_maps
+    # Kills Triton G7 & T4: disk_stream_supported() False refused in both run_disk_stream_embed and run_disk_stream_tensors
     monkeypatch.setattr(dts, "disk_stream_supported", lambda: False)
     with pytest.raises(RuntimeError, match="MADV_DONTNEED"):
         strat.run_disk_stream_embed(spec, [0], device="cpu")
+    strat.context = SimpleNamespace(disk_stream_tensors={"lm": spec})
+    with pytest.raises(RuntimeError, match="MADV_DONTNEED"):
+        strat.run_disk_stream_tensors("lm", {"token_ids": [0]}, device="cpu")

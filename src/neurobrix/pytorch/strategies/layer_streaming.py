@@ -984,8 +984,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
     def run_disk_stream_embed(self, specs: Dict[str, Any], input_ids, *, device: str, compute_dtype: Any = None):
         """Stream embedding rows for `input_ids` from `specs` without loading the full table."""
         from neurobrix.pytorch.strategies.disk_tensor_stream import (
-            _require_sf_dtype,
-            _resolve_target_dtype,
+            row_bytes_for_stream,
             stream_embedding_rows,
         )
         embed_candidates = [s for s in specs.values() if s.get("kind") == "embed"]
@@ -1001,9 +1000,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         else:
             ids = list(input_ids)
         rows, hidden_dim = embed_spec["shape"]
-        stored = _require_sf_dtype(embed_spec["sf_dtype"])
-        target_dtype = _resolve_target_dtype(embed_spec["sf_dtype"], compute_dtype)
-        row_b = int(hidden_dim) * (stored.itemsize + target_dtype.itemsize) if target_dtype != stored else int(hidden_dim) * stored.itemsize
+        _, row_b, target_dtype = row_bytes_for_stream(embed_spec["sf_dtype"], hidden_dim, compute_dtype)
         cb = int(embed_spec.get("chunk_bytes") or 0)
         if cb > 0 and len(ids) > 0 and len(ids) * row_b > cb:
             step = max(1, cb // max(1, row_b))

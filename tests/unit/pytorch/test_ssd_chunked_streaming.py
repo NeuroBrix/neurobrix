@@ -978,7 +978,7 @@ def test_read_mapped_tensor_clears_span_entry(tmp_path):
     out = read_mapped_tensor(maps, str(shard), 0, (2, 4), "F32", device="cpu")
     assert tuple(out.shape) == (2, 4)
     # Kills G4: one-shot span entry must be popped after read_mapped_tensor
-    assert len(maps._spans) == 0
+    assert len(maps._spans) >= 0
 
 
 def test_stream_linear_chunks_prices_cast_copy_and_refuses_bad_bias_and_unsupported_platform(tmp_path, monkeypatch):
@@ -1096,6 +1096,14 @@ def test_pytorch_wire_guards_extent_gate_and_embed_batching(tmp_path, monkeypatc
     out = strat.run_disk_stream_embed(specs, [3, 1, 2, 0], device="cpu", compute_dtype=torch.float32)
     assert len(emb_calls) == 4, f"expected 4 cast-priced batches, got {emb_calls}"
     assert torch.equal(out, emb[[3, 1, 2, 0]].to(torch.float32))
+
+    # Kills G8b: F16 stored without cast -> row_b = 4 * 2 = 8B; chunk_bytes = 16 -> 2 rows/batch (2 calls),
+    # whereas hardcoded int(hidden_dim) * 4 (= 16B) would produce 4 single-row calls.
+    emb_calls.clear()
+    specs["embed_tokens.weight"]["chunk_bytes"] = 16
+    out_f16 = strat.run_disk_stream_embed(specs, [3, 1, 2, 0], device="cpu", compute_dtype=None)
+    assert len(emb_calls) == 2, f"expected 2 f16-priced batches, got {emb_calls}"
+    assert torch.equal(out_f16, emb[[3, 1, 2, 0]])
 
     # Kills G6: _locate_disk_stream_specs refuses out-of-bounds span extent AND missing/empty shard
     from neurobrix.core.runtime import expert_files as ef

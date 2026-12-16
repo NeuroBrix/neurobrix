@@ -4,7 +4,7 @@
 # the test prints the current count against it and never fails on it.
 # nbxtensor: 84fb094238d44d5668332384b0e2ad84919cbb83
 # engine_lines: 128904
-# findings: 138
+# findings: 137
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else
 dead	src/neurobrix/core/optim/passes/normalize.py	boundaries_present	a test seam: read by tests/unit/prism/test_a_segment_boundary_names_an_op_the_executor_still_has.py (the invariant a gate asserts), nothing else
@@ -141,7 +141,6 @@ wrapper	src/neurobrix/triton/sequential.py	bind_inputs	the interface every seque
 wrapper	src/neurobrix/triton/session.py	prefill(chunk)	the Triton twin of the PyTorch flow's prefill(chunk), dropped together in the file open PR 418 rewrites
 wrapper	src/neurobrix/triton/session.py	prefill(ids)	the chunked prefill reads ids; dropped together with chunk once both twins move
 wrapper	src/neurobrix/triton/session.py	use_branch	the session is the flows' handle; the KV wrapper behind it is the session's to replace
-wrapper	src/neurobrix/triton/strategies/disk_tensor_stream.py	disk_stream_supported	the twin of the PyTorch member (tests/unit/strategies: the twins hold the same members): the one question layer_streaming asks before it maps a shard for disk streaming
 wrapper	src/neurobrix/triton/strategies/disk_tensor_stream.py	from neurobrix.triton.mapped_pages import ShardMaps	the branch's mapped-page names read from its one mapped_pages module, as the PyTorch twin reads them from pytorch/mapped_pages (ShardMaps types the stream's maps, can_drop_pages answers disk_stream_supported)
 wrapper	src/neurobrix/triton/strategies/disk_tensor_stream.py	from neurobrix.triton.mapped_pages import can_drop_pages	the branch's mapped-page names read from its one mapped_pages module, as the PyTorch twin reads them from pytorch/mapped_pages (ShardMaps types the stream's maps, can_drop_pages answers disk_stream_supported)
 ## CALLER PENDING: a definition whose caller a named hand-in brings (written from the code's markers,
