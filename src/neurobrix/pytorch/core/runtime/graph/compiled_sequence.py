@@ -1180,40 +1180,6 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
 
 
 
-    def _recompute_rope_constant(
-        self,
-        original: torch.Tensor,
-        inv_freq: torch.Tensor,
-        seq_len: int,
-        axis: int,
-    ) -> torch.Tensor:
-        """
-        Recompute RoPE cos or sin for extended positions.
-
-        Uses inv_freq to compute freqs for positions 0..seq_len-1,
-        then applies cos or sin based on the original constant's values.
-
-        RoPE formula: freqs = outer(positions, inv_freq)
-                      emb = cat(freqs, freqs, dim=-1)
-                      cos_table = cos(emb), sin_table = sin(emb)
-        """
-        positions = torch.arange(seq_len, device=inv_freq.device, dtype=inv_freq.dtype)
-        # freqs: [seq_len, head_dim/2]
-        freqs = torch.outer(positions, inv_freq)
-        # emb: [seq_len, head_dim]
-        emb = torch.cat([freqs, freqs], dim=-1)
-
-        # Determine if this is cos or sin by checking position 0 values
-        # cos(0) = 1.0, sin(0) = 0.0
-        first_val = original.flatten()[0].item()
-        if abs(first_val - 1.0) < 0.01:
-            result = emb.cos()
-        else:
-            result = emb.sin()
-
-        # Reshape to match original: [1, seq_len, head_dim]
-        result = result.unsqueeze(0).to(original.dtype)
-        return result
 
     def _categorize_and_assign_slots(
         self,

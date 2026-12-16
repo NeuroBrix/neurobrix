@@ -21,6 +21,11 @@ Features:
 # torch-free CPU helper) and paid that whole init for it. Names resolve on
 # first attribute access; `from neurobrix.core.runtime import X` keeps
 # working unchanged.
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .symbols import ShapeResolutionError, SymbolResolver, UnboundSymbolError
+
 _LAZY = {
     "NBXRuntimeLoader": ".loader",
     "RuntimePackage": ".loader",

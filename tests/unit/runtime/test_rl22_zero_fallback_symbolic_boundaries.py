@@ -131,3 +131,65 @@ def test_pytorch_tensor_resolver_no_time_embed_hack_no_unflatten_fallback_no_pic
 
     with pytest.raises(RuntimeError, match="ZERO FALLBACK: legacy base64 pickle constant_data is retired"):
         load_constant(object(), "AAAA", "const_legacy")
+
+
+def test_refuse_unplaceable_rejects_weight_nameless_constant_data():
+    from neurobrix.core.runtime.stored_constants import refuse_unplaceable
+
+    rec = {"constant": True, "constant_data": "AAAA", "dtype": "float32", "shape": [4]}
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: legacy base64 pickle constant_data is retired"):
+        refuse_unplaceable("const::legacy_nameless", rec)
+
+
+def test_symbol_resolver_b5_host_unwrap_sequence_dim_and_default_min_zero():
+    class _FakeCudaTensor:
+        def __init__(self, arr):
+            self._arr = arr
+            self._detached = False
+            self._on_cpu = False
+
+        def detach(self):
+            out = _FakeCudaTensor(self._arr)
+            out._detached = True
+            out._on_cpu = self._on_cpu
+            return out
+
+        def cpu(self):
+            out = _FakeCudaTensor(self._arr)
+            out._detached = self._detached
+            out._on_cpu = True
+            return out
+
+        def numpy(self):
+            if not (self._detached and self._on_cpu):
+                raise TypeError("cannot convert CUDA/grad tensor directly to numpy")
+            return self._arr
+
+    class _FakeParked:
+        def __init__(self, host):
+            self._host = host
+
+    ctx = {
+        "symbols": {
+            "s0": {"name": "grid_h", "source": "input::grid_thw::val_1"},
+            "s1": {"name": "res_h", "source": "input::added_cond_kwargs.resolution::dim_0"},
+            "s2": {"name": "free", "source": "input::pos::val_0"},
+        }
+    }
+    r = SymbolResolver(ctx)
+    r.bind_from_inputs(
+        {
+            "grid_thw": _FakeParked(_FakeCudaTensor(np.array([[1, 24, 32]], dtype=np.int64))),
+            "added_cond_kwargs": {"resolution": [1024, 768]},
+            "pos": np.array([0], dtype=np.int64),
+        }
+    )
+    assert r.resolve(["s0", "s1", "s2"]) == [24, 1024, 0]
+
+    # B5b: out-of-range or non-int sequence dim raises ShapeResolutionError
+    with pytest.raises(ShapeResolutionError):
+        r.bind_from_inputs({"added_cond_kwargs": {"resolution": ["bad"]}})
+
+    # B5c: default min=0 floor refuses negative extent even when constraints.min is omitted
+    with pytest.raises(ShapeResolutionError):
+        r.bind_from_inputs({"pos": np.array([-1], dtype=np.int64)})

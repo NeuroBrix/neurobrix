@@ -68,7 +68,12 @@ def refuse_unplaceable(tid: str, record: Dict[str, Any]) -> None:
         raise RuntimeError(f"ZERO FALLBACK: Constant tensor '{tid}' has no constant_key, constant_inline or "
                            f"constant_data.\nweight_name: {record.get('weight_name')}\nGraph may be corrupted or was "
                            f"built with an old format.")
-    if not record.get("weight_name") and not record.get("constant_data"):
+    if record.get("constant_data"):
+        raise RuntimeError(
+            "ZERO FALLBACK: legacy base64 pickle constant_data is retired in v0.2 containers; "
+            "rebuild via Forge two-tier constants.safetensors"
+        )
+    if not record.get("weight_name"):
         raise RuntimeError(f"ZERO FALLBACK: stored constant '{tid}' has no weight_name, the name it is placed under: "
                            f"the container is malformed (rebuild it)")
 

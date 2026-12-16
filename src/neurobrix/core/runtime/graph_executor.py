@@ -2216,8 +2216,6 @@ class GraphExecutor:
     def _triton_stores_fp64(self) -> bool:
         return self._triton_side().triton_stores_fp64(self)
 
-    def _decode_constant_triton(self, b64_data: str, weight_name: str, tdata: dict):
-        return self._triton_side().decode_constant_triton(self, b64_data, weight_name, tdata)
 
     # =========================================================================
     # Execution: run() and helpers

@@ -48,7 +48,7 @@ class SymbolResolver:
         val = int(value)
         info = self._symbols.get(sym_id) or {}
         constraints = info.get("constraints") or {}
-        lo = constraints.get("min", info.get("min"))
+        lo = constraints.get("min", info.get("min", 0))
         hi = constraints.get("max", info.get("max"))
         if lo is not None and val < lo:
             raise ShapeResolutionError(
@@ -97,35 +97,57 @@ class SymbolResolver:
                 return tensor
         return None
 
+    @staticmethod
+    def _to_host_flat(tensor: Any) -> Any:
+        host = getattr(tensor, "_host", tensor)
+        if callable(getattr(host, "detach", None)):
+            host = host.detach()
+        if callable(getattr(host, "cpu", None)):
+            host = host.cpu()
+        if callable(getattr(host, "numpy", None)):
+            return host.numpy().reshape(-1)
+        if callable(getattr(host, "flatten", None)):
+            return host.flatten()
+        return host
+
     def _bind_val_source(self, sym_id: str, tensor_id: str, input_name: str,
                          flat_idx: int, fdiv: int, inputs: Dict[str, Any]) -> None:
         tensor = self._lookup_input(inputs, tensor_id, input_name)
         if tensor is None:
             logger.warning("Symbol %s: cannot find input %r for value source", sym_id, tensor_id)
             return
-        if hasattr(tensor, "numpy") or hasattr(tensor, "flatten"):
-            flat = tensor.numpy().reshape(-1) if hasattr(tensor, "numpy") else tensor.flatten()
-            n_elem = int(flat.shape[0])
-            if not (-n_elem <= flat_idx < n_elem):
-                raise ShapeResolutionError(
-                    f"Symbol {sym_id}: val index {flat_idx} out of range "
-                    f"for input {tensor_id!r} with {n_elem} elements"
-                )
-            self._bind(sym_id, int(flat[flat_idx]) // fdiv)
+        flat = self._to_host_flat(tensor)
+        n_elem = int(flat.shape[0]) if hasattr(flat, "shape") else (len(flat) if hasattr(flat, "__len__") else None)
+        if n_elem is None:
             return
-        if hasattr(tensor, "__len__"):
-            n_elem = len(tensor)
-            if not (-n_elem <= flat_idx < n_elem):
-                raise ShapeResolutionError(
-                    f"Symbol {sym_id}: val index {flat_idx} out of range "
-                    f"for input {tensor_id!r} with {n_elem} elements"
-                )
-            self._bind(sym_id, int(tensor[flat_idx]) // fdiv)
+        if not (-n_elem <= flat_idx < n_elem):
+            raise ShapeResolutionError(
+                f"Symbol {sym_id}: val index {flat_idx} out of range "
+                f"for input {tensor_id!r} with {n_elem} elements"
+            )
+        self._bind(sym_id, int(flat[flat_idx]) // fdiv)
 
     def _bind_dim_source(self, sym_id: str, tensor_id: str, input_name: str,
                          dim_idx: int, inputs: Dict[str, Any]) -> None:
         tensor = self._lookup_input(inputs, tensor_id, input_name)
-        if tensor is None or not hasattr(tensor, "shape"):
+        if tensor is None:
+            logger.warning("Symbol %s: cannot find input %r in provided inputs: %s",
+                           sym_id, input_name, list(inputs.keys()))
+            return
+        if isinstance(tensor, (list, tuple)):
+            if not (0 <= dim_idx < len(tensor)):
+                raise ShapeResolutionError(
+                    f"Symbol {sym_id}: dim {dim_idx} out of range for "
+                    f"sequence input {tensor_id!r} of length {len(tensor)}"
+                )
+            elem = tensor[dim_idx]
+            if isinstance(elem, bool) or not isinstance(elem, int):
+                raise ShapeResolutionError(
+                    f"Symbol {sym_id}: sequence input {tensor_id!r}[{dim_idx}] = {elem!r} is not an int"
+                )
+            self._bind(sym_id, elem)
+            return
+        if not hasattr(tensor, "shape"):
             logger.warning("Symbol %s: cannot find input %r in provided inputs: %s",
                            sym_id, input_name, list(inputs.keys()))
             return

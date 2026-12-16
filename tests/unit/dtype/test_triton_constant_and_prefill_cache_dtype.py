@@ -48,22 +48,24 @@ def test_load_constant_triton_uses_compiled_constant_dtype(monkeypatch):
     monkeypatch.setattr(
         Tensor,
         "from_numpy",
-        staticmethod(lambda arr, dtype=None, device=None: _FakeLoaded(dtype)),
+        staticmethod(lambda arr, dtype=None, device=None: _FakeLoaded(nbx_dtype_mod.parse_dtype(dtype if dtype is not None else str(arr.dtype)))),
     )
 
     ex = GraphExecutor.__new__(GraphExecutor)
     ex.mode, ex.dtype, ex.device, ex._weights, ex._component_from = "triton", "float16", "cuda:0", {}, None
     ex._triton_stores_fp64 = lambda: False
-    ex._decode_constant_triton = lambda b64, wname, tdata: (np.zeros(2, dtype=np.float32), DType.float32)
+    from neurobrix.core.runtime.stored_constants import StoredConstant
+    raw_f32 = np.zeros(2, dtype=np.float32).tobytes()
+    fetch = lambda _read, _width: StoredConstant(raw=raw_f32, dtype="float32", shape=(2,))
 
     # graph torch_dtype=float32, compute=float16 -> float32 constant converts to float16
     ex._dag = {"torch_dtype": "float32"}
-    ex._triton_side().load_embedded_constant(ex, "dummy", "c0", {})
+    ex._triton_side().load_stored_constant(ex, fetch, "c0")
     assert ex._weights["c0"].nbx_dtype == DType.float16
 
     # graph torch_dtype=float16, compute=float16 -> float32 constant preserved
     ex._dag = {"torch_dtype": "float16"}
-    ex._triton_side().load_embedded_constant(ex, "dummy", "c1", {})
+    ex._triton_side().load_stored_constant(ex, fetch, "c1")
     assert ex._weights["c1"].nbx_dtype == DType.float32
 
 

@@ -143,6 +143,13 @@ class TensorResolver:
                 self._ctx.tensor_store[tensor_id] = tensor
                 return tensor
 
+        # 5. Legacy base64 pickle constant_data is retired in v0.2 containers (ZERO FALLBACK)
+        if tensor_data.get("constant") and tensor_data.get("constant_data"):
+            raise RuntimeError(
+                "ZERO FALLBACK: legacy base64 pickle constant_data is retired in v0.2 containers; "
+                "rebuild via Forge two-tier constants.safetensors"
+            )
+
         # 4. Runtime creation of constant empty tensors
         # Some graphs have constant empty tensors (e.g., for aten.lift_fresh) that weren't embedded
         if "constant" in tensor_id.lower():
@@ -156,13 +163,6 @@ class TensorResolver:
             const_tensor = torch.empty(shape, dtype=target_dtype, device=self._ctx.device)
             self._ctx.tensor_store[tensor_id] = const_tensor
             return const_tensor
-
-        # 5. Legacy base64 pickle constant_data is retired in v0.2 containers (ZERO FALLBACK)
-        if tensor_data.get("constant") and tensor_data.get("constant_data"):
-            raise RuntimeError(
-                "ZERO FALLBACK: legacy base64 pickle constant_data is retired in v0.2 containers; "
-                "rebuild via Forge two-tier constants.safetensors"
-            )
 
         # 6. Critical Failure: Not found. A constant kept in the constants file (`constant_key`) is placed by the
         # executor's load under its weight_name (`_load_constants_from_graph`); one that reaches here has none.
