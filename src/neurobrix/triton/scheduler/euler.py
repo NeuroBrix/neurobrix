@@ -14,6 +14,7 @@ import numpy as np
 
 from nbxtensor import DType, Tensor
 from .noise_schedules import (
+    triton_edm_add_noise, TritonScheduleBeginMixin,
     get_beta_schedule, betas_to_alphas_cumprod, alphas_cumprod_to_sigmas,
     get_timesteps_np, karras_sigmas,
 )
@@ -25,7 +26,7 @@ def _to_nbx_timesteps(ts_np: np.ndarray):
             for t in ts_np]
 
 
-class _EulerBase:
+class _EulerBase(TritonScheduleBeginMixin):
     """Shared schedule + scaling for the Euler family (Tensor, zero torch)."""
 
     def __init__(self, config: dict):
@@ -78,6 +79,10 @@ class _EulerBase:
         self.sigmas = np.concatenate([sig.astype(np.float64), np.zeros(1)])
         self.timesteps = _to_nbx_timesteps(self._ts_np)
         self._step_index = None
+
+
+    def add_noise(self, original_samples: Tensor, noise: Tensor, timestep) -> Tensor:
+        return triton_edm_add_noise(self.sigmas, self._ts_np, original_samples, noise, timestep)
 
     def _init_step_index(self, timestep):
         t = float(timestep.item()) if isinstance(timestep, Tensor) else float(timestep)

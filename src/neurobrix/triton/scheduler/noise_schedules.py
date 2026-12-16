@@ -78,3 +78,48 @@ def sigma_to_alpha_sigma_t(sigma: float, flow: bool):
         return (1.0 - sigma), sigma
     alpha_t = 1.0 / (sigma ** 2 + 1.0) ** 0.5
     return alpha_t, sigma * alpha_t
+
+
+
+def _triton_step_index(ts_np: np.ndarray, timestep) -> int:
+    t = float(timestep.item()) if hasattr(timestep, "item") else float(timestep)
+    return int(np.abs(ts_np - t).argmin())
+
+
+def triton_vp_add_noise(alphas_cumprod: np.ndarray, original_samples, noise, timestep):
+    t_val = int(round(float(timestep.item() if hasattr(timestep, "item") else timestep)))
+    idx = max(0, min(len(alphas_cumprod) - 1, t_val))
+    ab = float(alphas_cumprod[idx])
+    a = ab ** 0.5
+    s = max(0.0, 1.0 - ab) ** 0.5
+    return (original_samples.float() * a + noise.float() * s).to(original_samples.dtype)
+
+
+def triton_flow_add_noise(sigmas: np.ndarray, ts_np: np.ndarray, original_samples, noise, timestep, invert_sigmas: bool):
+    if sigmas is None or ts_np is None:
+        raise RuntimeError("ZERO FALLBACK: set_timesteps() must be called before add_noise().")
+    sigma = float(sigmas[_triton_step_index(ts_np, timestep)])
+    if invert_sigmas:
+        out = original_samples.float() * sigma + noise.float() * (1.0 - sigma)
+    else:
+        out = original_samples.float() * (1.0 - sigma) + noise.float() * sigma
+    return out.to(original_samples.dtype)
+
+
+def triton_edm_add_noise(sigmas: np.ndarray, ts_np: np.ndarray, original_samples, noise, timestep):
+    if sigmas is None or ts_np is None:
+        raise RuntimeError("ZERO FALLBACK: set_timesteps() must be called before add_noise().")
+    sigma = float(sigmas[_triton_step_index(ts_np, timestep)])
+    return (original_samples.float() + noise.float() * sigma).to(original_samples.dtype)
+
+class TritonScheduleBeginMixin:
+    def set_begin_index(self, begin_index: int = 0) -> None:
+        from neurobrix.core.module.scheduler.base import slice_schedule_begin
+        slice_schedule_begin(self, begin_index)
+
+
+class TritonMultistepNoiseMixin(TritonScheduleBeginMixin):
+    def add_noise(self, original_samples, noise, timestep):
+        if self.use_flow_sigmas:
+            return triton_flow_add_noise(self.sigmas, self._ts_np, original_samples, noise, timestep, False)
+        return triton_vp_add_noise(self.alphas_cumprod, original_samples, noise, timestep)

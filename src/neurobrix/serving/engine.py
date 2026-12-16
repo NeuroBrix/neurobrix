@@ -427,7 +427,7 @@ class InferenceEngine:
                         "repetition_penalty": "global.repetition_penalty", "top_k": "global.top_k", "top_p": "global.top_p",
                         "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker",
                         "num_frames": "global.num_frames", "negative_prompt": "global.negative_prompt",
-                        "strength": "global.strength", "enable_thinking": "global.enable_thinking"}
+                        "enable_thinking": "global.enable_thinking"}
 
     def _request_inputs(self, prompt: str, kwargs):
         """The executor inputs of a `generate` request (the same structure `cmd_run` builds) and the upscaler's original
@@ -451,6 +451,12 @@ class InferenceEngine:
             # Upscaler metadata, not a runtime input: rides on the result so save_output can crop to exactly orig x scale
             # (D-UPSCALE-SERVING-CROP).
             _upscale_orig_hw = inputs.pop("_upscale_orig_hw", None)
+        if "strength" in kwargs and kwargs["strength"] is not None:
+            if kwargs.get("mode") not in ("img2img", "v2v"):
+                raise RuntimeError(
+                    f"ZERO FALLBACK: strength only applies to img2img/v2v modes (got mode={kwargs.get('mode')!r})"
+                )
+            inputs["global.strength"] = float(kwargs["strength"])
         for key, name in self._GENERATE_INPUTS.items():
             if key in kwargs and kwargs[key] is not None:
                 inputs[name] = kwargs[key]

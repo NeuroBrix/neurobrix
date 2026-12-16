@@ -1171,8 +1171,8 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                                      skip_special_tokens=False)
             content = s_start + s_unk * n_modal + s_end + "\n" + prompt
         messages = [{"role": "user", "content": content}]
-        _tk_fn = getattr(self, "_thinking_template_kwargs", None)
-        _tk = _tk_fn(tokenizer) if callable(_tk_fn) else {}
+        from neurobrix.core.module.tokenizer.chat_template import vlm_thinking_template_kwargs
+        _tk = vlm_thinking_template_kwargs(self.ctx, tokenizer)
         try:
             ids = tokenizer.apply_chat_template(
                 messages, tokenize=True, add_generation_prompt=True, **_tk)
@@ -1768,24 +1768,9 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         if tokenizer is None:
             raise RuntimeError(
                 "ZERO FALLBACK: vlm flow requires the embedded tokenizer.")
-        _tk_fn = getattr(self, "_thinking_template_kwargs", None)
-        _tk = _tk_fn(tokenizer) if callable(_tk_fn) else {}
+        from neurobrix.core.module.tokenizer.chat_template import vlm_thinking_template_kwargs
+        _tk = vlm_thinking_template_kwargs(self.ctx, tokenizer)
         return tokenize_around_span(tokenizer, prompt, span_token_id, content_type, template_kwargs=_tk)
-
-    def _thinking_template_kwargs(self, tokenizer) -> Dict[str, Any]:
-        vr = getattr(getattr(self, "ctx", None), "variable_resolver", None)
-        if vr is None:
-            return {}
-        enable_thinking = vr.get("global.enable_thinking", default=None) if hasattr(vr, "get") else getattr(vr, "resolved", {}).get("global.enable_thinking")
-        if enable_thinking is None:
-            return {}
-        from neurobrix.core.module.tokenizer.chat_template import (
-            tokenizer_chat_template_text,
-            validate_thinking_toggle,
-        )
-        tpl = tokenizer_chat_template_text(tokenizer)
-        defaults = getattr(self.ctx.pkg, "defaults", None)
-        return validate_thinking_toggle(enable_thinking, tpl, defaults=defaults)
 
     def _tokenize_text_only(self, prompt: str) -> List[int]:
         """Chat-template a PLAIN-TEXT prompt (no modality span) - the
@@ -1799,8 +1784,8 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             "role": "user",
             "content": [{"type": "text", "text": prompt}],
         }]
-        _tk_fn = getattr(self, "_thinking_template_kwargs", None)
-        _tk = _tk_fn(tokenizer) if callable(_tk_fn) else {}
+        from neurobrix.core.module.tokenizer.chat_template import vlm_thinking_template_kwargs
+        _tk = vlm_thinking_template_kwargs(self.ctx, tokenizer)
         try:
             ids = tokenizer.apply_chat_template(
                 messages, tokenize=True, add_generation_prompt=True, **_tk)

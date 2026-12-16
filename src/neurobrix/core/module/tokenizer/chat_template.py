@@ -130,7 +130,7 @@ def validate_thinking_toggle(
 
 
 def tokenizer_chat_template_text(tokenizer) -> str | None:
-    """Extract the raw chat_template Jinja2 text from any NeuroBrix or HuggingFace tokenizer wrapper."""
+    """Extract the raw chat_template Jinja2 text from a NeuroBrix tokenizer wrapper."""
     if tokenizer is None:
         return None
     fn = getattr(tokenizer, "chat_template_text", None)
@@ -138,12 +138,44 @@ def tokenizer_chat_template_text(tokenizer) -> str | None:
         txt = fn()
         if isinstance(txt, str) and txt:
             return txt
-    txt = getattr(tokenizer, "chat_template", None)
-    if isinstance(txt, str) and txt:
-        return txt
-    inner = getattr(tokenizer, "_tokenizer", None)
-    if inner is not None:
-        txt = getattr(inner, "chat_template", None)
-        if isinstance(txt, str) and txt:
-            return txt
     return None
+
+
+def vlm_thinking_template_kwargs(ctx, tokenizer) -> dict[str, bool]:
+    """Shared pure-Python helper for both PyTorch and Triton VLM flows to validate/resolve enable_thinking."""
+    enable_thinking = ctx.variable_resolver.get("global.enable_thinking", default=None)
+    if enable_thinking is None:
+        return {}
+    return validate_thinking_toggle(
+        enable_thinking,
+        tokenizer_chat_template_text(tokenizer),
+        defaults=getattr(ctx.pkg, "defaults", None),
+    )
+
+
+def validate_container_thinking_upfront(cache_path, thinking: bool | None, defaults: dict | None = None) -> None:
+    """Validate `--thinking` / `--no-thinking` upfront at plan time (before loading any model weights)."""
+    if thinking is None:
+        return
+    import json as _json
+    from pathlib import Path as _Path
+    root = _Path(cache_path)
+    tpl = None
+    for cand in (
+        root / "modules" / "tokenizer" / "chat_template.jinja",
+        root / "tokenizer" / "chat_template.jinja",
+    ):
+        if cand.is_file():
+            tpl = cand.read_text(encoding="utf-8")
+            break
+    if tpl is None:
+        for cand in (
+            root / "modules" / "tokenizer" / "tokenizer_config.json",
+            root / "tokenizer" / "tokenizer_config.json",
+        ):
+            if cand.is_file():
+                cfg = _json.loads(cand.read_text(encoding="utf-8"))
+                if isinstance(cfg.get("chat_template"), str) and cfg["chat_template"]:
+                    tpl = cfg["chat_template"]
+                    break
+    validate_thinking_toggle(thinking, tpl, defaults=defaults)

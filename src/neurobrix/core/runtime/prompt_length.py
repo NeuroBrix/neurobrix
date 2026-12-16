@@ -195,7 +195,7 @@ def container_tokenizer(root: Path):
     return load_tokenizer_from_path(root / str(path).rstrip("/"), None)
 
 
-def prompt_tokens(root: Path, prompt: str, defaults: Optional[Dict[str, Any]] = None) -> int:
+def prompt_tokens(root: Path, prompt: str, defaults: Optional[Dict[str, Any]] = None, enable_thinking: Optional[bool] = None) -> int:
     """The prefill length of `prompt` for the container at `root`, by the autoregressive flow's own rule."""
     root = Path(root)
     if defaults is None:
@@ -203,15 +203,15 @@ def prompt_tokens(root: Path, prompt: str, defaults: Optional[Dict[str, Any]] = 
         defaults = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
     return len(prompt_token_ids(container_tokenizer(root), prompt, defaults,
                                 generation_type(root) == "autoregressive_image",
-                                declared_chat_mode(defaults)))
+                                declared_chat_mode(defaults), enable_thinking=enable_thinking))
 
 
-def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: Optional[int]) -> Optional[int]:
+def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: Optional[int], enable_thinking: Optional[bool] = None) -> Optional[int]:
     """A run's prefill length for an autoregressive container (None for another flow), Prism's `seq_len`; a text prompt
     and its decode bound (the request's, else the container's: the flow's rule) past the model's window are refused by
     name here, before anything is planned or loaded - by the check the serving doors answer 400 with."""
     gen = str(generation_type(root) or "")
-    seq_len = prompt_tokens(root, prompt, defaults) if gen.startswith("autoregressive") else None
+    seq_len = prompt_tokens(root, prompt, defaults, enable_thinking=enable_thinking) if gen.startswith("autoregressive") else None
     if gen == "autoregressive_text" and (window := (defaults.get("lm_config") or {}).get("max_position_embeddings")):
         from neurobrix.core.runtime_values import max_tokens_of
         refuse_past_reach("this prompt needs", seq_len, int(max_tokens_of({"global.max_tokens": asked}, defaults)),

@@ -182,6 +182,9 @@ class DiffusionSchedulerBase(ABC):
         """Scale the model input if required."""
         pass
 
+    def set_begin_index(self, begin_index: int = 0) -> None:
+        slice_schedule_begin(self, begin_index)
+
     @property
     @abstractmethod
     def init_noise_sigma(self) -> float:
@@ -275,6 +278,9 @@ class FlowSchedulerBase(ABC):
         """Scale input for flow models."""
         pass
 
+    def set_begin_index(self, begin_index: int = 0) -> None:
+        slice_schedule_begin(self, begin_index)
+
     @classmethod
     @abstractmethod
     def from_config(cls, config: Dict[str, Any]) -> "FlowSchedulerBase":
@@ -288,6 +294,36 @@ class FlowSchedulerBase(ABC):
 # SamplerBase is semantically for LLM token sampling, not diffusion scheduling.
 # The canonical definition lives in core.module.autoregressive.samplers.
 # Re-exported here for backward compatibility only.
+
+def validate_begin_index(timesteps, begin_index: int) -> int:
+    if timesteps is None or len(timesteps) == 0:
+        raise RuntimeError("ZERO FALLBACK: set_timesteps() must be called before set_begin_index().")
+    idx = int(begin_index)
+    if idx < 0 or idx >= len(timesteps):
+        raise ValueError(
+            f"ZERO FALLBACK: begin_index {idx} out of range for {len(timesteps)} timesteps."
+        )
+    return idx
+
+
+def slice_schedule_begin(sched, begin_index: int) -> None:
+    idx = validate_begin_index(sched.timesteps, begin_index)
+    sched.timesteps = sched.timesteps[idx:]
+    if getattr(sched, "_ts_np", None) is not None:
+        sched._ts_np = sched._ts_np[idx:]
+    if getattr(sched, "sigmas", None) is not None:
+        sched.sigmas = sched.sigmas[idx:]
+    sched._step_index = 0
+    if hasattr(sched, "solver_order") and hasattr(sched, "model_outputs"):
+        sched.model_outputs = [None] * sched.solver_order
+        sched.lower_order_nums = 0
+        if hasattr(sched, "timestep_list"):
+            sched.timestep_list = [None] * sched.solver_order
+        if hasattr(sched, "last_sample"):
+            sched.last_sample = None
+        if hasattr(sched, "this_order"):
+            sched.this_order = 0
+
 
 def __getattr__(name):
     # Resolved on request, never at import: the samplers module is part of

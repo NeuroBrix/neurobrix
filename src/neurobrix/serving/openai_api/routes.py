@@ -517,6 +517,8 @@ def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer)
                                 "its family does not declare the agent mode")
     if body.get("chat_template_kwargs"):
         raise errors.unsupported("chat_template_kwargs", f"a {served.family} model does not apply a chat template")
+    if body.get("enable_thinking") is not None:
+        raise errors.unsupported("enable_thinking", f"a {served.family} model does not apply a chat template")
     messages = body.get("messages")
     if not isinstance(messages, list) or len(messages) != 1 or (messages[0] or {}).get("role") != "user":
         raise errors.unsupported("messages", f"a {served.family} model reads ONE user message (its text and "

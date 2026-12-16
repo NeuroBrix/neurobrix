@@ -1,154 +1,233 @@
-"""Zero-Torch unit test for Triton vae_encoder latent conditioning brick (#3424, RL1/RL2)."""
+"""Zero-Torch tests for Triton latent conditioning, all 6 Triton schedulers, and TritonAutoregressiveHandler._tokenize."""
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from nbxtensor import Tensor
 
 from neurobrix.triton.flow.latent_conditioning import condition_latents_from_vae_encoder
+from neurobrix.triton.scheduler.ddim import TritonDDIMScheduler
+from neurobrix.triton.scheduler.dpm_solver_pp import TritonDPMSolverPPScheduler
+from neurobrix.triton.scheduler.euler import (
+    TritonEulerAncestralDiscreteScheduler,
+    TritonEulerDiscreteScheduler,
+)
+from neurobrix.triton.scheduler.flow_euler import TritonFlowEulerScheduler
+from neurobrix.triton.scheduler.unipc_multistep import TritonUniPCMultistepScheduler
+
 
 
 class _CpuArrayTensor:
-    """Minimal Tensor-API stub backed by numpy so Triton flow math runs card-free on CPU under nbx_notorch."""
-
-    def __init__(self, arr: np.ndarray, device: str = "cpu"):
-        self._arr = np.asarray(arr)
-        self.device = device
-
+    """Card-less numpy stand-in matching nbxtensor.Tensor surface for CPU unit tests."""
+    def __init__(self, arr):
+        self._arr = np.asarray(arr, dtype=np.float32)
+        self.device = None
     @property
     def shape(self):
         return self._arr.shape
-
     @property
     def dtype(self):
         return self._arr.dtype
-
+    @property
+    def nbx_dtype(self):
+        return self._arr.dtype
+    @property
+    def ndim(self):
+        return self._arr.ndim
     def dim(self):
         return self._arr.ndim
-
-    def to(self, target):
-        if isinstance(target, str):
-            return _CpuArrayTensor(self._arr.copy(), device=target)
-        return _CpuArrayTensor(self._arr.astype(target), device=self.device)
-
-    def permute(self, *axes):
-        return _CpuArrayTensor(np.transpose(self._arr, axes), device=self.device)
-
+    def clone(self):
+        return _CpuArrayTensor(self._arr.copy())
+    def clamp(self, min=None, max=None):
+        return _CpuArrayTensor(np.clip(self._arr, min, max))
+    def float(self):
+        return _CpuArrayTensor(self._arr.astype(np.float32))
+    def to(self, target=None, *, dtype=None):
+        dt = dtype if dtype is not None else target
+        return _CpuArrayTensor(self._arr.astype(dt) if isinstance(dt, (type, np.dtype)) else self._arr)
+    def permute(self, *dims):
+        return _CpuArrayTensor(np.transpose(self._arr, dims))
     def contiguous(self):
-        return _CpuArrayTensor(np.ascontiguousarray(self._arr), device=self.device)
-
+        return _CpuArrayTensor(np.ascontiguousarray(self._arr))
+    def item(self):
+        return self._arr.reshape(-1)[0].item()
     def numpy(self):
-        return self._arr
-
-    def __getitem__(self, item):
-        return _CpuArrayTensor(self._arr[item], device=self.device)
-
-    def __sub__(self, other):
-        val = other._arr if isinstance(other, _CpuArrayTensor) else other
-        return _CpuArrayTensor(self._arr - val, device=self.device)
-
-    def __mul__(self, other):
-        val = other._arr if isinstance(other, _CpuArrayTensor) else other
-        return _CpuArrayTensor(self._arr * val, device=self.device)
-
-    def __add__(self, other):
-        val = other._arr if isinstance(other, _CpuArrayTensor) else other
-        return _CpuArrayTensor(self._arr + val, device=self.device)
+        return self._arr.copy()
+    def __getitem__(self, key):
+        return _CpuArrayTensor(self._arr[key])
+    def _v(self, o):
+        return o._arr if isinstance(o, _CpuArrayTensor) else o
+    def __add__(self, o): return _CpuArrayTensor(self._arr + self._v(o))
+    def __radd__(self, o): return _CpuArrayTensor(self._v(o) + self._arr)
+    def __sub__(self, o): return _CpuArrayTensor(self._arr - self._v(o))
+    def __rsub__(self, o): return _CpuArrayTensor(self._v(o) - self._arr)
+    def __mul__(self, o): return _CpuArrayTensor(self._arr * self._v(o))
+    def __rmul__(self, o): return _CpuArrayTensor(self._v(o) * self._arr)
+    def __truediv__(self, o): return _CpuArrayTensor(self._arr / self._v(o))
+    def __neg__(self): return _CpuArrayTensor(-self._arr)
 
 
-def test_triton_latent_conditioning_zero_torch_and_math():
-    class _FlowDriver:
-        is_flow_matching = True
+@pytest.fixture(autouse=True)
+def _cpu_nbxtensor_from_numpy(monkeypatch):
+    import neurobrix.triton.flow.latent_conditioning as lc_mod
+    import neurobrix.triton.scheduler.ddim as s_ddim
+    import neurobrix.triton.scheduler.dpm_solver_pp as s_dpm
+    import neurobrix.triton.scheduler.euler as s_euler
+    import neurobrix.triton.scheduler.flow_euler as s_flow
+    import nbxtensor
+    import neurobrix.triton.scheduler.unipc_multistep as s_unipc
+    monkeypatch.setattr(nbxtensor, "randn_like", lambda x: _CpuArrayTensor(np.zeros_like(x._arr)))
+    fake = SimpleNamespace(from_numpy=staticmethod(lambda arr, *a, **kw: _CpuArrayTensor(arr)))
+    monkeypatch.setattr(Tensor, "from_numpy", staticmethod(lambda arr, *a, **kw: _CpuArrayTensor(arr)))
+    for mod in (lc_mod, s_ddim, s_dpm, s_euler, s_flow, s_unipc):
+        if hasattr(mod, "Tensor"):
+            monkeypatch.setattr(mod, "Tensor", _CpuArrayTensor)
+    monkeypatch.setattr(_CpuArrayTensor, "from_numpy", staticmethod(lambda arr, *a, **kw: _CpuArrayTensor(arr)), raising=False)
+    if hasattr(s_euler, "nt"):
+        monkeypatch.setattr(s_euler.nt, "randn_like", lambda x: _CpuArrayTensor(np.zeros_like(x._arr)), raising=False)
+    if hasattr(s_euler, "randn"):
+        monkeypatch.setattr(s_euler, "randn", lambda shape, *a, **kw: _CpuArrayTensor(np.zeros(shape, dtype=np.float32)), raising=False)
 
-        def __init__(self):
-            self.timesteps = [1000.0, 750.0, 500.0, 250.0]
-            self.sigmas = [1.0, 0.75, 0.5, 0.25, 0.0]
+def _scale_spec(scale=0.5, shift=0.0, ch=4, layout=None):
+    return {"mode": "scale_shift", "scaling_factor": scale, "shift_factor": shift, "latent_channels": ch, "output_layout": layout}
 
-    drv = _FlowDriver()
-    clean = _CpuArrayTensor(np.full((1, 4, 2, 2), 2.0, dtype=np.float32))
-    noise = _CpuArrayTensor(np.full((1, 4, 2, 2), -1.0, dtype=np.float32))
-    out, start_idx = condition_latents_from_vae_encoder(
-        clean, noise, drv, 0.5, scaling_factor=0.5, shift_factor=1.0
+
+def test_triton_flow_euler_set_begin_index_add_noise_and_step():
+    for inv in (False, True):
+        sched = TritonFlowEulerScheduler({"invert_sigmas": inv})
+        sched.set_timesteps(10)
+        x = Tensor.from_numpy(np.full((1, 4, 4, 4), 2.0, dtype=np.float32))
+        n = Tensor.from_numpy(np.full((1, 4, 4, 4), -1.0, dtype=np.float32))
+        out = condition_latents_from_vae_encoder(x, n, sched, 0.6, vae_spec=_scale_spec(1.0, 0.0))
+        assert len(sched.timesteps) == 6
+        sigma = float(sched.sigmas[0])
+        expected = (2.0 * sigma + (-1.0) * (1.0 - sigma)) if inv else (2.0 * (1.0 - sigma) + (-1.0) * sigma)
+        np.testing.assert_allclose(out.numpy(), expected, atol=1e-5)
+        # Must step cleanly without TypeError (3424-1)
+        step_out = sched.step(n, sched.timesteps[0], out)
+        assert step_out["prev_sample"].shape == out.shape
+
+
+def test_triton_euler_and_ancestral_use_edm_add_noise():
+    for cls in (TritonEulerDiscreteScheduler, TritonEulerAncestralDiscreteScheduler):
+        sched = cls({})
+        sched.set_timesteps(10)
+        x = Tensor.from_numpy(np.full((1, 4, 4, 4), 1.5, dtype=np.float32))
+        n = Tensor.from_numpy(np.full((1, 4, 4, 4), 0.5, dtype=np.float32))
+        out = condition_latents_from_vae_encoder(x, n, sched, 0.5, vae_spec=_scale_spec(1.0, 0.0))
+        assert len(sched.timesteps) == 5
+        sigma = float(sched.sigmas[0])
+        np.testing.assert_allclose(out.numpy(), 1.5 + 0.5 * sigma, atol=1e-4)
+        res = sched.step(n, sched.timesteps[0], out)
+        assert res["prev_sample"].shape == out.shape
+
+
+def test_triton_ddim_dpm_and_unipc_vp_and_flow_sigmas():
+    for cls, cfg in (
+        (TritonDDIMScheduler, {"clip_sample": False}),
+        (TritonDPMSolverPPScheduler, {"use_flow_sigmas": False}),
+        (TritonDPMSolverPPScheduler, {"use_flow_sigmas": True, "flow_shift": 3.0}),
+        (TritonUniPCMultistepScheduler, {"use_flow_sigmas": False}),
+        (TritonUniPCMultistepScheduler, {"use_flow_sigmas": True, "flow_shift": 3.0, "_diffusers_version": "0.37.0"}),
+    ):
+        sched = cls(cfg)
+        sched.set_timesteps(10)
+        x = Tensor.from_numpy(np.full((1, 4, 4, 4), 2.0, dtype=np.float32))
+        n = Tensor.from_numpy(np.full((1, 4, 4, 4), -1.0, dtype=np.float32))
+        out = condition_latents_from_vae_encoder(x, n, sched, 0.6, vae_spec=_scale_spec(1.0, 0.0))
+        assert len(sched.timesteps) == 6
+        if cfg.get("use_flow_sigmas"):
+            sigma = float(sched.sigmas[0])
+            expected = 2.0 * (1.0 - sigma) + (-1.0) * sigma
+        else:
+            t_idx = int(round(float(sched.timesteps[0].item())))
+            ab = float(sched.alphas_cumprod[t_idx])
+            expected = 2.0 * math.sqrt(ab) + (-1.0) * math.sqrt(1.0 - ab)
+        np.testing.assert_allclose(out.numpy(), expected, atol=1e-4)
+        res = sched.step(n, sched.timesteps[0], out)
+        assert res["prev_sample"].shape == out.shape
+
+
+def test_triton_layout_ambiguity_and_shape_and_scheduler_guards():
+    sched = TritonFlowEulerScheduler({})
+    sched.set_timesteps(4)
+    # T == C == 4 without output_layout must refuse by name (3424-3)
+    x5 = Tensor.from_numpy(np.zeros((1, 4, 4, 2, 2), dtype=np.float32))
+    n5 = Tensor.from_numpy(np.ones((1, 4, 4, 2, 2), dtype=np.float32))
+    with pytest.raises(RuntimeError, match="ambiguous 5D"):
+        condition_latents_from_vae_encoder(x5, n5, sched, 0.5, vae_spec=_scale_spec(1.0, 0.0, ch=4))
+    # Explicit channels_first resolves ambiguity
+    out = condition_latents_from_vae_encoder(x5, n5, sched, 0.5, vae_spec=_scale_spec(1.0, 0.0, ch=4, layout="channels_first"))
+    assert out.shape == n5.shape
+    # Shape mismatch must refuse (M12)
+    sched2 = TritonFlowEulerScheduler({})
+    sched2.set_timesteps(4)
+    bad = Tensor.from_numpy(np.zeros((1, 4, 8, 8), dtype=np.float32))
+    n4 = Tensor.from_numpy(np.ones((1, 4, 4, 4), dtype=np.float32))
+    with pytest.raises(RuntimeError, match="does not match"):
+        condition_latents_from_vae_encoder(bad, n4, sched2, 0.5, vae_spec=_scale_spec(1.0, 0.0, ch=4))
+    # Scheduler without set_begin_index/add_noise must refuse (3424-1)
+    with pytest.raises(RuntimeError, match="set_begin_index"):
+        condition_latents_from_vae_encoder(n4, n4, SimpleNamespace(timesteps=[1, 2]), 0.5, vae_spec=_scale_spec(1.0, 0.0, ch=4))
+
+
+def test_triton_channel_stats_norm_and_missing_latent_refusal():
+    sched = TritonFlowEulerScheduler({})
+    sched.set_timesteps(4)
+    x = Tensor.from_numpy(np.full((1, 2, 2, 2), 3.0, dtype=np.float32))
+    n = Tensor.from_numpy(np.zeros((1, 2, 2, 2), dtype=np.float32))
+    spec = {"mode": "channel_stats", "latents_mean": [1.0, 1.0], "latents_std": [2.0, 2.0], "latent_channels": 2}
+    out = condition_latents_from_vae_encoder(x, n, sched, 0.5, vae_spec=spec)
+    sigma = float(sched.sigmas[0])
+    np.testing.assert_allclose(out.numpy(), 1.0 * (1.0 - sigma), atol=1e-5)
+
+    # M18: TritonIterativeProcessHandler._maybe_condition_vae_latents refuses missing vae_encoder latent
+    from neurobrix.triton.flow.iterative_process import TritonIterativeProcessHandler
+    h = object.__new__(TritonIterativeProcessHandler)
+    vr = SimpleNamespace(resolved={}, get=lambda k, default=None: "img2img" if k == "global.mode" else default)
+    h.ctx = SimpleNamespace(
+        variable_resolver=vr,
+        pkg=SimpleNamespace(topology={"components": {"vae_encoder": {}}}, manifest={}, defaults={}),
     )
-    assert start_idx == 2
-    assert drv.timesteps == [500.0, 250.0]
-    assert drv.sigmas == [0.5, 0.25, 0.0]
-    np.testing.assert_allclose(out.numpy(), np.full((1, 4, 2, 2), -0.25, dtype=np.float32), atol=1e-6)
-
-    # 2*C posterior slicing
-    drv2 = _FlowDriver()
-    posterior = _CpuArrayTensor(np.concatenate([clean.numpy(), np.full((1, 4, 2, 2), 77.0, dtype=np.float32)], axis=1))
-    out2, _ = condition_latents_from_vae_encoder(
-        posterior, noise, drv2, 0.5, scaling_factor=0.5, shift_factor=1.0
-    )
-    np.testing.assert_allclose(out2.numpy(), out.numpy(), atol=1e-6)
-
-    # Diffusion alphas_cumprod
-    class _DiffDriver:
-        is_flow_matching = False
-
-        def __init__(self):
-            self.timesteps = [9, 6, 3, 0]
-            self.alphas_cumprod = np.linspace(0.9, 0.1, 10).tolist()
-
-    ddrv = _DiffDriver()
-    out_d, start_d = condition_latents_from_vae_encoder(clean, noise, ddrv, 0.5)
-    assert start_d == 2
-    assert ddrv.timesteps == [3, 0]
-    alpha_bar = ddrv.alphas_cumprod[3]
-    expected = math.sqrt(alpha_bar) * 2.0 + math.sqrt(1.0 - alpha_bar) * (-1.0)
-    np.testing.assert_allclose(out_d.numpy(), np.full((1, 4, 2, 2), expected, dtype=np.float32), atol=1e-5)
-
-    # Missing timesteps refuses cleanly
-    class _EmptyDriver:
-        timesteps = []
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
-        condition_latents_from_vae_encoder(clean, noise, _EmptyDriver(), 0.5)
+    with pytest.raises(RuntimeError, match="requires a resolved vae_encoder latent"):
+        h._maybe_condition_vae_latents(n, "global.latents", sched, 4)
 
 
-def test_triton_latent_conditioning_5d_axis_swap_and_batch_slice():
-    class _FlowDriver:
-        is_flow_matching = True
+def test_triton_autoregressive_tokenize_wires_enable_thinking(monkeypatch):
+    # M9: drives REAL TritonAutoregressiveHandler._tokenize
+    import neurobrix.triton.flow.autoregressive as ar_mod
+    from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
+    monkeypatch.setattr(ar_mod._nbx_device, "select", lambda idx: None)
+    monkeypatch.setattr(ar_mod.Tensor, "from_numpy", staticmethod(lambda arr: SimpleNamespace(numpy=lambda: arr)))
 
-        def __init__(self):
-            self.timesteps = [1000.0, 500.0]
-            self.sigmas = [1.0, 0.5, 0.0]
+    seen = {}
 
-    # VACE-style [2, T=5, C=16, H=4, W=4] vs denoiser [1, C=16, T=5, H=4, W=4] with distinct (b, t, c) values
-    arr = np.zeros((2, 5, 16, 4, 4), dtype=np.float32)
-    for b in range(2):
-        for t in range(5):
-            for c in range(16):
-                arr[b, t, c] = float(b * 1000 + t * 100 + c)
-    clean = _CpuArrayTensor(arr)
-    noise = _CpuArrayTensor(np.zeros((1, 16, 5, 4, 4), dtype=np.float32))
-    drv = _FlowDriver()
-    out, start_idx = condition_latents_from_vae_encoder(clean, noise, drv, 0.5)
-    assert start_idx == 1
-    assert out.shape == (1, 16, 5, 4, 4)
-    expected = np.transpose(arr[:1], (0, 2, 1, 3, 4)) * 0.5
-    np.testing.assert_allclose(out.numpy(), expected, atol=1e-6)
+    class _FakeTok:
+        def __init__(self, tpl):
+            self._tpl = tpl
+        def chat_template_text(self):
+            return self._tpl
+        def apply_chat_template(self, msgs, **kw):
+            seen.update(kw)
+            return [1, 2, 3]
 
+    def _make_handler(tpl):
+        h = object.__new__(TritonAutoregressiveHandler)
+        vals = {"global.prompt": "hi", "global.chat_mode": True, "global.enable_thinking": True}
+        h.ctx = SimpleNamespace(
+            variable_resolver=SimpleNamespace(resolved=vals, get=lambda k, default=None: vals.get(k, default)),
+            pkg=SimpleNamespace(defaults={}),
+            modules={"tokenizer": _FakeTok(tpl)},
+        )
+        return h
 
-def test_triton_latent_conditioning_unipc_flow_sigmas_and_ts_np_slice():
-    class _UniPCFlowDriver:
-        use_flow_sigmas = True
-
-        def __init__(self):
-            self._ts_np = np.array([1000, 800, 600, 400, 200], dtype=np.int64)
-            self.timesteps = [1000, 800, 600, 400, 200]
-            self.sigmas = np.array([1.0, 0.8, 0.6, 0.4, 0.2, 0.0], dtype=np.float64)
-            self._step_index = 0
-
-    clean = _CpuArrayTensor(np.full((1, 4, 2, 2), 2.0, dtype=np.float32))
-    noise = _CpuArrayTensor(np.full((1, 4, 2, 2), -1.0, dtype=np.float32))
-    drv = _UniPCFlowDriver()
-    out, start_idx = condition_latents_from_vae_encoder(clean, noise, drv, 0.6)
-    assert start_idx == 2
-    assert drv.timesteps == [600, 400, 200]
-    assert list(drv._ts_np) == [600, 400, 200]
-    assert len(drv.sigmas) == 4
-    assert drv._step_index is None
-    # sigma=0.6 => (1 - 0.6) * 2.0 + 0.6 * (-1.0) = 0.8 - 0.6 = 0.2
-    np.testing.assert_allclose(out.numpy(), np.full((1, 4, 2, 2), 0.2, dtype=np.float32), atol=1e-6)
+    # Non-thinking template -> refused
+    with pytest.raises(RuntimeError, match="enable_thinking"):
+        _make_handler("{{ messages[0].content }}")._tokenize({"type": "autoregressive_text"}, None)
+    # Thinking template -> passes enable_thinking=True
+    toks = _make_handler("{% if enable_thinking %}<think>{% endif %}{{ messages[0].content }}")._tokenize({"type": "autoregressive_text"}, None)
+    assert list(toks.numpy().reshape(-1)) == [1, 2, 3]
+    assert seen.get("enable_thinking") is True

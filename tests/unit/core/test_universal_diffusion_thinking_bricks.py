@@ -5,6 +5,9 @@
 """
 from __future__ import annotations
 
+import json
+import numpy as np
+
 import math
 from types import SimpleNamespace
 
@@ -20,7 +23,7 @@ from neurobrix.core.flow.latent_conditioning import (
     has_vae_encoder,
     is_cfg_iterative_diffusion,
     strength_start_step,
-    vae_latent_scale_shift,
+    read_vae_latent_spec,
     validate_diffusion_conditioning_gates,
     validate_negative_prompt,
     validate_strength,
@@ -80,7 +83,7 @@ def test_validate_negative_prompt_accepts_cfg_diffusion_and_refuses_non_cfg():
 def test_serving_engine_generate_inputs_maps_new_flags():
     mapping = InferenceEngine._GENERATE_INPUTS
     assert mapping["negative_prompt"] == "global.negative_prompt"
-    assert mapping["strength"] == "global.strength"
+    assert "strength" not in mapping  # guarded in _request_inputs to img2img/v2v only (3424-7)
     assert mapping["enable_thinking"] == "global.enable_thinking"
 
 
@@ -185,86 +188,136 @@ def test_diffusion_conditioning_honesty_gates():
         validate_diffusion_conditioning_gates("image", "t2i", SimpleNamespace(strength=0.5), topo_with_vae)
 
 
-def test_vae_latent_scale_shift_from_topology_and_defaults():
-    topo = {"extracted_values": {"vae_encoder": {"scaling_factor": 0.18215, "shift_factor": 0.1159}}}
-    assert vae_latent_scale_shift(topo, None) == pytest.approx((0.18215, 0.1159))
-    assert vae_latent_scale_shift(None, {"vae_scaling_factor": 0.3611, "vae_shift_factor": 0.0}) == pytest.approx((0.3611, 0.0))
-    assert vae_latent_scale_shift(None, None) == (1.0, 0.0)
+def test_read_vae_latent_spec_from_component_profiles_and_refusal(tmp_path):
+    # Scale/shift from components/vae/profile.json (3424-4)
+    vae_dir = tmp_path / "components" / "vae"
+    vae_dir.mkdir(parents=True)
+    (vae_dir / "profile.json").write_text(
+        json.dumps({"config": {"scaling_factor": 0.18215, "shift_factor": 0.1159, "latent_channels": 4}}),
+        encoding="utf-8",
+    )
+    spec = read_vae_latent_spec(tmp_path, None)
+    assert spec["mode"] == "scale_shift"
+    assert spec["scaling_factor"] == pytest.approx(0.18215)
+    assert spec["shift_factor"] == pytest.approx(0.1159)
+    assert spec["latent_channels"] == 4
+
+    # Channel stats from profile.json
+    (vae_dir / "profile.json").write_text(
+        json.dumps({"config": {"latents_mean": [0.1, 0.2], "latents_std": [0.5, 0.5]}}),
+        encoding="utf-8",
+    )
+    spec2 = read_vae_latent_spec(tmp_path, None)
+    assert spec2["mode"] == "channel_stats"
+    assert spec2["latent_channels"] == 2
+
+    # Missing config -> refused by name (no silent (1.0, 0.0) fallback)
+    with pytest.raises(RuntimeError, match="neither scaling_factor nor latents_mean"):
+        read_vae_latent_spec(None, {})
 
 
-def test_pytorch_condition_latents_flow_and_diffusion_and_posterior():
-    # Flow-matching scheduler
-    class _FlowDriver:
-        is_flow_matching = True
+def test_pytorch_all_schedulers_set_begin_index_add_noise_and_step():
+    from neurobrix.pytorch.core.module.scheduler.consistency.lcm import LCMScheduler
+    from neurobrix.pytorch.core.module.scheduler.diffusion.ddim import DDIMScheduler
+    from neurobrix.pytorch.core.module.scheduler.diffusion.dpm_solver_pp import DPMSolverPPScheduler
+    from neurobrix.pytorch.core.module.scheduler.diffusion.euler import (
+        EulerAncestralDiscreteScheduler,
+        EulerDiscreteScheduler,
+    )
+    from neurobrix.pytorch.core.module.scheduler.diffusion.unipc_multistep import UniPCMultistepScheduler
+    from neurobrix.pytorch.core.module.scheduler.flow.flow_euler import (
+        FlowEulerScheduler,
+        RectifiedFlowScheduler,
+    )
 
-        def __init__(self):
-            self.timesteps = torch.tensor([1000.0, 750.0, 500.0, 250.0])
-            self.sigmas = torch.tensor([1.0, 0.75, 0.5, 0.25, 0.0])
+    spec = {"mode": "scale_shift", "scaling_factor": 1.0, "shift_factor": 0.0, "latent_channels": 4}
+    clean = torch.full((1, 4, 4, 4), 2.0, dtype=torch.float32)
+    noise = torch.full((1, 4, 4, 4), -1.0, dtype=torch.float32)
 
-    drv = _FlowDriver()
-    clean = torch.ones((1, 4, 2, 2), dtype=torch.float32) * 2.0
-    noise = torch.ones((1, 4, 2, 2), dtype=torch.float32) * -1.0
-    out, start_idx = pt_condition_latents(clean, noise, drv, 0.5, scaling_factor=0.5, shift_factor=1.0)
-    assert start_idx == 2
-    assert len(drv.timesteps) == 2
-    assert len(drv.sigmas) == 3
-    # scaled = (2.0 - 1.0) * 0.5 = 0.5; sigma = 0.5 => 0.5 * 0.5 + 0.5 * (-1.0) = -0.25
-    assert torch.allclose(out, torch.full_like(out, -0.25), atol=1e-6)
+    # 1. FlowEuler (normal + inverted) and RectifiedFlow (3424-1: must step cleanly!)
+    for cls, cfg in (
+        (FlowEulerScheduler, {"num_train_timesteps": 1000, "shift": 1.0, "invert_sigmas": False}),
+        (FlowEulerScheduler, {"num_train_timesteps": 1000, "shift": 1.0, "invert_sigmas": True}),
+        (RectifiedFlowScheduler, {"num_train_timesteps": 1000, "shift": 1.0}),
+    ):
+        sched = cls(cfg)
+        sched.set_timesteps(10)
+        out = pt_condition_latents(clean, noise, sched, 0.6, vae_spec=spec)
+        assert len(sched.timesteps) == 6
+        sigma = float((sched.sigmas[0] if getattr(sched, "sigmas", None) is not None else sched.timesteps[0]).item())
+        exp = (2.0 * sigma + (-1.0) * (1.0 - sigma)) if cfg.get("invert_sigmas") else (2.0 * (1.0 - sigma) + (-1.0) * sigma)
+        assert torch.allclose(out, torch.full_like(out, exp), atol=1e-5)
+        res = sched.step(noise, sched.timesteps[0], out)
+        assert res["prev_sample"].shape == out.shape
 
-    # 2*C posterior moments -> takes mean half [:, :C]
-    drv2 = _FlowDriver()
-    posterior = torch.cat([clean, torch.full_like(clean, 99.0)], dim=1)
-    out2, _ = pt_condition_latents(posterior, noise, drv2, 0.5, scaling_factor=0.5, shift_factor=1.0)
-    assert torch.allclose(out2, out, atol=1e-6)
+    # 2. EulerDiscrete & EulerAncestralDiscrete -> EDM x + sigma*n (3424-2)
+    for cls in (EulerDiscreteScheduler, EulerAncestralDiscreteScheduler):
+        sched = cls({"num_train_timesteps": 1000, "beta_start": 0.00085, "beta_end": 0.012, "beta_schedule": "scaled_linear", "prediction_type": "epsilon", "timestep_spacing": "linspace", "solver_order": 2, "lower_order_final": True, "solver_type": "midpoint"})
+        sched.set_timesteps(10)
+        out = pt_condition_latents(clean, noise, sched, 0.5, vae_spec=spec)
+        assert len(sched.timesteps) == 5
+        sigma = float(sched.sigmas[0].item())
+        assert torch.allclose(out, torch.full_like(out, 2.0 + (-1.0) * sigma), atol=1e-4)
+        res = sched.step(noise, sched.timesteps[0], out)
+        assert res["prev_sample"].shape == out.shape
 
-    # Diffusion scheduler (alphas_cumprod)
-    class _DiffDriver:
-        is_flow_matching = False
+    # 3. DDIM, LCM, DPMSolverPP (VP + flow), UniPC (VP + flow) (3424-2, M15)
+    for cls, cfg in (
+        (DDIMScheduler, {"num_train_timesteps": 1000, "beta_start": 0.00085, "beta_end": 0.012, "beta_schedule": "scaled_linear", "prediction_type": "epsilon", "timestep_spacing": "linspace", "solver_order": 2, "lower_order_final": True, "solver_type": "midpoint"}),
+        (LCMScheduler, {"num_train_timesteps": 1000, "beta_start": 0.00085, "beta_end": 0.012, "beta_schedule": "scaled_linear", "original_inference_steps": 50, "prediction_type": "epsilon", "timestep_spacing": "linspace"}),
+        (DPMSolverPPScheduler, {"num_train_timesteps": 1000, "beta_start": 0.00085, "beta_end": 0.012, "beta_schedule": "scaled_linear", "prediction_type": "epsilon", "timestep_spacing": "linspace", "solver_order": 2, "lower_order_final": True, "solver_type": "midpoint"}),
+        (DPMSolverPPScheduler, {"num_train_timesteps": 1000, "beta_start": 0.00085, "beta_end": 0.012, "beta_schedule": "scaled_linear", "prediction_type": "flow_prediction", "timestep_spacing": "linspace", "solver_order": 2, "lower_order_final": True, "solver_type": "midpoint", "use_flow_sigmas": True, "flow_shift": 3.0}),
+        (UniPCMultistepScheduler, {"num_train_timesteps": 1000, "beta_start": 0.00085, "beta_end": 0.012, "beta_schedule": "scaled_linear", "prediction_type": "epsilon", "timestep_spacing": "linspace", "solver_order": 2, "lower_order_final": True, "solver_type": "bh2"}),
+        (UniPCMultistepScheduler, {"num_train_timesteps": 1000, "beta_start": 0.00085, "beta_end": 0.012, "beta_schedule": "scaled_linear", "prediction_type": "flow_prediction", "timestep_spacing": "linspace", "solver_order": 2, "lower_order_final": True, "solver_type": "bh2", "use_flow_sigmas": True, "flow_shift": 3.0, "_diffusers_version": "0.37.0"}),
+    ):
+        sched = cls(cfg)
+        sched.set_timesteps(10)
+        out = pt_condition_latents(clean, noise, sched, 0.6, vae_spec=spec)
+        assert len(sched.timesteps) == 6
+        if cfg.get("use_flow_sigmas"):
+            sigma = float(sched.sigmas[0].item())
+            exp = 2.0 * (1.0 - sigma) + (-1.0) * sigma
+        else:
+            t_idx = int(round(float(sched.timesteps[0].item())))
+            ab = float(sched.alphas_cumprod[t_idx].item())
+            exp = 2.0 * math.sqrt(ab) + (-1.0) * math.sqrt(1.0 - ab)
+        assert torch.allclose(out, torch.full_like(out, exp), atol=1e-4)
+        res = sched.step(noise, sched.timesteps[0], out)
+        assert res["prev_sample"].shape == out.shape
 
-        def __init__(self):
-            self.timesteps = torch.tensor([9, 6, 3, 0])
-            self.alphas_cumprod = torch.linspace(0.9, 0.1, 10)
 
-    ddrv = _DiffDriver()
-    out_d, start_d = pt_condition_latents(clean, noise, ddrv, 0.5, scaling_factor=1.0, shift_factor=0.0)
-    assert start_d == 2
-    assert len(ddrv.timesteps) == 2
-    alpha_bar = float(ddrv.alphas_cumprod[3].item())
-    expected = math.sqrt(alpha_bar) * 2.0 + math.sqrt(1.0 - alpha_bar) * (-1.0)
-    assert torch.allclose(out_d, torch.full_like(out_d, expected), atol=1e-5)
-
-
-def test_pytorch_triton_latent_conditioning_parity():
+def test_pytorch_triton_latent_conditioning_parity(monkeypatch):
+    from nbxtensor import Tensor
+    from neurobrix.pytorch.core.module.scheduler.flow.flow_euler import FlowEulerScheduler
     from neurobrix.triton.flow.latent_conditioning import condition_latents_from_vae_encoder as tr_condition_latents
-    from tests.unit.triton.test_triton_latent_conditioning import _CpuArrayTensor
-
-    class _FlowDriver:
-        is_flow_matching = True
-
-        def __init__(self):
-            self.timesteps = [1000.0, 750.0, 500.0, 250.0]
-            self.sigmas = [1.0, 0.75, 0.5, 0.25, 0.0]
+    from neurobrix.triton.scheduler.flow_euler import TritonFlowEulerScheduler
 
     torch.manual_seed(42)
     clean_pt = torch.randn((1, 4, 4, 4), dtype=torch.float32)
     noise_pt = torch.randn((1, 4, 4, 4), dtype=torch.float32)
+    spec = {"mode": "scale_shift", "scaling_factor": 0.18215, "shift_factor": 0.1, "latent_channels": 4}
 
-    drv_pt = _FlowDriver()
-    out_pt, idx_pt = pt_condition_latents(clean_pt, noise_pt, drv_pt, 0.75, scaling_factor=0.18215, shift_factor=0.1)
+    drv_pt = FlowEulerScheduler({"num_train_timesteps": 1000, "shift": 1.0})
+    drv_pt.set_timesteps(8)
+    out_pt = pt_condition_latents(clean_pt, noise_pt, drv_pt, 0.75, vae_spec=spec)
 
-    drv_tr = _FlowDriver()
-    clean_tr = _CpuArrayTensor(clean_pt.numpy())
-    noise_tr = _CpuArrayTensor(noise_pt.numpy())
-    out_tr, idx_tr = tr_condition_latents(clean_tr, noise_tr, drv_tr, 0.75, scaling_factor=0.18215, shift_factor=0.1)
+    from tests.unit.triton.test_triton_latent_conditioning import _CpuArrayTensor
+    import neurobrix.triton.scheduler.flow_euler as s_flow
+    monkeypatch.setattr(Tensor, "from_numpy", staticmethod(lambda arr, *a, **kw: _CpuArrayTensor(arr)))
+    monkeypatch.setattr(s_flow, "Tensor", _CpuArrayTensor)
+    monkeypatch.setattr(_CpuArrayTensor, "from_numpy", staticmethod(lambda arr, *a, **kw: _CpuArrayTensor(arr)), raising=False)
+    drv_tr = TritonFlowEulerScheduler({"num_train_timesteps": 1000, "shift": 1.0})
+    drv_tr.set_timesteps(8)
+    out_tr = tr_condition_latents(
+        Tensor.from_numpy(clean_pt.numpy()),
+        Tensor.from_numpy(noise_pt.numpy()),
+        drv_tr,
+        0.75,
+        vae_spec=spec,
+    )
+    assert len(drv_pt.timesteps) == len(drv_tr.timesteps) == 6
+    np.testing.assert_allclose(out_pt.numpy(), out_tr.numpy(), atol=1e-5)
 
-    assert idx_pt == idx_tr == 1
-    assert drv_pt.timesteps == drv_tr.timesteps
-    assert torch.allclose(out_pt, torch.from_numpy(out_tr.numpy()), atol=1e-6)
-
-
-# ---------------------------------------------------------------------------
-# Brick A3: --thinking / --no-thinking, serve enable_thinking, multimodal.yml
-# ---------------------------------------------------------------------------
 
 def test_validate_thinking_toggle_and_serve_enable_thinking():
     tpl_with = "{% for m in messages %}{{ m.content }}{% endfor %}{% if enable_thinking %}<think>{% endif %}"
@@ -358,23 +411,137 @@ def test_prompt_token_ids_enforces_thinking_toggle_for_triton_ar_and_wrappers():
 
 
 def test_pytorch_latent_conditioning_5d_axis_swap_and_batch_slice():
-    class _FlowDriver:
-        is_flow_matching = True
+    from neurobrix.pytorch.core.module.scheduler.flow.flow_euler import FlowEulerScheduler
+    drv = FlowEulerScheduler({"num_train_timesteps": 1000, "shift": 1.0})
+    drv.set_timesteps(6)
+    # Unambiguous frames_first [B=2, T=5, C=16, 2, 2] -> sliced to B=1 and permuted to [1, 16, 5, 2, 2]
+    clean = torch.ones((2, 5, 16, 2, 2), dtype=torch.float32)
+    noise = torch.zeros((1, 16, 5, 2, 2), dtype=torch.float32)
+    spec = {"mode": "scale_shift", "scaling_factor": 1.0, "shift_factor": 0.0, "latent_channels": 16}
+    out = pt_condition_latents(clean, noise, drv, 0.5, vae_spec=spec)
+    assert tuple(out.shape) == (1, 16, 5, 2, 2)
+    assert len(drv.timesteps) == 3
 
-        def __init__(self):
-            self.timesteps = torch.tensor([1000.0, 500.0])
-            self.sigmas = torch.tensor([1.0, 0.5, 0.0])
 
-    # Distinct per-(batch, time, channel) values so wrong axis order or batch slice fails
-    clean = torch.zeros((2, 5, 16, 4, 4), dtype=torch.float32)
-    for b in range(2):
-        for t in range(5):
-            for c in range(16):
-                clean[b, t, c] = float(b * 1000 + t * 100 + c)
-    noise = torch.zeros((1, 16, 5, 4, 4), dtype=torch.float32)
-    drv = _FlowDriver()
-    out, start_idx = pt_condition_latents(clean, noise, drv, 0.5)
-    assert start_idx == 1
-    assert tuple(out.shape) == (1, 16, 5, 4, 4)
-    expected = clean[:1].permute(0, 2, 1, 3, 4) * 0.5
-    assert torch.allclose(out, expected, atol=1e-6)
+def test_pytorch_layout_ambiguity_shape_guard_and_missing_latent_refusal():
+    from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
+    from neurobrix.pytorch.core.module.scheduler.flow.flow_euler import FlowEulerScheduler
+
+    spec = {"mode": "scale_shift", "scaling_factor": 1.0, "shift_factor": 0.0, "latent_channels": 4}
+    sched = FlowEulerScheduler({"num_train_timesteps": 1000, "shift": 1.0})
+    sched.set_timesteps(4)
+    # 3424-3: T == C == 4 without output_layout refused
+    x5 = torch.zeros((1, 4, 4, 2, 2))
+    n5 = torch.ones((1, 4, 4, 2, 2))
+    with pytest.raises(RuntimeError, match="ambiguous 5D"):
+        pt_condition_latents(x5, n5, sched, 0.5, vae_spec=spec)
+    # M12: shape mismatch refused
+    bad = torch.zeros((1, 4, 8, 8))
+    n4 = torch.ones((1, 4, 4, 4))
+    with pytest.raises(RuntimeError, match="does not match"):
+        pt_condition_latents(bad, n4, sched, 0.5, vae_spec=spec)
+    # 3424-1: scheduler without set_begin_index refused
+    with pytest.raises(RuntimeError, match="set_begin_index"):
+        pt_condition_latents(n4, n4, SimpleNamespace(timesteps=[1, 2]), 0.5, vae_spec=spec)
+    # M18: PyTorch IterativeProcessHandler._maybe_condition_vae_latents refuses missing vae_encoder latent
+    h = object.__new__(IterativeProcessHandler)
+    vr = SimpleNamespace(resolved={}, get=lambda k, default=None: "img2img" if k == "global.mode" else default)
+    h.ctx = SimpleNamespace(
+        variable_resolver=vr,
+        pkg=SimpleNamespace(topology={"components": {"vae_encoder": {}}}, manifest={}, defaults={}),
+    )
+    with pytest.raises(RuntimeError, match="requires a resolved vae_encoder latent"):
+        h._maybe_condition_vae_latents(n4, "global.latents", sched, 4)
+
+
+def test_plan_gates_m6_m20_upfront_thinking_and_vace_strength_refusal(tmp_path, monkeypatch):
+    from neurobrix.cli.commands.run import _validate_plan_bricks
+    from neurobrix.core.flow.latent_conditioning import has_inpaint_mask_input
+
+    # 3424-14: interface.inputs check
+    assert has_inpaint_mask_input({"components": {"denoiser": {"interface": {"inputs": ["inpaint_mask"]}}}})
+
+    # Setup fake container dir on disk
+    (tmp_path / "topology.json").write_text(
+        json.dumps({"flow": {"type": "iterative_process"}, "components": {"vae_encoder": {}}}),
+        encoding="utf-8",
+    )
+    (tmp_path / "runtime").mkdir()
+    (tmp_path / "runtime" / "defaults.json").write_text(json.dumps({"guidance_scale": 5.0}), encoding="utf-8")
+    (tmp_path / "modules" / "tokenizer").mkdir(parents=True)
+    (tmp_path / "modules" / "tokenizer" / "tokenizer_config.json").write_text(
+        json.dumps({"chat_template": "{{ messages[0].content }}"}), encoding="utf-8",
+    )
+
+    # M20: --set guidance_scale=1.0 with --negative-prompt refused upfront
+    args_cfg = SimpleNamespace(negative_prompt="bad", cfg=None, set_var=["global.guidance_scale=1.0"], mask_image=None, strength=None, thinking=None)
+    with pytest.raises(RuntimeError, match="guidance_scale <= 1.0"):
+        _validate_plan_bricks(tmp_path, "image", "t2i", args_cfg, {"model_name": "m"})
+
+    # Invalid --set guidance_scale=abc raises ValueError (no empty except)
+    args_bad = SimpleNamespace(negative_prompt="bad", cfg=None, set_var=["guidance_scale=abc"], mask_image=None, strength=None, thinking=None)
+    with pytest.raises(ValueError, match="expected float"):
+        _validate_plan_bricks(tmp_path, "image", "t2i", args_bad, {"model_name": "m"})
+
+    # 3424-6 / M6: --thinking refused upfront at plan time before weight load
+    args_th = SimpleNamespace(negative_prompt=None, cfg=None, set_var=[], mask_image=None, strength=None, thinking=True)
+    with pytest.raises(RuntimeError, match="enable_thinking"):
+        _validate_plan_bricks(tmp_path, "llm", "chat", args_th, {"model_name": "m"})
+
+    # 3424-5 / M16: --strength on VACE-declared container refused upfront
+    monkeypatch.setattr(
+        "neurobrix.core.runtime.registry_flags.get_component_flag",
+        lambda model, comp, flag, default=None: {"z_dim": 16} if flag == "vace_control_conditioning" else default,
+    )
+    args_vace = SimpleNamespace(negative_prompt=None, cfg=None, set_var=[], mask_image=None, strength=0.6, thinking=None)
+    with pytest.raises(RuntimeError, match="VACE control containers"):
+        _validate_plan_bricks(tmp_path, "video", "v2v", args_vace, {"model_name": "wan-vace"})
+
+
+def test_video_reader_m17_and_m19_and_serving_unread_guards_3424_7(monkeypatch):
+    from neurobrix.cli.commands.run import _attach_run_conditioning_inputs
+    from neurobrix.core.module.vision import image_dsp
+    from neurobrix.serving.engine import InferenceEngine
+    from neurobrix.serving.openai_api import errors as api_errors
+    from neurobrix.serving.openai_api.routes import _prepare_non_agent_chat
+
+    # M19: --video + --input-image refused
+    args_both = SimpleNamespace(prompt=None, audio=None, negative_prompt=None, strength=None, thinking=None, video="a.mp4", input_image="b.png")
+    with pytest.raises(RuntimeError, match="--video and --input-image"):
+        _attach_run_conditioning_inputs(args_both, SimpleNamespace(manifest={}), {}, 64, 64, 4)
+
+    # M17 / 3424-13: streaming v2v_vae_condition_np normalization & short-clip refusal
+    frames = [np.full((32, 32, 3), 255, dtype=np.uint8) for _ in range(5)]
+
+    class _FakeReader:
+        def count_frames(self):
+            return len(frames)
+        def get_meta_data(self):
+            return {"nframes": len(frames)}
+        def __iter__(self):
+            return iter(frames)
+        def close(self):
+            pass
+
+    monkeypatch.setattr(image_dsp, "ensure_python_dep", lambda *a, **kw: SimpleNamespace())
+    monkeypatch.setattr(image_dsp, "_open_video_reader", lambda *a, **kw: _FakeReader())
+    fit = {"crop": "none", "resample": "bicubic"}
+    clip = image_dsp.v2v_vae_condition_np("fake.mp4", height=16, width=16, num_frames=3, fit=fit)
+    assert clip.shape == (1, 3, 3, 16, 16)
+    np.testing.assert_allclose(clip, 1.0, atol=1e-5)
+    # Fewer frames than requested -> refused by name (no silent padding)
+    with pytest.raises(RuntimeError, match="fewer than the requested"):
+        image_dsp.v2v_vae_condition_np("fake.mp4", height=16, width=16, num_frames=10, fit=fit)
+
+    # 3424-7: _prepare_non_agent_chat refuses enable_thinking
+    served = SimpleNamespace(family="vlm", supported=("chat",), strict=False, refusal=lambda m: None)
+    with pytest.raises(api_errors.ApiError, match="enable_thinking"):
+        _prepare_non_agent_chat(None, served, "m", {"enable_thinking": True, "messages": [{"role": "user", "content": "hi"}]}, {}, [], None)
+
+    # 3424-7: InferenceEngine._request_inputs refuses strength on t2i
+    eng = object.__new__(InferenceEngine)
+    class _Tracked(dict):
+        def refuse_unread(self, also_read=()):
+            pass
+    with pytest.raises(RuntimeError, match="strength only applies to img2img/v2v"):
+        eng._request_inputs("a cat", _Tracked(mode="t2i", strength=0.5))

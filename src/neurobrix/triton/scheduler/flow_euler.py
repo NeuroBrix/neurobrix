@@ -9,9 +9,10 @@ import math
 
 import numpy as np
 from nbxtensor import Tensor
+from .noise_schedules import triton_flow_add_noise, TritonScheduleBeginMixin
 
 
-class TritonFlowEulerScheduler:
+class TritonFlowEulerScheduler(TritonScheduleBeginMixin):
     def __init__(self, config: dict):
         self.config = config
         self.shift = float(config.get("shift", config.get("flow_shift", 1.0)))
@@ -62,6 +63,10 @@ class TritonFlowEulerScheduler:
         self.timesteps = [Tensor.from_numpy(np.array([float(t)], dtype=np.float32))
                           for t in self._ts_np]
         self._step_index = 0
+
+
+    def add_noise(self, original_samples: Tensor, noise: Tensor, timestep) -> Tensor:
+        return triton_flow_add_noise(self.sigmas, self._ts_np, original_samples, noise, timestep, self.invert_sigmas)
 
     @property
     def step_index(self):
