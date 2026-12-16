@@ -77,7 +77,7 @@ class OperationRun:
     def _failure(self, e: Exception):
         """What a request's failure is told as: (error, api_code, failure), the engine's recovery run first."""
         d = self.seams
-        traceback.print_exc()
+        traceback.print_exception(type(e), e, e.__traceback__)
         api_code = getattr(e, "api_code", None)        # the request's fault, said as such to the door
         d.check_sticky_fault(e)
         try:                                           # on the worker: the daemon's engine thread

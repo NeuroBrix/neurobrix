@@ -574,7 +574,8 @@ class InferenceEngine:
         _phase_mark("engine.execute.end")
         t_total = time.time() - t_start
 
-        result = {"timing": {"total_s": round(t_total, 3)}, "family": self._family}
+        result = {"timing": {"total_s": round(t_total, 3)}, "family": self._family,
+                  "cached_tokens": int(outputs.get("global.cached_tokens", 0))}
         result.update(self._extract_llm_output(outputs))
         return result
 
@@ -906,7 +907,7 @@ class InferenceEngine:
         note = bound_note(len(token_ids), ceiling, source, self._max_tokens(decode), max_tokens)
         tokenizer = self._executor.modules["tokenizer"]
         result = yield from self._generate_from_token_ids_steps(token_ids, decode, kv_session=None)
-        return self._turn_reply(result, tools, tokenizer, token_ids, max_tokens, note, 0, compaction or reused)
+        return self._turn_reply(result, tools, tokenizer, token_ids, max_tokens, note, int(result.get("cached_tokens", 0)), compaction or reused)
 
     def reply_gap(self, chat_mode=None) -> str:
         """The template's gap before a reply (core/runtime/reply_boundary) for a request that runs in chat mode: the

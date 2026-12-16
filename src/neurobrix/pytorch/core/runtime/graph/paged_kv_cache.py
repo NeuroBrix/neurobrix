@@ -61,6 +61,8 @@ class PagedKVCache:
         self.holder = None      # the serving session whose positions the cache holds (core/state/kv_session), or None
         # each sequence's page ids on each device, as last uploaded (`_device_pages`): {(sequence, device): (ids, tensor)}
         self._pages_on_device: Dict[Tuple[int, torch.device], Tuple[tuple, torch.Tensor]] = {}
+        self.default_device: Optional[torch.device] = None
+        self._layer_devices: Optional[Dict[int, torch.device]] = None
         # every sequence's pages and slots of positions 0..end-1 on each device (`_slots`), for the read of one step:
         # {device: ((page ids of every sequence, end), page index [B, end], slot index [B, end])}
         self._slots_on_device: Dict[torch.device, Tuple[tuple, torch.Tensor, torch.Tensor]] = {}
@@ -495,10 +497,24 @@ class PagedKVCache:
     @torch.inference_mode()
     def tier_resume(self, length: int) -> None:
         """The sequence holds `length` positions restored from the host: their pages granted (every layer's pool
-        extended to them), the lengths moved."""
+        extended to them), the lengths moved. Allocates the pool and per-layer pools on a fresh cache whose layers have
+        not prefilled yet (batched concurrent serving)."""
+        if self.pool is None:
+            self.batch = 1
+            self._paginate(1)
         self._reserve(int(length))
         for layer in range(self.config.num_layers):
-            self._layer_pools(layer, self.k_pools[layer].device)
+            if layer in self.k_pools:
+                dev = self.k_pools[layer].device
+            elif self._layer_devices:
+                dev = self._layer_devices.get(layer)
+                if dev is None:
+                    raise RuntimeError(f"ZERO FALLBACK: PagedKVCache.tier_resume has no recorded device for layer {layer}")
+            else:
+                dev = self.default_device
+            if dev is None:
+                raise RuntimeError(f"ZERO FALLBACK: PagedKVCache.tier_resume has no device for layer {layer}")
+            self._layer_pools(layer, dev)
             self.lens[layer] = int(length)
         self._seq_len = int(length)
 
@@ -511,6 +527,27 @@ class PagedKVCache:
         self.spilled = 0
         if self.host_spill is not None:
             self.host_spill.clear()
+
+    def place(
+        self,
+        default_device: Optional[torch.device] = None,
+        layer_devices: Optional[Dict[int, torch.device]] = None,
+    ) -> None:
+        """Record the placement device(s) for a cache whose layer pools have not been materialized yet."""
+        self.default_device = default_device
+        self._layer_devices = dict(layer_devices) if layer_devices else None
+
+    def placement_known(self, *, split: bool = False) -> bool:
+        """Return True when every layer has a known device (from live pools, a full layer map, or a
+        non-split default device); False when a split plan lacks a complete layer map."""
+        n = self.config.num_layers
+        if len(self.k_pools) >= n:
+            return True
+        if self._layer_devices is not None:
+            return len(self._layer_devices) >= n
+        if split or self.default_device is None:
+            return False
+        return True
 
     def get_layer_devices(self) -> Dict[int, torch.device]:
         return {i: p.device for i, p in self.k_pools.items()}
