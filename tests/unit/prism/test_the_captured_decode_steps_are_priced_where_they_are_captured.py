@@ -29,11 +29,15 @@ What this file does if the code is wrong:
    stateful decoder is charged a reserve - red;
 7. on the installed TinyLlama-1.1B and granite-3.1-1b-a400m, the v100-16g price is not the card's reserved rise
    (124 and 44 MiB, within the 2 MiB pages the price rounds to) - red.
+8. a speculating request (`--speculative ngram`) is priced one step key, or each of its kept keys (the one-token step
+   and a verify step of each row count, `sequence_graph.kept_step_rows`) a pool of its own, or the driver's base once
+   per key - red.
 
 No card. Run: python -m pytest tests/unit/prism/test_the_captured_decode_steps_are_priced_where_they_are_captured.py
 """
 from __future__ import annotations
 
+import itertools
 import re
 from types import SimpleNamespace
 
@@ -782,3 +786,99 @@ def test_compute_memory_prices_the_cards_reserved_rise_for_the_decoder_alone(mon
     driven = priced()[decoder]
     assert driven.sequence_graph_bytes == reserved_mb * _MB + 22 * _MB + nodes * 64 * _KB
     assert f"(22 MiB + 64 KiB x {nodes} captured nodes), measured on nvidia/volta" in driven.sequence_graph_note
+
+
+# --- 8. the kept step keys of a speculating request: one pool shared, each key's nodes and copies ---
+
+def test_a_speculating_request_prices_every_kept_key_through_one_shared_pool(monkeypatch):
+    """`--speculative ngram`: the engine keeps the one-token step and a verify step of 2..5 rows. Their captures share
+    one pool and one warm-up stream: the 11 MiB fp32 copies one key frees serve the next, so the pools stay 42 MiB
+    (five pools of their own: 210); each key holds its own input copies (in the one 2 MiB page here) and its own
+    graphs' nodes (5 x 3), the driver's base counted once."""
+    from neurobrix.pytorch.prism import attention_scratch
+    monkeypatch.setattr(attention_scratch, "vendor_memory", lambda device: {
+        "compiled_allocator_settings": "expandable_segments:True", cgr.DRIVER_BASE_KEY: 22, cgr.DRIVER_NODE_KEY: 64})
+    graph = _step_graph()
+    price = cgr.decode_reserve(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23, speculative="ngram"),
+                               True, profile(V100_16GB), "compiled", _widths(graph))
+    assert (price.pool_bytes, price.warm_up_bytes, price.input_copy_bytes) == (42 * _MB, 42 * _MB, 2 * _MB)
+    assert price.driver_bytes == 22 * _MB + 5 * 3 * 64 * _KB
+    assert price.note.startswith("5 captured decode steps (one token and verify steps of 2, 3, 4, 5 rows, one pool "
+                                 "shared): its graphs' pool 42 MiB"), price.note
+    assert "64 KiB x 15 captured nodes" in price.note
+
+
+def test_the_kept_keys_events_are_each_keys_own_under_its_rows():
+    graph = _step_graph()
+    one = _events(graph)
+    per_key = cgr.kept_steps_events(
+        ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23, speculative="ngram"), _widths(graph))
+    rows = cg.kept_step_rows("ngram")
+    assert tuple(per_key) == rows
+    for r in rows:
+        assert per_key[r][3] == one[3]
+        for got, single in zip(per_key[r][:3], one[:3]):
+            assert got == [(e[0], (r, e[1])) + tuple(e[2:]) for e in single]
+    pool, _side, _copies, nodes = cgr.captured_in_order(per_key, (3, 1))
+    assert nodes == 2 * one[3] and pool == per_key[3][0] + per_key[1][0]
+
+
+def test_the_kept_keys_are_priced_at_the_capture_order_that_reserves_most(monkeypatch):
+    """The engine captures the keys in the order the steps arrive: each key allocates a temporary of 320 KiB a row,
+    keeps an output of 64 KiB a row and frees the temporary. What the shared pool reserves depends on the order, so
+    the price is the largest over every order, never the ascending one alone."""
+    from neurobrix.pytorch.prism import attention_scratch
+    monkeypatch.setattr(attention_scratch, "vendor_memory", lambda device: {})
+    per_key = {r: ([("alloc", (r, "t"), r * 320 * _KB), ("alloc", (r, "o"), r * 64 * _KB), ("free", (r, "t"))],
+                   [], [], 1) for r in cg.kept_step_rows("ngram")}
+    monkeypatch.setattr(cgr, "kept_steps_events", lambda *a: per_key)
+    expandable = cgr.expandable_segments(cgr.allocator_settings({}))
+    reserve = {o: cgr.reserved_bytes(cgr.captured_in_order(per_key, o)[0], expandable)
+               for o in itertools.permutations(per_key)}
+    assert max(reserve.values()) > reserve[tuple(sorted(per_key))], "the case must make the order matter"
+    graph = _step_graph()
+    price = cgr.decode_reserve(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23, speculative="ngram"),
+                               True, profile(V100_16GB), "compiled", _widths(graph))
+    assert price.pool_bytes == max(reserve.values())
+
+
+def test_a_request_that_does_not_speculate_prices_its_one_token_key_alone(monkeypatch):
+    price = _priced(monkeypatch, driver_mb=22, node_kb=64)
+    assert price.note.startswith("captured decode step: its graphs' pool 42 MiB")
+    assert price.driver_bytes == 22 * _MB + 3 * 64 * _KB
+
+
+def test_a_speculative_mode_with_no_kept_set_is_refused_by_name_where_the_step_is_priced(monkeypatch):
+    from neurobrix.pytorch.prism import attention_scratch
+    monkeypatch.setattr(attention_scratch, "vendor_memory", lambda device: {})
+    import neurobrix.core.state.price as price      # a mode the validator would admit, with no kept set here
+    monkeypatch.setattr(price, "validate_speculative_option", lambda mode: "medusa")
+    graph = _step_graph()
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: no captured decode step set for --speculative 'medusa'"):
+        cgr.decode_reserve(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23, speculative="medusa"),
+                           True, profile(V100_16GB), "compiled", _widths(graph))
+
+
+def _step_graph_over_rows():
+    """`_step_graph` with its activations over the symbolic row axis (`seq_len`, bound to a key's rows): x [rows, H]
+    -> mm under the fp32 wrapper -> y [rows, F] fp32 -> silu -> o [rows, F]."""
+    g = _step_graph()
+    for tid in ("input::x", "y", "o"):
+        g["tensors"][tid]["shape"] = ["seq_len"] + g["tensors"][tid]["shape"][1:]
+    return g
+
+
+def test_each_kept_key_allocates_its_activations_at_its_own_rows():
+    """Every key's allocations are sized at its rows, read off the graph independently here: the mm's fp32 output
+    `rows x F x 4`, the step input's copy `rows x H x 2`. A reserve that bound one row for every key prices the verify
+    steps at the one-token step's bytes (red)."""
+    graph = _step_graph_over_rows()
+    per_key = cgr.kept_steps_events(
+        ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23, speculative="ngram"), _widths(graph))
+    rows = cg.kept_step_rows("ngram")
+    pool, _side, copies, _nodes = cgr.captured_in_order(per_key, rows)
+    assert len(rows) > 1 and rows[0] == 1
+    out = {e[1][0]: e[2] for e in pool if e[0] == "alloc" and e[1][1] == "y"}
+    assert out == {r: r * F * 4 for r in rows}, out
+    x_copy = {e[1][0]: e[2] for e in copies if e[0] == "alloc" and e[1][1][-1] == "input::x"}
+    assert x_copy == {r: r * H * 2 for r in rows}, x_copy

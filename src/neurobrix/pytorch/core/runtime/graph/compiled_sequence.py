@@ -3253,7 +3253,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         self,
         debug: bool = False,
         pre_op_callback: Optional[Callable[[int, "CompiledOp"], None]] = None,
-        decode_step: bool = False, prefill_step: bool = False, served: bool = False,
+        decode_step: Union[bool, int] = False, prefill_step: bool = False, served: bool = False,
     ) -> None:
         """
         Execute the compiled sequence.
@@ -3273,10 +3273,12 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                 path; single-device runs ignore it (zero3 is always
                 multi-device-classified because weights on CPU differ
                 from the CUDA executor device).
-            decode_step, prefill_step: the run is one decode step, or one
-                prefill run, of an autoregressive flow: the phase's device
-                sequence graph replays it where it can (`sequence_graph_of`),
-                the eager loop runs it otherwise.
+            decode_step, prefill_step: the run is one decode step (True or 1:
+                one token; n: a speculative verify step of n rows, replayed
+                under its own step key), or one prefill run, of an
+                autoregressive flow: the phase's device sequence graph replays
+                it where it can (`sequence_graph_of`), the eager loop runs it
+                otherwise.
             served: the run is a served request's (its executor held warm
                 between requests): only there can a prefill key repeat.
         """
