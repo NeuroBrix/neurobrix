@@ -140,8 +140,8 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         enforce_sampling_support("audio_llm (compiled)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
         self._ensure_weights_loaded(lm_name)
         embed_weight = self._get_embed_weight(lm_name)
-        # Inject embed weight for weight-tied models
-        if embed_weight is not None:
+        # Inject embed weight for weight-tied models (a table streamed from disk is no weight the graph can bind)
+        if embed_weight is not None and not hasattr(embed_weight, "stream_logits"):
             executor = self.ctx.executors.get(lm_name)
             dag = getattr(executor, '_dag', None) if (executor is not None and hasattr(executor, '_weights')) else None
             if dag:
@@ -266,6 +266,8 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
             return last_hidden
 
         if logits_source == "embed_weight_tied" and embed_weight is not None:
+            if hasattr(embed_weight, "stream_logits"):
+                return embed_weight.stream_logits(last_hidden)
             return project_on_table(last_hidden, embed_weight)
 
         return last_hidden

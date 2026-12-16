@@ -13,6 +13,8 @@ import logging
 import numpy as np
 import torch
 
+from neurobrix.pytorch.torch_dtypes import itemsize
+
 _log = logging.getLogger(__name__)
 DEVICE, HOST = "device", "host"
 
@@ -417,3 +419,16 @@ class L3PageStore:
             except OSError as exc:
                 _log.warning("[L3PageStore] failed to unlink %s: %s", path, exc)
         self._files.clear()
+
+
+__all__ = [
+    "HostPagePool",
+    "HostPages",
+    "HostSpill",
+    "L3PageStore",
+    "PrefixIndex",
+    "host_tier_pages",
+    "itemsize",
+    "sequence_pages",
+    "spill_bytes_per_position",
+]

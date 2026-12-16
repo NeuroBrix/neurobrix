@@ -165,6 +165,16 @@ class InferenceEngine:
         self._prewarm_deferred = False
 
 
+    def _build_kv_tier(self, hw_profile, triton_engines):
+        from neurobrix.core.state.kv_tier import kv_tier_for
+        return kv_tier_for(
+            self._plan, hw_profile, backend=_branch_door.module("kv_host_tier"),
+            hicache_l2_mb=self._kv_opts["hicache_l2_mb"] or None,
+            hicache_l3_dir=self._kv_opts["hicache_l3_dir"],
+            engine="triton" if self.mode in triton_engines else "compiled",
+            lm_config=(self._pkg.defaults or {}).get("lm_config"),
+        )
+
     def _build_serving_executor(self, RuntimeExecutor):
         executor = RuntimeExecutor(self._pkg, self._plan, mode=self.mode, keep_host_tier=True)
         executor.kv_quant = self._kv_opts["kv_quant"]
@@ -319,8 +329,9 @@ class InferenceEngine:
             temporal_compression=temporal_compression,
             flow=(FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"))
                   if _topo_path.exists() else None),
-            # the weights `--quantize-weights` casts, priced at the width the served model holds them in
-            max_context=self.max_context, quantize_weights=self._quantize_weights,
+            # the weights `--quantize-weights` casts, priced at the width the served model holds them in, and the
+            # captured decode steps a speculating session keeps
+            max_context=self.max_context, quantize_weights=self._quantize_weights, speculative=self._speculative,
         )
 
         # the session's plan, its prefill chunk raised while the plan holds (pytorch/prism/served_prefill.py)
@@ -355,8 +366,7 @@ class InferenceEngine:
         from neurobrix.cli.commands.run import growth_baseline
         self._growth = growth_baseline(self.mode, hw_profile)        # read before the executor exists, as `run` does
         self._executor = self._build_serving_executor(RuntimeExecutor)
-        from neurobrix.core.state.kv_tier import kv_tier_for
-        self._executor.kv_tier, tier_note = kv_tier_for(self._plan, hw_profile, backend=_branch_door.module("kv_host_tier"), hicache_l2_mb=self._kv_opts["hicache_l2_mb"] or None, hicache_l3_dir=self._kv_opts["hicache_l3_dir"])
+        self._executor.kv_tier, tier_note = self._build_kv_tier(hw_profile, TRITON_ENGINES)
         _log.debug(f"[NeuroBrix] {tier_note}")
         if self.holds_decode_session():
             reach, source = self.session_reach()
@@ -928,6 +938,7 @@ class InferenceEngine:
             for name in list(self._executor.executors.keys()):
                 self._executor._unload_component_weights(name)
             self._executor.release_host_tiers()     # the streamed pieces held in host RAM, kept across requests
+            self._executor.release_kept_kv_caches()     # the KV caches kept between requests: the card's, all of it
 
         # Memory Manager doctrine order: refs dropped above, then a
         # cycle collection so NBXTensor/arena finalizers actually run

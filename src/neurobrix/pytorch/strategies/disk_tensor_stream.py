@@ -1,233 +1,203 @@
-"""Universal intra-tensor disk streaming for oversized non-block tensors (PyTorch branch).
+"""Bounded chunked SSD-backed mmap streaming for oversized PyTorch weights (zero nbxtensor).
 
-Streams 2D weight tables (`embed_tokens`, `lm_head`, large `linear` projections) directly from
-safetensors files in bounded row/channel chunks via `safe_open(...).get_slice(...)`, and evicts OS
-file-cache pages afterwards via `mapped_pages.evict_path_pages`.
-
-Pure PyTorch (`torch`), zero `nbxtensor` / `triton` imports, zero model-specific branches.
+Streams `embed_tokens` rows or `[chunk_rows, in_features]` slices of `lm_head` / large linear
+layers from `ShardMaps(no_cache=True)` and immediately reclaims mapped pages
+(`read_mapped_tensor` -> `ShardMaps.give_back`) so host memory stays bounded to a
+single chunk regardless of vocabulary or layer size. The torch copy of
+`triton/strategies/disk_tensor_stream.py`.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-import math
-from typing import Any, Optional, Tuple, Union
+import operator
+from typing import Any, Iterable, Mapping, Sequence
 
 import torch
-import torch.nn.functional as F
 
-import os
-from neurobrix.pytorch.mapped_pages import advise_nocache_fd, evict_path_pages
-
-_DTYPE_ALIASES = {
-    "float16": torch.float16,
-    "fp16": torch.float16,
-    "f16": torch.float16,
-    "bfloat16": torch.bfloat16,
-    "bf16": torch.bfloat16,
-    "float32": torch.float32,
-    "fp32": torch.float32,
-    "f32": torch.float32,
-    "float64": torch.float64,
-    "fp64": torch.float64,
-    "f64": torch.float64,
-    "int8": torch.int8,
-    "i8": torch.int8,
-    "uint8": torch.uint8,
-    "u8": torch.uint8,
-    "int32": torch.int32,
-    "i32": torch.int32,
-    "int64": torch.int64,
-    "i64": torch.int64,
-}
+from neurobrix.pytorch.mapped_pages import ShardMaps, can_drop_pages, read_mapped_tensor
+from neurobrix.pytorch.torch_dtypes import canonical_name, from_safetensors
 
 
-def _resolve_dtype(dtype: Any) -> torch.dtype:
-    if isinstance(dtype, torch.dtype):
-        return dtype
-    if isinstance(dtype, str):
-        key = dtype.strip().lower().removeprefix("torch.")
-        if key in _DTYPE_ALIASES:
-            return _DTYPE_ALIASES[key]
-    raise ValueError(f"ZERO FALLBACK: unsupported tensor dtype {dtype!r} for disk tensor streaming")
-
-
-@dataclass(frozen=True)
-class DiskTensorSource:
-    """Descriptor for a 1D/2D tensor stored in a safetensors shard on disk."""
-
-    file_path: str
-    tensor_name: str
-    shape: Tuple[int, ...]
-    dtype: Any
-
-    @property
-    def torch_dtype(self) -> torch.dtype:
-        return _resolve_dtype(self.dtype)
-
-    @property
-    def element_size(self) -> int:
-        return int(torch.empty((), dtype=self.torch_dtype).element_size())
-
-    @property
-    def nbytes(self) -> int:
-        return int(math.prod(int(d) for d in self.shape)) * self.element_size
-
-
-def _advise_path_nocache(path: str) -> None:
+def _require_sf_dtype(sf_dtype: str) -> torch.dtype:
     try:
-        fd = os.open(path, os.O_RDONLY)
-    except OSError:
-        return
-    try:
-        advise_nocache_fd(fd)
-    finally:
-        os.close(fd)
+        return getattr(torch, from_safetensors(sf_dtype))
+    except ValueError:
+        raise ValueError(f"Unsupported disk tensor stream dtype: {sf_dtype!r}") from None
 
 
-def stream_embedding(
-    indices: torch.Tensor,
-    source: DiskTensorSource,
+def _resolve_target_dtype(sf_dtype: str, compute_dtype: Any) -> torch.dtype:
+    """Apply the resident loader's `compiled_weight_dtype` rule to a disk-streamed tensor."""
+    stored = _require_sf_dtype(sf_dtype)
+    if compute_dtype is None:
+        return stored
+    from neurobrix.core.dtype.config import compiled_weight_dtype
+    return getattr(torch, compiled_weight_dtype(canonical_name(stored), canonical_name(compute_dtype)))
+
+
+def row_bytes_for_stream(sf_dtype: str, cols: int, compute_dtype: Any = None) -> tuple:
+    """Return `(stored_row_bytes, eff_row_bytes, target_dtype)` for streaming `cols`-wide rows of `sf_dtype`."""
+    stored = _require_sf_dtype(sf_dtype)
+    target_dtype = _resolve_target_dtype(sf_dtype, compute_dtype)
+    row_bytes = int(cols) * stored.itemsize
+    eff_row_bytes = int(cols) * (stored.itemsize + target_dtype.itemsize) if target_dtype != stored else row_bytes
+    return row_bytes, eff_row_bytes, target_dtype
+
+
+def stream_embedding_rows(
+    shard_maps: ShardMaps,
+    shard_path: str,
+    base_offset: int,
+    token_ids: Sequence[int],
+    vocab_size: int,
+    hidden_dim: int,
+    sf_dtype: str,
+    *,
+    device: str,
+    compute_dtype: Any = None,
+) -> torch.Tensor:
+    """Gather only `token_ids` rows from an mmap-backed `[vocab_size, hidden_dim]` table."""
+    stored = _require_sf_dtype(sf_dtype)
+    target_dtype = _resolve_target_dtype(sf_dtype, compute_dtype)
+    row_bytes = int(hidden_dim) * stored.itemsize
+    dev_str = str(device)
+    rows = []
+    for tid in token_ids:
+        if isinstance(tid, bool):
+            raise TypeError(f"Token id must be an integer, not bool ({tid!r})")
+        try:
+            idx = operator.index(tid)
+        except TypeError:
+            raise TypeError(f"Token id must be an integer, got {type(tid).__name__} ({tid!r})") from None
+        if idx < 0 or idx >= vocab_size:
+            raise IndexError(f"Token id {idx} out of range for vocab_size={vocab_size}")
+        offset = int(base_offset) + idx * row_bytes
+        rows.append(
+            read_mapped_tensor(shard_maps, shard_path, offset, (1, hidden_dim), sf_dtype, device=dev_str)
+        )
+    if not rows:
+        return torch.empty((0, hidden_dim), dtype=target_dtype, device=dev_str)
+    out = torch.cat(rows, dim=0) if len(rows) > 1 else rows[0]
+    return out if out.dtype == target_dtype else out.to(target_dtype)
+
+
+def stream_linear_chunks(
+    shard_maps: ShardMaps,
+    shard_path: str,
+    base_offset: int,
+    hidden: torch.Tensor,
+    out_features: int,
+    in_features: int,
+    sf_dtype: str,
     *,
     chunk_bytes: int,
-    target_dtype: Optional[Any] = None,
-    device: Optional[Union[str, torch.device]] = None,
-    evict_pages: bool = True,
+    compute_dtype: Any = None,
 ) -> torch.Tensor:
-    """Lookup `indices` from a 2D safetensors embedding table without materializing the whole table."""
-    if len(source.shape) != 2:
-        raise ValueError(f"stream_embedding requires a 2D tensor, got shape {source.shape}")
-    if chunk_bytes <= 0:
+    """Compute `hidden @ weight.T` via torch ops by streaming `[chunk_rows, in_features]` slices."""
+    if int(chunk_bytes) <= 0:
         raise ValueError(f"chunk_bytes must be > 0, got {chunk_bytes}")
-
-    if indices.is_floating_point() or indices.is_complex() or indices.dtype == torch.bool:
-        raise ValueError(f"stream_embedding requires integer indices, got {indices.dtype}")
-    vocab_size, embed_dim = int(source.shape[0]), int(source.shape[1])
-    if vocab_size <= 0 or embed_dim <= 0:
-        raise ValueError(f"stream_embedding requires positive dimensions, got {source.shape}")
-
-    row_bytes = embed_dim * source.element_size
-    if int(chunk_bytes) < row_bytes:
-        raise ValueError(f"ZERO FALLBACK: chunk_bytes ({chunk_bytes}) is smaller than one row ({row_bytes} bytes)")
-    rows_per_chunk = int(chunk_bytes) // row_bytes
-    out_dtype = _resolve_dtype(target_dtype) if target_dtype is not None else source.torch_dtype
-    out_device = torch.device(device) if device is not None else indices.device
-
-    flat_idx = indices.reshape(-1)
-    if flat_idx.numel() == 0:
-        return torch.empty((*indices.shape, embed_dim), dtype=out_dtype, device=out_device)
-
-    if bool(((flat_idx < 0) | (flat_idx >= vocab_size)).any().item()):
-        raise IndexError(f"stream_embedding index out of range for vocab_size={vocab_size}")
-
-    out_flat = torch.empty((flat_idx.numel(), embed_dim), dtype=out_dtype, device=out_device)
-
-    if evict_pages:
-        _advise_path_nocache(source.file_path)
-    from safetensors import safe_open
-
-    with safe_open(source.file_path, framework="pt", device="cpu") as f:
-        sl = f.get_slice(source.tensor_name)
-        if tuple(int(d) for d in sl.get_shape()) != tuple(source.shape):
-            raise ValueError(f"stream_embedding shape mismatch for {source.tensor_name}: index={source.shape}, shard={tuple(sl.get_shape())}")
-        for start in range(0, vocab_size, rows_per_chunk):
-            end = min(vocab_size, start + rows_per_chunk)
-            mask = (flat_idx >= start) & (flat_idx < end)
-            if not bool(mask.any().item()):
-                continue
-            chunk = sl[start:end]
-            local_idx = (flat_idx[mask] - start).to(device=chunk.device, dtype=torch.long)
-            picked = chunk[local_idx]
-            if picked.dtype != out_dtype:
-                picked = picked.to(dtype=out_dtype)
-            if picked.device != out_device:
-                picked = picked.to(device=out_device)
-            out_flat[mask] = picked
-            del chunk, local_idx, picked
-
-    if evict_pages:
-        evict_path_pages(source.file_path)
-
-    return out_flat.reshape(*indices.shape, embed_dim)
-
-
-def stream_linear(
-    x: torch.Tensor,
-    weight_source: DiskTensorSource,
-    bias_source: Optional[DiskTensorSource] = None,
-    *,
-    chunk_bytes: int,
-    target_dtype: Optional[Any] = None,
-    evict_pages: bool = True,
-) -> torch.Tensor:
-    """Compute `F.linear(x, weight, bias)` in bounded output-channel chunks from disk."""
-    if x.ndim < 1:
-        raise ValueError(f"stream_linear requires x.ndim >= 1, got {x.ndim}")
-    if len(weight_source.shape) != 2:
-        raise ValueError(f"stream_linear requires a 2D weight tensor, got shape {weight_source.shape}")
-    if chunk_bytes <= 0:
-        raise ValueError(f"chunk_bytes must be > 0, got {chunk_bytes}")
-
-    out_features, in_features = int(weight_source.shape[0]), int(weight_source.shape[1])
-    if in_features != int(x.shape[-1]):
-        raise ValueError(
-            f"stream_linear input feature mismatch: x.shape[-1]={x.shape[-1]} vs weight.shape[1]={in_features}"
-        )
-    if bias_source is not None and tuple(bias_source.shape) != (out_features,):
-        raise ValueError(
-            f"stream_linear bias shape mismatch: expected {(out_features,)}, got {bias_source.shape}"
-        )
-
-    row_bytes = in_features * weight_source.element_size
-    if int(chunk_bytes) < row_bytes:
-        raise ValueError(f"ZERO FALLBACK: chunk_bytes ({chunk_bytes}) is smaller than one row ({row_bytes} bytes)")
-    rows_per_chunk = int(chunk_bytes) // row_bytes
-    compute_dtype = _resolve_dtype(target_dtype) if target_dtype is not None else x.dtype
-    x_cast = x.to(dtype=compute_dtype) if x.dtype != compute_dtype else x
-
-    out = torch.empty((*x.shape[:-1], out_features), dtype=compute_dtype, device=x.device)
-
-    if evict_pages:
-        _advise_path_nocache(weight_source.file_path)
-    from safetensors import safe_open
-
-    with safe_open(weight_source.file_path, framework="pt", device="cpu") as wf:
-        w_sl = wf.get_slice(weight_source.tensor_name)
-        if tuple(int(d) for d in w_sl.get_shape()) != tuple(weight_source.shape):
-            raise ValueError(f"stream_linear weight shape mismatch for {weight_source.tensor_name}: index={weight_source.shape}, shard={tuple(w_sl.get_shape())}")
-        if bias_source is None:
-            _stream_linear_loop(x_cast, w_sl, None, out, out_features, rows_per_chunk, compute_dtype)
-        elif bias_source.file_path == weight_source.file_path:
-            b_sl = wf.get_slice(bias_source.tensor_name)
-            if tuple(int(d) for d in b_sl.get_shape()) != tuple(bias_source.shape):
-                raise ValueError(f"stream_linear bias shape mismatch for {bias_source.tensor_name}: index={bias_source.shape}, shard={tuple(b_sl.get_shape())}")
-            _stream_linear_loop(x_cast, w_sl, b_sl, out, out_features, rows_per_chunk, compute_dtype)
-        else:
-            with safe_open(bias_source.file_path, framework="pt", device="cpu") as bf:
-                b_sl = bf.get_slice(bias_source.tensor_name)
-                if tuple(int(d) for d in b_sl.get_shape()) != tuple(bias_source.shape):
-                    raise ValueError(f"stream_linear bias shape mismatch for {bias_source.tensor_name}: index={bias_source.shape}, shard={tuple(b_sl.get_shape())}")
-                _stream_linear_loop(x_cast, w_sl, b_sl, out, out_features, rows_per_chunk, compute_dtype)
-
-    if evict_pages:
-        evict_path_pages(weight_source.file_path)
-        if bias_source is not None and bias_source.file_path != weight_source.file_path:
-            evict_path_pages(bias_source.file_path)
-
+    row_bytes, eff_row_bytes, target_dtype = row_bytes_for_stream(sf_dtype, in_features, compute_dtype)
+    if eff_row_bytes > 0 and int(chunk_bytes) < eff_row_bytes:
+        raise ValueError(f"ZERO FALLBACK: chunk_bytes ({chunk_bytes}) is smaller than one weight row ({eff_row_bytes} bytes)")
+    chunk_rows = max(1, int(chunk_bytes) // max(1, eff_row_bytes))
+    dev = str(hidden.device)
+    out = torch.empty((*hidden.shape[:-1], int(out_features)), dtype=target_dtype, device=dev)
+    for start_row in range(0, out_features, chunk_rows):
+        nrows = min(chunk_rows, out_features - start_row)
+        offset = int(base_offset) + start_row * row_bytes
+        w_t = read_mapped_tensor(shard_maps, shard_path, offset, (nrows, in_features), sf_dtype, device=dev)
+        if w_t.dtype != target_dtype:
+            w_t = w_t.to(target_dtype)
+        h_cast = hidden if hidden.dtype == w_t.dtype else hidden.to(w_t.dtype)
+        out[..., start_row:start_row + nrows] = torch.matmul(h_cast, torch.transpose(w_t, 0, 1))
+        del w_t
     return out
 
 
-def _stream_linear_loop(
-    x_cast: torch.Tensor,
-    w_sl: Any,
-    b_sl: Any,
-    out: torch.Tensor,
-    out_features: int,
-    rows_per_chunk: int,
-    compute_dtype: torch.dtype,
-) -> None:
-    for start in range(0, out_features, rows_per_chunk):
-        end = min(out_features, start + rows_per_chunk)
-        w_chunk = w_sl[start:end].to(device=x_cast.device, dtype=compute_dtype)
-        b_chunk = b_sl[start:end].to(device=x_cast.device, dtype=compute_dtype) if b_sl is not None else None
-        out[..., start:end] = F.linear(x_cast, w_chunk, b_chunk)
-        del w_chunk, b_chunk
+def disk_stream_supported() -> bool:
+    """Return True when SSD mmap page eviction (`MADV_DONTNEED`) is available for disk streaming."""
+    return can_drop_pages()
+
+
+def execute_disk_stream_tensors(
+    shard_maps: ShardMaps,
+    specs: Mapping[str, Mapping] | Iterable[Mapping],
+    inputs: dict,
+    *,
+    device: str,
+    compute_dtype: Any = None,
+) -> dict:
+    """Execute `plan.disk_stream_tensors` entries (`embed` or `linear`/`lm_head`); no-op if empty."""
+    if not specs:
+        return {}
+    items = specs.values() if isinstance(specs, Mapping) else specs
+    out = {}
+    for spec in items:
+        kind = spec["kind"]
+        name = spec.get("name") or spec.get("weight_key")
+        rows, cols = spec["shape"]
+        sf_dtype = spec["sf_dtype"]
+        if kind == "embed":
+            out[name] = stream_embedding_rows(
+                shard_maps,
+                spec["shard_path"],
+                spec["base_offset"],
+                inputs[spec.get("input_key", "token_ids")],
+                rows,
+                cols,
+                sf_dtype,
+                device=device,
+                compute_dtype=compute_dtype,
+            )
+        elif kind in ("linear", "lm_head"):
+            out[name] = stream_linear_chunks(
+                shard_maps,
+                spec["shard_path"],
+                spec["base_offset"],
+                inputs[spec.get("input_key", "input")],
+                rows,
+                cols,
+                sf_dtype,
+                chunk_bytes=spec["chunk_bytes"],
+                compute_dtype=compute_dtype,
+            )
+        else:
+            raise ValueError(f"Unsupported disk_stream_tensors kind: {kind!r}")
+    return out
+
+
+class DiskStreamEmbedRef:
+    """Handle returned by `_get_embed_weight` when `token_embed` is streamed from SSD."""
+
+    def __init__(self, strategy: Any, specs: Mapping[str, Any], device: str, compute_dtype: Any = None):
+        self.strategy = strategy
+        self.specs = specs
+        self.device = str(device)
+        self.compute_dtype = compute_dtype
+
+    @property
+    def dtype(self):
+        spec = next(s for s in self.specs.values() if s.get("kind") == "embed")
+        return _resolve_target_dtype(spec["sf_dtype"], self.compute_dtype)
+
+    def stream_ids(self, ids: Sequence[int]) -> torch.Tensor:
+        out = self.strategy.run_disk_stream_embed(
+            self.specs, ids, device=self.device, compute_dtype=self.compute_dtype
+        )
+        return out.reshape(1, len(ids), int(out.shape[-1]))
+
+    def stream_logits(self, last_hidden: torch.Tensor) -> torch.Tensor:
+        spec = next(s for s in self.specs.values() if s.get("kind") == "embed")
+        B, S, H = last_hidden.shape
+        a2 = last_hidden.reshape(B * S, H)
+        rows, cols = spec["shape"]
+        out = stream_linear_chunks(
+            self.strategy.get_disk_shard_maps(),
+            spec["shard_path"],
+            spec["base_offset"],
+            a2,
+            rows,
+            cols,
+            spec["sf_dtype"],
+            chunk_bytes=spec["chunk_bytes"],
+            compute_dtype=self.compute_dtype,
+        )
+        return out.to(last_hidden.dtype).reshape(B, S, int(out.shape[-1]))

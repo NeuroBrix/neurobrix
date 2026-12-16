@@ -26,7 +26,12 @@ from neurobrix.core.flow.decoder_cache import session_dag   # both branches read
 from neurobrix.pytorch.core.runtime.card_handoff import to_card
 from neurobrix.core.runtime.graph.recurrent_state import reusable_prefix
 from neurobrix.pytorch.torch_dtypes import itemsize as _itemsize   # this branch's width reader
+from neurobrix.pytorch.core.runtime.graph.sequence_graph import MAX_STEP_ROWS
 from neurobrix.core.flow.autoregressive import claim_the_executor, build_generator_config, detect_int_arange_for_rope, get_graph_input_name, log, reset_recurrent_on_error  # this file's pure names: one object, shared state
+
+#: tokens drafted per n-gram verify pass: a verify step brings its token and these, the rows a captured step key carries
+#: at most (sequence_graph.MAX_STEP_ROWS); the Triton twin drafts as many (triton/flow/ngram_speculative.MAX_DRAFT)
+MAX_DRAFT = MAX_STEP_ROWS - 1
 
 
 
@@ -387,7 +392,7 @@ class GraphLMSession:
             # Init O(n) fallback accumulation
             if self.uses_embeds:
                 if (self.executor.get_embed_tokens() is not None
-                        or getattr(self.executor, "disk_stream_embed_source", None) is not None):
+                        or getattr(self.executor, "disk_stream_specs", None)):
                     self._accumulated_embeds = self._embed_from_ids(input_ids)
             else:
                 self._accumulated_ids = input_ids.clone()
@@ -461,11 +466,20 @@ class GraphLMSession:
         return accum.shape[0]
 
     def decode_multi_step(self, input_ids: torch.Tensor) -> torch.Tensor:
-        """Evaluate `K + 1` tokens in one forward pass against the paged KV cache for draft verification."""
+        """Evaluate `n` tokens in ONE forward pass at the cache's end (a speculative verify): a decode step of `n` rows
+        (the paged cache's `decode_rows`), replayed under its own step key like a one-token step
+        (sequence_graph.SequenceGraph, its decode phase); a cache that cannot take it is refused by name (never a prefill chunk in
+        its place). Row i attends to the cache and rows 0..i. Returns the `[1, n, hidden]` states; the cache then holds
+        `n` more positions - the caller truncates what it does not keep (`cache.truncate`)."""
+        if self.kv_wrapper is None or self.recurrent_state is not None:
+            raise RuntimeError("ZERO FALLBACK: a multi-token verify step needs the paged KV cache of a non-recurrent model")
         device = input_ids.device
         batch_size, n = int(input_ids.shape[0]), int(input_ids.shape[1])
-        start = self.kv_wrapper.cache.get_seq_len()
-        self.kv_wrapper.begin_chunk(start, n, whole_pages=True)
+        if not self.kv_wrapper.rows_supported(n):
+            raise RuntimeError(f"ZERO FALLBACK: a verify pass of {n} rows needs a KV cache that takes a decode step of "
+                               f"{n} rows (one sequence, unspilled, unquantised, max_decode_rows >= {n}); "
+                               f"`--speculative ngram` refuses such a cache before it drafts")
+        start = self.kv_wrapper.get_cache_len()
         if self.uses_absolute_position:
             pos = torch.arange(start, start + n, dtype=torch.long, device=device).unsqueeze(0).expand(batch_size, -1)
         else:
@@ -477,7 +491,13 @@ class GraphLMSession:
         if "position_ids" in self.graph_inputs:
             run_inputs["position_ids"] = self._shape_positions(pos)
         self._add_visual_stubs(run_inputs)
-        self.executor.run(run_inputs)
+        self.kv_wrapper.begin_rows(n)               # a decode step of n rows: replayable, no page re-reserved per pass
+        self.executor.decode_step = n               # its own step key of the sequence graph, beside the one-token key
+        try:
+            self.executor.run(run_inputs)
+        finally:
+            self.executor.decode_step = False
+            self.kv_wrapper.end_rows()
         self.kv_wrapper.set_decode_mode(actual_seq_len=1)
         hidden_states = self.executor.get_hidden_states(expected_hidden_dim=self.hidden_dim, expected_batch_size=batch_size)
         if hidden_states is None:
@@ -560,25 +580,18 @@ class GraphLMSession:
         self.kv_wrapper.use_branch(st)
 
     def _embed_from_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
-        """Embed token IDs via executor's embed_tokens weight."""
+        """Embed token IDs via executor's embed_tokens weight (or stream its rows from disk when planned)."""
+        specs = getattr(self.executor, "disk_stream_specs", None)
+        strat = getattr(self.executor, "disk_stream_strategy", None)
+        if specs and strat is not None:
+            streamed = strat.run_disk_stream_embed(
+                specs, input_ids, device=str(input_ids.device),
+                compute_dtype=getattr(self.executor, "dtype", None),
+            )
+            if streamed is not None:
+                return streamed
         embed_weight = self.executor.get_embed_tokens()
         if embed_weight is None:
-            stream_strat = getattr(self.executor, "disk_stream_strategy", None)
-            comp_name = getattr(self.executor, "disk_stream_component", None)
-            if stream_strat is not None and comp_name is not None:
-                stream_src = getattr(self.executor, "disk_stream_embed_source", None)
-                embed_key = getattr(self.executor, "disk_stream_embed_key", None)
-                if stream_src is not None:
-                    if not embed_key:
-                        raise RuntimeError("ZERO FALLBACK: disk_stream_embed_key missing on disk-streamed executor.")
-                    stream_out = stream_strat.run_disk_stream_embedding(
-                        comp_name,
-                        embed_key,
-                        input_ids,
-                        stream_src,
-                    )
-                    if stream_out is not None:
-                        return stream_out
             raise RuntimeError("ZERO FALLBACK: Graph expects inputs_embeds but no embedding weight found.")
         return gather_rows(embed_weight, input_ids, device=input_ids.device)
 
@@ -630,23 +643,14 @@ class TextStrategy(GenerationStrategy):
         return AutoregressiveGenerator(config)
 
     def get_logits(self, last_hidden: torch.Tensor, step_idx: int) -> torch.Tensor:
-        stream_strat = getattr(self._lm_head_executor, "disk_stream_strategy", None)
-        comp_name = getattr(self._lm_head_executor, "disk_stream_component", None)
-        if stream_strat is not None and comp_name is not None:
-            stream_src = getattr(self._lm_head_executor, "disk_stream_head_source", None)
-            head_key = getattr(self._lm_head_executor, "disk_stream_head_key", None)
-            if stream_src is not None:
-                if not head_key:
-                    raise RuntimeError("ZERO FALLBACK: disk_stream_head_key missing on disk-streamed head executor.")
-                stream_out = stream_strat.run_disk_stream_linear(
-                    comp_name,
-                    head_key,
-                    last_hidden,
-                    stream_src,
-                    bias_source=getattr(self._lm_head_executor, "disk_stream_head_bias_source", None),
-                )
-                if stream_out is not None:
-                    return stream_out
+        specs = getattr(self._lm_head_executor, "disk_stream_specs", None)
+        strat = getattr(self._lm_head_executor, "disk_stream_strategy", None)
+        if specs and strat is not None and any(s.get("kind") in ("linear", "lm_head") for s in specs.values()):
+            B, S, H = last_hidden.shape
+            out = strat.run_disk_stream_tensors(
+                self._lm_head_executor.disk_stream_component, {"input": last_hidden.reshape(B * S, H)},
+                device=str(last_hidden.device), compute_dtype=getattr(self._lm_head_executor, "dtype", None))
+            return next(iter(out.values())).to(last_hidden.dtype).reshape(B, S, -1)
         outputs = self._lm_head_executor.run({"input": last_hidden})
         return outputs["output"]
 
@@ -841,6 +845,10 @@ class AutoregressiveHandler(FlowHandler):
             raise RuntimeError("ZERO FALLBACK: --speculative ngram is not supported with grammar constraints")
         if session.kv_wrapper is None or getattr(session.kv_wrapper, "cache", None) is None:
             raise RuntimeError("ZERO FALLBACK: --speculative ngram requires a paged KV cache")
+        if not session.kv_wrapper.rows_supported(MAX_DRAFT + 1):
+            raise RuntimeError(f"ZERO FALLBACK: --speculative ngram verifies up to {MAX_DRAFT + 1} rows a pass as a "
+                               f"decode step, and this KV cache does not take one (one sequence, unspilled, "
+                               f"unquantised, max_decode_rows >= {MAX_DRAFT + 1})")
         if session.recurrent_state is not None or not isinstance(strategy, TextStrategy):
             raise RuntimeError("ZERO FALLBACK: --speculative ngram requires a non-recurrent TextStrategy")
         return True
@@ -886,7 +894,7 @@ class AutoregressiveHandler(FlowHandler):
         max_new = int(getattr(generator, "max_tokens", 0) or 0)
         while not is_done and len(generator.get_generated_tokens()) < max_new:
             remaining = max_new - len(generator.get_generated_tokens())
-            draft = lookup_ngram_draft(context_tokens, max_draft_tokens=min(4, remaining - 1)) if remaining > 1 else []
+            draft = lookup_ngram_draft(context_tokens, max_draft_tokens=min(MAX_DRAFT, remaining - 1)) if remaining > 1 else []
             if not draft:
                 decode_ids, decode_embeds = strategy.prepare_decode_input(next_token, next_token, 1)
                 h = session.decode_step(decode_ids, inputs_embeds=decode_embeds)
@@ -1228,9 +1236,28 @@ class AutoregressiveHandler(FlowHandler):
             served.reset_for_new_sequence()
             served.cache.holder = None
             kv_wrapper = served
+        _hardware = (getattr(executor, 'vendor', None), getattr(executor, 'arch', None))
+        if kv_wrapper is None and kv_session is None:
+            # A request that runs alone on this executor takes the executor's cache for its config (R30 mirror of
+            # triton/flow/autoregressive.py's `_kv_cache_memo`): its layer pools stand for the executor's lifetime,
+            # the contents reset in place, instead of a new cache's pools allocated and freed every request. A
+            # request that starts while another is alive (core/serving/request_scope.py) owns a cache of its own.
+            # The one taken is marked until the request ends (RuntimeExecutor._end_of_request): the others are what
+            # `release_kept_kv_caches` gives back first when the device has no room.
+            from dataclasses import astuple
+            from neurobrix.pytorch.core.runtime.executor import KV_MEMO, KV_TAKEN
+            _key = astuple(StateCacheFactory.config(self.ctx, lm_config, _hardware))
+            _memo = executor.__dict__.setdefault(KV_MEMO, {})
+            if self.ctx.scope is None or self.ctx.scope.alone():
+                kv_wrapper = _memo.get(_key)
+                if kv_wrapper is not None:
+                    kv_wrapper.reset_for_new_sequence()
+                else:
+                    kv_wrapper = _memo[_key] = StateCacheFactory.create(self.ctx, lm_config, device, dtype,
+                                                                        hardware=_hardware)
+                executor.__dict__[KV_TAKEN] = kv_wrapper
         if kv_wrapper is None:
-            kv_wrapper = StateCacheFactory.create(self.ctx, lm_config, device, dtype,
-                                                  hardware=(getattr(executor, 'vendor', None), getattr(executor, 'arch', None)))
+            kv_wrapper = StateCacheFactory.create(self.ctx, lm_config, device, dtype, hardware=_hardware)
             if kv_session is not None:            # a served session: past the plan's cache, the host spill (R30)
                 from neurobrix.core.state.kv_tier import attach_spill, session_chunk_reserve
                 log.info(attach_spill(kv_wrapper.cache, self.ctx.kv_tier,

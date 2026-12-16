@@ -809,7 +809,8 @@ class TritonAutoregressiveHandler:
         # memoised cache: the other holds its positions, and this one's prefill would clear them. It owns a cache of its
         # own for its life; the memo stays for a request that runs alone.
         alone = self.ctx.scope is None or self.ctx.scope.alone()
-        memo = executor.__dict__.setdefault("_kv_cache_memo", {})
+        from neurobrix.triton.core.runtime.executor import KV_MEMO      # what the executor releases (`release_kept_kv_caches`)
+        memo = executor.__dict__.setdefault(KV_MEMO, {})
         kv_cache = memo.get(key) if alone else None
         if kv_cache is None:
             if not alone:

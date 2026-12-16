@@ -56,6 +56,32 @@ def _release_device_memory(mode: str, device, component_released: bool = False) 
             nbx_memory.return_to_driver(idx)
 
 
+#: on a component executor: the KV caches a request that runs alone takes, kept between requests
+#: (triton/flow/autoregressive.py `_get_or_create_kv_cache`)
+KV_MEMO = "_kv_cache_memo"
+_KV_TENSORS = ("k_pools", "v_pools", "k_scales", "v_scales", "k_zps", "v_zps")
+
+
+def _kv_table(caches, card=None) -> dict:
+    """The device tensors of the paged KV `caches` whose layer runs on `card` (every card when None), as a table
+    `nbxtensor.memory.weight_bytes` reads: each pool as allocated, whatever its pages hold now."""
+    out = {}
+    for n, cache in enumerate(caches):
+        on = list(getattr(cache, "layer_device", None) or ())
+        for kind in _KV_TENSORS:
+            for i, t in enumerate(getattr(cache, kind, None) or ()):
+                if t is not None and (card is None or (i < len(on) and on[i] == card)):
+                    out[f"{n}.{kind}.{i}"] = t
+    return out
+
+
+def _kv_on_card(executor, card) -> dict:
+    """`_kv_table` of the KV caches `executor` holds: the ones it keeps (`KV_MEMO`) and its live requests' own
+    (`private_cache.live_caches`)."""
+    from neurobrix.triton.flow.private_cache import live_caches
+    return _kv_table(live_caches(executor, getattr(executor, KV_MEMO, None) or {}), card)
+
+
 #: what one request sets up on the executor and its units read back: held per request while requests interleave
 #: (core/serving/request_scope.py); the graph executors' interceptors and the branch's run streams ride with them
 _PER_REQUEST = ("variable_resolver", "_input_resolver", "_input_synthesizer", "_output_extractor", "_flow_ctx",
@@ -1107,8 +1133,9 @@ class RuntimeExecutor:
         """What `comp_name` was seen to need where it ran out of device memory: the bytes live on the card and the ask
         that failed (the allocator's out-of-memory facts), less the weights the other components loaded on that card
         hold now. Read at the failure, never from a baseline taken at the component's load: a warm daemon reuses an
-        early-loaded component after later ones loaded beside it, and their weights are not its demand. None where the
-        error states no figures."""
+        early-loaded component after later ones loaded beside it, and their weights are not its demand; nor is the KV
+        cache another component keeps on that card, its weights loaded or not (`_kv_on_card`: its pools as allocated;
+        R30 mirror of the compiled engine's `_kv_tensors`). None where the error states no figures."""
         from neurobrix.core.runtime.replan import first_in_chain
         oom = first_in_chain(exc, lambda e: getattr(e, "live", None) is not None
                              and getattr(e, "requested", None) is not None)
@@ -1119,6 +1146,7 @@ class RuntimeExecutor:
         beside = [getattr(e, "_weights", None) or {} for c, e in self.executors.items()
                   if c != comp_name and getattr(e, "_weights_loaded", False)
                   and (card is None or (getattr(e, "_held_window", None) or (None,))[0] == card)]
+        beside += [_kv_on_card(e, card) for c, e in self.executors.items() if c != comp_name]   # outlives its weights
         return max(0, int(oom.live) + int(oom.requested) - int(nbx_memory.weight_bytes(*beside))) / (1024 * 1024)
 
     def hold_components(self, persistent: bool) -> None:
@@ -1725,6 +1753,32 @@ class RuntimeExecutor:
             # ONE collect per released component (the reference GPU host 2026-11-04 08:14; never per segment, 4d1187f9): cycles still
             # holding device memory leave before the next component (mochi's VAE met 1-2 GB of them on Metal)
             _release_device_memory(self.mode, getattr(executor, "device", None), component_released=True)
+
+    def release_kept_kv_caches(self) -> int:
+        """Between requests (a serving daemon's unload, serving/engine.py): the KV caches the component executors keep
+        (`KV_MEMO`) that hold no serving session's conversation let go - the replay plans recorded against them retired
+        (`private_cache.retire_predicate`, as a private cache's end does), the interceptors registered for them dropped
+        from the executor (the next request registers its own) - so the unload's collection frees their pools. Returns
+        the bytes their pools held. Not while a request runs: a compiled sequence of the live request holds its
+        interceptors, and only the library's paged cache can give its pools back under it."""
+        from nbxtensor import memory as nbx_memory
+        from neurobrix.triton import replay as _replay
+        from neurobrix.triton.flow.private_cache import retire_predicate
+        released = 0
+        for ex in (self.executors or {}).values():
+            memo = getattr(ex, KV_MEMO, None) or {}
+            for key, cache in list(memo.items()):
+                if getattr(cache, "holder", None) is not None:
+                    continue
+                released += int(nbx_memory.weight_bytes(_kv_table([cache])))
+                _replay.drop_plans_by_contribution(retire_predicate(cache.uid))
+                held = getattr(ex, "_pending_triton_interceptors", None) or {}
+                for op_type in [o for o, f in held.items() if getattr(getattr(f, "__self__", None), "cache", None) is cache]:
+                    del held[op_type]
+                del memo[key]
+        if released:
+            logger.info(f"[KV] released {released / 2 ** 20:.0f} MB of KV cache kept between requests")
+        return released
 
     def release_host_tiers(self) -> None:
         """Every component's streamed pieces held in host RAM given back (the strategy's `release_host_tier`): at a

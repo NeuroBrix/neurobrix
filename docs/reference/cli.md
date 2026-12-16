@@ -66,14 +66,18 @@ neurobrix run [options]
 | `--explain-plan` | off | Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything |
 | `--json` | off | with --explain-plan: the plan as one JSON record on stdout |
 | `--prompt` `PROMPT` | - | Text prompt for generation |
+<<<<<<< HEAD
 | `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
+=======
+| `--input` `INPUT` | - | Input file path routed by family declaration |
+>>>>>>> origin/main
 | `--audio` `AUDIO` | - | Input audio file path (for speech-to-text models) |
 | `--steps` `STEPS` | - | Number of inference steps |
 | `--cfg` `CFG` | - | Guidance scale |
 | `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: container or 0.75) |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
-| `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = the budget the machine computes; serving.kv_host_tier_mb: 0 in system.yml turns it off) |
+| `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = default break-even gate: uses the profile budget only where restoring beats recomputing; &gt; 0 forces on with that cap; serving.kv_host_tier_mb: 0 turns it off) |
 | `--hicache-l3-dir` `HICACHE_L3_DIR` | - | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
@@ -104,7 +108,7 @@ neurobrix run [options]
 | `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (not wired in this version: refused by name) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Voice to clone from a recording (not wired in this version: refused by name) |
-| `--speaker` `SPEAKER` | - | Speaker preset id (tts) |
+| `--speaker`, `--voice` `SPEAKER` | - | Voice / speaker preset id (tts) |
 | `--video` `VIDEO` | - | Input video path (video v2v) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
@@ -368,7 +372,7 @@ neurobrix serve [options]
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
-| `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = the budget the machine computes; serving.kv_host_tier_mb: 0 in system.yml turns it off) |
+| `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = default break-even gate: uses the profile budget only where restoring beats recomputing; &gt; 0 forces on with that cap; serving.kv_host_tier_mb: 0 turns it off) |
 | `--hicache-l3-dir` `HICACHE_L3_DIR` | - | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
@@ -416,7 +420,7 @@ neurobrix chat [options]
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
-| `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = the budget the machine computes; serving.kv_host_tier_mb: 0 in system.yml turns it off) |
+| `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = default break-even gate: uses the profile budget only where restoring beats recomputing; &gt; 0 forces on with that cap; serving.kv_host_tier_mb: 0 turns it off) |
 | `--hicache-l3-dir` `HICACHE_L3_DIR` | - | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
@@ -547,6 +551,7 @@ neurobrix plan [options] [target]
 | `--mode` `MODE` | - | Planned execution mode for multimodal models |
 | `--dtype` `DTYPE` | - | Planned compute dtype override |
 | `--prompt` `PROMPT` | - | Optional prompt for prompt-token sizing |
+| `--input` `INPUT` | - | Optional input file path routed by container capability |
 | `--input-image` `INPUT_IMAGE` | - | Optional input image path |
 | `--audio` `AUDIO` | - | Optional input audio path |
 | `--no-resolution-binning` | off | Disable vendor resolution binning when sizing |
@@ -596,14 +601,18 @@ neurobrix calibrate [options]
 | `--explain-plan` | off | Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything |
 | `--json` | off | with --explain-plan: the plan as one JSON record on stdout |
 | `--prompt` `PROMPT` | - | Text prompt for generation |
+<<<<<<< HEAD
 | `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
+=======
+| `--input` `INPUT` | - | Input file path routed by family declaration |
+>>>>>>> origin/main
 | `--audio` `AUDIO` | - | Input audio file path (for speech-to-text models) |
 | `--steps` `STEPS` | - | Number of inference steps |
 | `--cfg` `CFG` | - | Guidance scale |
 | `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: container or 0.75) |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
-| `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = the budget the machine computes; serving.kv_host_tier_mb: 0 in system.yml turns it off) |
+| `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = default break-even gate: uses the profile budget only where restoring beats recomputing; &gt; 0 forces on with that cap; serving.kv_host_tier_mb: 0 turns it off) |
 | `--hicache-l3-dir` `HICACHE_L3_DIR` | - | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
@@ -634,7 +643,7 @@ neurobrix calibrate [options]
 | `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (not wired in this version: refused by name) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Voice to clone from a recording (not wired in this version: refused by name) |
-| `--speaker` `SPEAKER` | - | Speaker preset id (tts) |
+| `--speaker`, `--voice` `SPEAKER` | - | Voice / speaker preset id (tts) |
 | `--video` `VIDEO` | - | Input video path (video v2v) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
@@ -745,14 +754,18 @@ neurobrix drift [options]
 | `--explain-plan` | off | Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything |
 | `--json` | off | with --explain-plan: the plan as one JSON record on stdout |
 | `--prompt` `PROMPT` | - | Text prompt for generation |
+<<<<<<< HEAD
 | `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
+=======
+| `--input` `INPUT` | - | Input file path routed by family declaration |
+>>>>>>> origin/main
 | `--audio` `AUDIO` | - | Input audio file path (for speech-to-text models) |
 | `--steps` `STEPS` | - | Number of inference steps |
 | `--cfg` `CFG` | - | Guidance scale |
 | `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: container or 0.75) |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
-| `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = the budget the machine computes; serving.kv_host_tier_mb: 0 in system.yml turns it off) |
+| `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = default break-even gate: uses the profile budget only where restoring beats recomputing; &gt; 0 forces on with that cap; serving.kv_host_tier_mb: 0 turns it off) |
 | `--hicache-l3-dir` `HICACHE_L3_DIR` | - | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
@@ -783,7 +796,7 @@ neurobrix drift [options]
 | `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (not wired in this version: refused by name) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Voice to clone from a recording (not wired in this version: refused by name) |
-| `--speaker` `SPEAKER` | - | Speaker preset id (tts) |
+| `--speaker`, `--voice` `SPEAKER` | - | Voice / speaker preset id (tts) |
 | `--video` `VIDEO` | - | Input video path (video v2v) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
