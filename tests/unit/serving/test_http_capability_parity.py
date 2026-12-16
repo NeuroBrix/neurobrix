@@ -178,7 +178,7 @@ def test_speech_reference_audio_and_stt_translations_refusals(tmp_path, monkeypa
     # STT without <|translate|> refuses /v1/audio/translations 400
     door_stt, h_stt, _ = _fake_door(tmp_path / "stt", family="stt")
     with pytest.raises(errors.ApiError) as exc2:
-        routes.audio_translations(door_stt, h_stt, {"model": "demo-stt", "file": ("a.wav", b"RIFF")})
+        routes.audio_transcriptions(door_stt, h_stt, {"model": "demo-stt", "file": ("a.wav", b"RIFF")}, default_task="translate", endpoint="/v1/audio/translations")
     assert exc2.value.status == 400
 
     # STT with <|translate|> succeeds on /v1/audio/translations
@@ -187,7 +187,7 @@ def test_speech_reference_audio_and_stt_translations_refusals(tmp_path, monkeypa
         family="stt",
         added_tokens={"<|en|>": 50259, "<|fr|>": 50265, "<|transcribe|>": 50359, "<|translate|>": 50358},
     )
-    res = routes.audio_translations(door_tr, h_tr, {"model": "demo-stt", "file": ("a.wav", b"RIFF")})
+    res = routes.audio_transcriptions(door_tr, h_tr, {"model": "demo-stt", "file": ("a.wav", b"RIFF")}, default_task="translate", endpoint="/v1/audio/translations")
     assert res == {"text": "ok"}
     assert calls_tr[-1][1]["task"] == "translate"
 
@@ -259,3 +259,52 @@ def test_real_inference_engine_request_inputs_and_cached_capabilities(tmp_path):
     c2 = eng_cap.capabilities()
     assert c1 is c2
     assert c1["family"] == "llm"
+
+
+def test_audio_llm_no_stt_tasks_no_thinking_and_video_non_cfg_negative_prompt_refused(tmp_path, monkeypatch):
+    from neurobrix.core.runtime.capabilities import describe_container_capabilities
+    monkeypatch.setattr(routes, "_run", lambda door, handler, m, fn, **kw: (SimpleNamespace(op_id="1"), fn()))
+
+    # 449-2a & 449-2b: audio_llm never advertises stt.tasks or thinking, and refuses task / enable_thinking with 400
+    c_al = tmp_path / "audio_llm_c"
+    c_al.mkdir()
+    (c_al / "manifest.json").write_text(json.dumps({"family": "audio_llm", "components": {"audio_encoder": {}, "lm": {}}}))
+    (c_al / "topology.json").write_text(json.dumps({"flow": {"type": "audio_llm"}}))
+    (c_al / "runtime").mkdir()
+    (c_al / "runtime" / "defaults.json").write_text(json.dumps({"language_tokens": {"en": 1}}))
+    caps_al = describe_container_capabilities(
+        c_al, chat_template_text="{% if enable_thinking %}<think>{% endif %}{{ messages }}",
+    )
+    assert caps_al["controls"]["stt"]["tasks"] == []
+    assert caps_al["controls"]["thinking"]["supported"] is False
+
+    door_al, h_al, _ = _fake_door(tmp_path / "al_door", family="audio_llm", topology={"flow": {"type": "audio_llm"}})
+    with pytest.raises(errors.ApiError) as exc_t:
+        routes.audio_transcriptions(
+            door_al, h_al, {"model": "demo-audio_llm", "file": ("a.wav", b"RIFF"), "prompt": "transcribe"},
+            default_task="translate", endpoint="/v1/audio/translations",
+        )
+    assert exc_t.value.status == 400
+
+    # 449-3: non-CFG video reports negative_prompt=False and videos_generations refuses negative_prompt with 400
+    c_v = tmp_path / "vid_nocfg"
+    c_v.mkdir()
+    (c_v / "manifest.json").write_text(json.dumps({"family": "video", "components": {"dit": {}, "vae_decoder": {}}}))
+    (c_v / "topology.json").write_text(json.dumps({"flow": {"type": "iterative_process", "cfg": False}}))
+    (c_v / "runtime").mkdir()
+    (c_v / "runtime" / "defaults.json").write_text(json.dumps({"guidance_scale": 1.0}))
+    caps_v = describe_container_capabilities(c_v)
+    assert caps_v["controls"]["negative_prompt"] is False
+
+    door_vn, h_vn, _ = _fake_door(
+        tmp_path / "vn_door", family="video",
+        topology={"flow": {"type": "iterative_process", "cfg": False}, "components": {"dit": {}, "vae_decoder": {}}},
+        defaults={"guidance_scale": 1.0},
+    )
+    with pytest.raises(errors.ApiError) as exc_neg:
+        routes.videos_generations(door_vn, h_vn, {"model": "demo-video", "prompt": "waves", "negative_prompt": "blur"})
+    assert exc_neg.value.status == 400
+
+    with pytest.raises(errors.ApiError) as exc_type:
+        routes.videos_generations(door_vn, h_vn, {"model": "demo-video", "prompt": "waves", "negative_prompt": 123})
+    assert exc_type.value.status == 400

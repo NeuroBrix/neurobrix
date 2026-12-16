@@ -541,10 +541,13 @@ def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer)
         raise errors.unsupported("chat_template_kwargs", f"a {served.family} model does not apply a chat template")
     enable_thinking = body.get("enable_thinking")
     if enable_thinking is not None:
+        if served.family not in ("llm", "vlm"):
+            raise errors.unsupported("enable_thinking", f"a {served.family} model does not execute enable_thinking")
         if not isinstance(enable_thinking, bool):
             raise errors.ApiError(400, "`enable_thinking` must be a boolean", param="enable_thinking")
         from neurobrix.core.module.tokenizer.chat_template import validate_thinking_toggle
-        engine = getattr(door.daemon, "_engine", None)
+        daemon = getattr(door, "daemon", None)
+        engine = getattr(daemon, "_engine", None)
         tpl = engine.chat_template_text() if callable(getattr(engine, "chat_template_text", None)) else None
         pkg = getattr(engine, "package", None)
         defaults = getattr(pkg, "defaults", None) if pkg is not None else None
@@ -989,7 +992,8 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
     if body.get("quality") not in (None, "auto", "standard"):
         raise errors.unsupported("quality", "only auto or standard: the engine has no quality tiers; "
                                             "`steps` and `guidance_scale` set the render")
-    if body.get("negative_prompt") is not None and not caps.get("controls", {}).get("negative_prompt"):
+    _img_eng = getattr(getattr(door, "daemon", None), "_engine", None)
+    if body.get("negative_prompt") is not None and getattr(_img_eng, "package", None) is not None and not caps.get("controls", {}).get("negative_prompt"):
         raise errors.unsupported("negative_prompt", "this container does not support negative prompting")
     strength = validate_strength(body, caps)
     n = _number(body, "n", int, 1) or 1
@@ -1065,8 +1069,6 @@ def videos_generations(door, handler, body) -> Any:
         raise errors.unsupported("output_format", "only mp4: the engine writes MP4 videos")
     strength = validate_strength(body, caps)
     params: Dict[str, Any] = {"prompt": body["prompt"], "mode": mode}
-    if body.get("negative_prompt") is not None:
-        params["negative_prompt"] = str(body["negative_prompt"])
     if strength is not None:
         params["strength"] = strength
     _parse_size(body, params)
@@ -1077,6 +1079,21 @@ def videos_generations(door, handler, body) -> Any:
         v = _number(body, k, typ, lo)
         if v is not None:
             params[dst] = v
+    neg = body.get("negative_prompt")
+    if neg is not None:
+        if not isinstance(neg, str):
+            raise errors.ApiError(400, "`negative_prompt` must be a string", param="negative_prompt")
+        _vid_eng = getattr(getattr(door, "daemon", None), "_engine", None)
+        if getattr(_vid_eng, "package", None) is not None and not caps.get("controls", {}).get("negative_prompt"):
+            raise errors.unsupported("negative_prompt", "this container does not support negative prompting")
+        if neg:
+            from neurobrix.core.flow.latent_conditioning import validate_negative_prompt
+            _topo = getattr(getattr(_vid_eng, "_pkg", None), "topology", None)
+            try:
+                validate_negative_prompt(neg, family=served.family, mode=mode, topology=_topo, guidance_scale=params.get("cfg"))
+            except RuntimeError as exc:
+                raise errors.ApiError(400, str(exc), param="negative_prompt") from exc
+            params["negative_prompt"] = neg
     spool = _spool(door, f"{int(time.time() * 1e6)}") if body.get("input_image") is not None else None
     try:
         if spool is not None and body.get("input_image") is not None:
@@ -1158,6 +1175,8 @@ def audio_transcriptions(door, handler, form: Dict[str, Any], *,
                                 "its family does not answer an audio input with text")
     language = str(form["language"]) if form.get("language") else None
     task = default_task or (str(form["task"]) if form.get("task") else None)
+    if task and served.family == "audio_llm":
+        raise errors.unsupported("task", "audio_llm containers do not accept --task or /v1/audio/translations")
     if language or task:
         validate_stt_params(language, task, served_capabilities(door))
     upload = form.get("file")
@@ -1370,6 +1389,3 @@ def plan(door, handler, params: Dict[str, Any], *, from_query: bool = False) -> 
         raise errors.ApiError(400, "Cannot compute placement plan for the requested model.", param="target") from exc
     return {"schema": f"neurobrix.plan/{SCHEMAS['plan']}", "engine": __version__, **rec}
 
-
-def audio_translations(door, handler, form: Dict[str, Any]) -> Any:
-    return audio_transcriptions(door, handler, form, default_task="translate", endpoint="/v1/audio/translations")

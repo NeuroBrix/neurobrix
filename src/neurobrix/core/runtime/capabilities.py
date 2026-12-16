@@ -305,9 +305,12 @@ def _stt_capabilities(family: str, root: Path, defaults: Dict[str, Any], tokeniz
                 seen.add(code)
                 langs.append(code)
 
-    task_table = defaults.get("task_tokens") if isinstance(defaults.get("task_tokens"), dict) else {}
-    has_translate = ("<|translate|>" in special_set) or ("translate" in task_table)
-    tasks = ["transcribe"] + (["translate"] if has_translate else [])
+    if family == "audio_llm":
+        tasks: List[str] = []
+    else:
+        task_table = defaults.get("task_tokens") if isinstance(defaults.get("task_tokens"), dict) else {}
+        has_translate = ("<|translate|>" in special_set) or ("translate" in task_table)
+        tasks = ["transcribe"] + (["translate"] if has_translate else [])
     supports_auto = bool(langs) or any(
         int(pos) == 1 and tid is not None for pos, tid in (defaults.get("forced_decoder_ids") or [])
     )
@@ -357,19 +360,22 @@ def describe_container_capabilities(
         modes["default"], modes["supported"],
     )
 
-    flow_type = str((topo.get("flow") or {}).get("type") or "")
+    flow = topo.get("flow") or {}
+    flow_type = str(flow.get("type") or "")
     is_diffusion = flow_type == "iterative_process"
+    _def_cfg = defs.get("guidance_scale")
+    cfg_supported = (flow.get("cfg") is not False) and (_def_cfg is None or float(_def_cfg) > 1.0)
     strength_supported = ("img2img" in modes["supported"]) or ("v2v" in modes["supported"])
     tpl_text = _read_chat_template_text(root, chat_template_text, tokenizer)
     ct_kwargs = declared_kwargs(tpl_text, strict=True) if tpl_text else []
-    thinking_supported = "enable_thinking" in ct_kwargs
+    thinking_supported = (family in ("llm", "vlm")) and ("enable_thinking" in ct_kwargs)
     thinking_default = defs.get("enable_thinking") if thinking_supported else None
 
     res_supported = family in ("image", "video") or bool((topo.get("flow") or {}).get("image_gen"))
     vid_supported = family == "video"
 
     controls = {
-        "negative_prompt": bool(is_diffusion),
+        "negative_prompt": bool(is_diffusion and cfg_supported),
         "strength": {
             "supported": bool(strength_supported),
             "default": float(defs["strength"]) if (strength_supported and defs.get("strength") is not None) else None,
