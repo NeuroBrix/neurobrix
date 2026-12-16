@@ -66,9 +66,11 @@ neurobrix run [options]
 | `--explain-plan` | off | Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything |
 | `--json` | off | with --explain-plan: the plan as one JSON record on stdout |
 | `--prompt` `PROMPT` | - | Text prompt for generation |
+| `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
 | `--audio` `AUDIO` | - | Input audio file path (for speech-to-text models) |
 | `--steps` `STEPS` | - | Number of inference steps |
 | `--cfg` `CFG` | - | Guidance scale |
+| `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: container or 0.75) |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
 | `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = the budget the machine computes; serving.kv_host_tier_mb: 0 in system.yml turns it off) |
@@ -110,6 +112,8 @@ neurobrix run [options]
 | `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | - | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
 | `--chat` | - | Force chat template formatting |
 | `--no-chat` | off | Force raw text completion |
+| `--thinking` | - | Enable reasoning/thinking mode when the container chat template declares enable_thinking |
+| `--no-thinking` | off | Disable reasoning/thinking mode when the container chat template declares enable_thinking |
 | `--profile-kernels` `JSON` | - | Time every GPU kernel of the request on its own (Triton modes only; Metal) and print them ranked by GPU time (with JSON: the whole table written there); each kernel runs alone, so the table ranks kernels and is not the run's speed |
 | `--proof-card` `N` | - | A spare card the run is given for the element-wise proofs of its first launch (a visible ordinal, numbered as the plan numbers its cards; Triton modes): declared to the library with the plan's own cards, the proof's worker runs on the freest of them. Without it, only the plan's cards |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
@@ -592,9 +596,11 @@ neurobrix calibrate [options]
 | `--explain-plan` | off | Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything |
 | `--json` | off | with --explain-plan: the plan as one JSON record on stdout |
 | `--prompt` `PROMPT` | - | Text prompt for generation |
+| `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
 | `--audio` `AUDIO` | - | Input audio file path (for speech-to-text models) |
 | `--steps` `STEPS` | - | Number of inference steps |
 | `--cfg` `CFG` | - | Guidance scale |
+| `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: container or 0.75) |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
 | `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = the budget the machine computes; serving.kv_host_tier_mb: 0 in system.yml turns it off) |
@@ -636,6 +642,8 @@ neurobrix calibrate [options]
 | `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | - | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
 | `--chat` | - | Force chat template formatting |
 | `--no-chat` | off | Force raw text completion |
+| `--thinking` | - | Enable reasoning/thinking mode when the container chat template declares enable_thinking |
+| `--no-thinking` | off | Disable reasoning/thinking mode when the container chat template declares enable_thinking |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## autotune
@@ -737,9 +745,11 @@ neurobrix drift [options]
 | `--explain-plan` | off | Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything |
 | `--json` | off | with --explain-plan: the plan as one JSON record on stdout |
 | `--prompt` `PROMPT` | - | Text prompt for generation |
+| `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
 | `--audio` `AUDIO` | - | Input audio file path (for speech-to-text models) |
 | `--steps` `STEPS` | - | Number of inference steps |
 | `--cfg` `CFG` | - | Guidance scale |
+| `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: container or 0.75) |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
 | `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = the budget the machine computes; serving.kv_host_tier_mb: 0 in system.yml turns it off) |
@@ -781,6 +791,8 @@ neurobrix drift [options]
 | `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | - | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
 | `--chat` | - | Force chat template formatting |
 | `--no-chat` | off | Force raw text completion |
+| `--thinking` | - | Enable reasoning/thinking mode when the container chat template declares enable_thinking |
+| `--no-thinking` | off | Disable reasoning/thinking mode when the container chat template declares enable_thinking |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## coverage
