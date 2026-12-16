@@ -160,6 +160,107 @@ def dump_leg(span_ids, codes, mel: np.ndarray, wav: np.ndarray, speaker: str) ->
     log.debug(f"   [speech_cfm] NBX_SPEECH_DUMP -> {dump_dir}/speech_leg_dump.npz")
 
 
+def reference_audio_encoder_slots(comps: Dict[str, Any], available_components) -> Dict[str, str]:
+    """Resolve declared speaker_encoder AND speech_tokenizer slots for runtime `--reference-audio`
+    voice cloning in speech_cfm. Refuses by name when either required encoder is absent."""
+    avail = set(available_components or ())
+    sp_enc = next(
+        (str(comps[k]) for k in ("speaker_encoder", "voice_encoder", "ve") if comps.get(k) and comps[k] in avail),
+        None,
+    )
+    if sp_enc is None:
+        raise RuntimeError(
+            "ZERO FALLBACK: --reference-audio on speech_cfm requires a declared speaker_encoder "
+            "in topology.flow.speech.components; this container declares none."
+        )
+    st_comp = next(
+        (str(comps[k]) for k in ("speech_tokenizer", "prompt_encoder", "s3_encoder") if comps.get(k) and comps[k] in avail),
+        None,
+    )
+    if st_comp is None:
+        raise RuntimeError(
+            "ZERO FALLBACK: --reference-audio on speech_cfm requires a declared speech_tokenizer "
+            "in topology.flow.speech.components alongside speaker_encoder; this container declares none."
+        )
+    return {"speaker_encoder": sp_enc, "speech_tokenizer": st_comp}
+
+
+def _require_dsp_int(voc: Dict[str, Any], key: str) -> int:
+    val = voc.get(key)
+    if val is None:
+        raise RuntimeError(
+            f"ZERO FALLBACK: --reference-audio requires {key!r} declared in topology.flow.speech.vocoder."
+        )
+    return int(val)
+
+
+def extract_reference_mel_np(wav_path: str, voc: Dict[str, Any]) -> Tuple[np.ndarray, np.ndarray]:
+    """Load a reference WAV via core/module/audio/mel_dsp and compute (pcm_1d_f32, log_mel_2d_f32 [T, mel_bins])
+    strictly from the container's declared vocoder reference DSP parameters (no hardcoded fallbacks)."""
+    from neurobrix.core.module.audio import mel_dsp
+    sr = _require_dsp_int(voc, "ref_sample_rate")
+    mel_bins = _require_dsp_int(voc, "mel_bins")
+    n_fft = _require_dsp_int(voc, "ref_n_fft")
+    hop = _require_dsp_int(voc, "ref_hop_length")
+    win = int(voc["ref_win_length"]) if voc.get("ref_win_length") is not None else n_fft
+    pcm = mel_dsp.load_audio(wav_path, sr).astype(np.float32)
+    power = mel_dsp.stft_power(pcm, n_fft, win, hop)
+    fb = mel_dsp.mel_filters(sr, n_fft, mel_bins, htk=False, norm="slaney")
+    mel_spec = np.maximum(fb @ power, 1e-10)
+    log_mel = np.log(mel_spec).T.astype(np.float32)
+    return pcm, np.ascontiguousarray(log_mel)
+
+
+def extract_graph_audio_input(
+    wav_path: str,
+    dag: Dict[str, Any],
+    voc: Dict[str, Any],
+) -> Tuple[str, np.ndarray, str]:
+    """Prepare the audio/mel input declared by a speaker encoder graph using the container's
+    declared vocoder DSP contract. Refuses missing input specs or unknown mel layouts by name."""
+    from neurobrix.core.module.audio import mel_dsp
+    in_spec = next((t for t in (dag or {}).get("tensors", {}).values() if t.get("input_name")), None)
+    if in_spec is None:
+        raise RuntimeError("ZERO FALLBACK: speaker_encoder graph declares no named input tensor.")
+    in_name = str(in_spec["input_name"])
+    shape = list(in_spec.get("shape") or [])
+    sym_dims = ((in_spec.get("symbolic_shape") or {}).get("dims") or [])
+    dtype_str = str(in_spec.get("dtype") or "float32")
+
+    sr = _require_dsp_int(voc, "ref_sample_rate")
+    pcm = mel_dsp.load_audio(wav_path, sr).astype(np.float32)
+    if any(k in in_name.lower() for k in ("wav", "audio", "pcm")):
+        return in_name, np.ascontiguousarray(pcm[None]), dtype_str
+
+    mel_bins = _require_dsp_int(voc, "mel_bins")
+    if len(shape) != 3:
+        raise RuntimeError(f"ZERO FALLBACK: speaker_encoder mel input {in_name!r} has non-3D shape {shape}.")
+    d1, d2 = shape[1], shape[2]
+    s1_fixed = len(sym_dims) == 3 and isinstance(sym_dims[1], int)
+    s2_fixed = len(sym_dims) == 3 and isinstance(sym_dims[2], int)
+    if d2 == mel_bins:
+        channels_last = True
+        fixed_frames = int(d1) if (isinstance(d1, int) and (s1_fixed or not sym_dims)) else None
+    elif d1 == mel_bins:
+        channels_last = False
+        fixed_frames = int(d2) if (isinstance(d2, int) and (s2_fixed or not sym_dims)) else None
+    else:
+        raise RuntimeError(
+            f"ZERO FALLBACK: speaker_encoder input {in_name!r} shape {shape} does not match "
+            f"declared mel_bins={mel_bins} on axis 1 or 2."
+        )
+
+    _, log_mel = extract_reference_mel_np(wav_path, voc)
+    if fixed_frames is not None and fixed_frames > 0:
+        if log_mel.shape[0] >= fixed_frames:
+            log_mel = log_mel[:fixed_frames]
+        else:
+            pad = np.zeros((fixed_frames - log_mel.shape[0], mel_bins), dtype=np.float32)
+            log_mel = np.concatenate([log_mel, pad], axis=0)
+    arr = log_mel[None, :, :] if channels_last else log_mel.T[None, :, :]
+    return in_name, np.ascontiguousarray(arr), dtype_str
+
+
 # Power-of-two bucket floor for causal AR SequenceGraph capture: amortizes graph
 # captures across the first 32 tokens without padding tiny steps past a warp tile.
 CAUSAL_AR_MIN_BUCKET = 32

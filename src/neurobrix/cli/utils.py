@@ -157,8 +157,6 @@ def find_model(model_name: str) -> Path:
 #: silence, the model ran as if the flag were absent (2026-11-10: `--reference-audio` with a voice to clone gave the
 #: bytes of the run without it). A flag leaves this table the day a flow reads it.
 UNREAD_FLAGS = {
-    "reference_audio": ("--reference-audio", "cloning a voice from a reference recording is not wired in this version; "
-                                             "the model speaks with its own or a preset voice (--speaker)"),
     "reference_image": ("--reference-image", "conditioning on a style reference image is not wired in this version"),
 }
 

@@ -169,6 +169,51 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
         sys.exit(1)
 
 
+def _bind_warm_audio_flags(args, family: str, mode, kwargs: dict) -> None:
+    from neurobrix.core.flow.audio_utils import validate_audio_speech_request_flags
+    validate_audio_speech_request_flags(
+        family,
+        language=getattr(args, "language", None),
+        task=getattr(args, "task", None),
+        reference_audio=getattr(args, "reference_audio", None),
+        mode=mode,
+    )
+    for attr in ("speaker", "language", "task", "reference_audio"):
+        val = getattr(args, attr, None)
+        if val is not None:
+            kwargs[attr] = val
+
+
+def _phoneme_prompt_len(args, prompt: str, cached_defaults: dict, cache_path, vocab) -> int:
+    from neurobrix.core.module.audio.g2p import phoneme_ids, request_voice
+    from neurobrix.core.flow.audio_utils import apply_tts_template, shipped_voices
+    has_vp = (Path(cache_path) / "modules" / "voices").is_dir() and bool(shipped_voices(cache_path)[1])
+    text = apply_tts_template(
+        prompt, cached_defaults.get("tts_prompt_template"),
+        voice=getattr(args, "speaker", None), defaults=cached_defaults,
+        has_voicepack=has_vp,
+    )
+    voice = request_voice({"speaker": getattr(args, "speaker", None)}, cached_defaults)
+    return len(phoneme_ids(text, str(cache_path), vocab, cached_defaults.get("phoneme_lang", "a"), voice)[1])
+
+
+def _bind_and_validate_audio_speech_inputs(args, family, inputs: dict) -> None:
+    from neurobrix.core.flow.audio_utils import validate_audio_speech_request_flags
+    if getattr(args, "speaker", None) is not None:
+        inputs["global.speaker"] = args.speaker
+    lang = getattr(args, "language", None)
+    task = getattr(args, "task", None)
+    ref_audio = getattr(args, "reference_audio", None)
+    mode = inputs.get("global.mode") or getattr(args, "mode", None)
+    validate_audio_speech_request_flags(family, language=lang, task=task, reference_audio=ref_audio, mode=mode)
+    if lang is not None:
+        inputs["global.language"] = lang
+    if task is not None:
+        inputs["global.task"] = task
+    if ref_audio is not None:
+        inputs["global.reference_audio"] = ref_audio
+
+
 def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
     for attr, key in (('speaker', 'speaker'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking')):
         val = getattr(args, attr, None)
@@ -216,6 +261,7 @@ def _try_warm_path(args) -> bool:
     fmt = get_output_format(family)
     if mode is not None:
         kwargs["mode"] = mode
+    _bind_warm_audio_flags(args, family, mode, kwargs)
     _attach_optional_warm_kwargs(args, kwargs)
     # the request's consent to a slow plan reaches the daemon (its re-plan after a device out-of-memory descends with it)
     if getattr(args, "accept_slow", False):
@@ -594,13 +640,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     _vocab = cached_defaults.get("phoneme_vocab")
     _prompt = getattr(args, 'prompt', None)
     if _vocab and _prompt is not None and "tokenizer" not in (manifest.get("modules") or {}):
-        from neurobrix.core.module.audio.g2p import phoneme_ids, request_voice
-        _tpl = cached_defaults.get("tts_prompt_template")
-        _text = _tpl.format(text=_prompt) if _tpl and "{text}" in _tpl else _prompt
-        seq_len = len(phoneme_ids(_text, str(cache_path), _vocab,
-                                  cached_defaults.get("phoneme_lang", "a"),
-                                  request_voice({"speaker": getattr(args, 'speaker', None)},
-                                                cached_defaults))[1])
+        seq_len = _phoneme_prompt_len(args, _prompt, cached_defaults, cache_path, _vocab)
     # The prompt's token count where the flow tokenizes it and prefills it alone: an autoregressive TEXT request (no
     # input image or audio, whose own tokens the flow adds beside the prompt's). The decoder's sequence symbol is bound
     # to it - without it the symbol took the build's extent and a 400-token prompt was priced as the build's few tokens
@@ -1310,8 +1350,7 @@ def cmd_run(args):
     # speech-capable builds.
     if mode is not None:
         inputs["global.mode"] = mode
-    if getattr(args, 'speaker', None) is not None:
-        inputs["global.speaker"] = args.speaker
+    _bind_and_validate_audio_speech_inputs(args, family, inputs)
 
     log.debug(f"   CLI inputs: {list(inputs.keys())}")
 

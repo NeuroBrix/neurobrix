@@ -249,7 +249,7 @@ def test_dual_ar_n_rows_uses_first_matching_inp_tensor(tmp_path, monkeypatch, te
     noop = lambda *_a, **_k: None
     engine = DualAREngine(ctx, noop, noop, noop, noop)
     engine._ensure_weights_loaded = lambda _c: None
-    monkeypatch.setattr("neurobrix.core.flow.audio_utils.dual_ar_prompt_ids", lambda *_a: [1, 2])
+    monkeypatch.setattr("neurobrix.core.flow.audio_utils.dual_ar_prompt_ids", lambda *_a, **_kw: [1, 2])
 
     res = engine._setup_dual_ar([{"component": "model"}], {"max_tokens": 8})
     assert res[10] == expected_codebooks

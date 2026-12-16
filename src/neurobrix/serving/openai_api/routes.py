@@ -47,7 +47,7 @@ _IMAGE_KEYS = {"model", "prompt", "n", "size", "response_format", "user", "seed"
                "output_format", "quality", "negative_prompt"}
 _SPEECH_KEYS = {"model", "input", "voice", "response_format", "seed", "temperature"}
 _EMBEDDING_KEYS = {"model", "input", "encoding_format", "dimensions", "user"}
-_TRANSCRIPTION_KEYS = {"model", "file", "prompt", "response_format", "temperature"}
+_TRANSCRIPTION_KEYS = {"model", "file", "prompt", "response_format", "temperature", "language"}
 
 _NEUTRAL = {
     "n": (1,), "logprobs": (False, None), "top_logprobs": (None, 0), "echo": (False,),
@@ -1004,8 +1004,8 @@ def audio_speech(door, handler, body) -> bytes:
     return _binary(door, handler, "/v1/audio/speech", mode, params, ".wav")
 
 
-def audio_transcriptions(door, handler, form: Dict[str, Any]) -> Any:
-    _check_keys(form, _TRANSCRIPTION_KEYS, "/v1/audio/transcriptions")
+def audio_transcriptions(door, handler, form: Dict[str, Any], *, default_task: Optional[str] = None, endpoint: str = "/v1/audio/transcriptions") -> Any:
+    _check_keys(form, _TRANSCRIPTION_KEYS, endpoint)
     model = _model(door, form)
     served = Served(door.daemon._engine)
     if "--audio" not in served.required or not any(served.ext.get(m) == ".txt" for m in served.supported):
@@ -1024,6 +1024,10 @@ def audio_transcriptions(door, handler, form: Dict[str, Any]) -> Any:
         raise errors.ApiError(400, f"a {served.family} model needs a `prompt` (the instruction it applies to the audio)", param="prompt")
     if prompt:
         params["prompt"] = prompt
+    if form.get("language"):
+        params["language"] = str(form["language"])
+    if default_task:
+        params["task"] = default_task
     if form.get("temperature") not in (None, ""):
         try:
             params["temperature"] = float(form["temperature"])
@@ -1216,3 +1220,7 @@ def plan(door, handler, params: Dict[str, Any], *, from_query: bool = False) -> 
         _log.warning("HTTP /v1/plan failed for %s: %s", slug, exc)
         raise errors.ApiError(400, "Cannot compute placement plan for the requested model.", param="target") from exc
     return {"schema": f"neurobrix.plan/{SCHEMAS['plan']}", "engine": __version__, **rec}
+
+
+def audio_translations(door, handler, form: Dict[str, Any]) -> Any:
+    return audio_transcriptions(door, handler, form, default_task="translate", endpoint="/v1/audio/translations")

@@ -542,6 +542,13 @@ class TritonAutoregressiveHandler:
         # different prefill → garbage decode. Was the orpheus triton bug.
         chat_mode = declared_chat_mode(defaults, self.ctx.variable_resolver.resolved.get("global.chat_mode"))
 
+        if defaults.get("tts_prompt_template") or defaults.get("voices"):
+            from neurobrix.core.flow.audio_utils import apply_tts_template, request_voice_from_resolved
+            prompt = apply_tts_template(
+                prompt, defaults.get("tts_prompt_template"),
+                voice=request_voice_from_resolved(self.ctx.variable_resolver.resolved),
+                defaults=defaults,
+            )
         enable_thinking = self.ctx.variable_resolver.resolved.get("global.enable_thinking")
         token_ids = prompt_token_ids(
             tokenizer, prompt, defaults, is_image_ar, chat_mode, enable_thinking=enable_thinking

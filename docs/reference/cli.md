@@ -100,8 +100,10 @@ neurobrix run [options]
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (not wired in this version: refused by name) |
-| `--reference-audio` `REFERENCE_AUDIO` | - | Voice to clone from a recording (not wired in this version: refused by name) |
-| `--speaker`, `--voice` `SPEAKER` | - | Voice / speaker preset id (tts) |
+| `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path (refused unless container declares speaker_encoder + speech_tokenizer) |
+| `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech) |
+| `--language` `LANGUAGE` | - | Spoken language code or name, or auto (stt, audio_llm) |
+| `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
 | `--video` `VIDEO` | - | Input video path (video v2v) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
@@ -632,8 +634,10 @@ neurobrix calibrate [options]
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (not wired in this version: refused by name) |
-| `--reference-audio` `REFERENCE_AUDIO` | - | Voice to clone from a recording (not wired in this version: refused by name) |
-| `--speaker`, `--voice` `SPEAKER` | - | Voice / speaker preset id (tts) |
+| `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path (refused unless container declares speaker_encoder + speech_tokenizer) |
+| `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech) |
+| `--language` `LANGUAGE` | - | Spoken language code or name, or auto (stt, audio_llm) |
+| `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
 | `--video` `VIDEO` | - | Input video path (video v2v) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
@@ -782,8 +786,10 @@ neurobrix drift [options]
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (not wired in this version: refused by name) |
-| `--reference-audio` `REFERENCE_AUDIO` | - | Voice to clone from a recording (not wired in this version: refused by name) |
-| `--speaker`, `--voice` `SPEAKER` | - | Voice / speaker preset id (tts) |
+| `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path (refused unless container declares speaker_encoder + speech_tokenizer) |
+| `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech) |
+| `--language` `LANGUAGE` | - | Spoken language code or name, or auto (stt, audio_llm) |
+| `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
 | `--video` `VIDEO` | - | Input video path (video v2v) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |

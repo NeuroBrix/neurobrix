@@ -175,7 +175,13 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         # Forced decoder positions (language/task tokens) and the prompt
         # length - in long-form the vendor drops a forced
         # <|notimestamps|> (stt_longform.whisper_forced_map).
-        forced_map = whisper_forced_map(defaults, ts_ids, timestamps=seek_ctx is not None)
+        _res = self.ctx.variable_resolver.resolved
+        forced_map = whisper_forced_map(
+            defaults, ts_ids, timestamps=seek_ctx is not None,
+            language=_res.get("global.language") or _res.get("language"),
+            task=_res.get("global.task") or _res.get("task"),
+            tokenizer=self.ctx.modules.get("tokenizer"),
+        )
         return (
             max_tokens, temperature, eos_token_id,
             defaults.get("decoder_start_token_id", eos_token_id),
