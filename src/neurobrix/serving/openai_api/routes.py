@@ -957,6 +957,26 @@ def _parse_size(body: Dict[str, Any], params: Dict[str, Any]) -> None:
         params["width"], params["height"] = w, h
 
 
+def _apply_negative_prompt(door, served: Served, mode: str, body: Dict[str, Any], caps: Dict[str, Any], params: Dict[str, Any]) -> None:
+    neg = body.get("negative_prompt")
+    if neg is None:
+        return
+    if not isinstance(neg, str):
+        raise errors.ApiError(400, "`negative_prompt` must be a string", param="negative_prompt")
+    eng = getattr(getattr(door, "daemon", None), "_engine", None)
+    if getattr(eng, "package", None) is not None and not caps.get("controls", {}).get("negative_prompt"):
+        raise errors.unsupported("negative_prompt", "this container does not support negative prompting")
+    if not neg:
+        return
+    from neurobrix.core.flow.latent_conditioning import validate_negative_prompt
+    topo = getattr(getattr(eng, "_pkg", None), "topology", None)
+    try:
+        validate_negative_prompt(neg, family=served.family, mode=mode, topology=topo, guidance_scale=params.get("cfg"))
+    except RuntimeError as exc:
+        raise errors.ApiError(400, str(exc), param="negative_prompt") from exc
+    params["negative_prompt"] = neg
+
+
 def _resolve_image_mode(served: Served, model: str, body: Dict[str, Any], caps: Dict[str, Any]) -> str:
     has_img = body.get("input_image") is not None
     if served.family == "upscaler":
@@ -992,9 +1012,6 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
     if body.get("quality") not in (None, "auto", "standard"):
         raise errors.unsupported("quality", "only auto or standard: the engine has no quality tiers; "
                                             "`steps` and `guidance_scale` set the render")
-    _img_eng = getattr(getattr(door, "daemon", None), "_engine", None)
-    if body.get("negative_prompt") is not None and getattr(_img_eng, "package", None) is not None and not caps.get("controls", {}).get("negative_prompt"):
-        raise errors.unsupported("negative_prompt", "this container does not support negative prompting")
     strength = validate_strength(body, caps)
     n = _number(body, "n", int, 1) or 1
     params: Dict[str, Any] = {**served.mode_arg(mode)}
@@ -1009,19 +1026,7 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
     cfg = _number(body, "guidance_scale", float, 0)
     if cfg is not None:
         params["cfg"] = cfg
-    neg = body.get("negative_prompt")
-    if neg is not None:
-        if not isinstance(neg, str):
-            raise errors.ApiError(400, "`negative_prompt` must be a string", param="negative_prompt")
-        if neg:
-            from neurobrix.core.flow.latent_conditioning import validate_negative_prompt
-            _eng = getattr(getattr(door, "daemon", None), "_engine", None)
-            _topo = getattr(getattr(_eng, "_pkg", None), "topology", None)
-            try:
-                validate_negative_prompt(neg, family=served.family, mode=mode, topology=_topo, guidance_scale=cfg)
-            except RuntimeError as exc:
-                raise errors.ApiError(400, str(exc), param="negative_prompt") from exc
-            params["negative_prompt"] = neg
+    _apply_negative_prompt(door, served, mode, body, caps, params)
     seed = _number(body, "seed", int)
     spool = _spool(door, f"{int(time.time() * 1e6)}") if body.get("input_image") is not None else None
     try:
@@ -1079,21 +1084,7 @@ def videos_generations(door, handler, body) -> Any:
         v = _number(body, k, typ, lo)
         if v is not None:
             params[dst] = v
-    neg = body.get("negative_prompt")
-    if neg is not None:
-        if not isinstance(neg, str):
-            raise errors.ApiError(400, "`negative_prompt` must be a string", param="negative_prompt")
-        _vid_eng = getattr(getattr(door, "daemon", None), "_engine", None)
-        if getattr(_vid_eng, "package", None) is not None and not caps.get("controls", {}).get("negative_prompt"):
-            raise errors.unsupported("negative_prompt", "this container does not support negative prompting")
-        if neg:
-            from neurobrix.core.flow.latent_conditioning import validate_negative_prompt
-            _topo = getattr(getattr(_vid_eng, "_pkg", None), "topology", None)
-            try:
-                validate_negative_prompt(neg, family=served.family, mode=mode, topology=_topo, guidance_scale=params.get("cfg"))
-            except RuntimeError as exc:
-                raise errors.ApiError(400, str(exc), param="negative_prompt") from exc
-            params["negative_prompt"] = neg
+    _apply_negative_prompt(door, served, mode, body, caps, params)
     spool = _spool(door, f"{int(time.time() * 1e6)}") if body.get("input_image") is not None else None
     try:
         if spool is not None and body.get("input_image") is not None:

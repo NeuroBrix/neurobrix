@@ -333,6 +333,46 @@ def _sanitized_defaults(defaults: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _controls_descriptor(
+    family: str, root: Path, topo: Dict[str, Any], defs: Dict[str, Any],
+    modes: Dict[str, Any], has_ref_audio: bool, chat_template_text: Optional[str], tokenizer: Any,
+) -> Dict[str, Any]:
+    flow = topo.get("flow") or {}
+    is_diffusion = str(flow.get("type") or "") == "iterative_process"
+    def_cfg = defs.get("guidance_scale")
+    cfg_supported = (flow.get("cfg") is not False) and (def_cfg is None or float(def_cfg) > 1.0)
+    strength_supported = ("img2img" in modes["supported"]) or ("v2v" in modes["supported"])
+    tpl_text = _read_chat_template_text(root, chat_template_text, tokenizer)
+    ct_kwargs = declared_kwargs(tpl_text, strict=True) if tpl_text else []
+    thinking_supported = (family in ("llm", "vlm")) and ("enable_thinking" in ct_kwargs)
+    thinking_default = defs.get("enable_thinking") if thinking_supported else None
+    res_supported = family in ("image", "video") or bool(flow.get("image_gen"))
+    vid_supported = family == "video"
+    return {
+        "negative_prompt": bool(is_diffusion and cfg_supported),
+        "strength": {
+            "supported": bool(strength_supported),
+            "default": float(defs["strength"]) if (strength_supported and defs.get("strength") is not None) else None,
+        },
+        "thinking": {
+            "supported": bool(thinking_supported),
+            "default": bool(thinking_default) if isinstance(thinking_default, bool) else None,
+        },
+        "voices": _voices_capabilities(root, defs, has_ref_audio),
+        "stt": _stt_capabilities(family, root, defs, tokenizer),
+        "resolution": {
+            "supported": bool(res_supported),
+            "default_width": int(defs["width"]) if (res_supported and defs.get("width") is not None) else None,
+            "default_height": int(defs["height"]) if (res_supported and defs.get("height") is not None) else None,
+        },
+        "video": {
+            "supported": bool(vid_supported),
+            "default_num_frames": int(defs["num_frames"]) if (vid_supported and defs.get("num_frames") is not None) else None,
+            "default_fps": int(defs["fps"]) if (vid_supported and defs.get("fps") is not None) else None,
+        },
+    }
+
+
 def describe_container_capabilities(
     cache_path: Any,
     *,
@@ -360,43 +400,7 @@ def describe_container_capabilities(
         modes["default"], modes["supported"],
     )
 
-    flow = topo.get("flow") or {}
-    flow_type = str(flow.get("type") or "")
-    is_diffusion = flow_type == "iterative_process"
-    _def_cfg = defs.get("guidance_scale")
-    cfg_supported = (flow.get("cfg") is not False) and (_def_cfg is None or float(_def_cfg) > 1.0)
-    strength_supported = ("img2img" in modes["supported"]) or ("v2v" in modes["supported"])
-    tpl_text = _read_chat_template_text(root, chat_template_text, tokenizer)
-    ct_kwargs = declared_kwargs(tpl_text, strict=True) if tpl_text else []
-    thinking_supported = (family in ("llm", "vlm")) and ("enable_thinking" in ct_kwargs)
-    thinking_default = defs.get("enable_thinking") if thinking_supported else None
-
-    res_supported = family in ("image", "video") or bool((topo.get("flow") or {}).get("image_gen"))
-    vid_supported = family == "video"
-
-    controls = {
-        "negative_prompt": bool(is_diffusion and cfg_supported),
-        "strength": {
-            "supported": bool(strength_supported),
-            "default": float(defs["strength"]) if (strength_supported and defs.get("strength") is not None) else None,
-        },
-        "thinking": {
-            "supported": bool(thinking_supported),
-            "default": bool(thinking_default) if isinstance(thinking_default, bool) else None,
-        },
-        "voices": _voices_capabilities(root, defs, has_ref_audio),
-        "stt": _stt_capabilities(family, root, defs, tokenizer),
-        "resolution": {
-            "supported": bool(res_supported),
-            "default_width": int(defs["width"]) if (res_supported and defs.get("width") is not None) else None,
-            "default_height": int(defs["height"]) if (res_supported and defs.get("height") is not None) else None,
-        },
-        "video": {
-            "supported": bool(vid_supported),
-            "default_num_frames": int(defs["num_frames"]) if (vid_supported and defs.get("num_frames") is not None) else None,
-            "default_fps": int(defs["fps"]) if (vid_supported and defs.get("fps") is not None) else None,
-        },
-    }
+    controls = _controls_descriptor(family, root, topo, defs, modes, has_ref_audio, chat_template_text, tokenizer)
 
     return {
         "family": family,
