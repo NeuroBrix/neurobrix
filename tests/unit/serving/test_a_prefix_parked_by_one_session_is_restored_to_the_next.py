@@ -468,10 +468,8 @@ def test_triton_execute_steps_restore_branch_uses_real_triton_lm_session(monkeyp
     monkeypatch.setattr("neurobrix.triton.flow.autoregressive.claim_the_executor", lambda *a, **kw: None)
 
     gen = handler.execute_steps()
-    try:
+    with pytest.raises(_SentinelStop):
         next(gen)
-    except _SentinelStop:
-        pass
     assert seen["restored_cache"] is priv_cache
     assert seen["restored_prompt_ids"] == [11, 22, 33]
     assert priv_cache.k_pools[0] is not None

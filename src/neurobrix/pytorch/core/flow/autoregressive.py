@@ -947,7 +947,7 @@ class AutoregressiveHandler(FlowHandler):
             _ld = _kv_cache.get_layer_devices()
             if _ld:
                 session.executor.__dict__["_kv_layer_devices"] = _ld
-        if getattr(self.ctx, "kv_session", None) is None and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
+        if batch_size == 1 and getattr(self.ctx, "kv_session", None) is None and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
             self.ctx.kv_tier.park([int(t) for t in input_ids[0].tolist()], _kv_cache)
         if self._can_speculate_ngram(session, strategy, generator, batch_size):
             yield from self._ngram_speculative_steps(session, strategy, generator, input_ids, hidden)
@@ -1064,7 +1064,7 @@ class AutoregressiveHandler(FlowHandler):
             from neurobrix.core.runtime.lm_facts import session_lm_name as _lm_name
             self._unload_component_weights(_lm_name(gen_info, self.ctx.executors))
         _kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
-        if kv_session is None and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
+        if int(input_ids.shape[0]) == 1 and kv_session is None and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
             from neurobrix.pytorch.kv_session import held_ids
             generated = [int(t) for t in generated_tokens.flatten().tolist()] if hasattr(generated_tokens, "flatten") else [int(t) for t in generated_tokens]
             self.ctx.kv_tier.park(held_ids(prompt_ids, generated, cache_len), _kv_cache)
@@ -1142,7 +1142,7 @@ class AutoregressiveHandler(FlowHandler):
             if self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
                 self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)   # a parked continuation restored
             start = reusable_prefix(kv_session.match(prompt_ids), session.recurrent_state)
-        elif self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_resume"):
+        elif batch_size == 1 and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_resume"):
             start = self.ctx.kv_tier.restore_into(_kv_cache, prompt_ids, session.recurrent_state)
         else:
             start = 0
@@ -1295,10 +1295,6 @@ class AutoregressiveHandler(FlowHandler):
                 executor.__dict__[KV_TAKEN] = kv_wrapper
         if kv_wrapper is None:
             kv_wrapper = StateCacheFactory.create(self.ctx, lm_config, device, dtype, hardware=_hardware)
-            _cache = getattr(kv_wrapper, "cache", None)
-            if _cache is not None and hasattr(_cache, "default_device"):
-                _cache.default_device = torch.device(device)
-                _cache._layer_devices = executor.__dict__.get("_kv_layer_devices")
             if kv_session is not None:            # a served session: past the plan's cache, the host spill (R30)
                 from neurobrix.core.state.kv_tier import attach_spill, session_chunk_reserve
                 log.info(attach_spill(kv_wrapper.cache, self.ctx.kv_tier,
@@ -1306,6 +1302,10 @@ class AutoregressiveHandler(FlowHandler):
                                        int(lm_config.get("max_position_embeddings") or 0)))
                 kv_wrapper.spill_scores_bytes = session_chunk_reserve(getattr(self.ctx.plan, "kv_cache_plan", None), _itemsize)
                 executor.__dict__["_kv_served_wrapper"] = kv_wrapper
+        _cache = getattr(kv_wrapper, "cache", None)
+        if _cache is not None and hasattr(_cache, "default_device"):
+            _cache.default_device = torch.device(device)
+            _cache._layer_devices = executor.__dict__.get("_kv_layer_devices")
         if kv_session is not None:
             kv_session.bind(executor, kv_wrapper, kv_wrapper.cache)
         # Register interceptors

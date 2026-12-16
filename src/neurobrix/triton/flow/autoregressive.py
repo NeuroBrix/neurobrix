@@ -313,7 +313,7 @@ class TritonAutoregressiveHandler:
             if self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
                 self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)   # a parked continuation restored
             start = reusable_prefix(kv_session.match(prompt_ids), session.recurrent_state)
-        elif self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_resume"):
+        elif batch_size == 1 and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_resume"):
             self._place_private_cache_for_restore(_kv_cache, session.executor)
             start = self.ctx.kv_tier.restore_into(_kv_cache, prompt_ids, session.recurrent_state)
         else:
@@ -322,7 +322,7 @@ class TritonAutoregressiveHandler:
             # the host ids always: a prompt past a served card's pages takes the chunked path too (TritonLMSession.prefill)
             hidden = yield from session.prefill_steps(input_ids, batch_size, start=start, chunk=chunk, ids=prompt_ids)
             _phase_mark("flow.prefill.done", _dev_sync, _mem_note)
-            if kv_session is None and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
+            if batch_size == 1 and kv_session is None and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
                 self.ctx.kv_tier.park(prompt_ids, _kv_cache)
 
             # Teacher-forced scoring mode (quant-ppl-scoring, tier row
@@ -384,7 +384,7 @@ class TritonAutoregressiveHandler:
                 # pinned host, killed in turn 3; DeepSeek-Coder-V2-Lite on 32 GB: a device OOM in turn 2, 2026-11-08)
                 self._unload_component_weights(session_lm_name(gen_info, self.ctx.executors))
             _kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
-            if kv_session is None and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
+            if int(input_ids.shape[0]) == 1 and kv_session is None and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
                 from nbxtensor.memory import held_ids
                 self.ctx.kv_tier.park(held_ids(prompt_ids, generated_tokens, session.get_cache_len()), _kv_cache)
             session.cleanup(keep_cache=kv_session is not None)
