@@ -307,15 +307,15 @@
     2
    ],
    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine._execute_mrope_masked_splice": [
-    379,
+    374,
     3
    ],
    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine._execute_staged_splice": [
-    301,
+    296,
     3
    ],
    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine.execute": [
-    390,
+    386,
     4
    ],
    "src/neurobrix/pytorch/core/io/weight_loader.py::WeightLoader._load_component_fgp": [
@@ -1163,6 +1163,7 @@
    "src/neurobrix/triton/core/runtime/resolution/list_batched_denoiser.py": "src/neurobrix/pytorch/core/runtime/resolution/list_batched_denoiser.py",
    "src/neurobrix/triton/core/runtime/resolution/output_extractor.py": "src/neurobrix/pytorch/core/runtime/resolution/output_extractor.py",
    "src/neurobrix/triton/core/runtime/resolution/variable_resolver.py": "src/neurobrix/pytorch/core/runtime/resolution/variable_resolver.py",
+   "src/neurobrix/triton/core/runtime/runtime_quant.py": "src/neurobrix/pytorch/core/runtime/runtime_quant.py",
    "src/neurobrix/triton/core/runtime/setup_resolver.py": "src/neurobrix/pytorch/core/runtime/setup_resolver.py",
    "src/neurobrix/triton/flow/__init__.py": "src/neurobrix/pytorch/flow/__init__.py",
    "src/neurobrix/triton/flow/decoder_call.py": "src/neurobrix/pytorch/flow/decoder_call.py",

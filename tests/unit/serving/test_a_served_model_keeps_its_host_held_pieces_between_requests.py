@@ -191,10 +191,11 @@ def test_unload_gives_the_host_tier_back_after_the_components():
     eng._executor = SimpleNamespace(executors={"lm": SimpleNamespace(_persistent=True)},
                                     _unload_component_weights=lambda c: log.append(("unload", c)),
                                     release_host_tiers=lambda: log.append("release_host_tiers"),
+                                    release_kept_kv_caches=lambda: log.append("release_kept_kv_caches"),
                                     hold_components=lambda persistent: None)
     kept, S.device_empty_cache = S.device_empty_cache, lambda device: None
     try:
         eng.unload()
     finally:
         S.device_empty_cache = kept
-    assert log == [("unload", "lm"), "release_host_tiers"], log
+    assert log == [("unload", "lm"), "release_host_tiers", "release_kept_kv_caches"], log

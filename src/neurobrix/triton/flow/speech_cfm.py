@@ -163,11 +163,11 @@ class SpeechCFMLeg(FlowLeg):
 
     def _run_codec_backbone_step(
         self, c_bb: str, context: Tensor, use_buckets: bool,
-        max_pos: int, pos_cache: Dict[int, Tensor], dtype,
+        pos_cache: Dict[int, Tensor], dtype,
     ) -> Tensor:
         """Run one codec AR backbone step with optional power-of-two causal bucketing."""
         seq_len = int(context.shape[1])
-        bucket = causal_ar_bucket(seq_len, CAUSAL_AR_MIN_BUCKET, max_pos=max_pos) if use_buckets else seq_len
+        bucket = causal_ar_bucket(seq_len, CAUSAL_AR_MIN_BUCKET) if use_buckets else seq_len
         if bucket > seq_len:
             pad = nbxtensor.zeros(
                 (int(context.shape[0]), bucket - seq_len, int(context.shape[2])),
@@ -210,13 +210,12 @@ class SpeechCFMLeg(FlowLeg):
         _bb_exec = self.ctx.executors.get(c_bb)
         _bb_dag = getattr(_bb_exec, "_dag", None) if _bb_exec is not None else None
         _use_buckets = is_causal_backbone_dag(_bb_dag)
-        _max_pos = int(prefix.shape[1]) + max_new
         _pos_cache: Dict[int, Tensor] = {}
         _log.debug(f"   [speech_cfm:triton] codec AR start (min {min_new}, "
                    f"max {max_new}, causal_buckets={_use_buckets})...")
         for t in range(max_new):
             last = self._run_codec_backbone_step(
-                c_bb, context, _use_buckets, _max_pos, _pos_cache, dtype
+                c_bb, context, _use_buckets, _pos_cache, dtype
             )
             logits = self._run(c_head, input=last)
             # bf16-safe boundary: exact into fp64 via fp32 (omni idiom).

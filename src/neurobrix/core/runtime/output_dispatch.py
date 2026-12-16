@@ -14,7 +14,7 @@ error so a model with malformed family can never silently produce a
 wrong-modality file (e.g. .png from STT).
 """
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, List, Tuple
 from pathlib import Path
 
 from neurobrix.core.config import get_family_config, get_output_processing
@@ -187,7 +187,7 @@ def resolve_mode(family: str, args) -> Optional[str]:
     default = modes_cfg.get("default")
 
     explicit = getattr(args, "mode", None)
-    if explicit and explicit != "auto":
+    if explicit and explicit != "auto" and not (explicit == family and default is not None):
         if supported and explicit not in supported:
             raise RuntimeError(
                 f"ZERO FALLBACK: --mode '{explicit}' not supported for family '{family}'. "
@@ -480,3 +480,90 @@ def write_video_h264(output_path: str, frames_uint8, fps: float) -> None:
                 f"ZERO FALLBACK: ffmpeg exited rc=0 but wrote an empty file {output_path!r} "
                 f"({T} frames, {W}x{H}, fps={fps})"
             )
+
+
+_WIRED_FILE_FLAGS = {
+    "--audio": "audio",
+    "--input-image": "input_image",
+    "--input-video": "input_video",
+    "--video": "video",
+}
+_ALL_EXPLICIT_FILE_ATTRS = ("audio", "input_image", "input_video", "video", "reference_audio")
+
+
+def _declared_file_flags(family: str) -> Tuple[List[Tuple[str, str, Optional[str]]], bool]:
+    """Return wired file-input declarations `(flag, attr, triggers_mode)` from the family YAML, and whether
+    the family declares unwired `--reference-audio`."""
+    cfg = get_family_config(family)
+    inp = cfg.get("inputs") or {}
+    entries = list(inp.get("required") or ()) + list(inp.get("optional") or ())
+    wired: List[Tuple[str, str, Optional[str]]] = []
+    seen = set()
+    has_ref_audio = False
+    for entry in entries:
+        flag = entry.get("flag") if isinstance(entry, dict) else entry
+        trig = entry.get("triggers_mode") if isinstance(entry, dict) else None
+        if not isinstance(flag, str):
+            continue
+        if flag == "--reference-audio":
+            has_ref_audio = True
+        attr = _WIRED_FILE_FLAGS.get(flag)
+        if attr and flag not in seen:
+            seen.add(flag)
+            wired.append((flag, attr, trig))
+    return wired, has_ref_audio
+
+
+def _select_file_flag(
+    family: str,
+    candidates: List[Tuple[str, str, Optional[str]]],
+    has_ref_audio: bool,
+    mode: Optional[str],
+) -> Tuple[str, str]:
+    """Pick the unique declared file-input flag for `(family, mode)`, or refuse loudly."""
+    if not candidates:
+        if has_ref_audio:
+            raise RuntimeError(
+                f"ZERO FALLBACK: --input cannot bind to --reference-audio for family '{family}' "
+                f"(reference-audio cloning is not wired in this version)."
+            )
+        raise RuntimeError(
+            f"ZERO FALLBACK: --input is not supported for family '{family}' "
+            f"(no wired file-input flag is declared in config/families/{family}.yml)."
+        )
+    if len(candidates) == 1:
+        return candidates[0][0], candidates[0][1]
+    if mode:
+        matched = [(f, a) for f, a, trig in candidates if trig == mode]
+        if len(matched) == 1:
+            return matched[0]
+    flag_list = ", ".join(f for f, _, _ in candidates)
+    raise RuntimeError(
+        f"ZERO FALLBACK: --input is ambiguous for family '{family}' (declares {flag_list}); "
+        f"pass the explicit flag directly."
+    )
+
+
+def route_generic_input(family: str, args) -> Optional[str]:
+    """Bind `--input <path>` to the unique wired file-input flag declared by `config/families/<family>.yml`.
+
+    Refuses conflicts with explicit file flags, unwired `--reference-audio`, families without file inputs,
+    and ambiguous multi-modality families without a disambiguating `--mode` (`ZERO FALLBACK`)."""
+    raw_input = getattr(args, "input", None)
+    if not raw_input:
+        return None
+    for attr in _ALL_EXPLICIT_FILE_ATTRS:
+        if getattr(args, attr, None):
+            raise RuntimeError(
+                f"ZERO FALLBACK: --input conflicts with --{attr.replace('_', '-')}; pass only one."
+            )
+    candidates, has_ref_audio = _declared_file_flags(family)
+    _, attr = _select_file_flag(family, candidates, has_ref_audio, getattr(args, "mode", None))
+    setattr(args, attr, raw_input)
+    return attr
+
+
+def route_and_resolve_mode(family: str, args) -> Optional[str]:
+    """Route `--input` (when given) and resolve `--mode` in one call."""
+    route_generic_input(family, args)
+    return resolve_mode(family, args)

@@ -37,7 +37,9 @@ read from the container through the pure readers below, which both
 branches share.
 
 Every quantity from topology.flow.speech / pkg.defaults - ZERO
-FALLBACK on missing contract keys; no model names anywhere.
+FALLBACK on unknown or missing contract keys (published v0.2 containers
+omitting t_scheduler or finalize keep RL11 cosine/True compatibility);
+no model names anywhere.
 """
 
 import functools
@@ -85,9 +87,13 @@ def cfm_steps(resolved: Dict[str, Any], voc: Dict[str, Any]) -> int:
 
 
 def cfm_time_grid(voc: Dict[str, Any], n_steps: int) -> List[float]:
-    """The n_steps + 1 solver times: the uniform grid on [0, 1] through `vocoder.t_scheduler`. A block that names
-    no schedule, or one the leg has none for, is refused."""
-    name = require(voc, "t_scheduler", "CFM time schedule")
+    """The n_steps + 1 solver times: the uniform grid on [0, 1] through `vocoder.t_scheduler`. Published v0.2
+    containers that omit `t_scheduler` keep the RL11 cosine compatibility until rebuilt containers are validated on
+    both branches; an unknown schedule name is refused."""
+    name = voc.get("t_scheduler")
+    if name is None:
+        log.debug("[SpeechCFM] RL11 compat: vocoder.t_scheduler absent in v0.2 container; using cosine")
+        name = "cosine"
     sched = T_SCHEDULES.get(name)
     if sched is None:
         raise RuntimeError(f"ZERO FALLBACK: vocoder.t_scheduler '{name}' has no schedule in the speech leg "
@@ -96,9 +102,12 @@ def cfm_time_grid(voc: Dict[str, Any], n_steps: int) -> List[float]:
 
 
 def encoder_trim(voc: Dict[str, Any]) -> int:
-    """Mel frames cut off the encoder's tail: none when `vocoder.finalize` is true (the encoder keeps its look-ahead
-    frames), `pre_lookahead_len * up_rate` when it is false; a block that does not say is refused."""
-    if require(voc, "finalize", "encoder look-ahead"):
+    """Mel frames cut off the encoder's tail: none when `vocoder.finalize` is true (or absent in published v0.2
+    containers, RL11 compat), `pre_lookahead_len * up_rate` when it is false."""
+    finalize = voc.get("finalize")
+    if finalize is None:
+        log.debug("[SpeechCFM] RL11 compat: vocoder.finalize absent in v0.2 container; keeping frames (True)")
+    if finalize is None or finalize:
         return 0
     return int(require(voc, "pre_lookahead_len", "finalize")) * int(require(voc, "up_rate", "finalize"))
 
@@ -156,10 +165,15 @@ def dump_leg(span_ids, codes, mel: np.ndarray, wav: np.ndarray, speaker: str) ->
 CAUSAL_AR_MIN_BUCKET = 32
 
 _CAUSAL_MASK_PROP_OPS = frozenset({
-    "aten::triu", "aten::tril", "aten::slice", "aten::unsqueeze", "aten::squeeze",
+    "aten::slice", "aten::unsqueeze", "aten::squeeze",
     "aten::expand", "aten::view", "aten::_unsafe_view", "aten::reshape",
     "aten::_to_copy", "aten::to", "aten::clone", "aten::contiguous",
     "aten::where", "aten::logical_not", "aten::masked_fill", "aten::mul",
+})
+
+_SCORE_PASSTHROUGH_OPS = frozenset({
+    "aten::_to_copy", "aten::to", "aten::clone", "aten::contiguous",
+    "aten::view", "aten::_unsafe_view", "aten::reshape",
 })
 
 _CAUSAL_BACKBONE_ALLOWED_OPS = frozenset({
@@ -180,6 +194,101 @@ _CAUSAL_BACKBONE_ALLOWED_OPS = frozenset({
 })
 
 
+def _attr_scalar(val: Any) -> Any:
+    return val.get("value") if isinstance(val, dict) else val
+
+
+def _is_neg_inf_fill(val: Any) -> bool:
+    if not isinstance(val, (int, float)) or isinstance(val, bool):
+        return False
+    return (math.isinf(val) and val < 0) or float(val) <= -1e4
+
+
+def _is_causal_triu_source(op: Dict[str, Any], ops: Dict[str, Any], producer: Dict[str, str]) -> bool:
+    """True only for `aten::triu(full(-inf/dtype_min), diagonal=1)` (strictly upper-triangular causal mask)."""
+    attrs = op.get("attributes") or {}
+    args = attrs.get("args") or []
+    kw = attrs.get("kwargs") or {}
+    diag = _attr_scalar(args[1] if len(args) > 1 else kw.get("diagonal", 0))
+    if diag != 1:
+        return False
+    ins = op.get("input_tensor_ids") or []
+    if not ins:
+        return False
+    src = ops.get(producer.get(ins[0], "")) or {}
+    if src.get("op_type") != "aten::full":
+        return False
+    s_args = (src.get("attributes") or {}).get("args") or []
+    s_kw = (src.get("attributes") or {}).get("kwargs") or {}
+    fill_val = _attr_scalar(s_args[1] if len(s_args) > 1 else s_kw.get("fill_value"))
+    return _is_neg_inf_fill(fill_val)
+
+
+def _causal_tril_where_sources(ops: Dict[str, Any], producer: Dict[str, str]) -> set:
+    """Reuse `dead_causal_mask` checks: `tril(diagonal=0) -> logical_not -> where(-inf, 0.0)`."""
+    from neurobrix.core.optim.passes.dead_causal_mask import keeps_main_diagonal, scalar_fill
+    sources = set()
+    for uid, op in ops.items():
+        if not isinstance(op, dict) or op.get("op_type") != "aten::where":
+            continue
+        ins = op.get("input_tensor_ids") or []
+        if len(ins) < 3:
+            continue
+        cond = ops.get(producer.get(ins[0], "")) or {}
+        if cond.get("op_type") != "aten::logical_not":
+            continue
+        c_ins = cond.get("input_tensor_ids") or []
+        tril = ops.get(producer.get(c_ins[0], "")) if c_ins else None
+        if not isinstance(tril, dict) or tril.get("op_type") != "aten::tril":
+            continue
+        if not keeps_main_diagonal(tril):
+            continue
+        t_val = scalar_fill(ops, producer.get(ins[1]))
+        f_val = scalar_fill(ops, producer.get(ins[2]))
+        if _is_neg_inf_fill(t_val) and f_val == 0.0:
+            sources.add(uid)
+    return sources
+
+
+def _propagate_causal_mask_producers(ops: Dict[str, Any], producer: Dict[str, str], consumers: Dict[str, List[str]]) -> set:
+    tainted = {
+        uid for uid, op in ops.items()
+        if isinstance(op, dict) and op.get("op_type") == "aten::triu" and _is_causal_triu_source(op, ops, producer)
+    } | _causal_tril_where_sources(ops, producer)
+    queue = list(tainted)
+    while queue:
+        uid = queue.pop(0)
+        for tid in (ops[uid].get("output_tensor_ids") or []):
+            for cid in consumers.get(tid, ()):
+                if cid not in tainted and (ops.get(cid) or {}).get("op_type") in _CAUSAL_MASK_PROP_OPS:
+                    tainted.add(cid)
+                    queue.append(cid)
+    return tainted
+
+
+def _op_mixes_sequence_axis(uid: str, op: Dict[str, Any], tainted: set) -> bool:
+    """Refuse `aten::cat` on non-last axis or `aten::slice` with non-zero start on non-last axis (look-ahead shift)."""
+    if uid in tainted:
+        return False
+    ot = op.get("op_type")
+    attrs = op.get("attributes") or {}
+    args = attrs.get("args") or []
+    kw = attrs.get("kwargs") or {}
+    if ot == "aten::cat":
+        dim = _attr_scalar(attrs.get("dim") if "dim" in attrs else (args[1] if len(args) > 1 else kw.get("dim", 0)))
+        if dim != -1:
+            return True
+    elif ot == "aten::slice":
+        dim = _attr_scalar(attrs.get("dim") if "dim" in attrs else (args[1] if len(args) > 1 else kw.get("dim", 0)))
+        start = _attr_scalar(attrs.get("start") if "start" in attrs else (args[2] if len(args) > 2 else kw.get("start", 0)))
+        shapes = op.get("input_shapes") or []
+        ndim = len(shapes[0]) if shapes and isinstance(shapes[0], list) else None
+        is_last = (dim == -1) or (ndim is not None and isinstance(dim, int) and dim == ndim - 1)
+        if not is_last and isinstance(start, int) and start != 0:
+            return True
+    return False
+
+
 def _op_is_causal_sdpa(op: Dict[str, Any], producer: Dict[str, str], tainted: set) -> bool:
     attrs = op.get("attributes") or {}
     if attrs.get("nbx_causal_from_mask"):
@@ -188,18 +297,10 @@ def _op_is_causal_sdpa(op: Dict[str, Any], producer: Dict[str, str], tainted: se
     if kw.get("is_causal") is True:
         return True
     args = attrs.get("args") or []
-    if len(args) > 5:
-        c = args[5]
-        if (c.get("value") if isinstance(c, dict) else c) is True:
-            return True
+    if len(args) > 5 and _attr_scalar(args[5]) is True:
+        return True
     ins = op.get("input_tensor_ids") or []
     return len(ins) > 3 and producer.get(ins[3]) in tainted
-
-
-_SCORE_PASSTHROUGH_OPS = frozenset({
-    "aten::_to_copy", "aten::to", "aten::clone", "aten::contiguous",
-    "aten::view", "aten::_unsafe_view", "aten::reshape",
-})
 
 
 def _op_is_causal_softmax(op: Dict[str, Any], ops: Dict[str, Any], producer: Dict[str, str], tainted: set) -> bool:
@@ -223,26 +324,11 @@ def _op_is_causal_softmax(op: Dict[str, Any], ops: Dict[str, Any], producer: Dic
     return False
 
 
-def _propagate_causal_mask_producers(ops: Dict[str, Any], consumers: Dict[str, List[str]]) -> set:
-    tainted = {
-        uid for uid, op in ops.items()
-        if isinstance(op, dict) and op.get("op_type") in ("aten::triu", "aten::tril")
-    }
-    queue = list(tainted)
-    while queue:
-        uid = queue.pop(0)
-        for tid in (ops[uid].get("output_tensor_ids") or []):
-            for cid in consumers.get(tid, ()):
-                if cid not in tainted and (ops.get(cid) or {}).get("op_type") in _CAUSAL_MASK_PROP_OPS:
-                    tainted.add(cid)
-                    queue.append(cid)
-    return tainted
-
-
 def is_causal_backbone_dag(dag) -> bool:
-    """Return True only when every op in `dag` is in the strict position-wise /
-    causal-attention allow-list and EVERY attention op (SDPA or explicit softmax)
-    is topologically proved causal (is_causal=True or fed by a triu/tril mask)."""
+    """Return True only when every op in `dag` is in the strict allow-list, no op
+    shifts or concatenates along the sequence axis, and EVERY attention op (SDPA or
+    explicit softmax) is topologically proved causal (`is_causal=True`, `triu(diagonal=1)`
+    on `-inf`/dtype-min fill, or `dead_causal_mask` `tril(0) -> logical_not -> where(-inf, 0)`)."""
     if not isinstance(dag, dict):
         return False
     ops = dag.get("ops")
@@ -251,18 +337,18 @@ def is_causal_backbone_dag(dag) -> bool:
     producer: Dict[str, str] = {}
     consumers: Dict[str, List[str]] = {}
     for uid, op in ops.items():
-        if not isinstance(op, dict):
-            return False
-        if op.get("op_type") not in _CAUSAL_BACKBONE_ALLOWED_OPS:
+        if not isinstance(op, dict) or op.get("op_type") not in _CAUSAL_BACKBONE_ALLOWED_OPS:
             return False
         for tid in (op.get("output_tensor_ids") or []):
             producer[tid] = uid
         for tid in (op.get("input_tensor_ids") or []):
             consumers.setdefault(tid, []).append(uid)
 
-    tainted = _propagate_causal_mask_producers(ops, consumers)
+    tainted = _propagate_causal_mask_producers(ops, producer, consumers)
     attn_count = 0
-    for op in ops.values():
+    for uid, op in ops.items():
+        if _op_mixes_sequence_axis(uid, op, tainted):
+            return False
         ot = op.get("op_type")
         if ot == "aten::scaled_dot_product_attention":
             attn_count += 1
@@ -275,16 +361,9 @@ def is_causal_backbone_dag(dag) -> bool:
     return attn_count > 0
 
 
-def causal_ar_bucket(seq_len: int, min_bucket: int, max_pos: int | None = None) -> int:
-    """Smallest power-of-two sequence bucket >= max(seq_len, min_bucket), capped at
-    `max_pos` when declared (refusing any seq_len > max_pos by name)."""
-    s = int(seq_len)
-    if max_pos is not None:
-        mp = int(max_pos)
-        if s > mp:
-            raise RuntimeError(
-                f"ZERO FALLBACK: causal AR sequence length {s} exceeds backbone max_pos {mp}."
-            )
-    n = max(s, int(min_bucket))
-    bucket = 1 << (n - 1).bit_length()
-    return min(bucket, int(max_pos)) if max_pos is not None else bucket
+def causal_ar_bucket(seq_len: int, min_bucket: int) -> int:
+    """Smallest power-of-two sequence bucket >= max(seq_len, min_bucket), so
+    full-context causal AR steps share constant input shapes for SequenceGraph
+    capture and avoid per-length autotune sweeps."""
+    n = max(int(seq_len), int(min_bucket))
+    return 1 << (n - 1).bit_length()

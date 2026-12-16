@@ -13,7 +13,7 @@ import torch
 from typing import Any, Dict, TYPE_CHECKING
 if TYPE_CHECKING:
     from neurobrix.core.flow.base import FlowContext
-    from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheAttentionWrapper
+    from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheAttentionWrapper, KVCacheConfig
 
 
 def paged_params(num_kv_heads, k_head_dim, v_head_dim, dtype, hardware, kv_plan):
@@ -49,25 +49,27 @@ class StateCacheFactory:
         dtype: torch.dtype,
         hardware=None,
     ) -> 'KVCacheAttentionWrapper':
+        """A KV cache wrapper over `config` (device ignored: the wrapper allocates on the first q's device)."""
+        from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheAttentionWrapper
+        return KVCacheAttentionWrapper(StateCacheFactory.config(ctx, lm_config, hardware))
+
+    @staticmethod
+    def config(ctx: 'FlowContext', lm_config: Dict[str, Any], hardware=None) -> 'KVCacheConfig':
         """
-        Create KV cache wrapper using optimal path.
+        The KV cache config of the plan's cache (the key an executor keeps its cache under, and what create wraps).
 
         From the Prism KVCachePlan (precomputed budget trade-offs); refused without one.
 
         Args:
             ctx: FlowContext with plan and package data
             lm_config: LM configuration from defaults.json
-            device: Target device (ignored - lazy allocation)
-            dtype: Execution dtype
 
         Returns:
-            Configured KVCacheAttentionWrapper
+            KVCacheConfig
 
         ZERO FALLBACK: Missing critical data raises explicit error.
         """
-        from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import (
-            KVCacheConfig, KVCacheAttentionWrapper
-        )
+        from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheConfig
 
         # Validate required keys
         for key in ["num_layers", "num_heads", "hidden_size"]:
@@ -116,8 +118,7 @@ class StateCacheFactory:
                 async_release=async_release,
                 kv_quant=str(getattr(ctx, "kv_quant", "none") or "none"),
             )
-            wrapper = KVCacheAttentionWrapper(config)
-            return wrapper
+            return config
 
         # No Prism KV plan: refused by name. Prism prices the cache of every flow that decodes
         # (core/runtime/lm_facts.decode_lm_component); the request-sized cache that stood here ran

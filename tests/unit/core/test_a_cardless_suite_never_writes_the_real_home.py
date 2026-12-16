@@ -61,8 +61,8 @@ def _writes(home: Path) -> list:
     from neurobrix.core.runtime import render_checkpoint
     Path(render_checkpoint._DEFAULT_DIR).mkdir(parents=True, exist_ok=True)            # the render checkpoints
     written.append(Path(render_checkpoint._DEFAULT_DIR))
-    from neurobrix.core.state.quant_cache_layout import quant_cache_dir
-    quant = quant_cache_dir("isolation")                                                # the quantized weight cache
+    from neurobrix.core.state.quant_cache_layout import quant_cache_root
+    quant = quant_cache_root("pytorch") / "isolation"                                   # the quantized weight cache
     quant.mkdir(parents=True, exist_ok=True)
     written.append(quant)
     from nbxtensor.ops import autotune_cache
