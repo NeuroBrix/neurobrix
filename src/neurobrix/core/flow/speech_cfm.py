@@ -105,8 +105,7 @@ def encoder_trim(voc: Dict[str, Any]) -> int:
     finalize = voc.get("finalize")
     if finalize is None:
         log.debug("[SpeechCFM] RL11 compat: vocoder.finalize absent in v0.2 container; keeping frames (True)")
-        return 0
-    if finalize:
+    if finalize is None or finalize:
         return 0
     return int(require(voc, "pre_lookahead_len", "finalize")) * int(require(voc, "up_rate", "finalize"))
 

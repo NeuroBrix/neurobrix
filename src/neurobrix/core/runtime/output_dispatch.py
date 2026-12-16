@@ -14,8 +14,7 @@ error so a model with malformed family can never silently produce a
 wrong-modality file (e.g. .png from STT).
 """
 
-from typing import Any, Dict, Optional
-from pathlib import Path
+from typing import Any, Dict, Optional, Tuple, List
 
 from neurobrix.core.config import get_family_config, get_output_processing
 import logging
@@ -229,395 +228,88 @@ _FILE_INPUT_FLAGS = ("--audio", "--input-image", "--input-video", "--video", "--
 _IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif"})
 _VIDEO_EXTS = frozenset({".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"})
 _AUDIO_EXTS = frozenset({".wav", ".mp3", ".flac", ".ogg", ".m4a", ".opus", ".aac", ".pcm"})
-_REF_AUDIO_ENCODER_HINTS = ("speaker_encoder", "voice_encoder", "reference_audio_encoder", "campplus", "speech_encoder")
+_WIRED_FILE_FLAGS = {
+    "--audio": "audio",
+    "--input-image": "input_image",
+    "--input-video": "input_video",
+    "--video": "video",
+}
+_ALL_EXPLICIT_FILE_ATTRS = ("audio", "input_image", "input_video", "video", "reference_audio")
 
 
-def has_reference_audio_encoder(topology: Optional[Dict[str, Any]]) -> bool:
-    """Whether a container topology declares a runtime reference-audio / speaker-conditioning encoder component."""
-    if not isinstance(topology, dict):
-        return False
-    flow = topology.get("flow") or {}
-    speech = flow.get("speech") if isinstance(flow, dict) else None
-    if isinstance(speech, dict):
-        if speech.get("reference_audio_encoder") or speech.get("speaker_encoder"):
-            return True
-    components = topology.get("components")
-    if isinstance(components, dict):
-        for name, spec in components.items():
-            low = str(name).lower()
-            role = str((spec or {}).get("role", "")).lower() if isinstance(spec, dict) else ""
-            if any(h in low or h in role for h in _REF_AUDIO_ENCODER_HINTS):
-                return True
-    return False
-
-
-def _container_supports_image_input(family: str, topology: Optional[Dict[str, Any]]) -> bool:
-    """Whether a container of `family` declares image input capability (data-driven from topology)."""
-    if family in ("upscaler", "vlm", "multimodal"):
-        return True
-    if not isinstance(topology, dict):
-        return True
-    flow = topology.get("flow") or {}
-    if isinstance(flow, dict):
-        if any(k in flow for k in ("image_input", "img2img", "i2v", "vlm", "conditioning_image")):
-            return True
-        if isinstance(flow.get("conditioning"), dict) and any(
-            k in flow["conditioning"] for k in ("image", "input_image", "image_encoder")
-        ):
-            return True
-    components = topology.get("components")
-    if isinstance(components, dict):
-        for name in components:
-            low = str(name).lower()
-            if any(k in low for k in ("image_encoder", "vae_encoder", "vision", "clip_vision")):
-                return True
-    return False
-
-
-def route_generic_input(family: str, args, topology: Optional[Dict[str, Any]] = None) -> Optional[str]:
-    """Route `--input <path>` strictly by the family's declared inputs and the container's topology capabilities
-    (zero model-name hardcode). Binds the target flag attribute on `args` and returns the resolved flag name, or None
-    when `--input` was not given. Refuses by name on conflict with a specific file flag or unsupported modality."""
-    raw = getattr(args, "input", None)
-    if not raw:
-        return None
-    conflicts = [f for f in _FILE_INPUT_FLAGS if getattr(args, _flag_to_dest(f), None)]
-    if conflicts:
-        raise RuntimeError(
-            f"ZERO FALLBACK: --input cannot be combined with {conflicts[0]}; pass one input flag."
-        )
+def _declared_file_flags(family: str) -> Tuple[List[Tuple[str, str, Optional[str]]], bool]:
+    """Return wired file-input declarations `(flag, attr, triggers_mode)` from the family YAML, and whether
+    the family declares unwired `--reference-audio`."""
     cfg = get_family_config(family)
-    inp_cfg = cfg.get("inputs") or {}
-    req_flags = []
-    for item in inp_cfg.get("required") or []:
-        if isinstance(item, str) and item in _FILE_INPUT_FLAGS:
-            req_flags.append(item)
-        elif isinstance(item, list):
-            for alt in item:
-                if alt in _FILE_INPUT_FLAGS:
-                    req_flags.append(alt)
-    opt_flags = [
-        entry["flag"] for entry in (inp_cfg.get("optional") or [])
-        if isinstance(entry, dict) and entry.get("flag") in _FILE_INPUT_FLAGS
-    ]
-    candidates = list(dict.fromkeys(req_flags + opt_flags))
-    if not candidates:
-        raise RuntimeError(
-            f"ZERO FALLBACK: --input '{raw}' is not accepted by family '{family}' (no file input declared)."
-        )
-
-    # Filter candidates by container capability when topology is available
-    eligible = []
-    for flag in candidates:
+    inp = cfg.get("inputs") or {}
+    entries = list(inp.get("required") or ()) + list(inp.get("optional") or ())
+    wired: List[Tuple[str, str, Optional[str]]] = []
+    seen = set()
+    has_ref_audio = False
+    for entry in entries:
+        flag = entry.get("flag") if isinstance(entry, dict) else entry
+        trig = entry.get("triggers_mode") if isinstance(entry, dict) else None
+        if not isinstance(flag, str):
+            continue
         if flag == "--reference-audio":
-            if topology is not None and not has_reference_audio_encoder(topology):
-                continue
-        elif flag == "--input-image":
-            if not _container_supports_image_input(family, topology):
-                continue
-        elif flag == "--video":
-            if getattr(args, "mode", None) != "v2v" and family == "video":
-                if not isinstance(topology, dict) or "v2v" not in (topology.get("flow") or {}):
-                    continue
-        eligible.append(flag)
-
-    if not eligible:
-        if "--reference-audio" in candidates:
-            raise RuntimeError(
-                f"ZERO FALLBACK: --input '{raw}' cannot bind to --reference-audio: this container declares no "
-                f"runtime reference-audio encoder (use --voice / --speaker for preset voices)."
-            )
-        raise RuntimeError(
-            f"ZERO FALLBACK: --input '{raw}' is not accepted by this container (family '{family}' "
-            f"declares no matching runtime input capability in its topology)."
-        )
-
-    target = None
-    if len(eligible) == 1:
-        target = eligible[0]
-    else:
-        # Disambiguate multi-modality families (e.g. vlm / multimodal) by explicit mode or file extension
-        ext = Path(str(raw)).suffix.lower()
-        mode = getattr(args, "mode", None)
-        if mode == "audio" and "--audio" in eligible:
-            target = "--audio"
-        elif ext in _AUDIO_EXTS and "--audio" in eligible:
-            target = "--audio"
-        elif ext in _VIDEO_EXTS and "--input-video" in eligible:
-            target = "--input-video"
-        elif ext in _VIDEO_EXTS and "--video" in eligible:
-            target = "--video"
-        elif ext in _IMAGE_EXTS and "--input-image" in eligible:
-            target = "--input-image"
-        elif req_flags and req_flags[0] in eligible:
-            target = req_flags[0]
-        else:
-            raise RuntimeError(
-                f"ZERO FALLBACK: --input '{raw}' is ambiguous for family '{family}' (accepts {eligible}); "
-                f"use a specific flag ({', '.join(eligible)})."
-            )
-
-    setattr(args, _flag_to_dest(target), raw)
-    return target
+            has_ref_audio = True
+        attr = _WIRED_FILE_FLAGS.get(flag)
+        if attr and flag not in seen:
+            seen.add(flag)
+            wired.append((flag, attr, trig))
+    return wired, has_ref_audio
 
 
-# ---------------------------------------------------------------------------
-# Save dispatch - used by CLI cold path AND serving warm path
-# ---------------------------------------------------------------------------
-
-
-def resolve_output_path(
-    user_output: Optional[str],
-    model_name: str,
+def _select_file_flag(
     family: str,
-    mode: Optional[str] = None,
-) -> str:
-    """
-    Resolve final output path with auto-extension and strict mismatch check.
-
-    - If `user_output` is None: auto-name `output_<model>.<ext>`.
-    - If `user_output` has the right extension: keep as-is.
-    - If `user_output` has a different extension: raise RuntimeError with a
-      clear message (Q1 doctrine).
-    """
-    expected_ext = default_extension_for_mode(family, mode)
-    if user_output is None:
-        return f"output_{model_name}{expected_ext}"
-
-    # Device sinks (/dev/null, /dev/stdout…) are pass-through: suffixing
-    # an extension turns them into unwritable paths ('/dev/null.txt').
-    if user_output.startswith("/dev/"):
-        return user_output
-
-    p = Path(user_output)
-    actual_ext = p.suffix.lower()
-    if actual_ext and actual_ext != expected_ext.lower():
-        raise RuntimeError(
-            f"ZERO FALLBACK: output extension '{actual_ext}' incompatible "
-            f"with family '{family}' mode '{mode or 'default'}'. "
-            f"Expected '{expected_ext}' (or omit --output for auto extension)."
-        )
-    if not actual_ext:
-        return str(p) + expected_ext
-    return user_output
-
-
-def save_text(
-    outputs: Dict[str, Any],
-    output_path: str,
-    executor,
-) -> str:
-    """Save text output (LLM, VLM, multimodal-text, audio_llm, stt)."""
-    text = extract_text(outputs, executor)
-    if text is None:
-        raise RuntimeError(
-            f"ZERO FALLBACK: no text output to save (no global.transcription, "
-            f"no output_tokens). Available keys: {list(outputs.keys())}"
-        )
-    if output_path.endswith(".json"):
-        import json
-        with open(output_path, "w", encoding="utf-8") as f:
-            json.dump({"text": text}, f, ensure_ascii=False, indent=2)
-    else:
-        with open(output_path, "w", encoding="utf-8") as f:
-            f.write(text)
-    return output_path
-
-
-def container_upscale_factor(pkg):
-    """The container's declared scale factor: topology extracted values
-    first (the pth route emits it), then the manifest. None when the
-    container declares neither - the caller then saves uncropped."""
-    for _vals in ((pkg.topology or {}).get("extracted_values")
-                  or {}).values():
-        if isinstance(_vals, dict) and isinstance(_vals.get("upscale"), int):
-            return _vals["upscale"]
-    for _k in ("upscale", "scale"):
-        _v = (pkg.manifest or {}).get(_k)
-        if isinstance(_v, int) and _v > 0:
-            return _v
-    return None
-
-
-def png_save_kwargs(family: str, output_path: str) -> Dict[str, Any]:
-    """PIL save kwargs for an image file: the PNG zlib level from the family
-    config (`output.png_compress_level`), nothing for other formats."""
-    if not str(output_path).lower().endswith(".png"):
-        return {}
-    level = (get_family_config(family).get("output") or {}).get("png_compress_level")
-    return {"compress_level": int(level)} if level is not None else {}
-
-
-def say_frames_delivered(pkg, executor, delivered: int) -> None:
-    """Say it out loud when a video carries a different number of frames than
-    the request asked for.
-
-    A video model's temporal grid is not the integers: a VAE with temporal
-    stride `r` represents `r*k + 1` frames, so a request for 8 on a stride-4
-    model becomes 2 latent frames and comes back as 5. Nothing lied - the
-    container's own shape contract did the arithmetic - but nothing said it
-    either, and a file with five frames answers a question about eight
-    (measured 2026-09-16, vitrine: `--num-frames 8` on Wan2.1-T2V-1.3B wrote
-    five, in silence). The engine delivers what the grid allows and NAMES the
-    difference; it never rewrites the request.
-    """
-    try:
-        asked = (executor.variable_resolver.resolved.get("global.num_frames")
-                 if getattr(executor, "variable_resolver", None) is not None else None)
-        if asked is None:
-            asked = pkg.defaults.get("num_frames")
-        asked = int(asked) if asked is not None else None
-    except (TypeError, ValueError, AttributeError):
-        asked = None
-    if asked is not None and delivered != asked:
-        _log.warning(f"   [Output] {delivered} frames written, {asked} asked for: this model's VAE "
-                   f"represents frames on a temporal grid, and {asked} is not on it. The nearest "
-                   f"counts below and above are what it can hold; ask for one of those to get "
-                   f"exactly what you asked for.")
-
-
-EMBEDDING_KEYS = ("output", "pooling", "normalize", "dimension")
-
-
-def embedding_declaration(executor) -> Dict[str, Any]:
-    """The container's own pooling (runtime/defaults.json `embedding`): output, mask (optional), pooling, normalize,
-    dimension. Missing or incomplete: refused by name - the engine never chooses a model's pooling."""
-    decl = (getattr(executor.pkg, "defaults", None) or {}).get("embedding")
-    missing = [k for k in EMBEDDING_KEYS if not isinstance(decl, dict) or k not in decl]
-    if missing:
-        raise RuntimeError(f"ZERO FALLBACK: this embedding container declares no {', '.join(missing)} in "
-                           f"runtime/defaults.json `embedding` - its pooling is the model's, never the engine's")
-    return decl
-
-
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
-
-
-def _get_tokens(outputs: Dict[str, Any]):
-    """Lookup output tokens without booleanising tensors (`or` would fail)."""
-    tokens = outputs.get("output_tokens")
-    if tokens is None:
-        tokens = outputs.get("global.output_tokens")
-    return tokens
-
-
-def extract_text(outputs: Dict[str, Any], executor) -> Optional[str]:
-    """Decode tokens to text via executor.modules['tokenizer'], or pass through transcription."""
-    transcription = outputs.get("global.transcription")
-    if transcription:
-        return transcription
-
-    tokens = _get_tokens(outputs)
-    if tokens is None:
-        return None
-
-    if executor is not None and "tokenizer" in getattr(executor, "modules", {}):
-        tokenizer = executor.modules["tokenizer"]
-        if hasattr(tokenizer, "decode"):
-            ids = tokens if isinstance(tokens, list) else tokens.flatten().tolist()
-            text = tokenizer.decode(ids, skip_special_tokens=True)
-            # A reply to a prompt the chat template rendered starts after the template's own gap
-            # (core/runtime/reply_boundary): the request's chat mode, else the container's, as the processor reads it.
-            resolver = getattr(executor, "variable_resolver", None)
-            from neurobrix.core.runtime.prompt_length import declared_chat_mode
-            if declared_chat_mode(getattr(getattr(executor, "pkg", None), "defaults", None),
-                                  resolver.resolved.get("global.chat_mode") if resolver is not None else None):
-                from neurobrix.core.runtime.reply_boundary import reply_gap, without_reply_gap
-                text = without_reply_gap(text, reply_gap(tokenizer))
-            return text
-
-    return str(tokens if isinstance(tokens, list) else tokens.flatten().tolist())
-
-
-def extract_token_count(outputs: Dict[str, Any]) -> int:
-    tokens = _get_tokens(outputs)
-    if tokens is None:
-        return 0
-    if isinstance(tokens, list):
-        return len(tokens)
-    return int(tokens.shape[-1])
-
-
-def dump_decoded_frames(frames_uint8, output_path: str) -> None:
-    """Write the decoded frames to `NBX_DUMP_DECODED_FRAMES=<dir>`, if armed.
-
-    The last gap between "our compute" and "our output path". A video family's
-    frames reach the vendor-correctness cell only through an H.264 file, so a
-    disagreement measured on frame 0 could in principle be the writer rather
-    than the decode. The encode was already exonerated by argument - both clips
-    are h264 at the same size and fps, ours at `-crf 18 -preset medium` against
-    the vendor clip's imageio default, and ours is the LARGER file - but an
-    argument is not a measurement. This makes the frames themselves available,
-    lossless, so the comparison can be taken before any codec touches them.
-
-    Diagnostic, default off. It writes what the engine already computed and
-    changes nothing about the run.
-    """
-    import os
-    d = os.environ.get("NBX_DUMP_DECODED_FRAMES")
-    if not d:
-        return
-    import numpy as np
-    os.makedirs(d, exist_ok=True)
-    stem = os.path.splitext(os.path.basename(output_path))[0]
-    npy = os.path.join(d, f"{stem}.frames.npy")
-    np.save(npy, np.ascontiguousarray(frames_uint8))
-    written = [npy]
-    try:                                        # PNG is file I/O at the boundary (R34)
-        from PIL import Image
-        for i, fr in enumerate(frames_uint8):
-            png = os.path.join(d, f"{stem}.frame{i:03d}.png")
-            Image.fromarray(fr).save(png)
-            written.append(png)
-    except Exception as exc:
-        _log.debug(f"[decoded-frames] PNGs not written ({exc}); the .npy holds them all")
-    _log.debug(f"[decoded-frames] {frames_uint8.shape} {frames_uint8.dtype} -> {d} "
-               f"({len(written)} file(s))")
-
-
-def write_video_h264(output_path: str, frames_uint8, fps: float) -> None:
-    """Write video as H.264/mp4 using ffmpeg."""
-    import os
-    import subprocess
-    from neurobrix.core.components.runtime_deps import resolve_ffmpeg_exe
-
-    T, H, W, _ = frames_uint8.shape
-    if T <= 0 or H <= 0 or W <= 0:
-        raise RuntimeError(
-            f"ZERO FALLBACK: cannot encode empty video {output_path!r} "
-            f"(shape={tuple(frames_uint8.shape)}, fps={fps})"
-        )
-    ffmpeg_exe = resolve_ffmpeg_exe()
-    cmd = [
-        ffmpeg_exe, "-y",
-        "-f", "rawvideo",
-        "-vcodec", "rawvideo",
-        "-s", f"{W}x{H}",
-        "-pix_fmt", "rgb24",
-        "-r", str(fps),
-        "-i", "-",
-        "-vcodec", "libx264",
-        "-pix_fmt", "yuv420p",
-        "-crf", "18",
-        "-preset", "medium",
-        output_path,
-    ]
-    proc = subprocess.Popen(
-        cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-    )
-    _, stderr = proc.communicate(input=frames_uint8.tobytes())
-    if proc.returncode != 0:
-        err_text = (stderr or b"").decode("utf-8", errors="replace").strip()
-        tail = err_text[-600:] if len(err_text) > 600 else err_text
-        raise RuntimeError(
-            f"ZERO FALLBACK: ffmpeg failed (rc={proc.returncode}) writing {output_path!r} "
-            f"({T} frames, {W}x{H}, fps={fps}): {tail}"
-        )
-    if not str(output_path).startswith("/dev/"):
-        if not os.path.isfile(output_path) or os.path.getsize(output_path) == 0:
+    candidates: List[Tuple[str, str, Optional[str]]],
+    has_ref_audio: bool,
+    mode: Optional[str],
+) -> Tuple[str, str]:
+    """Pick the unique declared file-input flag for `(family, mode)`, or refuse loudly."""
+    if not candidates:
+        if has_ref_audio:
             raise RuntimeError(
-                f"ZERO FALLBACK: ffmpeg exited rc=0 but wrote an empty file {output_path!r} "
-                f"({T} frames, {W}x{H}, fps={fps})"
+                f"ZERO FALLBACK: --input cannot bind to --reference-audio for family '{family}' "
+                f"(reference-audio cloning is not wired in this version)."
             )
+        raise RuntimeError(
+            f"ZERO FALLBACK: --input is not supported for family '{family}' "
+            f"(no wired file-input flag is declared in config/families/{family}.yml)."
+        )
+    if len(candidates) == 1:
+        return candidates[0][0], candidates[0][1]
+    if mode:
+        matched = [(f, a) for f, a, trig in candidates if trig == mode]
+        if len(matched) == 1:
+            return matched[0]
+    flag_list = ", ".join(f for f, _, _ in candidates)
+    raise RuntimeError(
+        f"ZERO FALLBACK: --input is ambiguous for family '{family}' (declares {flag_list}); "
+        f"pass the explicit flag directly."
+    )
+
+
+def route_generic_input(family: str, args) -> Optional[str]:
+    """Bind `--input <path>` to the unique wired file-input flag declared by `config/families/<family>.yml`.
+
+    Refuses conflicts with explicit file flags, unwired `--reference-audio`, families without file inputs,
+    and ambiguous multi-modality families without a disambiguating `--mode` (`ZERO FALLBACK`)."""
+    raw_input = getattr(args, "input", None)
+    if not raw_input:
+        return None
+    for attr in _ALL_EXPLICIT_FILE_ATTRS:
+        if getattr(args, attr, None):
+            raise RuntimeError(
+                f"ZERO FALLBACK: --input conflicts with --{attr.replace('_', '-')}; pass only one."
+            )
+    candidates, has_ref_audio = _declared_file_flags(family)
+    _, attr = _select_file_flag(family, candidates, has_ref_audio, getattr(args, "mode", None))
+    setattr(args, attr, raw_input)
+    return attr
+
+
+def route_and_resolve_mode(family: str, args) -> Optional[str]:
+    """Route `--input` (when given) and resolve `--mode` in one call."""
+    route_generic_input(family, args)
+    return resolve_mode(family, args)

@@ -130,6 +130,11 @@ def _add_accel_flags(p):
                    help="Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights)")
 
 
+def _add_run_input_args(p):
+    p.add_argument('--input', default=None, dest='input', help='Input file path routed by family declaration')
+    p.add_argument('--audio', default=None, help='Input audio file path (for speech-to-text models)')
+
+
 def _add_run_arguments(p):
     """The request arguments shared by `run` and `calibrate` (one list, one help)."""
     p.add_argument('--model', default=None, help='Model name (auto-detected from running daemon if omitted)')
@@ -138,9 +143,7 @@ def _add_run_arguments(p):
                    help='Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything')
     p.add_argument('--json', action='store_true', help='with --explain-plan: the plan as one JSON record on stdout')
     p.add_argument('--prompt', default=None, help='Text prompt for generation')
-    p.add_argument('--input', default=None, dest='input',
-                   help='Input file path routed automatically by container capability (audio, image, video, or reference audio)')
-    p.add_argument('--audio', default=None, help='Input audio file path (for speech-to-text models)')
+    _add_run_input_args(p)
     p.add_argument('--steps', type=int, default=None, help='Number of inference steps')
     p.add_argument('--cfg', type=float, default=None, help='Guidance scale')
     _add_size_arguments(p)
