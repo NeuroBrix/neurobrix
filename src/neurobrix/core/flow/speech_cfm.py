@@ -45,7 +45,7 @@ no model names anywhere.
 import functools
 import math
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -164,6 +164,10 @@ def dump_leg(span_ids, codes, mel: np.ndarray, wav: np.ndarray, speaker: str) ->
 # captures across the first 32 tokens without padding tiny steps past a warp tile.
 CAUSAL_AR_MIN_BUCKET = 32
 
+# Mask values at or below -1e4 (including -inf and fp16 finfo.min = -65504.0)
+# zero out masked positions after exp() in fp16/bf16/fp32 softmax.
+CAUSAL_MASK_NEG_FILL_CEILING = -1e4
+
 _CAUSAL_MASK_PROP_OPS = frozenset({
     "aten::slice", "aten::unsqueeze", "aten::squeeze",
     "aten::expand", "aten::view", "aten::_unsafe_view", "aten::reshape",
@@ -176,13 +180,21 @@ _SCORE_PASSTHROUGH_OPS = frozenset({
     "aten::view", "aten::_unsafe_view", "aten::reshape",
 })
 
+_SCORE_CONSUMER_OPS = _SCORE_PASSTHROUGH_OPS | frozenset({
+    "aten::mul", "aten::div", "aten::add", "aten::masked_fill", "aten::where",
+})
+
+_ATTN_WEIGHT_CONSUMER_OPS = _SCORE_PASSTHROUGH_OPS | frozenset({
+    "aten::dropout", "aten::expand",
+})
+
 _CAUSAL_BACKBONE_ALLOWED_OPS = frozenset({
     "aten::scaled_dot_product_attention", "aten::_softmax", "aten::softmax",
     "aten::mm", "aten::bmm", "aten::matmul", "aten::linear", "aten::addmm",
     "aten::add", "aten::sub", "aten::mul", "aten::div", "aten::neg",
     "aten::silu", "aten::gelu", "aten::relu", "aten::tanh", "aten::sigmoid",
     "aten::cos", "aten::sin", "aten::rsqrt", "aten::pow", "aten::sqrt",
-    "aten::cat", "aten::slice", "aten::select", "aten::index_select", "aten::embedding",
+    "aten::cat", "aten::slice", "aten::embedding",
     "aten::view", "aten::_unsafe_view", "aten::reshape", "aten::transpose", "aten::permute",
     "aten::t", "aten::unsqueeze", "aten::squeeze", "aten::expand", "aten::contiguous",
     "aten::clone", "aten::alias", "aten::detach", "aten::dropout",
@@ -198,10 +210,20 @@ def _attr_scalar(val: Any) -> Any:
     return val.get("value") if isinstance(val, dict) else val
 
 
+def _tensor_shape(tid: str, tensors: Dict[str, Any], op: Dict[str, Any], idx: int) -> Optional[List[Any]]:
+    t_info = tensors.get(tid) if isinstance(tensors, dict) else None
+    if isinstance(t_info, dict) and isinstance(t_info.get("shape"), list):
+        return t_info["shape"]
+    shapes = op.get("input_shapes") or []
+    if idx < len(shapes) and isinstance(shapes[idx], list):
+        return shapes[idx]
+    return None
+
+
 def _is_neg_inf_fill(val: Any) -> bool:
     if not isinstance(val, (int, float)) or isinstance(val, bool):
         return False
-    return (math.isinf(val) and val < 0) or float(val) <= -1e4
+    return (math.isinf(val) and val < 0) or float(val) <= CAUSAL_MASK_NEG_FILL_CEILING
 
 
 def _is_causal_triu_source(op: Dict[str, Any], ops: Dict[str, Any], producer: Dict[str, str]) -> bool:
@@ -266,7 +288,7 @@ def _propagate_causal_mask_producers(ops: Dict[str, Any], producer: Dict[str, st
     return tainted
 
 
-def _op_mixes_sequence_axis(uid: str, op: Dict[str, Any], tainted: set) -> bool:
+def _op_mixes_sequence_axis(uid: str, op: Dict[str, Any], tainted: set, tensors: Dict[str, Any]) -> bool:
     """Refuse `aten::cat` on non-last axis or `aten::slice` with non-zero start on non-last axis (look-ahead shift)."""
     if uid in tainted:
         return False
@@ -281,8 +303,9 @@ def _op_mixes_sequence_axis(uid: str, op: Dict[str, Any], tainted: set) -> bool:
     elif ot == "aten::slice":
         dim = _attr_scalar(attrs.get("dim") if "dim" in attrs else (args[1] if len(args) > 1 else kw.get("dim", 0)))
         start = _attr_scalar(attrs.get("start") if "start" in attrs else (args[2] if len(args) > 2 else kw.get("start", 0)))
-        shapes = op.get("input_shapes") or []
-        ndim = len(shapes[0]) if shapes and isinstance(shapes[0], list) else None
+        ins = op.get("input_tensor_ids") or []
+        shape = _tensor_shape(ins[0], tensors, op, 0) if ins else None
+        ndim = len(shape) if shape is not None else None
         is_last = (dim == -1) or (ndim is not None and isinstance(dim, int) and dim == ndim - 1)
         if not is_last and isinstance(start, int) and start != 0:
             return True
@@ -324,16 +347,122 @@ def _op_is_causal_softmax(op: Dict[str, Any], ops: Dict[str, Any], producer: Dic
     return False
 
 
+def _all_consumers_reach(
+    start_uid: str, ops: Dict[str, Any], consumers: Dict[str, List[str]],
+    targets: set, bridge_ops: frozenset, max_depth: int = 6,
+) -> bool:
+    """True when `start_uid` has at least one consumer and every path through `bridge_ops` terminates in `targets`."""
+    frontier = [(start_uid, 0)]
+    reached_any = False
+    while frontier:
+        uid, depth = frontier.pop()
+        if depth > max_depth:
+            return False
+        outs = (ops.get(uid) or {}).get("output_tensor_ids") or []
+        cids = [c for tid in outs for c in consumers.get(tid, ())]
+        if not cids:
+            return False
+        for cid in cids:
+            if cid in targets:
+                reached_any = True
+            elif (ops.get(cid) or {}).get("op_type") in bridge_ops:
+                frontier.append((cid, depth + 1))
+            else:
+                return False
+    return reached_any
+
+
+def _originates_from(
+    tid: str, ops: Dict[str, Any], producer: Dict[str, str],
+    sources: set, bridge_ops: frozenset, max_depth: int = 4,
+) -> bool:
+    """True when `tid` traces back through `bridge_ops` to a producer in `sources`."""
+    uid = producer.get(tid)
+    for _ in range(max_depth + 1):
+        if uid is None:
+            return False
+        if uid in sources:
+            return True
+        op = ops.get(uid) or {}
+        if op.get("op_type") in bridge_ops and op.get("input_tensor_ids"):
+            uid = producer.get(op["input_tensor_ids"][0])
+            continue
+        return False
+    return False
+
+
+def _classify_contractions(
+    ops: Dict[str, Any], tensors: Dict[str, Any],
+    producer: Dict[str, str], consumers: Dict[str, List[str]], causal_softmaxes: set,
+) -> Optional[Tuple[set, set]]:
+    """Verify every `aten::bmm`/`aten::matmul` is either a K=1 outer product (RoPE),
+    a QK^T score product feeding only proved causal softmaxes, or an Attn@V product
+    whose left operand comes from a proved causal softmax. Returns None on any violation."""
+    qkt_ops, outer_ops = set(), set()
+    for uid, op in ops.items():
+        if op.get("op_type") not in ("aten::bmm", "aten::matmul"):
+            continue
+        ins = op.get("input_tensor_ids") or []
+        if len(ins) < 2:
+            return None
+        s0 = _tensor_shape(ins[0], tensors, op, 0)
+        s1 = _tensor_shape(ins[1], tensors, op, 1)
+        if s0 and s1 and len(s0) >= 2 and len(s1) >= 2 and s0[-1] == 1 and s1[-2] == 1:
+            outer_ops.add(uid)
+            continue
+        if _all_consumers_reach(uid, ops, consumers, causal_softmaxes, _SCORE_CONSUMER_OPS):
+            qkt_ops.add(uid)
+            continue
+        if _originates_from(ins[0], ops, producer, causal_softmaxes, _ATTN_WEIGHT_CONSUMER_OPS):
+            continue
+        return None
+    return qkt_ops, outer_ops
+
+
+def _op_is_safe_axis_move(
+    uid: str, op: Dict[str, Any], ops: Dict[str, Any], tensors: Dict[str, Any],
+    producer: Dict[str, str], consumers: Dict[str, List[str]],
+    qkt_ops: set, outer_ops: set, causal_sdpas: set,
+) -> bool:
+    """Forbid transposing/permuting the sequence axis into the feature (last) axis unless
+    the tensor comes from a K=1 outer product (RoPE) or feeds only causal QK^T / SDPA."""
+    ot = op.get("op_type")
+    ins = op.get("input_tensor_ids") or []
+    if not ins:
+        return False
+    if ot == "aten::t":
+        return (ins[0] not in producer) and (not ins[0].startswith("input::"))
+    attrs = op.get("attributes") or {}
+    args = attrs.get("args") or []
+    kw = attrs.get("kwargs") or {}
+    shape = _tensor_shape(ins[0], tensors, op, 0)
+    ndim = len(shape) if shape is not None else None
+    if ot == "aten::transpose":
+        d0 = _attr_scalar(attrs.get("dim0") if "dim0" in attrs else (args[1] if len(args) > 1 else kw.get("dim0")))
+        d1 = _attr_scalar(attrs.get("dim1") if "dim1" in attrs else (args[2] if len(args) > 2 else kw.get("dim1")))
+        if ndim is not None and isinstance(d0, int) and isinstance(d1, int):
+            if (d0 % ndim) != ndim - 1 and (d1 % ndim) != ndim - 1:
+                return True
+    elif ot == "aten::permute":
+        dims = _attr_scalar(attrs.get("dims") if "dims" in attrs else (args[1] if len(args) > 1 else kw.get("dims")))
+        if ndim is not None and isinstance(dims, list) and dims and isinstance(dims[-1], int):
+            if (dims[-1] % ndim) == ndim - 1:
+                return True
+    if _originates_from(ins[0], ops, producer, outer_ops, _SCORE_PASSTHROUGH_OPS):
+        return True
+    return _all_consumers_reach(uid, ops, consumers, qkt_ops | causal_sdpas, _ATTN_WEIGHT_CONSUMER_OPS)
+
+
 def is_causal_backbone_dag(dag) -> bool:
     """Return True only when every op in `dag` is in the strict allow-list, no op
-    shifts or concatenates along the sequence axis, and EVERY attention op (SDPA or
-    explicit softmax) is topologically proved causal (`is_causal=True`, `triu(diagonal=1)`
-    on `-inf`/dtype-min fill, or `dead_causal_mask` `tril(0) -> logical_not -> where(-inf, 0)`)."""
+    shifts, concatenates, contracts, or transposes the sequence axis into a feature-mixing
+    op, and EVERY attention op (SDPA or explicit softmax) is topologically proved causal."""
     if not isinstance(dag, dict):
         return False
     ops = dag.get("ops")
     if not isinstance(ops, dict) or not ops:
         return False
+    tensors = dag.get("tensors") or {}
     producer: Dict[str, str] = {}
     consumers: Dict[str, List[str]] = {}
     for uid, op in ops.items():
@@ -345,25 +474,70 @@ def is_causal_backbone_dag(dag) -> bool:
             consumers.setdefault(tid, []).append(uid)
 
     tainted = _propagate_causal_mask_producers(ops, producer, consumers)
-    attn_count = 0
+    causal_softmaxes, causal_sdpas = set(), set()
     for uid, op in ops.items():
-        if _op_mixes_sequence_axis(uid, op, tainted):
+        if _op_mixes_sequence_axis(uid, op, tainted, tensors):
             return False
         ot = op.get("op_type")
         if ot == "aten::scaled_dot_product_attention":
-            attn_count += 1
             if not _op_is_causal_sdpa(op, producer, tainted):
                 return False
+            causal_sdpas.add(uid)
         elif ot in ("aten::_softmax", "aten::softmax"):
-            attn_count += 1
             if not _op_is_causal_softmax(op, ops, producer, tainted):
                 return False
-    return attn_count > 0
+            causal_softmaxes.add(uid)
+    if not (causal_softmaxes or causal_sdpas):
+        return False
+
+    classified = _classify_contractions(ops, tensors, producer, consumers, causal_softmaxes)
+    if classified is None:
+        return False
+    qkt_ops, outer_ops = classified
+    for uid, op in ops.items():
+        if op.get("op_type") in ("aten::transpose", "aten::permute", "aten::t"):
+            if not _op_is_safe_axis_move(uid, op, ops, tensors, producer, consumers, qkt_ops, outer_ops, causal_sdpas):
+                return False
+    return True
 
 
-def causal_ar_bucket(seq_len: int, min_bucket: int) -> int:
-    """Smallest power-of-two sequence bucket >= max(seq_len, min_bucket), so
-    full-context causal AR steps share constant input shapes for SequenceGraph
-    capture and avoid per-length autotune sweeps."""
-    n = max(int(seq_len), int(min_bucket))
-    return 1 << (n - 1).bit_length()
+def causal_backbone_max_positions(dag) -> Optional[int]:
+    """If `dag` feeds `input::position_ids` into a learned `aten::embedding` table,
+    return the smallest table row count so bucketing never indexes past it (0 if unknown);
+    return None when positions are computed analytically (e.g. RoPE)."""
+    if not isinstance(dag, dict):
+        return None
+    ops = dag.get("ops") or {}
+    tensors = dag.get("tensors") or {}
+    producer = {tid: uid for uid, op in ops.items() if isinstance(op, dict) for tid in (op.get("output_tensor_ids") or [])}
+    pos_bridge = _SCORE_PASSTHROUGH_OPS | frozenset({"aten::slice", "aten::unsqueeze", "aten::squeeze"})
+    bound: Optional[int] = None
+    for op in ops.values():
+        if not isinstance(op, dict) or op.get("op_type") != "aten::embedding":
+            continue
+        ins = op.get("input_tensor_ids") or []
+        if len(ins) < 2:
+            continue
+        tid = ins[1]
+        for _ in range(5):
+            if tid == "input::position_ids":
+                shape = _tensor_shape(ins[0], tensors, op, 0)
+                if not shape or not isinstance(shape[0], int) or shape[0] <= 0:
+                    return 0
+                bound = shape[0] if bound is None else min(bound, shape[0])
+                break
+            src = ops.get(producer.get(tid, "")) or {}
+            if src.get("op_type") in pos_bridge and src.get("input_tensor_ids"):
+                tid = src["input_tensor_ids"][0]
+                continue
+            break
+    return bound
+
+
+def causal_ar_bucket(seq_len: int, min_bucket: int = CAUSAL_AR_MIN_BUCKET) -> int:
+    """Smallest power of two >= max(seq_len, min_bucket) for causal AR SequenceGraph reuse."""
+    n = max(1, int(seq_len))
+    b = max(1, int(min_bucket))
+    while b < n:
+        b <<= 1
+    return b

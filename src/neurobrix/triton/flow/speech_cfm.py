@@ -42,7 +42,7 @@ from nbxtensor.random import SeededDrawStream, seeded_gaussian
 from nbxtensor.memory import needs_move, transfer_tensor
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
 from neurobrix.core.flow.speech_cfm import (   # the token2wav contract's pure readers, both branches
-    ENCODER_PROMPT_INPUT, CAUSAL_AR_MIN_BUCKET, causal_ar_bucket, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names,
+    ENCODER_PROMPT_INPUT, CAUSAL_AR_MIN_BUCKET, causal_ar_bucket, causal_backbone_max_positions, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names,
     is_causal_backbone_dag, speaker_key, speech_contract,
 )
 from neurobrix.triton.flow.speech import _require
@@ -163,11 +163,13 @@ class SpeechCFMLeg(FlowLeg):
 
     def _run_codec_backbone_step(
         self, c_bb: str, context: Tensor, use_buckets: bool,
-        pos_cache: Dict[int, Tensor], dtype,
+        pos_cache: Dict[int, Tensor], dtype, max_pos: int | None = None,
     ) -> Tensor:
         """Run one codec AR backbone step with optional power-of-two causal bucketing."""
         seq_len = int(context.shape[1])
         bucket = causal_ar_bucket(seq_len, CAUSAL_AR_MIN_BUCKET) if use_buckets else seq_len
+        if max_pos is not None and bucket > max_pos:
+            bucket = seq_len
         if bucket > seq_len:
             pad = nbxtensor.zeros(
                 (int(context.shape[0]), bucket - seq_len, int(context.shape[2])),
@@ -210,12 +212,13 @@ class SpeechCFMLeg(FlowLeg):
         _bb_exec = self.ctx.executors.get(c_bb)
         _bb_dag = getattr(_bb_exec, "_dag", None) if _bb_exec is not None else None
         _use_buckets = is_causal_backbone_dag(_bb_dag)
+        _max_pos = causal_backbone_max_positions(_bb_dag) if _use_buckets else None
         _pos_cache: Dict[int, Tensor] = {}
         _log.debug(f"   [speech_cfm:triton] codec AR start (min {min_new}, "
-                   f"max {max_new}, causal_buckets={_use_buckets})...")
+                   f"max {max_new}, causal_buckets={_use_buckets}, max_pos={_max_pos})...")
         for t in range(max_new):
             last = self._run_codec_backbone_step(
-                c_bb, context, _use_buckets, _pos_cache, dtype
+                c_bb, context, _use_buckets, _pos_cache, dtype, _max_pos
             )
             logits = self._run(c_head, input=last)
             # bf16-safe boundary: exact into fp64 via fp32 (omni idiom).

@@ -6,6 +6,7 @@ import numpy as np
 from neurobrix.core.flow.speech_cfm import (
     CAUSAL_AR_MIN_BUCKET,
     causal_ar_bucket,
+    causal_backbone_max_positions,
     is_causal_backbone_dag,
 )
 
@@ -173,3 +174,150 @@ def test_triton_speech_cfm_buckets_and_caches_position_ids_by_identity(monkeypat
     assert seen_pos_objs[0] is seen_pos_objs[1] is seen_pos_objs[2]
     assert seen_pos_objs[3] is not seen_pos_objs[0]
     assert seen_last_values == [30.0, 11.0, 12.0, 13.0]
+
+
+def test_is_causal_backbone_dag_refuses_sequence_mixing_contraction_transpose_and_index():
+    # 1. token_mixing_matmul_over_seq: aten::matmul not feeding causal softmax and not K=1 outer product
+    token_mix_matmul = _causal_softmax_dag({
+        "mm_seq::0": {
+            "op_type": "aten::matmul",
+            "input_tensor_ids": ["param::mix_s", "input::inputs_embeds"],
+            "output_tensor_ids": ["mixed"],
+            "attributes": {},
+        },
+    })
+    assert is_causal_backbone_dag(token_mix_matmul) is False
+
+    # 2. transpose_seq_to_last_plus_linear (both with explicit 3D shapes and with omitted shapes)
+    for tensors in ({"input::inputs_embeds": {"shape": [1, 16, 64]}}, {}):
+        trans_linear = _causal_softmax_dag({
+            "tr::0": {
+                "op_type": "aten::transpose",
+                "input_tensor_ids": ["input::inputs_embeds"],
+                "output_tensor_ids": ["x_t"],
+                "attributes": {"dim0": 1, "dim1": 2},
+            },
+            "lin::0": {
+                "op_type": "aten::linear",
+                "input_tensor_ids": ["x_t", "param::w_seq"],
+                "output_tensor_ids": ["y_t"],
+                "attributes": {},
+            },
+        })
+        if tensors:
+            trans_linear["tensors"] = tensors
+        assert is_causal_backbone_dag(trans_linear) is False
+
+    # 3. index_select_on_seq_axis (dim=1)
+    idx_select = _causal_softmax_dag({
+        "idx::0": {
+            "op_type": "aten::index_select",
+            "input_tensor_ids": ["input::inputs_embeds", "idx_t"],
+            "output_tensor_ids": ["gathered"],
+            "attributes": {"dim": 1},
+        },
+    })
+    assert is_causal_backbone_dag(idx_select) is False
+
+    # 4. permute moving seq axis to last and aten::t on an activation
+    perm_seq = _causal_softmax_dag({
+        "perm::0": {
+            "op_type": "aten::permute",
+            "input_tensor_ids": ["input::inputs_embeds"],
+            "output_tensor_ids": ["x_p"],
+            "attributes": {"dims": [0, 2, 1]},
+        },
+    })
+    perm_seq["tensors"] = {"input::inputs_embeds": {"shape": [1, 16, 64]}}
+    assert is_causal_backbone_dag(perm_seq) is False
+
+    t_act = _causal_softmax_dag({
+        "t::0": {
+            "op_type": "aten::t",
+            "input_tensor_ids": ["input::inputs_embeds"],
+            "output_tensor_ids": ["x_t"],
+            "attributes": {},
+        },
+    })
+    assert is_causal_backbone_dag(t_act) is False
+
+
+def test_is_causal_backbone_dag_kills_triu_source_tril_diag_and_where_fill_mutants():
+    # M13: triu(diagonal=1) fed by non-full op (even if attrs carry -inf) MUST be refused
+    non_full_triu = {
+        "ops": {
+            "zeros::0": {
+                "op_type": "aten::zeros",
+                "input_tensor_ids": [],
+                "output_tensor_ids": ["z"],
+                "attributes": {"args": [[4, 4], {"type": "scalar", "value": float("-inf")}]},
+            },
+            "triu::0": {
+                "op_type": "aten::triu",
+                "input_tensor_ids": ["z"],
+                "output_tensor_ids": ["m"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "z"}, {"type": "scalar", "value": 1}]},
+            },
+            "add::0": {"op_type": "aten::add", "input_tensor_ids": ["scores", "m"], "output_tensor_ids": ["masked"], "attributes": {}},
+            "sm::0": {"op_type": "aten::_softmax", "input_tensor_ids": ["masked"], "output_tensor_ids": ["probs"], "attributes": {}},
+        }
+    }
+    assert is_causal_backbone_dag(non_full_triu) is False
+
+    # M14: tril(diagonal != 0) -> logical_not -> where(-inf, 0.0) MUST be refused
+    for bad_diag in (1, -1):
+        bad_tril = {
+            "ops": {
+                "tril::0": {"op_type": "aten::tril", "input_tensor_ids": ["ones"], "output_tensor_ids": ["lo"], "attributes": {"diagonal": bad_diag}},
+                "not::0": {"op_type": "aten::logical_not", "input_tensor_ids": ["lo"], "output_tensor_ids": ["hi"], "attributes": {}},
+                "f_neg::0": {"op_type": "aten::full", "input_tensor_ids": [], "output_tensor_ids": ["neg"], "attributes": {"args": [[], float("-inf")]}},
+                "f_zero::0": {"op_type": "aten::full", "input_tensor_ids": [], "output_tensor_ids": ["zero"], "attributes": {"args": [[], 0.0]}},
+                "where::0": {"op_type": "aten::where", "input_tensor_ids": ["hi", "neg", "zero"], "output_tensor_ids": ["m"], "attributes": {}},
+                "add::0": {"op_type": "aten::add", "input_tensor_ids": ["scores", "m"], "output_tensor_ids": ["masked"], "attributes": {}},
+                "sm::0": {"op_type": "aten::_softmax", "input_tensor_ids": ["masked"], "output_tensor_ids": ["probs"], "attributes": {}},
+            }
+        }
+        assert is_causal_backbone_dag(bad_tril) is False
+
+    # M15: tril(0) -> logical_not -> where with wrong fills (0.0, 0.0) or inverted (0.0, -inf) MUST be refused
+    for t_fill, f_fill in ((0.0, 0.0), (0.0, float("-inf")), (-10.0, 0.0)):
+        bad_where = {
+            "ops": {
+                "tril::0": {"op_type": "aten::tril", "input_tensor_ids": ["ones"], "output_tensor_ids": ["lo"], "attributes": {"diagonal": 0}},
+                "not::0": {"op_type": "aten::logical_not", "input_tensor_ids": ["lo"], "output_tensor_ids": ["hi"], "attributes": {}},
+                "f_t::0": {"op_type": "aten::full", "input_tensor_ids": [], "output_tensor_ids": ["tv"], "attributes": {"args": [[], t_fill]}},
+                "f_f::0": {"op_type": "aten::full", "input_tensor_ids": [], "output_tensor_ids": ["fv"], "attributes": {"args": [[], f_fill]}},
+                "where::0": {"op_type": "aten::where", "input_tensor_ids": ["hi", "tv", "fv"], "output_tensor_ids": ["m"], "attributes": {}},
+                "add::0": {"op_type": "aten::add", "input_tensor_ids": ["scores", "m"], "output_tensor_ids": ["masked"], "attributes": {}},
+                "sm::0": {"op_type": "aten::_softmax", "input_tensor_ids": ["masked"], "output_tensor_ids": ["probs"], "attributes": {}},
+            }
+        }
+        assert is_causal_backbone_dag(bad_where) is False
+
+
+def test_causal_backbone_max_positions_bounds_learned_position_embedding():
+    # RoPE / no position_ids embedding -> None
+    assert causal_backbone_max_positions(_causal_softmax_dag()) is None
+
+    # Learned position_ids embedding table of size 40 -> returns 40
+    dag_learned = _causal_softmax_dag({
+        "pos_emb::0": {
+            "op_type": "aten::embedding",
+            "input_tensor_ids": ["param::pos.weight", "input::position_ids"],
+            "output_tensor_ids": ["pos_h"],
+            "attributes": {},
+        },
+    })
+    dag_learned["tensors"] = {"param::pos.weight": {"shape": [40, 64]}}
+    assert causal_backbone_max_positions(dag_learned) == 40
+
+    # Unknown table shape -> 0 (disables bucketing safely)
+    dag_unknown = _causal_softmax_dag({
+        "pos_emb::0": {
+            "op_type": "aten::embedding",
+            "input_tensor_ids": ["param::pos.weight", "input::position_ids"],
+            "output_tensor_ids": ["pos_h"],
+            "attributes": {},
+        },
+    })
+    assert causal_backbone_max_positions(dag_unknown) == 0
