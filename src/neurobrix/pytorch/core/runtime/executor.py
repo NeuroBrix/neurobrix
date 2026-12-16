@@ -46,13 +46,21 @@ _PER_REQUEST = ("variable_resolver", "_input_resolver", "_input_synthesizer", "_
                 "_loop_id")
 
 
+#: on a component executor: the KV cache wrappers a request that runs alone takes, by config, kept between requests
+#: (pytorch/core/flow/autoregressive.py `_setup_kv_cache`, R30 mirror of triton/flow/autoregressive.py `_kv_cache_memo`),
+#: and the one a live request took from them
+KV_MEMO, KV_TAKEN = "_kv_wrapper_memo", "_kv_wrapper_taken"
+
+
 def _kv_tensors(executor) -> list:
     """The tensors of the KV caches `executor` holds open (`core/flow/decoder_cache.open_decoder_cache`: its pages'
-    pools, with their scales and zero points where the cache is quantized): its decoder's and a served autoregressive
-    session's (`_kv_served_wrapper`, held past the run that opened it); none where it opened no cache. A storage both
-    hold is counted once by the reader (`device_utils.tensor_bytes_on`)."""
+    pools, with their scales and zero points where the cache is quantized): its decoder's, a served autoregressive
+    session's (`_kv_served_wrapper`, held past the run that opened it) and the ones it keeps between requests
+    (`KV_MEMO`); none where it opened no cache. A storage both hold is counted once by the reader
+    (`device_utils.tensor_bytes_on`)."""
     caches = [getattr(getattr(executor, owner, None), "cache", None)
               for owner in ("_decoder_kv_wrapper", "_kv_served_wrapper")]
+    caches += [getattr(w, "cache", None) for w in (getattr(executor, KV_MEMO, None) or {}).values()]
     return [t for cache in caches for name in ("k_pools", "v_pools", "k_scales", "v_scales", "k_zps", "v_zps")
             for t in (getattr(cache, name, None) or {}).values()]
 
@@ -508,6 +516,8 @@ class RuntimeExecutor:
             _rel = getattr(_ex, "release_invariant_state", None)
             if _rel is not None:
                 _rel()
+            if getattr(_ex, KV_TAKEN, None) is not None:
+                delattr(_ex, KV_TAKEN)          # the kept cache it took is no live request's now (`release_kept_kv_caches`)
         from neurobrix.core.dtype import calibration as _cal
         if alone and _cal.measuring():
             self._write_measured_records(completed)
@@ -1106,6 +1116,10 @@ class RuntimeExecutor:
                         f"the plan Prism gives it now needs more device memory than is free; a component is "
                         f"re-planned once, never in a loop{DESCENT_NEEDS_CONSENT}") from exc
             # out of the except block: the failed call's frames and their tensors are gone before anything is released
+            if self.release_kept_kv_caches():
+                # the KV caches the executors keep between requests, no live request holding them, are given back
+                # first and the call runs again: room the plan counted, never a re-plan or a refusal for it
+                continue
             self.release_host_tiers()      # the plan's host-held pieces: the re-plan reads the RAM free without them
             self._replan_after_oom(comp_name, failure, demand_mb)
             if still is not None and not still():
@@ -1737,6 +1751,27 @@ class RuntimeExecutor:
             # ONE collect per released component (the reference GPU host 2026-11-04 08:14; never per segment, 4d1187f9): cycles still
             # holding device memory leave before the next component (mochi's VAE met 1-2 GB of them on Metal)
             _release_device_memory(getattr(executor, "device", None))
+
+    def release_kept_kv_caches(self) -> int:
+        """The KV caches the component executors keep between requests (`KV_MEMO`) that no live request took
+        (`KV_TAKEN`), their device memory given back (`PagedKVCache.release`; each stays usable, its next prefill
+        allocates again) and the device's cache returned to the driver. Called first where the device has no room: a
+        device out-of-memory at a component (`_execute_component`, before any re-plan) and a serving daemon's unload
+        (serving/engine.py). Returns the bytes released (0: none kept, or all held)."""
+        released, devices = 0, set()
+        for ex in (self.executors or {}).values():
+            taken = getattr(ex, KV_TAKEN, None)
+            for wrapper in (getattr(ex, KV_MEMO, None) or {}).values():
+                if wrapper is taken:
+                    continue
+                devices.update(str(t.device) for t in wrapper.cache.k_pools.values())
+                released += int(wrapper.cache.release())
+        for device in sorted(devices):
+            _release_device_memory(device)
+        if released:
+            logger.info(f"[KV] released {released / 2 ** 20:.0f} MB of KV cache kept between requests "
+                        f"({', '.join(sorted(devices))})")
+        return released
 
     def release_host_tiers(self) -> None:
         """Every component's streamed pieces held in host RAM given back (the strategy's `release_host_tier`): at a

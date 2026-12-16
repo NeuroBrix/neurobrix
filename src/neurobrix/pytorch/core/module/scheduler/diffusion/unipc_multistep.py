@@ -248,6 +248,8 @@ class UniPCMultistepScheduler(MultistepStateMixin, DiffusionSchedulerBase):
     def step_index(self):
         return self._step_index
 
+
+
     def _init_step_index(self, timestep: Union[int, torch.Tensor]) -> None:
         """Initialize step index from a timestep (diffusers index_for_timestep)."""
         assert self.timesteps is not None, "timesteps must be set"

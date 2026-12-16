@@ -78,3 +78,33 @@ def threshold_sample(
     # Restore original spatial dimensions
     sample = sample.reshape(batch_size, channels, *spatial_dims)
     return sample.to(dtype)
+
+
+
+def vp_add_noise(alphas_cumprod: torch.Tensor, original_samples: torch.Tensor, noise: torch.Tensor, timestep) -> torch.Tensor:
+    t_val = int(round(float(timestep.item() if isinstance(timestep, torch.Tensor) else timestep)))
+    idx = max(0, min(len(alphas_cumprod) - 1, t_val))
+    ab = float(alphas_cumprod[idx].item())
+    a = ab ** 0.5
+    s = max(0.0, 1.0 - ab) ** 0.5
+    return (original_samples.float() * a + noise.float() * s).to(dtype=original_samples.dtype)
+
+
+def flow_add_noise(sigmas: torch.Tensor, timesteps: torch.Tensor, original_samples: torch.Tensor, noise: torch.Tensor, timestep, invert_sigmas: bool) -> torch.Tensor:
+    if sigmas is None or timesteps is None:
+        raise RuntimeError("ZERO FALLBACK: set_timesteps() must be called before add_noise().")
+    step_idx = init_step_index(timesteps, timestep)
+    sigma = float(sigmas[step_idx].item())
+    if invert_sigmas:
+        out = original_samples.float() * sigma + noise.float() * (1.0 - sigma)
+    else:
+        out = original_samples.float() * (1.0 - sigma) + noise.float() * sigma
+    return out.to(dtype=original_samples.dtype)
+
+
+def edm_add_noise(sigmas: torch.Tensor, timesteps: torch.Tensor, original_samples: torch.Tensor, noise: torch.Tensor, timestep) -> torch.Tensor:
+    if sigmas is None or timesteps is None:
+        raise RuntimeError("ZERO FALLBACK: set_timesteps() must be called before add_noise().")
+    step_idx = init_step_index(timesteps, timestep)
+    sigma = float(sigmas[step_idx].item())
+    return (original_samples.float() + noise.float() * sigma).to(dtype=original_samples.dtype)

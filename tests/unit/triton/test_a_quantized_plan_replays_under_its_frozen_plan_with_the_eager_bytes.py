@@ -15,7 +15,7 @@ records, the third replays then runs the normal path beside it (the divergence g
 
 No mode is refused by name here: the library runs all three modes on a card (its kernels, `quantized_matmul_gpu`),
 and the Triton branch has no per-device quantization refusal to name (the PyTorch branch's int4 refusal lives in
-pytorch/core/dtype/quant_cache._gemm_choice and is proven in its own cell).
+pytorch/core/dtype/weight_quant.int4_kernel_for and is proven in its own cell).
 
 What this test would do if the code were wrong:
   * a replay that skipped the copy of the new token into the frozen input buffer: every replayed token repeats the

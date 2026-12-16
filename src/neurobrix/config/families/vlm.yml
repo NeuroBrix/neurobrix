@@ -48,6 +48,8 @@ inputs:
     - flag: "--system"
     - flag: "--chat"
     - flag: "--no-chat"
+    - flag: "--thinking"
+    - flag: "--no-thinking"
 
 modes:
   supported: ["text", "chat"]

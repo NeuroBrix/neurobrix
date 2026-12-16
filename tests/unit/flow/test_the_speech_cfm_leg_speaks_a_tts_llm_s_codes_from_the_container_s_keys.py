@@ -153,16 +153,14 @@ def _without(key):
     return {k: v for k, v in CONTAINER_SPEECH["vocoder"].items() if k != key}
 
 
-def test_a_vocoder_block_that_names_no_time_schedule_is_refused_by_name():
+def test_a_vocoder_block_that_names_no_time_schedule_keeps_rl11_cosine_compat():
     from neurobrix.core.flow.speech_cfm import cfm_time_grid
-    with pytest.raises(RuntimeError, match="missing 't_scheduler'"):
-        cfm_time_grid(_without("t_scheduler"), 4)
+    assert cfm_time_grid(_without("t_scheduler"), 4) == cfm_time_grid(CONTAINER_SPEECH["vocoder"], 4)
 
 
-def test_a_vocoder_block_that_does_not_say_finalize_is_refused_by_name():
+def test_a_vocoder_block_that_does_not_say_finalize_keeps_rl11_zero_trim_compat():
     from neurobrix.core.flow.speech_cfm import encoder_trim
-    with pytest.raises(RuntimeError, match="missing 'finalize'"):
-        encoder_trim(_without("finalize"))
+    assert encoder_trim(_without("finalize")) == 0
 
 
 def test_finalize_keeps_the_look_ahead_frames_and_false_cuts_them():
@@ -319,9 +317,10 @@ def test_an_encoder_that_takes_the_reference_mel_but_returns_no_conds_is_refused
 
 @BRANCHES
 @pytest.mark.parametrize("key", ["t_scheduler", "finalize"])
-def test_the_leg_refuses_a_vocoder_block_missing_a_solver_key_by_name(branch, key, monkeypatch, tmp_path):
-    with pytest.raises(RuntimeError, match=f"missing '{key}'"):
-        _speak(branch, monkeypatch, tmp_path, _speech(vocoder=_without(key)))
+def test_the_leg_runs_a_published_v02_vocoder_block_missing_solver_key_under_rl11_compat(branch, key, monkeypatch, tmp_path):
+    ref, _ = _speak(branch, monkeypatch, tmp_path, _speech())
+    got, calls = _speak(branch, monkeypatch, tmp_path, _speech(vocoder=_without(key)))
+    assert np.array_equal(_np(got["global.output_audio"]), _np(ref["global.output_audio"])) and calls["enc"]
 
 
 def _x0(seed):

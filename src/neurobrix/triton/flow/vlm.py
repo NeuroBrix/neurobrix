@@ -105,7 +105,8 @@ def _read_small_float(t: Any) -> float:
 
 
 def tokenize_around_span(tokenizer, prompt: str, span_token_id: int,
-                         content_type: str) -> Tuple[List[int], List[int]]:
+                         content_type: str,
+                         template_kwargs: Optional[Dict[str, Any]] = None) -> Tuple[List[int], List[int]]:
     """The chat-templated prompt around ONE contiguous modality placeholder span: (the ids
     before it, the ids after it). The flow splices the modality embeddings between them; the
     derived census keys the LM context from the same lengths."""
@@ -118,7 +119,7 @@ def tokenize_around_span(tokenizer, prompt: str, span_token_id: int,
     }]
     try:
         ids = tokenizer.apply_chat_template(
-            messages, tokenize=True, add_generation_prompt=True)
+            messages, tokenize=True, add_generation_prompt=True, **(template_kwargs or {}))
     except Exception as e:
         raise RuntimeError(
             "ZERO FALLBACK: the embedded tokenizer could not apply its "
@@ -1170,9 +1171,11 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                                      skip_special_tokens=False)
             content = s_start + s_unk * n_modal + s_end + "\n" + prompt
         messages = [{"role": "user", "content": content}]
+        from neurobrix.core.module.tokenizer.chat_template import vlm_thinking_template_kwargs
+        _tk = vlm_thinking_template_kwargs(self.ctx, tokenizer)
         try:
             ids = tokenizer.apply_chat_template(
-                messages, tokenize=True, add_generation_prompt=True)
+                messages, tokenize=True, add_generation_prompt=True, **_tk)
         except Exception as e:
             raise RuntimeError(
                 "ZERO FALLBACK: the embedded tokenizer could not apply its "
@@ -1765,7 +1768,9 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         if tokenizer is None:
             raise RuntimeError(
                 "ZERO FALLBACK: vlm flow requires the embedded tokenizer.")
-        return tokenize_around_span(tokenizer, prompt, span_token_id, content_type)
+        from neurobrix.core.module.tokenizer.chat_template import vlm_thinking_template_kwargs
+        _tk = vlm_thinking_template_kwargs(self.ctx, tokenizer)
+        return tokenize_around_span(tokenizer, prompt, span_token_id, content_type, template_kwargs=_tk)
 
     def _tokenize_text_only(self, prompt: str) -> List[int]:
         """Chat-template a PLAIN-TEXT prompt (no modality span) - the
@@ -1779,14 +1784,16 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             "role": "user",
             "content": [{"type": "text", "text": prompt}],
         }]
+        from neurobrix.core.module.tokenizer.chat_template import vlm_thinking_template_kwargs
+        _tk = vlm_thinking_template_kwargs(self.ctx, tokenizer)
         try:
             ids = tokenizer.apply_chat_template(
-                messages, tokenize=True, add_generation_prompt=True)
+                messages, tokenize=True, add_generation_prompt=True, **_tk)
         except Exception:
             try:
                 ids = tokenizer.apply_chat_template(
                     [{"role": "user", "content": prompt}],
-                    tokenize=True, add_generation_prompt=True)
+                    tokenize=True, add_generation_prompt=True, **_tk)
             except Exception as e:
                 raise RuntimeError(
                     "ZERO FALLBACK: the embedded tokenizer could not "

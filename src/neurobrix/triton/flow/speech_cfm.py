@@ -42,8 +42,8 @@ from nbxtensor.random import SeededDrawStream, seeded_gaussian
 from nbxtensor.memory import needs_move, transfer_tensor
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
 from neurobrix.core.flow.speech_cfm import (   # the token2wav contract's pure readers, both branches
-    ENCODER_PROMPT_INPUT, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names, speaker_key,
-    speech_contract,
+    ENCODER_PROMPT_INPUT, CAUSAL_AR_MIN_BUCKET, causal_ar_bucket, causal_backbone_max_positions, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names,
+    is_causal_backbone_dag, speaker_key, speech_contract,
 )
 from neurobrix.triton.flow.speech import _require
 import logging
@@ -161,6 +161,33 @@ class SpeechCFMLeg(FlowLeg):
         return nbxtensor.cat(
             [merged.to(dtype), fix_emb.to(dtype)], dim=1)
 
+    def _run_codec_backbone_step(
+        self, c_bb: str, context: Tensor, use_buckets: bool,
+        pos_cache: Dict[int, Tensor], dtype, max_pos: int | None = None,
+    ) -> Tensor:
+        """Run one codec AR backbone step with optional power-of-two causal bucketing."""
+        seq_len = int(context.shape[1])
+        bucket = causal_ar_bucket(seq_len, CAUSAL_AR_MIN_BUCKET) if use_buckets else seq_len
+        if max_pos is not None and bucket > max_pos:
+            bucket = seq_len
+        if bucket > seq_len:
+            pad = nbxtensor.zeros(
+                (int(context.shape[0]), bucket - seq_len, int(context.shape[2])),
+                dtype=context.dtype,
+                device=self._dev,
+            )
+            feed = nbxtensor.cat([context, pad], dim=1)
+        else:
+            feed = context
+        pos = pos_cache.get(bucket)
+        if pos is None:
+            pos = Tensor.from_numpy(
+                np.arange(bucket, dtype=np.int64).reshape(1, -1), device=self._dev)
+            if use_buckets:
+                pos_cache[bucket] = pos
+        hidden = self._run(c_bb, inputs_embeds=feed, position_ids=pos)
+        return hidden[:, seq_len - 1 : seq_len].contiguous().to(dtype)
+
     def _generate_codec_codes(self, sp, comps, prefix: Tensor, seed: int, dtype) -> List[int]:
         """The codec AR (shared seeded frontier), full-context re-run per step - the validated omni-leg brick
         (component forwards hold no KV session between calls)."""
@@ -181,15 +208,18 @@ class SpeechCFMLeg(FlowLeg):
         _rep_win = int(_require(samp, "repetition_window", "sampling"))
         codes: List[int] = []
         context = prefix
+        self.engine._ensure_weights_loaded(c_bb)
+        _bb_exec = self.ctx.executors.get(c_bb)
+        _bb_dag = getattr(_bb_exec, "_dag", None) if _bb_exec is not None else None
+        _use_buckets = is_causal_backbone_dag(_bb_dag)
+        _max_pos = causal_backbone_max_positions(_bb_dag) if _use_buckets else None
+        _pos_cache: Dict[int, Tensor] = {}
         _log.debug(f"   [speech_cfm:triton] codec AR start (min {min_new}, "
-                   f"max {max_new})...")
+                   f"max {max_new}, causal_buckets={_use_buckets}, max_pos={_max_pos})...")
         for t in range(max_new):
-            S = int(context.shape[1])
-            _pos = Tensor.from_numpy(
-                np.arange(S, dtype=np.int64).reshape(1, -1), device=self._dev)
-            hidden = self._run(c_bb, inputs_embeds=context,
-                               position_ids=_pos)
-            last = hidden[:, -1:].contiguous().to(dtype)
+            last = self._run_codec_backbone_step(
+                c_bb, context, _use_buckets, _pos_cache, dtype, _max_pos
+            )
             logits = self._run(c_head, input=last)
             # bf16-safe boundary: exact into fp64 via fp32 (omni idiom).
             z = logits.to(DType.float32).numpy() \
@@ -302,6 +332,33 @@ class SpeechCFMLeg(FlowLeg):
                    f"{list(mel.shape)}")
         return mel
 
+    def _encode_reference_audio(self, comps, voc, ref_path: str, dtype):
+        """Run the container's declared speaker_encoder (and optional speech_tokenizer) on `--reference-audio`."""
+        from neurobrix.core.flow.speech_cfm import extract_reference_mel_np, reference_audio_encoder_slots
+        ref_slots = reference_audio_encoder_slots(comps, self.ctx.executors)
+        pcm_np, pmel_np = extract_reference_mel_np(ref_path, voc)
+        sp_enc = ref_slots["speaker_encoder"]
+        from neurobrix.core.flow.speech_cfm import extract_graph_audio_input
+        getattr(self.engine, "_ensure_weights_loaded")(sp_enc)
+        sp_exec = self.ctx.executors[sp_enc]
+        in_key, sp_arr, dt_str = extract_graph_audio_input(ref_path, getattr(sp_exec, "_dag", None), voc)
+        dt = getattr(DType, dt_str, dtype)
+        sp_in = Tensor.from_numpy(sp_arr, device=self._dev).to(dt)
+        xv = sp_exec.run({in_key: sp_in})
+        xv = next(iter(xv.values())) if isinstance(xv, dict) else xv
+        xvec = (xv[0] if isinstance(xv, (tuple, list)) else xv).to(dtype)
+        st_comp = ref_slots["speech_tokenizer"]
+        getattr(self.engine, "_ensure_weights_loaded")(st_comp)
+        st_names = graph_input_names(self.ctx.executors.get(st_comp))
+        st_key = st_names[0] if st_names else "input"
+        st_in = Tensor.from_numpy(np.ascontiguousarray(pcm_np[None]), device=self._dev).to(dtype)
+        st_out = self._run(st_comp, **{st_key: st_in})
+        pt_t = st_out[0] if isinstance(st_out, (tuple, list)) else st_out
+        ptoks_np = np.asarray(pt_t.numpy(), dtype=np.int64)
+        if ptoks_np.ndim == 1:
+            ptoks_np = ptoks_np[None, :]
+        return xvec, ptoks_np, pmel_np, "reference_audio"
+
     def token2wav(self, codes: List[int], seed: int, dev: int, dtype, span_ids: List[int]) -> None:
         """The token2wav section, on speech codes (this leg's codec AR, or a speech-token TTS flow's speech LM): the
         speaker constants -> flow_encoder -> CFM -> vocoder on device `dev`; the waveform bound as
@@ -312,13 +369,18 @@ class SpeechCFMLeg(FlowLeg):
         comps = _require(sp, "components", "functional component slots")
         voc = _require(sp, "vocoder", "vocoder contract")
         slots = {k: _require(comps, k, "speech components") for k in ("flow_encoder", "flow_decoder", "vocoder")}
-        consts = self._load_speaker_constants_np()
-        _kb, req_spk = speaker_key(sp, self.resolved, consts)
-        xvec = Tensor.from_numpy(
-            consts[f"{_kb}.xvector"].astype(np.float32), device=self._dev) \
-            .to(dtype)
-        ptoks_np = consts[f"{_kb}.prompt_tokens"].astype(np.int64)
-        pmel_np = consts[f"{_kb}.prompt_mel"].astype(np.float32)
+        from neurobrix.core.flow.audio_utils import reference_audio_path
+        ref_path = reference_audio_path(self.resolved)
+        if ref_path is not None:
+            xvec, ptoks_np, pmel_np, req_spk = self._encode_reference_audio(comps, voc, ref_path, dtype)
+        else:
+            consts = self._load_speaker_constants_np()
+            _kb, req_spk = speaker_key(sp, self.resolved, consts)
+            xvec = Tensor.from_numpy(
+                consts[f"{_kb}.xvector"].astype(np.float32), device=self._dev) \
+                .to(dtype)
+            ptoks_np = consts[f"{_kb}.prompt_tokens"].astype(np.int64)
+            pmel_np = consts[f"{_kb}.prompt_mel"].astype(np.float32)
         all_tok = Tensor.from_numpy(
             np.concatenate(
                 [ptoks_np, np.asarray([codes], dtype=np.int64)], axis=1),

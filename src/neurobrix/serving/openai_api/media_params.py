@@ -11,54 +11,41 @@ from neurobrix.serving.openai_api import errors
 
 
 def served_capabilities(door) -> Dict[str, Any]:
-    """Build the capability descriptor for the currently served container."""
+    """Return cached capability descriptor for the currently served container."""
     engine = getattr(door.daemon, "_engine", None)
+    if engine is not None and callable(getattr(engine, "capabilities", None)):
+        return engine.capabilities()
     pkg = getattr(engine, "package", None)
     if pkg is None and callable(getattr(door.daemon, "served_package", None)):
         pkg = door.daemon.served_package()
     cache_path = getattr(pkg, "cache_path", None) or getattr(pkg, "path", None) or "."
-    manifest = getattr(pkg, "manifest", None)
-    topology = getattr(pkg, "topology", None)
-    defaults = getattr(pkg, "defaults", None)
     tpl = engine.chat_template_text() if callable(getattr(engine, "chat_template_text", None)) else None
     tok = getattr(engine, "_tokenizer", None)
     if tok is None and pkg is not None:
         tok = (getattr(pkg, "modules", None) or {}).get("tokenizer")
     return describe_container_capabilities(
         cache_path,
-        manifest=manifest,
-        topology=topology,
-        defaults=defaults,
+        manifest=getattr(pkg, "manifest", None),
+        topology=getattr(pkg, "topology", None),
+        defaults=getattr(pkg, "defaults", None),
         chat_template_text=tpl,
         tokenizer=tok,
     )
 
 
-def merge_enable_thinking(body: Dict[str, Any]) -> Dict[str, Any]:
-    """Merge top-level `enable_thinking` into `chat_template_kwargs` with conflict checking."""
-    if "enable_thinking" not in body or body["enable_thinking"] is None:
-        return body
-    et = body["enable_thinking"]
-    if not isinstance(et, bool):
-        raise errors.ApiError(400, "`enable_thinking` must be a boolean", param="enable_thinking")
-    raw_ctk = body.get("chat_template_kwargs")
-    if raw_ctk is not None and not isinstance(raw_ctk, dict):
-        raise errors.ApiError(400, "`chat_template_kwargs` must be an object", param="chat_template_kwargs")
-    merged_ctk = dict(raw_ctk or {})
-    if "enable_thinking" in merged_ctk and merged_ctk["enable_thinking"] != et:
-        raise errors.ApiError(
-            400,
-            "`enable_thinking` disagrees with `chat_template_kwargs.enable_thinking`",
-            param="enable_thinking",
-        )
-    merged_ctk["enable_thinking"] = et
-    out = dict(body)
-    out["chat_template_kwargs"] = merged_ctk
-    return out
-
-
 def spool_data_url(url: Any, spool: Path, *, kind: str, param: str, default_ext: str) -> Path:
-    """Decode a `data:<kind>/...;base64,...` URL and write it into `spool`."""
+    """Decode a `data:<kind>/...;base64,...` URL (or `{data, format}` dict for audio) into `spool`."""
+    if kind == "audio" and isinstance(url, dict):
+        payload, fmt = url.get("data"), url.get("format")
+        if not isinstance(payload, str) or not isinstance(fmt, str) or not fmt.isalnum():
+            raise errors.ApiError(400, f"`{param}` needs `data` (base64) and `format` (e.g. wav)", param=param)
+        try:
+            raw = base64.b64decode(payload, validate=True)
+        except (binascii.Error, ValueError):
+            raise errors.ApiError(400, f"`{param}` is not valid base64", param=param)
+        path = spool / f"{param}.{fmt}"
+        path.write_bytes(raw)
+        return path
     if not isinstance(url, str) or not url.startswith("data:"):
         raise errors.unsupported(param, f"only a data URL (data:{kind}/...;base64,...) is accepted")
     head, _, payload = url.partition(",")
@@ -73,24 +60,6 @@ def spool_data_url(url: Any, spool: Path, *, kind: str, param: str, default_ext:
     path = spool / f"{param}{suffix}"
     path.write_bytes(raw)
     return path
-
-
-def spool_audio_payload(val: Any, spool: Path, *, param: str = "reference_audio") -> Path:
-    """Decode an audio data URL or `{data, format}` dict and write it into `spool`."""
-    if isinstance(val, str):
-        return spool_data_url(val, spool, kind="audio", param=param, default_ext=".wav")
-    if isinstance(val, dict):
-        payload, fmt = val.get("data"), val.get("format")
-        if not isinstance(payload, str) or not isinstance(fmt, str) or not fmt.isalnum():
-            raise errors.ApiError(400, f"`{param}` needs `data` (base64) and `format` (e.g. wav)", param=param)
-        try:
-            raw = base64.b64decode(payload, validate=True)
-        except (binascii.Error, ValueError):
-            raise errors.ApiError(400, f"`{param}` is not valid base64", param=param)
-        path = spool / f"{param}.{fmt}"
-        path.write_bytes(raw)
-        return path
-    raise errors.ApiError(400, f"`{param}` must be a data URL or {{data, format}} object", param=param)
 
 
 def validate_strength(body: Dict[str, Any], caps: Dict[str, Any]) -> Optional[float]:
@@ -124,6 +93,6 @@ def validate_stt_params(language: Optional[str], task: Optional[str], caps: Dict
         task_norm = task.strip().lower()
         if task_norm not in ("transcribe", "translate"):
             raise errors.ApiError(400, "`task` must be transcribe or translate", param="task")
-        tasks = stt.get("tasks") or ["transcribe"]
+        tasks = stt.get("tasks") or []
         if task_norm not in tasks:
             raise errors.unsupported("task", f"this container does not declare task {task_norm!r}")

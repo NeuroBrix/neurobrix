@@ -21,7 +21,7 @@ SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 
 def test_each_unread_flag_is_refused_naming_it():
     from neurobrix.cli.utils import UNREAD_FLAGS, refuse_unread_flags
-    assert set(UNREAD_FLAGS) == {"reference_audio", "reference_image"}
+    assert set(UNREAD_FLAGS) == {"reference_image"}
     for field, (flag, _why) in UNREAD_FLAGS.items():
         with pytest.raises(SystemExit) as e:
             refuse_unread_flags(NS(**{field: "x.wav"}))
@@ -34,8 +34,8 @@ def test_run_refuses_before_anything_loads(monkeypatch):
     from neurobrix.cli import create_parser
     from neurobrix.cli.commands import run as run_mod
     monkeypatch.setattr(run_mod, "find_model", lambda *a, **k: (_ for _ in ()).throw(AssertionError("the model was looked up")))
-    args = create_parser().parse_args(["run", "--model", "any/model", "--prompt", "hi", "--reference-audio", "voice.wav"])
-    with pytest.raises(SystemExit, match="--reference-audio"):
+    args = create_parser().parse_args(["run", "--model", "any/model", "--prompt", "hi", "--reference-image", "style.png"])
+    with pytest.raises(SystemExit, match="--reference-image"):
         run_mod.cmd_run(args)
 
 

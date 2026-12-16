@@ -136,14 +136,23 @@ def test_videos_generations_t2v_i2v_v2v_and_refusal(tmp_path, monkeypatch):
         family="video",
         topology={"flow": {"type": "iterative_process"}, "components": {"dit": {}, "vae_encoder": {}, "vae_decoder": {}}},
     )
+    # t2v succeeds and forwards num_frames + fps
     resp = routes.videos_generations(
         door_v, h_v,
-        {"model": "demo-video", "prompt": "waves", "input_video": b64_vid, "strength": 0.7, "num_frames": 17, "fps": 16},
+        {"model": "demo-video", "prompt": "waves", "num_frames": 17, "fps": 16},
     )
     assert resp["data"][0]["mime_type"] == "video/mp4"
-    assert calls[-1][1]["mode"] == "v2v"
-    assert calls[-1][1]["strength"] == 0.7
+    assert calls[-1][1]["mode"] == "t2v"
+    assert calls[-1][1]["num_frames"] == 17
     assert calls[-1][1]["fps"] == 16
+
+    # input_video (v2v) is refused 400 until a shared video-input reader exists (3427-3)
+    with pytest.raises(errors.ApiError) as exc_v2v:
+        routes.videos_generations(
+            door_v, h_v,
+            {"model": "demo-video", "prompt": "waves", "input_video": b64_vid, "strength": 0.7},
+        )
+    assert exc_v2v.value.status == 400
 
     # Without vae_encoder, v2v is refused 400
     door_no, h_no, _ = _fake_door(
@@ -181,3 +190,72 @@ def test_speech_reference_audio_and_stt_translations_refusals(tmp_path, monkeypa
     res = routes.audio_translations(door_tr, h_tr, {"model": "demo-stt", "file": ("a.wav", b"RIFF")})
     assert res == {"text": "ok"}
     assert calls_tr[-1][1]["task"] == "translate"
+
+
+def test_real_inference_engine_request_inputs_and_cached_capabilities(tmp_path):
+    from neurobrix.serving.engine import InferenceEngine, _ReadKeys
+
+    # 3427-10: real InferenceEngine._request_inputs accepts every HTTP-mapped key and maps to real flow globals
+    eng_img = InferenceEngine.__new__(InferenceEngine)
+    eng_img._family = "image"
+    eng_img._pkg = SimpleNamespace(
+        topology={"flow": {"type": "iterative_process", "cfg": True}},
+        defaults={},
+    )
+    inp, _ = eng_img._request_inputs(
+        "sunset",
+        _ReadKeys({"steps": 4, "cfg": 7.0, "negative_prompt": "blur", "strength": 0.6, "mode": "img2img"}),
+    )
+    assert inp["global.negative_prompt"] == "blur"
+    assert inp["global.strength"] == 0.6
+    assert inp["global.num_inference_steps"] == 4
+    assert inp["global.guidance_scale"] == 7.0
+
+    eng_vid = InferenceEngine.__new__(InferenceEngine)
+    eng_vid._family = "video"
+    eng_vid._pkg = SimpleNamespace(topology={"flow": {"type": "iterative_process"}}, defaults={})
+    inp_v, _ = eng_vid._request_inputs("waves", _ReadKeys({"num_frames": 17, "fps": 16, "mode": "t2v"}))
+    assert inp_v["global.num_frames"] == 17
+    assert inp_v["global.fps"] == 16
+
+    eng_stt = InferenceEngine.__new__(InferenceEngine)
+    eng_stt._family = "stt"
+    eng_stt._pkg = SimpleNamespace(topology={}, defaults={})
+    inp_s, _ = eng_stt._request_inputs("", _ReadKeys({"language": "fr", "task": "translate"}))
+    assert inp_s["global.language"] == "fr"
+    assert inp_s["global.task"] == "translate"
+
+    eng_tts = InferenceEngine.__new__(InferenceEngine)
+    eng_tts._family = "tts"
+    eng_tts._pkg = SimpleNamespace(topology={}, defaults={})
+    inp_t, _ = eng_tts._request_inputs("hi", _ReadKeys({"speaker": "af_bella", "reference_audio": "/tmp/r.wav"}))
+    assert inp_t["global.speaker"] == "af_bella"
+    assert inp_t["global.reference_audio"] == "/tmp/r.wav"
+
+    # Unwired keys (video_path, chat_template_kwargs, reference_audio_path) MUST be refused by _request_inputs
+    for dead_key in ("video_path", "chat_template_kwargs", "reference_audio_path"):
+        with pytest.raises(ValueError, match="not read"):
+            eng_vid._request_inputs("waves", _ReadKeys({dead_key: "x"}))
+
+    # 3427-13: InferenceEngine.capabilities() caches once when loaded and clears on unload
+    cdir = tmp_path / "cached_cap"
+    cdir.mkdir()
+    (cdir / "manifest.json").write_text(json.dumps({"family": "llm", "components": {}}))
+    (cdir / "topology.json").write_text(json.dumps({"flow": {"type": "autoregressive"}}))
+    (cdir / "runtime").mkdir()
+    (cdir / "runtime" / "defaults.json").write_text(json.dumps({}))
+    eng_cap = InferenceEngine.__new__(InferenceEngine)
+    eng_cap._is_loaded = True
+    eng_cap._capabilities = None
+    eng_cap._tokenizer = None
+    eng_cap._pkg = SimpleNamespace(
+        cache_path=cdir,
+        manifest={"family": "llm", "components": {}},
+        topology={"flow": {"type": "autoregressive"}},
+        defaults={},
+        modules={},
+    )
+    c1 = eng_cap.capabilities()
+    c2 = eng_cap.capabilities()
+    assert c1 is c2
+    assert c1["family"] == "llm"

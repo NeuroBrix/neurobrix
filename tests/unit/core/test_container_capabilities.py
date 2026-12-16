@@ -147,21 +147,48 @@ def test_tts_voices_and_reference_audio_cloning(tmp_path):
     }
     assert caps["inputs"]["reference_audio"] is False
 
+    from neurobrix.core.flow.audio_utils import has_reference_audio_cloning
+
+    # Speaker encoder alone (without speech_tokenizer) MUST NOT claim cloning (3427-5 parity with PR #447)
+    c_partial = tmp_path / "tts_partial"
+    c_partial.mkdir()
+    topo_partial = {
+        "components": {"ve": {}, "flow_encoder": {}, "flow_decoder": {}, "vocoder": {}},
+        "flow": {"speech": {"components": {"speaker_encoder": "ve", "flow_encoder": "flow_encoder"}}},
+    }
+    _write_container(c_partial, manifest={"family": "tts", "components": topo_partial["components"]}, topology=topo_partial)
+    caps_p = describe_container_capabilities(c_partial)
+    assert caps_p["inputs"]["reference_audio"] is False
+    assert caps_p["controls"]["voices"]["cloning"] is False
+    assert caps_p["controls"]["voices"]["cloning"] == has_reference_audio_cloning(topo_partial, list(topo_partial["components"]))
+
+    # Both speaker_encoder AND speech_tokenizer -> cloning True, matching has_reference_audio_cloning
     c_clone = tmp_path / "tts_clone"
     c_clone.mkdir()
+    topo_full = {
+        "components": {"ve": {}, "s3_tok": {}, "flow_encoder": {}, "flow_decoder": {}, "vocoder": {}},
+        "flow": {"speech": {"components": {"speaker_encoder": "ve", "speech_tokenizer": "s3_tok", "flow_encoder": "flow_encoder"}}},
+    }
     _write_container(
         c_clone,
-        manifest={"family": "tts", "components": {"ve": {}, "flow_encoder": {}, "flow_decoder": {}, "vocoder": {}}},
-        topology={
-            "components": {"ve": {}, "flow_encoder": {}, "flow_decoder": {}, "vocoder": {}},
-            "flow": {"speech": {"components": {"speaker_encoder": "ve", "flow_encoder": "flow_encoder"}}},
-        },
+        manifest={"family": "tts", "components": topo_full["components"]},
+        topology=topo_full,
         defaults={"voice": {"reference_clip_required": True}},
     )
     caps_c = describe_container_capabilities(c_clone)
     assert caps_c["inputs"]["reference_audio"] is True
     assert caps_c["controls"]["voices"]["cloning"] is True
+    assert caps_c["controls"]["voices"]["cloning"] == has_reference_audio_cloning(topo_full, list(topo_full["components"]))
     assert "voice" not in caps_c["defaults"]
+
+    # Parity across dual_ar / ntd / preset-only flows
+    for flow_name in ("dual_ar", "next_token_diffusion", "audio"):
+        c_f = tmp_path / f"tts_{flow_name}"
+        c_f.mkdir()
+        topo_f = {"components": {"lm": {}}, "flow": {"type": flow_name}}
+        _write_container(c_f, manifest={"family": "tts", "components": {"lm": {}}}, topology=topo_f)
+        caps_f = describe_container_capabilities(c_f)
+        assert caps_f["controls"]["voices"]["cloning"] == has_reference_audio_cloning(topo_f, ["lm"])
 
 
 def test_stt_multilingual_with_and_without_translate(tmp_path):

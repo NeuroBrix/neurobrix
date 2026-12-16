@@ -73,3 +73,9 @@ class MultistepStateMixin:
             alpha_t = 1 / (sigma ** 2 + 1) ** 0.5
             sigma_t = sigma * alpha_t
         return alpha_t, sigma_t
+
+    def add_noise(self, original_samples: torch.Tensor, noise: torch.Tensor, timestep) -> torch.Tensor:
+        from ..utils.helpers import flow_add_noise, vp_add_noise
+        if self.use_flow_sigmas:
+            return flow_add_noise(self.sigmas, self.timesteps, original_samples, noise, timestep, False)
+        return vp_add_noise(self.alphas_cumprod, original_samples, noise, timestep)

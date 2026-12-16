@@ -249,12 +249,20 @@ _MAX_CHAT_TEMPLATE_KWARGS_BYTES = 4096
 def _parse_chat_template_kwargs(body: Dict[str, Any], template_text: Optional[str]) -> Dict[str, Any]:
     from neurobrix.core.module.tokenizer.chat_template import (BUILTIN_TEMPLATE_VARS, TemplateNotAnalysable,
                                                                declared_kwargs)
-    from neurobrix.serving.openai_api.media_params import merge_enable_thinking
-    raw = merge_enable_thinking(body).get("chat_template_kwargs")
-    if raw is None:
+    raw = body.get("chat_template_kwargs")
+    top_think = body.get("enable_thinking")
+    if top_think is not None and not isinstance(top_think, bool):
+        raise errors.ApiError(400, "`enable_thinking` must be a boolean", param="enable_thinking")
+    if raw is None and top_think is None:
         return {}
-    if not isinstance(raw, dict):
+    if raw is not None and not isinstance(raw, dict):
         raise errors.ApiError(400, "`chat_template_kwargs` must be an object", param="chat_template_kwargs")
+    raw = dict(raw or {})
+    if top_think is not None:
+        if "enable_thinking" in raw and raw["enable_thinking"] != top_think:
+            raise errors.ApiError(400, "`enable_thinking` conflicts with `chat_template_kwargs.enable_thinking`",
+                                  param="enable_thinking")
+        raw["enable_thinking"] = top_think
     if len(raw) > _MAX_CHAT_TEMPLATE_KWARGS_KEYS:
         raise errors.ApiError(400, f"`chat_template_kwargs` accepts at most {_MAX_CHAT_TEMPLATE_KWARGS_KEYS} keys", param="chat_template_kwargs")
     try:
@@ -341,16 +349,8 @@ def _media_part(part: Dict[str, Any], spool: Path) -> Tuple[str, Path]:
         if not isinstance(payload, str) or not isinstance(fmt, str) or not fmt.isalnum():
             raise errors.ApiError(400, "input_audio needs `data` (base64) and `format` (e.g. wav)", param="input_audio")
         suffix, name, flag = "." + fmt, "audio", "--audio"
-    elif kind == "video_url":
-        url = (part.get("video_url") or {}).get("url") if isinstance(part.get("video_url"), dict) else None
-        from neurobrix.serving.openai_api.media_params import spool_data_url
-        return "--video", spool_data_url(url, spool, kind="video", param="video_url", default_ext=".mp4")
-    elif kind == "input_video":
-        vid = part.get("input_video") if isinstance(part.get("input_video"), dict) else {}
-        payload, fmt = vid.get("data"), vid.get("format")
-        if not isinstance(payload, str) or not isinstance(fmt, str) or not fmt.isalnum():
-            raise errors.ApiError(400, "input_video needs `data` (base64) and `format` (e.g. mp4)", param="input_video")
-        suffix, name, flag = "." + fmt, "video", "--video"
+    elif kind in ("video_url", "input_video"):
+        raise errors.unsupported(kind, "video input is not wired on HTTP serving yet")
     else:
         raise errors.unsupported(f"content part type {kind!r}", "a part is text, image_url, input_audio, video_url or input_video")
     try:
@@ -470,6 +470,7 @@ def held_tool_choices(engine, template: str) -> List[str]:
 
 def model_record(door) -> Dict[str, Any]:
     from neurobrix.core.module.tokenizer.chat_template import declared_kwargs
+    from neurobrix.serving.openai_api.media_params import served_capabilities
     engine = door.daemon._engine
     if _engine_template_loaded(engine):
         template = engine.chat_template_text() if callable(getattr(engine, "chat_template_text", None)) else ""
@@ -488,17 +489,9 @@ def model_record(door) -> Dict[str, Any]:
         "neurobrix": {
             "family": engine.family,
             "warm_serving": bool(getattr(engine, "_warm_serving", False)),
-            "capabilities": _safe_capabilities(door),
+            "capabilities": served_capabilities(door) if getattr(engine, "package", None) is not None else None,
         },
     }
-
-
-def _safe_capabilities(door) -> Dict[str, Any]:
-    from neurobrix.serving.openai_api.media_params import served_capabilities
-    try:
-        return served_capabilities(door)
-    except Exception:
-        return {"family": getattr(getattr(door.daemon, "_engine", None), "family", "")}
 
 
 def capabilities(door) -> Dict[str, Any]:
@@ -544,9 +537,21 @@ def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer)
     if tools:
         raise errors.not_served("/v1/chat/completions with tools", model, served.family,
                                 "its family does not declare the agent mode")
-    engine = getattr(door.daemon, "_engine", None)
-    tpl = engine.chat_template_text() if callable(getattr(engine, "chat_template_text", None)) else None
-    ctk = _parse_chat_template_kwargs(body, tpl) if (body.get("chat_template_kwargs") or body.get("enable_thinking") is not None) else {}
+    if body.get("chat_template_kwargs"):
+        raise errors.unsupported("chat_template_kwargs", f"a {served.family} model does not apply a chat template")
+    enable_thinking = body.get("enable_thinking")
+    if enable_thinking is not None:
+        if not isinstance(enable_thinking, bool):
+            raise errors.ApiError(400, "`enable_thinking` must be a boolean", param="enable_thinking")
+        from neurobrix.core.module.tokenizer.chat_template import validate_thinking_toggle
+        engine = getattr(door.daemon, "_engine", None)
+        tpl = engine.chat_template_text() if callable(getattr(engine, "chat_template_text", None)) else None
+        pkg = getattr(engine, "package", None)
+        defaults = getattr(pkg, "defaults", None) if pkg is not None else None
+        try:
+            validate_thinking_toggle(enable_thinking, tpl, defaults=defaults)
+        except RuntimeError as exc:
+            raise errors.ApiError(400, str(exc), param="enable_thinking") from exc
     messages = body.get("messages")
     if not isinstance(messages, list) or len(messages) != 1 or (messages[0] or {}).get("role") != "user":
         raise errors.unsupported("messages", f"a {served.family} model reads ONE user message (its text and "
@@ -565,11 +570,11 @@ def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer)
             if flag in served.required and flag not in given:
                 raise errors.ApiError(400, f"a {served.family} model needs a "
                                      f"{'image_url' if flag == '--input-image' else 'input_audio'} part", param="messages")
-        flag_keys = {"--input-image": "image_path", "--audio": "audio_path", "--video": "video_path"}
+        flag_keys = {"--input-image": "image_path", "--audio": "audio_path"}
         for flag, path in given.items():
             params[flag_keys[flag]] = str(path)
-        if ctk:
-            params["chat_template_kwargs"] = ctk
+        if enable_thinking is not None:
+            params["enable_thinking"] = enable_thinking
     except Exception:
         shutil.rmtree(spool, ignore_errors=True)
         raise
@@ -954,7 +959,9 @@ def _resolve_image_mode(served: Served, model: str, body: Dict[str, Any], caps: 
     if served.family == "upscaler":
         if not has_img:
             raise errors.ApiError(400, "`input_image` is required for an upscaler model", param="input_image")
-        return served.supported[0] if served.supported else "upscale"
+        if not served.supported:
+            raise errors.not_served("/v1/images/generations", model, served.family, "container declares no upscaler mode")
+        return served.supported[0]
     if has_img:
         if "img2img" not in (caps.get("modes", {}).get("supported") or []):
             raise errors.unsupported("input_image", "this container does not support img2img (no vae_encoder packed)")
@@ -989,15 +996,28 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
     params: Dict[str, Any] = {**served.mode_arg(mode)}
     if body.get("prompt"):
         params["prompt"] = body["prompt"]
-    if body.get("negative_prompt") is not None:
-        params["negative_prompt"] = str(body["negative_prompt"])
     if strength is not None:
         params["strength"] = strength
     _parse_size(body, params)
-    for k, dst, typ, lo in (("steps", "steps", int, 1), ("guidance_scale", "cfg", float, 0)):
-        v = _number(body, k, typ, lo)
-        if v is not None:
-            params[dst] = v
+    steps = _number(body, "steps", int, 1)
+    if steps is not None:
+        params["steps"] = steps
+    cfg = _number(body, "guidance_scale", float, 0)
+    if cfg is not None:
+        params["cfg"] = cfg
+    neg = body.get("negative_prompt")
+    if neg is not None:
+        if not isinstance(neg, str):
+            raise errors.ApiError(400, "`negative_prompt` must be a string", param="negative_prompt")
+        if neg:
+            from neurobrix.core.flow.latent_conditioning import validate_negative_prompt
+            _eng = getattr(getattr(door, "daemon", None), "_engine", None)
+            _topo = getattr(getattr(_eng, "_pkg", None), "topology", None)
+            try:
+                validate_negative_prompt(neg, family=served.family, mode=mode, topology=_topo, guidance_scale=cfg)
+            except RuntimeError as exc:
+                raise errors.ApiError(400, str(exc), param="negative_prompt") from exc
+            params["negative_prompt"] = neg
     seed = _number(body, "seed", int)
     spool = _spool(door, f"{int(time.time() * 1e6)}") if body.get("input_image") is not None else None
     try:
@@ -1027,9 +1047,7 @@ def videos_generations(door, handler, body) -> Any:
     caps = served_capabilities(door)
     supported_modes = caps.get("modes", {}).get("supported") or []
     if body.get("input_video") is not None:
-        if "v2v" not in supported_modes:
-            raise errors.unsupported("input_video", "this container does not support v2v (no vae_encoder packed)")
-        mode = "v2v"
+        raise errors.unsupported("input_video", "video-to-video input_video is not wired on HTTP serving yet")
     elif body.get("input_image") is not None:
         if "i2v" not in supported_modes:
             raise errors.unsupported("input_image", "this container does not support i2v")
@@ -1059,12 +1077,10 @@ def videos_generations(door, handler, body) -> Any:
         v = _number(body, k, typ, lo)
         if v is not None:
             params[dst] = v
-    spool = _spool(door, f"{int(time.time() * 1e6)}") if (body.get("input_image") is not None or body.get("input_video") is not None) else None
+    spool = _spool(door, f"{int(time.time() * 1e6)}") if body.get("input_image") is not None else None
     try:
         if spool is not None and body.get("input_image") is not None:
             params["image_path"] = str(spool_data_url(body["input_image"], spool, kind="image", param="input_image", default_ext=".png"))
-        if spool is not None and body.get("input_video") is not None:
-            params["video_path"] = str(spool_data_url(body["input_video"], spool, kind="video", param="input_video", default_ext=".mp4"))
         mp4 = _binary(door, handler, "/v1/videos/generations", mode, params, ".mp4")
     finally:
         if spool is not None:
@@ -1115,13 +1131,14 @@ def audio_speech(door, handler, body) -> bytes:
             params[dst] = v
     spool = None
     if body.get("reference_audio") is not None:
-        from neurobrix.serving.openai_api.media_params import served_capabilities, spool_audio_payload
+        from neurobrix.serving.openai_api.media_params import served_capabilities, spool_data_url
         caps = served_capabilities(door)
         if not caps.get("controls", {}).get("voices", {}).get("cloning"):
             raise errors.unsupported("reference_audio", "this container declares no reference-audio voice cloning encoder")
         spool = _spool(door, f"{int(time.time() * 1e6)}")
-        params["reference_audio_path"] = str(spool_audio_payload(body["reference_audio"], spool))
     try:
+        if spool is not None:
+            params["reference_audio"] = str(spool_data_url(body["reference_audio"], spool, kind="audio", param="reference_audio", default_ext=".wav"))
         return _binary(door, handler, "/v1/audio/speech", mode, params, ".wav")
     finally:
         if spool is not None:
@@ -1355,5 +1372,4 @@ def plan(door, handler, params: Dict[str, Any], *, from_query: bool = False) -> 
 
 
 def audio_translations(door, handler, form: Dict[str, Any]) -> Any:
-    """`POST /v1/audio/translations`: translate spoken audio to English when container declares `<|translate|>`."""
     return audio_transcriptions(door, handler, form, default_task="translate", endpoint="/v1/audio/translations")

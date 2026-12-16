@@ -6,6 +6,8 @@ interceptor asks the cache for its state through one protocol (get_cache_len, sk
 replay_advance, replay_restore, replay_position_diag). Zero torch dependency.
 """
 
+from neurobrix.core.runtime.decode_rows import DecodeRows
+
 
 class KVBranch:
     """One decode context's state on an attention interceptor: its cache and
@@ -19,14 +21,13 @@ class KVBranch:
         self.position_offset = position_offset
 
 
-class TritonAttentionInterceptor:
+class TritonAttentionInterceptor(DecodeRows):
     """Intercepts SDPA for KV cache + calls Triton Flash Attention."""
 
     # no prefill chunk under way until `begin_chunk` (an instance built without __init__ reads these)
     _chunk_start = 0
     _chunk_real = None
     _whole_pages = False
-    _rows = 1               # new positions the decode step under way brings (`begin_rows`)
 
     def __init__(self, cache, num_heads: int = 0):
         self.cache = cache
@@ -43,25 +44,6 @@ class TritonAttentionInterceptor:
         self._chunk_real = None
         self._whole_pages = False
         self._chunk_masks = {}
-
-    def rows_supported(self, n: int) -> bool:
-        """Whether the cache takes a decode step of `n` new positions (`PagedKVCache.decode_rows`): one sequence, the
-        fp cache, no host spill attached (a step's own reservation may spill past the check), `n` within what it
-        declares."""
-        c = self.cache
-        return (1 < n <= c.max_decode_rows and c.batch == 1 and not c.spilled
-                and c.host_spill is None and c.kv_quant == "none")
-
-    def begin_rows(self, n: int) -> None:
-        """The next run is a decode step of `n` new positions (a speculative verify pass): it appends and attends at
-        the device length like a one-token step, `n` rows at once - the same kernels, the same replay."""
-        if not self.rows_supported(n):
-            raise RuntimeError(f"ZERO FALLBACK: a decode step of {n} rows needs the fp, one-sequence paged cache with no host spill attached")
-        self.set_decode_mode()
-        self._rows = int(n)
-
-    def end_rows(self) -> None:
-        self._rows = 1                  # the position offset is the session's `set_decode_mode` after the run
 
     def begin_chunk(self, start: int, real: int, whole_pages: bool) -> None:
         """The next prefill run is one chunk: positions start .. start+rows-1 of which `real` are the request's, the

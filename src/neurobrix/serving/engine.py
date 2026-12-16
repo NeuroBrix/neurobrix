@@ -152,6 +152,7 @@ class InferenceEngine:
         self._agent_kv = None      # the agent path's KV cache record (complete: one per engine)
         self._agent_folds = []     # the histories the agent path compacted (serving/session.reuse_folds)
         self._is_loaded = False
+        self._capabilities = None
         self._warm_serving = False  # True if strategy supports persistent weights
         self._topo_path = None     # the container's topology: its flow's phases decide warm serving
         self._device = None        # Primary device string (set during load)
@@ -164,6 +165,16 @@ class InferenceEngine:
         self._slow_plan_assessment = None       # the loaded plan's slow-plan assessment (`_plan_loaded`)
         self._prewarm_deferred = False
 
+
+    def _build_kv_tier(self, hw_profile, triton_engines):
+        from neurobrix.core.state.kv_tier import kv_tier_for
+        return kv_tier_for(
+            self._plan, hw_profile, backend=_branch_door.module("kv_host_tier"),
+            hicache_l2_mb=self._kv_opts["hicache_l2_mb"] or None,
+            hicache_l3_dir=self._kv_opts["hicache_l3_dir"],
+            engine="triton" if self.mode in triton_engines else "compiled",
+            lm_config=(self._pkg.defaults or {}).get("lm_config"),
+        )
 
     def _build_serving_executor(self, RuntimeExecutor):
         executor = RuntimeExecutor(self._pkg, self._plan, mode=self.mode, keep_host_tier=True)
@@ -319,8 +330,9 @@ class InferenceEngine:
             temporal_compression=temporal_compression,
             flow=(FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"))
                   if _topo_path.exists() else None),
-            # the weights `--quantize-weights` casts, priced at the width the served model holds them in
-            max_context=self.max_context, quantize_weights=self._quantize_weights,
+            # the weights `--quantize-weights` casts, priced at the width the served model holds them in, and the
+            # captured decode steps a speculating session keeps
+            max_context=self.max_context, quantize_weights=self._quantize_weights, speculative=self._speculative,
         )
 
         # the session's plan, its prefill chunk raised while the plan holds (pytorch/prism/served_prefill.py)
@@ -355,8 +367,7 @@ class InferenceEngine:
         from neurobrix.cli.commands.run import growth_baseline
         self._growth = growth_baseline(self.mode, hw_profile)        # read before the executor exists, as `run` does
         self._executor = self._build_serving_executor(RuntimeExecutor)
-        from neurobrix.core.state.kv_tier import kv_tier_for
-        self._executor.kv_tier, tier_note = kv_tier_for(self._plan, hw_profile, backend=_branch_door.module("kv_host_tier"), hicache_l2_mb=self._kv_opts["hicache_l2_mb"] or None, hicache_l3_dir=self._kv_opts["hicache_l3_dir"])
+        self._executor.kv_tier, tier_note = self._build_kv_tier(hw_profile, TRITON_ENGINES)
         _log.debug(f"[NeuroBrix] {tier_note}")
         if self.holds_decode_session():
             reach, source = self.session_reach()
@@ -415,12 +426,42 @@ class InferenceEngine:
     _GENERATE_INPUTS = {"steps": "global.num_inference_steps", "height": "global.height", "width": "global.width",
                         "cfg": "global.guidance_scale", "temperature": "global.temperature",
                         "repetition_penalty": "global.repetition_penalty", "top_k": "global.top_k", "top_p": "global.top_p",
-                        "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker",
-                        "num_frames": "global.num_frames", "fps": "global.fps",
-                        "negative_prompt": "global.negative_prompt", "strength": "global.strength",
-                        "language": "global.language", "task": "global.task",
-                        "reference_audio_path": "global.reference_audio", "video_path": "global.video_path",
-                        "chat_template_kwargs": "global.chat_template_kwargs"}
+                        "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker", "language": "global.language", "task": "global.task", "reference_audio": "global.reference_audio",
+                        "num_frames": "global.num_frames", "fps": "global.fps", "negative_prompt": "global.negative_prompt",
+                        "enable_thinking": "global.enable_thinking"}
+
+    def _validate_serving_brick_inputs(self, kwargs) -> None:
+        neg = kwargs.get("negative_prompt")
+        if neg is not None and str(neg) != "":
+            from neurobrix.core.flow.latent_conditioning import validate_negative_prompt
+            pkg = getattr(self, "_pkg", None)
+            eff_cfg = kwargs.get("cfg")
+            if eff_cfg is None and pkg is not None:
+                d = getattr(pkg, "defaults", None) or {}
+                eff_cfg = d.get("guidance_scale", d.get("cfg_scale"))
+            validate_negative_prompt(
+                neg,
+                family=getattr(self, "_family", None) or "",
+                mode=kwargs.get("mode"),
+                topology=getattr(pkg, "topology", None) if pkg is not None else None,
+                guidance_scale=eff_cfg,
+            )
+        if kwargs.get("enable_thinking") is not None:
+            from neurobrix.core.module.tokenizer.chat_template import (
+                tokenizer_chat_template_text,
+                validate_container_thinking_upfront,
+                validate_thinking_toggle,
+            )
+            pkg = getattr(self, "_pkg", None)
+            defaults = getattr(pkg, "defaults", None) if pkg is not None else None
+            container = getattr(self, "_container", None)
+            cache_path = getattr(container, "_cache_path", None) if container is not None else None
+            if cache_path is not None:
+                validate_container_thinking_upfront(cache_path, bool(kwargs["enable_thinking"]), defaults=defaults)
+            else:
+                ex = getattr(self, "_executor", None)
+                tok = (getattr(ex, "modules", None) or {}).get("tokenizer") if ex is not None else None
+                validate_thinking_toggle(bool(kwargs["enable_thinking"]), tokenizer_chat_template_text(tok), defaults=defaults)
 
     def _request_inputs(self, prompt: str, kwargs):
         """The executor inputs of a `generate` request (the same structure `cmd_run` builds) and the upscaler's original
@@ -444,6 +485,21 @@ class InferenceEngine:
             # Upscaler metadata, not a runtime input: rides on the result so save_output can crop to exactly orig x scale
             # (D-UPSCALE-SERVING-CROP).
             _upscale_orig_hw = inputs.pop("_upscale_orig_hw", None)
+        from neurobrix.core.flow.audio_utils import validate_audio_speech_request_flags
+        validate_audio_speech_request_flags(
+            getattr(self, "_family", None),
+            language=kwargs["language"] if "language" in kwargs else None,
+            task=kwargs["task"] if "task" in kwargs else None,
+            reference_audio=kwargs["reference_audio"] if "reference_audio" in kwargs else None,
+            mode=kwargs["mode"] if "mode" in kwargs else None,
+        )
+        self._validate_serving_brick_inputs(kwargs)
+        if "strength" in kwargs and kwargs["strength"] is not None:
+            if kwargs.get("mode") not in ("img2img", "v2v"):
+                raise RuntimeError(
+                    f"ZERO FALLBACK: strength only applies to img2img/v2v modes (got mode={kwargs.get('mode')!r})"
+                )
+            inputs["global.strength"] = float(kwargs["strength"])
         for key, name in self._GENERATE_INPUTS.items():
             if key in kwargs and kwargs[key] is not None:
                 inputs[name] = kwargs[key]
@@ -561,7 +617,8 @@ class InferenceEngine:
         _phase_mark("engine.execute.end")
         t_total = time.time() - t_start
 
-        result = {"timing": {"total_s": round(t_total, 3)}, "family": self._family}
+        result = {"timing": {"total_s": round(t_total, 3)}, "family": self._family,
+                  "cached_tokens": int(outputs.get("global.cached_tokens", 0))}
         result.update(self._extract_llm_output(outputs))
         return result
 
@@ -893,7 +950,7 @@ class InferenceEngine:
         note = bound_note(len(token_ids), ceiling, source, self._max_tokens(decode), max_tokens)
         tokenizer = self._executor.modules["tokenizer"]
         result = yield from self._generate_from_token_ids_steps(token_ids, decode, kv_session=None)
-        return self._turn_reply(result, tools, tokenizer, token_ids, max_tokens, note, 0, compaction or reused)
+        return self._turn_reply(result, tools, tokenizer, token_ids, max_tokens, note, int(result.get("cached_tokens", 0)), compaction or reused)
 
     def reply_gap(self, chat_mode=None) -> str:
         """The template's gap before a reply (core/runtime/reply_boundary) for a request that runs in chat mode: the
@@ -931,6 +988,7 @@ class InferenceEngine:
             for name in list(self._executor.executors.keys()):
                 self._executor._unload_component_weights(name)
             self._executor.release_host_tiers()     # the streamed pieces held in host RAM, kept across requests
+            self._executor.release_kept_kv_caches()     # the KV caches kept between requests: the card's, all of it
 
         # Memory Manager doctrine order: refs dropped above, then a
         # cycle collection so NBXTensor/arena finalizers actually run
@@ -943,6 +1001,7 @@ class InferenceEngine:
         device_empty_cache(self._device)
 
         self._is_loaded = False
+        self._capabilities = None
         self._plan_loaded(None)                 # a consent to the unloaded plan covered that plan only
 
     def sync_devices(self) -> None:
@@ -1011,6 +1070,29 @@ class InferenceEngine:
         return self._is_loaded
 
     package = property(lambda self: self._pkg, doc="The loaded container's RuntimePackage (its cache path, defaults).")
+
+    def capabilities(self) -> Dict[str, Any]:
+        """Return cached container capabilities (built once per loaded model)."""
+        if self._capabilities is not None:
+            return self._capabilities
+        from neurobrix.core.runtime.capabilities import describe_container_capabilities
+        pkg = self._pkg
+        cache_path = getattr(pkg, "cache_path", None) or getattr(pkg, "path", None) or "."
+        tpl = self.chat_template_text() if getattr(self, "_executor", None) is not None else None
+        tok = getattr(self, "_tokenizer", None)
+        if tok is None and pkg is not None:
+            tok = (getattr(pkg, "modules", None) or {}).get("tokenizer")
+        caps = describe_container_capabilities(
+            cache_path,
+            manifest=getattr(pkg, "manifest", None),
+            topology=getattr(pkg, "topology", None),
+            defaults=getattr(pkg, "defaults", None),
+            chat_template_text=tpl,
+            tokenizer=tok,
+        )
+        if self._is_loaded:
+            self._capabilities = caps
+        return caps
 
     @property
     def family(self) -> Optional[str]:

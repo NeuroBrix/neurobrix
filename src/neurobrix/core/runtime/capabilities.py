@@ -116,15 +116,8 @@ def _supports_v2v(family: str, topology: Dict[str, Any], has_vae_enc: bool) -> b
 
 
 def _has_reference_audio_cloning(topology: Dict[str, Any], components: Sequence[str]) -> bool:
-    comp_set = set(components)
-    flow = topology.get("flow") or {}
-    speech = flow.get("speech") or {}
-    sp_comps = speech.get("components") or {}
-    for key in ("speaker_encoder", "voice_encoder", "ve"):
-        cand = sp_comps.get(key)
-        if cand and cand in comp_set:
-            return True
-    return False
+    from neurobrix.core.flow.audio_utils import has_reference_audio_cloning
+    return has_reference_audio_cloning(topology, components)
 
 
 def _read_chat_template_text(root: Path, chat_template_text: Optional[str], tokenizer) -> str:

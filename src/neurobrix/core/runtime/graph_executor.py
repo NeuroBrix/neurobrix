@@ -243,9 +243,10 @@ class GraphExecutor:
     #: with the piece from its first load so every later one only places them; None until then, and for an executor
     #: that is not a piece. Given back with the plan's host tier (`host_held.drop_decoded_constants`).
     decoded_constants: Optional[Dict[str, Any]] = None
-    #: The run in flight is one decode step, or one prefill run, of an autoregressive flow (set by the flow around the
-    #: run): the compiled sequence replays it as its phase's device sequence graph where it can (the PyTorch branch's
-    #: `sequence_graph.SequenceGraph`). False: any other run.
+    #: The run in flight is one decode step (True or 1 for one token, n for a speculative verify step of n rows),
+    #: or one prefill run, of an autoregressive flow (set by the flow around the run): the compiled sequence replays
+    #: it as its phase's device sequence graph where it can (the PyTorch branch's `sequence_graph.SequenceGraph`).
+    #: False: any other run.
     decode_step = prefill_step = False
 
     def __init__(
@@ -291,7 +292,7 @@ class GraphExecutor:
         # Prism's attention scores budget for this component (`ComponentAllocation.attention_scores_budget_bytes`),
         # handed to the compiled engines; None where the plan states none.
         self._attention_scores_budget_bytes: Optional[int] = None
-        self._compiled_seq: Optional["Any"] = None  # For compiled mode (zero-overhead)
+        self._compiled_seq = self._weight_map_held = None  # compiled sequence and its held weight map
         self._compiled_exec_count = 0  # Track executions for verbose control
 
         self._dag = None
@@ -1971,8 +1972,7 @@ class GraphExecutor:
                     f"--triton, or use the full-precision build published "
                     f"next to this variant. (Chantier: compiled-mode "
                     f"encoded-weight execution.)")
-        WeightLoader = self._torch_side("core.io.weight_loader").WeightLoader
-        held_weights = self._torch_side("strategies.pinned_block").held_weights     # a piece Prism holds in host RAM
+        load_component_weights = self._torch_side("core.io.weight_loader").load_component_weights
         # The weights arrive in the dtype the component COMPUTES in - fp32 on
         # a host placement, the plan's dtype on a card - so the engine's
         # compute dtype and its operands never disagree (see the function).
@@ -1987,11 +1987,12 @@ class GraphExecutor:
         _only, _taken = self._borrow(_only) if only is None else (_only, {})
         _only, _mapped = self._split_expert_files(_only, only, nbx_path, component, torch_dtype)
         _t_load = time.perf_counter()
-        def _read(device):          # the container's bytes on `device` (a piece held in host RAM: "cpu", once)
-            with WeightLoader(nbx_path) as loader:
-                return (loader.load_component_with_shard_map(component, shard_map, torch_dtype, only=_only)
-                        if shard_map else loader.load_component(component, device, torch_dtype, only=_only))
-        loaded = self._torch_side("core.dtype.quant_cache").load_native_or_quantized(self, _read, held_weights, nbx_path, component, shard_map, only, weight_loader_cls=WeightLoader, torch_dtype=torch_dtype, only_keys=_only)
+        loaded = self._torch_side("core.runtime.runtime_quant").load_weights_entry(   # a held piece: read on "cpu", once
+            str(getattr(self, "quantize_weights", "none") or "none").strip().lower(), self.host_held, getattr(self, "_dag", None),
+            self._registry_model_name(), self._consumed_in_loader_space, nbx_path, component, str(self.device), torch_dtype,
+            shard_map, only, _only, None, lambda piece, path, comp, device, dtype, keys, _krsc: self._torch_side(
+                "strategies.pinned_block").held_weights(piece, lambda: load_component_weights(path, comp, "cpu", dtype, only=keys), device), load_component_weights,
+            lambda _held_weights, q: q, drop_original_weights=bool(getattr(self, "drop_original_weights", False)))
         if only is None and self.host_held is None:
             # the loader measures itself (S2): the bytes it landed and the time, written into a generated profile
             from neurobrix.core.device_utils import device_sync as _device_sync_l

@@ -14,6 +14,7 @@ ZERO SEMANTIC: no model-specific knowledge. ZERO HARDCODE: all
 parameters from the NBX container / defaults.json.
 """
 
+from neurobrix.core.flow.audio_utils import resolve_audio_llm_prompt_ids
 import time
 import numpy as np
 from typing import Any, Dict, List, Optional
@@ -164,8 +165,8 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         self._ensure_weights_loaded(lm_name)
         embed_weight = self._get_embed_weight(lm_name)
 
-        # Inject embed weight for weight-tied models (mirror core).
-        if embed_weight is not None:
+        # Inject embed weight for weight-tied models (a table streamed from disk is no weight the graph can bind).
+        if embed_weight is not None and not hasattr(embed_weight, "stream_logits"):
             executor = self.ctx.executors.get(lm_name)
             if executor is not None and hasattr(executor, "_weights"):
                 dag = getattr(executor, "_dag", None)
@@ -193,8 +194,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
                    f"{tuple(audio_embeds.shape)}")
 
         # Build prompt: prefix_embeds + audio_embeds + suffix_embeds
-        prefix_ids = defaults.get("stt_prefix_ids", [1])
-        suffix_ids = defaults.get("stt_suffix_ids", [])
+        prefix_ids, suffix_ids = resolve_audio_llm_prompt_ids(self.ctx.variable_resolver.resolved, defaults, (self.ctx.modules or {}).get("tokenizer"))
 
         parts: List[Tensor] = []
         if prefix_ids:
