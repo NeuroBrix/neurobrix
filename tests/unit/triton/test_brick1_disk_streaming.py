@@ -592,6 +592,8 @@ def test_triton_disk_stream_guards_and_embed_batching(tmp_path: Path, monkeypatc
     assert tuple(out.shape) == (1, 4)
     assert len(empty_calls) == 1
     assert read_shapes == [(1, 4)] * 4, f"expected 4 single-row chunks under cast pricing, got {read_shapes}"
+    with pytest.raises(ValueError, match="smaller than one weight row"):
+        dts.stream_linear_chunks(maps, str(shard), 0, h, 4, 4, "BF16", chunk_bytes=12, compute_dtype="float16")
 
     # Kills Triton G8: run_disk_stream_embed batches ids when chunk_bytes is smaller than total rows
     strat = object.__new__(LayerStreamingStrategy)
