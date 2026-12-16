@@ -2974,6 +2974,7 @@ class GraphExecutor:
             self._compile_execution_sequence()
             self._interceptors_dirty = False
             self._weights_bound = False  # Force rebind after recompile
+            self._devices_computed = False  # Re-derive per-op devices and _is_multi_device on new sequence
 
         assert self._dag is not None
         tensors = self._dag.get("tensors", {})

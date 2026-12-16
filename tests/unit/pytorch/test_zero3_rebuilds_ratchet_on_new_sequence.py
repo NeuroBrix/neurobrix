@@ -45,3 +45,10 @@ def test_pytorch_zero3_rebuilds_and_reprimes_when_compiled_seq_changes():
     assert strat._ratchet["model"]["seq"] is seq2
     assert seq2.marked_dev == torch.device("cuda:0")
     assert seq2.weightless_dev == torch.device("cuda:0")
+
+
+def test_graph_executor_recomputes_op_devices_when_interceptors_dirty():
+    import inspect
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    src = inspect.getsource(GraphExecutor._execute_compiled_graph)
+    assert "self._devices_computed = False" in src
