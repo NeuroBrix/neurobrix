@@ -204,8 +204,8 @@ def _try_warm_path(args) -> bool:
         client.close()
         raise RuntimeError(f"ZERO FALLBACK: the daemon serving {args.model} states no family; its output format cannot "
                            f"be resolved. Restart it: neurobrix stop && neurobrix serve --model {args.model}")
-    from neurobrix.core.runtime.output_dispatch import get_output_format, resolve_mode
-    mode = resolve_mode(family, args)
+    from neurobrix.core.runtime.output_dispatch import get_output_format, route_and_resolve_mode
+    mode = route_and_resolve_mode(family, args)
     fmt = get_output_format(family)
     if mode is not None:
         kwargs["mode"] = mode
@@ -899,7 +899,7 @@ def plan_container(
     `context_without_prompt` (--explain-plan): a request with no --prompt nor --turns on a model that declares a context
     window is planned as a serving session at that context (`model_context`, the prism's `solve_served`), never
     refused for its missing prompt; the result's "context" names it (None otherwise)."""
-    from neurobrix.core.runtime.output_dispatch import resolve_mode, validate_required_inputs
+    from neurobrix.core.runtime.output_dispatch import route_and_resolve_mode, validate_required_inputs
     from neurobrix.nbx import NBXContainer
     from neurobrix.processors import open_declared
 
@@ -916,9 +916,9 @@ def plan_container(
     context = model_context(cache_path, neural_components, args) if context_without_prompt else None
 
     try:
+        mode = route_and_resolve_mode(family, args)
         if validate_inputs:
             validate_required_inputs(family, args, waived=("--prompt",) if context else ())
-        mode = resolve_mode(family, args)
     except RuntimeError as e:
         raise _PlanGateRefusal(str(e)) from e
 

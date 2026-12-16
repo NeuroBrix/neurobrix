@@ -130,6 +130,11 @@ def _add_accel_flags(p):
                    help="Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights)")
 
 
+def _add_run_input_args(p):
+    p.add_argument('--input', default=None, dest='input', help='Input file path routed by family declaration')
+    p.add_argument('--audio', default=None, help='Input audio file path (for speech-to-text models)')
+
+
 def _add_run_arguments(p):
     """The request arguments shared by `run` and `calibrate` (one list, one help)."""
     p.add_argument('--model', default=None, help='Model name (auto-detected from running daemon if omitted)')
@@ -138,7 +143,7 @@ def _add_run_arguments(p):
                    help='Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything')
     p.add_argument('--json', action='store_true', help='with --explain-plan: the plan as one JSON record on stdout')
     p.add_argument('--prompt', default=None, help='Text prompt for generation')
-    p.add_argument('--audio', default=None, help='Input audio file path (for speech-to-text models)')
+    _add_run_input_args(p)
     p.add_argument('--steps', type=int, default=None, help='Number of inference steps')
     p.add_argument('--cfg', type=float, default=None, help='Guidance scale')
     _add_size_arguments(p)
@@ -185,8 +190,8 @@ def _add_run_arguments(p):
                             help='Style reference image (not wired in this version: refused by name)')
     p.add_argument('--reference-audio', default=None, dest='reference_audio',
                             help='Voice to clone from a recording (not wired in this version: refused by name)')
-    p.add_argument('--speaker', default=None,
-                            help='Speaker preset id (tts)')
+    p.add_argument('--speaker', '--voice', default=None, dest='speaker',
+                            help='Voice / speaker preset id (tts)')
     p.add_argument('--video', default=None, dest='video',
                             help='Input video path (video v2v)')
     p.add_argument('--num-frames', type=int, default=None, dest='num_frames',
@@ -321,6 +326,7 @@ def _add_plan_subparser(subparsers):
     p.add_argument('--mode', default=None, help='Planned execution mode for multimodal models')
     p.add_argument('--dtype', default=None, help='Planned compute dtype override')
     p.add_argument('--prompt', default=None, help='Optional prompt for prompt-token sizing')
+    p.add_argument('--input', default=None, dest='input', help='Optional input file path routed by container capability')
     p.add_argument('--input-image', default=None, dest='input_image', help='Optional input image path')
     p.add_argument('--audio', default=None, help='Optional input audio path')
     p.add_argument('--no-resolution-binning', action='store_true', dest='no_resolution_binning',
