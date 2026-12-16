@@ -48,7 +48,7 @@ import pytest
 torch = pytest.importorskip("torch")
 
 import neurobrix.pytorch.core.dtype.weight_quant as wq  # noqa: E402
-from neurobrix.core.runtime.shape_resolver import SymbolicShapeResolver  # noqa: E402
+from neurobrix.core.runtime.symbols import SymbolResolver  # noqa: E402
 from neurobrix.pytorch.core.dtype.weight_quant import QuantizedWeight, quantize_tensor  # noqa: E402
 from neurobrix.pytorch.core.runtime.graph import sequence_graph as cg  # noqa: E402
 from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence  # noqa: E402
@@ -143,7 +143,7 @@ def _sequence(dag, weights, backend=None, interceptor=True):
     seq.bind_weights(weights)
     if backend is not None:
         seq._sequence_graph = cg.SequenceGraph(seq, cg.DECODE, backend_of=lambda _d: (backend, ""))
-    return seq, SymbolicShapeResolver(dag["symbolic_context"])
+    return seq, SymbolResolver(dag["symbolic_context"])
 
 
 def _step(seq, resolver, weights, x, decode, out="t::y"):

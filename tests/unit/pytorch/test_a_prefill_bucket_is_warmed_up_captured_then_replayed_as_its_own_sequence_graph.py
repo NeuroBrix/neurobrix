@@ -36,7 +36,7 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from neurobrix.core.dtype import calibration  # noqa: E402
-from neurobrix.core.runtime.shape_resolver import SymbolicShapeResolver  # noqa: E402
+from neurobrix.core.runtime.symbols import SymbolResolver  # noqa: E402
 from neurobrix.pytorch.core.flow.autoregressive import GraphLMSession  # noqa: E402
 from neurobrix.pytorch.core.runtime.graph import compiled_sequence as cs  # noqa: E402
 from neurobrix.pytorch.core.runtime.graph import decode_steps  # noqa: E402
@@ -56,7 +56,7 @@ def _sequence(w1, w2, backend=None, **backend_of):
         of = backend_of.get("backend_of") or (lambda _d: (backend, ""))
         seq._prefill_sequence_graph = cg.SequenceGraph(seq, cg.PREFILL, backend_of=of)
         seq._sequence_graph = cg.SequenceGraph(seq, cg.DECODE, backend_of=of)
-    return seq, SymbolicShapeResolver(dag["symbolic_context"])
+    return seq, SymbolResolver(dag["symbolic_context"])
 
 
 def _run(seq, resolver, x, prefill=True, decode=False, served=True, **kw):

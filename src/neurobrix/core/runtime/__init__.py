@@ -21,6 +21,11 @@ Features:
 # torch-free CPU helper) and paid that whole init for it. Names resolve on
 # first attribute access; `from neurobrix.core.runtime import X` keeps
 # working unchanged.
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .symbols import ShapeResolutionError, SymbolResolver, UnboundSymbolError
+
 _LAZY = {
     "NBXRuntimeLoader": ".loader",
     "RuntimePackage": ".loader",
@@ -28,8 +33,9 @@ _LAZY = {
     "ExecutorFactory": ".factory",
     "GraphExecutor": ".graph_executor",
     "execute_metadata_op": "neurobrix.pytorch.kernels.metadata_ops",
-    "SymbolicShapeResolver": ".shape_resolver",
-    "ShapeResolutionError": ".shape_resolver",
+    "SymbolResolver": ".symbols",
+    "ShapeResolutionError": ".symbols",
+    "UnboundSymbolError": ".symbols",
 }
 
 
@@ -60,6 +66,7 @@ __all__ = [
     "WeightLoader",
     "execute_metadata_op",
     # Symbolic shapes
-    "SymbolicShapeResolver",
+    "SymbolResolver",
+    "UnboundSymbolError",
     "ShapeResolutionError",
 ]

@@ -143,6 +143,13 @@ class TensorResolver:
                 self._ctx.tensor_store[tensor_id] = tensor
                 return tensor
 
+        # 5. Legacy base64 pickle constant_data is retired in v0.2 containers (ZERO FALLBACK)
+        if tensor_data.get("constant") and tensor_data.get("constant_data"):
+            raise RuntimeError(
+                "ZERO FALLBACK: legacy base64 pickle constant_data is retired in v0.2 containers; "
+                "rebuild via Forge two-tier constants.safetensors"
+            )
+
         # 4. Runtime creation of constant empty tensors
         # Some graphs have constant empty tensors (e.g., for aten.lift_fresh) that weren't embedded
         if "constant" in tensor_id.lower():
@@ -154,17 +161,6 @@ class TensorResolver:
 
             # Create empty tensor with the right shape
             const_tensor = torch.empty(shape, dtype=target_dtype, device=self._ctx.device)
-            self._ctx.tensor_store[tensor_id] = const_tensor
-            return const_tensor
-
-        # 5. Load embedded constant from graph (base64-encoded)
-        # Buffers like inv_freq are embedded during build via embed_constants_in_graph()
-        if tensor_data.get("constant") and tensor_data.get("constant_data"):
-            import io
-            import base64
-            encoded = tensor_data["constant_data"]
-            buffer = io.BytesIO(base64.b64decode(encoded))
-            const_tensor = torch.load(buffer, map_location=self._ctx.device, weights_only=True)
             self._ctx.tensor_store[tensor_id] = const_tensor
             return const_tensor
 
@@ -449,19 +445,6 @@ class TensorResolver:
             if self._ctx.symbolic_shapes_enabled and self._ctx.shape_resolver:
                 resolved = self._ctx.shape_resolver.resolve_scalar(arg_info)
 
-                # HEURISTIC: Detect config-derived constants that were incorrectly
-                # marked as symbolic due to coincidental value match at build time.
-                # Example: frequency_embedding_size/2 = 128 == latent_size at build
-                # but the frequency dim is a model config, not dependent on resolution.
-                #
-                # Detection: If op is inside "time_embed" or "timestep" module,
-                # and the resolved value differs from trace_value, use trace_value.
-                # These are model configs that should not change with resolution.
-                if op_data and resolved != trace_value:
-                    parent_module = op_data.get("parent_module", "")
-                    if any(x in parent_module.lower() for x in ["time_embed", "timestep", "freq"]):
-                        return trace_value
-
                 return resolved
 
             # A symbolic argument with no shape resolver: the graph declares symbols the
@@ -492,139 +475,6 @@ class TensorResolver:
                 if resolved_shape is not None:
                     return resolved_shape
 
-                # Fallback: Check if target shape matches input numel
-                # If not, substitute -1 for ONE dimension to infer
-                raw_list = arg_info.get("value", [])
-
-                # First resolve any symbolic values in the list
-                if self._ctx.symbolic_shapes_enabled and self._ctx.shape_resolver:
-                    resolved_list = [self._ctx.shape_resolver.resolve(v) for v in raw_list]
-                else:
-                    resolved_list = raw_list
-
-                # Only apply fallback for 2D views (flatten/unflatten batch*seq)
-                # These are the common cases where pos_embed scaling causes mismatch
-                if len(resolved_list) == 2 and -1 not in resolved_list:
-                    input_ids = op_data.get("input_tensor_ids", [])
-                    if input_ids and input_ids[0] in self._ctx.tensor_store:
-                        input_tensor = self._ctx.tensor_store[input_ids[0]]
-                        input_numel = input_tensor.numel()
-                        target_numel = 1
-                        for dim in resolved_list:
-                            if isinstance(dim, int) and dim > 0:
-                                target_numel *= dim
-                        if target_numel != input_numel and target_numel > 0:
-                            # Use -1 for first dimension, keep second
-                            inferred_shape = [-1, resolved_list[1]]
-                            return inferred_shape
-
-                elif len(resolved_list) >= 3 and -1 not in resolved_list:
-                    input_ids = op_data.get("input_tensor_ids", [])
-                    if input_ids and input_ids[0] in self._ctx.tensor_store:
-                        input_tensor = self._ctx.tensor_store[input_ids[0]]
-                        input_numel = input_tensor.numel()
-                        target_numel = 1
-                        for dim in resolved_list:
-                            if isinstance(dim, int) and dim > 0:
-                                target_numel *= dim
-                        if target_numel != input_numel and target_numel > 0:
-                            # Infer the axis that ACTUALLY changed between build and
-                            # runtime, not blindly the last one. Mirror of the
-                            # compiled _make_view_reshape fallback (R30 parity):
-                            # try each axis as -1; a position is a valid candidate
-                            # when the product of the OTHER dims divides the input
-                            # numel. Selection order: (1) input-dim-match with a
-                            # change guard, (2) legacy last-dim when valid,
-                            # (3) first valid axis.
-                            #
-                            # Blind last-dim inference broke two Wan sequential
-                            # cases: (1) modulation views - input [2,9216], frozen
-                            # target [1,6,1536] gave [1,6,3072] (CFG batch folded
-                            # into features) instead of [2,6,1536]; (2) hidden-state
-                            # views whose built shape duplicated the seq expression
-                            # into the batch slot ([seq,seq,1536]) - last-dim gave
-                            # the invalid [4680,4680,-1] instead of [2,4680,1536].
-                            candidates = []  # (axis, inferred_value)
-                            for i in range(len(resolved_list)):
-                                rest, ok = 1, True
-                                for j, d in enumerate(resolved_list):
-                                    if j == i:
-                                        continue
-                                    if isinstance(d, int) and d > 0:
-                                        rest *= d
-                                    else:
-                                        ok = False
-                                        break
-                                if ok and rest > 0 and input_numel % rest == 0:
-                                    candidates.append((i, input_numel // rest))
-                            if candidates:
-                                chosen = None
-                                # 1. Prefer an axis whose recovered value matches
-                                #    the input tensor's real dim AND differs from
-                                #    the frozen target dim - that axis is the
-                                #    changed (e.g. CFG batch 1→2) one. The change
-                                #    guard keeps this from firing on dims that did
-                                #    not actually move.
-                                for i, inferred in candidates:
-                                    if (i < input_tensor.ndim
-                                            and inferred == input_tensor.shape[i]
-                                            and inferred != resolved_list[i]):
-                                        chosen = i
-                                        break
-                                # 1b. Unflatten with a PRESERVED trailing dim: the
-                                #    input was flattened by a prior view (e.g.
-                                #    [B*tokens, dim] feeding an addmm), so the batch
-                                #    that changed is folded into the input's leading
-                                #    axis and is NOT visible as a distinct input dim
-                                #    (rule 1 cannot see it). But the target's last dim
-                                #    still equals the input's last dim - features were
-                                #    not touched - so the changed axis must be a
-                                #    LEADING one, never the preserved last dim. Legacy
-                                #    last-dim inference would fold the batch into
-                                #    features here ([1,18720,5120] -> [1,18720,10240]
-                                #    under CFG 1->2, crashing norm_q). Prefer the
-                                #    earliest candidate (the batch) whose inferred
-                                #    value differs from its frozen target dim. Guarded
-                                #    by the preserved-last-dim test, so spatial multi-
-                                #    resolution (last dim genuinely changed) still
-                                #    falls through to rule 2. R30 parity with compiled.
-                                if (chosen is None
-                                        and input_tensor.ndim >= 1
-                                        and isinstance(resolved_list[-1], int)
-                                        and resolved_list[-1] == input_tensor.shape[-1]):
-                                    last = len(resolved_list) - 1
-                                    for i, inferred in candidates:
-                                        if i != last and inferred != resolved_list[i]:
-                                            chosen = i
-                                            break
-                                # 2. Else keep the legacy LAST-dim inference when it
-                                #    is itself a valid split - the common spatial-
-                                #    flatten / LLM attention-reshape case the
-                                #    sequential decode path has always used. This
-                                #    keeps the fix strictly additive: behavior
-                                #    changes ONLY where the old default was provably
-                                #    wrong (rule 1 fired) or impossible (rule 3).
-                                #    Verified: TinyLlama greedy sequential stays
-                                #    byte-identical to compiled.
-                                if chosen is None:
-                                    last = len(resolved_list) - 1
-                                    if any(c[0] == last for c in candidates):
-                                        chosen = last
-                                    else:
-                                        # 3. Last-dim is not inferable (e.g. the
-                                        #    built shape duplicated the seq expr
-                                        #    into the batch slot → [4680,4680,-1]
-                                        #    invalid); take the first valid axis
-                                        #    (mirrors compiled candidates[0]).
-                                        chosen = candidates[0][0]
-                                trial = list(resolved_list)
-                                trial[chosen] = -1
-                                return trial
-                            # No single -1 yields an integer split - fall back to
-                            # the legacy last-dim inference (spatial flattening).
-                            inferred_shape = list(resolved_list)
-                            inferred_shape[-1] = -1
-                            return inferred_shape
 
             # Resolve symbolic values in lists (e.g., shape = ["s0", 768]).
             # TENSOR-REF entries resolve through the tensor store - ATen
@@ -775,8 +625,7 @@ class TensorResolver:
             resolved = self._ctx.shape_resolver.resolve(d)
             result.append(resolved)
 
-        # SANITY CHECK: Verify the resolved shape has correct total elements
-        # If symbolic propagation gave wrong result (e.g., split patterns), fall back
+        # ZERO FALLBACK: Verify resolved concrete volume matches input numel
         input_ids = op_data.get("input_tensor_ids", [])
         if input_ids:
             in_tid = input_ids[0]
@@ -785,30 +634,17 @@ class TensorResolver:
                 input_numel = input_tensor.numel()
                 resolved_numel = 1
                 for r in result:
-                    if r > 0:  # Skip -1 if present
+                    if r > 0:
                         resolved_numel *= r
                     else:
-                        resolved_numel = -1  # Has infer dim
+                        resolved_numel = -1
                         break
 
                 if resolved_numel > 0 and resolved_numel != input_numel:
-                    # Symbolic resolution is WRONG! Fall back to original shape with -1
-                    return None
-
-        # SANITY CHECK 2: Verify resolved shape order matches concrete shape
-        # Catches bugs where symbolic dims are in wrong order (e.g., [1024, 4096] vs [4096, 1024])
-        concrete = sym_shape.get("concrete", [])
-        if concrete and len(concrete) == len(result):
-            # Simple check: if total elements match but shape differs, dimensions are wrong
-            if result != list(concrete):
-                result_numel = 1
-                concrete_numel = 1
-                for r in result:
-                    result_numel *= r
-                for c in concrete:
-                    concrete_numel *= c
-                # Same numel but different shape order = symbolic dims captured wrong
-                if result_numel == concrete_numel:
-                    return None
+                    raise RuntimeError(
+                        f"ZERO FALLBACK: resolved symbolic_shape {result} (numel={resolved_numel}) "
+                        f"mismatches input tensor {in_tid!r} shape {tuple(input_tensor.shape)} "
+                        f"(numel={input_numel}) in op {op_uid!r}"
+                    )
 
         return result

@@ -356,11 +356,11 @@ def _triton_stores_fp64(self) -> bool:
 
 def _load_constant_triton(self, b64_data: str, weight_name: str,
                            tdata: dict):
-    """Load a base64 constant (the archive `torch.save` writes) through the library's torch-free reader: decoded on
-    the host (`host_held.decoded_constant`), placed here."""
-    _place_constant_triton(
-        self, weight_name, decoded_constant(self, weight_name,
-                                            lambda: self._decode_constant_triton(b64_data, weight_name, tdata)))
+    """Legacy base64 pickle constant_data is retired in v0.2 containers (ZERO FALLBACK)."""
+    raise RuntimeError(
+        "ZERO FALLBACK: legacy base64 pickle constant_data is retired in v0.2 containers; "
+        "rebuild via Forge two-tier constants.safetensors"
+    )
 
 
 def _load_stored_constant_triton(self, fetch, weight_name: str) -> None:
@@ -394,82 +394,6 @@ def _place_constant_triton(self, weight_name: str, decoded) -> None:
         self._weights[weight_name] = engine.convert_constant(tensor)
 
 
-def _decode_constant_triton(self, b64_data: str, weight_name: str, tdata: dict):
-    """The host form of a base64 constant: `(array, bits_are)` for `NBXTensor.from_numpy`, None when the archive
-    holds no storage."""
-    import base64
-
-    shape = tuple(tdata.get("shape", []))
-    dtype_str = tdata.get("dtype", "float32").replace("torch.", "")
-    tensor_bytes = archived_storage(base64.b64decode(b64_data))
-    if tensor_bytes is None:
-        return None
-
-    # Shape vs bytes reconciliation. Some graphs declare the FULL shape
-    # of a seq-dependent buffer (e.g. DeepSeek RoPE cos/sin_cached:
-    # declared (max_position, head_dim) but bytes stored at (build_seq_len,
-    # head_dim)). The native path gets the build shape for free via
-    # torch.load's pickled metadata; we have to derive it from bytes.
-    # Find the dim to shrink so that the shape matches byte count.
-    dtype_bytes = _dtype_itemsize_mod.itemsize(dtype_str)     # the library table nbxtensor/dtype/dtypes.yml; an unknown dtype is refused
-    declared_elems = 1
-    for d in shape:
-        declared_elems *= d
-    actual_elems = len(tensor_bytes) // dtype_bytes
-    if shape and declared_elems != actual_elems and actual_elems > 0:
-        # Look up build_seq_len from symbolic_context; if any dim, replaced
-        # by build_seq_len, makes the element count match, use that.
-        dag = self._dag
-        if dag is None:
-            raise RuntimeError(
-                f"Constant '{weight_name}': declared shape {shape} "
-                f"({declared_elems} elems) but bytes hold {actual_elems} "
-                f"elems and no symbolic_context to reconcile.")
-        sym_ctx = dag.get("symbolic_context", {})
-        build_seq_len = None
-        for sid, sinfo in sym_ctx.get("symbols", {}).items():
-            if sinfo.get("name") == "seq_len":
-                build_seq_len = sinfo.get("trace_value")
-                break
-        fixed = None
-        # Strategy A: a single dim swapped with build_seq_len reconciles
-        # (DeepSeek per-block RoPE cache pattern).
-        if build_seq_len:
-            for axis in range(len(shape)):
-                other = declared_elems // shape[axis] if shape[axis] else 0
-                if other and other * build_seq_len == actual_elems:
-                    fixed = list(shape)
-                    fixed[axis] = build_seq_len
-                    break
-        # Strategy B: 1-D constant whose ZIP storage holds a different element
-        # count than the declared shape. torch.load (native path) reconstructs
-        # the tensor from its pickled SHAPE - a view into the storage - NOT the
-        # storage's raw size. So the declared 1-D shape is authoritative when the
-        # storage is at least that large: the tensor is a view into a shared /
-        # padded buffer (e.g. the Kokoro iSTFT window - a [20] view into a
-        # 21-float storage; the native torch.load path yields [20], so triton
-        # must too). Slice the storage to the declared element count (offset 0,
-        # matching torch.load). Only when the storage is genuinely SHORTER than
-        # declared do we fall back to trusting its length.
-        if fixed is None and len(shape) == 1:
-            if actual_elems >= declared_elems:
-                fixed = list(shape)
-                tensor_bytes = tensor_bytes[:declared_elems * dtype_bytes]
-            else:
-                fixed = [actual_elems]
-        if fixed is None:
-            raise RuntimeError(
-                f"Constant '{weight_name}' declared shape {shape} "
-                f"({declared_elems} elems) but bytes hold {actual_elems} "
-                f"elems; no single dim swap with trace_seq_len="
-                f"{build_seq_len} reconciles.")
-        shape = tuple(fixed)
-
-    # bf16 decoded to the compute dtype, fp64/complex128 held as the branch holds them (fp32/complex64 where its
-    # kernels are fp32-max: the graph's explicit fp64 _to_copy is then an identity); bf16 bits kept as bf16 are
-    # DECLARED to from_numpy (they travel as uint16), never retagged afterwards.
-    return constant_array(tensor_bytes, dtype_str, shape, parse_dtype(self.dtype).name,
-                          self._triton_stores_fp64())
 
 
 def _run_triton(self, inputs: Dict[str, Any],
@@ -704,7 +628,6 @@ def _run_triton_compiled(self, input_map: dict, device_idx: int,
     if parked:
         self._triton_seq.defer_inputs({tid: v.upload for tid, v in parked.items()})
     self._triton_seq.bind_symbols({**input_map, **parked})     # a parked input's shape binds as any other's
-    self._triton_seq.update_seq_dependent_constants()
     self._drop_handed_inputs(input_map)
     parked = None
 
@@ -750,19 +673,6 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
     tensors = self._dag.get("tensors", {})
     ops_meta = self._dag.get("ops", {})
     exec_order = self._dag.get("execution_order", [])
-
-    # Apply symbolic promotion (shared with triton-compiled mode) so
-    # that ops like ones([23,23]) become ones([s1,s1]) →
-    # ones([actual_seq_len, actual_seq_len]). MUST run before the
-    # resolver is built and bound: the pass may insert runtime
-    # symbols (nbx_rope_len) into symbolic_context, and they must
-    # bind on the FIRST forward - prefill is exactly the forward
-    # where an unbound rope-length symbol reads the table OOB.
-    if not hasattr(self, '_seq_promotion_done'):
-        from neurobrix.core.runtime.graph.promotion import promote_seq_len_scalars
-        promote_seq_len_scalars(self._dag, tensors, ops_meta,
-                                config_constants=self._resolve_config_constants())
-        self._seq_promotion_done = True
 
     # Symbol resolver for symbolic shapes
     sym_ctx = self._dag.get("symbolic_context", {})
@@ -1451,7 +1361,6 @@ bind_fp32_constants = _bind_fp32_constants
 triton_stores_fp64 = _triton_stores_fp64
 load_stored_constant = _load_stored_constant_triton
 load_embedded_constant = _load_constant_triton
-decode_constant_triton = _decode_constant_triton
 run_triton = _run_triton
 run_triton_compiled = _run_triton_compiled
 run_triton_sequential = _run_triton_sequential

@@ -64,7 +64,6 @@ for mod_name in (
     "neurobrix.serving.engine",
     "neurobrix.core.runtime.executor",
     "neurobrix.core.runtime.graph_executor",
-    "neurobrix.core.runtime.graph.promotion",
     "neurobrix.core.runtime.symbols",
 ):
     importlib.import_module(mod_name)
@@ -73,9 +72,8 @@ from neurobrix.pytorch.core.optim.passes import normalize
 from neurobrix.core.runtime import expert_files
 from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
 from neurobrix.pytorch.core.runtime.graph.paged_kv_cache import PagedKVCache
-from neurobrix.core.runtime.graph.promotion import _spatial_promotion_pass, promote_seq_len_scalars
 from neurobrix.core.runtime.graph_executor import GraphExecutor
-from neurobrix.core.runtime.shape_resolver import SymbolicShapeResolver
+from neurobrix.core.runtime.symbols import SymbolResolver
 from neurobrix.pytorch.prism import flow_bindings, runtime_widths, structure
 from neurobrix import branch_door
 branch_door.choose("compiled")      # this child runs the PyTorch branch: its vendor files are that side's
@@ -123,7 +121,7 @@ dit_dag = {
             "attributes": {
                 "args": [
                     {"type": "tensor", "tensor_id": "input::x"},
-                    {"type": "list", "value": [1, 2, 16]},
+                    {"type": "list", "value": [s_b, 2, {"type": "mul", "left": s_h, "right": s_w, "trace": 16}]},
                 ],
                 "shape": [1, 2, 16],
             },
@@ -155,7 +153,7 @@ assert dit_dag["execution_order"] == ["aten.view::0", "aten.add::0"]
 dit_seq = CompiledSequence(copy.deepcopy(dit_dag), torch.device("cpu"), torch.float32)
 dit_seq.compile()
 dit_x = torch.ones((1, 2, 6, 6), dtype=torch.float32)
-dit_resolver = SymbolicShapeResolver(dit_seq.dag["symbolic_context"])
+dit_resolver = SymbolResolver(dit_seq.dag["symbolic_context"])
 dit_resolver.bind_from_inputs({"x": dit_x}, dit_seq.dag["tensors"])
 dit_seq.bind_weights({})
 dit_seq.bind_inputs({"input::x": dit_x})
@@ -165,18 +163,6 @@ dit_outs = dit_seq.gather_outputs()
 assert tuple(dit_outs["y_out"].shape) == (1, 2, 36), dit_outs["y_out"].shape
 assert torch.allclose(dit_outs["y_out"], torch.full((1, 2, 36), 2.0))
 
-# Exercise GraphExecutor sequential spatial promotion directly
-seq_ge = GraphExecutor.__new__(GraphExecutor)
-seq_ge.mode = "sequential"
-seq_ge._dag = copy.deepcopy(dit_dag)
-seq_ge._apply_sequential_spatial_promotion() if hasattr(seq_ge, "_apply_sequential_spatial_promotion") else _spatial_promotion_pass(
-    seq_ge._dag,
-    seq_ge._dag["tensors"],
-    seq_ge._dag["ops"],
-    seq_ge._dag["symbolic_context"]["symbols"],
-    set(),
-    set(),
-)
 
 # Exercise PrismProfile.attention_operands without triton
 dev = structure.DeviceSpec(
@@ -277,7 +263,7 @@ llm_dag = {
             "input_tensor_ids": [],
             "output_tensor_ids": ["mask"],
             "attributes": {
-                "args": [{"type": "list", "value": [5, 5]}],
+                "args": [{"type": "list", "value": [s_seq, s_seq]}],
                 "dtype": "torch.float32",
             },
         },
@@ -301,15 +287,11 @@ llm_dag = {
     "output_tensor_ids": ["sliced"],
 }
 
-promoted_llm = copy.deepcopy(llm_dag)
-promote_seq_len_scalars(promoted_llm, promoted_llm["tensors"], promoted_llm["ops"])
-ones_sz = promoted_llm["ops"]["aten.ones::0"]["attributes"]["args"][0]["value"]
-assert all(isinstance(x, dict) and x.get("symbol_id") == "s1" for x in ones_sz), ones_sz
 
 llm_seq = CompiledSequence(copy.deepcopy(llm_dag), torch.device("cpu"), torch.float32)
 llm_seq.compile()
 llm_ids = torch.zeros((1, 3), dtype=torch.int64)
-llm_resolver = SymbolicShapeResolver(llm_seq.dag["symbolic_context"])
+llm_resolver = SymbolResolver(llm_seq.dag["symbolic_context"])
 llm_resolver.bind_from_inputs({"input_ids": llm_ids}, llm_seq.dag["tensors"])
 llm_seq.bind_weights({})
 llm_seq.bind_inputs({"input::input_ids": llm_ids})

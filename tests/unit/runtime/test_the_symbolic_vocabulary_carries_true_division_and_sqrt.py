@@ -96,10 +96,10 @@ def _eager(grid):
 # ───────────────────────── the seven readers ─────────────────────────
 
 def _aten(env):
-    from neurobrix.core.runtime.shape_resolver import SymbolicShapeResolver
-    r = SymbolicShapeResolver(CTX)
+    from neurobrix.core.runtime.symbols import SymbolResolver
+    r = SymbolResolver(CTX)
     for sid, v in env.items():
-        r._bind_symbol(sid, v, CTX["symbols"][sid])
+        r._bind(sid, v)
     return r
 
 
@@ -255,7 +255,7 @@ def test_a_node_outside_the_vocabulary_refuses_by_name():
 
 
 def test_an_unbound_symbol_inside_a_real_refuses_by_name():
-    from neurobrix.core.runtime.shape_resolver import ShapeResolutionError
+    from neurobrix.core.runtime.symbols import ShapeResolutionError
     from neurobrix.triton.symbols import UnboundSymbolError
     env = {"s0": 2, "s1": 7, "s2": 26}                          # width never bound
     with pytest.raises(UnboundSymbolError, match="s3"):

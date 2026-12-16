@@ -10,10 +10,6 @@
    "src/neurobrix/triton/prism/solver.py -> neurobrix.core.runtime.graph.moe_fusion"
   ],
   "functions": {
-   "src/neurobrix/cli/__init__.py::_add_run_arguments": [
-    65,
-    0
-   ],
    "src/neurobrix/cli/__init__.py::create_parser": [
     301,
     2
@@ -46,16 +42,12 @@
     72,
     4
    ],
-   "src/neurobrix/cli/commands/run.py::_try_warm_path": [
-    63,
-    2
-   ],
    "src/neurobrix/cli/commands/run.py::cmd_run": [
-    281,
+    278,
     4
    ],
    "src/neurobrix/cli/commands/run.py::request_input_config": [
-    77,
+    71,
     1
    ],
    "src/neurobrix/cli/commands/validate.py::cmd_validate": [
@@ -150,44 +142,20 @@
     69,
     4
    ],
-   "src/neurobrix/core/runtime/graph/promotion.py::_spatial_promotion_pass": [
-    409,
-    5
-   ],
-   "src/neurobrix/core/runtime/graph/promotion.py::promote_seq_len_scalars": [
-    329,
-    7
-   ],
-   "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._compute_computable_buffers": [
-    70,
-    3
-   ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_all_ops": [
     48,
     5
    ],
-   "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_compiled_graph": [
-    63,
-    4
-   ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._init_from_dag": [
-    94,
+    93,
     2
-   ],
-   "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._interpolate_learned_pos_embed": [
-    65,
-    3
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._normalize_sdpa_scaling": [
     68,
     4
    ],
-   "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._patch_seq_len_in_ops": [
-    87,
-    6
-   ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._prepare_execution": [
-    94,
+    78,
     7
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor.bind_weight_keys": [
@@ -221,10 +189,6 @@
    "src/neurobrix/core/runtime/resolution/variable_resolver.py::VariableResolver._resolve_single": [
     73,
     3
-   ],
-   "src/neurobrix/core/runtime/shape_resolver.py::SymbolicShapeResolver.bind_from_inputs": [
-    77,
-    8
    ],
    "src/neurobrix/core/validators/nbx_validator.py::NBXValidator._validate_weights_index": [
     85,
@@ -263,7 +227,7 @@
     4
    ],
    "src/neurobrix/pytorch/core/flow/iterative_process.py::IterativeProcessHandler._execute_main_loop": [
-    273,
+    263,
     7
    ],
    "src/neurobrix/pytorch/core/flow/iterative_process.py::IterativeProcessHandler._execute_negative_encoding": [
@@ -338,12 +302,8 @@
     74,
     1
    ],
-   "src/neurobrix/pytorch/core/runtime/graph/compiled_ops.py::CompiledOpResolver._make_view_reshape.view_or_reshape": [
-    25,
-    6
-   ],
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence.__init__": [
-    65,
+    63,
     2
    ],
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_arg": [
@@ -378,10 +338,6 @@
     78,
     4
    ],
-   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._promote_seq_len_scalars_to_symbolic": [
-    218,
-    7
-   ],
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._run_inner_multi_device": [
     199,
     8
@@ -395,7 +351,7 @@
     8
    ],
    "src/neurobrix/pytorch/core/runtime/graph/kv_cache_wrapper.py::KVCacheAttentionWrapper.intercept_attention": [
-    101,
+    100,
     3
    ],
    "src/neurobrix/pytorch/core/runtime/graph/sequential_dispatcher.py::NativeATenDispatcher.dispatch": [
@@ -403,8 +359,8 @@
     7
    ],
    "src/neurobrix/pytorch/core/runtime/graph/tensor_resolver.py::TensorResolver._resolve_arg_info": [
-    169,
-    9
+    96,
+    4
    ],
    "src/neurobrix/pytorch/core/runtime/graph/tensor_resolver.py::TensorResolver.get_input_dtype": [
     16,
@@ -627,7 +583,7 @@
     2
    ],
    "src/neurobrix/serving/engine.py::InferenceEngine.load": [
-    72,
+    71,
     1
    ],
    "src/neurobrix/serving/openai_api/door.py::port_owner": [
@@ -679,7 +635,7 @@
     4
    ],
    "src/neurobrix/triton/core/runtime/graph_executor_triton.py::_run_triton_sequential_ops": [
-    298,
+    293,
     7
    ],
    "src/neurobrix/triton/flow/audio.py::TritonAudioEngine._execute_forward_stage": [
@@ -695,7 +651,7 @@
     5
    ],
    "src/neurobrix/triton/flow/audio_llm.py::TritonAudioLLMEngine.execute": [
-    168,
+    167,
     5
    ],
    "src/neurobrix/triton/flow/autoregressive.py::TritonAutoregressiveHandler._create_session": [
@@ -707,7 +663,7 @@
     4
    ],
    "src/neurobrix/triton/flow/dual_ar.py::TritonDualAREngine.execute": [
-    162,
+    159,
     4
    ],
    "src/neurobrix/triton/flow/encoder_decoder.py::TritonEncoderDecoderEngine._decode_one_window": [
@@ -723,7 +679,7 @@
     3
    ],
    "src/neurobrix/triton/flow/iterative_process.py::TritonIterativeProcessHandler._execute_main_loop": [
-    239,
+    231,
     7
    ],
    "src/neurobrix/triton/flow/iterative_process.py::TritonIterativeProcessHandler._execute_negative_encoding": [
@@ -767,8 +723,8 @@
     4
    ],
    "src/neurobrix/triton/flow/tts_llm.py::TritonTTSLLMEngine.execute": [
-    218,
-    4
+    200,
+    3
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine._build_masked_splice_ids": [
     91,
@@ -1068,13 +1024,13 @@
    ]
   },
   "modules": {
-   "src/neurobrix/core/runtime/graph_executor.py": 1954,
-   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2435,
+   "src/neurobrix/core/runtime/graph_executor.py": 1779,
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2133,
    "src/neurobrix/pytorch/prism/autodetect.py": 1765,
    "src/neurobrix/pytorch/prism/solver.py": 5512,
    "src/neurobrix/triton/prism/autodetect.py": 1810,
    "src/neurobrix/triton/prism/solver.py": 6046,
-   "src/neurobrix/triton/sequence.py": 1956
+   "src/neurobrix/triton/sequence.py": 1904
   },
   "mute": [
    "src/neurobrix/core/runtime/loader.py",
@@ -1086,11 +1042,9 @@
   "private": [
    "src/neurobrix/core/module/tokenizer/tekken_bpe.py <- neurobrix.core.module.tokenizer.tiktoken_bpe._byte_pair_merge",
    "src/neurobrix/core/module/tokenizer/tekken_bpe.py <- neurobrix.core.module.tokenizer.tiktoken_bpe._sanitize_surrogates",
-   "src/neurobrix/core/runtime/graph_executor.py <- neurobrix.core.runtime.graph.promotion._spatial_promotion_pass",
    "src/neurobrix/pytorch/core/flow/iterative_process.py <- neurobrix.core.flow.iterative_steps._dump_final_latent",
    "src/neurobrix/pytorch/core/flow/next_token_diffusion.py <- neurobrix.core.flow.shared_steps._require_default",
    "src/neurobrix/pytorch/core/flow/rnnt.py <- neurobrix.core.module.audio.mel_dsp._mel_filters",
-   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py <- neurobrix.core.runtime.graph.promotion._spatial_promotion_pass",
    "src/neurobrix/pytorch/core/runtime/resolution/vace_control_conditioning.py <- neurobrix.core.runtime.resolution.vace_spec._vae_latent_stats",
    "src/neurobrix/pytorch/prism/profiler.py <- neurobrix.pytorch.prism.runtime_widths._SDPA",
    "src/neurobrix/pytorch/prism/solver.py <- neurobrix.pytorch.prism.profiler._is_attention",
@@ -1125,7 +1079,7 @@
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.core.runtime.resolution.vace_spec._vae_latent_stats",
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.triton.i2v_conditioning._to_channels_first"
   ],
-  "reach": 416,
+  "reach": 346,
   "sep_c_copy": {
    "functions": {}
   },

@@ -102,8 +102,9 @@ def test_a_float64_constant_loads_onto_mps():
     ex._dtype_engine = DtypeEngine(torch.float32, graph_dtype=torch.float32,
                                    hardware=("apple", "apple_m4_pro"), device="mps")
     ex._placement_torch_dtype = lambda: torch.float32
-    buf = io.BytesIO()
-    torch.save(torch.linspace(0, 1, 5, dtype=torch.float64), buf)
-    ex._torch_side().load_constant(ex, base64.b64encode(buf.getvalue()).decode(), "rope.freqs")
+    from neurobrix.core.runtime.stored_constants import StoredConstant
+    raw_f64 = torch.linspace(0, 1, 5, dtype=torch.float64).contiguous().view(torch.uint8).numpy().tobytes()
+    fetch = lambda _read, _width: StoredConstant(raw=raw_f64, dtype="float64", shape=(5,))
+    ex._torch_side().load_stored_constant(ex, fetch, "rope.freqs")
     t = ex._weights["rope.freqs"]
     assert t.device.type == "mps" and t.dtype == torch.float32, (t.device, t.dtype)

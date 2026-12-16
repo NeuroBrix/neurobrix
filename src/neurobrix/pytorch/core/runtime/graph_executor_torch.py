@@ -135,15 +135,19 @@ def interpolate_pos_embed(self, built_embed, built_grid: tuple, runtime_grid: tu
 
 
 def load_constant(self, b64_data: str, weight_name: str):
-    """Load a base64 constant via torch: decoded on the host (`host_held.decoded_constant`), placed."""
-    def _decode():
-        return torch.load(io.BytesIO(base64.b64decode(b64_data)), map_location='cpu', weights_only=True)
-    _place_constant(self, weight_name, _decode)
+    """Legacy base64 pickle constant_data is retired in v0.2 containers (ZERO FALLBACK)."""
+    raise RuntimeError(
+        "ZERO FALLBACK: legacy base64 pickle constant_data is retired in v0.2 containers; "
+        "rebuild via Forge two-tier constants.safetensors"
+    )
 
 
 def load_embedded_constant(self, b64_data: str, weight_name: str, tdata: dict):
-    """An embedded (`constant_data`) constant, the record unused on this branch (`load_constant`)."""
-    load_constant(self, b64_data, weight_name)
+    """Legacy base64 pickle constant_data is retired in v0.2 containers (ZERO FALLBACK)."""
+    raise RuntimeError(
+        "ZERO FALLBACK: legacy base64 pickle constant_data is retired in v0.2 containers; "
+        "rebuild via Forge two-tier constants.safetensors"
+    )
 
 
 def load_stored_constant(self, fetch, weight_name: str):
@@ -272,50 +276,6 @@ def on_card(self, value):
     return _card_handoff.to_card(value, self.device)
 
 
-def recompute_rope_seq_dependent(self, original: Any, seq_len: int, axis: int) -> Optional[Any]:
-    """Recompute a RoPE cos/sin table for `seq_len` positions.
-
-    Looks up `param::rotary_embed.inv_freq` (or any `*.rotary_embed.inv_freq` per-block buffer) in `self._weights`.
-    Uses the canonical RoPE formula:
-      freqs = outer(positions, inv_freq)
-      emb   = cat([freqs, freqs], dim=-1)
-      out   = cos(emb) or sin(emb), depending on the original's position-0 value (cos(0)=1, sin(0)=0).
-
-    Mirrors `CompiledSequence._recompute_rope_constant`. Returns None when no inv_freq is found - the caller keeps
-    the original table (downstream may still error, but this is what is recoverable without inv_freq).
-    """
-    inv_freq = None
-    for wname, w in self._weights.items():
-        if "rotary_embed.inv_freq" in wname and isinstance(w, torch.Tensor):
-            inv_freq = w
-            break
-    if inv_freq is None:
-        return None
-
-    positions = torch.arange(seq_len, device=inv_freq.device, dtype=inv_freq.dtype)
-    freqs = torch.outer(positions, inv_freq)
-    emb = torch.cat([freqs, freqs], dim=-1)
-
-    first_val = float(original.flatten()[0].item())
-    if abs(first_val - 1.0) < 0.01:
-        result = emb.cos()
-    else:
-        result = emb.sin()
-
-    # The result takes the original's shape with seq_len on `axis`:
-    #   original=[seq, dim], axis=0 → result=[seq_len, dim] (no unsqueeze)
-    #   original=[1, seq, dim], axis=1 → result=[1, seq_len, dim] (unsqueeze 0)
-    target_shape = list(original.shape)
-    target_shape[axis] = seq_len
-    while result.ndim < original.ndim:
-        result = result.unsqueeze(0)
-    if list(result.shape) != target_shape:
-        # broadcast-reshape if the shapes are compatible; otherwise None keeps the original
-        try:
-            result = result.expand(target_shape).contiguous()
-        except RuntimeError:
-            return None
-    return result.to(original.dtype)
 
 
 def live_track(self, i: int, op_uid: str, op_data: Dict[str, Any]) -> None:

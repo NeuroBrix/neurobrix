@@ -978,9 +978,9 @@ class GraphExecutor:
             )
         # tensor_dag format uses symbolic shapes
         self._symbolic_shapes_enabled = True
-        from .shape_resolver import SymbolicShapeResolver
+        from .symbols import SymbolResolver
         symbolic_context = self._dag.get("symbolic_context", {})
-        self._shape_resolver = SymbolicShapeResolver(symbolic_context)
+        self._shape_resolver = SymbolResolver(symbolic_context)
 
         self._component_name = self._dag.get("component_name")
 
@@ -1176,7 +1176,6 @@ class GraphExecutor:
                            f"{_cse_plan['barriers']} mutation barriers "
                            f"({self._component_name})")
 
-        self._apply_sequential_spatial_promotion()
 
         # Pre-compile dispatch table for Triton mode
         # Only needed for Triton mode - native mode bypasses classification entirely
@@ -1503,38 +1502,8 @@ class GraphExecutor:
         Useful when DAG is already loaded by caller.
         """
         self._dag = dag
-        self._apply_sequential_spatial_promotion()
         self._init_from_dag()
 
-    def _apply_sequential_spatial_promotion(self) -> None:
-        """R30: give the pytorch op-by-op sequential dispatcher the same
-        spatial-symbol promotion that CompiledSequence (compiled) and
-        core/runtime/graph/promotion.py (triton / triton_sequential) already apply.
-
-        Without it, view/reshape/expand/_unsafe_view shape args keep the FROZEN
-        build spatial dims (e.g. the Mochi VAE unflatten target
-        [1, T, 28, 44, 2048] where 28 = 2*s_height(14), 44 = 2*s_width(22)),
-        so at any runtime resolution != build the op-by-op oracle crashes
-        ("shape [1,9,28,44,-1] invalid for input of size ...") while the other
-        three modes adapt. _spatial_promotion_pass rewrites those literals to
-        the scaled height/width symbols, so the resolver substitutes the runtime
-        value. Idempotent (skips args already carrying symbol refs) and inert on
-        graphs with no height/width symbols (LLMs, audio), so it only changes
-        multi-resolution diffusion sequential runs. Scoped to mode=="sequential":
-        the compiled/triton paths run their own copy of the same single-source
-        pass, kept untouched here for byte-identical anti-reg.
-        """
-        if self.mode != "sequential" or not isinstance(self._dag, dict):
-            return
-        from neurobrix.core.runtime.graph.promotion import _spatial_promotion_pass
-        sc = self._dag.get("symbolic_context", {}) or {}
-        _spatial_promotion_pass(
-            self._dag,
-            self._dag.get("tensors", {}),
-            self._dag.get("ops", {}),
-            sc.get("symbols", {}),
-            set(), set(),
-        )
 
     # =========================================================================
     # Weight Loading
@@ -2247,8 +2216,6 @@ class GraphExecutor:
     def _triton_stores_fp64(self) -> bool:
         return self._triton_side().triton_stores_fp64(self)
 
-    def _decode_constant_triton(self, b64_data: str, weight_name: str, tdata: dict):
-        return self._triton_side().decode_constant_triton(self, b64_data, weight_name, tdata)
 
     # =========================================================================
     # Execution: run() and helpers
@@ -2581,250 +2548,13 @@ class GraphExecutor:
             )
             bound = self._shape_resolver.get_bound_symbols()
 
-            # Register combined seq_len symbols (sums of pairs).
-            # Compiled ops may reference _sum_sA_sB synthetic symbols
-            # created by _promote_seq_len_scalars_to_symbolic.
-            symbols = self._dag.get("symbolic_context", {}).get("symbols", {})
-            seq_syms = []
-            for sid, info in symbols.items():
-                tv = info.get("trace_value")
-                if info.get("name") == "seq_len" and tv is not None:
-                    seq_syms.append((sid, int(tv)))
-            for i, (sid_a, tv_a) in enumerate(seq_syms):
-                for sid_b, tv_b in seq_syms[i+1:]:
-                    if tv_a != tv_b:
-                        sum_id = f"_sum_{sid_a}_{sid_b}"
-                        val_a = bound.get(sid_a, tv_a)
-                        val_b = bound.get(sid_b, tv_b)
-                        self._shape_resolver._runtime_values[sum_id] = val_a + val_b
-
             if bound:
                 self._last_symbols = bound  # Store for CFG batch inference
 
-            # Sequential mode: adapt seq-dependent constant weights.
-            # constant_T_* tensors (RoPE cos/sin) have build_seq_len in their shape.
-            # Slice to match actual runtime seq_len to prevent index out of bounds.
-            # Compiled mode does this in update_seq_dependent_constants().
-            if self.mode in ("sequential", "triton_sequential"):
-                # Sequential modes: patch ops that reference build_seq_len in shape args
-                self._patch_seq_len_in_ops(bound)
-                # Adapt constant_T_* RoPE cos/sin tables to runtime seq_len
-                # (mirrors CompiledSequence.update_seq_dependent_constants).
-                self._adapt_seq_dependent_weights(bound)
 
         return ctx
 
-    def _patch_seq_len_in_ops(self, bound_symbols: Dict[str, int]) -> None:
-        """Replace build-time seq_len values with runtime values in op attributes.
 
-        The compiled path does this via _promote_seq_len_scalars_to_symbolic + ExprArg.
-        For sequential mode, we patch from SAVED ORIGINALS each call (AR-safe).
-
-        Targets: ones/zeros/full/new_zeros/new_ones (shape args),
-                 expand (size arg), slice (end arg), arange (end arg).
-        """
-        import copy
-
-        assert self._dag is not None
-        symbolic_context = self._dag.get("symbolic_context", {})
-        symbols = symbolic_context.get("symbols", {})
-
-        # Build build_val → runtime_val map for seq_len symbols
-        seq_build_vals = set()
-        runtime_map = {}  # trace_value → runtime_value
-        for sym_id, sym_info in symbols.items():
-            if sym_info.get("name") != "seq_len":
-                continue
-            build_val = sym_info.get("trace_value")
-            runtime_val = bound_symbols.get(sym_id)
-            if build_val is not None and runtime_val is not None:
-                seq_build_vals.add(build_val)
-                runtime_map[build_val] = runtime_val
-
-        if not seq_build_vals:
-            return
-
-        # Save original args on first call (AR loop will re-patch each step)
-        if not hasattr(self, '_original_op_args'):
-            self._original_op_args = {}
-            ops = self._dag.get("ops", {})
-            for op_uid, op_data in ops.items():
-                attrs = op_data.get("attributes", {})
-                args = attrs.get("args", [])
-                if args:
-                    self._original_op_args[op_uid] = copy.deepcopy(args)
-
-        # Restore originals then apply current runtime values
-        ops = self._dag.get("ops", {})
-        for op_uid, op_data in ops.items():
-            if op_uid not in self._original_op_args:
-                continue
-
-            op_type = op_data.get("op_type", "")
-            attrs = op_data.get("attributes", {})
-
-            # Restore from saved original
-            original_args = copy.deepcopy(self._original_op_args[op_uid])
-            attrs["args"] = original_args
-            args = original_args
-            bare = op_type.replace("aten::", "")
-
-            def _replace_in_list(vals):
-                for i, v in enumerate(vals):
-                    if isinstance(v, int) and v in runtime_map:
-                        vals[i] = runtime_map[v]
-
-            # ones/zeros/full/new_zeros/new_ones
-            if bare in ("ones", "zeros", "full", "new_zeros", "new_ones"):
-                shape_idx = 1 if bare.startswith("new_") else 0
-                if len(args) > shape_idx:
-                    arg = args[shape_idx]
-                    if isinstance(arg, dict) and arg.get("type") == "list":
-                        _replace_in_list(arg.get("value", []))
-
-            # expand
-            elif bare == "expand" and len(args) >= 2:
-                arg = args[1]
-                if isinstance(arg, dict) and arg.get("type") == "list":
-                    _replace_in_list(arg.get("value", []))
-
-            # slice
-            elif bare == "slice" and len(args) >= 4:
-                # RoPE cache slice (cos_cached/sin_cached): replace `end` with
-                # the FULL table dim, not runtime_seq_len, so absolute-position
-                # indexing during decode still hits valid rows. Mirrors the
-                # compiled-mode fix in
-                # compiled_sequence._promote_seq_len_scalars_to_symbolic.
-                input_tids = op_data.get("input_tensor_ids", [])
-                first_input = input_tids[0] if input_tids else ""
-                is_rope_cache = (
-                    isinstance(first_input, str)
-                    and first_input.startswith("param::")
-                    and any(k in first_input for k in
-                            ("cos_cached", "sin_cached", "cos_cache", "sin_cache"))
-                )
-                if is_rope_cache:
-                    table_shape = (
-                        self._dag.get("tensors", {})
-                        .get(first_input, {})
-                        .get("shape", [])
-                    )
-                    dim_arg = args[1]
-                    dim_val = (
-                        dim_arg if isinstance(dim_arg, int)
-                        else dim_arg.get("value") if isinstance(dim_arg, dict)
-                        else 0
-                    )
-                    if (isinstance(dim_val, int)
-                            and 0 <= dim_val < len(table_shape)):
-                        # Replace `end` with the full table size REGARDLESS of the
-                        # original arg type (scalar OR symbol). A symbol-type end
-                        # resolves to the runtime seq_len at op dispatch - which is
-                        # 1 during autoregressive decode - narrowing the cos/sin
-                        # table to [1, head_dim]; the absolute position_ids
-                        # (=[[cache_len]]) then indexes out of bounds. Mirrors the
-                        # compiled-mode fix in
-                        # compiled_sequence._promote_seq_len_scalars_to_symbolic,
-                        # which unconditionally rewrites args[3] to a scalar.
-                        args[3] = {"type": "scalar", "value": table_shape[dim_val]}
-                        continue
-                arg = args[3]
-                if isinstance(arg, dict) and arg.get("type") == "scalar":
-                    v = arg.get("value")
-                    if isinstance(v, int) and v in runtime_map:
-                        arg["value"] = runtime_map[v]
-
-            # arange
-            elif bare == "arange":
-                for idx in range(min(len(args), 2)):
-                    arg = args[idx]
-                    if isinstance(arg, dict):
-                        for key in ("value", "trace_value"):
-                            v = arg.get(key)
-                            if isinstance(v, int) and v in runtime_map:
-                                arg[key] = runtime_map[v]
-
-    def _adapt_seq_dependent_weights(self, bound_symbols: Dict[str, int]) -> None:
-        """Adapt constant_T_* weights to match runtime seq_len.
-
-        RoPE cos/sin tables are captured at trace_seq_len. If runtime seq_len
-        differs, narrow (runtime < build) or extend (runtime > build) the
-        tables. Sequential-mode equivalent of
-        `CompiledSequence.update_seq_dependent_constants()`.
-
-        Extension recomputes via the model's inv_freq buffer when present
-        (`param::rotary_embed.inv_freq` or any tensor matching the inv_freq
-        naming convention). R34 generic - no model-specific hardcode.
-        P-NATIVE-SEQUENTIAL-CPU-DEBUG / S2 2026-05-12.
-        """
-        assert self._dag is not None
-        symbolic_context = self._dag.get("symbolic_context", {})
-        symbols = symbolic_context.get("symbols", {})
-
-        # Snapshot the original full-size constants on first call so repeated
-        # decode-step invocations re-narrow / re-extend from the SAME basis
-        # (mirrors CompiledSequence._seq_constant_originals).
-        #
-        # The AXIS is remembered with the original, and for the same reason.
-        # It used to be rediscovered on every call by scanning the CURRENT
-        # weight for a dim equal to build_seq_len - but the current weight is
-        # the one the previous call narrowed, so from the second call on no
-        # dim equalled build_seq_len any more, no axis matched, and the
-        # constant stayed at the LENGTH OF THE PREVIOUS STEP while the graph
-        # asked for this one. First forward right, every one after it stale:
-        # the compiled arm resolves `(slot, axis, sym_id, build_val)` once at
-        # plan time and never rediscovers it, which is why only this arm
-        # carried the fault.
-        if not hasattr(self, "_seq_constant_originals_native"):
-            self._seq_constant_originals_native = {}
-            self._seq_constant_axis_native = {}
-
-        # Find seq_len symbol and its build/runtime values
-        for sym_id, sym_info in symbols.items():
-            if sym_info.get("name") != "seq_len":
-                continue
-            build_val = sym_info.get("trace_value")
-            runtime_val = bound_symbols.get(sym_id)
-            if build_val is None or runtime_val is None:
-                continue
-
-            # Scan weights for constant_T_* tensors with build_seq_len in shape
-            for wname, weight in list(self._weights.items()):
-                if not wname.startswith("constant_T_"):
-                    continue
-                memo = (sym_id, wname)
-                if memo in self._seq_constant_originals_native:
-                    original = self._seq_constant_originals_native[memo]
-                    axis = self._seq_constant_axis_native[memo]
-                else:
-                    # First encounter: the weight IS the original, so its
-                    # shape is the one to read the axis from.
-                    axis = next((a for a, dim in enumerate(weight.shape)
-                                 if dim == build_val), None)
-                    if axis is None:
-                        continue
-                    original = weight
-                    self._seq_constant_originals_native[memo] = original
-                    self._seq_constant_axis_native[memo] = axis
-
-                if runtime_val == original.shape[axis]:
-                    # Restore original
-                    self._weights[wname] = original
-                elif runtime_val < original.shape[axis]:
-                    # Narrow from the original - slice positions 0..N-1
-                    slices = [slice(None)] * original.ndim
-                    slices[axis] = slice(0, runtime_val)
-                    self._weights[wname] = original[tuple(slices)]
-                else:
-                    # Extend: recompute cos/sin via inv_freq if available
-                    extended = self._torch_side().recompute_rope_seq_dependent(
-                        self, original, runtime_val, axis
-                    )
-                    if extended is not None:
-                        self._weights[wname] = extended
-                        # Update snapshot so subsequent calls don't
-                        # try to re-extend from an extended basis.
-                        self._seq_constant_originals_native[memo] = extended
 
     def _value_fingerprint(self, t):
         """Sample 5 values from a tensor (torch.Tensor or NBXTensor) at
@@ -3066,8 +2796,6 @@ class GraphExecutor:
         # This enables dynamic symbol resolution for ops like view([s0, dim])
         if self._symbolic_shapes_enabled and self._shape_resolver:
             self._compiled_seq.bind_symbols(self._shape_resolver)
-            # Slice RoPE constants to match runtime seq_len
-            self._compiled_seq.update_seq_dependent_constants()
 
         # ZERO-OVERHEAD HOT LOOP
         # The run() method uses pre-compiled closures:

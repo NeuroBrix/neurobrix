@@ -4,7 +4,7 @@
 # the test prints the current count against it and never fails on it.
 # nbxtensor: 0b8454c8379f8cd61d14ae77f4ccef442b5f0658
 # engine_lines: 128904
-# findings: 137
+# findings: 134
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else
 dead	src/neurobrix/core/optim/passes/normalize.py	boundaries_present	a test seam: read by tests/unit/prism/test_a_segment_boundary_names_an_op_the_executor_still_has.py (the invariant a gate asserts), nothing else
@@ -65,9 +65,6 @@ wrapper	src/neurobrix/core/runtime/phase_trace.py	first	the ledger's read door: 
 wrapper	src/neurobrix/core/runtime/symbols.py	UnboundSymbolError	a typed refusal of the engine's error contract (162 references): callers and tests name it, where a bare RuntimeError would name nothing
 wrapper	src/neurobrix/core/runtime/symbols.py	get	the symbol table's accessor (6 403 call sites): the bindings dict stays private, `is_bound` decides boundness
 wrapper	src/neurobrix/core/runtime/symexpr.py	RealInShapeSlot	a typed refusal of the engine's error contract: callers catch it or a traceback names it, where a bare `ExpressionError` would name nothing
-wrapper	src/neurobrix/core/runtime/symint.py	__radd__	Python's reflected-operator protocol: 2 + s calls it, never by name
-wrapper	src/neurobrix/core/runtime/symint.py	__rmul__	Python's reflected-operator protocol: 2 * s calls it, never by name
-wrapper	src/neurobrix/core/runtime/symint.py	__str__	Python's str() protocol
 wrapper	src/neurobrix/core/runtime/tensor_compat.py	aten	a named question (is torch loaded?) asked by the engine's runtime before it chooses a code path, so the engine can answer without importing torch itself
 wrapper	src/neurobrix/core/serving/request_scope.py	MustWait	a named refusal serving/batch.py tells apart by isinstance on the error the scheduler kept (it is raised in a unit, where no except can hold the request): no standard exception says 'wait for a sibling to end', and RuntimeError would hold every failure
 wrapper	src/neurobrix/core/state/policy.py	StatePolicyRefused	a typed refusal of the engine's error contract: callers catch it or a traceback names it, where a bare `RuntimeError` would name nothing

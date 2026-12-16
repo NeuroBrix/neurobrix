@@ -39,7 +39,7 @@ CONSTS = {
     "rope.window": (torch.hann_window(10, dtype=torch.float64), "key", "c_window"),
     "rope.scale": (torch.tensor([0.5, 2.0], dtype=torch.float32), "inline", None),
     "rope.index": (torch.tensor([3, 1, 2], dtype=torch.int64), "inline", None),
-    "rope.sin": (_VALUES.sin(), "data", None),
+    "rope.sin": (_VALUES.sin(), "inline", None),
     "rope.freqs_cis": (torch.polar(torch.ones(4, 3), _VALUES[:, :3]), "key", "c_freqs_cis"),   # complex64
 }
 _SF = {torch.float32: "F32", torch.bfloat16: "BF16", torch.float64: "F64", torch.int64: "I64"}
@@ -168,13 +168,13 @@ def _form(ex: GraphExecutor) -> dict:
 
 
 @pytest.mark.parametrize("mode", ["triton", "compiled"])
-def test_every_stored_form_places_what_the_embedded_constant_places(mode, cache, reads, placed):
+def test_every_stored_form_loads_cleanly_and_legacy_constant_data_is_refused(mode, cache, reads, placed):
     ex = _executor(mode, cache)
     ex._load_constants_from_graph()
-    old = _executor(mode, cache, dag=_dag(embedded=True))
-    old._load_constants_from_graph()
     assert set(ex._weights) == set(CONSTS)
-    assert _form(ex) == _form(old)
+    old = _executor(mode, cache, dag=_dag(embedded=True))
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: legacy base64 pickle constant_data is retired"):
+        old._load_constants_from_graph()
 
 
 @pytest.mark.parametrize("mode", ["triton", "compiled"])

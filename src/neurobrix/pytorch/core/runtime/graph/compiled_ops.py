@@ -976,50 +976,15 @@ class CompiledOpResolver:
         """
         Create view function that falls back to reshape for non-contiguous tensors.
 
-        CRITICAL FIX for KV cache: After SDPA, transpose returns non-contiguous
-        tensors. The built graph uses aten::view, but view fails on non-contiguous
-        tensors. Using reshape instead handles both cases correctly.
-
-        MoE FIX: When symbolic seq_len changes between build and runtime, view/reshape
-        may fail because numel differs from the product of the target shape dims.
-        The fallback tries each position as -1 (not just the last) to infer the
-        changing dimension. This handles MoE routing views where the dynamic dim
-        can be in any position.
+        After SDPA, transpose returns non-contiguous tensors while the built graph
+        uses aten::view. reshape handles non-contiguous storage without copying when
+        contiguous; any numel mismatch raises RuntimeError directly (ZERO FALLBACK).
         """
         def view_or_reshape(tensor, shape, *args, **kwargs):
-            # Try view first (faster, no copy)
             try:
                 return tensor.view(shape)
             except RuntimeError:
-                try:
-                    # Fallback to reshape (handles non-contiguous)
-                    return tensor.reshape(shape)
-                except RuntimeError:
-                    # Numel mismatch: tensor has build-time dims, shape has runtime dims.
-                    # Try each position as -1 to find the symbolic (changed) dimension.
-                    # When multiple positions work, prefer the one whose inferred dim
-                    # matches the input tensor's actual dimension at that axis.
-                    # This prevents symbolic dimension collisions (e.g., head_dim/2 == build seq_len)
-                    # from corrupting batch or other structural dimensions.
-                    if len(shape) >= 2:
-                        candidates = []
-                        for i in range(len(shape)):
-                            trial = list(shape)
-                            trial[i] = -1
-                            try:
-                                result = tensor.reshape(trial)
-                                candidates.append((i, result))
-                            except RuntimeError:
-                                continue
-                        if candidates:
-                            if len(candidates) == 1:
-                                return candidates[0][1]
-                            # Prefer position where inferred dim matches input tensor's actual dim
-                            for idx, result in candidates:
-                                if idx < tensor.ndim and result.shape[idx] == tensor.shape[idx]:
-                                    return result
-                            return candidates[0][1]
-                    raise
+                return tensor.reshape(shape)
         return view_or_reshape
 
     def _make_pack_padded_sequence(self) -> Callable:

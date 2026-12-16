@@ -32,9 +32,7 @@ N_PASSES = 4
 
 
 def _b64(t) -> str:
-    buf = io.BytesIO()
-    torch.save(t, buf)
-    return base64.b64encode(buf.getvalue()).decode()
+    return base64.b64encode(t.contiguous().view(torch.uint8).numpy().tobytes()).decode()
 
 
 _VALUES = torch.linspace(-3.0, 3.0, 24, dtype=torch.float32).reshape(4, 6) * 1.37
@@ -42,7 +40,7 @@ CONSTS = {"rope.cos": _VALUES.to(torch.bfloat16), "rope.inv_freq": _VALUES[0].cl
 
 
 def _dag() -> dict:
-    return {"tensors": {f"const::{n}": {"constant": True, "constant_data": _b64(t), "weight_name": n,
+    return {"tensors": {f"const::{n}": {"constant": True, "constant_inline": _b64(t), "weight_name": n,
                                          "shape": list(t.shape), "dtype": str(t.dtype)}
                         for n, t in CONSTS.items()}}
 
