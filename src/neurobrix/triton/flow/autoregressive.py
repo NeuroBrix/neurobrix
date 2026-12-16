@@ -806,8 +806,6 @@ class TritonAutoregressiveHandler:
         from neurobrix.core.state.kv_tier import is_split_lm_plan
         primary = self._primary_kv_cache
         self._primary_kv_cache = None
-        if self._private_kv is not kv_cache:
-            return True
         if not any(p is None for p in kv_cache.k_pools):
             return True
         import nbxtensor as _nbx

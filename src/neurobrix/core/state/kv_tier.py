@@ -455,7 +455,7 @@ def stateless_text_prefix_allowed(gen_type: Optional[str], batch_size: int) -> b
 
 def is_split_lm_plan(plan, lm_name: Optional[str] = None) -> bool:
     """Return True when the execution plan splits the LM component across multiple devices (e.g. fgp:cuda:0,cuda:1)."""
-    allocs = getattr(plan, "allocations", None) if plan is not None else None
+    allocs = (getattr(plan, "components", None) or getattr(plan, "allocations", None)) if plan is not None else None
     if not isinstance(allocs, dict) or not allocs:
         return False
     targets = [allocs[lm_name]] if (lm_name and lm_name in allocs) else list(allocs.values())

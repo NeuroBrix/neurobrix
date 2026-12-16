@@ -341,7 +341,8 @@ class SequenceGraph:
         if captured is not None:
             self._replay(arena, key, captured)
             return True
-        if self._phase == PREFILL and any(s.rows > rows for s in self._steps.values()):
+        step_rows = self._prefill_length(arena, rows) if self._phase == PREFILL else rows
+        if self._phase == PREFILL and any(s.rows > step_rows for s in self._steps.values()):
             return False        # keep a larger captured prefill chunk rather than evicting it for a short suffix
         if key not in self._seen:
             if len(self._seen) >= KEYS_SEEN_MAX:
@@ -352,7 +353,7 @@ class SequenceGraph:
                 self._seen.pop(next(iter(self._seen)))
             self._seen[key] = None
             return False                # the warm-up: this step runs eagerly
-        self._capture(arena, key, rows, part)
+        self._capture(arena, key, step_rows, part)
         return True
 
     def release(self) -> None:
@@ -379,6 +380,14 @@ class SequenceGraph:
 
     def _name(self) -> str:
         return str(self._seq.dag.get("component_name") or "sequence")
+
+    def _prefill_length(self, arena, fallback: int) -> int:
+        lo = arena.num_weights
+        best = 0
+        for t in arena.memory[lo:lo + arena.num_inputs]:
+            if isinstance(t, torch.Tensor) and t.ndim >= 2:
+                best = max(best, int(t.shape[1]))
+        return best or int(fallback)
 
     def _key(self, arena, rows: int) -> tuple:
         lo = arena.num_weights
