@@ -789,6 +789,26 @@ class Zero3Strategy(TritonStrategy):
 
         state['current_block'] = bidx
 
+    def step_ratchet_op(self, component_name: str, executor: Any, op_idx: int) -> None:
+        """Run one per-op ratchet tick, rebuilding and re-priming if the compiled sequence was replaced."""
+        state = self._ratchet.get(component_name)
+        if state is not None and (op_idx == 0 or state["fresh_pass"]):
+            live_seq, _ = self._seq_handle(executor)
+            if live_seq is not None and live_seq is not state["seq"]:
+                logger.debug(
+                    f"[Zero3] {component_name}: compiled sequence replaced; "
+                    f"rebuilding ratchet and re-priming new sequence"
+                )
+                self._drop_ratchet_state(component_name)
+                state = None
+        if state is None:
+            state = self._build_ratchet_state(component_name, executor)
+            if state is None:
+                return
+        if not state['primed']:
+            self._ratchet_prime(state, component_name)
+        self._ratchet_on_op(state, op_idx)
+
     def _install(self, component_name: str, executor: Any) -> None:
         """Attach ratchet + priming callbacks to the executor."""
         strategy = self
@@ -802,16 +822,7 @@ class Zero3Strategy(TritonStrategy):
                 logger.debug(f"[Z3DIAG] pre_op_cb({component_name}) op0 "
                              f"ratchet_present="
                              f"{strategy._ratchet.get(component_name) is not None}")
-            state = strategy._ratchet.get(component_name)
-            if state is None:
-                state = strategy._build_ratchet_state(component_name, executor)
-                if state is None:
-                    # Executor not ready or no block structure - nothing
-                    # to pipeline. Return and try again next op.
-                    return
-            if not state['primed']:
-                strategy._ratchet_prime(state, component_name)
-            strategy._ratchet_on_op(state, op_idx)
+            self.step_ratchet_op(component_name, executor, op_idx)
 
         def post_run_hook() -> None:
             strategy._reset_ratchet(component_name)
@@ -845,9 +856,12 @@ class Zero3Strategy(TritonStrategy):
             executor._persistent_pre_op_callback = None
             executor._post_run_hook = None
             executor.__dict__.pop("strategy_uninstall", None)
+        self._drop_ratchet_state(component_name)
+
+    def _drop_ratchet_state(self, component_name: str) -> None:
+        """Evict all cached GPU blocks and discard the ratchet state for `component_name`."""
         state = self._ratchet.pop(component_name, None)
         if state is not None:
-            # Evict anything still resident, then tear down the stream.
             is_triton = state['is_triton']
             for bidx in list(state['gpu_cache'].keys()):
                 self._evict_block(state, bidx, is_triton)
