@@ -121,6 +121,15 @@ class TextProcessor:
         chat_mode = declared_chat_mode(self._defaults, self._resolver.get("global.chat_mode", default=None))
 
         has_template = hasattr(self._tokenizer, 'has_chat_template') and self._tokenizer.has_chat_template()
+        enable_thinking = self._resolver.get("global.enable_thinking", default=None)
+        thinking_kwargs = {}
+        if enable_thinking is not None and not is_unconditional:
+            from neurobrix.core.module.tokenizer.chat_template import (
+                tokenizer_chat_template_text,
+                validate_thinking_toggle,
+            )
+            tpl_text = tokenizer_chat_template_text(self._tokenizer) if (chat_mode and has_template) else None
+            thinking_kwargs = validate_thinking_toggle(enable_thinking, tpl_text, defaults=self._defaults)
         # Priority 1: HuggingFace chat_template
         if (chat_mode
             and has_template
@@ -129,7 +138,8 @@ class TextProcessor:
             token_ids = self._tokenizer.apply_chat_template(
                 messages,
                 tokenize=True,
-                add_generation_prompt=True
+                add_generation_prompt=True,
+                **thinking_kwargs,
             )
             input_ids = self._place(token_ids, device)
             return input_ids

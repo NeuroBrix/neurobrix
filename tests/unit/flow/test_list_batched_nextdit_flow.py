@@ -376,7 +376,7 @@ def test_iterative_process_handler_nextdit_loop_matches_zimage_math():
         def get(self, k, default=None):
             if k in self.resolved:
                 return self.resolved[k]
-            raise KeyError(k)
+            return default
         def set(self, k, v):
             self.resolved[k] = v
         def sampling_generator(self):

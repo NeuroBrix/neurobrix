@@ -8,6 +8,7 @@ Supports Karras sigmas for improved sampling quality.
 ZERO FALLBACK: All required values from NBX config.
 """
 import torch
+from ..utils.helpers import edm_add_noise
 from typing import Dict, Any, Union, Optional
 from neurobrix.core.module.scheduler.base import DiffusionSchedulerBase, PredictionType
 from neurobrix.core.module.scheduler.config import SchedulerConfig
@@ -132,6 +133,10 @@ class EulerDiscreteScheduler(DiffusionSchedulerBase):
             self.alphas_cumprod = self.alphas_cumprod.to(device)
 
         self._step_index = None
+
+
+    def add_noise(self, original_samples: torch.Tensor, noise: torch.Tensor, timestep: Union[int, float, torch.Tensor]) -> torch.Tensor:
+        return edm_add_noise(self.sigmas, self.timesteps, original_samples, noise, timestep)
 
     def _init_step_index(self, timestep: Union[int, torch.Tensor]) -> None:
         """Initialize step index from timestep using shared helper."""
@@ -336,6 +341,10 @@ class EulerAncestralDiscreteScheduler(DiffusionSchedulerBase):
             self.alphas_cumprod = self.alphas_cumprod.to(device)
 
         self._step_index = None
+
+
+    def add_noise(self, original_samples: torch.Tensor, noise: torch.Tensor, timestep: Union[int, float, torch.Tensor]) -> torch.Tensor:
+        return edm_add_noise(self.sigmas, self.timesteps, original_samples, noise, timestep)
 
     def _init_step_index(self, timestep: Union[int, torch.Tensor]) -> None:
         """Initialize step index from timestep using shared helper."""

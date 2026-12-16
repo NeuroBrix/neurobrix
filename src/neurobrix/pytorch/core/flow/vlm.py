@@ -1140,9 +1140,11 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                                      skip_special_tokens=False)
             content = s_start + s_unk * n_modal + s_end + "\n" + prompt
         messages = [{"role": "user", "content": content}]
+        from neurobrix.core.module.tokenizer.chat_template import vlm_thinking_template_kwargs
+        _tk = vlm_thinking_template_kwargs(self.ctx, tokenizer)
         try:
             ids = tokenizer.apply_chat_template(
-                messages, tokenize=True, add_generation_prompt=True)
+                messages, tokenize=True, add_generation_prompt=True, **_tk)
         except Exception as e:
             raise RuntimeError(
                 "ZERO FALLBACK: the embedded tokenizer could not apply its "
@@ -1816,9 +1818,11 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 {"type": "text", "text": prompt},
             ],
         }]
+        from neurobrix.core.module.tokenizer.chat_template import vlm_thinking_template_kwargs
+        _tk = vlm_thinking_template_kwargs(self.ctx, tokenizer)
         try:
             ids = tokenizer.apply_chat_template(
-                messages, tokenize=True, add_generation_prompt=True)
+                messages, tokenize=True, add_generation_prompt=True, **_tk)
         except Exception as e:
             # Templates that only accept string content: placing the
             # modality token literally via its special-token string is
@@ -1852,16 +1856,18 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             "role": "user",
             "content": [{"type": "text", "text": prompt}],
         }]
+        from neurobrix.core.module.tokenizer.chat_template import vlm_thinking_template_kwargs
+        _tk = vlm_thinking_template_kwargs(self.ctx, tokenizer)
         try:
             ids = tokenizer.apply_chat_template(
-                messages, tokenize=True, add_generation_prompt=True)
+                messages, tokenize=True, add_generation_prompt=True, **_tk)
         except Exception:
             # Templates that only accept string content take the plain
             # form - same fallback shape as the AR flow's chat path.
             try:
                 ids = tokenizer.apply_chat_template(
                     [{"role": "user", "content": prompt}],
-                    tokenize=True, add_generation_prompt=True)
+                    tokenize=True, add_generation_prompt=True, **_tk)
             except Exception as e:
                 raise RuntimeError(
                     "ZERO FALLBACK: the embedded tokenizer could not "

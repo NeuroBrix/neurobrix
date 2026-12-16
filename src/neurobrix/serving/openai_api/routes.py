@@ -40,11 +40,11 @@ from neurobrix.serving.openai_api.turn import TurnReader, reasoning_gap, select_
 #: only at the value that asks for nothing (what the engine does anyway), refused by name at any other.
 _CHAT_KEYS = {"model", "messages", "response_format", "stream", "stream_options", "max_tokens", "max_completion_tokens",
               "temperature", "top_p", "top_k", "repetition_penalty", "seed", "tools", "tool_choice",
-              "parallel_tool_calls", "stop", "chat_template_kwargs", "user"}
+              "parallel_tool_calls", "stop", "chat_template_kwargs", "enable_thinking", "user"}
 _COMPLETION_KEYS = {"model", "prompt", "stream", "stream_options", "max_tokens", "temperature", "top_p", "top_k",
                     "repetition_penalty", "seed", "stop", "user"}
 _IMAGE_KEYS = {"model", "prompt", "n", "size", "response_format", "user", "seed", "steps", "guidance_scale",
-               "output_format", "quality"}
+               "output_format", "quality", "negative_prompt"}
 _SPEECH_KEYS = {"model", "input", "voice", "response_format", "seed", "temperature"}
 _EMBEDDING_KEYS = {"model", "input", "encoding_format", "dimensions", "user"}
 _TRANSCRIPTION_KEYS = {"model", "file", "prompt", "response_format", "temperature"}
@@ -246,10 +246,19 @@ def _parse_chat_template_kwargs(body: Dict[str, Any], template_text: Optional[st
     from neurobrix.core.module.tokenizer.chat_template import (BUILTIN_TEMPLATE_VARS, TemplateNotAnalysable,
                                                                declared_kwargs)
     raw = body.get("chat_template_kwargs")
-    if raw is None:
+    top_think = body.get("enable_thinking")
+    if top_think is not None and not isinstance(top_think, bool):
+        raise errors.ApiError(400, "`enable_thinking` must be a boolean", param="enable_thinking")
+    if raw is None and top_think is None:
         return {}
-    if not isinstance(raw, dict):
+    if raw is not None and not isinstance(raw, dict):
         raise errors.ApiError(400, "`chat_template_kwargs` must be an object", param="chat_template_kwargs")
+    raw = dict(raw or {})
+    if top_think is not None:
+        if "enable_thinking" in raw and raw["enable_thinking"] != top_think:
+            raise errors.ApiError(400, "`enable_thinking` conflicts with `chat_template_kwargs.enable_thinking`",
+                                  param="enable_thinking")
+        raw["enable_thinking"] = top_think
     if len(raw) > _MAX_CHAT_TEMPLATE_KWARGS_KEYS:
         raise errors.ApiError(400, f"`chat_template_kwargs` accepts at most {_MAX_CHAT_TEMPLATE_KWARGS_KEYS} keys", param="chat_template_kwargs")
     try:
@@ -508,6 +517,8 @@ def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer)
                                 "its family does not declare the agent mode")
     if body.get("chat_template_kwargs"):
         raise errors.unsupported("chat_template_kwargs", f"a {served.family} model does not apply a chat template")
+    if body.get("enable_thinking") is not None:
+        raise errors.unsupported("enable_thinking", f"a {served.family} model does not apply a chat template")
     messages = body.get("messages")
     if not isinstance(messages, list) or len(messages) != 1 or (messages[0] or {}).get("role") != "user":
         raise errors.unsupported("messages", f"a {served.family} model reads ONE user message (its text and "
@@ -930,6 +941,19 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
     cfg = _number(body, "guidance_scale", float, 0)
     if cfg is not None:
         params["cfg"] = cfg
+    neg = body.get("negative_prompt")
+    if neg is not None:
+        if not isinstance(neg, str):
+            raise errors.ApiError(400, "`negative_prompt` must be a string", param="negative_prompt")
+        if neg:
+            from neurobrix.core.flow.latent_conditioning import validate_negative_prompt
+            _eng = getattr(getattr(door, "daemon", None), "_engine", None)
+            _topo = getattr(getattr(_eng, "_pkg", None), "topology", None)
+            try:
+                validate_negative_prompt(neg, family=served.family, mode=mode, topology=_topo, guidance_scale=cfg)
+            except RuntimeError as exc:
+                raise errors.ApiError(400, str(exc), param="negative_prompt") from exc
+            params["negative_prompt"] = neg
     seed = _number(body, "seed", int)
     data = []
     for i in range(n):

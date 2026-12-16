@@ -14,12 +14,13 @@ import numpy as np
 
 from nbxtensor import DType, Tensor
 from .noise_schedules import (
+    TritonMultistepNoiseMixin,
     get_beta_schedule, betas_to_alphas_cumprod, alphas_cumprod_to_sigmas,
     get_timesteps_linspace, sigma_to_alpha_sigma_t,
 )
 
 
-class TritonDPMSolverPPScheduler:
+class TritonDPMSolverPPScheduler(TritonMultistepNoiseMixin):
     """Zero-torch DPM-Solver++ multistep scheduler (Tensor latents)."""
 
     def __init__(self, config: dict):
@@ -78,6 +79,8 @@ class TritonDPMSolverPPScheduler:
         self._step_index = None
         self.model_outputs = [None] * self.solver_order
         self.lower_order_nums = 0
+
+
 
     def _init_step_index(self, timestep):
         ts = int(timestep.item()) if isinstance(timestep, Tensor) else int(timestep)

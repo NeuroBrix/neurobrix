@@ -145,6 +145,8 @@ class DPMSolverPPScheduler(MultistepStateMixin, DiffusionSchedulerBase):
         self.model_outputs = [None] * self.solver_order
         self.lower_order_nums = 0
 
+
+
     def _init_step_index(self, timestep: Union[int, torch.Tensor]) -> None:
         """Initialize step index from timestep using shared helper."""
         assert self.timesteps is not None, "timesteps must be set"
