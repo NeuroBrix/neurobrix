@@ -1295,9 +1295,10 @@ class AutoregressiveHandler(FlowHandler):
                 executor.__dict__[KV_TAKEN] = kv_wrapper
         if kv_wrapper is None:
             kv_wrapper = StateCacheFactory.create(self.ctx, lm_config, device, dtype, hardware=_hardware)
-            if hasattr(kv_wrapper.cache, "default_device"):
-                kv_wrapper.cache.default_device = torch.device(device)
-                kv_wrapper.cache._layer_devices = executor.__dict__.get("_kv_layer_devices")
+            _cache = getattr(kv_wrapper, "cache", None)
+            if _cache is not None and hasattr(_cache, "default_device"):
+                _cache.default_device = torch.device(device)
+                _cache._layer_devices = executor.__dict__.get("_kv_layer_devices")
             if kv_session is not None:            # a served session: past the plan's cache, the host spill (R30)
                 from neurobrix.core.state.kv_tier import attach_spill, session_chunk_reserve
                 log.info(attach_spill(kv_wrapper.cache, self.ctx.kv_tier,

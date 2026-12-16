@@ -232,6 +232,7 @@ class TritonAutoregressiveHandler:
         self._output_extractor = output_extractor
         self._active_session = None
         self._private_kv = None          # the KV cache this request owns beside another request (private_cache.py)
+        self._primary_kv_cache = None    # primary cache ref used only to place a concurrent private cache
 
     def execute(self) -> Dict[str, Any]:
         """Execute autoregressive generation - zero torch hot path: `execute_steps` run to its end."""
@@ -280,6 +281,7 @@ class TritonAutoregressiveHandler:
         _mem_note = _phase_mem_note      # module-level: the session stamps use it too
 
         self._private_kv = None
+        self._primary_kv_cache = None
         session = self._create_session(gen_info)
         self._active_session = session
         _phase_mark("flow.session.created", _dev_sync, _mem_note)
@@ -343,6 +345,8 @@ class TritonAutoregressiveHandler:
             del hidden                 # the prefill's rows are the generator's alone: its first decode step frees them
             yield from steps
 
+        self._primary_kv_cache = None
+        self._private_kv = None
         return self._finalize_execute(gen_info, session, strategy, generator, input_ids, prompt_ids, kv_session, start)
 
     def _finalize_execute(self, gen_info, session, strategy, generator, input_ids, prompt_ids, kv_session, start):
@@ -774,14 +778,16 @@ class TritonAutoregressiveHandler:
 
         `nbxtensor.memory.PagedKVCache` exposes no standalone public `allocate()` method, so each layer's pool is
         materialized through the public `prefill(li, zk, zv, real=1)` call on the primary cache's own pool device
-        (backend-agnostic: CUDA, ROCm, or Metal), followed immediately by `clear()` which resets length to 0 and
-        frees the dummy page while keeping the allocated pool buffers in place."""
+        (backend-agnostic: CUDA, ROCm, or Metal), followed immediately by `clear()` (`nbxtensor/memory/paged_kv.py`
+        lines 675-686: frees every table page and resets `length` and `spilled` to 0 while keeping `k_pools`/`v_pools`
+        allocated in place)."""
+        primary = self._primary_kv_cache
+        self._primary_kv_cache = None
         if self._private_kv is not kv_cache:
             return
         if not any(p is None for p in getattr(kv_cache, "k_pools", ())):
             return
         import nbxtensor as _nbx
-        primary = getattr(self, "_primary_kv_cache", None)
         if primary is not None and len(primary.k_pools) == kv_cache.num_layers:
             layer_devs = [kp.device for kp in primary.k_pools]
         else:
@@ -794,6 +800,12 @@ class TritonAutoregressiveHandler:
             zv = _nbx.zeros((1, kv_cache.num_kv_heads, 1, kv_cache.v_head_dim), dtype=kv_cache.dtype, device=dev)
             kv_cache.prefill(li, zk, zv, real=1)
         kv_cache.clear()
+        _log.info(
+            "[KVPrivate] placed %d layer pools for restore (post-clear len=%d, pools_ready=%s)",
+            kv_cache.num_layers,
+            kv_cache.tier_length(),
+            all(p is not None for p in kv_cache.k_pools),
+        )
 
     def _refuse_oversized_reservation(self, prompt_len: int) -> None:
         """A request that owns a cache beside another reserves what admission priced, or is refused before its prefill."""

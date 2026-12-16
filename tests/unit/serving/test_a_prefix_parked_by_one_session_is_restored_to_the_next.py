@@ -334,3 +334,48 @@ def test_triton_place_private_cache_uses_primary_device_and_leaves_cache_empty(m
     assert all(p is not None for p in priv.k_pools)
     assert priv.cleared is True
     assert priv.tier_length() == 0
+    assert handler._primary_kv_cache is None
+
+
+def test_real_nbxtensor_paged_kv_cache_clear_keeps_pools_and_frees_pages():
+    import nbxtensor
+    from nbxtensor.memory import PagedKVCache
+
+    cache = PagedKVCache(
+        num_layers=2,
+        num_kv_heads=2,
+        k_head_dim=8,
+        v_head_dim=8,
+        max_cache_len=32,
+        dtype=nbxtensor.DType.float16,
+        page_tokens=16,
+        async_release=False,
+    )
+    sentinel_k = [object(), object()]
+    sentinel_v = [object(), object()]
+    cache.k_pools = list(sentinel_k)
+    cache.v_pools = list(sentinel_v)
+    freed = []
+
+    class _TableSpy:
+        def free(self):
+            freed.append(True)
+
+    cache.tables = [_TableSpy(), _TableSpy()]
+    cache.length = 1
+    cache.spilled = 1
+    cache.clear()
+    assert cache.length == 0
+    assert cache.spilled == 0
+    assert cache.k_pools == sentinel_k
+    assert cache.v_pools == sentinel_v
+    assert len(freed) == 2
+
+
+def test_triton_handler_init_sets_primary_kv_cache_none():
+    from types import SimpleNamespace
+    from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
+
+    h = TritonAutoregressiveHandler(SimpleNamespace(), None, None, None)
+    assert h._primary_kv_cache is None
+    assert h._private_kv is None
