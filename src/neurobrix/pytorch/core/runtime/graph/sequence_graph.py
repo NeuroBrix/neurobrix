@@ -21,7 +21,7 @@ run's kernels once and replays them for every run of the same key after. One gra
   key runs eagerly (the warm-up); the second is captured - each segment runs once more on a side stream, checked op
   by op, then is recorded and replayed; every later run of the key replays. For decode, one captured step is kept
   per row count sharing ONE memory pool (`SequenceGraph._pool`); for prefill, `PREFILL_KEYS_KEPT` keys are kept
-  (least recent released first). The run's steady step median reads the decode steps past this rule's warm-up and
+  (least recent released first, except a shorter prefill runs eagerly while a larger captured prefill is kept). The run's steady step median reads the decode steps past this rule's warm-up and
   capture (core/runtime/run_timings.STEADY_FROM_STEP): a change here is a change there.
 * A run's outputs that live in graph memory are cloned before they leave the sequence: the next replay never
   overwrites what a caller holds.
@@ -342,8 +342,11 @@ class SequenceGraph:
             self._replay(arena, key, captured)
             return True
         step_rows = self._prefill_length(arena, rows) if self._phase == PREFILL else rows
-        if self._phase == PREFILL and any(s.rows > step_rows for s in self._steps.values()):
-            return False        # keep a larger captured prefill chunk rather than evicting it for a short suffix
+        if self._phase == PREFILL:
+            kept_max = max((s.rows for s in self._steps.values()), default=0)
+            if kept_max > step_rows:
+                self._say(f"{self._name()}: a shorter prefill ({step_rows} rows) runs eagerly while a larger one ({kept_max} rows) is kept")
+                return False
         if key not in self._seen:
             if len(self._seen) >= KEYS_SEEN_MAX:
                 if not self._steps and not self.captures:
@@ -383,11 +386,11 @@ class SequenceGraph:
 
     def _prefill_length(self, arena, fallback: int) -> int:
         lo = arena.num_weights
-        best = 0
-        for t in arena.memory[lo:lo + arena.num_inputs]:
-            if isinstance(t, torch.Tensor) and t.ndim >= 2:
-                best = max(best, int(t.shape[1]))
-        return best or int(fallback)
+        if arena.num_inputs > 0:
+            first = arena.memory[lo]
+            if isinstance(first, torch.Tensor) and first.ndim >= 2:
+                return int(first.shape[1])
+        return int(fallback)
 
     def _key(self, arena, rows: int) -> tuple:
         lo = arena.num_weights

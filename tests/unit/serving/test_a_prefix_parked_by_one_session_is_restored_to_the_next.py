@@ -231,7 +231,11 @@ def test_batched_restore_into_skips_copy_when_recurrent_state_cannot_rewind():
     assert t.restore_into(cache2, r2, recurrent_state=non_rewindable) == 0
     assert t.restored_pages == before_restored
     assert cache2.tier_length() == 0
-    assert t.prefix_status()["reused_positions"] == 0
+    st = t.prefix_status()
+    assert st["reused_positions"] == 0
+    assert st["requests"] == 1
+    assert st["hit_requests"] == 0
+    assert st["prompt_positions"] == len(r2)
 
 
 def test_fresh_pytorch_paged_kv_cache_restores_parked_prefix_before_first_prefill():
@@ -693,7 +697,7 @@ def test_split_cache_without_primary_layer_map_skips_restore_with_log_on_both_br
         SimpleNamespace(
             kv_tier=SimpleNamespace(restore_into=lambda *a: called.append("triton") or 8),
             kv_session=None,
-            primary_device="cuda:0", plan=SimpleNamespace(components={"model": SimpleNamespace(device="fgp:cuda:0,cuda:1", devices=None)}),
+            primary_device="cuda:0", plan=SimpleNamespace(components={"model": SimpleNamespace(device="cuda:0", devices=["cuda:0", "cuda:1"])}),
         ),
         None, None, None,
     )
@@ -709,7 +713,7 @@ def test_split_cache_without_primary_layer_map_skips_restore_with_log_on_both_br
     cfg = KVCacheConfig(num_layers=2, num_kv_heads=2, k_head_dim=4, v_head_dim=4, max_cache_len=16, dtype="float32")
     pt_cache = PagedKVCache(cfg, page_tokens=4, async_release=False)
     pt_cache.place(torch.device("cpu"), None)
-    ph = AutoregressiveHandler(SimpleNamespace(primary_device="cuda:0", plan=SimpleNamespace(components={"model": SimpleNamespace(device="fgp:cuda:0,cuda:1", devices=None)})), None, None, None)
+    ph = AutoregressiveHandler(SimpleNamespace(primary_device="cuda:0", plan=SimpleNamespace(components={"model": SimpleNamespace(device="cuda:0", devices=["cuda:0", "cuda:1"])})), None, None, None)
     with caplog.at_level(logging.INFO):
         assert ph._can_restore_prefix(pt_cache) is False
     assert "prefix reuse off: no layer map on a split cache" in caplog.text
@@ -726,8 +730,8 @@ def test_split_plan_allocation_skips_prefix_reuse_on_both_twins(caplog):
     from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheConfig
     from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
 
-    split_plan = SimpleNamespace(components={"model": SimpleNamespace(device="fgp:cuda:0,cuda:1", devices=None)})
-    single_plan = SimpleNamespace(components={"model": SimpleNamespace(device="cuda:0", devices=None)})
+    split_plan = SimpleNamespace(components={"model": SimpleNamespace(device="cuda:0", devices=["cuda:0", "cuda:1"])})
+    single_plan = SimpleNamespace(components={"model": SimpleNamespace(device="cuda:0", devices=["cuda:0"])})
     assert is_split_lm_plan(split_plan, "model") is True
     assert is_split_lm_plan(single_plan, "model") is False
 
@@ -863,16 +867,29 @@ def test_prefill_sequence_graph_does_not_evict_larger_chunk_for_short_suffix():
         device=torch.device("cpu"),
         dag={"component_name": "model"},
         eager_reason=lambda *a, **kw: "",
-        binding_key=lambda: (),
+        binding_key=tuple,
         ops=[],
         intercepted=lambda op: False,
-        protected_slots=lambda: frozenset(),
+        protected_slots=frozenset,
+        dispatch=lambda: None,
     )
     sg = SequenceGraph(seq, PREFILL, backend_of=lambda dev: (SimpleNamespace(), ""))
     sg._steps[("big",)] = _Step(512, None)
-    arena_short = SimpleNamespace(num_weights=0, num_inputs=1, memory=[torch.empty((1, 39), dtype=torch.long)])
-    # Production caller passes rows=1 for every prefill; _prefill_length derives 39 < 512 and keeps the 512 capture!
+    # Short 39-token prefill with a 612-len mask input in slot 1: must read 39 (not 612), keep 512, and log once
+    arena_short = SimpleNamespace(
+        num_weights=0, num_inputs=2,
+        memory=[torch.empty((1, 39), dtype=torch.long), torch.empty((1, 612), dtype=torch.float32)],
+    )
     assert sg.step(arena_short, rows=1, served=True) is False
     assert sg.step(arena_short, rows=1, served=True) is False
     assert ("big",) in sg._steps
     assert sg.captures == 0
+    assert any("shorter prefill (39 rows) runs eagerly while a larger one (512 rows) is kept" in m for m in sg._said)
+    # Larger 600-token prefill with rows=1 (production dispatch): warms up then captures, replacing 512 (kills SG2!)
+    sg._backend = SimpleNamespace(new_pool=lambda: None)
+    arena_big = SimpleNamespace(num_weights=0, num_inputs=1, memory=[torch.empty((1, 600), dtype=torch.long)])
+    assert sg.step(arena_big, rows=1, served=True) is False   # warmup
+    assert sg.step(arena_big, rows=1, served=True) is True    # capture replaces 512
+    assert ("big",) not in sg._steps
+    assert sg.captures == 1
+    assert next(iter(sg._steps.values())).rows == 600
