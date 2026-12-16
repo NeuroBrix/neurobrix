@@ -165,8 +165,8 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         self._ensure_weights_loaded(lm_name)
         embed_weight = self._get_embed_weight(lm_name)
 
-        # Inject embed weight for weight-tied models (mirror core).
-        if embed_weight is not None:
+        # Inject embed weight for weight-tied models (a table streamed from disk is no weight the graph can bind).
+        if embed_weight is not None and not hasattr(embed_weight, "stream_logits"):
             executor = self.ctx.executors.get(lm_name)
             if executor is not None and hasattr(executor, "_weights"):
                 dag = getattr(executor, "_dag", None)

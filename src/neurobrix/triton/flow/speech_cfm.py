@@ -42,8 +42,8 @@ from nbxtensor.random import SeededDrawStream, seeded_gaussian
 from nbxtensor.memory import needs_move, transfer_tensor
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
 from neurobrix.core.flow.speech_cfm import (   # the token2wav contract's pure readers, both branches
-    ENCODER_PROMPT_INPUT, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names, speaker_key,
-    speech_contract,
+    ENCODER_PROMPT_INPUT, CAUSAL_AR_MIN_BUCKET, causal_ar_bucket, causal_backbone_max_positions, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names,
+    is_causal_backbone_dag, speaker_key, speech_contract,
 )
 from neurobrix.triton.flow.speech import _require
 import logging
@@ -161,6 +161,33 @@ class SpeechCFMLeg(FlowLeg):
         return nbxtensor.cat(
             [merged.to(dtype), fix_emb.to(dtype)], dim=1)
 
+    def _run_codec_backbone_step(
+        self, c_bb: str, context: Tensor, use_buckets: bool,
+        pos_cache: Dict[int, Tensor], dtype, max_pos: int | None = None,
+    ) -> Tensor:
+        """Run one codec AR backbone step with optional power-of-two causal bucketing."""
+        seq_len = int(context.shape[1])
+        bucket = causal_ar_bucket(seq_len, CAUSAL_AR_MIN_BUCKET) if use_buckets else seq_len
+        if max_pos is not None and bucket > max_pos:
+            bucket = seq_len
+        if bucket > seq_len:
+            pad = nbxtensor.zeros(
+                (int(context.shape[0]), bucket - seq_len, int(context.shape[2])),
+                dtype=context.dtype,
+                device=self._dev,
+            )
+            feed = nbxtensor.cat([context, pad], dim=1)
+        else:
+            feed = context
+        pos = pos_cache.get(bucket)
+        if pos is None:
+            pos = Tensor.from_numpy(
+                np.arange(bucket, dtype=np.int64).reshape(1, -1), device=self._dev)
+            if use_buckets:
+                pos_cache[bucket] = pos
+        hidden = self._run(c_bb, inputs_embeds=feed, position_ids=pos)
+        return hidden[:, seq_len - 1 : seq_len].contiguous().to(dtype)
+
     def _generate_codec_codes(self, sp, comps, prefix: Tensor, seed: int, dtype) -> List[int]:
         """The codec AR (shared seeded frontier), full-context re-run per step - the validated omni-leg brick
         (component forwards hold no KV session between calls)."""
@@ -181,15 +208,18 @@ class SpeechCFMLeg(FlowLeg):
         _rep_win = int(_require(samp, "repetition_window", "sampling"))
         codes: List[int] = []
         context = prefix
+        self.engine._ensure_weights_loaded(c_bb)
+        _bb_exec = self.ctx.executors.get(c_bb)
+        _bb_dag = getattr(_bb_exec, "_dag", None) if _bb_exec is not None else None
+        _use_buckets = is_causal_backbone_dag(_bb_dag)
+        _max_pos = causal_backbone_max_positions(_bb_dag) if _use_buckets else None
+        _pos_cache: Dict[int, Tensor] = {}
         _log.debug(f"   [speech_cfm:triton] codec AR start (min {min_new}, "
-                   f"max {max_new})...")
+                   f"max {max_new}, causal_buckets={_use_buckets}, max_pos={_max_pos})...")
         for t in range(max_new):
-            S = int(context.shape[1])
-            _pos = Tensor.from_numpy(
-                np.arange(S, dtype=np.int64).reshape(1, -1), device=self._dev)
-            hidden = self._run(c_bb, inputs_embeds=context,
-                               position_ids=_pos)
-            last = hidden[:, -1:].contiguous().to(dtype)
+            last = self._run_codec_backbone_step(
+                c_bb, context, _use_buckets, _pos_cache, dtype, _max_pos
+            )
             logits = self._run(c_head, input=last)
             # bf16-safe boundary: exact into fp64 via fp32 (omni idiom).
             z = logits.to(DType.float32).numpy() \
