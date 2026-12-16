@@ -107,9 +107,6 @@ NOT_SEMANTIC = {
         "library and the branch never imports nbxtensor (red line R34)",
     ("pytorch/prism/sequence_graph_reserve.py", "allocator_settings"): "reads which settings string the operator or "
         "the vendor file gives torch's caching allocator: a configuration lookup, no size, layout or allocation",
-    ("pytorch/strategies/disk_tensor_stream.py", "nbytes"): "a streamed torch weight's byte size from its shape and "
-        "torch's element size: torch is that branch's tensor library and the branch never imports nbxtensor (red line "
-        "R34)",
     ("core/memory/observed_demand.py", "arena_activation_mb"): "Prism's price of a component's activation: the "
         "estimate scaled by the device's arena factor (a profile fact), floored by an observed demand; a planning "
         "decision over facts, no tensor, layout or allocation",

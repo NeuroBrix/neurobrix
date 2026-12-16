@@ -392,7 +392,7 @@ class GraphLMSession:
             # Init O(n) fallback accumulation
             if self.uses_embeds:
                 if (self.executor.get_embed_tokens() is not None
-                        or getattr(self.executor, "disk_stream_embed_source", None) is not None):
+                        or getattr(self.executor, "disk_stream_specs", None)):
                     self._accumulated_embeds = self._embed_from_ids(input_ids)
             else:
                 self._accumulated_ids = input_ids.clone()
@@ -580,25 +580,18 @@ class GraphLMSession:
         self.kv_wrapper.use_branch(st)
 
     def _embed_from_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
-        """Embed token IDs via executor's embed_tokens weight."""
+        """Embed token IDs via executor's embed_tokens weight (or stream its rows from disk when planned)."""
+        specs = getattr(self.executor, "disk_stream_specs", None)
+        strat = getattr(self.executor, "disk_stream_strategy", None)
+        if specs and strat is not None:
+            streamed = strat.run_disk_stream_embed(
+                specs, input_ids, device=str(input_ids.device),
+                compute_dtype=getattr(self.executor, "dtype", None),
+            )
+            if streamed is not None:
+                return streamed
         embed_weight = self.executor.get_embed_tokens()
         if embed_weight is None:
-            stream_strat = getattr(self.executor, "disk_stream_strategy", None)
-            comp_name = getattr(self.executor, "disk_stream_component", None)
-            if stream_strat is not None and comp_name is not None:
-                stream_src = getattr(self.executor, "disk_stream_embed_source", None)
-                embed_key = getattr(self.executor, "disk_stream_embed_key", None)
-                if stream_src is not None:
-                    if not embed_key:
-                        raise RuntimeError("ZERO FALLBACK: disk_stream_embed_key missing on disk-streamed executor.")
-                    stream_out = stream_strat.run_disk_stream_embedding(
-                        comp_name,
-                        embed_key,
-                        input_ids,
-                        stream_src,
-                    )
-                    if stream_out is not None:
-                        return stream_out
             raise RuntimeError("ZERO FALLBACK: Graph expects inputs_embeds but no embedding weight found.")
         return gather_rows(embed_weight, input_ids, device=input_ids.device)
 
@@ -650,23 +643,14 @@ class TextStrategy(GenerationStrategy):
         return AutoregressiveGenerator(config)
 
     def get_logits(self, last_hidden: torch.Tensor, step_idx: int) -> torch.Tensor:
-        stream_strat = getattr(self._lm_head_executor, "disk_stream_strategy", None)
-        comp_name = getattr(self._lm_head_executor, "disk_stream_component", None)
-        if stream_strat is not None and comp_name is not None:
-            stream_src = getattr(self._lm_head_executor, "disk_stream_head_source", None)
-            head_key = getattr(self._lm_head_executor, "disk_stream_head_key", None)
-            if stream_src is not None:
-                if not head_key:
-                    raise RuntimeError("ZERO FALLBACK: disk_stream_head_key missing on disk-streamed head executor.")
-                stream_out = stream_strat.run_disk_stream_linear(
-                    comp_name,
-                    head_key,
-                    last_hidden,
-                    stream_src,
-                    bias_source=getattr(self._lm_head_executor, "disk_stream_head_bias_source", None),
-                )
-                if stream_out is not None:
-                    return stream_out
+        specs = getattr(self._lm_head_executor, "disk_stream_specs", None)
+        strat = getattr(self._lm_head_executor, "disk_stream_strategy", None)
+        if specs and strat is not None and any(s.get("kind") in ("linear", "lm_head") for s in specs.values()):
+            B, S, H = last_hidden.shape
+            out = strat.run_disk_stream_tensors(
+                self._lm_head_executor.disk_stream_component, {"input": last_hidden.reshape(B * S, H)},
+                device=str(last_hidden.device), compute_dtype=getattr(self._lm_head_executor, "dtype", None))
+            return next(iter(out.values())).to(last_hidden.dtype).reshape(B, S, -1)
         outputs = self._lm_head_executor.run({"input": last_hidden})
         return outputs["output"]
 
@@ -1056,6 +1040,12 @@ class AutoregressiveHandler(FlowHandler):
             # weight release that left the strategy holding the previous request's load
             from neurobrix.core.runtime.lm_facts import session_lm_name as _lm_name
             self._unload_component_weights(_lm_name(gen_info, self.ctx.executors))
+        _kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
+        from neurobrix.core.state.kv_tier import stateless_text_prefix_allowed as _allow_prefix
+        if _allow_prefix(gen_info.get("type"), int(input_ids.shape[0])) and kv_session is None and self.ctx.kv_tier is not None and _kv_cache is not None and _kv_cache.paged:
+            from neurobrix.pytorch.kv_session import held_ids
+            generated = [int(t) for t in generated_tokens.flatten().tolist()] if hasattr(generated_tokens, "flatten") else [int(t) for t in generated_tokens]
+            self.ctx.kv_tier.park(held_ids(prompt_ids, generated, cache_len), _kv_cache)
         session.cleanup(keep_cache=kv_session is not None)
         if kv_session is not None:
             from neurobrix.pytorch.kv_session import held_ids
@@ -1063,7 +1053,10 @@ class AutoregressiveHandler(FlowHandler):
             kv_session.record(held_ids(prompt_ids, generated, cache_len), start, len(prompt_ids),
                               session.prefilled_rows, session.padded_rows)
         self._unload_non_lm_weights(gen_info)
-        return self._resolved_with_the_prefilled_ids(input_ids)
+        out = self._resolved_with_the_prefilled_ids(input_ids)
+        if start:
+            out["global.cached_tokens"] = int(start)
+        return out
 
     def execute(self) -> Dict[str, Any]:
         """Execute autoregressive_generation flow - universal for all models: `execute_steps` run to its end, in the
@@ -1122,9 +1115,16 @@ class AutoregressiveHandler(FlowHandler):
             getattr(getattr(self.ctx.plan, "kv_cache_plan", None), "prefill_chunk", None)
             if kv_session is not None else None
         )
-        if kv_session is not None and self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
-            self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)   # a parked continuation restored
-        start = reusable_prefix(kv_session.match(prompt_ids) if kv_session is not None else 0, session.recurrent_state)
+        from neurobrix.core.state.kv_tier import stateless_text_prefix_allowed
+        _kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
+        if kv_session is not None:
+            if self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
+                self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)   # a parked continuation restored
+            start = reusable_prefix(kv_session.match(prompt_ids), session.recurrent_state)
+        elif stateless_text_prefix_allowed(gen_type, batch_size) and self.ctx.kv_tier is not None and _kv_cache is not None and _kv_cache.paged and self._can_restore_prefix(_kv_cache, gen_info):
+            start = self.ctx.kv_tier.restore_into(_kv_cache, prompt_ids, session.recurrent_state)
+        else:
+            start = 0
         with reset_recurrent_on_error(session):
             yield from self._request_steps(session, strategy, generator, input_ids, batch_size, start, chunk, _dev_sync, _mem_note)
         _dev_sync()
@@ -1212,6 +1212,34 @@ class AutoregressiveHandler(FlowHandler):
             executor._persistent = True
         return executor
 
+    def _place_kv_cache(self, executor, kv_wrapper, device) -> None:
+        """Record placement device(s) on a paged KV cache from any kept primary cache's public layer map."""
+        cache = getattr(kv_wrapper, "cache", None)
+        if cache is None or not hasattr(cache, "place"):
+            return
+        from neurobrix.pytorch.core.runtime.executor import KV_MEMO
+        layer_devs = None
+        for kept in (executor.__dict__.get(KV_MEMO) or {}).values():
+            kc = getattr(kept, "cache", None)
+            if kc is not None and hasattr(kc, "get_layer_devices"):
+                ld = kc.get_layer_devices()
+                if ld:
+                    layer_devs = ld
+                    break
+        cache.place(torch.device(device), layer_devs)
+
+    def _can_restore_prefix(self, kv_cache, gen_info: Optional[Dict[str, Any]] = None) -> bool:
+        """Return True when `kv_cache` has known device placement for every layer; skip with one log line on a
+        split plan that has no complete layer map yet (never fail the request or place split layers on one card)."""
+        from neurobrix.core.runtime.lm_facts import session_lm_name
+        from neurobrix.core.state.kv_tier import is_split_lm_plan
+        lm_name = session_lm_name(gen_info, self.ctx.executors) if (gen_info and getattr(self.ctx, "executors", None)) else None
+        split = is_split_lm_plan(getattr(self.ctx, "plan", None), lm_name)
+        if not kv_cache.placement_known(split=split):
+            log.info("[KVTier] prefix reuse off: no layer map on a split cache")
+            return False
+        return True
+
     def _setup_kv_cache(self, executor, lm_config: Dict[str, Any], dag: Dict[str, Any], device: str, dtype):
         """Configure SDPA KV cache wrapper (or recompute oracle) and register op interceptors."""
         import os as _os_kv
@@ -1281,6 +1309,7 @@ class AutoregressiveHandler(FlowHandler):
                                        int(lm_config.get("max_position_embeddings") or 0)))
                 kv_wrapper.spill_scores_bytes = session_chunk_reserve(getattr(self.ctx.plan, "kv_cache_plan", None), _itemsize)
                 executor.__dict__["_kv_served_wrapper"] = kv_wrapper
+        self._place_kv_cache(executor, kv_wrapper, device)
         if kv_session is not None:
             kv_session.bind(executor, kv_wrapper, kv_wrapper.cache)
         # Register interceptors

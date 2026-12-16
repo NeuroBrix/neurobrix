@@ -7,6 +7,7 @@ single chunk regardless of vocabulary or layer size.
 """
 from __future__ import annotations
 
+import operator
 from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
@@ -14,6 +15,7 @@ import numpy as np
 import nbxtensor
 from nbxtensor.device import device_names as _device_names
 from nbxtensor.dtype import parse_dtype
+from nbxtensor.dtype.itemsize import itemsize as _dtype_itemsize
 from nbxtensor.io import SF_DTYPE_INFO
 from neurobrix.triton.mapped_pages import ShardMaps, can_drop_pages, read_mapped_tensor
 
@@ -36,6 +38,16 @@ def _resolve_target_dtype(sf_dtype: str, compute_dtype: Any):
     return stored_dtype_in_compute(nbx_dtype, compute_dtype)
 
 
+def row_bytes_for_stream(sf_dtype: str, cols: int, compute_dtype: Any = None) -> tuple:
+    """Return `(stored_row_bytes, eff_row_bytes, target_dtype)` for streaming `cols`-wide rows of `sf_dtype`."""
+    info = _require_sf_dtype(sf_dtype)
+    target_dtype = _resolve_target_dtype(sf_dtype, compute_dtype)
+    row_bytes = int(cols) * int(info[2])
+    target_itemsize = int(_dtype_itemsize(target_dtype))
+    eff_row_bytes = int(cols) * (int(info[2]) + target_itemsize) if target_dtype != info[1] else row_bytes
+    return row_bytes, eff_row_bytes, target_dtype
+
+
 def stream_embedding_rows(
     shard_maps: ShardMaps,
     shard_path: str,
@@ -55,7 +67,12 @@ def stream_embedding_rows(
     dev_str = str(device)
     rows = []
     for tid in token_ids:
-        idx = int(tid)
+        if isinstance(tid, bool):
+            raise TypeError(f"Token id must be an integer, not bool ({tid!r})")
+        try:
+            idx = operator.index(tid)
+        except TypeError:
+            raise TypeError(f"Token id must be an integer, got {type(tid).__name__} ({tid!r})") from None
         if idx < 0 or idx >= vocab_size:
             raise IndexError(f"Token id {idx} out of range for vocab_size={vocab_size}")
         offset = int(base_offset) + idx * row_bytes
@@ -84,14 +101,13 @@ def stream_linear_chunks(
     """Compute `hidden @ weight.T` via `nbxtensor` ops by streaming `[chunk_rows, in_features]` slices."""
     if int(chunk_bytes) <= 0:
         raise ValueError(f"chunk_bytes must be > 0, got {chunk_bytes}")
-    info = _require_sf_dtype(sf_dtype)
-    target_dtype = _resolve_target_dtype(sf_dtype, compute_dtype)
-    row_bytes = int(in_features) * info[2]
-    if row_bytes > 0 and int(chunk_bytes) < row_bytes:
-        raise ValueError(f"ZERO FALLBACK: chunk_bytes ({chunk_bytes}) is smaller than one weight row ({row_bytes} bytes)")
-    chunk_rows = max(1, int(chunk_bytes) // max(1, row_bytes))
+    row_bytes, eff_row_bytes, target_dtype = row_bytes_for_stream(sf_dtype, in_features, compute_dtype)
+    if eff_row_bytes > 0 and int(chunk_bytes) < eff_row_bytes:
+        raise ValueError(f"ZERO FALLBACK: chunk_bytes ({chunk_bytes}) is smaller than one weight row ({eff_row_bytes} bytes)")
+    chunk_rows = max(1, int(chunk_bytes) // max(1, eff_row_bytes))
     dev = str(getattr(hidden, "device", "cpu"))
-    dev_chunks = []
+    out = None
+    lead_slices = (slice(None),) * max(0, len(hidden.shape) - 1)
     for start_row in range(0, out_features, chunk_rows):
         nrows = min(chunk_rows, out_features - start_row)
         offset = int(base_offset) + start_row * row_bytes
@@ -99,9 +115,17 @@ def stream_linear_chunks(
         if parse_dtype(str(w_t.dtype)) != target_dtype:
             w_t = w_t.to(target_dtype)
         h_cast = hidden if getattr(hidden, "dtype", None) == w_t.dtype else hidden.to(w_t.dtype)
-        dev_chunks.append(nbxtensor.matmul(h_cast, nbxtensor.transpose(w_t, 0, 1)))
-        del w_t
-    return nbxtensor.cat(dev_chunks, dim=-1) if len(dev_chunks) > 1 else dev_chunks[0]
+        part = nbxtensor.matmul(h_cast, nbxtensor.transpose(w_t, 0, 1))
+        if out is None:
+            if start_row == 0 and nrows == out_features:
+                del w_t
+                return part
+            out = nbxtensor.empty((*hidden.shape[:-1], int(out_features)), dtype=part.dtype, device=dev)
+        elif getattr(part, "dtype", None) != getattr(out, "dtype", None):
+            part = part.to(out.dtype)
+        out[(*lead_slices, slice(start_row, start_row + nrows))] = part
+        del w_t, part
+    return out
 
 
 def disk_stream_supported() -> bool:
@@ -154,6 +178,7 @@ def execute_disk_stream_tensors(
         else:
             raise ValueError(f"Unsupported disk_stream_tensors kind: {kind!r}")
     return out
+
 
 class DiskStreamEmbedRef:
     """Handle returned by `_get_embed_weight` when `token_embed` is streamed from SSD."""
