@@ -943,14 +943,18 @@ class AutoregressiveHandler(FlowHandler):
         hidden = yield from session.prefill_steps(input_ids, batch_size, start=start, chunk=chunk)
         _phase_mark("flow.prefill.done", dev_sync, mem_note)
         _kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
-        if park_tier is not None and batch_size == 1 and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
-            park_tier.park([int(t) for t in input_ids[0].tolist()], _kv_cache)
         if self._can_speculate_ngram(session, strategy, generator, batch_size):
             yield from self._ngram_speculative_steps(session, strategy, generator, input_ids, hidden)
             return
         steps = self.decode_steps(session, strategy, generator, hidden, batch_size)
         del hidden                     # the prefill's rows are the generator's alone: its first decode step frees them
-        yield from steps
+        parked = False
+        for step in steps:
+            yield step
+            if not parked:
+                parked = True
+                if park_tier is not None and batch_size == 1 and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
+                    park_tier.park([int(t) for t in input_ids[0].tolist()], _kv_cache)
 
     def _measuring_prefix(self, session, strategy, generator, input_ids: torch.Tensor, batch_size: int, chunk):
         """A request that measures precision records (core/dtype/calibration.py: a first run with no usable record) runs
@@ -1138,7 +1142,7 @@ class AutoregressiveHandler(FlowHandler):
             if self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
                 self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)   # a parked continuation restored
             start = reusable_prefix(kv_session.match(prompt_ids), session.recurrent_state)
-        elif batch_size == 1 and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_resume"):
+        elif batch_size == 1 and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_resume") and self._can_restore_prefix(_kv_cache):
             start = self.ctx.kv_tier.restore_into(_kv_cache, prompt_ids, session.recurrent_state)
         else:
             start = 0
@@ -1230,6 +1234,42 @@ class AutoregressiveHandler(FlowHandler):
             executor._persistent = True
         return executor
 
+    def _place_kv_cache(self, executor, kv_wrapper, device) -> None:
+        """Record placement device(s) on a paged KV cache from any kept primary cache's public layer map."""
+        cache = getattr(kv_wrapper, "cache", None)
+        if cache is None or not hasattr(cache, "place"):
+            return
+        from neurobrix.pytorch.core.runtime.executor import KV_MEMO
+        layer_devs = None
+        for kept in (executor.__dict__.get(KV_MEMO) or {}).values():
+            kc = getattr(kept, "cache", None)
+            if kc is not None and hasattr(kc, "get_layer_devices"):
+                ld = kc.get_layer_devices()
+                if ld:
+                    layer_devs = ld
+                    break
+        cache.place(torch.device(device), layer_devs)
+
+    def _can_restore_prefix(self, kv_cache) -> bool:
+        """Return True when `kv_cache` has known device placement for every layer; skip with one log line on a
+        split plan that has no complete layer map yet (never fail the request or place split layers on one card)."""
+        cfg = getattr(kv_cache, "config", None)
+        num_layers = int(getattr(cfg, "num_layers", 0) or 0)
+        k_pools = getattr(kv_cache, "k_pools", None)
+        if num_layers > 0 and isinstance(k_pools, dict) and len(k_pools) >= num_layers:
+            return True
+        layer_devs = getattr(kv_cache, "_layer_devices", None)
+        if num_layers > 0 and isinstance(layer_devs, dict):
+            if len(layer_devs) >= num_layers:
+                return True
+            log.info("[KVTier] prefix reuse off: no layer map on a split cache")
+            return False
+        primary = str(getattr(self.ctx, "primary_device", "") or "")
+        if "," in primary or getattr(kv_cache, "default_device", None) is None:
+            log.info("[KVTier] prefix reuse off: no layer map on a split cache")
+            return False
+        return True
+
     def _setup_kv_cache(self, executor, lm_config: Dict[str, Any], dag: Dict[str, Any], device: str, dtype):
         """Configure SDPA KV cache wrapper (or recompute oracle) and register op interceptors."""
         import os as _os_kv
@@ -1299,18 +1339,7 @@ class AutoregressiveHandler(FlowHandler):
                                        int(lm_config.get("max_position_embeddings") or 0)))
                 kv_wrapper.spill_scores_bytes = session_chunk_reserve(getattr(self.ctx.plan, "kv_cache_plan", None), _itemsize)
                 executor.__dict__["_kv_served_wrapper"] = kv_wrapper
-        _cache = getattr(kv_wrapper, "cache", None)
-        if _cache is not None and hasattr(_cache, "place"):
-            from neurobrix.pytorch.core.runtime.executor import KV_MEMO
-            _layer_devs = None
-            for _kept in (executor.__dict__.get(KV_MEMO) or {}).values():
-                _kc = getattr(_kept, "cache", None)
-                if _kc is not None and hasattr(_kc, "get_layer_devices"):
-                    _ld = _kc.get_layer_devices()
-                    if _ld:
-                        _layer_devs = _ld
-                        break
-            _cache.place(torch.device(device), _layer_devs)
+        self._place_kv_cache(executor, kv_wrapper, device)
         if kv_session is not None:
             kv_session.bind(executor, kv_wrapper, kv_wrapper.cache)
         # Register interceptors

@@ -770,7 +770,8 @@ class TritonAutoregressiveHandler:
                 self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)
             return reusable_prefix(kv_session.match(prompt_ids), session.recurrent_state)
         if batch_size == 1 and self.ctx.kv_tier is not None and kv_cache is not None and getattr(kv_cache, "paged", False) and hasattr(kv_cache, "tier_resume"):
-            self._place_private_cache_for_restore(kv_cache, session.executor)
+            if not self._place_private_cache_for_restore(kv_cache, session.executor):
+                return 0
             return self.ctx.kv_tier.restore_into(kv_cache, prompt_ids, session.recurrent_state)
         return 0
 
@@ -780,9 +781,10 @@ class TritonAutoregressiveHandler:
         if batch_size == 1 and kv_session is None and self.ctx.kv_tier is not None and kv_cache is not None and getattr(kv_cache, "paged", False) and hasattr(kv_cache, "tier_offload"):
             self.ctx.kv_tier.park(prompt_ids, kv_cache)
 
-    def _place_private_cache_for_restore(self, kv_cache, executor) -> None:
+    def _place_private_cache_for_restore(self, kv_cache, executor) -> bool:
         """Allocate a fresh private paged KV cache's layer pools so `KVTier.restore_into` can restore a parked
-        prefix into a concurrent request before its first prefill.
+        prefix into a concurrent request before its first prefill. Returns False (skipping restore cleanly) when a
+        multi-device split has no primary layer map yet.
 
         `nbxtensor.memory.PagedKVCache` exposes no standalone public `allocate()` method, so each layer's pool is
         materialized through the public `prefill(li, zk, zv, real=1)` call on the primary cache's own pool device
@@ -791,18 +793,19 @@ class TritonAutoregressiveHandler:
         primary = self._primary_kv_cache
         self._primary_kv_cache = None
         if self._private_kv is not kv_cache:
-            return
+            return True
         if not any(p is None for p in getattr(kv_cache, "k_pools", ())):
-            return
+            return True
         import nbxtensor as _nbx
         if primary is not None and len(primary.k_pools) == kv_cache.num_layers:
             layer_devs = [kp.device for kp in primary.k_pools]
         else:
+            primary_dev = getattr(getattr(self, "ctx", None), "primary_device", None)
             exec_dev = getattr(executor, "device", None)
-            if exec_dev is None or "," in str(exec_dev):
-                raise RuntimeError(
-                    f"ZERO FALLBACK: cannot place private KV cache without primary pools on device={exec_dev!r}"
-                )
+            is_split = ("," in str(primary_dev or "")) or ("," in str(exec_dev or ""))
+            if exec_dev is None or is_split:
+                _log.info("[KVPrivate] prefix reuse off: no layer map on a split cache")
+                return False
             layer_devs = [exec_dev] * kv_cache.num_layers
         for li, dev in enumerate(layer_devs):
             zk = _nbx.zeros((1, kv_cache.num_kv_heads, 1, kv_cache.k_head_dim), dtype=kv_cache.dtype, device=dev)
@@ -815,6 +818,7 @@ class TritonAutoregressiveHandler:
             kv_cache.tier_length(),
             all(p is not None for p in kv_cache.k_pools),
         )
+        return True
 
     def _refuse_oversized_reservation(self, prompt_len: int) -> None:
         """A request that owns a cache beside another reserves what admission priced, or is refused before its prefill."""

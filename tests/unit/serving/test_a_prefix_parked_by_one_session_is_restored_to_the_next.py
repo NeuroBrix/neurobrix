@@ -572,7 +572,7 @@ def test_pytorch_execute_steps_passes_restore_into_start_to_request_steps(monkey
             seen["restored"] = (cache, list(prompt_ids))
             return 8
 
-    kv_cache = SimpleNamespace(paged=True, tier_resume=lambda *a: 0)
+    kv_cache = SimpleNamespace(paged=True, default_device=torch.device("cpu"), tier_resume=lambda *a: 0)
     sess = SimpleNamespace(kv_wrapper=SimpleNamespace(cache=kv_cache), recurrent_state=None)
     ctx = SimpleNamespace(
         pkg=SimpleNamespace(
@@ -613,3 +613,125 @@ def test_pytorch_execute_steps_passes_restore_into_start_to_request_steps(monkey
     assert seen["start"] == 8
     assert seen["park_tier"] is ctx.kv_tier
     assert seen["restored"][0] is kv_cache
+
+
+def test_pytorch_place_kv_cache_reads_kept_two_device_map_and_sets_default_device():
+    """Kills M6 & M8: _place_kv_cache reads kept cache's public get_layer_devices() and calls cache.place()."""
+    import torch
+    from types import SimpleNamespace
+    from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
+    from neurobrix.pytorch.core.runtime.executor import KV_MEMO
+    from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheConfig
+    from neurobrix.pytorch.core.runtime.graph.paged_kv_cache import PagedKVCache
+
+    cfg = KVCacheConfig(num_layers=2, num_kv_heads=2, k_head_dim=4, v_head_dim=4, max_cache_len=16, dtype="float32")
+    two_dev_map = {0: torch.device("cpu"), 1: torch.device("meta")}
+    kept_cache = SimpleNamespace(get_layer_devices=lambda: two_dev_map)
+    executor = SimpleNamespace()
+    executor.__dict__[KV_MEMO] = {("k",): SimpleNamespace(cache=kept_cache)}
+
+    fresh_cache = PagedKVCache(cfg, page_tokens=4, async_release=False)
+    fresh_wrapper = SimpleNamespace(cache=fresh_cache)
+    h = object.__new__(AutoregressiveHandler)
+    h._place_kv_cache(executor, fresh_wrapper, "cpu")
+    assert fresh_cache.default_device == torch.device("cpu")
+    assert fresh_cache._layer_devices == two_dev_map
+
+
+def test_pytorch_batch2_and_session_pass_park_tier_none_to_request_steps(monkeypatch):
+    """Kills M10: batch_size == 2 or kv_session is not None passes park_tier=None into _request_steps."""
+    import torch
+    from types import SimpleNamespace
+    from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
+
+    for is_session, batch in [(False, 2), (True, 1)]:
+        seen = {}
+        kv_cache = SimpleNamespace(paged=True, tier_resume=lambda *a: 0)
+        sess = SimpleNamespace(kv_wrapper=SimpleNamespace(cache=kv_cache), recurrent_state=None)
+        kv_sess = (
+            SimpleNamespace(cache=kv_cache, match=lambda _ids: 0, forget=lambda: None, record=lambda *a: None)
+            if is_session else None
+        )
+        ctx = SimpleNamespace(
+            pkg=SimpleNamespace(topology={"flow": {"generation": {"type": "autoregressive_text"}}}, defaults={}),
+            kv_session=kv_sess,
+            kv_tier=SimpleNamespace(
+                prepare=lambda *a: None,
+                restore_into=lambda *a: 4,
+            ),
+            plan=SimpleNamespace(kv_cache_plan=None),
+            primary_device="cpu",
+            variable_resolver=SimpleNamespace(resolved={}),
+            constraint=None,
+        )
+        h = AutoregressiveHandler(ctx, None, None, None)
+
+        class _Stop(Exception):
+            pass
+
+        def _fake_req_steps(session, strategy, generator, input_ids, batch_size, start, chunk, dev_sync, mem_note, park_tier=None):
+            seen["park_tier"] = park_tier
+            raise _Stop()
+            yield  # pragma: no cover
+
+        class _FakeGen:
+            constraint = None
+            def set_generation_params(self, **kw): pass
+            def set_prompt_ids(self, ids): pass
+
+        monkeypatch.setattr(h, "_create_session", lambda _g: sess)
+        monkeypatch.setattr(h, "_create_strategy", lambda _g, _s: SimpleNamespace(create_generator=lambda d, v: _FakeGen()))
+        monkeypatch.setattr(h, "_tokenize", lambda _g, _d: torch.ones((batch, 4), dtype=torch.long))
+        monkeypatch.setattr(h, "_request_steps", _fake_req_steps)
+        monkeypatch.setattr("neurobrix.pytorch.core.flow.autoregressive.claim_the_executor", lambda *a, **kw: None)
+
+        with pytest.raises(_Stop):
+            next(h.execute_steps())
+        assert seen["park_tier"] is None, f"expected park_tier=None for session={is_session} batch={batch}"
+
+
+def test_split_cache_without_primary_layer_map_skips_restore_with_log_on_both_branches(caplog):
+    """3337-6: on a split model with no primary/kept pools, both branches skip restore (start=0) with 1 log line."""
+    import logging
+    import torch
+    from types import SimpleNamespace
+    from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
+    from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheConfig
+    from neurobrix.pytorch.core.runtime.graph.paged_kv_cache import PagedKVCache
+    from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
+    from neurobrix.triton.session import TritonLMSession
+
+    # Triton split without primary pools
+    called = []
+    priv = SimpleNamespace(paged=True, num_layers=2, k_pools=[None, None], tier_resume=lambda *a: 0)
+    sess = TritonLMSession(
+        executor=SimpleNamespace(device="cuda:0"),
+        kv_wrapper=SimpleNamespace(cache=priv),
+        hidden_dim=8,
+        graph_inputs=["input_ids"],
+        uses_embeds=False,
+    )
+    th = TritonAutoregressiveHandler(
+        SimpleNamespace(
+            kv_tier=SimpleNamespace(restore_into=lambda *a: called.append("triton") or 8),
+            kv_session=None,
+            primary_device="cuda:0,1",
+        ),
+        None, None, None,
+    )
+    th._private_kv = priv
+    th._primary_kv_cache = None
+    with caplog.at_level(logging.INFO):
+        assert th._restore_prefix(None, sess, [1, 2, 3, 4], batch_size=1) == 0
+    assert called == []
+    assert "prefix reuse off: no layer map on a split cache" in caplog.text
+
+    # PyTorch split without kept pools (and partial layer map)
+    caplog.clear()
+    cfg = KVCacheConfig(num_layers=2, num_kv_heads=2, k_head_dim=4, v_head_dim=4, max_cache_len=16, dtype="float32")
+    pt_cache = PagedKVCache(cfg, page_tokens=4, async_release=False)
+    pt_cache.place(torch.device("cpu"), None)
+    ph = AutoregressiveHandler(SimpleNamespace(primary_device="cuda:0,1"), None, None, None)
+    with caplog.at_level(logging.INFO):
+        assert ph._can_restore_prefix(pt_cache) is False
+    assert "prefix reuse off: no layer map on a split cache" in caplog.text

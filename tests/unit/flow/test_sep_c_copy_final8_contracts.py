@@ -91,7 +91,7 @@ def test_autoregressive_execute_runs_through_session_turn_steps(monkeypatch):
     )
     handler._create_session = lambda _g: fake_session
     handler._create_strategy = lambda _g, _s: fake_strat
-    handler._request_steps = lambda *_a: iter(())
+    handler._request_steps = lambda *_a, **_kw: iter(())
 
     # Must be callable with 0 args because @session_turn_steps (on execute_steps) injects kv_session from self.ctx.
     out = handler.execute()
@@ -100,7 +100,7 @@ def test_autoregressive_execute_runs_through_session_turn_steps(monkeypatch):
     assert kv_sess.forgotten is False
 
     # And on decode failure, @session_turn_steps on execute_steps() must call kv_session.forget().
-    def _boom(*_a):
+    def _boom(*_a, **_kw):
         raise RuntimeError("boom")
         yield    # a generator, as `_request_steps` is
 
