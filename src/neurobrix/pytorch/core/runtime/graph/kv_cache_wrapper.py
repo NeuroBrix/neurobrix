@@ -17,12 +17,14 @@ ZERO FALLBACK: Missing layer_idx annotation = explicit error.
 """
 
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional, Tuple
+import math
+from typing import Callable, Dict, Optional, Tuple
 import torch
 import torch.nn.functional as F
 
 from neurobrix.pytorch.core.dtype.config import get_torch_dtype
-from neurobrix.pytorch.core.runtime.graph.attention_mask import require_causal_frozen_mask
+from neurobrix.core.runtime.decode_rows import DecodeRows
+from neurobrix.pytorch.core.runtime.graph.attention_mask import causal_at_end, require_causal_frozen_mask
 
 #: the op types the wrapper runs itself, each by its method (`KVCacheAttentionWrapper.get_interceptors`): the attention
 #: that reads and grows the cache, and the positions. The planner reads the same table for the ops a captured decode
@@ -95,17 +97,17 @@ def _partial(qg, k, v, sc: float, allowed):
 
 def _merge_partials(a, b):
     """Two partials of the same rows over disjoint keys as one (log-sum-exp); `a` None: `b`. A row with no key in
-    a part (l = 0) weighs nothing."""
+    a part (its sum 0) weighs nothing."""
     if a is None:
         return b
-    (acc, m, l), (acc2, m2, l2) = a, b
+    (acc, m, s1), (acc2, m2, s2) = a, b
     mn = torch.maximum(m, m2)
-    c1 = torch.where(l > 0, torch.exp(m - mn), torch.zeros_like(l))
-    c2 = torch.where(l2 > 0, torch.exp(m2 - mn), torch.zeros_like(l2))
-    return acc * c1[..., None] + acc2 * c2[..., None], mn, l * c1 + l2 * c2
+    c1 = torch.where(s1 > 0, torch.exp(m - mn), torch.zeros_like(s1))
+    c2 = torch.where(s2 > 0, torch.exp(m2 - mn), torch.zeros_like(s2))
+    return acc * c1[..., None] + acc2 * c2[..., None], mn, s1 * c1 + s2 * c2
 
 
-class KVCacheAttentionWrapper:
+class KVCacheAttentionWrapper(DecodeRows):
     """
     Intercepts scaled_dot_product_attention for KV cache injection.
 
@@ -329,22 +331,26 @@ class KVCacheAttentionWrapper:
         if self._is_prefill and self._whole_pages:
             return self._prefill_over_pages(q, k, v, attn_mask, dropout_p, scale, layer_idx)
 
+        if not self._is_prefill:
+            # The paged cache: append at the layer's length, attend over the sequence's positions (the Triton
+            # twin's decode branch, triton/kv_cache.py). The graph's own decode mask, cut above to the step's keys,
+            # covers only the new positions: every query row reads every cached position before it, which the cache's
+            # decode does - so the mask is read by its content and only the causal pattern passes (a padding row, a
+            # window, a bias would constrain the cache and cannot be honoured: refused by name, never dropped).
+            if attn_mask is not None:
+                require_causal_frozen_mask(attn_mask, int(q.shape[2]), self.cache.lens.get(layer_idx, 0) + int(k.shape[2]),
+                                           f"KV interceptor (layer {layer_idx}, decode)", align_lengths=False)
+            sc = float(scale) if scale is not None else 1.0 / math.sqrt(int(q.shape[-1]))
+            step = self.cache.decode_rows if self._rows > 1 else self.cache.decode
+            return step(layer_idx, q, k, v, sc, q_round=get_torch_dtype(self.config.dtype))
+
         # Update cache (lazy allocation on k's device)
         k_full, v_full = self.cache.update(layer_idx, k, v)
-        if self.cache.spilled and not self._is_prefill:
-            return self._decode_over_spill(q, k_full, v_full, attn_mask, scale, layer_idx)
-
-        # GQA: Re-expand cached K/V from num_kv_heads to num_heads for SDPA
-        if self._gqa_group_size > 1:
-            batch, kv_heads, cached_len, k_dim = k_full.shape
-            k_full = k_full.unsqueeze(2).expand(-1, -1, self._gqa_group_size, -1, -1).reshape(batch, self._num_heads, cached_len, k_dim)
-            v_dim = v_full.shape[-1]
-            v_full = v_full.unsqueeze(2).expand(-1, -1, self._gqa_group_size, -1, -1).reshape(batch, self._num_heads, cached_len, v_dim)
 
         # Drop stale mask from pattern-reassembled SDPA.
         # After KV cache concatenation, k_full's seq_len grows beyond
         # the mask's static dimensions. The wrapper handles causal
-        # masking via is_causal (prefill) or attend-all (decode).
+        # masking via is_causal.
         mask_dropped = False
         if attn_mask is not None:
             kv_seq = k_full.shape[2]
@@ -356,30 +362,20 @@ class KVCacheAttentionWrapper:
                 # refused by name (attention_mask.require_causal_frozen_mask).
                 require_causal_frozen_mask(
                     attn_mask, q.shape[2], kv_seq,
-                    f"KV interceptor (layer {layer_idx}, "
-                    f"{'prefill' if self._is_prefill else 'decode'})",
-                    align_lengths=self._is_prefill)
+                    f"KV interceptor (layer {layer_idx}, prefill)",
+                    align_lengths=True)
                 attn_mask = None
                 mask_dropped = True
 
-        # Determine causal masking
-        # CRITICAL FIX: During decode with KV cache, is_causal=True is WRONG!
-        # PyTorch's is_causal creates a lower-triangular mask based on Q length.
-        # With padded Q (seq=64) and cached K/V (seq=cache_len+1), position 0 of Q
-        # would only see position 0 of K, instead of ALL cached positions!
-        # Solution: During decode (not prefill), disable is_causal and attend to all K/V.
-        if not self._is_prefill:
-            # Decode: Q position 0 should attend to ALL cached K/V (no causal mask needed)
-            use_causal = False
-        elif mask_dropped:
-            # Prefill with dropped mask: use causal masking to replace it.
-            # Pattern-reassembled SDPA may have is_causal=False (because it
-            # expected an explicit mask), but since the mask was dropped,
-            # we MUST enable causal masking to prevent future-token leakage.
-            use_causal = True
-        else:
-            # Prefill: Use causal mask as requested
-            use_causal = is_causal
+        # Determine causal masking (prefill: a decode step attends in the cache above)
+        # Prefill with a dropped mask: causal masking replaces it. Pattern-reassembled
+        # SDPA may have is_causal=False (it expected an explicit mask), but with the
+        # mask dropped causal masking is what prevents future-token leakage.
+        use_causal = mask_dropped or is_causal
+        # A causal prefill whose queries follow cached keys reads them bottom-right
+        # (attention_mask.causal_at_end); torch's flag alone aligns top-left.
+        if use_causal and attn_mask is None:
+            attn_mask, use_causal = causal_at_end(int(q.shape[2]), int(k_full.shape[2]), q.device)
 
         # Align SDPA inputs to the KV cache dtype (set by Prism plan at allocation).
         # When bf16→fp16 on V100, query may arrive fp32 from graph intermediates
@@ -486,8 +482,8 @@ class KVCacheAttentionWrapper:
             for kb, vb in cache.host_spill.blocks(layer_idx, block):          # every spilled position precedes the chunk
                 got = _merge_partials(got, _partial(qg, torch.from_numpy(kb).to(q.device),
                                                     torch.from_numpy(vb).to(q.device), sc, None))
-            acc, _m, l = got
-            out.append((acc / torch.where(l > 0, l, torch.ones_like(l))[..., None]).reshape(heads, b - a, -1))
+            acc, _m, total = got
+            out.append((acc / torch.where(total > 0, total, torch.ones_like(total))[..., None]).reshape(heads, b - a, -1))
         return torch.cat(out, dim=1)[None].to(cache_dtype)
 
     def _spill_cut(self, heads: int, kv_heads: int, kv_dims: int, keys: int) -> Tuple[int, int]:
@@ -513,35 +509,6 @@ class KVCacheAttentionWrapper:
                                f"writes {4 * heads * block} bytes of scores beside {key_bytes * block} "
                                f"bytes of keys; the plan leaves {budget}")
         return block, span
-
-    def _decode_over_spill(self, q, k_card, v_card, attn_mask, scale, layer_idx: int) -> torch.Tensor:
-        """A decode step of a sequence whose oldest positions spilled to host memory: the card's partial over its
-        positions (unnormalised acc, max m, sum l, fp32, as the Triton split kernel's) and the host's over the spilled
-        ones (pytorch/kv_host_tier's host decode partial, the same op as the Triton engine's), merged by log-sum-exp -
-        exact.
-        q [1, H, 1, D] · k_card / v_card [1, H_kv, T_card, D] (the KV heads, never expanded) -> [1, H, 1, D_v]."""
-        if attn_mask is not None:
-            require_causal_frozen_mask(attn_mask, 1, int(attn_mask.shape[-1]),
-                                       f"KV interceptor (layer {layer_idx}, decode over spilled positions)")
-        cache_dtype = k_card.dtype
-        heads, d = int(q.shape[1]), int(q.shape[3])
-        kv_heads = int(k_card.shape[1])
-        groups = heads // kv_heads
-        sc = float(scale) if scale is not None else d ** -0.5
-        qr = q.to(cache_dtype).float()                                     # q as the card reads it
-        qg = qr.reshape(kv_heads, groups, d)
-        s = torch.matmul(qg, k_card[0].float().transpose(1, 2)) * sc       # [H_kv, groups, T_card]
-        m = s.amax(dim=2)
-        p = torch.exp(s - m[..., None])
-        acc, l = torch.matmul(p, v_card[0].float()), p.sum(dim=2)
-        h_acc, h_m, h_l = (torch.from_numpy(x).to(q.device) for x in self.cache.host_spill.partial(
-            layer_idx, qr.reshape(heads, d).cpu().numpy(), groups, sc))
-        h_acc, h_m, h_l = h_acc.reshape(kv_heads, groups, -1), h_m.reshape(kv_heads, groups), h_l.reshape(kv_heads, groups)
-        mn = torch.maximum(m, h_m)
-        c1 = torch.where(torch.isneginf(m), torch.zeros_like(m), torch.exp(m - mn))
-        c2 = torch.where(torch.isneginf(h_m), torch.zeros_like(h_m), torch.exp(h_m - mn))
-        out = (acc * c1[..., None] + h_acc * c2[..., None]) / (l * c1 + h_l * c2)[..., None]
-        return out.reshape(1, heads, 1, -1).to(cache_dtype)
 
     def reset_for_new_sequence(self) -> None:
         """Reset cache for a new generation sequence."""

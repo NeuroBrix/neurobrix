@@ -243,10 +243,11 @@ class GraphExecutor:
     #: with the piece from its first load so every later one only places them; None until then, and for an executor
     #: that is not a piece. Given back with the plan's host tier (`host_held.drop_decoded_constants`).
     decoded_constants: Optional[Dict[str, Any]] = None
-    #: The run in flight is one decode step of an autoregressive flow (set by the flow around its decode run): the
-    #: compiled sequence replays it as its device sequence graph where it can (the PyTorch branch's
-    #: `sequence_graph.DecodeSequenceGraph`). False: any other run.
-    decode_step = False
+    #: The run in flight is one decode step (True or 1 for one token, n for a speculative verify step of n rows),
+    #: or one prefill run, of an autoregressive flow (set by the flow around the run): the compiled sequence replays
+    #: it as its phase's device sequence graph where it can (the PyTorch branch's `sequence_graph.SequenceGraph`).
+    #: False: any other run.
+    decode_step = prefill_step = False
 
     def __init__(
         self,
@@ -1248,7 +1249,7 @@ class GraphExecutor:
         from neurobrix.core.runtime.precision_contract import registry_model_name
         return registry_model_name(getattr(self, "_cache_path", None))
 
-    def precision_contract(self, compute_dtype, supports_op_pins: bool = True, at_compile: bool = False) -> tuple:
+    def precision_contract(self, compute_dtype, supports_op_pins: bool = True, at_compile: bool = False, measure: bool = False) -> tuple:
         """(activations_fp16_safe, fp32_op_uids, narrow_op_uids): a streamed piece's is its
         component's, resolved through its base on the whole graph at the caller's compute dtype
         (`_contract_from`); anything else resolves its own (`precision_contract.resolve`). The
@@ -1260,9 +1261,10 @@ class GraphExecutor:
         a recompile), so a component compiled again after its release resolved on the rewritten graph, whose
         signature no calibration record matches: the conservative contract, fp32 activations (DeepSeek-Coder-V2-Lite's
         second `run --turns` turn stopped on a certified-only miss, 2026-11-08). The plan's own pins, which may grow
-        between two compiles, are merged after."""
+        between two compiles, are merged after. `measure`: a component with no usable record is measured by this
+        run (`precision_contract.resolve`)."""
         if self._contract_from is not None:
-            safe, pins, narrow = self._contract_from.precision_contract(compute_dtype, supports_op_pins)
+            safe, pins, narrow = self._contract_from.precision_contract(compute_dtype, supports_op_pins, measure=measure)
         else:
             from neurobrix.core.runtime.precision_contract import resolve
             kept = self.__dict__.setdefault("_contract_at_first_compile", {}) if at_compile else None
@@ -1272,7 +1274,7 @@ class GraphExecutor:
             else:
                 safe, pins, narrow = resolve(getattr(self, "_cache_path", None), self._component_name,
                                              getattr(self, "_dag", None), compute_dtype=compute_dtype,
-                                             supports_op_pins=supports_op_pins)
+                                             supports_op_pins=supports_op_pins, measure=measure)
                 if kept is not None:
                     kept[key] = (safe, pins, narrow)
         plan = self._plan_fp32_pins
@@ -1286,8 +1288,9 @@ class GraphExecutor:
         calibration record (islands measured on the conservative path) or the
         conservative default. This is the compiled / sequential consumer, with
         per-op islands. While a calibration runs, the component's census is
-        bound to this graph so the record can be written at the end."""
-        return self.precision_contract(compute_dtype)   # binds the census
+        bound to this graph so the record can be written at the end; a
+        component with no usable record is measured by this run (`measure`)."""
+        return self.precision_contract(compute_dtype, measure=getattr(self, "mode", None) in _branch_door.PYTORCH_MODES)
 
     def _placement_torch_dtype(self):
         """The dtype this component computes in and holds its data in, on the
@@ -1309,13 +1312,14 @@ class GraphExecutor:
         brick, _, sub = path.partition(".")
         return _branch_door.module(brick, sub, mode=self.mode)
 
-    def _triton_side(self, path: str = "core.runtime.graph_executor_triton"):
-        """The Triton branch's module `neurobrix.triton.<path>` for this executor's mode, through the branch door."""
+    def _triton_side(self):
+        """The Triton branch's executor module `neurobrix.triton.core.runtime.graph_executor_triton` for this
+        executor's mode, through the branch door."""
         if self.mode not in _branch_door.TRITON_MODES:
-            raise RuntimeError(f"ZERO FALLBACK: the executor's triton path ({path}) is the Triton branch's (modes "
-                               f"{sorted(_branch_door.TRITON_MODES)}); mode {self.mode!r} runs the PyTorch branch")
-        brick, _, sub = path.partition(".")
-        return _branch_door.module(brick, sub, mode=self.mode)
+            raise RuntimeError("ZERO FALLBACK: the executor's triton path (core.runtime.graph_executor_triton) is the "
+                               f"Triton branch's (modes {sorted(_branch_door.TRITON_MODES)}); mode {self.mode!r} "
+                               "runs the PyTorch branch")
+        return _branch_door.module("core", "runtime.graph_executor_triton", mode=self.mode)
 
     def _should_enable_amp(self) -> bool:
         """Determine whether AMP should be enabled for this component.
@@ -1968,8 +1972,7 @@ class GraphExecutor:
                     f"--triton, or use the full-precision build published "
                     f"next to this variant. (Chantier: compiled-mode "
                     f"encoded-weight execution.)")
-        WeightLoader = self._torch_side("core.io.weight_loader").WeightLoader
-        held_weights = self._torch_side("strategies.pinned_block").held_weights     # a piece Prism holds in host RAM
+        load_component_weights = self._torch_side("core.io.weight_loader").load_component_weights
         # The weights arrive in the dtype the component COMPUTES in - fp32 on
         # a host placement, the plan's dtype on a card - so the engine's
         # compute dtype and its operands never disagree (see the function).
@@ -1984,11 +1987,12 @@ class GraphExecutor:
         _only, _taken = self._borrow(_only) if only is None else (_only, {})
         _only, _mapped = self._split_expert_files(_only, only, nbx_path, component, torch_dtype)
         _t_load = time.perf_counter()
-        def _read(device):          # the container's bytes on `device` (a piece held in host RAM: "cpu", once)
-            with WeightLoader(nbx_path) as loader:
-                return (loader.load_component_with_shard_map(component, shard_map, torch_dtype, only=_only)
-                        if shard_map else loader.load_component(component, device, torch_dtype, only=_only))
-        loaded = self._torch_side("core.dtype.quant_cache").load_native_or_quantized(self, _read, held_weights, nbx_path, component, shard_map, only, weight_loader_cls=WeightLoader, torch_dtype=torch_dtype, only_keys=_only)
+        loaded = self._torch_side("core.runtime.runtime_quant").load_weights_entry(   # a held piece: read on "cpu", once
+            str(getattr(self, "quantize_weights", "none") or "none").strip().lower(), self.host_held, getattr(self, "_dag", None),
+            self._registry_model_name(), self._consumed_in_loader_space, nbx_path, component, str(self.device), torch_dtype,
+            shard_map, only, _only, None, lambda piece, path, comp, device, dtype, keys, _krsc: self._torch_side(
+                "strategies.pinned_block").held_weights(piece, lambda: load_component_weights(path, comp, "cpu", dtype, only=keys), device), load_component_weights,
+            lambda _held_weights, q: q, drop_original_weights=bool(getattr(self, "drop_original_weights", False)))
         if only is None and self.host_held is None:
             # the loader measures itself (S2): the bytes it landed and the time, written into a generated profile
             from neurobrix.core.device_utils import device_sync as _device_sync_l
@@ -2501,7 +2505,7 @@ class GraphExecutor:
 
         # SPRINT 0 - R0.2: Single TensorResolver instance for dtype checking
         # Avoid creating new TensorResolver for each input (was O(N) allocations)
-        dtype_resolver = self._torch_side().input_resolver(self, ctx)
+        dtype_resolver = self._torch_side("core.runtime.graph.tensor_resolver").TensorResolver(ctx)
 
         # Batch hint for rank alignment: the modal leading dim across the
         # component's tensor inputs (CFG batching doubles dim0 EVERYWHERE, so
@@ -2885,10 +2889,17 @@ class GraphExecutor:
         # Precision calibration: the component's census, None outside a
         # calibration - one lookup per run, read per op in _store_op_outputs.
         from neurobrix.core.dtype import calibration as _cal_seq
-        self._range_census = _cal_seq.active_census(self._component_name)
+        self._range_census = _cal_seq.active_census(self._component_name, getattr(self, "_cache_path", None))
         # COMPILED MODE (default): uses CompiledSequence with PyTorch ops
         if self.mode == "compiled":
+            # A sequence compiled while a census observed it runs every op unfused: once the measurement ended (or
+            # began) it is rebuilt as a run in that state compiles it.
+            measured, self._compiled_measured = self.__dict__.get("_compiled_measured"), self._range_census is not None
+            self._interceptors_dirty |= measured is not None and measured != self._compiled_measured
             self._execute_compiled_graph()
+            # the run's end: while its request measures, the census may end its measurement here (its record written,
+            # the component out of the session: the next run binds no census and runs as an unmeasured run does)
+            _cal_seq.end_of_run(self._range_census, getattr(self, "_cache_path", None), self._component_name, self.mode, self.decode_step)
             return
 
         # Compute last use of each tensor for memory management
@@ -2960,11 +2971,8 @@ class GraphExecutor:
                 # `_cuda_live_bytes` sum.
                 self._torch_side().live_track(self, i, op_uid, op_data)
 
-        # Precision calibration: one pass of this component is complete
-        from neurobrix.core.dtype import calibration as _cal
-        _census = _cal.active_census(self._component_name)
-        if _census is not None:
-            _census.pass_done()
+        # Precision calibration: one pass of this component is complete (a compiled run's sequence counts its own)
+        _cal_seq.end_of_run(self._range_census, getattr(self, "_cache_path", None), self._component_name, self.mode, self.decode_step, pass_done=True)
 
     def _native_entry(self, input_name: str, value):
         """An input as the native engines take it at the component's entry (the PyTorch branch's `entry`)."""
@@ -3094,9 +3102,8 @@ class GraphExecutor:
         # - kwargs_resolver: lambda arena: {"k1": arena[s3], ...}
         # - func: direct function reference (no string dispatch)
         # - output_slots: tuple of integer indices
-        assert self._compiled_seq is not None
-
-        self._compiled_seq.run(pre_op_callback=self._pre_op_callback, decode_step=self.decode_step)
+        self._compiled_seq.run(pre_op_callback=self._pre_op_callback, decode_step=self.decode_step,
+                               prefill_step=self.prefill_step, served=self._persistent)
 
         self._compiled_exec_count += 1
 
@@ -3757,13 +3764,17 @@ class GraphExecutor:
         requests can rebind fresh weights into the same compiled slot
         mapping without recompiling the op graph.
         """
-        # Both modes: the per-request state goes (the arena slots, the triton_sequential capture refs - the
-        # unload_weights Step 1c retention hazard - and the execution context). The sequences themselves stay:
-        # R2 rebinds fresh weights into the same slots (`_persistent_tensor_ids` remain valid).
+        # Both modes: the per-request state goes (the arena's request slots, the triton_sequential capture refs - the
+        # unload_weights Step 1c retention hazard - and the execution context). The sequences themselves stay. A
+        # persistent executor keeps its weights, so its arena keeps them bound and the compiled sequence keeps the
+        # sequence graphs captured over them: a served prefill or decode key seen in one request is captured and
+        # replayed in the next (a weight that moved since drops its captured run at the replay's own check). Any
+        # other executor drops every slot: R2 rebinds fresh weights into the same slots.
         if self._compiled_seq is not None:
             assert hasattr(self._compiled_seq, '_arena')
-            self._compiled_seq.drop_slots(weights=True)
-        self._weight_map_held = None        # the weights the arena held (`graph_weight_map`) go with it
+            self._compiled_seq.drop_slots(weights=not self._persistent)
+        # the weights the arena held (`graph_weight_map`) go with them, kept where they stay bound
+        self._weight_map_held = self._weight_map_held if self._persistent else None
         if getattr(self, "_triton_seq", None) is not None:
             self._triton_side().release_triton_store(self)
         if hasattr(self, '_tritonseq_captured'):

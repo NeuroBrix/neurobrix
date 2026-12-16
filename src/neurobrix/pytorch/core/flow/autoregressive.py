@@ -26,7 +26,12 @@ from neurobrix.core.flow.decoder_cache import session_dag   # both branches read
 from neurobrix.pytorch.core.runtime.card_handoff import to_card
 from neurobrix.core.runtime.graph.recurrent_state import reusable_prefix
 from neurobrix.pytorch.torch_dtypes import itemsize as _itemsize   # this branch's width reader
+from neurobrix.pytorch.core.runtime.graph.sequence_graph import MAX_STEP_ROWS
 from neurobrix.core.flow.autoregressive import claim_the_executor, build_generator_config, detect_int_arange_for_rope, get_graph_input_name, log, reset_recurrent_on_error  # this file's pure names: one object, shared state
+
+#: tokens drafted per n-gram verify pass: a verify step brings its token and these, the rows a captured step key carries
+#: at most (sequence_graph.MAX_STEP_ROWS); the Triton twin drafts as many (triton/flow/ngram_speculative.MAX_DRAFT)
+MAX_DRAFT = MAX_STEP_ROWS - 1
 
 
 
@@ -166,7 +171,7 @@ class GraphLMSession:
         self.kv_wrapper.begin_chunk(start_pos, real, whole_pages=True)
         if self.recurrent_state is not None:
             self.recurrent_state.begin_chunk(real=real)
-        self.executor.run(run_inputs)
+        self._run_marked(run_inputs, "prefill_step")
         if self.recurrent_state is not None:
             self.recurrent_state.begin_chunk(real=None)
 
@@ -360,7 +365,10 @@ class GraphLMSession:
 
         self._add_visual_stubs(run_inputs)
 
-        self.executor.run(run_inputs)
+        if self.kv_wrapper is not None or self.recurrent_state is not None:
+            self._run_marked(run_inputs, "prefill_step")     # a stateful session's prefill, as its decode steps are marked
+        else:
+            self.executor.run(run_inputs)
 
         # Switch to decode mode after prefill
         if self.kv_wrapper is not None:
@@ -418,11 +426,16 @@ class GraphLMSession:
         else:
             run_inputs = {"input_ids": input_ids}
         self._add_visual_stubs(run_inputs)
-        self.executor.decode_step = True        # one token's step: the sequence may replay it as a sequence graph
+        self._run_marked(run_inputs, "decode_step")
+
+    def _run_marked(self, run_inputs, phase: str) -> None:
+        """The executor's run with its `phase` flag ("decode_step": one token's step, "prefill_step": a prefill run)
+        set for that run alone: the sequence may replay the run as its phase's sequence graph."""
+        setattr(self.executor, phase, True)
         try:
             self.executor.run(run_inputs)
         finally:
-            self.executor.decode_step = False
+            setattr(self.executor, phase, False)
 
     def _run_unstateful_decode_step(self, input_ids: torch.Tensor, inputs_embeds: Optional[torch.Tensor], device) -> int:
         """Execute one O(n) fallback decode step over the accumulated context."""
@@ -453,11 +466,20 @@ class GraphLMSession:
         return accum.shape[0]
 
     def decode_multi_step(self, input_ids: torch.Tensor) -> torch.Tensor:
-        """Evaluate `K + 1` tokens in one forward pass against the paged KV cache for draft verification."""
+        """Evaluate `n` tokens in ONE forward pass at the cache's end (a speculative verify): a decode step of `n` rows
+        (the paged cache's `decode_rows`), replayed under its own step key like a one-token step
+        (sequence_graph.SequenceGraph, its decode phase); a cache that cannot take it is refused by name (never a prefill chunk in
+        its place). Row i attends to the cache and rows 0..i. Returns the `[1, n, hidden]` states; the cache then holds
+        `n` more positions - the caller truncates what it does not keep (`cache.truncate`)."""
+        if self.kv_wrapper is None or self.recurrent_state is not None:
+            raise RuntimeError("ZERO FALLBACK: a multi-token verify step needs the paged KV cache of a non-recurrent model")
         device = input_ids.device
         batch_size, n = int(input_ids.shape[0]), int(input_ids.shape[1])
-        start = self.kv_wrapper.cache.get_seq_len()
-        self.kv_wrapper.begin_chunk(start, n, whole_pages=True)
+        if not self.kv_wrapper.rows_supported(n):
+            raise RuntimeError(f"ZERO FALLBACK: a verify pass of {n} rows needs a KV cache that takes a decode step of "
+                               f"{n} rows (one sequence, unspilled, unquantised, max_decode_rows >= {n}); "
+                               f"`--speculative ngram` refuses such a cache before it drafts")
+        start = self.kv_wrapper.get_cache_len()
         if self.uses_absolute_position:
             pos = torch.arange(start, start + n, dtype=torch.long, device=device).unsqueeze(0).expand(batch_size, -1)
         else:
@@ -469,7 +491,13 @@ class GraphLMSession:
         if "position_ids" in self.graph_inputs:
             run_inputs["position_ids"] = self._shape_positions(pos)
         self._add_visual_stubs(run_inputs)
-        self.executor.run(run_inputs)
+        self.kv_wrapper.begin_rows(n)               # a decode step of n rows: replayable, no page re-reserved per pass
+        self.executor.decode_step = n               # its own step key of the sequence graph, beside the one-token key
+        try:
+            self.executor.run(run_inputs)
+        finally:
+            self.executor.decode_step = False
+            self.kv_wrapper.end_rows()
         self.kv_wrapper.set_decode_mode(actual_seq_len=1)
         hidden_states = self.executor.get_hidden_states(expected_hidden_dim=self.hidden_dim, expected_batch_size=batch_size)
         if hidden_states is None:
@@ -833,6 +861,10 @@ class AutoregressiveHandler(FlowHandler):
             raise RuntimeError("ZERO FALLBACK: --speculative ngram is not supported with grammar constraints")
         if session.kv_wrapper is None or getattr(session.kv_wrapper, "cache", None) is None:
             raise RuntimeError("ZERO FALLBACK: --speculative ngram requires a paged KV cache")
+        if not session.kv_wrapper.rows_supported(MAX_DRAFT + 1):
+            raise RuntimeError(f"ZERO FALLBACK: --speculative ngram verifies up to {MAX_DRAFT + 1} rows a pass as a "
+                               f"decode step, and this KV cache does not take one (one sequence, unspilled, "
+                               f"unquantised, max_decode_rows >= {MAX_DRAFT + 1})")
         if session.recurrent_state is not None or not isinstance(strategy, TextStrategy):
             raise RuntimeError("ZERO FALLBACK: --speculative ngram requires a non-recurrent TextStrategy")
         return True
@@ -878,7 +910,7 @@ class AutoregressiveHandler(FlowHandler):
         max_new = int(getattr(generator, "max_tokens", 0) or 0)
         while not is_done and len(generator.get_generated_tokens()) < max_new:
             remaining = max_new - len(generator.get_generated_tokens())
-            draft = lookup_ngram_draft(context_tokens, max_draft_tokens=min(4, remaining - 1)) if remaining > 1 else []
+            draft = lookup_ngram_draft(context_tokens, max_draft_tokens=min(MAX_DRAFT, remaining - 1)) if remaining > 1 else []
             if not draft:
                 decode_ids, decode_embeds = strategy.prepare_decode_input(next_token, next_token, 1)
                 h = session.decode_step(decode_ids, inputs_embeds=decode_embeds)
@@ -905,6 +937,8 @@ class AutoregressiveHandler(FlowHandler):
         """The request's prefill and token-by-token decode as one generator, a yield per chunk and per token step (owning
         the prefill hidden's lifetime); a speculating request (ngram) yields once per draft-and-verify iteration."""
         from neurobrix.core.runtime.phase_trace import mark as _phase_mark
+        if start == 0:
+            yield from self._measuring_prefix(session, strategy, generator, input_ids, batch_size, chunk)
         # ── PREFILL ────────────────────────────────────
         hidden = yield from session.prefill_steps(input_ids, batch_size, start=start, chunk=chunk)
         _phase_mark("flow.prefill.done", dev_sync, mem_note)
@@ -914,6 +948,32 @@ class AutoregressiveHandler(FlowHandler):
         steps = self.decode_steps(session, strategy, generator, hidden, batch_size)
         del hidden                     # the prefill's rows are the generator's alone: its first decode step frees them
         yield from steps
+
+    def _measuring_prefix(self, session, strategy, generator, input_ids: torch.Tensor, batch_size: int, chunk):
+        """A request that measures precision records (core/dtype/calibration.py: a first run with no usable record) runs
+        its measurement first, on its own prefill and decode steps, and the request after it: a prefill, then greedy
+        decode steps until every census that ran in it has ended (`calibration.settle`: a decode step that adds no op,
+        then a component outside the decode step at its next pass that adds none), at most the request's own length
+        (`generator.max_tokens`), where the censuses still running end there (`calibration.end_measurement`). Nothing
+        of it reaches the request: no token is sampled, committed or emitted (the generator, its random stream and its
+        constraint are untouched) and the request's own prefill resets the sequence, so the request runs the
+        conservative path an unmeasured run runs, whose output it equals. Cost: one prefill and the decode steps the
+        censuses need (one or two). A request that measures nothing does nothing here."""
+        from neurobrix.core.dtype import calibration as cal
+        before = cal.measured_passes()
+        if not before:
+            return
+        hidden = yield from session.prefill_steps(input_ids, batch_size, start=0, chunk=chunk)
+        step_idx = 0
+        while True:
+            logits = strategy.get_logits(hidden[:, -1:, :], step_idx)
+            if not cal.measured_since(before) or step_idx + 1 >= int(generator.max_tokens):
+                break
+            token = (logits[:, -1, :] if logits.dim() == 3 else logits).argmax(dim=-1, keepdim=True)
+            hidden = self._decode_next(session, strategy, token, step_idx, batch_size)
+            step_idx += 1
+        del hidden
+        cal.end_measurement(before, getattr(session.executor, "mode", "compiled"))
 
     def decode_steps(self, session, strategy, generator, hidden: torch.Tensor, batch_size: int):
         """The token-by-token decode of a prefilled request, as a generator that yields after each token's step (the

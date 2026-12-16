@@ -350,17 +350,20 @@ class RuntimeExecutor:
         """
         if self._is_setup:
             return
-        if _branch_door.module("prism", "host_footprint").engine_of(self.mode) == "compiled":
-            # before any executor loads a weight (pytorch/core/runtime/torch_allocator.py, read through the branch door)
-            configure_torch_allocator, configure_memory_fraction, bound_to_imposed_rung = _branch_door.names(
-                "core.runtime", "torch_allocator", "configure_torch_allocator", "configure_memory_fraction",
-                "bound_to_imposed_rung", mode="compiled")
-            configure_torch_allocator(self.plan)
-            bound_to_imposed_rung(self.plan, declared=configure_memory_fraction(self.plan))
-        self._setup_modules()
-        self._setup_executors()
-        self._init_strategy()
-        self._is_setup = True
+        # The census sites of what this setup compiles read this container's censuses (core/dtype/calibration.py).
+        from neurobrix.core.dtype import calibration as _cal
+        with _cal.container_scope(self._container_identity()):
+            if _branch_door.module("prism", "host_footprint").engine_of(self.mode) == "compiled":
+                # before any executor loads a weight (pytorch/core/runtime/torch_allocator.py, read through the branch door)
+                configure_torch_allocator, configure_memory_fraction, bound_to_imposed_rung = _branch_door.names(
+                    "core.runtime", "torch_allocator", "configure_torch_allocator", "configure_memory_fraction",
+                    "bound_to_imposed_rung", mode="compiled")
+                configure_torch_allocator(self.plan)
+                bound_to_imposed_rung(self.plan, declared=configure_memory_fraction(self.plan))
+            self._setup_modules()
+            self._setup_executors()
+            self._init_strategy()
+            self._is_setup = True
 
     def _arm_random_streams(self, inputs: Dict[str, Any], merged_defaults: Dict[str, Any]) -> None:
         """Arm the run's random streams, once per request, in EVERY mode.
@@ -421,7 +424,20 @@ class RuntimeExecutor:
         with load_span():
             self.setup()
         scope = self._request_state().scope(f"{self.mode} request")
-        return scope.run(self._request_units(scope, inputs, kv_session, constraint))
+        # Each unit runs as this container's work: a census site reads this container's censuses.
+        from neurobrix.core.dtype import calibration as _cal
+        from neurobrix.core.runtime.steps import in_context
+        identity = self._container_identity()
+        return in_context(scope.run(self._request_units(scope, inputs, kv_session, constraint)),
+                          lambda: _cal.container_scope(identity))
+
+    def _container_identity(self) -> str:
+        """The container this executor runs, as the engine identifies it: its extracted cache path (the graph
+        executors' `_cache_path`, the key of its censuses and of its records' model name), read once."""
+        identity = self.__dict__.get("_container_id")
+        if identity is None:
+            identity = self._container_id = str(ensure_extracted(Path(self._nbx_path_str)))
+        return identity
 
     def _process_wide_slots(self):
         """The branch's process-wide request state: none the engine can hold (the run stream is the library's, which a

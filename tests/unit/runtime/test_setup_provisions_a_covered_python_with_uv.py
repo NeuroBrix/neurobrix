@@ -26,11 +26,14 @@ class FakeRunner:
 
 def _machine_tools(monkeypatch, env_dir, run, uv_on_path="/usr/bin/uv"):
     """The provisioning's tools on a fake machine: this module's `subprocess.run` is `run`, `shutil.which` finds uv at
-    `uv_on_path` (None: no uv), the engine environment is `env_dir` and the engine's version 0.7.11."""
+    `uv_on_path` (None: no uv), the engine environment is `env_dir` and the engine the release 0.7.11 from the index
+    (no source tree, nothing recorded by pip)."""
     monkeypatch.setattr(pp, "subprocess", types.SimpleNamespace(run=run))
     monkeypatch.setattr(pp, "shutil", types.SimpleNamespace(which=lambda name: uv_on_path if name == "uv" else None))
     monkeypatch.setattr(pp, "env_dir_for", lambda target: env_dir)
     monkeypatch.setattr(pp, "_engine_version", lambda: "0.7.11")
+    monkeypatch.setattr(pp, "_source_tree", lambda: None)
+    monkeypatch.setattr("neurobrix.core.paths.direct_url", lambda package: {})
 
 
 def test_the_steps_with_uv_on_path(tmp_path, monkeypatch):

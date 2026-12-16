@@ -8,14 +8,10 @@ from typing import Any, Dict
 
 import numpy as np
 import torch
+from torch import from_numpy as from_numpy   # an array entering the engine: the common resolver's door name
 
 from neurobrix.core.runtime.resolution.variable_resolver import dump_init_latent
 from neurobrix.pytorch import run_stream
-
-
-def from_numpy(arr: np.ndarray) -> torch.Tensor:
-    """A contiguous array as a torch tensor sharing its memory."""
-    return torch.from_numpy(arr)
 
 
 def seeded_generator(device: Any, seed: int) -> torch.Generator:

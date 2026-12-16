@@ -39,39 +39,47 @@ def _shards(index_path: Path) -> List[str]:
 
 
 def _has_valid_dropped_quant_cache(cache_path: Path, component: str, index_path: Path) -> bool:
-    """True when shards were intentionally dropped by `--drop-original-weights` with a complete NBXQ1 index."""
-    from neurobrix.core.state.quant_cache_layout import cache_key_path, quant_cache_dir, read_dropped_marker
+    """True when shards were intentionally dropped by `--drop-original-weights` with a complete NBXQ1 cache: the
+    marker's fingerprint names a cache directory of either branch (`quant_cache_layout.quant_cache_root`) whose
+    manifest has the marker's mode, whose every indexed `.nbxq1` file is there, and whose quantized and dense weights
+    together cover every tensor the component's index declares."""
+    from neurobrix.core.state.quant_cache_layout import QUANT_CACHE_BRANCHES, quant_cache_root, read_dropped_marker
     info = read_dropped_marker(str(cache_path), component)
     if not info:
         return False
     fp = str(info.get("fingerprint") or "").strip()
     if not fp:
         return False
-    cdir = quant_cache_dir(fp)
-    idx_path = cdir / "component_index.json"
-    if not idx_path.is_file():
-        return False
-    try:
-        idx = json.loads(idx_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
     mode = str(info.get("mode") or "")
-    if not (idx.get("shards_dropped") and idx.get("mode") == mode):
-        return False
-    q_keys = list(idx.get("quantized_keys") or [])
-    n_keys = list(idx.get("native_keys") or [])
-    if n_keys and not (cdir / "nonquant.pt").is_file():
-        return False
-    if any(not cache_key_path(cdir, fp, k, mode).is_file() for k in q_keys):
-        return False
-    try:
-        widx = json.loads(index_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    declared = widx.get("weight_map") or widx.get("tensors")
-    if isinstance(declared, dict) and not set(declared.keys()).issubset(set(q_keys) | set(n_keys)):
-        return False
-    return True
+    for cdir in (quant_cache_root(branch) / fp for branch in QUANT_CACHE_BRANCHES):
+        try:
+            manifest = json.loads((cdir / "manifest.json").read_text(encoding="utf-8"))
+            index = json.loads((cdir / "weights_index.json").read_text(encoding="utf-8"))
+            dense = (json.loads((cdir / "nonquant_meta.json").read_text(encoding="utf-8"))
+                     if (cdir / "nonquant_meta.json").is_file() else {})
+            widx = json.loads(index_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not all(isinstance(doc, dict) for doc in (manifest, index, dense, widx)):
+            continue                                    # a record of another shape is not this cache's
+        if manifest.get("mode") != mode or not index or not all((cdir / f).is_file() for f in index.values()):
+            continue
+        if dense and not (cdir / "nonquant.npz").is_file():
+            continue
+        if uncovered_declared(widx, index, dense):
+            continue
+        return True
+    return False
+
+
+def uncovered_declared(weights_index: Dict[str, Any], quant_index: Dict[str, Any], dense: Dict[str, Any]) -> List[str]:
+    """The tensors a component's weights index declares that neither the NBXQ1 cache's quantized index nor its dense
+    (`nonquant_meta.json`) table holds, sorted: what dropping the component's shards would lose for good. Read before
+    the drop unlinks a shard and when a dropped component is opened."""
+    declared = weights_index.get("weight_map") or weights_index.get("tensors")
+    if not isinstance(declared, dict):
+        return []
+    return sorted(set(declared) - set(quant_index) - set(dense))
 
 
 def missing_files(cache_path: Path, manifest: Dict[str, Any]) -> List[str]:

@@ -99,8 +99,9 @@ def kv_cache_size(entry: Mapping[str, Any], token_bytes: int, max_tokens: int, p
                   remaining_bytes: int, floor_max_tokens: Optional[int] = None,
                   growth_reserve_bytes: int = 0, max_context: Optional[int] = None) -> Dict[str, int]:
     """{max_cache_len, initial_cache_len, memory_bytes}: as many positions as the remaining bytes afford, bounded by the
-    request (run: max_tokens + margin) or the effective window (serve: min(declared window, --max-context)), never
-    beyond the window. Refused by name below the minimum."""
+    request (run: the larger of the package's max_tokens and the request's own `floor_max_tokens`, + margin) or the
+    effective window (serve: min(declared window, --max-context)), never beyond the window. Refused by name below the
+    minimum."""
     if int(growth_reserve_bytes) < 0:
         raise ValueError(f"kv_cache_size: growth_reserve_bytes {growth_reserve_bytes}")
     cap = validate_max_context(max_context)
@@ -109,6 +110,10 @@ def kv_cache_size(entry: Mapping[str, Any], token_bytes: int, max_tokens: int, p
         raise StateUndeclared("ZERO FALLBACK: serving plans the decoder's whole window, and its KV state declares none")
     window = effective_kv_window(raw_window, cap)
     upper = window if (serve or not max_tokens) else int(max_tokens) + int(prompt_margin)
+    if not serve and floor_max_tokens:
+        # a run's own request past the package's bound (a long prompt, an image's positions) is what it holds: the
+        # package's max_tokens + margin never cuts it (a VLM's 680 positions were cut to 640 and refused at token 217)
+        upper = max(upper, kv_min_tokens(floor_max_tokens, prompt_margin, False))
     upper = min(upper, window) if window else upper
     above = max(int(remaining_bytes) - int(growth_reserve_bytes), 0)
     grown = above // int(token_bytes) if token_bytes > 0 else 0
@@ -309,8 +314,9 @@ def validate_speculative_option(mode: Optional[str], *, execution_mode: Optional
 
 def validate_weight_quant_option(mode: Optional[str]) -> str:
     """Validate `--quantize-weights` (`none`/`int8`/`int4`/`int4_hadamard`, both branches). Whether the device runs the mode
-    is decided where its weights load, from the device and the compute dtype: on the PyTorch branch an int4 mode runs only
-    through a fused native int4 GEMM and is refused by name where the device has none (`fused_gemm_for`)."""
+    is decided where its weights meet their GEMM, from the device and the activation dtype: on the PyTorch branch an int4
+    mode runs only through torch's int4 GEMM and is refused by name where the device has none (`weight_quant.
+    int4_kernel_for`)."""
     norm = str("none" if mode is None else mode).strip().lower()
     if norm in ("2-bit", "2bit", "int2") or "2bit" in norm or "2-bit" in norm:
         raise ValueError(
@@ -323,3 +329,37 @@ def validate_weight_quant_option(mode: Optional[str]) -> str:
             f"expected one of {ALLOWED_WEIGHT_QUANT_MODES}"
         )
     return norm
+
+
+def requested_weight_quant(mode: Optional[str]) -> Optional[str]:
+    """The weight quantization a request asks the planner to price (`InputConfig.quantize_weights`): the validated mode,
+    or None where it asks for none."""
+    norm = validate_weight_quant_option(mode)
+    return None if norm == "none" else norm
+
+
+#: The bytes of one quantization scale: both branches keep their scales in float32 (the PyTorch twin's
+#: `weight_quant.quantize_tensor`, the library's `quantize_weight_2d`).
+QUANT_SCALE_BYTES = 4
+
+
+def quantized_weight_bytes(shape, mode: str, group_size: int, group_bytes: int = QUANT_SCALE_BYTES) -> Optional[int]:
+    """The bytes a 2D weight `[N, K]` is held in once `--quantize-weights` casts it: `int8` one byte per element and one
+    scale per row; `int4` / `int4_hadamard` half a byte per element and `group_bytes` per row and group of `group_size`
+    input columns (one float32 scale on the Triton side; a float32 scale and a float32 zero beside the PyTorch branch's
+    packed int4 codes). None where the cast does not take the weight (not 2D, a symbolic dimension, or an int4 mode whose
+    input columns do not divide by the group): it is then held at its own width. The one arithmetic both branches'
+    planners price a quantized request by, so the plan sizes what the run holds (a 7B int8 priced at its fp16 bytes
+    was planned zero3 on a 16 GB card it fits whole)."""
+    norm = validate_weight_quant_option(mode)
+    if norm == "none":
+        raise ValueError("ZERO FALLBACK: quantized_weight_bytes asks for a quantized mode, got 'none'")
+    if shape is None or len(shape) != 2 or not all(isinstance(d, int) and d > 0 for d in shape):
+        return None
+    n, k = int(shape[0]), int(shape[1])
+    if norm == "int8":
+        return n * k + n * QUANT_SCALE_BYTES
+    g = int(group_size)
+    if g <= 0 or k % g or k % 2:
+        return None
+    return n * k // 2 + n * (k // g) * int(group_bytes)

@@ -127,6 +127,9 @@ def run_stripped_copy(repo_src: Path, names: list[str], extra_paths: list[str]) 
             "CUDA_VISIBLE_DEVICES": "",
             "PYTHONPATH": os.pathsep.join([str(copy_src), *extra_paths]),
         }
+        # The engine home a caller isolated follows the walk: an import that builds its cache at import
+        # (nbx/cache.py) created ~/.neurobrix/cache in the real home otherwise.
+        env.update({k: os.environ[k] for k in ("NEUROBRIX_HOME", "NEUROBRIX_REPLAY_CACHE") if k in os.environ})
         cmd = [sys.executable, str(Path(__file__).resolve()), "--in-place", "--src", str(copy_src), *names]
         return subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
 

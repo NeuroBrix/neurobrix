@@ -120,17 +120,40 @@ def tile_rung_mb(r: DeviceReading) -> int:
     return rung_down_mb(r.capacity_mb)
 
 
-def execution_door(r: DeviceReading, planned_mb: float) -> Optional[str]:
-    """The door the moment's reading keeps: a plan sized by the pool's facts that does not fit what is FREE now is
-    refused by name - what holds the memory is said - never traded for a slower plan. None when the reading is no
-    live one (a census shadow, an unreadable device) or the plan fits."""
-    if door_mb() is not None or r.kind != "device" or not r.measured or planned_mb <= r.free_mb:
+def busy_rung_mb(free_mb: float, budget_mb: float, growth_fact, fraction: float) -> float:
+    """The rung a busy card is re-planned at (`PrismSolver.solve_smart`): what is free now (the reading less this
+    process's context) less what the runtime grows to on the card during the run, never above the facts' `budget_mb`.
+    That growth is an amount, not a share of what is free: the measured one where it is a fact (`growth_fact`, the
+    solver's `_runtime_growth_fact`: (MB, words); the facts' budget already holds it), else the part of the device's own
+    budget the whole-component fraction keeps for it (`budget_mb x (1 - fraction)`), stated as the rung whose usable part
+    (`fraction` of it, `_part_of_rung_mb`) is what is left. Before, the rung was what is free: a V100-16GB another daemon
+    held all but 422 MB of kept 34 MB for a growth of 78 MB (the compiled engine, TinyLlama served zero3) and the Triton
+    engine none for its 911 MB; the run ran out of device memory at its first request."""
+    held_back = float(growth_fact[0]) if growth_fact is not None else budget_mb * (1.0 - fraction)
+    rung = free_mb - held_back if growth_fact is not None else (free_mb - held_back) / fraction
+    return max(0.0, min(float(budget_mb), rung))
+
+
+def growth_held_back_mb(free_mb: float, budget_mb: float, growth_fact, fraction: float) -> float:
+    """What the execution door holds back of what is free for the runtime's growth during the run beside the plan's own
+    figure: what is free less the rung the moment gives (`busy_rung_mb`). A plan that fits what is free only without
+    it is not let through: the busy re-plan sizes the next one on that rung."""
+    return max(0.0, float(free_mb) - busy_rung_mb(free_mb, budget_mb, growth_fact, fraction))
+
+
+def execution_door(r: DeviceReading, planned_mb: float, grows_mb: float = 0.0) -> Optional[str]:
+    """The door the moment's reading keeps: a plan sized by the pool's facts that does not fit what is FREE now, with
+    what the runtime grows to there during the run beside it (`grows_mb`, `growth_held_back_mb`), is refused by name -
+    what holds the memory is said - never traded for a slower plan. None when the reading is no live one (a census
+    shadow, an unreadable device) or the plan fits."""
+    if door_mb() is not None or r.kind != "device" or not r.measured or planned_mb + grows_mb <= r.free_mb:
         return None
     holder = (f"{r.held_by_others_mb:.0f} MB held by other processes" if r.held_by_others_mb > 0
               else "a display on it" if r.display_active
               else "the pool is shared with the host" if r.unified
               else "the device's free memory is below its declared capacity")
-    return (f"ZERO FALLBACK: the plan places {planned_mb:.0f} MB on this pool and {r.free_mb:.0f} MB are free now "
+    grows = f", the runtime grows {grows_mb:.0f} MB beyond its context there during the run," if grows_mb > 0 else ""
+    return (f"ZERO FALLBACK: the plan places {planned_mb:.0f} MB on this pool{grows} and {r.free_mb:.0f} MB are free now "
             f"({holder}); the plan is sized by the pool's declared {r.capacity_mb:.0f} MB and is not traded for a "
             f"slower one - free the memory or plan under a smaller profile" + (f" [{r.source}]" if r.source else ""))
 

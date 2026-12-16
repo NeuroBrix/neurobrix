@@ -22,7 +22,7 @@ def test_validate_speculative_option_refuses_eagle3_and_unknown():
 
 def test_lookup_ngram_draft_roundtrip():
     ctx = [10, 20, 30, 40, 50, 10, 20]
-    draft = lookup_ngram_draft(ctx, min_ngram=2, max_ngram=4, max_draft_tokens=3)
+    draft = lookup_ngram_draft(ctx, max_draft_tokens=3)
     assert draft == [30, 40, 50]
 
 

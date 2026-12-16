@@ -24,6 +24,7 @@ from neurobrix.pytorch.core.runtime.graph.device_attention import scaled_dot_pro
 from typing import Any, Callable, Dict, Optional, Tuple
 from neurobrix.pytorch.rng_pin import pinned_seed, pinned_normal, pinned_uniform
 from neurobrix.pytorch.core.runtime.graph.attribute_bound_ops import bound_op
+from neurobrix.core.optim.passes.dead_causal_mask import CAUSAL_FROM_MASK
 
 
 # Row-stride alignment the memory-efficient attention kernel wants on its bias
@@ -69,7 +70,8 @@ def _cast_attn_mask(mask, query):
     return prepared.expand(full_shape) if tuple(prepared.shape) != full_shape else prepared
 
 
-from neurobrix.pytorch.core.runtime.graph.attention_mask import require_causal_frozen_mask as _require_causal_frozen_mask
+from neurobrix.pytorch.core.runtime.graph.attention_mask import (
+    causal_at_end as _causal_at_end, require_causal_frozen_mask as _require_causal_frozen_mask)
 
 
 def _mask_axis_short(mask_extent: int, seq: int) -> bool:
@@ -254,10 +256,10 @@ class CompiledOpResolver:
         # Resolve the raw function via special handlers or standard lookup
         func = self._resolve_op_func(op_name, attrs, op_uid=op_uid)
 
-        # DtypeEngine wraps with AMP casting at compile time
-        # Custom ops already have their prefix; only add aten:: for standard ops
-        dtype_op_type = op_name if "::" in op_name else f"aten::{op_name}"
-        return self.dtype_engine.compile_op(dtype_op_type, func, attrs, op_uid=op_uid)
+        # DtypeEngine wraps with AMP casting at compile time, the quantized GEMM dispatch inside it
+        # (`runtime_quant.wrap_compiled_op`): an op the engine pins to fp32 reaches its GEMM in fp32
+        from neurobrix.pytorch.core.runtime.runtime_quant import wrap_compiled_op
+        return wrap_compiled_op(self.dtype_engine, self.use_quantized_weights, op_name, func, op_uid, attrs)
 
     def _resolve_op_func(self, op_name: str, attrs: Dict[str, Any],
                          op_uid: Optional[str] = None) -> Callable:
@@ -682,6 +684,7 @@ class CompiledOpResolver:
         # (future-token leakage). Mask-based models build is_causal=None and keep the
         # explicit-mask path below; non-causal encoders build is_causal=None too.
         _attr_is_causal = _safe_is_causal(attrs.get("is_causal", False))
+        _causal_from_mask = bool(attrs.get(CAUSAL_FROM_MASK))
 
         if base_name == "_scaled_dot_product_flash_attention_for_cpu":
             def flash_cpu_attention(q, k, v, dropout_p=0.0, is_causal=False, **kwargs):
@@ -715,12 +718,7 @@ class CompiledOpResolver:
                 # here copied q, k and v before each attention (2,240 copies
                 # per 20-step PixArt request, 2026-09-05); only a last-dim
                 # stride != 1 needs the copy.
-                if q.stride(-1) != 1:
-                    q = q.contiguous()
-                if k.stride(-1) != 1:
-                    k = k.contiguous()
-                if v.stride(-1) != 1:
-                    v = v.contiguous()
+                q, k, v = (t if t.stride(-1) == 1 else t.contiguous() for t in (q, k, v))
                 attn_bias = _cast_attn_mask(attn_bias, q)
                 output = _device_sdpa(
                     q, k, v, hardware=self.dtype_engine.hardware, budget=self.attention_budget,
@@ -782,6 +780,10 @@ class CompiledOpResolver:
                 # SDPA rejects an explicit mask together with is_causal=True; the
                 # mask already encodes causality, so the flag is redundant here.
                 is_causal = False
+            elif is_causal and _causal_from_mask:
+                # The flag stands for a causal mask the graph spelled out (core/optim/passes/
+                # dead_causal_mask.py): queries shorter than the keys read them bottom-right.
+                attn_mask, is_causal = _causal_at_end(q.shape[2], k.shape[2], q.device)
 
             return _device_sdpa(
                 q, k, v, attn_mask=attn_mask, hardware=self.dtype_engine.hardware, budget=self.attention_budget,
@@ -1095,9 +1097,6 @@ class CompiledOpResolver:
         if op_name in self._op_cache:
             return self._op_cache[op_name]
 
-        if self.use_quantized_weights and op_name in ("mm", "addmm", "matmul", "linear"):
-            from neurobrix.pytorch.core.dtype.runtime_quant import resolve_quantized_linear_op
-            return resolve_quantized_linear_op(op_name)
         # Priority 1: torch.ops.aten
         if hasattr(torch.ops.aten, op_name):
             op = getattr(torch.ops.aten, op_name)

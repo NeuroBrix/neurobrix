@@ -23,9 +23,9 @@ from neurobrix.triton.scheduler import factory as triton_factory
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 
 # Core names the Triton branch does not build yet, each with the reason (a refusal by name on that branch).
+# The rectified-flow names left this list when the Triton factory began building them with its flow-matching Euler
+# scheduler (15f6accec), as the PyTorch factory maps them into its `flow.flow_euler` module.
 NOT_PORTED = {
-    "RectifiedFlowScheduler": "no Triton port of the rectified-flow scheduler",
-    "rectified_flow": "no Triton port of the rectified-flow scheduler",
     "LCMScheduler": "no Triton port of the LCM scheduler",
     "lcm": "no Triton port of the LCM scheduler",
     "latent_consistency": "no Triton port of the LCM scheduler",

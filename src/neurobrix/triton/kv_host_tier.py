@@ -11,10 +11,10 @@ from typing import Dict, Optional, Sequence
 
 import numpy as np
 
-from nbxtensor.io import advise_no_cache
+from nbxtensor.io import ShardMaps, advise_no_cache
 from nbxtensor.memory import HostPages, HostSpill, spill_bytes_per_position
 from nbxtensor.memory.kv_host_tier import HostPagePool, PrefixIndex, host_tier_pages, sequence_pages
-from neurobrix.triton.mapped_pages import ShardMaps, read_mapped_slice
+from neurobrix.triton.mapped_pages import read_mapped_slice
 
 _log = logging.getLogger(__name__)
 

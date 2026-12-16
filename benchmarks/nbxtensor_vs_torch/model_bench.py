@@ -14,10 +14,11 @@ Each contender runs in its own environment (the supervisor, 2026-11-02 11:55): t
 (`--python-torch`), the Triton branch in the library's torch-free one (`--python-nbxtensor`) - the nbxtensor row is
 also the proof that the run needs no torch.
 
-Each row: the run's wall time, the engine's own `[Timings]` (load, time to first output, per-token time when it
-decodes) and `[Peak] device_mb`, the output's sha256, and whether the two engines' outputs agree (byte-identical, or
-the image/video PSNR when they differ). A run that fails is a row with its return code. Rows are appended as each
-cell ends; a rerun skips the cells already written.
+Each row: the run's wall time, the engine's own `[Timings]` (load, time to first output, per-token time and steady
+step when it decodes: core/runtime/run_timings.py) and `[Peak] device_mb`, the output's sha256, and whether the two
+engines' outputs agree (byte-identical, or the image/video PSNR when they differ). A run that fails is a row with its
+return code. Rows are appended as each cell ends; a rerun skips the cells already written (into a file of this bench's
+columns: another file's columns are refused).
 
     python benchmarks/nbxtensor_vs_torch/model_bench.py --models A,B --out <campaign>/model.tsv> \\
         --outputs <a directory for the outputs> --python-torch <python> --python-nbxtensor <python> \\
@@ -40,7 +41,7 @@ from one_name import cli_name  # noqa: E402  (the one name a command line passes
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "tools"))
 
-FIELDS = ["model", "contender", "rc", "wall_s", "load_s", "ttft_s", "tpot_ms", "peak_mb", "sha256",
+FIELDS = ["model", "contender", "rc", "wall_s", "load_s", "ttft_s", "tpot_ms", "step_ms", "peak_mb", "sha256",
           "agrees_with_torch_eager", "command", "note"]
 ENGINES = {"torch_eager": [], "nbxtensor": ["--triton"]}
 _EXT = {"image": "png", "video": "mp4", "audio": "wav", "tts": "wav", "upscaler": "png"}
@@ -109,7 +110,8 @@ def run_cell(model: str, contender: str, outdir: Path, python: str, label: str =
     t = _timings(log)
     return {"model": model, "contender": name, "rc": p.returncode, "wall_s": f"{wall:.1f}",
             "load_s": t.get("load_s", ""), "ttft_s": t.get("ttft_s", ""), "tpot_ms": t.get("tpot_ms", ""),
-            "peak_mb": t.get("peak_mb", ""), "sha256": _sha(out)[:16], "command": " ".join(cmd),
+            "step_ms": t.get("step_ms", ""), "peak_mb": t.get("peak_mb", ""), "sha256": _sha(out)[:16],
+            "command": " ".join(cmd),
             "note": "" if p.returncode == 0 else log.strip().splitlines()[-1][:300] if log.strip() else ""}
 
 
@@ -137,14 +139,19 @@ def main(argv=None) -> int:
     done = set()
     if out.exists():
         with open(out) as f:
-            done = {(r["model"], r["contender"]) for r in csv.DictReader(f, delimiter="\t")}
+            rd = csv.DictReader(f, delimiter="\t")
+            done = {(r["model"], r["contender"]) for r in rd}
+            head = rd.fieldnames
+        if head != FIELDS:
+            raise SystemExit(f"{out}: its columns {head} are not this bench's {FIELDS}; "
+                             f"write the campaign to a new file")
     new = not out.exists()
     with open(out, "a", newline="") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS, delimiter="\t")
         if new:
             w.writeheader()
-            f.write("\t".join(["*", "torch_compile", "", "", "", "", "", "", "", "", "",
-                               "no engine mode runs torch.compile: not measured at the model level"]) + "\n")
+            w.writerow({"model": "*", "contender": "torch_compile",
+                        "note": "no engine mode runs torch.compile: not measured at the model level"})
         for model in models:
             rows = {}
             order = list(ENGINES) if a.order == "torch-first" else list(reversed(list(ENGINES)))

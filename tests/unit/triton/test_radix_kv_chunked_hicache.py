@@ -154,6 +154,7 @@ def test_runtime_executor_and_autoregressive_wiring_kills_mutants(monkeypatch):
     ex._connections_index = {}
     ex._loop_id = None
     ex._nbx_path_str = ""
+    ex._container_id = "/stand-in/container"   # the container identity a real load reads (`_container_identity`)
     ex._persistent_mode = False
     ex._binned_request = None
     ex.kv_tier = None

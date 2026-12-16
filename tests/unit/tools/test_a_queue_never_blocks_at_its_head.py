@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
-from tests.unit.workshop_configuration import the_workshop_configuration  # noqa: E402
+from tests.unit.workshop_configuration import needs_dev_extra, the_workshop_configuration  # noqa: E402
 with the_workshop_configuration():
     import regression_matrix as R  # noqa: E402
 
@@ -72,6 +72,7 @@ def _args(tmp_path, **kw):
 
 
 def test_every_cell_runs_in_the_order_asked_without_a_skip(tmp_path, monkeypatch, capsys):
+    needs_dev_extra("psutil")
     seen = _host(tmp_path, monkeypatch)
     assert R.cmd_run(_args(tmp_path)) == 0
     assert seen["ran"] == ["A", "B", "C"], f"run order {seen['ran']}: the queue is never reordered by host memory"
@@ -81,6 +82,7 @@ def test_every_cell_runs_in_the_order_asked_without_a_skip(tmp_path, monkeypatch
 
 
 def test_defer_after_never_leaves_a_correctness_cell_without_a_row(tmp_path, monkeypatch, capsys):
+    needs_dev_extra("psutil")
     seen = _host(tmp_path, monkeypatch)
     rc = R.cmd_run(_args(tmp_path, defer_after=600))
     assert seen["ran"] == ["A", "B", "C"]
@@ -90,6 +92,7 @@ def test_defer_after_never_leaves_a_correctness_cell_without_a_row(tmp_path, mon
 
 def test_without_defer_after_a_run_still_gives_every_cell_its_row(tmp_path, monkeypatch):
     """A gate needs every row: each asked cell has one, read back from the files."""
+    needs_dev_extra("psutil")
     seen = _host(tmp_path, monkeypatch)
     assert R.cmd_run(_args(tmp_path)) == 0
     rows = {r["model"] for f in (tmp_path / "out").glob("rows_card*.jsonl") for r in R.read_jsonl(f)}
@@ -99,6 +102,7 @@ def test_without_defer_after_a_run_still_gives_every_cell_its_row(tmp_path, monk
 def test_a_cell_is_planned_once_and_never_again_for_memory(tmp_path, monkeypatch, capsys):
     """Re-planning a waiting cell against the memory free now (2026-10-04) existed only because cells waited;
     a cell that never waits is planned once, by run_cell, and its row carries that plan's figure."""
+    needs_dev_extra("psutil")
     seen = _host(tmp_path, monkeypatch)
     assert R.cmd_run(_args(tmp_path, models="A")) == 0
     assert seen["planned"] == ["A"], f"plans asked: {seen['planned']}"

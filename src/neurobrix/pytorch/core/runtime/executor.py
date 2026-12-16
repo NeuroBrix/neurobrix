@@ -326,16 +326,19 @@ class RuntimeExecutor:
         """
         if self._is_setup:
             return
-        # before any executor loads a weight (pytorch/core/runtime/torch_allocator.py, read through the branch door)
-        configure_torch_allocator, configure_memory_fraction, bound_to_imposed_rung = _branch_door.names(
-            "core.runtime", "torch_allocator", "configure_torch_allocator", "configure_memory_fraction",
-            "bound_to_imposed_rung", mode="compiled")
-        configure_torch_allocator(self.plan)
-        bound_to_imposed_rung(self.plan, declared=configure_memory_fraction(self.plan))
-        self._setup_modules()
-        self._setup_executors()
-        self._init_strategy()
-        self._is_setup = True
+        # The census sites of what this setup compiles read this container's censuses (core/dtype/calibration.py).
+        from neurobrix.core.dtype import calibration as _cal
+        with _cal.container_scope(self._container_identity()):
+            # before any executor loads a weight (pytorch/core/runtime/torch_allocator.py, read through the branch door)
+            configure_torch_allocator, configure_memory_fraction, bound_to_imposed_rung = _branch_door.names(
+                "core.runtime", "torch_allocator", "configure_torch_allocator", "configure_memory_fraction",
+                "bound_to_imposed_rung", mode="compiled")
+            configure_torch_allocator(self.plan)
+            bound_to_imposed_rung(self.plan, declared=configure_memory_fraction(self.plan))
+            self._setup_modules()
+            self._setup_executors()
+            self._init_strategy()
+            self._is_setup = True
 
     def _arm_random_streams(self, inputs: Dict[str, Any], merged_defaults: Dict[str, Any]) -> None:
         """Arm the run's random streams, once per request.
@@ -391,7 +394,20 @@ class RuntimeExecutor:
         with load_span():
             self.setup()
         scope = self._request_state().scope(f"{self.mode} request")
-        return scope.run(self._request_units(scope, inputs, kv_session, constraint))
+        # Each unit runs as this container's work: a census site reads this container's censuses.
+        from neurobrix.core.dtype import calibration as _cal
+        from neurobrix.core.runtime.steps import in_context
+        identity = self._container_identity()
+        return in_context(scope.run(self._request_units(scope, inputs, kv_session, constraint)),
+                          lambda: _cal.container_scope(identity))
+
+    def _container_identity(self) -> str:
+        """The container this executor runs, as the engine identifies it: its extracted cache path (the graph
+        executors' `_cache_path`, the key of its censuses and of its records' model name), read once."""
+        identity = self.__dict__.get("_container_id")
+        if identity is None:
+            identity = self._container_id = str(ensure_extracted(Path(self._nbx_path_str)))
+        return identity
 
     def _process_wide_slots(self):
         """The branch's process-wide request state: the run stream and the graph's random-op generator."""
@@ -442,6 +458,9 @@ class RuntimeExecutor:
         # resolver binds them.
         from neurobrix.core.runtime.resolution.variable_resolver import to_engine_container
         inputs = to_engine_container(inputs, self.mode)
+        from neurobrix.core.dtype import calibration as _cal
+        if _cal.measuring():                    # the stimulus the records this request measures will name
+            _cal.measure_request(self._container_identity(), _cal.stimulus_of_inputs(inputs))
         merged_defaults = self._prepare_defaults(inputs)
         if self._binned_request is not None:
             # The request's own height/width are bound into the resolver as given; a binned
@@ -475,26 +494,49 @@ class RuntimeExecutor:
         self._completed, self._replanned, self._oom_strategies, self._oom_observed = set(), set(), set(), {}
         # Get and execute flow handler
         handler = self._create_flow_handler(flow_type, ctx)
+        completed = None
         try:
             if not hasattr(handler, "execute_steps"):
-                return handler.execute()              # a flow without units: the whole request is one
-            from neurobrix.core.runtime.steps import in_context
-            return (yield from in_context(handler.execute_steps(), handler.unit_context))
+                result = handler.execute()              # a flow without units: the whole request is one
+            else:
+                from neurobrix.core.runtime.steps import in_context
+                result = yield from in_context(handler.execute_steps(), handler.unit_context)
+            completed = inputs
+            return result
         finally:
-            self._end_of_request(scope)
+            self._end_of_request(scope, completed)
 
-    def _end_of_request(self, scope: Any) -> None:
-        """What ends with a request, in whatever way it ends."""
+    def _end_of_request(self, scope: Any, completed: Optional[Dict[str, Any]] = None) -> None:
+        """What ends with a request, in whatever way it ends. `completed`: the inputs of a request that ran to its
+        end, None for one that failed."""
         # The invariant state each repeated component kept for this request (state engine step 4) ends with it,
         # when no other request is alive to use it (the last one out drops it).
-        for _ex in (self.executors or {}).values() if scope.alone() else ():
+        alone = scope.alone()
+        for _ex in (self.executors or {}).values() if alone else ():
             _rel = getattr(_ex, "release_invariant_state", None)
             if _rel is not None:
                 _rel()
             if getattr(_ex, KV_TAKEN, None) is not None:
                 delattr(_ex, KV_TAKEN)          # the kept cache it took is no live request's now (`release_kept_kv_caches`)
+        from neurobrix.core.dtype import calibration as _cal
+        if alone and _cal.measuring():
+            self._write_measured_records(completed)
         from neurobrix.pytorch.core.runtime.graph import run_generator
         run_generator.arm(None)
+
+    def _write_measured_records(self, completed: Optional[Dict[str, Any]]) -> None:
+        """The precision records this request still measures at its end (`precision_contract.resolve(measure=True)`
+        enrolled every component it found without a usable record; a census that settled during the request was
+        written there, `calibration.settle`), written by `calibration.write_measured`; the next load reads them. A
+        failed request writes nothing (the next run measures again); a request that measures nothing
+        (`calibration.unmeasured_request`, a serving daemon's warmup) leaves them enrolled for the next one."""
+        from neurobrix.core.dtype import calibration as cal
+        identity = self._container_identity()
+        taken = cal.take_enrolled(identity)
+        if not taken or completed is None:
+            return
+        for component, census in taken.items():
+            cal.write_measured(identity, component, census, self.mode)
 
     def _prepare_defaults(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         """Prepare merged defaults from family config, pkg defaults, and user inputs."""

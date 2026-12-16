@@ -22,8 +22,9 @@ same ops.
 WHAT IS AND IS NOT APPLIED HERE
 -------------------------------
 Only the rewrites that are **pure over the graph** - they take `(tensors, ops, order)` and
-touch nothing else. Verified by reading them: `_eliminate_dead_causal_mask_ops`,
-`_fuse_swiglu_ops` and `_fuse_rope_ops` carry no `self.*` reference at all.
+touch nothing else. Verified by reading it: `_fuse_swiglu_ops` carries no `self.*` reference at
+all, and `eliminate_dead_causal_mask_ops` (core/optim/passes/dead_causal_mask.py) and `fuse_rope_ops`
+(core/optim/passes/rope_fusion.py) are module functions both branches' sequences call.
 
 The others are deliberately NOT applied, and the reason is not tidiness:
 
@@ -44,7 +45,9 @@ graph)` - this function, both sides - and each piece's own sequence compiles wha
 
 ONLY `triton` REWRITES. The rewrites below are performed by `TritonSequence.compile`, which only
 mode `triton` builds. `triton_sequential` executes the graph as loaded, op by op - the kernel
-oracle - so its plan must cut that graph, not a fused one it never runs.
+oracle - so its plan must cut that graph, not a fused one it never runs. On the PyTorch branch,
+mode `compiled` applies the dead causal-mask and RoPE passes the same way and `sequential` applies
+none (pytorch/core/optim/passes/normalize.py).
 
 Two OPT-IN load-time passes rewrite the execution order and are NOT mirrored here:
 `NBX_OPTIM_DEAD_CODE` and `NBX_OPTIM_FUSION_HORIZONTAL` (`GraphExecutor`). With either on, the

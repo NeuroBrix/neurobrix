@@ -34,6 +34,31 @@ def test_the_aten_shape_resolver_answers_a_symbol_bound_to_zero():
     assert r.resolve(SYM) == 0
 
 
+# ---------------------------------------------------------------- the PyTorch compiled sequence's symbol read
+def _compiled_read(resolver, offset=0):
+    """The closure the compiled sequence builds for one symbol argument, over `resolver`."""
+    from types import SimpleNamespace
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
+    return CompiledSequence._make_symbol_resolver(SimpleNamespace(_shape_resolver=resolver), "s1", 23, offset)
+
+
+def test_the_compiled_sequence_refuses_an_unbound_symbol_by_name():
+    from neurobrix.core.runtime.shape_resolver import SymbolicShapeResolver, ShapeResolutionError
+    r = SymbolicShapeResolver(CTX)
+    r.bind_from_inputs({}, {})
+    with pytest.raises(ShapeResolutionError, match="symbol 's1' .*seq_len"):
+        _compiled_read(r)(None)
+    with pytest.raises(ShapeResolutionError, match="symbol 's1' .*no shape resolver"):
+        _compiled_read(None)(None)
+
+
+def test_the_compiled_sequence_answers_a_symbol_bound_to_zero():
+    from neurobrix.core.runtime.shape_resolver import SymbolicShapeResolver
+    r = SymbolicShapeResolver(CTX)
+    r._bind_symbol("s1", 0, CTX["symbols"]["s1"])
+    assert _compiled_read(r)(None) == 0 and _compiled_read(r, offset=1)(None) == 1
+
+
 # ---------------------------------------------------------------- the Triton symbol resolver
 def test_the_triton_symbol_resolver_refuses_an_unbound_symbol():
     from neurobrix.triton.symbols import SymbolResolver, UnboundSymbolError

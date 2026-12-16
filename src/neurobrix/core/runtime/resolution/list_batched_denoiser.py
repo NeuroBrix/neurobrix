@@ -271,15 +271,6 @@ def resolve_state_variable_alias(ctx: Any, state_key: str) -> Any:
     return vr.get(state_key)
 
 
-def trim_caption_embedding(emb: Any, mask: Optional[Any] = None) -> List[Any]:
-    """Convert batched `[B, L_pad, D]` (or unbatched `[L_pad, D]`) embeddings into a
-    list of unbatched `[L_i, D]` tensors with padding tokens stripped via `mask`, routed
-    through `branch_door.module`."""
-    return _branch_door.module("core", "runtime.resolution.list_batched_denoiser").trim_caption_embedding(
-        emb, mask=mask
-    )
-
-
 def resolve_caption_source_key(
     ctx: Any,
     enc_name: str,
@@ -354,8 +345,12 @@ def extract_caption_embeddings(
             "ZERO FALLBACK: list-batched denoiser found no pre-loop text encoder hidden state."
         )
 
+    # Batched `[B, L_pad, D]` (or unbatched `[L_pad, D]`) embeddings become a list of unbatched `[L_i, D]`
+    # tensors, their padding stripped through the mask, by the active branch's trim.
+    trim_caption_embedding = _branch_door.module(
+        "core", "runtime.resolution.list_batched_denoiser").trim_caption_embedding
     pos_mask = vr.resolved.get("global.attention_mask")
-    pos_caps = trim_caption_embedding(pos_emb, pos_mask)
+    pos_caps = trim_caption_embedding(pos_emb, mask=pos_mask)
 
     neg_caps: Optional[List[Any]] = None
     if do_cfg and enc_name is not None:
@@ -365,7 +360,7 @@ def extract_caption_embeddings(
                 f"ZERO FALLBACK: CFG enabled for list-batched denoiser, but {enc_name}.negative_hidden_state is missing."
             )
         neg_mask = vr.resolved.get(f"{enc_name}.negative_attention_mask")
-        neg_caps = trim_caption_embedding(neg_emb, neg_mask)
+        neg_caps = trim_caption_embedding(neg_emb, mask=neg_mask)
 
     return pos_caps, neg_caps
 

@@ -29,8 +29,10 @@ DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "ho
            # the PyTorch branch reads its hardware facts with torch (red line 34); the probes it owes are its own, and
            # their torch measures, which its probing child runs with this file alone; it resolves with its own twin of
            # the library's rule (`merged`, its refusal and its helpers), where the Triton branch calls the library's
-           # `device_files.merged`
-           "hardware_facts.py": {"_platform", "_props_facts", "_torch_facts", "_torch_version", "measurements_owed",
+           # `device_files.merged`; a torch that sees no card is refused with the driver, its floor and the torch build
+           # the setup plan names
+           "hardware_facts.py": {"_platform", "_props_facts", "_torch_facts", "_unseen_refusal", "_driver_facts",
+                                 "measurements_owed",
                                  "merged", "_policy_value", "_set", "_value",
                                  "_probe_ops", "_beyond", "_ceil2", "op_workspace_measured",
                                   "conv3d_workspace_measured", "private_reserve_measured", "sequence_graph_driver_measured",
@@ -39,6 +41,10 @@ DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "ho
             # their power-of-two class; the Triton loader holds none. A Triton load is priced by the Triton twin alone
             # (`triton_load_transient_bytes`, its direct reader's ring): this one prices the compiled engine only
             "host_footprint.py": {"pinned_class"},
+            # where torch has no int8 GEMM for the activation dtype (CUDA fp16 / bf16) the compiled engine casts the
+            # whole weight to that dtype at each GEMM (gpt-fast's WeightOnlyInt8Linear), a transient its price counts
+            # by the device type the plan runs on; the Triton GEMMs dequantize inside the kernel and hold none
+            "quant_price.py": {"gemm_transient_bytes", "planned_device_type"},
             # the compiled engine's streaming window: its pieces after the one computing load ahead on torch's transfer
             # stream, so its partition prices the window and records it on the plan; the Triton strategy loads one
             # piece at a time and its solver records its cut itself

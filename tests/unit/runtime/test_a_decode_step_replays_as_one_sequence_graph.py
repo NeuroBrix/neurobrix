@@ -1,5 +1,5 @@
 """A decode step is captured once as a device sequence graph and replayed for every token after, with the eager path's
-bytes (pytorch/core/runtime/graph/sequence_graph.DecodeSequenceGraph).
+bytes (pytorch/core/runtime/graph/sequence_graph.SequenceGraph).
 
 No card is needed: the backend handed to the graph here records every aten call of a capture under a dispatch mode
 and replays it by recomputing each call on the very tensors it recorded and writing the result into the tensors the
@@ -17,6 +17,8 @@ What these tests would do if the code were wrong:
   * a key blind to the step's shapes (its symbols and input shapes): the batch-2 step replays the batch-1 graph -
     red at the new batch;
   * a moved weight not noticed: the replay reads the old w2 - red after the rebind;
+  * a verify step of n rows that evicts the one-token step, or a kept key that makes a pool of its own: red at the
+    kept keys and at the pools made;
   * a refused capture not named, or its op not learnt: red at the log and at the partition.
 """
 from __future__ import annotations
@@ -155,7 +157,7 @@ def _sequence(w1, w2, backend=None):
     seq.bind_weights({"param::w1": w1, "param::w2": w2})
     resolver = SymbolicShapeResolver(dag["symbolic_context"])
     if backend is not None:
-        seq._sequence_graph = cg.DecodeSequenceGraph(seq, backend_of=lambda _d: (backend, ""))
+        seq._sequence_graph = cg.SequenceGraph(seq, cg.DECODE, backend_of=lambda _d: (backend, ""))
     return seq, resolver
 
 
@@ -215,8 +217,9 @@ def test_the_step_is_cut_around_its_intercepted_op_and_its_inputs_are_copied_int
 
 
 def test_a_new_input_shape_is_a_new_key_that_releases_the_kept_one_before_its_capture(weights):
-    """One key is kept, the one Prism prices (`STEPS_KEPT`): batch 2's capture releases batch 1's step before its
-    pool is made, so batch 1 coming back is warmed up again."""
+    """One step is kept per row count, the set Prism prices (`kept_step_rows`): batch 2's one-token capture releases
+    batch 1's step (and the pool with the last step) before its pool is made, so batch 1 coming back is warmed up
+    again."""
     backend = _RecordingBackend()
     kept_at_pool = []
     seq, r = _sequence(*weights, backend)
@@ -231,7 +234,7 @@ def test_a_new_input_shape_is_a_new_key_that_releases_the_kept_one_before_its_ca
         y = _step(seq, r, x, decode=True)
         assert torch.equal(y, _step(ref_seq, rr, x, decode=False)), i
     cgraph = seq._sequence_graph
-    assert cg.STEPS_KEPT == 1 and cgraph.captures == 2 and len(cgraph._steps) == 1
+    assert cgraph.captures == 2 and len(cgraph._steps) == 1
     assert kept_at_pool == [0, 0]            # no step kept while the next key's pool is made
     assert cgraph.replays == 3               # steps 3, 6, 8; step 7 warms batch 1 up again
 
@@ -341,5 +344,101 @@ def test_an_output_no_op_reads_is_released_before_the_next_op_of_a_capture_runs(
     seg = SimpleNamespace(start=0, end=2, kills=[[0], [1]])
     arena = SimpleNamespace(memory={0: None, 1: None})
     dispatch = [(lambda a: (), lambda a: {})] * 2
-    cg.DecodeSequenceGraph._run_segment(graph, arena, seg, dispatch, None)
+    cg.SequenceGraph._run_segment(graph, arena, seg, dispatch, None)
     assert seen["alive_at_op1"] is False
+
+
+# ---------------------------------------------------------------------------
+# Several step keys kept: a verify step of n rows beside the one-token step, one pool
+# ---------------------------------------------------------------------------
+
+def _counting_pools(seq, backend):
+    made = []
+
+    def new_pool():
+        made.append(object())
+        return made[-1]
+    backend.new_pool = new_pool
+    return made
+
+
+def test_a_verify_key_is_kept_beside_the_one_token_key_and_both_replay_from_one_pool(weights):
+    """The n-gram flow alternates one-token steps and verify steps of 3 rows (toy: 3 rows, x [3, 4]): each row count
+    keeps its captured step, so neither evicts the other, both replay with the eager bytes, and both record into the
+    one pool made at the first capture."""
+    backend = _RecordingBackend()
+    seq, r = _sequence(*weights, backend)
+    made = _counting_pools(seq, backend)
+    ref_seq, rr = _sequence(*weights)
+    plan = [1, 1, 3, 3, 1, 3, 1, 3, 3, 1]
+    for i, rows in enumerate(plan):
+        (x,) = _tokens(1, rows, seed=20 + i)
+        assert torch.equal(_step(seq, r, x, decode=rows), _step(ref_seq, rr, x, decode=False)), i
+    cgraph = seq._sequence_graph
+    assert sorted(s.rows for s in cgraph._steps.values()) == [1, 3]
+    assert cgraph.captures == 2 and cgraph.replays == 6       # steps 5-10: no key warmed up twice
+    assert len(made) == 1 and all(s.pool is made[0] for s in cgraph._steps.values())
+
+
+def test_a_key_of_another_shape_releases_only_the_kept_step_of_its_rows(weights):
+    """A one-token step of batch 2 (toy: x [2, 4] at one row) releases the kept one-token step of batch 1, never the
+    verify step of 3 rows; the pool stays while a step is kept."""
+    backend = _RecordingBackend()
+    seq, r = _sequence(*weights, backend)
+    made = _counting_pools(seq, backend)
+    ref_seq, rr = _sequence(*weights)
+    for i, (rows, batch) in enumerate([(1, 1), (1, 1), (3, 3), (3, 3), (1, 2), (1, 2), (3, 3)]):
+        (x,) = _tokens(1, batch, seed=40 + i)
+        assert torch.equal(_step(seq, r, x, decode=rows), _step(ref_seq, rr, x, decode=False)), i
+    cgraph = seq._sequence_graph
+    kept = sorted((s.rows, k[1][0][0][0]) for k, s in cgraph._steps.items())    # (rows, the input's first extent)
+    assert kept == [(1, 2), (3, 3)] and cgraph.captures == 3 and cgraph.replays == 1
+    assert len(made) == 1
+
+
+def test_a_step_of_more_rows_than_a_verify_brings_is_named_once_and_runs_eagerly(weights, caplog):
+    rows = cg.MAX_STEP_ROWS + 1
+    backend = _RecordingBackend()
+    seq, r = _sequence(*weights, backend)
+    ref_seq, rr = _sequence(*weights)
+    with caplog.at_level(logging.INFO, logger=cg.__name__):
+        for i in range(3):
+            (x,) = _tokens(1, rows, seed=60 + i)
+            assert torch.equal(_step(seq, r, x, decode=rows), _step(ref_seq, rr, x, decode=False)), i
+    assert backend.warmups == 0 and seq._sequence_graph.captures == 0
+    said = [m for m in caplog.messages if f"a decode step of {rows} rows runs eagerly" in m]
+    assert said == [f"[DecodeSequenceGraph] toy: a decode step of {rows} rows runs eagerly - no step of more than "
+                    f"{cg.MAX_STEP_ROWS} rows is kept or priced"]
+
+
+def test_releasing_the_kept_steps_releases_their_pool(weights):
+    backend = _RecordingBackend()
+    seq, r = _sequence(*weights, backend)
+    made = _counting_pools(seq, backend)
+    for i, rows in enumerate([1, 1, 2, 2]):
+        (x,) = _tokens(1, rows, seed=80 + i)
+        _step(seq, r, x, decode=rows)
+    cgraph = seq._sequence_graph
+    assert len(cgraph._steps) == 2 and cgraph._pool is made[0]
+    cgraph.release()
+    assert not cgraph._steps and cgraph._pool is None
+    for i, rows in enumerate([1, 1]):
+        (x,) = _tokens(1, rows, seed=90 + i)
+        _step(seq, r, x, decode=rows)
+    assert len(made) == 2 and cgraph._pool is made[1]          # a capture after the release makes a pool again
+
+
+@pytest.mark.parametrize("speculative, rows", [(None, (1,)), ("none", (1,)), ("ngram", (1, 2, 3, 4, 5)),
+                                               (" NGRAM ", (1, 2, 3, 4, 5))])     # read as the option's validator
+def test_the_kept_rows_are_the_one_token_step_alone_or_with_every_verify_row_count(speculative, rows):
+    assert cg.kept_step_rows(speculative) == rows
+    assert max(cg.kept_step_rows("ngram")) == cg.MAX_STEP_ROWS
+
+
+def test_a_speculative_mode_with_no_kept_set_is_refused_by_name(monkeypatch):
+    with pytest.raises(ValueError, match="ZERO FALLBACK: unsupported --speculative='medusa'"):
+        cg.kept_step_rows("medusa")
+    import neurobrix.core.state.price as price      # a mode the validator would admit, with no kept set here
+    monkeypatch.setattr(price, "validate_speculative_option", lambda mode: "medusa")
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: no captured decode step set for --speculative 'medusa'"):
+        cg.kept_step_rows("medusa")

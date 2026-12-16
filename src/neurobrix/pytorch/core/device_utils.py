@@ -17,8 +17,6 @@ from __future__ import annotations
 import re
 from typing import Dict, Iterable, Optional, Tuple
 
-from neurobrix.core.device_utils import SampledDevicePeak
-
 
 def sync(device, kind: str) -> None:
     """Wait for the work torch queued on `device`: CUDA synchronizes that card, MPS its queue; the CPU and XPU run
@@ -111,6 +109,45 @@ def device_multinomial(probs, num_samples: int = 1):
     return torch.multinomial(probs, num_samples)
 
 
+class SampledDevicePeak:
+    """The most a device's driver held over a span, for a runtime that keeps NO peak counter: Apple's MPS answers its
+    driver's current allocation (`torch.mps.driver_allocated_memory`) and nothing about the past, so the native [Peak]
+    of every Metal run read "na" (rule 3: every gate cell writes its peak). A thread reads the driver every `period_s`
+    between `start()` and `stop()`; the peak is the largest reading - what the driver held for this process, caches
+    included, the same quantity the Triton allocator reports for its own driver (`DeviceAllocator.driver_bytes_peak`).
+    A runtime that keeps a counter (CUDA's max_memory_reserved) is read directly, never sampled. `cache_read` (MPS: the
+    driver less the allocator's live bytes) is kept as `cache_start` and its largest, `cache_peak`.
+
+    It is this branch's copy of the library's `nbxtensor.memory.PeakSampler`: the PyTorch branch never imports the
+    library (red line R34), and a drift test holds the two equal
+    (tests/unit/runtime/test_a_device_without_a_peak_counter_is_sampled.py)."""
+
+    def __init__(self, read, period_s: float = 0.002, cache_read=None):
+        import threading
+        self._read, self._period, self._cache_read = read, float(period_s), cache_read
+        self.peak = 0
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, name="nbx-device-peak", daemon=True)
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            self.peak = max(self.peak, int(self._read()))
+            self.cache_peak = max(self.cache_peak, int(self._cache_read())) if self._cache_read else None
+            self._stop.wait(self._period)
+
+    def start(self) -> "SampledDevicePeak":
+        self.peak = int(self._read())
+        self.cache_start = self.cache_peak = int(self._cache_read()) if self._cache_read else None
+        self._thread.start()
+        return self
+
+    def stop(self) -> int:
+        self._stop.set()
+        self._thread.join()
+        self.peak = max(self.peak, int(self._read()))
+        return self.peak
+
+
 def sampled_device_peak() -> Optional[SampledDevicePeak]:
     """A started sampler of the PyTorch branch's device when its runtime keeps no peak (MPS), else None."""
     import torch
@@ -146,7 +183,7 @@ def oom_figures(exc: BaseException, device=None) -> Optional[Tuple[str, int, int
 
 def graph_pool_bytes(device: str) -> int:
     """The bytes allocated on a CUDA `device` in the private pools of captured sequence graphs (torch's memory snapshot:
-    a segment of a pool other than the default one, (0, 0)): Prism prices them apart, as the captured decode step's
+    a segment of a pool other than the default one, (0, 0)): Prism prices them apart, as the captured runs'
     reserve (`ComponentMemory.sequence_graph_bytes`), never as a component's demand. 0 elsewhere."""
     import torch
     if not device.startswith("cuda") or not torch.cuda.is_available():
@@ -161,7 +198,7 @@ def tensor_bytes_on(tensors: Iterable, device) -> int:
     """The bytes the storages of `tensors` hold on `device` (a device without an index: any of its kind); a storage
     several tensors view is counted once, a `--quantize-weights` weight as its payload tensors, anything else not at all."""
     import torch
-    from neurobrix.pytorch.core.dtype.runtime_quant import QuantizedWeight
+    from neurobrix.pytorch.core.dtype.weight_quant import QuantizedWeight
     dev, held = torch.device(device), {}
     for t in (p for w in tensors for p in ((w.data, w.scale) if isinstance(w, QuantizedWeight) else (w,))):
         if isinstance(t, torch.Tensor) and t.device.type == dev.type and dev.index in (None, t.device.index):

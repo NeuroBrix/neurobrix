@@ -539,7 +539,7 @@ def _run_triton(self, inputs: Dict[str, Any],
             # through DLPack (nbxtensor.interop): the card, the strides and the producer's lifetime read there.
             # A non-contiguous input (run.py's --input-image `.permute(2,0,1)` view fed to an I2V vae_encoder)
             # was once wrapped as if contiguous - interleaved RGB, a blue-cast video: the library copies it.
-            from neurobrix.kernels.torch_interop import torch_to_nbx
+            from neurobrix.triton.kernels.torch_interop import torch_to_nbx
             input_map[tid] = torch_to_nbx(value)
 
     # Rank-align inputs to the graph input contract - R30 mirror of the

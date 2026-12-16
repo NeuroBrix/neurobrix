@@ -257,18 +257,19 @@ def test_an_image_decode_releases_its_language_model_before_its_decoder_on_trito
 
 def test_the_phases_are_the_release_order_the_handlers_have():
     """The door that turns red when a handler changes what it releases, and when: `RESIDENT_PHASES`
-    is a reading of two `execute` bodies, and nothing else ties it to them."""
+    is a reading of two `_finalize_execute` bodies, and nothing else ties it to them. Since d2462b375 (PyTorch) and
+    68e4160cc (Triton) `execute` only drains the request's generator; the release order lives in `_finalize_execute`."""
     import inspect
     from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
     from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
-    triton = inspect.getsource(TritonAutoregressiveHandler.execute)
+    triton = inspect.getsource(TritonAutoregressiveHandler._finalize_execute)
     image = triton.index("if is_image:")
     released, decoded = triton.index("session.cleanup()", image), triton.index("strategy.process_output(")
     assert image < released < decoded, "triton: the language model is no longer released before the decoder"
     assert "_unload_non_lm_weights(" not in triton, (
         "triton: the handler now unloads the decoder when the request ends - a served plan may take "
         "the two phases too (core/flow/base.py _autoregressive_phases)")
-    compiled = inspect.getsource(AutoregressiveHandler.execute)
+    compiled = inspect.getsource(AutoregressiveHandler._finalize_execute)
     # `session.cleanup(` with or without `keep_cache=` (a serving session keeps its cache, core/state/kv_session.py)
     assert (compiled.index("strategy.process_output(") < compiled.index("session.cleanup(")
             < compiled.index("self._unload_non_lm_weights(")), (

@@ -29,11 +29,15 @@ What this file does if the code is wrong:
    stateful decoder is charged a reserve - red;
 7. on the installed TinyLlama-1.1B and granite-3.1-1b-a400m, the v100-16g price is not the card's reserved rise
    (124 and 44 MiB, within the 2 MiB pages the price rounds to) - red.
+8. a speculating request (`--speculative ngram`) is priced one step key, or each of its kept keys (the one-token step
+   and a verify step of each row count, `sequence_graph.kept_step_rows`) a pool of its own, or the driver's base once
+   per key - red.
 
 No card. Run: python -m pytest tests/unit/prism/test_the_captured_decode_steps_are_priced_where_they_are_captured.py
 """
 from __future__ import annotations
 
+import itertools
 import re
 from types import SimpleNamespace
 
@@ -250,9 +254,8 @@ def _widths(graph):
     return w
 
 
-def _events(graph, executed_ops=None):
-    return cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), _widths(graph),
-                           cgr.eager_rule(executed_ops))
+def _events(graph):
+    return cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), _widths(graph))
 
 
 def test_the_step_sequence_is_its_ops_allocations_a_strided_copy_twice_and_no_view():
@@ -283,8 +286,7 @@ def test_a_strided_fp32_operand_the_fp32_wrapper_keeps_at_its_width_is_copied_co
     w = _widths(graph)
     w.casts = {"aten.mm::0": [("input::x", 4)]}
     w.layout = {"aten.mm::0": ["wt", "input::x"]}
-    pool, side, _, _ = cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), w,
-                                       cgr.eager_rule(None))
+    pool, side, _, _ = cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), w)
     assert pool == side == [
         ("alloc", ("layout", "aten.mm::0", "wt"), F * H * 4),          # W^T made contiguous, at fp32
         ("alloc", ("copy", "aten.mm::0", 0), H * 4),                  # x to fp32
@@ -459,8 +461,7 @@ def test_an_fp32_operand_a_view_makes_strided_is_copied_contiguous_and_a_dense_o
              "output_tensor_ids": ["o"]}
     w = ExecutedWidths({tid: (4 if meta["dtype"] == "float32" else 2) for tid, meta in t.items()})
     w.casts, w.layout = {"aten.mm::0": [("input::x", 4)]}, {"aten.mm::0": ["wv", "input::x"]}
-    pool, _, _, _ = cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), w,
-                                    cgr.eager_rule(None))
+    pool, _, _, _ = cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), w)
     layout = [e for e in pool if e[0] == "alloc" and e[1][0] == "layout"]
     assert layout == ([("alloc", ("layout", "aten.mm::0", "wv"), H * F * 4)] if copied else [])
 
@@ -491,8 +492,7 @@ def test_a_half_operand_is_copied_once_where_its_cast_compacts_it_and_twice_wher
              "output_tensor_ids": ["o"]}
     w = ExecutedWidths({tid: (4 if meta["dtype"] == "float32" else 2) for tid, meta in t.items()})
     w.casts = {"aten.mm::0": [("input::x", 4), (prev, 4)]}
-    pool, _, _, _ = cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), w,
-                                    cgr.eager_rule(None))
+    pool, _, _, _ = cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), w)
     assert [e[1][0] for e in pool if e[0] == "alloc" and isinstance(e[1], tuple) and e[1][2] == 1] == priced
 
 
@@ -512,8 +512,7 @@ def _fp32_view_chain_step(views, src):
              "output_tensor_ids": ["o"]}
     w = ExecutedWidths({tid: (4 if meta["dtype"] == "float32" else 2) for tid, meta in t.items()})
     w.casts, w.layout = {"aten.mm::0": [("input::x", 4)]}, {"aten.mm::0": [prev, "input::x"]}
-    pool, _, _, _ = cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), w,
-                                    cgr.eager_rule(None))
+    pool, _, _, _ = cgr.step_events(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23), w)
     return [e for e in pool if e[0] == "alloc" and isinstance(e[1], tuple) and e[1][0] == "layout"]
 
 
@@ -538,7 +537,7 @@ def test_a_view_whose_arguments_do_not_settle_its_layout_is_refused_after_a_stri
 
 def test_each_segment_copies_what_it_reads_from_outside_the_captured_ops_and_keeps_it():
     """After the eager attention, segment 1 reads the attention's output and the graph's input again: each is copied
-    into a buffer of that segment (`DecodeSequenceGraph._capture_segment`), none freed; y, segment 0's output, is the
+    into a buffer of that segment (`SequenceGraph._capture_segment`), none freed; y, segment 0's output, is the
     graph's own and is not copied."""
     graph = _step_graph(attention=True)
     graph["tensors"]["m"] = _t([1, F])
@@ -562,17 +561,17 @@ def test_a_tensor_an_eager_op_reads_is_held_by_the_pool_and_dropped_by_the_warm_
         ("alloc", "o", F * 2)]
 
 
-def test_an_op_the_executed_graph_folds_runs_eagerly_and_allocates_nothing_in_the_pool():
+def test_a_fused_moe_op_runs_eagerly_and_allocates_nothing_in_the_pool():
     graph = _step_graph()
-    pool, _, _, nodes = _events(graph, executed_ops={"aten.t::0", "aten.silu::0"})   # the mm folded into a fused eager op
+    graph["ops"]["aten.mm::0"]["op_type"] = "custom::moe_fused"      # the mm as the fused MoE the executed graph runs
+    pool, _, _, nodes = _events(graph)
     assert pool == [("alloc", "o", F * 2)] and nodes == 2
 
 
 def test_the_eager_rule_reads_the_engines_tables():
     from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import INTERCEPTED_OPS
-    eager = cgr.eager_rule({"kept"})
-    assert eager("folded", {"op_type": "aten::mm"}, set())                       # outside the graph as executed
     eager = cgr.eager_rule()
+    assert eager("u", {"op_type": "custom::moe_fused"}, set())                   # routes on the host
     assert all(eager("u", {"op_type": kind}, set()) for kind in INTERCEPTED_OPS)
     assert eager("u", {"op_type": "aten::item"}, set()) and eager("u", {"op_type": "aten::randn"}, set())
     assert eager("u", {"op_type": "aten::index_put_", "input_tensor_ids": ["cache"]}, set())
@@ -744,7 +743,7 @@ def test_the_gate_is_the_engines():
 # --- 6. on the installed decoders: the card's reserved rise ---
 
 @pytest.mark.parametrize("model, reserved_mb, nodes", [("TinyLlama-1.1B-Chat-v1.0", 126, 1939),
-                                                       ("granite-3.1-1b-a400m-instruct", 46, 2091)])
+                                                       ("granite-3.1-1b-a400m-instruct", 46, 2115)])
 def test_compute_memory_prices_the_cards_reserved_rise_for_the_decoder_alone(monkeypatch, model, reserved_mb, nodes):
     """V100-SXM2-16GB, --compiled, 128 tokens, batch 1: torch's reserved peak rose by 204 MiB (TinyLlama) and 44 MiB
     (granite, its experts in the fused eager op) with the graphs on; the committed v100-16g profile measured no driver
@@ -753,8 +752,9 @@ def test_compute_memory_prices_the_cards_reserved_rise_for_the_decoder_alone(mon
     tensor; they now read their half operands through the `.dtype` overload, and the captured step is priced without
     those copies: 126 MiB, against a reserved rise measured at 124 MiB on the same card with the copies gone (2318
     against 2194 MiB, graphs on against off, two runs each, identical bytes).
-    With the driver measured at 22 MiB and 64 KiB a node, the step's captured ops (1939 and 2091) add 143 and 153
-    MiB, over the 122 MiB the card held beyond torch's pool for each."""
+    With the driver measured at 22 MiB and 64 KiB a node, the step's captured ops (1939 and 2115) add 143 and 154
+    MiB, over the 122 MiB the card held beyond torch's pool for each. granite's are counted on the graph the engine
+    runs: its fusion's routing softmax, one a layer, is captured, its fused MoE op is not."""
     from tests.conftest import installed_container
     cache = installed_container(model)
     from neurobrix.nbx import NBXContainer
@@ -786,3 +786,99 @@ def test_compute_memory_prices_the_cards_reserved_rise_for_the_decoder_alone(mon
     driven = priced()[decoder]
     assert driven.sequence_graph_bytes == reserved_mb * _MB + 22 * _MB + nodes * 64 * _KB
     assert f"(22 MiB + 64 KiB x {nodes} captured nodes), measured on nvidia/volta" in driven.sequence_graph_note
+
+
+# --- 8. the kept step keys of a speculating request: one pool shared, each key's nodes and copies ---
+
+def test_a_speculating_request_prices_every_kept_key_through_one_shared_pool(monkeypatch):
+    """`--speculative ngram`: the engine keeps the one-token step and a verify step of 2..5 rows. Their captures share
+    one pool and one warm-up stream: the 11 MiB fp32 copies one key frees serve the next, so the pools stay 42 MiB
+    (five pools of their own: 210); each key holds its own input copies (in the one 2 MiB page here) and its own
+    graphs' nodes (5 x 3), the driver's base counted once."""
+    from neurobrix.pytorch.prism import attention_scratch
+    monkeypatch.setattr(attention_scratch, "vendor_memory", lambda device: {
+        "compiled_allocator_settings": "expandable_segments:True", cgr.DRIVER_BASE_KEY: 22, cgr.DRIVER_NODE_KEY: 64})
+    graph = _step_graph()
+    price = cgr.decode_reserve(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23, speculative="ngram"),
+                               True, profile(V100_16GB), "compiled", _widths(graph))
+    assert (price.pool_bytes, price.warm_up_bytes, price.input_copy_bytes) == (42 * _MB, 42 * _MB, 2 * _MB)
+    assert price.driver_bytes == 22 * _MB + 5 * 3 * 64 * _KB
+    assert price.note.startswith("5 captured decode steps (one token and verify steps of 2, 3, 4, 5 rows, one pool "
+                                 "shared): its graphs' pool 42 MiB"), price.note
+    assert "64 KiB x 15 captured nodes" in price.note
+
+
+def test_the_kept_keys_events_are_each_keys_own_under_its_rows():
+    graph = _step_graph()
+    one = _events(graph)
+    per_key = cgr.kept_steps_events(
+        ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23, speculative="ngram"), _widths(graph))
+    rows = cg.kept_step_rows("ngram")
+    assert tuple(per_key) == rows
+    for r in rows:
+        assert per_key[r][3] == one[3]
+        for got, single in zip(per_key[r][:3], one[:3]):
+            assert got == [(e[0], (r, e[1])) + tuple(e[2:]) for e in single]
+    pool, _side, _copies, nodes = cgr.captured_in_order(per_key, (3, 1))
+    assert nodes == 2 * one[3] and pool == per_key[3][0] + per_key[1][0]
+
+
+def test_the_kept_keys_are_priced_at_the_capture_order_that_reserves_most(monkeypatch):
+    """The engine captures the keys in the order the steps arrive: each key allocates a temporary of 320 KiB a row,
+    keeps an output of 64 KiB a row and frees the temporary. What the shared pool reserves depends on the order, so
+    the price is the largest over every order, never the ascending one alone."""
+    from neurobrix.pytorch.prism import attention_scratch
+    monkeypatch.setattr(attention_scratch, "vendor_memory", lambda device: {})
+    per_key = {r: ([("alloc", (r, "t"), r * 320 * _KB), ("alloc", (r, "o"), r * 64 * _KB), ("free", (r, "t"))],
+                   [], [], 1) for r in cg.kept_step_rows("ngram")}
+    monkeypatch.setattr(cgr, "kept_steps_events", lambda *a: per_key)
+    expandable = cgr.expandable_segments(cgr.allocator_settings({}))
+    reserve = {o: cgr.reserved_bytes(cgr.captured_in_order(per_key, o)[0], expandable)
+               for o in itertools.permutations(per_key)}
+    assert max(reserve.values()) > reserve[tuple(sorted(per_key))], "the case must make the order matter"
+    graph = _step_graph()
+    price = cgr.decode_reserve(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23, speculative="ngram"),
+                               True, profile(V100_16GB), "compiled", _widths(graph))
+    assert price.pool_bytes == max(reserve.values())
+
+
+def test_a_request_that_does_not_speculate_prices_its_one_token_key_alone(monkeypatch):
+    price = _priced(monkeypatch, driver_mb=22, node_kb=64)
+    assert price.note.startswith("captured decode step: its graphs' pool 42 MiB")
+    assert price.driver_bytes == 22 * _MB + 3 * 64 * _KB
+
+
+def test_a_speculative_mode_with_no_kept_set_is_refused_by_name_where_the_step_is_priced(monkeypatch):
+    from neurobrix.pytorch.prism import attention_scratch
+    monkeypatch.setattr(attention_scratch, "vendor_memory", lambda device: {})
+    import neurobrix.core.state.price as price      # a mode the validator would admit, with no kept set here
+    monkeypatch.setattr(price, "validate_speculative_option", lambda mode: "medusa")
+    graph = _step_graph()
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: no captured decode step set for --speculative 'medusa'"):
+        cgr.decode_reserve(ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23, speculative="medusa"),
+                           True, profile(V100_16GB), "compiled", _widths(graph))
+
+
+def _step_graph_over_rows():
+    """`_step_graph` with its activations over the symbolic row axis (`seq_len`, bound to a key's rows): x [rows, H]
+    -> mm under the fp32 wrapper -> y [rows, F] fp32 -> silu -> o [rows, F]."""
+    g = _step_graph()
+    for tid in ("input::x", "y", "o"):
+        g["tensors"][tid]["shape"] = ["seq_len"] + g["tensors"][tid]["shape"][1:]
+    return g
+
+
+def test_each_kept_key_allocates_its_activations_at_its_own_rows():
+    """Every key's allocations are sized at its rows, read off the graph independently here: the mm's fp32 output
+    `rows x F x 4`, the step input's copy `rows x H x 2`. A reserve that bound one row for every key prices the verify
+    steps at the one-token step's bytes (red)."""
+    graph = _step_graph_over_rows()
+    per_key = cgr.kept_steps_events(
+        ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=23, speculative="ngram"), _widths(graph))
+    rows = cg.kept_step_rows("ngram")
+    pool, _side, copies, _nodes = cgr.captured_in_order(per_key, rows)
+    assert len(rows) > 1 and rows[0] == 1
+    out = {e[1][0]: e[2] for e in pool if e[0] == "alloc" and e[1][1] == "y"}
+    assert out == {r: r * F * 4 for r in rows}, out
+    x_copy = {e[1][0]: e[2] for e in copies if e[0] == "alloc" and e[1][1][-1] == "input::x"}
+    assert x_copy == {r: r * H * 2 for r in rows}, x_copy

@@ -37,7 +37,7 @@ def reference_run(tmp_path, monkeypatch):
         return 0
     monkeypatch.setattr("neurobrix.cli.commands.run.cmd_run", run)
     one = SimpleNamespace(dag={}, passes=1, signature="s", finalize=lambda: {}, non_finite_ops=lambda: [])
-    monkeypatch.setattr(cal, "begin_calibration", lambda: {"lm": one})
+    monkeypatch.setattr(cal, "begin_calibration", lambda: {(None, "lm"): one})
     monkeypatch.setattr(cal, "end_calibration", lambda: None)
     monkeypatch.setattr(cal.CalibrationRecord, "build", staticmethod(
         lambda *a, **k: SimpleNamespace(save=lambda p: None, max_abs={}, passes=1, non_finite=[])))

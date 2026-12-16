@@ -239,6 +239,56 @@ def _nemo_mel(audio_path: str, model_path: Path, n_mels_override) -> np.ndarray:
     return mel.T[None].astype(np.float32)                  # [1, n_mels, frames]
 
 
+def resolve_preprocessing(preprocessing: str, input_shape) -> str:
+    """The feature extractor the first stage's graph input asks for: a raw-waveform declaration on a
+    graph that takes [B, mels, frames] is a mel spectrogram, one on [B, frames, feats] a conformer front
+    end. A dim the graph declares symbolic (None) is a variable extent, never the feature dim."""
+    if input_shape and len(input_shape) >= 3 and preprocessing == "raw_waveform":
+        d1, d2 = input_shape[1], input_shape[2]
+        if d1 in (40, 64, 80, 128) and (d2 is None or d2 > d1):
+            return "mel_spectrogram"
+        if d2 in (40, 64, 80, 128, 160, 256) and (d1 is None or d1 > d2):
+            return "conformer"
+    return preprocessing
+
+
+# The axis each feature extractor's clip extent runs along ([1, frames, feats] for the conformer front end,
+# [1, mels | channels, frames | samples] for every other); every other axis is a feature axis.
+_TIME_DIM = {"mel_spectrogram": 2, "nemo_mel": 2, "raw_waveform": 2, "conformer": 1}
+
+
+def frozen_dim_padding(feat_shape, input_shape, preprocessing: str) -> "Optional[list]":
+    """Zeros to append on each dim of the features so they meet the first stage's graph input: a dim
+    the graph declares symbolic (None in `input_shape`) keeps the input's own length; on the clip's
+    time axis (`preprocessing`'s) a frozen dim is zero-padded up to its extent and an input longer than
+    it is refused, never cut; on a feature axis a frozen dim must equal the input's, else the input is
+    refused (zeros are never features). The batch dim is never fitted. None when the ranks differ."""
+    if not (input_shape and len(input_shape) == len(feat_shape) and len(input_shape) >= 3):
+        return None
+    if preprocessing not in _TIME_DIM:
+        raise RuntimeError(f"ZERO FALLBACK: no time axis known for audio preprocessing {preprocessing!r} "
+                           f"(known: {', '.join(sorted(_TIME_DIM))}).")
+    time_dim = _TIME_DIM[preprocessing]
+    pads = [0] * len(feat_shape)
+    for d in range(1, len(input_shape)):
+        built, actual = input_shape[d], int(feat_shape[d])
+        if built is None or actual == built:
+            continue
+        if d != time_dim:
+            raise RuntimeError(
+                f"ZERO FALLBACK: the audio features are {actual} wide on dim {d}, a feature axis the "
+                f"first stage's graph freezes at {built} (input shape {tuple(input_shape)}, "
+                f"{preprocessing} features). A feature axis is never padded or cut.")
+        if actual > built:
+            raise RuntimeError(
+                f"ZERO FALLBACK: the audio input is {actual} long on dim {d}, past the {built} the "
+                f"first stage's graph freezes there (input shape {tuple(input_shape)}). The engine "
+                f"never cuts an input: give a clip that fits, or a container whose graph declares "
+                f"that dim symbolic.")
+        pads[d] = built - actual
+    return pads
+
+
 def _raw_waveform(audio_path: str, model_path: Path, input_shape) -> np.ndarray:
     """Raw waveform (Parakeet) reshaped to the graph input shape."""
     sr = 16000
@@ -247,15 +297,11 @@ def _raw_waveform(audio_path: str, model_path: Path, input_shape) -> np.ndarray:
         sr = json.load(open(cp, encoding="utf-8")).get("sampling_rate", sr)
     audio = _load_audio(audio_path, sr)[None]       # [1, samples]
     if input_shape and len(input_shape) == 3:
-        channels, target = input_shape[1], input_shape[2]
+        channels = input_shape[1]
         wf = audio[:, None, :]                              # [1, 1, samples]
-        if channels > 1:
+        if channels is not None and channels > 1:
             wf = np.repeat(wf, channels, axis=1)
-        if wf.shape[2] > target:
-            wf = wf[:, :, :target]
-        elif wf.shape[2] < target:
-            wf = np.concatenate(
-                [wf, np.zeros((1, channels, target - wf.shape[2]), np.float32)], axis=2)
+        wf = np.pad(wf, [(0, p) for p in frozen_dim_padding(wf.shape, input_shape, "raw_waveform")])
         return wf.astype(np.float32)
     return audio.astype(np.float32)
 

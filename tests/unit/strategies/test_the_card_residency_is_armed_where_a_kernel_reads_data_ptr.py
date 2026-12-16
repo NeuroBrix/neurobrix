@@ -23,7 +23,9 @@ def _store(in_place=False, trace=None):
 
 
 def _like(dtype=DType.float16):
-    return (SimpleNamespace(_dtype=dtype),)
+    # The strategy reads the public `Tensor.nbx_dtype` since 841f09e6b (the engine uses nbxtensor by its public API
+    # only); the fake offered a library-internal `_dtype` field the strategy no longer reads.
+    return (SimpleNamespace(nbx_dtype=dtype),)
 
 
 @pytest.mark.parametrize("backend, answer", [("cuda", True), ("hip", True), ("xpu", False), ("metal", False)])

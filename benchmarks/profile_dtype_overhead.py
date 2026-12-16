@@ -150,13 +150,13 @@ def patch_compiled_sequence_counter():
     """Patch CompiledSequence.run to count total ops per execution."""
     from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
 
-    original_run_inner = CompiledSequence._run_inner
+    original_run_from = CompiledSequence.run_from
 
-    def counted_run_inner(self, arena, debug=False):
-        COUNTER.total_op_calls += len(self._ops)
-        return original_run_inner(self, arena, debug)
+    def counted_run_from(self, arena, start, *args, **kwargs):
+        COUNTER.total_op_calls += len(self._ops) - start
+        return original_run_from(self, arena, start, *args, **kwargs)
 
-    CompiledSequence._run_inner = counted_run_inner
+    CompiledSequence.run_from = counted_run_from
     print("[PROFILER] CompiledSequence instrumented for op counting")
 
 

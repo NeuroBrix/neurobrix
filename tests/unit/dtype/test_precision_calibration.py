@@ -138,7 +138,7 @@ def test_bind_freezes_the_signature_before_the_executor_rewrites_its_graph():
     load would report a stale record and stay conservative (2026-09-05)."""
     dag = _dag()
     census = cal.RangeCensus()
-    census.bind(dag, None)
+    census.bind(dag)
     frozen = census.signature
     dag["ops"]["aten.mm::1"]["op_type"] = "aten::clone"      # a later in-place rewrite
     rec = cal.CalibrationRecord.build("m", "t", dag, {"aten.mm::0": 1.0}, stimulus={},
