@@ -314,7 +314,7 @@ class TritonAutoregressiveHandler:
                 self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)   # a parked continuation restored
             start = reusable_prefix(kv_session.match(prompt_ids), session.recurrent_state)
         elif self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_resume"):
-            self._place_private_cache_for_restore(_kv_cache, session.lm_executor)
+            self._place_private_cache_for_restore(_kv_cache, session.executor)
             start = self.ctx.kv_tier.restore_into(_kv_cache, prompt_ids, session.recurrent_state)
         else:
             start = 0
