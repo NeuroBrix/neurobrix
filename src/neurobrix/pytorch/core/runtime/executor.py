@@ -803,11 +803,13 @@ class RuntimeExecutor:
         if flow_type == "iterative_process":
             from neurobrix.pytorch.core.cfg.engine import CFGEngine
             from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
+            from neurobrix.pytorch.core.runtime.resolution.guidance_conditioning import prepare_guidance_conditioning
             cfg_engine = CFGEngine.from_topology(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
                 extract_primary_output_fn=self._output_extractor.extract_primary_output,
             )
+            prepare_guidance_conditioning(ctx, cfg_engine.guidance_scale)
             return IterativeProcessHandler(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,

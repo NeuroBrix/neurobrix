@@ -20,7 +20,8 @@ import nbxtensor as nt
 from nbxtensor import DType, Tensor
 from nbxtensor.dtype import parse_dtype
 from neurobrix.core.runtime.debug import DEBUG
-from neurobrix.core.cfg_steps import CFGMode, CFGSteps, guidance_embedding_component   # shared CFG rules
+from neurobrix.core.cfg_steps import CFGMode, CFGSteps, guidance_embedding_component
+from neurobrix.core.guidance_cascade import guidance_cascade   # shared CFG rules
 from neurobrix.core.runtime.replan import Restaged
 from neurobrix.core.runtime.resolution.negative_text_mask import negative_mask_for as _negative_mask_for
 from neurobrix.core.runtime.resolution.negative_pooled_condition import negative_swaps as _negative_swaps
@@ -28,6 +29,7 @@ from neurobrix.triton import i2v_conditioning as _i2v
 from neurobrix.triton import vace_control_conditioning as _vace
 import neurobrix.triton.kernels.torch_interop as _torch_interop
 import logging
+import os
 _log = logging.getLogger(__name__)
 
 
@@ -83,61 +85,36 @@ class TritonCFGEngine(CFGSteps):
 
         Detects guidance-embedding models (Flux) and disables batch-2 CFG.
         """
-        from neurobrix.core.config import get_family_defaults, get_family_config
-
         family = ctx.pkg.manifest.get("family")
         if family is None:
             raise RuntimeError(
                 "ZERO FALLBACK: 'family' missing in manifest.\n"
                 "Model data incomplete. Re-import: neurobrix remove <model> && neurobrix import <org>/<model>"
             )
-        family_defaults = get_family_defaults(family)
-        family_config = get_family_config(family)
-        diffusion_defaults = family_config.get("diffusion", {}).get("defaults", {})
-
-        # Resolve guidance_scale from cascade
         try:
-            guidance_scale = ctx.variable_resolver.get("global.guidance_scale")
+            cli = ctx.variable_resolver.get("global.guidance_scale")
         except KeyError:
-            guidance_scale = None
-
+            cli = None
+        guidance_scale, cfg_threshold = guidance_cascade(
+            family, ctx.pkg.topology, ctx.pkg.defaults, {"global.guidance_scale": cli})
         if guidance_scale is None:
-            extracted_values = ctx.pkg.topology.get("extracted_values", {})
-            model_globals = extracted_values.get("_global", {})
-            guidance_scale = model_globals.get("guidance_scale")
-
-        if guidance_scale is None:
-            guidance_scale = ctx.pkg.defaults["guidance_scale"]
-
-        # Get threshold
-        cfg_threshold = family_defaults.get("cfg_threshold")
-        if cfg_threshold is None:
-            cfg_threshold = diffusion_defaults.get("cfg_threshold", 1.0)
+            from neurobrix.core.runtime_values import MissingRuntimeValue
+            raise MissingRuntimeValue(
+                f"'guidance_scale' is required to run this model and nothing declares it: container "
+                f"{ctx.pkg.manifest.get('model_name') or '?'!r} (family {family!r}) has none in runtime/defaults.json, "
+                f"the topology's extracted values or the request. Declare it in the container, or pass it with "
+                f"the request.")
 
         do_cfg = guidance_scale > cfg_threshold
 
-        # Detect guidance-embedding models (Flux-style) - `guidance_embedding_component`
-        if do_cfg:
-            components_data = ctx.pkg.topology.get("components", {})
-            _g = guidance_embedding_component(ctx.pkg.topology)
-            for comp_name in ([_g] if _g else []):
-                comp_inputs = components_data.get(comp_name, {}).get("interface", {}).get("inputs", [])
-                if "guidance" in comp_inputs:
-                    # Model uses guidance embedding - inject as NBXTensor, skip batch-2 CFG
-                    guidance_arr = np.array([guidance_scale], dtype=np.float32)
-                    guidance_tensor = Tensor.from_numpy(guidance_arr)
-                    ctx.variable_resolver.set(
-                        "global.guidance",
-                        guidance_tensor
-                    )
-                    # Synthesize position IDs if needed
-                    comp_shapes = components_data.get(comp_name, {}).get("shapes", {})
-                    _synthesize_position_ids(ctx, comp_inputs, comp_shapes)
-
-                    do_cfg = False
-                    break
+        # Guidance-embedding models (Flux-style) disable batch-2 CFG; their conditioning
+        # (global.guidance, txt_ids, img_ids) is prepared unconditionally in triton/guidance_conditioning.
+        if guidance_embedding_component(ctx.pkg.topology) is not None:
+            do_cfg = False
 
         mode = CFGMode.DISABLED if not do_cfg else CFGMode.BATCHED
+        if do_cfg and os.environ.get("NBX_CFG_SEQUENTIAL") == "1":
+            mode = CFGMode.SEQUENTIAL
 
         engine = cls(
             ctx=ctx,
@@ -450,7 +427,8 @@ class TritonCFGEngine(CFGSteps):
                 from_comp = from_port.split(".")[0]
                 to_comp, to_input = to_port.split(".", 1)
                 if from_comp in pre_loop and to_comp in loop_components:
-                    if "hidden_state" in to_input.lower():
+                    ti = to_input.lower()
+                    if "hidden_state" in ti and "image" not in ti:
                         return from_port
         # Pass 1b (R30 mirror of pytorch/core/cfg/engine.py): a FLUX/MMDiT denoiser NAMES
         # its text-condition input `txt` (not `*hidden_state`), so Pass 1 misses
@@ -472,6 +450,16 @@ class TritonCFGEngine(CFGSteps):
                     if ("hidden_state" in from_out and "image" not in from_out
                             and "image" not in ti):
                         return from_port
+        # Pass 2 (lockstep with pytorch/core/cfg/engine.py): global.encoder_hidden_state* indirection.
+        for conn in connections:
+            from_port = conn.get("from", "")
+            to_port = conn.get("to", "")
+            if "." in from_port and "." in to_port:
+                from_comp = from_port.split(".")[0]
+                to_comp, to_input = to_port.split(".", 1)
+                if from_comp == "global" and to_comp in loop_components:
+                    if "encoder_hidden_state" in to_input.lower():
+                        return from_port
         return None
 
 
@@ -483,74 +471,3 @@ def _branch_half(t: Tensor, branch: int) -> Tensor:
     """Branch `branch` (0 uncond, 1 cond) of a tensor holding [uncond, cond] on axis 0."""
     half = t.shape[0] // 2
     return t.narrow(0, branch * half, half)
-
-
-def txt_ids_carry_a_sequence_axis(shape) -> bool:
-    """Whether the declared text-id width holds a text-sequence axis beyond (t, h, w): four
-    channels do (the FLUX.2 convention, L in the last channel); three do not (FLUX.1 / Flex.1:
-    the text ids are zeros). Read from the container's declared shape, the same in both engines."""
-    return int(shape[-1]) >= 4
-
-
-def _synthesize_position_ids(ctx: 'FlowContext', comp_inputs: list, comp_shapes: dict) -> None:
-    """Synthesize position IDs for guidance-embedding models (Flux-style)."""
-
-    if "txt_ids" in comp_inputs and "txt_ids" in comp_shapes:
-        shape = comp_shapes["txt_ids"]
-        # The text ids follow the WIDTH the container declares (R30 mirror of pytorch/core/cfg/engine.py
-        # `_synthesize_position_ids`): three axes (t, h, w) - FLUX.1 / Flex.1 - are zeros for
-        # every text token (diffusers pipeline_flux.py: `text_ids = torch.zeros(L, 3)`); a fourth
-        # axis is the text sequence coordinate L (pipeline_flux2_klein.py `_prepare_text_ids`),
-        # written into that last channel. Measured 2026-10-12 on Flex.1-alpha (see the core engine).
-        arr = np.zeros(tuple(shape), dtype=np.int64)
-        if txt_ids_carry_a_sequence_axis(shape):
-            if len(shape) == 3:
-                arr[0, :, -1] = np.arange(shape[1])
-            else:
-                arr[:, -1] = np.arange(shape[0])
-        txt_ids = Tensor.from_numpy(arr)
-        ctx.variable_resolver.set("global.txt_ids", txt_ids)
-
-    if "img_ids" in comp_inputs and "img_ids" in comp_shapes:
-        img_shape = comp_shapes["img_ids"]
-        # Shape can be 2D [positions, dims] or 3D [batch, positions, dims]
-        if len(img_shape) == 3:
-            n_dims = img_shape[2]
-        else:
-            n_dims = img_shape[1] if len(img_shape) > 1 else 3
-
-        # The grid IS the request's patch grid (2026-09-25): the FLUX packing turns the
-        # latent [B, C, H, W] into [B, (H/2)*(W/2), C*4], so the ids are (H/2) rows by
-        # (W/2) columns - never a square rebuilt from the token count: at 512x1536 the
-        # old int(sqrt(3072)) = 55 gave 3025 ids against 3072 tokens (Flex.1-alpha, the
-        # RoPE multiply: `Cannot broadcast (1, 24, 3584, 128) and (1, 1, 3537, 128)`),
-        # and a square request hid it. A request that names no latent size is refused.
-        comp_hs_shape = comp_shapes.get("hidden_states", [])
-        packing = len(comp_hs_shape) == 3  # 3D hidden_states = Flux-style packing
-        latent_h_rt = ctx.variable_resolver.defaults.get("latent_height")
-        latent_w_rt = ctx.variable_resolver.defaults.get("latent_width")
-        if latent_h_rt is None or latent_w_rt is None or not packing:
-            raise RuntimeError(
-                "ZERO FALLBACK: the FLUX image position ids need the request's latent "
-                f"height and width (got latent_height={latent_h_rt!r}, "
-                f"latent_width={latent_w_rt!r}, packing={packing}); a square grid guessed "
-                "from the token count is wrong for every non-square request")
-        latent_h = int(latent_h_rt) // 2
-        latent_w = int(latent_w_rt) // 2
-
-        # Build position grid: [latent_h, latent_w, n_dims] via numpy
-        ids = np.zeros((latent_h, latent_w, n_dims), dtype=np.float32)
-        for row in range(latent_h):
-            ids[row, :, 1] = row
-        if n_dims > 2:
-            for col in range(latent_w):
-                ids[:, col, 2] = col
-
-        # Reshape to match expected shape
-        if len(img_shape) == 3:
-            ids = ids.reshape(1, -1, n_dims)
-        else:
-            ids = ids.reshape(-1, n_dims)
-
-        img_ids = Tensor.from_numpy(ids)
-        ctx.variable_resolver.set("global.img_ids", img_ids)

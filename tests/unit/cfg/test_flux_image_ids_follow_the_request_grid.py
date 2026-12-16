@@ -46,9 +46,9 @@ def _as_numpy(v):
 @pytest.mark.parametrize("engine", ["triton", "core"])
 def test_a_non_square_request_gets_its_own_rows_and_columns(engine):
     if engine == "triton":
-        from neurobrix.triton.cfg.engine import _synthesize_position_ids
+        from neurobrix.triton.guidance_conditioning import synthesize_position_ids as _synthesize_position_ids
     else:
-        from neurobrix.pytorch.core.cfg.engine import _synthesize_position_ids
+        from neurobrix.pytorch.core.runtime.resolution.guidance_conditioning import synthesize_position_ids as _synthesize_position_ids
     ctx = _Ctx({"latent_height": 64, "latent_width": 192})   # 512x1536 / 8
     _synthesize_position_ids(ctx, COMP_INPUTS, COMP_SHAPES)
     ids = _as_numpy(ctx.variable_resolver.values["global.img_ids"]).reshape(-1, 3)
@@ -59,9 +59,9 @@ def test_a_non_square_request_gets_its_own_rows_and_columns(engine):
 @pytest.mark.parametrize("engine", ["triton", "core"])
 def test_a_request_without_latent_sizes_is_refused_not_guessed(engine):
     if engine == "triton":
-        from neurobrix.triton.cfg.engine import _synthesize_position_ids
+        from neurobrix.triton.guidance_conditioning import synthesize_position_ids as _synthesize_position_ids
     else:
-        from neurobrix.pytorch.core.cfg.engine import _synthesize_position_ids
+        from neurobrix.pytorch.core.runtime.resolution.guidance_conditioning import synthesize_position_ids as _synthesize_position_ids
     ctx = _Ctx({})
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         _synthesize_position_ids(ctx, COMP_INPUTS, COMP_SHAPES)

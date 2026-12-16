@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Changed
+- **CFGEngine purity and PyTorch/Triton lockstep**: extracted `_synthesize_position_ids` (`txt_ids`/`img_ids`) and `global.guidance` tensor injection out of `CFGEngine` / `TritonCFGEngine` into dedicated conditioning bricks (`core/runtime/resolution/guidance_conditioning_spec.py`, `pytorch/core/runtime/resolution/guidance_conditioning.py`, `triton/guidance_conditioning.py`) invoked unconditionally in both executors so guidance-embedding denoisers work at `guidance_scale <= 1.0`; aligned `TritonCFGEngine.from_topology` on `core.guidance_cascade.guidance_cascade` (`MissingRuntimeValue` + `NBX_CFG_SEQUENTIAL=1`), aligned `_get_encoder_hidden_states_key` (Pass 1 `"image" not in ti` and Pass 2 `global.encoder_hidden_state`), and aligned `CFGEngine._execute_batched_cfg` post-CFG `resolved[output_0]`.
+
 ### Removed
 - **Symbolic runtime cleanup and unified strict `SymbolResolver`**: deleted runtime graph promotion (`core/runtime/graph/promotion.py`, `CompiledSequence._promote_seq_len_scalars_to_symbolic`, `GraphExecutor._patch_seq_len_in_ops`, `_apply_sequential_spatial_promotion`, `_sum_sA_sB`), legacy `constant_T_*` seq-len narrowing (`_identify_seq_dependent_constants`, `update_seq_dependent_constants`, `_adapt_seq_dependent_weights`, `_find_inv_freq_in_arena`, `_recompute_rope_constant`, `recompute_rope_seq_dependent`), blind `-1` view/reshape volume-guessing fallbacks (`compiled_ops.py`, `tensor_resolver.py`), the `time_embed`/`timestep`/`freq` module-name heuristic, and legacy base64 pickle `constant_data` execution (now raising explicit `ZERO FALLBACK` errors on both branches); consolidated pure-Python strict `SymbolResolver` into `core/runtime/symbols.py` and deleted `core/runtime/shape_resolver.py` and dead `core/runtime/symint.py`.
 

@@ -809,11 +809,13 @@ class RuntimeExecutor:
             # Triton mode: use TritonCFGEngine (zero torch dependency)
             from neurobrix.triton.cfg.engine import TritonCFGEngine
             from neurobrix.triton.flow.iterative_process import TritonIterativeProcessHandler
+            from neurobrix.triton.guidance_conditioning import prepare_guidance_conditioning
             cfg_engine = TritonCFGEngine.from_topology(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
                 extract_primary_output_fn=self._output_extractor.extract_primary_output,
             )
+            prepare_guidance_conditioning(ctx, cfg_engine.guidance_scale)
             return TritonIterativeProcessHandler(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,

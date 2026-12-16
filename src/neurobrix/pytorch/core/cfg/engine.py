@@ -105,8 +105,6 @@ class CFGEngine(CFGSteps):
 
         Detects guidance-embedding models (Flux) and disables batch-2 CFG.
         """
-        from neurobrix.core.config import get_family_defaults, get_family_config
-
         family = ctx.pkg.manifest.get("family")
         if family is None:
             raise RuntimeError(
@@ -129,21 +127,10 @@ class CFGEngine(CFGSteps):
 
         do_cfg = guidance_scale > cfg_threshold
 
-        # Detect guidance-embedding models (Flux-style) - `guidance_embedding_component`
-        if do_cfg:
-            comp_name = guidance_embedding_component(ctx.pkg.topology)
-            if comp_name is not None:
-                comp_data = ctx.pkg.topology.get("components", {}).get(comp_name, {})
-                comp_inputs = comp_data.get("interface", {}).get("inputs", [])
-                # Model uses guidance embedding - inject as tensor, skip batch-2 CFG
-                ctx.variable_resolver.set(
-                    "global.guidance",
-                    torch.tensor([guidance_scale], dtype=torch.float32)
-                )
-                # Synthesize position IDs if needed
-                comp_shapes = comp_data.get("shapes", {})
-                _synthesize_position_ids(ctx, comp_inputs, comp_shapes)
-                do_cfg = False
+        # Guidance-embedding models (Flux-style) disable batch-2 CFG; their conditioning
+        # (global.guidance, txt_ids, img_ids) is prepared unconditionally in resolution/guidance_conditioning.
+        if guidance_embedding_component(ctx.pkg.topology) is not None:
+            do_cfg = False
 
         mode = CFGMode.DISABLED if not do_cfg else CFGMode.BATCHED
         if do_cfg and os.environ.get("NBX_CFG_SEQUENTIAL") == "1":
@@ -396,18 +383,27 @@ class CFGEngine(CFGSteps):
             _log.debug(f"[CFG] guidance={guidance_scale}: uncond={noise_pred_uncond.mean():.4f}, "
                        f"cond={noise_pred_cond.mean():.4f}, final={noise_pred.mean():.4f}")
 
-        # Restore originals
-        self._ctx.variable_resolver.set(encoder_key, orig_hidden)
-        self._ctx.variable_resolver.set(state_key, orig_state)
-        if batched_mask is not None:
-            self._ctx.variable_resolver.set("global.encoder_attention_mask", pos_mask)
-        self._ctx.variable_resolver.loop_state[self._ctx.loop_id] = orig_timestep
-        for _k, _v in extra_restore.items():
-            self._ctx.variable_resolver.set(_k, _v)
-        if extra_restore_vace is not None:
-            self._ctx.variable_resolver.set(*extra_restore_vace)
-
+        self._restore_batched_cfg_state(
+            encoder_key, orig_hidden, state_key, orig_state,
+            batched_mask, pos_mask, orig_timestep, extra_restore, extra_restore_vace,
+        )
+        self._ctx.variable_resolver.resolved[f"{comp_name}.output_0"] = noise_pred
         return {"output_0": noise_pred}
+
+    def _restore_batched_cfg_state(
+        self, encoder_key, orig_hidden, state_key, orig_state,
+        batched_mask, pos_mask, orig_timestep, extra_restore, extra_restore_vace,
+    ) -> None:
+        vr = self._ctx.variable_resolver
+        vr.set(encoder_key, orig_hidden)
+        vr.set(state_key, orig_state)
+        if batched_mask is not None:
+            vr.set("global.encoder_attention_mask", pos_mask)
+        vr.loop_state[self._ctx.loop_id] = orig_timestep
+        for k, v in extra_restore.items():
+            vr.set(k, v)
+        if extra_restore_vace is not None:
+            vr.set(*extra_restore_vace)
 
     # =========================================================================
     # HELPERS
@@ -477,75 +473,3 @@ class CFGEngine(CFGSteps):
                     if "encoder_hidden_state" in to_input.lower():
                         return from_port
         return None
-
-
-def txt_ids_carry_a_sequence_axis(shape) -> bool:
-    """Whether the declared text-id width holds a text-sequence axis beyond (t, h, w): four
-    channels do (the FLUX.2 convention, L in the last channel); three do not (FLUX.1 / Flex.1:
-    the text ids are zeros). Read from the container's declared shape, the same in both engines."""
-    return int(shape[-1]) >= 4
-
-
-def _synthesize_position_ids(ctx: 'FlowContext', comp_inputs: list, comp_shapes: dict) -> None:
-    """Synthesize position IDs for guidance-embedding models (Flux-style)."""
-    import math
-
-    if "txt_ids" in comp_inputs and "txt_ids" in comp_shapes:
-        shape = comp_shapes["txt_ids"]
-        txt_ids = torch.zeros(shape, dtype=torch.long)
-        # The text ids follow the WIDTH the container declares (the vendor's convention is read
-        # from it, never from the model's name): three axes (t, h, w) - FLUX.1 / Flex.1 -
-        # are all zeros for every text token (diffusers pipeline_flux.py `encode_prompt`:
-        # `text_ids = torch.zeros(prompt_embeds.shape[1], 3)`); a fourth axis is the text
-        # sequence coordinate L (diffusers pipeline_flux2_klein.py `_prepare_text_ids`:
-        # `cartesian_prod(t, h, w, arange(L))`), written into that last channel. Measured
-        # 2026-10-12: writing L into the third channel of Flex.1-alpha's 3-axis ids gave every
-        # text token an image-grid rotary (sin table l2 165.9 against the vendor's 131.2) and,
-        # on the vendor's own draw at 512x384, red petals where the vendor renders the apple.
-        if txt_ids_carry_a_sequence_axis(shape):
-            if len(shape) == 3:
-                txt_ids[0, :, -1] = torch.arange(shape[1])
-            else:
-                txt_ids[:, -1] = torch.arange(shape[0])
-        ctx.variable_resolver.set("global.txt_ids", txt_ids)
-
-    if "img_ids" in comp_inputs and "img_ids" in comp_shapes:
-        img_shape = comp_shapes["img_ids"]
-        # Shape can be 2D [positions, dims] or 3D [batch, positions, dims]
-        if len(img_shape) == 3:
-            n_dims = img_shape[2]
-        else:
-            n_dims = img_shape[1] if len(img_shape) > 1 else 3
-
-        # The grid IS the request's patch grid (2026-09-25): the FLUX packing turns the
-        # latent [B, C, H, W] into [B, (H/2)*(W/2), C*4], so the ids are (H/2) rows by
-        # (W/2) columns - never a square rebuilt from the token count: at 512x1536 the
-        # old int(sqrt(3072)) = 55 gave 3025 ids against 3072 tokens (Flex.1-alpha, the
-        # RoPE multiply: `Cannot broadcast (1, 24, 3584, 128) and (1, 1, 3537, 128)`),
-        # and a square request hid it. A request that names no latent size is refused.
-        comp_hs_shape = comp_shapes.get("hidden_states", [])
-        packing = len(comp_hs_shape) == 3  # 3D hidden_states = Flux-style packing
-        latent_h_rt = ctx.variable_resolver.defaults.get("latent_height")
-        latent_w_rt = ctx.variable_resolver.defaults.get("latent_width")
-        if latent_h_rt is None or latent_w_rt is None or not packing:
-            raise RuntimeError(
-                "ZERO FALLBACK: the FLUX image position ids need the request's latent "
-                f"height and width (got latent_height={latent_h_rt!r}, "
-                f"latent_width={latent_w_rt!r}, packing={packing}); a square grid guessed "
-                "from the token count is wrong for every non-square request")
-        latent_h = int(latent_h_rt) // 2
-        latent_w = int(latent_w_rt) // 2
-
-        # Build position grid: [latent_h, latent_w, n_dims]
-        # dim 0 = batch_idx (0), dim 1 = row, dim 2 = col, rest = 0
-        ids = torch.zeros(latent_h, latent_w, n_dims)
-        ids[..., 1] = ids[..., 1] + torch.arange(latent_h)[:, None]
-        if n_dims > 2:
-            ids[..., 2] = ids[..., 2] + torch.arange(latent_w)[None, :]
-
-        # Reshape to match expected shape
-        if len(img_shape) == 3:
-            img_ids = ids.reshape(1, -1, n_dims)
-        else:
-            img_ids = ids.reshape(-1, n_dims)
-        ctx.variable_resolver.set("global.img_ids", img_ids)
