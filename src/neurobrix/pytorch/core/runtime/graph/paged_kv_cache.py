@@ -504,8 +504,14 @@ class PagedKVCache:
             self._paginate(1)
         self._reserve(int(length))
         for layer in range(self.config.num_layers):
-            dev = (self.k_pools[layer].device if layer in self.k_pools
-                   else (self._layer_devices.get(layer) if self._layer_devices else None) or self.default_device)
+            if layer in self.k_pools:
+                dev = self.k_pools[layer].device
+            elif self._layer_devices:
+                dev = self._layer_devices.get(layer)
+                if dev is None:
+                    raise RuntimeError(f"ZERO FALLBACK: PagedKVCache.tier_resume has no recorded device for layer {layer}")
+            else:
+                dev = self.default_device
             if dev is None:
                 raise RuntimeError(f"ZERO FALLBACK: PagedKVCache.tier_resume has no device for layer {layer}")
             self._layer_pools(layer, dev)
@@ -521,6 +527,15 @@ class PagedKVCache:
         self.spilled = 0
         if self.host_spill is not None:
             self.host_spill.clear()
+
+    def place(
+        self,
+        default_device: Optional[torch.device] = None,
+        layer_devices: Optional[Dict[int, torch.device]] = None,
+    ) -> None:
+        """Record the placement device(s) for a cache whose layer pools have not been materialized yet."""
+        self.default_device = default_device
+        self._layer_devices = dict(layer_devices) if layer_devices else None
 
     def get_layer_devices(self) -> Dict[int, torch.device]:
         return {i: p.device for i, p in self.k_pools.items()}

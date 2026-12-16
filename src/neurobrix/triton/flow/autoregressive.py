@@ -308,22 +308,12 @@ class TritonAutoregressiveHandler:
         # the plan's chunk is a SESSION's (its turns' bytes must not depend on where a turn ended); a one-shot request
         # prefills in one pass
         chunk = getattr(kv_plan, "prefill_chunk", None) if kv_session is not None else None
-        _kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
-        if kv_session is not None:
-            if self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
-                self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)   # a parked continuation restored
-            start = reusable_prefix(kv_session.match(prompt_ids), session.recurrent_state)
-        elif batch_size == 1 and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_resume"):
-            self._place_private_cache_for_restore(_kv_cache, session.executor)
-            start = self.ctx.kv_tier.restore_into(_kv_cache, prompt_ids, session.recurrent_state)
-        else:
-            start = 0
+        start = self._restore_prefix(kv_session, session, prompt_ids, batch_size)
         with _reset_triton_recurrent_on_error(session):
             # the host ids always: a prompt past a served card's pages takes the chunked path too (TritonLMSession.prefill)
             hidden = yield from session.prefill_steps(input_ids, batch_size, start=start, chunk=chunk, ids=prompt_ids)
             _phase_mark("flow.prefill.done", _dev_sync, _mem_note)
-            if batch_size == 1 and kv_session is None and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
-                self.ctx.kv_tier.park(prompt_ids, _kv_cache)
+            self._park_prefix_after_prefill(kv_session, session, prompt_ids, batch_size)
 
             # Teacher-forced scoring mode (quant-ppl-scoring, tier row
             # clause 2): --set global.score_mode=1 turns the request into
@@ -772,15 +762,32 @@ class TritonAutoregressiveHandler:
         kv_cache = self._get_or_create_kv_cache(executor, lm_config, kv_quant_mode, kv_session)
         return self._register_kv_interceptors(executor, kv_cache, num_heads, uses_abs_pos, sdpa_types)
 
+    def _restore_prefix(self, kv_session, session, prompt_ids, batch_size: int) -> int:
+        """Restore any reusable prefix for a session or single-sequence stateless request before prefill."""
+        kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
+        if kv_session is not None:
+            if self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
+                self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)
+            return reusable_prefix(kv_session.match(prompt_ids), session.recurrent_state)
+        if batch_size == 1 and self.ctx.kv_tier is not None and kv_cache is not None and getattr(kv_cache, "paged", False) and hasattr(kv_cache, "tier_resume"):
+            self._place_private_cache_for_restore(kv_cache, session.executor)
+            return self.ctx.kv_tier.restore_into(kv_cache, prompt_ids, session.recurrent_state)
+        return 0
+
+    def _park_prefix_after_prefill(self, kv_session, session, prompt_ids, batch_size: int) -> None:
+        """Park freshly prefilled pages of a single-sequence stateless request so concurrent requests can reuse them."""
+        kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
+        if batch_size == 1 and kv_session is None and self.ctx.kv_tier is not None and kv_cache is not None and getattr(kv_cache, "paged", False) and hasattr(kv_cache, "tier_offload"):
+            self.ctx.kv_tier.park(prompt_ids, kv_cache)
+
     def _place_private_cache_for_restore(self, kv_cache, executor) -> None:
         """Allocate a fresh private paged KV cache's layer pools so `KVTier.restore_into` can restore a parked
         prefix into a concurrent request before its first prefill.
 
         `nbxtensor.memory.PagedKVCache` exposes no standalone public `allocate()` method, so each layer's pool is
         materialized through the public `prefill(li, zk, zv, real=1)` call on the primary cache's own pool device
-        (backend-agnostic: CUDA, ROCm, or Metal), followed immediately by `clear()` (`nbxtensor/memory/paged_kv.py`
-        lines 675-686: frees every table page and resets `length` and `spilled` to 0 while keeping `k_pools`/`v_pools`
-        allocated in place)."""
+        (backend-agnostic: CUDA, ROCm, or Metal), followed immediately by `PagedKVCache.clear()` which frees every
+        table page and resets `length` and `spilled` to 0 while keeping `k_pools`/`v_pools` allocated in place."""
         primary = self._primary_kv_cache
         self._primary_kv_cache = None
         if self._private_kv is not kv_cache:
@@ -791,10 +798,12 @@ class TritonAutoregressiveHandler:
         if primary is not None and len(primary.k_pools) == kv_cache.num_layers:
             layer_devs = [kp.device for kp in primary.k_pools]
         else:
-            fallback_dev = getattr(executor, "device", None) or getattr(self.ctx, "primary_device", None)
-            if fallback_dev is None:
-                raise RuntimeError("ZERO FALLBACK: cannot place private KV cache without a resolved device")
-            layer_devs = [fallback_dev] * kv_cache.num_layers
+            exec_dev = getattr(executor, "device", None)
+            if exec_dev is None or "," in str(exec_dev):
+                raise RuntimeError(
+                    f"ZERO FALLBACK: cannot place private KV cache without primary pools on device={exec_dev!r}"
+                )
+            layer_devs = [exec_dev] * kv_cache.num_layers
         for li, dev in enumerate(layer_devs):
             zk = _nbx.zeros((1, kv_cache.num_kv_heads, 1, kv_cache.k_head_dim), dtype=kv_cache.dtype, device=dev)
             zv = _nbx.zeros((1, kv_cache.num_kv_heads, 1, kv_cache.v_head_dim), dtype=kv_cache.dtype, device=dev)

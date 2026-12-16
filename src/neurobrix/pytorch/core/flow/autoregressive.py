@@ -933,7 +933,7 @@ class AutoregressiveHandler(FlowHandler):
         )
 
     def _request_steps(self, session, strategy, generator, input_ids: torch.Tensor,
-                       batch_size: int, start: int, chunk, dev_sync, mem_note):
+                       batch_size: int, start: int, chunk, dev_sync, mem_note, park_tier=None):
         """The request's prefill and token-by-token decode as one generator, a yield per chunk and per token step (owning
         the prefill hidden's lifetime); a speculating request (ngram) yields once per draft-and-verify iteration."""
         from neurobrix.core.runtime.phase_trace import mark as _phase_mark
@@ -943,12 +943,8 @@ class AutoregressiveHandler(FlowHandler):
         hidden = yield from session.prefill_steps(input_ids, batch_size, start=start, chunk=chunk)
         _phase_mark("flow.prefill.done", dev_sync, mem_note)
         _kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
-        if _kv_cache is not None and hasattr(_kv_cache, "get_layer_devices"):
-            _ld = _kv_cache.get_layer_devices()
-            if _ld:
-                session.executor.__dict__["_kv_layer_devices"] = _ld
-        if batch_size == 1 and getattr(self.ctx, "kv_session", None) is None and self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
-            self.ctx.kv_tier.park([int(t) for t in input_ids[0].tolist()], _kv_cache)
+        if park_tier is not None and batch_size == 1 and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
+            park_tier.park([int(t) for t in input_ids[0].tolist()], _kv_cache)
         if self._can_speculate_ngram(session, strategy, generator, batch_size):
             yield from self._ngram_speculative_steps(session, strategy, generator, input_ids, hidden)
             return
@@ -1147,7 +1143,8 @@ class AutoregressiveHandler(FlowHandler):
         else:
             start = 0
         with reset_recurrent_on_error(session):
-            yield from self._request_steps(session, strategy, generator, input_ids, batch_size, start, chunk, _dev_sync, _mem_note)
+            _park_tier = self.ctx.kv_tier if (kv_session is None and batch_size == 1) else None
+            yield from self._request_steps(session, strategy, generator, input_ids, batch_size, start, chunk, _dev_sync, _mem_note, park_tier=_park_tier)
         _dev_sync()
         # ── OUTPUT + CLEANUP ───────────────────────────────
         return self._finalize_execute(gen_info, session, strategy, generator, input_ids, prompt_ids, kv_session, start)
@@ -1303,9 +1300,17 @@ class AutoregressiveHandler(FlowHandler):
                 kv_wrapper.spill_scores_bytes = session_chunk_reserve(getattr(self.ctx.plan, "kv_cache_plan", None), _itemsize)
                 executor.__dict__["_kv_served_wrapper"] = kv_wrapper
         _cache = getattr(kv_wrapper, "cache", None)
-        if _cache is not None and hasattr(_cache, "default_device"):
-            _cache.default_device = torch.device(device)
-            _cache._layer_devices = executor.__dict__.get("_kv_layer_devices")
+        if _cache is not None and hasattr(_cache, "place"):
+            from neurobrix.pytorch.core.runtime.executor import KV_MEMO
+            _layer_devs = None
+            for _kept in (executor.__dict__.get(KV_MEMO) or {}).values():
+                _kc = getattr(_kept, "cache", None)
+                if _kc is not None and hasattr(_kc, "get_layer_devices"):
+                    _ld = _kc.get_layer_devices()
+                    if _ld:
+                        _layer_devs = _ld
+                        break
+            _cache.place(torch.device(device), _layer_devs)
         if kv_session is not None:
             kv_session.bind(executor, kv_wrapper, kv_wrapper.cache)
         # Register interceptors

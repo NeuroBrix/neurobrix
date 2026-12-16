@@ -338,6 +338,7 @@ def test_triton_place_private_cache_uses_primary_device_and_leaves_cache_empty(m
 
 
 def test_real_nbxtensor_paged_kv_cache_clear_keeps_pools_and_frees_pages():
+    """Library contract check: nbxtensor.memory.PagedKVCache.clear() frees pages while keeping pool buffers."""
     import nbxtensor
     from nbxtensor.memory import PagedKVCache
 
@@ -475,3 +476,140 @@ def test_triton_execute_steps_restore_branch_uses_real_triton_lm_session(monkeyp
     assert priv_cache.k_pools[0] is not None
     assert priv_cache.k_pools[0].device == "cuda:0"
     assert priv_cache.tier_length() == 0
+
+
+def test_released_kept_pytorch_cache_placed_restores_parked_prefix_and_unplaced_refuses():
+    """Kills M6: a released kept PyTorch cache placed via cache.place() restores a parked prefix; unplaced refuses."""
+    import torch
+    from neurobrix.core.state.kv_tier import KVTier
+    from neurobrix.pytorch import kv_host_tier as pt_backend
+    from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheConfig
+    from neurobrix.pytorch.core.runtime.graph.paged_kv_cache import PagedKVCache
+
+    cfg = KVCacheConfig(num_layers=2, num_kv_heads=2, k_head_dim=4, v_head_dim=4, max_cache_len=16, dtype="float32")
+    tier = KVTier(4, False, "test", 64, backend=pt_backend)
+    src = PagedKVCache(cfg, page_tokens=4, async_release=False)
+    src.place(torch.device("cpu"))
+    k0 = torch.arange(1 * 2 * 8 * 4, dtype=torch.float32).reshape(1, 2, 8, 4)
+    v0 = k0 + 50.0
+    for layer in range(2):
+        src.update(layer, k0 + layer, v0 + layer)
+    r1 = list(range(100, 109))
+    assert tier.park(r1[:8], src) == 2
+
+    kept = PagedKVCache(cfg, page_tokens=4, async_release=False)
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        tier.restore_into(kept, r1)
+    kept.place(torch.device("cpu"), {0: torch.device("cpu")})
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        tier.restore_into(kept, r1)
+    kept.place(torch.device("cpu"))
+    assert tier.restore_into(kept, r1) == 8
+    assert kept.tier_length() == 8
+
+
+def test_triton_batch2_skips_restore_and_park_and_resets_primary_kv_cache():
+    """Kills M7 and M2b: batch_size > 1 never calls restore_into/park; _primary_kv_cache resets on new request."""
+    from types import SimpleNamespace
+    from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
+    from neurobrix.triton.session import TritonLMSession
+
+    calls = []
+
+    class _TierSpy:
+        def restore_into(self, *a, **kw):
+            calls.append("restore")
+            return 4
+
+        def park(self, *a, **kw):
+            calls.append("park")
+            return 1
+
+    priv = SimpleNamespace(paged=True, tier_resume=lambda *a: 0, tier_offload=lambda *a: None)
+    sess = TritonLMSession(
+        executor=SimpleNamespace(device="cuda:0"),
+        kv_wrapper=SimpleNamespace(cache=priv),
+        hidden_dim=8,
+        graph_inputs=["input_ids"],
+        uses_embeds=False,
+    )
+    ctx = SimpleNamespace(kv_tier=_TierSpy(), kv_session=None)
+    h = TritonAutoregressiveHandler(ctx, None, None, None)
+    assert h._restore_prefix(None, sess, [1, 2, 3, 4], batch_size=2) == 0
+    h._park_prefix_after_prefill(None, sess, [1, 2, 3, 4], batch_size=2)
+    assert calls == []
+
+    h._primary_kv_cache = SimpleNamespace(k_pools=[])
+    h.ctx = SimpleNamespace(
+        pkg=SimpleNamespace(topology={"flow": {"generation": {"type": "autoregressive_text"}}}, defaults={}),
+        kv_session=None,
+        kv_tier=None,
+        plan=SimpleNamespace(kv_cache_plan=None),
+        primary_device="cuda:0",
+        variable_resolver=SimpleNamespace(resolved={}),
+        constraint=None,
+    )
+
+    class _StopAfterReset(Exception):
+        pass
+
+    h._create_session = lambda _g: (_ for _ in ()).throw(_StopAfterReset())
+    with pytest.raises(_StopAfterReset):
+        next(h.execute_steps())
+    assert h._primary_kv_cache is None
+
+
+def test_pytorch_execute_steps_passes_restore_into_start_to_request_steps(monkeypatch):
+    """Kills M5: PyTorch AutoregressiveHandler.execute_steps passes restore_into start to _request_steps."""
+    import torch
+    from types import SimpleNamespace
+    from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
+
+    seen = {}
+
+    class _TierSpy:
+        def restore_into(self, cache, prompt_ids, recurrent_state):
+            seen["restored"] = (cache, list(prompt_ids))
+            return 8
+
+    kv_cache = SimpleNamespace(paged=True, tier_resume=lambda *a: 0)
+    sess = SimpleNamespace(kv_wrapper=SimpleNamespace(cache=kv_cache), recurrent_state=None)
+    ctx = SimpleNamespace(
+        pkg=SimpleNamespace(
+            topology={"flow": {"generation": {"type": "autoregressive_text"}}},
+            defaults={},
+        ),
+        kv_session=None,
+        kv_tier=_TierSpy(),
+        plan=SimpleNamespace(kv_cache_plan=None),
+        primary_device="cpu",
+        variable_resolver=SimpleNamespace(resolved={}),
+        constraint=None,
+    )
+    h = AutoregressiveHandler(ctx, None, None, None)
+
+    class _Stop(Exception):
+        pass
+
+    def _fake_req_steps(session, strategy, generator, input_ids, batch_size, start, chunk, dev_sync, mem_note, park_tier=None):
+        seen["start"] = start
+        seen["park_tier"] = park_tier
+        raise _Stop()
+        yield  # pragma: no cover
+
+    class _FakeGen:
+        constraint = None
+        def set_generation_params(self, **kw): pass
+        def set_prompt_ids(self, ids): pass
+
+    monkeypatch.setattr(h, "_create_session", lambda _g: sess)
+    monkeypatch.setattr(h, "_create_strategy", lambda _g, _s: SimpleNamespace(create_generator=lambda d, v: _FakeGen()))
+    monkeypatch.setattr(h, "_tokenize", lambda _g, _d: torch.tensor([[10, 20, 30, 40, 50, 60, 70, 80, 90]], dtype=torch.long))
+    monkeypatch.setattr(h, "_request_steps", _fake_req_steps)
+    monkeypatch.setattr("neurobrix.pytorch.core.flow.autoregressive.claim_the_executor", lambda *a, **kw: None)
+
+    with pytest.raises(_Stop):
+        next(h.execute_steps())
+    assert seen["start"] == 8
+    assert seen["park_tier"] is ctx.kv_tier
+    assert seen["restored"][0] is kv_cache
