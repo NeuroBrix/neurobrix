@@ -101,9 +101,6 @@ def _has_reference_audio_cloning(topology: Dict[str, Any], components: Sequence[
         cand = sp_comps.get(key)
         if cand and cand in comp_set:
             return True
-    if any(c in comp_set for c in ("ve", "speaker_encoder", "voice_encoder")):
-        if speech:
-            return True
     ref_cfg = flow.get("reference_audio")
     if isinstance(ref_cfg, dict) and ref_cfg.get("conditioning_input"):
         for cand in ("codec.encoder", "reference_encoder", "acoustic_tokenizer", "voice_encoder"):
