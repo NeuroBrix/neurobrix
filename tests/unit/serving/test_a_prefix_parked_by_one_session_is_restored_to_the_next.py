@@ -286,3 +286,51 @@ def test_operation_run_failure_prints_real_exception_outside_except_block(capsys
     assert "NoneType: None" not in captured.err
     assert msg == "boom_from_worker"
     assert fail is err_obj
+
+
+def test_triton_place_private_cache_uses_primary_device_and_leaves_cache_empty(monkeypatch):
+    from types import SimpleNamespace
+    import nbxtensor as nbx
+    from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
+
+    seen_devices = []
+
+    def _fake_zeros(shape, dtype=None, device=None):
+        seen_devices.append(device)
+        return SimpleNamespace(shape=shape, dtype=dtype, device=device)
+
+    monkeypatch.setattr(nbx, "zeros", _fake_zeros)
+
+    class _PrivateCacheStub:
+        def __init__(self):
+            self.num_layers = 2
+            self.num_kv_heads = 4
+            self.k_head_dim = 64
+            self.v_head_dim = 64
+            self.dtype = "float16"
+            self.k_pools = [None, None]
+            self.length = 0
+            self.cleared = False
+
+        def prefill(self, li, zk, zv, real=1):
+            self.k_pools[li] = zk
+            self.length += int(real)
+
+        def clear(self):
+            self.length = 0
+            self.cleared = True
+
+        def tier_length(self):
+            return self.length
+
+    primary = SimpleNamespace(k_pools=[SimpleNamespace(device="mps:0"), SimpleNamespace(device="hip:1")])
+    priv = _PrivateCacheStub()
+    handler = object.__new__(TritonAutoregressiveHandler)
+    handler._private_kv = priv
+    handler._primary_kv_cache = primary
+
+    handler._place_private_cache_for_restore(priv, SimpleNamespace(device="cuda:0"))
+    assert seen_devices == ["mps:0", "mps:0", "hip:1", "hip:1"]
+    assert all(p is not None for p in priv.k_pools)
+    assert priv.cleared is True
+    assert priv.tier_length() == 0
