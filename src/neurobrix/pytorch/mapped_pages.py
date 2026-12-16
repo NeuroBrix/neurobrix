@@ -8,8 +8,11 @@ onto a device with its pages given back (`pytorch/strategies/disk_tensor_stream.
 from __future__ import annotations
 
 import ctypes
+import logging
 import math
 import mmap
+
+_log = logging.getLogger(__name__)
 import os
 import sys
 from typing import Dict, Tuple, Union
@@ -64,8 +67,8 @@ class ShardMaps:
         existing = self._maps.get(shard)
         if existing is not None:
             return existing
-        if self._no_cache:
-            evict_path_pages(shard)
+        if self._no_cache and not evict_path_pages(shard):
+            _log.warning("[mapped_pages] no_cache page eviction failed for shard %s", shard)
         with open(shard, "rb") as handle:
             mapping = mmap.mmap(handle.fileno(), 0, access=self._access)
         self._maps[shard] = mapping
@@ -90,7 +93,10 @@ class ShardMaps:
         mapping, offset, nbytes, shard = span
         start, length = drop_pages(mapping, offset, nbytes)
         if self._no_cache:
-            evict_path_pages(shard, start, length)
+            evict_start = int(offset) - int(offset) % mmap.PAGESIZE
+            evict_end = ((int(offset) + int(nbytes) + mmap.PAGESIZE - 1) // mmap.PAGESIZE) * mmap.PAGESIZE
+            if not evict_path_pages(shard, evict_start, evict_end - evict_start):
+                _log.warning("[mapped_pages] no_cache span eviction failed for %s [%d:%d]", shard, evict_start, evict_end)
         return start, length
 
 

@@ -819,18 +819,29 @@ class LayerStreamingStrategy(ExecutionStrategy):
         the shard's header (`expert_files.locate`): the spec `disk_tensor_stream` reads, the Triton plan's form."""
         from neurobrix.core.runtime.expert_files import locate
         spans = locate(nbx_path, component_name, roles)
-        return {
-            key: {
+        import math as _m
+        from neurobrix.pytorch.torch_dtypes import from_safetensors as _from_sf
+        import torch as _t
+        built = {}
+        for key, kind in roles.items():
+            sp = spans[key]
+            dt = getattr(_t, _from_sf(sp.dtype))
+            need = _m.prod(int(d) for d in sp.shape) * dt.itemsize
+            import os as _os; fsize = _os.path.getsize(sp.shard) if _os.path.isfile(sp.shard) else 0
+            if fsize > 0 and (int(sp.offset) < 0 or int(sp.offset) + need > fsize):
+                raise ValueError(
+                    f"ZERO FALLBACK: disk-stream span {key!r} [{sp.offset}:{sp.offset + need}] exceeds shard size {fsize}"
+                )
+            built[key] = {
                 "kind": kind,
                 "weight_key": key,
                 "chunk_bytes": int(chunk_bytes.get(key) or 0),
-                "shard_path": spans[key].shard,
-                "base_offset": spans[key].offset,
-                "shape": list(spans[key].shape),
-                "sf_dtype": spans[key].dtype,
+                "shard_path": sp.shard,
+                "base_offset": sp.offset,
+                "shape": list(sp.shape),
+                "sf_dtype": sp.dtype,
             }
-            for key, kind in roles.items()
-        }
+        return built
 
     @staticmethod
     def _role_keys_from_facts(
@@ -924,6 +935,10 @@ class LayerStreamingStrategy(ExecutionStrategy):
                     f"ZERO FALLBACK: streamed head bias '{bias_key}' shape {bias_shape} != [{head_out}]"
                 )
             specs[head_key]["bias"] = located[bias_key]
+        if specs:
+            from neurobrix.pytorch.strategies.disk_tensor_stream import disk_stream_supported
+            if not disk_stream_supported():
+                raise RuntimeError("ZERO FALLBACK: disk streaming requires mmap.madvise(MADV_DONTNEED), unsupported on this platform")
         self._wired_disk_specs[component_name] = specs
         executor.disk_stream_specs = specs
         return streamed_keys
@@ -980,17 +995,31 @@ class LayerStreamingStrategy(ExecutionStrategy):
         else:
             ids = list(input_ids)
         rows, hidden_dim = embed_spec["shape"]
-        out = stream_embedding_rows(
-            self.get_disk_shard_maps(),
-            embed_spec["shard_path"],
-            embed_spec["base_offset"],
-            ids,
-            rows,
-            hidden_dim,
-            embed_spec["sf_dtype"],
-            device=str(device),
-            compute_dtype=compute_dtype,
-        )
+        cb = int(embed_spec.get("chunk_bytes") or 0)
+        row_b = int(hidden_dim) * 4
+        if cb > 0 and len(ids) > 0 and len(ids) * row_b > cb:
+            step = max(1, cb // max(1, row_b))
+            parts = [
+                stream_embedding_rows(
+                    self.get_disk_shard_maps(), embed_spec["shard_path"], embed_spec["base_offset"],
+                    ids[i:i + step], rows, hidden_dim, embed_spec["sf_dtype"],
+                    device=str(device), compute_dtype=compute_dtype,
+                )
+                for i in range(0, len(ids), step)
+            ]
+            out = torch.cat(parts, dim=0)
+        else:
+            out = stream_embedding_rows(
+                self.get_disk_shard_maps(),
+                embed_spec["shard_path"],
+                embed_spec["base_offset"],
+                ids,
+                rows,
+                hidden_dim,
+                embed_spec["sf_dtype"],
+                device=str(device),
+                compute_dtype=compute_dtype,
+            )
         if hasattr(input_ids, "shape") and len(input_ids.shape) == 2:
             return out.reshape(int(input_ids.shape[0]), int(input_ids.shape[1]), int(hidden_dim))
         return out

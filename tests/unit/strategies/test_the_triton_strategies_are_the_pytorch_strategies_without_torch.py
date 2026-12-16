@@ -30,7 +30,7 @@ NO_TWIN = {"pinned_block.py", "utils/__init__.py", "utils/axis_slices.py", "util
 TRITON_ONLY_MODULES = {"async_prefetch.py"}
 #: what only a PyTorch module holds, and why
 PYTORCH_ONLY = {
-    "layer_streaming.py": {"_PieceWindow", "_TransferStream"},  # torch second stream and piece-prefetch window; Triton's lives in TRITON_ONLY_MODULES async_prefetch.py
+    "layer_streaming.py": {"_PieceWindow", "_TransferStream"},  # torch second stream and piece-prefetch window; PyTorch-only piece window (no Triton twin yet)
 }
 #: what only a Triton module holds, and why
 TRITON_ONLY = {

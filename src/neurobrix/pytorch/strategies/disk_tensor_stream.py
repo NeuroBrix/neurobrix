@@ -8,6 +8,7 @@ single chunk regardless of vocabulary or layer size. The torch copy of
 """
 from __future__ import annotations
 
+import operator
 from typing import Any, Iterable, Mapping, Sequence
 
 import torch
@@ -54,7 +55,7 @@ def stream_embedding_rows(
         if isinstance(tid, bool):
             raise TypeError(f"Token id must be an integer, not bool ({tid!r})")
         try:
-            idx = tid.__index__() if hasattr(tid, "__index__") else (int(tid) if isinstance(tid, int) else (_ for _ in ()).throw(TypeError()))
+            idx = operator.index(tid)
         except TypeError:
             raise TypeError(f"Token id must be an integer, got {type(tid).__name__} ({tid!r})") from None
         if idx < 0 or idx >= vocab_size:

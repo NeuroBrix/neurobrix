@@ -41,6 +41,7 @@ def read_mapped_slice(
         return host_tensor.numpy().copy()
     finally:
         shard_maps.give_back(host_tensor)
+        shard_maps._spans.pop(id(host_tensor), None)
 
 
 def read_mapped_tensor(
@@ -73,6 +74,7 @@ def read_mapped_tensor(
         return nbxtensor.from_numpy(host_tensor.numpy().copy(), device="cpu")
     finally:
         shard_maps.give_back(host_tensor)
+        shard_maps._spans.pop(id(host_tensor), None)
 
 
 __all__ = ["ShardMaps", "can_drop_pages", "mapped_view", "read_mapped_slice", "read_mapped_tensor"]

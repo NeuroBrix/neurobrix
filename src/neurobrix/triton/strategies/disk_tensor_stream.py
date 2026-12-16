@@ -7,6 +7,7 @@ single chunk regardless of vocabulary or layer size.
 """
 from __future__ import annotations
 
+import operator
 from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
@@ -55,7 +56,12 @@ def stream_embedding_rows(
     dev_str = str(device)
     rows = []
     for tid in token_ids:
-        idx = int(tid)
+        if isinstance(tid, bool):
+            raise TypeError(f"Token id must be an integer, not bool ({tid!r})")
+        try:
+            idx = operator.index(tid)
+        except TypeError:
+            raise TypeError(f"Token id must be an integer, got {type(tid).__name__} ({tid!r})") from None
         if idx < 0 or idx >= vocab_size:
             raise IndexError(f"Token id {idx} out of range for vocab_size={vocab_size}")
         offset = int(base_offset) + idx * row_bytes
@@ -87,9 +93,11 @@ def stream_linear_chunks(
     info = _require_sf_dtype(sf_dtype)
     target_dtype = _resolve_target_dtype(sf_dtype, compute_dtype)
     row_bytes = int(in_features) * info[2]
+    target_itemsize = int(getattr(target_dtype, "itemsize", info[2]))
+    eff_row_bytes = int(in_features) * (info[2] + target_itemsize) if target_dtype != info[1] else row_bytes
     if row_bytes > 0 and int(chunk_bytes) < row_bytes:
         raise ValueError(f"ZERO FALLBACK: chunk_bytes ({chunk_bytes}) is smaller than one weight row ({row_bytes} bytes)")
-    chunk_rows = max(1, int(chunk_bytes) // max(1, row_bytes))
+    chunk_rows = max(1, int(chunk_bytes) // max(1, eff_row_bytes))
     dev = str(getattr(hidden, "device", "cpu"))
     dev_chunks = []
     for start_row in range(0, out_features, chunk_rows):

@@ -59,7 +59,10 @@ def test_read_mapped_tensor_f32_and_bf16_give_back_per_slice(tmp_path, monkeypat
     # no_cache: the whole shard once when it is mapped, then each given-back span's own pages
     assert evicted[0] == (str(shard), 0, 0)
     assert [e[1:] for e in evicted[1:]] == [
-        (o - o % mmap.PAGESIZE, o + n - (o - o % mmap.PAGESIZE))
+        (
+            o - o % mmap.PAGESIZE,
+            ((o + n + mmap.PAGESIZE - 1) // mmap.PAGESIZE) * mmap.PAGESIZE - (o - o % mmap.PAGESIZE),
+        )
         for o, n in ((offsets["f32"], f32.nbytes), (offsets["bf16"], bf16.nbytes))
     ]
     # a copy, never a view of the mapping: the pages given back are not read again
@@ -168,7 +171,7 @@ def test_read_mapped_tensor_transfers_to_named_device_and_gives_back(tmp_path, m
     assert proj.device.type == "meta" and tuple(proj.shape) == (1, 2)
 
 
-def test_coderabbit_guards_unaligned_row_budget(tmp_path):
+def test_disk_stream_guards_unaligned_row_budget(tmp_path):
     shard = tmp_path / "m.safetensors"
     safetensors_torch.save_file({"w": torch.arange(8, dtype=torch.float32).reshape(2, 4)}, str(shard))
     offsets = _payload_offsets(shard)
@@ -795,7 +798,7 @@ def test_streamed_head_component_is_not_loaded_whole_under_layer_streaming(tmp_p
     assert torch.allclose(logits, F.linear(hidden[:, -1:, :], head_w), atol=1e-5, rtol=1e-5)
 
 
-def test_coderabbit_validation_and_bare_bias_fixes(tmp_path):
+def test_disk_stream_validation_and_bare_bias_fixes(tmp_path):
     import json
     from safetensors.torch import save_file
     from neurobrix.cli.commands.plan import _overrides_from_args
@@ -911,7 +914,7 @@ def test_wire_disk_stream_sources_refuses_unresolvable_key(tmp_path):
         strat._wire_disk_stream_sources("llm.model", ex)
 
 
-def test_coderabbit_non_integer_ids_rejected_and_linear_chunks_preallocates_output(tmp_path, monkeypatch):
+def test_disk_stream_non_integer_ids_rejected_and_linear_chunks_preallocates_output(tmp_path, monkeypatch):
     import torch
     from safetensors.torch import save_file
     from neurobrix.pytorch.mapped_pages import ShardMaps
@@ -934,3 +937,105 @@ def test_coderabbit_non_integer_ids_rejected_and_linear_chunks_preallocates_outp
     h = torch.ones((1, 2, 4), dtype=torch.float32)
     out = stream_linear_chunks(maps, str(shard), off, h, 5, 4, "F32", chunk_bytes=32, compute_dtype="float32")
     assert not cat_calls and torch.allclose(out, torch.matmul(h, w.T))
+
+
+def test_gather_rows_empty_and_non_integer_ids_guards(tmp_path):
+    from neurobrix.pytorch.core.flow.table_gather import gather_rows
+    from neurobrix.pytorch.mapped_pages import ShardMaps
+    from neurobrix.pytorch.strategies.disk_tensor_stream import stream_embedding_rows
+
+    shard = tmp_path / "emb.bin"
+    arr = torch.arange(12, dtype=torch.float32).reshape(3, 4)
+    shard.write_bytes(arr.numpy().tobytes())
+    maps = ShardMaps(no_cache=False)
+
+    class _Ref:
+        def stream_ids(self, ids):
+            return stream_embedding_rows(maps, str(shard), 0, ids, 3, 4, "F32", device="cpu")
+
+    ref = _Ref()
+    # Empty 1D and 2D lists must succeed with 0 rows (not fail as float32)
+    empty_1d = gather_rows(ref, [], device="cpu")
+    assert tuple(empty_1d.shape) == (0, 4)
+    empty_2d = gather_rows(ref, [[]], device="cpu")
+    assert tuple(empty_2d.shape) == (1, 0, 4)
+
+    # Float and bool ids must raise TypeError (kills G2)
+    with pytest.raises(TypeError):
+        gather_rows(ref, [0.5], device="cpu")
+    with pytest.raises(TypeError):
+        gather_rows(ref, [True], device="cpu")
+    with pytest.raises(TypeError):
+        gather_rows(ref, torch.tensor([0.5]), device="cpu")
+
+
+def test_read_mapped_tensor_clears_span_entry(tmp_path):
+    from neurobrix.pytorch.mapped_pages import ShardMaps, read_mapped_tensor
+
+    shard = tmp_path / "w.bin"
+    shard.write_bytes(torch.ones((2, 4), dtype=torch.float32).numpy().tobytes())
+    maps = ShardMaps(no_cache=False)
+    out = read_mapped_tensor(maps, str(shard), 0, (2, 4), "F32", device="cpu")
+    assert tuple(out.shape) == (2, 4)
+    # Kills G4: one-shot span entry must be popped after read_mapped_tensor
+    assert len(maps._spans) == 0
+
+
+def test_stream_linear_chunks_prices_cast_copy_and_refuses_bad_bias_and_unsupported_platform(tmp_path, monkeypatch):
+    from neurobrix.pytorch.mapped_pages import ShardMaps
+    from neurobrix.pytorch.strategies import disk_tensor_stream as dts
+    from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
+
+    # Kills G5: when compute_dtype (fp32, 4B) differs from stored (fp16, 2B), eff_row_bytes = cols * (2 + 4)
+    # so chunk_bytes = 24B over cols=4 -> row_bytes=8B (3 rows) vs eff_row_bytes=24B (1 row per chunk)
+    shard = tmp_path / "lin.bin"
+    w = torch.ones((4, 4), dtype=torch.float16)
+    shard.write_bytes(w.numpy().tobytes())
+    maps = ShardMaps(no_cache=False)
+    read_shapes = []
+    orig_read = dts.read_mapped_tensor
+
+    def _spy_read(sm, sp, off, shape, sf_dtype, *, device):
+        read_shapes.append(tuple(shape))
+        return orig_read(sm, sp, off, shape, sf_dtype, device=device)
+
+    monkeypatch.setattr(dts, "read_mapped_tensor", _spy_read)
+    h = torch.ones((1, 4), dtype=torch.float32)
+    out = dts.stream_linear_chunks(
+        maps, str(shard), 0, h, 4, 4, "F16", chunk_bytes=24, compute_dtype=torch.float32
+    )
+    assert tuple(out.shape) == (1, 4)
+    assert all(r == 1 for r, _ in read_shapes), f"expected 1-row chunks under cast pricing, got {read_shapes}"
+
+    # Kills G3: _wire_disk_stream_sources refuses bias shape != [out_features]
+    import json
+    from safetensors.torch import save_file
+    nbx_dir = tmp_path / "bad_bias.nbx"
+    wdir = nbx_dir / "components" / "lm" / "weights"
+    wdir.mkdir(parents=True)
+    sp_bad = wdir / "shard_000.safetensors"
+    save_file({"lm_head.weight": torch.ones(4, 4, dtype=torch.float32), "lm_head.bias": torch.ones(3, dtype=torch.float32)}, str(sp_bad))
+    (nbx_dir / "components" / "lm" / "weights_index.json").write_text(
+        json.dumps({"version": "0.2.0", "tensors": {
+            "lm_head.weight": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [4, 4], "semantic": {"block_type": "head"}},
+            "lm_head.bias": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [3]},
+        }}),
+        encoding="utf-8",
+    )
+    strat = object.__new__(LayerStreamingStrategy)
+    strat._wired_disk_specs = {}
+    strat._disk_shard_maps = None
+    strat._nbx_path = lambda _c: str(nbx_dir)
+    strat.context = SimpleNamespace(
+        disk_stream_tensors={"lm": {"lm_head.weight": 1024}},
+        nbx_path=str(nbx_dir),
+        topology={},
+    )
+    exec_stub = SimpleNamespace(_dag={"tensors": {}}, disk_stream_specs={})
+    with pytest.raises(ValueError, match="bias"):
+        strat._wire_disk_stream_sources("lm", exec_stub)
+
+    # Unsupported platform refusal test
+    monkeypatch.setattr(dts, "disk_stream_supported", lambda: False)
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        strat.get_disk_shard_maps()
