@@ -131,7 +131,7 @@ class _ContextEmbedsBuffer:
             raise ValueError(
                 f"_ContextEmbedsBuffer capacity {self._cap} exceeded by append of {step} at len {self._len}"
             )
-        self._buf[:, self._len:self._len + step, :] = token_embed
+        self._buf.narrow(1, self._len, step).copy_(token_embed)
         self._len += step
 
 

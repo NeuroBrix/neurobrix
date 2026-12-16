@@ -292,7 +292,7 @@ class GraphExecutor:
         # Prism's attention scores budget for this component (`ComponentAllocation.attention_scores_budget_bytes`),
         # handed to the compiled engines; None where the plan states none.
         self._attention_scores_budget_bytes: Optional[int] = None
-        self._compiled_seq: Optional["Any"] = None  # For compiled mode (zero-overhead)
+        self._compiled_seq = self._weight_map_held = None  # compiled sequence and its held weight map
         self._compiled_exec_count = 0  # Track executions for verbose control
 
         self._dag = None

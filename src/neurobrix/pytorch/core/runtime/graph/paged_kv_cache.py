@@ -87,14 +87,33 @@ class PagedKVCache:
                                    f"({self._seq_len} positions), and a step brought {batch}")
             # A new request of another batch (`neurobrix serve`): the cache is empty, so it re-pages for the new batch
             # - pool, tables and per-layer pools rebuilt as at a first prefill (maintainer 2026-10-21 12:15)
-            for t in self.tables:
-                t.free()
-            self.k_pools.clear(); self.v_pools.clear()
-            self.k_scales.clear(); self.v_scales.clear()
-            self.k_zps.clear(); self.v_zps.clear()
-            self.lens.clear()
+            self._drop_pools()
             self.batch = batch
             self._paginate(batch)
+
+    def _drop_pools(self) -> None:
+        """The pages and every layer's pools let go: the next prefill pages again (`_ensure`) as a first one does."""
+        for t in self.tables:
+            t.free()
+        self.pool, self.tables = None, []
+        self.k_pools.clear(); self.v_pools.clear()
+        self.k_scales.clear(); self.v_scales.clear()
+        self.k_zps.clear(); self.v_zps.clear()
+        self.lens.clear()
+        self._pages_on_device.clear()
+
+    def release(self) -> int:
+        """The device memory of a cache no request holds, given back: its positions cleared and its pools dropped, the
+        cache kept usable (its next prefill allocates them again, `_ensure`). Returns the bytes the pools held. An
+        executor's kept cache (pytorch/core/runtime/executor.py `release_kept_kv_caches`) is released this way first
+        when the device has no room left, before any re-plan."""
+        held = sum(int(t.numel()) * int(t.element_size())
+                   for d in (self.k_pools, self.v_pools, self.k_scales, self.v_scales, self.k_zps, self.v_zps)
+                   for t in d.values())
+        self.clear()
+        self._drop_pools()
+        self.batch = 0
+        return held
 
     def _device_pages(self, b: int, table, device) -> torch.Tensor:
         """Sequence `b`'s page ids on `device`, uploaded again only when its page list changed: a decode step reads them
