@@ -103,6 +103,7 @@ def test_read_mapped_tensor_f32_and_bf16_give_back_per_slice(tmp_path: Path, mon
     monkeypatch.setattr(maps, "give_back", spy_give_back)
 
     got_slice = read_mapped_slice(maps, str(shard), offsets["f32"], f32_arr.nbytes, np.float32)
+    assert len(maps._spans) == 0
     np.testing.assert_allclose(got_slice.reshape(3, 4), f32_arr)
 
     got_bf16 = read_mapped_tensor(maps, str(shard), offsets["bf16"], (2, 4), "BF16", device="cpu")
@@ -686,4 +687,10 @@ def test_triton_stream_linear_chunks_rank3_uses_explicit_last_dim_index_and_prod
     assert len(seen_keys) == 3
     assert all(len(k) == 3 and k[0] == slice(None) and k[1] == slice(None) for k in seen_keys)
     assert seen_empty_dtypes == ["float32"] or seen_empty_dtypes == ["DType.float32"] or all("32" in d for d in seen_empty_dtypes)
-    np.testing.assert_allclose(out.numpy(), np.ones((2, 1, 4), dtype=np.float32) @ w.astype(np.float32).T)
+    expected = np.ones((2, 1, 4), dtype=np.float32) @ w.astype(np.float32).T
+    np.testing.assert_allclose(out.numpy(), expected)
+    # Kills D3: single-chunk fast path must match multi-chunk dtype, shape, and values
+    out_single = dts.stream_linear_chunks(maps, str(shard), 0, h3, 6, 4, "F16", chunk_bytes=4096, compute_dtype="float16")
+    assert tuple(out_single.shape) == tuple(out.shape) == (2, 1, 6)
+    assert "32" in str(out_single.dtype)
+    np.testing.assert_allclose(out_single.numpy(), expected)

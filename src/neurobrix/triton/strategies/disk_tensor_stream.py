@@ -38,7 +38,6 @@ def _resolve_target_dtype(sf_dtype: str, compute_dtype: Any):
     return stored_dtype_in_compute(nbx_dtype, compute_dtype)
 
 
-
 def row_bytes_for_stream(sf_dtype: str, cols: int, compute_dtype: Any = None) -> tuple:
     """Return `(stored_row_bytes, eff_row_bytes, target_dtype)` for streaming `cols`-wide rows of `sf_dtype`."""
     info = _require_sf_dtype(sf_dtype)
@@ -103,8 +102,8 @@ def stream_linear_chunks(
     if int(chunk_bytes) <= 0:
         raise ValueError(f"chunk_bytes must be > 0, got {chunk_bytes}")
     row_bytes, eff_row_bytes, target_dtype = row_bytes_for_stream(sf_dtype, in_features, compute_dtype)
-    if row_bytes > 0 and int(chunk_bytes) < row_bytes:
-        raise ValueError(f"ZERO FALLBACK: chunk_bytes ({chunk_bytes}) is smaller than one weight row ({row_bytes} bytes)")
+    if eff_row_bytes > 0 and int(chunk_bytes) < eff_row_bytes:
+        raise ValueError(f"ZERO FALLBACK: chunk_bytes ({chunk_bytes}) is smaller than one weight row ({eff_row_bytes} bytes)")
     chunk_rows = max(1, int(chunk_bytes) // max(1, eff_row_bytes))
     dev = str(getattr(hidden, "device", "cpu"))
     out = None
