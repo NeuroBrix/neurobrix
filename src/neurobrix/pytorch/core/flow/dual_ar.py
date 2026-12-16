@@ -78,11 +78,11 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # Vendor builds ContentSequence(modality="interleave").append([TextPart(text)],
         # speaker=0): <|interleave|> + "<|speaker:0|>" (TEXT subwords) + the text tokens, no
         # leading BOS (fish_speech ContentSequence.encode_for_inference) - `dual_ar_prompt_ids`.
-        from neurobrix.core.flow.audio_utils import _request_voice_from_resolved
+        from neurobrix.core.flow.audio_utils import request_voice_from_resolved
         prompt_ids = dual_ar_prompt_ids(
             input_ids.squeeze(0).tolist(), defaults.get("bos_token_id"),
             special.get("<|interleave|>"), self.ctx.modules.get("tokenizer"),
-            voice=_request_voice_from_resolved(_ov), defaults=defaults,
+            voice=request_voice_from_resolved(_ov), defaults=defaults,
         )
         log.debug(f"   [{comp_name}] prompt tokens ({len(prompt_ids)}): {prompt_ids[:16]}")
         return comp_name, device, max_tokens, temperature, top_p, semantic_begin_id, im_end_id, slow_exec, fast_exec, n_rows, num_codebooks, prompt_ids
@@ -263,12 +263,6 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
     @refuses_a_cloned_voice_without_its_clip
     def execute(self) -> Dict[str, Any]:
         """Execute DualAR pipeline."""
-        from neurobrix.core.flow.audio_utils import check_reference_audio_component
-        check_reference_audio_component(
-            self.ctx.variable_resolver.resolved, self.ctx.executors,
-            required_components=("codec.encoder", "reference_encoder"), flow_name="dual_ar (compiled)",
-            topology=self.ctx.pkg.topology,
-        )
         flow = self.ctx.pkg.topology.get("flow", {})
         stages, defaults = flow.get("audio", {}).get("stages", []), self.ctx.pkg.defaults
         if not stages:

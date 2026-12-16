@@ -309,27 +309,24 @@ class SpeechCFMLeg(FlowLeg):
         pcm_np, pmel_np = extract_reference_mel_np(ref_path, voc)
         sp_enc = ref_slots["speaker_encoder"]
         from neurobrix.core.flow.speech_cfm import extract_graph_audio_input
-        self.engine._ensure_weights_loaded(sp_enc)
+        getattr(self.engine, "_ensure_weights_loaded")(sp_enc)
         sp_exec = self.ctx.executors[sp_enc]
-        in_key, sp_arr, dt_str = extract_graph_audio_input(ref_path, sp_exec, voc)
-        dt = DType[dt_str] if dt_str in DType.__members__ else dtype
+        in_key, sp_arr, dt_str = extract_graph_audio_input(ref_path, getattr(sp_exec, "_dag", None), voc)
+        dt = getattr(DType, dt_str, dtype)
         sp_in = Tensor.from_numpy(sp_arr, device=self._dev).to(dt)
         xv = sp_exec.run({in_key: sp_in})
         xv = next(iter(xv.values())) if isinstance(xv, dict) else xv
         xvec = (xv[0] if isinstance(xv, (tuple, list)) else xv).to(dtype)
-        if "speech_tokenizer" in ref_slots:
-            st_comp = ref_slots["speech_tokenizer"]
-            self.engine._ensure_weights_loaded(st_comp)
-            st_names = graph_input_names(self.ctx.executors.get(st_comp))
-            st_key = st_names[0] if st_names else "input"
-            st_in = Tensor.from_numpy(np.ascontiguousarray(pcm_np[None]), device=self._dev).to(dtype)
-            st_out = self._run(st_comp, **{st_key: st_in})
-            pt_t = st_out[0] if isinstance(st_out, (tuple, list)) else st_out
-            ptoks_np = np.asarray(pt_t.numpy(), dtype=np.int64)
-            if ptoks_np.ndim == 1:
-                ptoks_np = ptoks_np[None, :]
-        else:
-            ptoks_np = np.zeros((1, 0), dtype=np.int64)
+        st_comp = ref_slots["speech_tokenizer"]
+        getattr(self.engine, "_ensure_weights_loaded")(st_comp)
+        st_names = graph_input_names(self.ctx.executors.get(st_comp))
+        st_key = st_names[0] if st_names else "input"
+        st_in = Tensor.from_numpy(np.ascontiguousarray(pcm_np[None]), device=self._dev).to(dtype)
+        st_out = self._run(st_comp, **{st_key: st_in})
+        pt_t = st_out[0] if isinstance(st_out, (tuple, list)) else st_out
+        ptoks_np = np.asarray(pt_t.numpy(), dtype=np.int64)
+        if ptoks_np.ndim == 1:
+            ptoks_np = ptoks_np[None, :]
         return xvec, ptoks_np, pmel_np, "reference_audio"
 
     def token2wav(self, codes: List[int], seed: int, dev: int, dtype, span_ids: List[int]) -> None:

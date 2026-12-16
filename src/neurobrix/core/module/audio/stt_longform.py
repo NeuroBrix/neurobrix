@@ -56,52 +56,34 @@ def whisper_timestamp_ids(defaults: dict) -> Optional[Tuple[int, int]]:
 
 
 def _lookup_special_token_id(token_str: str, tokenizer) -> Optional[int]:
-    """Look up a special token like `<|fr|>` in an embedded tokenizer (including added_tokens) without vendor packages."""
+    """Look up a special token like `<|fr|>` in an embedded tokenizer."""
     if tokenizer is None:
         return None
-    targets = [tokenizer]
-    inner = getattr(tokenizer, "_tokenizer", None)
-    if inner is not None and inner is not tokenizer:
-        targets.append(inner)
-    for target in targets:
-        for method in ("token_to_id", "convert_tokens_to_ids"):
-            fn = getattr(target, method, None)
-            if callable(fn):
-                try:
-                    tid = fn(token_str)
-                except Exception:
-                    tid = None
-                if isinstance(tid, int) and tid >= 0:
-                    unk = getattr(target, "unk_token_id", None)
-                    if unk is None or tid != unk:
-                        return int(tid)
-        get_vocab = getattr(target, "get_vocab", None)
-        if callable(get_vocab):
-            try:
-                vocab = get_vocab()
-            except Exception:
-                vocab = None
-            if isinstance(vocab, dict) and token_str in vocab:
-                return int(vocab[token_str])
-        cfg = getattr(target, "_config", None)
-        if isinstance(cfg, dict):
-            for k, entry in (cfg.get("added_tokens_decoder") or {}).items():
-                if isinstance(entry, dict) and entry.get("content") == token_str:
-                    return int(k)
+    for method in ("token_to_id", "convert_tokens_to_ids"):
+        fn = getattr(tokenizer, method, None)
+        if not callable(fn):
+            continue
+        tid = fn(token_str)
+        if isinstance(tid, int) and tid >= 0 and tid != getattr(tokenizer, "unk_token_id", None):
+            return int(tid)
+    get_vocab = getattr(tokenizer, "get_vocab", None)
+    if callable(get_vocab):
+        vocab = get_vocab()
+        if isinstance(vocab, dict) and token_str in vocab:
+            return int(vocab[token_str])
     return None
 
 
 def _resolve_stt_control_token(name: str, table, tokenizer, *, kind: str) -> int:
-    """Resolve a language or task token ID from container metadata or embedded tokenizer."""
+    """Resolve a language or task special token ID from container metadata or embedded tokenizer."""
     key = name.strip().lower()
     if isinstance(table, dict):
         for k, v in table.items():
             if str(k).strip().lower() == key and v is not None:
                 return int(v)
-    for cand in (f"<|{key}|>", key):
-        tid = _lookup_special_token_id(cand, tokenizer)
-        if tid is not None:
-            return tid
+    tid = _lookup_special_token_id(f"<|{key}|>", tokenizer)
+    if tid is not None:
+        return tid
     declared = sorted(str(k) for k in table.keys()) if isinstance(table, dict) else []
     hint = f" (declared {kind}s: {declared})" if declared else ""
     raise RuntimeError(

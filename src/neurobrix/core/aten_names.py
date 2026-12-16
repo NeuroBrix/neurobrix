@@ -52,7 +52,6 @@ METADATA_OPS: FrozenSet[str] = frozenset({
 # consumed by classification, kernel dispatch AND the triton AMP
 # wrap sites, so an alias behaves exactly like its canonical op.
 ATEN_ALIASES: Dict[str, str] = {
-    "linalg_norm": "linalg_vector_norm",
     "multiply": "mul", "divide": "div", "subtract": "sub",
     "true_divide": "div", "absolute": "abs",
     "greater": "gt", "greater_equal": "ge",

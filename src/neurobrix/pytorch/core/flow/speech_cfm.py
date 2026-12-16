@@ -218,26 +218,23 @@ class SpeechCFMLeg(FlowLeg):
         pcm_np, pmel_np = extract_reference_mel_np(ref_path, voc)
         sp_enc = ref_slots["speaker_encoder"]
         from neurobrix.core.flow.speech_cfm import extract_graph_audio_input
-        self.engine._ensure_weights_loaded(sp_enc)
+        getattr(self.engine, "_ensure_weights_loaded")(sp_enc)
         sp_exec = self.ctx.executors[sp_enc]
-        in_key, sp_arr, dt_str = extract_graph_audio_input(ref_path, sp_exec, voc)
+        in_key, sp_arr, dt_str = extract_graph_audio_input(ref_path, getattr(sp_exec, "_dag", None), voc)
         dt = getattr(torch, dt_str, dtype) if isinstance(dt_str, str) else dtype
         sp_in = torch.from_numpy(sp_arr).to(device=device, dtype=dt)
         xv = sp_exec.run({in_key: sp_in})
         xv = next(iter(xv.values())) if isinstance(xv, dict) else xv
         xvec = (xv[0] if isinstance(xv, (tuple, list)) else xv).to(device=device, dtype=dtype)
-        if "speech_tokenizer" in ref_slots:
-            st_comp = ref_slots["speech_tokenizer"]
-            self.engine._ensure_weights_loaded(st_comp)
-            st_names = graph_input_names(self.ctx.executors.get(st_comp))
-            st_key = st_names[0] if st_names else "input"
-            st_in = torch.from_numpy(pcm_np[None]).to(device=device, dtype=dtype)
-            st_out = self._run(st_comp, **{st_key: st_in})
-            ptoks = (st_out[0] if isinstance(st_out, (tuple, list)) else st_out).to(device=device, dtype=torch.long)
-            if ptoks.dim() == 1:
-                ptoks = ptoks.unsqueeze(0)
-        else:
-            ptoks = torch.zeros((1, 0), dtype=torch.long, device=device)
+        st_comp = ref_slots["speech_tokenizer"]
+        getattr(self.engine, "_ensure_weights_loaded")(st_comp)
+        st_names = graph_input_names(self.ctx.executors.get(st_comp))
+        st_key = st_names[0] if st_names else "input"
+        st_in = torch.from_numpy(pcm_np[None]).to(device=device, dtype=dtype)
+        st_out = self._run(st_comp, **{st_key: st_in})
+        ptoks = (st_out[0] if isinstance(st_out, (tuple, list)) else st_out).to(device=device, dtype=torch.long)
+        if ptoks.dim() == 1:
+            ptoks = ptoks.unsqueeze(0)
         pmel = torch.from_numpy(pmel_np).to(device=device, dtype=torch.float32)
         return xvec, ptoks, pmel, "reference_audio"
 

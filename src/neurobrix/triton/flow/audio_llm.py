@@ -14,6 +14,7 @@ ZERO SEMANTIC: no model-specific knowledge. ZERO HARDCODE: all
 parameters from the NBX container / defaults.json.
 """
 
+from neurobrix.core.flow.audio_utils import resolve_audio_llm_prompt_ids
 import time
 import numpy as np
 from typing import Any, Dict, List, Optional
@@ -193,10 +194,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
                    f"{tuple(audio_embeds.shape)}")
 
         # Build prompt: prefix_embeds + audio_embeds + suffix_embeds
-        from neurobrix.core.flow.audio_utils import resolve_audio_llm_prompt_ids
-        _tok = (getattr(self.ctx, "modules", None) or {}).get("tokenizer")
-        prefix_ids, suffix_ids = resolve_audio_llm_prompt_ids(
-            self.ctx.variable_resolver.resolved, defaults, _tok)
+        prefix_ids, suffix_ids = resolve_audio_llm_prompt_ids(self.ctx.variable_resolver.resolved, defaults, (self.ctx.modules or {}).get("tokenizer"))
 
         parts: List[Tensor] = []
         if prefix_ids:

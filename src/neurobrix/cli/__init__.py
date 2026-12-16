@@ -130,6 +130,18 @@ def _add_accel_flags(p):
                    help="Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights)")
 
 
+def _add_audio_speech_flags(p):
+    p.add_argument('--reference-audio', default=None, dest='reference_audio',
+                   help='Reference audio WAV path (refused unless container declares speaker_encoder + speech_tokenizer)')
+    p.add_argument('--speaker', '--voice', default=None, dest='speaker',
+                   help='Voice or speaker preset id (tts, speech)')
+    p.add_argument('--language', default=None, dest='language',
+                   help='Spoken language code or name, or auto (stt, audio_llm)')
+    p.add_argument('--task', default=None, dest='task',
+                   choices=['transcribe', 'translate'],
+                   help='Audio task: transcribe or translate (stt)')
+
+
 def _add_run_arguments(p):
     """The request arguments shared by `run` and `calibrate` (one list, one help)."""
     p.add_argument('--model', default=None, help='Model name (auto-detected from running daemon if omitted)')
@@ -183,15 +195,7 @@ def _add_run_arguments(p):
                             help='Inpainting mask image path (image inpainting mode)')
     p.add_argument('--reference-image', default=None, dest='reference_image',
                             help='Style reference image (not wired in this version: refused by name)')
-    p.add_argument('--reference-audio', default=None, dest='reference_audio',
-                            help='Reference audio WAV path for voice cloning (tts, speech)')
-    p.add_argument('--speaker', '--voice', default=None, dest='speaker',
-                            help='Voice or speaker preset id (tts, speech)')
-    p.add_argument('--language', default=None, dest='language',
-                            help='Spoken language code or name, or auto (stt, audio_llm)')
-    p.add_argument('--task', default=None, dest='task',
-                            choices=['transcribe', 'translate'],
-                            help='Audio task: transcribe or translate (stt)')
+    _add_audio_speech_flags(p)
     p.add_argument('--video', default=None, dest='video',
                             help='Input video path (video v2v)')
     p.add_argument('--num-frames', type=int, default=None, dest='num_frames',

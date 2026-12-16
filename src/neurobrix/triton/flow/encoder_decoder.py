@@ -176,6 +176,16 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
         from neurobrix.triton.flow.decoder_cache import open_decoder_cache
         return open_decoder_cache(self.ctx, dec_name, max_tokens)
 
+    def _forced_map_for_window(self, defaults, ts_ids, timestamps: bool):
+        from neurobrix.core.module.audio.stt_longform import whisper_forced_map
+        res = self.ctx.variable_resolver.resolved
+        return whisper_forced_map(
+            defaults, ts_ids, timestamps=timestamps,
+            language=res.get("global.language") or res.get("language"),
+            task=res.get("global.task") or res.get("task"),
+            tokenizer=self.ctx.modules.get("tokenizer"),
+        )
+
     def _decode_one_window(self, decoder_stage, dec_name, defaults,
                            _all_ids, _all_texts, seek_ctx=None, ts_ids=None,
                            mel_frames=None, encoder_frames=None):
@@ -213,13 +223,7 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
         # compiled flow; long-form drops a forced <|notimestamps|>).
         from neurobrix.core.module.audio.stt_longform import (
             whisper_begin_index, whisper_forced_map)
-        _res = self.ctx.variable_resolver.resolved
-        forced_map = whisper_forced_map(
-            defaults, ts_ids, timestamps=seek_ctx is not None,
-            language=_res.get("global.language") or _res.get("language"),
-            task=_res.get("global.task") or _res.get("task"),
-            tokenizer=self.ctx.modules.get("tokenizer"),
-        )
+        forced_map = self._forced_map_for_window(defaults, ts_ids, seek_ctx is not None)
         begin = whisper_begin_index(forced_map)
 
         _log.debug(f"   [{dec_name}] Generating tokens (max={max_tokens})...")

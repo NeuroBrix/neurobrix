@@ -24,11 +24,11 @@ def preprocess_text_input(ctx: FlowContext) -> None:
 
     # Apply TTS prompt template if configured (with optional {voice} from --voice/--speaker)
     tts_template = ctx.pkg.defaults.get("tts_prompt_template")
-    from neurobrix.core.flow.audio_utils import apply_tts_template, _request_voice_from_resolved
+    from neurobrix.core.flow.audio_utils import apply_tts_template, request_voice_from_resolved, shipped_voices
     prompt = apply_tts_template(
         prompt, tts_template,
-        voice=_request_voice_from_resolved(ctx.variable_resolver.resolved),
-        defaults=ctx.pkg.defaults,
+        voice=request_voice_from_resolved(ctx.variable_resolver.resolved),
+        defaults=ctx.pkg.defaults, has_voicepack=bool(shipped_voices(ctx.nbx_path_str)[1]),
     )
 
     tokenizer = ctx.modules.get("tokenizer")

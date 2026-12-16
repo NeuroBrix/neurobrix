@@ -144,6 +144,10 @@ class TTSLLMEngine(ComponentFlowHandler):
         if not isinstance(ref_audio, torch.Tensor) and ref_path is None:
             log.debug(f"   [{comp_name}] Skipped (no reference audio)")
             return None
+        sp_cfg = speech_contract(self.ctx) or {}
+        if not isinstance(ref_audio, torch.Tensor):
+            from neurobrix.core.flow.speech_cfm import reference_audio_encoder_slots
+            reference_audio_encoder_slots(sp_cfg.get("components") or {}, self.ctx.executors)
         log.debug(f"   [{comp_name}] Running voice encoder...")
         start = time.perf_counter()
         self._ensure_weights_loaded(comp_name)
@@ -153,10 +157,7 @@ class TTSLLMEngine(ComponentFlowHandler):
             in_key = in_names[0] if in_names else "mels"
             ve_in = ref_audio
         else:
-            from neurobrix.core.flow.speech_cfm import reference_audio_encoder_slots
-            sp_comps = (speech_contract(self.ctx) or {}).get("components") or {}
-            reference_audio_encoder_slots(sp_comps, self.ctx.executors)
-            in_key, arr_np, dtype_str = extract_graph_audio_input(ref_path, ve_exec)
+            in_key, arr_np, dtype_str = extract_graph_audio_input(ref_path, getattr(ve_exec, "_dag", None), sp_cfg.get("vocoder") or {})
             dev = getattr(ve_exec, "device", self.ctx.primary_device)
             dt = getattr(torch, dtype_str, torch.float32) if isinstance(dtype_str, str) else torch.float32
             ve_in = torch.from_numpy(arr_np).to(device=dev, dtype=dt)

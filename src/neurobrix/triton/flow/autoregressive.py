@@ -532,10 +532,10 @@ class TritonAutoregressiveHandler:
         chat_mode = declared_chat_mode(defaults, self.ctx.variable_resolver.resolved.get("global.chat_mode"))
 
         if defaults.get("tts_prompt_template") or defaults.get("voices"):
-            from neurobrix.core.flow.audio_utils import apply_tts_template, _request_voice_from_resolved
+            from neurobrix.core.flow.audio_utils import apply_tts_template, request_voice_from_resolved
             prompt = apply_tts_template(
                 prompt, defaults.get("tts_prompt_template"),
-                voice=_request_voice_from_resolved(self.ctx.variable_resolver.resolved),
+                voice=request_voice_from_resolved(self.ctx.variable_resolver.resolved),
                 defaults=defaults,
             )
         token_ids = prompt_token_ids(tokenizer, prompt, defaults, is_image_ar, chat_mode)
