@@ -549,7 +549,10 @@ class TritonAutoregressiveHandler:
                 voice=request_voice_from_resolved(self.ctx.variable_resolver.resolved),
                 defaults=defaults,
             )
-        token_ids = prompt_token_ids(tokenizer, prompt, defaults, is_image_ar, chat_mode)
+        enable_thinking = self.ctx.variable_resolver.resolved.get("global.enable_thinking")
+        token_ids = prompt_token_ids(
+            tokenizer, prompt, defaults, is_image_ar, chat_mode, enable_thinking=enable_thinking
+        )
         token_ids = _flatten_tokenizer_output(token_ids)
         ids_np_cond = np.array([token_ids], dtype=np.int64)
 

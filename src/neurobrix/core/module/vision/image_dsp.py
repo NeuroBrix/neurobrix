@@ -610,3 +610,75 @@ def vace_fold_mask_np(mask: np.ndarray, latent_t: int, latent_h: int, latent_w: 
     f = f.reshape(sh * sw, t, latent_h, latent_w)
     src = np.minimum(np.floor((np.arange(latent_t) + 0.5) * (t / latent_t)).astype(np.int64), t - 1)
     return np.ascontiguousarray(f[:, src][None])
+
+
+def _video_frame_count(ffmpeg_mod, video_path: str) -> int:
+    try:
+        n, _secs = ffmpeg_mod.count_frames_and_secs(str(video_path))
+        if isinstance(n, (int, float)) and n > 0:
+            return int(n)
+    except Exception:
+        pass
+    gen = ffmpeg_mod.read_frames(str(video_path))
+    try:
+        next(gen)  # metadata dict
+        return sum(1 for _ in gen)
+    finally:
+        gen.close()
+
+
+def v2v_vae_condition_np(
+    video_path: str,
+    *,
+    height: int,
+    width: int,
+    num_frames: Optional[int] = None,
+    fit: Optional[dict] = None,
+) -> np.ndarray:
+    """Stream a source video into a normalized [1, 3, T, H, W] float32 clip in [-1, 1] for v2v conditioning.
+
+    Uses the runtime `imageio_ffmpeg` dependency (zero dev-only `imageio` requirement, works in both compiled and
+    zero-Torch installs), subsampling on the fly so full-resolution frames are never buffered in RAM, applying
+    the container's `condition_image_fit` via `_fit_condition`, and refusing by name when the clip has fewer
+    frames than requested.
+    """
+    if not height or not width:
+        raise RuntimeError(
+            f"ZERO FALLBACK: v2v_vae_condition needs the run's height and width (given {height!r} x {width!r})."
+        )
+    _check_fit(fit)
+    from PIL import Image
+    ffmpeg_mod = ensure_python_dep("imageio_ffmpeg", "imageio-ffmpeg>=0.4.0", "reading input video frames")
+    try:
+        total = _video_frame_count(ffmpeg_mod, video_path)
+    except Exception as exc:
+        raise RuntimeError(f"ZERO FALLBACK: could not decode video {video_path!r} ({exc})") from exc
+    if total <= 0:
+        raise RuntimeError(f"ZERO FALLBACK: video {video_path!r} yielded 0 frames.")
+    target_t = int(num_frames) if num_frames else total
+    if total < target_t:
+        raise RuntimeError(
+            f"ZERO FALLBACK: input video {video_path!r} has {total} frame(s), fewer than the requested "
+            f"{target_t} frame(s)."
+        )
+    h, w = int(height), int(width)
+    indices = np.linspace(0, total - 1, target_t).round().astype(int).tolist()
+    needed = set(indices)
+    sampled = {}
+    gen = ffmpeg_mod.read_frames(str(video_path))
+    try:
+        meta = next(gen)
+        w0, h0 = meta["size"]
+        for idx, raw in enumerate(gen):
+            if idx in needed:
+                arr = np.frombuffer(raw, dtype=np.uint8).reshape(h0, w0, 3)
+                sampled[idx] = _fit_condition(Image.fromarray(arr, mode="RGB"), h, w, fit)
+                if len(sampled) == len(needed):
+                    break
+    except Exception as exc:
+        raise RuntimeError(f"ZERO FALLBACK: could not decode video {video_path!r} ({exc})") from exc
+    finally:
+        gen.close()
+    arrs = [sampled[i] for i in indices]
+    clip = np.stack(arrs, axis=0).transpose(3, 0, 1, 2)[None, ...]
+    return np.ascontiguousarray(clip, dtype=np.float32)

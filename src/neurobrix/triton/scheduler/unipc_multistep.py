@@ -19,7 +19,7 @@ import numpy as np
 
 from nbxtensor import Tensor
 
-from .noise_schedules import sigma_to_alpha_sigma_t
+from .noise_schedules import TritonMultistepNoiseMixin, sigma_to_alpha_sigma_t
 
 
 def _safelog(v: float) -> float:
@@ -36,7 +36,7 @@ def _safelog(v: float) -> float:
     return float("nan")
 
 
-class TritonUniPCMultistepScheduler:
+class TritonUniPCMultistepScheduler(TritonMultistepNoiseMixin):
     """Zero-torch UniPC multistep scheduler (Tensor latents), order <= 2."""
 
     def __init__(self, config: dict):
@@ -111,6 +111,8 @@ class TritonUniPCMultistepScheduler:
         self.lower_order_nums = 0
         self.last_sample = None
         self.this_order = 0
+
+
 
     def _init_step_index(self, timestep):
         ts = int(timestep.item()) if isinstance(timestep, Tensor) else int(timestep)

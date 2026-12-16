@@ -40,6 +40,8 @@ inputs:
     - flag: "--cfg"
     - flag: "--height"
     - flag: "--width"
+    - flag: "--negative-prompt"
+    - flag: "--strength"
 
 modes:
   supported: ["t2v", "i2v", "v2v"]

@@ -12,10 +12,10 @@ import numpy as np
 
 import nbxtensor as nt
 from nbxtensor import Tensor
-from .noise_schedules import get_beta_schedule, betas_to_alphas_cumprod, get_timesteps_np
+from .noise_schedules import TritonScheduleBeginMixin, triton_vp_add_noise, get_beta_schedule, betas_to_alphas_cumprod, get_timesteps_np
 
 
-class TritonDDIMScheduler:
+class TritonDDIMScheduler(TritonScheduleBeginMixin):
     def __init__(self, config: dict):
         self.config = config
         self.num_train_timesteps = int(config.get("num_train_timesteps", 1000))
@@ -69,6 +69,10 @@ class TritonDDIMScheduler:
         self.timesteps = [Tensor.from_numpy(np.array([float(t)], dtype=np.float32))
                           for t in self._ts_np]
         self._step_index = None
+
+
+    def add_noise(self, original_samples: Tensor, noise: Tensor, timestep) -> Tensor:
+        return triton_vp_add_noise(self.alphas_cumprod, original_samples, noise, timestep)
 
     def _init_step_index(self, timestep):
         t = int(timestep.item()) if isinstance(timestep, Tensor) else int(timestep)

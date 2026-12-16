@@ -13,6 +13,7 @@ ZERO FALLBACK: shift MUST come from NBX config.
 import torch
 from typing import Dict, Any, Union, Optional
 from neurobrix.core.module.scheduler.base import FlowSchedulerBase
+from neurobrix.pytorch.core.module.scheduler.utils.helpers import flow_add_noise
 from neurobrix.core.module.scheduler.config import FlowSchedulerConfig
 from neurobrix.core.module.scheduler.flow.flow_euler import dynamic_shift_mu, flow_sigma_schedule, validate_dynamic_shift_length, validate_sigma_schedule  # this file's pure names: one object, shared state
 
@@ -132,6 +133,9 @@ class FlowEulerScheduler(FlowSchedulerBase):
         # shift * t / (1 + (shift - 1) * t)
         return mu * timesteps / (1 + (mu - 1) * timesteps)
 
+    def add_noise(self, original_samples: torch.Tensor, noise: torch.Tensor, timestep: Union[float, torch.Tensor]) -> torch.Tensor:
+        return flow_add_noise(self.sigmas, self.timesteps, original_samples, noise, timestep, self.invert_sigmas)
+
     def step(
         self,
         model_output: torch.Tensor,
@@ -249,6 +253,9 @@ class RectifiedFlowScheduler(FlowSchedulerBase):
             self.timesteps = self.timesteps.to(device)
 
         self._step_index = 0
+
+    def add_noise(self, original_samples: torch.Tensor, noise: torch.Tensor, timestep: Union[float, torch.Tensor]) -> torch.Tensor:
+        return flow_add_noise(self.timesteps, self.timesteps, original_samples, noise, timestep, False)
 
     def step(
         self,
