@@ -392,87 +392,113 @@ def _encode_no_special(tokenizer, text: str) -> List[int]:
     return [int(x) for x in (ids.tolist() if hasattr(ids, "tolist") else list(ids))]
 
 
-def resolve_audio_llm_prompt_ids(resolved: Dict[str, Any], defaults: Dict[str, Any],
-                                 tokenizer) -> Tuple[List[int], List[int]]:
-    """Resolve (prefix_ids, suffix_ids) surrounding projected audio embeddings in audio_llm flows.
+def validate_audio_speech_request_flags(
+    family: Optional[str],
+    *,
+    language: Optional[str] = None,
+    task: Optional[str] = None,
+    reference_audio: Optional[str] = None,
+    mode: Optional[str] = None,
+) -> None:
+    """Refuse audio/speech request flags (`--language`, `--task`, `--reference-audio`)
+    on families or modes that never read them (ZERO FALLBACK, shared by cold CLI,
+    warm CLI, and InferenceEngine)."""
+    fam = str(family or "").lower()
+    if language is not None and fam not in ("stt", "audio_llm"):
+        raise RuntimeError(f"ZERO FALLBACK: --language {language!r} is not read by family {fam!r}.")
+    if task is not None and fam != "stt":
+        raise RuntimeError(f"ZERO FALLBACK: --task {task!r} is not read by family {fam!r}.")
+    if reference_audio is not None:
+        if fam == "multimodal":
+            m = str(mode or "").strip().lower()
+            if m not in ("speech", "omni", "audio", "tts"):
+                raise RuntimeError(
+                    f"ZERO FALLBACK: --reference-audio {reference_audio!r} is not read by "
+                    f"multimodal mode {(m or 'text')!r} (only speech-output modes read it)."
+                )
+        elif fam not in ("tts", "audio"):
+            raise RuntimeError(f"ZERO FALLBACK: --reference-audio {reference_audio!r} is not read by family {fam!r}.")
 
-    Uses the container's embedded `stt_prefix_ids` / `stt_suffix_ids` when no custom user prompt
-    or system prompt is requested. Refuses `--task` (audio_llm has no task control tokens) and
-    refuses `--language` unless `audio_prompt_template` declares `{language}`. Uses
-    `audio_prompt_template`, `tokenizer.has_chat_template()` with `audio_placeholder`, or
-    inserts the tokenized user prompt before the container's `stt_suffix_ids` (never dropping
-    the assistant turn suffix and never inventing prompt text)."""
+
+def _render_audio_prompt_template(
+    tpl: str, tokenizer, user_prompt: str, default_prompt: str, system_prompt: str, language: str,
+) -> Tuple[List[int], List[int]]:
+    if language and "{language}" not in tpl:
+        raise RuntimeError(
+            f"ZERO FALLBACK: --language {language!r} is not supported by this audio_llm container "
+            "(audio_prompt_template declares no {language} slot)."
+        )
+    rendered = tpl.format(audio="{audio}", prompt=user_prompt or default_prompt, system=system_prompt, language=language)
+    pre_txt, post_txt = rendered.split("{audio}", 1)
+    return _encode_no_special(tokenizer, pre_txt), _encode_no_special(tokenizer, post_txt)
+
+
+def _render_audio_chat_template(
+    placeholder: str, tokenizer, user_prompt: str, system_prompt: str,
+) -> Optional[Tuple[List[int], List[int]]]:
+    has_ct_fn = getattr(tokenizer, "has_chat_template", None)
+    has_ct = bool(has_ct_fn()) if callable(has_ct_fn) else bool(getattr(tokenizer, "chat_template_text", None))
+    if not (callable(getattr(tokenizer, "apply_chat_template", None)) and has_ct):
+        return None
+    messages = [{"role": "system", "content": system_prompt}] if system_prompt else []
+    content = f"{placeholder}\n{user_prompt}" if user_prompt else placeholder
+    messages.append({"role": "user", "content": content})
+    rendered = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+    if placeholder not in rendered:
+        return None
+    pre_txt, post_txt = rendered.split(placeholder, 1)
+    return _encode_no_special(tokenizer, pre_txt), _encode_no_special(tokenizer, post_txt)
+
+
+def resolve_audio_llm_prompt_ids(
+    resolved: Dict[str, Any], defaults: Dict[str, Any], tokenizer=None,
+) -> Tuple[List[int], List[int]]:
+    """Return `(prefix_ids, suffix_ids)` for an `audio_llm` run (shared by both branches).
+
+    Preserves the container's `stt_prefix_ids`/`stt_suffix_ids` when no custom prompt, language,
+    or system prompt is requested. Refuses `--task` and refuses `--language` unless
+    `audio_prompt_template` declares `{language}`."""
     default_prefix = [int(x) for x in defaults.get("stt_prefix_ids", [1])]
     default_suffix = [int(x) for x in defaults.get("stt_suffix_ids", [])]
-
     task = str(resolved.get("global.task") or resolved.get("task") or "").strip().lower()
     if task:
         raise RuntimeError(
             f"ZERO FALLBACK: --task {task!r} is not supported by audio_llm containers "
             "(use --prompt to give a natural-language instruction instead)."
         )
-
     user_prompt = str(resolved.get("global.prompt") or resolved.get("prompt") or "").strip()
     system_prompt = str(resolved.get("global.system") or resolved.get("system") or "").strip()
     language = str(resolved.get("global.language") or resolved.get("language") or "").strip()
     default_prompt = str(defaults.get("default_prompt") or "").strip()
-
-    has_custom_prompt = bool(user_prompt) and user_prompt != default_prompt
-    if not has_custom_prompt and not system_prompt and not language:
+    if not (bool(user_prompt) and user_prompt != default_prompt) and not system_prompt and not language:
         return default_prefix, default_suffix
-
     if tokenizer is None:
         raise RuntimeError(
             "ZERO FALLBACK: custom --prompt/--system/--language on audio_llm requires the "
             "container's embedded tokenizer module, but none is loaded."
         )
-
     tpl = defaults.get("audio_prompt_template")
     if isinstance(tpl, str) and "{audio}" in tpl:
-        if language and "{language}" not in tpl:
-            raise RuntimeError(
-                f"ZERO FALLBACK: --language {language!r} is not supported by this audio_llm container "
-                "(audio_prompt_template declares no {language} slot)."
-            )
-        rendered = tpl.format(audio="{audio}", prompt=user_prompt or default_prompt, system=system_prompt, language=language)
-        pre_txt, post_txt = rendered.split("{audio}", 1)
-        return _encode_no_special(tokenizer, pre_txt), _encode_no_special(tokenizer, post_txt)
-
+        return _render_audio_prompt_template(tpl, tokenizer, user_prompt, default_prompt, system_prompt, language)
     if language and language.lower() != "auto":
         raise RuntimeError(
             f"ZERO FALLBACK: --language {language!r} is not supported by this audio_llm container "
             "(no audio_prompt_template with {language} declared in runtime/defaults.json)."
         )
-
     placeholder = defaults.get("audio_placeholder")
-    has_ct_fn = getattr(tokenizer, "has_chat_template", None)
-    has_ct = bool(has_ct_fn()) if callable(has_ct_fn) else bool(getattr(tokenizer, "chat_template_text", None))
-    if isinstance(placeholder, str) and placeholder and callable(getattr(tokenizer, "apply_chat_template", None)) and has_ct:
-        messages = []
-        if system_prompt:
-            messages.append({"role": "system", "content": system_prompt})
-        content = f"{placeholder}\n{user_prompt}" if user_prompt else placeholder
-        messages.append({"role": "user", "content": content})
-        rendered = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-        if placeholder in rendered:
-            pre_txt, post_txt = rendered.split(placeholder, 1)
-            return _encode_no_special(tokenizer, pre_txt), _encode_no_special(tokenizer, post_txt)
-
+    if isinstance(placeholder, str) and placeholder:
+        chat_res = _render_audio_chat_template(placeholder, tokenizer, user_prompt, system_prompt)
+        if chat_res is not None:
+            return chat_res
     if not default_suffix:
         raise RuntimeError(
             "ZERO FALLBACK: this audio_llm container declares no audio_prompt_template, "
             "no audio_placeholder chat template, and no stt_suffix_ids turn marker to frame a custom prompt."
         )
-
-    prefix_ids = list(default_prefix)
-    if system_prompt:
-        prefix_ids = prefix_ids + _encode_no_special(tokenizer, system_prompt)
+    prefix_ids = default_prefix + (_encode_no_special(tokenizer, system_prompt) if system_prompt else [])
     prompt_ids = _encode_no_special(tokenizer, user_prompt) if user_prompt else []
     tail = defaults.get("stt_suffix_tail_ids")
-    if isinstance(tail, list) and tail:
-        turn_suffix = [int(x) for x in tail]
-    else:
-        turn_suffix = _custom_prompt_turn_suffix(tokenizer, default_suffix)
+    turn_suffix = [int(x) for x in tail] if isinstance(tail, list) and tail else _custom_prompt_turn_suffix(tokenizer, default_suffix)
     return prefix_ids, prompt_ids + turn_suffix
 
 

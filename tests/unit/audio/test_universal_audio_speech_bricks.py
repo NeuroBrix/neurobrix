@@ -224,3 +224,33 @@ def test_triton_bound_linalg_norm_allows_vector_and_none_refuses_matrix():
         fn(_Arr((4, 4)), 2.0, None, False)
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         fn(_Arr((2, 4, 4)), 1.0, [1, 2], False)
+
+
+def test_unread_audio_flags_refused_on_warm_serving_and_non_speech_multimodal():
+    from types import SimpleNamespace
+    from neurobrix.cli.commands.run import _bind_and_validate_audio_speech_inputs, _bind_warm_audio_flags
+    from neurobrix.serving.engine import InferenceEngine, _ReadKeys
+
+    # Cold multimodal text/chat mode refuses --reference-audio; speech mode accepts it
+    for mode in (None, "text", "chat"):
+        args = SimpleNamespace(speaker=None, language=None, task=None, reference_audio="/tmp/ref.wav", mode=mode)
+        with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+            _bind_and_validate_audio_speech_inputs(args, "multimodal", {})
+    args_sp = SimpleNamespace(speaker=None, language=None, task=None, reference_audio="/tmp/ref.wav", mode="speech")
+    inp = {}
+    _bind_and_validate_audio_speech_inputs(args_sp, "multimodal", inp)
+    assert inp["global.reference_audio"] == "/tmp/ref.wav"
+
+    # Warm CLI path refuses language/task/reference_audio on non-reading llm family
+    for field, val in (("language", "fr"), ("task", "translate"), ("reference_audio", "/tmp/ref.wav")):
+        kw = {"speaker": None, "language": None, "task": None, "reference_audio": None}
+        kw[field] = val
+        with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+            _bind_warm_audio_flags(SimpleNamespace(**kw), "llm", None, {})
+
+    # Serving InferenceEngine._request_inputs refuses language/task/reference_audio on llm
+    eng = InferenceEngine.__new__(InferenceEngine)
+    eng._family = "llm"
+    for field, val in (("language", "fr"), ("task", "translate"), ("reference_audio", "/tmp/ref.wav")):
+        with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+            eng._request_inputs("hello", _ReadKeys({field: val}))
