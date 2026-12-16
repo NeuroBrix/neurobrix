@@ -928,6 +928,7 @@ class InferenceEngine:
             for name in list(self._executor.executors.keys()):
                 self._executor._unload_component_weights(name)
             self._executor.release_host_tiers()     # the streamed pieces held in host RAM, kept across requests
+            self._executor.release_kept_kv_caches()     # the KV caches kept between requests: the card's, all of it
 
         # Memory Manager doctrine order: refs dropped above, then a
         # cycle collection so NBXTensor/arena finalizers actually run
