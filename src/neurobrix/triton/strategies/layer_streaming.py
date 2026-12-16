@@ -23,9 +23,10 @@ the Triton engine's.
 
 from __future__ import annotations
 
+import math
 import os
 
-from typing import Any, Callable, Dict, List, Optional
+from typing import Mapping, Any, Callable, Dict, List, Optional
 
 from neurobrix.core.runtime.graph_executor import output_key
 from neurobrix.triton.strategies.base import TritonStrategy
@@ -854,10 +855,29 @@ class LayerStreamingStrategy(TritonStrategy):
                        inputs: Dict[str, Any]) -> Dict[str, Any]:
         return self.transfer_dict(inputs, self.context.get_device(component_name))
 
+    @staticmethod
+    def _validate_disk_stream_spec(spec: Mapping[str, Any]) -> None:
+        from neurobrix.triton.strategies.disk_tensor_stream import _require_sf_dtype
+        shard_path = spec["shard_path"]
+        key = spec.get("weight_key") or spec.get("name") or "<unknown>"
+        if not os.path.isfile(shard_path):
+            raise ValueError(f"ZERO FALLBACK: disk-stream shard missing for {key!r}: {shard_path}")
+        fsize = os.path.getsize(shard_path)
+        info = _require_sf_dtype(spec["sf_dtype"])
+        need = math.prod(int(d) for d in spec["shape"]) * int(info[2])
+        offset = int(spec["base_offset"])
+        if fsize <= 0 or offset < 0 or offset + need > fsize:
+            raise ValueError(
+                f"ZERO FALLBACK: disk-stream span {key!r} [{offset}:{offset + need}] exceeds shard size {fsize}"
+            )
+
     def get_disk_shard_maps(self):
         if self._disk_shard_maps is None:
             import mmap
             from nbxtensor.io import ShardMaps
+            from neurobrix.triton.strategies.disk_tensor_stream import disk_stream_supported
+            if not disk_stream_supported():
+                raise RuntimeError("ZERO FALLBACK: disk streaming requires mmap.madvise(MADV_DONTNEED)")
             self._disk_shard_maps = ShardMaps(access=mmap.ACCESS_READ, no_cache=True)
         return self._disk_shard_maps
 
@@ -868,7 +888,12 @@ class LayerStreamingStrategy(TritonStrategy):
         specs = (getattr(self.context, "disk_stream_tensors", None) or {}).get(component_name) or {}
         if not specs:
             return {}
-        from neurobrix.triton.strategies.disk_tensor_stream import execute_disk_stream_tensors
+        from neurobrix.triton.strategies.disk_tensor_stream import disk_stream_supported, execute_disk_stream_tensors
+        if not disk_stream_supported():
+            raise RuntimeError("ZERO FALLBACK: disk streaming requires mmap.madvise(MADV_DONTNEED)")
+        items = specs.values() if isinstance(specs, Mapping) else specs
+        for spec in items:
+            self._validate_disk_stream_spec(spec)
         return execute_disk_stream_tensors(self.get_disk_shard_maps(), specs, inputs, device=device,
                                            compute_dtype=compute_dtype)
 
@@ -878,26 +903,52 @@ class LayerStreamingStrategy(TritonStrategy):
 
     def run_disk_stream_embed(self, specs: Dict[str, Any], input_ids, *, device: str, compute_dtype: Any = None):
         """Stream embedding rows for `input_ids` from `specs` without loading the full table."""
-        from neurobrix.triton.strategies.disk_tensor_stream import stream_embedding_rows
+        import nbxtensor as _nbx
+        from neurobrix.triton.strategies.disk_tensor_stream import (
+            _require_sf_dtype,
+            _resolve_target_dtype,
+            disk_stream_supported,
+            stream_embedding_rows,
+        )
         embed_candidates = [s for s in specs.values() if s.get("kind") == "embed"]
         if not embed_candidates:
             return None
         if len(embed_candidates) > 1:
             raise RuntimeError(f"ZERO FALLBACK: ambiguous disk-stream embed specs {[s.get('weight_key') for s in embed_candidates]}")
+        if not disk_stream_supported():
+            raise RuntimeError("ZERO FALLBACK: disk streaming requires mmap.madvise(MADV_DONTNEED)")
         embed_spec = embed_candidates[0]
+        self._validate_disk_stream_spec(embed_spec)
         ids = input_ids.numpy().reshape(-1).tolist() if hasattr(input_ids, "numpy") else list(input_ids)
         rows, hidden_dim = embed_spec["shape"]
-        out = stream_embedding_rows(
-            self.get_disk_shard_maps(),
-            embed_spec["shard_path"],
-            embed_spec["base_offset"],
-            ids,
-            rows,
-            hidden_dim,
-            embed_spec["sf_dtype"],
-            device=str(device),
-            compute_dtype=compute_dtype,
-        )
+        info = _require_sf_dtype(embed_spec["sf_dtype"])
+        target_dtype = _resolve_target_dtype(embed_spec["sf_dtype"], compute_dtype)
+        from nbxtensor.dtype.itemsize import itemsize as _dtype_itemsize
+        target_itemsize = int(_dtype_itemsize(target_dtype))
+        row_b = int(hidden_dim) * (info[2] + target_itemsize) if target_dtype != info[1] else int(hidden_dim) * info[2]
+        cb = int(embed_spec.get("chunk_bytes") or 0)
+        if cb > 0 and len(ids) > 0 and len(ids) * row_b > cb:
+            step = max(1, cb // max(1, row_b))
+            out = _nbx.empty((len(ids), int(hidden_dim)), dtype=target_dtype, device=str(device))
+            for i in range(0, len(ids), step):
+                sub = ids[i:i + step]
+                out[i:i + len(sub)] = stream_embedding_rows(
+                    self.get_disk_shard_maps(), embed_spec["shard_path"], embed_spec["base_offset"],
+                    sub, rows, hidden_dim, embed_spec["sf_dtype"],
+                    device=str(device), compute_dtype=compute_dtype,
+                )
+        else:
+            out = stream_embedding_rows(
+                self.get_disk_shard_maps(),
+                embed_spec["shard_path"],
+                embed_spec["base_offset"],
+                ids,
+                rows,
+                hidden_dim,
+                embed_spec["sf_dtype"],
+                device=str(device),
+                compute_dtype=compute_dtype,
+            )
         if hasattr(input_ids, "shape") and len(input_ids.shape) == 2:
             return out.reshape(int(input_ids.shape[0]), int(input_ids.shape[1]), int(hidden_dim))
         return out

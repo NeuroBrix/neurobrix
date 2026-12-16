@@ -15,6 +15,7 @@ import numpy as np
 import nbxtensor
 from nbxtensor.device import device_names as _device_names
 from nbxtensor.dtype import parse_dtype
+from nbxtensor.dtype.itemsize import itemsize as _dtype_itemsize
 from nbxtensor.io import SF_DTYPE_INFO
 from neurobrix.triton.mapped_pages import ShardMaps, can_drop_pages, read_mapped_tensor
 
@@ -93,13 +94,13 @@ def stream_linear_chunks(
     info = _require_sf_dtype(sf_dtype)
     target_dtype = _resolve_target_dtype(sf_dtype, compute_dtype)
     row_bytes = int(in_features) * info[2]
-    target_itemsize = int(getattr(target_dtype, "itemsize", info[2]))
+    target_itemsize = int(_dtype_itemsize(target_dtype))
     eff_row_bytes = int(in_features) * (info[2] + target_itemsize) if target_dtype != info[1] else row_bytes
     if row_bytes > 0 and int(chunk_bytes) < row_bytes:
         raise ValueError(f"ZERO FALLBACK: chunk_bytes ({chunk_bytes}) is smaller than one weight row ({row_bytes} bytes)")
     chunk_rows = max(1, int(chunk_bytes) // max(1, eff_row_bytes))
     dev = str(getattr(hidden, "device", "cpu"))
-    dev_chunks = []
+    out = nbxtensor.empty((*hidden.shape[:-1], int(out_features)), dtype=target_dtype, device=dev)
     for start_row in range(0, out_features, chunk_rows):
         nrows = min(chunk_rows, out_features - start_row)
         offset = int(base_offset) + start_row * row_bytes
@@ -107,9 +108,9 @@ def stream_linear_chunks(
         if parse_dtype(str(w_t.dtype)) != target_dtype:
             w_t = w_t.to(target_dtype)
         h_cast = hidden if getattr(hidden, "dtype", None) == w_t.dtype else hidden.to(w_t.dtype)
-        dev_chunks.append(nbxtensor.matmul(h_cast, nbxtensor.transpose(w_t, 0, 1)))
+        out[..., start_row:start_row + nrows] = nbxtensor.matmul(h_cast, nbxtensor.transpose(w_t, 0, 1))
         del w_t
-    return nbxtensor.cat(dev_chunks, dim=-1) if len(dev_chunks) > 1 else dev_chunks[0]
+    return out
 
 
 def disk_stream_supported() -> bool:

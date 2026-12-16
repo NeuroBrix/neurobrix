@@ -11,11 +11,11 @@ import ctypes
 import logging
 import math
 import mmap
-
-_log = logging.getLogger(__name__)
 import os
 import sys
 from typing import Dict, Tuple, Union
+
+_log = logging.getLogger(__name__)
 
 #: macOS fcntl command to bypass/evict the unified buffer cache for a file descriptor.
 F_NOCACHE = 48

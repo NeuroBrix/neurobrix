@@ -26,7 +26,10 @@ here is refused by name.
 from __future__ import annotations
 
 import json
+import math
 import os
+
+import torch
 
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
@@ -818,17 +821,17 @@ class LayerStreamingStrategy(ExecutionStrategy):
         """{key: its disk-stream spec} for `roles` ({key: kind}), each located in its shard by the weights index and
         the shard's header (`expert_files.locate`): the spec `disk_tensor_stream` reads, the Triton plan's form."""
         from neurobrix.core.runtime.expert_files import locate
-        spans = locate(nbx_path, component_name, roles)
-        import math as _m
         from neurobrix.pytorch.torch_dtypes import from_safetensors as _from_sf
-        import torch as _t
+        spans = locate(nbx_path, component_name, roles)
         built = {}
         for key, kind in roles.items():
             sp = spans[key]
-            dt = getattr(_t, _from_sf(sp.dtype))
-            need = _m.prod(int(d) for d in sp.shape) * dt.itemsize
-            import os as _os; fsize = _os.path.getsize(sp.shard) if _os.path.isfile(sp.shard) else 0
-            if fsize > 0 and (int(sp.offset) < 0 or int(sp.offset) + need > fsize):
+            dt = getattr(torch, _from_sf(sp.dtype))
+            need = math.prod(int(d) for d in sp.shape) * dt.itemsize
+            if not os.path.isfile(sp.shard):
+                raise ValueError(f"ZERO FALLBACK: disk-stream shard missing for {key!r}: {sp.shard}")
+            fsize = os.path.getsize(sp.shard)
+            if fsize <= 0 or int(sp.offset) < 0 or int(sp.offset) + need > fsize:
                 raise ValueError(
                     f"ZERO FALLBACK: disk-stream span {key!r} [{sp.offset}:{sp.offset + need}] exceeds shard size {fsize}"
                 )
@@ -938,7 +941,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         if specs:
             from neurobrix.pytorch.strategies.disk_tensor_stream import disk_stream_supported
             if not disk_stream_supported():
-                raise RuntimeError("ZERO FALLBACK: disk streaming requires mmap.madvise(MADV_DONTNEED), unsupported on this platform")
+                raise RuntimeError("ZERO FALLBACK: disk streaming requires mmap.madvise(MADV_DONTNEED)")
         self._wired_disk_specs[component_name] = specs
         executor.disk_stream_specs = specs
         return streamed_keys
@@ -980,8 +983,11 @@ class LayerStreamingStrategy(ExecutionStrategy):
 
     def run_disk_stream_embed(self, specs: Dict[str, Any], input_ids, *, device: str, compute_dtype: Any = None):
         """Stream embedding rows for `input_ids` from `specs` without loading the full table."""
-        import torch
-        from neurobrix.pytorch.strategies.disk_tensor_stream import stream_embedding_rows
+        from neurobrix.pytorch.strategies.disk_tensor_stream import (
+            _require_sf_dtype,
+            _resolve_target_dtype,
+            stream_embedding_rows,
+        )
         embed_candidates = [s for s in specs.values() if s.get("kind") == "embed"]
         if not embed_candidates:
             return None
@@ -995,19 +1001,20 @@ class LayerStreamingStrategy(ExecutionStrategy):
         else:
             ids = list(input_ids)
         rows, hidden_dim = embed_spec["shape"]
+        stored = _require_sf_dtype(embed_spec["sf_dtype"])
+        target_dtype = _resolve_target_dtype(embed_spec["sf_dtype"], compute_dtype)
+        row_b = int(hidden_dim) * (stored.itemsize + target_dtype.itemsize) if target_dtype != stored else int(hidden_dim) * stored.itemsize
         cb = int(embed_spec.get("chunk_bytes") or 0)
-        row_b = int(hidden_dim) * 4
         if cb > 0 and len(ids) > 0 and len(ids) * row_b > cb:
             step = max(1, cb // max(1, row_b))
-            parts = [
-                stream_embedding_rows(
+            out = torch.empty((len(ids), int(hidden_dim)), dtype=target_dtype, device=str(device))
+            for i in range(0, len(ids), step):
+                sub = ids[i:i + step]
+                out[i:i + len(sub)] = stream_embedding_rows(
                     self.get_disk_shard_maps(), embed_spec["shard_path"], embed_spec["base_offset"],
-                    ids[i:i + step], rows, hidden_dim, embed_spec["sf_dtype"],
+                    sub, rows, hidden_dim, embed_spec["sf_dtype"],
                     device=str(device), compute_dtype=compute_dtype,
                 )
-                for i in range(0, len(ids), step)
-            ]
-            out = torch.cat(parts, dim=0)
         else:
             out = stream_embedding_rows(
                 self.get_disk_shard_maps(),

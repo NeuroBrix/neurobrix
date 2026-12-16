@@ -1039,3 +1039,72 @@ def test_stream_linear_chunks_prices_cast_copy_and_refuses_bad_bias_and_unsuppor
     monkeypatch.setattr(dts, "disk_stream_supported", lambda: False)
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         strat.get_disk_shard_maps()
+
+
+def test_pytorch_wire_guards_extent_gate_and_embed_batching(tmp_path, monkeypatch):
+    import json
+    from safetensors.torch import save_file
+    from neurobrix.pytorch.mapped_pages import ShardMaps
+    from neurobrix.pytorch.strategies import disk_tensor_stream as dts
+    from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
+
+    # Setup valid container with embed_tokens [4, 4] F16
+    nbx_dir = tmp_path / "ok.nbx"
+    wdir = nbx_dir / "components" / "lm" / "weights"
+    wdir.mkdir(parents=True)
+    sp = wdir / "shard_000.safetensors"
+    emb = torch.arange(16, dtype=torch.float16).reshape(4, 4)
+    save_file({"embed_tokens.weight": emb}, str(sp))
+    (nbx_dir / "components" / "lm" / "weights_index.json").write_text(
+        json.dumps({"version": "0.2.0", "tensors": {
+            "embed_tokens.weight": {"shard": "shard_000.safetensors", "dtype": "float16", "shape": [4, 4], "semantic": {"block_type": "emb"}},
+        }}),
+        encoding="utf-8",
+    )
+    strat = object.__new__(LayerStreamingStrategy)
+    strat._wired_disk_specs = {}
+    strat._disk_shard_maps = ShardMaps(no_cache=False)
+    strat._nbx_path = lambda _c: str(nbx_dir)
+    strat.context = SimpleNamespace(
+        disk_stream_tensors={"lm": {"embed_tokens.weight": 16}},
+        nbx_path=str(nbx_dir),
+        topology={},
+    )
+    exec_stub = SimpleNamespace(_dag={"tensors": {}}, disk_stream_specs={})
+
+    # Kills G7: _wire_disk_stream_sources itself refuses when disk_stream_supported() is False
+    monkeypatch.setattr(dts, "disk_stream_supported", lambda: False)
+    with pytest.raises(RuntimeError, match="MADV_DONTNEED"):
+        strat._wire_disk_stream_sources("lm", exec_stub)
+    monkeypatch.setattr(dts, "disk_stream_supported", lambda: True)
+
+    # Wire succeeds when supported
+    strat._wire_disk_stream_sources("lm", exec_stub)
+    specs = exec_stub.disk_stream_specs
+
+    # Kills G8: run_disk_stream_embed batches ids under chunk_bytes with real stored/target itemsize
+    # F16 -> F32: row_b = 4 * (2 + 4) = 24B, chunk_bytes = 24 -> 1 row per batch -> 4 calls
+    specs["embed_tokens.weight"]["chunk_bytes"] = 24
+    emb_calls = []
+    orig_emb = dts.stream_embedding_rows
+
+    def _spy_emb(sm, sp_path, off, ids, rows, cols, sf_dtype, *, device, compute_dtype=None):
+        emb_calls.append(list(ids))
+        return orig_emb(sm, sp_path, off, ids, rows, cols, sf_dtype, device=device, compute_dtype=compute_dtype)
+
+    monkeypatch.setattr(dts, "stream_embedding_rows", _spy_emb)
+    out = strat.run_disk_stream_embed(specs, [3, 1, 2, 0], device="cpu", compute_dtype=torch.float32)
+    assert len(emb_calls) == 4, f"expected 4 cast-priced batches, got {emb_calls}"
+    assert torch.equal(out, emb[[3, 1, 2, 0]].to(torch.float32))
+
+    # Kills G6: _locate_disk_stream_specs refuses out-of-bounds span extent AND missing/empty shard
+    from neurobrix.core.runtime import expert_files as ef
+    real_span = ef.locate(str(nbx_dir), "lm", {"embed_tokens.weight": "embed"})["embed_tokens.weight"]
+    bad_span = SimpleNamespace(shard=real_span.shard, offset=10**9, shape=real_span.shape, dtype=real_span.dtype)
+    monkeypatch.setattr(ef, "locate", lambda *a, **kw: {"embed_tokens.weight": bad_span})
+    with pytest.raises(ValueError, match="exceeds shard size"):
+        LayerStreamingStrategy._locate_disk_stream_specs(str(nbx_dir), "lm", {"embed_tokens.weight": "embed"}, {"embed_tokens.weight": 1024})
+    missing_span = SimpleNamespace(shard=str(tmp_path / "does_not_exist.safetensors"), offset=0, shape=real_span.shape, dtype=real_span.dtype)
+    monkeypatch.setattr(ef, "locate", lambda *a, **kw: {"embed_tokens.weight": missing_span})
+    with pytest.raises(ValueError, match="missing"):
+        LayerStreamingStrategy._locate_disk_stream_specs(str(nbx_dir), "lm", {"embed_tokens.weight": "embed"}, {"embed_tokens.weight": 1024})
