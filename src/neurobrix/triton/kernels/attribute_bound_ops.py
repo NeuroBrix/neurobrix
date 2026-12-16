@@ -23,7 +23,29 @@ def _bucketize(attrs: Dict[str, Any]) -> Callable:
     return bucketize
 
 
-_BOUND = {"bucketize": _bucketize}
+def _linalg_norm(attrs: Dict[str, Any]) -> Callable:
+    """Bind ATen `aten::linalg_norm` to `nbxtensor.linalg.vector_norm` strictly for
+    vector norms and `ord=None` (Euclidean/Frobenius), refusing matrix norms by name."""
+    from nbxtensor.linalg import vector_norm as _vector_norm_op
+
+    def linalg_norm(x, ord=None, dim=None, keepdim=False, **_named):
+        if ord is None:
+            return _vector_norm_op(x, 2.0, dim, keepdim)
+        if isinstance(ord, bool) or not isinstance(ord, (int, float)):
+            raise RuntimeError(
+                f"ZERO FALLBACK: aten::linalg_norm matrix norm ord={ord!r} is not supported on Triton."
+            )
+        is_vec = (x.ndim == 1) or isinstance(dim, int) or (isinstance(dim, (list, tuple)) and len(dim) == 1)
+        if not is_vec:
+            raise RuntimeError(
+                f"ZERO FALLBACK: aten::linalg_norm matrix norm ord={ord!r} over dim={dim!r} "
+                f"on {x.ndim}-D tensor is not supported on Triton."
+            )
+        return _vector_norm_op(x, float(ord), dim, keepdim)
+    return linalg_norm
+
+
+_BOUND = {"bucketize": _bucketize, "linalg_norm": _linalg_norm}
 
 
 def bound_op(name: str, attrs: Dict[str, Any]) -> Optional[Callable]:

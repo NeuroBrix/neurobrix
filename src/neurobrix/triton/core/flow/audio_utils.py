@@ -22,10 +22,14 @@ def preprocess_text_input(ctx: FlowContext) -> None:
             "Use --prompt <text> to provide text input."
         )
 
-    # Apply TTS prompt template if configured
+    # Apply TTS prompt template if configured (with optional {voice} from --voice/--speaker)
     tts_template = ctx.pkg.defaults.get("tts_prompt_template")
-    if tts_template and "{text}" in tts_template:
-        prompt = tts_template.format(text=prompt)
+    from neurobrix.core.flow.audio_utils import apply_tts_template, request_voice_from_resolved, shipped_voices
+    prompt = apply_tts_template(
+        prompt, tts_template,
+        voice=request_voice_from_resolved(ctx.variable_resolver.resolved),
+        defaults=ctx.pkg.defaults, has_voicepack=bool(shipped_voices(ctx.nbx_path_str)[1]),
+    )
 
     tokenizer = ctx.modules.get("tokenizer")
     if tokenizer is None:

@@ -48,6 +48,8 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
 
     def execute(self) -> Dict[str, Any]:
         """Execute RNNT pipeline: preprocess -> encoder -> greedy decode -> text."""
+        from neurobrix.core.module.audio.stt_longform import refuse_unsupported_stt_language_task
+        refuse_unsupported_stt_language_task(self.ctx.variable_resolver.resolved, self.ctx.pkg.defaults, "rnnt (triton)")
         flow = self.ctx.pkg.topology.get("flow", {})
         audio_config = flow.get("audio", {})
 

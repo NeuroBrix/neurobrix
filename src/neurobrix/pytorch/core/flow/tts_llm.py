@@ -136,17 +136,33 @@ class TTSLLMEngine(ComponentFlowHandler):
         comp_name = ve_stage["component"]
         if comp_name not in self.ctx.executors:
             return None
-        # Check if we have reference audio for VE
+        # Check if we have reference audio for VE (pre-computed tensor or --reference-audio WAV path)
+        from neurobrix.core.flow.audio_utils import reference_audio_path
+        from neurobrix.core.flow.speech_cfm import extract_graph_audio_input
         ref_audio = self.ctx.variable_resolver.resolved.get("global.ref_audio")
-        if not isinstance(ref_audio, torch.Tensor):
+        ref_path = reference_audio_path(self.ctx.variable_resolver.resolved)
+        if not isinstance(ref_audio, torch.Tensor) and ref_path is None:
             log.debug(f"   [{comp_name}] Skipped (no reference audio)")
             return None
+        sp_cfg = speech_contract(self.ctx) or {}
+        if not isinstance(ref_audio, torch.Tensor):
+            from neurobrix.core.flow.speech_cfm import reference_audio_encoder_slots
+            reference_audio_encoder_slots(sp_cfg.get("components") or {}, self.ctx.executors)
         log.debug(f"   [{comp_name}] Running voice encoder...")
         start = time.perf_counter()
         self._ensure_weights_loaded(comp_name)
-        self.ctx.variable_resolver.resolved["mels"] = ref_audio
-        self._execute_component(comp_name, "forward", None)
-        speaker_emb = self._get_component_output(comp_name)
+        ve_exec = self.ctx.executors[comp_name]
+        if isinstance(ref_audio, torch.Tensor):
+            in_names = graph_input_names(ve_exec)
+            in_key = in_names[0] if in_names else "mels"
+            ve_in = ref_audio
+        else:
+            in_key, arr_np, dtype_str = extract_graph_audio_input(ref_path, getattr(ve_exec, "_dag", None), sp_cfg.get("vocoder") or {})
+            dev = getattr(ve_exec, "device", self.ctx.primary_device)
+            dt = getattr(torch, dtype_str, torch.float32) if isinstance(dtype_str, str) else torch.float32
+            ve_in = torch.from_numpy(arr_np).to(device=dev, dtype=dt)
+        out = ve_exec.run({in_key: ve_in})
+        speaker_emb = next(iter(out.values())) if isinstance(out, dict) else out
         log.debug(f"   [{comp_name}] Done in {(time.perf_counter() - start) * 1000:.0f}ms, speaker_emb: {speaker_emb.shape if speaker_emb is not None else 'None'}")
         if not self.ctx.persistent_mode:
             self._unload_component_weights(comp_name)

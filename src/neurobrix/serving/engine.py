@@ -425,7 +425,7 @@ class InferenceEngine:
     _GENERATE_INPUTS = {"steps": "global.num_inference_steps", "height": "global.height", "width": "global.width",
                         "cfg": "global.guidance_scale", "temperature": "global.temperature",
                         "repetition_penalty": "global.repetition_penalty", "top_k": "global.top_k", "top_p": "global.top_p",
-                        "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker",
+                        "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker", "language": "global.language", "task": "global.task", "reference_audio": "global.reference_audio",
                         "num_frames": "global.num_frames", "negative_prompt": "global.negative_prompt",
                         "enable_thinking": "global.enable_thinking"}
 
@@ -484,6 +484,14 @@ class InferenceEngine:
             # Upscaler metadata, not a runtime input: rides on the result so save_output can crop to exactly orig x scale
             # (D-UPSCALE-SERVING-CROP).
             _upscale_orig_hw = inputs.pop("_upscale_orig_hw", None)
+        from neurobrix.core.flow.audio_utils import validate_audio_speech_request_flags
+        validate_audio_speech_request_flags(
+            getattr(self, "_family", None),
+            language=kwargs["language"] if "language" in kwargs else None,
+            task=kwargs["task"] if "task" in kwargs else None,
+            reference_audio=kwargs["reference_audio"] if "reference_audio" in kwargs else None,
+            mode=kwargs["mode"] if "mode" in kwargs else None,
+        )
         self._validate_serving_brick_inputs(kwargs)
         if "strength" in kwargs and kwargs["strength"] is not None:
             if kwargs.get("mode") not in ("img2img", "v2v"):

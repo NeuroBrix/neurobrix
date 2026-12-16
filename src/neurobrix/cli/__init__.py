@@ -135,6 +135,18 @@ def _add_run_input_args(p):
     p.add_argument('--audio', default=None, help='Input audio file path (for speech-to-text models)')
 
 
+def _add_audio_speech_flags(p):
+    p.add_argument('--reference-audio', default=None, dest='reference_audio',
+                   help='Reference audio WAV path (refused unless container declares speaker_encoder + speech_tokenizer)')
+    p.add_argument('--speaker', '--voice', default=None, dest='speaker',
+                   help='Voice or speaker preset id (tts, speech)')
+    p.add_argument('--language', default=None, dest='language',
+                   help='Spoken language code or name, or auto (stt, audio_llm)')
+    p.add_argument('--task', default=None, dest='task',
+                   choices=['transcribe', 'translate'],
+                   help='Audio task: transcribe or translate (stt)')
+
+
 def _add_diffusion_and_thinking_args(p):
     p.add_argument('--steps', type=int, default=None, help='Number of inference steps')
     p.add_argument('--cfg', type=float, default=None, help='Guidance scale')
@@ -200,10 +212,7 @@ def _add_run_arguments(p):
                             help='Inpainting mask image path (image inpainting mode)')
     p.add_argument('--reference-image', default=None, dest='reference_image',
                             help='Style reference image (not wired in this version: refused by name)')
-    p.add_argument('--reference-audio', default=None, dest='reference_audio',
-                            help='Voice to clone from a recording (not wired in this version: refused by name)')
-    p.add_argument('--speaker', '--voice', default=None, dest='speaker',
-                            help='Voice / speaker preset id (tts)')
+    _add_audio_speech_flags(p)
     p.add_argument('--video', default=None, dest='video',
                             help='Input video path (video v2v)')
     p.add_argument('--num-frames', type=int, default=None, dest='num_frames',

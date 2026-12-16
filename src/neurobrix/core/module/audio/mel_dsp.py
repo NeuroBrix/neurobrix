@@ -431,3 +431,8 @@ def whisper_window_mel(seek_ctx: dict, seek: int) -> np.ndarray:
     if win.shape[1] < n:
         win = np.pad(win, ((0, 0), (0, n - win.shape[1])))
     return np.ascontiguousarray(win)[None]
+
+
+load_audio = _load_audio
+stft_power = _stft_power
+mel_filters = _mel_filters
