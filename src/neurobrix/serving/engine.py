@@ -429,6 +429,39 @@ class InferenceEngine:
                         "num_frames": "global.num_frames", "negative_prompt": "global.negative_prompt",
                         "enable_thinking": "global.enable_thinking"}
 
+    def _validate_serving_brick_inputs(self, kwargs) -> None:
+        neg = kwargs.get("negative_prompt")
+        if neg is not None and str(neg) != "":
+            from neurobrix.core.flow.latent_conditioning import validate_negative_prompt
+            pkg = getattr(self, "_pkg", None)
+            eff_cfg = kwargs.get("cfg")
+            if eff_cfg is None and pkg is not None:
+                d = getattr(pkg, "defaults", None) or {}
+                eff_cfg = d.get("guidance_scale", d.get("cfg_scale"))
+            validate_negative_prompt(
+                neg,
+                family=getattr(self, "_family", None) or "",
+                mode=kwargs.get("mode"),
+                topology=getattr(pkg, "topology", None) if pkg is not None else None,
+                guidance_scale=eff_cfg,
+            )
+        if kwargs.get("enable_thinking") is not None:
+            from neurobrix.core.module.tokenizer.chat_template import (
+                tokenizer_chat_template_text,
+                validate_container_thinking_upfront,
+                validate_thinking_toggle,
+            )
+            pkg = getattr(self, "_pkg", None)
+            defaults = getattr(pkg, "defaults", None) if pkg is not None else None
+            container = getattr(self, "_container", None)
+            cache_path = getattr(container, "_cache_path", None) if container is not None else None
+            if cache_path is not None:
+                validate_container_thinking_upfront(cache_path, bool(kwargs["enable_thinking"]), defaults=defaults)
+            else:
+                ex = getattr(self, "_executor", None)
+                tok = (getattr(ex, "modules", None) or {}).get("tokenizer") if ex is not None else None
+                validate_thinking_toggle(bool(kwargs["enable_thinking"]), tokenizer_chat_template_text(tok), defaults=defaults)
+
     def _request_inputs(self, prompt: str, kwargs):
         """The executor inputs of a `generate` request (the same structure `cmd_run` builds) and the upscaler's original
         size, when its image rides; every key of the request is read here, and one nobody read is refused before the model
@@ -451,6 +484,7 @@ class InferenceEngine:
             # Upscaler metadata, not a runtime input: rides on the result so save_output can crop to exactly orig x scale
             # (D-UPSCALE-SERVING-CROP).
             _upscale_orig_hw = inputs.pop("_upscale_orig_hw", None)
+        self._validate_serving_brick_inputs(kwargs)
         if "strength" in kwargs and kwargs["strength"] is not None:
             if kwargs.get("mode") not in ("img2img", "v2v"):
                 raise RuntimeError(

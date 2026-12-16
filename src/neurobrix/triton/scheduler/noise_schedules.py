@@ -112,10 +112,7 @@ def triton_edm_add_noise(sigmas: np.ndarray, ts_np: np.ndarray, original_samples
     sigma = float(sigmas[_triton_step_index(ts_np, timestep)])
     return (original_samples.float() + noise.float() * sigma).to(original_samples.dtype)
 
-class TritonScheduleBeginMixin:
-    def set_begin_index(self, begin_index: int = 0) -> None:
-        from neurobrix.core.module.scheduler.base import slice_schedule_begin
-        slice_schedule_begin(self, begin_index)
+from neurobrix.core.module.scheduler.base import ScheduleBeginMixin as TritonScheduleBeginMixin
 
 
 class TritonMultistepNoiseMixin(TritonScheduleBeginMixin):

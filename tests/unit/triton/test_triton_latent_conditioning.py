@@ -80,7 +80,6 @@ def _cpu_nbxtensor_from_numpy(monkeypatch):
     import nbxtensor
     import neurobrix.triton.scheduler.unipc_multistep as s_unipc
     monkeypatch.setattr(nbxtensor, "randn_like", lambda x: _CpuArrayTensor(np.zeros_like(x._arr)))
-    fake = SimpleNamespace(from_numpy=staticmethod(lambda arr, *a, **kw: _CpuArrayTensor(arr)))
     monkeypatch.setattr(Tensor, "from_numpy", staticmethod(lambda arr, *a, **kw: _CpuArrayTensor(arr)))
     for mod in (lc_mod, s_ddim, s_dpm, s_euler, s_flow, s_unipc):
         if hasattr(mod, "Tensor"):

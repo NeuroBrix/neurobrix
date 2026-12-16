@@ -367,11 +367,13 @@ def test_family_yamls_declare_new_optional_flags():
         assert "--negative-prompt" in flags
         assert "--strength" in flags
 
-    for fam in ("llm", "vlm", "audio_llm"):
+    for fam in ("llm", "vlm"):
         data = yaml.safe_load((fam_dir / f"{fam}.yml").read_text(encoding="utf-8"))
         flags = _opt_flags(data)
         assert "--thinking" in flags
         assert "--no-thinking" in flags
+    allm_flags = _opt_flags(yaml.safe_load((fam_dir / "audio_llm.yml").read_text(encoding="utf-8")))
+    assert "--thinking" not in allm_flags and "--no-thinking" not in allm_flags
 
 
 def test_prompt_token_ids_enforces_thinking_toggle_for_triton_ar_and_wrappers():
@@ -543,3 +545,26 @@ def test_video_reader_m17_and_m19_and_serving_unread_guards_3424_7(monkeypatch):
             pass
     with pytest.raises(RuntimeError, match="strength only applies to img2img/v2v"):
         eng._request_inputs("a cat", _Tracked(mode="t2i", strength=0.5))
+
+def test_serving_engine_validates_negative_prompt_and_thinking_upfront(tmp_path):
+    """448-3: InferenceEngine._request_inputs validates negative_prompt and enable_thinking upfront."""
+    from neurobrix.serving.engine import InferenceEngine
+
+    class _Tracked(dict):
+        def refuse_unread(self, also_read=()):
+            pass
+
+    (tmp_path / "modules" / "tokenizer").mkdir(parents=True)
+    (tmp_path / "modules" / "tokenizer" / "tokenizer_config.json").write_text(
+        json.dumps({"chat_template": "{{ messages[0].content }}"}), encoding="utf-8",
+    )
+    eng = object.__new__(InferenceEngine)
+    eng._family = "llm"
+    eng._pkg = SimpleNamespace(topology={"flow": {"type": "autoregressive_text"}}, defaults={})
+    eng._container = SimpleNamespace(_cache_path=tmp_path)
+    eng._executor = None
+
+    with pytest.raises(RuntimeError, match="--negative-prompt requires an iterative CFG diffusion flow"):
+        eng._request_inputs("hi", _Tracked(negative_prompt="bad"))
+    with pytest.raises(RuntimeError, match="enable_thinking"):
+        eng._request_inputs("hi", _Tracked(enable_thinking=True))
