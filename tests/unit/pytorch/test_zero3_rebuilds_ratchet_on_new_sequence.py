@@ -48,7 +48,52 @@ def test_pytorch_zero3_rebuilds_and_reprimes_when_compiled_seq_changes():
 
 
 def test_graph_executor_recomputes_op_devices_when_interceptors_dirty():
-    import inspect
     from neurobrix.core.runtime.graph_executor import GraphExecutor
-    src = inspect.getsource(GraphExecutor._execute_compiled_graph)
-    assert "self._devices_computed = False" in src
+
+    class _StubSeq:
+        def __init__(self):
+            self.compute_calls = 0
+            self.run_calls = 0
+
+        def bind_weights(self, wm):
+            pass
+
+        def compute_op_devices(self):
+            self.compute_calls += 1
+
+        def bind_inputs(self, im):
+            pass
+
+        def run(self, **kw):
+            self.run_calls += 1
+
+        def gather_outputs(self, ids):
+            return {}
+
+    new_seq = _StubSeq()
+    ex = GraphExecutor.__new__(GraphExecutor)
+    ex._compiled_seq = _StubSeq()
+    ex._interceptors_dirty = True
+    ex._devices_computed = True
+    ex._weights_bound = True
+    ex._dag = {"tensors": {}}
+    ex._weights = {}
+    ex._ctx = SimpleNamespace(inputs={}, weights={}, output_tensor_ids=[], outputs={}, tensor_store={})
+    ex._persistent_tensor_ids = ()
+    ex._symbolic_shapes_enabled = False
+    ex._shape_resolver = None
+    ex._pre_op_callback = None
+    ex.decode_step = False
+    ex.prefill_step = False
+    ex._persistent = False
+    ex._compiled_exec_count = 0
+    ex._compile_execution_sequence = lambda: setattr(ex, "_compiled_seq", new_seq)
+    ex._reconcile_weight_keys = lambda: None
+    ex._bind_fp32_constants = lambda: None
+    ex._graph_input_tids = lambda tensors: []
+    ex._drop_handed_inputs = lambda im, ci: None
+
+    ex._execute_compiled_graph()
+    assert new_seq.compute_calls == 1
+    assert new_seq.run_calls == 1
+    assert ex._devices_computed is True
