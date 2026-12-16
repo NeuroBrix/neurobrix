@@ -134,11 +134,17 @@ def _emit_inspect_json(nbx_cls, nbx_path: Path) -> None:
         if getattr(comp, "weight_paths", None):
             entry["shards"] = len(comp.weight_paths)
         comps.append(entry)
+    from neurobrix.core.runtime.capabilities import describe_container_capabilities
+    root = container.cache_path or nbx_path
+    defaults = _runtime_defaults(root)
+    topo = getattr(container, "topology", None)
+    caps = describe_container_capabilities(root, manifest=manifest, topology=topo, defaults=defaults)
     emit("inspect", {
         "path": str(nbx_path), "model": manifest.get("model_name"),
         "nbx_container_version": manifest.get("nbx_container_version"), "family": manifest.get("family"),
-        "components": comps, "quant_disk_cache": inspect_quant_disk_cache(str(container.cache_path or nbx_path)),
-        "voices": voice_listing(container.cache_path or nbx_path, _runtime_defaults(container.cache_path or nbx_path)),
+        "components": comps, "quant_disk_cache": inspect_quant_disk_cache(str(root)),
+        "voices": voice_listing(root, defaults),
+        "capabilities": caps,
     })
 
 

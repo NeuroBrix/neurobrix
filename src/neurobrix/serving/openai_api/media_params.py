@@ -1,0 +1,98 @@
+"""Pure-Python HTTP media-payload decoding and capability validation helpers for serving/openai_api."""
+from __future__ import annotations
+
+import base64
+import binascii
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+from neurobrix.core.runtime.capabilities import describe_container_capabilities
+from neurobrix.serving.openai_api import errors
+
+
+def served_capabilities(door) -> Dict[str, Any]:
+    """Return cached capability descriptor for the currently served container."""
+    engine = getattr(door.daemon, "_engine", None)
+    if engine is not None and callable(getattr(engine, "capabilities", None)):
+        return engine.capabilities()
+    pkg = getattr(engine, "package", None)
+    if pkg is None and callable(getattr(door.daemon, "served_package", None)):
+        pkg = door.daemon.served_package()
+    cache_path = getattr(pkg, "cache_path", None) or getattr(pkg, "path", None) or "."
+    tpl = engine.chat_template_text() if callable(getattr(engine, "chat_template_text", None)) else None
+    tok = getattr(engine, "_tokenizer", None)
+    if tok is None and pkg is not None:
+        tok = (getattr(pkg, "modules", None) or {}).get("tokenizer")
+    return describe_container_capabilities(
+        cache_path,
+        manifest=getattr(pkg, "manifest", None),
+        topology=getattr(pkg, "topology", None),
+        defaults=getattr(pkg, "defaults", None),
+        chat_template_text=tpl,
+        tokenizer=tok,
+    )
+
+
+def spool_data_url(url: Any, spool: Path, *, kind: str, param: str, default_ext: str) -> Path:
+    """Decode a `data:<kind>/...;base64,...` URL (or `{data, format}` dict for audio) into `spool`."""
+    if kind == "audio" and isinstance(url, dict):
+        payload, fmt = url.get("data"), url.get("format")
+        if not isinstance(payload, str) or not isinstance(fmt, str) or not fmt.isalnum():
+            raise errors.ApiError(400, f"`{param}` needs `data` (base64) and `format` (e.g. wav)", param=param)
+        try:
+            raw = base64.b64decode(payload, validate=True)
+        except (binascii.Error, ValueError):
+            raise errors.ApiError(400, f"`{param}` is not valid base64", param=param)
+        path = spool / f"{param}.{fmt}"
+        path.write_bytes(raw)
+        return path
+    if not isinstance(url, str) or not url.startswith("data:"):
+        raise errors.unsupported(param, f"only a data URL (data:{kind}/...;base64,...) is accepted")
+    head, _, payload = url.partition(",")
+    if ";base64" not in head:
+        raise errors.ApiError(400, f"`{param}` data URL must be base64-encoded", param=param)
+    mime_sub = head[5:].split(";")[0].split("/")[-1].strip()
+    suffix = "." + mime_sub if mime_sub and mime_sub.isalnum() else default_ext
+    try:
+        raw = base64.b64decode(payload, validate=True)
+    except (binascii.Error, ValueError):
+        raise errors.ApiError(400, f"`{param}` is not valid base64", param=param)
+    path = spool / f"{param}{suffix}"
+    path.write_bytes(raw)
+    return path
+
+
+def validate_strength(body: Dict[str, Any], caps: Dict[str, Any]) -> Optional[float]:
+    """Validate optional `strength` in (0.0, 1.0] against container capabilities."""
+    val = body.get("strength")
+    if val is None:
+        return None
+    if not (caps.get("controls", {}).get("strength", {}).get("supported")):
+        raise errors.unsupported("strength", "this container has no vae_encoder for strength-controlled editing")
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise errors.ApiError(400, "`strength` must be a number in (0.0, 1.0]", param="strength")
+    f = float(val)
+    if not (0.0 < f <= 1.0):
+        raise errors.ApiError(400, "`strength` must be in (0.0, 1.0]", param="strength")
+    return f
+
+
+def validate_stt_params(language: Optional[str], task: Optional[str], caps: Dict[str, Any]) -> None:
+    """Enforce ZERO FALLBACK HTTP 400 when STT language or translate task is unsupported."""
+    stt = caps.get("controls", {}).get("stt") or {}
+    if language:
+        lang_norm = language.strip().lower()
+        if lang_norm == "auto":
+            if not stt.get("supports_auto_language"):
+                raise errors.unsupported("language", "this container does not declare multilingual language tokens")
+        else:
+            langs = stt.get("languages") or []
+            if not langs or lang_norm not in langs:
+                raise errors.unsupported("language", f"language {language!r} is not declared by this container")
+    if task:
+        task_norm = task.strip().lower()
+        if task_norm not in ("transcribe", "translate"):
+            raise errors.ApiError(400, "`task` must be transcribe or translate", param="task")
+        tasks = stt.get("tasks") or []
+        if task_norm not in tasks:
+            raise errors.unsupported("task", f"this container does not declare task {task_norm!r}")

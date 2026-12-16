@@ -322,7 +322,7 @@ class _Handler(BaseHTTPRequestHandler):
         if path in ("/v1/audio/transcriptions", "/v1/audio/translations"):
             form = self._form()
             self._require_slow_consent(form=form)
-            out = (routes.audio_translations(door, self, form) if path == "/v1/audio/translations" else routes.audio_transcriptions(door, self, form))
+            out = (routes.audio_transcriptions(door, self, form, default_task="translate", endpoint="/v1/audio/translations") if path == "/v1/audio/translations" else routes.audio_transcriptions(door, self, form))
             if isinstance(out, str):
                 self._send_bytes(200, out.encode("utf-8"), "text/plain; charset=utf-8")
                 return None
@@ -344,6 +344,14 @@ class _Handler(BaseHTTPRequestHandler):
             return None
         if path == "/v1/plan":
             return routes.plan(door, self, self._json(), from_query=False)
+        if path == "/v1/videos/generations":
+            body = self._json()
+            self._require_slow_consent(body=body)
+            out = routes.videos_generations(door, self, body)
+            if isinstance(out, (bytes, bytearray)):
+                self._send_bytes(200, bytes(out), "video/mp4")
+                return None
+            return out
         if path.startswith("/v1/videos/"):
             body = self._json()
             self._require_slow_consent(body=body)
@@ -367,6 +375,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send_json(200, {"status": "ok", "model": door.daemon.served_name()})
             if verb == "GET" and path == "/v1/models":
                 return self._send_json(200, routes.models(door))
+            if verb == "GET" and path == "/v1/capabilities":
+                return self._send_json(200, routes.capabilities(door))
             if verb == "GET" and path == "/v1/audio/voices":
                 return self._send_json(200, routes.audio_voices(door))
             if verb == "GET" and path == "/v1/plan":

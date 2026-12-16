@@ -152,6 +152,7 @@ class InferenceEngine:
         self._agent_kv = None      # the agent path's KV cache record (complete: one per engine)
         self._agent_folds = []     # the histories the agent path compacted (serving/session.reuse_folds)
         self._is_loaded = False
+        self._capabilities = None
         self._warm_serving = False  # True if strategy supports persistent weights
         self._topo_path = None     # the container's topology: its flow's phases decide warm serving
         self._device = None        # Primary device string (set during load)
@@ -426,7 +427,7 @@ class InferenceEngine:
                         "cfg": "global.guidance_scale", "temperature": "global.temperature",
                         "repetition_penalty": "global.repetition_penalty", "top_k": "global.top_k", "top_p": "global.top_p",
                         "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker", "language": "global.language", "task": "global.task", "reference_audio": "global.reference_audio",
-                        "num_frames": "global.num_frames", "negative_prompt": "global.negative_prompt",
+                        "num_frames": "global.num_frames", "fps": "global.fps", "negative_prompt": "global.negative_prompt",
                         "enable_thinking": "global.enable_thinking"}
 
     def _validate_serving_brick_inputs(self, kwargs) -> None:
@@ -1000,6 +1001,7 @@ class InferenceEngine:
         device_empty_cache(self._device)
 
         self._is_loaded = False
+        self._capabilities = None
         self._plan_loaded(None)                 # a consent to the unloaded plan covered that plan only
 
     def sync_devices(self) -> None:
@@ -1068,6 +1070,29 @@ class InferenceEngine:
         return self._is_loaded
 
     package = property(lambda self: self._pkg, doc="The loaded container's RuntimePackage (its cache path, defaults).")
+
+    def capabilities(self) -> Dict[str, Any]:
+        """Return cached container capabilities (built once per loaded model)."""
+        if self._capabilities is not None:
+            return self._capabilities
+        from neurobrix.core.runtime.capabilities import describe_container_capabilities
+        pkg = self._pkg
+        cache_path = getattr(pkg, "cache_path", None) or getattr(pkg, "path", None) or "."
+        tpl = self.chat_template_text() if getattr(self, "_executor", None) is not None else None
+        tok = getattr(self, "_tokenizer", None)
+        if tok is None and pkg is not None:
+            tok = (getattr(pkg, "modules", None) or {}).get("tokenizer")
+        caps = describe_container_capabilities(
+            cache_path,
+            manifest=getattr(pkg, "manifest", None),
+            topology=getattr(pkg, "topology", None),
+            defaults=getattr(pkg, "defaults", None),
+            chat_template_text=tpl,
+            tokenizer=tok,
+        )
+        if self._is_loaded:
+            self._capabilities = caps
+        return caps
 
     @property
     def family(self) -> Optional[str]:
