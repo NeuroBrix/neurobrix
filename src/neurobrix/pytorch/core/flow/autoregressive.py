@@ -917,7 +917,7 @@ class AutoregressiveHandler(FlowHandler):
         )
 
     def _request_steps(self, session, strategy, generator, input_ids: torch.Tensor,
-                       batch_size: int, start: int, chunk, dev_sync, mem_note, park_tier=None):
+                       batch_size: int, start: int, chunk, dev_sync, mem_note):
         """The request's prefill and token-by-token decode as one generator, a yield per chunk and per token step (owning
         the prefill hidden's lifetime); a speculating request (ngram) yields once per draft-and-verify iteration."""
         from neurobrix.core.runtime.phase_trace import mark as _phase_mark
@@ -926,19 +926,12 @@ class AutoregressiveHandler(FlowHandler):
         # ── PREFILL ────────────────────────────────────
         hidden = yield from session.prefill_steps(input_ids, batch_size, start=start, chunk=chunk)
         _phase_mark("flow.prefill.done", dev_sync, mem_note)
-        _kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
         if self._can_speculate_ngram(session, strategy, generator, batch_size):
             yield from self._ngram_speculative_steps(session, strategy, generator, input_ids, hidden)
             return
         steps = self.decode_steps(session, strategy, generator, hidden, batch_size)
         del hidden                     # the prefill's rows are the generator's alone: its first decode step frees them
-        parked = False
-        for step in steps:
-            yield step
-            if not parked:
-                parked = True
-                if park_tier is not None and batch_size == 1 and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_offload"):
-                    park_tier.park([int(t) for t in input_ids[0].tolist()], _kv_cache)
+        yield from steps
 
     def _measuring_prefix(self, session, strategy, generator, input_ids: torch.Tensor, batch_size: int, chunk):
         """A request that measures precision records (core/dtype/calibration.py: a first run with no usable record) runs
@@ -1131,8 +1124,7 @@ class AutoregressiveHandler(FlowHandler):
         else:
             start = 0
         with reset_recurrent_on_error(session):
-            _park_tier = self.ctx.kv_tier if (kv_session is None and batch_size == 1) else None
-            yield from self._request_steps(session, strategy, generator, input_ids, batch_size, start, chunk, _dev_sync, _mem_note, park_tier=_park_tier)
+            yield from self._request_steps(session, strategy, generator, input_ids, batch_size, start, chunk, _dev_sync, _mem_note)
         _dev_sync()
         # ── OUTPUT + CLEANUP ───────────────────────────────
         return self._finalize_execute(gen_info, session, strategy, generator, input_ids, prompt_ids, kv_session, start)

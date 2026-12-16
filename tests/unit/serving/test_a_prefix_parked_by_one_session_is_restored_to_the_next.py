@@ -591,9 +591,8 @@ def test_pytorch_execute_steps_passes_restore_into_start_to_request_steps(monkey
     class _Stop(Exception):
         pass
 
-    def _fake_req_steps(session, strategy, generator, input_ids, batch_size, start, chunk, dev_sync, mem_note, park_tier=None):
+    def _fake_req_steps(session, strategy, generator, input_ids, batch_size, start, chunk, dev_sync, mem_note):
         seen["start"] = start
-        seen["park_tier"] = park_tier
         raise _Stop()
         yield  # pragma: no cover
 
@@ -611,7 +610,6 @@ def test_pytorch_execute_steps_passes_restore_into_start_to_request_steps(monkey
     with pytest.raises(_Stop):
         next(h.execute_steps())
     assert seen["start"] == 8
-    assert seen["park_tier"] is ctx.kv_tier
     assert seen["restored"][0] is kv_cache
 
 
@@ -638,56 +636,36 @@ def test_pytorch_place_kv_cache_reads_kept_two_device_map_and_sets_default_devic
     assert fresh_cache._layer_devices == two_dev_map
 
 
-def test_pytorch_batch2_and_session_pass_park_tier_none_to_request_steps(monkeypatch):
-    """Kills M10: batch_size == 2 or kv_session is not None passes park_tier=None into _request_steps."""
+def test_pytorch_finalize_skips_stateless_park_for_batch2_and_session():
+    """Kills M10: _finalize_execute skips stateless park when batch_size > 1 or kv_session is set."""
     import torch
     from types import SimpleNamespace
     from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
 
     for is_session, batch in [(False, 2), (True, 1)]:
-        seen = {}
-        kv_cache = SimpleNamespace(paged=True, tier_resume=lambda *a: 0)
-        sess = SimpleNamespace(kv_wrapper=SimpleNamespace(cache=kv_cache), recurrent_state=None)
-        kv_sess = (
-            SimpleNamespace(cache=kv_cache, match=lambda _ids: 0, forget=lambda: None, record=lambda *a: None)
-            if is_session else None
+        parked = []
+        kv_cache = SimpleNamespace(paged=True, tier_offload=lambda *a: None)
+        sess = SimpleNamespace(
+            kv_wrapper=SimpleNamespace(cache=kv_cache, get_cache_len=lambda: 5),
+            prefilled_rows=4,
+            padded_rows=0,
+            cleanup=lambda **kw: None,
         )
+        kv_sess = SimpleNamespace(record=lambda *a: None) if is_session else None
         ctx = SimpleNamespace(
-            pkg=SimpleNamespace(topology={"flow": {"generation": {"type": "autoregressive_text"}}}, defaults={}),
-            kv_session=kv_sess,
-            kv_tier=SimpleNamespace(
-                prepare=lambda *a: None,
-                restore_into=lambda *a: 4,
-            ),
-            plan=SimpleNamespace(kv_cache_plan=None),
-            primary_device="cpu",
+            pkg=SimpleNamespace(defaults={}),
+            persistent_mode=True,
+            kv_tier=SimpleNamespace(park=lambda *a: parked.append(a)),
+            executors={},
             variable_resolver=SimpleNamespace(resolved={}),
-            constraint=None,
         )
         h = AutoregressiveHandler(ctx, None, None, None)
-
-        class _Stop(Exception):
-            pass
-
-        def _fake_req_steps(session, strategy, generator, input_ids, batch_size, start, chunk, dev_sync, mem_note, park_tier=None):
-            seen["park_tier"] = park_tier
-            raise _Stop()
-            yield  # pragma: no cover
-
-        class _FakeGen:
-            constraint = None
-            def set_generation_params(self, **kw): pass
-            def set_prompt_ids(self, ids): pass
-
-        monkeypatch.setattr(h, "_create_session", lambda _g: sess)
-        monkeypatch.setattr(h, "_create_strategy", lambda _g, _s: SimpleNamespace(create_generator=lambda d, v: _FakeGen()))
-        monkeypatch.setattr(h, "_tokenize", lambda _g, _d: torch.ones((batch, 4), dtype=torch.long))
-        monkeypatch.setattr(h, "_request_steps", _fake_req_steps)
-        monkeypatch.setattr("neurobrix.pytorch.core.flow.autoregressive.claim_the_executor", lambda *a, **kw: None)
-
-        with pytest.raises(_Stop):
-            next(h.execute_steps())
-        assert seen["park_tier"] is None, f"expected park_tier=None for session={is_session} batch={batch}"
+        h._unload_non_lm_weights = lambda _g: None
+        h._resolved_with_the_prefilled_ids = lambda _ids: {}
+        gen = SimpleNamespace(get_generated_tokens=lambda: [99])
+        strat = SimpleNamespace(process_output=lambda *a, **kw: None)
+        h._finalize_execute({}, sess, strat, gen, torch.ones((batch, 4), dtype=torch.long), [1, 2, 3, 4], kv_sess, 0)
+        assert parked == [], f"expected no stateless park for session={is_session} batch={batch}"
 
 
 def test_split_cache_without_primary_layer_map_skips_restore_with_log_on_both_branches(caplog):
