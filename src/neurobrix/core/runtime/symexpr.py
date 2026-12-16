@@ -39,7 +39,7 @@ from typing import Any, Callable, Optional
 SHAPE = "shape"
 SCALAR = "scalar"
 
-INTEGER_BINARY = ("add", "sub", "mul", "floordiv", "mod")
+INTEGER_BINARY = ("add", "sub", "mul", "floordiv", "ceildiv", "mod")
 REAL_BINARY = ("truediv",)
 UNARY = ("neg", "sqrt")
 REAL_TYPES = frozenset({"truediv", "sqrt"})
@@ -53,6 +53,7 @@ _BINARY = {
     "sub": lambda a, b: a - b,
     "mul": lambda a, b: a * b,
     "floordiv": lambda a, b: a // b,
+    "ceildiv": lambda a, b: -(-a // b),
     "mod": lambda a, b: a % b,
     "truediv": lambda a, b: a / b,
 }
@@ -94,7 +95,7 @@ def real_node(node: Any) -> Optional[str]:
                 found = real_node(node[key])
                 if found:
                     return found
-        for f in node.get("factors", ()) or ():
+        for f in (node.get("factors") or node.get("operands") or ()):
             found = real_node(f)
             if found:
                 return found
@@ -142,7 +143,7 @@ def _eval(node: Any, symbol: Callable[[str, Any], Any]):
             raise ExpressionError(f"sqrt of a negative value {value!r} in {_show(node)}")
         return math.sqrt(value)
     if t == "product":
-        factors = node.get("factors") or []
+        factors = node.get("factors") or node.get("operands") or []
         if not factors:
             raise ExpressionError(f"a product expression with no factors: {_show(node)}")
         result = 1

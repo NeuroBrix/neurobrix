@@ -181,21 +181,14 @@ class SymbolicShapeResolver:
                         fdiv = int(val_match.group(2)) if val_match.group(2) else 1
                         tensor = self._get_nested_input(inputs, input_name)
                         if tensor is not None:
-                            if hasattr(tensor, "flatten"):
-                                flat = tensor.flatten()
-                                if -len(flat) <= flat_idx < len(flat):
-                                    self._bind_symbol(
-                                        symbol_id, int(flat[flat_idx]) // fdiv,
-                                        symbol_info)
-                                else:
+                            seq = tensor.flatten() if hasattr(tensor, "flatten") else (
+                                tensor if hasattr(tensor, "__len__") else None)
+                            if seq is not None:
+                                if not (-len(seq) <= flat_idx < len(seq)):
                                     raise ShapeResolutionError(
                                         f"Symbol {symbol_id}: val index {flat_idx} out of "
-                                        f"range for input '{input_name}' with "
-                                        f"{len(flat)} elements")
-                            elif (hasattr(tensor, "__len__")
-                                  and -len(tensor) <= flat_idx < len(tensor)):
-                                self._bind_symbol(
-                                    symbol_id, int(tensor[flat_idx]), symbol_info)
+                                        f"range for input '{input_name}' with {len(seq)} elements")
+                                self._bind_symbol(symbol_id, int(seq[flat_idx]) // fdiv, symbol_info)
                         else:
                             logger.warning(
                                 f"Symbol {symbol_id}: Cannot find input "
@@ -290,6 +283,12 @@ class SymbolicShapeResolver:
                 f"Symbol {symbol_id} ({name}) = {value}, above the maximum "
                 f"extent the container declares ({max_val}); it binds from "
                 f"{source}."
+            )
+        mult = constraints.get("multiple_of", symbol_info.get("multiple_of"))
+        if mult is not None and not isinstance(mult, bool) and int(mult) > 1 and value % int(mult) != 0:
+            raise ShapeResolutionError(
+                f"Symbol {symbol_id} ({name}) = {value}, not a multiple of "
+                f"{int(mult)} as the container declares; it binds from {source}."
             )
 
         self._runtime_values[symbol_id] = value

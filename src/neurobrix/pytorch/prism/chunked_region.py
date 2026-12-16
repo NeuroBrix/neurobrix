@@ -253,7 +253,7 @@ def _poly_of(node: Any, units: Dict[str, int]) -> Optional[Dict[Tuple[Tuple[str,
                     return None
                 out = mul(out, x)
             return out
-        if t in ("add", "sub", "mul", "floordiv", "mod"):
+        if t in ("add", "sub", "mul", "floordiv", "ceildiv", "mod"):
             x, y = walk(n.get("left")), walk(n.get("right"))
             if x is None or y is None:
                 return None
@@ -269,7 +269,7 @@ def _poly_of(node: Any, units: Dict[str, int]) -> Optional[Dict[Tuple[Tuple[str,
             c = x.get((), 0)
             if t == "mod":
                 return const(c % m)
-            return add({k: v // m for k, v in x.items() if k}, const(c // m))
+            return add({k: v // m for k, v in x.items() if k}, const(-(-c // m) if t == "ceildiv" else c // m))
         return None
 
     return walk(node)
@@ -311,7 +311,7 @@ def axis_units(graph: Dict[str, Any], sym: str) -> List[int]:
 
     def walk(n: Any) -> None:
         if isinstance(n, dict):
-            if n.get("type") in ("floordiv", "mod") and isinstance(n.get("right"), int) \
+            if n.get("type") in ("floordiv", "ceildiv", "mod") and isinstance(n.get("right"), int) \
                     and not isinstance(n.get("right"), bool) and n["right"] > 1 and mentions(n.get("left"), sym):
                 found.add(int(n["right"]))
             for k, v in n.items():

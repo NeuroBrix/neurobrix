@@ -51,6 +51,11 @@ class SymbolResolver:
                 f"Symbol {sym_id} ({info.get('name', '?')}) = {value}, above "
                 f"the maximum extent the container declares ({hi}); it binds "
                 f"from {info.get('source', '?')}.")
+        mult = constraints.get("multiple_of", info.get("multiple_of"))
+        if mult is not None and not isinstance(mult, bool) and int(mult) > 1 and value % int(mult) != 0:
+            raise RuntimeError(
+                f"Symbol {sym_id} ({info.get('name', '?')}) = {value}, not a multiple of "
+                f"{int(mult)} as the container declares; it binds from {info.get('source', '?')}.")
         self._bindings[sym_id] = value
 
     def bind_from_inputs(self, inputs: dict, input_tensor_ids: list,
@@ -84,8 +89,8 @@ class SymbolResolver:
                     fdiv = int(fd)
                 idx = int(spec)
                 tensor = inputs.get(tensor_id)
-                if tensor is not None and hasattr(tensor, "numpy"):
-                    flat = tensor.numpy().reshape(-1)
+                if tensor is not None and (hasattr(tensor, "numpy") or hasattr(tensor, "flatten")):
+                    flat = tensor.numpy().reshape(-1) if hasattr(tensor, "numpy") else tensor.flatten()
                     if idx >= flat.shape[0] or idx < -flat.shape[0]:
                         raise RuntimeError(
                             f"Symbol {sym_id}: val index {idx} out of range "
