@@ -148,6 +148,9 @@ class KVTier:
         if cache.spilled or not prompt_ids or recurrent_state is not None:
             self.note_request(len(prompt_ids), 0, 0)
             return 0
+        if hasattr(cache, "pool") and cache.pool is None and getattr(cache, "default_device", None) is None:
+            self.note_request(len(prompt_ids), 0, 0)
+            return 0
         end = self._match_and_restore(cache, prompt_ids, common=0)
         self.note_request(len(prompt_ids), end, end)
         return end

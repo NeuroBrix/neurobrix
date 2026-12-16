@@ -263,3 +263,14 @@ def test_fresh_pytorch_paged_kv_cache_restores_parked_prefix_before_first_prefil
     for layer in range(2):
         k_got, v_got = c2.get_cache(layer)
         assert torch.equal(k_got, k0 + layer) and torch.equal(v_got, v0 + layer)
+
+
+def test_restore_into_skips_unplaced_cache_without_default_device():
+    from types import SimpleNamespace
+    from neurobrix.core.state.kv_tier import KVTier
+
+    tier = KVTier(64.0, False, "test", 1024, backend=SimpleNamespace())
+    unplaced = SimpleNamespace(spilled=0, pool=None, page_tokens=16)
+    assert tier.restore_into(unplaced, [1, 2, 3, 4]) == 0
+    assert tier.requests == 1
+    assert tier.reused_positions == 0
