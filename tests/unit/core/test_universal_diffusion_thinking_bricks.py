@@ -510,21 +510,19 @@ def test_video_reader_m17_and_m19_and_serving_unread_guards_3424_7(monkeypatch):
     with pytest.raises(RuntimeError, match="--video and --input-image"):
         _attach_run_conditioning_inputs(args_both, SimpleNamespace(manifest={}), {}, 64, 64, 4)
 
-    # M17 / 3424-13: streaming v2v_vae_condition_np normalization & short-clip refusal
-    frames = [np.full((32, 32, 3), 255, dtype=np.uint8) for _ in range(5)]
+    # M17 / 3424-13: streaming v2v_vae_condition_np normalization & short-clip refusal (imageio_ffmpeg runtime dep)
+    frames = [np.full((32, 32, 3), 255, dtype=np.uint8).tobytes() for _ in range(5)]
 
-    class _FakeReader:
-        def count_frames(self):
-            return len(frames)
-        def get_meta_data(self):
-            return {"nframes": len(frames)}
-        def __iter__(self):
-            return iter(frames)
-        def close(self):
-            pass
+    def _fake_read_frames(_path):
+        yield {"size": (32, 32)}
+        for raw in frames:
+            yield raw
 
-    monkeypatch.setattr(image_dsp, "ensure_python_dep", lambda *a, **kw: SimpleNamespace())
-    monkeypatch.setattr(image_dsp, "_open_video_reader", lambda *a, **kw: _FakeReader())
+    fake_ff = SimpleNamespace(
+        count_frames_and_secs=lambda _p: (len(frames), 1.0),
+        read_frames=_fake_read_frames,
+    )
+    monkeypatch.setattr(image_dsp, "ensure_python_dep", lambda *a, **kw: fake_ff)
     fit = {"crop": "none", "resample": "bicubic"}
     clip = image_dsp.v2v_vae_condition_np("fake.mp4", height=16, width=16, num_frames=3, fit=fit)
     assert clip.shape == (1, 3, 3, 16, 16)
