@@ -113,7 +113,7 @@ def _add_kv_cache_flags(p):
     p.add_argument("--kv-quant", default="none", dest="kv_quant",
                    help="KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none)")
     p.add_argument("--hicache-l2-mb", type=int, default=0, dest="hicache_l2_mb",
-                   help="Cap in MB on the host RAM KV prefix cache (0 = the budget the machine computes; serving.kv_host_tier_mb: 0 in system.yml turns it off)")
+                   help="Cap in MB on the host RAM KV prefix cache (0 = default break-even gate: uses the profile budget only where restoring beats recomputing; > 0 forces on with that cap; serving.kv_host_tier_mb: 0 turns it off)")
     p.add_argument("--hicache-l3-dir", default=None, dest="hicache_l3_dir",
                    help="Directory for L3 disk KV prefix cache (optional)")
     p.add_argument("--chunked-prefill-tokens", type=int, default=0, dest="chunked_prefill_tokens",

@@ -306,14 +306,103 @@ def host_pages_page_locked(profile) -> bool:
     return any(not getattr(d, "has_unified_memory", False) for d in (getattr(profile, "devices", None) or []))
 
 
+def _measured_rate(table, engine: str, dtype: Optional[str] = None) -> "tuple[Optional[float], str]":
+    """Read a measured rate for `(engine, dtype)` from a hardware profile table.
+    Returns `(rate, note)`. For `bfloat16` on cards that only measure `float16`, uses the `float16` rate and names
+    the substitution in `note`; never falls back silently to `float32`."""
+    if table is None:
+        return None, ""
+    if isinstance(table, (int, float)):
+        return (float(table), "") if table > 0 else (None, "")
+    if not isinstance(table, dict):
+        return None, ""
+    sub = table.get(engine, table)
+    if isinstance(sub, (int, float)):
+        return (float(sub), "") if sub > 0 else (None, "")
+    if not isinstance(sub, dict) or dtype is None:
+        return None, ""
+    val = sub.get(dtype)
+    if isinstance(val, (int, float)) and val > 0:
+        return float(val), ""
+    if dtype == "bfloat16":
+        fp16 = sub.get("float16")
+        if isinstance(fp16, (int, float)) and fp16 > 0:
+            return float(fp16), " (profile has no measured bf16 rate; using fp16 rate)"
+    return None, ""
+
+
+def host_tier_pays_off(plan, profile, *, pinned: bool, engine: str = "compiled",
+                       lm_config: Optional[dict] = None, itemsize=None) -> "tuple[bool, str]":
+    """Pure roofline break-even of the host KV tier from profile and plan facts (zero hardcode):
+    compare per-position prefill recompute time (2 * active_params / matmul_flops) against measured round-trip host
+    transfer time (kv_bytes_per_pos / d2h_bps + kv_bytes_per_pos / h2d_bps, parking D2H plus restoring H2D).
+    Element width is read through the branch's `itemsize` table (unknown dtypes fail loudly).
+    Returns `(True, reason)` when restoring pays off or when measured facts are absent, and `(False, reason)` when
+    recomputing is faster than parking and restoring."""
+    kv_plan = getattr(plan, "kv_cache_plan", None)
+    kv_bpp = int(getattr(kv_plan, "per_token_bytes", 0) or 0)
+    if kv_bpp <= 0:
+        return True, ""
+    devices = getattr(profile, "devices", None) or []
+    measured = next((getattr(d, "measured", None) for d in devices if getattr(d, "measured", None)), None)
+    if not isinstance(measured, dict):
+        return True, ""
+    raw_dtype = getattr(plan, "target_dtype", None) or getattr(kv_plan, "dtype", None)
+    if not raw_dtype:
+        raise RuntimeError("ZERO FALLBACK: host_tier_pays_off requires plan.target_dtype or kv_plan.dtype; neither is set")
+    dtype = str(raw_dtype)
+    tflops, rate_note = _measured_rate(measured.get("matmul_tflops"), engine, dtype)
+    h2d_key = "h2d_gbps" if pinned else "h2d_pageable_gbps"
+    h2d_gbps, _ = _measured_rate(measured.get(h2d_key), engine)
+    if not h2d_gbps:
+        h2d_gbps, _ = _measured_rate(measured.get("h2d_gbps"), engine)
+    d2h_gbps, _ = _measured_rate(measured.get("d2h_gbps"), engine)
+    if not d2h_gbps:
+        d2h_gbps = h2d_gbps
+    if not tflops or not h2d_gbps or not d2h_gbps:
+        return True, ""
+    comp_mem = getattr(plan, "component_memory", None) or {}
+    lm_mems = [m for m in comp_mem.values() if int(getattr(m, "kv_bytes", 0) or 0) > 0]
+    lm_mem = max(lm_mems, key=lambda m: int(getattr(m, "weight_bytes", 0) or 0)) if lm_mems else (
+        max(comp_mem.values(), key=lambda m: int(getattr(m, "weight_bytes", 0) or 0)) if comp_mem else None
+    )
+    weight_bytes = int(getattr(lm_mem, "weight_bytes", 0) or 0)
+    if weight_bytes <= 0:
+        return True, ""
+    active_bytes = float(weight_bytes)
+    cfg = lm_config if isinstance(lm_config, dict) else {}
+    n_exp = int(cfg.get("num_local_experts") or cfg.get("num_experts") or 0)
+    top_k = int(cfg.get("num_experts_per_tok") or cfg.get("top_k") or 0)
+    if n_exp > 1 and 0 < top_k < n_exp:
+        dense = int(getattr(lm_mem, "dense_arena_bytes", 0) or 0)
+        if 0 < dense < weight_bytes:
+            active_bytes = float(dense) + float(weight_bytes - dense) * (top_k / n_exp)
+        else:
+            active_bytes = float(weight_bytes) * (top_k / n_exp)
+    if not callable(itemsize):
+        raise RuntimeError("ZERO FALLBACK: host_tier_pays_off requires a branch itemsize callable")
+    width_fn = itemsize
+    elem_bytes = int(width_fn(dtype))
+    active_flops_per_pos = 2.0 * (active_bytes / elem_bytes)
+    recompute_s = active_flops_per_pos / (tflops * 1e12)
+    transfer_s = kv_bpp / (d2h_gbps * 1e9) + kv_bpp / (h2d_gbps * 1e9)
+    recompute_us, transfer_us = recompute_s * 1e6, transfer_s * 1e6
+    if recompute_s <= transfer_s:
+        return False, f"recompute {recompute_us:.1f} us/pos{rate_note} <= host round-trip {transfer_us:.1f} us/pos"
+    return True, f"recompute {recompute_us:.1f} us/pos{rate_note} > host round-trip {transfer_us:.1f} us/pos"
+
+
 def kv_tier_for(plan, profile, *, backend: Any, hicache_l2_mb: Optional[int] = None,
-                hicache_l3_dir: Optional[str] = None) -> "tuple[Optional[KVTier], str]":
+                hicache_l3_dir: Optional[str] = None, engine: str = "compiled",
+                lm_config: Optional[dict] = None) -> "tuple[Optional[KVTier], str]":
     """The serving daemon's tier for `plan` on `profile`, and the sentence that says it. The budget is the host law
     Prism plans by: the installed RAM less the system's measured share (PrismSolver._less_the_system_share), less the
     plan's whole host side (its host footprint, which on unified memory holds the device plan too); the user's
-    `serving.kv_host_tier_mb` (system.yml) caps it when set (absent or null: the computed budget; 0: off). Page-locked
-    host pages on a discrete card, pageable on unified memory and on a host with no card (`host_pages_page_locked`).
-    None (said) for a plan without a KV cache."""
+    `serving.kv_host_tier_mb` (system.yml) caps it when set (0: off; > 0: explicit cap that also forces the tier on;
+    absent or null: the computed budget where `host_tier_pays_off` holds, else off by default). Explicit
+    `--hicache-l2-mb > 0`, `serving.kv_host_tier_mb > 0`, or `--hicache-l3-dir` overrides the default break-even gate.
+    Page-locked host pages on a discrete card, pageable on unified memory and on a host with no card
+    (`host_pages_page_locked`). None (said) for a plan without a KV cache."""
     import yaml
     PrismSolver = _branch_door.names("prism", "solver", "PrismSolver")[0]
     from neurobrix.core.workspace import SYSTEM_YML
@@ -343,6 +432,14 @@ def kv_tier_for(plan, profile, *, backend: Any, hicache_l2_mb: Optional[int] = N
     pinned = host_pages_page_locked(profile)
     if budget <= 0:
         return None, f"KV host tier: off ({source})"
+    explicit = (cap is not None and cap > 0) or (hicache_l2_mb is not None and int(hicache_l2_mb) > 0) or bool(hicache_l3_dir)
+    if not explicit:
+        pays_off, why = host_tier_pays_off(
+            plan, profile, pinned=pinned, engine=engine, lm_config=lm_config,
+            itemsize=getattr(backend, "itemsize", None),
+        )
+        if not pays_off:
+            return None, f"KV host tier: off by default ({why}; pass --hicache-l2-mb to force on)"
     l3_store = backend.L3PageStore(str(hicache_l3_dir)) if hicache_l3_dir else None
     l3_note = f", L3={hicache_l3_dir}" if l3_store is not None else ""
     tier_kind = "page-locked" if pinned else "pageable"

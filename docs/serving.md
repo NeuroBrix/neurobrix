@@ -309,7 +309,9 @@ non-positive value is refused by name):
 | `ready_poll_s` | 0.5 | Windows: how often the launcher looks for the ready file |
 
 The same section holds `kv_host_tier_mb` (shipped `null`): the cap in MB of the host memory that keeps parked
-conversation pages. `null` takes the budget the hardware profile gives, a number caps it, and `0` turns the tier off.
+conversation pages. `null` applies the default break-even gate (uses the hardware profile budget only where
+`host_tier_pays_off` holds, else off by default); a positive number (or `--hicache-l2-mb > 0` / `--hicache-l3-dir`)
+forces the tier on, and `0` turns the tier off.
 
 ---
 

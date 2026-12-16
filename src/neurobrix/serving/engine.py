@@ -165,6 +165,16 @@ class InferenceEngine:
         self._prewarm_deferred = False
 
 
+    def _build_kv_tier(self, hw_profile, triton_engines):
+        from neurobrix.core.state.kv_tier import kv_tier_for
+        return kv_tier_for(
+            self._plan, hw_profile, backend=_branch_door.module("kv_host_tier"),
+            hicache_l2_mb=self._kv_opts["hicache_l2_mb"] or None,
+            hicache_l3_dir=self._kv_opts["hicache_l3_dir"],
+            engine="triton" if self.mode in triton_engines else "compiled",
+            lm_config=(self._pkg.defaults or {}).get("lm_config"),
+        )
+
     def _build_serving_executor(self, RuntimeExecutor):
         executor = RuntimeExecutor(self._pkg, self._plan, mode=self.mode, keep_host_tier=True)
         executor.kv_quant = self._kv_opts["kv_quant"]
@@ -356,8 +366,7 @@ class InferenceEngine:
         from neurobrix.cli.commands.run import growth_baseline
         self._growth = growth_baseline(self.mode, hw_profile)        # read before the executor exists, as `run` does
         self._executor = self._build_serving_executor(RuntimeExecutor)
-        from neurobrix.core.state.kv_tier import kv_tier_for
-        self._executor.kv_tier, tier_note = kv_tier_for(self._plan, hw_profile, backend=_branch_door.module("kv_host_tier"), hicache_l2_mb=self._kv_opts["hicache_l2_mb"] or None, hicache_l3_dir=self._kv_opts["hicache_l3_dir"])
+        self._executor.kv_tier, tier_note = self._build_kv_tier(hw_profile, TRITON_ENGINES)
         _log.debug(f"[NeuroBrix] {tier_note}")
         if self.holds_decode_session():
             reach, source = self.session_reach()
