@@ -392,7 +392,7 @@ class GraphLMSession:
             # Init O(n) fallback accumulation
             if self.uses_embeds:
                 if (self.executor.get_embed_tokens() is not None
-                        or getattr(self.executor, "disk_stream_embed_source", None) is not None):
+                        or getattr(self.executor, "disk_stream_specs", None)):
                     self._accumulated_embeds = self._embed_from_ids(input_ids)
             else:
                 self._accumulated_ids = input_ids.clone()
@@ -580,25 +580,18 @@ class GraphLMSession:
         self.kv_wrapper.use_branch(st)
 
     def _embed_from_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
-        """Embed token IDs via executor's embed_tokens weight."""
+        """Embed token IDs via executor's embed_tokens weight (or stream its rows from disk when planned)."""
+        specs = getattr(self.executor, "disk_stream_specs", None)
+        strat = getattr(self.executor, "disk_stream_strategy", None)
+        if specs and strat is not None:
+            streamed = strat.run_disk_stream_embed(
+                specs, input_ids, device=str(input_ids.device),
+                compute_dtype=getattr(self.executor, "dtype", None),
+            )
+            if streamed is not None:
+                return streamed
         embed_weight = self.executor.get_embed_tokens()
         if embed_weight is None:
-            stream_strat = getattr(self.executor, "disk_stream_strategy", None)
-            comp_name = getattr(self.executor, "disk_stream_component", None)
-            if stream_strat is not None and comp_name is not None:
-                stream_src = getattr(self.executor, "disk_stream_embed_source", None)
-                embed_key = getattr(self.executor, "disk_stream_embed_key", None)
-                if stream_src is not None:
-                    if not embed_key:
-                        raise RuntimeError("ZERO FALLBACK: disk_stream_embed_key missing on disk-streamed executor.")
-                    stream_out = stream_strat.run_disk_stream_embedding(
-                        comp_name,
-                        embed_key,
-                        input_ids,
-                        stream_src,
-                    )
-                    if stream_out is not None:
-                        return stream_out
             raise RuntimeError("ZERO FALLBACK: Graph expects inputs_embeds but no embedding weight found.")
         return gather_rows(embed_weight, input_ids, device=input_ids.device)
 
@@ -650,23 +643,14 @@ class TextStrategy(GenerationStrategy):
         return AutoregressiveGenerator(config)
 
     def get_logits(self, last_hidden: torch.Tensor, step_idx: int) -> torch.Tensor:
-        stream_strat = getattr(self._lm_head_executor, "disk_stream_strategy", None)
-        comp_name = getattr(self._lm_head_executor, "disk_stream_component", None)
-        if stream_strat is not None and comp_name is not None:
-            stream_src = getattr(self._lm_head_executor, "disk_stream_head_source", None)
-            head_key = getattr(self._lm_head_executor, "disk_stream_head_key", None)
-            if stream_src is not None:
-                if not head_key:
-                    raise RuntimeError("ZERO FALLBACK: disk_stream_head_key missing on disk-streamed head executor.")
-                stream_out = stream_strat.run_disk_stream_linear(
-                    comp_name,
-                    head_key,
-                    last_hidden,
-                    stream_src,
-                    bias_source=getattr(self._lm_head_executor, "disk_stream_head_bias_source", None),
-                )
-                if stream_out is not None:
-                    return stream_out
+        specs = getattr(self._lm_head_executor, "disk_stream_specs", None)
+        strat = getattr(self._lm_head_executor, "disk_stream_strategy", None)
+        if specs and strat is not None and any(s.get("kind") in ("linear", "lm_head") for s in specs.values()):
+            B, S, H = last_hidden.shape
+            out = strat.run_disk_stream_tensors(
+                self._lm_head_executor.disk_stream_component, {"input": last_hidden.reshape(B * S, H)},
+                device=str(last_hidden.device), compute_dtype=getattr(self._lm_head_executor, "dtype", None))
+            return next(iter(out.values())).to(last_hidden.dtype).reshape(B, S, -1)
         outputs = self._lm_head_executor.run({"input": last_hidden})
         return outputs["output"]
 
