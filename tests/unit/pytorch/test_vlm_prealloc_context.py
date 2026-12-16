@@ -180,7 +180,7 @@ def _setup_vlm_decode_harness(monkeypatch, kv_cached: bool, lm_tensors: dict, vl
     eng._build_masked_splice_ids = lambda *_a, **_kw: (list(_PROMPT_IDS), (0, 0), (0, 0))
     eng._ensure_weights_loaded = lambda *_a, **_kw: None
     eng._get_embed_weight = lambda *_a, **_kw: None
-    eng._make_disk_embed_fn = lambda *_a, **_kw: _embed_rows
+    eng._embed_fn = lambda *_a, **_kw: _embed_rows
     eng._execute_component = lambda *_a, **_kw: fed.append(resolved["inputs_embeds"].clone())
     eng._get_component_output = lambda *_a, **_kw: torch.zeros(1, 1, _HIDDEN)
     eng._compute_logits = lambda *_a, **_kw: torch.zeros(1, 1, 32)

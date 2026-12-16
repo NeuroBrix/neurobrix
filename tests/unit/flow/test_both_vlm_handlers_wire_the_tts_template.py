@@ -96,7 +96,7 @@ def test_the_compiled_handler_appends_the_tts_tail_and_stops_at_tts_eos(monkeypa
     stub = _stub_handler("unused", torch.device("cpu"),
                          _get_compute_dtype=lambda: torch.float32,
                          _get_embed_weight=lambda name: None,
-                         _make_disk_embed_fn=lambda *a: _embed_stops_the_run)
+                         _embed_fn=lambda *a: _embed_stops_the_run)
     stub.ctx.executors["lm"] = lm_exec
     _assert_tail_and_stop(lambda vlm: handler_mod.VLMEngine._execute_staged_splice(stub, vlm), VLM)
 
