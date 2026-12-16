@@ -96,9 +96,9 @@ def test_read_mapped_tensor_f32_and_bf16_give_back_per_slice(tmp_path: Path, mon
     give_back_calls = []
     orig_give_back = maps.give_back
 
-    def spy_give_back(view):
+    def spy_give_back(view, **kw):
         give_back_calls.append(view)
-        return orig_give_back(view)
+        return orig_give_back(view, **kw)
 
     monkeypatch.setattr(maps, "give_back", spy_give_back)
 
@@ -635,3 +635,16 @@ def test_triton_disk_stream_guards_and_embed_batching(tmp_path: Path, monkeypatc
     strat.context = SimpleNamespace(disk_stream_tensors={"lm": spec})
     with pytest.raises(RuntimeError, match="MADV_DONTNEED"):
         strat.run_disk_stream_tensors("lm", {"token_ids": [0]}, device="cpu")
+
+
+def test_triton_read_mapped_tensor_leaves_zero_spans_after_repeated_reads(tmp_path: Path):
+    from neurobrix.triton.mapped_pages import ShardMaps, read_mapped_tensor
+
+    shard = tmp_path / "span_clean.bin"
+    arr = np.arange(32, dtype=np.float32)
+    shard.write_bytes(arr.tobytes())
+    maps = ShardMaps(access=mmap.ACCESS_READ, no_cache=False)
+    for i in range(5):
+        t = read_mapped_tensor(maps, str(shard), i * 16, (4,), "F32", device="cpu")
+        assert t.shape == (4,)
+    assert len(maps._spans) == 0

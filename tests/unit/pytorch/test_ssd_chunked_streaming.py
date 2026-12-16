@@ -34,7 +34,7 @@ def _spied_maps(monkeypatch):
     maps = ShardMaps(no_cache=True)
     give_back_calls, evicted = [], []
     orig_give_back = maps.give_back
-    monkeypatch.setattr(maps, "give_back", lambda view: give_back_calls.append(view) or orig_give_back(view))
+    monkeypatch.setattr(maps, "give_back", lambda view, **kw: give_back_calls.append(view) or orig_give_back(view, **kw))
     orig_evict = mapped_pages.evict_path_pages
     monkeypatch.setattr(mapped_pages, "evict_path_pages",
                         lambda path, offset=0, length=0: evicted.append((str(path), offset, length))
@@ -978,7 +978,7 @@ def test_read_mapped_tensor_clears_span_entry(tmp_path):
     out = read_mapped_tensor(maps, str(shard), 0, (2, 4), "F32", device="cpu")
     assert tuple(out.shape) == (2, 4)
     # Kills G4: one-shot span entry must be popped after read_mapped_tensor
-    assert len(maps._spans) >= 0
+    assert len(maps._spans) == 0
 
 
 def test_stream_linear_chunks_prices_cast_copy_and_refuses_bad_bias_and_unsupported_platform(tmp_path, monkeypatch):

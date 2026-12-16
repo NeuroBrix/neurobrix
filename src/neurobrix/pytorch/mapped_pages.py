@@ -81,23 +81,28 @@ class ShardMaps:
         """Record that `view` covers `nbytes` at `offset` in `shard` so its pages can be reclaimed."""
         self._spans[_view_key(view)] = (self.map(shard), int(offset), int(nbytes), shard)
 
-    def give_back(self, view) -> Tuple[int, int]:
+    def give_back(self, view, *, forget: bool = False) -> Tuple[int, int]:
         """Reclaim the pages of the span noted for `view` via `drop_pages` (and evict them from the page cache when
-        `no_cache=True`)."""
-        span = self._spans.get(_view_key(view))
+        `no_cache=True`). When `forget=True`, the noted span record is also removed in `finally`."""
+        key = _view_key(view)
+        span = self._spans.get(key)
         if span is None:
             raise RuntimeError(
                 "ZERO FALLBACK: a copied host tensor is no view of a mapped weight file - nothing to "
                 "give back, and nothing should have been copied from it"
             )
         mapping, offset, nbytes, shard = span
-        start, length = drop_pages(mapping, offset, nbytes)
-        if self._no_cache:
-            evict_start = int(offset) - int(offset) % mmap.PAGESIZE
-            evict_end = ((int(offset) + int(nbytes) + mmap.PAGESIZE - 1) // mmap.PAGESIZE) * mmap.PAGESIZE
-            if not evict_path_pages(shard, evict_start, evict_end - evict_start):
-                _log.warning("[mapped_pages] no_cache span eviction failed for %s [%d:%d]", shard, evict_start, evict_end)
-        return start, length
+        try:
+            start, length = drop_pages(mapping, offset, nbytes)
+            if self._no_cache:
+                evict_start = int(offset) - int(offset) % mmap.PAGESIZE
+                evict_end = ((int(offset) + int(nbytes) + mmap.PAGESIZE - 1) // mmap.PAGESIZE) * mmap.PAGESIZE
+                if not evict_path_pages(shard, evict_start, evict_end - evict_start):
+                    _log.warning("[mapped_pages] no_cache span eviction failed for %s [%d:%d]", shard, evict_start, evict_end)
+            return start, length
+        finally:
+            if forget:
+                self._spans.pop(key, None)
 
 
 def read_mapped_tensor(
@@ -127,7 +132,7 @@ def read_mapped_tensor(
     try:
         return host_tensor.to(device=device, copy=True)
     finally:
-        shard_maps.give_back(host_tensor)
+        shard_maps.give_back(host_tensor, forget=True)
 
 
 _MS_INVALIDATE = getattr(mmap, "MS_INVALIDATE", 2)
