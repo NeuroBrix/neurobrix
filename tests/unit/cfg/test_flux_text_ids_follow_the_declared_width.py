@@ -45,9 +45,9 @@ def _as_numpy(v):
 
 def _engine(engine):
     if engine == "triton":
-        from neurobrix.triton.cfg.engine import _synthesize_position_ids
+        from neurobrix.triton.guidance_conditioning import synthesize_position_ids as _synthesize_position_ids
     else:
-        from neurobrix.pytorch.core.cfg.engine import _synthesize_position_ids
+        from neurobrix.pytorch.core.runtime.resolution.guidance_conditioning import synthesize_position_ids as _synthesize_position_ids
     return _synthesize_position_ids
 
 
