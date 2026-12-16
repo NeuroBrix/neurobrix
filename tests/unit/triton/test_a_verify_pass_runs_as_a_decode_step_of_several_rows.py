@@ -10,8 +10,7 @@ from neurobrix.triton.kv_cache import TritonAttentionInterceptor
 
 
 class _Cache:
-    num_kv_heads, batch, spilled, kv_quant, max_decode_rows, dtype = 2, 1, 0, "none", 5, "float16"
-    host_spill = None
+    num_kv_heads, batch, spilled, kv_quant, max_decode_rows, dtype, host_spill = 2, 1, 0, "none", 5, "float16", None
     lens = None
 
     def __init__(self):

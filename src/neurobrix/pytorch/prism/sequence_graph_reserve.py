@@ -4,9 +4,9 @@ Prism only).
 The compiled engine replays the decode steps and the prefill runs of the stateful text decoder as device sequence
 graphs (pytorch/core/runtime/graph/sequence_graph.py, `SequenceGraph`, one per phase): a run is cut into segments of
 capturable ops between the ops it runs eagerly; the second run of a key warms each segment up on a side stream, then
-records it into a memory pool of its own (`DeviceGraphBackend.new_pool`, one per captured key, its segments sharing
-it), and every later run of the key replays it. A captured prefill run holds what a captured decode step holds, at the
-prefill's rows instead of one token: each kept key is priced by the rules below at its own rows.
+records it into a memory pool (`DeviceGraphBackend.new_pool`: one shared pool across kept decode step keys, one per
+captured prefill key), and every later run of the key replays it. A captured prefill run holds what a captured decode
+step holds, at the prefill's rows instead of one token: each kept key is priced by the rules below at its own rows.
 
 What the graphs hold, read from the engine and priced from the graph:
 
@@ -44,11 +44,12 @@ What the graphs hold, read from the engine and priced from the graph:
   priced, 122 measured), where counting its ops that are no view and its operand copies under-prices it (105 and 104
   MiB). Unmeasured, it is not priced and the plan says so (`CapturedStepPrice.note`).
 
-The keys the engine keeps are priced (`captured_reserve`): `sequence_graph.STEPS_KEPT` decode steps at the planned
-request's key (its batch and its one decode token), and for a served request alone (the engine captures no prefill in a
-one-shot run, `sequence_graph.ONE_SHOT`) `sequence_graph.PREFILL_KEYS_KEPT` prefill runs at the planned request's
-prompt rows (`prefill_reserve`: a prefill in chunks runs at most those rows a chunk); a run of another key releases the
-least recent kept one of its phase before its own capture. The allocator's mode is the one the run sets: the operator's own settings
+The keys the engine keeps are priced (`captured_reserve`): for decode (`sequence_graph.kept_step_rows`), at the
+planned request's batch, its one-token step and (for `InputConfig.speculative`, `--speculative ngram`) verify steps
+of each row count it may bring, sharing ONE pool and one warm-up stream with every capture order priced
+(`decode_reserve`) and the largest reservation kept; and for a served request alone (`sequence_graph.ONE_SHOT`,
+`sequence_graph.PREFILL_KEYS_KEPT`), prefill runs at the planned request's prompt rows (`prefill_reserve`). The
+allocator's mode is the one the run sets: the operator's own settings
 (`torch_allocator.OPERATOR_ENV`), else the vendor file's `memory.compiled_allocator_settings`. The step is priced on
 each card model that captures it, from that model's vendor file, and the largest price is kept: the decoder is placed
 after it is priced, on any of them.
@@ -60,6 +61,7 @@ planner's import: they import torch.
 """
 from __future__ import annotations
 
+import itertools
 import math
 import os
 from dataclasses import dataclass, replace
@@ -307,7 +309,7 @@ def step_events(profiler, input_config, widths,
     nodes) of a captured run at `rows` rows (module docstring: a decode step's one token by default; None: the
     request's own rows as the activation walk binds them, a prefill run's), each event ("alloc", key, bytes) or
     ("free", key), the nodes its captured ops, one each. The ops are classed by `eager_rule`."""
-    symbol_map = profiler.build_symbol_map(input_config if rows is None else replace(input_config, seq_len=rows))
+    symbol_map = profiler.build_symbol_map(input_config if rows is None else replace(input_config, seq_len=int(rows)))
     seg_of, root, strided = _segments(profiler, eager_rule(), symbol_map)
     last, held = _lives(profiler, seg_of, root)
     frees_at: Dict[int, List[str]] = {}
@@ -338,6 +340,28 @@ def step_events(profiler, input_config, widths,
         pool += step
         side += step
     return pool, side, copies, sum(seg is not None for seg in seg_of.values())
+
+
+def kept_steps_events(profiler, input_config, widths) -> Dict[int, Tuple[List[tuple], List[tuple], List[tuple], int]]:
+    """{rows: `step_events` of that step key} for every step key the engine keeps for the request
+    (`sequence_graph.kept_step_rows` of `input_config.speculative`), each key's events under its own names."""
+    from neurobrix.pytorch.core.runtime.graph.sequence_graph import kept_step_rows
+    out = {}
+    for rows in kept_step_rows(input_config.speculative):
+        p, s, c, n = step_events(profiler, input_config, widths, rows)
+        out[rows] = tuple([(e[0], (rows, e[1])) + tuple(e[2:]) for e in events] for events in (p, s, c)) + (n,)
+    return out
+
+
+def captured_in_order(per_key, order) -> Tuple[List[tuple], List[tuple], List[tuple], int]:
+    """The kept steps' events (`kept_steps_events`) captured one key after the other in `order` through the one pool
+    and the one warm-up stream they share (module docstring): the allocation sequences, the input copies and the
+    captured nodes of all of them."""
+    pool, side, copies = [], [], []
+    for rows in order:
+        p, s, c, _n = per_key[rows]
+        pool, side, copies = pool + p, side + s, copies + c
+    return pool, side, copies, sum(per_key[r][3] for r in order)
 
 
 def allocator_settings(memory: Dict[str, Any]) -> Optional[str]:
@@ -417,11 +441,21 @@ def _reserve(profiler, input_config, is_decode: bool, profile, mode: str, widths
     devices = [d for d in getattr(profile, "devices", None) or () if captured_on(d.get_device_string(), mode)]
     if not is_decode or not devices:
         return CapturedStepPrice()
-    events = step_events(profiler, input_config, widths, rows)
     models: Dict[str, Any] = {}
     for d in devices:
         models.setdefault(f"{getattr(getattr(d, 'brand', None), 'value', getattr(d, 'brand', '?'))}/{d.architecture}", d)
-    prices = {where: _priced_on(vendor_memory(d), events, where, what) for where, d in models.items()}
+    if rows == 1:
+        per_key = kept_steps_events(profiler, input_config, widths)
+        kept = tuple(per_key)
+        label = (what if kept == (1,) else
+                 f"{len(kept)} captured decode steps (one token and verify steps of {', '.join(str(r) for r in kept[1:])} "
+                 f"rows, one pool shared)")
+        prices = {where: max((_priced_on(vendor_memory(d), captured_in_order(per_key, order), where, label)
+                              for order in itertools.permutations(kept)), key=lambda p: p.total_bytes)
+                  for where, d in models.items()}
+    else:
+        events = step_events(profiler, input_config, widths, rows)
+        prices = {where: _priced_on(vendor_memory(d), events, where, what) for where, d in models.items()}
     where = max(prices, key=lambda w: prices[w].total_bytes)
     unmeasured = tuple(w for w, p in prices.items() if p.driver_bytes is None)
     if len(prices) == 1:
@@ -435,8 +469,8 @@ def _reserve(profiler, input_config, is_decode: bool, profile, mode: str, widths
 
 
 def _priced_on(memory: Dict[str, Any], events, where: str, what: str) -> CapturedStepPrice:
-    """The captured run's `events` (`step_events`) priced from one card model's vendor file (`memory`: its memory
-    section), `where` its name, `what` how the plan names the run."""
+    """The captured run's `events` (`captured_in_order` or `step_events`) priced from one card model's vendor file
+    (`memory`: its memory section), `where` its name, `what` how the plan names the run."""
     pool_events, side_events, copy_events, nodes = events
     expandable = expandable_segments(allocator_settings(memory))
     pool, side = reserved_bytes(pool_events, expandable), reserved_bytes(side_events, expandable)

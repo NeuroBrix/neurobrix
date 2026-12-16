@@ -87,3 +87,37 @@ def test_a_mask_that_covers_the_keys_is_kept_untouched():
     out = w.intercept_attention(q, k, v, attn_mask=m, is_causal=False, layer_idx=0,
                                 k_pre_transposed=False, v_pre_transposed=False)
     assert torch.allclose(out, F.scaled_dot_product_attention(q, k, v, attn_mask=m), atol=1e-6, equal_nan=True)
+
+
+def _frozen_decode_mask(kind, n=T):
+    """A mask frozen at the build extent `n`, its leading [3, 3] block what a 3-row decode step's cut keeps."""
+    tri = torch.ones(n, n, dtype=torch.bool).tril()
+    m = torch.where(tri, 0.0, float("-inf"))
+    if kind == "padding":                       # causal AND a padded first key
+        m[:, 0] = float("-inf")
+    elif kind == "window":                      # causal over a window of 2 keys
+        m[torch.ones(n, n, dtype=torch.bool).tril(-2)] = float("-inf")
+    elif kind == "bias":                        # causal plus an additive bias on the diagonal
+        m.diagonal().fill_(0.5)
+    else:
+        raise ValueError(kind)
+    return m
+
+
+@pytest.mark.parametrize("kind", ["padding", "window", "bias"])
+def test_a_decode_step_s_cut_mask_that_constrains_the_cache_is_refused_by_the_causal_proof(kind):
+    """The decode branch cuts the graph's frozen mask to the step's [rows, keys] block, then proves that block causal
+    (kv_cache_wrapper: require_causal_frozen_mask on the decode branch): a padding row, a window or a bias in the
+    block constrains cached keys the paged read cannot honour, refused by name before the cache is touched. With the
+    proof made a no-op each case runs on (red)."""
+    w = _wrapper()
+    q, k, v = _qkv(6, 7)
+    w.intercept_attention(q, k, v, attn_mask=None, is_causal=True, layer_idx=0,
+                          k_pre_transposed=False, v_pre_transposed=False)
+    w.set_decode_mode()
+    q3, k3, v3 = _qkv(3, 8)
+    mask = _frozen_decode_mask(kind)
+    assert mask.shape[-1] > 3, "the mask must be cut"
+    with pytest.raises(RuntimeError, match=r"KV interceptor \(layer 0, decode\).*not the causal"):
+        w.intercept_attention(q3, k3, v3, attn_mask=mask, is_causal=False, layer_idx=0,
+                              k_pre_transposed=False, v_pre_transposed=False)

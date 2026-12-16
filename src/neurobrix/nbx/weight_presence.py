@@ -94,6 +94,19 @@ def read_weights_index(component: str, comp_dir) -> Optional[dict]:
     return tensors
 
 
+def planned_device(key: str, shard_map: Optional[dict], index_tensors: Optional[dict]) -> Optional[str]:
+    """The device a placement plan's `shard_map` names for weight `key`: its own entry (a weight-name map), else the
+    entry of the shard file the index puts it in (a shard-path map, whose keys end in that file's name); None when the
+    map names neither. Both runtime quantizers place each weight by it, as their loaders place the dense ones."""
+    if not shard_map:
+        return None
+    dev = shard_map.get(key)
+    shard = str(((index_tensors or {}).get(key) or {}).get("shard") or "")
+    if dev is None and shard:
+        dev = next((d for p, d in shard_map.items() if str(p).replace("\\", "/").split("/")[-1] == shard), None)
+    return None if dev is None else str(dev)
+
+
 def absent_weights(index_tensors: dict, wanted, header_of) -> list:
     """The wanted keys a load cannot deliver, as (key, shard, reason), in sorted key order.
 

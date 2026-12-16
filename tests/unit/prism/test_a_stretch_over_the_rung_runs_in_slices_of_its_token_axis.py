@@ -466,8 +466,8 @@ def test_the_precision_pin_of_a_sliced_stretch_never_reaches_an_op_that_reads_a_
     """The pin a sliced stretch sets on its rerun (`ChunkedPiece._pins_of`) names the producers of the contractions
     it sums over the token slices. A contraction over the axis reads two operands that carry it
     (`chunked_region._rule_matmul`); a weight never does, so a linear over a weight is sliced, never summed, and
-    never pinned. A bound weight (`--quantize-weights`) therefore never receives the fp32 activation of that pin;
-    the fp32 activation a vendor pin hands one is refused by name (`_fused_linear`)."""
+    never pinned. A quantized weight (`--quantize-weights`) therefore never receives the fp32 activation of that pin;
+    one a vendor pin hands it runs its GEMM in fp32 (`weight_quant.int8_gemm_route`)."""
     from neurobrix.pytorch.core.dtype import engine as DE
     monkeypatch.setattr(DE, "compute_dtype_for_placement", lambda device, dtype: dtype)
     half = "bfloat16"
