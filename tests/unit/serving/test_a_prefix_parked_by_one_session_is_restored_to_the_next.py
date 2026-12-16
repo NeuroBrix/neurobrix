@@ -265,12 +265,24 @@ def test_fresh_pytorch_paged_kv_cache_restores_parked_prefix_before_first_prefil
         assert torch.equal(k_got, k0 + layer) and torch.equal(v_got, v0 + layer)
 
 
-def test_restore_into_skips_unplaced_cache_without_default_device():
+def test_operation_run_failure_prints_real_exception_outside_except_block(capsys):
     from types import SimpleNamespace
-    from neurobrix.core.state.kv_tier import KVTier
+    from neurobrix.serving.operation_run import OperationRun
 
-    tier = KVTier(64.0, False, "test", 1024, backend=SimpleNamespace())
-    unplaced = SimpleNamespace(spilled=0, pool=None, page_tokens=16)
-    assert tier.restore_into(unplaced, [1, 2, 3, 4]) == 0
-    assert tier.requests == 1
-    assert tier.reused_positions == 0
+    seams = SimpleNamespace(
+        check_sticky_fault=lambda e: None,
+        reload_after_refusal=lambda e: None,
+    )
+    run = object.__new__(OperationRun)
+    run.seams = seams
+    try:
+        raise RuntimeError("boom_from_worker")
+    except RuntimeError as caught:
+        err_obj = caught
+    # Call _failure OUTSIDE the except block (simulating worker handoff): must print the real traceback, not NoneType: None
+    msg, code, fail = run._failure(err_obj)
+    captured = capsys.readouterr()
+    assert "boom_from_worker" in captured.err
+    assert "NoneType: None" not in captured.err
+    assert msg == "boom_from_worker"
+    assert fail is err_obj

@@ -312,6 +312,7 @@ class TritonAutoregressiveHandler:
                 self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)   # a parked continuation restored
             start = reusable_prefix(kv_session.match(prompt_ids), session.recurrent_state)
         elif self.ctx.kv_tier is not None and _kv_cache is not None and getattr(_kv_cache, "paged", False) and hasattr(_kv_cache, "tier_resume"):
+            self._place_private_cache_for_restore(session.lm_executor, _kv_cache, device_idx)
             start = self.ctx.kv_tier.restore_into(_kv_cache, prompt_ids, session.recurrent_state)
         else:
             start = 0
@@ -766,6 +767,28 @@ class TritonAutoregressiveHandler:
             return None
         kv_cache = self._get_or_create_kv_cache(executor, lm_config, kv_quant_mode, kv_session)
         return self._register_kv_interceptors(executor, kv_cache, num_heads, uses_abs_pos, sdpa_types)
+
+    def _place_private_cache_for_restore(self, executor, kv_cache, device_idx: int) -> None:
+        """Allocate a fresh private paged KV cache's layer pools via the public `prefill` + `clear` API so
+        `KVTier.restore_into` can restore a parked prefix into a concurrent request before its first prefill."""
+        if self._private_kv is not kv_cache:
+            return
+        if not any(p is None for p in getattr(kv_cache, "k_pools", ())):
+            return
+        import nbxtensor as _nbx
+        memo = executor.__dict__.get("_kv_cache_memo") or {}
+        primary = next(
+            (c for c in memo.values()
+             if getattr(c, "layer_device", None) and all(d is not None for d in c.layer_device)),
+            None,
+        )
+        layer_devs = list(primary.layer_device) if primary is not None else [int(device_idx)] * kv_cache.num_layers
+        for li, dev in enumerate(layer_devs):
+            dev_arg = f"cuda:{int(dev)}"
+            zk = _nbx.zeros((1, kv_cache.num_kv_heads, 1, kv_cache.k_head_dim), dtype=kv_cache.dtype, device=dev_arg)
+            zv = _nbx.zeros((1, kv_cache.num_kv_heads, 1, kv_cache.v_head_dim), dtype=kv_cache.dtype, device=dev_arg)
+            kv_cache.prefill(li, zk, zv, real=1)
+        kv_cache.clear()
 
     def _refuse_oversized_reservation(self, prompt_len: int) -> None:
         """A request that owns a cache beside another reserves what admission priced, or is refused before its prefill."""
