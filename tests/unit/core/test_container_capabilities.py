@@ -1,5 +1,5 @@
-from pathlib import Path
 """Device-free, zero-Torch unit tests for core/runtime/capabilities.py."""
+from pathlib import Path
 import json
 import sys
 
@@ -104,9 +104,23 @@ def test_video_and_upscaler_capabilities(tmp_path):
         defaults={"width": 832, "height": 480, "num_frames": 33, "fps": 16},
     )
     caps = describe_container_capabilities(c_vid)
-    assert "v2v" in caps["modes"]["supported"]
-    assert caps["inputs"]["video"] is True
+    assert "v2v" not in caps["modes"]["supported"]
+    assert caps["inputs"]["video"] is False
+    assert caps["controls"]["strength"] == {"supported": False, "default": None}
     assert caps["controls"]["video"] == {"supported": True, "default_num_frames": 33, "default_fps": 16}
+
+    c_v2v = tmp_path / "vid_v2v"
+    c_v2v.mkdir()
+    _write_container(
+        c_v2v,
+        manifest={"family": "video", "components": {"dit": {}, "vae_encoder": {}, "vae_decoder": {}}},
+        topology={"flow": {"type": "iterative_process", "v2v": True}, "components": {"dit": {}, "vae_encoder": {}, "vae_decoder": {}}},
+        defaults={"width": 832, "height": 480, "num_frames": 33, "fps": 16, "strength": 0.6},
+    )
+    caps_v2v = describe_container_capabilities(c_v2v)
+    assert "v2v" in caps_v2v["modes"]["supported"]
+    assert caps_v2v["inputs"]["video"] is True
+    assert caps_v2v["controls"]["strength"] == {"supported": True, "default": 0.6}
 
     c_up = tmp_path / "up"
     c_up.mkdir()

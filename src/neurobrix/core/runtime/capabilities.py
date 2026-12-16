@@ -36,15 +36,23 @@ _DEFAULT_KEYS = (
 
 _LANG_TOKEN_RE = re.compile(r"^<\|([a-z]{2,3})\|>$")
 
+_FLAG_TO_MODALITY = {
+    "--prompt": "text",
+    "--turns": "text",
+    "--input-image": "image",
+    "--audio": "audio",
+    "--video": "video",
+    "--input-video": "video",
+}
+
 
 def _load_json(path: Path) -> Dict[str, Any]:
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except (OSError, ValueError):
-            return {}
-    return {}
+    if not path.is_file():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"ZERO FALLBACK: expected JSON object in {path}, got {type(data).__name__}.")
+    return data
 
 
 def _load_family_cfg(family: str) -> Dict[str, Any]:
@@ -53,11 +61,12 @@ def _load_family_cfg(family: str) -> Dict[str, Any]:
     cfg_path = _FAMILIES_DIR / f"{family}.yml"
     if not cfg_path.is_file():
         return {}
-    try:
-        data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, yaml.YAMLError):
+    data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    if data is None:
         return {}
+    if not isinstance(data, dict):
+        raise ValueError(f"ZERO FALLBACK: expected YAML mapping in {cfg_path}, got {type(data).__name__}.")
+    return data
 
 
 def _packed_components(manifest: Dict[str, Any], topology: Dict[str, Any], root: Path) -> List[str]:
@@ -81,15 +90,29 @@ def _packed_components(manifest: Dict[str, Any], topology: Dict[str, Any], root:
 
 
 def _has_vae_encoder(topology: Dict[str, Any], components: Sequence[str]) -> bool:
+    """True only when a VAE encoder component is packed or declared under topology.flow.vae_encoder."""
     for name in components:
         low = name.lower()
         if low == "vae_encoder" or low.endswith(".vae_encoder") or low == "vae.encoder":
             return True
     flow = topology.get("flow") or {}
-    for key in ("vae_encoder", "image_encoder"):
-        if flow.get(key):
-            return True
-    return False
+    return bool(flow.get("vae_encoder"))
+
+
+def _supports_img2img(family: str, topology: Dict[str, Any], has_vae_enc: bool) -> bool:
+    if family != "image" or not has_vae_enc:
+        return False
+    return not build_refuses_mode(topology, "img2img")
+
+
+def _supports_v2v(family: str, topology: Dict[str, Any], has_vae_enc: bool) -> bool:
+    """Video-to-video requires an explicit v2v flow contract (not merely an i2v vae_encoder)."""
+    if family != "video" or not has_vae_enc:
+        return False
+    if build_refuses_mode(topology, "v2v"):
+        return False
+    flow = topology.get("flow") or {}
+    return bool(flow.get("v2v") or flow.get("video_input") or flow.get("supports_v2v"))
 
 
 def _has_reference_audio_cloning(topology: Dict[str, Any], components: Sequence[str]) -> bool:
@@ -101,11 +124,6 @@ def _has_reference_audio_cloning(topology: Dict[str, Any], components: Sequence[
         cand = sp_comps.get(key)
         if cand and cand in comp_set:
             return True
-    ref_cfg = flow.get("reference_audio")
-    if isinstance(ref_cfg, dict) and ref_cfg.get("conditioning_input"):
-        for cand in ("codec.encoder", "reference_encoder", "acoustic_tokenizer", "voice_encoder"):
-            if cand in comp_set:
-                return True
     return False
 
 
@@ -115,12 +133,9 @@ def _read_chat_template_text(root: Path, chat_template_text: Optional[str], toke
     if tokenizer is not None:
         fn = getattr(tokenizer, "chat_template_text", None)
         if callable(fn):
-            try:
-                txt = fn()
-                if isinstance(txt, str):
-                    return txt
-            except Exception:
-                pass
+            txt = fn()
+            if isinstance(txt, str):
+                return txt
         ct = getattr(tokenizer, "chat_template", None)
         if isinstance(ct, str):
             return ct
@@ -150,10 +165,7 @@ def _tokens_from_tokenizer_obj(tokenizer) -> List[str]:
         out.extend(_decoder_contents(getattr(target, "_config", None)))
         get_vocab = getattr(target, "get_vocab", None)
         if callable(get_vocab):
-            try:
-                vocab = get_vocab() or {}
-            except Exception:
-                vocab = {}
+            vocab = get_vocab() or {}
             out.extend(t for t in vocab if isinstance(t, str) and t.startswith("<|") and t.endswith("|>"))
     return out
 
@@ -182,16 +194,19 @@ def _modes_descriptor(family: str, family_cfg: Dict[str, Any], topology: Dict[st
                       has_vae_enc: bool) -> Dict[str, Any]:
     modes_cfg = family_cfg.get("modes") or {}
     raw_supported = list(modes_cfg.get("supported") or [])
+    img2img_ok = _supports_img2img(family, topology, has_vae_enc)
+    v2v_ok = _supports_v2v(family, topology, has_vae_enc)
     supported: List[str] = []
     for mode in raw_supported:
         if build_refuses_mode(topology, mode):
             continue
-        if mode in ("img2img", "inpainting", "v2v") and family in ("image", "video") and not has_vae_enc:
+        if mode in ("img2img", "inpainting") and not img2img_ok:
+            continue
+        if mode == "v2v" and not v2v_ok:
             continue
         supported.append(mode)
-    default_mode = modes_cfg.get("default")
-    if default_mode not in supported:
-        default_mode = supported[0] if supported else None
+    declared_default = modes_cfg.get("default")
+    default_mode = declared_default if declared_default in supported else None
     return {"supported": supported, "default": default_mode}
 
 
@@ -209,14 +224,7 @@ def _extract_flags(raw: Any) -> List[str]:
     return out
 
 
-def _required_inputs_for_mode(family: str, family_cfg: Dict[str, Any], default_mode: Optional[str]) -> List[str]:
-    flag_to_mod = {
-        "--prompt": "text",
-        "--input-image": "image",
-        "--audio": "audio",
-        "--video": "video",
-        "--input-video": "video",
-    }
+def _required_inputs_for_mode(family_cfg: Dict[str, Any], default_mode: Optional[str]) -> List[str]:
     inp_cfg = family_cfg.get("inputs") or {}
     req_flags = _extract_flags(inp_cfg.get("required"))
     if default_mode and isinstance(inp_cfg.get("by_mode"), dict):
@@ -225,24 +233,16 @@ def _required_inputs_for_mode(family: str, family_cfg: Dict[str, Any], default_m
             req_flags = _extract_flags(mode_req)
     req: List[str] = []
     for f in req_flags:
-        mod = flag_to_mod.get(f)
+        mod = _FLAG_TO_MODALITY.get(f)
         if mod and mod not in req:
             req.append(mod)
-    if not req:
-        if family == "stt":
-            return ["audio"]
-        if family == "upscaler":
-            return ["image"]
-        if family == "audio_llm":
-            return ["text", "audio"]
-        if family in ("llm", "image", "video", "tts", "embedding"):
-            return ["text"]
     return req
 
 
 def _inputs_descriptor(family: str, family_cfg: Dict[str, Any], topology: Dict[str, Any],
                        components: Sequence[str], has_vae_enc: bool,
-                       has_ref_audio: bool, default_mode: Optional[str]) -> Dict[str, Any]:
+                       has_ref_audio: bool, default_mode: Optional[str],
+                       supported_modes: Sequence[str]) -> Dict[str, Any]:
     inp_cfg = family_cfg.get("inputs") or {}
     all_flags = set(_extract_flags(inp_cfg.get("required"))) | set(_extract_flags(inp_cfg.get("optional")))
     for m_cfg in (inp_cfg.get("by_mode") or {}).values():
@@ -251,12 +251,12 @@ def _inputs_descriptor(family: str, family_cfg: Dict[str, Any], topology: Dict[s
     flow = topology.get("flow") or {}
     comp_low = {c.lower() for c in components}
     has_vision = any(k in comp_low for k in ("vision_encoder", "vpm", "visual", "vision_tower")) or bool(flow.get("vlm"))
-    has_audio_enc = any(k in comp_low for k in ("audio_encoder", "apm", "encoder")) and family in ("stt", "audio_llm", "multimodal")
+    has_audio_enc = any(k in comp_low for k in ("audio_encoder", "apm", "encoder")) and ("--audio" in all_flags)
 
-    text_ok = ("--prompt" in all_flags) or family in ("llm", "vlm", "multimodal", "audio_llm", "image", "video", "tts", "embedding")
-    image_ok = ("--input-image" in all_flags) or (family == "image" and has_vae_enc) or has_vision or family == "upscaler"
-    video_ok = ("--video" in all_flags) or ("--input-video" in all_flags) or (family == "video" and has_vae_enc)
-    audio_ok = ("--audio" in all_flags) or has_audio_enc or family in ("stt", "audio_llm")
+    text_ok = ("--prompt" in all_flags) or ("--turns" in all_flags)
+    image_ok = ("--input-image" in all_flags and (family != "image" or "img2img" in supported_modes)) or has_vision
+    video_ok = ("--input-video" in all_flags) or ("v2v" in supported_modes)
+    audio_ok = ("--audio" in all_flags) or has_audio_enc
 
     return {
         "text": bool(text_ok),
@@ -264,34 +264,19 @@ def _inputs_descriptor(family: str, family_cfg: Dict[str, Any], topology: Dict[s
         "video": bool(video_ok),
         "audio": bool(audio_ok),
         "reference_audio": bool(has_ref_audio),
-        "required": _required_inputs_for_mode(family, family_cfg, default_mode),
+        "required": _required_inputs_for_mode(family_cfg, default_mode),
     }
 
 
 def _voices_capabilities(root: Path, defaults: Dict[str, Any], has_ref_audio: bool) -> Dict[str, Any]:
-    from neurobrix.core.flow.audio_utils import declared_voice, voice_listing
+    from neurobrix.core.flow.audio_utils import voice_listing
 
-    listing = None
-    try:
-        listing = voice_listing(root, defaults)
-    except RuntimeError:
-        listing = None
-
+    listing = voice_listing(root, defaults)
     if listing is not None:
         return {
             "supported": True,
             "default": listing.get("default"),
             "items": list(listing.get("voices") or []),
-            "cloning": bool(has_ref_audio),
-        }
-
-    d_voices = defaults.get("voices")
-    if isinstance(d_voices, (list, tuple)) and d_voices:
-        kind, dv = declared_voice(defaults)
-        return {
-            "supported": True,
-            "default": dv if kind == "name" else None,
-            "items": [{"id": str(v)} for v in d_voices],
             "cloning": bool(has_ref_audio),
         }
 
@@ -375,11 +360,13 @@ def describe_container_capabilities(
 
     modes = _modes_descriptor(family, family_cfg, topo, has_vae_enc)
     inputs = _inputs_descriptor(
-        family, family_cfg, topo, components, has_vae_enc, has_ref_audio, modes["default"]
+        family, family_cfg, topo, components, has_vae_enc, has_ref_audio,
+        modes["default"], modes["supported"],
     )
 
     flow_type = str((topo.get("flow") or {}).get("type") or "")
-    is_diffusion = flow_type == "iterative_process" or family in ("image", "video")
+    is_diffusion = flow_type == "iterative_process"
+    strength_supported = ("img2img" in modes["supported"]) or ("v2v" in modes["supported"])
     tpl_text = _read_chat_template_text(root, chat_template_text, tokenizer)
     ct_kwargs = declared_kwargs(tpl_text) if tpl_text else []
     thinking_supported = "enable_thinking" in ct_kwargs
@@ -391,8 +378,8 @@ def describe_container_capabilities(
     controls = {
         "negative_prompt": bool(is_diffusion),
         "strength": {
-            "supported": bool(is_diffusion and has_vae_enc),
-            "default": float(defs["strength"]) if (is_diffusion and has_vae_enc and defs.get("strength") is not None) else (0.75 if (is_diffusion and has_vae_enc) else None),
+            "supported": bool(strength_supported),
+            "default": float(defs["strength"]) if (strength_supported and defs.get("strength") is not None) else None,
         },
         "thinking": {
             "supported": bool(thinking_supported),
