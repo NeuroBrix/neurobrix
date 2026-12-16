@@ -1,6 +1,8 @@
 """Unit tests for the host KV tier roofline break-even gate (`host_tier_pays_off` & `kv_tier_for`)."""
 from __future__ import annotations
 
+import sys
+
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -132,7 +134,6 @@ def test_kv_tier_for_default_off_and_explicit_overrides(tmp_path, monkeypatch):
 
 
 def test_inference_engine_build_kv_tier_passes_engine_and_lm_config(monkeypatch):
-    import neurobrix.core.state.kv_tier as kv_mod
     from neurobrix import branch_door as bd
 
     captured = {}
@@ -142,7 +143,7 @@ def test_inference_engine_build_kv_tier_passes_engine_and_lm_config(monkeypatch)
         captured["lm_config"] = lm_config
         return None, "ok"
 
-    monkeypatch.setattr(kv_mod, "kv_tier_for", _fake_kv_tier_for)
+    monkeypatch.setattr(sys.modules["neurobrix.core.state.kv_tier"], "kv_tier_for", _fake_kv_tier_for)
     monkeypatch.setattr(bd, "module", lambda name, **k: object())
 
     eng = object.__new__(InferenceEngine)
@@ -170,3 +171,20 @@ def test_missing_dtype_and_missing_itemsize_refused():
     good_plan = _make_plan(kv_bpp=49152, weight_bytes=2546 * (1 << 20), dtype="float16")
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         host_tier_pays_off(good_plan, profile, pinned=True, engine="compiled", itemsize=None)
+
+
+def test_kv_tier_for_l3_dir_counts_as_explicit_override(tmp_path):
+    """Kills M9: --hicache-l3-dir forces the host KV tier on even when the roofline gate is off."""
+    from neurobrix.pytorch import kv_host_tier as pt_backend
+    profile = _load_v100_16g_profile()
+    plan = _make_plan(kv_bpp=49152, weight_bytes=2546 * (1 << 20), dtype="float16")
+    tier, note = kv_tier_for(
+        plan,
+        profile,
+        backend=pt_backend,
+        hicache_l2_mb=0,
+        hicache_l3_dir=str(tmp_path / "l3"),
+        engine="compiled",
+        lm_config={"num_local_experts": 32, "num_experts_per_tok": 8},
+    )
+    assert tier is not None, f"expected tier ON under hicache_l3_dir, got note={note!r}"

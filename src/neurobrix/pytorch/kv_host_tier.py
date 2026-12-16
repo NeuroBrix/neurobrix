@@ -420,6 +420,7 @@ class L3PageStore:
                 _log.warning("[L3PageStore] failed to unlink %s: %s", path, exc)
         self._files.clear()
 
+
 __all__ = [
     "HostPagePool",
     "HostPages",
