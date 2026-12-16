@@ -205,8 +205,8 @@ def spec_constant(
     2. `constant_inline` raw little-endian base64 bytes (`inline_constant`),
     3. legacy `traced_data` base64 float32 bytes (backward compatibility for published v0.2 containers).
     Returns None when the spec carries none of the three forms."""
-    declared = spec.get("shape") or spec.get("traced_shape")
-    shape_hint = tuple(declared) if declared else fallback_shape
+    declared = spec.get("shape") if spec.get("shape") is not None else spec.get("traced_shape")
+    shape_hint = tuple(declared) if declared is not None else fallback_shape
     if "constant_key" in spec:
         key = spec.get("constant_key")
         if not isinstance(key, str) or not key:
@@ -220,7 +220,7 @@ def spec_constant(
             "shape": list(shape_hint) if shape_hint is not None else spec.get("shape"),
         }
         c = as_recorded(stored.get(key, read), rec)
-        if declared and tuple(c.shape) != tuple(declared):
+        if declared is not None and tuple(c.shape) != tuple(declared):
             raise ValueError(
                 f"ZERO FALLBACK: stored constant {key!r} for {weight_name!r} has shape {list(c.shape)}, "
                 f"expected {list(declared)}"
@@ -236,7 +236,7 @@ def spec_constant(
         return inline_constant(rec, itemsize)
     traced_data = spec.get("traced_data")
     if traced_data is not None:
-        if not shape_hint or not all(isinstance(d, int) and d >= 0 for d in shape_hint):
+        if shape_hint is None or not all(isinstance(d, int) and d >= 0 for d in shape_hint):
             raise ValueError(
                 f"ZERO FALLBACK: traced_data spec for {weight_name!r} has no concrete shape {shape_hint}"
             )

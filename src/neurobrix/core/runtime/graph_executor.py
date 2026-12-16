@@ -860,21 +860,24 @@ class GraphExecutor:
         import numpy as np
         side = self._triton_side() if self.mode in _branch_door.TRITON_MODES else self._torch_side()
         eff_spec = spec if spec is not None else ({"traced_data": built_data} if built_data is not None else None)
-        if built_seq == runtime_seq and weight_name in self._weights:
+        same_grid = (built_grid_h == runtime_grid_h and built_grid_w == runtime_grid_w)
+        if same_grid and weight_name in self._weights:
             return self._weights[weight_name]
         built_np = spec_float32_array(
             side, eff_spec, weight_name, stored, executor=self, fallback_shape=(1, built_seq, embed_dim)
         )
         if built_np is not None:
             built_np = built_np.reshape(1, built_seq, embed_dim)
-        if built_seq == runtime_seq and built_np is not None:
-            if np.any(built_np != 0):
+        is_legacy = eff_spec is not None and "constant_key" not in eff_spec and eff_spec.get("constant_inline") is None
+        is_zero_artifact = is_legacy and built_np is not None and not np.any(built_np != 0)
+        if same_grid and built_np is not None:
+            if not is_zero_artifact:
                 return built_np
             return self._compute_sincos_2d_pos_embed(
                 runtime_height=runtime_height, runtime_width=runtime_width, embed_dim=embed_dim,
                 base_size=built_grid_h, interpolation_scale=1.0, vae_scale=vae_scale, patch_size=patch_size,
             )
-        built_embed = built_np if (built_np is not None and np.any(built_np != 0)) else None
+        built_embed = None if is_zero_artifact else built_np
 
         # Try to load from weights file
         if built_embed is None and weight_name in self._weights:
