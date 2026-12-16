@@ -1005,7 +1005,7 @@ def test_stream_linear_chunks_prices_cast_copy_and_refuses_bad_bias_and_unsuppor
         maps, str(shard), 0, h, 4, 4, "F16", chunk_bytes=24, compute_dtype=torch.float32
     )
     assert tuple(out.shape) == (1, 4)
-    assert all(r == 1 for r, _ in read_shapes), f"expected 1-row chunks under cast pricing, got {read_shapes}"
+    assert read_shapes == [(1, 4)] * 4, f"expected 4 single-row chunks under cast pricing, got {read_shapes}"
 
     # Kills G3: _wire_disk_stream_sources refuses bias shape != [out_features]
     import json

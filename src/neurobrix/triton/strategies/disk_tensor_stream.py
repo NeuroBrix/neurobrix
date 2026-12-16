@@ -107,7 +107,8 @@ def stream_linear_chunks(
         raise ValueError(f"ZERO FALLBACK: chunk_bytes ({chunk_bytes}) is smaller than one weight row ({row_bytes} bytes)")
     chunk_rows = max(1, int(chunk_bytes) // max(1, eff_row_bytes))
     dev = str(getattr(hidden, "device", "cpu"))
-    out = nbxtensor.empty((*hidden.shape[:-1], int(out_features)), dtype=target_dtype, device=dev)
+    out = None
+    lead_slices = (slice(None),) * max(0, len(hidden.shape) - 1)
     for start_row in range(0, out_features, chunk_rows):
         nrows = min(chunk_rows, out_features - start_row)
         offset = int(base_offset) + start_row * row_bytes
@@ -115,8 +116,16 @@ def stream_linear_chunks(
         if parse_dtype(str(w_t.dtype)) != target_dtype:
             w_t = w_t.to(target_dtype)
         h_cast = hidden if getattr(hidden, "dtype", None) == w_t.dtype else hidden.to(w_t.dtype)
-        out[..., start_row:start_row + nrows] = nbxtensor.matmul(h_cast, nbxtensor.transpose(w_t, 0, 1))
-        del w_t
+        part = nbxtensor.matmul(h_cast, nbxtensor.transpose(w_t, 0, 1))
+        if out is None:
+            if start_row == 0 and nrows == out_features:
+                del w_t
+                return part
+            out = nbxtensor.empty((*hidden.shape[:-1], int(out_features)), dtype=part.dtype, device=dev)
+        elif getattr(part, "dtype", None) != getattr(out, "dtype", None):
+            part = part.to(out.dtype)
+        out[(*lead_slices, slice(start_row, start_row + nrows))] = part
+        del w_t, part
     return out
 
 

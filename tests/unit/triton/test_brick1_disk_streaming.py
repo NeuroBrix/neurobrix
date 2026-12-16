@@ -590,7 +590,7 @@ def test_triton_disk_stream_guards_and_embed_batching(tmp_path: Path, monkeypatc
     out = dts.stream_linear_chunks(maps, str(shard), 0, h, 4, 4, "BF16", chunk_bytes=16, compute_dtype="float16")
     assert tuple(out.shape) == (1, 4)
     assert len(empty_calls) == 1
-    assert all(r == 1 for r, _ in read_shapes), f"expected 1-row chunks under cast pricing, got {read_shapes}"
+    assert read_shapes == [(1, 4)] * 4, f"expected 4 single-row chunks under cast pricing, got {read_shapes}"
 
     # Kills Triton G8: run_disk_stream_embed batches ids when chunk_bytes is smaller than total rows
     strat = object.__new__(LayerStreamingStrategy)
@@ -648,3 +648,42 @@ def test_triton_read_mapped_tensor_leaves_zero_spans_after_repeated_reads(tmp_pa
         t = read_mapped_tensor(maps, str(shard), i * 16, (4,), "F32", device="cpu")
         assert t.shape == (4,)
     assert len(maps._spans) == 0
+
+
+def test_triton_stream_linear_chunks_rank3_uses_explicit_last_dim_index_and_product_dtype(tmp_path: Path, monkeypatch):
+    from neurobrix.triton.mapped_pages import ShardMaps
+    from neurobrix.triton.strategies import disk_tensor_stream as dts
+
+    shard = tmp_path / "lin3d.bin"
+    w = np.arange(24, dtype=np.float16).reshape(6, 4)
+    shard.write_bytes(w.tobytes())
+    maps = ShardMaps(access=mmap.ACCESS_READ, no_cache=False)
+
+    seen_keys = []
+    seen_empty_dtypes = []
+
+    class _TrackedBuf(_CpuPreallocBuf):
+        def __setitem__(self, key, val):
+            assert Ellipsis not in (key if isinstance(key, tuple) else (key,)), f"Ellipsis not allowed: {key!r}"
+            seen_keys.append(key)
+            super().__setitem__(key, val)
+
+    def _fake_matmul(a, b):
+        # Simulate nbxtensor generic fp16 matmul returning float32 product
+        return nbxtensor.from_numpy((a.numpy().astype(np.float32) @ b.numpy().astype(np.float32)), device="cpu")
+
+    monkeypatch.setattr(nbxtensor, "transpose", lambda t, d0, d1: nbxtensor.from_numpy(np.swapaxes(t.numpy(), d0, d1), device="cpu"))
+    monkeypatch.setattr(nbxtensor, "matmul", _fake_matmul)
+    monkeypatch.setattr(
+        nbxtensor,
+        "empty",
+        lambda shape, dtype=None, device=None: (seen_empty_dtypes.append(str(dtype)), _TrackedBuf(shape, dtype))[1],
+    )
+
+    h3 = nbxtensor.from_numpy(np.ones((2, 1, 4), dtype=np.float16), device="cpu")
+    out = dts.stream_linear_chunks(maps, str(shard), 0, h3, 6, 4, "F16", chunk_bytes=16, compute_dtype="float16")
+    assert tuple(out.shape) == (2, 1, 6)
+    assert len(seen_keys) == 3
+    assert all(len(k) == 3 and k[0] == slice(None) and k[1] == slice(None) for k in seen_keys)
+    assert seen_empty_dtypes == ["float32"] or seen_empty_dtypes == ["DType.float32"] or all("32" in d for d in seen_empty_dtypes)
+    np.testing.assert_allclose(out.numpy(), np.ones((2, 1, 4), dtype=np.float32) @ w.astype(np.float32).T)
