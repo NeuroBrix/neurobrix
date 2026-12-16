@@ -1064,3 +1064,24 @@ class WeightLoader:
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.close()
         return False
+
+
+def load_component_weights(
+    cache_path: str,
+    component: str,
+    device: str,
+    compute_dtype: Optional[torch.dtype] = None,
+    shard_map: Optional[Dict[str, str]] = None,
+    only: Optional[Set[str]] = None,
+    krsc: Optional[Set[str]] = None,
+) -> Dict[str, torch.Tensor]:
+    """The weights of `component` (`only`: exactly these keys) in the dtype the loader holds them in: on `device`, on
+    the devices `shard_map` names, or every one on `shard_map["__all__"]` (the runtime quantizer's host staging). The
+    call the Triton loader's `load_component_weights` answers; `krsc` is accepted for the same call and unused: this
+    loader stores every weight in its file layout."""
+    with WeightLoader(cache_path) as loader:
+        if shard_map and set(shard_map) == {"__all__"}:
+            return loader.load_component(component, shard_map["__all__"], compute_dtype, only=only)
+        if shard_map:
+            return loader.load_component_with_shard_map(component, shard_map, compute_dtype, only=only)
+        return loader.load_component(component, device, compute_dtype, only=only)

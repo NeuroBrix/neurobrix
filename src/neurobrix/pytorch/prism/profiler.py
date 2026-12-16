@@ -92,6 +92,10 @@ class InputConfig:
     # validated where it is read): the planner prices the weights the cast takes at the width the run holds them in
     # (pytorch/prism/quant_price.py). None or "none": the weights at their own width.
     quantize_weights: Optional[str] = None
+    # The speculative decoding the request asks for (`--speculative`: none / ngram, as given): the captured decode
+    # steps priced are the step keys the engine keeps for it (pytorch/prism/sequence_graph_reserve.py,
+    # `sequence_graph.kept_step_rows`: a verify step of each row count beside the one-token step). None: none.
+    speculative: Optional[str] = None
     # The request's denoising steps (`--steps`, else the container's `num_inference_steps`): how many times a flow's
     # loop runs its components, read by Prism's time estimate (pytorch/prism/time_estimate.py). None: not stated.
     steps: Optional[int] = None

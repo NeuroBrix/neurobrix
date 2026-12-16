@@ -468,7 +468,26 @@ def resolve_audio_llm_prompt_ids(resolved: Dict[str, Any], defaults: Dict[str, A
     if system_prompt:
         prefix_ids = prefix_ids + _encode_no_special(tokenizer, system_prompt)
     prompt_ids = _encode_no_special(tokenizer, user_prompt) if user_prompt else []
-    return prefix_ids, prompt_ids + list(default_suffix)
+    tail = defaults.get("stt_suffix_tail_ids")
+    if isinstance(tail, list) and tail:
+        turn_suffix = [int(x) for x in tail]
+    else:
+        turn_suffix = _custom_prompt_turn_suffix(tokenizer, default_suffix)
+    return prefix_ids, prompt_ids + turn_suffix
+
+
+def _custom_prompt_turn_suffix(tokenizer, default_suffix: List[int]) -> List[int]:
+    """Keep the container's turn-closing suffix for custom audio_llm prompts while stripping
+    trailing STT-only command tokens (e.g. `lang:en` after `[/INST]`)."""
+    if len(default_suffix) <= 1 or not callable(getattr(tokenizer, "decode", None)):
+        return list(default_suffix)
+    try:
+        rest_text = tokenizer.decode(default_suffix[1:], skip_special_tokens=True).strip().lower()
+    except TypeError:
+        rest_text = tokenizer.decode(default_suffix[1:]).strip().lower()
+    if rest_text.startswith("lang:"):
+        return [default_suffix[0]]
+    return list(default_suffix)
 
 
 def has_reference_audio_cloning(topology: Dict[str, Any], components) -> bool:

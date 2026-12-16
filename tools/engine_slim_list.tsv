@@ -2,9 +2,9 @@
 # A new finding is written into the engine: delete it, or move it into nbxtensor. Rule (ruling 17/11 16:11):
 # the findings count, and the scatter count of scatter_list.tsv, only go down; engine_lines is a measure:
 # the test prints the current count against it and never fails on it.
-# nbxtensor: 0bf97ac8afad100d9ba5b29ce4b8469baa4e15ba
-# engine_lines: 128350
-# findings: 144
+# nbxtensor: 84fb094238d44d5668332384b0e2ad84919cbb83
+# engine_lines: 128904
+# findings: 141
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else
 dead	src/neurobrix/core/optim/passes/normalize.py	boundaries_present	a test seam: read by tests/unit/prism/test_a_segment_boundary_names_an_op_the_executor_still_has.py (the invariant a gate asserts), nothing else
@@ -86,9 +86,6 @@ wrapper	src/neurobrix/processors/messages.py	ProcessorRefused	a named refusal: t
 wrapper	src/neurobrix/processors/store.py	find_spec(path)	the import system's MetaPathFinder protocol: `importlib` calls `find_spec(name, path, target)` positionally on every finder of `sys.meta_path` (2026-11-16)
 wrapper	src/neurobrix/processors/store.py	find_spec(target)	the same protocol method: its third positional parameter, given by `importlib` (2026-11-16)
 wrapper	src/neurobrix/pytorch/core/cfg/engine.py	execute_component_with_cfg	the CFG engine's public entry, called by both iterative handlers; the Triton engine's converts its inputs at the boundary first, so the two are not one
-wrapper	src/neurobrix/pytorch/core/dtype/runtime_quant.py	int4_row_multiple	in the file the quantized twin translation replaces (the PR after 433): cured there
-wrapper	src/neurobrix/pytorch/core/dtype/runtime_quant.py	quantized_addmm(alpha)	in the file the quantized twin translation replaces (the PR after 433): cured there
-wrapper	src/neurobrix/pytorch/core/dtype/runtime_quant.py	quantized_addmm(beta)	in the file the quantized twin translation replaces (the PR after 433): cured there
 wrapper	src/neurobrix/pytorch/core/flow/autoregressive.py	prefill(chunk)	in a file open PR 418 rewrites now: cured or kept there, so the two lots do not collide
 wrapper	src/neurobrix/pytorch/core/flow/autoregressive.py	unit_context	in a file open PR 418 rewrites now: cured or kept there, so the two lots do not collide
 wrapper	src/neurobrix/pytorch/core/flow/autoregressive.py	use_branch	the session's branch API, the pair of new_branch (the Triton session has the same): the next_token_diffusion flows hold the session, not its cache wrapper

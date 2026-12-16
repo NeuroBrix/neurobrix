@@ -232,12 +232,15 @@ class DecodeSteps:
             return self._prefill_sequence_graph
         return None
 
-    def replayed(self, arena, decode_step: bool, prefill_step: bool, served: bool, pre_op_callback, census,
+    def replayed(self, arena, decode_step, prefill_step: bool, served: bool, pre_op_callback, census,
                  inv) -> bool:
         """Whether the sequence graph of this run's phase (`sequence_graph_of`) ran it; False: the eager loop runs it.
         `served`: the run is a served request's (`SequenceGraph.step`)."""
-        graph = self.sequence_graph_of(decode_step, prefill_step)
-        return graph is not None and graph.step(arena, pre_op_callback, census, inv, served)
+        graph = self.sequence_graph_of(bool(decode_step), prefill_step)
+        return graph is not None and graph.step(
+            arena, pre_op_callback, census, inv,
+            rows=int(decode_step) if decode_step else 1, served=served,
+        )
 
     def sequence_graphs(self) -> Tuple[SequenceGraph, ...]:
         """The sequence graphs made so far (`sequence_graph_of`)."""

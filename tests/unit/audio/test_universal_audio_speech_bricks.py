@@ -92,10 +92,23 @@ def test_audio_llm_prompt_ids_preserves_suffix_and_refuses_task_or_undeclared_la
     defaults = {"stt_prefix_ids": [1, 3, 25], "stt_suffix_ids": [4, 99]}
     # Default transcription keeps container prefix/suffix untouched
     assert resolve_audio_llm_prompt_ids({}, defaults, _Tok()) == ([1, 3, 25], [4, 99])
-    # Free user prompt inserts prompt tokens BEFORE stt_suffix_ids (never drops assistant turn suffix)
+    # Free user prompt preserves assistant turn suffix on chat-style suffixes
     pre, post = resolve_audio_llm_prompt_ids({"global.prompt": "Summarize this"}, defaults, _Tok())
     assert pre == [1, 3, 25]
     assert post[-2:] == [4, 99] and len(post) > 2
+    # On Voxtral-style suffixes ([/INST] + lang:en + [TRANSCRIBE]), keep only the turn-closer [/INST]
+
+    class _VoxTok(_Tok):
+        def decode(self, ids, skip_special_tokens=True):
+            return "lang:en" if ids == [9909, 1058, 1262, 34] else ""
+
+    vpre, vpost = resolve_audio_llm_prompt_ids(
+        {"global.prompt": "Summarize"},
+        {"stt_prefix_ids": [1, 3, 25], "stt_suffix_ids": [4, 9909, 1058, 1262, 34]},
+        _VoxTok(),
+    )
+    assert vpre == [1, 3, 25]
+    assert vpost[-1:] == [4] and 9909 not in vpost
     # --task is refused on audio_llm
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         resolve_audio_llm_prompt_ids({"global.task": "translate"}, defaults, _Tok())

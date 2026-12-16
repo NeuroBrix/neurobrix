@@ -264,7 +264,7 @@ def test_a_quantized_weight_loaded_beside_is_subtracted_as_its_payload():
     import torch
 
     from neurobrix.pytorch.core.device_utils import tensor_bytes_on
-    from neurobrix.pytorch.core.dtype.runtime_quant import quantize_tensor
+    from neurobrix.pytorch.core.dtype.weight_quant import quantize_tensor
     qw = quantize_tensor(torch.ones(256, 1024), "int8")              # 256 KiB of int8, 256 fp32 scales
     assert tensor_bytes_on([qw, torch.zeros(1024)], "cpu") == 256 * 1024 + 256 * 4 + 4096
 

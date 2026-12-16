@@ -66,6 +66,7 @@ neurobrix run [options]
 | `--explain-plan` | off | Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything |
 | `--json` | off | with --explain-plan: the plan as one JSON record on stdout |
 | `--prompt` `PROMPT` | - | Text prompt for generation |
+| `--input` `INPUT` | - | Input file path routed by family declaration |
 | `--audio` `AUDIO` | - | Input audio file path (for speech-to-text models) |
 | `--steps` `STEPS` | - | Number of inference steps |
 | `--cfg` `CFG` | - | Guidance scale |
@@ -545,6 +546,7 @@ neurobrix plan [options] [target]
 | `--mode` `MODE` | - | Planned execution mode for multimodal models |
 | `--dtype` `DTYPE` | - | Planned compute dtype override |
 | `--prompt` `PROMPT` | - | Optional prompt for prompt-token sizing |
+| `--input` `INPUT` | - | Optional input file path routed by container capability |
 | `--input-image` `INPUT_IMAGE` | - | Optional input image path |
 | `--audio` `AUDIO` | - | Optional input audio path |
 | `--no-resolution-binning` | off | Disable vendor resolution binning when sizing |
@@ -594,6 +596,7 @@ neurobrix calibrate [options]
 | `--explain-plan` | off | Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything |
 | `--json` | off | with --explain-plan: the plan as one JSON record on stdout |
 | `--prompt` `PROMPT` | - | Text prompt for generation |
+| `--input` `INPUT` | - | Input file path routed by family declaration |
 | `--audio` `AUDIO` | - | Input audio file path (for speech-to-text models) |
 | `--steps` `STEPS` | - | Number of inference steps |
 | `--cfg` `CFG` | - | Guidance scale |
@@ -741,6 +744,7 @@ neurobrix drift [options]
 | `--explain-plan` | off | Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything |
 | `--json` | off | with --explain-plan: the plan as one JSON record on stdout |
 | `--prompt` `PROMPT` | - | Text prompt for generation |
+| `--input` `INPUT` | - | Input file path routed by family declaration |
 | `--audio` `AUDIO` | - | Input audio file path (for speech-to-text models) |
 | `--steps` `STEPS` | - | Number of inference steps |
 | `--cfg` `CFG` | - | Guidance scale |

@@ -9,11 +9,16 @@ import pytest
 from nbxtensor import DType, Tensor
 
 
-def test_triton_drop_original_weights_warm_load_and_refusals(tmp_path, monkeypatch):
+# `only` None (a direct call) and the executor's consumed set (what the entry hands on): the drop runs for both
+@pytest.mark.parametrize("consumed", [None, {"layers.0.q.weight", "embed_tokens.weight"}])
+# a declared tensor the graph never reads: neither quantized nor consumed, so the drop would leave its shard the only copy
+@pytest.mark.parametrize("declares_unread", [False, True])
+def test_triton_drop_original_weights_warm_load_and_refusals(tmp_path, monkeypatch, consumed, declares_unread):
     import nbxtensor.device as dev_mod
     import neurobrix.triton.core.runtime.runtime_quant as rq
     from neurobrix.core.state.quant_cache_layout import inspect_quant_disk_cache, read_dropped_marker
 
+    (tmp_path / "nbx_home").mkdir()
     monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
     monkeypatch.setattr(dev_mod, "gpu_backend", lambda: "cpu")
 
@@ -23,12 +28,14 @@ def test_triton_drop_original_weights_warm_load_and_refusals(tmp_path, monkeypat
     shard = w_dir / "model-00001-of-00001.safetensors"
     shard.write_bytes(b"S" * 128)
     (nbx_dir / "components" / "model" / "weights_index.json").write_text(
-        json.dumps({"tensors": {"layers.0.q.weight": {"shard": shard.name, "shape": [8, 64], "dtype": "float16"}}}),
+        json.dumps({"tensors": {"layers.0.q.weight": {"shard": shard.name, "shape": [8, 64], "dtype": "float16"},
+                                **({"unread.extra": {"shard": shard.name, "shape": [4], "dtype": "float16"}}
+                                   if declares_unread else {})}}),
         encoding="utf-8",
     )
     dag = {
         "ops": {
-            "mm0": {"op_type": "aten::mm", "input_tensor_ids": ["x", "param::layers.0.q.weight"], "output_tensor_ids": ["y"]}
+            "mm0": {"op_type": "aten::linear", "input_tensor_ids": ["x", "param::layers.0.q.weight"], "output_tensor_ids": ["y"]}
         }
     }
 
@@ -55,9 +62,19 @@ def test_triton_drop_original_weights_warm_load_and_refusals(tmp_path, monkeypat
     )
     monkeypatch.setattr(rq, "load_quantized_weight", lambda p, device="cpu": SimpleNamespace(loaded_from=str(p), device=device))
 
+    if declares_unread:
+        with pytest.raises(RuntimeError, match="ZERO FALLBACK: cannot --drop-original-weights for 'model': the quant "
+                                               "cache at .* would not hold 1 declared tensor\\(s\\) \\(unread.extra\\)"):
+            rq.load_triton_component_or_quant(
+                "int8", dag, "tiny", lambda ids, *_: {"layers.0.q.weight"}, str(nbx_dir), "model",
+                0, DType.float16, None, consumed, None, _fake_load, lambda _l, q: q,
+                drop_original_weights=True,
+            )
+        assert shard.exists() and read_dropped_marker(str(nbx_dir), "model") is None
+        return
     loaded = rq.load_triton_component_or_quant(
         "int8", dag, "tiny", lambda ids, *_: {"layers.0.q.weight"}, str(nbx_dir), "model",
-        0, DType.float16, None, None, None, _fake_load, lambda _l, q: q,
+        0, DType.float16, None, consumed, None, _fake_load, lambda _l, q: q,
         drop_original_weights=True,
     )
     assert "embed_tokens.weight" in loaded and "layers.0.q.weight" in loaded
@@ -102,13 +119,13 @@ def test_purge_quant_caches_scopes_by_model_and_refuses_dropped(tmp_path, monkey
 
     q_triton_1 = tmp_path / "nbx_home" / "cache" / "quant" / "triton" / "fp_m1"
     q_triton_2 = tmp_path / "nbx_home" / "cache" / "quant" / "triton" / "fp_m2"
-    q_pt_1 = tmp_path / "nbx_home" / "cache" / "quant" / "m1_model_abc"
+    q_pt_1 = tmp_path / "nbx_home" / "cache" / "quant" / "pytorch" / "m1_model_abc"
     for d, nbx, mode in ((q_triton_1, m1, "int4"), (q_triton_2, m2, "int8")):
         d.mkdir(parents=True)
         (d / "manifest.json").write_text(json.dumps({"nbx_path": str(nbx.resolve()), "mode": mode}), encoding="utf-8")
         (d / "w.nbxq1").write_bytes(b"X" * 64)
     q_pt_1.mkdir(parents=True)
-    (q_pt_1 / "component_index.json").write_text(json.dumps({"nbx_path": str(m1.resolve()), "mode": "int8"}), encoding="utf-8")
+    (q_pt_1 / "manifest.json").write_text(json.dumps({"nbx_path": str(m1.resolve()), "mode": "int8"}), encoding="utf-8")
     (q_pt_1 / "w.nbxq1").write_bytes(b"Y" * 64)
 
     info1 = inspect_quant_disk_cache(str(m1))
@@ -190,9 +207,9 @@ def test_purge_per_dir_bytes_and_remove_all_reports_skipped(tmp_path, monkeypatc
     comp_dir.mkdir(parents=True)
     (comp_dir / "shard_0.safetensors").write_bytes(b"orig")
 
-    d1 = tmp_path / "cache" / "quant" / "ModelPurgeBytes_lm_1"
+    d1 = tmp_path / "cache" / "quant" / "pytorch" / "ModelPurgeBytes_lm_1"
     d1.mkdir(parents=True)
-    (d1 / "component_index.json").write_text(json.dumps({"nbx_path": str(model_dir.resolve()), "mode": "int8"}), encoding="utf-8")
+    (d1 / "manifest.json").write_text(json.dumps({"nbx_path": str(model_dir.resolve()), "mode": "int8"}), encoding="utf-8")
     (d1 / "a.bin").write_bytes(b"1" * 100)
 
     d2 = tmp_path / "cache" / "quant" / "triton" / "ModelPurgeBytes_lm_2"
@@ -226,3 +243,281 @@ def test_purge_per_dir_bytes_and_remove_all_reports_skipped(tmp_path, monkeypatc
     out = capsys.readouterr().out
     assert "Skipped quant cache purge for ModelPurgeBytes" in out
     assert rec_all["skipped_quant_caches"][0]["model"] == "ModelPurgeBytes"
+
+
+def test_a_dropped_components_cache_survives_the_eviction_of_another_models_cold_build(tmp_path, monkeypatch):
+    """The cache a dropped component's marker names is that component's only copy: a cold build of another model under a
+    one-entry bound evicts around it (its pin, written with the marker under the cache lock), never it."""
+    import os
+    import neurobrix.triton.core.runtime.runtime_quant as rq
+    from neurobrix.core.state.quant_cache_layout import quant_cache_root, read_dropped_marker
+
+    (tmp_path / "nbx_home").mkdir()
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    monkeypatch.setenv("NBX_QUANT_CACHE_MAX_ENTRIES", "1")
+    monkeypatch.setattr(rq, "gpu_backend", lambda: "cpu")
+    monkeypatch.setattr(rq, "_quantize_entry_to_cache", lambda orig, nbxq_path, mode, gs, dev_str, pretranspose=False: (
+        (nbxq_path.write_bytes(b"NBXQ1"), SimpleNamespace(mode=mode))[1], 64, 0.001))
+    monkeypatch.setattr(rq, "load_quantized_weight", lambda p, device="cpu": SimpleNamespace(loaded_from=str(p)))
+    dag = {"ops": {"lin": {"op_type": "aten::linear", "input_tensor_ids": ["x", "param::layers.0.q.weight"],
+                           "output_tensor_ids": ["y"]}}}
+    w = Tensor.from_numpy(np.zeros((8, 64), dtype=np.float16), device="cpu")
+
+    def _load(name, drop):
+        nbx_dir = tmp_path / "models" / name
+        (nbx_dir / "components" / "model" / "weights").mkdir(parents=True)
+        (nbx_dir / "components" / "model" / "weights" / "s.safetensors").write_bytes(b"S" * 64)
+        (nbx_dir / "components" / "model" / "weights_index.json").write_text(json.dumps(
+            {"tensors": {"layers.0.q.weight": {"shard": "s.safetensors", "shape": [8, 64], "dtype": "float16"}}}),
+            encoding="utf-8")
+        rq.load_triton_component_or_quant("int8", dag, name, lambda *_: {"layers.0.q.weight"}, str(nbx_dir), "model",
+                                          0, DType.float16, None, None, None,
+                                          lambda *_a, **_k: {"layers.0.q.weight": w}, lambda _l, q: q,
+                                          drop_original_weights=drop)
+        return nbx_dir
+
+    fp_a = read_dropped_marker(str(_load("a", True)), "model")["fingerprint"]
+    root = quant_cache_root("triton")
+    os.utime(root / fp_a, (100.0, 100.0))                    # the oldest entry: the first eviction would take it
+    _load("b", False)
+    assert (root / fp_a / "weights_index.json").is_file()
+    assert len([d for d in root.iterdir() if d.is_dir()]) == 2
+
+
+def test_a_drop_whose_cache_an_eviction_removed_first_refuses_and_keeps_the_shards(tmp_path, monkeypatch):
+    """The drop checks its cache under eviction's lock: an eviction that held the lock first left no cache, so the drop
+    refuses by name and the original shards stay (checked before the lock, the drop would unlink them with no copy)."""
+    import shutil
+    from contextlib import contextmanager
+    import neurobrix.triton.core.runtime.runtime_quant as rq
+
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path))
+    model_dir = tmp_path / "models" / "ModelEvicted"
+    comp_dir = model_dir / "components" / "lm"
+    comp_dir.mkdir(parents=True)
+    (comp_dir / "shard_0.safetensors").write_bytes(b"orig")
+    (comp_dir / "weights_index.json").write_text(json.dumps({"w": "shard_0.safetensors"}), encoding="utf-8")
+    cache = tmp_path / "cache" / "quant" / "triton" / "fp_evicted"
+    cache.mkdir(parents=True)
+    (cache / "manifest.json").write_text(json.dumps({"nbx_path": str(model_dir.resolve()), "component": "lm"}),
+                                         encoding="utf-8")
+    (cache / "weights_index.json").write_text(json.dumps({"w": "w.nbxq1"}), encoding="utf-8")
+    (cache / "w.nbxq1").write_bytes(b"q")
+    real_lock = rq.quant_cache_lock
+
+    @contextmanager
+    def _evicted_before_the_lock(root, branch, *, exclusive):
+        if cache.is_dir():
+            shutil.rmtree(cache)                        # the eviction that held the lock first
+        with real_lock(root, branch, exclusive=exclusive):
+            yield
+
+    monkeypatch.setattr(rq, "quant_cache_lock", _evicted_before_the_lock)
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: cannot --drop-original-weights for 'lm': incomplete quant cache"):
+        rq._drop_triton_shards_if_ready(str(model_dir), "lm", "int8", DType.float16, {}, cache_dir=cache)
+    assert (comp_dir / "shard_0.safetensors").is_file() and not (comp_dir / ".shards_dropped.json").exists()
+
+
+def test_a_purge_that_runs_during_a_drop_never_loses_the_weights(tmp_path, monkeypatch):
+    """A purge started while a drop holds its branch's cache lock (here inside the drop's dense save) reaches that lock
+    and waits on it: it takes it only once the drop has released it, the drop completes with its cache intact, and the
+    purge then refuses by name on the dropped marker. The weights always keep one copy."""
+    import threading
+    from contextlib import contextmanager
+    import neurobrix.core.state.quant_cache_layout as layout
+    import neurobrix.triton.core.runtime.runtime_quant as rq
+    from neurobrix.core.state.quant_cache_layout import purge_quant_caches, quant_cache_root
+
+    (tmp_path / "nbx_home").mkdir()
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    model_dir = tmp_path / "models" / "ModelRace"
+    comp_dir = model_dir / "components" / "lm"
+    comp_dir.mkdir(parents=True)
+    shard = comp_dir / "shard_0.safetensors"
+    shard.write_bytes(b"orig")
+    (comp_dir / "weights_index.json").write_text(json.dumps({"w": "shard_0.safetensors"}), encoding="utf-8")
+    cache = quant_cache_root("triton") / "ModelRace_lm_fp"
+    cache.mkdir(parents=True)
+    (cache / "manifest.json").write_text(json.dumps({"nbx_path": str(model_dir.resolve()), "component": "lm",
+                                                     "mode": "int8"}), encoding="utf-8")
+    (cache / "weights_index.json").write_text(json.dumps({"w": "w.nbxq1"}), encoding="utf-8")
+    (cache / "w.nbxq1").write_bytes(b"q")
+    purge = {}
+    reached, taken, drop_done = threading.Event(), threading.Event(), threading.Event()
+    real_branch_lock = layout.quant_cache_lock
+
+    @contextmanager
+    def _purge_branch_lock(root, branch, **kw):             # the purge's own lock calls (the drop's are rq's name)
+        if branch == "triton":
+            reached.set()
+        with real_branch_lock(root, branch, **kw):
+            if branch == "triton":
+                purge["taken_after_drop"] = drop_done.is_set()
+                taken.set()
+            yield
+
+    monkeypatch.setattr(layout, "quant_cache_lock", _purge_branch_lock)
+
+    def _purge():
+        try:
+            purge["result"] = purge_quant_caches(str(model_dir))
+        except RuntimeError as exc:
+            purge["error"] = str(exc)
+
+    thread = threading.Thread(target=_purge)
+    real_save = rq._save_triton_nonquant_cache
+
+    def _save_then_purge(cache_dir, loaded):
+        real_save(cache_dir, loaded)
+        thread.start()
+        assert reached.wait(timeout=30), "the purge never reached the branch cache lock"
+        assert not taken.wait(timeout=0.5), "the purge took the branch cache lock the drop holds"
+
+    monkeypatch.setattr(rq, "_save_triton_nonquant_cache", _save_then_purge)
+    real_unlink = rq.unlink_extracted_shards_under_lock
+
+    def _unlink_then_mark(*a, **kw):
+        out = real_unlink(*a, **kw)
+        drop_done.set()
+        return out
+
+    monkeypatch.setattr(rq, "unlink_extracted_shards_under_lock", _unlink_then_mark)
+    rq._drop_triton_shards_if_ready(str(model_dir), "lm", "int8", DType.float16,
+                             {"norm.weight": Tensor.from_numpy(np.ones((4,), dtype=np.float16), device="cpu")}, cache_dir=cache)
+    thread.join(timeout=30)
+    assert not thread.is_alive() and purge["taken_after_drop"] is True
+    assert (cache / "weights_index.json").is_file() and (cache / "w.nbxq1").is_file()
+    assert (comp_dir / ".shards_dropped.json").is_file() and not shard.exists()
+    assert "result" not in purge
+    assert "ZERO FALLBACK: cannot --purge-quant-cache for 'ModelRace'" in purge["error"]
+
+
+def _dropped_component_fixture(tmp_path, monkeypatch, name="ModelDrop"):
+    """A model component `lm` with one shard and its complete int8 cache under the Triton root."""
+    from neurobrix.core.state.quant_cache_layout import quant_cache_root
+
+    (tmp_path / "nbx_home").mkdir(exist_ok=True)
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    model_dir = tmp_path / "models" / name
+    comp_dir = model_dir / "components" / "lm"
+    comp_dir.mkdir(parents=True)
+    shard = comp_dir / "shard_0.safetensors"
+    shard.write_bytes(b"orig")
+    (comp_dir / "weights_index.json").write_text(json.dumps({"w": "shard_0.safetensors"}), encoding="utf-8")
+    cache = quant_cache_root("triton") / f"{name}_lm_fp"
+    cache.mkdir(parents=True)
+    (cache / "manifest.json").write_text(json.dumps({"nbx_path": str(model_dir.resolve()), "component": "lm",
+                                                     "mode": "int8"}), encoding="utf-8")
+    (cache / "weights_index.json").write_text(json.dumps({"w": "w.nbxq1"}), encoding="utf-8")
+    (cache / "w.nbxq1").write_bytes(b"q")
+    return model_dir, comp_dir, shard, cache
+
+
+def test_the_drop_makes_its_cache_pin_and_marker_durable_before_any_shard_is_unlinked(tmp_path, monkeypatch):
+    """A crash right after a shard's unlink must find its replacement on disk: every cache file, the cache directory and
+    its entry in the root, the pin and the dropped marker (each file and its directory) are synced before the first
+    original shard is unlinked."""
+    import os
+    from pathlib import Path
+    import neurobrix.triton.core.runtime.runtime_quant as rq
+
+    model_dir, comp_dir, shard, cache = _dropped_component_fixture(tmp_path, monkeypatch)
+    events = []
+    real_fsync, real_unlink = os.fsync, Path.unlink
+
+    def _fsync(fd):
+        events.append(("fsync", os.readlink(f"/proc/self/fd/{fd}")))
+        return real_fsync(fd)
+
+    def _unlink(self, *a, **kw):
+        events.append(("unlink", str(self)))
+        return real_unlink(self, *a, **kw)
+
+    monkeypatch.setattr(os, "fsync", _fsync)
+    monkeypatch.setattr(Path, "unlink", _unlink)
+    rq._drop_triton_shards_if_ready(str(model_dir), "lm", "int8", DType.float16,
+                             {"norm.weight": Tensor.from_numpy(np.ones((4,), dtype=np.float16), device="cpu")}, cache_dir=cache)
+    assert not shard.exists()
+    first_unlink = events.index(("unlink", str(shard)))
+    synced = [path for kind, path in events[:first_unlink] if kind == "fsync"]
+    cache, comp_dir = cache.resolve(), comp_dir.resolve()            # /proc names the real path
+    for name in ("manifest.json", "weights_index.json", "w.nbxq1", "nonquant.npz", "nonquant_meta.json"):
+        assert str(cache / name) in synced, name
+    assert str(cache) in synced and str(cache.parent) in synced and str(comp_dir) in synced
+    assert any(Path(s).name.startswith(".drop_pin.json.") for s in synced)
+    assert any(Path(s).name.startswith("..shards_dropped.json.") for s in synced)
+    assert synced.index(str(comp_dir)) > max(i for i, s in enumerate(synced) if ".shards_dropped.json." in s)
+
+
+@pytest.mark.parametrize("installed_mode,installed_dtype,refused", [
+    ("int8", "float16", False), ("int4", "float16", True), ("int8", "bfloat16", True)])
+def test_a_drop_whose_shards_another_request_dropped_first_checks_the_installed_mode(
+        tmp_path, monkeypatch, installed_mode, installed_dtype, refused):
+    """Two requests loaded the component before either dropped: the second finds no shard under the component lock.
+    It is done only if the installed marker is its own mode and dtype; otherwise it refuses by name naming the installed
+    one (its replacement was never installed, and its next launch would refuse on that marker)."""
+    import neurobrix.triton.core.runtime.runtime_quant as rq
+    from neurobrix.core.state.quant_cache_layout import dropped_marker_path, read_dropped_marker
+
+    model_dir, comp_dir, shard, cache = _dropped_component_fixture(tmp_path, monkeypatch)
+    shard.unlink()
+    dropped_marker_path(str(model_dir), "lm").write_text(json.dumps(
+        {"mode": installed_mode, "torch_dtype": installed_dtype, "fingerprint": "other_fp"}), encoding="utf-8")
+    if refused:
+        with pytest.raises(RuntimeError, match=f"ZERO FALLBACK: original weight shards for component 'lm' were dropped "
+                                               f".*dropped for .*{installed_mode if installed_mode != 'int8' else installed_dtype}"):
+            rq._drop_triton_shards_if_ready(str(model_dir), "lm", "int8", DType.float16, {}, cache_dir=cache)
+    else:
+        rq._drop_triton_shards_if_ready(str(model_dir), "lm", "int8", DType.float16, {}, cache_dir=cache)
+    assert read_dropped_marker(str(model_dir), "lm")["mode"] == installed_mode
+
+
+def test_without_fcntl_a_windows_lock_serves_quantized_loads_and_the_drop_refuses_by_name(tmp_path, monkeypatch):
+    """Where fcntl is missing and msvcrt is present (Windows), the branch cache lock is taken through msvcrt: an ordinary
+    quantized load runs cold, then warm from the cache without reading the originals. The drop, whose readers hold the
+    component lock shared only through flock, refuses by name and keeps the shards."""
+    import neurobrix.core.state.quant_cache_layout as qcl
+    import neurobrix.triton.core.runtime.runtime_quant as rq
+    from neurobrix.core.state.quant_cache_layout import read_dropped_marker
+
+    calls = []
+    fake_msvcrt = SimpleNamespace(LK_UNLCK=0, LK_LOCK=1, LK_NBLCK=2,
+                                  locking=lambda fd, mode, nbytes: calls.append((mode, nbytes)))
+    monkeypatch.setattr(qcl, "_fcntl", None)
+    monkeypatch.setattr(qcl, "_msvcrt", fake_msvcrt, raising=False)
+    monkeypatch.setattr(rq, "gpu_backend", lambda: "cpu")
+    (tmp_path / "nbx_home").mkdir()
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "nbx_home"))
+    nbx_dir = tmp_path / "models" / "win"
+    (nbx_dir / "components" / "model" / "weights").mkdir(parents=True)
+    shard = nbx_dir / "components" / "model" / "weights" / "s.safetensors"
+    shard.write_bytes(b"S" * 64)
+    (nbx_dir / "components" / "model" / "weights_index.json").write_text(json.dumps(
+        {"tensors": {"layers.0.q.weight": {"shard": "s.safetensors", "shape": [8, 64], "dtype": "float16"}}}),
+        encoding="utf-8")
+    monkeypatch.setattr(rq, "_quantize_entry_to_cache", lambda orig, nbxq_path, mode, gs, dev_str, pretranspose=False: (
+        (nbxq_path.write_bytes(b"NBXQ1"), SimpleNamespace(mode=mode))[1], 64, 0.001))
+    monkeypatch.setattr(rq, "load_quantized_weight", lambda p, device="cpu": SimpleNamespace(loaded_from=str(p)))
+    dag = {"ops": {"lin": {"op_type": "aten::linear", "input_tensor_ids": ["x", "param::layers.0.q.weight"],
+                           "output_tensor_ids": ["y"]}}}
+    w = Tensor.from_numpy(np.zeros((8, 64), dtype=np.float16), device="cpu")
+
+    def _cold(*_a, only=None, **_k):                        # the dense load (only None) holds nothing else here
+        return {} if only is None else {"layers.0.q.weight": w}
+
+    def _warm(*_a, only=None, **_k):
+        if only is not None:
+            raise AssertionError("the warm load read the original quantized weight")
+        return {}
+
+    for load, kind in ((_cold, "mode"), (_warm, "loaded_from")):                # quantized cold, read warm
+        out = rq.load_triton_component_or_quant("int8", dag, "win", lambda *_: {"layers.0.q.weight"}, str(nbx_dir),
+                                                "model", 0, DType.float16, None, None, None, load, lambda _l, q: q)
+        assert list(vars(out["layers.0.q.weight"])) == [kind]
+    assert (fake_msvcrt.LK_LOCK, 1) in calls and (fake_msvcrt.LK_UNLCK, 1) in calls
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: --drop-original-weights for component 'model' requires "
+                                           "POSIX fcntl.flock"):
+        rq.load_triton_component_or_quant("int8", dag, "win", lambda *_: {"layers.0.q.weight"}, str(nbx_dir), "model",
+                                          0, DType.float16, None, None, None, _warm, lambda _l, q: q,
+                                          drop_original_weights=True)
+    assert shard.is_file() and read_dropped_marker(str(nbx_dir), "model") is None

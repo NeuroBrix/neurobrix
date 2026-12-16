@@ -319,8 +319,9 @@ class InferenceEngine:
             temporal_compression=temporal_compression,
             flow=(FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"))
                   if _topo_path.exists() else None),
-            # the weights `--quantize-weights` casts, priced at the width the served model holds them in
-            max_context=self.max_context, quantize_weights=self._quantize_weights,
+            # the weights `--quantize-weights` casts, priced at the width the served model holds them in, and the
+            # captured decode steps a speculating session keeps
+            max_context=self.max_context, quantize_weights=self._quantize_weights, speculative=self._speculative,
         )
 
         # the session's plan, its prefill chunk raised while the plan holds (pytorch/prism/served_prefill.py)
@@ -927,6 +928,7 @@ class InferenceEngine:
             for name in list(self._executor.executors.keys()):
                 self._executor._unload_component_weights(name)
             self._executor.release_host_tiers()     # the streamed pieces held in host RAM, kept across requests
+            self._executor.release_kept_kv_caches()     # the KV caches kept between requests: the card's, all of it
 
         # Memory Manager doctrine order: refs dropped above, then a
         # cycle collection so NBXTensor/arena finalizers actually run

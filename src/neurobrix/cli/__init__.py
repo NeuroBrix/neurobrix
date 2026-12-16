@@ -130,6 +130,11 @@ def _add_accel_flags(p):
                    help="Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights)")
 
 
+def _add_run_input_args(p):
+    p.add_argument('--input', default=None, dest='input', help='Input file path routed by family declaration')
+    p.add_argument('--audio', default=None, help='Input audio file path (for speech-to-text models)')
+
+
 def _add_audio_speech_flags(p):
     p.add_argument('--reference-audio', default=None, dest='reference_audio',
                    help='Reference audio WAV path (refused unless container declares speaker_encoder + speech_tokenizer)')
@@ -145,12 +150,22 @@ def _add_audio_speech_flags(p):
 def _add_run_arguments(p):
     """The request arguments shared by `run` and `calibrate` (one list, one help)."""
     p.add_argument('--model', default=None, help='Model name (auto-detected from running daemon if omitted)')
+    p.add_argument('--explain-plan', action='store_true', default=False, dest='explain_plan',
+                   help='Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything')
+    p.add_argument('--json', action='store_true', help='with --explain-plan: the plan as one JSON record on stdout')
+    p.add_argument('--prompt', default=None, help='Text prompt for generation')
+    _add_run_input_args(p)
+
+
+def _add_run_arguments(p):
+    """The request arguments shared by `run` and `calibrate` (one list, one help)."""
+    p.add_argument('--model', default=None, help='Model name (auto-detected from running daemon if omitted)')
     p.add_argument('--hardware', default=None, help='Hardware profile ID (e.g., "v100-32g"). Auto-detected if omitted.')
     p.add_argument('--explain-plan', action='store_true', dest='explain_plan',
                    help='Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything')
     p.add_argument('--json', action='store_true', help='with --explain-plan: the plan as one JSON record on stdout')
     p.add_argument('--prompt', default=None, help='Text prompt for generation')
-    p.add_argument('--audio', default=None, help='Input audio file path (for speech-to-text models)')
+    _add_run_input_args(p)
     p.add_argument('--steps', type=int, default=None, help='Number of inference steps')
     p.add_argument('--cfg', type=float, default=None, help='Guidance scale')
     _add_size_arguments(p)
@@ -330,6 +345,7 @@ def _add_plan_subparser(subparsers):
     p.add_argument('--mode', default=None, help='Planned execution mode for multimodal models')
     p.add_argument('--dtype', default=None, help='Planned compute dtype override')
     p.add_argument('--prompt', default=None, help='Optional prompt for prompt-token sizing')
+    p.add_argument('--input', default=None, dest='input', help='Optional input file path routed by container capability')
     p.add_argument('--input-image', default=None, dest='input_image', help='Optional input image path')
     p.add_argument('--audio', default=None, help='Optional input audio path')
     p.add_argument('--no-resolution-binning', action='store_true', dest='no_resolution_binning',
