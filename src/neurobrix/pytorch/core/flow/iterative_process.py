@@ -158,6 +158,16 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         # CFG settings from engine (already resolved in from_topology)
         do_cfg = self._cfg_engine.is_enabled if self._cfg_engine else False
         guidance_scale = self._cfg_engine.guidance_scale if self._cfg_engine else 1.0
+        _neg_prompt = self.ctx.variable_resolver.get("global.negative_prompt", default=None)
+        if _neg_prompt:
+            from neurobrix.core.flow.latent_conditioning import validate_negative_prompt
+            validate_negative_prompt(
+                _neg_prompt,
+                family=(getattr(self.ctx.pkg, "manifest", None) or {}).get("family") or getattr(self.ctx.pkg, "family", None) or "",
+                mode=self.ctx.variable_resolver.get("global.mode", default=None),
+                topology=self.ctx.pkg.topology,
+                guidance_scale=(guidance_scale if do_cfg else 1.0),
+            )
 
         # 1. Pre-loop execution
         pre_loop = flow.get("pre_loop", [])
@@ -372,6 +382,49 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         self.ctx.variable_resolver.set(self._resolve_encoder_hidden_key(text_encoder_name), pos_hidden_state)
 
 
+    def _maybe_condition_vae_latents(self, current_state, state_key, driver, num_steps):
+        req_mode = self.ctx.variable_resolver.get("global.mode", default=None)
+        if req_mode not in ("img2img", "v2v"):
+            if hasattr(driver, "init_noise_sigma"):
+                current_state = current_state * driver.init_noise_sigma
+                self.ctx.variable_resolver.set(state_key, current_state)
+            return current_state, num_steps
+        from neurobrix.core.flow.latent_conditioning import (
+            has_vace_control,
+            read_vae_latent_spec,
+            resolve_vae_encoder_latent,
+            validate_strength,
+        )
+        from neurobrix.pytorch.core.flow.latent_conditioning import condition_latents_from_vae_encoder
+        model_name = (getattr(self.ctx.pkg, "manifest", None) or {}).get("model_name")
+        if has_vace_control(model_name, self.ctx.pkg.topology):
+            if hasattr(driver, "init_noise_sigma"):
+                current_state = current_state * driver.init_noise_sigma
+                self.ctx.variable_resolver.set(state_key, current_state)
+            return current_state, num_steps
+        vae_enc, vae_latent = resolve_vae_encoder_latent(self.ctx.pkg.topology, self.ctx.variable_resolver.resolved)
+        if vae_latent is None:
+            raise RuntimeError(
+                f"ZERO FALLBACK: --mode {req_mode} requires a resolved vae_encoder latent before denoising "
+                f"(component={vae_enc!r} produced no output)"
+            )
+        if current_state.dim() == 3 and vae_latent.dim() == 4:
+            vae_latent = self._pack_latents(vae_latent)
+        elif current_state.dim() == 3 and vae_latent.dim() == 5:
+            vae_latent = self._pack_latents_5d(vae_latent)
+        strength = validate_strength(
+            self.ctx.variable_resolver.get("global.strength", default=None),
+            defaults=getattr(self.ctx.pkg, "defaults", None),
+        )
+        vae_spec = read_vae_latent_spec(getattr(self.ctx.pkg, "cache_path", None), self.ctx.pkg.topology)
+        current_state = condition_latents_from_vae_encoder(
+            vae_latent, current_state, driver, strength, vae_spec=vae_spec,
+        )
+        self.ctx.variable_resolver.set(state_key, current_state)
+        if hasattr(driver, "timesteps") and driver.timesteps is not None:
+            num_steps = len(driver.timesteps)
+        return current_state, num_steps
+
     def _execute_main_loop(
         self,
         driver_name: str,
@@ -532,18 +585,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             _log.debug(f"[InitInject] replaced initial latents from {_inj} "
                        f"(std={current_state.float().std().item():.4f})")
 
-        # Scale initial noise
-        if hasattr(driver, "init_noise_sigma"):
-            noise_scale = driver.init_noise_sigma
-            if DEBUG:
-                _log.debug(f"[Executor] current_state std before scaling: {current_state.std().item():.4f}")
-            if noise_scale != 1.0:
-                if DEBUG:
-                    _log.debug(f"[Executor] Scaling initial state by init_noise_sigma = {noise_scale:.4f}")
-                current_state = current_state * noise_scale
-                if DEBUG:
-                    _log.debug(f"[Executor] current_state std after scaling: {current_state.std().item():.4f}")
-                self.ctx.variable_resolver.set(state_key, current_state)
+        current_state, num_steps = self._maybe_condition_vae_latents(current_state, state_key, driver, num_steps)
 
         # Get iterator
         iterator = driver.timesteps if hasattr(driver, "timesteps") else range(num_steps)

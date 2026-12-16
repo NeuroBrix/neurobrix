@@ -169,6 +169,13 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
         sys.exit(1)
 
 
+def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
+    for attr, key in (('speaker', 'speaker'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking')):
+        val = getattr(args, attr, None)
+        if val is not None:
+            kwargs[key] = val
+
+
 def _try_warm_path(args) -> bool:
     """Attempt warm-path execution via running daemon. Returns True if handled."""
     from neurobrix.serving.client import DaemonClient
@@ -209,10 +216,7 @@ def _try_warm_path(args) -> bool:
     fmt = get_output_format(family)
     if mode is not None:
         kwargs["mode"] = mode
-    if getattr(args, 'speaker', None) is not None:
-        kwargs["speaker"] = args.speaker
-    if args.seed is not None:
-        kwargs["seed"] = args.seed
+    _attach_optional_warm_kwargs(args, kwargs)
     # the request's consent to a slow plan reaches the daemon (its re-plan after a device out-of-memory descends with it)
     if getattr(args, "accept_slow", False):
         kwargs["accept_slow"] = True
@@ -605,7 +609,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     elif (_prompt is not None and "tokenizer" in (manifest.get("modules") or {}) and _topo_path.exists()
           and not getattr(args, "input_image", None) and not getattr(args, "audio", None)):
         from neurobrix.core.runtime.prompt_length import run_prompt_tokens
-        seq_len = run_prompt_tokens(cache_path, _prompt, cached_defaults, getattr(args, "max_tokens", None))
+        seq_len = run_prompt_tokens(cache_path, _prompt, cached_defaults, getattr(args, "max_tokens", None), enable_thinking=getattr(args, "thinking", None))
 
     # The flow's per-component bindings (CFG batch, a diffusion encoder's length, the denoiser's
     # text axis, a FLUX denoiser's packed inputs) - `pytorch.prism.flow_bindings`, one for the plan
@@ -882,6 +886,16 @@ def _solve(container, hw_profile, input_config, execution_mode: str, replan: boo
                                          replan=replan), input_config
 
 
+def _validate_plan_bricks(cache_path: Path, family: str, mode, args, manifest: dict) -> None:
+    from neurobrix.core.flow.latent_conditioning import validate_plan_diffusion_gates
+    from neurobrix.core.module.tokenizer.chat_template import validate_container_thinking_upfront
+    validate_plan_diffusion_gates(cache_path, family, mode, args, model_name=manifest.get("model_name"))
+    if getattr(args, "thinking", None) is not None:
+        def_f = cache_path / "runtime" / "defaults.json"
+        defaults = json.loads(def_f.read_text(encoding="utf-8")) if def_f.is_file() else None
+        validate_container_thinking_upfront(cache_path, args.thinking, defaults=defaults)
+
+
 def plan_container(
     container_or_path,
     args,
@@ -919,7 +933,8 @@ def plan_container(
         mode = route_and_resolve_mode(family, args)
         if validate_inputs:
             validate_required_inputs(family, args, waived=("--prompt",) if context else ())
-    except RuntimeError as e:
+        _validate_plan_bricks(cache_path, family, mode, args, manifest)
+    except (RuntimeError, ValueError) as e:
         raise _PlanGateRefusal(str(e)) from e
 
     _check_build_mode_gates(cache_path, str(label), family, mode)
@@ -1018,6 +1033,30 @@ def _execute(executor, inputs, args):
     refuse_profile_kernels_for_pytorch(executor.mode, args)
     return _branch_door.module("cli", "commands.run", mode=executor.mode).profiled_call(
         lambda: executor.execute(inputs), args.profile_kernels or None)
+
+
+def _attach_run_conditioning_inputs(args, pkg, inputs: dict, height, width, num_frames) -> None:
+    if args.prompt:
+        inputs["global.prompt"] = args.prompt
+    if getattr(args, 'audio', None):
+        inputs["global.audio_path"] = args.audio
+    if getattr(args, "negative_prompt", None) is not None:
+        inputs["global.negative_prompt"] = args.negative_prompt
+    if getattr(args, "strength", None) is not None:
+        inputs["global.strength"] = float(args.strength)
+    if getattr(args, "thinking", None) is not None:
+        inputs["global.enable_thinking"] = bool(args.thinking)
+    if getattr(args, "video", None) and getattr(args, "input_image", None):
+        raise RuntimeError(
+            "ZERO FALLBACK: --video and --input-image cannot be combined in the same run; pass one conditioning input."
+        )
+    if getattr(args, "video", None) and "global.image" not in inputs:
+        from neurobrix.core.module.vision.image_dsp import v2v_vae_condition_np
+        from neurobrix.core.runtime.registry_flags import get_component_flag
+        fit = get_component_flag(pkg.manifest.get("model_name"), "vae_encoder", "condition_image_fit", default=None)
+        inputs["global.image"] = v2v_vae_condition_np(
+            args.video, height=height, width=width, num_frames=num_frames, fit=fit,
+        )
 
 
 def cmd_run(args):
@@ -1152,10 +1191,6 @@ def cmd_run(args):
 
     inputs = {}
     upscale_orig_hw = None
-    if args.prompt:
-        inputs["global.prompt"] = args.prompt
-    if getattr(args, 'audio', None):
-        inputs["global.audio_path"] = args.audio
 
     if args.steps is not None:
         inputs["global.num_inference_steps"] = args.steps
@@ -1225,6 +1260,8 @@ def cmd_run(args):
         for _k, _v in _vid.items():
             inputs[f"global.{_k}"] = _v
 
+    _attach_run_conditioning_inputs(args, pkg, inputs, height, width, num_frames)
+
     # VACE control conditioning (vendor WanVACEPipeline): the control encoder takes the pair
     # [V * (1 - M), V * M] - inactive and reactive - stacked on the batch axis, and the brick
     # folds the pixel mask M into the mask channels. No --input-image: V is zeros and M ones
@@ -1243,13 +1280,14 @@ def cmd_run(args):
                 "ZERO FALLBACK: the VACE all-generate control needs a resolved height, width and "
                 f"frame count (got {height}, {width}, {num_frames})")
         _pair, _mask = vace_control_pair_np(
-            _clip, 0 if _clip is None else 1, int(num_frames or 0), int(height or 0), int(width or 0))
+            _clip, 0 if _clip is None else (int(_clip.shape[2]) if getattr(args, "video", None) else 1), int(num_frames or 0), int(height or 0), int(width or 0))
         # Arrays, like every CLI input: the resolver puts them in the engine's container. The pair is built at the
         # run's resolved size, which rides with it: the executor no longer reads a size off the image (an
         # all-generate run has no conditioning image, and its size is the one cmd_run resolved, as before).
         inputs.update({"global.image": _pair, "global.vace_pixel_mask": _mask,
                        "global.height": int(height), "global.width": int(width)})
-        log.debug(f"   VACE control: pair {list(_pair.shape)} ({'image frame kept' if _clip is not None else 'all-generate'}) "
+        _vace_desc = ("video frames kept" if getattr(args, "video", None) else "image frame kept") if _clip is not None else "all-generate"
+        log.debug(f"   VACE control: pair {list(_pair.shape)} ({_vace_desc}) "
                   f"-> vae_encoder, pixel mask {list(_mask.shape)}")
 
     if args.cfg is not None:

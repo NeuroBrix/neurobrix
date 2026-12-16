@@ -102,3 +102,80 @@ def declared_kwargs(template_text: str | None, *, strict: bool = False) -> list[
         if strict:
             raise TemplateNotAnalysable(f"{type(exc).__name__}: {exc}") from exc
         return []
+
+
+def validate_thinking_toggle(
+    thinking: bool | None,
+    template_text: str | None,
+    defaults: dict | None = None,
+) -> dict[str, bool]:
+    """Validate an explicit `--thinking` / `--no-thinking` toggle against the container's chat template.
+
+    Returns `{}` when `thinking is None`, `{"enable_thinking": bool(thinking)}` when the container's chat_template
+    (or `defaults.chat_template_options`) declares `enable_thinking`, and raises `RuntimeError` (ZERO FALLBACK)
+    otherwise so the flag is never silently ignored.
+    """
+    if thinking is None:
+        return {}
+    opts = (defaults or {}).get("chat_template_options") if isinstance(defaults, dict) else None
+    declared = set(declared_kwargs(template_text, strict=True))
+    if isinstance(opts, dict):
+        declared.update(str(k) for k in opts)
+    if "enable_thinking" not in declared:
+        raise RuntimeError(
+            "ZERO FALLBACK: --thinking / --no-thinking is not supported by this container "
+            "(its chat_template does not declare 'enable_thinking'). Remove the flag."
+        )
+    return {"enable_thinking": bool(thinking)}
+
+
+def tokenizer_chat_template_text(tokenizer) -> str | None:
+    """Extract the raw chat_template Jinja2 text from a NeuroBrix tokenizer wrapper."""
+    if tokenizer is None:
+        return None
+    fn = getattr(tokenizer, "chat_template_text", None)
+    if callable(fn):
+        txt = fn()
+        if isinstance(txt, str) and txt:
+            return txt
+    return None
+
+
+def vlm_thinking_template_kwargs(ctx, tokenizer) -> dict[str, bool]:
+    """Shared pure-Python helper for both PyTorch and Triton VLM flows to validate/resolve enable_thinking."""
+    enable_thinking = ctx.variable_resolver.get("global.enable_thinking", default=None)
+    if enable_thinking is None:
+        return {}
+    return validate_thinking_toggle(
+        enable_thinking,
+        tokenizer_chat_template_text(tokenizer),
+        defaults=getattr(ctx.pkg, "defaults", None),
+    )
+
+
+def validate_container_thinking_upfront(cache_path, thinking: bool | None, defaults: dict | None = None) -> None:
+    """Validate `--thinking` / `--no-thinking` upfront at plan time (before loading any model weights)."""
+    if thinking is None:
+        return
+    import json as _json
+    from pathlib import Path as _Path
+    root = _Path(cache_path)
+    tpl = None
+    for cand in (
+        root / "modules" / "tokenizer" / "chat_template.jinja",
+        root / "tokenizer" / "chat_template.jinja",
+    ):
+        if cand.is_file():
+            tpl = cand.read_text(encoding="utf-8")
+            break
+    if tpl is None:
+        for cand in (
+            root / "modules" / "tokenizer" / "tokenizer_config.json",
+            root / "tokenizer" / "tokenizer_config.json",
+        ):
+            if cand.is_file():
+                cfg = _json.loads(cand.read_text(encoding="utf-8"))
+                if isinstance(cfg.get("chat_template"), str) and cfg["chat_template"]:
+                    tpl = cfg["chat_template"]
+                    break
+    validate_thinking_toggle(thinking, tpl, defaults=defaults)
