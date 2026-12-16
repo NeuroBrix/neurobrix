@@ -34,7 +34,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from neurobrix.core.runtime.host_held import decoded_constants_of
-from neurobrix.core.runtime.stored_constants import place_constants, refuse_unplaceable
+from neurobrix.core.runtime.stored_constants import StoredConstants, place_constants, refuse_unplaceable, spec_float32_array
 from neurobrix.core.module.temporal_stream_runner import ParkedTensor
 import json
 import time
@@ -675,6 +675,7 @@ class GraphExecutor:
             # No runtime resolution set - use built constant (should already be loaded)
             return
 
+        stored = StoredConstants(self, self._computable_specs.values())
         computed_count = 0
         for weight_name, spec in self._computable_specs.items():
             method = spec.get("method")
@@ -710,35 +711,20 @@ class GraphExecutor:
                 self._weights[weight_name] = self._maybe_to_nbx(tensor)
                 computed_count += 1
             elif method == "traced_buffer":
-                # Init-computed buffer absent from the snapshot weights,
-                # shipped verbatim as built data (e.g. CogVideoX's composite
-                # learned pos embedding [1, text_len + T*H*W, dim] - not
-                # 2D-interpolable; the graph's own symbolic slicing handles
-                # dynamic lengths).
-                import base64
-                import numpy as np
-                built_shape = spec.get("traced_shape")
-                built_data = spec.get("traced_data")
-                if not built_data or not built_shape:
+                side = self._triton_side() if self.mode in _branch_door.TRITON_MODES else self._torch_side()
+                arr = spec_float32_array(side, spec, weight_name, stored)
+                if arr is None:
                     raise RuntimeError(
                         f"ZERO FALLBACK: traced_buffer spec for '{weight_name}' "
-                        f"missing traced_data/built_shape.")
-                arr = np.frombuffer(
-                    base64.b64decode(built_data), dtype=np.float32
-                ).reshape(built_shape)
-                self._weights[weight_name] = self._maybe_to_nbx(arr.copy())
+                        f"missing constant_key/constant_inline/traced_data or traced_shape.")
+                self._weights[weight_name] = self._maybe_to_nbx(arr)
                 computed_count += 1
             elif method == "interpolate_learned_pos_embed":
-                # Bilinearly interpolate learned positional embeddings
                 tensor = self._interpolate_learned_pos_embed(
-                    weight_name=weight_name,
-                    runtime_height=self._runtime_height,
-                    runtime_width=self._runtime_width,
-                    built_grid_h=params.get("traced_grid_h"),
-                    built_grid_w=params.get("traced_grid_w"),
-                    embed_dim=params.get("embed_dim"),
-                    built_data=spec.get("traced_data"),  # Base64-encoded built tensor
-                    patch_size=params.get("patch_size", 2),  # Transformer patch size
+                    weight_name=weight_name, runtime_height=self._runtime_height, runtime_width=self._runtime_width,
+                    built_grid_h=params.get("traced_grid_h"), built_grid_w=params.get("traced_grid_w"),
+                    embed_dim=params.get("embed_dim"), built_data=spec.get("traced_data"),
+                    patch_size=params.get("patch_size", 2), spec=spec, stored=stored,
                 )
                 self._weights[weight_name] = self._maybe_to_nbx(tensor)
                 computed_count += 1
@@ -826,6 +812,8 @@ class GraphExecutor:
         embed_dim: int,
         built_data: Optional[str] = None,
         patch_size: int = 2,
+        spec: Optional[Dict[str, Any]] = None,
+        stored: Optional[StoredConstants] = None,
     ) -> Any:
         """
         Bilinearly interpolate learned positional embeddings at runtime resolution.
@@ -869,43 +857,24 @@ class GraphExecutor:
         built_seq = built_grid_h * built_grid_w
         runtime_seq = runtime_grid_h * runtime_grid_w
 
-        if built_seq == runtime_seq:
-            # No interpolation needed - load built tensor directly
-            if weight_name in self._weights:
-                return self._weights[weight_name]
-            # Buffer not in safetensors (e.g., pos_embed.pos_embed is a computed buffer).
-            # Decode from built_data stored in graph.json.
-            if built_data is not None:
-                import base64
-                import numpy as np
-                built_bytes = base64.b64decode(built_data)
-                built_np = np.frombuffer(built_bytes, dtype=np.float32).reshape(1, built_seq, embed_dim)
-                if np.any(built_np != 0):
-                    return built_np.copy()
-                # built_data is all zeros (VMM pool artifact) - recompute from sincos
-                return self._compute_sincos_2d_pos_embed(
-                    runtime_height=runtime_height,
-                    runtime_width=runtime_width,
-                    embed_dim=embed_dim,
-                    base_size=built_grid_h,  # base_size = grid_size at build resolution
-                    interpolation_scale=1.0,
-                    vae_scale=vae_scale,
-                    patch_size=patch_size,
-                )
-
-        # Get the built positional embedding
-        built_embed = None
-
-        # Try to load from built_data (base64 encoded)
-        if built_data is not None:
-            import base64
-            import numpy as np
-            built_bytes = base64.b64decode(built_data)
-            built_np = np.frombuffer(built_bytes, dtype=np.float32).reshape(1, built_seq, embed_dim)
-            if not np.any(built_np != 0):
-                built_np = None  # VMM pool artifact - skip zero data
-            else:
-                built_embed = built_np
+        import numpy as np
+        side = self._triton_side() if self.mode in _branch_door.TRITON_MODES else self._torch_side()
+        eff_spec = spec if spec is not None else ({"traced_data": built_data} if built_data is not None else None)
+        if built_seq == runtime_seq and weight_name in self._weights:
+            return self._weights[weight_name]
+        built_np = spec_float32_array(
+            side, eff_spec, weight_name, stored, executor=self, fallback_shape=(1, built_seq, embed_dim)
+        )
+        if built_np is not None:
+            built_np = built_np.reshape(1, built_seq, embed_dim)
+        if built_seq == runtime_seq and built_np is not None:
+            if np.any(built_np != 0):
+                return built_np
+            return self._compute_sincos_2d_pos_embed(
+                runtime_height=runtime_height, runtime_width=runtime_width, embed_dim=embed_dim,
+                base_size=built_grid_h, interpolation_scale=1.0, vae_scale=vae_scale, patch_size=patch_size,
+            )
+        built_embed = built_np if (built_np is not None and np.any(built_np != 0)) else None
 
         # Try to load from weights file
         if built_embed is None and weight_name in self._weights:
@@ -914,7 +883,7 @@ class GraphExecutor:
         if built_embed is None:
             raise RuntimeError(
                 f"ZERO FALLBACK: Cannot interpolate {weight_name} - "
-                f"no build-time tensor found. Need traced_data in spec or loaded weight."
+                f"no build-time tensor found. Need constant_key, constant_inline, traced_data in spec or loaded weight."
             )
 
         # Reshape to 2D grid: [1, seq, dim] -> [1, dim, h, w]

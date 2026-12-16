@@ -160,6 +160,11 @@ def load_stored_constant(self, fetch, weight_name: str):
     _place_constant(self, weight_name, _decode)
 
 
+def read_stored_constant(fetch):
+    """Invoke `fetch(read, itemsize)` with this branch's safetensors constant reader and dtype table."""
+    return fetch(_constants_file.read_stored_constants, _constants_file.constant_itemsize)
+
+
 def _place_constant(self, weight_name: str, decode) -> None:
     """Place the host tensor `decode()` gives (decoded once and kept on a streamed piece, `host_held.decoded_constant`)
     on the executor's device, in the dtype the DtypeEngine binds a constant in."""

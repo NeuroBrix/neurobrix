@@ -30,7 +30,7 @@ from typing import Any, Callable, Dict, Iterable, NamedTuple, Optional, Tuple
 CONSTANTS_FILE = "constants.safetensors"
 
 __all__ = ["CONSTANTS_FILE", "StoredConstant", "StoredConstants", "as_recorded", "carries_constant", "constants_file",
-           "inline_constant", "place_constants"]
+           "inline_constant", "place_constants", "spec_constant", "spec_float32_array"]
 
 #: the real dtype a complex constant's real view is stored in (`constant_encoding: "view_as_real"`)
 _REAL_VIEW = {"complex64": "float32", "complex128": "float64"}
@@ -189,3 +189,93 @@ def place_constants(executor: Any, weights: Dict[str, Any], records: Dict[str, D
             side.load_stored_constant(executor, lambda read, width, k=key, r=record: as_recorded(stored.get(k, read), r),
                                       name)
             placed[same] = name
+
+
+def spec_constant(
+    spec: Dict[str, Any],
+    weight_name: str,
+    stored: StoredConstants,
+    read: Callable[[Path, Iterable[str]], Dict[str, Any]],
+    itemsize: Callable[[str], int],
+    *,
+    fallback_shape: Optional[Tuple[int, ...]] = None,
+) -> Optional[StoredConstant]:
+    """Resolve a computable buffer spec's built tensor bytes in strict priority order:
+    1. `constant_key` from the component's `constants.safetensors` (batched via `stored`, ZERO FALLBACK),
+    2. `constant_inline` raw little-endian base64 bytes (`inline_constant`),
+    3. legacy `traced_data` base64 float32 bytes (backward compatibility for published v0.2 containers).
+    Returns None when the spec carries none of the three forms."""
+    declared = spec.get("shape") or spec.get("traced_shape")
+    shape_hint = tuple(declared) if declared else fallback_shape
+    if "constant_key" in spec:
+        key = spec.get("constant_key")
+        if not isinstance(key, str) or not key:
+            raise ValueError(
+                f"ZERO FALLBACK: computation_spec for {weight_name!r} has invalid constant_key {key!r}"
+            )
+        rec = {
+            **spec,
+            "weight_name": weight_name,
+            "dtype": spec.get("dtype") or "float32",
+            "shape": list(shape_hint) if shape_hint is not None else spec.get("shape"),
+        }
+        c = as_recorded(stored.get(key, read), rec)
+        if declared and tuple(c.shape) != tuple(declared):
+            raise ValueError(
+                f"ZERO FALLBACK: stored constant {key!r} for {weight_name!r} has shape {list(c.shape)}, "
+                f"expected {list(declared)}"
+            )
+        return c
+    if spec.get("constant_inline") is not None:
+        rec = {
+            "weight_name": weight_name,
+            "constant_inline": spec["constant_inline"],
+            "dtype": spec.get("dtype") or "float32",
+            "shape": list(shape_hint) if shape_hint is not None else None,
+        }
+        return inline_constant(rec, itemsize)
+    traced_data = spec.get("traced_data")
+    if traced_data is not None:
+        if not shape_hint or not all(isinstance(d, int) and d >= 0 for d in shape_hint):
+            raise ValueError(
+                f"ZERO FALLBACK: traced_data spec for {weight_name!r} has no concrete shape {shape_hint}"
+            )
+        raw = base64.b64decode(traced_data)
+        n = 1
+        for d in shape_hint:
+            n *= d
+        if len(raw) != n * 4:
+            raise ValueError(
+                f"ZERO FALLBACK: traced_data for {weight_name!r} holds {len(raw)} bytes, "
+                f"float32 shape {shape_hint} takes {n * 4}"
+            )
+        return StoredConstant(memoryview(bytearray(raw)), "float32", shape_hint)
+    return None
+
+
+def spec_float32_array(
+    side: Any,
+    spec: Optional[Dict[str, Any]],
+    weight_name: str,
+    stored: Optional[StoredConstants] = None,
+    *,
+    executor: Any = None,
+    fallback_shape: Optional[Tuple[int, ...]] = None,
+) -> Any:
+    """Decode a computation_spec constant (constant_key, constant_inline, or legacy traced_data)
+    to an owned float32 numpy array through `side.read_stored_constant`."""
+    if spec is None:
+        return None
+    import numpy as np
+    eff_stored = stored if stored is not None else StoredConstants(executor, (spec,))
+    c = side.read_stored_constant(
+        lambda read, width: spec_constant(spec, weight_name, eff_stored, read, width, fallback_shape=fallback_shape)
+    )
+    if c is None:
+        return None
+    np_dt = {"float32": np.float32, "float16": np.float16, "float64": np.float64}.get(c.dtype)
+    if np_dt is None:
+        raise ValueError(
+            f"ZERO FALLBACK: computation_spec for {weight_name!r} has unsupported dtype {c.dtype!r}"
+        )
+    return np.frombuffer(c.raw, dtype=np_dt).reshape(c.shape).astype(np.float32, copy=True)
