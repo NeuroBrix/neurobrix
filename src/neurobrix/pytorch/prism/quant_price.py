@@ -3,9 +3,16 @@
 A weight the run's cast takes is held at its quantized width (`core.state.price.quantized_weight_bytes`), never at
 its stored one: a 7B int8 priced at its fp16 14 974 MB was planned zero3 on a 16 GB card its 7 788 MB fit whole.
 Which weights the cast takes is THIS branch's loader rule, read here and never written again: the GEMM-only weights
-of the graph (`quant_cache.eligible_linear_weight_ids`), whose dtype once loaded is floating (the loader converts
-every floating weight to the compute dtype, `core.dtype.config.compiled_weight_dtype`, then
-`quant_cache.quantize_loaded_linear_weights` casts a floating tensor). The Triton twin reads the Triton loader.
+of the graph (`runtime_quant.collect_linear_weight_ids`), whose dtype once loaded is floating (the loader converts
+every floating weight to the compute dtype, `core.dtype.config.compiled_weight_dtype`), with the quantizer's int4
+group (`runtime_quant.default_group_size`) and the output rows torch's int4 packing tiles (`weight_quant.
+INT4_ROW_MULTIPLE`: any other int4 weight stays dense). Where an int8 GEMM takes the gpt-fast route
+(`weight_quant.int8_gemm_route`: a CUDA device, or one whose torch registers no int8 kernel reading the activation),
+the GEMM holds its weight cast in `weight_quant.cast_slices` row slices while it runs, and on the "cast_fp32_out"
+route (a GEMV, at most `weight_quant.int8_gemv_rows()` rows) its [M, N] product in fp32: every route the device takes
+(`weight_quant.int8_gemm_transients`) is priced, the largest GEMM beside the held ones (`gemm_transient_bytes`). An
+int4 GEMM whose kernel runs the activation in another dtype, or that rotates it first (int4_hadamard), holds a row
+block's copies, at most the packed codes' bytes (`weight_quant.int4_gemm_transients`). The Triton twin reads the Triton loader.
 """
 
 from typing import Dict, List, NamedTuple, Optional
@@ -14,8 +21,12 @@ from typing import Dict, List, NamedTuple, Optional
 class WeightQuant(NamedTuple):
     """A request's weight cast: its mode, the input columns one int4 scale covers, the weights it may take, the
     compute dtype the loader holds them in before it casts, the bytes an int4 group keeps beside its codes, and the
-    output rows an int4 weight must divide by to stay packed. `held` and `loaded` are what `priced_weight_bytes`
-    priced, kept for the reads that place the component's weights by block (`blocks_at_held_width`, `held_apart_bytes`)."""
+    output rows an int4 weight must divide by to be quantized. `held` and `loaded` are what `priced_weight_bytes`
+    priced, kept for the reads that place the component's weights by block (`blocks_at_held_width`, `held_apart_bytes`).
+    `transients`: what the GEMM over a cast weight holds while it runs, one entry a route the planned device takes
+    (`weight_quant.int8_gemm_transients`, `weight_quant.int4_gemm_transients`): (the row slices it casts the weight in, one held at a time; the bytes an
+    element of a slice holds; the bytes an output column holds in fp32 before it is rounded), empty where no GEMM
+    casts its weight."""
     mode: str
     group_size: int
     names: frozenset
@@ -24,25 +35,45 @@ class WeightQuant(NamedTuple):
     row_multiple: int
     held: dict
     loaded: dict
+    transients: tuple = ()
 
 
-def weight_quant(comp, input_config, compute_dtype: str) -> Optional[WeightQuant]:
+def weight_quant(comp, input_config, compute_dtype: str, device_type: Optional[str] = None) -> Optional[WeightQuant]:
     """The cast the request `input_config` asks of component `comp` (its graph as executed) under `compute_dtype`
-    (`InputConfig.quantize_weights`, as the request gave it: validated here), or None when it asks for none (absent
-    or "none"). Its `held` and `loaded` maps are new on every call: `priced_weight_bytes` fills them for the one
-    component priced, and `blocks_at_held_width` / `held_apart_bytes` read them back from its `ComponentMemory`."""
+    (`InputConfig.quantize_weights`, as the request gave it: validated here), on devices of the torch `device_type`
+    (`planned_device_type`), or None when it asks for none (absent or "none"). Its `held` and `loaded` maps are new on
+    every call: `priced_weight_bytes` fills them for the one component priced, and `blocks_at_held_width` /
+    `held_apart_bytes` read them back from its `ComponentMemory`."""
     from neurobrix.core.state.price import requested_weight_quant
     norm = requested_weight_quant(getattr(input_config, "quantize_weights", None))
     if norm is None:
         return None
-    from neurobrix.pytorch.core.dtype.quant_cache import eligible_linear_weight_ids
-    from neurobrix.pytorch.core.dtype.runtime_quant import INT4_GROUP_SIZE, int4_row_multiple
-    from neurobrix.pytorch.torch_dtypes import itemsize
-    names = frozenset(eligible_linear_weight_ids(getattr(comp, "graph", None), norm))
-    # an int4 group binds a scale and a zero in the compute dtype (`bind_fused_gemm`); an int4 weight whose rows the
-    # kernel cannot tile is restored dense, so it is priced at its own width
-    return WeightQuant(norm, int(INT4_GROUP_SIZE), names, compute_dtype, 2 * itemsize(compute_dtype),
-                       int4_row_multiple(), {}, {})
+    from neurobrix.core.state.price import QUANT_SCALE_BYTES
+    from neurobrix.pytorch.core.dtype.config import parse_dtype
+    from neurobrix.pytorch.core.dtype.weight_quant import (INT4_ROW_MULTIPLE, int4_gemm_transients,
+                                                           int8_gemm_transients)
+    from neurobrix.pytorch.core.runtime.runtime_quant import collect_linear_weight_ids, default_group_size
+    names = frozenset(collect_linear_weight_ids(getattr(comp, "graph", None)))
+    # what the quantized GEMM holds while it runs, a route the planned device takes (none named: no route to price)
+    dtype = parse_dtype(compute_dtype)
+    transients = (() if device_type is None else int8_gemm_transients(device_type, dtype) if norm == "int8"
+                  else int4_gemm_transients(device_type, dtype, norm))
+    # an int4 group keeps a float32 scale and a float32 zero beside its codes (`weight_quant.QuantizedWeight.to`)
+    return WeightQuant(norm, int(default_group_size()), names, compute_dtype, 2 * QUANT_SCALE_BYTES,
+                       INT4_ROW_MULTIPLE, {}, {}, transients)
+
+
+def planned_device_type(profile) -> Optional[str]:
+    """The torch device type the plan's devices run as: the smallest device's brand, as every other per-device figure
+    of the plan is read (a HIP device is torch's "cuda"); "cpu" for a profile with no device; None with no profile."""
+    if profile is None:
+        return None
+    if not getattr(profile, "devices", None):
+        return "cpu"
+    from neurobrix.pytorch.prism.structure import DeviceBrand
+    brand = getattr(min(profile.devices, key=lambda d: d.memory_mb), "brand", None)
+    prefix = DeviceBrand(getattr(brand, "value", brand)).to_device_prefix()
+    return "cuda" if prefix == "hip" else prefix
 
 
 def casts_dtype(stored, compute_dtype) -> bool:
@@ -84,7 +115,20 @@ def priced_weight_bytes(entries, dtype_mult: float, quant: Optional[WeightQuant]
     if quant is not None:
         quant.held.update(held)
         quant.loaded.update({e[0]: (held[e[0]] / dtype_mult if e[0] in held else e[1]) for e in entries if dtype_mult})
-    return int(sum(e[1] for e in entries if e[0] not in held) * dtype_mult) + sum(held.values())
+    return (int(sum(e[1] for e in entries if e[0] not in held) * dtype_mult) + sum(held.values())
+            + gemm_transient_bytes(entries, quant, held))
+
+
+def gemm_transient_bytes(entries, quant: Optional[WeightQuant], held: Dict[str, int]) -> int:
+    """The bytes the largest GEMM over a cast weight of `entries` holds while it runs (one GEMM, one slice at a time):
+    under the route that holds most (`quant.transients`): its largest row slice and its widened [M, N] output.
+    Qwen2.5-7B's lm_head 152064 x 3584 under fp16 holds about 1 040 MiB of slice and, as a GEMV of 4 rows, 2.3 MiB
+    of fp32 output. 0 where no GEMM casts its weight or nothing is cast."""
+    if quant is None or not quant.transients:
+        return 0
+    return max((-(-int(shape[0]) // int(slices)) * int(shape[1]) * int(item) + int(shape[0]) * int(out_col)
+                for name, _stored, shape, _dtype in entries if name in held
+                for slices, item, out_col in quant.transients), default=0)
 
 
 def unquantized(entries, quant: Optional[WeightQuant]) -> List[tuple]:

@@ -98,6 +98,10 @@ class InputConfig:
     # validated where it is read): the planner prices the weights the cast takes at the width the run holds them in
     # (triton/prism/quant_price.py). None or "none": the weights at their own width.
     quantize_weights: Optional[str] = None
+    # The speculative decoding the request asks for (`--speculative`: none / ngram, as given). Read by no Triton
+    # price: a replay plan per signature holds a slab the allocator takes back when it needs the room
+    # (triton/replay.release_idle_slabs). None: none.
+    speculative: Optional[str] = None
     # The request's denoising steps (`--steps`, else the container's `num_inference_steps`): how many times a flow's
     # loop runs its components, read by Prism's time estimate (triton/prism/time_estimate.py). None: not stated.
     steps: Optional[int] = None

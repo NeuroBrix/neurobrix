@@ -1,6 +1,7 @@
 """CPU unit tests for Triton runtime weight quantization via public nbxtensor API."""
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 import numpy as np
 import pytest
@@ -10,7 +11,7 @@ from neurobrix.core.state.price import validate_weight_quant_option
 from neurobrix.serving.engine import InferenceEngine
 from neurobrix.triton.core.runtime.executor import RuntimeExecutor
 from neurobrix.triton.core.runtime.runtime_quant import (
-    resolve_triton_quantized_linear_op,
+    resolve_quantized_linear_op,
 )
 
 
@@ -53,7 +54,7 @@ def test_triton_runtime_quant_nbxq1_cache_roundtrip_and_op_dispatch(tmp_path):
     assert isinstance(qw2, QuantizedWeight)
 
     x_t = Tensor.from_numpy(rng.normal(0.0, 0.25, size=(4, 64)).astype(np.float16), device="cpu")
-    lin_op = resolve_triton_quantized_linear_op("linear", lambda *_a: "FALLBACK")
+    lin_op = resolve_quantized_linear_op("linear", lambda *_a: "FALLBACK")
     out_q = lin_op(x_t, qw2, None)
     assert tuple(int(d) for d in out_q.shape) == (4, 16)
     assert lin_op(x_t, w_t, None) == "FALLBACK"
@@ -165,7 +166,7 @@ def test_load_triton_component_or_quant_with_cuda_shard_map(tmp_path, monkeypatc
 
     loaded = load_triton_component_or_quant(
         "int8",
-        {"ops": {"aten.mm::0": {"op_type": "aten.mm", "input_tensor_ids": ["x", "param::layers.0.q.weight"]}}},
+        {"ops": {"aten.linear::0": {"op_type": "aten.linear", "input_tensor_ids": ["x", "param::layers.0.q.weight"]}}},
         "tiny",
         lambda lin_ids, _p, _c: {"layers.0.q.weight"},
         str(comp_dir),
@@ -344,8 +345,10 @@ def test_quant_cache_lock_refuses_without_fcntl(tmp_path, monkeypatch):
     import neurobrix.triton.core.runtime.runtime_quant as rq
 
     monkeypatch.setattr(qcl, "_fcntl", None)
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK: --quantize-weights requires POSIX fcntl.flock"):
-        with rq._quant_cache_lock(tmp_path / "cache", exclusive=True):
+    monkeypatch.setattr(qcl, "_msvcrt", None)
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: --quantize-weights requires an OS file lock \\(POSIX "
+                                           "fcntl.flock or Windows msvcrt.locking\\)"):
+        with rq.quant_cache_lock(tmp_path / "cache", "triton", exclusive=True):
             pass
 
 
@@ -375,3 +378,86 @@ def test_shard_content_digest_uses_stat_cache_on_warm_load(tmp_path, monkeypatch
     monkeypatch.setattr(Path, "open", _forbid_shard_open)
     d2 = rq._shard_content_digest(str(nbx_dir), "transformer", index_tensors, {"w"})
     assert d1 == d2
+
+
+def test_each_quantized_weight_lands_where_the_plan_names_it_cold_and_warm(tmp_path, monkeypatch):
+    """A weight-name entry and a shard-path entry of the plan's shard_map each place their weight on their card, cold
+    and warm; a key the map does not name lands on the component's card (the loader's placement of the dense ones).
+    Card-less: the device each weight is asked onto is recorded, the weight itself read on the host."""
+    import numpy as np
+    from nbxtensor import DType, Tensor
+    import neurobrix.nbx.weight_presence as wp_mod
+    import neurobrix.triton.core.runtime.runtime_quant as rq_mod
+
+    keys = ("layers.0.q.weight", "layers.0.k.weight", "layers.0.v.weight")
+    index = {k: {"shape": [16, 64], "dtype": "float16", "shard": f"shard_{i}.safetensors"} for i, k in enumerate(keys)}
+    (tmp_path / "m" / "components" / "model").mkdir(parents=True)
+    monkeypatch.setattr(wp_mod, "read_weights_index", lambda _c, _d: index)
+    monkeypatch.setattr(rq_mod, "gpu_backend", lambda: "cuda")
+    monkeypatch.setattr(rq_mod, "_quant_cache_root", lambda: tmp_path / "qcache")
+    asked = {}
+    real_load, real_quant = rq_mod.load_quantized_weight, rq_mod._quantize_entry_to_cache
+    monkeypatch.setattr(rq_mod, "load_quantized_weight",
+                        lambda p, device="cpu": (asked.__setitem__(p.name, device), real_load(p, device="cpu"))[1])
+
+    def _quant(orig, path, mode, gs, dev_str, pretranspose=False):
+        out = real_quant(orig, path, mode, gs, "cpu", pretranspose)       # its own host reload recorded first
+        asked[path.name] = dev_str
+        return out
+    monkeypatch.setattr(rq_mod, "_quantize_entry_to_cache", _quant)
+    shard_map = {"layers.0.q.weight": "cuda:2", "components/model/weights/shard_1.safetensors": "cuda:1"}
+
+    def _fake_load(_p, _c, _d, _dt, shard_map=None, only=None, **_kw):
+        rng = np.random.default_rng(3)
+        return {k: Tensor.from_numpy(rng.normal(0.0, 0.2, (16, 64)).astype(np.float16), device="cpu")
+                for k in sorted(only or ())}
+
+    def _forbid_load(*_a, **_kw):
+        raise AssertionError("the warm pass read the original weights")
+
+    for _pass, load in (("cold", _fake_load), ("warm", _forbid_load)):
+        asked.clear()
+        roots = []
+        _, n, _ = rq_mod.load_or_quantize_triton_linear_weights(
+            str(tmp_path / "m"), "model", 0, DType.float16, set(keys), "int8", model_name="tiny",
+            load_fn=load, shard_map=shard_map, resolved_root_out=roots)
+        assert len(roots) == 1 and roots[0].parent == tmp_path / "qcache", _pass
+        index_map = json.loads((roots[0] / "weights_index.json").read_text(encoding="utf-8"))
+        assert n == 3, _pass
+        assert {k: asked[index_map[k]] for k in keys} == {
+            "layers.0.q.weight": "cuda:2", "layers.0.k.weight": "cuda:1", "layers.0.v.weight": "cuda:0"}, _pass
+
+
+@pytest.mark.parametrize("ops,tensors,eligible", [
+    ({"mm": {"op_type": "aten::mm", "input_tensor_ids": ["x", "param::W"], "output_tensor_ids": ["y"]}}, {}, False),
+    ({"mm": {"op_type": "aten::mm", "input_tensor_ids": ["param::W", "x"], "output_tensor_ids": ["y"]}}, {}, False),
+    ({"t": {"op_type": "aten::t", "input_tensor_ids": ["param::W"], "output_tensor_ids": ["wt"]},
+      "mm": {"op_type": "aten::mm", "input_tensor_ids": ["x", "wt"], "output_tensor_ids": ["y"]}}, {}, True),
+    ({"t": {"op_type": "aten::t", "input_tensor_ids": ["param::W"], "output_tensor_ids": ["wt"]},
+      "mm": {"op_type": "aten::mm", "input_tensor_ids": ["wt", "x"], "output_tensor_ids": ["y"]}}, {}, False),
+    ({"mm": {"op_type": "aten::mm", "input_tensor_ids": ["x", "param::W"], "output_tensor_ids": ["y"]}},
+     {"param::W": {"pretransposed": True}}, True),
+    ({"am": {"op_type": "aten::addmm", "input_tensor_ids": ["b", "x", "param::W"], "output_tensor_ids": ["y"]}},
+     {"param::W": {"pretransposed": True}}, True),
+    ({"lin": {"op_type": "aten::linear", "input_tensor_ids": ["x", "param::W"], "output_tensor_ids": ["y"]}}, {}, True),
+    ({"lin": {"op_type": "aten::linear", "input_tensor_ids": ["param::W", "x"], "output_tensor_ids": ["y"]}}, {}, False),
+])
+def test_a_weight_is_quantized_only_where_every_use_reads_it_as_a_linear_weight(ops, tensors, eligible):
+    """The quantized GEMM forms x @ W.T: a parameter read as a left operand, or as an untransposed right one (a square
+    weight runs silently transposed), is never quantized; through aten::t, or stamped pretransposed, it is."""
+    from neurobrix.triton.core.runtime.runtime_quant import collect_linear_weight_ids
+
+    assert ("param::W" in collect_linear_weight_ids({"ops": ops, "tensors": tensors})) is eligible
+
+
+@pytest.mark.parametrize("returned,eligible", [((), True), (("wt",), False), (("param::W",), False)])
+def test_a_weight_the_graph_returns_itself_or_through_its_transpose_stays_dense(returned, eligible):
+    """The compile keeps a transpose the graph returns (its output is a value the caller reads), and that transpose
+    cannot run on a quantized weight: a weight whose aten::t output, or which itself, is a graph output stays dense;
+    an internal transpose read only as a GEMM's right operand stays eligible."""
+    from neurobrix.triton.core.runtime.runtime_quant import collect_linear_weight_ids
+
+    ops = {"t": {"op_type": "aten::t", "input_tensor_ids": ["param::W"], "output_tensor_ids": ["wt"]},
+           "mm": {"op_type": "aten::mm", "input_tensor_ids": ["x", "wt"], "output_tensor_ids": ["y"]}}
+    dag = {"ops": ops, "tensors": {}, "output_tensor_ids": ["y", *returned]}
+    assert ("param::W" in collect_linear_weight_ids(dag)) is eligible

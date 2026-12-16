@@ -198,7 +198,7 @@ def tensor_bytes_on(tensors: Iterable, device) -> int:
     """The bytes the storages of `tensors` hold on `device` (a device without an index: any of its kind); a storage
     several tensors view is counted once, a `--quantize-weights` weight as its payload tensors, anything else not at all."""
     import torch
-    from neurobrix.pytorch.core.dtype.runtime_quant import QuantizedWeight
+    from neurobrix.pytorch.core.dtype.weight_quant import QuantizedWeight
     dev, held = torch.device(device), {}
     for t in (p for w in tensors for p in ((w.data, w.scale) if isinstance(w, QuantizedWeight) else (w,))):
         if isinstance(t, torch.Tensor) and t.device.type == dev.type and dev.index in (None, t.device.index):
