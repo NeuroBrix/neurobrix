@@ -4,19 +4,28 @@ Mirror of the Triton engine's paged cache with the compiled engine's raw allocat
 `[num_pages, kv_heads, page_tokens, D]` (torch tensors on the device that layer's attention runs on - a model split
 across cards keeps each layer's state on its card), one PagePool and one PageTable per sequence (the PyTorch branch's
 own page bookkeeping, neurobrix/pytorch/kv_pages.py: the library's rules, never the library, red line R34).
-The append writes the step's positions into their slots; the attention reads the sequence's pages GATHERED through the
-table into the K / V it already takes (the design's compiled branch: one gather per layer per step, the attention code
-unchanged). The pool starts at the plan's size and grows by pages toward the ceiling (the model's window when the
+The append writes the step's positions into their slots. A read takes every sequence's slots of the positions it needs
+in ONE indexed read straight into the attention's `[B, H_kv, L, D]` order (a strided view of the read: no stack, no
+reshape copy, the key-value heads never repeated for the query heads - the attention groups them, `enable_gqa`), the
+torch-native read of SGLang's `TorchNativeAttnBackend` (python/sglang/srt/layers/attention/torch_native_backend.py:
+token-index read of the cache, then `scaled_dot_product_attention(..., enable_gqa=True)`). A decode step appends and
+attends in the cache (`decode`, `decode_rows`), the Triton twin's library protocol (nbxtensor memory/paged_kv.py). The pool starts at the plan's size and grows by pages toward the ceiling (the model's window when the
 factory raised it): never allocated at max_len up front.
 
-The interface the wrapper (kv_cache_wrapper.py) and both compiled flows call: update, get_seq_len, get_cache, clear.
+The interface the wrapper (kv_cache_wrapper.py) and both compiled flows call: update, decode, decode_rows, get_seq_len,
+get_cache, clear.
 """
 from __future__ import annotations
 from typing import Dict, List, Optional, Tuple
 import numpy as np
 import torch
+import torch.nn.functional as F
 from neurobrix.pytorch.core.dtype.config import get_torch_dtype
 from neurobrix.pytorch.kv_pages import PagePool, PageTable
+
+#: the most new positions one `decode_rows` step may bring when the config names none: the Triton twin's library bound
+#: (nbxtensor `PAGED_DECODE_MAX_ROWS`, its paged decode kernel's row block), so a verify pass is one step on both branches
+PAGED_DECODE_MAX_ROWS = 8
 
 
 class PagedKVCache:
@@ -28,6 +37,7 @@ class PagedKVCache:
         self.config = config
         self.page_tokens = int(page_tokens)
         self.async_release = bool(async_release)
+        self.max_decode_rows = int(getattr(config, "max_decode_rows", 0) or PAGED_DECODE_MAX_ROWS)
         self.batch = 0
         self.pool: Optional[PagePool] = None
         self.tables: List[PageTable] = []
@@ -53,6 +63,9 @@ class PagedKVCache:
         self._pages_on_device: Dict[Tuple[int, torch.device], Tuple[tuple, torch.Tensor]] = {}
         self.default_device: Optional[torch.device] = None
         self._layer_devices: Optional[Dict[int, torch.device]] = None
+        # every sequence's pages and slots of positions 0..end-1 on each device (`_slots`), for the read of one step:
+        # {device: ((page ids of every sequence, end), page index [B, end], slot index [B, end])}
+        self._slots_on_device: Dict[torch.device, Tuple[tuple, torch.Tensor, torch.Tensor]] = {}
 
     # -- capacity --------------------------------------------------------------------------------------------------
     def _pages_for(self, positions: int) -> int:
@@ -142,26 +155,37 @@ class PagedKVCache:
         self.k_pools[layer_idx], self.v_pools[layer_idx] = kp, vp
         return kp, vp
 
-    def _gather_dequant(self, layer_idx: int, pages: torch.Tensor, end: int, out_dtype: torch.dtype) -> Tuple[torch.Tensor, torch.Tensor]:
+    def _slots(self, device, end: int) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Every sequence's page and slot of positions 0..end-1 on `device`, `[B, end]` each: read once per step and
+        device (every layer of the step reads the same), the page ids uploaded only when a sequence's pages changed
+        (`_device_pages`), the positions computed on the device."""
+        n = self._pages_for(end)
+        key = (tuple(tuple(t.pages[:n]) for t in self.tables), int(end))
+        held = self._slots_on_device.get(device)
+        if held is None or held[0] != key:
+            pages = torch.stack([self._device_pages(b, t, device)[:n] for b, t in enumerate(self.tables)])
+            pos = torch.arange(int(end), device=device)
+            held = (key, pages[:, pos // self.page_tokens], (pos % self.page_tokens).expand(len(self.tables), -1))
+            self._slots_on_device[device] = held
+        return held[1], held[2]
+
+    def _read(self, layer_idx: int, end: int, out_dtype: torch.dtype) -> Tuple[torch.Tensor, torch.Tensor]:
+        """The layer's K / V `[B, H_kv, end, D]` of the card's first `end` positions: one indexed read of every
+        sequence's slots (`pool[page, :, slot]` is `[B, end, H_kv, D]`), handed on as its `[B, H_kv, end, D]` view."""
         kp, vp = self.k_pools[layer_idx], self.v_pools[layer_idx]
-        tpp = self.page_tokens
-        n = len(pages)
+        p_idx, s_idx = self._slots(kp.device, end)
+        kq = kp[p_idx, :, s_idx].transpose(1, 2)
+        vq = vp[p_idx, :, s_idx].transpose(1, 2)
         if self.kv_quant == "none":
-            return (
-                kp[pages].permute(1, 0, 2, 3).reshape(kp.shape[1], n * tpp, kp.shape[3])[:, :end],
-                vp[pages].permute(1, 0, 2, 3).reshape(vp.shape[1], n * tpp, vp.shape[3])[:, :end],
-            )
+            return kq, vq
         from neurobrix.pytorch.core.flow.kv_quant import dequantize_kv_slot
-        ks = self.k_scales[layer_idx][pages].permute(1, 0, 2).reshape(kp.shape[1], n * tpp)[:, :end]
-        vs = self.v_scales[layer_idx][pages].permute(1, 0, 2).reshape(vp.shape[1], n * tpp)[:, :end]
-        kz = self.k_zps[layer_idx][pages].permute(1, 0, 2).reshape(kp.shape[1], n * tpp)[:, :end] if self.kv_quant == "int4_asymmetric" else None
-        vz = self.v_zps[layer_idx][pages].permute(1, 0, 2).reshape(vp.shape[1], n * tpp)[:, :end] if self.kv_quant == "int4_asymmetric" else None
-        kq = kp[pages].permute(1, 0, 2, 3).reshape(kp.shape[1], n * tpp, kp.shape[3])[:, :end]
-        vq = vp[pages].permute(1, 0, 2, 3).reshape(vp.shape[1], n * tpp, vp.shape[3])[:, :end]
-        return (
-            dequantize_kv_slot(kq, ks, kz, self.kv_quant, out_dtype),
-            dequantize_kv_slot(vq, vs, vz, self.kv_quant, out_dtype),
-        )
+        ks = self.k_scales[layer_idx][p_idx, :, s_idx].transpose(1, 2)
+        vs = self.v_scales[layer_idx][p_idx, :, s_idx].transpose(1, 2)
+        asym = self.kv_quant == "int4_asymmetric"
+        kz = self.k_zps[layer_idx][p_idx, :, s_idx].transpose(1, 2) if asym else None
+        vz = self.v_zps[layer_idx][p_idx, :, s_idx].transpose(1, 2) if asym else None
+        return (dequantize_kv_slot(kq, ks, kz, self.kv_quant, out_dtype),
+                dequantize_kv_slot(vq, vs, vz, self.kv_quant, out_dtype))
 
     def _reserve(self, length: int, real: Optional[int] = None) -> None:
         """Every sequence holds `length` positions; the pool grows by the pages it lacks, up to the ceiling. `real`:
@@ -212,11 +236,8 @@ class PagedKVCache:
         self.spilled += pages * self.page_tokens
 
     # -- the interface the wrapper calls -----------------------------------------------------------------------------
-    def update(self, layer_idx: int, k: torch.Tensor, v: torch.Tensor,
-               real: Optional[int] = None) -> Tuple[torch.Tensor, torch.Tensor]:
-        """Append k / v `[B, H_kv, T, D]` at the layer's length; return the layer's whole K / V `[B, H_kv, L, D]`
-        gathered through the page tables. `real`: the rows of a planned chunk that are the request's (the rest pad
-        it; `truncate` drops them after the chunk)."""
+    def _append(self, layer_idx: int, k: torch.Tensor, v: torch.Tensor, real: Optional[int] = None) -> int:
+        """Write k / v `[B, H_kv, T, D]` at the layer's length into their slots; the card's end after them."""
         if layer_idx < 0 or layer_idx >= self.config.num_layers:
             raise RuntimeError(f"ZERO FALLBACK: layer_idx {layer_idx} out of range [0, {self.config.num_layers})")
         self._ensure(k)
@@ -234,8 +255,6 @@ class PagedKVCache:
         # the card's positions of this step (the first `spilled` live on the host)
         start, end = start - self.spilled, end - self.spilled
         positions = torch.arange(start, end, device=k.device)
-        ks, vs = [], []
-        out_dtype = get_torch_dtype(self.config.dtype)
         for b, table in enumerate(self.tables):
             pages = self._device_pages(b, table, k.device)
             p_idx, s_idx = pages[positions // tpp], positions % tpp
@@ -253,14 +272,93 @@ class PagedKVCache:
                 if self.kv_quant == "int4_asymmetric":
                     self.k_zps[layer_idx][p_idx, :, s_idx] = kz_t
                     self.v_zps[layer_idx][p_idx, :, s_idx] = vz_t
-            n = self._pages_for(end)
-            k_out, v_out = self._gather_dequant(layer_idx, pages[:n], end, out_dtype)
-            ks.append(k_out)
-            vs.append(v_out)
         self.lens[layer_idx] = end + self.spilled
         if layer_idx == 0:
             self._seq_len = end + self.spilled
-        return torch.stack(ks), torch.stack(vs)
+        return end
+
+    def update(self, layer_idx: int, k: torch.Tensor, v: torch.Tensor,
+               real: Optional[int] = None) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Append k / v `[B, H_kv, T, D]` at the layer's length; return the layer's whole K / V `[B, H_kv, L, D]`
+        read through the page tables (`_read`). `real`: the rows of a planned chunk that are the request's (the rest
+        pad it; `truncate` drops them after the chunk)."""
+        end = self._append(layer_idx, k, v, real)
+        return self._read(layer_idx, end, get_torch_dtype(self.config.dtype))
+
+    def decode(self, layer_idx: int, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, scale: float,
+               q_round: Optional[torch.dtype] = None) -> torch.Tensor:
+        """One decode step of one layer: append its new K / V `[B, H_kv, 1, D]` at the layer's length and attend
+        `q [B, H, 1, D]` over the sequence's positions (the key-value heads grouped, never repeated). Returns
+        `[B, H, 1, D_v]` in the cache's dtype. A sequence whose oldest positions spilled to the host merges the card's
+        partial and the host's (`_decode_over_spill`)."""
+        if int(k.shape[2]) != 1:
+            raise RuntimeError(f"PagedKVCache.decode: {int(k.shape[2])} new positions - a decode step brings one")
+        end = self._append(layer_idx, k, v)
+        out_dtype = get_torch_dtype(self.config.dtype)
+        k_card, v_card = self._read(layer_idx, end, out_dtype)
+        q = q.to(q_round) if q_round is not None and q.dtype != q_round else q
+        if self.spilled:
+            return self._decode_over_spill(layer_idx, q, k_card, v_card, scale)
+        return F.scaled_dot_product_attention(q, k_card, v_card, attn_mask=None, is_causal=False, scale=scale,
+                                              enable_gqa=int(k_card.shape[1]) != int(q.shape[1]))
+
+    def decode_rows(self, layer_idx: int, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, scale: float,
+                    q_round: Optional[torch.dtype] = None) -> torch.Tensor:
+        """A multi-row decode step of one layer (a speculative verify pass): append its `n` new K / V `[B, H_kv, n, D]`
+        at the layer's length and attend `q [B, H, n, D]` so that row i reads the keys `[0, len0 + i]` (causal inside
+        the n rows, the whole cache before them). Returns `[B, H, n, D_v]`. One row is `decode`, unchanged. Refused by
+        name: one sequence only, no host spill, no quantized KV, `n` above `max_decode_rows`."""
+        n = int(k.shape[2])
+        if n == 1:
+            return self.decode(layer_idx, q, k, v, scale, q_round=q_round)
+        if n < 1 or n > self.max_decode_rows:
+            raise RuntimeError(f"PagedKVCache.decode_rows: {n} new positions - this cache declares at most "
+                               f"{self.max_decode_rows}")
+        if int(q.shape[2]) != n or int(v.shape[2]) != n:
+            raise RuntimeError(f"PagedKVCache.decode_rows: q has {int(q.shape[2])} rows, k {n}, v {int(v.shape[2])} - "
+                               f"one query row per new position")
+        if int(k.shape[0]) != 1:
+            raise RuntimeError(f"PagedKVCache.decode_rows: {n} rows over a batch of {int(k.shape[0])} - one sequence only")
+        if self.spilled or self.host_spill is not None:   # the append below may spill: refused before it writes
+            raise RuntimeError(f"ZERO FALLBACK: PagedKVCache.decode_rows over a cache with a host spill ({self.spilled} "
+                               f"positions spilled) runs host code - one row at a time (`decode`)")
+        if self.kv_quant != "none":
+            raise RuntimeError(f"PagedKVCache.decode_rows: kv_quant {self.kv_quant!r} - several rows need the fp cache")
+        end = self._append(layer_idx, k, v)
+        k_full, v_full = self._read(layer_idx, end, get_torch_dtype(self.config.dtype))
+        q = q.to(q_round) if q_round is not None and q.dtype != q_round else q
+        # row i of the n new positions keeps the keys 0 .. end - n + i (bottom-right: torch's `is_causal` aligns
+        # top-left when the query is shorter than the keys)
+        keep = (torch.arange(end, device=q.device)[None, :]
+                <= torch.arange(end - n, end, device=q.device)[:, None])
+        return F.scaled_dot_product_attention(q, k_full, v_full, attn_mask=keep, is_causal=False, scale=scale,
+                                              enable_gqa=int(k_full.shape[1]) != int(q.shape[1]))
+
+    def _decode_over_spill(self, layer_idx: int, q, k_card, v_card, scale: float) -> torch.Tensor:
+        """A decode step of a sequence whose oldest positions spilled to host memory: the card's partial over its
+        positions (unnormalised acc, max m, sum l, fp32, as the Triton split kernel's) and the host's over the spilled
+        ones (pytorch/kv_host_tier's host decode partial, the same op as the Triton engine's), merged by log-sum-exp -
+        exact.
+        q [1, H, 1, D] (as the card reads it) and k_card / v_card [1, H_kv, T_card, D] (the KV heads, never
+        expanded) -> [1, H, 1, D_v]."""
+        cache_dtype = k_card.dtype
+        heads, d = int(q.shape[1]), int(q.shape[3])
+        kv_heads = int(k_card.shape[1])
+        groups = heads // kv_heads
+        qr = q.float()
+        qg = qr.reshape(kv_heads, groups, d)
+        s = torch.matmul(qg, k_card[0].float().transpose(1, 2)) * scale    # [H_kv, groups, T_card]
+        m = s.amax(dim=2)
+        p = torch.exp(s - m[..., None])
+        acc, card_l = torch.matmul(p, v_card[0].float()), p.sum(dim=2)
+        h_acc, h_m, h_l = (torch.from_numpy(x).to(q.device) for x in self.host_spill.partial(
+            layer_idx, qr.reshape(heads, d).cpu().numpy(), groups, scale))
+        h_acc, h_m, h_l = h_acc.reshape(kv_heads, groups, -1), h_m.reshape(kv_heads, groups), h_l.reshape(kv_heads, groups)
+        mn = torch.maximum(m, h_m)
+        c1 = torch.where(torch.isneginf(m), torch.zeros_like(m), torch.exp(m - mn))
+        c2 = torch.where(torch.isneginf(h_m), torch.zeros_like(h_m), torch.exp(h_m - mn))
+        out = (acc * c1[..., None] + h_acc * c2[..., None]) / (card_l * c1 + h_l * c2)[..., None]
+        return out.reshape(1, heads, 1, -1).to(cache_dtype)
 
     def get_seq_len(self) -> int:
         return self._seq_len
@@ -271,17 +369,7 @@ class PagedKVCache:
                                f"{self.spilled} positions spilled to the host")
         if layer_idx not in self.k_pools or not self.lens.get(layer_idx):
             return None, None
-        end = self.lens[layer_idx]
-        kp = self.k_pools[layer_idx]
-        n = self._pages_for(end)
-        out_dtype = get_torch_dtype(self.config.dtype)
-        ks, vs = [], []
-        for b, table in enumerate(self.tables):
-            pages = self._device_pages(b, table, kp.device)[:n]
-            k_out, v_out = self._gather_dequant(layer_idx, pages, end, out_dtype)
-            ks.append(k_out)
-            vs.append(v_out)
-        return torch.stack(ks), torch.stack(vs)
+        return self._read(layer_idx, self.lens[layer_idx], get_torch_dtype(self.config.dtype))
 
     def truncate(self, length: int) -> None:
         """Keep the first `length` positions of every layer (a session's matched prefix, or a padded chunk's real end):
@@ -313,16 +401,7 @@ class PagedKVCache:
         if positions % tpp or positions > len(self.tables[0].pages) * tpp:
             raise RuntimeError(f"ZERO FALLBACK: gathering {positions} positions of layer {layer_idx} as whole pages of "
                                f"{tpp}; the sequence holds {len(self.tables[0].pages)} pages")
-        kp = self.k_pools[layer_idx]
-        n = positions // tpp
-        out_dtype = get_torch_dtype(self.config.dtype)
-        ks, vs = [], []
-        for b, table in enumerate(self.tables):
-            pages = self._device_pages(b, table, kp.device)[:n]
-            k_out, v_out = self._gather_dequant(layer_idx, pages, positions, out_dtype)
-            ks.append(k_out)
-            vs.append(v_out)
-        return torch.stack(ks), torch.stack(vs)
+        return self._read(layer_idx, positions, get_torch_dtype(self.config.dtype))
 
     # -- the host tier's protocol (pytorch/kv_host_tier; one sequence: a serving session) ----------------------------
     def _pool_page_bytes(self, pool: torch.Tensor, scale: Optional[torch.Tensor], zp: Optional[torch.Tensor]) -> int:

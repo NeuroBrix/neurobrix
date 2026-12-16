@@ -62,7 +62,15 @@ def __getattr__(name: str):
 # device presenting a self-signed certificate, and every publish from this rack
 # failed on certificate verification -- correctly. It returns every weekend.
 import os as _os
-REGISTRY_URL = _os.environ.get("NEUROBRIX_REGISTRY") or "https://neurobrix.org"
+
+
+def registry_url() -> str:
+    """The registry this machine declares (`NEUROBRIX_REGISTRY`), the public name when it declares none or an empty
+    value."""
+    return _os.environ.get("NEUROBRIX_REGISTRY") or "https://neurobrix.org"
+
+
+REGISTRY_URL = registry_url()
 # The package index the engine asks, once a day, for the latest releases (cli/update_check: says when it is behind).
 PYPI_INDEX_URL = _os.environ.get("NEUROBRIX_PYPI_INDEX") or "https://pypi.org/pypi"
 

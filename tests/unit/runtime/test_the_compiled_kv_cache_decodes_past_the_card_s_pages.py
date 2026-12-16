@@ -61,11 +61,10 @@ def test_a_spilled_decode_equals_attention_over_every_position(device, prompt, s
                     lst[:] = [whole]
         for layer in range(LAYERS):
             q, k, v = rnd(1, H, 1, D), rnd(1, HK, 1, D), rnd(1, HK, 1, D)
-            k_card, v_card = w.cache.update(layer, k, v)
+            got = w.cache.decode(layer, q, k, v, D ** -0.5, q_round=torch.float16)
             held[layer][0].append(k), held[layer][1].append(v)
             if not w.cache.spilled:
                 continue
-            got = w._decode_over_spill(q, k_card, v_card, None, D ** -0.5, layer)
             want = _oracle(q, held[layer][0], held[layer][1])
             assert torch.allclose(got[0].cpu().double(), want, atol=3e-3), (device, step, layer)
     assert w.cache.spilled > 0 and w.cache.get_seq_len() == (truncate_at or 0) + (steps - steps // 2 if truncate_at

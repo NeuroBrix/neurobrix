@@ -162,8 +162,8 @@ def _refuse_unbound(symbol_id, trace_value) -> None:
     """ZERO FALLBACK for a symbol the ATen compiled path has no resolver to bind (a bound or unbound symbol of a
     resolver is the resolver's own answer, `SymbolicShapeResolver.symbol_value`)."""
     raise ShapeResolutionError(
-        f"ZERO FALLBACK: symbol '{symbol_id}' (None, binds from None) is not bound at runtime; its build-time value "
-        f"{trace_value} is a witnessed extent, not a value. Bound: no resolver.")
+        f"ZERO FALLBACK: symbol '{symbol_id}' is not bound at runtime: this sequence has no shape resolver; its "
+        f"build-time value {trace_value} is a witnessed extent, not a value.")
 
 
 @dataclass(frozen=True)
@@ -3253,7 +3253,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         self,
         debug: bool = False,
         pre_op_callback: Optional[Callable[[int, "CompiledOp"], None]] = None,
-        decode_step: bool = False, prefill_step: bool = False, served: bool = False,
+        decode_step: Union[bool, int] = False, prefill_step: bool = False, served: bool = False,
     ) -> None:
         """
         Execute the compiled sequence.
@@ -3273,10 +3273,12 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                 path; single-device runs ignore it (zero3 is always
                 multi-device-classified because weights on CPU differ
                 from the CUDA executor device).
-            decode_step, prefill_step: the run is one decode step, or one
-                prefill run, of an autoregressive flow: the phase's device
-                sequence graph replays it where it can (`sequence_graph_of`),
-                the eager loop runs it otherwise.
+            decode_step, prefill_step: the run is one decode step (True or 1:
+                one token; n: a speculative verify step of n rows, replayed
+                under its own step key), or one prefill run, of an
+                autoregressive flow: the phase's device sequence graph replays
+                it where it can (`sequence_graph_of`), the eager loop runs it
+                otherwise.
             served: the run is a served request's (its executor held warm
                 between requests): only there can a prefill key repeat.
         """

@@ -628,7 +628,8 @@ def request_input_config(args, manifest: dict, family, cache_path):
         max_context=getattr(args, "max_context", None), quantize_weights=getattr(args, "quantize_weights", None),
         decode_tokens=None if (cached_defaults or {}).get("type") == "autoregressive_image" else getattr(args, "max_tokens", None),
         steps=(getattr(args, "steps", None) or cached_defaults.get("num_inference_steps")),
-        flow=_flow,
+        # the captured decode steps a speculating request keeps are priced (pytorch Prism's sequence_graph_reserve)
+        flow=_flow, speculative=getattr(args, "speculative", None),
         scoring=scoring_request(args),
         guidance_passes=guidance_passes,
         mode=resolve_mode(family, args),

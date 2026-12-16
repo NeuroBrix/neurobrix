@@ -13,6 +13,7 @@ Formula: Required_VRAM = Weights + Peak_Activations + Overhead
 """
 
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Union
@@ -91,6 +92,10 @@ class InputConfig:
     # validated where it is read): the planner prices the weights the cast takes at the width the run holds them in
     # (pytorch/prism/quant_price.py). None or "none": the weights at their own width.
     quantize_weights: Optional[str] = None
+    # The speculative decoding the request asks for (`--speculative`: none / ngram, as given): the captured decode
+    # steps priced are the step keys the engine keeps for it (pytorch/prism/sequence_graph_reserve.py,
+    # `sequence_graph.kept_step_rows`: a verify step of each row count beside the one-token step). None: none.
+    speculative: Optional[str] = None
     # The request's denoising steps (`--steps`, else the container's `num_inference_steps`): how many times a flow's
     # loop runs its components, read by Prism's time estimate (pytorch/prism/time_estimate.py). None: not stated.
     steps: Optional[int] = None
@@ -1003,14 +1008,11 @@ class ActivationProfiler:
         if x is None or not self._resolve_shape(self.tensors[x], symbol_map):
             return None
 
-        def numel(tid):
-            n = 1
-            for d in self._resolve_shape(self.tensors[tid], symbol_map):
-                n *= int(d)
-            return n
-        io = sum(numel(t) * widths[t] if widths is not None
+        def count(tid):
+            return math.prod(int(d) for d in self._resolve_shape(self.tensors[tid], symbol_map))
+        io = sum(count(t) * widths[t] if widths is not None
                  else self._compute_size(self._resolve_shape(self.tensors[t], symbol_map), self.tensors[t]) for t in acts)
-        casts = sum(numel(t) * w for t, w in (getattr(widths, "casts", None) or {}).get(op_uid, ()))
+        casts = sum(count(t) * w for t, w in (getattr(widths, "casts", None) or {}).get(op_uid, ()))
         return int(io + self.fused_moe_transient_bytes(op, symbol_map, widths) + casts)
 
     def _held_beside(self, op_uid: str, op: Dict[str, Any], symbol_map: Dict[str, int], widths, dtype_bytes: int,
