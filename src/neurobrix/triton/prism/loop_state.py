@@ -16,26 +16,22 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
-_OPS = {"add": lambda a, b: a + b, "sub": lambda a, b: a - b, "mul": lambda a, b: a * b,
-        "floordiv": lambda a, b: a // b, "mod": lambda a, b: a % b}
+from neurobrix.core.runtime import symexpr as _symexpr
+
+
+class _Unbound(Exception):
+    pass
 
 
 def _eval(node, env: Dict[str, int]) -> Optional[int]:
-    if isinstance(node, bool):
+    def _sym(sid: str, _n):
+        if sid not in env:
+            raise _Unbound()
+        return env[sid]
+    try:
+        return int(_symexpr.evaluate(node, _sym, _symexpr.SHAPE))
+    except (_Unbound, _symexpr.ExpressionError, ZeroDivisionError):
         return None
-    if isinstance(node, int):
-        return node
-    if not isinstance(node, dict):
-        return None
-    t = node.get("type")
-    if t == "symbol":
-        return env.get(node.get("id", node.get("symbol_id")))
-    if t in _OPS:
-        a, b = _eval(node.get("left"), env), _eval(node.get("right"), env)
-        if a is None or b is None or (t in ("floordiv", "mod") and b == 0):
-            return None
-        return _OPS[t](a, b)
-    return None
 
 
 def _symbol_of(node) -> Optional[str]:

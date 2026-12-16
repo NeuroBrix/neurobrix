@@ -760,7 +760,7 @@ def _spatial_promotion_pass(dag, tensors, ops_meta, symbols,
         t = expr.get("type")
         # Integer extents only: a real node (truediv/sqrt, symexpr.REAL_TYPES) is a scalar-slot
         # value and never a spatial dim - deliberately not rewritten here.
-        if t not in ("mul", "add", "sub", "floordiv", "mod", "product", "neg"):
+        if t not in ("mul", "add", "sub", "floordiv", "ceildiv", "mod", "product", "neg"):
             return expr, False
 
         # Don't override if any operand already references an
@@ -834,7 +834,7 @@ def _spatial_promotion_pass(dag, tensors, ops_meta, symbols,
         if was_overridden:
             return overridden, True
         t = expr.get("type")
-        if t in ("mul", "add", "sub", "floordiv", "mod"):
+        if t in ("mul", "add", "sub", "floordiv", "ceildiv", "mod"):
             new = dict(expr)
             ch = False
             for key in ("left", "right"):
@@ -908,7 +908,7 @@ def _spatial_promotion_pass(dag, tensors, ops_meta, symbols,
         # Pass 3: arithmetic operands inside expression dicts.
         for i, elem in enumerate(out):
             if isinstance(elem, dict) and elem.get("type") in (
-                    "mul", "add", "sub", "floordiv", "mod", "neg",
+                    "mul", "add", "sub", "floordiv", "ceildiv", "mod", "neg",
                     "product"):
                 new, ch = _walk_arith_expr(elem)
                 if ch:

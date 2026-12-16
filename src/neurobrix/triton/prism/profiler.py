@@ -440,9 +440,12 @@ def render_symbolic_expr(node) -> str:
     if isinstance(node, dict):
         if node.get("type") == "symbol":
             return str(node.get("id"))
-        sign = {"add": "+", "sub": "-", "mul": "*", "floordiv": "//", "mod": "%"}.get(node.get("type"))
+        t = node.get("type")
+        if t == "ceildiv":
+            return f"ceildiv({render_symbolic_expr(node.get('left'))},{render_symbolic_expr(node.get('right'))})"
+        sign = {"add": "+", "sub": "-", "mul": "*", "floordiv": "//", "mod": "%"}.get(t)
         if sign is None:
-            return f"<{node.get('type')}>"
+            return f"<{t}>"
         return f"({render_symbolic_expr(node.get('left'))}{sign}{render_symbolic_expr(node.get('right'))})"
     return str(node)
 
