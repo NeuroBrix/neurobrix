@@ -32,14 +32,15 @@ Every quantity from topology.flow.speech / pkg.defaults - ZERO
 FALLBACK on missing contract keys; no model names anywhere.
 """
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 import numpy as np
 import torch
 from neurobrix.pytorch.seeded_draw import SeededDrawStream, seeded_gaussian
 from neurobrix.core.flow.base import FlowLeg
 from neurobrix.core.flow.speech_cfm import (  # this file's pure names: one object, shared state
-    ENCODER_PROMPT_INPUT, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names, log, require,
-    speaker_key, speech_contract,
+    CAUSAL_AR_MIN_BUCKET, ENCODER_PROMPT_INPUT, causal_ar_bucket, causal_backbone_max_positions, cfm_steps,
+    cfm_time_grid, dump_leg, encoder_trim, graph_input_names, is_causal_backbone_dag, log, require, speaker_key,
+    speech_contract,
 )
 
 
@@ -122,6 +123,38 @@ class SpeechCFMLeg(FlowLeg):
         fix_emb = self._run(c_temb, input=torch.tensor([[text_eos, audio_bos]], dtype=torch.long, device=device))  # [1, 2, H]
         return torch.cat([merged, fix_emb.to(device)], dim=1).to(dtype)
 
+    def _run_codec_backbone_step(
+        self,
+        c_bb: str,
+        context: torch.Tensor,
+        use_buckets: bool,
+        pos_cache: Dict[int, torch.Tensor],
+        device,
+        dtype,
+        max_pos: Optional[int] = None,
+    ) -> torch.Tensor:
+        """Run one codec AR backbone step with optional power-of-two causal bucketing."""
+        seq_len = int(context.shape[1])
+        bucket = causal_ar_bucket(seq_len, CAUSAL_AR_MIN_BUCKET) if use_buckets else seq_len
+        if max_pos is not None and bucket > max_pos:
+            bucket = seq_len
+        if bucket > seq_len:
+            pad = torch.zeros(
+                (int(context.shape[0]), bucket - seq_len, int(context.shape[2])),
+                dtype=context.dtype,
+                device=context.device,
+            )
+            feed = torch.cat([context, pad], dim=1)
+        else:
+            feed = context
+        pos = pos_cache.get(bucket)
+        if pos is None:
+            pos = torch.arange(bucket, dtype=torch.long, device=device).unsqueeze(0)
+            if use_buckets:
+                pos_cache[bucket] = pos
+        hidden = self._run(c_bb, inputs_embeds=feed, position_ids=pos)
+        return hidden[:, seq_len - 1 : seq_len].contiguous().to(dtype)
+
     def _generate_codec_codes(self, codec_eos: int, min_new: int, max_new: int, samp_vals, slots,
                               prefix: torch.Tensor, seed: int, device, dtype) -> List[int]:
         """Run the full-context codec AR loop using SeededDrawStream."""
@@ -130,7 +163,15 @@ class SpeechCFMLeg(FlowLeg):
         temp, top_p, top_k, min_keep, rep, rep_win = samp_vals
         codes: List[int] = []
         context = prefix
-        log.debug(f"   [speech_cfm] codec AR start (min {min_new}, max {max_new})...")
+        bb_exec = self.ctx.executors.get(c_bb)
+        bb_dag = getattr(bb_exec, "_dag", None) if bb_exec is not None else None
+        use_buckets = is_causal_backbone_dag(bb_dag)
+        max_pos = causal_backbone_max_positions(bb_dag) if use_buckets else None
+        pos_cache: Dict[int, torch.Tensor] = {}
+        log.debug(
+            f"   [speech_cfm] codec AR start (min {min_new}, max {max_new}, "
+            f"causal_buckets={use_buckets}, max_pos={max_pos})..."
+        )
         # Full-context re-run per step (the validated omni-leg brick,
         # speech.py:297-301): _execute_component calls are independent
         # forwards with NO KV session between them - a 1-token step would
@@ -138,9 +179,8 @@ class SpeechCFMLeg(FlowLeg):
         # vendor token2wav replay 2026-08-02). For the last-row read the
         # growing-context forward is exactly the vendor's KV decode.
         for t in range(max_new):
-            pos = torch.arange(int(context.shape[1]), dtype=torch.long, device=device).unsqueeze(0)
-            hidden = self._run(c_bb, inputs_embeds=context, position_ids=pos)
-            logits = self._run(c_head, input=hidden[:, -1:].to(dtype))
+            last = self._run_codec_backbone_step(c_bb, context, use_buckets, pos_cache, device, dtype, max_pos)
+            logits = self._run(c_head, input=last)
             z = logits.reshape(-1).float().cpu().numpy().astype(np.float64)
             code = stream.draw_chattts(z, temp, top_p, top_k, min_tokens_to_keep=min_keep, seen_ids=codes, repetition_penalty=rep, penalty_window=rep_win, eos_masked=(t < min_new), eos_id=codec_eos)
             if code == codec_eos:
