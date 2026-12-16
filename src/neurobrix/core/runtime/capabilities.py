@@ -368,7 +368,7 @@ def describe_container_capabilities(
     is_diffusion = flow_type == "iterative_process"
     strength_supported = ("img2img" in modes["supported"]) or ("v2v" in modes["supported"])
     tpl_text = _read_chat_template_text(root, chat_template_text, tokenizer)
-    ct_kwargs = declared_kwargs(tpl_text) if tpl_text else []
+    ct_kwargs = declared_kwargs(tpl_text, strict=True) if tpl_text else []
     thinking_supported = "enable_thinking" in ct_kwargs
     thinking_default = defs.get("enable_thinking") if thinking_supported else None
 
