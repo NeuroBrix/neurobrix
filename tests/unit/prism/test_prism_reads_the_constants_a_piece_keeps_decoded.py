@@ -146,12 +146,10 @@ def _real_graph(torch):
     """Two ops, one piece each: the first reads three real archived constants as inputs and a fourth from its
     attributes only; the second reads none of them."""
     def b64(t):
-        buf = io.BytesIO()
-        torch.save(t, buf)
-        return base64.b64encode(buf.getvalue()).decode()
+        return base64.b64encode(t.contiguous().view(torch.uint8).numpy().tobytes()).decode()
     consts = _real_constants(torch)
     tensors = {f"x{i}": {"shape": [1], "dtype": "float32"} for i in range(3)}
-    tensors.update({f"const::{n}": {"is_parameter": True, "constant": True, "constant_data": b64(t), "weight_name": n,
+    tensors.update({f"const::{n}": {"is_parameter": True, "constant": True, "constant_inline": b64(t), "weight_name": n,
                                     "shape": list(t.shape), "dtype": str(t.dtype)} for n, t in consts.items()})
     ops = [_op(0, [f"const::{n}" for n in consts if n != "rope.attr"], attr_refs=["const::rope.attr"]), _op(1, [])]
     return {"tensors": tensors, "ops": {"op0": ops[0], "op1": ops[1]}, "execution_order": ["op0", "op1"],

@@ -182,7 +182,10 @@ def place_constants(executor: Any, weights: Dict[str, Any], records: Dict[str, D
         if key is None and record.get("constant_inline") is not None:
             side.load_stored_constant(executor, lambda read, width, r=record: inline_constant(r, width), name)
         elif key is None:
-            side.load_embedded_constant(executor, record["constant_data"], name, record)
+            raise RuntimeError(
+                "ZERO FALLBACK: legacy base64 pickle constant_data is retired in v0.2 containers; "
+                "rebuild via Forge two-tier constants.safetensors"
+            )
         elif same in placed:
             weights[name] = weights[placed[same]]
         else:   # read only if decoded

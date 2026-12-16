@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Dict, Any, Optional
 
 if TYPE_CHECKING:
-    from neurobrix.core.runtime.shape_resolver import SymbolicShapeResolver
+    from neurobrix.core.runtime.symbols import SymbolResolver
 
 
 @dataclass
@@ -51,7 +51,7 @@ class ExecutionContext:
     inputs: Dict[str, Any] = field(default_factory=dict)
 
     # Symbolic shape resolver (optional)
-    shape_resolver: Optional["SymbolicShapeResolver"] = None
+    shape_resolver: Optional["SymbolResolver"] = None
 
     # Symbolic shapes enabled
     symbolic_shapes_enabled: bool = False

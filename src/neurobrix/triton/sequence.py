@@ -549,12 +549,6 @@ class TritonSequence(SequenceSteps):
         if os.environ.get("NBX_DISABLE_ROPE_FUSION") != "1":
             fuse_rope_ops(tensors, ops_by_uid, exec_order)
 
-        # Phase 0: Promote build-time seq_len scalars to symbolic references.
-        # Shared logic in core/runtime/graph/promotion.py - used by compiled, sequential, and triton.
-        from neurobrix.core.runtime.graph.promotion import promote_seq_len_scalars
-        promote_seq_len_scalars(self.dag, tensors, ops_by_uid,
-                                config_constants=self._config_constants)
-
         # Phase 1: Categorize tensors and assign slots
         self._categorize_and_assign_slots(tensors, ops_by_uid, graph_output_ids)
 
@@ -580,10 +574,6 @@ class TritonSequence(SequenceSteps):
         total_slots = len(self._tid_to_slot)
         self._arena = _nbx_memory.slot_store(total_slots, self._num_weights, self._num_inputs)
 
-        # Phase 6: Identify seq-dependent constants (RoPE cos/sin buffers)
-        self._seq_dependent_constants = []
-        self._seq_constant_originals = {}
-        self._identify_seq_dependent_constants(tensors)
 
         # Phase 7: state engine step 4 - the ops of the declared invariant inputs run once per request
         self._plan_invariant_state()
@@ -788,7 +778,7 @@ class TritonSequence(SequenceSteps):
         excluded_uids = set(self._op_uid_interceptors) | {
             op.op_uid for op in self._ops if op.op_type in self._op_interceptors}
         plan = plan_for_sequence(self.dag, self._ops, self._tid_to_slot, self._num_weights,
-                                 [c[0] for c in self._seq_dependent_constants], excluded_uids)
+                                 [], excluded_uids)
         if not plan:
             return
         frontier = set(plan["frontier_slots"])
@@ -2054,74 +2044,7 @@ class TritonSequence(SequenceSteps):
     # SEQ-DEPENDENT CONSTANTS - ported from compiled_sequence
     # ========================================================================
 
-    def _identify_seq_dependent_constants(self, tensors: dict):
-        """Tag constant_T_* tensors with a dim matching build seq_len.
 
-        RoPE cos/sin are captured at build time with shape [1, trace_seq_len, dim].
-        At runtime they must be narrowed to [1, runtime_seq_len, dim].
-        """
-        sym_ctx = self.dag.get("symbolic_context", {})
-        symbols = sym_ctx.get("symbols", {})
-
-        seq_info = {}
-        for sid, sinfo in symbols.items():
-            if sinfo.get("name") == "seq_len":
-                tv = sinfo.get("trace_value")
-                if tv is not None:
-                    seq_info[sid] = tv
-        if not seq_info:
-            return
-
-        sym_id, build_seq_len = next(iter(seq_info.items()))
-
-        for tid in self._weight_ids:
-            tdata = tensors.get(tid, {})
-            # `or ""`: op-output tensors carry an explicit weight_name=None,
-            # and const_fold frontier tensors now live in the weight
-            # category - .get()'s default only covers the ABSENT key
-            # (R30 mirror of the compiled fix).
-            wname = tdata.get("weight_name") or ""
-            if not wname.startswith("constant_T_"):
-                continue
-            shape = tdata.get("shape", [])
-            for axis, dim in enumerate(shape):
-                if dim == build_seq_len:
-                    slot = self._tid_to_slot.get(tid)
-                    if slot is not None:
-                        self._seq_dependent_constants.append(
-                            (slot, axis, sym_id, build_seq_len))
-                    break
-
-    def update_seq_dependent_constants(self):
-        """Narrow seq-dependent constants to runtime seq_len.
-
-        Called after bind_symbols() so the symbol resolver has the actual value.
-        Always narrows from the ORIGINAL full-size constant, not a previous narrow.
-        """
-        if not self._seq_dependent_constants or self._symbol_resolver is None:
-            return
-
-        arena = self._arena
-        for slot, axis, sym_id, build_val in self._seq_dependent_constants:
-            runtime_val = self._symbol_resolver.get(sym_id)
-            if runtime_val is None or runtime_val == build_val:
-                # Restore original if previously narrowed
-                if slot in self._seq_constant_originals:
-                    arena[slot] = self._seq_constant_originals[slot]
-                continue
-
-            # Save original on first encounter
-            if slot not in self._seq_constant_originals:
-                current = arena[slot]
-                if current is not None:
-                    self._seq_constant_originals[slot] = current
-
-            original = self._seq_constant_originals.get(slot)
-            if original is None:
-                continue
-
-            if runtime_val <= original.shape[axis]:
-                arena[slot] = original.narrow(axis, 0, runtime_val)
 
     def _the_replayed_weights_are_the_bound_ones(self) -> None:
         """A replayed stretch leaves in the arena the weights its recording bound - the scan copied into them any slot
@@ -2154,7 +2077,6 @@ class TritonSequence(SequenceSteps):
         # (zero3/lazy streaming reloads per request - "setup persists,
         # weights do not"). Re-narrowing from a stale original reads freed
         # arena memory. Mirror of the compiled bind_weights (R30).
-        self._seq_constant_originals.clear()
         consumers = self._loader_consumers
         if consumers is None:
             from neurobrix.nbx.weight_presence import loader_weight_consumers
@@ -2743,7 +2665,6 @@ class TritonSequence(SequenceSteps):
             named = [(slot_tid.get(s, f"slot::{s}"), t) for s, t in enumerate(arena.slots) if t is not None]
             for line in held_memory_report(named):
                 _log.debug(line)
-            _log.debug(f"  [DIAG] _seq_constant_originals dict size: {len(getattr(self, '_seq_constant_originals', {}))}")
         except Exception as dump_e:                         # said, never silent
             _log.debug(f"[LIVE_DUMP failed: {dump_e}]")
 

@@ -28,7 +28,7 @@ import torch
 
 from neurobrix.pytorch.core.dtype.config import parse_dtype as _cfg_parse_dtype, DTYPE_MAP as _DTYPE_MAP
 from neurobrix.core.runtime import symexpr as _symexpr, liveness as _liveness
-from neurobrix.core.runtime.shape_resolver import ShapeResolutionError
+from neurobrix.core.runtime.symbols import ShapeResolutionError
 from neurobrix.pytorch.core.runtime.card_handoff import to_card
 from .compiled_ops import CompiledOpResolver
 from neurobrix.pytorch.core.runtime.graph.decode_steps import CONST, FN, NOP, SLOT, DecodeSteps, join_list
@@ -375,8 +375,6 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         '_op_interceptors',  # Op interceptors for KV cache (maps op_type -> interceptor)
         '_op_uid_interceptors',  # Fine-grained per-op_uid interceptors for op-level tiling
         '_sdpa_kv_layout',  # op_uid -> (k_pre_transposed, v_pre_transposed), read from the graph at compile
-        '_seq_dependent_constants',  # Constants with build-time seq_len dim: [(slot, axis, sym_id, build_val)]
-        '_seq_constant_originals',  # Original full-size constants: {slot: tensor} - never narrowed
         '_pretranspose_weights',  # Weight tensor IDs that need .t().contiguous() at bind time
         '_op_blocks_cache',  # Cache for get_op_blocks() - immutable post-compile
         '_const_fold_plan',  # dag["_optim_const_fold"] partition, executed once at bind (Phase 2)
@@ -533,15 +531,6 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         self._const_fold_plan: Optional[Dict[str, Any]] = None
         self._const_fold_sig: Optional[tuple] = None
 
-        # Seq-dependent constants: RoPE cos/sin with build-time seq_len dimension.
-        # Populated at compile time, sliced at runtime after symbol binding.
-        # Each entry: (slot, axis, symbol_id, trace_value)
-        self._seq_dependent_constants: List[Tuple[int, int, str, int]] = []
-
-        # Original full-size constants for seq-dependent slots.
-        # update_seq_dependent_constants() narrows arena tensors in-place,
-        # so we must always narrow from the ORIGINAL, not the previously-narrowed view.
-        self._seq_constant_originals: Dict[int, torch.Tensor] = {}
 
     def register_op_interceptor(self, op_type: str, interceptor: Callable) -> None:
         """
@@ -689,17 +678,9 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         # on such graphs the pass could only corrupt literals (Ming's GQA heads,
         # Sana-4K's VAE channels). The Triton branch never had it (R30).
 
-        # Phase 0: Promote build-time seq_len constants to symbolic references
-        # UNIVERSAL: Works for all LLMs, safe for diffusion models, collision-checked
-        self._promote_seq_len_scalars_to_symbolic(tensors, ops_metadata)
-
         # Phase 1: Categorize tensors and assign slots in order: weights, inputs, intermediates
         # (the graph-declared outputs are protected from liveness analysis)
         self._categorize_and_assign_slots(tensors, ops_metadata, set(self.dag.get("output_tensor_ids", [])))
-
-        # Phase 1b: Identify constant tensors with build-time seq_len dimensions
-        # These need dynamic slicing at runtime (RoPE cos/sin from CPU-computed rotary_emb)
-        self._identify_seq_dependent_constants(tensors)
 
         # Phase 2: LIVENESS ANALYSIS - Find when each slot becomes dead
         # This is O(N) where N = number of ops
@@ -739,7 +720,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         excluded_uids = set(self._op_uid_interceptors) | {
             op.op_uid for op in self._ops if op.op_type in self._op_interceptors}
         plan = plan_for_sequence(self.dag, self._ops, self._tensor_id_to_slot, self._num_weights,
-                                 [c[0] for c in self._seq_dependent_constants], excluded_uids)
+                                 [], excluded_uids)
         if not plan:
             return
         frontier = set(plan["frontier_slots"])
@@ -1195,487 +1176,9 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         execution_order.clear()
         execution_order.extend(new_order)
 
-    def _promote_seq_len_scalars_to_symbolic(
-        self,
-        tensors: Dict[str, Any],
-        ops_metadata: Dict[str, Any],
-    ) -> None:
-        """
-        Universal symbolic promotion for sequence-length-derived constants.
 
-        When a graph is built with a specific seq_len (e.g., 96), ops like
-        aten::slice capture the seq_len as a concrete scalar. At runtime with
-        a different seq_len, these baked values cause shape mismatches.
 
-        This method detects such constants and promotes them to symbolic
-        references that resolve dynamically at runtime.
 
-        Safety: Only promotes when the build seq_len is COLLISION-SAFE
-        (doesn't appear in any model weight dimension). This prevents
-        false positives where a model constant happens to equal trace_seq_len.
-
-        Works for:
-        - All LLMs (DeepSeek-V2, future models built with collision-safe seq_len)
-        - Diffusion models: no seq_len symbols → no promotion → unchanged
-        - Old LLMs (built with collision-prone seq_len): collision detected → skipped
-        """
-        symbolic_context = self.dag.get("symbolic_context", {})
-        symbols = symbolic_context.get("symbols", {})
-
-        # Find seq_len symbols and their build values
-        seq_len_symbols: Dict[str, int] = {}
-        for sym_id, sym_info in symbols.items():
-            if sym_info.get("name") == "seq_len":
-                build_val = sym_info.get("trace_value")
-                if build_val is not None:
-                    seq_len_symbols[sym_id] = build_val
-
-        if not seq_len_symbols:
-            # No seq_len symbols (diffusion models, audio): skip the LLM
-            # path but STILL run spatial promotion below - image VAEs have
-            # named "height"/"width" symbols that need rebinding when the
-            # runtime spatial size differs from the build size (Sana 4Kpx).
-            from neurobrix.core.runtime.graph.promotion import _spatial_promotion_pass
-            _spatial_promotion_pass(self.dag, tensors, ops_metadata,
-                                    symbols, set(), set())
-            return
-
-        # Collision check: if trace_value appears in any weight/buffer shape,
-        # it could be a model constant (head_dim, hidden_size, etc.).
-        # Only promote if collision-safe.
-        # Exclude constant_T_* tensors - these are build-time computed buffers
-        # (RoPE cos/sin, position embeddings) whose shapes inherently depend on
-        # the build-time seq_len. Their dim matching the build value is expected,
-        # not a collision with a real model dimension.
-        weight_dims: set = set()
-        for tid, tdata in tensors.items():
-            if tid.startswith("param::") or tid.startswith("buffer::"):
-                wname = tdata.get("weight_name", "")
-                if wname.startswith("constant_T_"):
-                    continue  # Skip build-time computed constants
-                shape = tdata.get("shape", [])
-                for d in shape:
-                    if isinstance(d, int):
-                        weight_dims.add(d)
-
-        weight_dims |= set(getattr(self, "_config_constants", ()) or ())
-        safe_symbols: Dict[str, int] = {}
-        for sym_id, build_val in seq_len_symbols.items():
-            if build_val not in weight_dims:
-                safe_symbols[sym_id] = build_val
-
-        # Skip promotion for build_values shared by multiple seq_len symbols.
-        # When s1, s3, s6 all have trace_value=23 (e.g., built with build_seq_len=23
-        # for all inputs), we can't determine which symbol a concrete "23" refers to.
-        # Promoting to the wrong symbol causes runtime shape mismatches.
-        build_val_counts: Dict[int, int] = {}
-        for _sid, tv in safe_symbols.items():
-            build_val_counts[tv] = build_val_counts.get(tv, 0) + 1
-        ambiguous_vals = {tv for tv, count in build_val_counts.items() if count > 1}
-        if ambiguous_vals:
-            distinct_vals = set(safe_symbols.values())
-            if len(distinct_vals) == 1:
-                # Every seq_len symbol shares ONE build value → the component has a
-                # single sequence length (Kokoro: the phoneme count flows through
-                # bert→text_encoder→predictor; also plain LLMs). They all bind to the
-                # same runtime length, so the "which symbol does this 23 mean" worry
-                # is moot - collapse to one canonical symbol and promote. Models with
-                # genuinely distinct lengths (FLUX img=256 + txt=512) have distinct
-                # build values and fall through to the conservative skip below.
-                canonical = next(iter(safe_symbols))
-                safe_symbols = {canonical: next(iter(distinct_vals))}
-            else:
-                safe_symbols = {
-                    sid: tv for sid, tv in safe_symbols.items()
-                    if tv not in ambiguous_vals
-                }
-
-        # Also detect COMBINED seq_len values (sums of pairs).
-        # FLUX-style models concatenate img+txt tokens, producing shapes like
-        # 768 = 256(img) + 512(txt). The builder captures these as concrete values.
-        seq_len_list = list(seq_len_symbols.items())
-        for i, (sid_a, tv_a) in enumerate(seq_len_list):
-            for sid_b, tv_b in seq_len_list[i+1:]:
-                if tv_a != tv_b:
-                    sum_build = tv_a + tv_b
-                    if sum_build not in weight_dims:
-                        sum_id = f"_sum_{sid_a}_{sid_b}"
-                        safe_symbols[sum_id] = sum_build
-
-        # Pre-computed RoPE table fix (runs regardless of safe_symbols).
-        # TinyLlama-style models have cos_cached[2048,64] sliced to [build_seq_len, 64]
-        # at build time. The slice end must be replaced with the full table size so the
-        # table is always available for absolute position indexing during decode.
-        for op_uid, op_data in ops_metadata.items():
-            op_type = op_data.get("op_type", "")
-            if op_type != "aten::slice":
-                continue
-            attrs = op_data.get("attributes", {})
-            args = attrs.get("args", [])
-            if len(args) < 4:
-                continue
-            input_tids = op_data.get("input_tensor_ids", [])
-            if not input_tids:
-                continue
-            first_input = input_tids[0]
-            if not isinstance(first_input, str) or not first_input.startswith("param::"):
-                continue
-            wname = first_input[7:]
-            if not any(k in wname for k in ("cos_cached", "sin_cached", "cos_cache", "sin_cache")):
-                continue
-            # This is a RoPE table slice - replace end with full table size
-            table_shape = tensors.get(first_input, {}).get("shape", [])
-            dim_arg = args[1] if isinstance(args[1], int) else (
-                args[1].get("value") if isinstance(args[1], dict) else 0
-            )
-            if isinstance(dim_arg, int) and dim_arg < len(table_shape):
-                full_size = table_shape[dim_arg]
-                args[3] = {"type": "scalar", "value": full_size}
-
-        if not safe_symbols:
-            # Every seq_len build value collides with a weight dim, so no seq_len scalar is
-            # promoted - but the SPATIAL pass below is independent of seq_len and must still
-            # run. Returning here skipped it: PixArt-XL-2-1024-MS (text length 120, also a weight
-            # extent) and mochi-1-preview (256) lost their height/width rebinding and the
-            # coincidence slice correction in --compiled only, and PixArt at 768x1024 died at
-            # aten.addmm::0 on (2x160 @ 256x1152) while both Triton modes rendered (2026-09-26).
-            from neurobrix.core.runtime.graph.promotion import _spatial_promotion_pass
-            _spatial_promotion_pass(self.dag, tensors, ops_metadata,
-                                    symbols, set(), set())
-            return
-
-        # Promote scalar args in shape-manipulating ops to symbolic references
-        promoted = 0
-
-        # Offset tolerance policy:
-        # - Real builder symbols match with offset 0..1 (the +1 covers the
-        #   `seq_len + 1` pattern in causal-mask / BOS slicing).
-        # - Synthetic `_sum_sA_sB` symbols match EXACTLY (offset 0 only).
-        #   The sum is itself a heuristic guess (no builder backing); stacking
-        #   the +1 fuzz on top compounds two guesses and starts matching small
-        #   structural constants. Concrete case: two seq_len symbols built at
-        #   14 and 1 synthesize a sum of 15, whose +1 fuzz captured the
-        #   rotate-half half-width constant 16 in per-axis RoPE slices -
-        #   at runtime the slice end rebound to runtime_seq+1 and widened the
-        #   rotated q/k chunk. Concatenated-sequence slicing (the reason sum
-        #   symbols exist, e.g. img+txt = 256+512 = 768) matches the sum
-        #   exactly. Exact matching also restores the weight-dims collision
-        #   guard for sums: the candidate then equals the sum build value,
-        #   which was collision-checked at synthesis.
-        def _max_offset(sym_id: str) -> int:
-            return 0 if sym_id.startswith("_sum_") else 1
-
-        # Offset policy (2026-09-02, Allegro-TI2V): the +1 fuzz exists for the
-        # `seq_len + 1` pattern of causal-mask / BOS SLICING (slice, narrow,
-        # arange ends). A SIZE entry of an expand / view / creation op is
-        # matched EXACTLY: a literal equal to seq_len + 1 there is an
-        # architectural constant, not a length (the head count 24 = 23 + 1
-        # was rewritten as `text_len + 1` and the cross-attention mask
-        # expanded to [B, 78, 1, 77] at runtime). Shared via core/runtime/graph/promotion.py.
-        def _try_promote_scalar(arg: dict, exact: bool = False) -> Optional[dict]:
-            """Try to promote a scalar arg to a symbolic reference. Returns new arg or None."""
-            if not isinstance(arg, dict) or arg.get("type") != "scalar":
-                return None
-            val = arg.get("value")
-            if not isinstance(val, int):
-                return None
-            for sym_id, build_val in safe_symbols.items():
-                offset = val - build_val
-                if 0 <= offset <= (0 if exact else _max_offset(sym_id)):
-                    return {
-                        "type": "symbol",
-                        "symbol_id": sym_id,
-                        "trace_value": val,
-                        "offset": offset,
-                    }
-            return None
-
-        def _try_promote_raw_int(val, exact: bool = False) -> Optional[dict]:
-            """Try to promote a raw int value (not wrapped in dict) to symbolic."""
-            if not isinstance(val, int):
-                return None
-            for sym_id, build_val in safe_symbols.items():
-                offset = val - build_val
-                if 0 <= offset <= (0 if exact else _max_offset(sym_id)):
-                    return {
-                        "type": "symbol",
-                        "symbol_id": sym_id,
-                        "trace_value": val,
-                        "offset": offset,
-                    }
-            return None
-
-        for op_uid, op_data in ops_metadata.items():
-            op_type = op_data.get("op_type", "")
-            attrs = op_data.get("attributes", {})
-            args = attrs.get("args", [])
-
-            # aten::slice(tensor, dim, start, end) - promote end (index 3)
-            # RoPE table slices already handled above (before safe_symbols check).
-            # Only promote non-RoPE slices here.
-            if op_type == "aten::slice" and len(args) >= 4:
-                result = _try_promote_scalar(args[3])
-                if result:
-                    args[3] = result
-                    promoted += 1
-
-            # aten::narrow(tensor, dim, start, length) - promote length (index 3)
-            elif op_type == "aten::narrow" and len(args) >= 4:
-                result = _try_promote_scalar(args[3])
-                if result:
-                    args[3] = result
-                    promoted += 1
-
-            # aten::arange(end, ...) - promote end (index 0)
-            # Used for RoPE freq computation, position indices
-            elif op_type == "aten::arange" and len(args) >= 1:
-                result = _try_promote_scalar(args[0])
-                if result:
-                    args[0] = result
-                    promoted += 1
-
-            # aten::full / aten::zeros / aten::ones / aten::new_zeros / aten::new_ones
-            # Shape args contain seq_len - promote matching elements in shape list
-            elif op_type in ("aten::full", "aten::zeros", "aten::ones",
-                             "aten::new_zeros", "aten::new_ones"):
-                # args[0] is shape (list of ints/scalars) for full/zeros/ones
-                # For new_zeros/new_ones: args[0] is tensor, args[1] is shape
-                shape_idx = 1 if op_type.startswith("aten::new_") else 0
-                if len(args) > shape_idx:
-                    shape_arg = args[shape_idx]
-                    # The shape may be a raw list OR the wrapped
-                    # {"type":"list","value":[...]} form - unwrap it (the wrapped
-                    # form was silently skipped, leaving e.g. zeros([B, seq, H])
-                    # frozen at the build seq_len → the x_pad/mask buffers in
-                    # Kokoro's text_encoder failed at runtime).
-                    sa_wrapped = isinstance(shape_arg, dict) and shape_arg.get("type") == "list"
-                    shape_items = shape_arg.get("value", []) if sa_wrapped else shape_arg
-                    if isinstance(shape_items, (list, tuple)):
-                        shape_list = list(shape_items)
-                        changed = False
-                        for i, elem in enumerate(shape_list):
-                            if isinstance(elem, dict):
-                                result = _try_promote_scalar(elem, exact=True)
-                                if result:
-                                    shape_list[i] = result
-                                    promoted += 1
-                                    changed = True
-                            elif isinstance(elem, int):
-                                result = _try_promote_raw_int(elem, exact=True)
-                                if result:
-                                    shape_list[i] = result
-                                    promoted += 1
-                                    changed = True
-                        if changed:
-                            args[shape_idx] = ({"type": "list", "value": shape_list}
-                                               if sa_wrapped else shape_list)
-
-            # aten::expand(tensor, size) - promote seq_len in size list.
-            # size may be a raw list OR the wrapped {"type":"list","value":[...]}
-            # form (same as view/reshape below); unwrap it so a seq_len element
-            # frozen in the size (e.g. RoPE position expand size [1,1,seq]) is
-            # promoted. Without the unwrap the wrapped form was silently skipped,
-            # leaving the build seq_len literal - at decode it broadcast the
-            # single position to the build length (orpheus RoPE degeneracy).
-            elif op_type == "aten::expand" and len(args) >= 2:
-                size_arg = args[1]
-                size_is_wrapped = isinstance(size_arg, dict) and size_arg.get("type") == "list"
-                size_items = size_arg.get("value", []) if size_is_wrapped else size_arg
-                if isinstance(size_items, (list, tuple)):
-                    size_list = list(size_items)
-                    changed = False
-                    for i, elem in enumerate(size_list):
-                        if isinstance(elem, dict):
-                            result = _try_promote_scalar(elem, exact=True)
-                            if result:
-                                size_list[i] = result
-                                promoted += 1
-                                changed = True
-                        elif isinstance(elem, int):
-                            result = _try_promote_raw_int(elem, exact=True)
-                            if result:
-                                size_list[i] = result
-                                promoted += 1
-                                changed = True
-                    if changed:
-                        args[1] = {"type": "list", "value": size_list} if size_is_wrapped else size_list
-
-            # aten::view / aten::reshape / aten::_unsafe_view
-            # Shape args may contain seq_len - promote matching elements.
-            # SKIP if the builder already did algebraic symbolization (shape list
-            # has symbol refs). The builder's algebraic propagation is authoritative:
-            # it derives symbolic dims from input shapes, so concrete values in the
-            # shape list were intentionally left concrete (e.g., head_dim=128 that
-            # happens to match build_seq_len=128 but is NOT dynamic).
-            elif op_type in ("aten::view", "aten::reshape", "aten::_unsafe_view") and len(args) >= 2:
-                shape_arg = args[1]
-                is_wrapped = isinstance(shape_arg, dict) and shape_arg.get("type") == "list"
-                shape_items = shape_arg.get("value", []) if is_wrapped else shape_arg
-                if isinstance(shape_items, (list, tuple)):
-                    # Check if builder already symbolized this op (has symbol refs)
-                    has_builder_symbols = any(
-                        isinstance(elem, dict) and elem.get("type") == "symbol"
-                        for elem in shape_items
-                    )
-                    if has_builder_symbols:
-                        pass  # Builder's algebraic symbolization is authoritative
-                    else:
-                        # Legacy graph without algebraic symbolization - fall back
-                        # to brute-force promotion (collision check still applies)
-                        shape_list = list(shape_items)
-                        changed = False
-                        for i, elem in enumerate(shape_list):
-                            if isinstance(elem, dict):
-                                result = _try_promote_scalar(elem, exact=True)
-                                if result:
-                                    shape_list[i] = result
-                                    promoted += 1
-                                    changed = True
-                            elif isinstance(elem, int):
-                                result = _try_promote_raw_int(elem, exact=True)
-                                if result:
-                                    shape_list[i] = result
-                                    promoted += 1
-                                    changed = True
-                        if changed:
-                            if is_wrapped:
-                                args[1] = {"type": "list", "value": shape_list}
-                            else:
-                                args[1] = shape_list
-
-        # Layer 8 - spatial-symbol promotion for diffusion VAEs.
-        #
-        # The seq_len pass above only promotes symbols named "seq_len" - by
-        # design, that's the LLM contract. Image-diffusion graphs use named
-        # symbols "height" and "width" (and occasionally "depth"); they
-        # were left out. For Sana 1024 / PixArt 1024 the build size happens
-        # to equal the runtime size, so missing rebind is a silent no-op.
-        # For Sana 4Kpx (build 64×64 latent → runtime 128×128 latent) the
-        # missing rebind surfaces as a literal `4096` (= build H*W) / `64`
-        # (= build H or W) baked into `aten::expand` / `aten::view` shape
-        # args that should have been `s_h * s_w` / `s_h` / `s_w`. This
-        # pass walks view/expand/reshape/ones/zeros/full/new_zeros/new_ones
-        # and promotes adjacent (H, W) pairs at any cascade scale plus
-        # H*W flattened products. Bit-perfect on build == runtime models
-        # (resolver substitutes the symbol with its own trace_value).
-        # Same implementation as core/runtime/graph/promotion.py - single source of
-        # truth, mirrored across the native CompiledSequence and the
-        # triton sequential dispatcher.
-        from neurobrix.core.runtime.graph.promotion import _spatial_promotion_pass
-        _spatial_promotion_pass(self.dag, tensors, ops_metadata,
-                                symbols, set(), set())
-
-    def _identify_seq_dependent_constants(self, tensors: Dict[str, Any]) -> None:
-        """
-        Identify constant tensors whose shape contains the build-time seq_len.
-
-        RoPE cos/sin embeddings are computed on CPU during building and captured
-        as constant tensors with shape [1, trace_seq_len, head_dim]. At runtime,
-        seq_len varies - these constants must be sliced to [1, runtime_seq_len, head_dim].
-
-        This method tags such constants so they can be dynamically sliced at runtime
-        after the symbolic shape resolver binds the actual seq_len value.
-        """
-        symbolic_context = self.dag.get("symbolic_context", {})
-        symbols = symbolic_context.get("symbols", {})
-
-        # Find seq_len symbols and their build values
-        seq_len_info: Dict[str, int] = {}
-        for sym_id, sym_info in symbols.items():
-            if sym_info.get("name") == "seq_len":
-                build_val = sym_info.get("trace_value")
-                if build_val is not None:
-                    seq_len_info[sym_id] = build_val
-
-        if not seq_len_info:
-            return
-
-        # Use the first seq_len symbol (all share the same build value)
-        sym_id, build_seq_len = next(iter(seq_len_info.items()))
-
-        self._seq_dependent_constants = []
-
-        for tid in self._weight_tensor_ids:
-            tdata = tensors.get(tid, {})
-            # `or ""`: op-output tensors carry an explicit weight_name=None,
-            # and const_fold frontier tensors now live in the weight
-            # category - .get()'s default only covers the ABSENT key.
-            wname = tdata.get("weight_name") or ""
-            if not wname.startswith("constant_T_"):
-                continue
-            shape = tdata.get("shape", [])
-            for axis, dim in enumerate(shape):
-                if dim == build_seq_len:
-                    slot = self._tensor_id_to_slot.get(tid)
-                    if slot is not None:
-                        self._seq_dependent_constants.append((slot, axis, sym_id, build_seq_len))
-                    break
-
-    def update_seq_dependent_constants(self) -> None:
-        """
-        Adapt seq-dependent constants to match the runtime seq_len.
-
-        Called after bind_symbols() populates the shape resolver with actual
-        seq_len values. bind_weights() has already placed the full-size constants
-        in the arena - this method narrows or extends them on the seq_len axis.
-
-        CRITICAL: Always narrow from the ORIGINAL full-size constant stored in
-        _seq_constant_originals, NOT from the arena (which may hold a previously
-        narrowed view). Without this, repeated calls progressively shrink the
-        constant - e.g., RoPE cos/sin degrades to position 0 after decode starts.
-
-        For prefill (seq_len <= trace_seq_len): constant[:, :N, :] gives correct
-        RoPE values because positions 0..N-1 are a prefix of the build-time table.
-
-        For prefill (seq_len > trace_seq_len): recompute from inv_freq stored in
-        the arena. RoPE cos/sin are deterministic functions of position and freq.
-        """
-        if not self._seq_dependent_constants or self._shape_resolver is None:
-            return
-
-        runtime_vals = self._shape_resolver.get_bound_symbols()
-        arena = self._arena
-
-        for slot, axis, sym_id, build_val in self._seq_dependent_constants:
-            runtime_seq_len = runtime_vals.get(sym_id)
-            if runtime_seq_len is None or runtime_seq_len == build_val:
-                # Restore original if it was previously narrowed
-                if slot in self._seq_constant_originals:
-                    arena[slot] = self._seq_constant_originals[slot]
-                continue
-
-            # Save the original full-size constant on first encounter
-            if slot not in self._seq_constant_originals:
-                current = arena[slot]
-                if current is not None:
-                    self._seq_constant_originals[slot] = current
-
-            # Always narrow from the ORIGINAL, never from a previously-narrowed view
-            original = self._seq_constant_originals.get(slot)
-            if original is None:
-                continue
-
-            if runtime_seq_len <= original.shape[axis]:
-                # Slice: positions 0..N-1 are a prefix of the build-time table
-                arena[slot] = original.narrow(axis, 0, runtime_seq_len)
-            else:
-                # Extend: recompute RoPE cos/sin from inv_freq for positions 0..N-1
-                inv_freq = self._find_inv_freq_in_arena()
-                if inv_freq is not None:
-                    extended = self._recompute_rope_constant(
-                        original, inv_freq, runtime_seq_len, axis
-                    )
-                    arena[slot] = extended
-                    # Update original reference with extended version
-                    self._seq_constant_originals[slot] = extended
-
-    def _find_inv_freq_in_arena(self) -> Optional[torch.Tensor]:
-        """Find rotary_embed.inv_freq in the arena by tensor_id."""
-        tid = "param::rotary_embed.inv_freq"
-        slot = self._tensor_id_to_slot.get(tid)
-        if slot is not None and self._arena is not None:
-            return self._arena[slot]
-        return None
 
     def _recompute_rope_constant(
         self,
@@ -2675,7 +2178,6 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         # On streaming placements (weights reload per request) the old
         # storage is gone - re-narrowing from a stale original reads freed
         # memory (triton) or hoards dead storages (torch refcount).
-        self._seq_constant_originals.clear()
         for tensor_id, tensor in weights.items():
             slot = self._tensor_id_to_slot.get(tensor_id)
             if slot is not None:
@@ -2737,11 +2239,9 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         # constants once with this bind's weights - fills the
         # folded_const weight slots left None above.
         self._execute_const_fold(weights)
-        # what this bind placed, the seq-dependent constants aside (each run narrows them from their originals)
-        narrowed = {c[0] for c in self._seq_dependent_constants}
         self._weights_placed = (weights, held, tuple(
             (slot, self._arena[slot]) for slot in (self._tensor_id_to_slot.get(tid) for tid in weights)
-            if slot is not None and slot not in narrowed))
+            if slot is not None))
 
     def rebind_partial(self, partial_map: Dict[str, torch.Tensor]) -> List[int]:
         """Replace a subset of weights in the arena without touching the rest.

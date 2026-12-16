@@ -356,11 +356,11 @@ def _triton_stores_fp64(self) -> bool:
 
 def _load_constant_triton(self, b64_data: str, weight_name: str,
                            tdata: dict):
-    """Load a base64 constant (the archive `torch.save` writes) through the library's torch-free reader: decoded on
-    the host (`host_held.decoded_constant`), placed here."""
-    _place_constant_triton(
-        self, weight_name, decoded_constant(self, weight_name,
-                                            lambda: self._decode_constant_triton(b64_data, weight_name, tdata)))
+    """Legacy base64 pickle constant_data is retired in v0.2 containers (ZERO FALLBACK)."""
+    raise RuntimeError(
+        "ZERO FALLBACK: legacy base64 pickle constant_data is retired in v0.2 containers; "
+        "rebuild via Forge two-tier constants.safetensors"
+    )
 
 
 def _load_stored_constant_triton(self, fetch, weight_name: str) -> None:
@@ -704,7 +704,6 @@ def _run_triton_compiled(self, input_map: dict, device_idx: int,
     if parked:
         self._triton_seq.defer_inputs({tid: v.upload for tid, v in parked.items()})
     self._triton_seq.bind_symbols({**input_map, **parked})     # a parked input's shape binds as any other's
-    self._triton_seq.update_seq_dependent_constants()
     self._drop_handed_inputs(input_map)
     parked = None
 
@@ -750,19 +749,6 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
     tensors = self._dag.get("tensors", {})
     ops_meta = self._dag.get("ops", {})
     exec_order = self._dag.get("execution_order", [])
-
-    # Apply symbolic promotion (shared with triton-compiled mode) so
-    # that ops like ones([23,23]) become ones([s1,s1]) →
-    # ones([actual_seq_len, actual_seq_len]). MUST run before the
-    # resolver is built and bound: the pass may insert runtime
-    # symbols (nbx_rope_len) into symbolic_context, and they must
-    # bind on the FIRST forward - prefill is exactly the forward
-    # where an unbound rope-length symbol reads the table OOB.
-    if not hasattr(self, '_seq_promotion_done'):
-        from neurobrix.core.runtime.graph.promotion import promote_seq_len_scalars
-        promote_seq_len_scalars(self._dag, tensors, ops_meta,
-                                config_constants=self._resolve_config_constants())
-        self._seq_promotion_done = True
 
     # Symbol resolver for symbolic shapes
     sym_ctx = self._dag.get("symbolic_context", {})

@@ -58,7 +58,7 @@ ORCHESTRATOR_MODULES = [
     # batch B (the shared executor stack)
     "neurobrix.core.dtype.calibration",
     "neurobrix.core.runtime.precision_contract",
-    "neurobrix.core.runtime.shape_resolver",
+    "neurobrix.core.runtime.symbols",
     "neurobrix.core.runtime.resolution",
     "neurobrix.core.runtime.resolution.variable_resolver",
     "neurobrix.core.runtime.resolution.input_synthesizer",

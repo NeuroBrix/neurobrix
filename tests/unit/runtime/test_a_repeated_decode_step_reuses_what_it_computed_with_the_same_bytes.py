@@ -16,7 +16,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from neurobrix.core.runtime.shape_resolver import SymbolicShapeResolver  # noqa: E402
+from neurobrix.core.runtime.symbols import SymbolResolver  # noqa: E402
 from neurobrix.pytorch.core.runtime.graph import attention_mask as am  # noqa: E402
 from neurobrix.pytorch.core.runtime.graph import paged_kv_cache as pkv  # noqa: E402
 from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence  # noqa: E402
@@ -63,7 +63,7 @@ def _sequence(w):
     seq = CompiledSequence(dag, torch.device("cpu"), torch.float32)
     seq.compile()
     seq.bind_weights({"param::w": w})
-    return seq, SymbolicShapeResolver(dag["symbolic_context"])
+    return seq, SymbolResolver(dag["symbolic_context"])
 
 
 def _run(seq, resolver, x):

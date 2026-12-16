@@ -32,7 +32,7 @@ torch = pytest.importorskip("torch")
 from torch.utils._python_dispatch import TorchDispatchMode  # noqa: E402
 from torch.utils._pytree import tree_flatten  # noqa: E402
 
-from neurobrix.core.runtime.shape_resolver import SymbolicShapeResolver  # noqa: E402
+from neurobrix.core.runtime.symbols import SymbolResolver  # noqa: E402
 from neurobrix.pytorch.core.runtime.graph import sequence_graph as cg  # noqa: E402
 from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence  # noqa: E402
 
@@ -155,7 +155,7 @@ def _sequence(w1, w2, backend=None):
     seq.register_op_uid_interceptor("aten::mul::1", _Growing())
     seq.compile()
     seq.bind_weights({"param::w1": w1, "param::w2": w2})
-    resolver = SymbolicShapeResolver(dag["symbolic_context"])
+    resolver = SymbolResolver(dag["symbolic_context"])
     if backend is not None:
         seq._sequence_graph = cg.SequenceGraph(seq, cg.DECODE, backend_of=lambda _d: (backend, ""))
     return seq, resolver

@@ -10,7 +10,7 @@ Every graph the builder writes carries a constraint per symbol::
 every one of those mins is 1 - so the rule is simply that no batch, seq_len,
 height, width or time may bind to 0 or below.
 
-`SymbolicShapeResolver._bind_symbol` has always CLAIMED to validate this. It read
+`SymbolResolver._bind_symbol` has always CLAIMED to validate this. It read
 `symbol_info.get("min", 0)` - a key that is not there, because the builder
 nests it under `constraints` - so the comparison was always against the
 default 0, and the validator has never rejected anything in the whole zoo.
@@ -42,16 +42,16 @@ VACE_CONTEXT = {
 
 
 def _resolver():
-    from neurobrix.core.runtime.shape_resolver import SymbolicShapeResolver
-    return SymbolicShapeResolver(VACE_CONTEXT)
+    from neurobrix.core.runtime.symbols import SymbolResolver
+    return SymbolResolver(VACE_CONTEXT)
 
 
 def test_a_dim_of_zero_is_refused_and_named():
-    from neurobrix.core.runtime.shape_resolver import ShapeResolutionError
+    from neurobrix.core.runtime.symbols import ShapeResolutionError
 
     r = _resolver()
     with pytest.raises(ShapeResolutionError) as e:
-        r._bind_symbol("s1", 0, VACE_CONTEXT["symbols"]["s1"])
+        r._bind("s1", 0)
     msg = str(e.value)
     # The message has to carry the cause, not just the symbol id: the whole
     # point is that this failure used to surface 60 ops away as a negative
@@ -62,32 +62,32 @@ def test_a_dim_of_zero_is_refused_and_named():
 
 
 def test_a_negative_dim_is_refused():
-    from neurobrix.core.runtime.shape_resolver import ShapeResolutionError
+    from neurobrix.core.runtime.symbols import ShapeResolutionError
 
     r = _resolver()
     with pytest.raises(ShapeResolutionError):
-        r._bind_symbol("s0", -2, VACE_CONTEXT["symbols"]["s0"])
+        r._bind("s0", -2)
 
 
 def test_the_declared_minimum_itself_binds():
     r = _resolver()
-    r._bind_symbol("s1", 1, VACE_CONTEXT["symbols"]["s1"])
-    assert r._runtime_values["s1"] == 1
+    r._bind("s1", 1)
+    assert r.bindings["s1"] == 1
 
 
 def test_an_ordinary_extent_binds():
     r = _resolver()
-    r._bind_symbol("s1", 81, VACE_CONTEXT["symbols"]["s1"])
-    assert r._runtime_values["s1"] == 81
+    r._bind("s1", 81)
+    assert r.bindings["s1"] == 81
 
 
 def test_a_symbol_without_constraints_is_unconstrained():
     """Back-compat: a graph that declares nothing constrains nothing."""
-    from neurobrix.core.runtime.shape_resolver import SymbolicShapeResolver
+    from neurobrix.core.runtime.symbols import SymbolResolver
 
-    r = SymbolicShapeResolver({"symbols": {"s9": {"name": "free"}}, "expressions": {}})
-    r._bind_symbol("s9", 0, {"name": "free"})
-    assert r._runtime_values["s9"] == 0
+    r = SymbolResolver({"symbols": {"s9": {"name": "free"}}, "expressions": {}})
+    r._bind("s9", 0)
+    assert r.bindings["s9"] == 0
 
 
 def test_the_triton_binder_refuses_the_same_value():
@@ -133,8 +133,8 @@ def test_the_real_vace_table_refuses_the_extent_that_failed():
     `time` symbol declares min 1, and the run that failed bound it to 0."""
     import json
 
-    from neurobrix.core.runtime.shape_resolver import (
-        ShapeResolutionError, SymbolicShapeResolver)
+    from neurobrix.core.runtime.symbols import (
+        ShapeResolutionError, SymbolResolver)
 
     from tests.conftest import installed_container
     g = installed_container("Wan2.1-VACE-1.3B") / "components" / "vae_encoder" / "graph.json"
@@ -145,8 +145,8 @@ def test_the_real_vace_table_refuses_the_extent_that_failed():
                      if (m or {}).get("name") == "time"), None)
     assert time_sym, "the vae_encoder no longer declares a `time` symbol"
 
-    r = SymbolicShapeResolver(ctx)
+    r = SymbolResolver(ctx)
     with pytest.raises(ShapeResolutionError):
-        r._bind_symbol(time_sym, 0, symbols[time_sym])
-    r._bind_symbol(time_sym, 9, symbols[time_sym])   # the built extent
-    assert r._runtime_values[time_sym] == 9
+        r._bind(time_sym, 0)
+    r._bind(time_sym, 9)   # the built extent
+    assert r.bindings[time_sym] == 9

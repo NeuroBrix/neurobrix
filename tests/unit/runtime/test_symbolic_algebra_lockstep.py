@@ -3,7 +3,7 @@
 Covers:
 1. Full shared vocabulary in core/runtime/symexpr.py (including ceildiv, floordiv, product with
    factors/operands, real nodes in SCALAR vs SHAPE slots, division-by-zero refusals).
-2. Symmetric constraints.multiple_of enforcement in both SymbolResolver and SymbolicShapeResolver.
+2. Symmetric constraints.multiple_of enforcement in both SymbolResolver and SymbolResolver.
 3. Symmetric input::<name>::val_<i>_fd<d> binding on ndarray/tensor and Python list/tuple inputs.
 4. Upgraded Forge VLM visual rotary/merger symbolic graph (floordiv(s0, 4), ceildiv(s0, 4),
    add(s1, 1), grid_thw value symbols) evaluated at two distinct points P1 != P2 through
@@ -21,7 +21,7 @@ import numpy as np
 import pytest
 
 from neurobrix.core.runtime import symexpr
-from neurobrix.core.runtime.shape_resolver import ShapeResolutionError, SymbolicShapeResolver
+from neurobrix.core.runtime.symbols import ShapeResolutionError, SymbolResolver
 from neurobrix.core.runtime.symbols import SymbolResolver
 
 
@@ -151,7 +151,7 @@ def test_multiple_of_constraint_enforced_symmetrically_on_both_binders():
     sym_ctx = dag["symbolic_context"]
 
     # Valid multiple of 4 (s0=12) binds cleanly on both binders
-    sr = SymbolicShapeResolver(sym_ctx)
+    sr = SymbolResolver(sym_ctx)
     sr.bind_from_inputs(
         {"hidden_states": np.zeros((12, 1536), dtype=np.float16), "grid_thw": np.array([[1, 20, 34]], dtype=np.int64)},
         dag["tensors"],
@@ -167,7 +167,7 @@ def test_multiple_of_constraint_enforced_symmetrically_on_both_binders():
     assert tr.get("s0") == 12
 
     # Non-multiple of 4 (s0=10) refused loudly by BOTH binders
-    sr_bad = SymbolicShapeResolver(sym_ctx)
+    sr_bad = SymbolResolver(sym_ctx)
     with pytest.raises(ShapeResolutionError, match="multiple of 4"):
         sr_bad.bind_from_inputs(
             {"hidden_states": np.zeros((10, 1536), dtype=np.float16), "grid_thw": np.array([[1, 20, 34]], dtype=np.int64)},
@@ -194,7 +194,7 @@ def test_val_source_list_divisor_and_out_of_range_symmetric_across_binders():
             }
         }
     }
-    sr = SymbolicShapeResolver(sym_ctx)
+    sr = SymbolResolver(sym_ctx)
     sr.bind_from_inputs({"grid_thw": [1, 24, 34]}, {})
     tr = SymbolResolver(sym_ctx)
     tr.bind_from_inputs({"input::grid_thw": [1, 24, 34]}, ["input::grid_thw"], {})
@@ -202,7 +202,7 @@ def test_val_source_list_divisor_and_out_of_range_symmetric_across_binders():
     assert tr.get("s2") == 12
 
     # Out-of-range flat index on list input must refuse on BOTH binders
-    sr_oor = SymbolicShapeResolver(sym_ctx)
+    sr_oor = SymbolResolver(sym_ctx)
     with pytest.raises(ShapeResolutionError, match="out of range"):
         sr_oor.bind_from_inputs({"grid_thw": [1]}, {})
     tr_oor = SymbolResolver(sym_ctx)
@@ -219,7 +219,7 @@ def test_vlm_visual_symbolic_graph_bipoint_parity_across_core_and_both_prism_bra
     hidden_arr = np.zeros((s0_val, 1536), dtype=np.float16)
 
     # 1. core/runtime/shape_resolver.py (PyTorch runtime binder)
-    sr = SymbolicShapeResolver(dag["symbolic_context"])
+    sr = SymbolResolver(dag["symbolic_context"])
     sr.bind_from_inputs({"hidden_states": hidden_arr, "grid_thw": grid_arr}, dag["tensors"])
     sr_shapes = {
         tid: list(sr.resolve(dag["tensors"][tid]["symbolic_shape"]["dims"]))

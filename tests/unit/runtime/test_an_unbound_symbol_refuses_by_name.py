@@ -20,17 +20,17 @@ CTX = {"symbols": {"s1": {"name": "seq_len", "trace_value": 23, "source": "input
 
 # ---------------------------------------------------------------- the ATen shape resolver
 def test_the_aten_shape_resolver_refuses_an_unbound_symbol():
-    from neurobrix.core.runtime.shape_resolver import SymbolicShapeResolver, ShapeResolutionError
-    r = SymbolicShapeResolver(CTX)
+    from neurobrix.core.runtime.symbols import SymbolResolver, ShapeResolutionError
+    r = SymbolResolver(CTX)
     r.bind_from_inputs({}, {})                    # the flow provided no inputs_embeds
     with pytest.raises(ShapeResolutionError, match="s1"):
         r.resolve(SYM)
 
 
 def test_the_aten_shape_resolver_answers_a_symbol_bound_to_zero():
-    from neurobrix.core.runtime.shape_resolver import SymbolicShapeResolver
-    r = SymbolicShapeResolver(CTX)
-    r._bind_symbol("s1", 0, CTX["symbols"]["s1"])
+    from neurobrix.core.runtime.symbols import SymbolResolver
+    r = SymbolResolver(CTX)
+    r._bind("s1", 0)
     assert r.resolve(SYM) == 0
 
 
@@ -43,8 +43,8 @@ def _compiled_read(resolver, offset=0):
 
 
 def test_the_compiled_sequence_refuses_an_unbound_symbol_by_name():
-    from neurobrix.core.runtime.shape_resolver import SymbolicShapeResolver, ShapeResolutionError
-    r = SymbolicShapeResolver(CTX)
+    from neurobrix.core.runtime.symbols import SymbolResolver, ShapeResolutionError
+    r = SymbolResolver(CTX)
     r.bind_from_inputs({}, {})
     with pytest.raises(ShapeResolutionError, match="symbol 's1' .*seq_len"):
         _compiled_read(r)(None)
@@ -53,9 +53,9 @@ def test_the_compiled_sequence_refuses_an_unbound_symbol_by_name():
 
 
 def test_the_compiled_sequence_answers_a_symbol_bound_to_zero():
-    from neurobrix.core.runtime.shape_resolver import SymbolicShapeResolver
-    r = SymbolicShapeResolver(CTX)
-    r._bind_symbol("s1", 0, CTX["symbols"]["s1"])
+    from neurobrix.core.runtime.symbols import SymbolResolver
+    r = SymbolResolver(CTX)
+    r._bind("s1", 0)
     assert _compiled_read(r)(None) == 0 and _compiled_read(r, offset=1)(None) == 1
 
 

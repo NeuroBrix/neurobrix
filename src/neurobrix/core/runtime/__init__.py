@@ -28,8 +28,9 @@ _LAZY = {
     "ExecutorFactory": ".factory",
     "GraphExecutor": ".graph_executor",
     "execute_metadata_op": "neurobrix.pytorch.kernels.metadata_ops",
-    "SymbolicShapeResolver": ".shape_resolver",
-    "ShapeResolutionError": ".shape_resolver",
+    "SymbolResolver": ".symbols",
+    "ShapeResolutionError": ".symbols",
+    "UnboundSymbolError": ".symbols",
 }
 
 
@@ -60,6 +61,7 @@ __all__ = [
     "WeightLoader",
     "execute_metadata_op",
     # Symbolic shapes
-    "SymbolicShapeResolver",
+    "SymbolResolver",
+    "UnboundSymbolError",
     "ShapeResolutionError",
 ]
