@@ -145,10 +145,12 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
                         in_key = in_names[0] if in_names else "mels"
                         ve_in = ref_audio
                     else:
+                        from neurobrix.core.flow.speech_cfm import reference_audio_encoder_slots
+                        sp_comps = (speech_contract(self.ctx) or {}).get("components") or {}
+                        reference_audio_encoder_slots(sp_comps, self.ctx.executors)
                         in_key, arr_np, dtype_str = extract_graph_audio_input(ref_path, ve_exec)
                         dt = DType[dtype_str] if dtype_str in DType.__members__ else DType.float32
                         ve_in = Tensor.from_numpy(arr_np, device=device_idx).to(dt)
-                        self.ctx.variable_resolver.resolved["_reference_audio_consumed_by_ve"] = True
                     out = ve_exec.run({in_key: ve_in})
                     speaker_emb = next(iter(out.values())) if isinstance(out, dict) else out
                     elapsed = (time.perf_counter() - start) * 1000

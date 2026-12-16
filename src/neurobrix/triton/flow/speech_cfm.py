@@ -344,11 +344,7 @@ class SpeechCFMLeg(FlowLeg):
         slots = {k: _require(comps, k, "speech components") for k in ("flow_encoder", "flow_decoder", "vocoder")}
         from neurobrix.core.flow.audio_utils import reference_audio_path
         ref_path = reference_audio_path(self.resolved)
-        has_speech_sp_enc = any(
-            comps.get(k) and comps.get(k) in self.ctx.executors
-            for k in ("speaker_encoder", "voice_encoder", "ve")
-        )
-        if ref_path is not None and (has_speech_sp_enc or not self.resolved.get("_reference_audio_consumed_by_ve")):
+        if ref_path is not None:
             xvec, ptoks_np, pmel_np, req_spk = self._encode_reference_audio(comps, voc, ref_path, dtype)
         else:
             consts = self._load_speaker_constants_np()

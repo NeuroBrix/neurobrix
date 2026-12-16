@@ -153,11 +153,13 @@ class TTSLLMEngine(ComponentFlowHandler):
             in_key = in_names[0] if in_names else "mels"
             ve_in = ref_audio
         else:
+            from neurobrix.core.flow.speech_cfm import reference_audio_encoder_slots
+            sp_comps = (speech_contract(self.ctx) or {}).get("components") or {}
+            reference_audio_encoder_slots(sp_comps, self.ctx.executors)
             in_key, arr_np, dtype_str = extract_graph_audio_input(ref_path, ve_exec)
             dev = getattr(ve_exec, "device", self.ctx.primary_device)
             dt = getattr(torch, dtype_str, torch.float32) if isinstance(dtype_str, str) else torch.float32
             ve_in = torch.from_numpy(arr_np).to(device=dev, dtype=dt)
-            self.ctx.variable_resolver.resolved["_reference_audio_consumed_by_ve"] = True
         out = ve_exec.run({in_key: ve_in})
         speaker_emb = next(iter(out.values())) if isinstance(out, dict) else out
         log.debug(f"   [{comp_name}] Done in {(time.perf_counter() - start) * 1000:.0f}ms, speaker_emb: {speaker_emb.shape if speaker_emb is not None else 'None'}")
