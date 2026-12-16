@@ -828,6 +828,10 @@ class LayerStreamingStrategy(ExecutionStrategy):
             sp = spans[key]
             dt = getattr(torch, _from_sf(sp.dtype))
             need = math.prod(int(d) for d in sp.shape) * dt.itemsize
+            if int(sp.nbytes) != need:
+                raise ValueError(
+                    f"ZERO FALLBACK: disk-stream span {key!r} declared {sp.nbytes} bytes != expected {need} bytes"
+                )
             if not os.path.isfile(sp.shard):
                 raise ValueError(f"ZERO FALLBACK: disk-stream shard missing for {key!r}: {sp.shard}")
             fsize = os.path.getsize(sp.shard)

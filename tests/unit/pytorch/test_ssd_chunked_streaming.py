@@ -1111,11 +1111,15 @@ def test_pytorch_wire_guards_extent_gate_and_embed_batching(tmp_path, monkeypatc
     # Kills G6: _locate_disk_stream_specs refuses out-of-bounds span extent AND missing/empty shard
     from neurobrix.core.runtime import expert_files as ef
     real_span = ef.locate(str(nbx_dir), "lm", {"embed_tokens.weight": "embed"})["embed_tokens.weight"]
-    bad_span = SimpleNamespace(shard=real_span.shard, offset=10**9, shape=real_span.shape, dtype=real_span.dtype)
+    short_span = SimpleNamespace(shard=real_span.shard, offset=real_span.offset, nbytes=real_span.nbytes - 2, shape=real_span.shape, dtype=real_span.dtype)
+    monkeypatch.setattr(ef, "locate", lambda *a, **kw: {"embed_tokens.weight": short_span})
+    with pytest.raises(ValueError, match="declared .* bytes != expected"):
+        LayerStreamingStrategy._locate_disk_stream_specs(str(nbx_dir), "lm", {"embed_tokens.weight": "embed"}, {"embed_tokens.weight": 1024})
+    bad_span = SimpleNamespace(shard=real_span.shard, offset=10**9, nbytes=real_span.nbytes, shape=real_span.shape, dtype=real_span.dtype)
     monkeypatch.setattr(ef, "locate", lambda *a, **kw: {"embed_tokens.weight": bad_span})
     with pytest.raises(ValueError, match="exceeds shard size"):
         LayerStreamingStrategy._locate_disk_stream_specs(str(nbx_dir), "lm", {"embed_tokens.weight": "embed"}, {"embed_tokens.weight": 1024})
-    missing_span = SimpleNamespace(shard=str(tmp_path / "does_not_exist.safetensors"), offset=0, shape=real_span.shape, dtype=real_span.dtype)
+    missing_span = SimpleNamespace(shard=str(tmp_path / "does_not_exist.safetensors"), offset=0, nbytes=real_span.nbytes, shape=real_span.shape, dtype=real_span.dtype)
     monkeypatch.setattr(ef, "locate", lambda *a, **kw: {"embed_tokens.weight": missing_span})
     with pytest.raises(ValueError, match="missing"):
         LayerStreamingStrategy._locate_disk_stream_specs(str(nbx_dir), "lm", {"embed_tokens.weight": "embed"}, {"embed_tokens.weight": 1024})
