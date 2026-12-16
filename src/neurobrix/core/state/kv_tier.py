@@ -140,6 +140,18 @@ class KVTier:
         self.note_request(len(prompt_ids), reused, min(restored, reused))
         return restored
 
+    def restore_into(self, cache, prompt_ids: Sequence[int], recurrent_state=None) -> int:
+        """Before a stateless/batched request's prefill (no `kv_session`, e.g. `--max-concurrent > 1`): restore any
+        parked prefix of `prompt_ids` from the host tier into `cache`, count the request (`note_request`), and return
+        the starting position to prefill from (0: none). Skips the host copy when a hybrid model's `recurrent_state`
+        cannot rewind (`reusable_prefix`)."""
+        if cache.spilled or not prompt_ids or recurrent_state is not None:
+            self.note_request(len(prompt_ids), 0, 0)
+            return 0
+        end = self._match_and_restore(cache, prompt_ids, common=0)
+        self.note_request(len(prompt_ids), end, end)
+        return end
+
     def _restore(self, kv_session, cache, prompt_ids: Sequence[int]) -> int:
         if cache.spilled:
             return 0
@@ -149,6 +161,13 @@ class KVTier:
             common += 1
         if len(held) > common:
             self.park(held, cache)
+        end = self._match_and_restore(cache, prompt_ids, common=common)
+        if end <= common:
+            return 0
+        kv_session.token_ids = [int(t) for t in prompt_ids[:end]]
+        return end - common
+
+    def _match_and_restore(self, cache, prompt_ids: Sequence[int], common: int) -> int:
         if self.index is None:
             return 0
         tpp = cache.page_tokens
@@ -180,9 +199,8 @@ class KVTier:
         cache.tier_resume(end)
         pages = self.backend.sequence_pages(cache.tables, cache.batch)
         cache.tier_restore(self.host, [n.page for n in chain[first:]], pages[first:len(chain)])
-        kv_session.token_ids = [int(t) for t in prompt_ids[:end]]
         self.restored_pages += len(chain) - first
-        return end - common
+        return end
 
     def note_request(self, prompt_positions: int, reused_positions: int, restored_positions: int = 0) -> None:
         """One session request's prefix reuse (`prepare` calls this, so only while the host tier is on), as its flow settled it: `reused_positions` of the `prompt_positions` were
@@ -428,3 +446,21 @@ def kv_tier_for(plan, profile, *, backend: Any, hicache_l2_mb: Optional[int] = N
     return KVTier(budget, pinned, source, plan.kv_cache_plan.max_cache_len, backend=backend, l3_store=l3_store), (
         f"KV host tier: {budget:.0f} MB of {tier_kind} host memory ({source}{l3_note})"
     )
+
+
+def stateless_text_prefix_allowed(gen_type: Optional[str], batch_size: int) -> bool:
+    """Return True only for single-sequence autoregressive text requests (never batch > 1 or VQ image flows)."""
+    return gen_type == "autoregressive_text" and int(batch_size) == 1
+
+
+def is_split_lm_plan(plan, lm_name: Optional[str] = None) -> bool:
+    """Return True when the execution plan splits the LM component across multiple devices (`plan.components`)."""
+    comps = getattr(plan, "components", None) if plan is not None else None
+    if not isinstance(comps, dict) or not comps:
+        return False
+    targets = [comps[lm_name]] if (lm_name and lm_name in comps) else list(comps.values())
+    for alloc in targets:
+        devs = getattr(alloc, "devices", None)
+        if devs and len(devs) > 1:
+            return True
+    return False
