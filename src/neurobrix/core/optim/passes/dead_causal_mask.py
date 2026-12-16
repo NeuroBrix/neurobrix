@@ -171,3 +171,7 @@ def eliminate_dead_causal_mask_ops(ops: Dict[str, Any], order: List[str]) -> int
     if dead:
         order[:] = [u for u in order if u not in dead]
     return len(rewrites)
+
+
+keeps_main_diagonal = _keeps_main_diagonal
+scalar_fill = _scalar_fill
