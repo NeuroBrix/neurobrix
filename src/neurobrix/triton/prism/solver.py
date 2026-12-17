@@ -2182,6 +2182,11 @@ class PrismSolver:
         if stream is not None:
             return (mem.weight_mb * dev.get_cost_multiplier(self._get_component_dtype(container, comp_name))
                     + float(stream["activation_bytes"]) / (1024 * 1024))
+        if alloc.shard_map and len(set(alloc.shard_map.values())) >= 2 and dev.device_string in alloc.shard_map.values():
+            from neurobrix.triton.prism.fgp_sequential import sharded_weight_share
+            ks = (self._parse_blocks(container, comp_name) or {}).get("key_sizes", {}) if container is not None else {}
+            share = sharded_weight_share(alloc.shard_map, ks, dev.device_string)
+            return mem.weight_mb * share * dev.get_cost_multiplier(self._get_component_dtype(container, comp_name)) + self._live_activation_mb(mem, dev)
         return self._held_component_mb(container, comp_name, mem, dev, alloc)
 
     def _zero3_window_mb(self, container, comp_name: str, resident_mb: Optional[float] = 0.0) -> float:
@@ -7558,61 +7563,14 @@ class PrismSolver:
         )
 
     def _place_block_across_gpus(
-        self,
-        comp_name: str,
-        block_num: int,
-        block_keys: List[str],
-        key_sizes: Dict[str, int],
-        act_budget_mb: float,
-        devices: List[DeviceState],
-        model_dtype: str,
+        self, comp_name: str, block_num: int, block_keys: List[str], key_sizes: Dict[str, int],
+        act_budget_mb: float, devices: List[DeviceState], model_dtype: str, act_reserve_mb: float = 0.0,
     ) -> Optional[Dict[str, str]]:
-        """
-        Block-level cascade: distribute a single block's keys across GPUs.
-
-        When a block is too large for any single GPU (rare but possible for
-        very large MoE blocks or oversized attention layers), split the block's
-        individual weight keys across GPUs using best-fit.
-
-        Args:
-            comp_name: Component name (for logging)
-            block_num: Block index
-            block_keys: Weight keys belonging to this block
-            key_sizes: Dict of key → size in bytes (from _parse_blocks)
-            act_budget_mb: Activation budget per block in MB
-            devices: Available GPU states
-            model_dtype: Model dtype string
-
-        Returns:
-            Dict of key → device_string, or None if placement impossible.
-        """
-        n_keys = len(block_keys)
-        act_per_key = act_budget_mb / max(n_keys, 1)
-        shard_map: Dict[str, str] = {}
-
-        # Sort keys by size descending (best-fit-decreasing)
-        sorted_keys = sorted(
-            block_keys,
-            key=lambda k: key_sizes.get(k, 0),
-            reverse=True,
+        """Block-level cascade: delegate single-block key splitting to fgp_sequential.place_block_across_gpus."""
+        from neurobrix.triton.prism.fgp_sequential import place_block_across_gpus
+        return place_block_across_gpus(
+            comp_name, block_num, block_keys, key_sizes, act_budget_mb, devices, model_dtype, act_reserve_mb,
         )
-
-        for key in sorted_keys:
-            key_bytes = key_sizes.get(key, 0)
-            key_mb = key_bytes / (1024 * 1024)
-            real_key = devices[0].get_real_block_size(key_mb, model_dtype)
-            total_key = (real_key + act_per_key) * 1.05
-
-            candidates = [d for d in devices if d.can_fit(total_key)]
-            if not candidates:
-                return None
-
-            target = max(candidates, key=lambda d: d.free_mb)
-            target.used_mb += total_key
-            target.components.append(f"{comp_name}.block.{block_num}.key")
-            shard_map[key] = target.device_string
-
-        return shard_map
 
     def _get_component_dtype(self, container: "NBXContainer", comp_name: str) -> str:
         """The dominant dtype of a component the container declares.
