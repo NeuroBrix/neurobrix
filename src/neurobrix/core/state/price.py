@@ -81,16 +81,18 @@ def effective_kv_window(declared_window: int, max_context: Optional[int]) -> int
 
 def kv_estimate_tokens(entry: Mapping[str, Any], max_tokens: int, prompt_margin: int,
                        max_context: Optional[int] = None) -> int:
-    """The positions a strategy is priced for before the cache is sized: max_tokens + margin, else the window,
-    clamped by the declared window and explicit --max-context when set."""
+    """The positions a strategy is priced for before the cache is sized: max_tokens + margin when max_tokens is
+    set, else the admission floor (`kv_min_tokens(0, ...)` = 64) so `kv_cache_size` sizes `max_cache_len`
+    dynamically to the remaining device memory instead of refusing GPU strategies up front for an uncapped
+    64K/128K window, clamped by the declared window and explicit --max-context when set."""
     cap = validate_max_context(max_context)
     if max_tokens:
         est = int(max_tokens) + int(prompt_margin)
     else:
         window = entry.get("window")
-        if not window:
+        if not window and cap is None:
             raise StateUndeclared("ZERO FALLBACK: no max_tokens and the KV state declares no window - nothing bounds it")
-        est = int(window)
+        est = kv_min_tokens(0, prompt_margin, False)
     eff = effective_kv_window(int(entry.get("window") or 0), cap)
     return min(est, eff) if eff else est
 
