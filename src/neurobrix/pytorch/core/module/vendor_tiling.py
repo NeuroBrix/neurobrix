@@ -52,9 +52,11 @@ def _blend_edge(prev_tile: torch.Tensor, tile: torch.Tensor, rank: int, axis: in
     if extent <= 0:
         return
     op = torch.float64 if tile.dtype == torch.float64 else torch.float32
-    w64 = _ramp_tensor(extent, True, rank, axis, tile.device, calc_dtype=torch.float64)
-    wa = (1.0 - w64).to(op)
-    wb = w64.to(op)
+    # Compute the tiny 1D float64 ramp on CPU (matching Python float 1 - y / blend), then cast and move to
+    # tile.device so non-fp64 devices (e.g. Apple MPS) never allocate a device float64 tensor.
+    w64 = _ramp_tensor(extent, True, rank, axis, torch.device("cpu"), calc_dtype=torch.float64)
+    wa = (1.0 - w64).to(device=tile.device, dtype=op)
+    wb = w64.to(device=tile.device, dtype=op)
     dst = at(rank, axis, slice(0, extent))
     src_start = int(prev_tile.shape[axis]) - extent
     src = at(rank, axis, slice(src_start, int(prev_tile.shape[axis])))
