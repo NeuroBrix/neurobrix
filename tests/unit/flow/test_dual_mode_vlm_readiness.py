@@ -300,3 +300,20 @@ def test_vlm_1d_rope_segment_guard_present_in_both_branches():
     if pt_src:
         assert "if has_visual and merge is not None:" in pt_src
     assert "if has_visual and merge is not None:" in tr_src
+
+
+def test_vlm_fixed_square_encode_passes_padding_false():
+    from neurobrix.core.flow.vlm_fixed_square import tokenize_fixed_square
+
+    seen_padding = []
+    class _PadTok:
+        def encode(self, text, padding=True, add_special_tokens=True):
+            seen_padding.append(padding)
+            if padding:
+                return [1, 2] + [0] * 16382
+            return [10, 11]
+
+    vlm = {"prompt_template": "<|User|>: {modality}\n{text}\n\n<|Assistant|>:", "image_start_token_id": 100016, "image_end_token_id": 100593}
+    pre, suf = tokenize_fixed_square(_PadTok(), "Describe.", vlm, {"special_token_ids": {"bos": 100000}}, has_visual=True)
+    assert seen_padding == [False, False]
+    assert len(pre) == 4 and len(suf) == 3
