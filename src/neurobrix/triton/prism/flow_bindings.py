@@ -281,9 +281,8 @@ class FlowBindings:
             return {n: np.asarray(ins[f"global.{n}"].cpu().numpy() if hasattr(ins[f"global.{n}"], "cpu")
                                   else ins[f"global.{n}"]) for n in names}
         prep = v.get("preprocessing") or {}
-        if (isinstance(prep, dict) and prep.get("type") == "longest_edge_patch_grid") or (
-            in_cfg.get("preprocessing") == "longest_edge_patch_grid"
-        ):
+        ptype = prep.get("type") if isinstance(prep, dict) and prep.get("type") else in_cfg.get("preprocessing")
+        if ptype == "longest_edge_patch_grid":
             pix = ins.get(in_cfg.get("image_variable", "global.pixel_values"))
             sizes = ins.get("global.image_sizes")
             patch = prep.get("patch_size") if isinstance(prep, dict) else None

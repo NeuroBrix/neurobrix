@@ -15,9 +15,8 @@ _log = logging.getLogger(__name__)
 
 def is_longest_edge_vlm(vlm: Dict[str, Any]) -> bool:
     prep = vlm.get("preprocessing") or {}
-    return (isinstance(prep, dict) and prep.get("type") == "longest_edge_patch_grid") or (
-        (vlm.get("input") or {}).get("preprocessing") == "longest_edge_patch_grid"
-    )
+    ptype = prep.get("type") if isinstance(prep, dict) and prep.get("type") else (vlm.get("input") or {}).get("preprocessing")
+    return ptype == "longest_edge_patch_grid"
 
 
 def validate_visual_inputs(vlm: Dict[str, Any], resolved: Dict[str, Any],
@@ -77,7 +76,9 @@ def _run_projector(ctx, ops, proj_name: str, vis_out, image_sizes, dtype):
     resolved = ctx.variable_resolver.resolved
     ensure_loaded(proj_name)
     gp = Path(ctx.pkg.cache_path) / "components" / proj_name / "graph.json"
-    pt = json.loads(gp.read_text(encoding="utf-8")).get("tensors", {}) if gp.exists() else {}
+    if not gp.exists():
+        raise RuntimeError(f"ZERO FALLBACK: missing projector graph contract at {gp}.")
+    pt = json.loads(gp.read_text(encoding="utf-8")).get("tensors", {})
     feat_shape = (pt.get("input::image_features") or {}).get("shape") or []
     proj_in = vis_out.to(dtype)
     if proj_in.ndim == 3 and len(feat_shape) == 2:
