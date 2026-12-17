@@ -1267,7 +1267,8 @@ class TritonSequence(SequenceSteps):
           verbatim, `norm_topk_prob` deliberately NOT applied (the per-gate
           normalization already ran in the graph).
         """
-        from .moe import execute_moe_fused as _moe_exec
+        from .moe import execute_moe_fused as _moe_exec, run_moe_held_on_card as _moe_held
+        _op_ref = []
 
         attrs = op_data.get("attributes", {})
         output_tids = op_data.get("output_tensor_ids", [])
@@ -1354,35 +1355,16 @@ class TritonSequence(SequenceSteps):
                            f"hs_slot={_hs_slot} hs={_inspection.label(_h0)}")
             _held = _seq._expert_cards.get(_layer_key) if _seq._expert_cards else None
             if _held is not None:
-                # A block whose experts another card holds whole (S3, `expert_store._hold_experts_on_cards`): the
-                # hidden state and the routing cross to that card, the op runs there against resident weights (no
-                # store), and its result comes back to the hidden state's card.
-                from nbxtensor.memory import transfer_tensor as _xfer_card
-                from neurobrix.core.device_utils import _parse_device as _pd
-                _card = _pd(_held[0])[1]
-                _hs = arena[_hs_slot]
-                if _hs is None:
-                    raise RuntimeError(f"MoE fused: hidden_states is None ({op_uid})")
-                _home = _hs.device.index
-
-                def _to_card(t):
-                    if t is None or (t.device.kind != "cpu" and t.device.index == _card):
-                        return t
-                    return _xfer_card(t, _card)
-                _hg, _hu, _hd = _held[1]
-                _out = _moe_exec(
-                    gate_scores=None if _gs_slot is None else _to_card(arena[_gs_slot]),
-                    hidden_states=_to_card(_hs),
-                    gate_weights=_hg, up_weights=_hu, down_weights=_hd,
+                return _moe_held(
+                    _held, arena[_hs_slot],
+                    None if _gs_slot is None else arena[_gs_slot],
+                    None if _ti_slot is None else arena[_ti_slot],
+                    None if _tw_slot is None else arena[_tw_slot],
+                    None if _cb_slot is None else arena[_cb_slot],
                     top_k=_k, num_experts=_ne, norm_topk_prob=_norm,
-                    cache_key=_cache_key,
-                    topk_indices=None if _ti_slot is None else _to_card(arena[_ti_slot]),
-                    topk_weights=None if _tw_slot is None else _to_card(arena[_tw_slot]),
-                    weights_per_call=False, expert_store=None, expert_layer=_layer_key,
-                    choice_routing=_choice_routing, choice_bias=None if _cb_slot is None else _to_card(arena[_cb_slot]),
+                    cache_key=_cache_key, expert_layer=_layer_key, choice_routing=_choice_routing,
+                    restore_dev=_op_ref[0].device_idx if _op_ref else None,
                 )
-                _nbx_device.select(_home)
-                return _out if (_out.device.kind != "cpu" and _out.device.index == _home) else _xfer_card(_out, _home)
             if _stacked_attrs is not None:
                 from neurobrix.core.runtime.graph.moe_fusion import expert_weight_lists as _ewl
                 _st = _stacked_attrs["stacked_experts"]
@@ -1428,7 +1410,7 @@ class TritonSequence(SequenceSteps):
         def kwargs_resolver(_arena):
             return {}
 
-        return CompiledOp(
+        _cop = CompiledOp(
             op_uid=op_uid, op_type="custom::moe_fused",
             func=moe_fused_dispatch,
             args_resolver=args_resolver,
@@ -1446,6 +1428,8 @@ class TritonSequence(SequenceSteps):
     # ========================================================================
     # INPUT SLOT EXTRACTION - for cross-device detection
     # ========================================================================
+        _op_ref.append(_cop)
+        return _cop
 
     def _extract_all_input_slots(self, compiled_args, compiled_kwargs):
         """Extract all TensorSlot indices from compiled args."""

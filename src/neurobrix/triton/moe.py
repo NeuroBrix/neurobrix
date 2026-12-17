@@ -239,6 +239,10 @@ def execute_moe_fused(
     `topk_indices` / `topk_weights` the multi-gate routing the graph blended (mirror of the compiled engine, R30);
     `choice_routing` / `choice_bias` a choice-score routing cluster (sigmoid/softmax + bias + group mask + scale)."""
     if choice_routing is not None:
+        gs_dev = _gpu_dev_index(gate_scores)
+        if choice_bias is not None and gs_dev is not None and _gpu_dev_index(choice_bias) != gs_dev:
+            from nbxtensor.memory import transfer_tensor as _xfer_cb
+            choice_bias = _xfer_cb(choice_bias, gs_dev)
         topk_weights, topk_indices = choice_route_triton(
             gate_scores, top_k=top_k, norm_topk_prob=norm_topk_prob,
             choice_routing=choice_routing, choice_bias=choice_bias,
@@ -255,3 +259,58 @@ def execute_moe_fused(
         weights_per_call=weights_per_call, store=expert_store, layer=expert_layer,
         int4_band=_INT4_BAND, split_down=_SPLIT_DOWN,
         dump=_dump_for(cache_key), label=cache_key, log_memory=_LOG_MEMORY)
+
+
+def _gpu_dev_index(t):
+    dev = getattr(t, "device", None) if t is not None else None
+    if dev is None or isinstance(dev, str) or getattr(dev, "kind", "cpu") == "cpu":
+        return None
+    return getattr(dev, "index", None)
+
+
+def run_moe_held_on_card(
+    held,
+    hs,
+    gate_scores,
+    topk_indices,
+    topk_weights,
+    choice_bias,
+    *,
+    top_k: int,
+    num_experts: int,
+    norm_topk_prob: bool,
+    cache_key: str,
+    expert_layer,
+    choice_routing,
+    restore_dev=None,
+):
+    """Run a held-on-peer-card MoE block with full select + select_for_launch sync (#3546)."""
+    from nbxtensor import device as _nbx_dev
+    from nbxtensor.memory import transfer_tensor as _xfer
+
+    if hs is None:
+        raise RuntimeError(f"MoE fused: hidden_states is None ({cache_key})")
+    card, home = int(str(held[0]).split(":")[-1]), hs.device.index
+
+    def _to_card(t):
+        return t if (t is None or _gpu_dev_index(t) == card) else _xfer(t, card)
+
+    hg, hu, hd = held[1]
+    _nbx_dev.select(card)
+    _nbx_dev.select_for_launch(card)
+    out = execute_moe_fused(
+        gate_scores=_to_card(gate_scores),
+        hidden_states=_to_card(hs),
+        gate_weights=hg, up_weights=hu, down_weights=hd,
+        top_k=top_k, num_experts=num_experts, norm_topk_prob=norm_topk_prob,
+        cache_key=cache_key,
+        topk_indices=_to_card(topk_indices),
+        topk_weights=_to_card(topk_weights),
+        weights_per_call=False, expert_store=None, expert_layer=expert_layer,
+        choice_routing=choice_routing, choice_bias=_to_card(choice_bias),
+    )
+    out_home = out if _gpu_dev_index(out) == home else _xfer(out, home)
+    restore = restore_dev if restore_dev is not None else home
+    _nbx_dev.select(restore)
+    _nbx_dev.select_for_launch(restore)
+    return out_home

@@ -543,7 +543,7 @@
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._try_weight_sharding": [
-    61,
+    58,
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._vendor_tiling": [
@@ -931,7 +931,7 @@
     5
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._try_weight_sharding": [
-    61,
+    58,
     5
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._vendor_tiling": [
@@ -967,12 +967,8 @@
     5
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence._compile_moe_fused_op": [
-    149,
+    137,
     3
-   ],
-   "src/neurobrix/triton/sequence.py::TritonSequence._compile_moe_fused_op.moe_fused_dispatch": [
-    64,
-    2
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence._eliminate_weight_transpose_ops": [
     74,
@@ -1027,10 +1023,10 @@
    "src/neurobrix/core/runtime/graph_executor.py": 1779,
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2133,
    "src/neurobrix/pytorch/prism/autodetect.py": 1765,
-   "src/neurobrix/pytorch/prism/solver.py": 5471,
+   "src/neurobrix/pytorch/prism/solver.py": 5468,
    "src/neurobrix/triton/prism/autodetect.py": 1810,
-   "src/neurobrix/triton/prism/solver.py": 6005,
-   "src/neurobrix/triton/sequence.py": 1898
+   "src/neurobrix/triton/prism/solver.py": 6002,
+   "src/neurobrix/triton/sequence.py": 1886
   },
   "mute": [
    "src/neurobrix/core/runtime/loader.py",
@@ -1072,7 +1068,6 @@
    "src/neurobrix/triton/flow/vlm.py <- neurobrix.triton.flow.image_gen._require",
    "src/neurobrix/triton/prism/profiler.py <- neurobrix.triton.prism.runtime_widths._SDPA",
    "src/neurobrix/triton/prism/solver.py <- neurobrix.triton.prism.profiler._is_attention",
-   "src/neurobrix/triton/sequence.py <- neurobrix.core.device_utils._parse_device",
    "src/neurobrix/triton/strategies/expert_store.py <- neurobrix.core.device_utils._parse_device",
    "src/neurobrix/triton/strategies/expert_store.py <- neurobrix.triton.prism.expert_topology._block_of",
    "src/neurobrix/triton/strategies/pipeline_parallel.py <- neurobrix.triton.strategies.block_scatter._nbx_device_str",
