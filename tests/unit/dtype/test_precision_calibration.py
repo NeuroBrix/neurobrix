@@ -170,3 +170,93 @@ def test_non_floating_unobserved_ops_are_not_pinned_conservative_fp32():
     assert "aten.mm::0" in pinned
     assert "aten.mul::0" in pinned
     assert "aten.fft::0" in pinned
+
+
+def test_pinnable_includes_sdpa_and_pins_attention_reading_over_range_q():
+    """An attention op reading an over-range fp32 Q (via view/transpose metadata chain)
+    must be pinned to fp32 by islands_from_calibration so narrowest alignment on fp16-only
+    hardware (Volta) never downcasts Q (> 65504) to fp16 (+Inf -> NaN)."""
+    from neurobrix.core.dtype.calibration import island_bound, islands_from_calibration, pinnable
+
+    for op_name in (
+        "aten::_scaled_dot_product_efficient_attention",
+        "aten::_scaled_dot_product_flash_attention",
+        "aten::_scaled_dot_product_attention",
+        "aten::scaled_dot_product_attention",
+        "aten::multi_head_attention_forward",
+    ):
+        assert pinnable(op_name) is True, op_name
+
+    dag = {
+        "execution_order": ["aten.addmm::60", "aten.view::382", "aten.transpose::132", "aten._scaled_dot_product_efficient_attention::14"],
+        "ops": {
+            "aten.addmm::60": {
+                "op_type": "aten::addmm",
+                "input_tensor_ids": ["b", "x", "w"],
+                "output_tensor_ids": ["q_lin"],
+            },
+            "aten.view::382": {
+                "op_type": "aten::view",
+                "input_tensor_ids": ["q_lin"],
+                "output_tensor_ids": ["q_view"],
+            },
+            "aten.transpose::132": {
+                "op_type": "aten::transpose",
+                "input_tensor_ids": ["q_view"],
+                "output_tensor_ids": ["q_t"],
+            },
+            "aten._scaled_dot_product_efficient_attention::14": {
+                "op_type": "aten::_scaled_dot_product_efficient_attention",
+                "input_tensor_ids": ["q_t", "k_fp16", "v_fp16"],
+                "output_tensor_ids": ["sdpa_out", "lse", "seed", "offset"],
+            },
+        },
+        "tensors": {
+            "q_lin": {"dtype": "float32"},
+            "q_view": {"dtype": "float32"},
+            "q_t": {"dtype": "float32"},
+            "k_fp16": {"dtype": "float16"},
+            "v_fp16": {"dtype": "float16"},
+            "sdpa_out": {"dtype": "float32"},
+        },
+    }
+    max_abs = {
+        "aten.addmm::60": 122839.0,
+        "aten.view::382": 122839.0,
+        "aten.transpose::132": 122839.0,
+        "aten._scaled_dot_product_efficient_attention::14": 0.38,
+    }
+    pins = islands_from_calibration(dag, max_abs, island_bound("float16", 2))
+    assert "aten.addmm::60" in pins
+    assert "aten._scaled_dot_product_efficient_attention::14" in pins
+
+
+def test_pinned_sdpa_runs_in_fp32_without_nan_when_q_exceeds_fp16_max():
+    """When an SDPA op is pinned in fp32_op_uids, DtypeEngine upcasts K/V to fp32 so
+    over-range Q (1e5 > 65504) produces finite fp32 output instead of fp16 +Inf -> NaN."""
+    import torch
+    from neurobrix.pytorch.core.dtype.engine import DtypeEngine
+
+    q = torch.full((1, 2, 4, 8), 100000.0, dtype=torch.float32)
+    k = torch.ones((1, 2, 4, 8), dtype=torch.float16)
+    v = torch.ones((1, 2, 4, 8), dtype=torch.float16)
+
+    eng = DtypeEngine(
+        torch.float16,
+        graph_dtype=torch.bfloat16,
+        activations_fp16_safe=True,
+        fp32_op_uids=frozenset({"aten._scaled_dot_product_efficient_attention::14"}),
+    )
+    def fake_sdpa(qq, kk, vv):
+        assert qq.dtype == torch.float32 and kk.dtype == torch.float32 and vv.dtype == torch.float32
+        return torch.nn.functional.scaled_dot_product_attention(qq, kk, vv)
+
+    wrapped = eng.compile_op(
+        "aten::_scaled_dot_product_efficient_attention",
+        fake_sdpa,
+        {},
+        op_uid="aten._scaled_dot_product_efficient_attention::14",
+    )
+    out = wrapped(q, k, v)
+    assert out.dtype == torch.float32
+    assert torch.isfinite(out).all()
