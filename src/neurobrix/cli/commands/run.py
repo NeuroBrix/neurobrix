@@ -696,16 +696,16 @@ def request_input_config(args, manifest: dict, family, cache_path):
 
 
 def _record_compiled_growth(sampler, cache_path, hw_profile, stop: bool = True):
-    """The MPS allocator's cache growth of a compiled run, for Prism (runtime_growth.COMPILED_MPS_METHOD), failed or not."""
-    if sampler is not None and sampler.cache_start is not None and getattr(hw_profile, "devices", None):
+    """The MPS driver peak excess above the live tensor peak of a compiled run (runtime_growth.COMPILED_MPS_METHOD)."""
+    if sampler is not None and getattr(sampler, "peak_excess_start", None) is not None and getattr(hw_profile, "devices", None):
         from neurobrix.core.runtime import runtime_growth as _rg
         from neurobrix.core.runtime.precision_contract import registry_model_name as _rmn
         if stop:
             sampler.stop()
         grown = _rg.record(_rmn(cache_path), "compiled", hw_profile.devices[0].architecture,
-                           {0: sampler.cache_start / 2**20}, {0: sampler.cache_peak / 2**20})
+                           {0: sampler.peak_excess_start / 2**20}, {0: sampler.peak_excess / 2**20})
         if grown is not None:
-            log.debug(f"[RuntimeGrowth] the MPS allocator's cache grew {grown:.0f} MB during this run (recorded for Prism)")
+            log.debug(f"[RuntimeGrowth] the MPS driver peak excess grew {grown:.0f} MB during this run (recorded for Prism)")
         return grown
     return None
 
