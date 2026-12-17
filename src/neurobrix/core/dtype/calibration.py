@@ -86,12 +86,31 @@ def island_bound(compute_dtype, headroom_bits: int) -> float:
     return _FINITE_MAX[name] / float(2 ** int(headroom_bits))
 
 
+_PINNABLE_ATTENTION_OPS: FrozenSet[str] = frozenset({
+    "scaled_dot_product_attention",
+    "_scaled_dot_product_attention",
+    "_scaled_dot_product_efficient_attention",
+    "_scaled_dot_product_flash_attention",
+    "_scaled_dot_product_flash_attention_for_cpu",
+    "_scaled_dot_product_cudnn_attention",
+    "_scaled_dot_product_attention_math",
+    "multi_head_attention_forward",
+})
+
+
 def pinnable(op_type: str) -> bool:
     """Compute ops only: in-place ops (the fp32 wrapper would write a copy)
-    and view / shape / creation ops (no kernel) are never pinned."""
+    and view / shape / creation ops (no kernel) are never pinned.
+
+    Attention ops (SDPA / efficient / flash / MHA) are compute ops that align
+    operand dtypes; even where `core.aten_names.METADATA_OPS` groups them as
+    special-handler ops, they must remain pinnable so an over-range fp32 input
+    is never downcast to fp16 (`+Inf -> NaN`) under narrowest alignment."""
     name = op_type[6:] if op_type.startswith("aten::") else op_type
     if name.endswith("_"):
         return False
+    if name in _PINNABLE_ATTENTION_OPS:
+        return True
     return not is_metadata_op(name)
 
 
