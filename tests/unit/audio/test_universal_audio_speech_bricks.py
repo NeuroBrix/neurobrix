@@ -254,3 +254,70 @@ def test_unread_audio_flags_refused_on_warm_serving_and_non_speech_multimodal():
     for field, val in (("language", "fr"), ("task", "translate"), ("reference_audio", "/tmp/ref.wav")):
         with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
             eng._request_inputs("hello", _ReadKeys({field: val}))
+
+
+
+def test_has_shipped_voicepack_false_without_dir_while_shipped_voices_stays_strict(tmp_path):
+    """Prompt-templated TTS containers without modules/voices return False from has_shipped_voicepack,
+    while voice-style frontends calling shipped_voices still raise ZERO FALLBACK."""
+    import pytest
+    from neurobrix.core.flow.audio_utils import has_shipped_voicepack, shipped_voices
+
+    assert has_shipped_voicepack(tmp_path) is False
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        shipped_voices(tmp_path)
+
+    vdir = tmp_path / "modules" / "voices"
+    vdir.mkdir(parents=True)
+    assert has_shipped_voicepack(tmp_path) is False
+
+    (vdir / "af_heart.pt").write_bytes(b"")
+    assert has_shipped_voicepack(tmp_path) is True
+    assert shipped_voices(tmp_path)[1] == ["af_heart"]
+
+
+def test_preprocess_text_input_no_voicepack_dir_succeeds_both_branches(tmp_path, monkeypatch):
+    """Both pytorch and triton preprocess_text_input work when a TTS container has no modules/voices."""
+    from types import SimpleNamespace
+    import neurobrix.core.runtime.resolution.variable_resolver as vr_mod
+
+    monkeypatch.setattr(vr_mod, "to_engine_container", lambda arr, mode: arr)
+
+    class _DummyTokenizer:
+        def __init__(self):
+            self.seen = []
+
+        def encode(self, text, add_special_tokens=True):
+            self.seen.append(text)
+            return [1, 2, len(text)]
+
+    def _make_ctx(is_triton: bool):
+        tok = _DummyTokenizer()
+        vr = SimpleNamespace(resolved={"global.prompt": "Hello world", "global.speaker": "0"})
+        pkg = SimpleNamespace(defaults={"tts_prompt_template": "<|speaker:{voice}|>{text}"})
+        return tok, SimpleNamespace(
+            nbx_path_str=str(tmp_path),
+            pkg=pkg,
+            variable_resolver=vr,
+            modules={"tokenizer": tok},
+            primary_device="cpu",
+            device="cpu",
+            mode="triton" if is_triton else "compiled",
+            _is_triton=is_triton,
+        )
+
+    from neurobrix.triton.core.flow.audio_utils import preprocess_text_input as triton_prep
+    tok_tr, ctx_tr = _make_ctx(is_triton=True)
+    triton_prep(ctx_tr)
+    assert tok_tr.seen == ["<|speaker:0|>Hello world"]
+    assert ctx_tr.variable_resolver.resolved["global.input_ids"].shape == (1, 3)
+
+    try:
+        import torch  # noqa: F401
+    except ImportError:
+        return
+    from neurobrix.pytorch.core.flow.audio_utils import preprocess_text_input as pt_prep
+    tok_pt, ctx_pt = _make_ctx(is_triton=False)
+    pt_prep(ctx_pt)
+    assert tok_pt.seen == ["<|speaker:0|>Hello world"]
+    assert ctx_pt.variable_resolver.resolved["global.input_ids"].shape == (1, 3)

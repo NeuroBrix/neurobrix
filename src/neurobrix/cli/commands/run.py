@@ -186,8 +186,8 @@ def _bind_warm_audio_flags(args, family: str, mode, kwargs: dict) -> None:
 
 def _phoneme_prompt_len(args, prompt: str, cached_defaults: dict, cache_path, vocab) -> int:
     from neurobrix.core.module.audio.g2p import phoneme_ids, request_voice
-    from neurobrix.core.flow.audio_utils import apply_tts_template, shipped_voices
-    has_vp = (Path(cache_path) / "modules" / "voices").is_dir() and bool(shipped_voices(cache_path)[1])
+    from neurobrix.core.flow.audio_utils import apply_tts_template, has_shipped_voicepack
+    has_vp = has_shipped_voicepack(cache_path)
     text = apply_tts_template(
         prompt, cached_defaults.get("tts_prompt_template"),
         voice=getattr(args, "speaker", None), defaults=cached_defaults,
