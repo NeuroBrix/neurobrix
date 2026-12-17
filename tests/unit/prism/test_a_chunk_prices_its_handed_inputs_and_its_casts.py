@@ -72,7 +72,7 @@ def _norm_then_conv():
 
 
 def test_the_compiled_engine_s_cast_copies_are_priced_while_the_op_runs():
-    g = _norm_then_conv()
+    g = {**_norm_then_conv(), "torch_dtype": "float16"}
     w = _widths(g, "compiled")
     assert w["n"] == 4, "the uncontracted norm keeps fp32"
     assert w.casts.get("conv::0") == [("n", 2)], w.casts
@@ -124,7 +124,7 @@ def test_a_conv3d_is_priced_with_the_workspace_its_vendor_states():
     cast width). Red if the workspace is not added, or added on the wrong tensor or width."""
     T = {"input::x": _t([1, 4, 3, 8, 8], is_input=True, seam_alias_of="test"), "param::w": _t([4, 4, 1, 1, 1]),
          "c": _t([1, 4, 3, 8, 8])}
-    g = _dag(T, [_op("conv::0", "aten::convolution", ["input::x", "param::w"], ["c"])], ["input::x"], ["c"])
+    g = _dag(T, [_op("conv::0", "aten::convolution", ["input::x", "param::w"], ["c"])], ["input::x"], ["c"], graph="float16")
     w = _widths(g, "compiled")
     assert w.casts.get("conv::0") == [("input::x", 2)], w.casts           # the fp32 seam cast to fp16 by its wrapper
     base = ActivationProfiler(g).estimate_peak_memory(dtype_bytes=2, widths=w)

@@ -55,23 +55,26 @@ class TritonSequentialDispatcher:
     # suite, each green alone; the leak was a test that merely constructed one).
     def __enter__(self):
         from nbxtensor.dtype import (
-            get_activations_fp16_safe, get_compute_dtype,
-            set_activations_fp16_safe, set_compute_dtype,
+            compute as _nbx_compute, get_activations_fp16_safe, get_compute_dtype,
+            parse_dtype as _nbx_parse_dtype, set_activations_fp16_safe, set_compute, set_compute_dtype,
         )
         if self._saved_context is not None:
             raise RuntimeError("TritonSequentialDispatcher: a run is already open on this dispatcher")
-        self._saved_context = (get_compute_dtype(), get_activations_fp16_safe())
+        self._saved_context = (get_compute_dtype(), get_activations_fp16_safe(), _nbx_compute().graph_dtype)
         set_compute_dtype(self.compute_dtype)
         set_activations_fp16_safe(self.activations_fp16_safe)
+        _gd_name = getattr(self._dtype_engine, "graph_dtype", None)
+        set_compute(graph_dtype=_nbx_parse_dtype(_gd_name) if _gd_name else None)
         nt.tuning.reset_run_caches()                      # the per-run caches empty (the step's rotary tables widened once)
         return self
 
     def __exit__(self, exc_type, exc, tb):
-        from nbxtensor.dtype import set_activations_fp16_safe, set_compute_dtype
-        prev_dt, prev_safe = self._saved_context
+        from nbxtensor.dtype import set_activations_fp16_safe, set_compute, set_compute_dtype
+        prev_dt, prev_safe, prev_gdt = self._saved_context
         self._saved_context = None
         set_compute_dtype(prev_dt)
         set_activations_fp16_safe(prev_safe)
+        set_compute(graph_dtype=prev_gdt)
         return False
 
     def bind_inputs(self, input_map, graph_tensors):

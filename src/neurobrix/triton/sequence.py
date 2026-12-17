@@ -2324,15 +2324,10 @@ class TritonSequence(SequenceSteps):
         # for rms_norm/div). Restore prior values after to keep nested or
         # multi-component runs correct. Single-threaded NeuroBrix runtime,
         # safe to use module-level state.
-        from nbxtensor.dtype import (
-            get_activations_fp16_safe, get_compute_dtype,
-            set_activations_fp16_safe, set_compute_dtype,
-        )
         from nbxtensor.tuning import reset_run_caches
-        _prev_dt = get_compute_dtype()
-        _prev_safe = get_activations_fp16_safe()
-        set_compute_dtype(self._compute_dtype)
-        set_activations_fp16_safe(self._activations_fp16_safe)
+        from neurobrix.triton.dtype import pop_compute_context, push_compute_context
+        _prev_ctx = push_compute_context(
+            self._compute_dtype, self._activations_fp16_safe, getattr(self._dtype_engine, "graph_dtype", None))
         reset_run_caches()                                         # the per-run caches empty (the step's rotary tables widened once)
         # RETENTION INSTRUMENT (NBX_RUN_LIVE_DIAG=1, 2026-09-21): what this device holds at the
         # entry and the exit of every invocation - live NBX bytes and bytes parked in the pool -
@@ -2409,8 +2404,7 @@ class TritonSequence(SequenceSteps):
             if _census_pass is not None:
                 _census_pass.pass_done()
         finally:
-            set_compute_dtype(_prev_dt)
-            set_activations_fp16_safe(_prev_safe)
+            pop_compute_context(_prev_ctx)
             if _live_diag:
                 _log.debug(f"[NBX_RUN_LIVE] {self.dag.get('component_name')} run#{self._run_live_n} exit  "
                            f"live={_nbx_memory.bytes_in_use(self.device_idx) / 2**20:.0f}MB "

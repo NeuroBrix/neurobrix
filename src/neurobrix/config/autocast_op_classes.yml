@@ -55,3 +55,7 @@ classes:
 # Read by both branches through neurobrix.core.dtype.op_classes (top-level keys, separate from `classes:`).
 fp16_gemm_fp32_out: [addmm, bmm, linear, matmul, mm]
 fp16_need_fp32_always: [div]
+fp16_conv_wider_graph_fp32_out: [
+  _convolution, conv1d, conv2d, conv3d, convolution,
+  conv_transpose1d, conv_transpose2d, conv_transpose3d,
+]

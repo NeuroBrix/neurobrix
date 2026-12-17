@@ -917,6 +917,8 @@ class _TritonRules(_Rules):
         # wrap narrows the input to C first, so the tiled conv writes C as well.
         if self.tseq and self.is_tiled(uid, op):
             return _wider(self.c, self.first(fl) or self.c)
+        if self.c == "float16" and not self.contract.safe and self.graph_dtype and self.graph_dtype != "float16":
+            return "float32"
         return self.c
 
     def _self_managed(self, uid, op, name, fl, ins) -> str:
@@ -1138,6 +1140,8 @@ class _AtenRules(_Rules):
                         return c
                     if contract and uid in self.contract.narrow_op_uids:
                         return c                                            # div, narrowed
+                    return "float32"
+                if c == "float16" and not contract and self.graph_dtype and self.graph_dtype != "float16" and name in _CONV:
                     return "float32"
                 return c
             if name in ATEN_AMP_PROMOTE_OPS:                                # :792-793
