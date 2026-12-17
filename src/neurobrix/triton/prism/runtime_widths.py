@@ -828,11 +828,15 @@ class _TritonRules(_Rules):
             return self._copies(fl, "float32")
         if name in _tdt.AMP_SCALAR_FILL_OPS or name in _tdt.AMP_CREATION_FILL_OPS or name == "where":
             return []
-        if (name in _tdt._SELF_MANAGED_OPS and name in _tdt.AMP_FP16_OPS and c == "bfloat16"
-                and self.native_bf16):
+        if (name in _tdt._SELF_MANAGED_OPS and name in _tdt.AMP_FP16_OPS
+                and ((c == "bfloat16" and self.native_bf16)
+                     or (c == "float16" and self.contract.safe))):
             if is_built_fp32_island(op, self.graph_dtype):
                 return self._copies(fl, "float32")
-            return self._copies(fl, c)                              # the one precision contract: operands at C
+            outer = self._copies(fl, c)                              # the one precision contract: operands at C
+            if c == "float16" and not self.native_bf16 and name == "bmm":
+                return outer + self._aligned(name, [(t, c) for t, _d in fl], ins)
+            return outer
         if name in _tdt._SELF_MANAGED_OPS:
             return self._aligned(name, fl, ins)
         if not self.half:
@@ -856,14 +860,14 @@ class _TritonRules(_Rules):
         _lk = _tuning.launch_keys()
         d = dict(fl)
         at = lambda t: DType[d[t]] if t in d else None
-        if name in ("conv2d", "_convolution") and len(ins) >= 2 and at(ins[0]) and at(ins[1]):
+        if name in ("conv2d", "_convolution") and len(ins) >= 2 and at(ins[0]) is not None and at(ins[1]) is not None:
             launched = _lk.conv_dtypes(at(ins[0]), at(ins[1]))
             pairs = zip(ins[:2], launched)
-        elif name in ("mm", "mm_epilogue") and len(ins) >= 2 and at(ins[0]) and at(ins[1]):
+        elif name in ("mm", "mm_epilogue") and len(ins) >= 2 and at(ins[0]) is not None and at(ins[1]) is not None:
             pairs = zip(ins[:2], _lk.mm_dtypes(at(ins[0]), at(ins[1]), self.native_bf16)[:2])
-        elif name == "bmm" and len(ins) >= 2 and at(ins[0]) and at(ins[1]):
+        elif name == "bmm" and len(ins) >= 2 and at(ins[0]) is not None and at(ins[1]) is not None:
             pairs = zip(ins[:2], _lk.bmm_dtypes(at(ins[0]), at(ins[1]), self.native_bf16)[:2])
-        elif name in ("addmm", "addmm_epilogue") and len(ins) >= 3 and all(at(t) for t in ins[:3]):
+        elif name in ("addmm", "addmm_epilogue") and len(ins) >= 3 and all(at(t) is not None for t in ins[:3]):
             a, b, bias = _lk.addmm_dtypes(at(ins[1]), at(ins[2]), at(ins[0]), self.native_bf16)[:3]
             pairs = zip((ins[1], ins[2], ins[0]), (a, b, bias))
         else:
@@ -880,10 +884,12 @@ class _TritonRules(_Rules):
         if name == "where":
             # `where_wrapper` allocates `empty_like(x)` (wrappers.py:1491-1504).
             return self.first(fl) or self.default(op, fl)
-        if (name in _tdt._SELF_MANAGED_OPS and name in _tdt.AMP_FP16_OPS and c == "bfloat16"
-                and self.native_bf16):
-            # the one precision contract: a self-managed GEMM / conv under native bf16 takes its operands at C
-            # (`_wrap_lower_precision`) and stores by the launcher's rule - an island keeps fp32 (handled above)
+        if (name in _tdt._SELF_MANAGED_OPS and name in _tdt.AMP_FP16_OPS
+                and ((c == "bfloat16" and self.native_bf16)
+                     or (c == "float16" and self.contract.safe))):
+            # the one precision contract: a self-managed GEMM / conv under native bf16 or calibrated
+            # fp16 takes its operands at C (`_wrap_lower_precision`) and stores by the launcher's rule -
+            # an island keeps fp32 (handled above)
             if is_built_fp32_island(op, self.graph_dtype):
                 return "float32"
             return self._lower_precision(uid, op, name, [(t, c, z) for t, _d, z in fl], ins)
