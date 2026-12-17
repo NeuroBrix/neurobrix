@@ -111,3 +111,25 @@ def test_legacy_v1_compiled_mps_record_is_ignored_after_v2_method_bump(store):
         }
     }), encoding="utf-8")
     assert RG.load("Wan2.1-VACE-1.3B", "compiled", "apple_m4_pro") is None
+
+
+def test_peak_excess_read_is_atomic_while_sampler_thread_runs():
+    """CodeRabbit PR #456 review: reading peak_excess during OOM recovery (stop=False) must
+    never observe a torn (new peak, old live_peak) pair."""
+    mb = 2 ** 20
+    step = [0]
+
+    def read_driver():
+        step[0] += 1
+        return (100 + step[0] * 10) * mb
+
+    def read_live():
+        return (step[0] * 10) * mb
+
+    s = SampledDevicePeak(read_driver, period_s=0.0001, live_read=read_live).start()
+    try:
+        for _ in range(500):
+            # driver - live is always exactly 100 MB; a torn read would spike above 100 MB
+            assert s.peak_excess == 100 * mb
+    finally:
+        s.stop()
